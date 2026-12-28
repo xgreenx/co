@@ -127,6 +127,7 @@ use co_watch::{
     event::GitHubEvent,
     headchecks::HeadChecks,
     hook::Kind as EventKind,
+    onduty::OnDuty,
     prs::Hears as _,
     recalls::{
         Push,
@@ -285,7 +286,10 @@ impl Seats {
         fs::create_dir_all(&told).unwrap();
         DraftBox::open(
             told.join(DraftBox::FILE),
-            Arc::clone(staff),
+            OnDuty {
+                staff: Arc::clone(staff),
+                settings: settings(StaffLimits::default()),
+            },
             board.clone(),
             news.clone(),
             Arc::new(Password),

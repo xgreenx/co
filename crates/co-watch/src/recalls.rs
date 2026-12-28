@@ -50,9 +50,9 @@ pub struct Reader {
     pub given_base: Option<Sha>,
     /// The files its approve names; none where it was not asked.
     pub back: Vec<String>,
-    /// The files that changed since; none where its approve reads the request as it is.
+    /// The files of the request that changed since; none where its approve reads the request as it is.
     pub changed: Vec<String>,
-    /// The new ones.
+    /// Those that the request did not touch before.
     pub new: Vec<String>,
     /// Those, changed or new, that only reviewers in other positions read.
     #[serde(default)]

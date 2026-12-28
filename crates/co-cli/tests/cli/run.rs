@@ -912,9 +912,14 @@ fn a_whole_run_that_github_would_answer_waits_for_it() {
     let case = Case::new();
     case.checked("success");
     fs::write(case.path("clone/engine.rs"), "fn main() { }\n").expect("a change");
-    for whole in [&["cargo", "test"][..], &["cargo", "test", "-p", "engine"]] {
+    for (whole, why) in [
+        (&["cargo", "test"][..], ""),
+        (&["cargo", "test", "-p", "engine"], ""),
+        (&["cargo", "test", "--workspace"], "all tests run: "),
+    ] {
         let said = case.refused("ada", &[&["add", "--"], whole].concat());
         assert!(said.contains("has not seen these files"), "{said}");
+        assert!(said.contains(why), "{said}");
     }
     let said = case.refused(
         "ada",
@@ -2479,7 +2484,7 @@ fn add_reads_no_task_logs_and_reads_the_staff_once() {
 }
 
 /// The index of a commit whose `one` and `two` each have a test.
-const TWO_TESTS: &str = r#"{"commit":"COMMIT","items":[],"tests":{"commit":"COMMIT","left_out":[],"lacks":[],
+const TWO_TESTS: &str = r#"{"commit":"COMMIT","items":[],"tests":{"commit":"COMMIT","left_out":[["src/mac.rs","it_wakes"]],"lacks":[],
   "scripts":{},"links":{"packages":{"":"engine"},"pieces":[
     {"package":"engine","name":"engine one().","file":"src/lib.rs","first":1,"last":3,"test":null,"for_tests":false,
      "uses":[],"by_trait":[],"stands_for":null,"reads":[]},
@@ -2491,7 +2496,7 @@ const TWO_TESTS: &str = r#"{"commit":"COMMIT","items":[],"tests":{"commit":"COMM
      "test":"engine::engine","for_tests":true,"uses":[1],"by_trait":[],"stands_for":null,"reads":[]}]}}}"#;
 
 /// Breaks: run every test where a few are affected, or name those only in what is said; start a run of none; leave out why
-/// all of them run; or let `--all` stand beside a command that names its tests.
+/// all of them run, or that some are not known; put names behind words that a test program reads otherwise; or let `--all` stand beside a command that names its tests.
 #[test]
 fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect() {
     let (_company, case) = Case::scripted("");
@@ -2539,6 +2544,7 @@ fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect()
     Shelf::of(&state, &repo).keep(&index, None).expect("kept");
     let said = case.passes("ada", &every);
     assert!(said.contains("1 of 2 tests run, those that"), "{said}");
+    assert!(said.contains("not known of 1 more, "), "{said}");
     case.ended(2);
     let listed = case.passes("ada", &["list", "2"]);
     assert!(
@@ -2559,9 +2565,16 @@ fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect()
     let said = case.passes("ada", &all);
     assert!(said.contains("all tests run: the last one\n"), "{said}");
     case.ended(3);
+    let said = case.passes("ada", &[&here[..], &["--", "--nocapture"]].concat());
+    assert!(
+        said.contains("all tests run: the names of some would"),
+        "{said}"
+    );
+    case.ended(4);
     let whole = "cargo test --workspace\n";
     let picked = "cargo test --workspace -- --exact reads_one\n";
-    assert_eq!(case.journal(), [whole, picked, whole].concat());
+    let printed = "cargo test --workspace -- --nocapture\n";
+    assert_eq!(case.journal(), [whole, picked, whole, printed].concat());
 
     fs::write(clone.join("src/lib.rs"), lib).expect("a file");
     fs::write(clone.join("README.md"), "One engine.\n").expect("a file");
@@ -2570,7 +2583,7 @@ fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect()
         said.contains("nothing runs: ") && said.contains("none of the 2"),
         "{said}"
     );
-    assert_eq!(case.passes("ada", &["list", "--all"]).lines().count(), 3);
+    assert_eq!(case.passes("ada", &["list", "--all"]).lines().count(), 4);
     let named = [
         "add",
         "--all",

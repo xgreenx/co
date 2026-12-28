@@ -116,7 +116,7 @@ struct End<'e> {
 impl End<'_> {
     /// The repositories it works in, in lower case.
     fn repos(&self) -> BTreeSet<String> {
-        let repos = self.row.repos_in(&self.task.repos).into_iter();
+        let repos = self.task.works_in(self.row).into_iter();
         repos.map(|repo| repo.to_lowercase()).collect()
     }
 

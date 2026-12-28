@@ -723,8 +723,9 @@ impl Pen<'_> {
         if let Some(task) = task {
             let task = self.store.load(task.as_str())?;
             let roster = Roster::of(&**self.store)?;
-            if task.lead(&roster.fired).is_some()
-                && task.lead(&roster.fired) == task.member_of(self.session)
+            if task
+                .member_of(self.session)
+                .is_some_and(|member| task.decided_by(member, &roster))
             {
                 return Ok(());
             }
@@ -762,9 +763,8 @@ impl Office<'_> {
             return Ok(None);
         };
         let task = self.store.load(task)?;
-        let roster = Roster::of(self.store)?;
         let lead = task
-            .lead(&roster.fired)
+            .lead(&self.gone()?)
             .filter(|lead| Some(*lead) != task.member_of(self.session));
         Ok(lead.map(str::to_owned))
     }

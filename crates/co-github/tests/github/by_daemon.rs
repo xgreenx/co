@@ -249,6 +249,7 @@ fn full() -> FakeGitHub {
             },
             by_itself: false,
             landed: None,
+            vetoers: Vec::new(),
         },
     );
     github.activities.insert(

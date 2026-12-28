@@ -1,5 +1,7 @@
 //! Workflow runs as Actions lists them: each row a run, and an answer of another shape an error.
 
+use std::convert::Infallible;
+
 use co_fixtures::github::{
     Answer,
     ScriptedGh,
@@ -7,6 +9,7 @@ use co_fixtures::github::{
 use co_github::{
     ActionsRun,
     Conclusion,
+    Ended,
     Gate,
     GitHub,
     GitHubError,
@@ -18,6 +21,7 @@ use co_github::{
     RunStand,
     RunStatus,
     Tested,
+    WorkflowRun,
 };
 
 use crate::{
@@ -340,6 +344,45 @@ mod jobs {
                 "{case}"
             );
         }
+    }
+
+    /// Breaks: take a job that ended neutral for a failed one; or one whose end nobody knows for passed.
+    #[test]
+    fn a_job_that_fails_nothing_leaves_its_gate_as_it_is() {
+        let job = |id, name: &str, conclusion| JobAttempt {
+            id,
+            name: name.to_owned(),
+            attempt: 1,
+            machine: true,
+            status: RunStatus::Completed,
+            conclusion: Some(conclusion),
+            started: None,
+            ended: None,
+        };
+        let tested = |how| {
+            let jobs = [job(1, "Notes", how), job(2, "ci", Conclusion::Success)];
+            Gate("ci").tested(1, &jobs)
+        };
+        let red = || Tested::Red("Notes".to_owned());
+        assert_eq!(tested(Conclusion::Failure), red());
+        assert_eq!(tested(Conclusion::Stale), red());
+        assert_eq!(tested(Conclusion::Other("new".to_owned())), red());
+        assert_eq!(tested(Conclusion::Neutral), Tested::Passed);
+
+        let script = ScriptedGh::new(&[Answer::ok(run("5", "1"))]);
+        let link = "https://github.com/o/r/actions/runs/5";
+        let link = link.parse().expect("a run");
+        let read = script.gh().workflow_run(&link, "ci.yml").expect("the run");
+        let run = WorkflowRun {
+            conclusion: Some(Conclusion::Failure),
+            ..read
+        };
+        let red = job(1, "Build", Conclusion::Failure);
+        let jobs = vec![red.clone(), job(2, "Notes", Conclusion::Neutral)];
+        let Ok(ended) = Gate("ci").ended(&run, || Ok::<_, Infallible>(jobs));
+        let failed = vec![red];
+        let unsaid = Vec::new();
+        assert_eq!(ended, Ended::Red { failed, unsaid });
     }
 
     /// Break: keep the commit of the last pass, and what passed is named among what may have broken the branch.

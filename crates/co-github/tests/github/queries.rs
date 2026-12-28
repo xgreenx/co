@@ -245,7 +245,7 @@ fn a_pr_stacks_on_the_open_pr_that_heads_its_base() {
             )
         });
         format!(
-            r#"{{"pullRequest": {{"mergeStateStatus": "CLEAN", "reviewDecision": null, "canBeRebased": true, "state": "OPEN", "baseRefName": "{base}", "baseRef": {base_ref}, "baseRepository": {{"defaultBranchRef": {{"name": "main"}}, "rebaseMergeAllowed": true, "mergeCommitAllowed": true, "squashMergeAllowed": true}}}}}}"#
+            r#"{{"pullRequest": {{"opinions": {{"nodes": []}}, "mergeStateStatus": "CLEAN", "reviewDecision": null, "canBeRebased": true, "state": "OPEN", "baseRefName": "{base}", "baseRef": {base_ref}, "baseRepository": {{"defaultBranchRef": {{"name": "main"}}, "rebaseMergeAllowed": true, "mergeCommitAllowed": true, "squashMergeAllowed": true}}}}}}"#
         )
     };
     let asked = [
@@ -311,7 +311,7 @@ echo '{"data": {}}'
 fn a_look_reads_a_pr_from_one_answer() {
     let look = |newest: &str| {
         let one = format!(
-            r#"{{"pullRequest": {{"mergeStateStatus": "CLEAN", "reviewDecision": null, "canBeRebased": true, "state": "OPEN", "baseRefName": "main", "baseRepository": {{"defaultBranchRef": {{"name": "main"}}, "rebaseMergeAllowed": true, "mergeCommitAllowed": true, "squashMergeAllowed": true}}, "author": {{"login": "ada", "__typename": "User"}}, "authorAssociation": "MEMBER", "commits": {{"nodes": [{{"commit": {{"committedDate": "2026-12-03T08:00:00Z", "url": "https://github.com/acme/tools/commit/1", "message": "one", "author": null, "parents": {{"totalCount": 1}}}}}}]}}, "comments": {{"nodes": []}}, "reviews": {{"nodes": []}}, "baseRefOid": "{OLD}", "newest": {{"nodes": [{newest}]}}}}}}"#
+            r#"{{"pullRequest": {{"opinions": {{"nodes": []}}, "mergeStateStatus": "CLEAN", "reviewDecision": null, "canBeRebased": true, "state": "OPEN", "baseRefName": "main", "baseRepository": {{"defaultBranchRef": {{"name": "main"}}, "rebaseMergeAllowed": true, "mergeCommitAllowed": true, "squashMergeAllowed": true}}, "author": {{"login": "ada", "__typename": "User"}}, "authorAssociation": "MEMBER", "commits": {{"nodes": [{{"commit": {{"committedDate": "2026-12-03T08:00:00Z", "url": "https://github.com/acme/tools/commit/1", "message": "one", "author": null, "parents": {{"totalCount": 1}}}}}}]}}, "comments": {{"nodes": []}}, "reviews": {{"nodes": []}}, "baseRefOid": "{OLD}", "newest": {{"nodes": [{newest}]}}}}}}"#
         );
         let raw = format!(r#"{{"data": {{"p0": {one}, "p1": {one}}}}}"#);
         let script = ScriptedGh::new(&[Answer::ok(raw)]);
@@ -353,7 +353,7 @@ fn a_look_reads_a_pr_from_one_answer() {
 fn a_merge_state_tells_the_methods_its_repo_allows() {
     for on in 0..3 {
         let raw = format!(
-            r#"{{"data": {{"p0": {{"pullRequest": {{"mergeStateStatus": "CLEAN", "reviewDecision": null, "canBeRebased": true, "state": "OPEN", "baseRefName": "main", "baseRepository": {{"defaultBranchRef": {{"name": "main"}}, "rebaseMergeAllowed": {}, "mergeCommitAllowed": {}, "squashMergeAllowed": {}}}}}}}}}}}"#,
+            r#"{{"data": {{"p0": {{"pullRequest": {{"opinions": {{"nodes": []}}, "mergeStateStatus": "CLEAN", "reviewDecision": null, "canBeRebased": true, "state": "OPEN", "baseRefName": "main", "baseRepository": {{"defaultBranchRef": {{"name": "main"}}, "rebaseMergeAllowed": {}, "mergeCommitAllowed": {}, "squashMergeAllowed": {}}}}}}}}}}}"#,
             on == 0,
             on == 1,
             on == 2
@@ -371,12 +371,54 @@ fn a_merge_state_tells_the_methods_its_repo_allows() {
     }
 }
 
+/// Breaks: go by a review's state alone, by the reviewer's first review, or by an outsider's or a bot's; or read the reviews
+/// that the notes are made of.
+#[test]
+fn a_merge_state_tells_which_of_the_repo_s_people_ask_for_changes() {
+    let vetoers = |reviews: &[(u64, &str, &str, &str, &str, &str)]| {
+        let one = |(id, login, kind, tie, state, body): &(
+            u64,
+            &str,
+            &str,
+            &str,
+            &str,
+            &str,
+        )| {
+            format!(
+                r#"{{"fullDatabaseId": "{id}", "state": "{state}", "author": {{"login": "{login}", "__typename": "{kind}"}}, "authorAssociation": "{tie}", "submittedAt": "2026-12-03T08:00:00Z", "body": "{body}"}}"#
+            )
+        };
+        let nodes = reviews.iter().map(one).collect::<Vec<_>>().join(", ");
+        let raw = format!(
+            r#"{{"data": {{"p0": {{"pullRequest": {{"opinions": {{"nodes": [{nodes}]}}, "mergeStateStatus": "CLEAN", "reviewDecision": null, "canBeRebased": true, "state": "OPEN", "baseRefName": "main", "baseRepository": {{"defaultBranchRef": {{"name": "main"}}, "rebaseMergeAllowed": true, "mergeCommitAllowed": true, "squashMergeAllowed": true}}}}}}}}}}"#
+        );
+        let states = ScriptedGh::new(&[Answer::ok(raw)])
+            .gh()
+            .merge_states(&[reference(READABLE)])
+            .and_then(Answers::whole)
+            .expect("the merge states");
+        let state = &states[&reference(READABLE)];
+        assert_eq!(state.asks_changes(), !state.vetoers.is_empty());
+        state.vetoers.clone()
+    };
+    let asks = "Changes requested: the name";
+    let plain = (1, "ada", "User", "MEMBER", "COMMENTED", asks);
+    assert_eq!(vetoers(&[plain]), ["ada"]);
+    let pressed = (1, "ada", "User", "MEMBER", "CHANGES_REQUESTED", "");
+    assert_eq!(vetoers(&[pressed]), ["ada"]);
+    let lifted = (2, "ada", "User", "MEMBER", "APPROVED", "");
+    assert_eq!(vetoers(&[pressed, lifted]), [""; 0]);
+    let outsider = (1, "eve", "User", "NONE", "COMMENTED", asks);
+    let bot = (2, "lint", "Bot", "MEMBER", "COMMENTED", asks);
+    assert_eq!(vetoers(&[outsider, bot]), [""; 0]);
+}
+
 /// Break: take the field's absence for a word, and every pull request seems to merge by itself.
 #[test]
 fn a_merge_state_tells_whether_the_pr_merges_by_itself() {
     let by_itself = |set: &str| {
         let raw = format!(
-            r#"{{"data": {{"p0": {{"pullRequest": {{"mergeStateStatus": "BLOCKED", "reviewDecision": "REVIEW_REQUIRED", "canBeRebased": true, "state": "OPEN", "baseRefName": "main", "autoMergeRequest": {set}, "baseRepository": {{"defaultBranchRef": {{"name": "main"}}, "rebaseMergeAllowed": true, "mergeCommitAllowed": true, "squashMergeAllowed": true}}}}}}}}}}"#
+            r#"{{"data": {{"p0": {{"pullRequest": {{"opinions": {{"nodes": []}}, "mergeStateStatus": "BLOCKED", "reviewDecision": "REVIEW_REQUIRED", "canBeRebased": true, "state": "OPEN", "baseRefName": "main", "autoMergeRequest": {set}, "baseRepository": {{"defaultBranchRef": {{"name": "main"}}, "rebaseMergeAllowed": true, "mergeCommitAllowed": true, "squashMergeAllowed": true}}}}}}}}}}"#
         );
         let states = ScriptedGh::new(&[Answer::ok(raw)])
             .gh()
@@ -393,7 +435,7 @@ fn a_merge_state_tells_whether_the_pr_merges_by_itself() {
 fn a_merge_state_reads_github_s_words() {
     let read = |status: &str, decision: &str| {
         let raw = format!(
-            r#"{{"data": {{"p0": {{"pullRequest": {{"mergeStateStatus": "{status}", "reviewDecision": {decision}, "canBeRebased": true, "state": "OPEN", "baseRefName": "main", "baseRepository": {{"defaultBranchRef": {{"name": "main"}}, "rebaseMergeAllowed": true, "mergeCommitAllowed": true, "squashMergeAllowed": true}}}}}}}}}}"#
+            r#"{{"data": {{"p0": {{"pullRequest": {{"opinions": {{"nodes": []}}, "mergeStateStatus": "{status}", "reviewDecision": {decision}, "canBeRebased": true, "state": "OPEN", "baseRefName": "main", "baseRepository": {{"defaultBranchRef": {{"name": "main"}}, "rebaseMergeAllowed": true, "mergeCommitAllowed": true, "squashMergeAllowed": true}}}}}}}}}}"#
         );
         let states = ScriptedGh::new(&[Answer::ok(raw)])
             .gh()

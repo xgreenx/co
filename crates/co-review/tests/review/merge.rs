@@ -275,6 +275,7 @@ pub(crate) fn github() -> FakeGitHub {
         into_default: true,
         by_itself: false,
         landed: None,
+        vetoers: Vec::new(),
         methods: ALL_METHODS,
     };
     let activity = Activity {

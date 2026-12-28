@@ -852,7 +852,8 @@ fn a_new_test_is_picked_by_its_name_and_one_that_is_gone_is_not() -> Outcome {
     Ok(())
 }
 
-/// Breaks: take code that the compiler left out where the index was made for code that no test runs.
+/// Breaks: take code that the compiler left out where the index was made for code that no test runs; or leave a test that it
+/// left out from those of its package, and say so neither there nor elsewhere.
 #[test]
 fn code_for_another_system_picks_every_test_of_its_package() -> Outcome {
     let elsewhere = "#[cfg(target_os = \"none\")]\npub fn elsewhere() -> u8 {\n    1\n}\n\n\
@@ -870,13 +871,18 @@ fn code_for_another_system_picks_every_test_of_its_package() -> Outcome {
     let Picked::Some { tests, whole } = &found.picked else {
         return Err(format!("{found:?}").into());
     };
-    assert_eq!((tests.len(), whole.len()), (22, 1), "{found:?}");
+    assert_eq!((tests.len(), whole.len()), (23, 1), "{found:?}");
     assert!(
         whole.iter().all(|why| why.contains("`elsewhere`")),
         "{whole:?}"
     );
-    let itself = base.affected(&Change(KIT_LIB, "elsewhere(), 1", "elsewhere(), 2"))?;
     let named = |one: &Test| one.name == "it_runs_elsewhere";
+    assert!(tests.iter().any(named), "{found:?}");
+    assert_eq!((found.all, found.left_out.len()), (23, 0), "{found:?}");
+    let other = base.affected(&Change(KIT_LIB, "drop(7)", "drop(27)"))?;
+    let place = (KIT_LIB.to_owned(), "it_runs_elsewhere".to_owned());
+    assert_eq!((other.all, other.left_out), (22, vec![place]));
+    let itself = base.affected(&Change(KIT_LIB, "elsewhere(), 1", "elsewhere(), 2"))?;
     assert!(
         matches!(&itself.picked, Picked::Some { tests, .. } if tests.iter().any(named)),
         "{itself:?}"
@@ -931,8 +937,46 @@ fn new_code_is_run_by_the_tests_that_reach_what_it_is_for() -> Outcome {
     Ok(())
 }
 
+/// Breaks: read a text on a stack that its nesting outgrows, whatever that is made of, and the process ends; or one so long
+/// that no stack fits it.
+#[test]
+fn code_of_any_depth_is_read_or_picks_its_package() -> Outcome {
+    let base = Base::of(&FILES)?;
+    let before = "pub fn writes";
+    for (opens, inside, closes, deep, is_read) in [
+        ("(1>", "1", ")", 3_000, true),
+        ("match a { _ => ", "1", " }", 3_000, true),
+        ("!", "true", "", 3_000, true),
+        ("return ", "1", "", 3_000, true),
+        ("|| ", "1", "", 3_000, true),
+        ("a = ", "1", "", 3_000, true),
+        ("1 + ", "1", "", 3_000, true),
+        ("", "a", ".b()", 3_000, true),
+        ("if a {} else ", "{}", "", 3_000, true),
+        ("[", "1", "]", 3_000, true),
+        ("(1>", "1", ")", 60_000, false),
+        ("match a { _ => ", "1", " }", 50_000, false),
+        ("!", "true", "", 200_000, false),
+    ] {
+        let [opens, closes] = [opens, closes].map(|one| one.repeat(deep));
+        let new = format!("fn new() {{\n    {opens}{inside}{closes};\n}}\n\n{before}");
+        let found = base.affected(&Change(KIT_LIB, before, &new))?;
+        let Picked::Some { tests, whole } = found.picked else {
+            return Err(format!("every test, by {deep} times {opens:.20}").into());
+        };
+        let told = (tests.is_empty(), whole.is_empty());
+        assert_eq!(
+            told,
+            (is_read, is_read),
+            "{deep} times {opens:.20}{closes:.20}"
+        );
+    }
+    Ok(())
+}
+
 /// Breaks: hold a change against its own base alone; take a list that is not there for one without a change; ask for an
-/// index of the change; or let go of the lists that open requests need, a stranger's among them.
+/// index of the change; take the farther of two lists, or the nearer one where only the other has a record; or let go of the
+/// lists that open requests need, a stranger's among them.
 #[test]
 fn a_shelf_holds_a_change_against_the_nearest_commit_that_has_a_list() -> Outcome {
     let program = Program::of(&FILES)?;
@@ -967,6 +1011,20 @@ fn a_shelf_holds_a_change_against_the_nearest_commit_that_has_a_list() -> Outcom
     shelf.keep_only(&BTreeSet::new(), &[(7, head)].into())?;
     let told = picked(&theirs)?.ok_or("no list for a stranger's")?;
     assert_eq!(told.since, *first.commit());
+
+    shelf.keep(&program.index_of(&base)?, None)?;
+    let nearer = picked(&shelf)?.ok_or("no list")?;
+    assert_eq!(nearer.since, base, "both have one");
+
+    shelf.keep_record(&Record {
+        version: RECORD,
+        commit: first.commit().clone(),
+        functions: Vec::new(),
+        tests: BTreeMap::new(),
+        skipped: BTreeSet::new(),
+    })?;
+    let recorded = picked(&shelf)?.ok_or("no list")?;
+    assert_eq!(recorded.since, *first.commit(), "it alone has a record");
     Ok(())
 }
 

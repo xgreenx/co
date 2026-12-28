@@ -23,6 +23,7 @@ use co_core::{
     Resolved,
     RouteName,
     Routed,
+    StaffLimits,
     Standing,
     StepTaken,
     Verdict,
@@ -63,6 +64,7 @@ use co_store::{
         Stands,
         TaskQuestions,
     },
+    roster::Roster,
     task::{
         MergeState,
         Merger,
@@ -70,7 +72,6 @@ use co_store::{
         Moves,
         NoCarry,
         Owners,
-        Staffing,
         Step,
         Task,
     },
@@ -240,6 +241,7 @@ fn state(status: MergeStatus, decision: Option<ReviewDecision>) -> MergeState {
         into_default: true,
         by_itself: false,
         landed: None,
+        vetoers: Vec::new(),
         methods: ALL_METHODS,
     }
 }
@@ -276,9 +278,10 @@ impl Around {
 
     /// The task's owners, with `carry` telling which earlier verdicts count.
     fn owners_by(&self, task: &Task, carry: &mut impl Carries) -> Owners {
-        let staffing = Staffing { gone: &self.gone };
+        let mut roster = Roster::default();
+        roster.fired = self.gone.clone();
         let moves = Moves {
-            staffing: &staffing,
+            gone: &roster.gone(&StaffLimits::default()),
             rows: &self.rows,
             merges: &self.merges,
             questions: &self.questions,
@@ -715,6 +718,20 @@ fn an_approved_pr_a_person_asked_to_change_is_its_authors() {
     around.owners(&approved([])).is(&[(DEV, &answer)], "");
 }
 
+/// A repository without review rules has no decision. Break: go by GitHub's decision alone, and the lead reads that the
+/// merge is theirs.
+#[test]
+fn an_approved_pr_that_a_plain_review_asks_to_change_is_its_authors() {
+    let vetoed = MergeState {
+        vetoers: vec!["grace".to_owned()],
+        ..state(MergeStatus::Clean, None)
+    };
+    let answer = format!("{URL}: answer the changes requested on GitHub");
+    Around::merging(AtMerge::lead().at(vetoed))
+        .owners(&approved([]))
+        .is(&[(DEV, &answer)], "");
+}
+
 /// A PR GitHub holds for a review waits on the owner, whose own PR waits on a grant. The merge owner judges the merge
 /// state it is handed. Break: ask the merge owner with no state, or keep the REVIEW_REQUIRED rest in the merge stop.
 #[test]
@@ -772,6 +789,17 @@ fn a_pr_stacked_on_an_open_pr_rests_on_it_however_its_own_base_reads() {
     around
         .owners(&approved([]))
         .is(&[(LEAD, &format!("{URL}: your merge"))], "");
+}
+
+/// Break: judge the stacked one alone, and its lead is rung for a merge that is refused.
+#[test]
+fn an_approved_pr_into_another_branch_than_the_default_one_is_its_authors() {
+    let around = Around::merging(AtMerge::lead().at(MergeState {
+        into_default: false,
+        ..state(MergeStatus::Clean, None)
+    }));
+    let retarget = format!("{URL}: set its base to the repo's default branch");
+    around.owners(&approved([])).is(&[(DEV, &retarget)], "");
 }
 
 #[test]
@@ -912,6 +940,18 @@ fn an_outside_authors_pr_approved_by_every_position_rests_on_its_author() {
             .owners(&task_)
             .is(&[], &format!("{URL} waits on its outside author's merge"));
     }
+}
+
+/// Breaks: let a lead who is off decide nothing, or let one who left the staff decide.
+#[test]
+fn a_lead_who_is_off_still_decides_and_one_who_left_does_not() {
+    let task = task([]);
+    let mut roster = Roster::default();
+    let deciding =
+        |roster: &Roster| [LEAD, MGR, DEV].map(|member| task.decided_by(member, roster));
+    assert_eq!(deciding(&roster), [true, false, false]);
+    roster.fired.insert(LEAD.to_owned());
+    assert_eq!(deciding(&roster), [false, true, false]);
 }
 
 #[test]

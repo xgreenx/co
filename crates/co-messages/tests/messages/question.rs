@@ -55,6 +55,8 @@ use co_messages::{
         Whom,
     },
     queue::{
+        Gate,
+        Item,
         Resolve,
         ResolveRoute,
     },
@@ -81,7 +83,10 @@ use crate::{
         beside,
         questioning,
     },
-    resolve::Desk,
+    resolve::{
+        BOSS,
+        Desk,
+    },
 };
 
 pub(crate) const DEVELOPER: &str = "local_developer";
@@ -262,6 +267,28 @@ pub(crate) fn whom(names: &[&str]) -> Vec<Whom> {
         .iter()
         .map(|name| name.parse().expect("somebody"))
         .collect()
+}
+
+/// Break: go by whether its sender asked for words, and a verdict on the request that a question links ends its ask, with
+/// the question open and nobody holding it.
+#[test]
+fn a_question_that_links_one_request_waits_for_words_and_no_verdict() {
+    let kitchen = Kitchen::new();
+    kitchen
+        .desk
+        .gate(BOSS, Gate::On)
+        .expect("the manager's gate");
+    let question = Asking {
+        why: "https://github.com/ada/company/pull/12 waits for it.".to_owned(),
+        ..kitchen.question()
+    };
+    kitchen.ask(DEVELOPER, &question).expect("a question");
+
+    let open = kitchen.desk.open(LEAD);
+    assert!(
+        matches!(open.as_slice(), [Item::Ask { review: None, .. }]),
+        "{open:?}"
+    );
 }
 
 /// Break: wake the asker alone; ride the answer to who needs it; leave the ask in the lead's queue.

@@ -34,6 +34,8 @@ use co_fixtures::{
     github::{
         ALL_METHODS,
         FakeGitHub,
+        Repo as _,
+        TRUNK,
         ci_at,
     },
     pr,
@@ -43,6 +45,7 @@ use co_fixtures::{
         REPO,
         TaskFolder,
         URL,
+        commit_id,
         linked,
         pull,
         session,
@@ -135,6 +138,7 @@ use jiff::{
 };
 
 use crate::duties::Desk;
+use tempfile::TempDir;
 
 const TASK: &str = "T-0001";
 const NOW: &str = "2026-12-17T10:05:00Z";
@@ -376,7 +380,12 @@ impl Crowding {
 
     /// The daemon starts anew, and GitHub shows `requests` in place of those before.
     fn has(&mut self, requests: Vec<OpenPull>) {
-        self.github = Arc::new(Crowding::github(requests));
+        self.shown(Crowding::github(requests));
+    }
+
+    /// The daemon starts anew over `github`.
+    fn shown(&mut self, github: FakeGitHub) {
+        self.github = Arc::new(github);
         let (github, marks) = (self.github.clone(), self.marks.clone());
         self.judge = Judge::marking(&self.desk, github, CallBoard::default(), marks);
         self.duty = Crowded(self.judge.0.clone());
@@ -631,7 +640,8 @@ fn a_draft_that_shows_a_change_waits_in_line_once_its_author_approved_it() {
     waits_once_approved(|tasks| tasks.numbers(TASK, "local_developer"));
 }
 
-/// A draft, on whose task `begins` wrote first, waits in line from its author's approve on.
+/// A draft, on whose task `begins` wrote first, waits in line from its author's approve on, until its author takes that
+/// back.
 fn waits_once_approved(begins: impl Fn(&TaskFolder)) {
     let draft = OpenPull {
         draft: true,
@@ -648,13 +658,71 @@ fn waits_once_approved(begins: impl Fn(&TaskFolder)) {
     assert!(asks().is_some_and(|why| why.contains("Once your own review of it")));
     assert_eq!(crowding.in_line(), Vec::<String>::new());
 
-    let own = verdict_of("developer", Decision::Approve);
-    let tasks = &crowding.desk.tasks;
-    tasks
-        .append(TASK, &session("local_developer"), own.into(), None)
-        .expect("a verdict");
+    let judges = |decision: Decision| {
+        let own = verdict_of("developer", decision);
+        let tasks = &crowding.desk.tasks;
+        tasks
+            .append(TASK, &session("local_developer"), own.into(), None)
+            .expect("a verdict");
+    };
+    judges(Decision::Approve);
     assert!(asks().is_some_and(|why| why.contains("in line for a place, 0 before it")));
     assert_eq!(crowding.in_line(), ["change-9"]);
+
+    judges(Decision::Changes);
+    assert!(asks().is_some_and(|why| why.contains("Once your own review of it")));
+}
+
+/// Break: count the author's approve at its own commit alone, and a merge of main into the branch asks for it again.
+#[test]
+fn a_draft_whose_branch_merged_main_is_still_finished() {
+    let folder = TempDir::new().expect("a folder");
+    let repo = folder.path();
+    let commit = |file: &str, text: &str| {
+        fs::write(repo.join(file), text).expect("a file");
+        repo.commit_all(text)
+    };
+    repo.init(TRUNK);
+    commit("a.rs", "the start");
+    repo.run(&["checkout", "-q", "-b", "change-9"]);
+    let approved = commit("c.rs", "the change");
+    repo.run(&["checkout", "-q", TRUNK]);
+    commit("b.rs", "main moved");
+    repo.run(&["checkout", "-q", "change-9"]);
+    repo.run(&["merge", "-q", "--no-edit", TRUNK]);
+    let merged = repo.head();
+
+    let requests = vec![open(5, "a.rs"), open(12, "b.rs"), draft()];
+    let mut crowding = Crowding::new(requests.clone());
+    let own = Verdict {
+        sha: Some(commit_id(&approved)),
+        ..verdict_of("developer", Decision::Approve)
+    };
+    crowding
+        .desk
+        .tasks
+        .append(TASK, &session("local_developer"), own.into(), None)
+        .expect("a verdict");
+    let mut ci = ci_at(&merged, Some(RollupState::Success), "oven", TRUNK);
+    ci.draft = true;
+    let mut github = FakeGitHub {
+        clone: Some(repo.to_owned()),
+        ci: [(URL.to_owned(), ci)].into(),
+        ..Crowding::github(requests)
+    };
+    github.add(URL, &merged, &["c.rs"]);
+    crowding.shown(github);
+    let asks = || {
+        let tip = Tip {
+            branch: "change-9".to_owned(),
+            head: commit_id(&merged),
+        };
+        crowding.judge.refused_at(Some(URL), &[], "", Some(tip))
+    };
+    assert!(asks().is_some_and(|why| why.contains("Once your own review of it")));
+    crowding.looks();
+    let why = asks().unwrap_or_default();
+    assert!(why.contains("in line for a place, 0 before it"), "{why}");
 }
 
 impl Judge {
@@ -3432,6 +3500,7 @@ fn merges(status: MergeStatus) -> MergeState {
         into_default: true,
         by_itself: false,
         landed: None,
+        vetoers: Vec::new(),
         methods: ALL_METHODS,
     }
 }

@@ -19,6 +19,7 @@
           "mergeCommitAllowed": true,
           "squashMergeAllowed": true
         },
+        "opinions": { "nodes": [] },
         "mergeStateStatus": "CLEAN",
         "reviewDecision": null,
         "canBeRebased": true,

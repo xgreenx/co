@@ -161,7 +161,11 @@ struct Built<'n>(&'n [(&'n str, &'n [String])]);
 impl Built<'_> {
     /// What `words` run and how they end on a machine that has these tests, and nextest or not: each command of cargo a line,
     /// with how many words stand behind `--exact`, and then these.
-    fn ran(&self, words: &[String], has_nextest: bool) -> Outcome<(String, Option<i32>)> {
+    fn ran(
+        &self,
+        words: &[String],
+        has_nextest: bool,
+    ) -> Outcome<(String, Option<i32>, String)> {
         let folder = tempfile::tempdir()?;
         let suites = self.0.iter().map(|(program, names)| {
             let names = names
@@ -199,12 +203,14 @@ impl Built<'_> {
             .arg(cargo + &words[2])
             .args(&words[3..])
             .output()?;
-        Ok((String::from_utf8(done.stdout)?, done.status.code()))
+        let told = String::from_utf8(done.stderr)?;
+        Ok((String::from_utf8(done.stdout)?, done.status.code(), told))
     }
 }
 
 /// Breaks: run every test on a machine or for a project without nextest; test the texts beside the picked ones; hide the end
-/// of a run; or call one good that finds none of its tests.
+/// of a run; or call one good that finds none of its tests,
+/// or say nothing of one that it does not find.
 #[test]
 fn a_run_of_every_test_keeps_to_the_picked_ones_with_nextest_and_without() -> Outcome {
     let bench = Bench::open()?;
@@ -226,9 +232,19 @@ fn a_run_of_every_test_keeps_to_the_picked_ones_with_nextest_and_without() -> Ou
         (&with, false, &own),
         (&with, true, &nextest),
     ] {
-        assert_eq!(Built(&built).ran(words, has)?, (ran.clone(), Some(100)));
-        let none = Built(&[("two", &others)]).ran(words, has)?;
-        assert_eq!(none, (String::new(), Some(1)));
+        let all = Built(&built).ran(words, has)?;
+        assert_eq!(all, (ran.clone(), Some(100), String::new()));
+        let (none, code, _) = Built(&[("two", &others)]).ran(words, has)?;
+        assert_eq!((none, code), (String::new(), Some(1)));
+        // A macro names a test behind the name of its function.
+        let made = ["it_stands", "shims::a_link_stands::case_1"].map(str::to_owned);
+        let (some, code, told) = Built(&[("one", &made)]).ran(words, has)?;
+        assert!(some.ends_with("-- 1: it_stands\n"), "{some}");
+        assert_eq!(code, Some(100));
+        assert!(
+            told.contains("1 of the 2 tests that this run keeps to are not built"),
+            "{told}"
+        );
     }
     Ok(())
 }
@@ -242,7 +258,7 @@ fn thousands_of_picked_tests_go_to_another_machine() -> Outcome {
     let named = |number: usize| format!("{:a<54}{number:06}", "crowded::room::");
     let names: Vec<String> = (0..3_000).map(named).collect();
     let words = bench.kept_to(&names)?;
-    let (ran, _) = Built(&[("one", &names)]).ran(&words, true)?;
+    let (ran, ..) = Built(&[("one", &names)]).ran(&words, true)?;
     let all = format!("{BEGINS} --workspace -- 3000: {}\n", names.join(" "));
     assert_eq!(ran, all);
 

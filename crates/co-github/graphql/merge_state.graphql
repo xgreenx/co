@@ -2,7 +2,8 @@
 # conflicts, BEHIND its base, BLOCKED by a rule), its review decision, which says when the rule is an approval,
 # whether GitHub can rebase it onto its base, whether it is still open (OPEN, MERGED or CLOSED), its base branch
 # and the open PRs which that branch heads, the repo's default branch and the merge methods it allows, whether it is
-# set to merge by itself, and when and as which commit it merged. `co needs` and the owner watch ask this for many PRs in one query, one aliased `repository`
+# set to merge by itself, when and as which commit it merged, and its reviews, whose last by each of the repo's people says who asks for
+# changes. `co needs` and the owner watch ask this for many PRs in one query, one aliased `repository`
 # per PR.
 fragment MergeState on PullRequest {
   mergeStateStatus
@@ -14,5 +15,8 @@ fragment MergeState on PullRequest {
   autoMergeRequest { enabledAt }
   mergedAt
   mergeCommit { oid }
+  opinions: reviews(last: 100) {
+    nodes { fullDatabaseId state author { login __typename } authorAssociation submittedAt body }
+  }
   baseRepository { defaultBranchRef { name } rebaseMergeAllowed mergeCommitAllowed squashMergeAllowed }
 }

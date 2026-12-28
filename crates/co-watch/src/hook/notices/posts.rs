@@ -16,7 +16,6 @@ use crate::{
 };
 use co_core::PullRequestRef;
 use co_github::{
-    Activity,
     GitHub,
     GitHubError,
 };
@@ -123,7 +122,7 @@ impl<G: GitHub> Teller<G> {
     }
 
     /// Each comment on the PR's conversation still waiting on the company, oldest first: one of the repo's own people
-    /// wrote it, no bot, after the company's last comment and push. One the company answered stays untold after a
+    /// wrote or edited it, no bot, after the company's last comment and push. One the company answered stays untold after a
     /// restart empties what was told.
     pub(crate) fn commented(
         &self,
@@ -133,16 +132,14 @@ impl<G: GitHub> Teller<G> {
             tracing::debug!(url = %pr, "co watch.github: GitHub read no activity of it");
             return Ok(Vec::new());
         };
-        let conversation = Activity {
-            notes: self.github.conversation(pr)?,
-            ..activity
-        };
+        let conversation = activity.in_conversation(self.github.conversation(pr)?);
         Ok(conversation
             .waiting()
             .into_iter()
             .map(|note| Told::Commented {
                 author: note.author.clone(),
                 link: note.url.clone(),
+                edited: note.edited,
             })
             .collect())
     }

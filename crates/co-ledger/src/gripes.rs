@@ -19,6 +19,7 @@ use co_core::{
     RowId,
 };
 use co_store::{
+    RowState,
     log::LogRow,
     order::Subtask,
     store::StoreError,
@@ -160,10 +161,11 @@ impl Mend {
     ) -> Result<Mend, StoreError> {
         let plan = tasks.plan(subtask.task.as_str())?;
         let row = plan.rows().into_iter().find(|row| row.id() == subtask.row);
-        Ok(match row {
-            Some(row) if row.done() => Mend::Done,
-            Some(row) if !row.closed() => Mend::Waits,
-            _ => Mend::Dropped,
+        let ended = row.as_ref().map(RowState::ended);
+        Ok(match ended {
+            Some(None) => Mend::Waits,
+            Some(Some(RowState::Done)) => Mend::Done,
+            Some(Some(_)) | None => Mend::Dropped,
         })
     }
 }

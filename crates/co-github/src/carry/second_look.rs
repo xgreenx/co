@@ -9,6 +9,9 @@ use co_core::{
     Build,
     ConfigError,
     Globs,
+    PathRule,
+    Repo,
+    Routing,
 };
 use serde::Deserialize;
 
@@ -30,9 +33,31 @@ impl ReadBy {
     }
 }
 
+/// Files and the positions that always read a change of them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AlwaysReadBy {
+    /// The files, in each repository.
+    pub files: Globs,
+    /// The path rules of `routing.toml` whose importance the entry names, each with the files of its repository.
+    pub paths: Vec<PathRule>,
+    /// The positions, by the keys of their roles.
+    pub roles: Vec<String>,
+}
+
+impl AlwaysReadBy {
+    /// Whether `role` always reads `file` of `repo`.
+    fn calls(&self, role: &str, repo: &Repo, file: &str) -> bool {
+        let ruled = || {
+            let mut rules = self.paths.iter();
+            rules.any(|rule| rule.matches(repo.as_str(), file))
+        };
+        self.roles.iter().any(|named| named == role)
+            && (self.files.holds(file) || ruled())
+    }
+}
+
 /// Who reads a request again after a push that changes it.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields, default)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SecondLook {
     /// Whether every reviewer does, whatever the files that their approves name.
     pub enforce_reviews: bool,
@@ -42,7 +67,68 @@ pub struct SecondLook {
     /// `all_read`. Of several entries that hold a file each counts.
     pub only_read_by: Vec<ReadBy>,
     /// The files whose change these positions read all the same, whatever `only_read_by` says.
-    pub always_read_by: Vec<ReadBy>,
+    pub always_read_by: Vec<AlwaysReadBy>,
+}
+
+/// The file as it is written.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, default)]
+struct SecondLookFile {
+    enforce_reviews: bool,
+    all_read: Globs,
+    only_read_by: Vec<ReadBy>,
+    always_read_by: Vec<AlwaysRow>,
+}
+
+impl Default for SecondLookFile {
+    fn default() -> SecondLookFile {
+        SecondLookFile {
+            enforce_reviews: SecondLook::default().enforce_reviews,
+            all_read: Globs::default(),
+            only_read_by: Vec::new(),
+            always_read_by: Vec::new(),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AlwaysRow {
+    #[serde(default)]
+    files: Globs,
+    #[serde(default)]
+    importance: Vec<String>,
+    roles: Vec<String>,
+}
+
+impl AlwaysRow {
+    /// The entry with the rules of `routing` that it names. Refused where it names no file and no importance, or an
+    /// importance that `routing` does not have.
+    fn ruled(self, routing: Option<&Routing>) -> Result<AlwaysReadBy, ConfigError> {
+        if self.files.globs.is_empty() && self.importance.is_empty() {
+            return Err(ConfigError::Empty {
+                place: format!(
+                    "{}: an entry of always_read_by without files and importance",
+                    SecondLook::FILE
+                ),
+            });
+        }
+        let known = routing
+            .into_iter()
+            .flat_map(|routing| routing.importance.keys());
+        ConfigError::unless_known(
+            "importance of second-look.toml",
+            &self.importance,
+            known,
+        )?;
+        let rules = routing.into_iter().flat_map(|routing| &routing.paths);
+        let paths = rules.filter(|rule| self.importance.contains(&rule.importance));
+        Ok(AlwaysReadBy {
+            paths: paths.cloned().collect(),
+            files: self.files,
+            roles: self.roles,
+        })
+    }
 }
 
 /// Every reviewer reads it again.
@@ -61,11 +147,28 @@ impl SecondLook {
     /// The file's name.
     pub const FILE: &str = "second-look.toml";
 
-    /// What `build` says; its default without the file. Refused where it names a position whose verdict nobody gives.
+    /// What `build` says; its default without the file. Refused where it names a position whose verdict nobody gives, or
+    /// an importance that `routing.toml` does not have.
     pub fn of(build: &Build) -> Result<SecondLook, ConfigError> {
-        let look: SecondLook = build.read_if_there(SecondLook::FILE)?.unwrap_or_default();
-        let entries = look.only_read_by.iter().chain(&look.always_read_by);
-        let mut named = entries.flat_map(|entry| &entry.roles).peekable();
+        let file: SecondLookFile =
+            build.read_if_there(SecondLook::FILE)?.unwrap_or_default();
+        let by_importance = file
+            .always_read_by
+            .iter()
+            .any(|entry| !entry.importance.is_empty());
+        let routing = by_importance.then(|| Routing::load(build)).transpose()?;
+        let always = file.always_read_by.into_iter();
+        let look = SecondLook {
+            enforce_reviews: file.enforce_reviews,
+            all_read: file.all_read,
+            only_read_by: file.only_read_by,
+            always_read_by: always
+                .map(|entry| entry.ruled(routing.as_ref()))
+                .collect::<Result<_, _>>()?,
+        };
+        let only = look.only_read_by.iter().map(|entry| &entry.roles);
+        let always = look.always_read_by.iter().map(|entry| &entry.roles);
+        let mut named = only.chain(always).flatten().peekable();
         if named.peek().is_none() {
             return Ok(look);
         }
@@ -79,11 +182,11 @@ impl SecondLook {
         }
     }
 
-    /// `step` as the position `role` reads it: with the files that only others read apart.
-    pub(crate) fn read_by(&self, role: &str, step: Step) -> Step {
+    /// `step` of a request in `repo` as the position `role` reads it: with the files that only others read apart.
+    pub(crate) fn read_by(&self, role: &str, repo: &Repo, step: Step) -> Step {
         let always = |file: &str| {
             let mut entries = self.always_read_by.iter();
-            entries.any(|entry| entry.names(role) && entry.files.holds(file))
+            entries.any(|entry| entry.calls(role, repo, file))
         };
         let others = |file: &String| {
             let holding = || {

@@ -1,6 +1,12 @@
 //! The rows of two repositories that do one thing together: what a plan may say of them, and both ends of each.
 
-use co_core::TaskId;
+use std::fs;
+
+use co_core::{
+    TakeSaid,
+    Taken,
+    TaskId,
+};
 use co_fixtures::tasks::REPO;
 use co_review::plan::HandFile;
 use co_store::task::Tasks as _;
@@ -194,6 +200,34 @@ fn a_bond_that_cannot_be_is_refused_and_nothing_is_written() -> Outcome {
         assert!(refusal.contains("- Marks"), "{refusal}");
     }
     assert_eq!(desk.held("plan.md")?, held);
+    Ok(())
+}
+
+/// Break: read where a row works from its files cell, and a row whose cell was edited after its take is of the repository
+/// that nobody works in.
+#[test]
+fn a_taken_row_is_bound_where_its_take_says() -> Outcome {
+    let desk = Desk::open()?.with_second_repo()?;
+    let took = Taken {
+        role: "developer".to_owned(),
+        member: "local_developer".to_owned(),
+        name: "dry-developer".to_owned(),
+        row: "Stream".to_owned(),
+        repos: vec![SECOND_REPO.to_owned()],
+        word: None,
+        said: TakeSaid::default(),
+    };
+    desk.write_as("developer", took)?;
+    let stream = ("Stream", REPO, "–", "open");
+    let marks = ("Marks", REPO, "Stream: the marks", "open");
+    let owner = "dry-developer (took; was free (developer))";
+    let taken = |rows: &[Line<'_>]| plan(rows).replacen("free (developer)", owner, 1);
+    fs::write(desk.path("plan.md"), taken(&[stream]))?;
+    let text = taken(&[stream, marks]);
+    desk.co("team-lead")
+        .plan(&desk.rewrite(HandFile::Plan, &text, None))?;
+    let stream = format!("shares the marks with {}/Stream", desk.id());
+    assert_eq!(desk.bonds(desk.id(), "Marks")?, [stream]);
     Ok(())
 }
 

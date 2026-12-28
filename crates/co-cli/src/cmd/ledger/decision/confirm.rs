@@ -21,10 +21,7 @@ use co_ledger::{
 };
 use co_store::{
     called::called,
-    roster::{
-        Directory,
-        Roster,
-    },
+    roster::Directory,
     task::Tasks as _,
 };
 use thiserror::Error;
@@ -96,12 +93,8 @@ impl Word<'_> {
         let by = me.map_or(office.session.id.as_str(), |me| directory.label(me));
         let lead = match self.task {
             Some(task) => {
-                let roster = Roster::of(&**office.store)?;
-                office
-                    .store
-                    .load(task)?
-                    .lead(&roster.fired)
-                    .map(str::to_owned)
+                let gone = office.gone()?;
+                office.store.load(task)?.lead(&gone).map(str::to_owned)
             }
             None => None,
         };

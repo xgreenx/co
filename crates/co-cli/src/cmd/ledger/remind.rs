@@ -108,7 +108,8 @@ impl RemindCommand {
     pub fn run(self, office: &Pen<'_>) -> Result<Reminded, Refusal> {
         office.store.write(|write| {
             let open = Reminders::of(write)?;
-            let roster = Roster::of(write)?;
+            let limits = office.build.limits().map_err(Refusal::of)?;
+            let gone = Roster::of(write)?.gone(&limits);
             let caller = Caller::of(office)?;
             let member = caller.as_ref();
             let Change {
@@ -135,7 +136,7 @@ impl RemindCommand {
                     let lead = match &reminder.look {
                         Some(look) => {
                             let task = write.load(look.row.task.as_str())?;
-                            task.standing_lead(&roster).unwrap_or(MANAGER).to_owned()
+                            task.lead(&gone).unwrap_or(MANAGER).to_owned()
                         }
                         None => MANAGER.to_owned(),
                     };

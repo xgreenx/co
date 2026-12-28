@@ -29,6 +29,8 @@ use co_core::{
     daemon::Route,
 };
 use co_github::{
+    AsTold,
+    Carried,
     GitHubError,
     MainRow,
     OpenPull,
@@ -512,18 +514,14 @@ impl<'l> Look<'l> {
         self.roster.goes_on(self.index.open(), pr)
     }
 
-    /// Whether the author of the draft `pr` approved it at the commit of `tip`.
-    fn finished(&self, pr: &PullRequestRef, tip: &Tip) -> bool {
+    /// Whether the author's own review of the draft `pr` approves the commit of `tip`. One of an earlier commit counts where
+    /// `carried` takes it on; at a commit that no look has seen yet, one of that commit alone does.
+    fn finished(&self, pr: &PullRequestRef, tip: &Tip, carried: &Carried) -> bool {
+        let head = Some(&tip.head);
         self.index.open().any(|task| {
-            let mut own = task.verdicts().filter(|given| {
-                given.body.subject.of(task).link() == Some(pr)
-                    && Some(task.member_id(given.session)) == task.self_reviewer(pr)
-            });
-            let last = own.next_back();
-            last.is_some_and(|given| {
-                given.body.sha.as_ref() == Some(&tip.head)
-                    && given.body.decision == Decision::Approve
-            })
+            let mut carry = AsTold(carried);
+            let Ok(own) = task.turns(&mut carry).own(pr, head);
+            own.is_some_and(|own| own.decision == Decision::Approve)
         })
     }
 

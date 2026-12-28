@@ -244,6 +244,21 @@ pub enum End {
     Silent(SignedDuration),
 }
 
+impl End {
+    /// Whether it ran and failed: one that said nothing for too long, or went on past its time, too.
+    pub fn failed(&self) -> bool {
+        match self {
+            End::Failed(_) | End::Over(_) | End::Silent(_) => true,
+            End::Passed
+            | End::Moved
+            | End::Unstarted(_)
+            | End::Refused
+            | End::Answered(_)
+            | End::Released => false,
+        }
+    }
+}
+
 impl fmt::Display for End {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

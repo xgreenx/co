@@ -4,6 +4,7 @@ use co_core::{
     Clock as _,
     PullRequestRef,
     SystemClock,
+    daemon::Serves as _,
 };
 use co_fixtures::github::{
     Answer,
@@ -14,8 +15,11 @@ use co_fixtures::github::{
 };
 use co_github::{
     Answers,
+    Carry,
     Ci,
     Gh,
+    KeptCarry,
+    Known,
 };
 use co_messages::messages::room::{
     Part,
@@ -24,7 +28,10 @@ use co_messages::messages::room::{
 use co_watch::{
     event::GitHubEvent,
     headchecks::HeadChecks,
-    hook::Kind,
+    hook::{
+        Kind,
+        Misses,
+    },
 };
 use jiff::{
     SignedDuration,
@@ -32,8 +39,12 @@ use jiff::{
 };
 use std::{
     slice,
-    sync::Arc,
+    sync::{
+        Arc,
+        mpsc,
+    },
 };
+use tempfile::TempDir;
 
 const PR: &str = "https://github.com/acme-labs/engine/pull/41";
 const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -45,7 +56,7 @@ const ENDED: &str = include_str!("headchecks/ended.json");
 /// The checks of [`PR`], and the `gh` that answers for GitHub.
 struct Asked {
     script: ScriptedGh,
-    checks: HeadChecks<Gh>,
+    checks: Arc<HeadChecks<Gh>>,
     room: Arc<Room>,
 }
 
@@ -57,7 +68,7 @@ impl Asked {
         let checks = HeadChecks::of(Arc::new(script.gh()), Arc::clone(&room));
         Asked {
             script,
-            checks,
+            checks: Arc::new(checks),
             room,
         }
     }
@@ -92,6 +103,15 @@ impl Asked {
                 .ok()?;
             Some(read[&pr].running.clone())
         })
+    }
+
+    /// How many calls reached GitHub once the checks were asked for `minutes` after the start.
+    fn reads_at(&self, minutes: i64) -> usize {
+        let pr = PR.parse().expect("a PR link");
+        let at = Timestamp::UNIX_EPOCH + SignedDuration::from_mins(minutes);
+        let read = self.checks.read(slice::from_ref(&pr), at);
+        read.and_then(Answers::whole).expect("the checks");
+        self.reads()
     }
 
     /// How many calls reached GitHub.
@@ -194,6 +214,74 @@ fn a_head_without_a_workflow_is_read_again_once_its_wait_ends() {
         );
         assert_eq!(asked.reads(), reads, "after {later} s");
     }
+}
+
+/// [`ENDED`] with a check run in place of its commit status.
+fn runs_that_ended() -> String {
+    let run = r#""id": "preview-1", "name": "preview", "conclusion": "SUCCESS", "completedAt": "2026-12-02T07:32:00Z""#;
+    ENDED
+        .replace("StatusContext", "CheckRun")
+        .replace(r#""context": "preview""#, run)
+        .replace("createdAt", "startedAt")
+}
+
+/// Checks that ended stand for an hour where the events of the repository's checks come: the next change is announced.
+/// Breaks: read them every five minutes there too; or let them stand so long where no event came or none of a check, while
+/// one runs, while a workflow has yet to list its own, or beside a commit status.
+#[test]
+fn checks_that_ended_are_read_again_after_an_hour_where_events_come() {
+    let runs = runs_that_ended();
+    let suite = r#"{"id": "suite-2", "status": "QUEUED", "createdAt": "2026-12-02T07:33:00Z",
+        "workflowRun": {"event": "push", "workflow": {"id": "workflow-2", "name": "nightly"}}}"#;
+    let rollup = r#""statusCheckRollup": {"#;
+    let waits = runs.replace(
+        rollup,
+        &format!(r#""checkSuites": {{"nodes": [{suite}]}}, {rollup}"#),
+    );
+    let (long, short) = ([1, 1, 2], [1, 2, 3]);
+    for (what, told, heard, reads) in [
+        ("a suite", runs.as_str(), Some(Kind::CheckSuite), long),
+        ("a check", &runs, Some(Kind::CheckRun), long),
+        ("a request alone", &runs, Some(Kind::PullRequest), short),
+        ("a comment alone", &runs, Some(Kind::IssueComment), short),
+        ("no event", &runs, None, short),
+        ("one runs", RUNNING, Some(Kind::CheckSuite), short),
+        ("one waits", &waits, Some(Kind::CheckSuite), short),
+        ("a status", ENDED, Some(Kind::CheckSuite), short),
+    ] {
+        let asked = Asked::of(&[told; 3].map(Answer::ok));
+        if let Some(kind) = heard {
+            asked.hears(kind, false);
+        }
+        assert_eq!([0, 6, 61].map(|at| asked.reads_at(at)), reads, "{what}");
+    }
+}
+
+/// Once deliveries were missed, checks that ended are read every five minutes, until an event of a check comes again.
+/// Breaks: have the route of missed deliveries tell the checks nothing; let the answers kept before it stand on; or take
+/// the events that came before it for word that they still come.
+#[test]
+fn checks_are_read_every_five_minutes_once_an_event_was_missed() {
+    let runs = runs_that_ended();
+    let asked = Asked::of(&[runs.as_str(); 4].map(Answer::ok));
+    let known = TempDir::new().expect("a folder");
+    let carry = KeptCarry::new(
+        Arc::new(FakeGitHub::default()),
+        Known::new(known.path()),
+        Carry::monotonic(),
+    );
+    let (missing, _missed) = mpsc::sync_channel(1);
+    let route = Misses {
+        missing,
+        carry: Arc::new(carry),
+        checks: Arc::clone(&asked.checks),
+    };
+    asked.hears(Kind::CheckSuite, false);
+    assert_eq!([0, 6].map(|at| asked.reads_at(at)), [1, 1]);
+    route.serve(()).expect("it is told");
+    assert_eq!([7, 13].map(|at| asked.reads_at(at)), [2, 3]);
+    asked.hears(Kind::CheckSuite, false);
+    assert_eq!([14, 20].map(|at| asked.reads_at(at)), [4, 4]);
 }
 
 /// Break: fail the read for all, or leave the request that was not read out as one that GitHub does not show.

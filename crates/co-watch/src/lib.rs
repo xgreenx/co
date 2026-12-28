@@ -55,6 +55,7 @@ pub mod next;
 pub mod notesources;
 pub mod offers;
 pub mod oldsettings;
+pub mod onduty;
 pub mod openers;
 pub mod overtime;
 pub mod ownlogin;

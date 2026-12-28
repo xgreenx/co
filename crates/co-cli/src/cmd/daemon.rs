@@ -1168,6 +1168,7 @@ impl Daemon {
         Resolved {
             store: Arc::clone(self.store.reading()),
             staff: Arc::clone(kept),
+            settings: self.settings.clone(),
             room: Arc::clone(room),
             offers: self.offers(room, kept),
         }

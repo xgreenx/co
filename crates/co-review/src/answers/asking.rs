@@ -856,7 +856,9 @@ impl Company<'_, Store> {
             };
         }
         let judge = judge_of(&live.required);
-        let points_judge = task.point_judge(pr, &live.required).unwrap_or(judge);
+        let points_judge = task
+            .point_judge(pr, &live.required, &self.gone()?)
+            .unwrap_or(judge);
         let author = task.prs.get(pr).filter(|_| task.id == asked.task_id);
         let is_author = author.is_none_or(|author| *author == reviewer.member);
         let judge_of_set = |set: &SetName| match *set == SetName::points() {

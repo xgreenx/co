@@ -299,22 +299,26 @@ pub(crate) struct OwedAct {
 
 impl Mailroom {
     /// Whether words alone answer `ask`: its sender asked for them, it carries a question, or it comes from the owner, a
-    /// chat or a meeting. A merge line waits for its merge, and the watcher takes back its own.
-    fn waits_for_words(&self, ask: &Sent) -> bool {
+    /// chat or a meeting.
+    pub(crate) fn asks_for_words(&self, ask: &Sent) -> bool {
         ask.wants_words()
-            || ask.sender == WATCHER
             || ask.word().is_some()
             || ask.is_from_chat()
             || ask.meeting.is_some()
             || self.question_of(ask.id).is_some()
-            || self.ends_merge_line(ask.id)
+    }
+
+    /// Whether no write of its reader's ends `ask`: words answer it, a merge line waits for its merge, and the watcher takes
+    /// back its own.
+    fn waits(&self, ask: &Sent) -> bool {
+        self.asks_for_words(ask) || ask.sender == WATCHER || self.ends_merge_line(ask.id)
     }
 
     /// Each ask in its member's hands that names a request or a row, and that a write takes.
     pub(crate) fn owed_acts(&self) -> Vec<OwedAct> {
         let owed = |(member, ask, since): (&str, &Sent, At)| {
             let names = Named::in_text(&ask.text);
-            (!names.is_empty() && !self.waits_for_words(ask)).then(|| OwedAct {
+            (!names.is_empty() && !self.waits(ask)).then(|| OwedAct {
                 id: ask.id,
                 member: member.to_owned(),
                 sender: ask.sender.clone(),
