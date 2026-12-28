@@ -41,7 +41,8 @@ impl Joined {
 
 impl<'m> CatchUp<'m> {
     /// The push of `commit` to `branch` where all that the clone does not know to be there, or on `main`, are merges of
-    /// `main` that git makes the same by itself. None for any other push, and where git does not say.
+    /// `main` that git makes the same by itself. None for any other push, and where git does not say. What comes from another
+    /// branch brings commits that are no merges.
     pub(crate) fn of(
         (git, call, clone): (GitShim<'_>, &GitCall, &Path),
         (branch, commit): (&str, &Sha),
@@ -64,14 +65,6 @@ impl<'m> CatchUp<'m> {
         let Some(joined) = joined.filter(|joined| !joined.is_empty()) else {
             return Ok(None);
         };
-        // What of the second parents main lacks came from elsewhere.
-        let mut foreign = vec!["rev-list", "--max-count=1"];
-        foreign.extend(joined.iter().map(|merge| merge.theirs.as_str()));
-        foreign.extend(["--not", &base]);
-        let foreign = git.ask(call, &foreign)?;
-        if !foreign.succeeded() || !foreign.stdout.is_empty() {
-            return Ok(None);
-        }
         let pairs: Vec<(&Sha, &Sha)> = joined
             .iter()
             .map(|merge| (&merge.ours, &merge.theirs))
