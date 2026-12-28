@@ -1,7 +1,10 @@
 //! What PATH holds for a build that co starts: the real cargo and forge, past the stand-ins of a member's session.
 
 use std::{
-    env,
+    env::{
+        self,
+        JoinPathsError,
+    },
     ffi::OsStr,
     path::{
         Path,
@@ -20,6 +23,13 @@ const BUILDS: [&str; 3] = ["cargo", "forge", "docker"];
 /// The folders where rustup and Foundry put their programs, below the home. A session's PATH holds neither.
 pub const PROGRAMS: [&str; 2] = [".cargo/bin", ".foundry/bin"];
 
+/// The folders of macOS's own programs.
+const SYSTEM: [&str; 4] = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
+
+/// What a run of a commit gets of its caller's variables, a name of a kind by its start with the `_`. None of them names a
+/// program, or a folder or settings of one.
+const PLAIN: [&str; 6] = ["USER", "LOGNAME", "LANG", "LC_", "TERM", "TZ"];
+
 /// An environment for a build or a container co starts.
 pub trait PastBuilds {
     /// This environment with PATH past the folders of the shims of cargo, forge and docker; the shims of gh and git stay.
@@ -32,6 +42,10 @@ pub trait PastBuilds {
     /// This environment with `bin`, the programs of a compiler, before the others on PATH, the folder of Foundry's behind
     /// them, and rustup's nowhere there.
     fn with_compiler(self, bin: &Path) -> Env;
+
+    /// The environment of a run of a commit in `home`: of this one the plain variables alone, and `folders` and those of
+    /// macOS on PATH.
+    fn of_commit(self, home: &Path, folders: &[PathBuf]) -> Result<Env, JoinPathsError>;
 }
 
 impl PastBuilds for Env {
@@ -83,5 +97,34 @@ impl PastBuilds for Env {
             self.0.insert("PATH".into(), path);
         }
         self
+    }
+
+    fn of_commit(
+        mut self,
+        home: &Path,
+        folders: &[PathBuf],
+    ) -> Result<Env, JoinPathsError> {
+        self.0.retain(|name, _| name.is_among(&PLAIN));
+        self.0.insert("HOME".into(), home.into());
+        let folders = folders.iter().map(PathBuf::as_path);
+        let path = env::join_paths(folders.chain(SYSTEM.map(Path::new)))?;
+        self.0.insert("PATH".into(), path);
+        Ok(self)
+    }
+}
+
+/// The name of a variable.
+pub(crate) trait VariableName {
+    /// Whether it is one of `names`, or of a kind that one of them names by its start with the `_`.
+    fn is_among(&self, names: &[&str]) -> bool;
+}
+
+impl VariableName for OsStr {
+    fn is_among(&self, names: &[&str]) -> bool {
+        self.to_str().is_some_and(|name| {
+            let is =
+                |one: &&str| name == *one || one.ends_with('_') && name.starts_with(one);
+            names.iter().any(is)
+        })
     }
 }

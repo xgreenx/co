@@ -75,6 +75,7 @@ use co_run::{
     Away,
     Begun,
     Ci,
+    Copies,
     End,
     Entry,
     Files,
@@ -89,6 +90,7 @@ use co_run::{
     Machine,
     OfPush,
     Out,
+    PROGRAMS,
     Parts,
     PickedTests,
     Place,
@@ -150,6 +152,7 @@ use crate::{
     Command as CliCommand,
     Company,
     Context,
+    cmd::hook::shelltoml::ShellToml,
 };
 
 mod affected;
@@ -731,6 +734,7 @@ impl<'c, 'e> Queue<'c, 'e> {
             })));
         }
         if let Some(copies) = repo.and_then(|repo| lanes.copies(repo, lane, &self.runs)) {
+            let copies = self.standing_alone(copies)?;
             // Tests of co itself read code with its clippy. A program that was built without one carries none.
             let clippy = Some(Carried::OURS.packed).filter(|packed| {
                 !packed.is_empty()
@@ -744,6 +748,28 @@ impl<'c, 'e> Queue<'c, 'e> {
         Ok(self
             .script(repo, lane, lanes)?
             .map_or(Starts::Folder, Starts::Script))
+    }
+
+    /// `copies`, where a run of a commit takes its programs from the folders of rustup and Foundry that the company's lock
+    /// keeps whole, and nothing of its caller that names others; as they are without a lock.
+    fn standing_alone(&self, copies: Copies) -> Result<Copies, Refusal> {
+        let shell = ShellToml::of(self.company.build()).map_err(Refusal::of)?;
+        let Some(lock) = shell.lock else {
+            return Ok(copies);
+        };
+        let (_, kind) = self.company.served()?;
+        let home = kind
+            .home()
+            .and_then(|home| home.path().canonicalize())
+            .map_err(|error| Refusal::new(format!("the home of a run: {error}")))?;
+        let mut programs = Vec::new();
+        for folder in PROGRAMS.map(|below| home.join(below)) {
+            let whole = lock.keeps_whole(&folder, &home);
+            if whole.map_err(|error| Refusal::new(error.to_string()))? {
+                programs.push(folder);
+            }
+        }
+        Ok(copies.standing_alone(home, programs))
     }
 
     /// Makes the call to the other machine for the process at the other end of standard input, and ends with the code of
