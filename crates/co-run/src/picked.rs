@@ -3,6 +3,7 @@
 use std::{
     collections::BTreeSet,
     fmt,
+    ops,
 };
 
 use base64::{
@@ -17,6 +18,8 @@ use sha2::{
     Digest as _,
     Sha256,
 };
+
+use crate::trials::Trial;
 
 /// How many bytes of a name's SHA-256 stand for it on the way to another machine. Two names with the same ones cost a test
 /// more, never one less.
@@ -33,18 +36,50 @@ pub struct PickedTests {
     names: BTreeSet<String>,
     /// How many there are in the repository.
     all: usize,
+    /// The trials of the change that these tests run for, one after the other; none where they run for the files alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) trials: Vec<Trial>,
+    /// Whether they passed on the change without a trial already.
+    #[serde(default, skip_serializing_if = "ops::Not::not")]
+    pub(crate) stands: bool,
 }
 
 impl PickedTests {
     /// Those of `names` of `all` tests; none where they are too many to be sent.
     pub fn of(names: BTreeSet<String>, all: usize) -> Option<PickedTests> {
-        (names.len() <= MOST).then_some(PickedTests { names, all })
+        (names.len() <= MOST).then_some(PickedTests {
+            names,
+            all,
+            trials: Vec::new(),
+            stands: false,
+        })
+    }
+
+    /// Those that a test can notice of `trials`, of `all` tests; none where they are too many to be sent.
+    pub fn trying(trials: Vec<Trial>, all: usize) -> Option<PickedTests> {
+        let names = trials.iter().flat_map(|trial| trial.tests.iter().cloned());
+        let picked = PickedTests::of(names.collect(), all)?;
+        Some(PickedTests { trials, ..picked })
+    }
+
+    /// The names of the tests.
+    pub fn names(&self) -> &BTreeSet<String> {
+        &self.names
+    }
+
+    /// How many tests the repository has.
+    pub fn all(&self) -> usize {
+        self.all
     }
 
     /// The digests of the names, one behind the other, as one word.
     pub(crate) fn digests(&self) -> String {
-        let mut digests = Vec::with_capacity(self.names.len() * DIGEST);
-        for name in &self.names {
+        PickedTests::digests_of(&self.names)
+    }
+
+    pub(crate) fn digests_of(names: &BTreeSet<String>) -> String {
+        let mut digests = Vec::with_capacity(names.len() * DIGEST);
+        for name in names {
             digests.extend(Sha256::digest(name).into_iter().take(DIGEST));
         }
         BASE64_STANDARD.encode(digests)
@@ -59,6 +94,11 @@ impl PickedTests {
 
 impl fmt::Display for PickedTests {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} of {} tests", self.names.len(), self.all)
+        write!(f, "{} of {} tests", self.names.len(), self.all)?;
+        match self.trials.len() {
+            0 => Ok(()),
+            1 => f.write_str(", then 1 trial"),
+            trials => write!(f, ", then {trials} trials"),
+        }
     }
 }

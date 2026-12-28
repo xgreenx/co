@@ -85,6 +85,7 @@ use co_run::{
     OfPush,
     Out,
     Parts,
+    PickedTests,
     Place,
     Places,
     Quiet,
@@ -151,15 +152,19 @@ pub mod order;
 pub(crate) mod push;
 pub mod start;
 pub(crate) mod stopped;
+mod trials;
 
 use hand::HandArgs;
 use names::NameSearch;
 use order::OrderArgs;
 use stopped::Stopped;
+use trials::Patches;
 
 /// Why a run waits for GitHub's macOS machines alone.
 const SANDBOXED: &str =
     "a test of it starts a sandbox, which macOS refuses inside a member's";
+/// Why a run of trials waits for the other machine alone.
+const TRIES: &str = "it tests the change without each of its rules";
 /// How long GitHub's machines have for a run. Three jobs wait 15 minutes each for a machine.
 const HOSTED: SignedDuration = SignedDuration::from_mins(75);
 /// How long its Linux machines have for a whole run, before the other machine takes it.
@@ -235,6 +240,11 @@ pub struct AddArgs {
     /// differs from that commit can affect, until the first one fails; where there are none, nothing starts.
     #[arg(long, conflicts_with = "all")]
     trial: bool,
+    /// A folder with a patch for each rule of the commit that is checked out, `<what the rule does>.patch`, which takes it
+    /// out: one run tests the commit as it is, then without each rule, and answers with a table of which test fell. It
+    /// runs what each patch can affect, on the other machine alone.
+    #[arg(long, value_name = "FOLDER", conflicts_with_all = ["all", "trial", "mac", "public"])]
+    trials: Option<PathBuf>,
     /// The command, after `--`: its program and words, read by no shell.
     #[arg(last = true, required = true)]
     command: Vec<String>,
@@ -544,6 +554,10 @@ impl<'c, 'e> Queue<'c, 'e> {
     /// The jobs of GitHub that may answer `what`; none where only a Mac answers it, or it goes alone: its result is then this
     /// machine's time.
     fn answers<'w>(what: &'w What, lanes: &'w Lanes) -> Option<(&'w Repo, &'w Ci)> {
+        // No check of GitHub's takes a rule out.
+        if what.picked.as_ref().is_some_and(PickedTests::tries) {
+            return None;
+        }
         // Linux has no test that a Mac of GitHub's runs, whatever else the words pick there.
         if what.alone
             || what.mac.is_some()
@@ -887,9 +901,15 @@ impl AddArgs {
             public: false,
             all: None,
             trial: false,
+            trials: None,
             command,
             push: None,
         }
+    }
+
+    /// Whether it tests the change without one of its rules, or without each.
+    fn tries(&self) -> bool {
+        self.trial || self.trials.is_some()
     }
 
     /// Adds the run, unless a push does what it asks for.
@@ -898,7 +918,7 @@ impl AddArgs {
         lanes.admits(&self.command)?;
         let ground = self.ground(queue, &lanes)?;
         queue.leaves_to_push(&self, &ground.files, &lanes)?;
-        let anew = self.all.is_some() || self.trial || self.mac.is_some();
+        let anew = self.all.is_some() || self.tries() || self.mac.is_some();
         if !anew
             && let Some(run) = queue.push_ran(&self.command, &ground.files, &lanes)?
         {
@@ -959,13 +979,20 @@ impl AddArgs {
             }
             why => self.server.or(why),
         };
+        let tries = self.trials.as_ref();
+        let server = server.or_else(|| tries.map(|_| TRIES.to_owned()));
         let lane = files.lane(&self.command);
         let asks = Asks {
             command: &self.command,
             all: self.all.as_deref(),
             trial: self.trial,
+            since: None,
         };
-        let (picked, tests) = match Choice::of(&asks, &files, queue.company)? {
+        let choice = match &self.trials {
+            Some(folder) => Patches(folder).choice(&self.command, &files, queue.company),
+            None => Choice::of(&asks, &files, queue.company),
+        };
+        let (picked, tests) = match choice? {
             Choice::Unasked => (None, String::new()),
             Choice::All(said) => (None, said),
             Choice::Some(picked, said) => (Some(picked), said),

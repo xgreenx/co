@@ -36,6 +36,7 @@ mod duties;
 mod git;
 mod guardruns;
 mod guards;
+mod headtests;
 mod heard;
 mod hearing;
 mod held_but;

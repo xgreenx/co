@@ -594,6 +594,42 @@ fn what_a_clone_lacks_is_fetched_beside_it() -> Outcome {
 
     assert_eq!(read("acme/other")?.checkout(), &c.checkout());
 
+    let folder = c.suite.root().join("no-clone");
+    fs::create_dir(&folder)?;
+    let other = "acme/other".parse()?;
+    let anywhere = |folder: &Path, kept: Option<&Path>, commit: &co_core::Sha| {
+        let kept = kept.map(Checkout::at);
+        AtHand::anywhere(
+            Checkout::at(folder),
+            kept,
+            &source,
+            &other,
+            &[commit, &base],
+        )
+    };
+    let brings = |folder: &Path, kept: Option<&Path>| -> Outcome<String> {
+        let read = anywhere(folder, kept, &next)?;
+        let changed = read.checkout().tree_diff(c.base.as_str(), next.as_str())?;
+        assert!(String::from_utf8(changed)?.contains("+three\n"));
+        Ok(read.checkout().path().run(&["count-objects", "-v"]))
+    };
+    let whole = brings(&folder, None)?;
+    assert_eq!(
+        brings(&c.path(), None)?,
+        whole,
+        "a clone of another repository"
+    );
+    let beside = brings(&folder, Some(&c.path()))?;
+    assert!(beside.contains("\nin-pack: 3\n"), "{beside}");
+    assert!(
+        fs::read_dir(&folder)?.next().is_none(),
+        "nothing is written there"
+    );
+    assert_eq!(c.path().run(&["remote"]), "origin");
+    let holds = anywhere(&c.path(), None, &commit_id(&c.head))?;
+    assert_eq!(holds.checkout(), &c.checkout());
+    assert!(anywhere(&folder, None, &commit_id(&"f".repeat(40))).is_err());
+
     // A copy that names no origin says for itself which repository it is of.
     c.path().run(&["remote", "remove", "origin"]);
     let tool = "acme/tool".parse()?;
@@ -604,9 +640,9 @@ fn what_a_clone_lacks_is_fetched_beside_it() -> Outcome {
     Ok(())
 }
 
-/// A head the clone lacks is refused with the fetch that brings both heads and the base tip.
+/// Break: tell of a clone, which may be a folder that is gone by then.
 #[test]
-fn a_since_read_of_a_commit_the_clone_lacks_names_the_fetch() -> Outcome {
+fn a_since_read_of_a_commit_that_is_lacking_names_it() -> Outcome {
     let c = Clone::new()?;
     let missing = "f".repeat(40);
     let read = SinceRead {
@@ -622,13 +658,9 @@ fn a_since_read_of_a_commit_the_clone_lacks_names_the_fetch() -> Outcome {
         .err()
         .map(|e| e.to_string())
         .unwrap_or_default();
-    let clone = c.path().display().to_string();
     assert_eq!(
         said,
-        format!(
-            "{clone} has no commit {missing}: fetch it first: `git -C {clone} fetch origin {missing} {} {}`",
-            c.head, c.base
-        )
+        format!("the commits at hand lack {missing}, which that verdict read")
     );
     Ok(())
 }
