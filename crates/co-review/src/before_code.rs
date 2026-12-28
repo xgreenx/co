@@ -277,12 +277,44 @@ impl PointsTaken {
         }
     }
 
+    /// The answers; refused with the question and each point that has none.
+    pub(crate) fn all(self) -> Result<Vec<PointAnswered>, Refusal> {
+        if self.open.is_empty() {
+            return Ok(self.answered);
+        }
+        // Two rows may build one point: its answer is for both.
+        let ids: BTreeSet<PointId> = self.open.iter().map(OpenPoint::id).collect();
+        let ids: Vec<String> = ids.iter().map(PointId::to_string).collect();
+        let flags: String = ids
+            .iter()
+            .map(|id| format!(" --point \"{id}=<answer>\""))
+            .collect();
+        Err(Refusal::new(format!(
+            "the row begins once {} has an answer.\n{self}\nRun it again with{flags}",
+            ids.join(", ")
+        )))
+    }
+
     /// Why `one` answers nothing.
     fn stray(one: &AnsweredPoint) -> Refusal {
         Refusal::new(format!(
             "no row that you take builds {}: leave out its `--point`.",
             one.point
         ))
+    }
+}
+
+/// The question, and each point without an answer.
+impl fmt::Display for PointsTaken {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.text)?;
+        for point in &self.open {
+            write!(f, "\n- {point}")?;
+        }
+        f.write_str(
+            "\nThe answer to each: `as asked`, `changed: <what>; why: <why>`, or `in <row>: <why>` where another open row \
+             builds it.",
+        )
     }
 }
 

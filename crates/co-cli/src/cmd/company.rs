@@ -650,9 +650,27 @@ impl Post<'_, '_> {
             row,
         })?;
         if let RowOfPr::Taken(taken) = row {
+            self.puts_points(co, task, taken.row.id())?;
             self.taken(co, taken, taken.task.member_id(&co.session.id))?;
         }
         Ok(())
+    }
+
+    /// Asks the owner about each point that `row` of `task`, taken just now, builds otherwise than he said, and says so. The
+    /// row is taken whether or not he could be asked.
+    fn puts_points(
+        &mut self,
+        co: &mut Company<'_>,
+        task: &TaskId,
+        row: &str,
+    ) -> Result<(), Refusal> {
+        match co.put_points(task, row, self.place) {
+            Ok(put) => self.out.print(put),
+            Err(why) => self.out.print(format_args!(
+                "{task}/{row}: the owner was not asked about what it changes ({why}). It rests until `co point {task} {row} \
+                 \"<point>=<answer>\"` asks him.\n"
+            )),
+        }
     }
 
     /// Prints each question of `read` about entries that need a yes before the merge. The link has landed, so what was

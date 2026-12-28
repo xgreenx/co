@@ -1203,6 +1203,13 @@ impl Company<'_> {
                 let why: Vec<&str> = gone.iter().map(Refusal::reason).collect();
                 return Err(Refusal::new(why.join("\n")).into());
             };
+            let points_of = |joined: &[Row]| -> Result<PointsTaken, AskFirst> {
+                let rows = || given.iter().map(|(_, row)| row).chain(joined);
+                Ok(match asked.before_code(Built::of(&task, rows()))? {
+                    Some(asks) => asks.of_take(&task, &plan, rows(), &wanted.points)?,
+                    None => PointsTaken::unasked(&wanted.points)?,
+                })
+            };
             if let Some(board) = board {
                 let rows = || given.iter().map(|(_, row)| row);
                 let before = rows().fold(board.in_work(member), |sum, row| {
@@ -1241,13 +1248,7 @@ impl Company<'_> {
                 free.retain(|row| !joined.iter().any(|one| one.line == row.line));
                 let area = Area::of(first, &task.repos);
                 free.sort_by_cached_key(|row| area.near(&Area::of(row, &task.repos)));
-                let built = Built::of(&task, rows().chain(&joined));
-                let points = match asked.before_code(built)? {
-                    Some(asks) => {
-                        asks.of_take(&task, &plan, rows().chain(&joined), &wanted.points)?
-                    }
-                    None => PointsTaken::unasked(&wanted.points)?,
-                };
+                let points = points_of(&joined)?;
                 let filled = Filled {
                     task: task_id,
                     named: given.iter().map(|(words, row)| (*words, row)).collect(),
@@ -1263,6 +1264,8 @@ impl Company<'_> {
                     points,
                 };
                 (said, answered) = filled.asks()?;
+            } else {
+                answered = points_of(&[])?.all()?;
             }
             let rows = given.iter().map(|(_, row)| row).chain(&joined);
             let owners: HashMap<String, String> = rows

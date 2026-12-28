@@ -3,6 +3,7 @@
 use std::fmt;
 
 use co_core::{
+    AnsweredPoint,
     ChangeName,
     NamesChange,
     PrJoined,
@@ -30,6 +31,10 @@ use co_store::{
 };
 
 use crate::{
+    before_code::{
+        Built,
+        PointsTaken,
+    },
     company::{
         AskFirst,
         Company,
@@ -62,6 +67,8 @@ pub enum RowOfPr {
 pub struct OpenRow {
     id: String,
     beside: Vec<String>,
+    /// How the member builds the points of the owner that it names.
+    points: Vec<AnsweredPoint>,
 }
 
 impl OpenRow {
@@ -210,7 +217,57 @@ impl Company<'_> {
         Ok(OpenRow {
             id: named.to_owned(),
             beside: Vec::new(),
+            points: Vec::new(),
         })
+    }
+
+    /// `rows`, which a link names for the change `pr`, with the answers `given` to the points of the owner that those of them
+    /// build which it takes for this session's member; in place of none, the member's only open row, where `pr` is for no
+    /// row yet. Refused with each point that has no answer, before anything of the link is written.
+    pub fn rows_answered(
+        &self,
+        task_id: &TaskId,
+        pr: Option<&ChangeName>,
+        mut rows: Vec<OpenRow>,
+        given: &[AnsweredPoint],
+    ) -> Result<Vec<OpenRow>, CompanyError> {
+        for one in given {
+            self.clean(&one.answer.to_string())?;
+        }
+        let store = self.store.as_ref();
+        let (task, plan) = (store.load(task_id.as_str())?, store.plan(task_id.as_str())?);
+        let roster = self.staff()?;
+        if rows.is_empty() && pr.is_none_or(|pr| task.rows_of(pr).is_empty()) {
+            let name = task.names.get(task.member_id(&self.session.id));
+            let mut own = plan.unfinished();
+            own.retain(|row| name.is_some_and(|name| row.owned_by(name)));
+            if let [only] = &own[..] {
+                rows.push(OpenRow {
+                    id: only.id().to_owned(),
+                    beside: Vec::new(),
+                    points: Vec::new(),
+                });
+            }
+        }
+        // Only a standing member takes a row, and a design stays that of its row.
+        let takes = roster.by_session(&self.session.id).is_some()
+            && !pr.is_some_and(|pr| task.designs.contains_key(pr));
+        let begun: Vec<Row> = rows
+            .iter()
+            .filter(|_| takes)
+            .filter_map(|row| plan.unfinished_row(&row.id))
+            .filter(Row::begins_with_link)
+            .collect();
+        let points = match self.before_code(&Built::of(&task, begun.iter()))? {
+            Some(asks) => asks.of_take(&task, &plan, begun.iter(), given)?,
+            None => PointsTaken::unasked(given)?,
+        };
+        let answered = points.all()?;
+        for row in &mut rows {
+            let own = answered.iter().filter(|said| said.row == row.id);
+            row.points = own.map(|said| said.answered.clone()).collect();
+        }
+        Ok(rows)
     }
 
     /// `pr`, a merged request of `task_id` for its rows, whose repair this session links: whoever wrote it, and whether its
@@ -531,7 +588,7 @@ impl Company<'_> {
             }
             let plan = write.text(task_id.as_str(), TaskFile::Plan)?;
             let (row, beside) = match &named {
-                Some(OpenRow { id, beside }) => (
+                Some(OpenRow { id, beside, .. }) => (
                     co.linkable_row((&task, &roster), &plan, id)?,
                     beside.clone(),
                 ),
@@ -571,12 +628,9 @@ impl Company<'_> {
             let last = task.last_rows.get(pr).into_iter().flatten();
             let dropped = last.filter(|one| **one != row.id() && !beside.contains(one));
             roster.keeps_rows(&task, &pr.name(), dropped)?;
-            let begins = match row.cell() {
-                Some(OwnerCell::Free(_) | OwnerCell::Wish(_)) => true,
-                Some(OwnerCell::Only(names)) => names.len() == 1,
-                Some(OwnerCell::Took { .. }) | None => false,
-            };
+            let begins = row.begins_with_link();
             let row = row.id().to_owned();
+            let points = named.as_ref().map_or(&[][..], |named| &named.points);
             let begun = match roster.by_session(&co.session.id).filter(|_| begins) {
                 Some(member) => {
                     let listing = write.tasks()?;
@@ -586,7 +640,10 @@ impl Company<'_> {
                         member,
                         limits: &limits,
                         staff: co.sharing(&roster, write.now()),
-                        wanted: &Wanted::from(row.as_str()),
+                        wanted: &Wanted {
+                            points: points.to_vec(),
+                            ..Wanted::from(row.as_str())
+                        },
                         waits: &waits,
                         board: None,
                         asked,
@@ -611,6 +668,22 @@ impl Company<'_> {
             }
             Ok(begun.row(row, rows))
         })
+    }
+}
+
+/// Whether a link takes a row.
+trait Begins {
+    /// Whether nobody began the row, so that the link of a member takes it.
+    fn begins_with_link(&self) -> bool;
+}
+
+impl Begins for Row {
+    fn begins_with_link(&self) -> bool {
+        match self.cell() {
+            Some(OwnerCell::Free(_) | OwnerCell::Wish(_)) => true,
+            Some(OwnerCell::Only(names)) => names.len() == 1,
+            Some(OwnerCell::Took { .. }) | None => false,
+        }
     }
 }
 

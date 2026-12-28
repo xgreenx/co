@@ -54,6 +54,7 @@ use co_core::{
     PrRow,
     PrSettled,
     PrState,
+    PullRequestRef,
     company::OWNER,
     daemon::{
         Request,
@@ -606,6 +607,75 @@ fn of_a_point(owner: &str) -> Result<(Case, TempDir), Box<dyn Error>> {
     Ok((case, company))
 }
 
+impl Case {
+    /// Two developers are standing members, who take rows and review each other.
+    fn hires_developers(&self) -> Result<(), Box<dyn Error>> {
+        let hired = |key: &str| -> Result<String, Box<dyn Error>> {
+            let hired = Change::Hired {
+                at: "2026-12-17T10:00:00+00:00".parse()?,
+                session: format!("local_{key}"),
+                name: format!("dry-{key}"),
+                role: "developer".to_owned(),
+                harness: "claude".to_owned(),
+            };
+            Ok(hired.line()?)
+        };
+        let hired = [hired("developer")?, hired("peer")?];
+        self.folder
+            .store()
+            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(hired.to_vec()))?;
+        Ok(())
+    }
+}
+
+/// Breaks: link a request whose free row builds a point that nobody answered; keep no answer; or leave out the question that
+/// a changed point puts to the owner.
+#[test]
+fn a_link_takes_a_free_row_once_its_points_are_answered() -> Result<(), Box<dyn Error>> {
+    let (case, _company) = of_a_point("free (developer)")?;
+    case.hires_developers()?;
+    let checkout = Checkout::on(BRANCH);
+    let head = checkout.commit("a.txt", "one\n");
+    let author = Author {
+        login: "lin",
+        is_bot: false,
+    };
+    case.gh_by(&head, &"b".repeat(40), &author);
+    let link = |more: &[&str]| {
+        let words =
+            [&["pr", "link", &case.task, NEW, "--row", "Lock"][..], more].concat();
+        case.co("developer", &words, &checkout.path())
+    };
+
+    let refused = link(&[]);
+    assert_ne!(refused.code, Some(0), "{}", refused.out);
+    for said in [
+        "As he asked?",
+        "One key opens all",
+        "--point \"P-0001.1=<answer>\"",
+    ] {
+        assert!(refused.err.contains(said), "{said}: {}", refused.err);
+    }
+    let request: PullRequestRef = NEW.parse()?;
+    assert!(!case.task().prs.contains_key(&request), "nothing is linked");
+
+    let linked = link(&[
+        "--point",
+        "P-0001.1=changed: Two keys; why: one door is old",
+    ]);
+    assert_eq!(linked.code, Some(0), "{}{}", linked.out, linked.err);
+    assert!(linked.out.contains("which is yours now"), "{}", linked.out);
+    let rests = "Row Lock rests until he answers";
+    assert!(linked.out.contains(rests), "{}", linked.out);
+    let kept = case.task().points;
+    let kept: Vec<String> = kept["Lock"]
+        .values()
+        .map(|said| said.answered.to_string())
+        .collect();
+    assert_eq!(kept, ["P-0001.1=changed: Two keys; why: one door is old"]);
+    Ok(())
+}
+
 /// Breaks: record a changed point without asking the owner; tell its lead nothing, or without the question's number; or
 /// tell the author that answered it.
 #[test]
@@ -670,17 +740,7 @@ fn a_changed_point_is_put_to_the_owner_and_told_to_the_lead() -> Result<(), Box<
 fn a_take_and_a_later_answer_put_a_changed_point_to_the_owner()
 -> Result<(), Box<dyn Error>> {
     let (case, _company) = of_a_point("free (developer)")?;
-    let hired = Change::Hired {
-        at: "2026-12-17T10:00:00+00:00".parse()?,
-        session: "local_developer".to_owned(),
-        name: "dry-developer".to_owned(),
-        role: "developer".to_owned(),
-        harness: "claude".to_owned(),
-    };
-    let hired = hired.line()?;
-    case.folder.store().log(FOLDER, "staff", |_| {
-        Ok::<_, StoreError>(vec![hired.clone()])
-    })?;
+    case.hires_developers()?;
     let folder = TempDir::new()?;
     let put = || -> Vec<String> {
         let put = case.put.lock().expect("the changes");
