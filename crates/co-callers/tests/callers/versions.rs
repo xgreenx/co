@@ -404,16 +404,20 @@ fn a_compiler_that_is_installed_later_brings_another_try() {
     };
     keep();
     assert!(!is_due());
-    // Two more of the same, whose next try fails.
+    let place = clone.home.path().join(".svm/0.8.15/solc-0.8.15");
+    // Two that look for it at this place alone, and whose next try fails.
     let folders = [(); 2].map(|()| tempfile::tempdir().expect("a folder"));
     let [none, less] = folders.each_ref().map(|folder| {
         let shelf =
             Shelf::of(folder.path(), &"acme/vaults".parse().expect("a repository"));
-        let index = clone.read(&commit).expect("an index");
+        let absent = serde_json::to_string(&[&place]).expect("text");
+        let index = format!(
+            r#"{{"commit":"{commit}","items":[],"files":["Fees.sol"],"gaps":["No solc."],"absent":{absent}}}"#
+        );
+        let index = Index::read(index.as_bytes()).expect("an index");
         shelf.keep(&index, None).expect("kept");
         shelf
     });
-    let place = clone.home.path().join(".svm/0.8.15/solc-0.8.15");
     fs::create_dir_all(place.parent().expect("a folder")).expect("a folder");
     symlink("/nowhere", &place).expect("a link");
     assert!(is_due());
