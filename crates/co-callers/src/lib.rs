@@ -42,6 +42,7 @@ mod reader;
 mod rules;
 mod scip;
 mod script;
+mod sent;
 mod shelf;
 mod submodules;
 mod symbol;
@@ -113,6 +114,10 @@ pub use reader::{
     Readers,
 };
 pub use scip::NotScip;
+pub use sent::{
+    Sent,
+    SentError,
+};
 pub use shelf::{
     Brought,
     MainBranch,

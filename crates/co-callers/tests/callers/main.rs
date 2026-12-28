@@ -16,6 +16,7 @@ mod opens;
 mod page;
 mod readers;
 mod scriptlints;
+mod sent;
 mod solidity;
 mod uses;
 

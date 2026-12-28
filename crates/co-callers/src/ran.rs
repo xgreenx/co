@@ -20,6 +20,7 @@ use std::{
         HashMap,
         HashSet,
     },
+    iter,
 };
 
 /// The form of a record: another number is read as none.
@@ -27,7 +28,7 @@ pub const RECORD: u32 = 1;
 
 /// What each test of a commit ran, in the programs that it started too.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(into = "Written", try_from = "Written")]
 pub struct Record {
     /// Its form, [`RECORD`].
     pub version: u32,
@@ -42,8 +43,7 @@ pub struct Record {
 }
 
 /// A function, or a closure in one, by its place in the commit.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(into = "(String, u32, u32)", from = "(String, u32, u32)")]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RanFunction {
     /// Its file.
     pub file: String,
@@ -53,15 +53,84 @@ pub struct RanFunction {
     pub last: u32,
 }
 
-impl From<RanFunction> for (String, u32, u32) {
-    fn from(function: RanFunction) -> (String, u32, u32) {
-        (function.file, function.first, function.last)
+/// A record as its file holds it.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Written {
+    version: u32,
+    commit: Sha,
+    /// The first and the last line of each function, by its file: their numbers follow this order.
+    functions: BTreeMap<String, Vec<(u32, u32)>>,
+    /// The numbers of each test's functions, each as the step from the one before: small numbers pack well.
+    tests: BTreeMap<Test, Vec<u32>>,
+    skipped: BTreeSet<Test>,
+}
+
+/// A test ran a function that its record does not hold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("a test ran a function beyond the {0} of its record")]
+struct Beyond(usize);
+
+impl From<Record> for Written {
+    fn from(record: Record) -> Written {
+        let mut order: Vec<(u32, RanFunction)> = (0..).zip(record.functions).collect();
+        order.sort_by(|(_, one), (_, other)| one.cmp(other));
+        let numbers: HashMap<u32, u32> = (0..)
+            .zip(&order)
+            .map(|(new, (old, _))| (*old, new))
+            .collect();
+        let tests = record.tests.into_iter().map(|(test, ran)| {
+            let ran = ran.iter().filter_map(|old| numbers.get(old).copied());
+            let ran: BTreeSet<u32> = ran.collect();
+            let before = iter::once(0).chain(ran.iter().copied());
+            let steps = ran.iter().zip(before).map(|(own, before)| own - before);
+            (test, steps.collect())
+        });
+        let tests = tests.collect();
+        let mut functions: BTreeMap<String, Vec<(u32, u32)>> = BTreeMap::new();
+        for (_, RanFunction { file, first, last }) in order {
+            functions.entry(file).or_default().push((first, last));
+        }
+        Written {
+            version: record.version,
+            commit: record.commit,
+            functions,
+            tests,
+            skipped: record.skipped,
+        }
     }
 }
 
-impl From<(String, u32, u32)> for RanFunction {
-    fn from((file, first, last): (String, u32, u32)) -> RanFunction {
-        RanFunction { file, first, last }
+impl TryFrom<Written> for Record {
+    type Error = Beyond;
+
+    fn try_from(written: Written) -> Result<Record, Beyond> {
+        let functions = written.functions.into_iter().flat_map(|(file, places)| {
+            places.into_iter().map(move |(first, last)| RanFunction {
+                file: file.clone(),
+                first,
+                last,
+            })
+        });
+        let functions: Vec<RanFunction> = functions.collect();
+        let beyond = Beyond(functions.len());
+        let tests = written.tests.into_iter().map(|(test, steps)| {
+            let mut last = 0_u32;
+            let ran = steps.into_iter().map(|step| {
+                last = last.checked_add(step).ok_or(beyond)?;
+                let is_held = functions.get(last as usize).is_some();
+                is_held.then_some(last).ok_or(beyond)
+            });
+            Ok((test, ran.collect::<Result<_, _>>()?))
+        });
+        let tests = tests.collect::<Result<_, _>>()?;
+        Ok(Record {
+            version: written.version,
+            commit: written.commit,
+            functions,
+            tests,
+            skipped: written.skipped,
+        })
     }
 }
 

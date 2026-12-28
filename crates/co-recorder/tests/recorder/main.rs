@@ -3,6 +3,7 @@
 
 use co_callers::{
     RanFunction,
+    Record,
     Test,
 };
 use co_core::Sha;
@@ -15,6 +16,7 @@ use co_recorder::{
 };
 use std::{
     collections::BTreeSet,
+    env,
     ffi::OsString,
     fs,
     process::Command,
@@ -88,7 +90,7 @@ impl Shop {
         serde_json::from_str(&text).unwrap()
     }
 
-    fn record(&self, names: &[&str]) -> Result<co_callers::Record, RecordError> {
+    fn record(&self, names: &[&str]) -> Result<Record, RecordError> {
         let commit = "0123456789abcdef0123456789abcdef01234567";
         let commit: Sha = commit.parse().unwrap();
         let root = self.root.path().to_str().unwrap();
@@ -170,6 +172,60 @@ fn a_test_that_fails_ends_as_its_program_does() {
     let shop = Shop::built();
     let ended = shop.folder.run(&test("fails"), &["false".into()]).unwrap();
     assert_eq!(ended.code(), Some(1));
+}
+
+/// Breaks: hand cargo settings that it does not read, or print no record below the tests' output.
+#[test]
+fn a_workspace_s_tests_are_recorded_by_the_program_alone() {
+    let root = TempDir::new().unwrap();
+    let write = |file: &str, text: &str| {
+        let path = root.path().join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    write(
+        "Cargo.toml",
+        "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[workspace]\n",
+    );
+    write("src/lib.rs", "pub fn sells() {}\npub fn closes() {}\n");
+    write("src/main.rs", "fn main() {\n    shop::closes();\n}\n");
+    write(
+        "tests/day.rs",
+        "#[test]\nfn it_sells() {\n    shop::sells();\n}\n#[test]\nfn it_closes() {\n    \
+         assert!(std::process::Command::new(env!(\"CARGO_BIN_EXE_shop\")).status().unwrap().success());\n}\n",
+    );
+    let commit = "0123456789abcdef0123456789abcdef01234567";
+    let mut recorder = Command::new(env!("CARGO_BIN_EXE_co-recorder"));
+    recorder.arg(commit).current_dir(root.path());
+    // The test itself may be one that nextest started.
+    let of_cargo = env::vars_os().map(|(name, _)| name).filter(|name| {
+        let name = name.to_string_lossy();
+        name.starts_with("NEXTEST") || name.starts_with("CARGO_TARGET")
+    });
+    for name in of_cargo {
+        recorder.env_remove(name);
+    }
+    let ended = recorder.output().unwrap();
+    let said = String::from_utf8_lossy(&ended.stderr);
+    assert!(ended.status.success(), "{said}");
+    let output = String::from_utf8(ended.stdout).unwrap();
+    let record = Record::in_output(&output).unwrap().unwrap();
+    let of_library = |name: &str| -> Vec<u32> {
+        let test = Test {
+            program: "shop::day".to_owned(),
+            name: name.to_owned(),
+        };
+        let ran = record.tests[&test].iter();
+        let ran = ran.map(|number| &record.functions[*number as usize]);
+        ran.filter(|one| one.file == "src/lib.rs")
+            .map(|one| one.first)
+            .collect()
+    };
+    assert_eq!(
+        (of_library("it_sells"), of_library("it_closes")),
+        (vec![1], vec![2])
+    );
+    assert_eq!(record.commit.to_string(), commit);
 }
 
 #[test]

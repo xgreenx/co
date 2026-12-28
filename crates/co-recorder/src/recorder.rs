@@ -4,7 +4,10 @@ use crate::{
     folder::Folder,
     list::List,
 };
-use co_callers::Test;
+use co_callers::{
+    Sent,
+    Test,
+};
 use co_core::{
     Refusal,
     Sha,
@@ -18,6 +21,10 @@ use std::{
         OsString,
     },
     fs,
+    io::{
+        self,
+        Write as _,
+    },
     os::unix::process::{
         CommandExt as _,
         ExitStatusExt as _,
@@ -98,8 +105,8 @@ impl Recorder {
             {
                 Recorder::compile(compiler, words)
             }
-            [commit, record] => self.record(commit, Path::new(record)),
-            _ => Err(Refusal::new("co-recorder <commit> <record>")),
+            [commit] => self.record(commit),
+            _ => Err(Refusal::new("co-recorder <commit>")),
         }
     }
 
@@ -143,8 +150,8 @@ impl Recorder {
         Ok(u8::try_from(code).map_or(ExitCode::FAILURE, ExitCode::from))
     }
 
-    /// Runs all tests and writes the file `record` of `commit`.
-    fn record(&self, commit: &OsStr, record: &Path) -> Result<ExitCode, Refusal> {
+    /// Runs all tests and prints the record of `commit` below what they print.
+    fn record(&self, commit: &OsStr) -> Result<ExitCode, Refusal> {
         let commit: Sha = commit.to_string_lossy().parse().map_err(Refusal::of)?;
         let work = tempfile::tempdir().map_err(Refusal::of)?;
         let folder = Folder(work.path().join("ran"));
@@ -186,8 +193,8 @@ impl Recorder {
         let list: List = serde_json::from_slice(&list).map_err(Refusal::of)?;
         let root = env::current_dir().map_err(Refusal::of)?;
         let made = folder.record(&list, commit, &root.to_string_lossy());
-        let text = serde_json::to_vec(&made.map_err(Refusal::of)?);
-        fs::write(record, text.map_err(Refusal::of)?).map_err(Refusal::of)?;
+        let made = made.map_err(Refusal::of)?;
+        write!(io::stdout().lock(), "{}", Sent(&made)).map_err(Refusal::of)?;
         Ok(ExitCode::SUCCESS)
     }
 }
