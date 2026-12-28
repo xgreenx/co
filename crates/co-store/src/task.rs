@@ -13,6 +13,7 @@ mod linked_request;
 mod missing;
 mod named;
 mod owners;
+mod passed;
 mod pins;
 mod read;
 mod recall;
@@ -81,7 +82,6 @@ use co_core::{
     TEAM_LEAD,
     TaskId,
     Told,
-    UnreadFiles,
     Verdict,
     WATCHER,
     WordId,
@@ -168,6 +168,7 @@ pub use owners::{
     Moves,
     Owners,
 };
+pub use passed::PassedFiles;
 pub use read::{
     Listing,
     LoadError,
@@ -516,7 +517,7 @@ pub struct Task {
     /// What is told of a linked PR's tag beside its importance, by importance.
     pub tag_notes: ByChange<IndexMap<String, TagNote>>,
     /// The files of each linked PR that its merge waits for no lint at, with these lints.
-    pub lints_passed: ByChange<UnreadFiles>,
+    pub lints_passed: ByChange<PassedFiles>,
     /// Where in `events` the verdicts stand, in order.
     pub judged: Vec<usize>,
     /// Where in `events` the notes to the owner stand, in order.
@@ -880,10 +881,7 @@ impl Task {
             }
             Body::LintsPassed(passed) => {
                 let url = passed.url.of(&*self).first().into_owned();
-                self.lints_passed
-                    .entry(url)
-                    .or_default()
-                    .join(&passed.files);
+                self.lints_passed.entry(url).or_default().join(passed);
             }
             Body::PrUntagged(untagged) => {
                 let url = untagged.url.of(&*self).first().into_owned();

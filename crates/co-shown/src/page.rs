@@ -144,12 +144,16 @@ impl Switches for PageFile {
             orbits: _,
             quiet: _,
             proxy: _,
-            speech: _,
-            stumbles: _,
+            speech,
+            stumbles,
         } = self;
         let sign_in = site.as_ref().and_then(|site| site.sign_in.as_ref());
         let is_on = sign_in.is_some_and(|sign_in| !sign_in.providers.is_empty());
-        vec![("site.sign_in.providers".to_owned(), is_on.into())]
+        vec![
+            ("site.sign_in.providers".to_owned(), is_on.into()),
+            ("speech".to_owned(), speech.is_some().into()),
+            ("stumbles".to_owned(), stumbles.is_some().into()),
+        ]
     }
 }
 

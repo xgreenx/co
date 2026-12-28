@@ -143,6 +143,22 @@ by = "manager"
 switch = { file = "page.toml", key = "site.sign_in.providers" }
 
 [[feature]]
+name = "the page's microphone"
+does = "writes down on this machine what a person says to the page"
+why = "it needs a program and a model that no company has at its start"
+needs = "the program, its model and its sandbox on this machine, each by its full path under `[speech]`"
+by = "manager"
+switch = { file = "page.toml", key = "speech" }
+
+[[feature]]
+name = "word of the page's faults"
+does = "tells a member of a fault that the open page met, once for each place"
+why = "a new company has not said yet who mends its page"
+needs = "the name of a member or a role"
+by = "manager"
+switch = { file = "page.toml", key = "stumbles" }
+
+[[feature]]
 name = "an empty conversation after a rest"
 does = "begins an empty conversation for a member at rest whose long one the cache holds no more"
 why = "a new company does not know yet what its long conversations cost"
