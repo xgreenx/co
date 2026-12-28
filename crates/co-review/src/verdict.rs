@@ -625,6 +625,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             Some(on_pr) => self.beside(&task, on_pr.change)?,
             None => None,
         };
+        let staff = self.store.as_ref().roster()?;
         let second = pr.zip(sha).filter(|_| beside.is_none());
         let second = second.map(|(on_pr, sha)| Second {
             task: &task,
@@ -632,6 +633,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             member: &member,
             role: &role,
             sha,
+            staff: &staff,
             reading: asked.reading,
         });
         if let Some(why) = second.as_ref().and_then(Second::refusal) {
@@ -680,7 +682,6 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 .copied();
             let lead = self.config.roles.holder(TEAM_LEAD);
             let plan = write.plan(task_id)?;
-            let staff = self.store.as_ref().roster()?;
             let own_name = staff.by_session(&member).map(|own| own.name.as_str());
             let own_name =
                 own_name.or_else(|| task.names.get(&member).map(String::as_str));

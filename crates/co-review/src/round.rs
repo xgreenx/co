@@ -12,6 +12,7 @@ use co_core::{
 };
 use co_store::{
     called::called,
+    roster::Roster,
     task::Task,
 };
 
@@ -33,7 +34,9 @@ pub(crate) struct Second<'a> {
     pub(crate) member: &'a str,
     pub(crate) role: &'a RoleKey,
     pub(crate) sha: &'a Sha,
-    /// Who else has a seat of it now.
+    /// The staff.
+    pub(crate) staff: &'a Roster,
+    /// Who has a seat of it now.
     pub(crate) reading: &'a [HasSeat],
 }
 
@@ -47,6 +50,7 @@ impl Second<'_> {
             member,
             role,
             sha,
+            staff,
             reading,
         } = *self;
         if self.is_no_review() {
@@ -62,7 +66,10 @@ impl Second<'_> {
                 sha.short_sha()
             )));
         }
-        let reads = reading.iter().find(|one| role.is_in(&one.group))?;
+        let own = staff.by_session(member).map(|own| own.name.as_str());
+        let own = own.or_else(|| task.names.get(member).map(String::as_str));
+        let mut others = reading.iter().filter(|one| Some(one.name.as_str()) != own);
+        let reads = others.find(|one| role.is_in(&one.group))?;
         Some(Refusal::new(format!(
             "no verdict is recorded: one {position} reads {pr} at a time, and {} reads it now. {after}",
             reads.name
@@ -70,15 +77,26 @@ impl Second<'_> {
     }
 
     /// Why it is not recorded though its member may read: it takes the place of another's `changes`, and leaves findings
-    /// there unjudged. `lifts` tells the members whose `changes` it judges.
+    /// there unjudged. `lifts` tells the members whose `changes` it judges. One without typed findings can be judged by
+    /// nobody, so its giver alone ends it while they are on the staff.
     pub(crate) fn unjudged(&self, lifts: impl Fn(&str) -> bool) -> Option<Refusal> {
         if self.is_no_review() {
             return None;
         }
         let others = Lifter::others(self.task, self.pr, self.member, self.role);
-        let left = others
-            .iter()
-            .find(|one| !one.verdict.findings.is_empty() && !lifts(one.member))?;
+        let left = others.iter().find(|one| {
+            let typed = !one.verdict.findings.is_empty();
+            !lifts(one.member) && (typed || self.staff.by_session(one.member).is_some())
+        })?;
+        if left.verdict.findings.is_empty() {
+            return Some(Refusal::new(format!(
+                "no verdict is recorded: {by} asked for changes of {} at {} without typed findings that you could judge: \
+                 {by} alone ends it",
+                self.pr,
+                left.at,
+                by = self.task.reviewer(left.member, left.verdict),
+            )));
+        }
         Some(Refusal::new(format!(
             "no verdict is recorded: it takes the place of the changes that {} asked for at {}, and judges none of the \
              findings there. `co pr diff {}` shows them: read the whole change, and judge each under `lifts` in your \
