@@ -1204,7 +1204,7 @@ const CANCELLED: &str = include_str!("../checks/cancelled-try.json");
 fn into_main(default: &str) -> Answer {
     let named =
         |branch: &str| format!("\"defaultBranchRef\": {{ \"name\": {branch:?} }}");
-    Answer::ok(&CANCELLED.replace(&named("main"), &named(default)))
+    Answer::ok(CANCELLED.replace(&named("main"), &named(default)))
 }
 
 /// The settings name what tests a head that goes into the default branch of its repository. Break: name it for every
