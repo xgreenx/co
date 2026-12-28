@@ -95,35 +95,39 @@ pub fn says(name: &str) -> String {
 }
 "#;
 
-/// A Clippy run that printed `told` and ended with `code`, in `folder` of the clone; the order that the machine got.
-fn clippy(
-    queue: &Queue,
-    bench: &Bench,
-    folder: &str,
-    told: &str,
+/// A run of Clippy at the other end.
+struct Clippy<'a> {
+    /// What it prints.
+    told: &'a str,
+    /// What it ends with.
     code: i32,
-) -> Outcome<(u64, String)> {
-    let printed = bench.folder().join("printed");
-    fs::write(&printed, told)?;
-    let call = format!(
-        "{}\n{STARTED}\ncat '{}'\n{}",
-        bench.hears("none"),
-        printed.display(),
-        ends(code)
-    );
-    let what = What {
-        folder: folder.into(),
-        ..bench.run(&["cargo", "clippy", "--workspace", "--", "-D", "warnings"])?
-    };
-    let id = queue.sent_by(bench, what, &call)?;
-    let end = match code {
-        0 => End::Passed,
-        _ => End::Failed(Some(code)),
-    };
-    assert_eq!(queue.ended(id), State::Ended(end));
-    let sent = fs::read(bench.folder().join("sent"))?;
-    let sent = String::from_utf8_lossy(&sent).into_owned();
-    Ok((id, sent.lines().next().unwrap_or_default().to_owned()))
+}
+
+impl Clippy<'_> {
+    /// Its run in `folder` of the clone, by its number, and the order that the machine got.
+    fn run(&self, queue: &Queue, bench: &Bench, folder: &str) -> Outcome<(u64, String)> {
+        let printed = bench.folder().join("printed");
+        fs::write(&printed, self.told)?;
+        let call = format!(
+            "{}\n{STARTED}\ncat '{}'\n{}",
+            bench.hears("none"),
+            printed.display(),
+            ends(self.code)
+        );
+        let what = What {
+            folder: folder.into(),
+            ..bench.run(&["cargo", "clippy", "--workspace", "--", "-D", "warnings"])?
+        };
+        let id = queue.sent_by(bench, what, &call)?;
+        let end = match self.code {
+            0 => End::Passed,
+            code => End::Failed(Some(code)),
+        };
+        assert_eq!(queue.ended(id), State::Ended(end));
+        let sent = fs::read(bench.folder().join("sent"))?;
+        let sent = String::from_utf8_lossy(&sent).into_owned();
+        Ok((id, sent.lines().next().unwrap_or_default().to_owned()))
+    }
 }
 
 /// A run whose call is a script.
@@ -680,7 +684,11 @@ fn what_clippy_calls_safe_goes_into_the_files_as_they_stand() -> Outcome {
     let (queue, bench) = (Queue::new(), Bench::open()?);
     bench.commit(&[("src/lib.rs", TOOL), ("src/other.rs", TOOL)])?;
     let told = CLIPPY.to_owned() + &CLIPPY.replace("src/lib.rs", "src/other.rs");
-    let (id, order) = clippy(&queue, &bench, "", &told, 101)?;
+    let (id, order) = Clippy {
+        told: &told,
+        code: 101,
+    }
+    .run(&queue, &bench, "")?;
     assert!(
         order.contains(
             r#""cargo","clippy","--message-format=json","--keep-going","--workspace""#
@@ -731,7 +739,11 @@ fn the_files_of_a_workspace_below_the_top_are_found() -> Outcome {
     let (queue, bench) = (Queue::new(), Bench::open()?);
     bench.commit(&[("rust/src/lib.rs", TOOL), ("rust/tool/Cargo.toml", "")])?;
     for folder in ["rust", "rust/tool"] {
-        let (id, _) = clippy(&queue, &bench, folder, CLIPPY, 101)?;
+        let (id, _) = Clippy {
+            told: CLIPPY,
+            code: 101,
+        }
+        .run(&queue, &bench, folder)?;
         let mends = queue.runs.mends(id)?.ok_or("a patch")?;
         let mended = mends
             .apply(&bench.clone, &System::default())
@@ -761,7 +773,11 @@ fn a_run_without_a_safe_rewrite_offers_none() -> Outcome {
     let elsewhere = ["src/none.rs", "run.sh", "../beyond.rs", &beyond];
     let elsewhere = elsewhere.map(|path| CLIPPY.replace("src/lib.rs", path));
     for told in [judged].into_iter().chain(elsewhere) {
-        let (id, _) = clippy(&queue, &bench, "", &told, 101)?;
+        let (id, _) = Clippy {
+            told: &told,
+            code: 101,
+        }
+        .run(&queue, &bench, "")?;
         assert!(queue.output(id).contains("too many arguments"));
         assert!(
             !queue.output(id).contains("co run mend"),
@@ -770,7 +786,11 @@ fn a_run_without_a_safe_rewrite_offers_none() -> Outcome {
         );
         assert_eq!(queue.runs.mends(id)?, None);
     }
-    let (id, _) = clippy(&queue, &bench, "", CLIPPY, 0)?;
+    let (id, _) = Clippy {
+        told: CLIPPY,
+        code: 0,
+    }
+    .run(&queue, &bench, "")?;
     assert_eq!(queue.runs.mends(id)?, None);
     Ok(())
 }
@@ -791,7 +811,11 @@ fn what_is_told_twice_is_written_once() -> Outcome {
         })
         .collect();
     assert_eq!(adds.matches("// one").count(), 2, "{adds}");
-    let (id, _) = clippy(&queue, &bench, "", &adds, 101)?;
+    let (id, _) = Clippy {
+        told: &adds,
+        code: 101,
+    }
+    .run(&queue, &bench, "")?;
     let mends = queue.runs.mends(id)?.ok_or("a patch")?;
     mends
         .apply(&bench.clone, &System::default())
