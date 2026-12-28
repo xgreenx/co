@@ -40,6 +40,7 @@ mod leave;
 mod left;
 mod link;
 mod linted;
+mod member_now;
 mod merge;
 mod merges;
 mod new;

@@ -10,6 +10,7 @@ use std::{
 
 use co_core::{
     Body,
+    Doing,
     PieceNamed,
     daemon::Route,
 };
@@ -277,7 +278,13 @@ impl Company<'_> {
             return Ok(None);
         }
         let (roster, limits) = (self.staff()?, self.build.limits()?);
-        if roster.rest_of(&member.name).is_some() {
+        let board = self.board(&roster)?;
+        let stands = board.now(member);
+        let looks = match stands.doing() {
+            Doing::Looks => true,
+            Doing::Works | Doing::Free => false,
+        };
+        if looks || stands.put_to_rest.is_some() {
             return Ok(None);
         }
         if !self
@@ -286,16 +293,12 @@ impl Company<'_> {
         {
             return Ok(None);
         }
-        let board = self.board(&roster)?;
-        if board.looks(member) {
-            return Ok(None);
-        }
         let named = board.named(now.checked_sub(NAMED).unwrap_or(Timestamp::MIN));
         let mine: Vec<&Named<'_>> = named
             .iter()
             .filter(|one| one.member == member.session)
             .collect();
-        let mut own = board.to_start(member);
+        let mut own = board.to_start(&stands);
         own.retain(|piece| {
             let take = board.take(piece).filter(|take| take.name == member.name);
             !moves.on(piece, take.map(|take| take.at))
@@ -333,7 +336,7 @@ impl Company<'_> {
             return Ok(None);
         };
         let decided = self.decided_for_all(&self.store.load(&free.task)?);
-        let rest = board.at_rest(member);
+        let rest = stands.at_rest();
         Ok(Some(NextPiece {
             free,
             decided,

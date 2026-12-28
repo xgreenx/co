@@ -188,7 +188,7 @@ impl SmallRows<'_> {
         let group = Group {
             task,
             first: &first.row,
-            left: self.board.in_work(member).left(),
+            left: self.board.now(member).in_work().left(),
             routing: self.routing,
         };
         Ok(group.beside(free.map(|free| free.row).collect()))

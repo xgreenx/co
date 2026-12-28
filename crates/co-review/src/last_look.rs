@@ -568,12 +568,12 @@ impl Company<'_> {
         staff: &Roster,
         free: &[Subtask],
     ) -> Result<bool, CompanyError> {
-        if staff.rest_of(&member.name).is_some() {
+        let stands = self.board(staff)?.now(member);
+        if stands.put_to_rest.is_some() || !stands.rests() {
             return Ok(false);
         }
         let fresh = self.awaiting_fresh(staff, Some(&member.session))?;
-        let busy = self.members_now(staff)?.busy;
-        if !fresh.is_empty() || busy.contains_key(&member.session) {
+        if !fresh.is_empty() {
             return Ok(false);
         }
         let for_it = |one: &&Subtask| self.is_for(one, member, staff).unwrap_or(false);

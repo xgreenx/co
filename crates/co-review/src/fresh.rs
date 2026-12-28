@@ -578,8 +578,7 @@ impl FreshStart<'_> {
             .into_iter()
             .map(|(session, over)| (wrote(&session, over.at()), session, over))
             .collect();
-        let board =
-            Board::of(Crew::of(roster, allowance).past_hold(), open, plan, &told)?;
+        let board = Board::of(Crew::of(roster, allowance), open, plan, &told)?;
         let board = board.told(tells.stages.stages());
         let unneeded = over.into_iter().filter_map(|(wrote, session, over)| {
             let keeps =
@@ -590,7 +589,7 @@ impl FreshStart<'_> {
     }
 
     /// Whether `session`, whose conversation ended by an ended row or else (`between_rows`), still writes a row on
-    /// `board` (without the owner's hold) that its memory is needed for, or is not running on the roster.
+    /// `board` (a held one too) that its memory is needed for, or is not running on the roster.
     pub(crate) fn keeps_memory(
         &self,
         board: &Board<'_>,
@@ -604,7 +603,7 @@ impl FreshStart<'_> {
         else {
             return true;
         };
-        board.to_start(member).iter().any(|row| {
+        board.now(member).to_start_past_hold().any(|row| {
             let take = board.take(row).filter(|take| take.name == member.name);
             take.is_some_and(|take| take.at > running.since || between_rows)
         })

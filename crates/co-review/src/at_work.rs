@@ -145,7 +145,7 @@ impl Board<'_> {
         let able = members.filter(|one| {
             one.harness == CLAUDE && CompanyRoles::position_of(&one.role) == role
         });
-        able.filter(|one| self.in_work(one).rows.is_empty())
+        able.filter(|one| self.now(one).in_work().rows.is_empty())
             .map(|one| one.name.as_str())
             .collect()
     }
@@ -203,7 +203,7 @@ impl Company<'_> {
                 .members()
                 .iter()
                 .find(|member| member.name == **name)?;
-            let work = board.in_work(member).without(task, row);
+            let work = board.now(member).in_work().without(task, row);
             let anew = !had.contains(row.id());
             let hands =
                 work.against(&here, row, |of| anew || here.came_since(row.id(), of.id()));

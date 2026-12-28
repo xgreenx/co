@@ -309,7 +309,7 @@ pub(super) const ASKS: &[Asks] = &[
     ),
     asks("developer", "take", &["queue.open", "rows.free"]),
     asks("developer", "task list", &["store.board"]),
-    asks("developer", "staff list", &["staff.list"]),
+    asks("developer", "staff list", &["staff.list", "staff.doing"]),
     asks("developer", "wait show 1", &["wait.list"]),
     asks("developer", "pr first oven --because main", &["pr.first"]),
     asks("developer", "pr apart oven --because main", &["pr.apart"]),

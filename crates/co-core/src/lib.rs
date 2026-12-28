@@ -318,6 +318,8 @@ pub use sha::{
     ShortSha,
 };
 pub use staff::{
+    Doing,
+    DoingRoute,
     StaffList,
     StaffRoute,
     StaffRow,

@@ -19,6 +19,7 @@ use co_core::{
     Body,
     Build,
     CompanySession,
+    Doing,
     Found,
     LookOpened,
     Presence,
@@ -27,7 +28,6 @@ use co_core::{
 };
 use co_messages::messages::record::Wake;
 use co_review::{
-    allowance::InWork,
     at_work::{
         AtRest,
         SENT_BACK,
@@ -38,6 +38,7 @@ use co_review::{
         MembersNow,
         Turn,
     },
+    member_now::MemberNow,
     plan::Freed,
     untaken::{
         self,
@@ -50,10 +51,7 @@ use co_store::{
         self,
         called,
     },
-    roster::{
-        Member,
-        Roster,
-    },
+    roster::Member,
     store::Store,
     task::Looker,
 };
@@ -87,7 +85,7 @@ const AT_ONCE: usize = 5;
 /// as written, then the small rows for the same pull request, and who else hears of it.
 pub struct Offered<'a> {
     /// Why its reader is free, where that is known.
-    pub rest: Option<&'a AtRest>,
+    pub rest: Option<AtRest>,
     /// The row's task.
     pub task: &'a str,
     /// The row, and who takes it.
@@ -105,7 +103,7 @@ pub struct Offered<'a> {
 impl fmt::Display for Offered<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (task, row) = (self.task, &self.freed.row);
-        if let Some(rest) = self.rest {
+        if let Some(rest) = &self.rest {
             writeln!(f, "{rest}")?;
         }
         writeln!(
@@ -156,26 +154,25 @@ impl fmt::Display for Offered<'_> {
 /// has open waits for somebody else. One whose session is down with a row
 /// to work on hears nothing, nor does one that has a last look or has to begin an empty conversation first.
 pub struct Idle<'m> {
-    /// What those have in work who have some.
-    in_work: BTreeMap<String, InWork>,
+    /// How each stands, by its session.
+    now: BTreeMap<String, MemberNow>,
     /// The sessions of those at work, and of those that begin an empty conversation first.
     busy: BTreeSet<String>,
-    /// The staff, which tells who was put to rest.
-    staff: &'m Roster,
     cuts: Box<dyn Cuts + 'm>,
 }
 
 impl<'m> Idle<'m> {
-    /// The members but those that `machine` reads at work or stopped, of those with something `in_work`, and those that
-    /// begin an empty conversation first, whose sessions are `fresh`. Where the sessions do not read, each member with a
+    /// The members as they stand `now`, but for those with a row to work on that `machine` reads at work or stopped, and
+    /// those that begin an empty conversation first, whose sessions are `fresh`. Where the sessions do not read, each member with a
     /// row to work on counts as at work.
     fn of(
-        in_work: BTreeMap<String, InWork>,
+        now: BTreeMap<String, MemberNow>,
         fresh: impl Iterator<Item = String>,
         machine: &'m Machine,
-        staff: &'m Roster,
     ) -> Idle<'m> {
-        let mut busy: BTreeSet<String> = in_work.keys().cloned().collect();
+        let busy = now.iter().filter(|(_, now)| !now.rests());
+        let mut busy: BTreeSet<String> =
+            busy.map(|(session, _)| session.clone()).collect();
         if !busy.is_empty() {
             match machine.records() {
                 Ok(sessions) => busy.retain(|member| {
@@ -189,9 +186,8 @@ impl<'m> Idle<'m> {
         }
         busy.extend(fresh);
         Idle {
-            in_work,
+            now,
             busy,
-            staff,
             cuts: machine.cuts(),
         }
     }
@@ -199,13 +195,14 @@ impl<'m> Idle<'m> {
     /// Whether an offer reaches `member`.
     pub fn hears(&self, member: &Member) -> bool {
         let running = |session: CompanySession| !self.cuts.cut(&session);
-        let fits = self
-            .in_work
-            .get(&member.session)
-            .is_none_or(|in_work| in_work.is_empty());
-        let rests = self.staff.rest_of(&member.name).is_some();
-        fits && !rests
-            && !self.busy.contains(&member.session)
+        let fits = self.now.get(&member.session).is_some_and(|now| {
+            let free = match now.doing() {
+                Doing::Free => true,
+                Doing::Looks | Doing::Works => false,
+            };
+            free && now.put_to_rest.is_none()
+        });
+        fits && !self.busy.contains(&member.session)
             && member.session.parse().is_ok_and(running)
     }
 }
@@ -230,25 +227,18 @@ impl Offering for LiveOffers {
         let roster = store.roster()?;
         let set = self.looks.settings();
         let mut company = self.looks.company(&set);
-        let MembersNow {
-            busy,
-            turns,
-            rest,
-            small,
-        } = company.members_now(&roster)?;
+        let MembersNow { now, turns, small } = company.members_now(&roster)?;
         let mut round = Round {
             idle: Idle::of(
-                busy,
+                now,
                 company.awaiting_fresh(&roster, None)?.into_keys(),
                 &self.machine,
-                &roster,
             ),
             turns,
             first: BTreeSet::new(),
             sizes: HashMap::new(),
             heard: BTreeMap::new(),
             given: BTreeSet::new(),
-            rest,
             small,
             told: Vec::new(),
         };
@@ -310,9 +300,9 @@ impl Looks for LiveOffers {
         let roster = self.store.reading().roster()?;
         let set = self.looks.settings();
         let company = self.looks.company(&set);
-        let busy = company.members_now(&roster)?.busy;
+        let now = company.each_now(&roster)?;
         let fresh = company.awaiting_fresh(&roster, None)?.into_keys();
-        let idle = Idle::of(busy, fresh, &self.machine, &roster);
+        let idle = Idle::of(now, fresh, &self.machine);
         let members = roster.members().iter().filter(|one| idle.hears(one));
         Ok(members.cloned().collect())
     }
@@ -332,8 +322,6 @@ struct Round<'m> {
     heard: BTreeMap<String, usize>,
     /// The rows that went to a member beside another: its session, and the row behind the id of its task.
     given: BTreeSet<(String, (String, String))>,
-    /// Why each member is free, by session.
-    rest: BTreeMap<String, AtRest>,
     /// What goes beside a row.
     small: SmallRows<'m>,
     /// What each member hears of in this round.
@@ -502,7 +490,7 @@ impl LiveOffers {
                 .extend(given.map(|row| (member.session.clone(), row)));
             *round.heard.entry(member.session.clone()).or_default() += 1;
             let text = Offered {
-                rest: round.rest.get(&member.session),
+                rest: round.idle.now.get(&member.session).map(MemberNow::at_rest),
                 task: &one.task.id,
                 freed,
                 reopened: row.reopened.as_deref(),

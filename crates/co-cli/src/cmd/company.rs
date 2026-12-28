@@ -943,16 +943,16 @@ impl Post<'_, '_> {
                     "the word to the leads of {id} that a member has no row left"
                 );
                 Post::landed(Err(error.into()), what);
-                let busy = co.busy(&roster)?;
+                let now = co.each_now(&roster)?;
                 Ok::<_, CompanyError>(AfterEnded {
-                    busy,
+                    now,
                     last: BTreeMap::new(),
                 })
             })?;
         for ended in ended {
             let text = format!("{id} {ended}");
             match (
-                after.busy.contains_key(&ended.member),
+                after.now.get(&ended.member).is_some_and(|now| !now.rests()),
                 ended.member == co.session.id,
             ) {
                 (false, _) => self.tell_free(co, &ended.member, text)?,

@@ -1028,10 +1028,10 @@ impl Company<'_> {
                 questions,
                 stages: stages.clone(),
             };
-            let mut board = co.board_of(write, open, &roster, known)?;
+            let board = co.board_of(write, open, &roster, known)?;
             if let Some(ended) = ended {
                 let fresh = co.fresh_start(&roster, None);
-                if !board.without_hold(|past| fresh.keeps_memory(past, &member.session, false)) {
+                if !fresh.keeps_memory(&board, &member.session, false) {
                     return Err(Refusal::new(format!(
                         "you ended row {} of {}: begin an empty conversation first, then take the next row.",
                         ended.row, ended.task
@@ -1174,7 +1174,7 @@ impl Company<'_> {
             };
             if let Some(board) = board {
                 let rows = || given.iter().map(|(_, row)| row);
-                let before = rows().fold(board.in_work(member), |sum, row| {
+                let before = rows().fold(board.now(member).in_work(), |sum, row| {
                     sum.without(task_id.as_str(), row)
                 });
                 if wanted.said.mend.is_none()

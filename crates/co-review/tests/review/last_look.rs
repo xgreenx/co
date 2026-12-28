@@ -416,9 +416,9 @@ fn a_look_in_a_closed_task_keeps_its_member_from_another() -> Outcome {
     };
     desk.write_as("manager", closed)?;
     let staff = Roster::of(desk.store())?;
-    let busy = desk.co("team-lead").members_now(&staff)?.busy;
+    let busy = desk.busy()?;
     let holder = &staff.member("rel-1").ok_or("a member")?.session;
-    assert!(busy.contains_key(holder));
+    assert!(busy.contains(holder));
     Ok(())
 }
 
@@ -439,9 +439,9 @@ fn a_look_is_given_where_nobody_else_has_it() -> Outcome {
     let holder = holder.ok_or("a holder")?;
     assert_eq!((holder.name.as_str(), holder.given), ("dev-3", true));
     assert!(!given("rel-1", None)?, "dev-3 has it");
-    let busy = desk.co("team-lead").members_now(&staff)?.busy;
+    let busy = desk.busy()?;
     assert!(
-        busy.contains_key(&holder.member),
+        busy.contains(&holder.member),
         "who has a look is not at rest"
     );
     assert!(given("rel-1", Some(&holder))?);

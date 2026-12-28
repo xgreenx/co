@@ -1,14 +1,18 @@
-//! What a member can take now, and who changes the same code as what it took, as the daemon answers them from what it
+//! What a member can take now, what each has to do, and who changes the same code as what it took, as the daemon answers them from what it
 //! keeps.
 
 use std::{
+    collections::BTreeMap,
     path::PathBuf,
     sync::Arc,
 };
 
 use co_core::{
+    Doing,
+    DoingRoute,
     Refusal,
     Subject,
+    daemon::Serves,
 };
 use co_messages::answer::{
     Answer,
@@ -50,6 +54,25 @@ impl Answer<FreeRoute> for Free {
         };
         let roster = company.store.roster()?;
         Ok(company.can_take(company.standing(&roster)?)?)
+    }
+}
+
+/// What each member of the staff has to do now.
+pub struct EachDoing {
+    /// The company over the daemon's mailroom.
+    pub looks: LiveLooks,
+}
+
+impl Serves for EachDoing {
+    type Route = DoingRoute;
+    type Error = Refusal;
+
+    fn serve(&self, (): ()) -> Result<BTreeMap<String, Doing>, Refusal> {
+        let set = self.looks.settings();
+        let company = self.looks.company(&set);
+        let roster = company.store.reading().roster()?;
+        let each = company.each_now(&roster)?.into_iter();
+        Ok(each.map(|(session, now)| (session, now.doing())).collect())
     }
 }
 

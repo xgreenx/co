@@ -277,12 +277,7 @@ fn a_take_waits_for_the_question_a_row_was_let_go_with() -> Outcome {
     let co = desk.co("dev-9");
     let free = co.free_rows(co.standing(&roster)?)?.to_string();
     assert!(free.contains("`co take T-0001 A`"), "{free}");
-    let busy = || -> Outcome<bool> {
-        Ok(desk
-            .co("manager")
-            .busy(&Roster::of(desk.store())?)?
-            .contains_key("local_dev-9"))
-    };
+    let busy = || -> Outcome<bool> { Ok(desk.busy()?.contains("local_dev-9")) };
     assert!(!busy()?, "dev-9 holds no row");
     let Took { row, .. } = desk.co("dev-9").take(desk.id(), "A")?;
     assert_eq!(row.owner, "dev-9 (took; was free (developer))");
