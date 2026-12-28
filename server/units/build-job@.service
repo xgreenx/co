@@ -40,6 +40,7 @@ SystemCallFilter=@system-service seccomp
 MemoryMax=13G
 MemorySwapMax=0
 TasksMax=256
-# A job writes 3 GB at most today; twelve of these fit on the disk beside the images.
+# Of each file: a job writes 40 GB at most into its copy of the image, and 10 GB into its build folder (job.py). Today it
+# writes 3 GB.
 LimitFSIZE=40G
 LimitCORE=0

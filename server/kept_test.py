@@ -5,6 +5,7 @@ python3 -I server/kept_test.py
 import io
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -15,6 +16,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "host"))
+import base  # noqa: E402
 import folders  # noqa: E402
 import door  # noqa: E402
 import job  # noqa: E402
@@ -161,6 +163,21 @@ class Store(unittest.TestCase):
             self.assertIn("not kept", self.hand_in("one", b"large"))
         self.assertEqual(self.call({"of": self.key("one")})[1], b"small")
 
+    def test_a_folder_without_room_leaves_the_one_before(self):
+        """Breaks: fill the disk that each job writes to; or leave the half of a copy that failed."""
+        self.hand_in("one", b"first")
+        with mock.patch.object(folders, "FREE", float("inf")):
+            self.assertIn("not kept", self.hand_in("one", b"second"))
+
+        def breaks(_, to: Path):
+            to.write_bytes(b"half")
+            raise OSError("no space")
+
+        with mock.patch.object(folders, "copy", breaks), self.assertRaises(ValueError):
+            self.hand_in("one", b"third")
+        self.assertEqual(self.call({"of": self.key("one")})[1], b"first")
+        self.assertEqual(len(list((self.place / "store").glob("*.disk"))), 1)
+
     def test_the_one_used_longest_ago_goes_first(self):
         """Break: go by when a folder was handed in."""
         with mock.patch.object(folders, "UNUSED", float("inf")), mock.patch.object(folders, "STANDING", 2):
@@ -292,15 +309,36 @@ class Jobs(unittest.TestCase):
         self.job("second", {"x.rs": "1" * 40}, answer="diff anew")
         self.assertEqual((self.got["held"], self.got["folder"].taken, self.got["kind"]), (b"", None, "diff"))
 
-    def test_a_folder_stays_over_its_own_image_while_that_stands(self):
-        """Breaks: hang it over the newest image; or keep it when its own is gone."""
+    def test_a_folder_stays_over_its_own_image_while_that_is_one_of_two(self):
+        """Breaks: hang it over the newest image; count one that is still tried; or go on with the third newest, which goes
+        while a job starts."""
         self.job("first", {})
         self.image("2")
         self.assertTrue(self.job("second", {}).startswith(b"base " + b"1" * 40))
         self.assertEqual((self.got["image"], self.got["held"]), ("loom.1.qcow2", b"first"))
-        (self.place / "images" / "ada" / "loom.1.qcow2").unlink()
-        self.assertTrue(self.job("third", {}).startswith(b"base " + b"2" * 40 + b" built none\n"))
-        self.assertEqual((self.got["image"], self.got["held"]), ("loom.2.qcow2", b""))
+        (self.place / "images" / "ada" / "loom.3.qcow2").touch()
+        self.job("third", {})
+        self.assertEqual((self.got["image"], self.got["held"]), ("loom.1.qcow2", b"second"))
+        self.image("3")
+        self.assertTrue(self.job("fourth", {}).startswith(b"base " + b"3" * 40 + b" built none\n"))
+        self.assertEqual((self.got["image"], self.got["held"]), ("loom.3.qcow2", b""))
+
+    def test_an_image_that_a_job_chose_stays_when_the_next_one_comes(self):
+        """Break: keep two. The older of them goes before the job's machine opened it."""
+        images = self.place / "images" / "eve"
+        images.mkdir(parents=True)
+
+        def prepared(command, made, *_):
+            made.touch()
+            return re.match(b"(.*)", b"a" * 40)
+
+        with (
+            mock.patch.object(base, "STORE", self.place), mock.patch.object(base, "prepared", prepared),
+            mock.patch.object(base, "state", side_effect="1234"), mock.patch.object(base.time, "time", side_effect=[1, 2, 3, 4]),
+        ):
+            for stand in (["1"], ["1", "2"], ["1", "2", "3"], ["2", "3", "4"]):
+                base.main("eve/loom")
+                self.assertEqual(sorted(image.name for image in images.glob("loom.*.qcow2")), [f"loom.{n}.qcow2" for n in stand])
 
     def test_a_command_cut_off_leaves_the_folder_before(self):
         """Break: hand in whatever the machine wrote."""
@@ -322,6 +360,16 @@ class Jobs(unittest.TestCase):
         self.code = 0
         self.assertIn(b" built none\n", self.job("next", {}))
         self.assertEqual(self.got["held"], b"")
+
+    def test_a_folder_stays_when_the_caller_hangs_up(self):
+        """Break: take the machine that is cut off then for one that broke off."""
+        self.job("first", {})
+        self.code = job.BROKE
+        with mock.patch.object(job.select, "poll", lambda: mock.Mock(poll=lambda _: [(1, 16)])):
+            self.job("left", {})
+        self.code = 0
+        self.job("next", {})
+        self.assertEqual(self.got["held"], b"first")
 
     def test_the_door_reads_the_end_of_a_job_with_a_folder(self):
         """Break: take `base` with one commit alone for the line before the start."""

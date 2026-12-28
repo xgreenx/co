@@ -42,8 +42,8 @@ LINE_LIMIT = 32_768
 # About 100,000 files.
 LIST_LIMIT = 16_000_000
 FILES_LIMIT = 200_000_000
-# How large a new folder may seem in its machine; folders.LARGEST is what the server keeps.
-FOLDER = 40 * 2**30
+# How much a job may write into its folder; folders.LARGEST is what the server keeps of it.
+FOLDER = 10 * 2**30
 
 
 class Refused(Exception):
@@ -174,11 +174,15 @@ class Kept:
             return folders.hear(service)
 
     def image(self, newest: Path) -> Path:
-        """The image below the folder while it stands. A folder whose image is gone is none."""
-        below = newest.with_name(self.state.image) if self.state else newest
-        if not below.exists():
-            self.state, below = None, newest
-        return below
+        """The image below the folder while it is one of the two newest: base.py takes older ones away while a job starts.
+        A folder over another image is none."""
+        repository = newest.name.rsplit(".", 2)[0]
+        standing = sorted(image.name for image in newest.parent.glob(f"{repository}.*.qcow2"))
+        # One that is still tried has a later name than the newest.
+        usable = [image for image in standing if image <= newest.name][-2:]
+        if self.state and self.state.image not in usable:
+            self.state = None
+        return newest.with_name(self.state.image) if self.state else newest
 
     def hang(self, place: Path, image: Path, head: str, files: dict[str, str], anew: bool) -> Folder:
         """A copy for this job's machine, whose `files` differ from the main of `image`."""

@@ -1504,7 +1504,7 @@ pub(crate) fn kept() -> Outcome<Bench> {
     Bench::with(&format!("{SETTINGS}{KEPT}"))
 }
 
-/// Breaks: give a folder to a run of every test, to `main`, to a commit by itself, to an outside author's code, or without the
+/// Breaks: give a folder to a run of every test, to one in turn, to `main`, to a commit by itself, to an outside author's code, or without the
 /// setting; let two clones, two members, or the lints and the tests share one; or name it by what anybody can guess.
 #[test]
 fn a_branch_has_a_build_folder_for_each_clone_and_kind() -> Outcome {
@@ -1557,6 +1557,15 @@ fn a_branch_has_a_build_folder_for_each_clone_and_kind() -> Outcome {
         bench.run(&TEST)?,
         What {
             server: Some("another author's".to_owned()),
+            ..run.clone()
+        },
+        What {
+            in_turn: Some(InTurn {
+                tree: run.tree.clone().ok_or("no tree")?,
+                option: "--word".to_owned(),
+                first: "0".to_owned(),
+                words: vec!["1".to_owned()],
+            }),
             ..run.clone()
         },
     ] {

@@ -277,7 +277,8 @@ fn a_public_commit_goes_as_its_difference_from_what_the_machine_holds() -> Outco
 }
 
 /// Breaks: send no list beside a tar; list the files against another commit than the machine's; go on with a folder of
-/// another line of history, or begin an empty one on the same; or tell a machine of a list that knows no commit.
+/// another line of history, or begin an empty one on the same; or tell a machine of a list that knows no commit, or one that
+/// the clone lacks.
 #[test]
 fn a_run_with_a_build_folder_tells_which_files_differ() -> Outcome {
     let bench = kept()?;
@@ -333,8 +334,11 @@ fn a_run_with_a_build_folder_tells_which_files_differ() -> Outcome {
     let beside = bench.git(&["commit-tree", &beside, "-m", "beside it"])?;
     let (line, _) = ran(edited.clone(), &format!("base {base} built {beside}"))?;
     assert_eq!(line, format!("tar {} anew", list.len()));
-    let (line, _) = ran(edited, "base none built none")?;
-    assert_eq!(line, "tar");
+    let unknown = "c".repeat(40);
+    for lacks in ["none", &unknown] {
+        let (line, _) = ran(edited.clone(), &format!("base {lacks} built none"))?;
+        assert_eq!(line, "tar", "{lacks}");
+    }
     Ok(())
 }
 
