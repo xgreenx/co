@@ -1157,6 +1157,50 @@ mod solved {
         assert_eq!(merged.expect("told"), Some(Step::default()));
     }
 
+    /// The request edited `gate.py` and took `one` to `two` before the verdict; then it edits `gate.py` again, takes `two`
+    /// to `three`, and touches three files of main: one edited, one removed, one moved. Breaks: tell an old file that it
+    /// touches for the first time as one it changed before, or the old path of a move as none.
+    #[test]
+    fn a_file_of_main_that_a_step_touches_first_is_new_to_the_request() {
+        let mut case =
+            Case::new("a_file_of_main_that_a_step_touches_first_is_new_to_the_request");
+        case.on(TRUNK);
+        for file in ["one", "edited", "removed", "moved"] {
+            case.write(file, &with(ten(), 5, &[file]));
+        }
+        case.fork = case.path().commit_all("four files");
+        case.on("feature");
+        case.git(&["merge", "-q", "--ff-only", TRUNK]);
+        case.git(&["mv", "one", "two"]);
+        let a = case.change(GATE_PY, 9, OWN, "the PR's line and a move");
+        case.git(&["mv", "two", "three"]);
+        case.git(&["mv", "moved", "to"]);
+        case.git(&["rm", "-q", "removed"]);
+        case.write("edited", &ten());
+        let b = case.change(GATE_PY, 4, "x = 1", "one more line and three files");
+        let fork = case.fork.clone();
+        case.based(&b, &fork);
+        let mut carry = Carry::new(&case.github, case.known(), Carry::monotonic())
+            .looking(SecondLook {
+                enforce_reviews: false,
+                ..SecondLook::default()
+            });
+        let given = verdict(&a, Some(&fork));
+        let step = Carries::step(&mut carry, &pull(URL), &commit_id(&b), &given)
+            .expect("told")
+            .expect("shown");
+        assert_eq!(
+            Vec::from_iter(&step.changed),
+            [GATE_PY, "one", "two"],
+            "touched before"
+        );
+        assert_eq!(
+            Vec::from_iter(&step.new),
+            ["edited", "moved", "removed", "three", "to"],
+            "touched for the first time"
+        );
+    }
+
     /// A step of a changed `gate.py`, a new `new.toml`, which all read, and a new `new.sol`, by who judged it before.
     /// Breaks: leave a file of others among the new ones or find `all_read` in it, call a position that no entry of the
     /// file names, or let `only_read_by` win over `always_read_by`.
