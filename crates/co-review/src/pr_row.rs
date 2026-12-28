@@ -1,6 +1,9 @@
 //! Which plan row a change is for: what tells the row that waits for a review from those left to start.
 
-use std::fmt;
+use std::{
+    collections::BTreeSet,
+    fmt,
+};
 
 use co_core::{
     AnsweredPoint,
@@ -709,22 +712,24 @@ impl Company<'_> {
                     }
                 }
             };
-            // What another member's change that was joined into it is for stays, whatever its author names.
+            // What another member's change that was joined into it is for stays, whatever its author names, and whoever links
+            // it by now. Of one member's request that another links, the row goes: the link before may have been wrong.
+            let last = task.request(pr).map_or(&[][..], LinkedRequest::last_rows);
             let open = Plan::from(plan.as_str()).open_rows();
             let own = task.names.get(member).map_or("", String::as_str);
-            let others = |id: &&String| {
-                let taker = open
-                    .iter()
-                    .find(|row| row.id() == **id)
-                    .and_then(Row::taker);
-                taker.is_some_and(|by| by != own)
+            let taker = |id: &String| {
+                let row = open.iter().find(|row| row.id() == *id)?;
+                row.taker()
             };
+            let takers: BTreeSet<&str> = last.iter().filter_map(taker).collect();
+            let is_joint = !held.is_empty() || takers.len() > 1;
             let mut beside = beside;
-            let joined = held.iter().filter(others).filter(|id| **id != row.id());
+            let joined = last.iter().filter(|id| {
+                is_joint && **id != row.id() && taker(id).is_some_and(|by| by != own)
+            });
             let joined: Vec<String> =
                 joined.filter(|id| !beside.contains(id)).cloned().collect();
             beside.extend(joined);
-            let last = task.request(pr).map_or(&[][..], LinkedRequest::last_rows);
             let dropped = last
                 .iter()
                 .filter(|one| **one != row.id() && !beside.contains(one));

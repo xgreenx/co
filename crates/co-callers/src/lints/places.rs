@@ -72,6 +72,11 @@ impl Places {
         Places { read, places }
     }
 
+    /// Whether it read any file.
+    pub(crate) fn any_read(&self) -> bool {
+        !self.read.is_empty()
+    }
+
     /// Whether the compiler read `file`.
     pub(crate) fn has_read(&self, file: &str) -> bool {
         self.read.contains(file)

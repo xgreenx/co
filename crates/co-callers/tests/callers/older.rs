@@ -30,6 +30,7 @@ use co_callers::{
     NoIndex,
     Reading,
     Shelf,
+    Why,
 };
 use co_core::{
     Sha,
@@ -369,4 +370,46 @@ fn an_index_that_may_not_be_read_stays() {
     assert!(case.shelf.holds(&case.main).is_err());
     allow(0o600);
     assert!(case.shelf.holds(&case.main).expect("a look"));
+}
+
+/// Breaks: take a head for unread since a new version has not read it; or for answered without the commit that it is compared
+/// with.
+#[test]
+fn a_head_is_answered_by_any_maker_that_has_its_base() {
+    let case = Case::new();
+    let answers = |head: &Sha| case.shelf.answers(head).expect("a look");
+    assert!(answers(&case.head));
+    case.folder().update("before");
+    assert!(answers(&case.head), "by the version before");
+    assert!(!answers(&"c".repeat(40).parse().expect("a commit")));
+    let base = format!("{}.3-before.gz", case.base);
+    fs::remove_file(case.folder().join(base)).expect("gone");
+    assert!(!answers(&case.head), "without its base");
+}
+
+/// Breaks: count a repository as read since its main branch is known, or since it was refused before a project named it; or as
+/// new since the version is, since its newest commit has no index yet, or since that one can have none.
+#[test]
+fn a_repository_is_new_until_something_of_it_was_read() {
+    let case = Case::new();
+    let state = tempfile::tempdir().expect("a folder");
+    let new = Shelf::of(state.path(), &"a/new".parse().expect("a repository"));
+    let is_new = |shelf: &Shelf| shelf.is_new().expect("a look");
+    let at = |commit: &Sha| MainBranch::At(commit.clone());
+    assert!(is_new(&new));
+    new.keep_main(&MainBranch::Unread("no project".to_owned()))
+        .expect("kept");
+    assert!(is_new(&new), "it was refused");
+    new.keep_main(&at(&case.main)).expect("kept");
+    assert!(is_new(&new), "a build that never ended");
+    let nothing = NoIndex::Never(Why::Hindered("no code".to_owned()));
+    new.keep_none(&case.main, None, nothing).expect("kept");
+    assert!(!is_new(&new), "nothing is to be read there");
+
+    assert!(!is_new(&case.shelf));
+    case.folder().update("before");
+    assert!(!is_new(&case.shelf), "read by the version before");
+    let newest = "c".repeat(40).parse().expect("a commit");
+    case.shelf.keep_main(&at(&newest)).expect("kept");
+    assert!(!is_new(&case.shelf), "an earlier commit was read");
 }

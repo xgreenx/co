@@ -304,10 +304,14 @@ impl Judges for LiveLooks {
             env: &env,
             staff: &*self.store,
         };
+        let acts = Acts::installed(&self.build).map_err(Refusal::of)?;
         let set = self.settings.now();
-        Ok(self
-            .company(&set)
-            .whose(&*self.github, &self.buttons(), &files, line)?)
+        Ok(self.company(&set).whose(
+            &*self.github,
+            (&self.buttons(), acts.approves_as_owner()),
+            &files,
+            line,
+        )?)
     }
 }
 

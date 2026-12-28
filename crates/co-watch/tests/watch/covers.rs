@@ -71,6 +71,7 @@ const ASKED: &str = ".github/dependabot.yml";
 #[derive(Clone)]
 pub(crate) struct Asks {
     covers: Arc<Mutex<Option<bool>>>,
+    ended: Arc<AtomicBool>,
     proven: Arc<AtomicBool>,
 }
 
@@ -78,6 +79,7 @@ impl Asks {
     pub(crate) fn of(asks: bool) -> Asks {
         Asks {
             covers: Arc::new(Mutex::new(Some(asks))),
+            ended: Arc::default(),
             proven: Arc::default(),
         }
     }
@@ -86,12 +88,23 @@ impl Asks {
     pub(crate) fn set(&self, asks: Option<bool>) {
         *self.covers.lock().unwrap() = asks;
     }
+
+    /// The named decision ended: it holds for no request.
+    pub(crate) fn end(&self) {
+        self.ended.store(true, Relaxed);
+        self.set(Some(false));
+    }
 }
 
 impl KnowsYes for Asks {
     fn asks_covers(&self, _: &PullRequestRef, _: DecisionId) -> Result<bool, Refusal> {
         let asks = *self.covers.lock().unwrap();
         asks.ok_or_else(|| Refusal::new("the log does not read"))
+    }
+
+    fn holds(&self, pr: &PullRequestRef, id: DecisionId) -> Result<bool, Refusal> {
+        self.asks_covers(pr, id)?;
+        Ok(!self.ended.load(Relaxed))
     }
 
     fn pin(&self, repo: &Repo, files: &[FileDiff]) -> Result<Pin, GitHubError> {

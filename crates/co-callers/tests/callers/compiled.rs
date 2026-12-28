@@ -34,6 +34,7 @@ use co_callers::{
     Opened,
     Reaches,
     Readers,
+    Shelf,
     Whose,
 };
 use co_core::{
@@ -510,6 +511,21 @@ const FILES: [(&str, &str); 16] = [
     ("shop/tests/plain.rs", TEST),
 ];
 
+/// What an index tells of code that no compiler read.
+pub(crate) trait Lacks {
+    /// Why nothing of the top folder was read.
+    fn lacks(&self) -> Outcome<String>;
+}
+
+impl Lacks for Index {
+    fn lacks(&self) -> Outcome<String> {
+        let index = String::from_utf8(self.written()?)?;
+        let told = index.split_once(r#""The code of the top folder was not read":""#);
+        let (_, told) = told.ok_or("it compiled")?;
+        Ok(told.split('"').next().unwrap_or_default().to_owned())
+    }
+}
+
 /// A folder of code that a test writes.
 pub(crate) trait Written {
     /// Writes `text` to `file` in it.
@@ -618,10 +634,25 @@ impl Program {
         }
     }
 
+    /// Why no crate of `commit` was read, as its index tells it.
+    fn lacks(&self, commit: &Sha) -> Outcome<String> {
+        let machine = System::default();
+        let compiled = self.build().run(commit, &machine)?;
+        Index::of_compiled(self.path(), commit.clone(), &compiled, &machine)?.lacks()
+    }
+
     /// Why the build of `commit` gives nothing.
     fn refused(&self, commit: &Sha) -> CompileError {
         let made = self.build().run(commit, &System::default()).map(drop);
         made.expect_err("it does not compile")
+    }
+
+    /// What the index of `commit` holds, made on `machine`.
+    fn told_of(&self, commit: &Sha, machine: &Machine) -> Outcome<String> {
+        let readers = Readers::of(self.build(), self.kept.path());
+        Ok(String::from_utf8(
+            readers.index(commit, machine)?.written()?,
+        )?)
     }
 
     /// The files of the crates' facts.
@@ -1405,13 +1436,13 @@ fn a_submodule_is_built_at_the_commit_that_is_named() -> Outcome {
         let named = commit.map(|commit| cups.commits[commit].as_str());
         let named = named.map(|commit| ("lib/cups".to_owned(), Cups::ADDRESS, commit));
         let commit = program.path().commit_with(named.as_slice());
-        let index = match program.build().index(&commit, on) {
+        let told = match program.told_of(&commit, on) {
             Err(error) => return Ok(Err(error.to_string())),
-            Ok(index) => String::from_utf8(index.written()?)?,
+            Ok(told) => told,
         };
         // The submodule is a crate of the same workspace, so it is read where the one that names it is not.
-        Ok(match index.contains("was not read") {
-            true => Err(index),
+        Ok(match told.contains("was not read") {
+            true => Err(told),
             false => Ok(()),
         })
     };
@@ -1452,20 +1483,24 @@ fn a_submodule_is_built_at_the_commit_that_is_named() -> Outcome {
 fn a_build_tells_which_submodule_it_lacked() -> Outcome {
     let (cups, program) = (Cups::new()?, with_cups()?);
     program.write("src/lib.rs", FILLS)?;
-    let refused = |address: &str, machine: Machine| {
+    let commit = |address: &str| {
         let named = ("lib/cups".to_owned(), address, cups.commits[0].as_str());
-        let commit = program.path().commit_with(&[named]);
-        let made = program.build().run(&commit, &machine).map(drop);
-        made.expect_err("the library is not there")
+        program.path().commit_with(&[named])
     };
-    let closed = refused(Cups::ADDRESS, Machine::default());
-    let why = closed.sentence();
+    let lacks = |address: &str| -> Outcome<String> {
+        let (commit, machine) = (commit(address), Machine::default());
+        let compiled = program.build().run(&commit, &machine)?;
+        Index::of_compiled(program.path(), commit, &compiled, &machine)?.lacks()
+    };
+    let why = lacks(Cups::ADDRESS)?;
     assert!(
         why.contains("the submodule `lib/cups`: https://github.com/acme/cups does not give it to everybody"),
         "{why}"
     );
     let away = "fatal: unable to access: Could not resolve host: github.com";
-    let away = refused("https://github.com/acme/cups.git", Machine::saying(away));
+    let commit = commit("https://github.com/acme/cups.git");
+    let made = program.build().run(&commit, &Machine::saying(away));
+    let away = made.map(drop).expect_err("the library is not there");
     assert!(
         matches!(away, CompileError::Submodules(NoPart::NoNetwork(_))),
         "{away}"
@@ -1476,7 +1511,7 @@ fn a_build_tells_which_submodule_it_lacked() -> Outcome {
         "ext::sh -c whoami",
         "../cups",
     ] {
-        let why = refused(address, Machine::default()).sentence();
+        let why = lacks(address)?;
         assert!(why.contains("its address is none"), "{address}: {why}");
     }
     Ok(())
@@ -1516,8 +1551,7 @@ fn the_submodules_past_the_most_are_told_as_missing() -> Outcome {
         })
         .collect();
     let commit = program.path().commit_with(&named);
-    let refused = program.build().run(&commit, &cups.served()).map(drop);
-    let why = refused.expect_err("it does not compile").sentence();
+    let why = program.told_of(&commit, &cups.served())?;
     assert!(why.contains("`lib/cups58`: it is one of too many"), "{why}");
     assert!(!why.contains("cups57"), "{why}");
     Ok(())
@@ -2109,10 +2143,8 @@ fn a_package_that_cargo_does_not_get_is_told_with_the_cause() -> Outcome {
     program.lock()?;
     fs::remove_dir_all(program.clone.path().join("aside"))?;
     let commit = program.clone.path().commit_all("a gap").parse()?;
-    let refused = program.refused(&commit);
-    assert!(refused.lies_in_commit(), "the commit does not hold it");
     assert_eq!(
-        refused.sentence(),
+        program.lacks(&commit)?,
         "error: failed to load manifest for dependency `aside`: No such file or directory (os error 2)"
     );
     Ok(())
@@ -2136,7 +2168,7 @@ fn a_build_script_that_fails_is_told_in_its_own_words() -> Outcome {
             format!("fn main() {{\n    eprintln!(\"looks for it\");\n    {ends}\n}}\n");
         program.write("build.rs", &script)?;
         let commit = program.clone.path().commit_all("a script").parse()?;
-        let told = program.refused(&commit).sentence();
+        let told = program.lacks(&commit)?;
         assert!(
             told.starts_with("error: failed to run custom build command for `top v0.1.0")
                 && told.ends_with("`: llvm-config is not installed"),
@@ -2262,15 +2294,10 @@ fn a_project_that_names_another_compiler_is_told_so() -> Outcome {
         ("rust-toolchain", "1.70.0\n"),
     ] {
         program.write(file, text)?;
-        let commit = program
-            .clone
-            .path()
-            .commit_all("another compiler")
-            .parse()?;
-        let refused = program.refused(&commit).sentence();
+        let part = String::from_utf8(program.indexed()?.written()?)?;
         assert!(
-            refused.contains("E0425") && refused.contains("names Rust `1.70.0`"),
-            "{refused}"
+            part.contains("E0425") && part.contains("names Rust `1.70.0`"),
+            "{part}"
         );
     }
     let program = Program::new()?;
@@ -2297,6 +2324,35 @@ fn code_for_a_nightly_is_read() -> Outcome {
     let index = String::from_utf8(program.indexed()?.written()?)?;
     assert!(index.contains(r#""name":"ends""#), "{index}");
     assert!(!index.contains("not read"), "{index}");
+    Ok(())
+}
+
+/// Breaks: give no index where nothing compiles; keep the error to itself; or take such a commit for one that callers are
+/// asked of.
+#[test]
+fn code_of_which_nothing_compiles_still_has_an_index() -> Outcome {
+    let program = Program::of(&BROKEN)?;
+    let (file, text) = BROKEN[1];
+    program.write(file, "")?;
+    let first = program.indexed()?;
+    program.write(file, text)?;
+    let broken = program.indexed()?;
+    let text = String::from_utf8(broken.written()?)?;
+    let said = "The code of the top folder was not read: error[E0425]";
+    assert!(
+        text.contains(said) && text.contains(r#""items":[]"#),
+        "{text}"
+    );
+
+    let state = tempfile::tempdir()?;
+    let shelf = Shelf::of(state.path(), &"a/shop".parse()?);
+    shelf.keep(&first, None)?;
+    shelf.keep(&broken, None)?;
+    let (place, runner) = (program.path(), System::default());
+    let with_callers = shelf.last_with_callers(place, broken.commit(), &runner)?;
+    assert_eq!(with_callers.as_ref(), Some(first.commit()));
+    let indexed = shelf.last_indexed(place, broken.commit(), &runner)?;
+    assert_eq!(indexed.as_ref(), Some(broken.commit()));
     Ok(())
 }
 
@@ -2333,19 +2389,6 @@ fn crates_that_begin_after_one_failed_are_read() -> Outcome {
     let index = String::from_utf8(program.indexed()?.written()?)?;
     assert!(index.contains(r#""file":"chain5/src/lib.rs""#), "{index}");
     assert!(!index.contains("The code below `chain"), "{index}");
-    Ok(())
-}
-
-/// Breaks: write an index of nothing where the outermost workspace does not compile; or take that for a cause that passes.
-#[test]
-fn the_outermost_workspace_has_to_compile() -> Outcome {
-    let program = Program::of(&BROKEN)?;
-    let commit = program.clone.path().commit_all("a fault");
-    let done = program.compile(&commit)?;
-    let said = String::from_utf8_lossy(&done.stderr);
-    assert!(!done.status.success() && said.contains("E0425"), "{said}");
-    assert!(!program.index().exists());
-    assert!(program.refused(&commit.parse()?).lies_in_commit());
     Ok(())
 }
 

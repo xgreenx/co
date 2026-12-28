@@ -283,7 +283,7 @@ fn rust_that_does_not_compile_leaves_the_scripts() -> Outcome {
     let index = station.written(Place::that_writes(TOLD)?.path())?;
     assert!(index.contains("page::page.js::low"), "{index}");
     assert!(
-        index.contains("The Rust was not read: error[E0425]"),
+        index.contains("The code of the top folder was not read: error[E0425]"),
         "{index}"
     );
     Ok(())

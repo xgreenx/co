@@ -556,6 +556,22 @@ fn a_line_left_to_a_person_is_ready_or_names_what_is_missing_first() -> Outcome 
     Ok(())
 }
 
+/// Break: count a merge that the owner decided as one that waits for them, and the managers' list of merges lacks it.
+#[test]
+fn a_merge_that_the_owner_decided_is_handed_to_a_manager_with_the_decision() -> Outcome {
+    let mut request = Complete::open()?;
+    request.desk = Complete::on(Desk::asking()?)?;
+    let hand = |request: &Complete| -> Outcome<Option<Hand>> {
+        Ok(request.found()?.by_hand(&request.mains))
+    };
+    assert_eq!(hand(&request)?, None, "the owner merges it");
+    let id = request.desk.decides(&format!("{URL} may merge"))?;
+    request.desk.names(id)?;
+    let why = vec![format!("it merges by the owner's decision {id}")];
+    assert_eq!(hand(&request)?, Some(Hand::Decided(id, why)));
+    Ok(())
+}
+
 /// A block that GitHub tells though each required check passed keeps no request, and one with a check that runs
 /// waits. Break: count the block beside the checks that deny it.
 #[test]

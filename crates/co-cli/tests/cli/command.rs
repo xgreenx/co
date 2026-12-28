@@ -1580,6 +1580,7 @@ fn the_merges_a_person_is_handed_are_commands_that_parse()
             (line("M-0002", 2)?, "w".to_owned()),
         ],
         read: vec![(line("M-0003", 3)?, "w".to_owned())],
+        decided: vec![(line("M-0005", 5)?, "w".to_owned(), "P-0007".parse()?)],
         missing: vec![(line("M-0004", 4)?, "w".to_owned())],
     };
     let printed = hands.to_string();
@@ -1596,7 +1597,9 @@ fn the_merges_a_person_is_handed_are_commands_that_parse()
                 .map(str::to_owned),
         );
     }
-    assert_eq!(named, ["M-0001", "M-0002", "M-0003"], "{printed}");
+    assert_eq!(named, ["M-0001", "M-0002", "M-0003", "M-0005"], "{printed}");
+    let decided = "co pr merge --re M-0005 --decision P-0007";
+    assert!(printed.lines().any(|line| line == decided), "{printed}");
     Ok(())
 }
 

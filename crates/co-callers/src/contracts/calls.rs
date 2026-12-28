@@ -103,7 +103,7 @@ impl<'t> Named<'t> {
                 (None, _) => return None,
             },
             "NewExpression" => {
-                Named::Built(node.all(Role::Other).find_map(|one| one.names)?)
+                Named::Built(node.all(Role::Type).find_map(|one| one.names)?)
             }
             "ModifierInvocation" if node.sort == "baseConstructorSpecifier" => {
                 Named::Built(node.all(Role::Other).find_map(|one| one.names)?)
