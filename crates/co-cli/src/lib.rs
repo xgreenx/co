@@ -667,6 +667,10 @@ impl Cli {
         if let Area::Init(args) = &self.command {
             return args.run();
         }
+        // The fence around it keeps the settings closed.
+        if let Area::FreeFunctions(args) = &self.command {
+            return args.alone();
+        }
         if let Err(e) = Settings::check() {
             let said = match (e, &self.command) {
                 (SettingsError::Missing(file), Area::Update(_)) => {

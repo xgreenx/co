@@ -4,7 +4,10 @@
 use std::{
     collections::BTreeSet,
     env,
-    io,
+    io::{
+        self,
+        Write,
+    },
     path::Path,
     process::ExitCode,
     sync::Arc,
@@ -252,6 +255,23 @@ impl FreeFunctionsArgs {
         ];
         Ok(Reader(Arc::new(Program(words))))
     }
+
+    /// Answers as a process that reads nothing but its standard input; 1 with `co: <why>` where that does not read.
+    pub(crate) fn alone(&self) -> ExitCode {
+        match self.answer(io::stdout()) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(refusal) => {
+                // Standard error may be closed; the exit code still tells.
+                writeln!(io::stderr(), "co: {refusal}").ok();
+                ExitCode::FAILURE
+            }
+        }
+    }
+
+    fn answer(&self, out: impl Write) -> Result<(), Refusal> {
+        Sides::answer(io::stdin().lock(), out)
+            .map_err(|e| Refusal::new(format!("co {}: {e}", Self::NAME)))
+    }
 }
 
 impl Command for FreeFunctionsArgs {
@@ -265,8 +285,7 @@ impl Command for FreeFunctionsArgs {
         ctx: &mut Context<'_>,
         _checked: Checked<Self>,
     ) -> Result<ExitCode, Refusal> {
-        Sides::answer(io::stdin().lock(), &mut ctx.out)
-            .map_err(|e| Refusal::new(format!("co {}: {e}", FreeFunctionsArgs::NAME)))?;
+        self.answer(&mut ctx.out)?;
         Ok(ExitCode::SUCCESS)
     }
 }

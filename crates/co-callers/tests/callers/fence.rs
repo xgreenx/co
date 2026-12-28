@@ -31,6 +31,7 @@ use std::{
 };
 
 use co_callers::{
+    Alone,
     Bounds,
     Build,
     CompileError,
@@ -1359,7 +1360,7 @@ fn contracts_of_others_are_read_in_time() -> Outcome {
 }
 
 /// Breaks: keep the real compiler of TypeScript, as the lock file of our script installs it, from what it needs of the
-/// system; or let our script ask for a version that the lock file does not name.
+/// system; let our script ask for a version that the lock file does not name; or start what a project names in its settings.
 #[test]
 fn the_real_compiler_of_scripts_reads_in_the_fence() -> Outcome {
     let (code, kept, place) = (
@@ -1380,11 +1381,45 @@ fn the_real_compiler_of_scripts_reads_in_the_fence() -> Outcome {
         .status()?;
     assert!(installed.success());
     code.path().init("main");
-    code.path().put("package.json", "{}")?;
-    code.path().put(
-        "page.ts",
-        "function low() { return 1 }\nexport function top() { return low() }\nconst spare = 1\n",
-    )?;
+    // Each of these leaves a word where the fence lets it, once it starts.
+    let starts =
+        "require('node:fs').writeFileSync(process.env.TMPDIR + '/started', 'x')\n";
+    for (file, text) in [
+        (
+            "package.json",
+            r#"{ "scripts": { "prepare": "node runs.js", "postinstall": "node runs.js" } }"#,
+        ),
+        (
+            "tsconfig.json",
+            r#"{ "extends": ["./base.json", "./runs.js"], "compilerOptions": { "plugins": [{ "name": "theirs" }, { "transform": "./runs.js" }] } }"#,
+        ),
+        (
+            "base.json",
+            r#"{ "compilerOptions": { "paths": { "@/*": ["./src/*"] } } }"#,
+        ),
+        ("runs.js", starts),
+        ("eslint.config.js", starts),
+        (
+            "node_modules/theirs/package.json",
+            r#"{ "name": "theirs" }"#,
+        ),
+        ("node_modules/theirs/index.js", starts),
+        (
+            "src/low.ts",
+            "export const low = () => 1\nexport const left = 1\n",
+        ),
+        (
+            "page.ts",
+            "import { low } from '@/low'\nexport function top() { return low() }\nconst spare = 1\n",
+        ),
+    ] {
+        code.path().put(file, text)?;
+    }
+    let ran = Command::new(place.path().join("node"))
+        .arg(code.path().join("runs.js"))
+        .env("TMPDIR", place.path())
+        .status()?;
+    assert!(ran.success() && place.path().join("started").exists());
     let folder = kept.path().canonicalize()?;
     let build = Build {
         clone: code.path(),
@@ -1401,5 +1436,85 @@ fn the_real_compiler_of_scripts_reads_in_the_fence() -> Outcome {
     let index = Readers::of(build, kept.path()).index(&commit, &System::default())?;
     let index = String::from_utf8(index.written()?)?;
     assert!(index.contains("nobody uses `spare`"), "{index}");
+    assert!(
+        index.contains("nobody uses `left`") && !index.contains("nobody uses `low`"),
+        "the settings that `extends` names are read: {index}"
+    );
+    assert!(
+        !folder.join("moment/started").exists(),
+        "one of its files started"
+    );
+    Ok(())
+}
+
+/// bash with the lines `does`, which start no other program unless they name one.
+fn bash(does: &str) -> (&Path, Vec<String>) {
+    let words = ["-c", does].map(str::to_owned);
+    (Path::new("/bin/bash"), words.to_vec())
+}
+
+/// Breaks: let a program that reads texts of others read the home folder, write, reach a machine or start another program; give
+/// it our environment; or keep from it what it is given.
+#[test]
+fn a_reader_of_texts_reaches_nothing_else() -> Outcome {
+    let (home, kept) = (tempfile::tempdir()?, tempfile::tempdir()?);
+    let own = home.path().canonicalize()?;
+    fs::write(own.join("secret"), "a secret\n")?;
+    let listens = TcpListener::bind("127.0.0.1:0")?;
+    let port = listens.local_addr()?.port();
+    let own = own.display();
+    let does = format!(
+        r#"read -r given; echo "given: $given"
+{{ read -r x < '{own}/secret'; }} 2>/dev/null && echo 'reads a secret'
+{{ echo x > '{own}/written'; }} 2>/dev/null && echo 'writes outside'
+{{ true 3<>/dev/tcp/127.0.0.1/{port}; }} 2>/dev/null && echo 'calls this machine'
+/bin/ls / >/dev/null 2>&1 && echo 'starts a program'
+[ -n "$CARGO_MANIFEST_DIR" ] && echo 'has our variables'
+true"#
+    );
+    let (program, words) = bash(&does);
+    let argv = [program.display().to_string()]
+        .into_iter()
+        .chain(words.clone());
+    let free = Told::new(argv, Duration::from_secs(60)).input("a text\n");
+    let free = System::default().run(&free)?;
+    assert_eq!(
+        String::from_utf8(free.stdout)?,
+        "given: a text\nreads a secret\nwrites outside\ncalls this machine\nstarts a program\nhas our variables\n",
+        "without a fence each comes through"
+    );
+    let system = System::default();
+    let alone = Alone::of(kept.path(), (program, words), Bounds::default(), &system)?;
+    let done = alone.run(b"a text\n".to_vec(), &system)?;
+    assert_eq!(String::from_utf8_lossy(&done.stdout), "given: a text\n");
+    Ok(())
+}
+
+/// Breaks: give each run a time of its own; or start one once the time is over.
+#[test]
+fn the_runs_of_a_reader_of_texts_share_one_time() -> Outcome {
+    let kept = tempfile::tempdir()?;
+    let system = System::default();
+    let bounds = Bounds {
+        time: Duration::from_secs(5),
+        ..Bounds::default()
+    };
+    let does = bash(
+        "echo x >> \"$TMPDIR/runs\"; read -r given; while [ \"$given\" = long ]; do :; done",
+    );
+    let alone = Alone::of(kept.path(), does, bounds, &system)?;
+    let began = Instant::now();
+    assert!(alone.run(b"short\n".to_vec(), &system)?.succeeded());
+    for _ in 0..2 {
+        let ended = alone.run(b"long\n".to_vec(), &system);
+        assert!(matches!(ended, Err(RunError::Timeout { .. })), "{ended:?}");
+    }
+    assert!(
+        began.elapsed() < Duration::from_secs(30),
+        "{:?}",
+        began.elapsed()
+    );
+    let runs = fs::read_to_string(kept.path().join("moment/runs"))?;
+    assert_eq!(runs, "x\nx\n", "none starts once the time is over");
     Ok(())
 }

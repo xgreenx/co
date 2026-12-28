@@ -33,6 +33,8 @@ mod done;
 mod duties;
 mod git;
 mod guards;
+#[cfg(target_os = "macos")]
+mod guests;
 mod heard;
 mod hearing;
 mod held_but;
