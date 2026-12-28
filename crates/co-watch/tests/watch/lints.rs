@@ -256,6 +256,16 @@ impl Case {
         head
     }
 
+    /// The same of a new function, beside a value that two scripts write, which a lint refuses from now on.
+    fn push_twice(&mut self) -> Sha {
+        self.build = self.asks().build;
+        let refuse = "[lint.value-written-twice]\nmode = \"refuse\"\n";
+        fs::write(self.root().join("build/lints.toml"), refuse).expect("the settings");
+        self.write("a.ts", "export const lamp = '#123ABC';\n");
+        self.write("b.ts", "export const ink = '#123ABC';\n");
+        self.push(NEXT.file, "pub fn next(row: &Row) {}\n")
+    }
+
     fn state(&self) -> PathBuf {
         self.root().join("state")
     }
@@ -793,12 +803,7 @@ fn the_author_hears_once_of_each_head_that_adds_one() {
 #[test]
 fn the_author_hears_all_that_is_refused_at_a_head_in_one_message() {
     let mut case = Case::new();
-    case.build = case.asks().build;
-    let refuse = "[lint.value-written-twice]\nmode = \"refuse\"\n";
-    fs::write(case.root().join("build/lints.toml"), refuse).expect("the settings");
-    case.write("a.ts", "export const lamp = '#123ABC';\n");
-    case.write("b.ts", "export const ink = '#123ABC';\n");
-    let head = case.push(NEXT.file, "pub fn next(row: &Row) {}\n");
+    let head = case.push_twice();
     assert_eq!(
         case.pass(&head).0,
         Vec::new(),
@@ -819,6 +824,32 @@ fn the_author_hears_all_that_is_refused_at_a_head_in_one_message() {
     };
     for find in [NEXT.says, "is '#123ABC', and so is"] {
         assert!(tell.text.contains(find), "{find}: {}", tell.text);
+    }
+}
+
+/// Breaks: keep what the texts show from the author while a build that failed, the head's or that of the commit where its
+/// branch began, is tried again; or tell it at each try.
+#[test]
+fn the_author_hears_what_the_texts_show_where_a_build_fails() {
+    for is_base in [false, true] {
+        let mut case = Case::new();
+        let head = case.push_twice();
+        let failed = |minute: i64| NoIndex::NotNow {
+            why: "the disk is full".to_owned(),
+            again: Timestamp::from_second(minute * 60).expect("a time"),
+        };
+        for (minute, messages) in [(1, 1), (2, 0)] {
+            let shelf = case.shelf();
+            if is_base {
+                case.built(&head, &[]);
+                shelf.keep_none(&case.base, None, failed(minute))
+            } else {
+                shelf.keep_none(&head, Some(&case.base), failed(minute))
+            }
+            .expect("kept");
+            let (tells, _) = case.pass(&head);
+            assert_eq!(tells.len(), messages, "{is_base}, {minute}: {tells:?}");
+        }
     }
 }
 
