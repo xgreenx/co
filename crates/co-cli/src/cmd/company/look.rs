@@ -14,7 +14,6 @@ use co_core::{
 };
 use co_messages::queue::QueueCheck;
 use co_review::{
-    company::Company,
     last_look::{
         OpenLooks,
         Rest,

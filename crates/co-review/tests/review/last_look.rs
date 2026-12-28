@@ -28,7 +28,6 @@ use co_fixtures::{
 };
 use co_review::{
     at_rest::Moves,
-    company::Company,
     finish::{
         Done,
         How,
