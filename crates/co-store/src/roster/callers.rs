@@ -15,8 +15,8 @@ pub struct Callers {
     pub records: SessionRecords,
     /// The harness members' launchers.
     pub launchers: LauncherRoots,
-    /// The programs started as members.
-    pub started: StartedPrograms,
+    /// The programs started as members of the store; none where no store stands.
+    pub started: Option<StartedPrograms>,
 }
 
 impl Callers {
@@ -26,7 +26,11 @@ impl Callers {
     /// ([`LauncherRoots::session`]), which runs no Claude conversation.
     pub fn session(&self, chain: &[Proc]) -> Option<(String, Option<String>)> {
         let claude = self.records.claude_session(chain);
-        if let Some(id) = self.started.session(chain) {
+        if let Some(id) = self
+            .started
+            .as_ref()
+            .and_then(|started| started.session(chain))
+        {
             return Some((id, claude.and_then(|(_, conversation)| conversation)));
         }
         claude.or_else(|| self.launchers.session(chain).map(|id| (id, None)))

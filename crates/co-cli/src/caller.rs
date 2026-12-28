@@ -39,7 +39,7 @@ impl Company<'_> {
             Some(_) => Session::from_env(self.env, None),
             None => {
                 let user = Company::user_home()?;
-                Session::of_process(&user, self.started()?)
+                Session::of_process(&user, self.started())
             }
         }?;
         Ok(self.session.get_or_init(|| session))
@@ -69,9 +69,16 @@ impl Company<'_> {
         })
     }
 
-    /// The programs started as members, as the store's daemon records them.
-    pub(crate) fn started(&self) -> Result<StartedPrograms, Refusal> {
-        Ok(StartedPrograms::of(&self.state_dir()?))
+    /// The programs started as members, as the store's daemon records them; none where no store stands, so none has a
+    /// member.
+    pub(crate) fn started(&self) -> Option<StartedPrograms> {
+        let state = self
+            .state_dir()
+            .inspect_err(
+                |error| tracing::debug!(%error, "co: no store names a started program"),
+            )
+            .ok()?;
+        Some(StartedPrograms::of(&state))
     }
 
     /// Claude Code's records of its running sessions, under [`Company::user_home`].
@@ -98,15 +105,25 @@ impl Company<'_> {
     }
 
     /// Whether the manager or a team lead types the command, or somebody in a terminal outside every session. Beside a
-    /// `CO_STORE` folder a Claude Code session is neither.
+    /// `CO_STORE` folder a Claude Code session is neither, nor is a program started as a member of another store.
     pub(crate) fn is_lead_or_terminal(&self) -> Result<bool, Refusal> {
-        let session = match Session::of_process(&Company::user_home()?, self.started()?) {
+        let user = Company::user_home()?;
+        let session = match Session::of_process(&user, self.started()) {
             Ok(_) if self.copy_folder().is_some() => return Ok(false),
             Ok(session) => session,
-            Err(SessionError::NoClaude) => match Session::from_env(self.env, None) {
-                Ok(session) => session,
-                Err(_) => return Ok(true),
-            },
+            Err(SessionError::NoClaude) => {
+                let elsewhere =
+                    StartedPrograms::any(&user.state(), &Pid::own().ancestors());
+                if elsewhere.map_err(|e| {
+                    Refusal::new(format!("cannot tell who runs as a member: {e}"))
+                })? {
+                    return Ok(false);
+                }
+                match Session::from_env(self.env, None) {
+                    Ok(session) => session,
+                    Err(_) => return Ok(true),
+                }
+            }
             Err(error) => return Err(Refusal::of(error)),
         };
         Ok(Directory::leads(self.reader()?, &session)?)

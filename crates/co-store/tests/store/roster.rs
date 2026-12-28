@@ -839,7 +839,10 @@ fn the_environment_names_the_host_session_else_the_conversation() {
 fn no_session_runs_a_process_with_no_claude_recorded_above_it() {
     let suite = Suite::open().expect("a folder");
     assert_eq!(
-        Session::of_process(&Home::at(suite.root()), StartedPrograms::of(suite.root())),
+        Session::of_process(
+            &Home::at(suite.root()),
+            Some(StartedPrograms::of(suite.root()))
+        ),
         Err(SessionError::NoClaude)
     );
 }

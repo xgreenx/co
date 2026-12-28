@@ -74,6 +74,8 @@ pub struct Starts {
     pub build: Build,
     /// Whose session runs a process, by the same records.
     pub callers: Callers,
+    /// Those records of the started programs, which it writes.
+    pub started: StartedPrograms,
     /// The clock of a hire.
     pub clock: Arc<dyn Clock + Send + Sync>,
     /// Held from the look at a name to its record.
@@ -96,7 +98,7 @@ impl Starts {
         let unkept = |error| {
             Refusal::new(format!("the program of {name} is not recorded: {error}"))
         };
-        self.callers.started.keep(&name, &program).map_err(unkept)?;
+        self.started.keep(&name, &program).map_err(unkept)?;
         drop(one);
         tracing::info!(%name, role, pid = caller.pid, "co daemon: a member is started");
         Ok(name)
@@ -132,7 +134,7 @@ impl Starts {
     }
 
     fn running(&self, name: &MemberName) -> Result<Option<ProcessStart>, Refusal> {
-        self.callers.started.running(name).map_err(|error| {
+        self.started.running(name).map_err(|error| {
             Refusal::new(format!("it is not known whether {name} runs: {error}"))
         })
     }

@@ -131,7 +131,7 @@ impl Launched for LauncherRecord {
                 folder: dir.path().join("co-harness"),
                 launchd,
             },
-            started: StartedPrograms::of(dir.path()),
+            started: Some(StartedPrograms::of(dir.path())),
         };
         (dir, callers)
     }
@@ -220,11 +220,10 @@ fn a_process_under_no_recorded_launcher_names_no_member() {
 /// process with the same pid is nobody's. Breaks: go by the pid alone; or name the claude in a started program for itself.
 #[test]
 fn a_process_under_a_started_program_is_its_members() {
-    let (_dir, callers) = LauncherRecord::default().callers(running(LAUNCHER));
+    let (dir, callers) = LauncherRecord::default().callers(running(LAUNCHER));
     let program = proc(LAUNCHER, 1, STARTED);
     let cook = "cook-1".parse().expect("a name");
-    callers
-        .started
+    StartedPrograms::of(dir.path())
         .keep(&cook, &program.start())
         .expect("the record is kept");
     let claude = proc(30000, LAUNCHER, STARTED + 1);
@@ -243,4 +242,24 @@ fn a_process_under_a_started_program_is_its_members() {
         proc(LAUNCHER, 1, STARTED + 60),
     ];
     assert_eq!(callers.session(&later), None);
+}
+
+/// Breaks: ask one store alone; go by the pid; or take records that do not read for none.
+#[test]
+fn a_program_started_in_any_store_is_found_among_them_all() {
+    let state = TempDir::new().expect("a temp dir");
+    let any = |chain: &[Proc]| StartedPrograms::any(state.path(), chain);
+    assert!(!any(&chain()).expect("no store stands"));
+    fs::write(state.path().join("a-file"), "").expect("a file beside the stores");
+    fs::create_dir(state.path().join("one")).expect("a store without a record");
+    let other = state.path().join("other");
+    let cook = "cook-1".parse().expect("a name");
+    StartedPrograms::of(&other)
+        .keep(&cook, &proc(LAUNCHER, 1, STARTED).start())
+        .expect("the record is kept");
+
+    assert!(any(&chain()).expect("the records read"));
+    assert!(!any(&[proc(LAUNCHER, 1, STARTED + 60)]).expect("the records read"));
+    fs::write(other.join("started/cook-1"), "{").expect("a damaged record");
+    assert!(any(&chain()).is_err());
 }

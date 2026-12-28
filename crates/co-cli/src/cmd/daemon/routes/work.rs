@@ -18,6 +18,7 @@ use co_review::{
     settled::SettledStates,
     state::StateRoute,
 };
+use co_store::roster::StartedPrograms;
 use co_watch::{
     alsochanged::AlsoChangedRoute,
     callersindex::Reviewed,
@@ -207,6 +208,7 @@ impl Common<'_> {
                 staff: Arc::clone(&self.staff),
                 build: self.daemon.build.clone(),
                 callers: self.callers.clone(),
+                started: StartedPrograms::of(&home.state_dir(id)),
                 clock: self.clock.clone(),
                 one: Mutex::default(),
             }),

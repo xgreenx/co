@@ -1285,6 +1285,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "names tree .",
                 "cut",
                 "init",
+                "start developer --name dev-1 -- /usr/bin/true",
                 "daemon",
                 "page",
                 "page list",
