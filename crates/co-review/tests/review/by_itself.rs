@@ -1202,11 +1202,11 @@ fn a_merge_by_itself_waits_for_the_lints_and_tells_only_what_somebody_mends() ->
     draft.github.ci.get_mut(URL).ok_or("PR 9's checks")?.draft = true;
     let not_yet = Gap::NotYet("they look at no draft".to_owned());
     draft.desk.lints.0.replace(Some(not_yet));
-    let told = Complete::told(&draft.tried()?);
-    assert!(
-        told.iter().any(|why| why.contains("is a draft")),
-        "{told:?}"
-    );
+    let standing_draft = draft.found()?.standing();
+    let Standing::Left { why, .. } = &standing_draft else {
+        panic!("its author marks it ready: {standing_draft:?}")
+    };
+    assert!(why.iter().any(|why| why.contains("is a draft")), "{why:?}");
 
     lints.replace(Some(Gap::Author("`a.rs` does not compile".to_owned())));
     let told = Complete::told(&request.tried()?);
