@@ -36,7 +36,6 @@ calls = ["request", "send_request"]
 [[package]]
 name = "openssl"
 calls = ["connect"]
-within = ["ssl"]
 
 [[package]]
 name = "postgres*"
@@ -96,3 +95,16 @@ name = "tokio-util"
 # It wraps the client or the server that asks.
 [[package]]
 name = "tower*"
+
+# These three stand among the sockets above: a call of them is told by its row alone.
+[[package]]
+name = "mio"
+calls = ["connect"]
+
+[[package]]
+name = "native-tls"
+calls = ["connect"]
+
+[[package]]
+name = "socket2"
+calls = ["connect", "connect_timeout"]

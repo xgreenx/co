@@ -4,7 +4,10 @@ use crate::facts::{
     crate_of,
     last,
 };
-use serde::Deserialize;
+use serde::{
+    Deserialize,
+    Deserializer,
+};
 use std::{
     collections::{
         BTreeMap,
@@ -36,7 +39,8 @@ struct Known {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Package {
-    /// Its name; one that ends in `*` fits each that begins so.
+    /// Its name as a crate's, with `_` for each `-`; one that ends in `*` fits each that begins so.
+    #[serde(deserialize_with = "crate_name")]
     name: String,
     /// The names of its calls that ask; none where it asks nobody.
     #[serde(default)]
@@ -46,14 +50,18 @@ pub(crate) struct Package {
     within: Vec<String>,
 }
 
+/// The name of a package's crate.
+fn crate_name<'de, D: Deserializer<'de>>(found: D) -> Result<String, D::Error> {
+    String::deserialize(found).map(|name| name.replace('-', "_"))
+}
+
 impl Package {
     /// How closely it fits `name`, a crate's: the more letters, the closer, and a whole name the closest; none where it is
-    /// another's. A crate has `_` for each `-` of its package.
+    /// another's.
     fn fits(&self, name: &str) -> Option<usize> {
-        let own = self.name.replace('-', "_");
-        match own.strip_suffix('*') {
+        match self.name.strip_suffix('*') {
             Some(begins) => name.starts_with(begins).then_some(begins.len()),
-            None => (name == own).then_some(own.len() + 1),
+            None => (name == self.name).then_some(name.len() + 1),
         }
     }
 

@@ -53,6 +53,12 @@ pub fn over_the_net(all: &[std::net::SocketAddr]) {
         let _ = std::net::TcpStream::connect(one);
     }
 }
+
+pub fn by_a_socket_itself(all: &[u8]) {
+    for one in all {
+        socket2::connect(*one);
+    }
+}
 ";
 
 /// What the change of a program with `rules` as its `callers.toml` brings by the lint of loops that ask: the lint, the
@@ -69,7 +75,7 @@ fn brings(rules: Option<&str>) -> Outcome<Vec<(String, u32, String)>> {
             &package(
                 "shore",
                 "[dependencies]\ncrab = { path = \"crab\" }\ngull = { path = \"gull\" }\nplover = { path = \"plover\" }\n\
-                 tern = { path = \"tern\" }\n[workspace]\nexclude = [\"crab\", \"gull\", \"plover\", \"socket2\", \"tern\"]\n",
+                 socket2 = { path = \"socket2\" }\ntern = { path = \"tern\" }\n[workspace]\nexclude = [\"crab\", \"gull\", \"plover\", \"socket2\", \"tern\"]\n",
             ),
         ),
         ("src/lib.rs", ""),
@@ -82,7 +88,7 @@ fn brings(rules: Option<&str>) -> Outcome<Vec<(String, u32, String)>> {
         ("tern/Cargo.toml", &bird("tern", "socket2")),
         ("tern/src/lib.rs", GULL),
         ("socket2/Cargo.toml", &package("socket2", "")),
-        ("socket2/src/lib.rs", ""),
+        ("socket2/src/lib.rs", "pub fn connect(_: u8) {}\n"),
     ])?;
     if let Some(rules) = rules {
         program.write("callers.toml", rules)?;
@@ -97,7 +103,7 @@ fn brings(rules: Option<&str>) -> Outcome<Vec<(String, u32, String)>> {
 }
 
 /// What is found whatever the project's rows say.
-fn known() -> [(String, u32, String); 2] {
+fn known() -> [(String, u32, String); 3] {
     [
         (
             IN_LOOP.to_owned(),
@@ -109,16 +115,22 @@ fn known() -> [(String, u32, String); 2] {
             34,
             "a loop in `over_the_net` calls `connect` once for each item".to_owned(),
         ),
+        (
+            IN_LOOP.to_owned(),
+            40,
+            "a loop in `by_a_socket_itself` calls `connect` once for each item"
+                .to_owned(),
+        ),
     ]
 }
 
-/// Breaks: pass over one that leads to a socket through another; or name a package twice, one that no loop calls, one that
+/// Breaks: pass over one that leads to a socket through another, or one that opens it; or name a package twice, one that no loop calls, one that
 /// leads to no socket, or one beside a call that is known to ask.
 #[test]
 fn a_package_that_nobody_knows_is_named_where_a_loop_calls_it() -> Outcome {
     let unknown = (NOT_KNOWN.to_owned(), 8, "`ask` of `gull`".to_owned());
-    let [first, second] = known();
-    assert_eq!(brings(None)?, [unknown, first, second]);
+    let [first, second, third] = known();
+    assert_eq!(brings(None)?, [unknown, first, second, third]);
     Ok(())
 }
 
@@ -137,6 +149,10 @@ fn a_project_says_which_of_its_packages_ask() -> Outcome {
             says(
                 14,
                 "a loop in `by_another` calls `through` once for each item, which asks through `gull::ask`"
+            ),
+            says(
+                40,
+                "a loop in `by_a_socket_itself` calls `connect` once for each item"
             ),
         ]
     );
