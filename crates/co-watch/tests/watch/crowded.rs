@@ -1657,7 +1657,7 @@ fn what_goes_together_has_eight_points_at_most() {
 }
 
 /// Breaks: count the changes or the points of one feature's parts; join one that serves another feature or none, or that
-/// names no row; read the features of a request's rows alone; or part one whose feature the plan names no more.
+/// names no row; read the features of a request's rows alone; or forget the feature that a part had before the plan dropped it.
 #[test]
 fn the_parts_of_one_feature_go_together_however_many_they_are() {
     let part = |name: &str| Finished {
@@ -1678,6 +1678,7 @@ fn the_parts_of_one_feature_go_together_however_many_they_are() {
                 | Sale: it sells | Shop | a | 5 | open |\n\
                 | Sign: it shines | Bread | a | 5 | open |\n\
                 | Roof: it holds | Bread | a | 5 | open |\n\
+                | Loft: it stores | Bread | a | 5 | open |\n\
                 | Till: it counts | – | a | 5 | open |\n";
     let path = tasks.root().join(TASK).join("plan.md");
     let theirs = PrRow {
@@ -1696,15 +1697,21 @@ fn the_parts_of_one_feature_go_together_however_many_they_are() {
         ("sign", one),
         ("roof", one),
     ];
-    let expected = BTreeMap::from(expected.map(|(name, group)| into(name, group)));
-    // The part whose feature the plan names no more stays with the others.
-    let unnamed = plan.replace("it shines | Bread", "it shines | –");
-    for now in [plan, &unnamed] {
-        fs::write(&path, now).expect("a plan");
-        crowding.told();
-        let groups: BTreeMap<_, _> = crowding.groups().into_iter().collect();
-        assert_eq!(groups, expected, "{now}");
-    }
+    let mut expected = BTreeMap::from(expected.map(|(name, group)| into(name, group)));
+    let groups = |crowding: &Crowding| -> BTreeMap<_, _> {
+        crowding.groups().into_iter().collect()
+    };
+    fs::write(&path, plan).expect("a plan");
+    crowding.told();
+    assert_eq!(groups(&crowding), expected);
+
+    // One more comes after the plan dropped the feature of a part that is in.
+    let dropped = plan.replace("it shines | Bread", "it shines | –");
+    fs::write(&path, dropped).expect("a plan");
+    crowding.judge.0.line.join(part("Loft"));
+    crowding.told();
+    expected.extend([into("loft", one)]);
+    assert_eq!(groups(&crowding), expected);
 
     let fits = |row: Option<&str>| {
         let ask = FitsAsk {
