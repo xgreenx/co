@@ -87,8 +87,8 @@ impl fmt::Display for Size {
 }
 
 /// What the other reviewers of a request ask to change, as whoever gave a verdict on it reads it: before that it would
-/// lead their look. One who approved since asks nothing any more, nor does one whose place
-/// another of the role took.
+/// lead their look. One who approved since asks nothing any more, nor does one whose place another of
+/// the role took.
 #[derive(Clone, Debug)]
 pub struct Others<'t> {
     asking: Vec<(&'t str, &'t Verdict)>,

@@ -1151,7 +1151,8 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
     }
 
     /// Each reviewing member and position whose latest verdict at one commit asks for changes: a member in two
-    /// positions objects in each on its own. A later review by another member of the position ends it. `until` as in [`Turns::ballots`].
+    /// positions objects in each on its own. A later review by another member of the position ends it. `until` as in
+    /// [`Turns::ballots`].
     pub fn objectors(
         &mut self,
         pr: &impl NamesChange,

@@ -118,7 +118,7 @@ pub struct Judgment<'a> {
     pub clone: Option<&'a Checkout>,
     /// Since when the session has the review.
     pub taken: Option<At>,
-    /// Who else has a seat of the change now.
+    /// Who has a seat of the change now.
     pub reading: &'a [HasSeat],
 }
 
