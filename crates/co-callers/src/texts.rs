@@ -27,6 +27,9 @@ pub(crate) const MOST_PATHS: u64 = 16 << 20;
 /// once by git and written for each.
 pub(crate) const MOST_LAID: u64 = 2 << 30;
 
+/// The most bytes that the ids of a commit's files may take: more of them than files of one block each in [`MOST_LAID`].
+const MOST_IDS: u64 = 32 << 20;
+
 /// The least that a file takes on the disk.
 const BLOCK: u64 = 4096;
 
@@ -83,13 +86,13 @@ impl Ids {
 }
 
 impl Files<'_> {
-    /// What git lists of each as `form` says, a zero byte behind each.
-    pub(crate) fn listed(&self, form: &str) -> Result<Vec<u8>, RunError> {
+    /// What git lists of each as `form` says, a zero byte behind each, in no more than `most` bytes.
+    pub(crate) fn listed(&self, form: &str, most: u64) -> Result<Vec<u8>, RunError> {
         let commit = self.commit.to_string();
         let command = Command::git(["ls-tree", "-r", "-z", form, &commit], GIT)
             .cwd(self.clone)
             .env(Env::current().real().for_repo())
-            .at_most("the paths of the commit", MOST_PATHS);
+            .at_most("the paths of the commit", most);
         Ok(self.runner.run(&command)?.checked()?.stdout)
     }
 
@@ -108,22 +111,31 @@ impl Files<'_> {
         }
     }
 
-    /// How many bytes of the disk they take.
+    /// How many bytes of the disk they take. Git looks up the size of a file that stands at many paths once.
     fn on_the_disk(&self) -> Result<u64, RunError> {
-        let sizes = self.listed("--format=%(objectsize)")?;
-        let sizes = String::from_utf8_lossy(&sizes);
-        // A submodule has none.
-        let sizes = sizes
-            .split('\0')
-            .filter_map(|size| size.trim().parse::<u64>().ok());
-        Ok(sizes.fold(0, |laid: u64, size| {
-            laid.saturating_add(size.max(1).next_multiple_of(BLOCK))
-        }))
+        let listed = self.listed("--format=%(objectname)", MOST_IDS)?;
+        let listed = String::from_utf8_lossy(&listed);
+        let mut places: BTreeMap<&str, u64> = BTreeMap::new();
+        for id in listed.split_terminator('\0') {
+            *places.entry(id).or_default() += 1;
+        }
+        let asks = places.keys().map(|id| format!("{id}\n")).collect();
+        let told = self.asked("--batch-check=%(objecttype) %(objectsize)", asks)?;
+        let told = String::from_utf8_lossy(&told);
+        // `blob <size>`; a submodule is a commit, or missing.
+        let laid = places
+            .values()
+            .zip(told.lines())
+            .filter_map(|(places, told)| {
+                let size: u64 = told.strip_prefix("blob ")?.parse().ok()?;
+                Some(size.max(1).next_multiple_of(BLOCK).saturating_mul(*places))
+            });
+        Ok(laid.fold(0, u64::saturating_add))
     }
 
     /// The path of each, as it stands: git ends each with a zero byte, so that it quotes none.
     pub fn paths(&self) -> Result<Vec<String>, RunError> {
-        Ok(Files::split(&self.listed("--name-only")?))
+        Ok(Files::split(&self.listed("--name-only", MOST_PATHS)?))
     }
 
     /// The path of each that differs from the commit `from`, those that only one of the two has among them.
@@ -170,20 +182,24 @@ impl Files<'_> {
         Ok(Ids(files.collect()))
     }
 
-    /// What `git cat-file` with `batch` says of each of `files`, in their order.
-    fn asked(&self, batch: &str, files: &[&str]) -> Result<Vec<u8>, RunError> {
-        if files.is_empty() {
+    /// What `git cat-file` with `batch` says of what each line of `asks` names, in their order.
+    fn asked(&self, batch: &str, asks: String) -> Result<Vec<u8>, RunError> {
+        if asks.is_empty() {
             return Ok(Vec::new());
         }
-        let asks: String = files
-            .iter()
-            .map(|file| format!("{}:{file}\n", self.commit))
-            .collect();
         let command = Command::git(["cat-file", batch], GIT)
             .cwd(self.clone)
             .env(Env::current().real().for_repo())
             .input(asks);
         Ok(self.runner.run(&command)?.checked()?.stdout)
+    }
+
+    /// The lines that ask git for `files`.
+    fn asks(&self, files: &[&str]) -> String {
+        let files = files.iter();
+        files
+            .map(|file| format!("{}:{file}\n", self.commit))
+            .collect()
     }
 
     /// Those of `files` that git can be asked for: a path with a line's end in it is none.
@@ -198,7 +214,10 @@ impl Files<'_> {
         files: impl IntoIterator<Item = &'f str>,
     ) -> Result<BTreeMap<&'f str, u64>, RunError> {
         let files = Files::askable(files);
-        let told = self.asked("--batch-check=%(objecttype) %(objectsize)", &files)?;
+        let told = self.asked(
+            "--batch-check=%(objecttype) %(objectsize)",
+            self.asks(&files),
+        )?;
         let told = String::from_utf8_lossy(&told);
         // `blob <size>`, or `<what was asked> missing`.
         let sizes = files.into_iter().zip(told.lines());
@@ -215,7 +234,7 @@ impl Files<'_> {
         files: impl IntoIterator<Item = &'f str>,
     ) -> Result<Texts, RunError> {
         let files = Files::askable(files);
-        let answered = self.asked("--batch", &files)?;
+        let answered = self.asked("--batch", self.asks(&files))?;
         let (mut texts, mut rest) = (Texts::new(), answered.as_slice());
         for file in files {
             // `<id> blob <size>`, the bytes and a line's end; or `<what was asked> missing`.
