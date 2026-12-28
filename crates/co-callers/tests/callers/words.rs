@@ -27,6 +27,18 @@ impl Regex {
 }
 ";
 
+/// A derive that writes a function which goes by a sentence.
+const DERIVE: &str = r###"#[proc_macro_derive(Reads)]
+pub fn reads(_: proc_macro::TokenStream) -> proc_macro::TokenStream {
+    let made = r##"impl Made {
+        pub fn is_made(said: &str) -> bool {
+            said.contains("was made here")
+        }
+    }"##;
+    made.parse().expect("Rust")
+}
+"###;
+
 /// Each function whose name begins with `goes` is found, and none of the others.
 const READS: &str = r##"use std::{borrow::Cow, error, fmt, process::Output, str::FromStr, sync::LazyLock};
 
@@ -203,6 +215,9 @@ pub struct Shown {
     pub name: String,
 }
 
+#[derive(derives::Reads)]
+pub struct Made;
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -220,12 +235,20 @@ fn found() -> Outcome<Vec<String>> {
         (
             "Cargo.toml",
             &format!(
-                "{}[dependencies]\nregex = {{ path = \"regex\" }}\n[workspace]\nexclude = [\"regex\"]\n",
+                "{}[dependencies]\nregex = {{ path = \"regex\" }}\nderives = {{ path = \"derives\" }}\n[workspace]\nexclude = [\"regex\", \"derives\"]\n",
                 MANIFEST.replace("NAME", "reads")
             ),
         ),
         ("regex/Cargo.toml", &MANIFEST.replace("NAME", "regex")),
         ("regex/src/lib.rs", REGEX),
+        (
+            "derives/Cargo.toml",
+            &format!(
+                "{}[lib]\nproc-macro = true\n",
+                MANIFEST.replace("NAME", "derives")
+            ),
+        ),
+        ("derives/src/lib.rs", DERIVE),
         ("src/lib.rs", "pub fn first() {}\n"),
     ])?;
     let before = program.indexed()?;
@@ -281,7 +304,8 @@ fn one_word_of_a_program_or_an_error_is_found() {
 }
 
 /// Breaks: find what a type reads of a text, the words that a type of their own keeps, an id, a path or an option, one word of a
-/// text that nobody knows or that is all of an answer, a sign, a text made at run time, two constants, a name in a list, or a test.
+/// text that nobody knows or that is all of an answer, a sign, a text made at run time, two constants, a name in a list, what a
+/// derive wrote, or a test.
 #[test]
 fn nothing_else_is_found() {
     let is_known = |says: &&String| {
