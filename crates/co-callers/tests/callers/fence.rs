@@ -1175,3 +1175,43 @@ fn contracts_of_others_are_read_in_time() -> Outcome {
     );
     Ok(())
 }
+
+/// Breaks: keep the real compiler of TypeScript from what it needs of the system.
+#[test]
+fn the_real_compiler_of_scripts_reads_in_the_fence() -> Outcome {
+    let (code, kept, place) = (
+        tempfile::tempdir()?,
+        tempfile::tempdir()?,
+        tempfile::tempdir()?,
+    );
+    let node = Command::new("/usr/bin/which").arg("node").output()?.stdout;
+    let node = Path::new(str::from_utf8(&node)?.trim()).canonicalize()?;
+    symlink(node, place.path().join("node"))?;
+    let installed = Command::new("npm")
+        .args(["install", "--ignore-scripts", "--prefix"])
+        .arg(place.path())
+        .arg("typescript@7.1.2")
+        .status()?;
+    assert!(installed.success());
+    code.path().init("main");
+    code.path().put("package.json", "{}")?;
+    code.path().put(
+        "page.ts",
+        "function low() { return 1 }\nexport function top() { return low() }\nconst spare = 1\n",
+    )?;
+    let folder = kept.path().canonicalize()?;
+    let build = Build {
+        clone: code.path(),
+        folder: &folder,
+        program: env!("CARGO_BIN_EXE_co-callers").as_ref(),
+        clippy: crate::NOWHERE.as_ref(),
+        compiler: Compiler::SERVES,
+        typescript: place.path(),
+        whose: Whose::Fenced(Bounds::default()),
+    };
+    let commit = code.path().commit_all("a page").parse()?;
+    let index = Readers::of(build, kept.path()).index(&commit, &System::default())?;
+    let index = String::from_utf8(index.written()?)?;
+    assert!(index.contains("nobody uses `spare`"), "{index}");
+    Ok(())
+}
