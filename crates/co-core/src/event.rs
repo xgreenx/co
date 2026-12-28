@@ -964,6 +964,16 @@ pub struct PrMends {
     pub mends: Stored<ChangeName>,
 }
 
+/// The decision of the owner by which a linked PR is to merge, as its author, a team lead or a manager named it. The
+/// newest one holds.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PrDecided {
+    /// The PR's link.
+    pub url: Stored<ChangeName>,
+    /// The decision.
+    pub decision: DecisionId,
+}
+
 /// How to see that what a linked PR brings for a row works once it is live, as the row's builder said before anybody
 /// reviewed it.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1646,6 +1656,7 @@ bodies! {
     PrJoined => "pr-joined",
     PrHolds => "pr-holds",
     PrMends => "pr-mends",
+    PrDecided => "pr-decided",
     PushLetGo => "push-let-go",
     PushCounts => "push-counts",
     PrLook => "pr-look",
@@ -1743,6 +1754,7 @@ impl Body {
                 body.url.by_number(&number_of);
                 body.mends.by_number(&number_of);
             }
+            Body::PrDecided(body) => body.url.by_number(&number_of),
             Body::Message(body) => body.subject.by_number(&number_of),
             Body::Verdict(body) => body.subject.by_number(&number_of),
             Body::ShapeAsked(body) => {

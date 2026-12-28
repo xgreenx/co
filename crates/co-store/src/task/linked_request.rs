@@ -1,6 +1,9 @@
 //! What a request of a task is of: a row's work, a repair of it, or its design.
 
-use co_core::ChangeName;
+use co_core::{
+    ChangeName,
+    DecisionId,
+};
 
 /// Whether a request holds the work of its rows or their design.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,6 +50,7 @@ pub struct LinkedRequest {
     named: bool,
     /// Whether its files said what it is, which no tag then changes.
     read: bool,
+    decision: Option<DecisionId>,
 }
 
 impl Default for LinkedRequest {
@@ -57,6 +61,7 @@ impl Default for LinkedRequest {
             rows: Vec::new(),
             named: false,
             read: false,
+            decision: None,
         }
     }
 }
@@ -92,6 +97,16 @@ impl LinkedRequest {
             RequestKind::Work { mends } => mends.as_ref(),
             RequestKind::Design => None,
         }
+    }
+
+    /// The decision of the owner by which it is to merge, as it was last named.
+    pub fn decision(&self) -> Option<DecisionId> {
+        self.decision
+    }
+
+    /// It is to merge by `decision`.
+    pub(crate) fn decides(&mut self, decision: DecisionId) {
+        self.decision = Some(decision);
     }
 
     /// It is for `rows` from now on, in place of any before.
@@ -166,6 +181,7 @@ impl LinkedRequest {
             rows,
             named,
             read,
+            decision: link.decision.or(self.decision),
         }
     }
 

@@ -752,3 +752,48 @@ fn faulty_files_merge_by_the_owners_recorded_yes_alone() -> Outcome {
     assert_eq!(tried(Some(yes))?, Ok((told, Some(yes))));
     Ok(())
 }
+
+/// Breaks, each in turn: leave the missing names out of the state; write a decision that is named already once more; take
+/// the first decision named in place of the newest.
+#[test]
+fn the_state_says_who_has_yet_to_name_the_decision_that_a_request_names() -> Outcome {
+    let desk = Desk::asking()?;
+    let (first, yes) = (desk.say_yes()?, desk.say_yes()?);
+    let (task, pr) = (desk.id().clone(), URL.parse()?);
+    let state = || -> Outcome<String> {
+        Ok(desk.co("manager").state(&github(), &pr)?.to_string())
+    };
+    assert!(!state()?.contains("covers:"), "{}", state()?);
+    assert!(desk.co("developer").decides(&task, &pr, first)?);
+    assert!(desk.co("team-lead").decides(&task, &pr, yes)?);
+    assert!(!desk.co("developer").decides(&task, &pr, yes)?);
+    desk.write_as("architect", naming(URL, "architect", &[yes]))?;
+    let says = state()?;
+    assert!(
+        says.contains(&format!(
+            "with `--checks covers:{yes}`: security-auditor: nobody reviewed it"
+        )),
+        "{says}"
+    );
+    desk.both_name(URL, yes)?;
+    assert!(!state()?.contains("each of these approves"), "{}", state()?);
+    Ok(())
+}
+
+/// Breaks, each in turn: leave out the look at who names it; leave out the look at the decision.
+#[test]
+fn a_decision_is_named_by_the_author_a_lead_or_a_manager_and_has_to_hold() -> Outcome {
+    let desk = Desk::asking()?;
+    let yes = desk.say_yes()?;
+    let (task, pr) = (desk.id().clone(), URL.parse()?);
+    let refused = desk.co("architect").decides(&task, &pr, yes);
+    let says = refused.expect_err("an architect names none").to_string();
+    assert!(
+        says.starts_with("this belongs to team-lead or manager"),
+        "{says}"
+    );
+    let unknown = desk.co("developer").decides(&task, &pr, "P-9999".parse()?);
+    let says = unknown.expect_err("nobody recorded it").to_string();
+    assert!(says.contains("nobody recorded it"), "{says}");
+    Ok(())
+}

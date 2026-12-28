@@ -6,16 +6,15 @@ use std::{
 };
 
 use co_core::{
-    ARCHITECT,
     At,
     DecisionId,
     PullRequestRef,
     PushRef,
     Refusal,
     Repo,
-    SECURITY_AUDITOR,
     Sha,
     ShortSha as _,
+    Subject,
     Verdict,
     company::OWNER,
 };
@@ -37,7 +36,6 @@ use co_ledger::{
     },
 };
 use co_store::{
-    called::called,
     log::LogRow as _,
     stamp::UtcDay as _,
     store::{
@@ -47,15 +45,13 @@ use co_store::{
     task::{
         Task,
         Tasks,
+        Uncovered,
     },
 };
 
-use crate::{
-    company::{
-        Company,
-        CompanyError,
-    },
-    state::LastVerdict,
+use crate::company::{
+    Company,
+    CompanyError,
 };
 
 /// The owner's recorded yes to a merge that is theirs.
@@ -410,38 +406,23 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }
     }
 
-    /// What `reviews`, the last verdicts on a change, lack before the owner's decision `id`, which does not name the
-    /// change, lets `sha` of it through: an approve by an architect and one by a security auditor, neither its author, each
-    /// there and naming `id`. Both say that its words cover what the change does. A company without one of the two roles
-    /// asks the other alone. None where nothing is lacking.
+    /// What `on` of `task` lacks before the owner's decision `id`, which does not name it, lets `sha` of it through, as
+    /// [`Task::uncovered`] counts it, in words; none where nothing is lacking.
     pub(crate) fn uncovered(
         &self,
-        reviews: &[LastVerdict],
-        sha: &Sha,
-        id: DecisionId,
+        task: &Task,
+        on: &Subject,
+        (sha, id): (&Sha, DecisionId),
+        own: impl Fn(&str) -> bool,
     ) -> Option<String> {
-        let unnamed = |role: &str| {
-            let given = reviews
-                .iter()
-                .filter(|given| !given.beside && given.role == role);
-            let lacks: Option<Vec<String>> =
-                given.map(|given| given.lacks_name(sha, id)).collect();
-            let says = match lacks?.join(", ") {
-                nobody if nobody.is_empty() => "nobody reviewed it".to_owned(),
-                says => says,
-            };
-            Some(format!("{}: {says}", called(role)))
-        };
-        let asked = [ARCHITECT, SECURITY_AUDITOR]
-            .into_iter()
-            .filter(|role| self.config.roles.has(role));
-        let unnamed: Vec<String> = asked.filter_map(unnamed).collect();
-        (!unnamed.is_empty()).then(|| {
+        let lacks = task.uncovered(on, (sha, id), &self.config.roles, own);
+        let lacks: Vec<String> = lacks.iter().map(Uncovered::to_string).collect();
+        (!lacks.is_empty()).then(|| {
             format!(
                 "each of these approves {} with `--checks {}{id}`: {}",
                 sha.short_sha(),
                 Verdict::COVERS,
-                unnamed.join("; ")
+                lacks.join("; ")
             )
         })
     }

@@ -90,6 +90,9 @@ use co_github::{
 };
 use co_ledger::decisions::{
     Decision,
+    Ends,
+    Level,
+    Reach,
     Wanted,
 };
 use co_lints::{
@@ -143,6 +146,7 @@ use co_store::{
         Writer,
     },
     task::{
+        LinkedRequest,
         NoCarry,
         Of,
         Task,
@@ -958,6 +962,61 @@ fn a_link_of_a_repair_takes_the_rows_of_the_merged_request_and_tells_its_author(
     let again = case.co("developer", &words, &checkout.path());
     assert_eq!(again.code, Some(0), "{}", again.err);
     assert_eq!(case.inbox("peer"), told, "once");
+}
+
+/// Breaks, each in turn: leave the decision out of a first link; go on with the whole link where the request is linked
+/// already, which a lead does from a folder without its branch.
+#[test]
+fn a_link_names_the_decision_that_a_request_is_to_merge_by() -> Result<(), Box<dyn Error>>
+{
+    let case = Case::new();
+    let mut lines = String::new();
+    for id in ["P-0001", "P-0002"] {
+        let decision = Decision {
+            id: id.parse()?,
+            at: "2026-12-01T10:00:00+00:00".parse()?,
+            said: "2026-12-01".parse()?,
+            words: "Doors open.".to_owned(),
+            settles: "Doors open.".to_owned(),
+            task: None,
+            source: "chat:1".parse()?,
+            supersedes: None,
+            reach: Some(Reach::of(Level::Company, Ends::Replaced)?),
+            keeps: None,
+            wanted: None,
+            parts: BTreeMap::new(),
+            named: Vec::new(),
+            word: None,
+            by: None,
+            asked: None,
+        };
+        lines += &(decision.log_line().line()? + "\n");
+    }
+    let decisions = case.folder.root().join("decisions");
+    fs::create_dir_all(&decisions)?;
+    fs::write(decisions.join("events.jsonl"), lines)?;
+    let checkout = Checkout::on(BRANCH);
+    let head = checkout.commit("a.txt", "one\n");
+    case.gh(&head, &"b".repeat(40));
+    let elsewhere = Checkout::on("main");
+    let link = |key: &str, id: &str, at: &Checkout| {
+        let words = ["pr", "link", &case.task, NEW, "--decision", id];
+        case.co(key, &words, &at.path())
+    };
+    let named = || {
+        case.task()
+            .request(&pull(NEW))
+            .and_then(LinkedRequest::decision)
+    };
+
+    let first = link("developer", "P-0001", &checkout);
+    assert_eq!(first.code, Some(0), "{}", first.err);
+    assert_eq!(named(), Some("P-0001".parse()?));
+    let lead = link("team-lead", "P-0002", &elsewhere);
+    assert_eq!(lead.code, Some(0), "{}", lead.err);
+    assert_eq!(lead.out, format!("{NEW} is to merge by P-0002.\n"));
+    assert_eq!(named(), Some("P-0002".parse()?));
+    Ok(())
 }
 
 /// Each link prints it, the second of the same PR too. Break: leave the question to the push.

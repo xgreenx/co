@@ -8,6 +8,7 @@ use std::{
 use clap::Args;
 use co_core::{
     AnsweredPoint,
+    DecisionId,
     NamesChange as _,
     PullRequestRef,
     PushCounts,
@@ -85,6 +86,11 @@ pub struct LinkArgs {
     /// needs no row of yours. Work beyond the repair takes a row of its own.
     #[arg(long, value_name = "MERGED", conflicts_with = "row")]
     mends: Option<PullRequestRef>,
+    /// The owner's decision by which it is to merge, where the merge is theirs: the architect and the security auditor say
+    /// by it that its words cover the change. On a PR that is linked, its author, a team lead or a manager names it, and
+    /// nothing else of the link changes.
+    #[arg(long, value_name = "P-…")]
+    decision: Option<DecisionId>,
     /// How you build a point of the owner that a row names which the link takes for you, once for each, as `co take` asks:
     /// `P-0001.2=as asked`, `P-0001.2=changed: <what>; why: <why>` or `P-0001.2=in <row>: <why>`.
     #[arg(long = "point", value_name = "point=answer", conflicts_with = "mends")]
@@ -165,6 +171,7 @@ impl Command for LinkArgs {
             branch,
             row,
             mends,
+            decision,
             points,
             look,
             shows,
@@ -195,6 +202,23 @@ impl Command for LinkArgs {
             all,
         };
         let co = &mut place.judging(place.store(&checked)?)?;
+        let decided =
+            |co: &mut Company<'_>, post: &mut Post<'_, '_>| -> Result<(), Refusal> {
+                if let Some(decision) = decision {
+                    co.decides(&id, &url, decision)?;
+                    post.out
+                        .print(format_args!("{url} is to merge by {decision}.\n"))?;
+                }
+                Ok(())
+            };
+        if decision.is_some()
+            && words.is_none()
+            && answers.is_none()
+            && co.links(&id, &url)?
+        {
+            decided(co, &mut post)?;
+            return Ok(ExitCode::SUCCESS);
+        }
         if let Some(words) = &words
             && co.links(&id, &url)?
         {
@@ -278,6 +302,7 @@ impl Command for LinkArgs {
             Some(mended) => post.mends(co, &id, &url, mended)?,
             None => post.rows_of(co, &id, &url, rows)?,
         }
+        decided(co, &mut post)?;
         let author = co.session.id.clone();
         post.last_row(co, &id, &author, &[]);
         if let Linking::Corrects(before) = linking {

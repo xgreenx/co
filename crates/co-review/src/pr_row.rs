@@ -5,7 +5,10 @@ use std::fmt;
 use co_core::{
     AnsweredPoint,
     ChangeName,
+    DecisionId,
+    MANAGER,
     NamesChange,
+    PrDecided,
     PrJoined,
     PrMends,
     PrRow,
@@ -13,6 +16,7 @@ use co_core::{
     PrState,
     PullRequestRef,
     Refusal,
+    TEAM_LEAD,
     TaskId,
 };
 use co_store::{
@@ -323,6 +327,33 @@ impl Company<'_> {
                     mends: mended.pr.clone().into(),
                 };
                 self.append(write, task_id.as_str(), mend.into(), None)?;
+            }
+            Ok(new)
+        })
+    }
+
+    /// Records that `pr` is to merge by the owner's decision `id`, as its author, a team lead or a manager names it: whether
+    /// that is new. Refused where the merge would refuse the decision ([`Company::yes_to`]).
+    pub fn decides(
+        &mut self,
+        task_id: &TaskId,
+        pr: &PullRequestRef,
+        id: DecisionId,
+    ) -> Result<bool, CompanyError> {
+        let store = self.store;
+        self.yes_to(id, pr, None)?;
+        store.write(|write| {
+            let task = write.load(task_id.as_str())?;
+            if task.self_reviewer(pr) != Some(task.member_id(&self.session.id)) {
+                self.member(&task, &[TEAM_LEAD, MANAGER])?;
+            }
+            let new = task.request(pr).and_then(LinkedRequest::decision) != Some(id);
+            if new {
+                let decided = PrDecided {
+                    url: pr.clone().into(),
+                    decision: id,
+                };
+                self.append(write, task_id.as_str(), decided.into(), None)?;
             }
             Ok(new)
         })
