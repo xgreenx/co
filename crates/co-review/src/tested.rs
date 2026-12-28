@@ -82,9 +82,14 @@ pub enum Tested {
 impl Tested {
     /// No row of approvals.toml asks for a run over what a change of `repo` holds.
     pub(crate) fn by_no_row(repo: &Repo) -> Tested {
-        Tested::NotAsked(format!(
+        Tested::NotAsked(Tested::no_row(repo))
+    }
+
+    /// The same in words.
+    fn no_row(repo: &Repo) -> String {
+        format!(
             "no row `[[gate.merge.tested]]` of build/approvals.toml asks for one of what it changes in {repo}"
-        ))
+        )
     }
 }
 
@@ -331,9 +336,13 @@ impl Untested<'_> {
         if owes.runs.is_empty() {
             let why = match is_every && !table.names(self.repo) {
                 true => "the check of the company's settings tries its files".to_owned(),
-                false => return Ok(Tested::by_no_row(self.repo)),
+                false => Tested::no_row(self.repo),
             };
-            return Ok(Tested::NotAsked(why));
+            // Whoever prints it ends the sentence.
+            return Ok(Tested::NotAsked(match left {
+                Some(left) => format!("{why}. {}", left.trim_end_matches('.')),
+                None => why,
+            }));
         }
         let tree = self.clone.tree(self.head.as_str())?;
         // The files hold those of the commit that the change began at.

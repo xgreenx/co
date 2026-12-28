@@ -417,10 +417,12 @@ impl Company<'_> {
         let roster = self.staff()?;
         let ended = closed.planned.ended(&roster);
         let requests = opened.requests.of(&closed.task);
-        let links = requests.filter_map(|one| {
-            closed.task.shown_by(&one.first()).map(|pr| pr.to_string())
+        let names = requests.map(|one| {
+            let change = one.first();
+            let shown = closed.task.shown_by(&change);
+            shown.map_or_else(|| change.to_string(), ToString::to_string)
         });
-        let merged = links.collect::<Vec<_>>().join(", ");
+        let merged = names.collect::<Vec<_>>().join(", ");
         let mut words: Vec<EndWord> = ended
             .iter()
             .map(|one| EndWord {

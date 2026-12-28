@@ -603,7 +603,7 @@ fn every_test_of_each_project_runs_before_a_merge() -> Outcome {
 
 /// Breaks: let a row of one folder silence the command of another; merge a project whose tests `co` does not know; print a
 /// row that drops the command found beside it; ask for tests where a row says that there are none; or merge without a word
-/// about what a row of the whole repository, or a folder of tests, left out.
+/// about what a row of the whole repository, or a folder of tests, left out, where no run is owed too.
 #[test]
 fn a_row_of_a_folder_speaks_of_that_folder_alone() -> Outcome {
     let of_folder = |folder: &str, run: &str| {
@@ -675,9 +675,20 @@ fn a_row_of_a_folder_speaks_of_that_folder_alone() -> Outcome {
     let cleared = shop.clears("team-lead", shop.reviewed()?)?;
     assert!(cleared.told().runs.is_empty());
 
+    let (asked, told) = merged(&[of_folder(".", ""), of_folder("api", "")].concat())?;
+    assert_eq!(asked, "");
+    let told = left(told);
+    assert!(told.contains("the tests of `tests/page`"), "{told}");
+
     let (asked, told) = merged(TESTED)?;
     assert_eq!(asked, "");
-    assert_eq!(told.map(|told| told.runs), Some(Vec::new()));
+    assert_eq!(told.as_ref().map(|told| told.runs.len()), Some(0));
+    let told = left(told);
+    assert!(
+        told.contains("in place of `cargo test --workspace` at the top")
+            && told.contains("the tests of `tests/page`"),
+        "{told}"
+    );
     let (asked, told) = merged(&TESTED.replace("build/**", "**"))?;
     assert_eq!(asked, ": make test");
     let told = left(told);

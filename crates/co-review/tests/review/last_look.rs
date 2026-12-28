@@ -9,7 +9,10 @@ use std::{
 use co_core::{
     Assigned,
     Body,
+    ChangeId,
     ChangeName,
+    ChangeOpened,
+    ChangeShown,
     Found,
     LookOpened,
     PrLinked,
@@ -24,7 +27,10 @@ use co_core::{
 use co_fixtures::{
     github::FakeGitHub,
     pr,
-    tasks::pull,
+    tasks::{
+        commit_id,
+        pull,
+    },
 };
 use co_review::{
     at_rest::Moves,
@@ -644,6 +650,54 @@ fn the_builder_and_the_lead_hear_once_that_a_merged_row_is_done() -> Outcome {
 
     let again = desk.co("manager").end_merged(desk.id(), at_gate(&[ONE]))?;
     assert_eq!(again, []);
+    Ok(())
+}
+
+/// Breaks: leave the change without a name where no pull request shows it; or name it by its number once one does.
+#[test]
+fn the_builder_hears_which_change_merged_without_a_pull_request() -> Outcome {
+    for (link, named) in [(None, "C-0001"), (Some(ONE), ONE)] {
+        let desk = Desk::open()?;
+        desk.hire("dev-9", "developer", "claude")?;
+        fs::write(
+            desk.path("plan.md"),
+            format!("{PLAN}| A. the gate | free (developer) | | open | 1 |\n"),
+        )?;
+        desk.co("dev-9").take(desk.id(), alone("A"))?;
+        let change: ChangeId = "C-0001".parse()?;
+        let opened = ChangeOpened {
+            change,
+            repo: pull(ONE).repo,
+            branch: "gate".to_owned(),
+            base: commit_id("b"),
+            head: commit_id("c"),
+        };
+        desk.write_as("dev-9", opened)?;
+        let row = PrRow {
+            url: ChangeName::from(change).into(),
+            row: "A".into(),
+            beside: Vec::new(),
+        };
+        desk.write_as("dev-9", row)?;
+        if let Some(link) = link {
+            let url = pull(link);
+            desk.write_as("dev-9", ChangeShown { change, url })?;
+        }
+        let merged = PrSettled {
+            url: ChangeName::from(change).into(),
+            state: PrState::Merged,
+        };
+        desk.write_as("manager", merged)?;
+
+        let look = LookOpened {
+            row: "A".into(),
+            requests: BTreeSet::from([ChangeName::from(change)]).into(),
+        };
+        let words = desk.co("manager").end_merged(desk.id(), look)?;
+        let builder = words.iter().find(|word| word.member == "local_dev-9");
+        let text = &builder.ok_or("the builder hears nothing")?.text;
+        assert!(text.starts_with(&format!("{named} merged. ")), "{text}");
+    }
     Ok(())
 }
 
