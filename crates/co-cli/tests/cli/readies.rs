@@ -64,7 +64,10 @@ use co_watch::{
         Marks as _,
         Stands,
     },
-    guests::Guests,
+    guests::{
+        Guests,
+        READ,
+    },
     lints::{
         HeadLooks,
         Linter,
@@ -176,8 +179,8 @@ impl Draft {
                     reader: Reader(Arc::new(Program(reads.to_vec()))),
                     guests: {
                         let program = Program(reads.to_vec());
-                        let reads = move || Ok(Reader(Arc::new(program.clone())));
-                        Arc::new(Guests::by(reads))
+                        let reads = move |_| Ok(Reader(Arc::new(program.clone())));
+                        Arc::new(Guests::by(READ, reads))
                     },
                     state: at("state"),
                     build: build.clone(),
@@ -291,6 +294,7 @@ fn a_file_let_pass_holds_no_draft_in_line() -> Outcome {
     let lints = ["unused-code".to_owned()].into();
     let passed = LintsPassed {
         url: url.into(),
+        sha: None,
         files: UnreadFiles([("page.ts".to_owned(), lints)].into()),
         because: "it is freed tomorrow".to_owned(),
     };

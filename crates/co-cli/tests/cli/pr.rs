@@ -2917,6 +2917,7 @@ fn a_file_let_pass_keeps_no_draft() {
     let lints = ["free-function".to_owned()].into();
     let passed = LintsPassed {
         url: pull(URL).into(),
+        sha: None,
         files: UnreadFiles([("a/c.rs".to_owned(), lints)].into()),
         because: "the crate comes tomorrow".to_owned(),
     };
@@ -2927,7 +2928,8 @@ fn a_file_let_pass_keeps_no_draft() {
     assert!(!is_kept());
 }
 
-/// Break: say that the tool keeps no file of a request from outside, so that its team lead can let none pass.
+/// Breaks: say that the tool keeps no file of a request from outside, so that its team lead can let none pass; or let it pass
+/// at each later push too.
 #[test]
 fn a_team_lead_lets_a_file_of_a_stranger_s_request_pass() {
     let (case, _company) = Case::alone().refusing();
@@ -2943,7 +2945,10 @@ fn a_team_lead_lets_a_file_of_a_stranger_s_request_pass() {
     };
     stand_in.serve(|asked: Request<Box<RawValue>>| {
         match asked.route == LintRoute::NAME {
-            true => Answer::of(&missed(Gap::Tool("a crate can't be fetched".to_owned()))),
+            true => Answer::of(&Linted {
+                outside: true,
+                ..missed(Gap::Tool("a crate can't be fetched".to_owned()))
+            }),
             false => Answer::of(&Vec::<Item>::new()),
         }
     });
@@ -2954,8 +2959,12 @@ fn a_team_lead_lets_a_file_of_a_stranger_s_request_pass() {
     let waits = format!("{NEW} waits no longer for a/c.rs by free-function\n");
     assert_eq!(ran.out, waits);
     let tasks = case.folder.store().tasks().expect("the tasks");
-    let passed = tasks.lints_passed(&pull(NEW));
-    assert!(passed.0.contains_key("a/c.rs"), "{passed:?}");
+    let passes = |head: &str| {
+        let head = head.repeat(40).parse().expect("a commit");
+        let passed = tasks.lints_passed(&pull(NEW), &head);
+        passed.0.contains_key("a/c.rs")
+    };
+    assert!(passes("a") && !passes("c"), "at this commit alone");
 }
 
 /// Break: tell the author at each approve, complete or not.

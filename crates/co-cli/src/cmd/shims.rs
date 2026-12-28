@@ -606,7 +606,7 @@ impl RealGh<'_> {
                 )?;
                 let rules = self.company.lint_rules()?;
                 let linted = self.linted(&own);
-                let passed = co.lints_passed(&own.reference)?;
+                let passed = co.lints_passed(&own.reference, &own.head_sha)?;
                 let stop = linted.and_then(|linted| linted.stops(&rules, &passed));
                 if let Some(gap @ (Gap::Author(_) | Gap::Tool(_))) = &stop {
                     let pr = &own.reference;

@@ -92,6 +92,7 @@ use crate::{
     guests::{
         FromOutside as _,
         Guests,
+        NoReader,
     },
     mergelooks::HearsLints,
     offers::OfferNews,
@@ -127,7 +128,7 @@ const LAST: &str = "the compiler's lints have not looked yet: a head from outsid
 const NOBODY: &str =
     "no open task links the request, so its head has no build that they wait for";
 /// What is said of the guards of the contracts that a request changes which is not known to be ours.
-const NO_TESTS: &str = "the guards of the contracts: not checked, since tests run without them only where a request is known to be ours";
+const NO_TESTS: &str = "the guards of the contracts: not checked, since tests run without them only where a request is known to be ours, which one that was linked just now is not yet";
 /// What is said of a request while nobody read which are open in its repository.
 const UNKNOWN: &str = "which requests are open in its repository is not read yet";
 /// What is said of them for a change that no pull request shows.
@@ -345,7 +346,11 @@ impl Linter {
         };
         self.guests.one(read).unwrap_or_else(|error| {
             let why = "the text of a request from outside is read in a sandbox alone";
-            let gap = Gap::Tool(format!("{why}: {error}"));
+            let why = format!("{why}: {error}");
+            let gap = match error {
+                NoReader::Waits => Gap::NotYet(why),
+                NoReader::Fence(_) => Gap::Tool(why),
+            };
             let mut linted = Linted::default();
             for (_, path) in &sides {
                 linted.miss_text(rules, path, &gap);

@@ -124,6 +124,7 @@ fn the_team_lead_hears_nothing_of_a_file_that_they_let_pass() {
     assert_eq!(case.gaps_told(&mut told), []);
     let passed = LintsPassed {
         url: pull(URL).into(),
+        sha: None,
         files: case.unread(),
         because: "the crate comes tomorrow".to_owned(),
     };
@@ -134,6 +135,33 @@ fn the_team_lead_hears_nothing_of_a_file_that_they_let_pass() {
     for _ in 0..2 {
         assert_eq!(case.gaps_told(&mut told), []);
     }
+}
+
+/// Breaks: say nothing of a file at a later commit that was let pass at one alone, so that its merge waits unheard; or tell of
+/// it at each look.
+#[test]
+fn the_team_lead_hears_again_of_a_file_that_passed_at_one_commit() {
+    let mut case = Case::new();
+    let mut told = LintGapsTold::default();
+    let head = case.hindered();
+    case.pass(&head);
+    let mut hears = |case: &Case| [0, 1, 2].map(|_| case.gaps_told(&mut told).len());
+    assert_eq!(hears(&case), [0, 1, 0]);
+    let passed = LintsPassed {
+        url: pull(URL).into(),
+        sha: Some(head),
+        files: case.unread(),
+        because: "I read it".to_owned(),
+    };
+    case.desk
+        .tasks
+        .append("T-0001", &session("local_team-lead"), passed.into(), None)
+        .expect("a pass");
+    assert_eq!(hears(&case), [0, 0, 0], "it passes here");
+    let next = case.push(NEXT.file, "pub fn next(row: &mut Row) {}\n");
+    case.never_builds(&next);
+    case.pass(&next);
+    assert_eq!(hears(&case).iter().sum::<usize>(), 1, "once more");
 }
 
 /// Breaks: take a build that fails at each try for one that is on its way, so that nobody hears why the request waits; or

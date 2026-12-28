@@ -83,7 +83,10 @@ use co_watch::{
         UnderReview,
     },
     duty::Duty as _,
-    guests::Guests,
+    guests::{
+        Guests,
+        READ,
+    },
     lints::Linter,
     recorded::{
         AddError,
@@ -294,7 +297,7 @@ impl Case {
                     forks: Arc::default(),
                 })),
                 reader: Reader(Arc::new(Unasked)),
-                guests: Arc::new(Guests::by(|| Ok(Reader(Arc::new(Unasked))))),
+                guests: Arc::new(Guests::by(READ, |_| Ok(Reader(Arc::new(Unasked))))),
                 state: self.path("state"),
                 build: Build::at(self.path("build")),
             },

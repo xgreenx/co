@@ -1102,14 +1102,24 @@ impl UnreadFiles {
             ours.extend(lints.iter().cloned());
         }
     }
+
+    /// Takes out those that `other` has too.
+    pub fn leave(&mut self, other: &UnreadFiles) {
+        self.0.retain(|path, lints| {
+            lints.retain(|lint| !other.has(path, lint));
+            !lints.is_empty()
+        });
+    }
 }
 
-/// Files of a linked PR that lints can't read for a fault of the tool: its merge waits for these lints there no longer, at
-/// this head and each later one.
+/// Files of a linked PR that lints can't read for a fault of the tool: its merge waits for these lints there no longer.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct LintsPassed {
     /// The PR's link.
     pub url: Stored<ChangeName>,
+    /// The commit that they pass at alone, as those of a request from outside do; none where they pass at each.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha: Option<Sha>,
     /// The files.
     pub files: UnreadFiles,
     /// Why, in the words of whoever let them pass.

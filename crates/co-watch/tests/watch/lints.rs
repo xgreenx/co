@@ -13,8 +13,17 @@ use std::{
             AtomicUsize,
             Ordering,
         },
+        mpsc::{
+            self,
+            Receiver,
+            Sender,
+        },
     },
-    time::Duration,
+    thread,
+    time::{
+        Duration,
+        Instant,
+    },
 };
 
 use co_callers::{
@@ -78,8 +87,12 @@ use co_watch::{
         Duty as _,
         Tell,
     },
-    guests::Guests,
+    guests::{
+        Guests,
+        READ,
+    },
     lints::{
+        HeadBuild,
         HeadLooks,
         LintAsk,
         Linter,
@@ -113,6 +126,23 @@ impl Answers for Here {
             stdout,
             stderr: Vec::new(),
         })
+    }
+}
+
+/// Says that a reader has begun, and reads the files once it is let go, or after so long.
+struct Held {
+    began: Sender<()>,
+    go: Mutex<Receiver<()>>,
+    most: Duration,
+}
+
+impl Answers for Held {
+    fn answer(&self, files: Vec<u8>) -> Result<Done, RunError> {
+        self.began.send(()).ok();
+        let go = self.go.lock().expect("the word");
+        go.recv_timeout(self.most).ok();
+        drop(go);
+        Here.answer(files)
     }
 }
 
@@ -426,7 +456,7 @@ impl Case {
     /// The fence, where the system starts one.
     fn guests(&self) -> Arc<Guests> {
         let fences = self.fences;
-        Arc::new(Guests::by(move || match fences {
+        Arc::new(Guests::by(READ, move |_| match fences {
             true => Ok(Reader(Arc::new(Here))),
             false => Err(FenceError::NoSandbox("inside another".to_owned())),
         }))
@@ -1517,6 +1547,81 @@ fn a_team_lead_lets_a_stranger_s_head_pass_that_does_not_build() {
     let stop = case.looks.stops(&pr, &head, &UnreadFiles::default());
     assert!(matches!(stop, Some(Gap::Tool(_))), "{stop:?}");
     assert_eq!(case.looks.stops(&pr, &head, &case.unread()), None);
+}
+
+/// Breaks: let two requests wait for each other longer than whoever asks does; count what had no turn as the tool's fault, which
+/// is not tried again; or give the second reader the whole time, whatever its wait took.
+#[test]
+fn the_wait_for_another_s_texts_counts_into_the_time_of_a_request() {
+    let short = Duration::from_millis(20);
+    for (time, most, waits) in [(short, 500 * short, true), (READ, short, false)] {
+        let mut case = Case::new();
+        case.build = case.asks().build;
+        let head = case.push("a.ts", &large("f"));
+        let (began, begins) = mpsc::channel();
+        let (lets_go, go) = mpsc::channel();
+        let held = Arc::new(Held {
+            began,
+            go: Mutex::new(go),
+            most,
+        });
+        let (gives, given) = mpsc::channel();
+        let linter = Linter {
+            guests: Arc::new(Guests::by(time, move |left| {
+                gives.send(left).ok();
+                Ok(Reader(Arc::clone(&held) as Arc<dyn Answers>))
+            })),
+            ..case.linter()
+        };
+        let repo: Repo = REPO.parse().expect("a repository");
+        let base = case.base;
+        let read = || {
+            linter
+                .linted((&repo, None), (&base, &head), HeadBuild::Never)
+                .expect("it answers")
+        };
+        let second = thread::scope(|scope| {
+            let first = scope.spawn(read);
+            begins.recv().expect("the first reads");
+            let asked = Instant::now();
+            let second = read();
+            assert!(asked.elapsed() < 500 * short, "no longer than its time");
+            drop(lets_go);
+            assert!(!first.join().expect("it ends").finds.is_empty());
+            second
+        });
+        let not_yet = second.looks.values().flat_map(|gaps| gaps.values());
+        let not_yet = not_yet.filter(|gap| matches!(gap, Gap::NotYet(_))).count();
+        assert_eq!(not_yet > 0, waits, "{second:?}");
+        assert_eq!(second.finds.is_empty(), waits, "{second:?}");
+        let given: Vec<Duration> = given.try_iter().collect();
+        assert_eq!(given.len(), if waits { 1 } else { 2 }, "{given:?}");
+        assert!(given.iter().skip(1).all(|left| *left < time), "{given:?}");
+    }
+}
+
+/// Break: show a stranger's file under the name of another, so that a pass for that one lets it through too.
+#[test]
+fn a_pass_for_a_file_lets_none_through_that_is_shown_by_its_name() {
+    for hidden in ["src/li\\b.ts", "src/lib\u{2011}.ts"] {
+        let mut case = Case::new();
+        case.build = case.asks().build;
+        let refuse = "[lint.growing-function]\nmode = \"refuse\"\n";
+        fs::write(case.root().join("build/lints.toml"), refuse).expect("the settings");
+        case.write(hidden, &large("f"));
+        let head = case.push("src/lib.ts", &large("f"));
+        case.opened_outside();
+        case.fences = false;
+        case.pass(&head);
+        let lints = ["growing-function".to_owned()].into();
+        let passed = UnreadFiles([("src/lib.ts".to_owned(), lints)].into());
+        let pr = URL.parse().expect("a pull request");
+        let stop = case.looks.stops(&pr, &head, &passed);
+        assert!(matches!(stop, Some(Gap::Author(_))), "{hidden}: {stop:?}");
+        let rules = LintRules::of(&case.build).expect("the settings");
+        let lets_pass = case.looks.unread_by_tool(&rules).expect("a look");
+        assert_eq!(lets_pass, [], "{hidden}");
+    }
 }
 
 /// Break: hand on what a stranger wrote as it stands, so that a line of theirs stands in our answer as one of ours: the name of

@@ -21,6 +21,7 @@ use co_callers::Shelf;
 use co_core::{
     PullRequestRef,
     Refusal,
+    Sha,
     System,
     UnreadFiles,
     daemon::ask,
@@ -155,19 +156,22 @@ impl Company<'_> {
         Ok(ask::<LintRoute>(self.daemon()?, change, JUDGED)?)
     }
 
-    /// The files of `pr` that the tool keeps from a lint which refuses.
+    /// The files of `pr` that the tool keeps from a lint which refuses, and the commit that a pass of them holds at alone: its
+    /// last where it is from outside, none where it is ours.
     pub(crate) fn unread_by_tool(
         &self,
         pr: &PullRequestRef,
-    ) -> Result<UnreadFiles, Refusal> {
+    ) -> Result<(UnreadFiles, Option<Sha>), Refusal> {
         let folder = Path::new(".");
         let request = self
             .github()?
             .pull_request(Some(&pr.to_string()), None, folder)?;
         let Some(change) = LintAsk::of(&request) else {
-            return Ok(UnreadFiles::default());
+            return Ok((UnreadFiles::default(), None));
         };
-        Ok(self.linted_at(&change)?.unread_by_tool(&self.lint_rules()?))
+        let linted = self.linted_at(&change)?;
+        let unread = linted.unread_by_tool(&self.lint_rules()?);
+        Ok((unread, linted.outside.then_some(change.head)))
     }
 
     /// How long the author of `pr` waits for the index of its head, which the daemon builds before what nobody waits for from
@@ -232,9 +236,9 @@ impl FreeFunctionsArgs {
     /// The same for the requests from outside, which it reads in a fence whose own folder is `folder`.
     pub(crate) fn guests(folder: PathBuf) -> io::Result<Guests> {
         let program = env::current_exe()?;
-        Ok(Guests::by(move || {
+        Ok(Guests::by(READ, move |time| {
             let words = vec![Self::NAME.to_owned()];
-            GuestTexts::reader(&folder, (&program, words), READ)
+            GuestTexts::reader(&folder, (&program, words), time)
         }))
     }
 
