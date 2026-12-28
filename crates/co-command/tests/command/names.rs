@@ -708,9 +708,12 @@ fn a_clone_that_fetches_on_demand_is_searched_whole_but_where_others_wrote_it() 
     company.commit("new.md", OWNER, "co: a change")?;
     let finds = company.finds("main")?;
     assert!(!finds.is_empty());
-    let steady = company.names()?.steady().news(&partial, &base, finds);
-    let why = steady.err().ok_or("git fetched")?.to_string();
-    assert!(why.contains("nothing was searched"), "{why}");
+    // Some versions of git end with an error where they may not fetch, and others go on.
+    let _ = company.names()?.steady().news(&partial, &base, finds);
+    let held = company.git(&["rev-parse", &format!("{base}:held.md")])?;
+    let objects = ["rev-list", "--objects", "--missing=print", &base];
+    let objects = company.git(&[&["-C", &to], &objects[..]].concat())?;
+    assert!(objects.contains(&format!("?{held}")), "git fetched it");
     let finds = company.finds("main")?;
     let news = company.names()?.news(&partial, &base, finds)?;
     assert_eq!(news.to_string(), "");
