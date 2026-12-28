@@ -214,7 +214,7 @@ impl<G: GitHub> GuardRuns<G> {
                 else {
                     return Ok(true);
                 };
-                for why in &given.linted.unread {
+                if let Some(why) = &given.unread {
                     tracing::info!(pr = ?change.pr, why, "guard-runs: no guard is tried");
                 }
                 if given.waits {
@@ -267,24 +267,33 @@ impl<G: GitHub + Send + Sync + 'static> Duty for GuardRuns<G> {
     type Told = GuardRunsTold;
     type Error = PassError;
 
-    /// A request that can't be read keeps none of the others back, and is looked at again at a later pass.
+    /// A request that can't be read, or a repository whose requests are not known yet, keeps none of the others back: it is
+    /// looked at again at a later pass.
     fn pass(
         &mut self,
         told: &mut GuardRunsTold,
         _: Timestamp,
     ) -> Result<Vec<Tell>, PassError> {
         let repos = self.reviewed.repositories();
-        let known: Option<Vec<Vec<UnderReview>>> = repos
-            .iter()
-            .map(|repo| self.reviewed.under_review(repo))
-            .collect();
-        let Some(open) = known.filter(|_| !repos.is_empty()) else {
+        if repos.is_empty() {
             return Ok(Vec::new());
-        };
-        let open: Vec<UnderReview> = open.into_iter().flatten().collect();
+        }
+        let mut open: Vec<UnderReview> = Vec::new();
+        let mut unknown = BTreeSet::new();
+        for repo in repos {
+            match self.reviewed.under_review(&repo) {
+                Some(requests) => open.extend(requests),
+                None => {
+                    unknown.insert(repo);
+                }
+            }
+        }
         let links: BTreeSet<String> =
             open.iter().map(|request| request.pr.to_string()).collect();
-        told.0.retain(|link| links.contains(link));
+        told.0.retain(|link| {
+            let of_unknown = |pr: PullRequestRef| unknown.contains(&pr.repo);
+            links.contains(link) || link.parse().is_ok_and(of_unknown)
+        });
         let due = open
             .into_iter()
             .filter(|request| request.ours && !request.draft)

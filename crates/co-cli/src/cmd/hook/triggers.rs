@@ -26,8 +26,10 @@ use clap::Args;
 use co_core::{
     Build,
     ConfigError,
+    Positions,
     Refusal,
     Refuses,
+    Switches,
     pattern,
 };
 use jiff::SignedDuration;
@@ -181,6 +183,17 @@ pub struct LongRun {
     pub(crate) after: SignedDuration,
     /// What the question asks, behind the command, its start and its length.
     pub(crate) say: String,
+}
+
+impl Switches for Table {
+    fn switches(&self) -> Positions {
+        let Table {
+            long_run,
+            tried: _,
+            rule: _,
+        } = self;
+        vec![("long_run".to_owned(), long_run.is_some().into())]
+    }
 }
 
 impl Table {

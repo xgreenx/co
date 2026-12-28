@@ -49,6 +49,7 @@ use co_github::{
     SecondLook,
 };
 use co_ledger::stages::Stages;
+use co_lints::Gap;
 use co_messages::{
     button::{
         Buttons,
@@ -99,6 +100,7 @@ use co_review::{
     },
     company::Company,
     holds::{
+        HeadLints,
         Holds,
         TellsStages,
     },
@@ -117,6 +119,7 @@ use co_store::{
 use co_watch::{
     event::GitHubEvent,
     leftapprovals::LeftApprovalsDuty,
+    lints::HeadLooks,
     mergelooks::{
         LooksAtMerges,
         MergeLooks,
@@ -165,6 +168,7 @@ pub struct LiveLooks {
     room: Arc<Room>,
     staff: Arc<dyn Staff>,
     stages: LiveStages,
+    lints: HeadLooks,
     /// The copies in which git says what a new commit brings, apart from those that another duty fetches anew.
     mirrors: Mirrors,
     /// The main checkout.
@@ -201,6 +205,15 @@ impl<G: Send + Sync> TellsStages for ReadStages<'_, G> {
     }
 }
 
+/// What the daemon's own lints said.
+struct Looked<'l>(&'l HeadLooks);
+
+impl HeadLints for Looked<'_> {
+    fn stops(&self, pr: &PullRequestRef, head: &Sha) -> Result<Option<Gap>, Refusal> {
+        Ok(self.0.stops(pr, head))
+    }
+}
+
 /// The holds in the daemon's own mailroom.
 struct RoomHolds<'l>(&'l LiveLooks);
 
@@ -230,6 +243,7 @@ impl LiveLooks {
             session: Session::watcher(),
             carry: Box::new(Some(self.carry())),
             holds: Box::new(RoomHolds(self)),
+            lints: Box::new(Looked(&self.lints)),
             questions: Box::new(&*self.room),
             stages: Box::new(&self.stages),
         }
@@ -605,6 +619,7 @@ impl Daemon {
             room: Arc::clone(room),
             staff,
             stages: self.stages.clone(),
+            lints: self.head_looks.clone(),
             mirrors: self.mirrors(CopyUse::Presses),
             main: self.main.clone(),
             home: self.home.clone(),

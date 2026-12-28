@@ -16,6 +16,7 @@ mod lints;
 mod loaded;
 mod older;
 mod opens;
+mod own_tests;
 mod page;
 mod readers;
 mod scriptlints;
@@ -722,7 +723,7 @@ fn a_stranger_s_head_is_read_for_its_own_request_alone() {
     shelf.keep_none(&post.base, None, waits).expect("kept");
     let asked = post.asked(&post.base, &head);
     let brought = stranger_s.brings(&asked, &[LIB].into(), &System::default());
-    let Ok(Brought::NotYet(Some(waits))) = brought else {
+    let Ok(Brought::Again(waits)) = brought else {
         panic!("{brought:?}")
     };
     assert!(waits.contains("branch began: later"), "{waits}");

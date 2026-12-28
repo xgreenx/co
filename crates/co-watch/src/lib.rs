@@ -107,7 +107,6 @@ pub mod unbuilt;
 pub mod unjudged;
 pub mod unnamed;
 pub mod unreleased;
-pub mod versions;
 pub mod waiting;
 pub mod watched;
 pub mod watcher;

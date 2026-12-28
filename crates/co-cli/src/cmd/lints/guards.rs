@@ -1,7 +1,10 @@
 //! Whether a test holds each guard that a change adds to a contract. A run on another machine switches each off in turn;
 //! its end is read when the lints are asked again.
 
-use std::path::Path;
+use std::{
+    collections::BTreeMap,
+    path::Path,
+};
 
 use co_callers::Switched;
 use co_core::{
@@ -13,6 +16,7 @@ use co_core::{
 };
 use co_facts::Find;
 use co_lints::{
+    Gap,
     Lint,
     Linted,
 };
@@ -160,11 +164,18 @@ impl Tried {
 struct Told {
     linted: Linted,
     finds: Vec<Find>,
-    /// Whether each guard that a run could try is settled.
-    ended: bool,
+    /// Whether a test that no run hears may hold one of them.
+    may_hold: bool,
 }
 
 impl Told {
+    /// Adds that the guards of `project` were not all tried, and why.
+    fn miss(&mut self, project: &Switched, why: String) {
+        let below = format!("./{}", project.folder);
+        let lint = Lint::UNTESTED_GUARD.name();
+        self.linted.miss(lint, &below, Gap::Tool(why));
+    }
+
     /// Adds what the tests of `project` noticed of each guard, where those that `unheard` tells of may hold one too.
     fn hear(&mut self, project: &Switched, heard: &[Heard], unheard: &[String]) {
         let missed = project.finds(Lint::UNTESTED_GUARD.name, |index| {
@@ -173,7 +184,7 @@ impl Told {
         if unheard.is_empty() {
             self.finds.extend(missed);
         } else if !missed.is_empty() {
-            self.ended = false;
+            self.may_hold = true;
             let places = missed
                 .iter()
                 .map(|find| format!("{}:{} {}", find.file, find.line, find.key));
@@ -186,18 +197,23 @@ impl Told {
         let tried = heard.iter().filter(|one| **one != Heard::Unsure).count();
         let untried = project.words().len() - tried;
         if untried > 0 {
-            self.linted.unread.push(format!(
-                "{untried} of the guards below ./{}: the tests came to no end without them, or there was no time left",
-                project.folder
-            ));
+            self.miss(
+                project,
+                format!(
+                    "the tests came to no end without {untried} of the guards there, or there was no time left"
+                ),
+            );
         }
     }
 
-    /// All of it. The lint has looked only once each guard is settled.
+    /// All of it. Where each guard was tried and a test may hold one all the same, the lint has not looked: what it found
+    /// before stands.
     fn linted(mut self) -> Linted {
         self.linted.by_index(&Lint::UNTESTED_GUARD, self.finds);
-        if !self.ended {
-            self.linted.read.remove(Lint::UNTESTED_GUARD.name);
+        let name = Lint::UNTESTED_GUARD.name;
+        let read_all = |gaps: &BTreeMap<String, Gap>| gaps.is_empty();
+        if self.may_hold && self.linted.looks.get(name).is_some_and(read_all) {
+            self.linted.looks.remove(name);
         }
         self.linted
     }
@@ -228,8 +244,14 @@ impl Guards<'_, '_> {
         let mut told = Told {
             linted,
             finds: Vec::new(),
-            ended: whole,
+            may_hold: false,
         };
+        if !whole {
+            let why = "the guards: not all that the change touches was read";
+            for project in switched {
+                told.miss(project, why.to_owned());
+            }
+        }
         for project in switched {
             if !project.reads_word.is_empty() {
                 told.linted.by_hand.push(format!(
@@ -241,11 +263,7 @@ impl Guards<'_, '_> {
             }
             match self.tried(&queue, &runs, change, project)? {
                 Tried::Heard(heard, unheard) => told.hear(project, &heard, &unheard),
-                Tried::Not(why) => {
-                    told.ended = false;
-                    let line = format!("the guards below ./{}: {why}", project.folder);
-                    told.linted.unread.push(line);
-                }
+                Tried::Not(why) => told.miss(project, format!("the guards: {why}")),
             }
         }
         Ok(told.linted())

@@ -107,7 +107,7 @@ pub struct Request {
     pub since: At,
 }
 
-/// A text the program wrote for telling, such as which version runs where.
+/// A text the program wrote for telling, such as where a task stands.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Page {

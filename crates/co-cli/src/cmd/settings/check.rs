@@ -52,10 +52,7 @@ use co_roles::roles::Templates;
 use co_run::Lanes;
 use co_store::hooks::HookFolder;
 use co_usage::tokens::PriceList;
-use co_watch::unreleased::{
-    Switch,
-    Unreleased,
-};
+use co_watch::unreleased::Unreleased;
 use co_web::{
     WebPage,
     sample,
@@ -339,12 +336,8 @@ impl Found {
         let Ok(Some(unreleased)) = Unreleased::of(build) else {
             return;
         };
-        let off: Vec<Switch> = Setting::ALL
-            .into_iter()
-            .flat_map(|setting| setting.off(build).unwrap_or_default())
-            .collect();
-        let faults = self.hold(&file, unreleased.faults(build, &off));
-        let faults = faults.into_iter().flatten();
+        let (switched, _) = Setting::switched(build);
+        let faults = unreleased.faults(&switched).into_iter();
         self.wrong
             .extend(faults.map(|fault| format!("{file}: {fault}")));
     }

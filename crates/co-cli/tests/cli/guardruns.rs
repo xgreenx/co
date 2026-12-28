@@ -106,16 +106,17 @@ impl Adds for Adding {
     }
 }
 
-/// The one request under review.
-struct Open(UnderReview);
+/// The one request under review, and whether its repository is read. That of another one is not.
+struct Open(UnderReview, bool);
 
 impl Reviewed for Open {
     fn repositories(&self) -> BTreeSet<Repo> {
-        [self.0.pr.repo.clone()].into()
+        let other = "acme/unread".parse().expect("a repository");
+        [self.0.pr.repo.clone(), other].into()
     }
 
-    fn under_review(&self, _: &Repo) -> Option<Vec<UnderReview>> {
-        Some(vec![self.0.clone()])
+    fn under_review(&self, repo: &Repo) -> Option<Vec<UnderReview>> {
+        (self.1 && *repo == self.0.pr.repo).then(|| vec![self.0.clone()])
     }
 }
 
@@ -127,6 +128,8 @@ struct Case {
     head: Sha,
     /// Whether the daemon has the request for one of ours, and for a draft.
     known: (bool, bool),
+    /// Whether the requests of its repository are known.
+    is_read: bool,
     told: GuardRunsTold,
 }
 
@@ -150,6 +153,7 @@ impl Case {
             base: nobody.clone(),
             head: nobody,
             known: (true, false),
+            is_read: true,
             told: GuardRunsTold::default(),
         };
         case.base = case.commit("one\nthree\n");
@@ -272,14 +276,17 @@ impl Case {
                 state: self.path("state"),
                 build: Build::at(self.path("build")),
             },
-            reviewed: Arc::new(Open(UnderReview {
-                pr: URL.parse().expect("a request"),
-                head: self.head.clone(),
-                base: TRUNK.to_owned(),
-                ours: self.known.0,
-                draft: self.known.1,
-                pushed: None,
-            })),
+            reviewed: Arc::new(Open(
+                UnderReview {
+                    pr: URL.parse().expect("a request"),
+                    head: self.head.clone(),
+                    base: TRUNK.to_owned(),
+                    ours: self.known.0,
+                    draft: self.known.1,
+                    pushed: None,
+                },
+                self.is_read,
+            )),
             staff: Arc::new(KeptStaff::of(Arc::clone(self.tasks.shared().reading()))),
             runs: runs.clone(),
             adds: Arc::new(Adding(runs.clone())),
@@ -441,6 +448,17 @@ fn a_repository_whose_default_branch_is_not_told_waits_alone() {
     assert_eq!(case.pass(github).len(), 0);
     assert_eq!(case.told, GuardRunsTold::default());
     assert_eq!(case.pass(case.github()).len(), 1);
+}
+
+/// Breaks: wait with every request until each repository is read; or forget what was tried in one that is not, and try it anew.
+#[test]
+fn a_repository_that_is_not_read_yet_holds_no_other_back_and_keeps_what_was_tried() {
+    let mut case = Case::new();
+    assert_eq!(case.pass(case.github()).len(), 1);
+    let told = case.told.clone();
+    case.is_read = false;
+    assert_eq!(case.pass(case.silent()).len(), 1);
+    assert_eq!(case.told, told);
 }
 
 /// Break: drop a request for good while the compiler reads its base.

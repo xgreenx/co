@@ -32,7 +32,6 @@ use co_lints::{
     Lint,
     LintMode,
     LintRules,
-    Linted,
 };
 use thiserror::Error;
 
@@ -51,8 +50,10 @@ const GITHUB: &str = "noreply@github.com";
 /// What a change adds to its contracts.
 #[derive(Debug)]
 pub struct Given {
-    /// Why nothing tells of its guards; empty where something does.
-    pub linted: Linted,
+    /// Why nothing tells of its guards; none where something does.
+    pub unread: Option<String>,
+    /// The contracts that it changes.
+    pub changed: Vec<String>,
     /// The projects to which it adds a guard, each ready to have it switched off.
     pub switched: Vec<Switched>,
     /// The top folder of the clone.
@@ -63,13 +64,10 @@ pub struct Given {
 
 impl Given {
     /// Nothing, for the reason `why`.
-    fn unread(clone: &Path, why: impl fmt::Display) -> Given {
-        let linted = Linted {
-            unread: vec![format!("the guards of the contracts: {why}")],
-            ..Linted::default()
-        };
+    fn unread(clone: &Path, changed: Vec<String>, why: impl fmt::Display) -> Given {
         Given {
-            linted,
+            unread: Some(why.to_string()),
+            changed,
             switched: Vec::new(),
             clone: clone.to_owned(),
             waits: false,
@@ -83,20 +81,6 @@ impl Given {
     "this folder is in no clone that holds the change's commits: ask from one that does"
 )]
 pub struct NoClone;
-
-impl NoClone {
-    /// What did not read of a change of `files`; nothing where none of them tells something of its contracts.
-    pub fn linted(self, files: &[String]) -> Linted {
-        let touched = files.iter().any(|path| path.ends_with(CONTRACT));
-        Linted {
-            unread: touched
-                .then(|| format!("the guards of the contracts: {self}"))
-                .into_iter()
-                .collect(),
-            ..Linted::default()
-        }
-    }
-}
 
 /// What tells that nobody outside the company wrote a part of a change.
 #[derive(Clone, Copy, Debug)]
@@ -141,7 +125,7 @@ impl Contracts<'_> {
             Ok(None) => return Err(NoClone),
             Err(why) => Err(why),
         };
-        Ok(given.unwrap_or_else(|why| Some(Given::unread(&clone, why))))
+        Ok(given.unwrap_or_else(|why| Some(Given::unread(&clone, Vec::new(), why))))
     }
 
     /// Where `change` left its base; none in a clone that lacks one of its commits.
@@ -162,12 +146,14 @@ impl Contracts<'_> {
         let head = &change.head;
         let (from, to) = (start.to_string(), head.to_string());
         let changed = self.git(&["diff", "--name-only", "--no-renames", &from, &to])?;
-        if !changed.lines().any(|path| path.ends_with(CONTRACT)) {
+        let changed = changed.lines().filter(|path| path.ends_with(CONTRACT));
+        let changed: Vec<String> = changed.map(str::to_owned).collect();
+        if changed.is_empty() {
             return Ok(None);
         }
         if let Some(why) = self.others(change)? {
             let why = format!("no test runs without them: {why}");
-            return Ok(Some(Given::unread(clone, why)));
+            return Ok(Some(Given::unread(clone, changed, why)));
         }
         let asked = Asked {
             clone,
@@ -181,7 +167,8 @@ impl Contracts<'_> {
         };
         Ok(Some(match self.shelf.switched(&asked, self.runner) {
             Ok(Some(switched)) => Given {
-                linted: Linted::default(),
+                unread: None,
+                changed,
                 switched,
                 clone: clone.to_owned(),
                 waits: false,
@@ -192,16 +179,17 @@ impl Contracts<'_> {
                 match is_on_its_way {
                     Ok(true) => Given {
                         waits: true,
-                        ..Given::unread(clone, ON_ITS_WAY)
+                        ..Given::unread(clone, changed, ON_ITS_WAY)
                     },
                     Ok(false) => Given::unread(
                         clone,
+                        changed,
                         "the compiler did not read the contracts on both sides of the change",
                     ),
-                    Err(why) => Given::unread(clone, why),
+                    Err(why) => Given::unread(clone, changed, why),
                 }
             }
-            Err(why) => Given::unread(clone, why),
+            Err(why) => Given::unread(clone, changed, why),
         }))
     }
 

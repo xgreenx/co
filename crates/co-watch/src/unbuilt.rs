@@ -12,10 +12,7 @@ use std::{
 
 use co_callers::{
     Compiler,
-    NoIndex,
-    Reading,
     Shelf,
-    Why,
 };
 use co_core::{
     Refusal,
@@ -61,37 +58,6 @@ pub struct Unbuilt {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UnbuiltTold(pub BTreeMap<String, Sha>);
 
-impl Unbuilt {
-    /// What of the head of `request` can't be built, by its own fault; none where that is not known, or where the commit that
-    /// it began from can't be built either.
-    fn fault(&self, request: &UnderReview) -> Result<Option<String>, Refusal> {
-        let shelf = Shelf::of(&self.state, &request.pr.repo);
-        let Some(head) = shelf.note(&request.head).map_err(Refusal::of)? else {
-            return Ok(None);
-        };
-        let base = match &head.base {
-            Some(base) => shelf.note(base).map_err(Refusal::of)?,
-            None => None,
-        };
-        let Some(Reading::Index { unread: before }) = base.map(|base| base.reading)
-        else {
-            return Ok(None);
-        };
-        Ok(match head.reading {
-            Reading::None(NoIndex::Never(Why::Hindered(why))) => Some(why),
-            Reading::None(_) => None,
-            Reading::Index { unread } => {
-                let new: Vec<String> = unread
-                    .into_iter()
-                    .filter(|(part, _)| !before.contains_key(part))
-                    .map(|(part, why)| format!("- {part}: {why}"))
-                    .collect();
-                (!new.is_empty()).then(|| new.join("\n"))
-            }
-        })
-    }
-}
-
 impl Duty for Unbuilt {
     const NAME: &'static str = "unbuilt";
     const EVERY: Duration = EVERY;
@@ -120,7 +86,11 @@ impl Duty for Unbuilt {
         let mut unbuilt = Vec::new();
         for request in open.iter().filter(|one| one.ours && !one.draft) {
             let is_told = told.0.get(&request.pr.to_string()) == Some(&request.head);
-            if !is_told && let Some(why) = self.fault(request)? {
+            let fault = || {
+                let shelf = Shelf::of(&self.state, &request.pr.repo);
+                shelf.fault(&request.head).map_err(Refusal::of)
+            };
+            if !is_told && let Some(why) = fault()? {
                 unbuilt.push((request, why));
             }
         }

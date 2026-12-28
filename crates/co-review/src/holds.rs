@@ -6,9 +6,11 @@ use co_core::{
     MANAGER,
     PullRequestRef,
     Refusal,
+    Sha,
     TaskId,
 };
 use co_ledger::stages::Stages;
+use co_lints::Gap;
 use co_messages::queue::HeldPr;
 use co_store::{
     called::called,
@@ -29,13 +31,19 @@ pub trait Holds {
     }
 }
 
+/// Who tells what the lints keep from its merge.
+pub trait HeadLints {
+    /// Why `pr` does not merge at `head` by what they say of it; none where they keep nothing. An error where nobody tells.
+    fn stops(&self, pr: &PullRequestRef, head: &Sha) -> Result<Option<Gap>, Refusal>;
+}
+
 /// Who tells how far the open rows are, which says whether their members have something to write.
 pub trait TellsStages {
     /// Those of every open task; none where nobody tells them, and then the tasks' logs alone say who is at work.
     fn stages(&self) -> Option<Stages>;
 }
 
-/// The holds, the questions and the stages of a company that judges no merge and closes no task: it tells none, so nothing
+/// The holds, the lints, the questions and the stages of a company that judges no merge and closes no task: it tells none, so nothing
 /// merges through it and each task stays open.
 #[derive(Clone, Copy, Debug)]
 pub struct Untold;
@@ -44,6 +52,14 @@ impl Holds for Untold {
     fn on(&self, pr: &PullRequestRef) -> Result<Vec<HeldPr>, Refusal> {
         Err(Refusal::new(format!(
             "whether {pr} is held is not known here."
+        )))
+    }
+}
+
+impl HeadLints for Untold {
+    fn stops(&self, pr: &PullRequestRef, _: &Sha) -> Result<Option<Gap>, Refusal> {
+        Err(Refusal::new(format!(
+            "whether the lints read {pr} is not known here."
         )))
     }
 }

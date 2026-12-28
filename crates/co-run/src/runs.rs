@@ -41,6 +41,7 @@ use std::{
     time::Duration,
 };
 
+use crate::lanes::NamedTests;
 use co_core::{
     At,
     Home,
@@ -823,15 +824,22 @@ impl Runs {
         Ok(self.ids()?.into_iter().rev().filter_map(read))
     }
 
-    /// The newest run over exactly the files of `tree` whose command is `words`, among those that passed or failed: its
-    /// number, and whether it passed. One in a folder below the top counts as another command, and so does one that keeps
-    /// to some of its tests. None older than `since` is read.
+    /// The newest run in `folder` over exactly the files of `tree` whose command is `words`, among those that passed or
+    /// failed: its number, and whether it passed. Where `words` run every test of a workspace of cargo, another command that
+    /// does so counts too. One in another folder does not count, nor one that keeps to some of its tests. None older than
+    /// `since` is read.
     pub fn last_of(
         &self,
         tree: &str,
+        folder: &Path,
         words: &str,
         since: At,
     ) -> Result<Option<(u64, bool)>, RunsError> {
+        let asked: Vec<String> = words.split_whitespace().map(str::to_owned).collect();
+        let is_every = NamedTests::every(&asked).is_some();
+        let fits = |command: &[String]| {
+            command == asked || is_every && NamedTests::every(command).is_some()
+        };
         let mut newest = self.newest()?.take_while(|run| run.added >= since);
         Ok(newest.find_map(|run| {
             let passed = match run.end? {
@@ -847,9 +855,9 @@ impl Runs {
             };
             let what = run.what;
             let there = what.tree.is_some_and(|own| own.as_str() == tree)
-                && what.folder.as_os_str().is_empty()
+                && what.folder == folder
                 && what.picked.is_none()
-                && what.command.join(" ") == words;
+                && fits(&what.command);
             there.then_some((run.id, passed))
         }))
     }

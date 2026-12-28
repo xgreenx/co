@@ -34,6 +34,7 @@ use co_core::{
     PrState,
     PullRequestRef,
     Refusal,
+    Sha,
     TaskId,
     daemon::Request,
 };
@@ -65,6 +66,7 @@ use co_github::{
     MergeStatus,
     RollupState,
 };
+use co_lints::Gap;
 use co_messages::queue::{
     HeldPr,
     Item,
@@ -76,6 +78,7 @@ use co_review::{
         CompanyError,
     },
     holds::{
+        HeadLints,
         Holds,
         Untold,
     },
@@ -145,6 +148,12 @@ struct Quiet;
 impl Holds for Quiet {
     fn on(&self, _: &PullRequestRef) -> Result<Vec<HeldPr>, Refusal> {
         Ok(Vec::new())
+    }
+}
+
+impl HeadLints for Quiet {
+    fn stops(&self, _: &PullRequestRef, _: &Sha) -> Result<Option<Gap>, Refusal> {
+        Ok(None)
     }
 }
 
@@ -428,6 +437,7 @@ impl Office {
             session: session(&format!("local_{key}")),
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(Quiet),
+            lints: Box::new(Quiet),
             questions: Box::new(Quiet),
             stages: Box::new(Untold),
         }

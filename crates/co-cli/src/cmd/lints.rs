@@ -28,6 +28,7 @@ use co_github::{
     github::pull_request::PullRequest,
 };
 use co_lints::{
+    Gap,
     Lint,
     LintRules,
     Linted,
@@ -67,13 +68,29 @@ use crate::{
 /// How long the daemon may take: it may have to fetch the repository first.
 const JUDGED: Duration = Duration::from_secs(60);
 
+/// What a change says without the lint of its guards, which no merge or approve waits for.
+trait WithoutGuards {
+    /// The same, with `why` that lint has not looked at the contracts among `files`.
+    fn without_guards(self, files: &[String], why: &str) -> Self;
+}
+
+impl WithoutGuards for Linted {
+    fn without_guards(mut self, files: &[String], why: &str) -> Linted {
+        let lint = Lint::UNTESTED_GUARD;
+        for file in files.iter().filter(|file| lint.reads(file)) {
+            self.miss(lint.name(), file, Gap::Tool(why.to_owned()));
+        }
+        self
+    }
+}
+
 impl Company<'_> {
     /// What the lints say of `pr`; none where they don't read it.
     pub(crate) fn linted(&self, pr: &PullRequest) -> Result<Option<Linted>, Refusal> {
         let Some(change) = LintAsk::of(pr) else {
             return Ok(None);
         };
-        let linted = self.linted_at(&change)?;
+        let mut linted = self.linted_at(&change)?;
         let folder = env::current_dir()
             .map_err(|e| Refusal::new(format!("the working folder: {e}")))?;
         let shelf = Shelf::of(&self.state_dir()?, &change.repo);
@@ -87,43 +104,42 @@ impl Company<'_> {
         let given = match contracts.given(&change, &rules) {
             Ok(Some(given)) => given,
             Ok(None) => return Ok(Some(linted)),
+            // The other lints have looked all the same.
             Err(away) => {
-                let files = self.github()?.changed_files(pr);
-                // The other lints have looked all the same.
-                let away = match files {
-                    Ok(files) => away.linted(&files),
-                    Err(why) => Linted {
-                        unread: vec![format!(
-                            "the guards of the contracts: {away}; the request's files: {why}"
-                        )],
-                        ..Linted::default()
-                    },
-                };
-                return Ok(Some(linted.join(away)));
+                let away = format!("the guards of the contracts: {away}");
+                return Ok(Some(match self.github()?.changed_files(pr) {
+                    Ok(files) => linted.without_guards(&files, &away),
+                    Err(why) => {
+                        let why = Gap::Tool(format!("{away}; its files: {why}"));
+                        let request = pr.reference.to_string();
+                        linted.miss(Lint::UNTESTED_GUARD.name(), &request, why);
+                        linted
+                    }
+                }));
             }
         };
         let Given {
-            linted: unread,
+            unread,
+            changed,
             switched,
             clone,
             waits: _,
         } = given;
-        if !unread.unread.is_empty() {
-            return Ok(Some(linted.join(unread)));
+        if let Some(why) = unread {
+            let why = format!("the guards of the contracts: {why}");
+            return Ok(Some(linted.without_guards(&changed, &why)));
         }
         let guards = Guards {
             company: self,
             clone: &clone,
             runner: &System::default(),
         };
-        let whole = linted.unread.is_empty();
-        let tried = guards.linted(&change, &switched, whole);
+        let tried = guards.linted(&change, &switched, !linted.has_gaps());
         // The other lints have looked all the same.
-        let tried = tried.unwrap_or_else(|why| Linted {
-            unread: vec![format!("the guards: {why}")],
-            ..Linted::default()
-        });
-        Ok(Some(linted.join(tried)))
+        Ok(Some(match tried {
+            Ok(tried) => linted.join(tried),
+            Err(why) => linted.without_guards(&changed, &format!("the guards: {why}")),
+        }))
     }
 
     /// What they say of `change`, which nobody outside the company wrote.
