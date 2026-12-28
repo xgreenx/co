@@ -19,11 +19,15 @@ cargo_metadata.workspace = true
 co-core.workspace = true
 co-sys.workspace = true
 jiff.workspace = true
+# hex: the name of a clone's build folder on the other machine, as text.
+hex.workspace = true
 # regex: the code that macOS alone compiles, in a commit's files.
 regex.workspace = true
 rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# sha2: a copy of cargo is checked against its original, and a clone's build folder has a hash for its name.
+sha2.workspace = true
 # shlex: the lines a refusal offers, quoted for the shell.
 shlex.workspace = true
 # signal-hook: a run that ends what it started outlives the signal, to write how it ended.

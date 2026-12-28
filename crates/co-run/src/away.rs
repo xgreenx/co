@@ -32,17 +32,23 @@ use crate::{
 };
 
 mod door;
+mod folder;
 mod git;
 mod hosted;
 mod machine;
 mod macos;
 mod nextest;
+mod packages;
 mod seen;
 mod sends;
 
 pub use door::{
     JOB,
     Relayed,
+};
+pub use folder::{
+    Built,
+    Folder,
 };
 use git::Change;
 pub(crate) use git::Git;
@@ -55,12 +61,16 @@ pub use hosted::{
     Whole,
 };
 pub use machine::{
+    Changed,
+    Held,
     Machine,
     Parcel,
     Reach,
+    Sent,
 };
 use macos::MacCode;
 use nextest::Nextest;
+use packages::Package;
 pub use seen::Look;
 use seen::{
     GitHub,
@@ -107,6 +117,9 @@ pub struct Leaves {
     /// The names of the files that say which packages a run needs: that machine holds those of `main` alone.
     #[serde(default)]
     pins: BTreeSet<String>,
+    /// The repositories of whose branches that machine keeps a build folder from one run to the next.
+    #[serde(default)]
+    pub(crate) folders: BTreeSet<Repo>,
     /// The tests of each repository that GitHub's macOS machines run.
     #[serde(default)]
     hosted: BTreeMap<Repo, Hosted>,
@@ -217,9 +230,25 @@ pub struct Job {
     pub command: Vec<String>,
     /// Which of GitHub's machines run it, once the commit is pushed to a branch of its own; none for the other machine.
     pub hosted: Option<Host>,
+    /// The build folder it goes on with there; none for one that begins from `main`'s build.
+    pub folder: Option<Folder>,
 }
 
 impl Job {
+    /// The tests and their modules that a member's `command` picks and macOS alone runs: the other machine leaves them out.
+    pub fn left_out(
+        &self,
+        command: &[String],
+        clone: &Path,
+        runner: &dyn CommandRunner,
+    ) -> Result<BTreeSet<String>, Stays> {
+        let Some(tests) = NamedTests::of(command) else {
+            return Ok(BTreeSet::new());
+        };
+        let code = MacCode::of(&Git { clone, runner }, &self.commit)?;
+        Ok(code.picked(&tests))
+    }
+
     /// The files of `clone` in which it changes code that macOS alone compiles, which the other machine does not build.
     pub fn unbuilt(
         &self,
@@ -338,6 +367,7 @@ impl Away<'_> {
             shown: None,
             command: command.clone(),
             hosted: Some(host),
+            folder: None,
         };
         if what.github == Some(Host::Linux) {
             let goes = files().and_then(public)?;
@@ -354,10 +384,20 @@ impl Away<'_> {
         }
         let files = files()?;
         let (goes, shows) = self.leaving(repo, &files)?;
-        if self.pinned(&git, &goes)? != self.pinned(&git, &files.shown.main)? {
+        let builds_rust = what.command.first().is_some_and(|word| word == "cargo");
+        let pinned = |commit| self.pinned(&git, commit, builds_rust);
+        if pinned(&goes)? != pinned(&files.shown.main)? {
             return Err(Stays::here(
                 "it names other packages or submodules than main, and the other machine holds those of main",
             ));
+        }
+        if builds_rust
+            && let Some(Package { name, version, .. }) =
+                Package::beyond(&git, &goes, &files.shown.main)?.first()
+        {
+            return Err(Stays::Here(format!(
+                "it needs {name} {version}, and the other machine holds the packages of main"
+            )));
         }
         if let Some(file) = git.filtered(&goes)? {
             return Err(Stays::Here(format!(
@@ -382,6 +422,7 @@ impl Away<'_> {
             shown: (shows && what.in_turn.is_none()).then_some(files.shown.main),
             command,
             hosted: None,
+            folder: Folder::of(what, self.leaves, &git),
         })
     }
 
@@ -469,18 +510,23 @@ impl Away<'_> {
         Ok(within.into_iter().chain(command.iter().cloned()).collect())
     }
 
-    /// Refuses tests that macOS alone runs, picked by their names.
+    /// Refuses a name that picks tests which macOS alone runs, and no other.
     fn for_mac(git: &Git<'_>, commit: &Sha, command: &[String]) -> Result<(), Stays> {
         let Some(tests) = NamedTests::of(command).filter(|tests| !tests.names.is_empty())
         else {
             return Ok(());
         };
         let code = MacCode::of(git, commit)?;
-        match tests
-            .names
-            .iter()
-            .find(|name| code.runs(&tests.suites, name))
-        {
+        let mut names = tests.names.iter();
+        let on_mac = names.clone().any(|name| code.runs(&tests.suites, name));
+        if !on_mac {
+            return Ok(());
+        }
+        let elsewhere = code.elsewhere(git, commit, &tests)?;
+        match names.find(|name| {
+            code.runs(&tests.suites, name)
+                && !elsewhere.iter().any(|test| test.contains(name.as_str()))
+        }) {
             Some(name) => {
                 Err(Stays::Here(format!("`{name}` picks tests for macOS alone")))
             }
@@ -488,12 +534,19 @@ impl Away<'_> {
         }
     }
 
-    /// The submodules of `commit` and its files that name packages, each as git holds it.
-    fn pinned(&self, git: &Git<'_>, commit: &Sha) -> Result<Vec<String>, Stays> {
+    /// The submodules of `commit` and its files that name packages, each as git holds it; but for a run that `builds_rust`
+    /// those that cargo reads nothing of.
+    fn pinned(
+        &self,
+        git: &Git<'_>,
+        commit: &Sha,
+        builds_rust: bool,
+    ) -> Result<Vec<String>, Stays> {
         let entries = git.read(&["ls-tree", "-r", "-z", commit.as_str()])?;
         let named = |entry: &&str| {
             let file = entry.rsplit(['\t', '/']).next().unwrap_or_default();
-            entry.starts_with(SUBMODULE) || self.leaves.pins.contains(file)
+            let is_read = !builds_rust || !Package::OF_NODE.contains(&file);
+            entry.starts_with(SUBMODULE) || (is_read && self.leaves.pins.contains(file))
         };
         Ok(entries
             .split_terminator('\0')

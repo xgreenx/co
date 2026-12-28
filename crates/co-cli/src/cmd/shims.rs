@@ -91,6 +91,9 @@ use crate::{
 
 mod git;
 mod push_stop;
+mod tools;
+
+pub use tools::Tools;
 
 use git::GitArgs;
 
@@ -211,23 +214,53 @@ impl Checkout {
         self.0.join("bin").join("builds")
     }
 
-    /// The line that puts this checkout's `bin/shims`, and its `bin/builds` where it has one, first on PATH, each
-    /// single-quoted for the shell.
-    pub fn export(&self) -> Vec<u8> {
+    /// The line that puts this checkout's `bin/shims`, its `bin/builds` where it has one, and the folder of links of
+    /// `tools` first on PATH, and takes the folders `tools` hides off it; each path single-quoted for the shell. Claude
+    /// Code sources it before each Bash command, and again from each later start's file, so it leaves a PATH that
+    /// already begins with them as it is.
+    pub fn export(&self, tools: &Tools) -> Vec<u8> {
         let builds = Some(self.builds()).filter(|builds| builds.is_dir());
-        let mut line = b"export PATH=".to_vec();
-        for folder in iter::once(self.shims()).chain(builds) {
-            line.push(b'\'');
-            for &byte in folder.as_os_str().as_bytes() {
-                match byte {
-                    b'\'' => line.extend_from_slice(b"'\\''"),
-                    byte => line.push(byte),
-                }
-            }
-            line.extend_from_slice(b"':");
+        let mut first = Vec::new();
+        for folder in iter::once(self.shims())
+            .chain(builds)
+            .chain(iter::once(tools.folder.clone()))
+        {
+            first.extend_from_slice(&folder.quoted());
+            first.push(b':');
         }
-        line.extend_from_slice(b"\"$PATH\"\n");
+        let [cargo, foundry] = &tools.hidden;
+        let mut line = b"case \":$PATH:\" in :".to_vec();
+        line.extend_from_slice(&first);
+        line.extend_from_slice(
+            b"*) ;; *) PATH=$(printf %s \"$PATH\" | awk -v RS=: -v ORS=: -v a=",
+        );
+        line.extend_from_slice(&cargo.quoted());
+        line.extend_from_slice(b" -v b=");
+        line.extend_from_slice(&foundry.quoted());
+        line.extend_from_slice(b" '$0 != a && $0 != b'); export PATH=");
+        line.extend_from_slice(&first);
+        line.extend_from_slice(b"\"${PATH%:}\" ;; esac\n");
         line
+    }
+}
+
+/// A path as the shell reads it.
+trait Quoted {
+    /// It single-quoted.
+    fn quoted(&self) -> Vec<u8>;
+}
+
+impl Quoted for Path {
+    fn quoted(&self) -> Vec<u8> {
+        let mut quoted = vec![b'\''];
+        for &byte in self.as_os_str().as_bytes() {
+            match byte {
+                b'\'' => quoted.extend_from_slice(b"'\\''"),
+                byte => quoted.push(byte),
+            }
+        }
+        quoted.push(b'\'');
+        quoted
     }
 }
 

@@ -18,6 +18,9 @@ CHECKOUT = Path("/home/dev/checkout")
 NEW = Path("/home/dev/new")
 DEV = pwd.getpwnam("dev")
 SUBMODULE = "160000"
+# The disk of the branch's build folder, and where it hangs.
+FOLDER = "/dev/disk/by-id/virtio-folder"
+KEPT = Path("/home/dev/folder")
 OWN = Path("/usr/local/lib/build-job.sh")
 # How that script ends where the image lacks what the job's files need.
 LACKING = 75
@@ -86,6 +89,62 @@ def apply(disk: int, length: int):
     must(["git", "commit", "-q", "--allow-empty", "--no-verify", "-m", "job"], stdin=subprocess.DEVNULL)
 
 
+def set_back(kept: Path, taken: int):
+    """No time in the folder `kept` lies after `taken`, when it was taken over. A job may have dated what it built into the
+    future, where it would pass for fresh for good."""
+    for place, _, names in os.walk(kept):
+        for path in (place, *(os.path.join(place, name) for name in names)):
+            if os.lstat(path).st_mtime_ns > taken:
+                os.utime(path, ns=(taken, taken), follow_symlinks=False)
+
+
+def date(times: dict[str, int]):
+    """Each file of the checkout that the branch ever changed gets the time at which its content came."""
+    for name, came in times.items():
+        path, place = CHECKOUT / name, CHECKOUT
+        # The nearest folder that stands. Behind a link lies another file, with a time of its own.
+        for part in Path(name).parts:
+            if (place / part).is_symlink() or not (place / part).is_dir():
+                break
+            place /= part
+        if place == path.parent and os.path.lexists(path):
+            os.utime(path, ns=(came, came), follow_symlinks=False)
+        else:
+            # The file is gone. A build script may watch its folder, which a fresh checkout has with the image's time.
+            os.utime(place, ns=(max(came, place.stat().st_mtime_ns),) * 2)
+
+
+def told(disk: int, at: int, length: int) -> dict[str, int]:
+    """The times of the files, as the server wrote them behind the job's files."""
+    said = os.pread(disk, length, at)
+    while len(said) < length:
+        piece = os.pread(disk, length - len(said), at + len(said))
+        if not piece:
+            raise RuntimeError("the build server's order ends before its times")
+        said += piece
+    return json.loads(said)
+
+
+def hang(disk: int, at: int, folder: dict):
+    """The branch's build folder over the image's, which stays below it, and the times by which cargo builds what changed
+    since that folder was built, and nothing else."""
+    if folder["taken"] is None:
+        subprocess.run(["mkfs.ext4", "-q", FOLDER], check=True)
+    KEPT.mkdir()
+    subprocess.run(["mount", "-o", "nosuid,nodev,noatime,discard", FOLDER, str(KEPT)], check=True)
+    if folder["taken"] is not None:
+        set_back(KEPT, folder["taken"])
+    target = CHECKOUT / "target"
+    if target.is_symlink():
+        raise RuntimeError("the job's files make a link of the build folder")
+    for part in (KEPT / "up", KEPT / "work", target):
+        part.mkdir(exist_ok=True)
+        os.chown(part, DEV.pw_uid, DEV.pw_gid)
+    options = f"nosuid,nodev,lowerdir={target},upperdir={KEPT}/up,workdir={KEPT}/work"
+    subprocess.run(["mount", "-t", "overlay", "overlay", "-o", options, str(target)], check=True)
+    date(told(disk, at, folder["times"]))
+
+
 def shell_code(code: int) -> int:
     return code if code >= 0 else 128 - code
 
@@ -150,6 +209,8 @@ def main():
             else:
                 unpack(disk, order["files"])
                 bring_in()
+            if order.get("folder"):
+                hang(disk, PAGE + order["files"], order["folder"])
             code = make_own(order["command"], port)
         code = code or work(order["command"], port)
         # Such an end says nothing of the code, so the job has none.
@@ -159,6 +220,9 @@ def main():
         os.write(port, f"{error}\n".encode())
         os._exit(1)
     subprocess.run(["pkill", "-KILL", "-u", "dev"])
+    if order.get("folder"):
+        # The machine is cut off at its last line.
+        os.sync()
     os.write(port, f"\n{order['word']} {code}\n".encode())
 
 

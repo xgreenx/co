@@ -1301,6 +1301,29 @@ fn a_line_names_the_rules_that_its_call_fires() -> Outcome {
     Ok(())
 }
 
+/// Break: leave out the expressions of `also` or of `unless`, or build none: the rule passes, and no text ever fires it.
+#[test]
+fn an_expression_too_large_to_build_is_a_fault_of_its_rule() -> Outcome {
+    let large = r"\w{1000}";
+    for when in [
+        format!("'{large}'"),
+        format!("{{ find = 'a', also = ['{large}'] }}"),
+        format!("{{ find = 'a', unless = ['{large}'] }}"),
+    ] {
+        let rule = format!(
+            "[[rule]]\nname = \"large\"\nwhen = [{{ output = {when} }}]\nsay = {{ live = true, line = \"Look closely.\" }}\n"
+        );
+        let faults = Checkout::open()?
+            .turned("build/triggers.toml", "rule = []\n", &rule)?
+            .faults()?;
+        assert!(
+            faults.iter().any(|fault| fault.contains("the rule large")),
+            "{when}: {faults:#?}"
+        );
+    }
+    Ok(())
+}
+
 /// Nobody empties the file unseen, nor writes what is asked of nobody. Breaks: take an empty kind; or let a key pass that
 /// no kind has.
 #[test]

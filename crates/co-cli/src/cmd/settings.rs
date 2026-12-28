@@ -814,7 +814,7 @@ impl Setting {
             Setting::Slack => drop(build.read::<SlackSettings>(self.file())?),
             Setting::Tests => drop(Runners::of(build)?),
             Setting::Times => drop(Times::of(build)?),
-            Setting::Triggers => drop(Table::of(build)?),
+            Setting::Triggers => Table::of(build)?.builds()?,
             Setting::Unreleased => drop(Unreleased::of(build)?),
             Setting::Version => drop(Trials::of(build)?),
             Setting::Wake => drop(WakeServers::of(build)?),

@@ -92,6 +92,7 @@ impl Case {
             clone: PathBuf::from("/work/engine"),
             folder: PathBuf::new(),
             commit: None,
+            branch: None,
             tree: None,
             command: command.iter().map(|word| (*word).to_owned()).collect(),
             lane: Lane::Main,

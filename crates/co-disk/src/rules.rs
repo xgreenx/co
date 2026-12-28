@@ -11,8 +11,7 @@ use co_core::{
 };
 use serde::Deserialize;
 
-/// The file's name in the build folder.
-const FILE: &str = "disk.toml";
+use crate::unpressed::ByItself;
 
 /// What may go. A folder named nowhere here stays. A path starts at the account's home.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -34,12 +33,17 @@ pub struct DiskRules {
     /// What stays, with everything in it and every folder above it.
     #[serde(default)]
     pub keep: Vec<PathBuf>,
+    /// When the disk is freed without a press; none where it waits for one.
+    pub by_itself: Option<ByItself>,
 }
 
 impl DiskRules {
+    /// The file's name in the build folder.
+    pub const FILE: &'static str = "disk.toml";
+
     /// The rules in `build`.
     pub fn of(build: &Build) -> Result<DiskRules, ConfigError> {
-        build.read(FILE)
+        build.read(DiskRules::FILE)
     }
 
     /// The rules as origin's main last held them: a line of the working tree alone lets nothing go.
@@ -47,7 +51,7 @@ impl DiskRules {
         build: &Build,
         runner: &dyn CommandRunner,
     ) -> Result<DiskRules, Refusal> {
-        build.read_on_main(FILE, runner)
+        build.read_on_main(DiskRules::FILE, runner)
     }
 }
 
@@ -60,4 +64,7 @@ pub struct Cache {
     /// The files the program locks while it works in it.
     #[serde(default)]
     pub locks: Vec<PathBuf>,
+    /// Whether it goes at a press alone.
+    #[serde(default)]
+    pub by_press: bool,
 }
