@@ -1,6 +1,5 @@
 //! What the owner's words change in a task's log, each once, and what takes them back.
 
-use co_fixtures::assert_alike;
 use std::{
     collections::BTreeSet,
     fs,
@@ -38,6 +37,7 @@ use co_core::{
     company::OWNER,
 };
 use co_fixtures::{
+    assert_alike,
     settings::settings,
     store::git,
     tasks::{

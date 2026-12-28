@@ -1,7 +1,5 @@
 //! `co change open`: a branch becomes a change of a task by its number, and its reviewers read it at its head.
 
-use co_fixtures::assert_alike;
-use co_store::task::Of;
 use std::{
     fmt,
     time::Duration,
@@ -20,6 +18,7 @@ use co_core::{
     Verdict,
 };
 use co_fixtures::{
+    assert_alike,
     github::opened,
     tasks::{
         HEAD,
@@ -50,6 +49,7 @@ use co_review::{
 };
 use co_store::task::{
     NoCarry,
+    Of,
     Task,
     TaskFile,
     Tasks as _,

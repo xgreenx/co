@@ -5,7 +5,6 @@
 //! Each session runs as the same user of this machine, so that nobody reads the kept file rests on their honesty. What
 //! `co` holds is that it shows a draft to nobody before, and that nobody changes theirs after.
 
-use co_store::task::Of;
 use std::{
     collections::{
         BTreeMap,
@@ -45,7 +44,10 @@ use co_messages::{
 use co_store::{
     index::Index,
     roster::Roster,
-    task::Turn,
+    task::{
+        Of,
+        Turn,
+    },
 };
 use jiff::{
     SignedDuration,

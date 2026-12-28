@@ -1,6 +1,5 @@
 //! The ends of deployments: which task's log tells of one, and that it tells each attempt once.
 
-use co_fixtures::assert_alike;
 use std::{
     collections::{
         BTreeMap,
@@ -22,6 +21,7 @@ use co_core::{
     StaffLimits,
 };
 use co_fixtures::{
+    assert_alike,
     github::FakeGitHub,
     logs::Warnings,
     settings::settings,

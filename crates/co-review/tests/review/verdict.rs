@@ -2,8 +2,6 @@
 //! capped (`SinceRead`), an approve at the live head (`LiveHead`), no pass asked (`NoPass`), a verdict's message
 //! (`VerdictWithMessage`) and the change `co pr diff` prints (`PrDiff`), and each refusal's words.
 
-use co_fixtures::assert_alike;
-use co_store::task::Of;
 use std::{
     cell::Cell,
     env,
@@ -50,6 +48,7 @@ use co_fixtures::{
     Prepared,
     Suite,
     account,
+    assert_alike,
     github::{
         FakeGitHub,
         Repo as _,
@@ -116,6 +115,7 @@ use co_store::{
         Entry,
         NoCarry,
         NoReviews,
+        Of,
         Task,
         Tasks,
     },

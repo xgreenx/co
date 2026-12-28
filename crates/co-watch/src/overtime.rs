@@ -2,7 +2,6 @@
 //! what holds the row up, beside what `co` saw itself. An ask has the time of one point, from its first read or the end of its
 //! park, and its member is asked once at the end of it.
 
-use co_store::task::Of;
 use std::{
     collections::{
         BTreeMap,
@@ -51,6 +50,7 @@ use co_store::{
     task::{
         Clock,
         Helped,
+        Of,
         Task,
         Tasks as _,
     },

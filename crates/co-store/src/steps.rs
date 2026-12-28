@@ -1,6 +1,5 @@
 //! `steps.jsonl` in a task's folder: in which steps each row of its plan is built, and which of them are done.
 
-use crate::task::Of;
 use std::{
     collections::{
         BTreeMap,
@@ -41,6 +40,7 @@ use crate::{
     store::StoreError,
     task::{
         LoadError,
+        Of,
         Task,
         TaskFile,
         Tasks,

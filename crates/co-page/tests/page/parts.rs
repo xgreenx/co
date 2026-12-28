@@ -1,6 +1,5 @@
 //! `page.tasks`: a task's pull requests, decisions and blockers, and what it says when a file cannot be read.
 
-use co_core::PullRequestRef;
 use std::{
     fs::{
         self,
@@ -17,6 +16,7 @@ use co_core::{
     Decision,
     PrRow,
     PrState,
+    PullRequestRef,
     TaskId,
     Verdict,
     daemon::Serves as _,

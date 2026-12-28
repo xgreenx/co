@@ -1,6 +1,5 @@
 //! The requests under review that change functions of the files a row names: whoever takes the row is told of them.
 
-use co_store::task::Of;
 use std::{
     collections::{
         BTreeMap,
@@ -21,7 +20,10 @@ use co_core::{
 };
 use co_store::{
     Row,
-    task::Task,
+    task::{
+        Of,
+        Task,
+    },
 };
 use serde::{
     Deserialize,

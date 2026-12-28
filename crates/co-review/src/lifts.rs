@@ -7,7 +7,6 @@
 //! look of whoever has not judged that commit. The review is given in the very role of the `changes`, reads the whole change, and is by nobody who has a part in the change.
 //! The manager's `changes` holds a merge and is no review, so its giver alone ends it.
 
-use co_store::task::Of;
 use std::collections::BTreeSet;
 
 use co_core::{
@@ -24,6 +23,7 @@ use co_store::{
     called::called,
     task::{
         Asking,
+        Of,
         Task,
     },
 };

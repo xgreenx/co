@@ -1,7 +1,6 @@
 //! Why a member that does not work stands still, by what is kept already: its rows, requests and questions, its test
 //! runs and its messages.
 
-use co_store::task::Of;
 use std::{
     cmp::Ordering,
     collections::{
@@ -33,6 +32,7 @@ use co_store::{
     },
     task::{
         NoCarry,
+        Of,
         Task,
         Who,
     },

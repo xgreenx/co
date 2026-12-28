@@ -1,6 +1,5 @@
 //! How long a row took, and what that time went to, from the log of its task.
 
-use co_store::task::Of;
 use std::{
     error::Error,
     ops::Range,
@@ -15,6 +14,7 @@ use co_store::task::{
     Clock,
     Ended,
     Helped,
+    Of,
     Task,
 };
 use jiff::{

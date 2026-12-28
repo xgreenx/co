@@ -1,16 +1,14 @@
 //! The leads hear once that a member has no row left to start: at the pull request for its last one, or at the end of a
 //! row that had none.
 
-use co_core::{
-    PrTagged,
-    ScopePlaces,
-};
 use std::fs;
 
 use co_core::{
     PrLinked,
     PrSettled,
     PrState,
+    PrTagged,
+    ScopePlaces,
 };
 use co_fixtures::{
     pr,

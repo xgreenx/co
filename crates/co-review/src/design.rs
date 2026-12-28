@@ -1,6 +1,5 @@
 //! `co pr design`: a row's design, a draft request that calls the roles named for it before anybody writes code.
 
-use co_store::task::Of;
 use std::fmt;
 
 use co_core::{
@@ -25,7 +24,10 @@ use co_store::{
     Row,
     order::Subtask,
     store::ReadStore,
-    task::Tasks as _,
+    task::{
+        Of,
+        Tasks as _,
+    },
 };
 
 use crate::{

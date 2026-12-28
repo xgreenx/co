@@ -2,7 +2,6 @@
 //! members as a read of the whole store, reading again only the logs the write landed; and the closed tasks each member
 //! still owes its answer on.
 
-use co_fixtures::assert_alike;
 use std::{
     collections::BTreeSet,
     fs::{
@@ -34,9 +33,12 @@ use co_core::{
     Unassigned,
     company::OWNER_WORD,
 };
-use co_fixtures::staff::{
-    fired,
-    hired,
+use co_fixtures::{
+    assert_alike,
+    staff::{
+        fired,
+        hired,
+    },
 };
 use co_messages::{
     envelope::Asking,

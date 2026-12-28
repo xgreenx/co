@@ -1,7 +1,6 @@
 //! Tasks in a store: a new task from the build's templates, its events appended under the store lock, each write
 //! leaving `status.md` and a PR's thread, and a log read back only under the id its folder spells.
 
-use co_fixtures::assert_alike;
 use std::{
     convert::Infallible,
     fs::{
@@ -34,6 +33,7 @@ use co_core::{
     Verdict,
 };
 use co_fixtures::{
+    assert_alike,
     github::FakeGitHub,
     orders::Orders as _,
     store::GitStore,

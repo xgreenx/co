@@ -1,6 +1,5 @@
 //! The look at a plan row whose work is merged, as the task's log tells it.
 
-use co_fixtures::assert_alike;
 use std::{
     collections::BTreeSet,
     fs,
@@ -20,10 +19,13 @@ use co_core::{
     TakeSaid,
     Taken,
 };
-use co_fixtures::tasks::{
-    TaskFolder,
-    pull,
-    session,
+use co_fixtures::{
+    assert_alike,
+    tasks::{
+        TaskFolder,
+        pull,
+        session,
+    },
 };
 use co_store::{
     page::Page,

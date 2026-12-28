@@ -1,7 +1,6 @@
 //! Which members have a row to work on now, and the line the leads of one with none left hear once, before it stands
 //! idle.
 
-use co_store::task::Of;
 use std::{
     collections::{
         BTreeMap,
@@ -49,6 +48,7 @@ use co_store::{
     },
     task::{
         Listing,
+        Of,
         Take,
         Task,
         Tasks,

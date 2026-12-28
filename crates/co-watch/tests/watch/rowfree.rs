@@ -1,9 +1,5 @@
 //! The rows their member works on no more: which come free again, which stay, who hears of one and what its log keeps.
 
-use co_core::{
-    PrTagged,
-    ScopePlaces,
-};
 use std::{
     cell::Cell,
     fs,
@@ -34,9 +30,11 @@ use co_core::{
     PrRow,
     PrSettled,
     PrState,
+    PrTagged,
     Presence,
     PushRef,
     Refusal,
+    ScopePlaces,
     StaffRow,
     TakeSaid,
     Taken,

@@ -1,11 +1,13 @@
 //! A row that is too large to build as it stands, and how far its design is.
 
-use crate::task::Of;
 use std::fmt;
 
 use crate::{
     plan::Row,
-    task::Task,
+    task::{
+        Of,
+        Task,
+    },
 };
 
 /// A row that is designed and split before anybody builds it, as it reads by how far its design is.

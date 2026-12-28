@@ -1,6 +1,5 @@
 //! Which plan row a change is for: what tells the row that waits for a review from those left to start.
 
-use co_store::task::Of;
 use std::fmt;
 
 use co_core::{
@@ -24,6 +23,7 @@ use co_store::{
     task::{
         LinkedRequest,
         Named as _,
+        Of,
         Recorded,
         Task,
         TaskFile,

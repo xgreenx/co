@@ -3,7 +3,6 @@
 //! a reviewer judges the change and not its author's account of it. How to see it live is its builder's word too, and is
 //! judged with the change.
 
-use co_store::task::Of;
 use std::{
     fmt::{
         self,
@@ -31,6 +30,7 @@ use co_store::{
     goal::Goal,
     store::ReadStore,
     task::{
+        Of,
         Task,
         TaskFile,
         Tasks as _,

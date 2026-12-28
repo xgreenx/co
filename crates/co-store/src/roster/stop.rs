@@ -2,7 +2,6 @@
 //! else is offered, taken, freed, asked about as quiet or merged while it stands, but the review of a request from
 //! outside the company. A hold without exceptions stops every turn.
 
-use crate::task::Of;
 use std::{
     collections::BTreeSet,
     ops::Range,
@@ -29,6 +28,7 @@ use crate::{
     plan::Row,
     task::{
         Named as _,
+        Of,
         Task,
         Tasks,
     },
