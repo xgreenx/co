@@ -219,6 +219,7 @@ impl Reader for Contracts<'_> {
             files: Some(BTreeSet::new()),
             gaps: Vec::new(),
             unread: BTreeMap::new(),
+            later: false,
             outside: None,
             lints: None,
             shapes: None,

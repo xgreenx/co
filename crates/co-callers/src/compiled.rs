@@ -163,6 +163,21 @@ impl CompileError {
         why.lines().next().unwrap_or_default().to_owned()
     }
 
+    /// Why the workspace that it was said of is not read, where the others may be; none where it stops them too.
+    fn of_one_workspace(&self) -> Option<Unread> {
+        match self {
+            CompileError::Run(refused) => Some(refused.into()),
+            CompileError::Theirs(_) => Some(Unread {
+                why: self.sentence(),
+                by_code: true,
+            }),
+            CompileError::Fenced(FencedError::Linked) => {
+                Some(Unread::for_now(self.to_string()))
+            }
+            _ => None,
+        }
+    }
+
     /// Whether the commit itself gives no index, whenever it is tried: the compiler refuses a place in its code, or cargo has
     /// nothing to compile. Anything else may pass, such as a network that fails or, where people of ours wrote the code, a
     /// bound of the fence. Another try at the code of others would let them keep this machine at work.
@@ -313,6 +328,21 @@ impl From<&RunError> for Unread {
     }
 }
 
+impl Brought {
+    /// `why` nothing of `whose` code was read, with the submodules that it was built without.
+    fn lacking(&self, why: CompileError, whose: Whose) -> CompileError {
+        match (why, self.without(whose.is_others())) {
+            (why @ (CompileError::Run(_) | CompileError::Theirs(_)), Some(without)) => {
+                CompileError::Lacking {
+                    why: Box::new(why),
+                    without,
+                }
+            }
+            (why, _) => why,
+        }
+    }
+}
+
 impl Unread {
     /// For a cause that may pass.
     fn for_now(why: String) -> Unread {
@@ -438,6 +468,7 @@ impl Build<'_> {
                 ..Compiled::default()
             },
         };
+        let mut first = None;
         for Root { folder, locked } in each {
             if let Some(bounds) = self.whose.bounds()
                 && so_far.began.elapsed() >= bounds.time
@@ -446,28 +477,24 @@ impl Build<'_> {
                 so_far.compiled.unread.insert(folder, Unread::for_now(over));
                 continue;
             }
-            // The outermost must compile. A later one that does not is told as missing.
-            match self.compile(&folder, locked, &mut so_far, runner) {
-                Err(CompileError::Run(refused)) if !so_far.done.is_empty() => {
-                    so_far.compiled.unread.insert(folder, (&refused).into());
-                }
-                Err(CompileError::Fenced(linked @ FencedError::Linked))
-                    if !so_far.done.is_empty() =>
-                {
-                    let linked = Unread::for_now(linked.to_string());
-                    so_far.compiled.unread.insert(folder, linked);
-                }
-                Err(why @ (CompileError::Run(_) | CompileError::Theirs(_))) => {
-                    return Err(match brought.without(self.whose.is_others()) {
-                        None => why,
-                        Some(without) => CompileError::Lacking {
-                            why: Box::new(why),
-                            without,
-                        },
-                    });
-                }
-                other => other?,
+            // One that is not read is told as missing beside the others.
+            let Err(why) = self.compile(&folder, locked, &mut so_far, runner) else {
+                continue;
+            };
+            let Some(unread) = why.of_one_workspace() else {
+                return Err(why);
+            };
+            // Another try may give the outermost, which holds the most.
+            if so_far.done.is_empty() && first.is_none() && !why.lies_in_commit() {
+                return Err(brought.lacking(why, self.whose));
             }
+            so_far.compiled.unread.insert(folder, unread);
+            first.get_or_insert(why);
+        }
+        if so_far.done.is_empty()
+            && let Some(why) = first
+        {
+            return Err(brought.lacking(why, self.whose));
         }
         let mut compiled = so_far.compiled;
         // What is outside of one workspace may be a member of another.
@@ -540,19 +567,32 @@ impl Build<'_> {
             other => other,
         };
         if fenced.is_some() || !locked {
-            let words = ["cargo", "fetch"].into_iter();
-            let words = words.chain(locked.then_some("--locked")).map(str::to_owned);
             let mut bare = env.clone();
             // Cargo asks the compiler for its version through it, and in the fetch no program of ours starts.
             bare.0.remove(OsStr::new(WRAPPER));
-            let fetch = Command::new(words, BUILD).cwd(&at).env(bare);
-            let step = if locked { Step::Fetch } else { Step::Lock };
-            let fetches = fenced.as_ref().map(|fenced| fenced.step(step, outer));
-            let fetches = fetches
-                .as_ref()
-                .map_or(outer, |steps| steps as &dyn CommandRunner);
-            let fetched = fetches.run(&fetch);
-            if let Err(refused) = fetched.and_then(Done::checked) {
+            let fetch = |locked: bool| {
+                let words = ["cargo", "fetch"].into_iter();
+                let words = words.chain(locked.then_some("--locked")).map(str::to_owned);
+                let fetch = Command::new(words, BUILD).cwd(&at).env(bare.clone());
+                let step = if locked { Step::Fetch } else { Step::Lock };
+                let fetches = fenced.as_ref().map(|fenced| fenced.step(step, outer));
+                let fetches = fetches
+                    .as_ref()
+                    .map_or(outer, |steps| steps as &dyn CommandRunner);
+                fetches.run(&fetch).and_then(Done::checked)
+            };
+            let fetched = match fetch(locked) {
+                // Cargo mends it in our checkout, as it writes one that the commit lacks.
+                Err(refused)
+                    if self.whose.is_others()
+                        && locked
+                        && refused.first_error() == Step::BEHIND =>
+                {
+                    fetch(false)
+                }
+                fetched => fetched,
+            };
+            if let Err(refused) = fetched {
                 if self.whose.is_others() && !Network::is_there(outer) {
                     return Err(CompileError::NoNetwork);
                 }

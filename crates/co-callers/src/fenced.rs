@@ -164,10 +164,18 @@ pub(crate) enum Step {
 }
 
 impl Step {
-    /// What is said of one that failed over code of others, in the form in which cargo tells an error. Their code writes what
+    /// What is said of a fetch that failed over code of others since their `Cargo.lock` lacks what a `Cargo.toml` asks for.
+    pub(crate) const BEHIND: &str = "error: its Cargo.lock is behind its Cargo.toml";
+
+    /// What is said of one that `told` this as it failed over code of others, in the form in which cargo tells an error. Their code writes what
     /// cargo says, so none of that is told.
-    fn failed(self) -> &'static str {
+    fn failed(self, told: &[u8]) -> &'static str {
         match self {
+            Step::Fetch
+                if String::from_utf8_lossy(told).contains("--locked was passed") =>
+            {
+                Step::BEHIND
+            }
             Step::Fetch | Step::Lock => {
                 "error: a package of it is not to be had: only what everybody may fetch by https is"
             }
@@ -391,7 +399,7 @@ impl CommandRunner for Steps<'_> {
             stderr: match (self.fenced.others, done.succeeded()) {
                 (false, _) => done.stderr,
                 (true, true) => Vec::new(),
-                (true, false) => self.step.failed().into(),
+                (true, false) => self.step.failed(&done.stderr).into(),
             },
             program: name,
             ..done

@@ -2,6 +2,7 @@
 
 use crate::{
     Kind,
+    NoPart,
     Place,
     Source,
     lints::Lints,
@@ -49,6 +50,9 @@ pub struct Index {
     /// What the commit itself keeps the compiler from reading, a clause each, with why.
     #[serde(default)]
     pub(crate) unread: BTreeMap<String, String>,
+    /// Whether another try may give some of what is missing.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub(crate) later: bool,
     /// The packages in the repository that are no members of its workspace, by their folders: none of their code was read.
     /// None where nothing was compiled.
     #[serde(default)]
@@ -239,6 +243,18 @@ impl Index {
         self
     }
 
+    /// Tells that a part of the commit is missing: `what`, a sentence without its full stop, and `why`.
+    pub(crate) fn leave_out(&mut self, what: String, why: NoPart) {
+        self.gaps.push(format!("{what}: {why}."));
+        match why {
+            NoPart::InCommit(why) => {
+                self.unread.insert(what, why);
+            }
+            NoPart::NotInstalled(_) => {}
+            NoPart::NoNetwork(_) | NoPart::ForNow(_) => self.later = true,
+        }
+    }
+
     /// The commit it tells of.
     pub fn commit(&self) -> &Sha {
         &self.commit
@@ -261,6 +277,7 @@ impl Index {
         }
         self.gaps.extend(part.gaps);
         self.unread.extend(part.unread);
+        self.later |= part.later;
         match (&mut self.lints, part.lints) {
             (Some(lints), Some(more)) => lints.join(more),
             (lints, more) => *lints = lints.take().or(more),

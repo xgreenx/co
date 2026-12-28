@@ -1883,6 +1883,29 @@ fn the_outermost_workspace_has_to_compile() -> Outcome {
     Ok(())
 }
 
+/// Breaks: throw away a workspace that compiles since the one above it does not; or tell nothing of that one.
+#[test]
+fn a_workspace_is_read_below_one_that_does_not_compile() -> Outcome {
+    let program = Program::new()?;
+    program.write("shop/src/lib.rs", "fn broken() {\n    missing();\n}\n")?;
+    program.write(
+        "tool/Cargo.toml",
+        "[package]\nname = \"tool\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[workspace]\n",
+    )?;
+    program.write(
+        "tool/src/main.rs",
+        "fn main() {\n    turned();\n}\n\nfn turned() {}\n",
+    )?;
+    program.lock_in("tool")?;
+    let index = String::from_utf8(program.indexed()?.written()?)?;
+    assert!(index.contains(r#""name":"turned""#), "{index}");
+    assert!(
+        index.contains("The code of the workspace at the top was not read: error[E0425]"),
+        "{index}"
+    );
+    Ok(())
+}
+
 /// Break: let git take the repository from the names that a hook hands on.
 #[test]
 fn started_from_a_hook_it_writes_nothing_to_the_clone() -> Outcome {

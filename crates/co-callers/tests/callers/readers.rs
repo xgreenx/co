@@ -255,16 +255,19 @@ fn without_the_compiler_of_scripts_the_rest_is_read_and_a_line_says_so() -> Outc
     Ok(())
 }
 
-/// Break: keep an index without the Rust code because cargo did not start this once.
+/// Breaks: throw the scripts away because cargo did not start this once; or keep them as if no other try gave the Rust.
 #[test]
-fn a_part_that_another_try_may_give_leaves_no_index() -> Outcome {
+fn a_part_that_another_try_may_give_leaves_the_others() -> Outcome {
     let station = Station::of_two()?;
     let commit = station.commit()?;
     let place = Place::that_writes(TOLD)?;
-    let refused = station.build(&CLIPPY, place.path(), |readers| {
+    let index = station.build(&CLIPPY, place.path(), |readers| {
         readers.index(&commit, &NoCargo)
-    });
-    assert!(matches!(refused, Err(NoPart::ForNow(_))), "{refused:?}");
+    })?;
+    let index = String::from_utf8(index.written()?)?;
+    assert!(index.contains("page::page.js::low"), "{index}");
+    assert!(index.contains("The Rust was not read: "), "{index}");
+    assert!(index.contains(r#""later":true"#), "{index}");
     Ok(())
 }
 

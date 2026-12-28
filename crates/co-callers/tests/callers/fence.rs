@@ -1089,6 +1089,48 @@ fn a_link_in_the_place_of_the_workspace_is_not_followed() -> Outcome {
     Ok(())
 }
 
+/// Breaks: throw away the workspace at the top since one below it does not compile; or tell nothing of that one.
+#[test]
+fn a_workspace_of_others_that_does_not_compile_leaves_the_rest() -> Outcome {
+    let project = Project::of(&[
+        (
+            "fuzz/Cargo.toml",
+            "[package]\nname = \"fuzz\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[workspace]\n",
+        ),
+        ("fuzz/src/main.rs", "fn main() {\n    missing();\n}\n"),
+    ])?;
+    project.clone.path().join("fuzz").lock()?;
+    let commit = project.clone.path().commit_all("the project");
+    let compiled = project.build_at(&commit, Whose::Others(Bounds::default()))??;
+    let clone = project.clone.path();
+    let index =
+        Index::of_compiled(clone, commit.parse()?, &compiled, &System::default())?;
+    let index = String::from_utf8(index.written()?)?;
+    assert!(index.contains("told"), "{index}");
+    assert!(
+        index.contains(
+            "The code below `fuzz/` was not read: error: the code does not compile here"
+        ),
+        "{index}"
+    );
+    Ok(())
+}
+
+/// Breaks: read nothing of a project whose lock file fell behind; or mend it in the clone.
+#[test]
+fn a_lock_file_that_fell_behind_is_mended_in_the_checkout() -> Outcome {
+    let project = Project::of(&[])?;
+    let later = "[package]\nname = \"theirs\"\nversion = \"0.2.0\"\nedition = \"2024\"\n";
+    project.write("Cargo.toml", later)?;
+    let lock = project.clone.path().join("Cargo.lock");
+    let before = fs::read_to_string(&lock)?;
+    project.compiled(Bounds::default())??;
+    assert_eq!(fs::read_to_string(&lock)?, before);
+    let ours = fs::read_to_string(project.kept()?.join("code/Cargo.lock"))?;
+    assert!(ours.contains("0.2.0"), "{ours}");
+    Ok(())
+}
+
 /// Break: end the whole build at such a workspace.
 #[test]
 fn a_workspace_behind_a_link_is_told_and_the_others_are_read() -> Outcome {

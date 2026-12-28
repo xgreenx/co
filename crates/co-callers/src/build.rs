@@ -253,7 +253,11 @@ impl Index {
             (what, unread)
         });
         let no_code = compiled.unread.iter().map(|(folder, unread)| {
-            (format!("The code below `{folder}` was not read"), unread)
+            let what = match folder.as_str() {
+                "" => "The code of the workspace at the top was not read".to_owned(),
+                folder => format!("The code below `{folder}` was not read"),
+            };
+            (what, unread)
         });
         let mut lacks = index.gaps.clone();
         lacks.extend(
@@ -291,6 +295,7 @@ impl Index {
             files: None,
             gaps: Vec::new(),
             unread: BTreeMap::new(),
+            later: false,
             outside: None,
             lints: None,
             shapes: None,

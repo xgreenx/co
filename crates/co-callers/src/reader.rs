@@ -172,9 +172,8 @@ impl<'r> Readers<'r> {
         Ok(to.differing(from)?.iter().any(reads))
     }
 
-    /// The index of `commit` with the part of each language that it holds. A part that the commit does not give, or that no
-    /// program here reads, is told as missing beside the others. One that another try may give refuses the whole: the index
-    /// of a commit is made once.
+    /// The index of `commit` with the part of each language that it holds. A part that is not read is told as missing beside
+    /// the others, with why. Only a stop refuses the whole.
     pub fn index(
         &self,
         commit: &Sha,
@@ -206,21 +205,14 @@ impl<'r> Readers<'r> {
                 Err(_) if self.is_stopped() => {
                     return Err(NoPart::ForNow("it was stopped".to_owned()));
                 }
-                Err(why @ (NoPart::InCommit(_) | NoPart::NotInstalled(_))) => {
-                    missing.push((language, why));
-                }
-                Err(why) => return Err(why),
+                Err(why) => missing.push((language, why)),
             }
         }
         let Some(mut whole) = whole else {
             return Err(NoPart::of(missing));
         };
         for (language, why) in missing {
-            let what = format!("The {language} was not read");
-            whole.gaps.push(format!("{what}: {why}."));
-            if let NoPart::InCommit(why) = why {
-                whole.unread.insert(what, why);
-            }
+            whole.leave_out(format!("The {language} was not read"), why);
         }
         Ok(match self.rust.whose.is_others() {
             true => whole.cut(),
@@ -230,19 +222,22 @@ impl<'r> Readers<'r> {
 }
 
 impl NoPart {
-    /// Why there is no index at all, where each language is `missing`.
+    /// Why there is no index at all, where each language is `missing`: by a cause that may pass, where one of them is.
     fn of(missing: Vec<(&str, NoPart)>) -> NoPart {
         let why: Vec<String> = missing.iter().map(|(_, why)| why.to_string()).collect();
         let why = why.join("; ");
         if missing.is_empty() {
             return NoPart::InCommit(Why::NoCode.to_string());
         }
-        match missing
-            .iter()
-            .any(|(_, why)| matches!(why, NoPart::NotInstalled(_)))
-        {
-            true => NoPart::NotInstalled(why),
-            false => NoPart::InCommit(why),
+        let is_any = |is: fn(&NoPart) -> bool| missing.iter().any(|(_, why)| is(why));
+        if is_any(|why| matches!(why, NoPart::ForNow(_))) {
+            NoPart::ForNow(why)
+        } else if is_any(|why| matches!(why, NoPart::NoNetwork(_))) {
+            NoPart::NoNetwork(why)
+        } else if is_any(|why| matches!(why, NoPart::NotInstalled(_))) {
+            NoPart::NotInstalled(why)
+        } else {
+            NoPart::InCommit(why)
         }
     }
 }
