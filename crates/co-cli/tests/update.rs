@@ -5662,7 +5662,7 @@ fn the_daemon_alone_builds_a_version() {
 fn a_version_goes_live_and_back_once_its_request_has_its_approvals() {
     let mut versions = Versions::open(
         "trial = [[\"/bin/sh\", \"-c\", \"\\\"$CO_TRIED\\\" settings > tried\"]]\n\
-         passed = [[\"/bin/sh\", \"-c\", \"echo $CO_VERSION is no draft >&2; exit 1\"]]\n",
+         passed = [[\"/bin/sh\", \"-c\", \"echo $CO_VERSION of $CO_COMMIT is no draft >&2; exit 1\"]]\n",
     );
     let (first, before) = (versions.checkout.current(), versions.checkout.root.head());
 
@@ -5704,7 +5704,8 @@ fn a_version_goes_live_and_back_once_its_request_has_its_approvals() {
         "{live}"
     );
     assert_eq!(program, RELEASED);
-    assert!(live.contains("0.3.0 is no draft"), "{live}");
+    let told = format!("0.3.0 of {} is no draft", versions.commits[1]);
+    assert!(live.contains(&told), "{live}");
 
     versions.go("back").expect("a request");
     assert_eq!(versions.checkout.current(), second);
@@ -6694,11 +6695,13 @@ fn a_state_of_main_goes_live_by_its_name() {
 }
 
 /// A version that this machine built has no tag at GitHub from its request to its look. Breaks: look for its commit by a tag
-/// alone; say nothing of the missing record in its request; or run what acts on GitHub's release.
+/// alone; say nothing of the missing record in its request; or name a release that it has not to what runs after its look,
+/// or leave that out.
 #[test]
 fn a_version_that_this_machine_built_goes_live_without_a_tag() {
-    let mut versions =
-        Versions::open("passed = [[\"/bin/sh\", \"-c\", \"echo it acts; exit 1\"]]\n");
+    let mut versions = Versions::open(
+        "passed = [[\"/bin/sh\", \"-c\", \"echo $CO_COMMIT by ${CO_VERSION-no release}; exit 1\"]]\n",
+    );
     versions
         .checkout
         ._folder
@@ -6717,7 +6720,7 @@ fn a_version_that_this_machine_built_goes_live_without_a_tag() {
     versions.approved = true;
     let live = versions.go("next").expect("live");
     assert!(live.ends_with(&format!("live: {}\n", own(&rev))), "{live}");
-    assert!(!live.contains("it acts"), "{live}");
+    assert!(live.contains(&format!("{rev} by no release")), "{live}");
 }
 
 /// Breaks: keep each program for good; or remove that of the version before, of a newer one, or of an open request.

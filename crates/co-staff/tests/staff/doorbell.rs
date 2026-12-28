@@ -1,8 +1,12 @@
 //! The doorbell: the line a ring writes on a session's socket, and each way a ring reaches no session.
 
 use std::{
+    error::Error,
     fs,
-    io::Read,
+    io::{
+        ErrorKind,
+        Read,
+    },
     os::{
         fd::{
             AsRawFd,
@@ -24,9 +28,16 @@ use co_fixtures::{
     daemon::Played,
 };
 use co_messages::messages::Ring;
-use co_staff::doorbell::{
-    Doorbell,
-    RING_TIMEOUT,
+use co_staff::{
+    card::Hears,
+    doorbell::{
+        Doorbell,
+        RING_TIMEOUT,
+    },
+};
+use co_store::roster::{
+    CLAUDE,
+    Member,
 };
 use nix::{
     fcntl::{
@@ -193,4 +204,34 @@ fn a_ring_s_connection_closes_on_exec_so_no_child_holds_it_open() {
     drop(listener);
     let flags = fcntl(&stream, FcntlArg::F_GETFD).expect("the descriptor's flags");
     assert!(FdFlag::from_bits_truncate(flags).contains(FdFlag::FD_CLOEXEC));
+}
+
+/// The card asks for a wait unless the mod listens: a socket whose listener ended is still in its folder, and a launcher
+/// takes any connection for a ring. Breaks: take the socket's file for a listener; or ask a launcher's socket.
+#[test]
+fn a_member_hears_by_its_mod_while_that_listens() -> Result<(), Box<dyn Error>> {
+    let sockets = Sockets::new();
+    let doorbell = sockets.doorbell(RING_TIMEOUT);
+    let member = |harness: &str| -> Result<Member, Box<dyn Error>> {
+        Ok(Member {
+            session: "local_x-1".to_owned(),
+            name: "dev-1".to_owned(),
+            role: "developer".to_owned(),
+            hired: "2026-12-01T00:00:00+00:00".parse()?,
+            persona: String::new(),
+            harness: harness.to_owned(),
+        })
+    };
+    let claude = member(CLAUDE)?;
+    assert_eq!(Hears::of(&claude, &doorbell), Hears::Wait, "none listened");
+    let listener = sockets.bind("local_x-1");
+    listener.set_nonblocking(true)?;
+    assert_eq!(Hears::of(&member("kimi")?, &doorbell), Hears::Wait);
+    let rung = listener.accept().map(drop).map_err(|error| error.kind());
+    assert_eq!(rung, Err(ErrorKind::WouldBlock), "a launcher is not rung");
+    assert_eq!(Hears::of(&claude, &doorbell), Hears::Mod);
+    drop(listener);
+    assert!(sockets.path("local_x-1").exists());
+    assert_eq!(Hears::of(&claude, &doorbell), Hears::Wait, "it ended");
+    Ok(())
 }

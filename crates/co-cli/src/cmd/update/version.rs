@@ -145,8 +145,10 @@ pub(crate) const BRANCH: &str = "co-";
 const BACK: &str = "back-";
 /// The variable that names a trial's command the program under trial.
 const PROGRAM: &str = "CO_TRIED";
-/// The variable that names the number of the version that passed to a command.
+/// The variable that names the number of the version that passed to a command; unset where GitHub has no release of it.
 const NUMBER: &str = "CO_VERSION";
+/// The variable that names its commit.
+const COMMIT: &str = "CO_COMMIT";
 
 /// `co version`.
 #[derive(Debug, Args)]
@@ -321,7 +323,7 @@ pub struct Trials {
     /// The commands that look at the version once it serves, in the main checkout.
     #[serde(default)]
     look: Vec<Vec<String>>,
-    /// The commands that run once a version passed its look, with its number in [`NUMBER`]. One that fails is told of, and
+    /// The commands that run once a version passed its look, with [`NUMBER`] and [`COMMIT`]. One that fails is told of, and
     /// the version stays live.
     #[serde(default)]
     passed: Vec<Vec<String>>,
@@ -1121,13 +1123,13 @@ impl Way<'_> {
                 return Err(why).at(Stage::Look);
             }
         }
-        // They act on GitHub's release, and one that this machine built has none.
-        let ours = self.ours(version).at(Stage::Look)?;
-        if let (To::Version(number), None) = (to, ours) {
+        if let To::Version(number) = to {
+            let is_ours = self.ours(version).at(Stage::Look)?.is_some();
+            let number = (!is_ours).then(|| (NUMBER, number.to_string().into()));
+            let mut told = vec![(COMMIT, OsString::from(version.rev.as_str()))];
+            told.extend(number);
             for command in &trials.passed {
-                if let Err(why) =
-                    self.ran(command, checkout, &[(NUMBER, number.to_string().into())])
-                {
+                if let Err(why) = self.ran(command, checkout, &told) {
                     out.print(format_args!(
                         "live, but `{}` failed: {why}\n",
                         command.join(" ")

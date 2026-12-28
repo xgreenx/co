@@ -143,6 +143,12 @@ impl Doorbell {
         }
     }
 
+    /// Whether a mod listens for `session`'s rings now: its socket takes a connection, on which no line is written.
+    /// The launcher of another harness takes that for a ring.
+    pub fn is_heard(&self, session: &CompanySession) -> bool {
+        self.open(session).is_ok()
+    }
+
     /// The connection a ring to `session` writes its line on, close-on-exec as std and Python make theirs. Its send
     /// timeout is set before the connect: Linux holds a connect to a listener whose backlog is full that long before
     /// it fails, where macOS refuses it at once, and the write waits no longer.

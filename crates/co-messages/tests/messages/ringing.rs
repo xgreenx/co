@@ -36,11 +36,14 @@ use co_messages::{
         DueAsk,
         DueRoute,
         DueSet,
+        OVERDUE,
+        Overdue,
         Prompting,
         Seq,
     },
     members::Reach,
     messages::{
+        WATCHER,
         mailroom::{
             History,
             Mailroom,
@@ -48,6 +51,7 @@ use co_messages::{
         record::{
             Record,
             Sent,
+            Wake,
         },
         room::Room,
     },
@@ -258,6 +262,15 @@ fn due(session: &str, name: &str, ids: Vec<Prompting>) -> Due {
     }
 }
 
+/// The notices kept under `session` that lay unread too long, the session labelled `name`.
+fn overdue(session: &str, name: &str, ids: &[u32]) -> Overdue {
+    Overdue {
+        name: member_name(name),
+        session: session.parse().unwrap_or_else(|e| panic!("{e}")),
+        ids: ids.iter().copied().map(id).collect(),
+    }
+}
+
 #[test]
 fn an_ask_behind_the_log_answers_every_member_s_due_set_by_name_at_once() {
     let desk = Desk::new();
@@ -277,6 +290,7 @@ fn an_ask_behind_the_log_answers_every_member_s_due_set_by_name_at_once() {
                 due(GONE, GONE, vec![prompting(4, true)]),
                 due(ME, "me", vec![prompting(1, true), prompting(3, false)]),
             ],
+            overdue: vec![overdue(LEAD, "lead-1", &[2])],
             opens: None,
         }
     );
@@ -436,6 +450,47 @@ fn a_manager_is_due_only_once_its_window_ends_and_a_developer_at_once() {
     let answer = ask(&developer);
     assert_eq!(answer.due, [due(ME, "me", vec![prompting(1, true)])]);
     assert_eq!(answer.opens, None);
+}
+
+/// A notice is overdue once it lay unread for [`OVERDUE`], and the ringer asks again at that moment; a read one never is.
+/// What the watcher sends by itself never is either.
+/// Breaks: name it at once; tell no moment; go by what was sent; or take the watcher's.
+#[test]
+fn a_notice_is_overdue_after_its_time_unread() {
+    let second = SystemClock.now().as_second();
+    let now = At::exact(Timestamp::from_second(second).unwrap_or_else(|e| panic!("{e}")));
+    let notice = |n: u32, at: At| Sent {
+        at,
+        notice: true,
+        ..sent(n, ME, LEAD)
+    };
+    let (old, new) = (
+        now - OVERDUE - Duration::from_secs(1),
+        now - Duration::from_secs(20),
+    );
+    let watchers = Sent {
+        sender: WATCHER.to_owned(),
+        wake: Some(Wake::Ride),
+        ..notice(3, old)
+    };
+    let desk = Desk::of(vec![notice(1, old), notice(2, new), watchers]);
+    let ask = || {
+        desk.ringing.served(&DueAsk {
+            after: desk.seq(),
+            served: 0,
+            until: SystemClock.now(),
+        })
+    };
+    let answer = ask();
+    assert_eq!(
+        (answer.due, answer.overdue),
+        (vec![], vec![overdue(LEAD, "lead-1", &[1])])
+    );
+    assert_eq!(answer.opens, Some(Timestamp::from(new + OVERDUE)));
+    desk.room
+        .mark_read(LEAD, &[id(1)], now)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(ask().overdue, []);
 }
 
 #[test]
