@@ -215,7 +215,7 @@ impl Pushes {
 }
 
 /// Breaks: send the branch before its checks are over; start the tests beside Clippy; send what the branch holds by then;
-/// leave `-u` out; or say nothing of the end.
+/// leave `-u` out; say nothing of the end; or ask the push's run, which no session starts, who runs it.
 #[test]
 fn a_push_sends_the_commit_it_checked_once_each_check_passed() {
     let pushes = Pushes::new();
@@ -230,6 +230,8 @@ fn a_push_sends_the_commit_it_checked_once_each_check_passed() {
     let tells = pushes.tells(1);
     assert!(tells.starts_with("**Pushed: "), "{tells}");
     assert!(tells.contains(" to lights of ada/engine**"), "{tells}");
+    let owners = [1, 2, 3, 4].map(|id| pushes.over(id).what.owner);
+    assert_eq!(owners, ["ada"; 4]);
     assert_eq!(pushes.tip(LIGHTS), commit);
     assert_ne!(commit, newer);
     let checks = [
@@ -513,7 +515,7 @@ fn the_branch_that_is_pushed_follows_and_no_other() {
     pushes.over(1);
 }
 
-/// Break: push by a way of its own, which asks no stop.
+/// Breaks: push by a way of its own, which asks no stop; or ask it of the session that runs git, which is none.
 #[test]
 fn a_stop_that_comes_during_the_checks_holds_the_push() {
     let pushes = Pushes::new();

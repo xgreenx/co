@@ -110,6 +110,7 @@ use co_store::{
         Directory,
         FOLDER,
         Roster,
+        Session,
     },
     store::ReadStore,
     task::Tasks as _,
@@ -238,9 +239,17 @@ pub struct AddArgs {
     /// The command, after `--`: its program and words, read by no shell.
     #[arg(last = true, required = true)]
     command: Vec<String>,
-    /// The run whose push it is a check of.
+    /// The push that it is a check of.
     #[arg(skip)]
-    push: Option<u64>,
+    push: Option<PushOf>,
+}
+
+/// The run of a push, for a check of it.
+#[derive(Clone, Debug)]
+struct PushOf {
+    run: u64,
+    /// Whose push it is: its run is a process of its own, which no session starts a command from.
+    owner: String,
 }
 
 /// `co run list`.
@@ -477,6 +486,12 @@ impl<'c, 'e> Queue<'c, 'e> {
     pub(crate) fn process(place: Place) -> io::Result<Child> {
         let entry = serde_json::to_string(place.entry())?;
         let mut command = Command::new(std::env::current_exe()?);
+        // It outlives the session that a push came from, so it speaks for the owner that its file names.
+        if place.entry().target().is_some() {
+            for name in Session::VARIABLES {
+                command.env_remove(name);
+            }
+        }
         place.hand_to(command.args(["run", TURN]).arg(entry))
     }
 
@@ -972,7 +987,10 @@ impl AddArgs {
             Choice::Nothing(said) => return Ok((files.repo, Added::Nothing(said))),
         };
         let store = queue.company.reader()?;
-        let owner = queue.company.caller(store)?;
+        let owner = match &self.push {
+            Some(push) => push.owner.clone(),
+            None => queue.company.caller(store)?,
+        };
         let role = store
             .roster()?
             .member(&owner)
@@ -1000,7 +1018,7 @@ impl AddArgs {
             in_turn: None,
             picked,
             trial: self.trial,
-            push: self.push.map(OfPush::Checks),
+            push: self.push.map(|push| OfPush::Checks(push.run)),
             adder: Adder { role, sends },
         };
         // Its answer takes the longest, so all else goes on beside it. What fails here is told where the answer is read.
