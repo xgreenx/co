@@ -204,6 +204,37 @@ test('a client is known by each way to hand it on', () => {
   queries(`${made}const one = await new Gull().join()`, "one.nest('a')")
 })
 
+// Breaks: read no package where the type itself imports it; take a name of a file of the project for one of a package; or lose
+// what `typeof` gives by its own name.
+test('a client typed by an import type is known', () => {
+  const query = (one, type, more = {}) => assert.deepEqual(packaged('ask-in-loop', `declare const ${one.split(/[.(]/)[0]}: ${type}`, `await ${one}.query(id)`, more), ['`query` runs once for each item'], type)
+  query('one', "import('gull').Gull")
+  query('one', "import('gull/east').Birds.Gull")
+  query('one', "Promise<import('gull').Gull> | import('gull').Gull")
+  query('has.one', "{ one: import('gull').Gull }")
+  query('gull', "typeof import('gull')")
+  query('one', "import('./one').Bird", { 'one.ts': "export type { Gull as Bird } from 'gull'\n" })
+  for (const type of ["typeof import('gull').ask", "typeof import('gull').far.ask"])
+    assert.deepEqual(packaged('ask-in-loop', `declare const call: ${type}`, 'await call(id)'), ['`ask` runs once for each item'], type)
+  const crab = packaged('ask-not-known', "declare const one: import('crab').Crab", 'await one.dig(id)')
+  assert.deepEqual(crab, ['`dig` of `crab`'])
+  assert.deepEqual(packaged('ask-in-loop', "declare const one: import('./one').Gull", 'await one.query(id)', { 'one.ts': 'export interface Gull { query(id: number): Promise<number> }\n' }), [])
+})
+
+// Break: read a type in a comment of JavaScript for a comment alone.
+test('a client typed in a JSDoc line is known', () => {
+  const loop = (above) => `${above}\nexport async function all(one, ids) {\n  for (const id of ids) await one.query(id)\n}\n`
+  const lines = [
+    "/** @param {import('gull').Gull} one @param {number[]} ids */",
+    "/** @typedef {import('gull').Gull} Bird */\n/** @param {Bird} one @param {number[]} ids */",
+    "/** @import { Gull } from 'gull' */\n/** @param {Gull} one @param {number[]} ids */",
+  ]
+  for (const line of lines) {
+    const found = finds('ask-in-loop', { 'package.json': NEEDS, 'a.js': loop(line) }, KNOWN)
+    assert.deepEqual(found.map((one) => one.replace(/^\S+ /, '')), ['`query` runs once for each item'], line)
+  }
+})
+
 // Breaks: take a name out of a value for a call of the package itself, or a method of the project's own for one of the package that
 // its class extends.
 test('a call goes by the name that the package gave it', () => {
