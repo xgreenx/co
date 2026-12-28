@@ -399,7 +399,7 @@ impl Fits for Stored {
         let fits = own
             .iter()
             .filter(|field| field.required)
-            .all(|field| has(&field))
+            .all(|field| has(field))
             && fields.iter().all(is_known);
         fits.then_some(Told { kind, fields })
     }
