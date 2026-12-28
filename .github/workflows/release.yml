@@ -273,6 +273,8 @@ jobs:
     timeout-minutes: 45
     outputs: &outputs
       machine: ${{ steps.machine.outputs.came }}
+      # How the stranger's way ended, `success` or `failure`.
+      stranger: ${{ steps.stranger.outcome }}
       # Set once every step passed.
       sha256: ${{ steps.passed.outputs.sha256 }}
     env: &env
@@ -365,6 +367,18 @@ jobs:
           # A second attempt of a run replaces the first one's.
           overwrite: true
 
+      # From the program alone and an empty folder to a merged change, without a network and without `gh`. A version that
+      # fails is not published. A state of main is, and `stranger` turns the run red.
+      - name: Go a stranger's way with it
+        id: stranger
+        continue-on-error: ${{ needs.number.outputs.version == 'no' }}
+        run: |
+          # The way needs git 2.42 or newer, which Apple ships with Xcode 26.
+          xcode=$(printf '%s\n' /Applications/Xcode_26*.app | sort -V | tail -1)
+          sudo -n xcode-select -s "$xcode"
+          /usr/bin/git --version
+          python3 -I scripts/stranger/prove.py "$RUNNER_TEMP/release/$PROGRAM"
+
       - name: Say that every step passed
         id: passed
         run: echo "sha256=$(cut -d' ' -f1 "$RUNNER_TEMP/release/$PROGRAM.sha256")" >> "$GITHUB_OUTPUT"
@@ -409,6 +423,18 @@ jobs:
     outputs: *outputs
     env: *env
     steps: *steps
+
+  stranger:
+    name: A stranger's way
+    needs: [build, build-second]
+    if: ${{ !cancelled() && contains(needs.*.outputs.stranger, 'failure') }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    steps:
+      - name: Say that it was not gone to its end
+        run: |
+          echo "::error::the program does not go from an empty folder to a merged change: the log of its build names the step"
+          exit 1
 
   # The one job that may write and sign. It checks nothing out and starts no file of the build.
   # GitHub answers it 404 where a workflow file changed on main while a version waited for its machine. No second attempt
