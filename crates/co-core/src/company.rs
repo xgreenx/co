@@ -294,6 +294,8 @@ pub struct Settings {
     pub repository: String,
     /// The main branch of `repository`.
     pub main: String,
+    /// Whether a line names it; without one it is [`USUAL_MAIN`].
+    pub names_main: bool,
     local_main: String,
     origin_main: String,
     /// The repositories that stand on this computer alone.
@@ -402,7 +404,11 @@ impl From<Document> for Settings {
         let mut public = file.company.public;
         let known = |repo: &Text| repo.0.eq_ignore_ascii_case(&program.0);
         let own = file.company.repository;
-        let main = file.company.main.0;
+        let names_main = file.company.main.is_some();
+        let main = file
+            .company
+            .main
+            .map_or_else(|| USUAL_MAIN.to_owned(), |main| main.0);
         let full = |by| {
             let name = main.clone();
             DefaultBranch { name, by }.in_clone()
@@ -425,6 +431,7 @@ impl From<Document> for Settings {
             remote: own.is_some(),
             repository,
             main,
+            names_main,
             local_main,
             origin_main,
             places: alone.into_iter().chain(file.repository.0).collect(),
@@ -622,18 +629,12 @@ struct Company {
     /// None in a company without a repository on GitHub.
     #[serde(default)]
     repository: Option<Text>,
-    /// Its main branch.
-    #[serde(default = "Company::main")]
-    main: Text,
+    /// Its main branch, [`USUAL_MAIN`] where it is left out.
+    #[serde(default)]
+    main: Option<Text>,
     program: Text,
     #[serde(default)]
     public: Vec<Text>,
-}
-
-impl Company {
-    fn main() -> Text {
-        Text(USUAL_MAIN.to_owned())
-    }
 }
 
 #[derive(Deserialize)]

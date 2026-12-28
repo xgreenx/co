@@ -135,8 +135,9 @@ fn a_company_merges_in_its_own_repository_without_github_and_in_each_project() {
 #[test]
 fn the_settings_name_the_company_s_main_branch() {
     let named = settings("[company]\n", "[company]\nmain = \"trunk\"\n");
-    assert_eq!(named.main, "trunk");
-    assert_eq!(settings("sample = true", "sample = false").main, "main");
+    assert_eq!((named.main.as_str(), named.names_main), ("trunk", true));
+    let unnamed = settings("sample = true", "sample = false");
+    assert_eq!((unnamed.main.as_str(), unnamed.names_main), ("main", false));
     let alone = include_str!("../../../co-fixtures/build/company.toml").replacen(
         "repository = \"ada/company\"",
         "main = \"trunk\"",
