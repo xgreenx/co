@@ -108,3 +108,34 @@ fn an_update_lays_missing_settings_from_the_company_s_own_main()
     }
     Ok(())
 }
+
+/// The ref of origin's main is gone while the checkout still has its `origin`. Break: take the checkout's own settings.
+#[test]
+fn an_update_takes_no_settings_of_its_own_beside_an_origin_without_its_main()
+-> Result<(), Box<dyn Error>> {
+    let company = Renamed::open()?;
+    let (laid, held) = (company.at("bin/co.toml"), company.at("build/company.toml"));
+    let checkout = company.at(".");
+    checkout.init("main");
+    fs::write(&held, fs::read_to_string(&laid)?)?;
+    checkout.commit_all("reviewed");
+    checkout.run(&["remote", "add", "origin", "https://github.com/ada/company"]);
+    company.leaves_github()?;
+    fs::write(&held, fs::read_to_string(&laid)? + "\n# unreviewed\n")?;
+    checkout.commit_all("unreviewed");
+    fs::remove_file(&laid)?;
+    company
+        .at("bin/co")
+        .copy_of(env!("CARGO_BIN_EXE_co").as_ref())?;
+
+    let home = TempDir::new()?;
+    let ran = Command::new(company.at("bin/co"))
+        .args(["update", "try", "no-program"])
+        .env("HOME", home.path())
+        .output()?;
+
+    let said = String::from_utf8_lossy(&ran.stderr);
+    assert_eq!(fs::read_to_string(&laid).ok(), None, "{said}");
+    assert!(said.contains("git fetch origin"), "{said}");
+    Ok(())
+}
