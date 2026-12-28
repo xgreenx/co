@@ -1609,6 +1609,12 @@ fn a_cargo_command_in_no_package_is_refused_before_it_waits() {
 #[test]
 fn a_run_whose_toolchain_is_missing_is_refused_with_the_way_on() {
     let (company, case) = Case::strange();
+    let lanes = company.at("build/lanes.toml");
+    let settings = fs::read_to_string(&lanes).expect("the settings");
+    let programs = "programs = [\"cargo test\", ";
+    assert!(settings.contains(programs), "{settings}");
+    let more = format!("{programs}\"forge test\", ");
+    fs::write(&lanes, settings.replacen(programs, &more, 1)).expect("the settings");
     case.locks(&company, true, TOOLCHAINS);
     let names = "[toolchain]\nchannel = \"1.2.3\"\ncomponents = [\"clippy\"]\n";
     fs::write(case.path("clone/rust-toolchain.toml"), names).expect("a toolchain file");
@@ -1638,6 +1644,7 @@ fn a_run_whose_toolchain_is_missing_is_refused_with_the_way_on() {
     other.env("RUSTUP_TOOLCHAIN", STABLE);
     assert!(other.status().expect("co runs").success());
     case.ended(4);
+    // The queue takes it; this clone holds no contract for it.
     case.passes("ada", &[&here[..], &["--", "forge", "test"]].concat());
     case.ended(5);
     for (id, on, kept) in [(6, false, TOOLCHAINS), (7, true, "~/.rustup/tmp")] {
@@ -1645,11 +1652,7 @@ fn a_run_whose_toolchain_is_missing_is_refused_with_the_way_on() {
         case.passes("ada", &cargo);
         case.ended(id);
     }
-    let ran = "cargo test a_name\n";
-    assert_eq!(
-        case.journal(),
-        ran.repeat(3) + "forge test\n" + &ran.repeat(2)
-    );
+    assert_eq!(case.journal(), "cargo test a_name\n".repeat(5));
 }
 
 /// Break: look only as the run is added, and one that waited, or that the other machine sent back, ends with rustup's words.
