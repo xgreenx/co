@@ -7,14 +7,16 @@ use co_core::{
     PrRow,
     PrState,
     PullRequestRef,
-    company::OWNER_LOGIN,
     details::{
         Details,
         His,
     },
 };
 use co_fixtures::{
-    github::FakeGitHub,
+    github::{
+        FakeGitHub,
+        OWNER_LOGIN,
+    },
     tasks::{
         HEAD,
         URL,
@@ -216,7 +218,7 @@ fn a_request_that_the_owner_opened_is_offered_without_an_approval() -> Outcome {
     let desk = Desk::asking()?;
     for by_itself in [false, true] {
         let own = with(|ci, merge, _| {
-            ci.opener = Login::from(&*OWNER_LOGIN);
+            ci.opener = Login::from(OWNER_LOGIN);
             merge.status = MergeStatus::Blocked;
             merge.decision = Some(ReviewDecision::ReviewRequired);
             merge.by_itself = by_itself;

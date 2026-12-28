@@ -87,9 +87,9 @@ impl Login {
         self.0.is_empty()
     }
 
-    /// Whether it is the owner's.
+    /// Whether it is the owner's; never where the company names no login of theirs.
     pub fn is_owner(&self) -> bool {
-        self.same(&OWNER_LOGIN)
+        OWNER_LOGIN.get().is_some_and(|owner| self.same(owner))
     }
 
     /// Whether it is the App's; never without an App.

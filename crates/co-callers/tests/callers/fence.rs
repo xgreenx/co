@@ -37,8 +37,11 @@ use co_callers::{
     Compiled,
     Compiler,
     Index,
+    Lent,
+    Opened,
     Readers,
     STOP,
+    Started,
     Whose,
 };
 use co_core::{
@@ -125,6 +128,16 @@ impl Project {
         whose: Whose,
         runner: &dyn CommandRunner,
     ) -> Outcome<Result<Compiled, CompileError>> {
+        self.build_with(commit, whose, runner, Opened::default())
+    }
+
+    fn build_with(
+        &self,
+        commit: &str,
+        whose: Whose,
+        runner: &dyn CommandRunner,
+        opened: Opened<'_>,
+    ) -> Outcome<Result<Compiled, CompileError>> {
         let build = Build {
             clone: self.clone.path(),
             folder: &self.kept()?,
@@ -133,6 +146,8 @@ impl Project {
             compiler: Compiler::SERVES,
             typescript: crate::NOWHERE.as_ref(),
             whose,
+            submodules: &[],
+            opened,
         };
         Ok(build.run(&commit.parse()?, runner))
     }
@@ -326,6 +341,8 @@ fn this_repository_compiles_in_the_fence() -> Outcome {
             processes: 256,
             folder: Bytes(12 * Bytes::GB),
         }),
+        submodules: &[],
+        opened: Opened::default(),
     };
     let index = build.index(&clone.head().parse()?, &System::default())?;
     let size = Bytes(Size::of(slice::from_ref(&kept))?);
@@ -485,6 +502,52 @@ fn the_libraries_of_homebrew_are_read_and_nothing_else_of_it() -> Outcome {
 }
 "#;
     Project::of(&[("build.rs", build)])?.build(Whose::Fenced(Bounds::default()))??;
+    Ok(())
+}
+
+/// Breaks: open none of the folders; start what is there to be read alone; let a build write there; or leave the first out
+/// of the build's own home.
+#[test]
+fn a_build_starts_and_reads_what_the_machine_opens_to_it() -> Outcome {
+    let machine = tempfile::tempdir()?;
+    let machine = machine.path().canonicalize()?;
+    for (folder, says) in [("tools", "started"), ("files", "never"), ("others", "")] {
+        fs::create_dir(machine.join(folder))?;
+        let program = machine.join(folder).join(format!("told-{folder}"));
+        fs::write(&program, format!("#!/bin/sh\necho {says}\n"))?;
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755))?;
+    }
+    let build = r#"use std::{env, fs, path::PathBuf, process::Command};
+fn main() {
+    let told = Command::new("told-tools").output().expect("a program");
+    assert_eq!(told.stdout, b"started\n");
+    let home = PathBuf::from(env::var_os("HOME").unwrap()).join(".tools/bin");
+    assert!(home.join("told-tools").exists(), "in the home");
+    let tools = fs::canonicalize(home).unwrap();
+    assert!(fs::write(tools.join("mine"), "").is_err(), "written");
+    let files = PathBuf::from(env::var_os("TOLD_FILES").unwrap());
+    let program = files.join("told-files");
+    assert!(fs::read(&program).is_ok(), "read");
+    assert!(Command::new(&program).output().is_err(), "started");
+    assert!(fs::write(files.join("mine"), "").is_err(), "written");
+    let others = files.with_file_name("others");
+    assert!(fs::read_dir(others).is_err(), "another one");
+}
+"#;
+    let project = Project::of(&[("build.rs", build)])?;
+    let commit = project.clone.path().commit_all("the project");
+    let opened = Opened {
+        starts: &[Started::at(
+            machine.join("tools"),
+            Some(".tools/bin".into()),
+        )?],
+        reads: &[Lent {
+            variable: "TOLD_FILES".to_owned(),
+            folder: machine.join("files"),
+        }],
+    };
+    let whose = Whose::Fenced(Bounds::default());
+    project.build_with(&commit, whose, &System::default(), opened)??;
     Ok(())
 }
 
@@ -1007,6 +1070,8 @@ impl Page {
             compiler: Compiler::SERVES,
             typescript: self.place.path(),
             whose: Whose::Others(Bounds::default()),
+            submodules: &[],
+            opened: Opened::default(),
         };
         let commit = self.code.path().commit_all("a page").parse()?;
         let index =
@@ -1096,8 +1161,8 @@ fn the_facts_of_others_are_no_link_and_bounded() -> Outcome {
     Ok(())
 }
 
-/// Breaks: leave the fetch without a network, or without its git; or let solc read, write, start a program or reach another
-/// machine.
+/// Breaks: leave the fetch without a network, or without its git; keep from solc which folder it is in; or let it read, write,
+/// start a program or reach another machine.
 #[test]
 fn contracts_get_their_libraries_and_solc_reaches_nothing() -> Outcome {
     let clone = contracts::Clone::new();
@@ -1132,6 +1197,43 @@ fn contracts_get_their_libraries_and_solc_reaches_nothing() -> Outcome {
     let head = at.head().parse()?;
     let whose = Whose::Others(Bounds::default());
     let index = clone.read_as(whose, &System::default(), &head)?;
+    let text = String::from_utf8(index.written()?)?;
+    assert!(text.contains("Shop::pay"), "{text}");
+    Ok(())
+}
+
+/// Break: keep the real solc from what it needs of the system.
+#[test]
+fn the_real_solc_reads_in_the_fence() -> Outcome {
+    let clone = contracts::Clone::new();
+    let program = clone.home.path().join(contracts::KEPT).join("solc-0.8.33");
+    let from = "https://binaries.soliditylang.org/macosx-amd64/solc-macosx-amd64-v0.8.33+commit.64118f21";
+    let got = Command::new("curl")
+        .args([
+            "--silent",
+            "--show-error",
+            "--fail",
+            "--retry",
+            "3",
+            "--output",
+        ])
+        .arg(&program)
+        .arg(from)
+        .status()?;
+    assert!(
+        got.success(),
+        "this test needs a network: {from} gave no solc"
+    );
+    let sum = Command::new("shasum")
+        .args(["-a", "256"])
+        .arg(&program)
+        .output()?;
+    let sum = String::from_utf8(sum.stdout)?;
+    let its = "8324280591ce398d7e2722846bc10ecf1779b13a328ef97b687c92cd9c70801a";
+    assert!(sum.starts_with(its), "{sum}");
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755))?;
+    let whose = Whose::Others(Bounds::default());
+    let index = clone.read_as(whose, &System::default(), &clone.commit(&[]))?;
     let text = String::from_utf8(index.written()?)?;
     assert!(text.contains("Shop::pay"), "{text}");
     Ok(())
@@ -1208,6 +1310,8 @@ fn the_real_compiler_of_scripts_reads_in_the_fence() -> Outcome {
         compiler: Compiler::SERVES,
         typescript: place.path(),
         whose: Whose::Fenced(Bounds::default()),
+        submodules: &[],
+        opened: Opened::default(),
     };
     let commit = code.path().commit_all("a page").parse()?;
     let index = Readers::of(build, kept.path()).index(&commit, &System::default())?;

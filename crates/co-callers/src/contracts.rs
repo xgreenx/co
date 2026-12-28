@@ -189,15 +189,21 @@ impl Reader for Contracts<'_> {
             move |error: io::Error| NoPart::ForNow(format!("{path}: {error}"))
         };
         let folder = self.folder.canonicalize().map_err(failed(self.folder))?;
+        let empty = folder.join("empty");
+        fs::create_dir_all(&empty).map_err(failed(&empty))?;
         let fence = match self.whose.bounds() {
             None => None,
             Some(bounds) => {
                 let within = (bounds, Instant::now());
-                Some(Fence::around(&folder, Vec::new(), within, files.runner)?)
+                Some(Fence::around(
+                    &folder,
+                    // Solc ends where it is not told which folder it is in.
+                    vec![empty.clone()],
+                    within,
+                    files.runner,
+                )?)
             }
         };
-        let empty = folder.join("empty");
-        fs::create_dir_all(&empty).map_err(failed(&empty))?;
         let paths = files.paths()?;
         let tests = paths.iter().filter(|path| is_test(path));
         let store = Store::in_folder(&folder, fence.as_ref(), files.runner)?;
