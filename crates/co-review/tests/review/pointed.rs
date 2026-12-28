@@ -362,6 +362,28 @@ fn the_author_never_judges_the_points_of_its_own_request() -> Outcome {
     Ok(())
 }
 
+/// Break: let the lead judge the points of a request it opened, though another member wrote its row; nobody could, since
+/// the lead's own approve fills no seat.
+#[test]
+fn an_architect_judges_the_points_of_a_request_that_the_lead_opened() -> Outcome {
+    let case = Case::of_points()?;
+    case.seats()?;
+    let linked = PrLinked {
+        url: pull(URL).into(),
+        author: String::new(),
+    };
+    case.desk.write_as("team-lead", linked)?;
+    let row = PrRow {
+        url: pull(URL).into(),
+        row: "Stream".to_owned(),
+        beside: Vec::new(),
+    };
+    case.desk.write_as("team-lead", row)?;
+    case.link("team-lead", Some(&AS_ASKED))?;
+    assert_eq!(case.approve("architect", &HELD)?, "");
+    Ok(())
+}
+
 /// An older co, or an ask that got lost, leaves a changed point without its question. Break: let the approve through there.
 #[test]
 fn a_changed_point_that_nobody_asked_about_holds_the_approve_back() -> Outcome {
