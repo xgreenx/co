@@ -609,7 +609,8 @@ fn the_log_of_an_ended_job_is_asked_for_once() {
     assert_eq!(asked(&case), 0, "it is kept, for each test of it");
 
     let now = Timestamp::now();
-    case.runs().drop_unheard(now.into()).expect("the folder");
+    let sooner = now + SignedDuration::from_hours(23);
+    case.runs().drop_unheard(sooner.into()).expect("the folder");
     assert!(case.runs().job_log(10).expect("reads").is_some());
     let later = now + SignedDuration::from_hours(25);
     case.runs().drop_unheard(later.into()).expect("the folder");

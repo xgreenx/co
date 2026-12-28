@@ -47,6 +47,7 @@ use co_run::{
     Lane,
     Lanes,
     Machine,
+    PickedTests,
     Reach,
     Runs,
     Search,
@@ -1716,6 +1717,10 @@ fn only_a_run_of_every_test_is_shared_out() -> Outcome {
         },
         What {
             alone: true,
+            ..whole.clone()
+        },
+        What {
+            picked: PickedTests::of(["reads_one".to_owned()].into(), 2),
             ..whole
         },
     ];
