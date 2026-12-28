@@ -2844,8 +2844,8 @@ fn a_misspelt_key_of_the_queue_is_told_with_its_file() {
     );
 }
 
-/// Breaks, each in turn: read past a key of `routing.toml` that nobody knows, or leave a switch out of the table of
-/// switches, and a guard is off without a word.
+/// Breaks, each in turn: read past a key of `routing.toml` that nobody knows, or keep silent of a switch that the
+/// file leaves out, and a guard is off without a word.
 #[test]
 fn a_slip_in_a_switch_is_told() {
     let sample = Sample::copied();
@@ -2861,14 +2861,19 @@ fn a_slip_in_a_switch_is_told() {
         (Setting::Shell, "closed = false", "close = true", "closed"),
     ];
     for (setting, line, slip, switch) in slips {
-        assert_eq!(unsaid(setting), Vec::<&str>::new(), "{setting}");
+        let mut left_out = unsaid(setting);
+        assert!(!left_out.iter().any(|key| key == switch), "{setting}");
         let file = sample.0.path().join(setting.file());
         let said = fs::read_to_string(&file).expect("the file");
         assert!(said.contains(line), "{setting}");
 
         fs::write(&file, said.replacen(line, "", 1)).expect("the file");
         assert!(sample.reads(setting), "{setting} may leave it out");
-        assert_eq!(unsaid(setting), [switch]);
+        left_out.push(switch.to_owned());
+        left_out.sort_unstable();
+        let mut now = unsaid(setting);
+        now.sort_unstable();
+        assert_eq!(now, left_out);
 
         fs::write(&file, said.replacen(line, slip, 1)).expect("the file");
         let why = setting.read(&build).expect_err("a slip").to_string();

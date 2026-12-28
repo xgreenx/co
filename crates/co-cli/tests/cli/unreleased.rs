@@ -29,7 +29,7 @@ use co_github::{
 };
 
 /// Breaks: read the settings of the folder that the command runs in and not of the main checkout; list a feature whose switch is
-/// on; or keep silent of what this program cannot tell.
+/// on; keep silent of one that is off without an entry, or of a file that does not read; or of what this program cannot tell.
 #[test]
 fn it_lists_what_the_settings_keep_off() -> Result<(), Box<dyn Error>> {
     let home = tempfile::tempdir()?;
@@ -53,7 +53,7 @@ fn it_lists_what_the_settings_keep_off() -> Result<(), Box<dyn Error>> {
     };
     let off = told()?;
     assert!(
-        off.starts_with("Switched off: 9\n- questions about calls: "),
+        off.starts_with("Switched off: 17\n- questions about calls: "),
         "{off}"
     );
     assert!(off.contains("On trial: 0\n"), "{off}");
@@ -66,8 +66,25 @@ fn it_lists_what_the_settings_keep_off() -> Result<(), Box<dyn Error>> {
     let text = fs::read_to_string(&shell)?;
     fs::write(&shell, text.replace("closed = false", "closed = true"))?;
     let off = told()?;
-    assert!(off.starts_with("Switched off: 8\n"), "{off}");
+    assert!(off.starts_with("Switched off: 16\n"), "{off}");
     assert!(!off.contains("closed places"), "{off}");
+
+    let second_look = checkout.join("build/second-look.toml");
+    let text = fs::read_to_string(&second_look)?;
+    let without = text.replace("enforce_reviews = true", "enforce_reviews = false");
+    fs::write(&second_look, without)?;
+    fs::write(&shell, "clsed = true\n")?;
+    let off = told()?;
+    assert!(
+        off.contains("- `enforce_reviews` of second-look.toml: no entry says why\n"),
+        "{off}"
+    );
+    assert!(
+        off.contains(
+            "Not read, so what it switches off is missing here: build/shell.toml: "
+        ),
+        "{off}"
+    );
     Ok(())
 }
 

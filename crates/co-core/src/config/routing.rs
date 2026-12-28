@@ -26,7 +26,9 @@ use super::{
     Build,
     ConfigError,
     Group,
+    Positions,
     ROUTING,
+    Switches,
 };
 
 /// A triage question.
@@ -234,7 +236,50 @@ impl Default for ForWhom {
     }
 }
 
+impl Switches for Routing {
+    fn switches(&self) -> Positions {
+        let Routing {
+            asks_split,
+            asks_steps,
+            next_piece,
+            news,
+            fresh_start,
+            named_rows_free,
+            reviewers_called,
+            questions: _,
+            always: _,
+            importance: _,
+            paths: _,
+            scopes: _,
+            rounds: _,
+            next: _,
+            topic: _,
+            calls_at_once: _,
+            allowance: _,
+        } = self;
+        [
+            ("asks_split", *asks_split),
+            ("asks_steps", *asks_steps),
+            ("next_piece", next_piece.is_anybody()),
+            ("news", news.is_anybody()),
+            ("fresh_start", fresh_start.is_anybody()),
+            ("named_rows_free", named_rows_free.is_some()),
+            ("reviewers_called", reviewers_called.is_some()),
+        ]
+        .map(|(key, is_on)| (key.to_owned(), is_on.into()))
+        .into()
+    }
+}
+
 impl ForWhom {
+    /// Whether it names anybody.
+    fn is_anybody(&self) -> bool {
+        match self {
+            ForWhom::Members(names) => !names.is_empty(),
+            ForWhom::Every(Every::All) => true,
+        }
+    }
+
     /// Whether it is on for the member called `name`, whose role is `role`.
     pub fn serves(&self, name: &str, role: &str) -> bool {
         match self {

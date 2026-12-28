@@ -13,6 +13,8 @@ use thiserror::Error;
 
 use super::{
     Group,
+    Positions,
+    Switches,
     approvals::{
         Gate,
         GateName,
@@ -248,6 +250,23 @@ pub struct MergeTable {
     by_itself: Option<SelfMerges>,
     #[serde(flatten)]
     rulings: Rulings,
+}
+
+impl Switches for MergeTable {
+    fn switches(&self) -> Positions {
+        let MergeTable {
+            by_itself,
+            opener: _,
+            merger: _,
+            method: _,
+            retargeter: _,
+            tested: _,
+            own_checks: _,
+            pins: _,
+            rulings: _,
+        } = self;
+        vec![("gate.merge.self".to_owned(), by_itself.is_some().into())]
+    }
 }
 
 impl MergeTable {

@@ -17,9 +17,12 @@ use std::{
 
 use co_core::{
     OneLine as _,
+    Positions,
     Repo,
     SlackPerson,
     SlackWorkspace,
+    SwitchPosition,
+    Switches,
 };
 use co_reader::{
     SlackLevel,
@@ -112,6 +115,22 @@ pub struct SlackSettings {
     pub limits: SlackLimits,
     /// Who answers.
     pub answers: SlackAnswers,
+}
+
+impl Switches for SlackSettings {
+    /// Whoever has the file lets somebody ask.
+    fn switches(&self) -> Positions {
+        let SlackSettings {
+            default: _,
+            workspaces: _,
+            people: _,
+            channels: _,
+            sources: _,
+            limits: _,
+            answers: _,
+        } = self;
+        vec![("default".to_owned(), SwitchPosition::On)]
+    }
 }
 
 /// What a line says of a person.
