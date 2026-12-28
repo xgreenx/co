@@ -98,7 +98,6 @@ use crate::{
         Counted,
         Misfit,
         Piece,
-        together,
     },
 };
 
@@ -468,7 +467,7 @@ impl<'l> Look<'l> {
     /// Whether `pieces` go into `one`, beside what that has.
     fn fits(&self, one: &OpenPull, pieces: &[Piece]) -> Result<(), Misfit> {
         let own = self.pieces.get(&one.pr).into_iter().flatten();
-        together(own.chain(pieces), self.most_points)
+        Piece::together(own.chain(pieces), self.most_points)
     }
 
     /// The same where `tested` tells how far the checks are.

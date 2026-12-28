@@ -195,7 +195,7 @@ impl Command for JoinArgs {
         let fits = || {
             let changed = here.changed(&into.base)?;
             let rows = along.iter().flat_map(JoinArgs::named);
-            let ask = FitsAsk {
+            let brings = FitsAsk {
                 into: url.clone(),
                 branch: branch.clone(),
                 own: own.as_ref().map(|own| own.pr.clone()),
@@ -206,7 +206,7 @@ impl Command for JoinArgs {
             };
             Ok(place
                 .daemon()
-                .and_then(|daemon| Ok(ask::<FitsRoute>(daemon, &ask, ANSWER)?)))
+                .and_then(|daemon| Ok(ask::<FitsRoute>(daemon, &brings, ANSWER)?)))
         };
         let mut unchecked = None;
         let joined = here.join(&into, goes_on, || {

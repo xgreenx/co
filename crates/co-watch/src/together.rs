@@ -1,5 +1,5 @@
 //! What goes together in one request: so many changes at most, small together, none of which goes in by itself or changes a
-//! workflow. The groups of the line, the refusal of one request more and `co pr join` ask [`together`] alone.
+//! workflow. The groups of the line, the refusal of one request more and `co pr join` ask [`Piece::together`] alone.
 
 use std::{
     collections::BTreeMap,
@@ -63,6 +63,32 @@ impl Piece {
         files.iter().any(|file| file.starts_with(WORKFLOWS))
     }
 
+    /// Whether `pieces` go together into one request of `most` points. A row that several are for counts once.
+    pub(crate) fn together<'p>(
+        pieces: impl IntoIterator<Item = &'p Piece>,
+        most: u32,
+    ) -> Result<(), Misfit> {
+        let pieces: Vec<&Piece> = pieces.into_iter().collect();
+        let rows = pieces.iter().flat_map(|one| &one.rows);
+        let points: BTreeMap<&Subtask, u32> = rows
+            .filter_map(|one| Some((&one.row, one.points?)))
+            .collect();
+        let changes: usize = pieces.iter().map(|one| one.changes).sum();
+        if pieces.iter().any(|one| one.alone) {
+            Err(Misfit::Alone)
+        } else if pieces.iter().any(|one| one.workflow) {
+            Err(Misfit::Workflow)
+        } else if changes > MOST {
+            Err(Misfit::Many)
+        } else if points.values().sum::<u32>() > most
+            || pieces.iter().any(|one| one.is_long())
+        {
+            Err(Misfit::Large(most))
+        } else {
+            Ok(())
+        }
+    }
+
     /// Whether it is long and no row of it has points.
     fn is_long(&self) -> bool {
         let points = self.rows.iter().any(|one| one.points.is_some());
@@ -98,31 +124,5 @@ impl fmt::Display for Misfit {
                 "with it one request would have more than {most} points, or one of both is large by itself"
             ),
         }
-    }
-}
-
-/// Whether `pieces` go together into one request of `most` points. A row that several are for counts once.
-pub(crate) fn together<'p>(
-    pieces: impl IntoIterator<Item = &'p Piece>,
-    most: u32,
-) -> Result<(), Misfit> {
-    let pieces: Vec<&Piece> = pieces.into_iter().collect();
-    let rows = pieces.iter().flat_map(|one| &one.rows);
-    let points: BTreeMap<&Subtask, u32> = rows
-        .filter_map(|one| Some((&one.row, one.points?)))
-        .collect();
-    let changes: usize = pieces.iter().map(|one| one.changes).sum();
-    if pieces.iter().any(|one| one.alone) {
-        Err(Misfit::Alone)
-    } else if pieces.iter().any(|one| one.workflow) {
-        Err(Misfit::Workflow)
-    } else if changes > MOST {
-        Err(Misfit::Many)
-    } else if points.values().sum::<u32>() > most
-        || pieces.iter().any(|one| one.is_long())
-    {
-        Err(Misfit::Large(most))
-    } else {
-        Ok(())
     }
 }

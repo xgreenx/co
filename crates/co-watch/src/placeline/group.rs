@@ -1,4 +1,4 @@
-//! The finished changes that go together into one request while they wait for a place: those that [`together`] lets, that
+//! The finished changes that go together into one request while they wait for a place: those that [`Piece::together`] lets, that
 //! share no file and none of which waits for another. One of them opens the request, the others put their commits
 //! into it, and the place goes to that request. A change stays by itself only by a team lead's word.
 
@@ -20,7 +20,6 @@ use crate::{
     together::{
         Counted,
         Piece,
-        together,
     },
 };
 
@@ -138,7 +137,7 @@ impl Finished {
             .collect();
         let fits = |all: &[&Finished]| {
             let pieces = all.iter().filter_map(|one| pieces.get(&one.tip.branch));
-            together(pieces, most).is_ok()
+            Piece::together(pieces, most).is_ok()
         };
         for at in 0..line.len() {
             let one = &line[at];

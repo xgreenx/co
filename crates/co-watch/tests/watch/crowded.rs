@@ -551,7 +551,6 @@ fn a_refused_change_waits_in_line_until_its_branch_moves() {
     );
     line.hear(&pushed("b"));
     assert_eq!(crowding.in_line(), ["door"]);
-    let mut crowding = crowding;
     crowding.has(vec![open(5, "a.rs")]);
     assert_eq!(
         crowding
@@ -1803,6 +1802,31 @@ fn a_change_in_line_keeps_the_points_of_its_rows() {
             "{now}"
         );
     }
+}
+
+/// Break: read a line that an older co kept, with one row or none for each change, as one that does not read.
+#[test]
+fn a_line_that_names_one_row_reads() {
+    let mut crowding = Crowding::full(vec![
+        Finished {
+            rows: rows("Oven"),
+            ..changes("developer", "oven", &["c.rs"])
+        },
+        changes("peer", "door", &["d.rs"]),
+    ]);
+    let path = crowding.desk.tasks.root().join(PlaceLine::FILE);
+    let kept = fs::read_to_string(&path).expect("the line");
+    let before: String = kept.split_whitespace().collect();
+    let one = format!(r#""rows":[{{"row":"{TASK}/Oven","points":null}}]"#);
+    let before = before
+        .replace(&one, &format!(r#""row":"{TASK}/Oven""#))
+        .replace(r#""rows":[]"#, r#""row":null"#);
+    assert!(!before.contains("rows"), "{before}");
+    fs::write(&path, before).expect("an older line");
+    crowding.has(vec![open(5, "a.rs"), open(12, "b.rs")]);
+    let waiting = crowding.judge.0.line.waiting().into_iter();
+    let kept: Vec<Vec<Counted>> = waiting.map(|one| one.rows).collect();
+    assert_eq!(kept, [rows("Oven"), Vec::new()]);
 }
 
 /// Breaks: let a branch into a request that the line lets it not go into; leave out those that are to go in by the line, or
