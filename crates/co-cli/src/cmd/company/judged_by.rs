@@ -60,6 +60,7 @@ use co_store::{
         TaskQuestions,
         TellsQuestions,
     },
+    roster::Session,
     store::{
         ReadStore,
         Store,
@@ -165,12 +166,36 @@ impl crate::Company<'_> {
         })
     }
 
+    /// [`crate::Company::acting`] for who opens a task. In a terminal outside every session the first task of an empty
+    /// store is opened in the daemon's name, and waits for its manager.
+    pub(crate) fn opening<'s>(
+        &'s self,
+        store: &'s Store,
+    ) -> Result<Company<'s>, Refusal> {
+        let Err(refused) = self.session() else {
+            return self.acting(store);
+        };
+        // In the company's own store the kernel names the session, so variables that still name one there count for nothing.
+        match self.copy_folder().is_none() && store.is_new()? {
+            true => self.over_as(store, Session::watcher()),
+            false => Err(refused),
+        }
+    }
+
     fn over<'s, S>(&'s self, store: &'s S) -> Result<Company<'s, S>, Refusal> {
+        self.over_as(store, self.session()?.clone())
+    }
+
+    fn over_as<'s, S>(
+        &'s self,
+        store: &'s S,
+        session: Session,
+    ) -> Result<Company<'s, S>, Refusal> {
         Ok(Company {
             config: self.config()?,
             build: self.build(),
             store,
-            session: self.session()?.clone(),
+            session,
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(Told(self)),
             questions: Box::new(self),

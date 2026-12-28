@@ -113,6 +113,7 @@ use co_fixtures::{
 };
 use co_github::{
     Association,
+    GitHub as _,
     Login,
     SearchHit,
     SearchKind,
@@ -447,11 +448,13 @@ impl Desk {
             Arc::clone(&room),
             Arc::new(OpenRequests::of(room)),
         );
-        let store = self.folder.store();
+        let (store, github) = (self.folder.store(), &self.github);
         waiting.look(Outside {
             store: store.reading(),
             merge: &self.config.approvals.merge,
-            github: &self.github,
+            github,
+            checks: &|prs| github.checks(prs),
+            follows: &|_, _| false,
         })?;
         Ok(KeptNeeds {
             waiting: Arc::new(waiting),

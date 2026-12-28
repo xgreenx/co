@@ -10,6 +10,7 @@ use std::{
 use co_core::{
     At,
     ChangeName,
+    NamesChange,
     PullRequestRef,
     Refusal,
 };
@@ -276,7 +277,7 @@ impl Roster {
     pub fn hold_of_merge<'t>(
         &self,
         tasks: impl IntoIterator<Item = &'t Task>,
-        pr: &PullRequestRef,
+        pr: &impl NamesChange,
     ) -> Option<&Hold> {
         let hold = self.hold.as_ref()?;
         let mut named = tasks.rows_for(pr).peekable();

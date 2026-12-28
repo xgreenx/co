@@ -192,6 +192,7 @@ use co_watch::{
 
 use crate::{
     calls::{
+        NoDesigns,
         Other,
         Seats,
         Sizes,
@@ -583,6 +584,7 @@ impl Company {
             github: &*self.github,
             files: &KeptFiles::default(),
             checks: &|prs| self.github.checks(prs),
+            follows: &|_, _| false,
             named: BTreeSet::new(),
             now: NOW.parse().unwrap(),
         };
@@ -772,6 +774,7 @@ impl Company {
                     .join(Pushes::FILE),
             ),
             sides: Arc::new(Other(Vec::new())),
+            designs: Arc::new(NoDesigns),
             drafts,
             sizes: Arc::new(Sizes::default()),
             seed: 0,

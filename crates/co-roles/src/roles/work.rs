@@ -164,16 +164,10 @@ impl InRepo for Path {
         // A bare one takes `--git-dir=.`, for a folder of a cloned tree can look like one and its `config` can name a
         // command.
         let cwd = self.to_string_lossy();
-        let lead = [
-            "-C",
-            &cwd,
-            "-c",
-            "core.fsmonitor=false",
-            "-c",
-            "safe.bareRepository=explicit",
-        ];
-        let all = lead.into_iter().chain(args.iter().copied());
-        let command = Command::git(all, deadline).env(env).input(stdin);
+        let lead = ["-C", &cwd, "-c", "safe.bareRepository=explicit"];
+        let command = Command::steady_git(&[&lead, args].concat(), deadline)
+            .env(env)
+            .input(stdin);
         let failed = |stderr: String| WorkError::Git {
             cwd: self.to_path_buf(),
             command: args

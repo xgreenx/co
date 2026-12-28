@@ -83,14 +83,17 @@ use co_github::{
     Act,
     Activity,
     Carry,
+    CheckStands,
     Ci,
     Compare,
     GitHub,
+    HeadCheck,
     KeptCarry,
     Known,
     MergeMethods,
     MergeState,
     MergeStatus,
+    Outcome,
     RollupState,
     Tips,
     carry::FRESH,
@@ -184,7 +187,7 @@ use co_watch::{
         Unread,
         Unsaid,
     },
-    prs::Hears as _,
+    prs::Hears,
     queues::{
         Queued,
         Queues,
@@ -197,7 +200,10 @@ use co_watch::{
         Told,
     },
 };
-use jiff::Timestamp;
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 use tempfile::TempDir;
 
 use crate::moves::room;
@@ -222,6 +228,8 @@ struct Desk {
     now: Timestamp,
     /// The requests a look reads beside those of the open tasks.
     named: BTreeSet<PullRequestRef>,
+    /// Whether each change at GitHub comes here as an event.
+    follows: bool,
 }
 
 impl Desk {
@@ -238,6 +246,7 @@ impl Desk {
             holds: Ok(Vec::new()),
             now: Stopped.now(),
             named: BTreeSet::new(),
+            follows: false,
         }
     }
 
@@ -305,6 +314,7 @@ impl Desk {
             github,
             files: &KeptFiles::default(),
             checks: &|prs| github.checks(prs),
+            follows: &|_, _| self.follows,
             named: self.named.clone(),
             now: self.now,
         };
@@ -2034,16 +2044,9 @@ fn checks_are_asked_again_only_where_an_event_may_have_moved_them() {
 #[test]
 fn what_was_written_on_a_request_is_told_for_five_minutes() {
     let mut desk = Desk::open();
-    let spoken = || {
-        let quiet = Activity {
-            pushed: None,
-            notes: Vec::new(),
-            opener: app(),
-        };
-        FakeGitHub {
-            activities: [(URL.to_owned(), quiet)].into(),
-            ..github(ci(HEAD, RollupState::Success, &[]))
-        }
+    let spoken = || FakeGitHub {
+        activities: [(URL.to_owned(), quiet())].into(),
+        ..github(ci(HEAD, RollupState::Success, &[]))
     };
     let asked = |desk: &Desk, last: &Told, moved: &MovedRepos| {
         let github = spoken();
@@ -2075,6 +2078,279 @@ fn what_was_written_on_a_request_is_told_for_five_minutes() {
     assert_eq!(since(&ran, began + 5 * minute), None, "it is too old");
     desk.now = began + 5 * minute;
     assert_eq!(asked(&desk, &ran, &none).0, 1, "an event may be lost");
+}
+
+/// Nobody wrote on the request.
+fn quiet() -> Activity {
+    Activity {
+        pushed: None,
+        notes: Vec::new(),
+        opener: app(),
+    }
+}
+
+/// The looks of a daemon at one request, on a clock moved by hand.
+struct Round {
+    desk: Desk,
+    github: Arc<FakeGitHub>,
+    looks: RequestSources,
+    standings: OpenRequests,
+    /// The time of the carry, which the store's clock goes along with.
+    elapsed: Arc<Mutex<Duration>>,
+    _known: TempDir,
+}
+
+impl Round {
+    /// Of a request with `ci` at its head.
+    fn of(ci: Ci) -> Round {
+        let desk = Desk::open();
+        let known = TempDir::new().expect("a folder");
+        let github = Arc::new(FakeGitHub {
+            activities: [(URL.to_owned(), quiet())].into(),
+            ..github(ci)
+        });
+        let elapsed = Arc::new(Mutex::new(Duration::ZERO));
+        let (time, reading) = (Arc::clone(&elapsed), Arc::clone(&github));
+        let looks = RequestSources {
+            store: Arc::clone(desk.folder.shared().reading()),
+            settings: configured(desk.config.clone(), StaffLimits::default()),
+            github: Arc::clone(&github) as _,
+            carry: Arc::new(KeptCarry::new(
+                Arc::clone(&github) as _,
+                Known::new(known.path()),
+                Box::new(move || *time.lock().expect("no panic")),
+            )),
+            checks: Box::new(move |prs| reading.checks(prs)),
+        };
+        Round {
+            standings: OpenRequests::of(room(known.path())),
+            desk,
+            github,
+            looks,
+            elapsed,
+            _known: known,
+        }
+    }
+
+    /// GitHub delivers an event of this kind about another request of the repository.
+    fn hears_elsewhere(&self, kind: Kind) {
+        let event = GitHubEvent {
+            delivery: Some(
+                "72d3162e-cc78-11e3-81ab-4c9367dc0958"
+                    .parse()
+                    .expect("a delivery"),
+            ),
+            number: Some(12),
+            ..event(kind)
+        };
+        Hears::hear(&*self.looks.carry, &event);
+        self.standings.hear(&event);
+    }
+
+    /// How often a look at `minute` asks how the request merges and what was written on it.
+    fn asks_at(&self, minute: u64) -> [usize; 2] {
+        let then = Duration::from_secs(minute * 60);
+        let mut elapsed = self.elapsed.lock().expect("no panic");
+        let passed = then.checked_sub(*elapsed).expect("a later minute");
+        *elapsed = then;
+        drop(elapsed);
+        let passed = SignedDuration::try_from(passed).expect("a time");
+        self.desk.folder.clock().pass(passed);
+        self.standings
+            .look(&self.looks, &KeptFiles::default())
+            .expect("a look");
+        let calls = self.github.take_calls();
+        ["merge_states", "activity"]
+            .map(|read| calls.get(read).map_or(0, |called| called.calls))
+    }
+
+    /// Whether the request is told as of now.
+    fn is_told_now(&self) -> bool {
+        let now = self.looks.store.now();
+        let told = self.standings.told();
+        told.fresh(&pull(URL), now)
+            .is_some_and(|(_, since)| since == now)
+    }
+}
+
+/// How a request merges and what was written on it are asked again after an hour where the repository's events come, and
+/// are told as of the last look until then; after five minutes else, and a merge state also while a check runs.
+/// Breaks: ask each five minutes though each change comes as an event; never ask again; take a repository for one whose
+/// events come before one did; or keep a merge state that a check under way may move.
+#[test]
+fn an_unmoved_request_is_asked_about_after_an_hour_where_events_come() {
+    let passed = ci(HEAD, RollupState::Success, &[]);
+    let runs = ci(HEAD, RollupState::Pending, &[]);
+    let (both, merges, none) = ([1, 1], [1, 0], [0, 0]);
+    for (what, ci, heard, asks) in [
+        ("events come", &passed, true, [both, none, none, none, both]),
+        ("no event", &passed, false, [both; 5]),
+        (
+            "one runs",
+            &runs,
+            true,
+            [both, merges, merges, merges, both],
+        ),
+    ] {
+        let round = Round::of(ci.clone());
+        if heard {
+            round.hears_elsewhere(Kind::IssueComment);
+        }
+        let asked = [0, 6, 12, 59, 66].map(|minute| {
+            let asked = round.asks_at(minute);
+            assert!(round.is_told_now(), "{what}, minute {minute}");
+            asked
+        });
+        assert_eq!(asked, asks, "{what}");
+    }
+}
+
+/// Break: let what was told stand on though an event may not have come.
+#[test]
+fn an_unmoved_request_is_asked_about_soon_once_an_event_was_missed() {
+    let round = Round::of(ci(HEAD, RollupState::Success, &[]));
+    round.hears_elsewhere(Kind::IssueComment);
+    assert_eq!([0, 6].map(|at| round.asks_at(at)), [[1, 1], [0, 0]]);
+    round.looks.carry.missed();
+    assert_eq!([12, 18].map(|at| round.asks_at(at)), [[1, 1]; 2]);
+    round.hears_elsewhere(Kind::IssueComment);
+    assert_eq!([24, 30].map(|at| round.asks_at(at)), [[0, 0]; 2]);
+}
+
+/// Break: answer who acts on a request now by a commit status that was read a while ago; or leave a request without one
+/// unanswered.
+#[test]
+fn a_request_with_a_commit_status_is_left_to_whoever_asks() {
+    let desk = Desk::open();
+    let check = |started| HeadCheck {
+        name: "preview".to_owned(),
+        stands: CheckStands::Ended {
+            outcome: Some(Outcome::Passed),
+            started,
+            ended: Some(desk.now.into()),
+        },
+    };
+    let (run, status) = (check(Some(desk.now.into())), check(None));
+    for (checks, answers) in [(vec![run.clone()], true), (vec![run, status], false)] {
+        let ci = Ci {
+            checks,
+            ..ci(HEAD, RollupState::Success, &[])
+        };
+        let github = FakeGitHub {
+            activities: [(URL.to_owned(), quiet())].into(),
+            ..github(ci)
+        };
+        let none = MovedRepos::default();
+        let told = desk.look(&github, &mut NoCarry, &Told::default(), &none);
+        assert!(told.fresh(&pull(URL), desk.now).is_some());
+        assert_eq!(told.answers(&pull(URL), desk.now).is_some(), answers);
+    }
+}
+
+/// Breaks: ask about every request of an account each five minutes because a check of one runs; or leave out one of those
+/// that no event tells of; or keep for an hour an answer that was read again with another soon after its event.
+#[test]
+fn a_request_whose_check_runs_has_no_unmoved_one_asked_about() {
+    let other = "https://github.com/ada/company/pull/77";
+    let mut desk = Desk::open();
+    desk.follows = true;
+    desk.named.insert(pull(other));
+    let began = desk.now;
+    let mut both = github(ci(HEAD, RollupState::Success, &[]));
+    let state = both.merge_state[URL].clone();
+    both.merge_state.insert(other.to_owned(), state);
+    let runs = ci("cc", RollupState::Pending, &[]);
+    both.ci.insert(other.to_owned(), runs);
+    let none = MovedRepos::default();
+    let mut told = desk.look(&both, &mut NoCarry, &Told::default(), &none);
+    let mut asks = |follows: bool, minute: u64, moved: &MovedRepos| {
+        desk.follows = follows;
+        desk.now = began + Duration::from_secs(minute * 60);
+        both.take_calls();
+        told = desk.look(&both, &mut NoCarry, &told, moved);
+        let calls = both.take_calls();
+        calls.get("merge_states").map_or(0, |called| called.items)
+    };
+    assert_eq!([6, 12, 18].map(|minute| asks(true, minute, &none)), [1; 3]);
+    assert_eq!(asks(false, 24, &none), 2);
+
+    // Read again with the other one four minutes after its event, its answer may still be the one before it.
+    assert_eq!(asks(true, 25, &moved(Kind::PullRequestReview)), 1);
+    assert_eq!(
+        [29, 34, 39].map(|minute| asks(true, minute, &none)),
+        [2, 2, 1]
+    );
+}
+
+/// Break: keep for an hour what GitHub answered right after an event, which may be older than it.
+#[test]
+fn an_answer_right_after_its_event_is_asked_for_again_after_five_minutes() {
+    let mut desk = Desk::open();
+    desk.follows = true;
+    let began = desk.now;
+    let mut github = github(ci(HEAD, RollupState::Success, &[]));
+    github.activities.insert(URL.to_owned(), quiet());
+    let none = MovedRepos::default();
+    let mut told = desk.look(&github, &mut NoCarry, &Told::default(), &none);
+    let mut moved = moved(Kind::PullRequestReview);
+    moved.hear(&event(Kind::IssueComment));
+    let mut asks = |minute: u64, moved: &MovedRepos| {
+        desk.now = began + Duration::from_secs(minute * 60);
+        github.take_calls();
+        told = desk.look(&github, &mut NoCarry, &told, moved);
+        let calls = github.take_calls();
+        ["merge_states", "activity"]
+            .map(|read| calls.get(read).map_or(0, |called| called.calls))
+    };
+    assert_eq!(asks(1, &moved), [1, 1]);
+    assert_eq!(
+        [5, 7, 13, 55].map(|minute| asks(minute, &none)),
+        [[0, 0], [1, 1], [0, 0], [0, 0]]
+    );
+}
+
+/// Breaks: date what an event moved by a look that could not read it again; or have looks in quick succession put off the
+/// next ask for a merge state that GitHub is working out.
+#[test]
+fn what_an_event_moved_or_github_works_out_is_no_newer_for_a_look() {
+    let mut desk = Desk::open();
+    desk.follows = true;
+    let began = desk.now;
+    let spoken = |status: MergeStatus| {
+        let mut github = FakeGitHub {
+            activities: [(URL.to_owned(), quiet())].into(),
+            ..github(ci(HEAD, RollupState::Success, &[]))
+        };
+        if let Some(state) = github.merge_state.get_mut(URL) {
+            state.status = status;
+        }
+        github
+    };
+    let none = MovedRepos::default();
+    let first = desk.look(
+        &spoken(MergeStatus::Clean),
+        &mut NoCarry,
+        &Told::default(),
+        &none,
+    );
+    desk.now = began + Duration::from_secs(60);
+    let mut refusing = spoken(MergeStatus::Clean);
+    refusing.failing.insert(Batch::Activity);
+    let comment = moved(Kind::IssueComment);
+    let unread = desk.look(&refusing, &mut NoCarry, &first, &comment);
+    let read = unread.of(&pull(URL)).expect("the request").read();
+    assert_eq!(read, Some(began));
+
+    let working = spoken(MergeStatus::Unknown);
+    desk.now = began;
+    let mut told = desk.look(&working, &mut NoCarry, &Told::default(), &none);
+    let asks = [10, 20].map(|second| {
+        desk.now = began + Duration::from_secs(second);
+        working.take_calls();
+        told = desk.look(&working, &mut NoCarry, &told, &none);
+        working.take_calls().contains_key("merge_states")
+    });
+    assert_eq!(asks, [false, true]);
 }
 
 /// A carry that counts what it is asked.

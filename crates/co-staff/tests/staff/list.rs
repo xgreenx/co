@@ -58,6 +58,7 @@ use co_store::{
     roster::{
         Change,
         Rest,
+        StartedPrograms,
     },
     store::Store,
 };
@@ -125,6 +126,7 @@ impl Staff {
             records: SessionRecords(suite.root().join("sessions")),
             wakes: Wakes(wakes),
             launchers: Launchers(suite.root().join("co-harness")),
+            started: StartedPrograms::of(suite.root()),
             settings: settings(StaffLimits {
                 limits: vec![Limit {
                     member: member_name("dev-1"),

@@ -77,8 +77,8 @@ impl Restart {
         );
         writeln!(
             io::stderr(),
-            "co: no co daemon answers in {}; this waits {waits} for one to start. launchd starts the company's \
-             daemon at each login, as the README's setup says",
+            "co: no co daemon answers in {}; this waits {waits} for one to start. If none runs, start it in a \
+             terminal of its own: `bin/co daemon`",
             self.path.display()
         )
         .ok();

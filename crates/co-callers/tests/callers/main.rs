@@ -2,6 +2,7 @@
 //! reach it.
 
 mod affected;
+mod checkout;
 mod code;
 mod compiled;
 mod contracts;

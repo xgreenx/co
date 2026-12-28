@@ -134,7 +134,7 @@ impl Common<'_> {
         let staff = self.staff.clone();
         let checks = self.checks.clone();
         self.follow_requests(checks.clone(), presses.clone())?;
-        self.follow_waiting()?;
+        self.follow_waiting(checks.clone())?;
         let route = self.daemon.notices(
             &self.room,
             staff.clone(),
@@ -312,12 +312,15 @@ impl Common<'_> {
         })
     }
 
-    /// Has the thread of what waits on the owner read it from now on.
-    fn follow_waiting(&self) -> Result<(), Refusal> {
+    /// Has the thread of what waits on the owner read it from now on, the checks through `checks`.
+    fn follow_waiting(&self, checks: Arc<HeadChecks<Gh>>) -> Result<(), Refusal> {
+        let clock = self.clock.clone();
         let sources = WaitingSources {
             store: Arc::clone(self.daemon.store.reading()),
             settings: self.daemon.settings.clone(),
             github: self.github.clone(),
+            carry: self.carry.clone(),
+            checks: Box::new(move |prs| checks.read(prs, clock.now())),
         };
         let started = Arc::clone(&self.waiting).follow(sources);
         started.map_err(|error| {

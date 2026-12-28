@@ -823,6 +823,37 @@ impl Runs {
         Ok(self.ids()?.into_iter().rev().filter_map(read))
     }
 
+    /// The newest run over exactly the files of `tree` whose command is `words`, among those that passed or failed: its
+    /// number, and whether it passed. One in a folder below the top counts as another command, and so does one that keeps
+    /// to some of its tests. None older than `since` is read.
+    pub fn last_of(
+        &self,
+        tree: &str,
+        words: &str,
+        since: At,
+    ) -> Result<Option<(u64, bool)>, RunsError> {
+        let mut newest = self.newest()?.take_while(|run| run.added >= since);
+        Ok(newest.find_map(|run| {
+            let passed = match run.end? {
+                End::Passed => true,
+                End::Failed(_) => false,
+                End::Moved
+                | End::Unstarted(_)
+                | End::Refused
+                | End::Answered(_)
+                | End::Released
+                | End::Over(_)
+                | End::Silent(_) => return None,
+            };
+            let what = run.what;
+            let there = what.tree.is_some_and(|own| own.as_str() == tree)
+                && what.folder.as_os_str().is_empty()
+                && what.picked.is_none()
+                && what.command.join(" ") == words;
+            there.then_some((run.id, passed))
+        }))
+    }
+
     /// How long a run of `what` usually takes here from its turn on: the middle one of the last [`USUAL_OF`] of the same
     /// repository, lane and words that came to an end of their own, quiet ones aside. None with fewer than
     /// [`USUAL_FROM`] of them within the last [`USUAL_BACK`] numbers.

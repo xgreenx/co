@@ -15,6 +15,7 @@ mod helped;
 mod hold;
 mod join;
 mod judged_by;
+mod land;
 mod leave;
 mod link;
 mod look;
@@ -27,7 +28,7 @@ mod push;
 mod resolve;
 mod route;
 mod seat;
-mod shape;
+pub(crate) mod shape;
 mod state;
 mod step;
 mod tag;
@@ -141,6 +142,7 @@ pub use handover::HandoverArgs;
 pub use helped::HelpedArgs;
 pub use hold::HoldArgs;
 pub use join::JoinArgs;
+pub use land::LandArgs;
 pub use leave::LeaveArgs;
 pub use link::LinkArgs;
 pub use look::LookArgs;
@@ -243,6 +245,7 @@ handed! {
     pub enum ChangeArgs {
         Open(OpenArgs),
         Take(SeatArgs),
+        Merge(LandArgs),
     }
 }
 

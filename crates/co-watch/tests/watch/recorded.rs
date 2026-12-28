@@ -31,6 +31,7 @@ use co_core::{
 };
 use co_fixtures::github::Repo as _;
 use co_run::{
+    Adder,
     End,
     Entry,
     Lane,
@@ -215,6 +216,7 @@ impl World {
     fn member_s(&self, command: &[&str]) -> Outcome<u64> {
         let what = What {
             owner: "ada".to_owned(),
+            adder: Adder::default(),
             task: None,
             row: None,
             repo: Some(self.repo.clone()),

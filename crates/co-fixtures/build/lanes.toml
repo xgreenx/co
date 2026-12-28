@@ -30,6 +30,9 @@ reasons = ["macos"]
 # programs = ["cargo test", "cargo check"]
 #   The repositories whose changes may go before they are pushed.
 # unpushed = ["ada/engine"]
+#   Whose changes of which of them stay here all the same until they are pushed, by the role on the staff; so do those of
+#   whoever has no role. `co run add --server "<why>"` lets one run go.
+# guarded = { roles = ["reviewer"], repositories = ["ada/engine"] }
 #   How a part of a branch's name begins whose work nobody outside may see before it is merged.
 # unseen = ["private-"]
 #   The reasons of `[front.*]` whose runs any machine answers.
