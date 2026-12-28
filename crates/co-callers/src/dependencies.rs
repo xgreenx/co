@@ -37,6 +37,23 @@ struct Locked {
     dependencies: Vec<String>,
 }
 
+impl Locked {
+    /// Those of `named`, each package by its name, that it is built with.
+    fn uses<'l>(
+        &self,
+        named: &BTreeMap<&str, Vec<&'l Locked>>,
+    ) -> impl Iterator<Item = &'l Locked> {
+        self.dependencies.iter().flat_map(|dependency| {
+            // `<name>`, `<name> <version>` or `<name> <version> (<source>)`.
+            let mut words = dependency.split(' ');
+            let name = words.next().unwrap_or_default();
+            let version = words.next();
+            let those = named.get(name).into_iter().flatten().copied();
+            those.filter(move |one| version.is_none_or(|version| one.version == version))
+        })
+    }
+}
+
 impl<'f> Dependencies<'f> {
     /// Those by the text `lock` of a `Cargo.lock`, built with `features`.
     pub(crate) fn read(
@@ -61,23 +78,12 @@ impl<'f> Dependencies<'f> {
             let mut open = vec![own];
             let mut parts = self.features_of(own);
             while let Some(package) = open.pop() {
-                for dependency in &package.dependencies {
-                    // `<name>`, `<name> <version>` or `<name> <version> (<source>)`.
-                    let mut words = dependency.split(' ');
-                    let name = words.next().unwrap_or_default();
-                    let version = words.next();
-                    let those = named.get(name).into_iter().flatten().copied();
-                    // One of the repository's has a list of its own, and the code tells who uses it.
-                    let those = those.filter(|one| {
-                        one.source.is_some()
-                            && version.is_none_or(|version| one.version == version)
-                    });
-                    for one in those {
-                        if met.insert((&one.name, &one.version, &one.source)) {
-                            open.push(one);
-                        }
-                    }
-                }
+                let outside = package.uses(&named).filter(|one| one.source.is_some());
+                // One of the repository's has a list of its own, and the code tells who uses it.
+                open.extend(
+                    outside
+                        .filter(|one| met.insert((&one.name, &one.version, &one.source))),
+                );
                 if package.source.is_some() {
                     parts.extend(self.features_of(package));
                     parts.extend([package.name.clone(), package.version.clone()]);

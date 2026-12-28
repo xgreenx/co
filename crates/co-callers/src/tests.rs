@@ -480,13 +480,13 @@ impl<'l> Making<'l> {
                 let own = Digest::of(own.flat_map(|(file, id)| [file, id]));
                 self.add(*number, own.into());
             }
-            for path in &out {
-                for (from, nearest) in [(folder, finds_home), (beside, false)] {
-                    let read =
-                        Ids::led(from, path).and_then(|to| self.read(&to, nearest));
-                    if let Some(read) = read {
-                        self.add(*number, read.into());
-                    }
+            let led = out.iter().flat_map(|path| {
+                [(folder, finds_home), (beside, false)]
+                    .map(|(from, nearest)| (Ids::led(from, path), nearest))
+            });
+            for (to, nearest) in led {
+                if let Some(read) = to.and_then(|to| self.read(&to, nearest)) {
+                    self.add(*number, read.into());
                 }
             }
             for path in out.iter().chain(&within).filter(|_| includes && !is_script) {

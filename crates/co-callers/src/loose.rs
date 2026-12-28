@@ -126,6 +126,21 @@ impl<'t> Lines<'t> {
             .collect()
     }
 
+    /// Gives the line `at` of `page` to each piece that owns it, behind the `attributes` that wait before it. A comment
+    /// before the first line of a function is none of its own.
+    fn give(&self, at: usize, page: &mut Page<'t>, attributes: &[&'t str]) {
+        let is_comment = self.line(at).starts_with("//");
+        for owner in self.owners(at) {
+            let begun = page.own.contains_key(owner);
+            if !begun && self.functions.contains(owner) && is_comment {
+                continue;
+            }
+            let own = page.own.entry(*owner).or_default();
+            own.extend(attributes);
+            own.extend(self.lines.get(at));
+        }
+    }
+
     fn read(&self) -> Page<'t> {
         let mut page = Page::default();
         // The attributes that wait for what they stand before.
@@ -135,18 +150,8 @@ impl<'t> Lines<'t> {
         let mut called = 0;
         while at < self.lines.len() {
             let line = self.line(at);
-            let owners = self.owners(at);
-            if !owners.is_empty() {
-                for owner in owners {
-                    let begun = page.own.contains_key(owner);
-                    if !begun && self.functions.contains(owner) && line.starts_with("//")
-                    {
-                        continue;
-                    }
-                    let own = page.own.entry(*owner).or_default();
-                    own.append(&mut attributes.clone());
-                    own.extend(self.lines.get(at));
-                }
+            if !self.owners(at).is_empty() {
+                self.give(at, &mut page, &attributes);
                 attributes.clear();
                 at += 1;
                 continue;
@@ -213,15 +218,11 @@ impl<'t> Lines<'t> {
                     .flat_map(|at| self.owners(at).iter().copied())
                     .collect();
                 let head: Vec<&str> = attributes.drain(..).chain(head).collect();
-                match within.is_empty() {
-                    true => {
-                        page.loose.insert(Loose::Head(head.join(" ")));
-                    }
-                    false => {
-                        for own in within {
-                            page.own.entry(own).or_default().extend(&head);
-                        }
-                    }
+                if within.is_empty() {
+                    page.loose.insert(Loose::Head(head.join(" ")));
+                }
+                for own in within {
+                    page.own.entry(own).or_default().extend(&head);
                 }
                 at = end;
             } else if attributes.is_empty() && bare.starts_with("mod ") {
