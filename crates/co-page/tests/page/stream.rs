@@ -1193,7 +1193,6 @@ fn run(id: u64, ended: Option<How>) -> QueuedRun {
         what: None,
         added: at(1),
         started: Some(at(2)),
-        by_itself: false,
         ended: ended.map(|how| RunEnd { at: at(3), how }),
     }
 }
