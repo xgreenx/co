@@ -189,6 +189,23 @@ fn the_application_in_slack_reaches_its_own_folder_the_clones_and_the_door() -> 
         &[".", "-read", "/Groups/wheel", "PrimaryGroupID"]
     )?);
     assert!(!home.does("/usr/bin/defaults", &["read", "-g", "AppleLanguages"])?);
+    // A write may end well and keep nothing: only a read from outside tells.
+    let setting = ["co.made-up", "a"];
+    home.does(
+        "/usr/bin/defaults",
+        &[&["write"], &setting[..], &["1"]].concat(),
+    )?;
+    let kept = Command::new("/usr/bin/defaults")
+        .arg("read")
+        .args(setting)
+        .output()?;
+    if kept.status.success() {
+        Command::new("/usr/bin/defaults")
+            .arg("delete")
+            .args(setting)
+            .status()?;
+        panic!("a setting was written outside");
+    }
     assert!(!home.does("/bin/kill", &["-0", &process::id().to_string()])?);
 
     assert!(!home.does("/usr/bin/nc", &["-z", "127.0.0.1", &port])?);
