@@ -1,2 +1,0 @@
-- **A run that is taken out tells when it ended,** so its minutes count as tests and no longer as writing.
-- **A row with an open request is never called free,** also where another member linked the request.

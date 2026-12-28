@@ -1,1 +1,0 @@
-- **The index of an open request is built before that of any main branch,** whichever the repository. A build that went on as the daemon crashed goes behind the others. The build of a main branch no longer runs on the slow cores of a Mac.
