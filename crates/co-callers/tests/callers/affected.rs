@@ -1165,6 +1165,35 @@ fn a_shelf_holds_a_change_against_the_nearest_commit_that_has_a_list() -> Outcom
     Ok(())
 }
 
+/// Break: take a file that a commit lists for one that is not there, where the clone lacks its content: a changed function
+/// picks no test then.
+#[test]
+fn a_file_whose_content_the_clone_lacks_is_an_error_and_not_gone() -> Outcome {
+    const CHANGED: &str = "shop/src/main.rs";
+    for is_before in [true, false] {
+        let program = Program::of(&FILES)?;
+        let first = program.indexed()?;
+        program.write(CHANGED, "fn main() {}\n")?;
+        program.path().commit_all("a change");
+        let id = |of: &str| program.path().run(&["rev-parse", of]);
+        let tree: Sha = id("HEAD^{tree}").parse()?;
+        let state = tempfile::tempdir()?;
+        let shelf = Shelf::of(state.path(), &"a/shop".parse()?);
+        shelf.keep(&first, None)?;
+        let side = if is_before { "HEAD~1" } else { "HEAD" };
+        let content = id(&format!("{side}:{CHANGED}"));
+        let (folder, rest) = content.split_at(2);
+        let objects = program.path().join(".git/objects");
+        fs::remove_file(objects.join(folder).join(rest))?;
+
+        let picked =
+            shelf.picked(program.path(), first.commit(), &tree, &System::default());
+        let why = picked.err().ok_or("it is picked for")?.to_string();
+        assert!(why.contains(CHANGED), "{why}");
+    }
+    Ok(())
+}
+
 /// Breaks: look at the code of a test alone, and not at the files that it reads; take each `..` for a path; pick a package
 /// for a file that its code takes in as it is compiled; or count such a file for that code alone, though another test reads
 /// it as it runs.

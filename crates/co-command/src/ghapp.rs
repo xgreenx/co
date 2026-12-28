@@ -21,7 +21,6 @@ use std::{
         Read as _,
         Write,
     },
-    net::Shutdown,
     os::unix::{
         fs::MetadataExt,
         net::UnixStream,
@@ -722,10 +721,12 @@ impl TokenCache {
         }
     }
 
+    /// What the cache is asked about `repo`. The empty line ends it, as `credential_read` in git's `credential.c` reads a
+    /// request: a cache told by the connection's end alone may wait on, since macOS now and then does not wake it.
     fn request(repo: &str, token: Option<&str>) -> String {
         let login = token.map_or(String::new(), login);
         format!(
-            "protocol=https\nhost=github.com\npath={}\n{login}",
+            "protocol=https\nhost=github.com\npath={}\n{login}\n",
             repo.to_lowercase()
         )
     }
@@ -755,7 +756,6 @@ impl TokenCache {
         cache.set_write_timeout(Some(self.deadline))?;
         // It reads both lines before the request; the time counts for a token it is to keep.
         cache.write_all(format!("action={action}\ntimeout=0\n{request}").as_bytes())?;
-        cache.shutdown(Shutdown::Write)?;
         let mut answer = String::new();
         cache.read_to_string(&mut answer)?;
         Ok(answer)

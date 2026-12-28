@@ -100,6 +100,52 @@ pub(crate) struct Release {
     sha256: BTreeMap<String, Sum>,
 }
 
+/// A release, as GitHub's REST interface tells it.
+#[derive(Deserialize)]
+struct Published {
+    tag_name: Version,
+    target_commitish: String,
+    assets: Vec<Asset>,
+}
+
+/// A file of a release.
+#[derive(Deserialize)]
+struct Asset {
+    name: String,
+    /// `sha256:` and the SHA-256; none of a file from before GitHub told it.
+    digest: Option<String>,
+}
+
+impl TryFrom<Published> for Release {
+    type Error = String;
+
+    fn try_from(published: Published) -> Result<Release, String> {
+        let commit: Sha = published.target_commitish.parse().map_err(|_| {
+            let named = &published.target_commitish;
+            format!("it names {named:?}, which is no commit")
+        })?;
+        let mut sha256 = BTreeMap::new();
+        for asset in published.assets {
+            let platform = asset.name.strip_prefix("co-");
+            let digest = asset.digest.as_deref();
+            let sum = digest.and_then(|digest| digest.strip_prefix("sha256:"));
+            // Its other files are the checksum of a program and the licences.
+            if let (Some(platform), Some(sum)) = (platform, sum)
+                && !platform.contains('.')
+            {
+                let sum: Sum = sum.to_owned().try_into()?;
+                sha256.insert(platform.to_owned(), sum);
+            }
+        }
+        Ok(Release {
+            version: published.tag_name,
+            commit,
+            built: None,
+            sha256,
+        })
+    }
+}
+
 /// The name of a version, the tag of its release: a number, `0.2.0`, or a state of `main` by the first eight characters of
 /// its commit, `main-1a2b3c4d`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -125,6 +171,11 @@ impl Version {
                     .parse::<u32>()
                     .is_ok_and(|n| n.to_string() == *number)
             })
+    }
+
+    /// Its three numbers, by which versions go; none for a state of `main`.
+    pub(crate) fn number(&self) -> Option<Vec<u32>> {
+        self.0.split('.').map(|part| part.parse().ok()).collect()
     }
 
     /// Refuses `commit` where this is a state of `main` whose name has another one. A number says nothing of a commit.
@@ -168,6 +219,21 @@ impl Sum {
     pub(crate) fn of(bytes: &[u8]) -> Sum {
         Sum(hex::encode(Sha256::digest(bytes)))
     }
+
+    /// Lays the file `program` at `to`, once this is its SHA-256. One that an update cut short left there goes first.
+    pub(crate) fn lay_from(&self, program: &Path, to: &Path) -> Result<(), FetchError> {
+        let unwritten = FetchError::unwritten(to);
+        fs::remove_file(to).if_there().map_err(&unwritten)?;
+        let bytes = fs::read(program).map_err(FetchError::unwritten(program))?;
+        match Sum::of(&bytes) {
+            got if got == *self => Program(bytes).lay_once(to, || Ok(())),
+            got => Err(FetchError::Other {
+                url: program.display().to_string(),
+                got: got.to_string(),
+                pinned: self.to_string(),
+            }),
+        }
+    }
 }
 
 /// Why a release gave no program.
@@ -194,6 +260,16 @@ pub enum FetchError {
     /// The pin holds no checksum for the platform this program runs on.
     #[error("the pin holds no checksum of {version} for {platform}")]
     NoSum {
+        /// The version.
+        version: String,
+        /// The platform.
+        platform: String,
+    },
+    /// The release has no program for the platform this one runs on.
+    #[error(
+        "{version} has no program for {platform}: build that version, and put it at bin/co-current"
+    )]
+    NoProgram {
         /// The version.
         version: String,
         /// The platform.
@@ -261,6 +337,7 @@ impl FetchError {
             FetchError::Stale { .. }
             | FetchError::Misnamed { .. }
             | FetchError::NoSum { .. }
+            | FetchError::NoProgram { .. }
             | FetchError::Absent { .. }
             | FetchError::Unkept { .. } => Step::Fetch,
             FetchError::Other { .. } => Step::Checksum,
@@ -327,6 +404,31 @@ impl Program {
     }
 }
 
+/// What shows that a program is the one of its release.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Shown {
+    /// GitHub's signed record of what built it.
+    Built,
+    /// Its SHA-256 alone: nobody is signed in to GitHub here, and only then is that enough.
+    Hash,
+    /// It is the one that serves already.
+    Serves,
+}
+
+/// What an update says of it.
+impl fmt::Display for Shown {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Shown::Built => "fetched the program GitHub built",
+            Shown::Hash => {
+                "fetched the program by the SHA-256 of its release; nobody is signed in to `gh` here, so GitHub's signed \
+                 record of what built it was not read"
+            }
+            Shown::Serves => "took the program that serves",
+        })
+    }
+}
+
 /// Where a pinned program may come from.
 pub(crate) struct Origins<'o> {
     /// Where the signed record of a release's program is read.
@@ -351,6 +453,40 @@ impl Release {
             built: Some(Builder::Here),
             sha256: BTreeMap::from([(Release::platform(), sum)]),
         }
+    }
+
+    /// That of `version` in `repo`, or without one the newest that is no pre-release, as GitHub tells anybody by one answer.
+    pub(crate) fn published(
+        repo: &Repo,
+        version: Option<&Version>,
+        env: &Env,
+    ) -> Result<Release, FetchError> {
+        let which = match version {
+            Some(version) => format!("tags/{version}"),
+            None => "latest".to_owned(),
+        };
+        let url = format!("https://api.github.com/repos/{repo}/releases/{which}");
+        let answer = Download::of(&url).bytes(env, &System::default())?;
+        let unread = |why: String| FetchError::Absent {
+            url: url.clone(),
+            why,
+        };
+        let published: Published =
+            serde_json::from_slice(&answer).map_err(|e| unread(e.to_string()))?;
+        let release = Release::try_from(published).map_err(unread)?;
+        let platform = Release::platform();
+        match release.sha256.contains_key(&platform) {
+            true => Ok(release),
+            false => Err(FetchError::NoProgram {
+                version: release.version.to_string(),
+                platform,
+            }),
+        }
+    }
+
+    /// The commit it was built of.
+    pub(crate) fn commit(&self) -> &Sha {
+        &self.commit
     }
 
     /// Its version.
@@ -383,6 +519,26 @@ impl Release {
         match self.built {
             Some(Builder::Here) => program.lay_once(to, || Ok(())),
             None => program.lay(commit, origins.github, to),
+        }
+    }
+
+    /// The same for one that no pin names, whose SHA-256 its page gave: that is enough where nobody is signed in to ask
+    /// GitHub for the signed record.
+    pub(crate) fn lay_unpinned(
+        &self,
+        commit: &Commit,
+        origins: &Origins<'_>,
+        to: &Path,
+    ) -> Result<Shown, FetchError> {
+        let program = self.fetch(&commit.repo, &commit.rev, origins.env)?;
+        fs::remove_file(to)
+            .if_there()
+            .map_err(FetchError::unwritten(to))?;
+        match program.lay(commit, origins.github, to) {
+            Err(FetchError::Unsigned { why, .. }) if why.nobody_signed_in() => {
+                program.lay_once(to, || Ok(())).map(|()| Shown::Hash)
+            }
+            laid => laid.map(|()| Shown::Built),
         }
     }
 
