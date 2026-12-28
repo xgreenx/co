@@ -39,8 +39,10 @@ use super::{
     away::{
         Bench,
         EVERY,
+        HOSTED,
         Outcome,
         TEST,
+        boxed,
         sandboxes,
         shared,
     },
@@ -555,6 +557,42 @@ fn the_branch_of_a_run_that_is_over_goes_and_every_other_stays() -> Outcome {
     Ok(())
 }
 
+/// Breaks: stop at the first branch that GitHub does not let go, so that the others stay too; or keep it to itself.
+#[test]
+fn a_branch_that_can_not_be_deleted_keeps_no_other() -> Outcome {
+    let bench = sandboxes()?;
+    let mut names = BTreeSet::new();
+    for text in ["one\n", "two\n"] {
+        let commit = bench.commit(&[("kept.txt", text)])?;
+        let name = format!("macos/run-{}", &commit.as_str()[..12]);
+        bench.push(&name)?;
+        names.insert(format!("refs/heads/{name}"));
+    }
+    // Git lists them by name.
+    let first = names.first().ok_or("no branch")?;
+    let update = bench.shown().join("hooks/update");
+    update.script(&format!("#!/bin/sh\n[ \"$1\" != '{first}' ]\n"))?;
+    let told = bench.clears(&Queue::new());
+    assert_eq!(bench.branches()?, format!("{first}\nrefs/heads/trunk"));
+    let why = told.expect_err("one stays").to_string();
+    assert!(why.contains(first.as_str()), "{why}");
+    Ok(())
+}
+
+/// Break: stop at a repository that gives no answer, so that the branches of those behind it stay.
+#[test]
+fn a_repository_that_is_gone_keeps_no_branch_of_another() -> Outcome {
+    let gone = HOSTED.replace("acme/tool", "acme/gone");
+    let bench = boxed(&format!("{gone}{HOSTED}"))?;
+    let commit = bench.commit(&[("kept.txt", "one\n")])?;
+    bench.push(&format!("macos/run-{}", &commit.as_str()[..12]))?;
+    let told = bench.clears(&Queue::new());
+    assert_eq!(bench.branches()?, "refs/heads/trunk");
+    let why = told.expect_err("one gives no answer").to_string();
+    assert!(why.contains("acme/gone"), "{why}");
+    Ok(())
+}
+
 impl Bench {
     /// Clears the branches of its GitHub that no run of `queue` holds, as the daemon does.
     fn clears(&self, queue: &Queue) -> Outcome {
@@ -563,7 +601,6 @@ impl Bench {
         let branches = Branches {
             leaves: lanes.leaving().ok_or("nothing leaves")?,
             github: &github,
-            clone: &self.folder().join("clone"),
             runner: &System::default(),
         };
         Ok(branches.clear(&queue.runs)?)

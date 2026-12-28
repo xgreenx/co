@@ -41,7 +41,6 @@ impl Starting<'_> {
             self.start(LeftBranches {
                 build: daemon.build.clone(),
                 runs: runs.clone(),
-                checkout: daemon.main.clone(),
                 runner: Arc::new(System::default()),
             })?;
             if let Some(heard) = hosted_heard {

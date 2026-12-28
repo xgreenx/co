@@ -29,6 +29,7 @@ use co_page::{
     history::HistoryRoute,
     look::LookRoute,
     merges::MergeTitlesRoute,
+    review::ReviewRoute,
     rows::RowsRoute,
     stream::{
         Held,
@@ -126,7 +127,7 @@ pub(crate) struct Question {
 }
 
 /// Every one a page may ask.
-pub(crate) const QUESTIONS: [Question; 11] = [
+pub(crate) const QUESTIONS: [Question; 12] = [
     Question::of::<RowsRoute>(Holds::Nothing, include_str!("../answers/page.rows.json")),
     Question::whole::<MergeTitlesRoute>(
         Holds::Nothing,
@@ -153,6 +154,10 @@ pub(crate) const QUESTIONS: [Question; 11] = [
     Question::whole::<LookRoute>(
         Holds::Nothing,
         include_str!("../answers/page.look.json"),
+    ),
+    Question::of::<ReviewRoute>(
+        Holds::Nothing,
+        include_str!("../answers/page.review.json"),
     ),
     Question {
         name: FollowRoute::NAME,

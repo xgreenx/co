@@ -5,8 +5,10 @@
 use std::{
     collections::BTreeSet,
     fmt,
-    io::Write,
-    path::Path,
+    io::{
+        self,
+        Write,
+    },
     process,
     sync::Arc,
     thread::{
@@ -259,45 +261,61 @@ pub struct Branches<'a> {
     pub leaves: &'a Leaves,
     /// Where the repositories are: [`GITHUB`](super::GITHUB).
     pub github: &'a str,
-    /// Any repository of git: a push needs one to start in.
-    pub clone: &'a Path,
     /// What runs git.
     pub runner: &'a dyn CommandRunner,
 }
 
+impl Git<'_> {
+    /// Deletes those of the repository at `address` that are named as `branch` names them and whose run in `runs` is over.
+    fn clear(&self, address: &str, branch: &RunBranch, runs: &Runs) -> Result<(), Stays> {
+        let told =
+            self.read(&["ls-remote", address, &format!("{}*", branch.begins())])?;
+        let mut stays = Ok(());
+        for line in told.lines() {
+            let Some((commit, name)) = line.split_once('\t') else {
+                continue;
+            };
+            // Somebody's own branch may begin alike.
+            let Some(commit) =
+                Some(Git::id(commit)?).filter(|commit| branch.of(commit) == name)
+            else {
+                continue;
+            };
+            let shut = |error: RunsError| Stays::Shut(error.to_string());
+            if let Some(id) = runs.pushed(&commit).map_err(shut)? {
+                match runs.one(id) {
+                    Ok(seen) if seen.state.open() => continue,
+                    Ok(_) | Err(RunsError::Unknown(_)) => {}
+                    Err(error) => return Err(shut(error)),
+                }
+            }
+            let lease = format!("--force-with-lease={name}:{commit}");
+            let gone = self.read(&["push", &lease, address, &format!(":{name}")]);
+            stays = stays.and(gone.map(drop));
+        }
+        stays
+    }
+}
+
 impl Branches<'_> {
-    /// Deletes each one whose run is over, or that no run of `runs` has: a run whose process died leaves its own.
+    /// Deletes each one whose run is over, or that no run of `runs` has: a run whose process died leaves its own. One that
+    /// can't be deleted keeps no other one, and a repository that gives no answer keeps those of no other; the first such error
+    /// is given at the end.
     pub fn clear(&self, runs: &Runs) -> Result<(), Stays> {
+        let unmade =
+            |error: io::Error| Stays::Shut(format!("no folder for a push: {error}"));
+        let folder = tempfile::tempdir().map_err(unmade)?;
+        // A push needs a repository to start in, and the hooks of a clone may refuse it.
         let git = Git {
-            clone: self.clone,
+            clone: folder.path(),
             runner: self.runner,
         };
+        git.read(&["init", "--quiet", "--bare", "--template=", "."])?;
+        let mut stays = Ok(());
         for (repo, branch) in self.leaves.branches() {
             let address = format!("{}/{repo}", self.github);
-            let told =
-                git.read(&["ls-remote", &address, &format!("{}*", branch.begins())])?;
-            for line in told.lines() {
-                let Some((commit, name)) = line.split_once('\t') else {
-                    continue;
-                };
-                // Somebody's own branch may begin alike.
-                let Some(commit) =
-                    Some(Git::id(commit)?).filter(|commit| branch.of(commit) == name)
-                else {
-                    continue;
-                };
-                let shut = |error: RunsError| Stays::Shut(error.to_string());
-                if let Some(id) = runs.pushed(&commit).map_err(shut)? {
-                    match runs.one(id) {
-                        Ok(seen) if seen.state.open() => continue,
-                        Ok(_) | Err(RunsError::Unknown(_)) => {}
-                        Err(error) => return Err(shut(error)),
-                    }
-                }
-                let lease = format!("--force-with-lease={name}:{commit}");
-                git.read(&["push", &lease, &address, &format!(":{name}")])?;
-            }
+            stays = stays.and(git.clear(&address, branch, runs));
         }
-        Ok(())
+        stays
     }
 }

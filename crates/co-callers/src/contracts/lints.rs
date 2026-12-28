@@ -61,11 +61,22 @@ pub(crate) struct Said {
 }
 
 impl Said {
-    /// Takes in what they say of another project.
+    /// Takes in what they say of other files, or of some that another compiler read too: the same is said once of a line.
     pub(crate) fn join(&mut self, more: Said) {
-        self.read.extend(more.read);
-        self.places.extend(more.places);
-        self.guards.extend(more.guards);
+        let Said {
+            read,
+            mut places,
+            mut guards,
+        } = more;
+        if !self.read.is_disjoint(&read) {
+            let of = |one: &Place| (one.file.clone(), one.line, one.lint.clone());
+            let told: HashSet<_> = self.places.iter().map(of).collect();
+            places.retain(|one| !told.contains(&of(one)));
+            guards.retain(|one| !self.guards.contains(one));
+        }
+        self.read.extend(read);
+        self.places.extend(places);
+        self.guards.extend(guards);
     }
 }
 
@@ -145,7 +156,11 @@ impl<'l, 't> Look<'l, 't> {
                 .map(|path| format!("{}{path}", project.folder))
                 .collect(),
             places: places.into_iter().flatten().collect(),
-            guards: Guard::all(project, units, &self.laid.code.limits)?,
+            // Forge tries them by the project's tests.
+            guards: match project.has_settings {
+                true => Guard::all(project, units, &self.laid.code.limits)?,
+                false => Vec::new(),
+            },
         })
     }
 

@@ -12,6 +12,7 @@ mod gripes;
 mod history;
 mod look;
 mod merges;
+mod review;
 mod roles;
 mod runs;
 mod stream;
@@ -137,6 +138,7 @@ use co_page::{
         Learned,
         LiveNotes,
     },
+    review::ReviewRoute,
     rows::{
         Rows,
         RowsRoute,
@@ -226,6 +228,7 @@ fn main() -> Outcome<ExitCode> {
         (DiskRoute::NAME, json(&disk)?),
         (DecisionsRoute::NAME, json(&decisions::sample()?)?),
         (LookRoute::NAME, json(&look::sample()?)?),
+        (ReviewRoute::NAME, json(&review::sample()?)?),
         (FollowRoute::NAME, json(&follow::sample()?)?),
         (StreamRoute::NAME, json(&changes)?),
         ("page.stream.by_topic", json(&changes)?),
