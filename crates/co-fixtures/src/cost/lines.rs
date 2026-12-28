@@ -489,6 +489,10 @@ const UNMEASURED: &[(&str, &str)] = &[
         "it reads one file, and what the hooks told the daemon",
     ),
     ("power", "it asks the machine for its battery"),
+    (
+        "recordings",
+        "it reads the queue and two folders for each repository in work, whatever tasks there are",
+    ),
     ("safeguards", "it reads transcripts"),
     (
         "slow-builds",
