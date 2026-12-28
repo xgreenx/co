@@ -14,7 +14,7 @@ use crate::{
 
 /// Whose every repository here is, as a login at GitHub would be: none there holds a dot, so no request, event or merge
 /// there is ever such a repository's.
-pub(super) const COMPUTER: &str = "this.computer";
+const COMPUTER: &str = "this.computer";
 
 /// A repository that no server holds: the company's own where the settings name none on GitHub, and each `[[repository]]`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -28,6 +28,15 @@ pub struct Place {
 }
 
 impl Place {
+    /// The name of the repository that stands in a folder called `folder`: `this.computer/my-shop` for `my shop`.
+    pub fn named(folder: &str) -> String {
+        let name = folder.chars().map(|c| match c {
+            c if c.is_ascii_alphanumeric() || "._-".contains(c) => c,
+            _ => '-',
+        });
+        format!("{COMPUTER}/{}", name.collect::<String>())
+    }
+
     /// Its checkout.
     pub fn folder(&self, home: &Home) -> PathBuf {
         home.path().join(&self.checkout)

@@ -313,7 +313,7 @@ impl NewArgs {
             Some(pin) => pin,
             None => company.head_pin(&head)?,
         };
-        let mut co = company.acting(store)?;
+        let mut co = company.opening(store)?;
         let handed = |id| HandedFile::of(&company.state_dir()?).read()?.chatted(id);
         let chatted = self.slack.map(handed).transpose()?;
         let new = NewTask {

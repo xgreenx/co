@@ -1,10 +1,17 @@
 //! `co init`: makes a company of an empty folder below the home folder. It makes the git repository, writes the sample
 //! company that this program carries with the owner's name and address, as git knows them, and the company's folders in
-//! place of the sample's, lays a copy of this program in `bin/` beside a link to the settings, and commits it all with the
-//! version that laid it.
+//! place of the sample's, lays a copy of this program in `bin/` beside a link to the settings, commits it all with the
+//! version that laid it, and opens the first task. Each `--project` names a repository of this computer that the company
+//! works on; in a company's folder it joins the settings there.
 
 use std::{
+    borrow::Cow,
     env,
+    fmt::{
+        self,
+        Display,
+        Formatter,
+    },
     fs::{
         self,
         Permissions,
@@ -31,9 +38,11 @@ use co_core::{
     CommandRunner as _,
     Env,
     Home,
+    Replace as _,
     RunError,
     System,
     company::{
+        Place,
         Settings,
         SettingsError,
     },
@@ -48,6 +57,13 @@ include!(concat!(env!("OUT_DIR"), "/sample.rs"));
 const SETTINGS: &str = "build/company.toml";
 /// The company's program, which the sample's `.gitignore` leaves out of git, and the link to its settings beside it.
 const PROGRAM: &str = "bin/co-current";
+/// The launcher of the company's program.
+const LAUNCHER: &str = "bin/co";
+/// The first task's title, and what it is for.
+const FIRST: [&str; 2] = [
+    "The first change",
+    "A reviewed change is on the main branch.",
+];
 /// The same settings, as the program's link names them.
 const LINKED: &str = "../build/company.toml";
 /// The line that keeps the sample's settings from serving; the lines above it speak of the placeholders.
@@ -66,10 +82,17 @@ const ACCOUNTS: [&str; 2] = ["accounts = [\"your-login\"]\n", "accounts = []\n"]
 const ADDRESS: &str = "your-login@users.noreply.github.com";
 /// How long one git of `co init` may run.
 const GIT: Duration = Duration::from_secs(30);
+/// How long the company's program may take to open the first task.
+const OPENS: Duration = Duration::from_secs(60);
 
 /// `co init`.
 #[derive(Debug, Args)]
-pub struct InitArgs {}
+pub struct InitArgs {
+    /// A git repository on this computer that the company works on, once for each: its reviewed changes go into the
+    /// branch that it stands on now. In a company's folder it joins the settings there
+    #[arg(long = "project", value_name = "folder")]
+    pub projects: Vec<PathBuf>,
+}
 
 /// Why `co init` made no company.
 #[derive(Debug, Error)]
@@ -93,6 +116,65 @@ pub enum InitError {
     /// The folder holds files already.
     #[error("{} is not empty: run `co init` in an empty folder", .0.display())]
     NotEmpty(PathBuf),
+    /// The folder is a project of its own: the company's folder is another one.
+    #[error(
+        "{} holds a project: the company gets a folder of its own. In an empty one: `co init --project {}`",
+        .0.display(), quoted(.0)
+    )]
+    IsProject(PathBuf),
+    /// A project's folder can't be found.
+    #[error("the project {} is unknown: {source}", .folder.display())]
+    NoFolder {
+        /// The folder, as named.
+        folder: PathBuf,
+        /// Why.
+        source: io::Error,
+    },
+    /// A project's folder is not below the home folder, where the settings name it.
+    #[error("the project {} is not below the home folder {}: move it there", .folder.display(), .home.display())]
+    ProjectOutsideHome {
+        /// The folder.
+        folder: PathBuf,
+        /// The home folder.
+        home: PathBuf,
+    },
+    /// A project's folder is no git repository with a commit.
+    #[error("the project {} is no git repository with a commit: {source}", .folder.display())]
+    NoRepository {
+        /// The folder.
+        folder: PathBuf,
+        /// What git said.
+        source: Box<InitError>,
+    },
+    /// A project's checkout stands on a commit and on no branch.
+    #[error("the project {} stands on no branch: `git switch <its main branch>` there first", .0.display())]
+    NoBranch(PathBuf),
+    /// The company's folder and a project's lie in one another.
+    #[error("{} and the project {} lie in one another: give the company a folder beside it", .company.display(), .project.display())]
+    Within {
+        /// The company's folder.
+        company: PathBuf,
+        /// The project's.
+        project: PathBuf,
+    },
+    /// The company's settings can't be read.
+    #[error("{} can't be read: {source}", .file.display())]
+    Read {
+        /// The file.
+        file: PathBuf,
+        /// Why.
+        source: io::Error,
+    },
+    /// The company stands, and its program opened no first task.
+    #[error("the company stands in {}, but its first task did not open: {source}\nOnce that is mended, there: {command}", .folder.display())]
+    NoTask {
+        /// The company's folder.
+        folder: PathBuf,
+        /// The command that opens it.
+        command: String,
+        /// Why.
+        source: RunError,
+    },
     /// git names no value for a setting the company needs.
     #[error(
         "git names no {key}: `git config --global {key} \"<{what}>\"`, then `co init` again"
@@ -178,6 +260,97 @@ impl Owner {
     }
 }
 
+/// `path` as a shell takes it for one word.
+fn quoted(path: &Path) -> String {
+    let path = path.to_string_lossy();
+    shlex::try_quote(&path).map_or_else(|_| path.to_string(), Cow::into_owned)
+}
+
+/// A project of this computer that the company works on, a `[[repository]]` of its settings.
+struct Project {
+    folder: PathBuf,
+    /// Its name for good, `this.computer/<folder>`.
+    repository: String,
+    /// Its folder below the home folder.
+    checkout: String,
+    /// The branch that it stands on.
+    main: String,
+}
+
+impl Project {
+    /// The git repository that holds `named`, below `home`.
+    fn at(named: &Path, home: &Path) -> Result<Project, InitError> {
+        let named = fs::canonicalize(named).map_err(|source| InitError::NoFolder {
+            folder: named.to_owned(),
+            source,
+        })?;
+        let inside = Folder(named);
+        let none = |source| InitError::NoRepository {
+            folder: inside.0.clone(),
+            source: Box::new(source),
+        };
+        let top = inside
+            .git(&["rev-parse", "--show-toplevel"])
+            .map_err(none)?;
+        inside
+            .git(&["rev-parse", "--verify", "HEAD^{commit}"])
+            .map_err(none)?;
+        let main = inside
+            .git(&["symbolic-ref", "--quiet", "--short", "HEAD"])
+            .map_err(|_| InitError::NoBranch(inside.0.clone()))?;
+        let folder = PathBuf::from(top);
+        let checkout = match folder.strip_prefix(home) {
+            Ok(checkout) if !checkout.as_os_str().is_empty() => {
+                checkout.to_string_lossy().into_owned()
+            }
+            _ => {
+                return Err(InitError::ProjectOutsideHome {
+                    folder,
+                    home: home.to_owned(),
+                });
+            }
+        };
+        let name = folder.file_name().unwrap_or_default().to_string_lossy();
+        Ok(Project {
+            repository: Place::named(&name),
+            folder,
+            checkout,
+            main,
+        })
+    }
+
+    /// Its row of the settings.
+    fn row(&self) -> String {
+        let text = |value: &str| toml::Value::String(value.to_owned()).to_string();
+        format!(
+            "\n[[repository]]\nname = {}\ncheckout = {}\nmain = {}\n",
+            text(&self.repository),
+            text(&self.checkout),
+            text(&self.main)
+        )
+    }
+
+    /// `settings` with a row for each of `projects`, once they read as a company's.
+    fn join(projects: &[Project], settings: String) -> Result<String, InitError> {
+        let rows = projects.iter().map(Project::row);
+        let joined = [settings].into_iter().chain(rows).collect::<String>();
+        Settings::read(Path::new(SETTINGS), &joined)?;
+        Ok(joined)
+    }
+}
+
+impl Display for Project {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} is {}: its reviewed changes go into `{}`.",
+            self.repository,
+            self.folder.display(),
+            self.main
+        )
+    }
+}
+
 /// The company's folder and git in it.
 struct Folder(PathBuf);
 
@@ -234,6 +407,23 @@ impl Folder {
         }
     }
 
+    /// Has the company's own program open its first task by the words `typed`: this one serves no company.
+    fn first_task(&self, typed: &[&str]) -> Result<(), InitError> {
+        let words = typed.iter().map(|word| (*word).to_owned());
+        let command = Command::new(words, OPENS)
+            .cwd(&self.0)
+            .env(Env::current().for_repo());
+        let done = System::default().run(&command);
+        done.and_then(|done| done.checked())
+            .map(drop)
+            .map_err(|source| InitError::NoTask {
+                folder: self.0.clone(),
+                command: shlex::try_join(typed.iter().copied())
+                    .unwrap_or_else(|_| typed.join(" ")),
+                source,
+            })
+    }
+
     /// Writes `text` at `path` below the folder, a program where it `runs`.
     fn write(&self, path: &Path, text: &[u8], runs: bool) -> Result<(), InitError> {
         let file = self.0.join(path);
@@ -251,7 +441,7 @@ impl InitArgs {
     /// Makes the company, and says what comes next; 1 with `co: <why>` where it made none.
     pub fn run(&self) -> ExitCode {
         // Standard output or error may be closed; the exit code still tells.
-        match InitArgs::make() {
+        match self.make() {
             Ok(said) => {
                 writeln!(io::stdout(), "{said}").ok();
                 ExitCode::SUCCESS
@@ -263,8 +453,8 @@ impl InitArgs {
         }
     }
 
-    /// Makes the company in the current folder: what it says once it is made.
-    fn make() -> Result<String, InitError> {
+    /// Makes the company in the current folder, or gives the one there its projects: what it says once that is done.
+    fn make(&self) -> Result<String, InitError> {
         let unknown = |what| move |source| InitError::Unknown { what, source };
         let folder = env::current_dir()
             .and_then(fs::canonicalize)
@@ -279,12 +469,29 @@ impl InitArgs {
             }
             _ => return Err(InitError::OutsideHome { folder, home }),
         };
+        let projects = self.projects.iter().map(|named| Project::at(named, &home));
+        let projects = projects.collect::<Result<Vec<_>, _>>()?;
+        if let Some(project) = projects.iter().find(|project| {
+            folder.starts_with(&project.folder) || project.folder.starts_with(&folder)
+        }) {
+            return Err(InitError::Within {
+                company: folder,
+                project: project.folder.clone(),
+            });
+        }
         let empty = fs::read_dir(&folder)
             .map_err(unknown("the current folder"))?
             .next()
             .is_none();
         if !empty {
-            return Err(InitError::NotEmpty(folder));
+            let company = folder.join(SETTINGS).is_file();
+            return match (company, projects.is_empty()) {
+                (true, false) => InitArgs::add(&projects, &folder),
+                (false, _) if Project::at(&folder, &home).is_ok() => {
+                    Err(InitError::IsProject(folder))
+                }
+                _ => Err(InitError::NotEmpty(folder)),
+            };
         }
         let name = folder
             .file_name()
@@ -302,7 +509,7 @@ impl InitArgs {
             .iter()
             .find(|(path, ..)| *path == SETTINGS)
             .ok_or(InitError::NoSample)?;
-        let settings = owner.settings(sample.1)?;
+        let settings = Project::join(&projects, owner.settings(sample.1)?)?;
         // The first task's repository is the company's own, as co reads it from these settings.
         let repository = Settings::read(Path::new(SETTINGS), &settings)?.repository;
         company.git(&["init", "--quiet", "--initial-branch=main"])?;
@@ -330,12 +537,39 @@ impl InitArgs {
             "--message",
             &laid,
         ])?;
+        let [title, goal] = FIRST;
+        let mut first = vec![LAUNCHER, "task", "new", title, "--goal", goal];
+        let repositories = projects.iter().map(|project| &project.repository);
+        for repository in [&repository].into_iter().chain(repositories) {
+            first.extend(["--repo", repository]);
+        }
+        company.first_task(&first)?;
+        let said = projects.iter().map(|project| format!("{project}\n"));
         Ok(format!(
-            "A company stands in {}: its settings and tables in build/, its program in bin/.\n\
-             Next, in this folder: `bin/co daemon` in a terminal of its own, then its first task, typed in a Claude Code\n\
-             session there:\n\
-             bin/co task new \"<title>\" --repo {repository} --goal \"<what it is for>\"",
-            company.0.display()
+            "A company stands in {}: its settings and tables in build/, its program in bin/. T-0001 is its first task.\n\
+             {}\
+             Next, in this folder: `bin/co daemon` in a terminal of its own, then a Claude Code session there. The first\n\
+             session that opens a task manages the company.",
+            company.0.display(),
+            said.collect::<String>()
+        ))
+    }
+
+    /// Gives the company in `folder` its `projects`.
+    fn add(projects: &[Project], folder: &Path) -> Result<String, InitError> {
+        let file = folder.join(SETTINGS);
+        let settings = fs::read_to_string(&file).map_err(|source| InitError::Read {
+            file: file.clone(),
+            source,
+        })?;
+        let settings = Project::join(projects, settings)?;
+        file.replace_with(settings.as_bytes())
+            .and_then(|()| fs::set_permissions(&file, Permissions::from_mode(0o644)))
+            .map_err(|source| InitError::Write { file, source })?;
+        let said = projects.iter().map(|project| format!("{project}\n"));
+        Ok(format!(
+            "{}{SETTINGS} names them now: commit it. A daemon that runs reads it once it is started again.",
+            said.collect::<String>()
         ))
     }
 }

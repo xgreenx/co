@@ -53,6 +53,7 @@ use co_core::{
     TaskId,
     Titled,
     Unassigned,
+    WATCHER,
     company::OWNER,
 };
 use co_github::{
@@ -1366,7 +1367,18 @@ impl Company<'_> {
             .tasks
             .iter()
             .any(|task| task.open() && self.role(task, &staff) == Some(MANAGER));
-        if !empty && !manages {
+        // The first task may stand without a manager: the first session that opens another one manages both, unless the
+        // staff has a manager already.
+        let managers = |task: &Task| task.members.values().any(|role| role == MANAGER);
+        let standing = staff
+            .members()
+            .iter()
+            .any(|member| member.role == MANAGER && member.session != self.session.id);
+        let unmanaged = listing.broken.is_empty()
+            && !listing.tasks.iter().any(|task| managers(task))
+            && !standing
+            && self.session.id != WATCHER;
+        if !empty && !manages && !unmanaged {
             return Err(Refusal::new(format!(
                 "only the {} opens a task: this session manages no open task.",
                 called(MANAGER)
@@ -1397,6 +1409,18 @@ impl Company<'_> {
                      the chat's message, or say what differs: {again}"
                 ))
                 .into());
+            }
+        }
+        if unmanaged {
+            for task in listing.tasks.iter().filter(|task| task.open()) {
+                let manager = Assigned {
+                    role: MANAGER.to_owned(),
+                    member: self.session.id.clone(),
+                    name: MANAGER.to_owned(),
+                    repo: None,
+                    reviews: String::new(),
+                };
+                self.append(write, &task.id, manager.into(), None)?;
             }
         }
         let build = self.build;
