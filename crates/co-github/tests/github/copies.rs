@@ -1127,6 +1127,60 @@ fn a_new_start_compares_nothing_again() {
     assert!(programs > 1, "git shows the commits");
 }
 
+/// Compares made at once in a copy that keeps none of this git are all kept, and those of something else go. Each round is
+/// a start of its own, and the many files of the others keep their folder going while the rest come. Break: remove the
+/// folder of them all before the own one is made.
+#[test]
+fn compares_made_at_once_at_a_first_start_are_all_kept() {
+    const AT_ONCE: usize = 8;
+    const ROUNDS: usize = 5;
+    let shelf = Shelf::open();
+    let [base, ..] = shelf.two_changes();
+    let heads: Vec<Sha> = (0..AT_ONCE)
+        .map(|n| {
+            shelf.write("b.txt", numbered("more", n + 1));
+            shelf.commit("more")
+        })
+        .collect();
+    let name = repo(REPO);
+    for head in &heads {
+        let held = shelf.copies().holds(&name, head, &base);
+        assert!(held.expect("git tells it"));
+    }
+    let told = shelf.copy().join("told");
+    let mut wanted: Vec<String> = heads
+        .iter()
+        .map(|head| format!("{base}-{head}.json"))
+        .collect();
+    wanted.sort();
+    for round in 0..ROUNDS {
+        fs::remove_dir_all(&told).if_there().expect("it goes");
+        let others = told.join("others");
+        fs::create_dir_all(&others).expect("a folder");
+        for n in 0..500 {
+            fs::write(others.join(n.to_string()), "").expect("a file");
+        }
+        let copies = shelf.copies();
+        let together = Barrier::new(AT_ONCE);
+        thread::scope(|threads| {
+            for head in &heads {
+                threads.spawn(|| {
+                    together.wait();
+                    let compared = copies.compared(&name, (&base, head));
+                    compared.expect("git tells it");
+                });
+            }
+        });
+        let mut kept: Vec<String> = shelf
+            .filed()
+            .iter()
+            .map(|file| file.file_name().expect("a name").to_string_lossy().into())
+            .collect();
+        kept.sort();
+        assert_eq!(kept, wanted, "round {round}");
+    }
+}
+
 /// A kept compare counts for the git and the pair it was made of alone, and only where it reads. Breaks: leave git's
 /// version out of the folder's name; leave the folders of others there; take a file that is cut for an answer; or don't
 /// compare the pair in it with the one asked for.
