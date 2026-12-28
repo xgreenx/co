@@ -1165,7 +1165,9 @@ fn a_joint_request_keeps_each_member_s_row_whoever_links_it() -> Outcome {
     assert_eq!(links("developer", OTHER, "A")?, ["A"], "C was a wrong link");
 
     let joint = pull(URL);
-    let rows = desk.co("team-lead").rows_to_join(&joint, &[])?;
+    let rows =
+        desk.co("team-lead")
+            .rows_to_join(&joint, &[], JoinInto::Open { at: None })?;
     let rows: Vec<JoinedRows> = rows.into_iter().collect();
     desk.co("team-lead")
         .rows_go_along(&rows, (&joint, PrState::Open))?;
