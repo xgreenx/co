@@ -348,7 +348,8 @@ impl Page {
             CameTo::GoesOn
         );
         assert_eq!(self.looks.begin().expect("an answer"), None);
-        // The look, what is taken, and the look after it each ask who uses what.
+        // The look, what is taken, and the look after it each ask who uses what. Where nothing is taken, one answer is
+        // left over, so that a later look of this page waits for none.
         for _ in 0..3 {
             self.go.send(()).expect("a machine");
         }
@@ -387,12 +388,13 @@ fn what_is_new_closed_or_the_owners_to_press_stays_without_a_press() {
     assert_eq!(closed.freed(), CameTo::Nothing);
     assert!(closed.has_package());
 
-    let pressed =
+    let by_press =
         BY_ITSELF.replace("path = \"cache\"", "path = \"cache\"\nby_press = true");
-    let pressed = Page::itself(&pressed, LATER);
+    let pressed = Page::itself(&by_press, LATER);
     assert_eq!(pressed.freed(), CameTo::Nothing);
     assert!(pressed.has_package());
-    assert_eq!(pressed.looked().kinds[1].things, 1);
+    let shown = Page::itself(&by_press, LATER).looked();
+    assert_eq!(shown.kinds[1].things, 1);
 }
 
 /// Breaks: go by the working tree's word alone; or by a stop's time, as after a press.
