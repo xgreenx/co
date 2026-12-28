@@ -450,6 +450,18 @@ test('the settings at the top say nothing of a package with its own', () => {
   assert.deepEqual(depart('main.ts', outside), [])
 })
 
+// Break: leave the source of an own package unknown where the settings at the top alone name it.
+test('an own package is known by the settings at the top', () => {
+  const files = {
+    'tsconfig.json': '{ "compilerOptions": { "paths": { "@rail/low": ["./low/main.ts"] } } }',
+    'low/package.json': '{ "name": "@rail/low", "exports": "./dist/dev/index.js" }',
+    'low/main.ts': 'export const depart = 1\n',
+    'shown/tsconfig.json': '{}',
+    'shown/a.ts': "import { depart } from '@rail/low'\ndepart\n",
+  }
+  assert.deepEqual(depart('shown/a.ts', files), ['low/`main.ts`/depart.'])
+})
+
 // Break: take the library that the settings at the top name for that of every package.
 test('a request is known whatever library the settings name', () => {
   const files = { 'tsconfig.json': '{ "compilerOptions": { "lib": ["ES2022"] } }', 'web/a.ts': 'export const all = async (ids: string[]) => {\n  for (const id of ids) await fetch(id)\n}\n' }

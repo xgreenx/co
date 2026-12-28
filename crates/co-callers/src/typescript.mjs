@@ -105,6 +105,11 @@ const settingsAt = (name) => {
     return [at, `${at}.json`].find((one) => paths.has(one))
   }
 }
+/** The package of `text`, what an import names: `@a/b` of `@a/b/c`. `name` is what is taken out of it. None where no string stands
+ * there, as in a template. */
+const packageAt = (text, name) => text && ({ module: text.split('/').slice(0, text.startsWith('@') ? 2 : 1).join('/'), name })
+/** The names of the project's own packages. */
+const ownPackages = new Set([...manifests.values()].map(({ name }) => name))
 const settings = new Map()
 /** What the settings in `file` say: their options, what they lack, the files that they hold, and the settings that they refer to. */
 const settingsOf = (file) => {
@@ -178,7 +183,9 @@ const resolutions = () => {
     const all = settingsFor(file)
     for (const { text: moduleName } of program.getSourceFile(whole(file))?.imports ?? []) {
       const key = JSON.stringify([folder, moduleName])
-      for (const one of all) {
+      // An own package is the same one everywhere, and often the settings at the top alone name its source.
+      const atTop = paths.has('tsconfig.json') && ownPackages.has(packageAt(moduleName, '')?.module) ? ['tsconfig.json'] : []
+      for (const one of [...all, ...atTop]) {
         const question = JSON.stringify([one, key])
         if (out.has(key)) break
         if (asked.has(question)) continue
@@ -586,11 +593,8 @@ const needed = new Set(
     ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'].flatMap((field) => (says[field] && typeof says[field] === 'object' ? Object.keys(says[field]) : [])),
   ),
 )
-for (const { name } of manifests.values()) needed.delete(name)
+for (const name of ownPackages) needed.delete(name)
 
-/** The package of `text`, what an import names: `@a/b` of `@a/b/c`. `name` is what is taken out of it. None where no string stands
- * there, as in a template. */
-const packageAt = (text, name) => text && ({ module: text.split('/').slice(0, text.startsWith('@') ? 2 : 1).join('/'), name })
 /** The text of an import that stands as a call: `import('a')` or `require('a')`. */
 const loadedBy = (node) => {
   if (!ast.isCallExpression(node) || !(node.expression.kind === SyntaxKind.ImportKeyword || (ast.isIdentifier(node.expression) && node.expression.text === 'require'))) return undefined
