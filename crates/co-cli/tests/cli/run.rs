@@ -878,10 +878,10 @@ fn a_run_of_a_commit_takes_nothing_from_the_folder_it_is_added_in() {
 }
 
 /// Breaks: run it over the copy of the lane's other runs; leave what lies in its own copy before it, or after it; or let the
-/// compiler's cache answer it.
+/// compiler's cache or the packages that others unpacked answer it.
 #[test]
 fn a_run_of_a_commit_meets_nothing_that_another_run_left() {
-    let script = "echo \"$(cat read.rs), $(ls ../../../target 2>/dev/null || true), ${RUSTC_WRAPPER-any}\" >> \"$HOME/journal\"\n\
+    let script = "echo \"$(cat read.rs), $(ls ../../../target 2>/dev/null || true), ${RUSTC_WRAPPER-any}, ${CARGO_HOME-any}\" >> \"$HOME/journal\"\n\
                   git update-index --skip-worktree read.rs\necho changed > read.rs\n\
                   mkdir -p ../../../target\necho left > ../../../target/left";
     let (_company, case) = Case::copied(script);
@@ -906,7 +906,8 @@ fn a_run_of_a_commit_meets_nothing_that_another_run_left() {
     case.ended(3);
     let journal = case.journal();
     let runs: Vec<&str> = journal.lines().skip(1).collect();
-    assert_eq!(runs, ["as it was read, , "; 2], "{journal}");
+    let line = format!("as it was read, , , {}", own.join("cargo").display());
+    assert_eq!(runs, [&line; 2], "{journal}");
 }
 
 /// Breaks: borrow the objects of the clone, by which a file under the id of another is laid as it stands; or let git

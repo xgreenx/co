@@ -55,6 +55,8 @@ const NICE: u8 = 5;
 const NICE_BESIDE: u8 = 15;
 /// What cargo starts in the compiler's place: empty, it starts the compiler itself, whatever its settings name.
 const WRAPPER: &str = "RUSTC_WRAPPER";
+/// Where cargo keeps the packages that it fetched.
+const CARGO: &str = "CARGO_HOME";
 /// What the caller may have set for cargo that a copy's own settings say. A name of each kind stands with its `_`.
 const CALLERS: &[&str] = &[
     "CARGO_TARGET_DIR",
@@ -208,8 +210,11 @@ impl Copy {
             command.env("RUST_TEST_THREADS", jobs.to_string());
         }
         if self.commit.is_some() {
-            // The compiler's cache holds what other runs built.
-            command.env(WRAPPER, "");
+            // The compiler's cache holds what other runs built, and cargo's folder the sources that they unpacked, which
+            // cargo compiles without another look at their checksums.
+            command
+                .env(WRAPPER, "")
+                .env(CARGO, self.place.join("cargo"));
         }
         command.current_dir(self.files.join(&what.folder));
         Ok(command)
