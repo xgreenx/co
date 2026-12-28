@@ -49,6 +49,8 @@ case "$*" in
     echo "$3 $(grep -c rule src/rules.rs) $(ls src | tr '\n' ' ')" >> "$SAW"
     echo 'trials: 9'
     echo '2 fell a_made_up_line'
+    echo 'trials: 9' >&2
+    echo '2 fell a_made_up_line' >&2
     for rule in one two; do
       if ! grep -q "rule $rule" src/rules.rs; then
         echo "        FAIL [   0.004s] (1/2) tool tests::$rule"
@@ -112,9 +114,10 @@ impl Bench {
         programs.join("cargo").script(CARGO)?;
         programs.join("timeout").script(TIMEOUT)?;
         let saw = folder.path().join("saw");
-        let (program, words) = job.command.split_first().ok_or("no command")?;
-        let done = Command::new(program)
-            .args(words)
+        // The log of a run holds both outputs.
+        let done = Command::new("sh")
+            .args(["-c", "exec \"$@\" 2>&1", "sh"])
+            .args(&job.command)
             .current_dir(&there)
             .env("PATH", format!("{}:/usr/bin:/bin", programs.display()))
             .env("SAW", &saw)
@@ -202,7 +205,7 @@ fn what_the_first_job_leaves_goes_on_in_the_next() -> Outcome {
         ("one", &[("src/rules.rs", "rule two\n")]),
         ("two", &[("src/rules.rs", "rule one\n")]),
     ])?;
-    let (code, log, _) = bench.did(&what, "1500")?;
+    let (code, log, _) = bench.did(&what, "1400")?;
     assert_eq!(code, 0, "{log}");
     let (lines, hold) = told(&what, &log)?;
     assert_eq!(

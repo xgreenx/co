@@ -15,7 +15,7 @@ mv "$root/.co-trials" "$laid/trials" || exit
 laid=$laid/trials
 if [ "$first" = first ]; then
   # No line of a test reads as an answer.
-  "${before[@]}" "$(cat "$laid/tests")" "${after[@]}" | sed 's/^trials: / &/' || exit
+  "${before[@]}" "$(cat "$laid/tests")" "${after[@]}" 2>&1 | sed 's/^trials: / &/' || exit
 fi
 echo "trials: $many"
 limit=()
@@ -23,8 +23,9 @@ limit=()
 command -v timeout > /dev/null && limit=(timeout 300)
 patched() { git -C "$root" apply --whitespace=nowarn "$@"; }
 for ((n = 1; n <= many; n++)); do
-  # The machine ends the job after half an hour, what came before this script included, and with it what is told here.
-  ((SECONDS < 1500)) || break
+  # The machine ends the job after half an hour, and with it what is told here. A trial has five minutes of that, and what
+  # came before this script the rest.
+  ((SECONDS < 1400)) || break
   if ! patched "$laid/$n.patch"; then
     echo "$n unsure its patch does not apply there"
     continue
