@@ -167,8 +167,15 @@ impl Step {
     /// What is said of a fetch that failed over code of others since their `Cargo.lock` lacks what a `Cargo.toml` asks for.
     pub(crate) const BEHIND: &str = "error: its Cargo.lock is behind its Cargo.toml";
 
-    /// What is said of one that `told` this as it failed over code of others, in the form in which cargo tells an error. Their code writes what
-    /// cargo says, so none of that is told.
+    /// The mark of the compiler's error where a stable one meets what only a nightly takes.
+    pub(crate) const REFUSES_UNSTABLE: &str = "error[E0554]";
+
+    /// What is said of code of others that uses what a stable compiler refuses.
+    pub(crate) const UNSTABLE: &str =
+        "error: the code asks for a nightly Rust, and does not compile here";
+
+    /// What is said of a step that `told` this as it failed over code of others, in the form in which cargo tells an error.
+    /// Their code writes what cargo says, so none of that is told.
     fn failed(self, told: &[u8]) -> &'static str {
         match self {
             Step::Fetch
@@ -178,6 +185,11 @@ impl Step {
             }
             Step::Fetch | Step::Lock => {
                 "error: a package of it is not to be had: only what everybody may fetch by https is"
+            }
+            Step::Compile
+                if String::from_utf8_lossy(told).contains(Step::REFUSES_UNSTABLE) =>
+            {
+                Step::UNSTABLE
             }
             Step::Compile => "error: the code does not compile here, without a network",
         }

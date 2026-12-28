@@ -82,6 +82,9 @@ const TARGETS: [&str; 2] = ["--bins", "--tests"];
 /// The same of a library. Cargo refuses it where no package has one.
 const LIBRARY: &str = "--lib";
 
+/// The variable by which a stable compiler takes what is meant for a nightly one, and cargo too.
+const UNSTABLE: &str = "RUSTC_BOOTSTRAP";
+
 /// The variable by which cargo starts a program in the place of the compiler.
 const WRAPPER: &str = "RUSTC_WORKSPACE_WRAPPER";
 
@@ -623,11 +626,30 @@ impl Build<'_> {
     }
 
     /// Compiles the workspace of `folder` too; nothing where it is one of those done. Where the commit holds no `Cargo.lock`
-    /// of it, it is not `locked`: cargo then writes one to our checkout alone.
+    /// of it, it is not `locked`: cargo then writes one to our checkout alone. One that asks for a nightly is compiled as by
+    /// one, with the same compiler.
     fn compile(
         &self,
         folder: &str,
         locked: bool,
+        so_far: &mut SoFar,
+        runner: &dyn CommandRunner,
+    ) -> Result<(), CompileError> {
+        match self.compile_as(false, (folder, locked), so_far, runner) {
+            Err(CompileError::Run(refused) | CompileError::Theirs(refused))
+                if refused.asks_for_nightly() =>
+            {
+                self.compile_as(true, (folder, locked), so_far, runner)
+            }
+            compiled => compiled,
+        }
+    }
+
+    /// The same as by a `nightly`, or by a stable compiler; that one fails at the first sign that the code asks for the other.
+    fn compile_as(
+        &self,
+        nightly: bool,
+        (folder, locked): (&str, bool),
         so_far: &mut SoFar,
         runner: &dyn CommandRunner,
     ) -> Result<(), CompileError> {
@@ -640,7 +662,10 @@ impl Build<'_> {
         let runner = compiles
             .as_ref()
             .map_or(outer, |steps| steps as &dyn CommandRunner);
-        let env = self.env(fenced.as_ref(), outer)?;
+        let mut env = self.env(fenced.as_ref(), outer)?;
+        if nightly {
+            env.0.insert(UNSTABLE.into(), "1".into());
+        }
         let theirs = |error| match error {
             CompileError::Run(refused) if self.whose.is_others() => {
                 CompileError::Theirs(refused)
@@ -705,6 +730,9 @@ impl Build<'_> {
             .filter_map(|line| serde_json::from_str(line).ok())
             .collect();
         if let Err(refused) = done.checked() {
+            if !nightly && refused.asks_for_nightly() {
+                return Err(theirs(refused.into()));
+            }
             let made = messages.iter().filter_map(Message::made).collect();
             if !workspace.tell_missing(&made, &refused, &mut so_far.compiled) {
                 return Err(theirs(refused.into()));
@@ -934,6 +962,9 @@ trait FirstError {
 
     /// Whether that error has a place in the code.
     fn names_a_place(&self) -> bool;
+
+    /// Whether one of its errors is that a stable compiler refuses what a nightly takes.
+    fn asks_for_nightly(&self) -> bool;
 }
 
 impl FirstError for RunError {
@@ -970,6 +1001,20 @@ impl FirstError for RunError {
 
     fn names_a_place(&self) -> bool {
         matches!(self, RunError::Failed { stderr, .. } if stderr.place().is_some())
+    }
+
+    fn asks_for_nightly(&self) -> bool {
+        const SIGNS: [&str; 4] = [
+            Step::REFUSES_UNSTABLE,
+            Step::UNSTABLE,
+            // Cargo's own words of a manifest, and of an option.
+            "requires a nightly version of Cargo",
+            "only accepted on the nightly channel",
+        ];
+        let RunError::Failed { stderr, .. } = self else {
+            return false;
+        };
+        SIGNS.iter().any(|sign| stderr.contains(sign))
     }
 }
 

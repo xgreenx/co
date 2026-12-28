@@ -1900,6 +1900,23 @@ fn code_without_a_workspace_is_told_so() -> Outcome {
     why("holds no code that can be read here")
 }
 
+/// Break: read nothing of a project that a nightly compiler builds.
+#[test]
+fn code_for_a_nightly_is_read() -> Outcome {
+    let program = Program::new()?;
+    program.write(
+        "lend/src/lib.rs",
+        "#![feature(never_type)]\n\npub fn ends() -> ! {\n    loop {}\n}\n",
+    )?;
+    program.write("shop/src/lib.rs", "pub fn opens() {}\n")?;
+    program.write("shop/src/main.rs", "fn main() {\n    lend::ends()\n}\n")?;
+    program.write("shop/tests/plain.rs", "")?;
+    let index = String::from_utf8(program.indexed()?.written()?)?;
+    assert!(index.contains(r#""name":"ends""#), "{index}");
+    assert!(!index.contains("not read"), "{index}");
+    Ok(())
+}
+
 /// A program whose only crate does not compile.
 const BROKEN: [(&str, &str); 2] = [
     (
