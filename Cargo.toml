@@ -28,6 +28,7 @@ co-memory = { path = "crates/co-memory" }
 co-messages = { path = "crates/co-messages" }
 co-page = { path = "crates/co-page" }
 co-reader = { path = "crates/co-reader" }
+co-recorder = { path = "crates/co-recorder" }
 co-research = { path = "crates/co-research" }
 co-review = { path = "crates/co-review" }
 co-roles = { path = "crates/co-roles" }
@@ -65,10 +66,12 @@ kqueue = "1.2.1"
 libc = "0.2.191"
 lru = "0.18.5"
 memchr = "2.8.4"
+md-5 = "0.11.0"
 memmap2 = "0.9.12"
 # nix: the user database (`user`), the process at the other end of a daemon connection (`socket`), and a socket's
 # close-on-exec flag where `socket()` cannot set it (`fs`), and a signal to a process group (`signal`).
 nix = { version = "0.32.0", features = ["event", "fs", "signal", "socket", "user"] }
+object = { version = "0.41.1", default-features = false, features = ["elf", "read_core", "std"] }
 p256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "pkcs8"] }
 percent-encoding = "2.3.2"
 # rand: a seeded generator for tests. Its default features turn on `getrandom`'s for the whole workspace, and then
