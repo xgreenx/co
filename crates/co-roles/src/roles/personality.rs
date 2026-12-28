@@ -935,7 +935,7 @@ impl Personality {
 
     /// Whether the export is a folder stamped with this version. Many commits hold the repository's own texts of one name,
     /// and any of them may stand there.
-    fn in_sync(&self) -> Result<bool, PersonalityError> {
+    pub(crate) fn in_sync(&self) -> Result<bool, PersonalityError> {
         if fs::symlink_metadata(&self.export).is_ok_and(|meta| meta.is_symlink()) {
             return Ok(false);
         }
@@ -945,6 +945,17 @@ impl Personality {
         }
         let stamp = self.stamp()?;
         Ok(fs::read_to_string(self.export.join(STAMP)).is_ok_and(|have| have == stamp))
+    }
+
+    /// Brings the commit into the machine's cache, so that each of its files reads without an export.
+    pub fn fetch(&self) -> Result<(), PersonalityError> {
+        if self.texts.pin.is_none() || self.has_commit() {
+            return Ok(());
+        }
+        let lock = self.checkout.lock()?;
+        let fetched = self.fetch_locked();
+        drop(lock);
+        fetched.map(|_| ())
     }
 
     /// Writes the export once: one stamped with the pin is left as it is, with no git run; true when it wrote one.

@@ -42,6 +42,11 @@ use super::{
         PinStates,
         TaskPin,
     },
+    serve::{
+        Pass,
+        Roles,
+        Served,
+    },
     work::{
         Folders,
         WorkError,
@@ -177,16 +182,81 @@ impl Members<'_> {
         Ok(found.map(|(member, _)| directory.label(member).to_owned()))
     }
 
-    /// Removes `name`'s work folder of `folders` and drops the pins `task` kept in the checkout at `root`; refuses,
-    /// changing nothing, while either names a member that holds an open task other than `task`, or the folder keeps
-    /// unsaved work. Returns the folder removed.
-    pub fn release(
+    /// Keeps the pin `commit` for `name`, a task or a member, in the checkout of `roles` and lays what is missing. A
+    /// new pin drops the keep lines that no open task or standing member names.
+    pub fn keep(
+        &self,
+        roles: &Roles<'_>,
+        commit: &Sha,
+        name: &str,
+    ) -> Result<Served, PersonalityError> {
+        // The keep list has a line for each.
+        if name.is_empty() || name.contains(char::is_whitespace) {
+            return Err(PersonalityError::Pin(format!(
+                "{name:?} names no task and no member"
+            )));
+        }
+        let mut dropped = None;
+        if !roles.keeps(commit, name)? {
+            let pins = Pins {
+                root: roles.root,
+                pin_state: roles.pin_state,
+            };
+            pins.keep(commit, name, self.task(name)?.as_ref())?;
+            dropped = self.drop_stale(roles.root, name)?;
+        }
+        let mut served = roles.serve(Pass::New)?;
+        served.changed.splice(..0, dropped);
+        Ok(served)
+    }
+
+    /// Drops the pins that `task` kept in the checkout of `roles`, and the cards that nobody else keeps; refuses, changing
+    /// nothing, while `task` names a member that holds another open task.
+    pub fn let_go(&self, roles: &Roles<'_>, task: &str) -> Result<Served, WorkError> {
+        self.free(Some(task), None)?;
+        Checkout(roles.root.to_path_buf()).release(task)?;
+        let dropped = self.drop_stale(roles.root, task)?;
+        let mut served = roles.serve(Pass::New)?;
+        served.changed.splice(..0, dropped);
+        Ok(served)
+    }
+
+    /// Drops the keep lines no open task or standing member names, `keeping` aside; says how many went.
+    fn drop_stale(
         &self,
         root: &Path,
+        keeping: &str,
+    ) -> Result<Option<String>, PersonalityError> {
+        let names = self.alive()?;
+        let dropped = Checkout(root.to_path_buf())
+            .retain(|task| task == keeping || names.contains(task))?
+            .len();
+        Ok((dropped > 0).then(|| {
+            format!("dropped {dropped} keep lines no open task or standing member names")
+        }))
+    }
+
+    /// Removes `name`'s work folder of `folders`; refuses, changing nothing, while it or `task` names a member that holds
+    /// an open task other than `task`, or the folder keeps unsaved work. Returns the folder removed.
+    pub fn release(
+        &self,
         task: Option<&str>,
         name: Option<&MemberName>,
         folders: &Folders<'_>,
     ) -> Result<Option<PathBuf>, WorkError> {
+        self.free(task, name)?;
+        match name {
+            Some(name) => folders.of(name)?.remove(),
+            None => Ok(None),
+        }
+    }
+
+    /// Refuses while `task` or `name` names a member that holds an open task other than `task`.
+    fn free(
+        &self,
+        task: Option<&str>,
+        name: Option<&MemberName>,
+    ) -> Result<(), WorkError> {
         let roster = Roster::of(self.store)?;
         let listing = self.store.tasks()?;
         let who: BTreeSet<&str> = task
@@ -230,13 +300,6 @@ impl Members<'_> {
                 )));
             }
         }
-        let removed = match name {
-            Some(name) => folders.of(name)?.remove()?,
-            None => None,
-        };
-        if let Some(task) = task {
-            Checkout(root.to_path_buf()).release(task)?;
-        }
-        Ok(removed)
+        Ok(())
     }
 }

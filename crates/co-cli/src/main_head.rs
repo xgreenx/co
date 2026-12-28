@@ -86,14 +86,14 @@ impl<'m> MainHead<'m> {
             .map_err(|e| Refusal::new(format!("{e}: fetch it, or pass --pin <commit>")))
     }
 
-    /// The text of the file at `path`, from the checkout's root, in `head`, a commit of origin/main: what the working
-    /// tree holds of it does not count.
+    /// The text of the file at `path`, from the checkout's root, in the commit `head`: what the working tree holds of it
+    /// does not count.
     pub fn file(&self, head: &str, path: &str) -> Result<String, Refusal> {
         let show = Command::git(["show", &format!("{head}:{path}")], FETCH)
             .cwd(self.main)
             .env(self.env.clone());
         let unread = |why: &dyn Display| {
-            Refusal::new(format!("cannot read {path} in origin/main: {why}"))
+            Refusal::new(format!("cannot read {path} in {head}: {why}"))
         };
         let done = System::default().run(&show).and_then(|done| done.checked());
         let done = done.map_err(|e| unread(&e))?;

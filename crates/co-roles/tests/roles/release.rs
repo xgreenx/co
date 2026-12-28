@@ -27,13 +27,17 @@ use co_fixtures::{
 use co_roles::roles::{
     Folders,
     Members,
+    Roles,
     WorkError,
 };
 use co_store::task::Step;
 
 use super::{
     fixture::Outcome,
-    pinned::Pinned,
+    pinned::{
+        Pinned,
+        merged,
+    },
     staffed::{
         MANAGER,
         Staffed,
@@ -94,7 +98,17 @@ impl Held {
             work: self.work(),
             runner: &AnySystem,
         };
-        members.release(&self.company.root, task, name.as_ref(), &folders)
+        let removed = members.release(task, name.as_ref(), &folders)?;
+        if let Some(task) = task {
+            let personality = self.company.personality(&catalog);
+            let roles = Roles {
+                root: &self.company.root,
+                personality: &personality,
+                pin_state: &merged,
+            };
+            members.let_go(&roles, task)?;
+        }
+        Ok(removed)
     }
 
     /// Why the release is refused.

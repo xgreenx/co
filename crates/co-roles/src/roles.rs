@@ -49,6 +49,7 @@ pub use pins::{
     TaskPin,
 };
 pub use serve::{
+    Lay,
     Pass,
     Roles,
     Served,

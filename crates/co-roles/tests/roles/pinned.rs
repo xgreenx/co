@@ -224,7 +224,9 @@ impl Pinned {
 
     /// SessionStart's output in the company.
     pub(crate) fn hook(&self) -> String {
-        Roles::hook(&self.root, &merged, Some(self.url()))
+        Roles::hook(&self.root, &merged, Some(self.url()), |roles| {
+            roles.serve(Pass::New)
+        })
     }
 
     /// `co roles sync` with no pin: every export and prompts folder compared with its commit.

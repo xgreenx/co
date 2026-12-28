@@ -5,7 +5,10 @@ use std::sync::{
     Mutex,
 };
 
-use co_core::company::REPOSITORY;
+use co_core::{
+    Env,
+    company::REPOSITORY,
+};
 use co_ledger::decisions::KeptLedger;
 use co_messages::answer::Served;
 use co_review::{
@@ -62,6 +65,11 @@ use crate::cmd::{
         },
         writes::Writes,
     },
+    lock::{
+        Tries,
+        TryRoute,
+    },
+    roles::Cards,
     settings::kept::KeptChecks,
 };
 
@@ -137,6 +145,12 @@ impl Common<'_> {
             identify: identify.clone(),
             home: self.daemon.home.clone(),
         };
+        let tries = Tries {
+            main: self.daemon.main.clone(),
+            home: home.clone(),
+            env: Env::current(),
+            store: Arc::clone(store.reading()),
+        };
         let nexts = Nexts {
             store: Arc::clone(store.reading()),
             staff: Arc::clone(&self.staff),
@@ -184,6 +198,12 @@ impl Common<'_> {
                 self.crowd.clone(),
                 identify.clone(),
             )),
+            Arc::new(Served::<TryRoute, _>::of(tries, identify.clone())),
+            Arc::new(Cards {
+                main: self.daemon.main.clone(),
+                store: Arc::clone(store.reading()),
+                identify: identify.clone(),
+            }),
             Arc::new(rests),
             Arc::new(freshness),
             Arc::new(pieces),

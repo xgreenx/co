@@ -100,8 +100,7 @@ fn repair_replaces_an_export_with_an_edited_file() -> Outcome {
     Ok(())
 }
 
-/// Break: drop the
-/// lay-down in `check`, and a fresh worktree's first `co roles check` says its export is missing.
+/// Break: tell of an export that is not there, and a fresh worktree's first `co roles check` says so.
 #[test]
 fn check_passes_on_its_first_run_with_no_export_and_still_reports_an_edited_one()
 -> Outcome {
@@ -116,6 +115,8 @@ fn check_passes_on_its_first_run_with_no_export_and_still_reports_an_edited_one(
         pin_state: &merged,
     };
     assert_eq!(roles.check(&catalog)?, Vec::<String>::new());
+    assert!(!personality.export.exists(), "a check lays no card");
+    personality.sync()?;
     let core = company
         .root
         .join(EXPORT)

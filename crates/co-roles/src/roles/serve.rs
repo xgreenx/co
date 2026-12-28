@@ -20,6 +20,11 @@ use co_core::{
 };
 use co_store::called::called;
 
+use serde::{
+    Deserialize,
+    Serialize,
+};
+
 use super::{
     catalog::Catalog,
     compose::Compose,
@@ -39,7 +44,7 @@ use super::{
 };
 
 /// What a serve changed, and what it could not serve.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Served {
     /// One line per export synced or pin dropped.
     pub changed: Vec<String>,
@@ -71,7 +76,54 @@ pub struct Roles<'r> {
     pub pin_state: PinStates<'r>,
 }
 
+/// What is to be laid of the cards of a checkout.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Lay {
+    /// What is missing of its personality and of each pin it keeps.
+    Missing,
+    /// The same, and what differs from its commit.
+    Differing,
+    /// The pin `commit`, kept for `name`, a task or a member.
+    Kept {
+        /// The company commit.
+        commit: Sha,
+        /// Who reads it.
+        name: String,
+    },
+    /// Nothing more for this task.
+    Released(String),
+}
+
 impl Roles<'_> {
+    /// Whether the personality and every pin this checkout keeps are laid, as their stamps say: then [`Pass::New`] writes
+    /// nothing.
+    pub fn laid(&self) -> Result<bool, PersonalityError> {
+        if !self.personality.in_sync()? {
+            return Ok(false);
+        }
+        for commit in Checkout(self.root.to_path_buf()).kept()?.keys() {
+            let pin = TaskPin::new(self.root, commit);
+            let Some(personality) = pin.served() else {
+                return Ok(false);
+            };
+            if !self
+                .personality
+                .of_pin(&pin, personality, true)?
+                .in_sync()?
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Whether this checkout keeps `commit` alone for `name`, and all it keeps is laid.
+    pub fn keeps(&self, commit: &Sha, name: &str) -> Result<bool, PersonalityError> {
+        let checkout = Checkout(self.root.to_path_buf());
+        Ok(checkout.keeps_only(commit, name)? && self.laid()?)
+    }
+
     /// Brings this checkout's personality and every task pin it keeps to their commits, then removes the rest. A pin
     /// that fails loses its files, so no read returns another version's text; a kept sha this repository does not have
     /// is an old personality pin, and is dropped.
@@ -200,14 +252,13 @@ impl Roles<'_> {
     }
 
     /// Why the export, the task pins' files, or the agents differ from their pins, and which template co
-    /// cannot fill in. A checkout with no export yet, such as a fresh worktree, gets
-    /// one first: an export that is absent
-    /// has not drifted.
+    /// cannot fill in. It lays no card: a checkout with no export yet, such as a fresh worktree, has none that drifted.
     pub fn check(&self, catalog: &Catalog) -> Result<Vec<String>, PersonalityError> {
-        if !self.personality.export.exists() {
-            self.personality.sync()?;
-        }
-        let mut problems = self.personality.drift()?;
+        self.personality.fetch()?;
+        let mut problems = match self.personality.export.exists() {
+            true => self.personality.drift()?,
+            false => Vec::new(),
+        };
         problems.extend(self.pin_drift()?);
         problems.extend(Templates::under(self.root).check());
         problems.extend(self.compose(catalog).drift(&self.personality.committed())?);
@@ -272,11 +323,16 @@ impl Roles<'_> {
         Ok(problems)
     }
 
-    /// SessionStart in the checkout at `root`: serves what is new, then checks the agent files. It never fails the
-    /// session: its output reaches the model, so every problem is one line there. `url` is where the personality is
+    /// SessionStart in the checkout at `root`: has `lay` lay what is missing, then checks the agent files. It never fails
+    /// the session: its output reaches the model, so every problem is one line there. `url` is where the personality is
     /// fetched from, GitHub when none. With a pin and nothing new it starts no git; texts without a pin are read from the
     /// checkout's own commit, by one `git rev-parse` and one `git ls-tree` at each start.
-    pub fn hook(root: &Path, pin_state: PinStates<'_>, url: Option<String>) -> String {
+    pub fn hook<E: fmt::Display>(
+        root: &Path,
+        pin_state: PinStates<'_>,
+        url: Option<String>,
+        lay: impl FnOnce(&Roles<'_>) -> Result<Served, E>,
+    ) -> String {
         let loaded = Catalog::load(&Build::at(root.join("build")))
             .map_err(|e| line(&e))
             .and_then(|catalog| {
@@ -299,7 +355,7 @@ impl Roles<'_> {
             personality: &personality,
             pin_state,
         };
-        let mut served = roles.serve(Pass::New).unwrap_or_else(|e| Served {
+        let mut served = lay(&roles).unwrap_or_else(|e| Served {
             changed: Vec::new(),
             problems: vec![line(&e)],
         });

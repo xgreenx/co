@@ -7,7 +7,10 @@ use std::{
     process::ExitCode,
 };
 
-use clap::Args;
+use clap::{
+    Args,
+    Subcommand,
+};
 use co_command::lock::{
     Gap,
     Lock,
@@ -17,7 +20,9 @@ use co_command::lock::{
 use co_core::{
     Build,
     Refusal,
+    Sha,
     System,
+    daemon::ask,
 };
 use co_messages::queue::QueueCheck;
 
@@ -35,26 +40,40 @@ use crate::{
     },
 };
 
-/// `co lock on`, `co lock off` and `co lock check`.
+mod tried;
+
+use self::tried::TRIED;
+pub use self::tried::{
+    Tries,
+    TryRoute,
+};
+
+/// `co lock on`, `co lock off`, `co lock check` and `co lock try`.
 #[derive(Debug, Args)]
 pub struct LockArgs {
-    /// What to do with the lock.
-    #[arg(value_enum)]
+    #[command(subcommand)]
     act: Act,
-    /// With `check`: names each path in place of a count.
-    #[arg(long)]
-    paths: bool,
 }
 
 /// What is done with the lock.
-#[derive(Clone, Copy, Debug, clap::ValueEnum)]
+#[derive(Debug, Subcommand)]
 enum Act {
     /// Members' commands start under it from the next one on; what it leaves open is printed.
     On,
     /// Every command starts without it from the next one on.
     Off,
     /// Goes through everything in the closed places and counts what can be read, or written, under the lock all the same.
-    Check,
+    Check {
+        /// Names each path in place of a count.
+        #[arg(long)]
+        paths: bool,
+    },
+    /// Runs the usual commands of `build/lock-usual.toml` under the lock of a commit's `build/shell.toml`, and names each
+    /// that ends otherwise than it should. The lock that is laid stays as it is.
+    Try {
+        /// The commit, in full, as the main checkout holds it.
+        commit: Sha,
+    },
 }
 
 impl LockArgs {
@@ -67,6 +86,62 @@ impl LockArgs {
         let build = Build::at(ctx.company.main_checkout()?.join("build"));
         let shell = ShellToml::of(&build).map_err(|e| LockArgs::refused(&e))?;
         Ok(shell.lock)
+    }
+
+    fn folder(ctx: &Context<'_>) -> Result<LockFolder, Refusal> {
+        LockFolder::of(ctx.company.home()?).map_err(|e| LockArgs::refused(&e))
+    }
+
+    /// Prints what reads and what is written under the lock all the same: `paths` names it.
+    fn check(ctx: &mut Context<'_>, paths: bool) -> Result<ExitCode, Refusal> {
+        if !ctx.company.is_lead_or_terminal()? {
+            return Err(Refusal::new(
+                "co lock check: a member's command can't look into a closed place: ask a team lead to run it",
+            ));
+        }
+        let folder = LockArgs::folder(ctx)?;
+        let table = LockArgs::table(ctx)?;
+        let gaps = Gaps::told(ctx, table.as_ref(), &folder, paths)?;
+        for line in gaps.lines() {
+            ctx.out.print(format_args!("{line}\n"))?;
+        }
+        if let (Some(began), found @ 1..) = (gaps.walked.began, gaps.walked.paths.len()) {
+            ctx.out.print(format_args!(
+                "{found} closed at any depth, by the walk at {}; {} of them in members' work folders\n",
+                began.strftime("%H:%M UTC"),
+                gaps.in_work
+            ))?;
+        }
+        let read = gaps.is_empty() && gaps.walked.unsought == 0;
+        if read {
+            ctx.out
+                .print("nothing in the closed places reads under the lock\n")?;
+        }
+        let writing = table
+            .map(|lock| Writing::of(&lock, &folder, paths))
+            .transpose()?;
+        for line in writing.iter().flat_map(Writing::lines) {
+            ctx.out.print(format_args!("{line}\n"))?;
+        }
+        Ok(match read && writing.is_none_or(|found| found.is_empty()) {
+            true => ExitCode::SUCCESS,
+            false => ExitCode::from(NO),
+        })
+    }
+
+    /// Has the daemon try the lock of `commit`, and prints what ends otherwise than it should.
+    fn tried(ctx: &mut Context<'_>, commit: &Sha) -> Result<ExitCode, Refusal> {
+        let otherwise = ask::<TryRoute>(ctx.company.daemon()?, commit, TRIED)
+            .map_err(|e| LockArgs::refused(&e))?;
+        for one in &otherwise {
+            ctx.out.print(format_args!("{one}\n"))?;
+        }
+        if otherwise.is_empty() {
+            ctx.out
+                .print("each usual command ends as it should under that lock\n")?;
+            return Ok(ExitCode::SUCCESS);
+        }
+        Ok(ExitCode::from(NO))
     }
 }
 
@@ -256,64 +331,24 @@ impl Command for LockArgs {
         ctx: &mut Context<'_>,
         _checked: Checked<Self>,
     ) -> Result<ExitCode, Refusal> {
-        let folder =
-            LockFolder::of(ctx.company.home()?).map_err(|e| LockArgs::refused(&e))?;
-        let switch = |on| folder.switch(on).map_err(|e| LockArgs::refused(&e));
-        match self.act {
-            Act::On | Act::Off if self.paths => {
-                return Err(Refusal::new("co lock: `--paths` goes with `check`"));
-            }
-            Act::Off => {
-                switch(false)?;
-                ctx.out
-                    .print("the lock is off from the next command on\n")?;
-                return Ok(ExitCode::SUCCESS);
-            }
-            Act::On => {
-                switch(true)?;
-                ctx.out.print("the lock holds from the next command on\n")?;
-            }
-            Act::Check if !ctx.company.is_lead_or_terminal()? => {
-                return Err(Refusal::new(
-                    "co lock check: a member's command can't look into a closed place: ask a team lead to run it",
-                ));
-            }
-            Act::Check => {}
-        }
-        let table = LockArgs::table(ctx)?;
-        let gaps = match self.act {
-            Act::Check => Gaps::told(ctx, table.as_ref(), &folder, self.paths)?,
-            Act::On | Act::Off => Gaps::of(ctx, table.as_ref(), &folder)?,
+        let on = match self.act {
+            Act::Try { commit } => return LockArgs::tried(ctx, &commit),
+            Act::Check { paths } => return LockArgs::check(ctx, paths),
+            Act::On => true,
+            Act::Off => false,
         };
-        for line in gaps.lines() {
-            ctx.out.print(format_args!("{line}\n"))?;
-        }
-        if let (Act::Check, Some(began), found @ 1..) =
-            (self.act, gaps.walked.began, gaps.walked.paths.len())
-        {
-            ctx.out.print(format_args!(
-                "{found} closed at any depth, by the walk at {}; {} of them in members' work folders\n",
-                began.strftime("%H:%M UTC"),
-                gaps.in_work
-            ))?;
-        }
-        if !matches!(self.act, Act::Check) {
+        let folder = LockArgs::folder(ctx)?;
+        folder.switch(on).map_err(|e| LockArgs::refused(&e))?;
+        if !on {
+            ctx.out
+                .print("the lock is off from the next command on\n")?;
             return Ok(ExitCode::SUCCESS);
         }
-        let read = gaps.is_empty() && gaps.walked.unsought == 0;
-        if read {
-            ctx.out
-                .print("nothing in the closed places reads under the lock\n")?;
-        }
-        let writing = table
-            .map(|lock| Writing::of(&lock, &folder, self.paths))
-            .transpose()?;
-        for line in writing.iter().flat_map(Writing::lines) {
+        ctx.out.print("the lock holds from the next command on\n")?;
+        let table = LockArgs::table(ctx)?;
+        for line in Gaps::of(ctx, table.as_ref(), &folder)?.lines() {
             ctx.out.print(format_args!("{line}\n"))?;
         }
-        Ok(match read && writing.is_none_or(|found| found.is_empty()) {
-            true => ExitCode::SUCCESS,
-            false => ExitCode::from(NO),
-        })
+        Ok(ExitCode::SUCCESS)
     }
 }

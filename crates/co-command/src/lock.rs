@@ -35,6 +35,7 @@ use serde::Deserialize;
 use thiserror::Error;
 
 pub mod rules;
+pub mod trial;
 pub mod writing;
 
 /// `[lock]` of `shell.toml`: what the lock closes, and what starts without it.
