@@ -287,7 +287,7 @@ fn an_entry_point_is_called_what_its_own_constant_says() -> Outcome {
             ("Cargo.toml", &package("kit", "")),
             (
                 "src/lib.rs",
-                "pub trait Duty {\n    fn pass();\n}\n\npub struct Drill;\n\nimpl Drill {\n    pub const FULL_NAME: &'static str = \"the full drill\";\n    pub const SHORT_NAME: &'static str = \"d\";\n    pub const NAME: &'static str = \"the drill\";\n}\n\nimpl Duty for Drill {\n    fn pass() {\n        drop(1);\n    }\n}\n",
+                "pub trait Duty {\n    fn pass();\n}\n\npub struct Drill;\n\nimpl Drill {\n    pub const FULL_NAME: &'static str = \"the full drill\";\n    pub const NAME: &'static str = \"the drill\";\n    pub const SHORT_NAME: &'static str = \"d\";\n}\n\nimpl Duty for Drill {\n    fn pass() {\n        drop(1);\n    }\n}\n",
             ),
         ])?;
         let base = program.path().commit_all("the program").parse()?;
