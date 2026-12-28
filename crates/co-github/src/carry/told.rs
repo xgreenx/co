@@ -41,8 +41,10 @@ use crate::github::{
 
 /// The folder of a copy that holds them.
 const FOLDER: &str = "told";
-/// How many bytes those of one copy hold at most: whoever writes a change says how long its patches are.
-const MOST: u64 = 64 << 20;
+/// How many bytes those of one copy hold at most: whoever writes a change says how long its patches are. After a reformat
+/// of a whole repository each open request has a pair or two of 11 MiB, and a pair that has no room is asked of git at
+/// each look.
+const MOST: u64 = 256 << 20;
 /// The code that has git compare, reads what it prints and gives the answer its shape.
 const MAKERS: [&str; 5] = [
     include_str!("../github/mirror.rs"),
