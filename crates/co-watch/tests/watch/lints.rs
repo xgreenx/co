@@ -731,6 +731,19 @@ fn the_author_hears_once_of_each_head_that_adds_one() {
     assert_eq!(case.pass(&head), (Vec::new(), false), "the same head");
     let turned = case.turned.0.lock().expect("the requests").clone();
     assert_eq!(turned, [URL], "it is a draft again");
+
+    let broken = case.push("onchain/program/src/next.rs", "pub fn next(row: Row {}\n");
+    let why = Why::Hindered("error: no `)`, at next.rs:1:16".to_owned());
+    let shelf = case.shelf();
+    shelf
+        .keep_none(&broken, Some(&case.base), NoIndex::Never(why))
+        .expect("kept");
+    let (tells, _) = case.pass(&broken);
+    assert!(
+        matches!(&tells[..], [tell] if tell.text.contains("no `)`")),
+        "{tells:?}"
+    );
+    assert_eq!(case.pass(&broken).0, [], "read again, and told once");
     let mended = case.push(
         "onchain/program/src/next.rs",
         "impl Row { pub fn next(&self) {} }\n",

@@ -581,10 +581,11 @@ impl Case {
                     queue.begun = Some(begun);
                     Answer::of(&queue.also)
                 }
-                (LintRoute::NAME, Some(Written::Lints(_)), _) => {
+                (LintRoute::NAME, Some(Written::Lints(change)), _) => {
                     let mut linted = Linted::default();
                     let lint = "free-function".parse().expect("a lint's name");
-                    linted.miss(lint, "a/b.rs", Gap::Tool("the disk is full".to_owned()));
+                    let why = format!("the disk is full at {}", change.head);
+                    linted.miss(lint, "a/b.rs", Gap::Tool(why));
                     Answer::of(&linted)
                 }
                 (ReadingRoute::NAME, ..) => Answer::of(&READ_SINCE),
