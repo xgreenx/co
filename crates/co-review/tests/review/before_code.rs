@@ -806,6 +806,10 @@ fn a_part_of_a_design_is_not_asked_again_and_shows_what_the_owner_said() -> Outc
 #[test]
 fn a_row_that_leaves_its_feature_open_is_given_to_nobody() -> Outcome {
     let case = Case::of_free_rows()?;
+    let path = case.desk.path("plan.md");
+    let plan = fs::read_to_string(&path)?;
+    // A row of another file, whose feature is none of those that the refusal names.
+    fs::write(&path, plan.replace("| b.rs | Marks |", "| b.rs | Scales |"))?;
     case.set("questions.toml", "")?;
     assert_eq!(case.offered()?, ["Oven", "Alone", "Silent"]);
     case.set("questions.toml", ASKED)?;
@@ -816,7 +820,6 @@ fn a_row_that_leaves_its_feature_open_is_given_to_nobody() -> Outcome {
     let ends = "or `none` where it builds nothing of the owner's. Rows of the same files name Marks.";
     assert!(refused.ends_with(ends), "{refused}");
 
-    let path = case.desk.path("plan.md");
     let plan = fs::read_to_string(&path)?;
     let said = plan.replace("| crates/oven.rs | | 3", "| crates/oven.rs | none | 3");
     assert_ne!(said, plan);
