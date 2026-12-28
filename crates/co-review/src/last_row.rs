@@ -465,6 +465,12 @@ impl<'r> Board<'r> {
         Some((&*open.task, &*open.rows))
     }
 
+    /// Whether `change` is linked for the work of `row`, on an open task.
+    pub(crate) fn links(&self, row: &Subtask, change: &ChangeName) -> bool {
+        let planned = self.planned(row.task.as_str());
+        planned.is_some_and(|(task, _)| task.rows_of(change, Of::Work).contains(&row.row))
+    }
+
     /// Whether `member` gave `one` back as the last who let it go.
     pub(crate) fn gave_back(&self, one: &FreeRow, member: &Member) -> bool {
         let open = self.tasks.iter().find(|open| open.task.id == one.task);

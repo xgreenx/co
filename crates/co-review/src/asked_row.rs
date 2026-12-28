@@ -11,10 +11,7 @@ use co_store::{
     order::Subtask,
     raised::TaskQuestions,
     store::ReadStore,
-    task::{
-        Of,
-        Tasks as _,
-    },
+    task::Tasks as _,
 };
 
 use crate::{
@@ -117,12 +114,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 }
                 Named::Row(_) => {}
                 Named::Request(change) => {
-                    let of = held.iter().filter(|row| {
-                        let planned = board.planned(row.task.as_str());
-                        planned.is_some_and(|(task, _)| {
-                            task.rows_of(&change, Of::Work).contains(&row.row)
-                        })
-                    });
+                    let of = held.iter().filter(|row| board.links(row, &change));
                     requested.extend(of.cloned());
                 }
             }
