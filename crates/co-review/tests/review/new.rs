@@ -176,8 +176,8 @@ fn an_empty_store_takes_its_first_task_from_any_session() -> Outcome {
 }
 
 /// A first task opened outside every session has no manager; the first session that opens another one manages both, and
-/// from then on only it opens tasks. The first task has a row to take, and one that a session opened has none. Breaks: open
-/// the first task without a row; make the daemon its manager; leave the first task without one; or let each
+/// from then on only it opens tasks. The first task has a row to take, and one that a session opened has none. Breaks:
+/// open the first task without a row; make the daemon its manager; leave the first task without one; or let each
 /// session that comes manage the store.
 #[test]
 fn the_first_session_manages_a_first_task_that_no_session_opened() -> Outcome {
