@@ -78,6 +78,8 @@ const AGAIN: SignedDuration = SignedDuration::from_mins(1);
 /// One workflow on a watched main branch, and the job that passes when its tests did.
 struct Check<'r> {
     row: &'r MainRow,
+    /// The repository's default branch.
+    branch: &'r str,
     workflow: &'r str,
     gate: &'r str,
 }
@@ -87,7 +89,7 @@ impl Check<'_> {
     fn red(&self, url: &str) -> String {
         format!(
             "`{}` is red on {} of {}, {url}",
-            self.gate, self.row.branch, self.row.repo
+            self.gate, self.branch, self.row.repo
         )
     }
 
@@ -95,7 +97,7 @@ impl Check<'_> {
     fn still_red(&self, url: &str) -> String {
         format!(
             "`{}` is still red on {} of {}, {url}",
-            self.gate, self.row.branch, self.row.repo
+            self.gate, self.branch, self.row.repo
         )
     }
 
@@ -103,7 +105,7 @@ impl Check<'_> {
     fn passes_again(&self, url: &str) -> String {
         format!(
             "`{}` passes again on {} of {} after {url}",
-            self.gate, self.row.branch, self.row.repo
+            self.gate, self.branch, self.row.repo
         )
     }
 }
@@ -123,7 +125,6 @@ enum End {
 /// A red run that was told and stands, and when its team lead hears that nobody repaired it.
 struct Standing {
     repo: Repo,
-    branch: String,
     workflow: String,
     /// Who hears then.
     lead: String,
@@ -134,9 +135,9 @@ struct Standing {
 }
 
 impl Standing {
-    /// Whether one of `rows` has its workflow watched on its branch.
+    /// Whether one of `rows` has its workflow watched.
     fn is_watched(&self, rows: &[MainRow]) -> bool {
-        let here = |row: &MainRow| row.repo == self.repo && row.branch == self.branch;
+        let here = |row: &MainRow| row.repo == self.repo;
         rows.iter()
             .any(|row| here(row) && row.workflows.contains_key(&self.workflow))
     }
@@ -153,8 +154,8 @@ struct Hearers {
 /// The watch of the main branches.
 pub(crate) struct Trunk<G> {
     rows: Live<WatchedRows>,
-    /// The checks that were read since a row named them: each repository, branch, workflow and gate.
-    begun: BTreeSet<(Repo, String, String, String)>,
+    /// The checks that were read since a row named them: each repository, workflow and gate.
+    begun: BTreeSet<(Repo, String, String)>,
     github: Arc<G>,
     staff: Arc<KeptStaff>,
     settings: Settings,
@@ -190,12 +191,7 @@ impl<G: GitHub> Trunk<G> {
         let rows = self.rows.now();
         let named = rows.mains.iter().flat_map(|row| {
             let of = |(workflow, gate): (&String, &String)| {
-                (
-                    row.repo.clone(),
-                    row.branch.clone(),
-                    workflow.clone(),
-                    gate.clone(),
-                )
+                (row.repo.clone(), workflow.clone(), gate.clone())
             };
             row.workflows.iter().map(of)
         });
@@ -221,11 +217,20 @@ impl<G: GitHub> Trunk<G> {
         now: Timestamp,
     ) -> Result<(), Untold> {
         let rows = self.rows.now();
+        let mut rows = rows.mains.iter().filter(|row| row.repo == *repo).peekable();
+        if rows.peek().is_none() {
+            return Ok(());
+        }
+        let branch = self.github.repo_default_branch(repo).map_err(|e| {
+            tracing::warn!(%repo, error = %e, "co watch.github: the default branch was not read");
+            Untold
+        })?;
         let mut untold = Ok(());
-        for row in rows.mains.iter().filter(|row| row.repo == *repo) {
+        for row in rows {
             for (workflow, gate) in &row.workflows {
                 let check = Check {
                     row,
+                    branch: &branch,
                     workflow,
                     gate,
                 };
@@ -263,6 +268,7 @@ impl<G: GitHub> Trunk<G> {
     ) -> Result<(), Untold> {
         let Check {
             row,
+            branch,
             workflow,
             gate,
         } = *check;
@@ -272,7 +278,7 @@ impl<G: GitHub> Trunk<G> {
         };
         let mut runs = self
             .github
-            .runs(&row.repo, workflow, "push", Some(&row.branch))
+            .runs(&row.repo, workflow, "push", Some(branch))
             .map_err(unread)?;
         runs.sort_by_key(|run| run.id);
         let mut reds: Vec<(&WorkflowRun, BTreeSet<Failure>)> = Vec::new();
@@ -414,7 +420,7 @@ impl<G: GitHub> Trunk<G> {
         }
         let hearers = self.hearers(landed.first().and_then(|own| own.pr.as_ref()))?;
         let opening = check.red(&run.url);
-        let text = format!("{opening}: {}", red.told(&check.row.branch, &landed));
+        let text = format!("{opening}: {}", red.told(check.branch, &landed));
         let told = log.told_opening(&opening)?;
         for Hearers { author, lead, .. } in &hearers {
             let asked = red.brought().next().map(|_| author);
@@ -431,7 +437,6 @@ impl<G: GitHub> Trunk<G> {
             };
             let standing = Standing {
                 repo: check.row.repo.clone(),
-                branch: check.row.branch.clone(),
                 workflow: check.workflow.to_owned(),
                 text: format!(
                     "{}: nobody repaired it in {:#}. {who}",
@@ -471,10 +476,12 @@ impl<G: GitHub> Trunk<G> {
         check: &Check<'_>,
         run: &WorkflowRun,
     ) -> Result<(), Untold> {
-        let Check { row, gate, .. } = *check;
+        let Check {
+            row, branch, gate, ..
+        } = *check;
         let text = format!(
-            "`{gate}` on {} of {} got no machine from GitHub: {}. No test failed.",
-            row.branch, row.repo, run.url
+            "`{gate}` on {branch} of {} got no machine from GitHub: {}. No test failed.",
+            row.repo, run.url
         );
         if log.opened(&text)? {
             return Ok(());

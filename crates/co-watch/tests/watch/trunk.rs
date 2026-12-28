@@ -14,7 +14,10 @@ use co_core::{
     daemon::Reply,
 };
 use co_fixtures::{
-    github::FakeGitHub,
+    github::{
+        FakeGitHub,
+        TRUNK,
+    },
     tasks::{
         REPO,
         TaskFolder,
@@ -189,20 +192,12 @@ impl Branch {
             )]),
             ..FakeGitHub::default()
         };
-        let row = MainRow {
-            repo: REPO.parse().expect("a repo"),
-            branch: "main".into(),
-            required: Vec::new(),
-            workflows: BTreeMap::from([("ci.yml".to_owned(), "ci".to_owned())]),
-            repair,
-            stops_merges: false,
-            most_ready: MainRow::most_ready(),
-            most_drafts: MainRow::most_drafts(),
-            most_points: MainRow::most_points(),
-        };
+        let rows = format!(
+            "[[main]]\nrepo = {REPO:?}\nworkflows = {{ \"ci.yml\" = \"ci\" }}\nrepair = \"{repair:#}\"\n"
+        );
         let mut ground = Ground::of(&folder, github);
         ground.mains = Live::from(WatchedRows {
-            mains: vec![row],
+            mains: MainRow::read(&rows).expect("the row"),
             ..WatchedRows::default()
         });
         let branch = Branch {
@@ -252,7 +247,7 @@ impl Branch {
             .workflow_runs
             .lock()
             .expect("unpoisoned runs");
-        listing.insert([REPO, "ci.yml", "push", "main"].map(str::to_owned), listed);
+        listing.insert([REPO, "ci.yml", "push", TRUNK].map(str::to_owned), listed);
     }
 
     /// A daemon over it.
@@ -320,7 +315,7 @@ fn a_red_main_is_told_once_to_who_broke_it_and_the_lead_and_so_is_its_repair() {
     let daemon = branch.daemon();
 
     let red = format!(
-        "`ci` is red on main of {REPO}, {}: co-web::web every_file_is_served. {} brought it. Also merged since the last \
+        "`ci` is red on {TRUNK} of {REPO}, {}: co-web::web every_file_is_served. {} brought it. Also merged since the last \
          pass: {}. Repair it, or tell your {:#} whose it is.",
         link(9),
         pr(9),
@@ -340,7 +335,7 @@ fn a_red_main_is_told_once_to_who_broke_it_and_the_lead_and_so_is_its_repair() {
     branch.list(&runs);
     daemon.run_ends();
     let passes = format!(
-        "`ci` passes again on main of {REPO} after {}: {}",
+        "`ci` passes again on {TRUNK} of {REPO} after {}: {}",
         link(9),
         link(11)
     );
@@ -460,7 +455,7 @@ fn a_test_that_failed_before_and_passed_since_is_told_to_the_lead_alone() {
             "{passes:?}"
         );
         let flaky = format!(
-            "`ci` is red on main of {REPO}, {}: tests/map.spec.ts in android (red in {} too). main passed between, so \
+            "`ci` is red on {TRUNK} of {REPO}, {}: tests/map.spec.ts in android (red in {} too). {TRUNK} passed between, so \
              likely flaky. {} is not blamed.",
             link(n),
             link(before),
@@ -486,7 +481,7 @@ fn a_red_run_with_a_flaky_test_asks_its_author_for_the_other_alone() {
     ];
     let branch = Branch::of(&runs, REPAIR);
     let red = format!(
-        "`ci` is red on main of {REPO}, {}: co-web::web second. {} brought it. Likely flaky, for main passed between: \
+        "`ci` is red on {TRUNK} of {REPO}, {}: co-web::web second. {} brought it. Likely flaky, for {TRUNK} passed between: \
          co-web::web flaky (red in {} too). Repair it, or tell your {:#} whose it is.",
         link(9),
         pr(9),
@@ -524,7 +519,7 @@ fn a_run_without_a_machine_is_told_to_the_lead_as_that() {
     let branch = Branch::of(&runs, REPAIR);
     let daemon = branch.daemon();
     let none = format!(
-        "`ci` on main of {REPO} got no machine from GitHub: {}. No test failed.",
+        "`ci` on {TRUNK} of {REPO} got no machine from GitHub: {}. No test failed.",
         link(9)
     );
     assert_eq!(
@@ -553,7 +548,7 @@ fn a_red_main_nobody_repairs_is_told_to_the_lead_without_news() {
     daemon.quiet();
     branch.ground.clock.pass(repair);
     let still = format!(
-        "`ci` is still red on main of {REPO}, {}: nobody repaired it in 200ms. dry-developer was told.",
+        "`ci` is still red on {TRUNK} of {REPO}, {}: nobody repaired it in 200ms. dry-developer was told.",
         link(9)
     );
     assert_eq!(
@@ -607,7 +602,7 @@ fn a_red_run_whose_second_attempt_passes_is_told_as_passing_and_never_as_standin
     branch.list_at(2, &[(9, Jobs::Passed)]);
     daemon.run_ends();
     let passes = format!(
-        "`ci` passes again on main of {REPO} after {0}: {0}",
+        "`ci` passes again on {TRUNK} of {REPO} after {0}: {0}",
         link(9)
     );
     assert_eq!(

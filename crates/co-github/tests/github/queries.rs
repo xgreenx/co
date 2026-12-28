@@ -1200,43 +1200,49 @@ fn ci_is_red_since_the_first_check_that_ran_and_failed() {
 /// runs, `tests on windows` waits for a machine, GitHub gave `nightly` up, and the base's rules require `ci` and `sign-off`.
 const CANCELLED: &str = include_str!("../checks/cancelled-try.json");
 
-/// The settings name what tests a head by its repository and its base branch. Break: name it for every branch, or for
-/// every repository.
-#[test]
-fn a_head_is_tested_by_the_jobs_the_settings_name_for_its_base() {
-    let pr = reference("https://github.com/acme/site/pull/31");
-    let row = |repo: &str, branch: &str, job: &str| {
-        let row = "[[main]]\nrepo = \"REPO\"\nbranch = \"BRANCH\"\nworkflows = { \"ci.yml\" = \"JOB\" }\nrepair = \"30m\"\n";
-        row.replace("REPO", repo)
-            .replace("BRANCH", branch)
-            .replace("JOB", job)
-    };
-    let rows = [
-        row("acme/site", "main", "whole"),
-        row("acme/site", "next", "other"),
-        row("acme/tools", "main", "tools"),
-    ];
-    let mains = MainRow::read(&rows.concat()).expect("the rows");
-    let script = ScriptedGh::new(&[Answer::ok(CANCELLED), annotated(&[])]);
-    let checks = script
-        .gh()
-        .testing_by(move || mains.clone())
-        .checks(slice::from_ref(&pr))
-        .and_then(Answers::whole);
-    assert_eq!(checks.expect("the checks")[&pr].tests, ["whole"]);
+/// GitHub's answer for the checks of a request into `main` of a repository whose default branch is `default`.
+fn into_main(default: &str) -> Answer {
+    let named =
+        |branch: &str| format!("\"defaultBranchRef\": {{ \"name\": {branch:?} }}");
+    Answer::ok(&CANCELLED.replace(&named("main"), &named(default)))
 }
 
-/// The checks that the settings require for a branch stand in place of those that its rules at GitHub name; a row that names
-/// none, and one of another branch or repository, leave GitHub's. Break: add them to GitHub's, or read each row for every base.
+/// The settings name what tests a head that goes into the default branch of its repository. Break: name it for every
+/// branch, or for every repository.
+#[test]
+fn a_head_is_tested_by_the_jobs_the_settings_name_for_its_repository() {
+    let pr = reference("https://github.com/acme/site/pull/31");
+    let row = |repo: &str, job: &str| {
+        format!(
+            "[[main]]\nrepo = {repo:?}\nworkflows = {{ \"ci.yml\" = {job:?} }}\nrepair = \"30m\"\n"
+        )
+    };
+    let rows = [row("acme/site", "whole"), row("acme/tools", "tools")];
+    let mains = MainRow::read(&rows.concat()).expect("the rows");
+    for (default, tests) in [("main", vec!["whole"]), ("next", vec![])] {
+        let script = ScriptedGh::new(&[into_main(default), annotated(&[])]);
+        let mains = mains.clone();
+        let checks = script
+            .gh()
+            .testing_by(move || mains.clone())
+            .checks(slice::from_ref(&pr))
+            .and_then(Answers::whole);
+        assert_eq!(checks.expect("the checks")[&pr].tests, tests, "{default}");
+    }
+}
+
+/// The checks that the settings require for a repository stand in place of those that the rules of its default branch name at
+/// GitHub. A row that names none, one of another repository, and a request into another branch leave GitHub's; a branch that
+/// the row names decides nothing. Break: add them to GitHub's, or read each row for every base.
 #[test]
 fn the_settings_name_the_required_checks_over_github() {
     let pr = reference("https://github.com/acme/site/pull/31");
-    let required = |repo: &str, branch: &str, named: &str| {
+    let required = |repo: &str, default: &str, named: &str| {
         let row = format!(
-            "[[main]]\nrepo = {repo:?}\nbranch = {branch:?}\nworkflows = {{}}\nrepair = \"30m\"\n{named}"
+            "[[main]]\nrepo = {repo:?}\nworkflows = {{}}\nrepair = \"30m\"\n{named}"
         );
         let mains = MainRow::read(&row).expect("the row");
-        let script = ScriptedGh::new(&[Answer::ok(CANCELLED), annotated(&[])]);
+        let script = ScriptedGh::new(&[into_main(default), annotated(&[])]);
         let checks = script
             .gh()
             .testing_by(move || mains.clone())
@@ -1248,6 +1254,8 @@ fn the_settings_name_the_required_checks_over_github() {
     let at_github = required("acme/site", "main", "");
     assert!(!at_github.is_empty() && at_github != ["docs"]);
     assert_eq!(required("acme/site", "main", named), ["docs"]);
+    let elsewhere = format!("branch = \"next\"\n{named}");
+    assert_eq!(required("acme/site", "main", &elsewhere), ["docs"]);
     assert_eq!(required("acme/site", "next", named), at_github);
     assert_eq!(required("acme/tools", "main", named), at_github);
 }

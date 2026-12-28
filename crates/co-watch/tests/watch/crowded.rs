@@ -232,7 +232,7 @@ impl Judge {
         fs::create_dir_all(&build).expect("the settings' folder");
         let row = |repo: &str| {
             format!(
-                "[[main]]\nrepo = \"{repo}\"\nbranch = \"main\"\nworkflows = {{ \"ci.yml\" = \"ci\" }}\nstops_merges = true\n\
+                "[[main]]\nrepo = \"{repo}\"\nworkflows = {{ \"ci.yml\" = \"ci\" }}\nstops_merges = true\n\
                  repair = \"30m\"\nmost_ready = 2\n"
             )
         };
@@ -423,7 +423,7 @@ impl Crowding {
 
     /// The main branch is red by the run at `url`.
     fn reddens(&self, url: &str) -> WorkflowRun {
-        let runs = [REPO, "ci.yml", "push", "main"].map(str::to_owned);
+        let runs = [REPO, "ci.yml", "push", TRUNK].map(str::to_owned);
         let red = WorkflowRun {
             id: 7,
             workflow: "ci.yml".to_owned(),
@@ -3546,7 +3546,7 @@ fn github_tells_the_open_requests_once_until_an_event_comes() {
 fn a_repository_s_row_says_how_many_may_be_ready() {
     let row = |repo: &str, most: &str| {
         format!(
-            "[[main]]\nrepo = \"{repo}\"\nbranch = \"trunk\"\nworkflows = {{}}\nrepair = \"30m\"\n{most}\n"
+            "[[main]]\nrepo = \"{repo}\"\nworkflows = {{}}\nrepair = \"30m\"\n{most}\n"
         )
     };
     let rows = MainRow::read(

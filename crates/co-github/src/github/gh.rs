@@ -329,12 +329,12 @@ impl Gh {
         }
     }
 
-    /// `ci` of a request in `repo` with what the settings name for the branch that it goes into: the jobs that test it, and
-    /// the checks that it must pass, where they name some.
+    /// `ci` of a request into the default branch of `repo` with what the settings name for it: the jobs that test it, and the
+    /// checks that it must pass, where they name some.
     fn as_set(&self, repo: &Repo, mut ci: Ci) -> Ci {
         let mut required = Vec::new();
         for row in (self.mains)() {
-            if row.repo == *repo && row.branch == ci.base {
+            if row.repo == *repo {
                 ci.tests.extend(row.workflows.into_values());
                 required.extend(row.required);
             }
@@ -530,8 +530,15 @@ impl GitHub for Gh {
             }
         };
         let now = SystemClock.now().into();
-        Ok(Answers::new(read, unread)
-            .map(|pr, raw| Some(self.as_set(&pr.repo, Ci::of(raw, &refused, now)?))))
+        Ok(Answers::new(read, unread).map(|pr, raw| {
+            let settled = raw.based_on_default();
+            let ci = Ci::of(raw, &refused, now)?;
+            Some(if settled {
+                self.as_set(&pr.repo, ci)
+            } else {
+                ci
+            })
+        }))
     }
 
     fn merge_states(&self, prs: &[PullRequestRef]) -> Result<Answers<MergeState>> {

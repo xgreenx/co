@@ -248,9 +248,9 @@ impl Leaves {
             Leaves::Stop(stop) => {
                 matches!(stop.kind, StopKind::ToRead | StopKind::Checks)
             }
-            Leaves::Red { branch, .. } => !mains.iter().any(|row| {
-                row.stops_merges && row.repo == *repo && row.branch == *branch
-            }),
+            Leaves::Red { .. } => !mains
+                .iter()
+                .any(|row| row.stops_merges && row.repo == *repo),
             Leaves::Unlinked
             | Leaves::NoLine
             | Leaves::NoCommit(_)
@@ -329,9 +329,7 @@ impl Leaves {
         spared: impl Fn(&str) -> bool,
     ) -> Result<Vec<Leaves>, GitHubError> {
         let branch = ahead.branch(github, repo)?;
-        let rows = mains
-            .iter()
-            .filter(|row| row.repo == *repo && row.branch == branch);
+        let rows = mains.iter().filter(|row| row.repo == *repo);
         let workflows: Vec<_> = rows.flat_map(|row| &row.workflows).collect();
         if workflows.is_empty() {
             return Ok(vec![Leaves::Unwatched(branch)]);

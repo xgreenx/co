@@ -26,11 +26,12 @@ const RUNS: &str = "runs.toml";
 pub struct MainRow {
     /// The repository.
     pub repo: Repo,
-    /// Its main branch.
-    pub branch: String,
+    /// What rows of an older form name. It decides nothing: GitHub names the default branch.
+    #[serde(default)]
+    branch: Option<String>,
     /// The job that passes when the tests did, by its workflow file.
     pub workflows: BTreeMap<String, String>,
-    /// The checks that a request into the branch must pass, in place of those that its rules at GitHub require; those of
+    /// The checks that a request into the default branch must pass, in place of those that its rules at GitHub require; those of
     /// GitHub where none is named.
     #[serde(default)]
     pub required: Vec<String>,
@@ -82,8 +83,9 @@ impl MainRow {
         if !self.stops_merges {
             return Ok(None);
         }
+        let branch = github.repo_default_branch(&self.repo)?;
         for (workflow, gate) in &self.workflows {
-            let runs = github.runs(&self.repo, workflow, "push", Some(&self.branch))?;
+            let runs = github.runs(&self.repo, workflow, "push", Some(&branch))?;
             let jobs = |run| github.job_attempts(&self.repo, run);
             let red = |ended: Ended| ended.red(|_| false);
             if let Some((run, Some(_))) = Gate(gate).newest(runs, jobs, red)? {
