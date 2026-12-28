@@ -24,7 +24,9 @@ use co_core::{
     System,
 };
 use co_fixtures::github::Repo as _;
+use serde::Serialize;
 use std::{
+    collections::BTreeMap,
     fs,
     os::unix::fs::symlink,
     path::{
@@ -638,6 +640,114 @@ fn a_project_that_does_not_read_leaves_the_others() {
     assert!(text.contains("Shop::pay"), "{text}");
     let said = "The contracts in `zoo` were not read: the contracts lead out of their repository, so they are not read.";
     assert!(text.contains(said) && !text.contains("tests/zoo"), "{text}");
+}
+
+/// What solc answers with.
+#[derive(Serialize)]
+struct Answered {
+    sources: BTreeMap<&'static str, Tree>,
+}
+
+#[derive(Serialize)]
+struct Tree {
+    ast: Part,
+}
+
+/// A node of solc's tree.
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Part {
+    node_type: &'static str,
+    id: i64,
+    src: &'static str,
+    name: String,
+    kind: &'static str,
+    visibility: &'static str,
+    implemented: bool,
+    function_selector: Option<&'static str>,
+    linearized_base_contracts: Vec<i64>,
+    referenced_declaration: Option<i64>,
+    type_identifier: &'static str,
+    expression: Option<Box<Part>>,
+    nodes: Vec<Part>,
+}
+
+impl Part {
+    fn of(node_type: &'static str, id: i64) -> Part {
+        Part {
+            node_type,
+            id,
+            src: "0:1:0",
+            name: format!("n{id}"),
+            ..Part::default()
+        }
+    }
+
+    fn contract(id: i64, above: &[i64], nodes: Vec<Part>) -> Part {
+        Part {
+            kind: "contract",
+            linearized_base_contracts: [&[id], above].concat(),
+            nodes,
+            ..Part::of("ContractDefinition", id)
+        }
+    }
+
+    /// A function that anybody may call by the same four bytes, with `nodes` in it.
+    fn function(id: i64, nodes: Vec<Part>) -> Part {
+        Part {
+            kind: "function",
+            visibility: "public",
+            implemented: true,
+            function_selector: Some("aabbccdd"),
+            nodes,
+            ..Part::of("FunctionDefinition", id)
+        }
+    }
+}
+
+/// Breaks: hold each function once more for each contract that inherits it; or each call for each function that may answer
+/// it, however many they are.
+#[test]
+fn contracts_that_all_lead_to_each_other_are_not_followed() {
+    let many = 1_500;
+    let inherited = {
+        let functions = (1..=many).map(|id| Part::function(id, Vec::new()));
+        let below = (1..=many).map(|id| Part::contract(many + id, &[0], Vec::new()));
+        let base = Part::contract(0, &[], functions.collect());
+        [base].into_iter().chain(below).collect::<Vec<Part>>()
+    };
+    let called = {
+        let function = |id| {
+            let call = Part {
+                referenced_declaration: Some(1),
+                expression: Some(Box::new(Part {
+                    type_identifier: "t_contract$_Any",
+                    ..Part::of("Identifier", 0)
+                })),
+                ..Part::of("MemberAccess", 0)
+            };
+            Part::function(id, vec![call])
+        };
+        vec![Part::contract(0, &[], (1..=many).map(function).collect())]
+    };
+    for nodes in [inherited, called] {
+        let clone = Clone::new();
+        let ast = Part {
+            nodes,
+            ..Part::of("SourceUnit", -1)
+        };
+        let answered = Answered {
+            sources: [("src/Shop.sol", Tree { ast })].into(),
+        };
+        let trees = serde_json::to_vec(&answered).expect("text");
+        let kept = clone.home.path().join(KEPT).join("trees.json");
+        fs::write(kept, trees).expect("written");
+        let why = clone.read(&clone.commit(&[])).expect_err("no index");
+        assert_eq!(
+            why.to_string(),
+            "the contracts lead to each other in more than 2000000 ways"
+        );
+    }
 }
 
 /// Break: start solc with the environment of its caller.

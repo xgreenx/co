@@ -157,6 +157,18 @@ impl NoContracts {
     }
 }
 
+impl Fence {
+    /// Refuses contracts once the time of the build is up.
+    pub(crate) fn has_time(&self) -> Result<(), NoPart> {
+        match self.is_over() {
+            true => Err(NoPart::InCommit(
+                "the contracts take longer to read than a build may".to_owned(),
+            )),
+            false => Ok(()),
+        }
+    }
+}
+
 impl From<FenceError> for NoPart {
     fn from(error: FenceError) -> NoPart {
         NoPart::ForNow(error.to_string())
@@ -297,8 +309,13 @@ impl Commit<'_> {
             }
         };
         let trees = trees.iter().map(|(path, tree)| (path.as_str(), tree));
-        let code = Code::of(trees, &project.own);
-        Laid::of(&project, &code, &self.tests).add_to(index);
+        let code = Code::of(trees, &project.own, self.fence);
+        let before = index.items.len();
+        if let Err(why) = Laid::of(&project, &code, &self.tests).add_to(index) {
+            // Without their callers they would look as if nobody named them.
+            index.items.truncate(before);
+            return Err(why.into());
+        }
         let read = project.own.iter().map(|path| format!("{folder}{path}"));
         index.files.get_or_insert_default().extend(read);
         index.gaps.extend(lacks.map(|lacks| format!("{lacks}.")));
@@ -424,9 +441,9 @@ impl<'c, 't> Laid<'c, 't> {
     }
 
     /// Puts its declarations and who calls them into `index`.
-    fn add_to(&self, index: &mut Index) {
-        let deployed = self.code.deployed();
-        let reader = Calls::of(self.code, &deployed);
+    fn add_to(&self, index: &mut Index) -> Result<(), NoPart> {
+        let deployed = self.code.deployed()?;
+        let reader = Calls::of(self.code, &deployed)?;
         let own = self.code.declared.iter();
         let mut own: Vec<(&str, usize, Id)> = own
             .filter(|(id, _)| self.code.is_own(**id))
@@ -435,6 +452,7 @@ impl<'c, 't> Laid<'c, 't> {
         own.sort_unstable();
         let mut numbers: HashMap<Id, u32> = HashMap::new();
         for (_, _, id) in &own {
+            self.code.limits.hold(0)?;
             let (Some(name), Some((at, first, last))) =
                 (self.name(*id), self.stands(*id))
             else {
@@ -456,23 +474,24 @@ impl<'c, 't> Laid<'c, 't> {
                 callers: Vec::new(),
             });
         }
-        let calls = reader.calls();
+        let calls = reader.calls()?;
         for ((id, by), at) in &calls.all {
             let (Some(item), Some(by_number)) = (numbers.get(id), numbers.get(by)) else {
                 continue;
             };
             let file = self.code.declared.get(by).map_or("", |one| one.file);
-            for (at, how) in at.iter().filter(|_| id != by) {
-                let call = Call {
-                    by: *by_number,
-                    line: self.line(file, *at),
-                    how: *how,
-                };
-                index.call(*item, call);
+            // Several may stand on one line.
+            let at = at.iter().filter(|_| id != by);
+            let lines: BTreeSet<(u32, How)> =
+                at.map(|(at, how)| (self.line(file, *at), *how)).collect();
+            for (line, how) in lines {
+                let by = *by_number;
+                index.call(*item, Call { by, line, how });
             }
         }
-        self.add_doors(index, &reader, &numbers);
+        self.add_doors(index, &reader, &numbers)?;
         index.gaps.extend(self.blind(&calls.blind));
+        Ok(())
     }
 
     /// Adds what the contracts inherit from their libraries and somebody outside can call, where it reaches their own code.
@@ -481,12 +500,13 @@ impl<'c, 't> Laid<'c, 't> {
         index: &mut Index,
         reader: &Calls<'_, '_>,
         numbers: &HashMap<Id, u32>,
-    ) {
+    ) -> Result<(), NoPart> {
         for (at, deployed) in reader.deployed.iter().enumerate() {
             let line = deployed.contract.line.iter();
             let line = line.filter_map(|id| self.code.contracts.get(id));
             let given = line.filter(|one| !self.project.own.contains(one.file));
             for id in given.flat_map(|one| &one.own) {
+                self.code.limits.hold(0)?;
                 let Some(one) = self.code.declared.get(id) else {
                     continue
                 };
@@ -496,7 +516,7 @@ impl<'c, 't> Laid<'c, 't> {
                 if !open || !deployed.has(*id) {
                     continue;
                 }
-                let reached = reader.reaches(Some(at), *id);
+                let reached = reader.reaches(Some(at), *id)?;
                 let Some((place, first, last)) =
                     self.stands(*id).filter(|_| !reached.is_empty())
                 else {
@@ -531,6 +551,7 @@ impl<'c, 't> Laid<'c, 't> {
                 }
             }
         }
+        Ok(())
     }
 
     /// Whether a test names it and its contract, or one that inherits from that.
@@ -580,9 +601,7 @@ impl Index {
 
     /// Notes that `call` names the item `item`.
     fn call(&mut self, item: u32, call: Call) {
-        if let Some(item) = self.items.get_mut(item as usize)
-            && !item.callers.contains(&call)
-        {
+        if let Some(item) = self.items.get_mut(item as usize) {
             item.callers.push(call);
         }
     }

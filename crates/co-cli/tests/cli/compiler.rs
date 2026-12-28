@@ -15,6 +15,7 @@ use std::{
     process::Command,
     sync::Mutex,
     thread,
+    time::Duration,
 };
 
 use co_cli::cmd::daemon::compiler::{
@@ -26,11 +27,14 @@ use co_core::{
     Env,
     Home,
 };
-use co_watch::callersindex::{
-    Compiles as _,
-    Pace,
-    Place,
-    Unmade,
+use co_watch::{
+    callersindex::{
+        Compiles as _,
+        Pace,
+        Place,
+        Unmade,
+    },
+    ends::Builds,
 };
 
 use flate2::{
@@ -54,6 +58,7 @@ fn compiler(world: &Path, repos: &[&str]) -> Result<OwnCompiler, Box<dyn Error>>
         build: Build::at(world.join("build")),
         env: Env::current(),
         laying: Mutex::default(),
+        longest: Builds::LONGEST,
     })
 }
 
@@ -402,6 +407,30 @@ fn a_stranger_s_build_is_tried_again_for_the_network_alone() -> Outcome {
         made(broke, Place::Request(7))?,
         Unmade::ForNow(said("it broke"))
     );
+    Ok(())
+}
+
+/// Breaks: try a stranger's code again that takes too long; or never ours, which a busy machine may hold up.
+#[test]
+fn a_build_that_takes_too_long_is_tried_again_for_ours_alone() -> Outcome {
+    let world = tempfile::tempdir()?;
+    let program = world.path().join("co");
+    fs::write(&program, "#!/bin/sh\nexec sleep 60\n")?;
+    fs::set_permissions(&program, Permissions::from_mode(0o755))?;
+    let compiler = OwnCompiler {
+        program,
+        longest: Duration::from_millis(200),
+        ..compiler(world.path(), &[])?
+    };
+    let made = |place| -> Result<Unmade, Box<dyn Error>> {
+        let (repo, commit) = ("acme/station".parse()?, "a".repeat(40).parse()?);
+        let made = compiler.index(&repo, (place, Pace::AtLeisure), world.path(), &commit);
+        Ok(made.expect_err("no commit"))
+    };
+    let late = "the code takes longer to read than a build may";
+    assert_eq!(made(Place::Stranger(8))?, Unmade::ByCommit(late.to_owned()));
+    let ours = made(Place::Request(7))?;
+    assert!(matches!(ours, Unmade::ForNow(_)), "{ours:?}");
     Ok(())
 }
 

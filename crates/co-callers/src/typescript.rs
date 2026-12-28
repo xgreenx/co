@@ -32,6 +32,7 @@ use co_core::{
     IfThere as _,
     RunError,
 };
+use rustix::process::Signal;
 use serde::Deserialize;
 use std::{
     collections::BTreeSet,
@@ -52,6 +53,14 @@ use std::{
 const SCRIPT: &str = include_str!("typescript.mjs");
 /// How long it may take: 5 seconds for a project of 300 files.
 const LONGEST: Duration = Duration::from_secs(5 * 60);
+/// The signals by which others stop a program. By any other it ends itself, as `node` does whose memory is full, and would
+/// again.
+const STOPS: [i32; 4] = [
+    Signal::HUP.as_raw(),
+    Signal::INT.as_raw(),
+    Signal::KILL.as_raw(),
+    Signal::TERM.as_raw(),
+];
 /// The files that make the scripts below them one project.
 const PROJECT: [&str; 2] = ["package.json", "tsconfig.json"];
 /// The most bytes that the script may tell.
@@ -229,8 +238,8 @@ impl Reader for TypeScript<'_> {
             // It took too long, and would again.
             error => NoPart::InCommit(error.to_string()),
         })?;
-        if ended.code.is_none() {
-            return Err(NoPart::ForNow("`node` was killed".to_owned()));
+        if ended.signal.is_some_and(|signal| STOPS.contains(&signal)) {
+            return Err(NoPart::ForNow("`node` was stopped".to_owned()));
         }
         if !ended.succeeded() {
             let said = ended.said();
@@ -238,7 +247,7 @@ impl Reader for TypeScript<'_> {
             let mut lines = said.lines().filter(|line| !line.trim().is_empty());
             let why = lines
                 .clone()
-                .find(|line| line.contains("Error"))
+                .find(|line| line.contains("Error") || line.contains("FATAL ERROR"))
                 .or_else(|| lines.next_back());
             let mut why = why.unwrap_or("`node` ended without a word").to_owned();
             if self.whose.is_others() {

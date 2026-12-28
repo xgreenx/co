@@ -232,6 +232,16 @@ fn a_script_that_nobody_wrote_shows_no_button() {
     );
 }
 
+/// Breaks: count the lines from the start of the text for each import; or read on to its end for each `export {` that
+/// nothing closes. Then this takes hours.
+#[test]
+fn many_imports_are_read_in_one_pass() {
+    let halted = "is ${{ a: '}' }.a} halted";
+    let many = "\nexport {\nimport'a'".repeat(200_000);
+    let text = format!("stands`\n}}\n{many}\nfunction last() {{\n  return `");
+    assert!(!ways("page/card.js", halted, &text).is_empty());
+}
+
 /// Breaks, each in turn: leave what stands at the top of a script to nobody; or call a scroll a button.
 #[test]
 fn a_listener_without_words_is_named_by_its_event() {

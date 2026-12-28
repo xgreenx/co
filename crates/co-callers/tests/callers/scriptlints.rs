@@ -189,7 +189,8 @@ fn a_program_that_is_not_there_is_named() -> Outcome {
 }
 
 /// Breaks: tell the place in the script in place of the error; say nothing of an end without an error; take it for this
-/// machine's fault, so that each later look tries again; or keep the end by a signal as the commit's.
+/// machine's fault, so that each later look tries again; keep a stop by others as the commit's; or try again a script that
+/// ended itself, which costs the commit the index of its other languages each time.
 #[test]
 fn a_script_that_fails_says_why() -> Outcome {
     let ended = |does: &str| -> Outcome<NoPart> {
@@ -209,7 +210,15 @@ fn a_script_that_fails_says_why() -> Outcome {
         matches!(&why, NoPart::InCommit(why) if why == "dyld: no library"),
         "{why:?}"
     );
-    let why = ended("kill -9 $$")?;
-    assert!(matches!(why, NoPart::ForNow(_)), "{why:?}");
+    for stop in ["KILL", "TERM"] {
+        let why = ended(&format!("kill -{stop} $$"))?;
+        assert!(matches!(why, NoPart::ForNow(_)), "{why:?}");
+    }
+    let full = "FATAL ERROR: JavaScript heap out of memory";
+    let why = ended(&format!("printf '{full}\\n 1: main\\n' >&2; kill -ABRT $$"))?;
+    assert!(
+        matches!(&why, NoPart::InCommit(why) if why == full),
+        "{why:?}"
+    );
     Ok(())
 }

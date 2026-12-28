@@ -1,16 +1,49 @@
 //! The declarations of a project's contracts, and which of them runs where one is deployed.
 
-use crate::contracts::tree::{
-    Id,
-    Node,
-    Role,
+use crate::{
+    NoPart,
+    contracts::tree::{
+        Id,
+        Node,
+        Role,
+    },
+    fence::Fence,
 };
-use std::collections::{
-    BTreeMap,
-    BTreeSet,
-    HashMap,
-    HashSet,
+use std::{
+    cell::Cell,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+        HashMap,
+        HashSet,
+    },
 };
+
+/// The most links between the contracts of a project that are held: far more than code that somebody wrote has.
+const MOST_LINKS: usize = 2_000_000;
+
+/// What following the contracts may take: a small text can have each of its contracts lead to each function.
+pub(crate) struct Limits<'f> {
+    fence: Option<&'f Fence>,
+    links: Cell<usize>,
+}
+
+impl Limits<'_> {
+    /// Counts `more` links that are held from now on; refused where they or the time are too much.
+    pub(crate) fn hold(&self, more: usize) -> Result<(), NoPart> {
+        if let Some(fence) = self.fence {
+            fence.has_time()?;
+        }
+        let links = self.links.get().saturating_add(more);
+        self.links.set(links);
+        match links > MOST_LINKS {
+            true => Err(NoPart::InCommit(format!(
+                "the contracts lead to each other in more than {MOST_LINKS} ways"
+            ))),
+            false => Ok(()),
+        }
+    }
+}
 
 /// A function, a modifier, a variable or a type that a contract or a file declares.
 pub(crate) struct Declared<'t> {
@@ -41,18 +74,24 @@ pub(crate) struct Code<'t> {
     pub(crate) declared: BTreeMap<Id, Declared<'t>>,
     /// The files of the project; the others are libraries.
     own: &'t BTreeSet<String>,
+    pub(crate) limits: Limits<'t>,
 }
 
 impl<'t> Code<'t> {
-    /// Those of `trees`, by their paths, of which `own` are the project's.
+    /// Those of `trees`, by their paths, of which `own` are the project's; followed for as long as `fence` lets a build go on.
     pub(crate) fn of(
         trees: impl Iterator<Item = (&'t str, &'t Node)>,
         own: &'t BTreeSet<String>,
+        fence: Option<&'t Fence>,
     ) -> Code<'t> {
         let mut code = Code {
             contracts: HashMap::new(),
             declared: BTreeMap::new(),
             own,
+            limits: Limits {
+                fence,
+                links: Cell::default(),
+            },
         };
         for (file, tree) in trees {
             for node in tree.all(Role::Other) {
@@ -108,7 +147,7 @@ impl<'t> Code<'t> {
     }
 
     /// The project's contracts that are deployed as they stand, and the abstract ones that no such contract inherits from.
-    pub(crate) fn deployed(&self) -> Vec<Deployed<'_>> {
+    pub(crate) fn deployed(&self) -> Result<Vec<Deployed<'_>>, NoPart> {
         let own = || {
             let contracts = self.contracts.values();
             contracts.filter(|one| one.is("contract") && self.own.contains(one.file))
@@ -123,7 +162,11 @@ impl<'t> Code<'t> {
         deployed.sort_by_key(|one| (one.file, one.node.src.start));
         deployed
             .into_iter()
-            .map(|one| self.deploy(one.node))
+            .map(|one| {
+                let deployed = self.deploy(one.node);
+                self.limits.hold(deployed.runs.len())?;
+                Ok(deployed)
+            })
             .collect()
     }
 

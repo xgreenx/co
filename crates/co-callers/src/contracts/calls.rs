@@ -1,6 +1,7 @@
 //! Which declaration each part of the contracts names, and what may run there.
 
 use crate::{
+    NoPart,
     contracts::{
         code::{
             Code,
@@ -22,6 +23,7 @@ use std::{
         HashMap,
         HashSet,
     },
+    slice,
 };
 
 /// What starts a program at an address that is chosen as it runs, in assembly.
@@ -83,6 +85,11 @@ impl<'t> Mention<'t> {
 }
 
 impl<'t> Named<'t> {
+    /// Whether it means another declaration in each deployed contract.
+    fn follows_the_line(&self) -> bool {
+        matches!(self, Named::Bare(_) | Named::Super(_))
+    }
+
     /// What `node` itself names, the nodes below it aside.
     fn of(node: &'t Node) -> Option<Named<'t>> {
         let on = node.at(Role::Expression);
@@ -155,32 +162,41 @@ pub(crate) struct Reader<'c, 't> {
     mentions: HashMap<Id, Vec<Mention<'t>>>,
     /// The project's functions and variables that answer a call from outside, by its first four bytes.
     answers: HashMap<&'t str, BTreeSet<Id>>,
+    /// The same by their names.
+    named: HashMap<&'t str, Vec<Id>>,
     /// What a library's function reaches of the project, in each deployed contract.
     reached: RefCell<HashMap<InDeployed, BTreeSet<Id>>>,
 }
 
 impl<'c, 't> Reader<'c, 't> {
-    pub(crate) fn of(code: &'c Code<'t>, deployed: &'c [Deployed<'c>]) -> Self {
+    pub(crate) fn of(
+        code: &'c Code<'t>,
+        deployed: &'c [Deployed<'c>],
+    ) -> Result<Self, NoPart> {
         let mut answers: HashMap<&str, BTreeSet<Id>> = HashMap::new();
+        let mut named: HashMap<&str, Vec<Id>> = HashMap::new();
         for (id, one) in &code.declared {
+            code.limits.hold(0)?;
             let node: &'t Node = one.node;
             if let Some(selector) = &node.selector
                 && code.is_own(*id)
                 && deployed.iter().any(|deployed| deployed.has(*id))
             {
                 answers.entry(selector).or_default().insert(*id);
+                named.entry(&node.name).or_default().push(*id);
             }
         }
         let mentions = code.declared.iter();
-        Reader {
+        Ok(Reader {
             mentions: mentions
                 .map(|(id, one)| (*id, Mention::all(one.node)))
                 .collect(),
             code,
             deployed,
             answers,
+            named,
             reached: RefCell::default(),
-        }
+        })
     }
 
     /// The numbers of the deployed contracts in which `id` may run; none alone for what belongs to no line of them.
@@ -193,7 +209,7 @@ impl<'c, 't> Reader<'c, 't> {
     }
 
     /// Everything that the project's own code names of itself, through its libraries too.
-    pub(crate) fn calls(&self) -> Calls {
+    pub(crate) fn calls(&self) -> Result<Calls, NoPart> {
         let mut calls = Calls::default();
         let own = self
             .code
@@ -201,41 +217,59 @@ impl<'c, 't> Reader<'c, 't> {
             .keys()
             .filter(|id| self.code.is_own(**id));
         for by in own.copied() {
-            for deployed in self.runs_in(by) {
-                for mention in self.mentions.get(&by).into_iter().flatten() {
-                    if matches!(mention.names, Named::Blind) {
-                        calls.blind.insert((by, mention.at));
-                    }
-                    for (id, how) in self.meant(deployed, by, mention) {
-                        let mut put = |id, how| {
-                            let known = calls.all.entry((id, by)).or_default();
-                            known.insert((mention.at, how));
-                        };
+            let runs_in = self.runs_in(by);
+            for mention in self.mentions.get(&by).into_iter().flatten() {
+                if matches!(mention.names, Named::Blind) {
+                    calls.blind.insert((by, mention.at));
+                }
+                let follows = mention.names.follows_the_line();
+                let looks = match follows {
+                    true => runs_in.as_slice(),
+                    false => runs_in.get(..1).unwrap_or_default(),
+                };
+                for deployed in looks {
+                    let mut new = 0;
+                    let mut put = |id, how| {
+                        let known = calls.all.entry((id, by)).or_default();
+                        new += usize::from(known.insert((mention.at, how)));
+                    };
+                    for (id, how) in self.meant(*deployed, by, mention) {
                         if self.code.is_own(id) {
                             put(id, how);
                             continue;
                         }
                         // What a library calls back is chosen by who inherits it.
-                        self.reaches(deployed, id)
-                            .into_iter()
-                            .for_each(|id| put(id, How::Picked));
+                        let through = match follows {
+                            true => slice::from_ref(deployed),
+                            false => runs_in.as_slice(),
+                        };
+                        for deployed in through {
+                            let reached = self.reaches(*deployed, id)?;
+                            reached.into_iter().for_each(|id| put(id, How::Picked));
+                        }
                     }
+                    self.code.limits.hold(new)?;
                 }
             }
         }
-        calls
+        Ok(calls)
     }
 
     /// What of the project a library's function `id` reaches in the contract `deployed`, its own calls followed.
-    pub(crate) fn reaches(&self, deployed: Option<usize>, id: Id) -> BTreeSet<Id> {
+    pub(crate) fn reaches(
+        &self,
+        deployed: Option<usize>,
+        id: Id,
+    ) -> Result<BTreeSet<Id>, NoPart> {
         if let Some(known) = self.reached.borrow().get(&(deployed, id)) {
-            return known.clone();
+            return Ok(known.clone());
         }
         let mut found = BTreeSet::new();
         let mut seen = HashSet::from([id]);
         let mut open = vec![id];
         while let Some(by) = open.pop() {
             for mention in self.mentions.get(&by).into_iter().flatten() {
+                self.code.limits.hold(0)?;
                 for (id, _) in self.meant(deployed, by, mention) {
                     if self.code.is_own(id) {
                         found.insert(id);
@@ -245,9 +279,10 @@ impl<'c, 't> Reader<'c, 't> {
                 }
             }
         }
+        self.code.limits.hold(found.len() + 1)?;
         let mut reached = self.reached.borrow_mut();
         reached.insert((deployed, id), found.clone());
-        found
+        Ok(found)
     }
 
     /// Whom `mention`, a part of `by`, means where that runs in `deployed`.
@@ -267,7 +302,8 @@ impl<'c, 't> Reader<'c, 't> {
                 return built.map(|id| (id, How::Named)).into_iter().collect();
             }
             Named::Signed(signature) => {
-                let answers = self.answers.values().flatten();
+                let name = signature.split('(').next().unwrap_or_default();
+                let answers = self.named.get(name).into_iter().flatten();
                 let answers = answers
                     .filter(|id| own(**id).is_some_and(|one| one.node.may_be(signature)));
                 return answers.map(|id| (*id, How::Picked)).collect();

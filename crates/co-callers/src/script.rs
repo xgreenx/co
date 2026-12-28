@@ -13,9 +13,10 @@ use std::{
     sync::LazyLock,
 };
 
-/// What brings names of another file in, or hands them on.
+/// What brings names of another file in, or hands them on. Between braces stands no `{`: else each `export {` that nothing
+/// closes is read to the end of the text.
 static IMPORT: LazyLock<Regex> = pattern!(
-    r#"(?m)^(?:import\b(?:[^'"();]*?\bfrom)?\s*|export\s*(?:\*|(?:type )?\{[^}]*\})[^'"]*?\bfrom\s*)['"][^'"\n]*['"]|/\*\* @import [^\n]*"#
+    r#"(?m)^(?:import\b(?:[^'"();]*?\bfrom)?\s*|export\s*(?:\*|(?:type )?\{[^{}]*\})[^'"]*?\bfrom\s*)['"][^'"\n]*['"]|/\*\* @import [^\n]*"#
 );
 
 /// Whether `file` holds JavaScript or TypeScript.
@@ -35,15 +36,19 @@ pub(crate) fn holds_code(file: &str) -> bool {
 
 /// The lines of `text`, from 1, that bring names in: nothing runs there.
 pub(crate) fn imports(text: &str) -> BTreeSet<u32> {
-    let line = |at: usize| {
-        text.get(..at)
-            .map_or(0, |before| before.matches('\n').count())
-            + 1
+    let mut lines = BTreeSet::new();
+    let (mut line, mut counted) = (1_usize, 0);
+    let mut line_at = |at: usize| {
+        let since = text.get(counted..at).unwrap_or_default();
+        line += since.matches('\n').count();
+        counted = at;
+        line
     };
-    let lines = IMPORT
-        .find_iter(text)
-        .flat_map(|found| line(found.start())..=line(found.end()));
-    lines.filter_map(|line| u32::try_from(line).ok()).collect()
+    for found in IMPORT.find_iter(text) {
+        let (first, last) = (line_at(found.start()), line_at(found.end()));
+        lines.extend((first..=last).filter_map(|line| u32::try_from(line).ok()));
+    }
+    lines
 }
 
 /// What stands in a text beside its code.
