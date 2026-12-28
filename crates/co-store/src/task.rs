@@ -806,7 +806,7 @@ impl Task {
             Body::PrDecided(decided) => {
                 let url = decided.url.of(&*self).first().into_owned();
                 self.request_becomes(&url, |request| {
-                    request.decides(decided.decision, event.at);
+                    request.decides(decided.decision);
                 });
             }
             Body::PushCounts(counts) => {

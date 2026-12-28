@@ -32,7 +32,6 @@ use co_core::{
     ScopedAnswer as _,
     Sha,
     ShortSha,
-    Subject,
     Verdict,
     daemon::Route,
     one_line,
@@ -131,6 +130,8 @@ pub struct LastVerdict {
     pub back: Vec<String>,
     /// Who took its giver's place: another member of the role reviewed the pull request since, so it counts no more.
     pub replaced: Option<String>,
+    /// Whether the pull request is its giver's own.
+    pub own: bool,
     /// The push it was given on, in words; empty where it was given on the pull request.
     pub given_on: String,
 }
@@ -597,11 +598,12 @@ impl fmt::Display for Quoted<'_> {
 }
 
 impl LastVerdict {
-    /// Each reviewer's last verdict on `subject` in `task`, by member and position, in the order they first spoke. One given
+    /// Each reviewer's last verdict on `pr` of `task`, by member and position, in the order they first spoke. One given
     /// beside the seats stands next to the member's last that counts.
-    pub(crate) fn all(task: &Task, subject: &Subject) -> Vec<LastVerdict> {
+    pub(crate) fn all(task: &Task, pr: &PullRequestRef) -> Vec<LastVerdict> {
         let mut last: IndexMap<(&str, &str, bool), LastVerdict> = IndexMap::new();
-        let thread = task.thread(subject);
+        let thread = task.thread(&pr.into());
+        let author = task.self_reviewer(pr);
         for entry in &thread {
             let Some(verdict) = entry.verdict() else {
                 continue
@@ -625,6 +627,7 @@ impl LastVerdict {
                     beside,
                     back: verdict.back.clone(),
                     replaced,
+                    own: author == Some(member),
                     given_on: verdict.given_on(),
                 },
             );
@@ -725,7 +728,16 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         if state.standing.merge.state != PrState::Open || state.reviews.is_none() {
             return Ok(state);
         }
-        state.waits = match self.ruling(github, pr, &state) {
+        let ruling = self.ruling(github, pr, &state);
+        if let Ok(Some(files)) = state.files(github) {
+            let files: Vec<Changed<'_>> = files.iter().map(Changed::from).collect();
+            if matches!(ruling, Ok(Ruling::Company))
+                || !self.is_owners(pr, &files, &state)
+            {
+                state.covers = None;
+            }
+        }
+        state.waits = match ruling {
             Ok(Ruling::Owner(
                 why @ Critical::Path {
                     why: HeldBy::Asked { .. },
@@ -758,11 +770,33 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let Some(state) = self.kept_state(pr, kept)? else {
             return Ok(None);
         };
-        let waits = self.waits(pr, &paths, &state.approved.said);
+        let files = paths.iter().map(|path| Changed {
+            path,
+            previous: None,
+            lines: None,
+        });
+        let files: Vec<Changed<'_>> = files.collect();
+        let waits = self.waits(pr, &files, &state.approved.said);
+        let covers = self.is_owners(pr, &files, &state);
         Ok(waits.map(|waits| State {
             waits: Ok(waits),
+            covers: state.covers.clone().filter(|_| covers),
             ..state
         }))
+    }
+
+    /// Whether the merge of `pr`, which changes `files` and stands as `state` says, is the owner's, whatever the roles that
+    /// did not approve yet say. Whoever opened one from outside merges it.
+    fn is_owners(
+        &self,
+        pr: &PullRequestRef,
+        files: &[Changed<'_>],
+        state: &State,
+    ) -> bool {
+        let table = &self.config.approvals.merge;
+        let opener = &state.standing.activity.opener;
+        !opener.opened_outside(opener.is_bot())
+            && state.approved.said.is_owners(table, &pr.repo, files)
     }
 
     /// Where `pr` stands by what was `kept`, its path that waits for a check left out; none where a verdict on it was
@@ -816,17 +850,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     fn waits(
         &self,
         pr: &PullRequestRef,
-        paths: &[String],
+        files: &[Changed<'_>],
         said: &Said,
     ) -> Option<Option<Critical>> {
         let table = &self.config.approvals.merge;
-        let files = paths.iter().map(|path| Changed {
-            path,
-            previous: None,
-            lines: None,
-        });
-        let files: Vec<Changed<'_>> = files.collect();
-        match table.ruling(&pr.repo, &files, |role, check| said.holds(role, check)) {
+        match table.ruling(&pr.repo, files, |role, check| said.holds(role, check)) {
             Ruling::Owner(Critical::Path {
                 why: HeldBy::Lines | HeldBy::Marked,
                 ..
@@ -923,7 +951,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let listing = self.store.as_ref().tasks()?;
         let subject = pr.into();
         let task = listing.task_of(&subject);
-        Ok(task.map(|task| (task.id.clone(), LastVerdict::all(task, &subject))))
+        Ok(task.map(|task| (task.id.clone(), LastVerdict::all(task, pr))))
     }
 
     /// What `pr` of `task` lacks at `head` before the owner's decision that it names lets it merge, in words; none where it
@@ -959,8 +987,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let listing = self.store.as_ref().tasks()?;
         let subject = pr.into();
         let task = listing.task_of(&subject);
-        let reviews =
-            task.map(|task| (task.id.clone(), LastVerdict::all(task, &subject)));
+        let reviews = task.map(|task| (task.id.clone(), LastVerdict::all(task, pr)));
         let notes = task.and_then(|task| Some((task, task.tag_notes.get(pr)?)));
         let tags = notes.into_iter().flat_map(|(task, notes)| {
             notes.iter().map(|(importance, note)| match note {

@@ -45,8 +45,8 @@ use super::{
 /// What the tasks that link a pull request say of its merge.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Said {
-    /// Each check that an approve counted at its head says, by its reviewer's role.
-    checks: Vec<(String, String)>,
+    /// The checks that each approve counted at its head says, by its reviewer's role.
+    approves: BTreeMap<String, Vec<String>>,
     /// The task that asks the owner about each of its merges.
     asking: Option<String>,
 }
@@ -54,9 +54,8 @@ pub struct Said {
 impl Said {
     /// Whether an approve of `role` says `check`.
     pub fn holds(&self, role: &str, check: &str) -> bool {
-        self.checks
-            .iter()
-            .any(|(by, said)| by == role && said == check)
+        let checks = self.approves.get(role);
+        checks.is_some_and(|checks| checks.iter().any(|said| said == check))
     }
 
     /// Whose merge one is by the table's `ruling`: the owner's too while a task asks them.
@@ -65,6 +64,20 @@ impl Said {
             Ruling::Company => self.company(),
             owner => owner,
         }
+    }
+
+    /// Whether the merge of a change of `files` in `repo` is the owner's by `table`, whatever the roles that did not approve
+    /// yet say.
+    pub fn is_owners(
+        &self,
+        table: &MergeTable,
+        repo: &Repo,
+        files: &[Changed<'_>],
+    ) -> bool {
+        let ruling = table.ruling(repo, files, |role, check| {
+            !self.approves.contains_key(role) || self.holds(role, check)
+        });
+        self.over(ruling) != Ruling::Company
     }
 
     /// Whose merge one is that the table leaves to the company: the owner's while a task asks them.
@@ -95,13 +108,10 @@ impl<C: Carries + ?Sized> Turns<'_, '_, C> {
         let approves = last
             .into_iter()
             .filter(|(_, last)| last.decision == Decision::Approve);
-        let checks = approves.flat_map(|(role, last)| {
-            last.checks
-                .iter()
-                .map(move |check| (role.to_owned(), check.clone()))
-        });
         Ok(Said {
-            checks: checks.collect(),
+            approves: approves
+                .map(|(role, last)| (role.to_owned(), last.checks.clone()))
+                .collect(),
             asking: tasks
                 .into_iter()
                 .find(|task| task.asks_owner(pr))

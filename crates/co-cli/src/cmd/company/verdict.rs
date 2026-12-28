@@ -768,6 +768,10 @@ impl VerdictArgs {
             .next_back()
             .ok_or_else(|| Refusal::new(format!("{} holds no verdict", task.id)))?;
         let member = task.member_id(recorded.session);
+        let unsaid = match pr {
+            Some(pr) if approves => co.word_unsaid(&task, pr, recorded.body)?,
+            _ => None,
+        };
         let change = task.first_name(&self.subject).change();
         // First, so that nobody who reads that it is recorded and no further misses them.
         if let Some(change) = &change {
@@ -775,6 +779,11 @@ impl VerdictArgs {
         }
         out.print(Recorded(&task, recorded.body))?;
         out.print(&weighed.said)?;
+        if let Some(word) = unsaid {
+            out.print(format_args!(
+                "This approve says no word on the owner's decision, so the request still waits for yours: {word}\n"
+            ))?;
+        }
         let Some(change) = &change else {
             return Ok(());
         };

@@ -439,7 +439,7 @@ card = "cards/developer.md:5"
     assert_eq!(
         twice.to_string(),
         format!(
-            "{refused}\n--checks covers:all: covers: names one decision id, as covers:P-0001."
+            "{refused}\n--checks covers:all: covers: and not-covered: name one decision id, as covers:P-0001."
         )
     );
     assert!(!desk.thread().exists(), "no verdict is recorded");
@@ -762,7 +762,8 @@ fn a_verdict_of_one_whose_seat_another_has_is_refused_with_their_name() {
     desk.judge("peer", &["changes", "--note", "a race"]);
 }
 
-/// Breaks, each in turn: ask an architect for no word on the decision that the request names; or ask a developer for it.
+/// Breaks, each in turn: ask an architect for no word on the decision that the request names; take a yes with a no; leave the
+/// writer of an approve without either untold; or ask a developer for a word.
 #[test]
 fn who_judges_a_merge_by_the_owners_word_is_told_the_decision()
 -> Result<(), Box<dyn Error>> {
@@ -778,6 +779,18 @@ fn who_judges_a_merge_by_the_owners_word_is_told_the_decision()
     let asks = "approve with `--checks covers:P-0001`";
     let told = desk.verdict("architect", &[URL])?;
     assert!(told.contains(asks), "{told}");
+    let approve = |checks: &[&str]| {
+        let words = [&[URL, "approve", "--sha", HEAD], checks].concat();
+        desk.verdict("architect", &words)
+    };
+    let both = ["--checks", "covers:P-0001,not-covered:P-0001"];
+    let both = approve(&both).expect_err("yes and no").to_string();
+    assert!(both.contains("say one of the two"), "{both}");
+    let unsaid = "says no word on the owner's decision";
+    let bare = approve(&[])?;
+    assert!(bare.contains(unsaid), "{bare}");
+    let no = approve(&["--checks", "not-covered:P-0001"])?;
+    assert!(!no.contains(unsaid), "{no}");
     let peer = desk.verdict("peer", &[URL]);
     let peer = peer.unwrap_or_else(|refused| refused.to_string());
     assert!(!peer.contains("covers:"), "{peer}");

@@ -214,7 +214,8 @@ impl Command for LinkArgs {
         let named = decision.is_some() && co.links(&id, &url)?;
         if named {
             decided(co, &mut post)?;
-            if words.is_none() && answers.is_none() {
+            let links_more = !row.is_empty() || mends.is_some() || !points.is_empty();
+            if words.is_none() && answers.is_none() && !links_more {
                 return Ok(ExitCode::SUCCESS);
             }
         }

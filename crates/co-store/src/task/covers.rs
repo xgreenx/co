@@ -5,7 +5,6 @@ use std::fmt;
 
 use co_core::{
     ARCHITECT,
-    At,
     CompanyRoles,
     Decision,
     DecisionId,
@@ -37,8 +36,6 @@ pub struct Uncovered {
 pub struct Instead {
     /// Who gave it.
     pub by: String,
-    /// When.
-    pub at: At,
     /// Why it says so of none.
     pub why: Lacks,
 }
@@ -52,6 +49,8 @@ pub enum Lacks {
     Changes,
     /// It judged another commit.
     Elsewhere,
+    /// It says that the decision does not cover the change.
+    Denied,
     /// It names these decisions; none where it names none.
     Names(Vec<String>),
 }
@@ -73,9 +72,10 @@ impl fmt::Display for WordAsked {
         write!(
             f,
             "it is to merge by {OWNER}'s decision {id}, which does not name it: `co decision show {id}` has the words. Where \
-             they cover all that the change does, approve with `--checks {}{id}`. Where they do not, leave that check out and \
-             say in your review what they lack.",
-            Verdict::COVERS
+             they cover all that the change does, approve with `--checks {}{id}`. Where they do not, approve with `--checks {}{id}` \
+             and say in your review what they lack.",
+            Verdict::COVERS,
+            Verdict::NOT_COVERED
         )
     }
 }
@@ -86,6 +86,7 @@ impl fmt::Display for Lacks {
             Lacks::Own => f.write_str("is its author"),
             Lacks::Changes => f.write_str("asks for changes"),
             Lacks::Elsewhere => f.write_str("approves another commit"),
+            Lacks::Denied => f.write_str("says that it does not cover the change"),
             Lacks::Names(ids) if ids.is_empty() => f.write_str("names no decision"),
             Lacks::Names(ids) => write!(f, "names {}", ids.join(", ")),
         }
@@ -97,7 +98,7 @@ impl fmt::Display for Uncovered {
         let said: Vec<String> = self
             .said
             .iter()
-            .map(|Instead { by, why, .. }| format!("{by} {why}"))
+            .map(|Instead { by, why }| format!("{by} {why}"))
             .collect();
         let role = called(self.role);
         match said.is_empty() {
@@ -118,6 +119,9 @@ impl Lacks {
         }
         if verdict.sha.as_ref() != Some(sha) {
             return Some(Lacks::Elsewhere);
+        }
+        if Verdict::not_covered(&verdict.checks) == Some(id) {
+            return Some(Lacks::Denied);
         }
         if Verdict::covers(&verdict.checks) == Some(id) {
             return None;
@@ -143,12 +147,12 @@ impl Task {
         own: impl Fn(&str) -> bool,
     ) -> Vec<Uncovered> {
         let thread = self.thread(on);
-        let last: IndexMap<(&str, &str), (At, &Verdict)> = thread
+        let last: IndexMap<(&str, &str), &Verdict> = thread
             .iter()
             .filter_map(|entry| {
                 let verdict = entry.counted()?;
                 let member = self.member_id(&entry.event.session);
-                Some(((member, verdict.role.as_str()), (entry.event.at, verdict)))
+                Some(((member, verdict.role.as_str()), verdict))
             })
             .collect();
         let asked = ROLES.into_iter().filter(|role| roles.has(role));
@@ -156,9 +160,8 @@ impl Task {
             .filter_map(|role| {
                 let given = last.iter().filter(|((_, by), _)| *by == role);
                 let said: Option<Vec<Instead>> = given
-                    .map(|((member, _), (at, verdict))| {
+                    .map(|((member, _), verdict)| {
                         Some(Instead {
-                            at: *at,
                             by: self.reviewer(member, verdict).to_owned(),
                             why: Lacks::of(verdict, own(member), sha, id)?,
                         })

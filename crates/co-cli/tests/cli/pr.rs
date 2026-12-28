@@ -996,6 +996,12 @@ fn a_link_names_the_decision_that_a_request_is_to_merge_by() -> Result<(), Box<d
     let both = case.co("developer", &[&words[..], &look].concat(), &checkout.path());
     assert!(both.out.contains("is to merge by P-0001"), "{}", both.out);
     assert_eq!(named(), Some("P-0001".parse()?));
+
+    let words = ["pr", "link", &case.task, NEW, "--decision", "P-0002"];
+    let row = [&words[..], &["--row", "Nowhere"]].concat();
+    let row = case.co("developer", &row, &checkout.path());
+    assert_eq!(row.code, Some(1), "{}", row.out);
+    assert!(row.err.contains("Nowhere"), "{}", row.err);
     Ok(())
 }
 

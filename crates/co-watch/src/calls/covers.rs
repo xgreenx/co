@@ -2,14 +2,11 @@
 //! security auditor each say whether its words cover the change.
 
 use co_core::{
-    At,
     Changed,
     Config,
-    Decision,
     DecisionId,
     PullRequestRef,
     Refusal,
-    Ruling,
     company::OWNER,
 };
 use co_github::{
@@ -17,7 +14,6 @@ use co_github::{
     GitHubError,
 };
 use co_store::task::{
-    Cast,
     Lacks,
     Said,
     Task,
@@ -42,8 +38,6 @@ pub trait KnowsYes: Send + Sync {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Named {
     id: DecisionId,
-    /// When the request named it.
-    at: At,
     /// Whether a task that links the request asks the owner about each of its merges.
     asking: bool,
 }
@@ -59,16 +53,8 @@ pub(crate) struct Cover {
 impl Named {
     /// The one that `pr` of `task` names, `asking` where a task asks the owner about its merge.
     pub(crate) fn of(task: &Task, pr: &PullRequestRef, asking: bool) -> Option<Named> {
-        let (id, at) = task.request(pr)?.decided()?;
-        Some(Named { id, at, asking })
-    }
-
-    /// Whether one of `lacks`' role read the commit after the request named it, and said that its words do not cover the
-    /// change.
-    fn answered(&self, lacks: &Uncovered) -> bool {
-        lacks.said.iter().any(|said| {
-            said.at >= self.at && matches!(&said.why, Lacks::Names(ids) if ids.is_empty())
-        })
+        let id = task.request(pr)?.decision()?;
+        Some(Named { id, asking })
     }
 }
 
@@ -97,26 +83,28 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
     }
 
     /// The roles that have yet to say at `live`'s commit whether the decision that `open` of `task` names covers it, by
-    /// the last verdict of each role there, `cast`, and the checks that count, `said`.
+    /// what the approves that count say, `said`.
     pub(crate) fn covers(
         &self,
         config: &Config,
         (open, live): (&Open, &Live),
         task: &Task,
-        (cast, said): (&Cast<'_>, &Said),
+        said: &Said,
     ) -> Result<Vec<(&'static str, Cover)>, GitHubError> {
         let (Some(named), Some(pr)) = (open.named, open.change.pull_request()) else {
             return Ok(Vec::new());
         };
         // Whoever opened one from outside merges it.
         if (open.outside.is_some() && !live.ours)
-            || !self.is_owners(config, (pr, live, named), (cast, said))?
+            || !self.is_owners(config, (pr, live, named), said)?
         {
             return Ok(Vec::new());
         }
         let own = |member: &str| task.self_reviewer(pr) == Some(member);
         let lacks = task.uncovered(&pr.into(), (&live.sha, named.id), &config.roles, own);
-        let open = lacks.into_iter().filter(|lacks| !named.answered(lacks));
+        let denied =
+            |lacks: &Uncovered| lacks.said.iter().any(|one| one.why == Lacks::Denied);
+        let open = lacks.into_iter().filter(|lacks| !denied(lacks));
         Ok(open
             .map(|lacks| {
                 let approved = lacks
@@ -139,7 +127,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         &self,
         config: &Config,
         (pr, live, named): (&PullRequestRef, &Live, Named),
-        (cast, said): (&Cast<'_>, &Said),
+        said: &Said,
     ) -> Result<bool, GitHubError> {
         if named.asking {
             return Ok(true);
@@ -152,17 +140,6 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         )?;
         let files = listed.files().unwrap_or_default();
         let changed: Vec<Changed<'_>> = files.iter().map(Changed::from).collect();
-        let approved = |role: &str| {
-            cast.0
-                .iter()
-                .any(|one| one.role == *role && one.decision == Decision::Approve)
-        };
-        let ruling = config
-            .approvals
-            .merge
-            .ruling(&pr.repo, &changed, |role, check| {
-                !approved(role) || said.holds(role, check)
-            });
-        Ok(ruling != Ruling::Company)
+        Ok(said.is_owners(&config.approvals.merge, &pr.repo, &changed))
     }
 }

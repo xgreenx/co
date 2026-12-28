@@ -94,12 +94,6 @@ impl Seats {
         self.write(AUTHOR, decided);
     }
 
-    /// It is `now`, for the store and for the duty.
-    fn moves_to(&self, now: &str) {
-        self.desk.at(now);
-        self.desk.tasks.clock().set(now.parse().unwrap());
-    }
-
     /// `by` approves the commit `sha` in `role` with `checks`.
     fn approves(&self, by: &str, role: &str, sha: &str, checks: &[&str]) {
         let verdict = Verdict {
@@ -216,13 +210,12 @@ fn two_who_name_different_decisions_leave_one_seat_open() {
     assert_eq!(seats.beside(), ["security-auditor"]);
 }
 
-/// An approve that names no decision says that the words do not cover the change. Breaks, each in turn: ask again at the
-/// same commit; or take an approve from before the decision was named for such a word.
+/// Breaks, each in turn: take an approve without a word on the decision for a no; ask again after a no at the same commit;
+/// or let a no to one decision answer for the next.
 #[test]
-fn who_says_that_the_words_do_not_cover_it_is_not_asked_again() {
+fn an_approve_leaves_the_seat_open_until_it_says_yes_or_no() {
     let (mut seats, _) = seats_of(OWNERS);
     seats.approves(ARCHITECT, "architect", HEAD, &[]);
-    seats.moves_to("2026-12-17T10:20:00Z");
     seats.names("P-0001");
     let calls = seats.turn();
     let ask = calls.iter().find(|(to, _)| to == ARCHITECT).unwrap();
@@ -232,11 +225,13 @@ fn who_says_that_the_words_do_not_cover_it_is_not_asked_again() {
         "{}",
         ask.1
     );
+    assert!(ask.1.contains("`--checks not-covered:P-0001`"), "{}", ask.1);
     assert!(!ask.1.contains("older commit"), "{}", ask.1);
 
     seats.approves(ARCHITECT, "architect", HEAD, &[]);
+    assert_eq!(seats.beside(), BOTH);
+    seats.approves(ARCHITECT, "architect", HEAD, &["not-covered:P-0001"]);
     assert_eq!(seats.beside(), ["security-auditor"]);
-    seats.moves_to("2026-12-17T10:30:00Z");
     seats.names("P-0002");
     assert_eq!(seats.beside(), BOTH);
 }

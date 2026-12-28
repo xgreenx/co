@@ -406,7 +406,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             ) => None,
             Ruling::Owner(why) => Some(format!(
                 "{OWNER} merges {pr}: {why}. Name the decision that it goes by, and an architect and a security auditor are \
-                 called by themselves: `co pr link {} {pr} --decision P-…`. Where none says it, ask {OWNER} with `co ask`.",
+                 called by themselves: `co pr link {} {pr} --decision P-…`. Where none says it, the merge line puts it onto {OWNER}'s \
+                 list once the reviews are in.",
                 task.id
             )),
         }
@@ -424,6 +425,19 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             Some(id) => Ok(self.asks_covers(pr, id)?.then_some(WordAsked(id))),
             None => Ok(None),
         }
+    }
+
+    /// What `verdict`, given on `pr` of `task`, leaves out of what its role is asked of the decision that `pr` names; none
+    /// where it says that the decision covers the change, or that it does not.
+    pub fn word_unsaid(
+        &self,
+        task: &Task,
+        pr: &PullRequestRef,
+        verdict: &Verdict,
+    ) -> Result<Option<WordAsked>, CompanyError> {
+        let word = self.word_asked(task, pr, verdict.role.as_str())?;
+        let said = [Verdict::covers, Verdict::not_covered].map(|by| by(&verdict.checks));
+        Ok(word.filter(|WordAsked(id)| !said.contains(&Some(*id))))
     }
 
     /// Whether the merge of `pr` by the owner's decision `id` waits for those who say that its words cover the change:

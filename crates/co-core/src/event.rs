@@ -1211,12 +1211,23 @@ pub struct Verdict {
 impl Verdict {
     /// The check by which an approve names the owner's decision that covers its change: this and the decision's id.
     pub const COVERS: &str = "covers:";
+    /// The check by which an approve says that the owner's decision does not cover its change: this and the decision's id.
+    pub const NOT_COVERED: &str = "not-covered:";
 
     /// The one decision that `checks` name as covering the change; none for none, for several, or for a text that is no id.
     pub fn covers(checks: &[String]) -> Option<DecisionId> {
+        Verdict::one_named(Self::COVERS, checks)
+    }
+
+    /// The one decision that `checks` name as not covering the change, read as [`Verdict::covers`] is.
+    pub fn not_covered(checks: &[String]) -> Option<DecisionId> {
+        Verdict::one_named(Self::NOT_COVERED, checks)
+    }
+
+    fn one_named(word: &str, checks: &[String]) -> Option<DecisionId> {
         let mut named = checks
             .iter()
-            .filter_map(|check| check.strip_prefix(Self::COVERS))
+            .filter_map(|check| check.strip_prefix(word))
             .map(|id| id.parse::<DecisionId>().ok());
         let one = named.next()??;
         named.all(|id| id == Some(one)).then_some(one)

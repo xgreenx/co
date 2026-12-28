@@ -27,6 +27,7 @@ use co_fixtures::{
     },
 };
 use co_github::{
+    Login,
     MergeStatus,
     RollupState,
 };
@@ -107,7 +108,7 @@ fn naming(url: &str, role: &str, ids: &[DecisionId]) -> Verdict {
 
 impl Desk {
     /// The id of a yes for the whole of its task.
-    fn say_yes(&self) -> Outcome<DecisionId> {
+    pub(crate) fn say_yes(&self) -> Outcome<DecisionId> {
         let task = self.id().clone();
         self.decision(
             TODAY,
@@ -779,6 +780,58 @@ fn the_state_says_who_has_yet_to_name_the_decision_that_a_request_names() -> Out
     );
     desk.both_name(URL, yes)?;
     assert!(!state()?.contains("each of these approves"), "{}", state()?);
+    Ok(())
+}
+
+/// Breaks, each in turn: say that the two are missing where the merge is the company's; say it while an auditor's check may
+/// still give it to the company; say it of a request from outside, which its author merges; or say of a no that nobody
+/// reviewed it.
+#[test]
+fn the_state_misses_the_two_only_where_the_merge_is_the_owners() -> Outcome {
+    let (desk, mut github, pr) = Desk::path_of_the_owners()?;
+    let yes = desk.say_yes()?;
+    assert!(desk.co("developer").decides(desk.id(), &pr, yes)?);
+    let says = desk.co("manager").stands(&github, &pr)?.to_string();
+    assert!(says.contains(&format!("covers:{yes}")), "{says}");
+
+    let no = Verdict {
+        checks: vec![format!("{}{yes}", Verdict::NOT_COVERED)],
+        ..naming(&pr.to_string(), "architect", &[])
+    };
+    desk.write_as("architect", no)?;
+    let says = desk.co("manager").stands(&github, &pr)?.to_string();
+    assert!(
+        says.contains("says that it does not cover the change"),
+        "{says}"
+    );
+
+    let names = |github: &mut FakeGitHub, file: &str| -> Outcome<bool> {
+        github.files.insert(pr.to_string(), vec![file.to_owned()]);
+        let says = desk.co("manager").stands(github, &pr)?.to_string();
+        Ok(says.contains(&format!("covers:{yes}")))
+    };
+    assert!(!names(&mut github, "docs/a.md")?, "the company's");
+    assert!(
+        names(&mut github, "live/a.yaml")?,
+        "a lead approved without the check"
+    );
+    let changes = Verdict {
+        decision: Decision::Changes,
+        ..naming(&pr.to_string(), "team-lead", &[])
+    };
+    desk.write_as("team-lead", changes)?;
+    assert!(
+        !names(&mut github, "live/a.yaml")?,
+        "the lead's check may still come"
+    );
+
+    assert!(names(&mut github, "alerts/a.yaml")?, "the owner's");
+    let activity = github.activities.get_mut(&pr.to_string());
+    activity.ok_or("its activity")?.opener = Login::from("bo");
+    assert!(
+        !names(&mut github, "alerts/a.yaml")?,
+        "its author merges it"
+    );
     Ok(())
 }
 

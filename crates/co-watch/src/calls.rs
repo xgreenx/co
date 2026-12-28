@@ -1092,7 +1092,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         };
         let mut vacant: Vec<Vacant> = unmet.map(seat).collect();
         if calling == Calling::Reviews {
-            let covers = self.covers(config, (open, live), task, (&cast, &said))?;
+            let covers = self.covers(config, (open, live), task, &said)?;
             for (role, covers) in covers {
                 let group = vec![role.to_owned()];
                 if answered(&group) {
