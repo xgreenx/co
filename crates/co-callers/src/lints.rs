@@ -28,7 +28,6 @@ use crate::{
     testcode::TestCode,
 };
 use co_facts::{
-    Facts,
     Find,
     Stored,
 };
