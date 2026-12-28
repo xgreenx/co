@@ -2002,6 +2002,19 @@ fn a_reader_of_the_change_is_put_what_its_verdict_answers() -> Outcome {
     Ok(())
 }
 
+/// Break: refuse by the first reason alone, and the reviewer sends its verdict once for each.
+#[test]
+fn a_refusal_names_the_author_s_answers_and_the_reviewer_s_own_questions() -> Outcome {
+    let case = Case::open("held")?;
+    case.set("questions.toml", ROLES)?;
+    case.set("scopes.toml", SCOPES)?;
+    case.link("developer", Some(&ANSWERS))?;
+    let refused = case.refused(&[])?;
+    assert!(refused.contains("silent of calls"), "{refused}");
+    assert!(refused.contains("of your role have no answer"), "{refused}");
+    Ok(())
+}
+
 /// Breaks: record a verdict with one question open; lose the answers of a refused verdict; keep an answer whose line or
 /// finding is not there; ask again what is answered at the same head, or at an earlier head of the same request; ask a
 /// role that has no questions.
