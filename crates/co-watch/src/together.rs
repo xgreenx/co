@@ -58,8 +58,8 @@ pub(crate) struct Piece {
 }
 
 impl Piece {
-    /// It, whose rows keep the points that they have `in_line`, where it stands there.
-    pub(crate) fn as_in_line(self, in_line: Option<&Piece>) -> Piece {
+    /// It, whose rows keep the points that they have in line, where it stands there as `in_line`.
+    pub(crate) fn keeping(self, in_line: Option<&Piece>) -> Piece {
         let before = in_line.map_or(&[][..], |one| &one.rows);
         Piece {
             rows: Counted::kept(before, self.rows),

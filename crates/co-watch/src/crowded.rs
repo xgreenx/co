@@ -685,7 +685,7 @@ impl<G: GitHub> RowPlans<'_, G> {
         let in_line = line.piece(&one.pr.repo, &one.branch);
         let rows = self.counted(&self.rows(Some(&one.pr), &[]));
         let own = change.piece(rows, Some(one.lines));
-        let own = own.as_in_line(in_line.as_ref());
+        let own = own.keeping(in_line.as_ref());
         Piece {
             alone: own.alone || in_line.is_some_and(|one| one.alone),
             ..own
@@ -850,7 +850,7 @@ impl<G: GitHub> Crowd<G> {
                     |one| one.alone,
                 ),
             };
-            let fits = look.fits(into, &[piece.as_in_line(in_line.as_ref())]);
+            let fits = look.fits(into, &[piece.keeping(in_line.as_ref())]);
             fits.err().map(|why| why.to_string())
         })?)
     }
