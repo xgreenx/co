@@ -23,6 +23,7 @@ use co_core::{
     Acts,
     ActsError,
     Build,
+    ChangeName,
     Config,
     Env,
     Home,
@@ -170,7 +171,7 @@ pub struct LiveLooks {
     room: Arc<Room>,
     staff: Arc<dyn Staff>,
     stages: LiveStages,
-    lints: HeadLooks,
+    pub(crate) lints: HeadLooks,
     /// The copies in which git says what a new commit brings, apart from those that another duty fetches anew.
     mirrors: Mirrors,
     /// The main checkout.
@@ -213,11 +214,11 @@ struct Looked<'l>(&'l HeadLooks);
 impl HeadLints for Looked<'_> {
     fn stops(
         &self,
-        pr: &PullRequestRef,
+        change: &ChangeName,
         head: &Sha,
         passed: &UnreadFiles,
     ) -> Result<Option<Gap>, Refusal> {
-        Ok(self.0.stops(pr, head, passed))
+        Ok(self.0.stops(change, head, passed))
     }
 }
 

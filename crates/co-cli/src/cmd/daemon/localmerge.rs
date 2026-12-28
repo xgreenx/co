@@ -15,6 +15,7 @@ use co_core::{
     At,
     ChangeId,
     ChangeName,
+    CompanySession,
     Env,
     Home,
     Refusal,
@@ -26,16 +27,14 @@ use co_core::{
         places,
     },
 };
-use co_lints::{
-    Gap,
-    LintRules,
-};
+use co_lints::Gap;
 use co_messages::answer::{
     Answer,
     Asking,
 };
 use co_review::{
     company::Company,
+    holds::HeadLints,
     merge::{
         Files,
         local::{
@@ -55,8 +54,11 @@ use co_store::{
     roster::Session,
     store::Store,
 };
-
-use co_watch::lints::Linter;
+use co_watch::{
+    lints::HeadLooks,
+    turns::TurnServed,
+};
+use jiff::Timestamp;
 
 use super::pressing::LiveLooks;
 use crate::{
@@ -74,8 +76,8 @@ pub struct LocalMerges {
     pub main: PathBuf,
     /// The home that every checkout is below.
     pub home: Home,
-    /// Reads what a change adds.
-    pub linter: Linter,
+    /// Has a change built whose merge waits for the lints alone.
+    pub turns: Arc<TurnServed>,
     /// Held from the first look at a change until its end is written.
     pub line: Mutex<()>,
 }
@@ -116,17 +118,25 @@ impl AsksBeforeMerge for Asks<'_> {
         };
         check.merging_own(change, head)
     }
+}
 
-    /// The merge waits for no build and no other try: what keeps a lint from reading is told, but for the change itself.
-    fn lints(&self, clone: &Path, sides: (&Sha, &Sha)) -> Result<Files, Refusal> {
-        let linter = &self.merges.linter;
-        let rules = LintRules::of(&linter.build).map_err(Refusal::of)?;
-        let linted = linter.unshown(&rules, clone, sides).map_err(Refusal::of)?;
-        Ok(match linted.stops(&rules, &UnreadFiles::default()) {
-            Some(Gap::Author(why)) => Files::Faulty(why),
-            Some(Gap::Tool(why) | Gap::NotYet(why)) => Files::Pass(why),
-            None => Files::Clean("the lints find nothing".to_owned()),
-        })
+/// What the lints said of a change whose merge is asked for. Where they have not read it, its build goes before all others,
+/// and whoever asks hears once it merges.
+struct Awaited<'l> {
+    session: &'l CompanySession,
+    looks: &'l HeadLooks,
+    turns: &'l TurnServed,
+}
+
+impl HeadLints for Awaited<'_> {
+    fn stops(
+        &self,
+        change: &ChangeName,
+        head: &Sha,
+        passed: &UnreadFiles,
+    ) -> Result<Option<Gap>, Refusal> {
+        let by = (self.session, Timestamp::now());
+        Ok(self.looks.awaited(self.turns, (change, head), passed, by))
     }
 }
 
@@ -145,6 +155,11 @@ impl Answer<LocalMergeRoute> for LocalMerges {
                 id: asking.member.to_string(),
                 claude: None,
             },
+            lints: Box::new(Awaited {
+                session: &asking.member,
+                looks: &looks.lints,
+                turns: &self.turns,
+            }),
             ..looks.company(&set)
         };
         let local = Local {
