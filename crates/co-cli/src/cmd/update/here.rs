@@ -18,6 +18,7 @@ use co_core::{
     Env,
     Sha,
 };
+use co_sys::Bytes;
 
 use super::fetch::Sum;
 use crate::cmd::daemon::compiler::Carried;
@@ -26,6 +27,8 @@ use crate::cmd::daemon::compiler::Carried;
 const GIT: Duration = Duration::from_secs(60);
 /// What the clippy that a program carries is built from.
 const CLIPPY: [&str; 2] = ["clippy", "crates/co-facts"];
+/// The most memory that a build takes: with ten processors it holds 7 GB, and more with more of them.
+const MEMORY: Bytes = Bytes(24 * Bytes::GB);
 
 /// What builds a version here.
 #[derive(Clone, Copy)]
@@ -81,7 +84,10 @@ impl Here<'_> {
             folder,
             compiler: self.compiler,
             toolchain: self.toolchain,
-            bounds: Bounds::default(),
+            bounds: Bounds {
+                memory: MEMORY,
+                ..Bounds::default()
+            },
             runner: self.runner,
         }
     }

@@ -137,7 +137,7 @@ pub enum Unbuilt {
     /// Nothing says that its code is at fault: a later call builds it.
     #[error("{0}")]
     Later(Refusal),
-    /// It does not compile, or its program is not what it has to be.
+    /// It does not compile, takes more than a build may, or its program is not what it has to be.
     #[error("{0}")]
     Faulty(MakeError),
 }
@@ -149,10 +149,11 @@ impl From<MakeError> for Unbuilt {
             MakeError::NoCompiler(_)
             | MakeError::NoProgram(_)
             | MakeError::Refused(_)
-            | MakeError::Run(RunError::Failed { code: Some(_), .. }) => {
-                Unbuilt::Faulty(error)
-            }
-            // Without an exit code the fence ended it at a bound, or a signal did: a busy machine is enough for that.
+            | MakeError::Run(
+                RunError::Failed { code: Some(_), .. } | RunError::PastBound(_),
+            )
+            | MakeError::Unfetched(RunError::PastBound(_)) => Unbuilt::Faulty(error),
+            // Without an exit code its time was over, or a signal ended it: a busy machine is enough for that.
             MakeError::Run(_)
             | MakeError::Unfetched(_)
             | MakeError::Fenced(_)
