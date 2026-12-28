@@ -8,6 +8,7 @@ use std::{
         HashMap,
         HashSet,
     },
+    ops::Not,
     slice,
     sync::{
         Arc,
@@ -187,6 +188,9 @@ pub struct RunWork {
     pub repo: Option<Line>,
     /// Whether it runs no command and only holds the queue.
     pub holds: bool,
+    /// Whether it is a hint that its owner does not wait for; left out where the owner does.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub hint: bool,
     /// The command; none where it has none, or the page may not show it.
     pub command: Option<Line>,
     /// Why it goes before the others that wait.
@@ -559,12 +563,14 @@ impl Reader {
             what.front.as_deref(),
         ];
         let shown = !self.screen.names(texts.into_iter().flatten(), repos);
+        let hint = !what.is_awaited();
         let work = shown.then(|| RunWork {
             repo: what
                 .repo
                 .as_ref()
                 .and_then(|repo| self.line(repo.name(), repos)),
             holds: what.command.is_empty(),
+            hint,
             command: self.line(&command, repos),
             front: what.front.as_deref().and_then(|why| self.line(why, repos)),
             task: what.task,

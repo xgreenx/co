@@ -181,6 +181,9 @@ impl Alone {
         let gate = self.own.join("build/approvals.toml");
         let wider = swapped(&fs::read_to_string(&gate)?, MAIN, WIDER);
         fs::write(&gate, &wider)?;
+        fs::write(self.own.join("a.ts"), "export const lamp = '#123ABC';\n")?;
+        fs::write(self.own.join("b.ts"), "export const ink = '#123ABC';\n")?;
+        git(&self.own, &["add", "a.ts", "b.ts"]);
         git(&self.own, &["commit", "-qam", "A developer merges"]);
         let head = git(&self.own, &["rev-parse", "HEAD"]).trim().to_owned();
         let before = self.head();
@@ -227,15 +230,24 @@ impl Alone {
             assert_eq!(read.code, Some(0), "{}{}", read.out, read.err);
         }
         refuses("manager", "local_dev");
+        let lints = self.main.join("build/lints.toml");
+        let stood = fs::read_to_string(&lints)?;
+        fs::write(&lints, "[lint.value-written-twice]\nmode = \"refuse\"\n")?;
+        refuses("value-written-twice, b.ts:1", "local_boss");
+        fs::write(&lints, "[lint.loop-in-loop]\nmode = \"refuse\"\n")?;
         let merged = merge("local_boss");
         assert_eq!(merged.code, Some(0), "{}{}", merged.out, merged.err);
+        let unread = "the compiler's lints look at the commits of pull requests alone";
+        assert!(merged.out.contains(unread), "{}", merged.out);
+        fs::write(&lints, stood)?;
         assert_eq!(self.head(), head);
         assert_eq!(fs::read_to_string(&edited)?, wider);
         Ok(())
     }
 }
 
-/// Breaks: read who merges from the checkout's files, or from the change that is to be merged.
+/// Breaks: read who merges from the checkout's files, or from the change that is to be merged; merge a place that a lint
+/// refuses; or keep to itself which files no lint read.
 #[test]
 fn neither_an_edit_nor_the_change_itself_says_who_merges() -> Result<(), Box<dyn Error>> {
     Alone::open("main")?.merges_by_its_main_branch()

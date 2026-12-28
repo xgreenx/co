@@ -517,7 +517,7 @@ impl State {
     /// Each reviewer's last verdict, but for those given beside the seats.
     fn counted(&self) -> impl Iterator<Item = &LastVerdict> {
         let last = self.reviews.iter().flat_map(|(_, verdicts)| verdicts);
-        last.filter(|verdict| !verdict.beside)
+        last.filter(|verdict| verdict.counts())
     }
 
     /// The points of the repo's people a merger answers or reads first: each written or edited since the last approval, and every
@@ -866,7 +866,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let mut stops = changes.filter(|verdict| {
             let read = look.is_some_and(|look| verdict.at < look);
             verdict.holds(sha)
-                || (verdict.decision == Decision::Changes && !verdict.beside && !read)
+                || (verdict.decision == Decision::Changes && verdict.counts() && !read)
         });
         match stops.next() {
             Some(LastVerdict { role, by, .. }) => Err(Refusal::new(format!(

@@ -112,6 +112,12 @@ pub struct What {
 }
 
 impl What {
+    /// Whether its owner goes on only once it is over. One that gets its words in turn is a hint beside the work: it holds
+    /// none of its owner's rows, turns or messages back.
+    pub fn is_awaited(&self) -> bool {
+        self.in_turn.is_none()
+    }
+
     /// `command`, which `co` itself asks for, on the files of `commit` of `repo`, which the repository at `clone` holds. Only
     /// the other machine runs it, for the reason `server`.
     pub fn ours(

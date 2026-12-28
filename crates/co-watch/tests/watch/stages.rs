@@ -137,6 +137,7 @@ use crate::{
     moves::room,
     places::Leaves as _,
     program::Holding,
+    runends::hint,
 };
 
 /// A second request of `Oven`.
@@ -465,7 +466,8 @@ fn finished(own: Option<&str>, head: &str) -> Finished {
 }
 
 /// The time of a row tells what its work went to: its member's runs, and the wait of its finished change for a place, by the
-/// row's name or by its draft. An ask opens no file of a run. Breaks: count another member's run, or one of another row;
+/// row's name or by its draft. An ask opens no file of a run. Breaks: count another member's run, one of another row, or one
+/// that nobody waits for;
 /// find the wait by the row's name alone; read the queue at the ask; or lose a run whose file comes after that of a later one.
 #[test]
 fn the_time_of_a_row_tells_its_runs_and_its_wait_for_a_place() {
@@ -479,7 +481,7 @@ fn the_time_of_a_row_tells_its_runs_and_its_wait_for_a_place() {
     let at = |minutes| taken + SignedDuration::from_mins(minutes);
     let queue = tempfile::tempdir().expect("a folder");
     let runs = Runs::at(queue.path()).expect("a queue");
-    let ran = |(owner, row): (&str, &str), times: [Option<i64>; 3]| {
+    let adds = |(owner, row): (&str, &str), times: [Option<i64>; 3], in_turn| {
         let what = What {
             owner: owner.to_owned(),
             task: Some(epic.task.parse().expect("a task")),
@@ -497,7 +499,7 @@ fn the_time_of_a_row_tells_its_runs_and_its_wait_for_a_place() {
             server: None,
             public: false,
             part: None,
-            in_turn: None,
+            in_turn,
             picked: None,
             adder: Adder::default(),
             github: None,
@@ -515,8 +517,10 @@ fn the_time_of_a_row_tells_its_runs_and_its_wait_for_a_place() {
         runs.leaves(place);
         file
     };
+    let ran = |of, times| adds(of, times, None);
     let own = ("dry-developer", "Oven");
     ran(own, [Some(1), Some(3), Some(8)]);
+    adds(own, [Some(8), Some(15), Some(19)], Some(hint()));
     ran(("dry-peer", "Oven"), [Some(8), Some(8), Some(30)]);
     ran(("dry-developer", "Door"), [Some(8), Some(8), Some(30)]);
     let late = ran(own, [Some(9), Some(9), Some(13)]);

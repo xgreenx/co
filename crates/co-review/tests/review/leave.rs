@@ -833,6 +833,7 @@ fn a_row_given_back_keeps_why_and_who_goes_on_with_its_request() -> Outcome {
         judged: &[],
         clone: None,
         taken: None,
+        reading: &[],
     };
     let part = desk.co("dev-9").verdict(&judgment).refused();
     assert!(

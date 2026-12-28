@@ -399,6 +399,14 @@ impl Compare {
     pub fn paths(&self) -> BTreeSet<&str> {
         self.files.iter().flat_map(FileDiff::paths).collect()
     }
+
+    /// Each file's path before the change and after it: the same, but for one that was renamed.
+    pub fn sides(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.files.iter().map(|file| {
+            let path = file.filename.as_str();
+            (file.previous_filename.as_deref().unwrap_or(path), path)
+        })
+    }
 }
 
 /// Whether a commit is on origin's main.

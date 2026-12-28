@@ -142,11 +142,17 @@ fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
         InTurn::trees(&System::default(), clone, &asked.head, &switched.files)
             .expect("the trees");
     let guards = switched.words().len();
+    let places = switched.finds("untested-guard", |_| true);
+    let names = places
+        .iter()
+        .map(|find| format!("{}:{} {}", find.file, find.line, find.key));
     let turn = InTurn {
         tree: laid,
         option: Switched::OPTION.to_owned(),
         first: Switched::first(),
         words: switched.words(),
+        names: names.collect(),
+        sets: switched.sets_block,
     };
     let at = At::from(Timestamp::now());
     let mut entry = Entry {

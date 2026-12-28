@@ -239,13 +239,10 @@ impl Desk {
     /// The deployments `task`'s log tells: the run, the attempt and how it ended.
     fn told(&self, task: &str) -> Vec<(u64, u64, Conclusion)> {
         let task = self.tasks.store().load(task).expect("the task");
-        let told = task
-            .events
-            .into_iter()
-            .filter_map(|event| match event.body {
-                Body::Deployed(told) => Some((told.run.id, told.attempt, told.how)),
-                _ => None,
-            });
+        let told = task.events.iter().filter_map(|event| match &event.body {
+            Body::Deployed(told) => Some((told.run.id, told.attempt, told.how.clone())),
+            _ => None,
+        });
         told.collect()
     }
 }

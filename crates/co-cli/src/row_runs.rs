@@ -39,6 +39,7 @@ impl QueueRuns {
         own.retain(|entry| {
             let what = &entry.what;
             what.owner == of.owner
+                && what.is_awaited()
                 && what
                     .task
                     .as_ref()
