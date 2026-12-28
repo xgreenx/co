@@ -952,7 +952,8 @@ fn the_author_of_a_draft_hears_once_it_is_ready() {
     );
 }
 
-/// Breaks: tell of a head while its build is awaited, and so never of what the compiler's lints find in it.
+/// Breaks: tell of a head while its build is awaited, and so never of what the compiler's lints find in it; or turn its request
+/// back before its author was told.
 #[test]
 fn the_author_hears_all_that_is_refused_at_a_head_in_one_message() {
     let mut case = Case::new();
@@ -970,6 +971,8 @@ fn the_author_hears_all_that_is_refused_at_a_head_in_one_message() {
         ),
         "the text alone keeps it"
     );
+    case.pass(&head);
+    assert!(case.turned().is_empty(), "nobody told its author yet");
     case.built(&head, &[NEXT]);
     let (tells, _) = case.pass(&head);
     let [tell] = tells.as_slice() else {
