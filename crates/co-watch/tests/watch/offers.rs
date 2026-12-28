@@ -14,7 +14,6 @@ use std::{
 };
 
 use co_core::{
-    Build,
     Decision,
     MANAGER,
     MergesWithoutOwner,
@@ -204,7 +203,6 @@ impl Desk {
         let judge = Told(Arc::new(Mutex::new((Ok(whose), 0))));
         let turns = Arc::new(TurnServed {
             state: tasks.suite().root().to_owned(),
-            build: Build::at(tasks.suite().root().join("build")),
             reviewed: Arc::new(Unknown),
             here: Here { places: Vec::new() },
             writes: Mutex::default(),
