@@ -1,9 +1,6 @@
 //! The runs that rows and asks wait for: what the log says of one that is over, and which asks come back.
 
-use std::{
-    path::PathBuf,
-    sync::Arc,
-};
+use std::sync::Arc;
 
 use co_core::{
     At,
@@ -19,8 +16,6 @@ use co_fixtures::{
 };
 use co_messages::messages::mailroom::Mailroom;
 use co_run::{
-    Adder,
-    Lane,
     Place,
     Runs,
     What,
@@ -85,31 +80,7 @@ impl Desk {
 
     /// A run that waits for its turn; it is over once its place is dropped, as its process would end.
     fn run(&self) -> Place {
-        let what = What {
-            owner: "dry-peer".to_owned(),
-            task: None,
-            row: None,
-            repo: None,
-            clone: PathBuf::from("/work/engine"),
-            folder: PathBuf::new(),
-            commit: None,
-            of_commit: false,
-            tree: None,
-            command: vec!["cargo".to_owned(), "test".to_owned()],
-            lane: Lane::Main,
-            front: None,
-            alone: false,
-            mac: None,
-            server: None,
-            public: false,
-            part: None,
-            in_turn: None,
-            picked: None,
-            push: None,
-            trial: false,
-            adder: Adder::default(),
-            github: None,
-        };
+        let what = What::of("dry-peer", "/work/engine", ["cargo", "test"]);
         let now: Timestamp = NOW.parse().expect("a moment");
         self.duty.runs.add(what, At::from(now)).expect("a place")
     }

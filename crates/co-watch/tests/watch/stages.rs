@@ -85,9 +85,7 @@ use co_messages::{
     messages::room::Part,
 };
 use co_run::{
-    Adder,
     End,
-    Lane,
     Runs,
     What,
 };
@@ -496,29 +494,10 @@ fn the_time_of_a_row_tells_its_runs_and_its_wait_for_a_place() {
     let runs = Runs::at(queue.path()).expect("a queue");
     let adds = |(owner, row): (&str, &str), times: [Option<i64>; 3], in_turn| {
         let what = What {
-            owner: owner.to_owned(),
             task: Some(epic.task.parse().expect("a task")),
             row: Some(row.to_owned()),
-            repo: None,
-            clone: "/work/oven".into(),
-            folder: "".into(),
-            commit: None,
-            of_commit: false,
-            tree: None,
-            command: vec!["cargo".to_owned(), "test".to_owned()],
-            lane: Lane::Main,
-            front: None,
-            alone: false,
-            mac: None,
-            server: None,
-            public: false,
-            part: None,
             in_turn,
-            picked: None,
-            push: None,
-            trial: false,
-            adder: Adder::default(),
-            github: None,
+            ..What::of(owner, "/work/oven", ["cargo", "test"])
         };
         let [added, started, ended] = times.map(|time| time.map(at));
         let place = runs

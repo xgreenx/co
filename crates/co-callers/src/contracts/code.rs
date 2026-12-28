@@ -149,22 +149,28 @@ impl<'t> Code<'t> {
                 if node.is_item() {
                     code.declare(node, None, file)?;
                 } else if node.is("ContractDefinition") {
-                    let items = node.all(Role::Other).filter(|node| node.is_item());
-                    let items: Vec<&Node> = items.collect();
-                    for item in &items {
-                        code.declare(item, Some(node.id), file)?;
-                    }
-                    code.limits.name(&node.name)?;
-                    let contract = Contract {
-                        node,
-                        file,
-                        own: items.iter().map(|item| item.id).collect(),
-                    };
-                    code.contracts.insert(node.id, contract);
+                    code.declare_contract(node, file)?;
                 }
             }
         }
         Ok(code)
+    }
+
+    /// Takes in the contract `node` of `file` with all that it declares.
+    fn declare_contract(&mut self, node: &'t Node, file: &'t str) -> Result<(), NoPart> {
+        let items = node.all(Role::Other).filter(|node| node.is_item());
+        let items: Vec<&Node> = items.collect();
+        for item in &items {
+            self.declare(item, Some(node.id), file)?;
+        }
+        self.limits.name(&node.name)?;
+        let contract = Contract {
+            node,
+            file,
+            own: items.iter().map(|item| item.id).collect(),
+        };
+        self.contracts.insert(node.id, contract);
+        Ok(())
     }
 
     fn declare(
@@ -232,25 +238,25 @@ impl<'t> Code<'t> {
 
     fn deploy<'c>(&'c self, contract: &'c Node) -> Deployed<'c> {
         let mut runs: HashMap<Id, Id> = HashMap::new();
-        for id in contract.line.iter().filter_map(|id| self.contracts.get(id)) {
-            for id in &id.own {
-                let Some(one) = self.declared.get(id).filter(|_| !runs.contains_key(id))
-                else {
-                    continue;
-                };
-                // One without a body is no answer to a call, whoever inherits it later in the line.
-                if one.node.is("FunctionDefinition") && !one.node.is_implemented {
+        let line = contract.line.iter();
+        let line = line.filter_map(|id| self.contracts.get(id));
+        for id in line.flat_map(|one| &one.own) {
+            let Some(one) = self.declared.get(id).filter(|_| !runs.contains_key(id))
+            else {
+                continue;
+            };
+            // One without a body is no answer to a call, whoever inherits it later in the line.
+            if one.node.is("FunctionDefinition") && !one.node.is_implemented {
+                continue;
+            }
+            let mut replaced = vec![*id];
+            while let Some(before) = replaced.pop() {
+                if runs.contains_key(&before) {
                     continue;
                 }
-                let mut replaced = vec![*id];
-                while let Some(before) = replaced.pop() {
-                    if runs.contains_key(&before) {
-                        continue;
-                    }
-                    runs.insert(before, *id);
-                    let bases = self.declared.get(&before);
-                    replaced.extend(bases.into_iter().flat_map(|one| &one.node.replaces));
-                }
+                runs.insert(before, *id);
+                let bases = self.declared.get(&before);
+                replaced.extend(bases.into_iter().flat_map(|one| &one.node.replaces));
             }
         }
         Deployed { contract, runs }

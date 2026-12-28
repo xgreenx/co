@@ -35,7 +35,13 @@ use std::{
         Path,
         PathBuf,
     },
-    sync::Mutex,
+    sync::{
+        Mutex,
+        atomic::{
+            AtomicUsize,
+            Ordering,
+        },
+    },
 };
 use tempfile::TempDir;
 
@@ -73,6 +79,8 @@ pub(crate) struct Machine {
     says: Option<&'static str>,
     /// The addresses that were fetched from.
     fetched: Mutex<Vec<String>>,
+    /// How many times git started to give files of a commit.
+    gave: AtomicUsize,
 }
 
 impl Machine {
@@ -96,6 +104,9 @@ impl Machine {
 impl CommandRunner for Machine {
     fn run(&self, command: &Command) -> Result<Done, RunError> {
         let mut words = command.argv().to_vec();
+        if words.iter().any(|word| word == "cat-file") {
+            self.gave.fetch_add(1, Ordering::Relaxed);
+        }
         if let Some(at) = words.iter().position(|word| word == "--")
             && words.contains(&"fetch".to_owned())
         {
@@ -254,6 +265,16 @@ impl Clone {
     fn text(&self, machine: &Machine, commit: &Sha) -> String {
         let index = self.read_on(machine, commit).expect("an index");
         String::from_utf8(index.written().expect("it writes")).expect("text")
+    }
+
+    /// How many times git gives files for the index of the project with `more` beside it.
+    fn gives(&self, more: impl IntoIterator<Item = (String, &'static str)>) -> usize {
+        for (path, text) in more {
+            write(self.folder.path(), &path, text);
+        }
+        let machine = Machine::default();
+        self.text(&machine, &self.commit(&[]));
+        machine.gave.into_inner()
     }
 
     /// What solc was asked last; nothing where it was not started.
@@ -863,6 +884,28 @@ fn a_long_chain_of_imports_is_left() {
         refused.to_string(),
         "the contracts import one another more than 100 files deep"
     );
+}
+
+/// Break: start git for each library, to see what it says of its own imports.
+#[test]
+fn more_libraries_start_git_no_more_often() {
+    let gives = |count: usize| {
+        let named = |nth| format!("chain/lib/kit{nth}/remappings.txt");
+        let libraries = (0..count).map(|nth| (named(nth), "deep/=lib/deep/src/\n"));
+        let asks = ("chain/src/Far.sol".to_owned(), "import \"far/Far.sol\";\n");
+        Clone::new().gives(libraries.chain([asks]))
+    };
+    assert_eq!(gives(6), gives(1));
+}
+
+/// Break: start git for the settings of each project.
+#[test]
+fn more_projects_start_git_no_more_often() {
+    let gives = |count: usize| {
+        let named = |nth| (format!("zoo{nth}/foundry.toml"), "");
+        Clone::new().gives((0..count).map(named))
+    };
+    assert_eq!(gives(6), gives(1));
 }
 
 /// Breaks: let one project that does not read take the others along; or take a project among the tests for one.

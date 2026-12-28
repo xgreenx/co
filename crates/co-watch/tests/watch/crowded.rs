@@ -81,8 +81,6 @@ use co_messages::{
     members::KeptStaff,
 };
 use co_run::{
-    Adder,
-    Lane,
     Runs,
     What,
 };
@@ -1841,29 +1839,9 @@ fn a_group_ends_with_the_place_of_its_opener() {
 fn a_place_is_kept_for_as_long_as_its_draft_is_tested() {
     let mut crowding = Crowding::with_a_place();
     let tested = |commit: &str| What {
-        owner: "local_developer".to_owned(),
-        task: None,
-        row: None,
         repo: Some(REPO.parse().expect("a repository")),
-        clone: "/work/oven".into(),
-        folder: "".into(),
         commit: Some(commit.repeat(40).parse().expect("a commit")),
-        of_commit: false,
-        tree: None,
-        command: vec!["cargo".to_owned(), "test".to_owned()],
-        lane: Lane::Main,
-        front: None,
-        alone: false,
-        mac: None,
-        server: None,
-        public: false,
-        part: None,
-        in_turn: None,
-        picked: None,
-        push: None,
-        trial: false,
-        adder: Adder::default(),
-        github: None,
+        ..What::of("local_developer", "/work/oven", ["cargo", "test"])
     };
     let add = |crowding: &Crowding, commit: &str, at: &str| {
         let at = format!("2026-12-17T{at}:00+00:00").parse().expect("a time");

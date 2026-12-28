@@ -71,7 +71,6 @@ use co_fixtures::{
     logs::Warnings,
 };
 use co_run::{
-    Adder,
     Cleared,
     End,
     Entry,
@@ -348,29 +347,10 @@ impl Machine {
     fn what(&self, command: &[&str]) -> What {
         let files = Files::of(&self.clone()).expect("the files");
         What {
-            owner: "Ada".to_owned(),
-            task: None,
-            row: None,
-            repo: None,
-            clone: files.clone,
             folder: files.folder,
             commit: files.commit,
-            of_commit: false,
             tree: Some(files.tree),
-            command: command.iter().map(|word| (*word).to_owned()).collect(),
-            lane: Lane::Main,
-            front: None,
-            alone: false,
-            mac: None,
-            server: None,
-            public: false,
-            part: None,
-            in_turn: None,
-            picked: None,
-            push: None,
-            trial: false,
-            adder: Adder::default(),
-            github: None,
+            ..What::of("Ada", files.clone, command.iter().copied())
         }
     }
 
