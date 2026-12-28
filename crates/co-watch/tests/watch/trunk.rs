@@ -406,6 +406,20 @@ fn a_main_branch_that_github_does_not_name_is_read_at_the_next_news() {
     daemon.tells_red_at_other_news();
 }
 
+/// Break: ask for the name at each piece of news.
+#[test]
+fn github_is_asked_once_an_hour_for_the_name_of_the_main_branch() {
+    let branch = Branch::of(&[(9, Jobs::Passed)], REPAIR);
+    let daemon = branch.daemon();
+    daemon.quiet();
+    daemon.run_ends();
+    daemon.run_ends();
+    daemon.quiet();
+    let calls = branch.ground.github.take_calls();
+    let asked = |read: &str| calls.get(read).map_or(0, |called| called.calls);
+    assert_eq!(asked("repo_default_branch"), 1, "{calls:?}");
+}
+
 /// Break: tell the first red run's author alone, and what a later merge breaks beside it is told to nobody; tell each
 /// red run whole, and the later author is asked for the first one's test too.
 #[test]

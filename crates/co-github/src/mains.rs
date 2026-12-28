@@ -1,6 +1,9 @@
 //! The main branches whose checks are watched: the `[[main]]` rows of `runs.toml`.
 
-use std::collections::BTreeMap;
+use std::collections::{
+    BTreeMap,
+    BTreeSet,
+};
 
 use co_core::{
     Build,
@@ -59,8 +62,16 @@ struct MainRows {
 }
 
 impl MainRow {
-    /// `rows`, refused where one stops merges and names no check that could turn red.
+    /// `rows`, refused where two are of one repository, and where one stops merges and names no check that could turn red.
     pub fn judged(rows: Vec<MainRow>) -> Result<Vec<MainRow>, ConfigError> {
+        let mut named = BTreeSet::new();
+        if let Some(row) = rows.iter().find(|row| !named.insert(&row.repo)) {
+            return Err(ConfigError::Twice {
+                place: format!("{RUNS}: [[main]]"),
+                named: row.repo.to_string(),
+                why: "each row stands for the default branch, whatever `branch` it says, so one holds all of it",
+            });
+        }
         match rows
             .iter()
             .find(|row| row.stops_merges && row.workflows.is_empty())

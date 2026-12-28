@@ -78,9 +78,6 @@ pub struct What {
     pub folder: PathBuf,
     /// The clone's commit.
     pub commit: Option<Sha>,
-    /// The branch the clone stood on; none for a commit by itself.
-    #[serde(default)]
-    pub branch: Option<String>,
     /// Git's tree of the files to test, uncommitted ones included.
     pub tree: Option<Sha>,
     /// The words of one command; none only holds the queue.
@@ -132,7 +129,6 @@ impl What {
             clone: clone.to_owned(),
             folder: PathBuf::new(),
             commit: Some(commit.clone()),
-            branch: None,
             tree: Some(Git { clone, runner }.tree_of(commit)?),
             command,
             lane: Lane::Away,

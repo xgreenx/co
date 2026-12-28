@@ -12,7 +12,7 @@ RuntimeMaxSec=35min
 KillMode=control-group
 # A user made for this job; its files go with it.
 DynamicUser=yes
-SupplementaryGroups=kvm asks folder-asks
+SupplementaryGroups=kvm asks
 PrivateTmp=yes
 PrivateNetwork=yes
 PrivateIPC=yes
@@ -40,7 +40,6 @@ SystemCallFilter=@system-service seccomp
 MemoryMax=13G
 MemorySwapMax=0
 TasksMax=256
-# Of each file: a job writes 40 GB at most into its copy of the image, and 10 GB into its build folder (job.py). Today it
-# writes 5 GB.
+# A job writes 40 GB at most into its copy of the image (job.py). Today it writes 5 GB.
 LimitFSIZE=40G
 LimitCORE=0

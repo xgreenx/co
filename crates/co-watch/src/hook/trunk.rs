@@ -19,6 +19,7 @@ use crate::{
         reach::Reach,
     },
     listed::FirstFew,
+    mainnames::MainNames,
     runwatch::{
         Failure,
         JobLog,
@@ -156,6 +157,7 @@ pub(crate) struct Trunk<G> {
     rows: Live<WatchedRows>,
     /// The checks that were read since a row named them: each repository, workflow and gate.
     begun: BTreeSet<(Repo, String, String)>,
+    names: MainNames,
     github: Arc<G>,
     staff: Arc<KeptStaff>,
     settings: Settings,
@@ -177,6 +179,7 @@ impl<G: GitHub> Trunk<G> {
         Trunk {
             rows,
             begun: BTreeSet::new(),
+            names: MainNames::default(),
             github,
             staff,
             settings,
@@ -221,7 +224,7 @@ impl<G: GitHub> Trunk<G> {
         if rows.peek().is_none() {
             return Ok(());
         }
-        let branch = self.github.repo_default_branch(repo).map_err(|e| {
+        let branch = self.names.of(repo, &*self.github, now).map_err(|e| {
             tracing::warn!(%repo, error = %e, "co watch.github: the default branch was not read");
             Untold
         })?;

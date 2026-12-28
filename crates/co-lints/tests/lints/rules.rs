@@ -11,6 +11,7 @@ use co_lints::{
     Find,
     Finds,
     Found,
+    Gap,
     Lint,
     LintMode,
     LintName,
@@ -216,4 +217,33 @@ fn only_what_asks_or_refuses_is_held_against_a_request() {
     for mode in ["off", "told"] {
         assert_eq!(said(mode), "", "{mode}");
     }
+}
+
+/// Breaks: let a lint that only tells keep a merge; tell of the wait before what the author mends; or stop at what the tool
+/// could not read.
+#[test]
+fn only_a_lint_that_refuses_keeps_a_merge_by_what_it_did_not_read() {
+    let modes =
+        "[lint.nested-deep]\nmode = \"told\"\n[lint.free-function]\nmode = \"refuse\"\n";
+    let rules = rules(modes).expect("it reads");
+    let name = |lint: &str| lint.parse::<LintName>().expect("a lint's name");
+    let waits = || Gap::NotYet("its build waits".to_owned());
+    let mut linted = Linted::default();
+    linted.miss(name("nested-deep"), "a.rs", waits());
+    assert_eq!(linted.stops(&rules), None, "it only tells");
+
+    linted.miss(
+        name("free-function"),
+        "a.rs",
+        Gap::Tool("no disk".to_owned()),
+    );
+    assert_eq!(linted.stops(&rules), None, "it is told");
+    linted.miss(name("free-function"), "b.rs", waits());
+    assert!(matches!(linted.stops(&rules), Some(Gap::NotYet(_))));
+    let fault = Gap::Author("no `Row`".to_owned());
+    linted.miss(name("free-function"), "c.rs", fault);
+    let Some(Gap::Author(why)) = linted.stops(&rules) else {
+        panic!("its author mends it")
+    };
+    assert!(why.contains("`c.rs`: no `Row`"), "{why}");
 }

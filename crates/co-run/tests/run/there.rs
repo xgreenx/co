@@ -41,7 +41,6 @@ use super::{
         EVERY,
         Outcome,
         TEST,
-        kept,
         sandboxes,
         shared,
     },
@@ -134,7 +133,7 @@ fn a_run_says_which_tests_for_macos_it_left_out() -> Outcome {
         "#[test]\nfn a_lid_opens() {{}}\n\n{cfg}#[test]\nfn a_lid_closes() {{}}\n"
     );
     bench.commit(&[("tests/power.rs", &tests)])?;
-    bench.push("main")?;
+    bench.push("trunk")?;
     let call = format!("{}\n{STARTED}\n{PASSED}\n{}", bench.hears("none"), ends(0));
     let id = queue.sent_by(&bench, bench.run(&["cargo", "test", "lid"])?, &call)?;
     let ended = queue.ended(id);
@@ -218,7 +217,7 @@ fn whoever_takes_a_run_out_ends_its_call() -> Outcome {
 }
 
 /// Breaks: send the tar where the clone holds the machine's commit, of a pushed commit or of changes; start a difference
-/// from a commit beside the line; ask the run's commit alone, and not `main`; or send the empty one.
+/// from a commit beside the line; ask the run's commit alone, and not the trunk; or send the empty one.
 #[test]
 fn files_go_as_their_difference_from_what_the_machine_holds() -> Outcome {
     let bench = Bench::open()?;
@@ -252,7 +251,7 @@ fn files_go_as_their_difference_from_what_the_machine_holds() -> Outcome {
         fs::write(&patch, diff)?;
         for words in [
             &["init", "-q"][..],
-            &["fetch", "-q", &from, "main"],
+            &["fetch", "-q", &from, "trunk"],
             &["read-tree", base.as_str()],
             &["apply", "--cached", &patch],
         ] {
@@ -275,18 +274,19 @@ fn files_go_as_their_difference_from_what_the_machine_holds() -> Outcome {
         let sent = ran(bench.run(&TEST)?, other)?;
         assert!(sent.starts_with(b"tar\n"), "{other}");
     }
-    let main = bench.git(&["commit-tree", &tree, "-p", base.as_str(), "-m", "newer"])?;
+    let newest =
+        bench.git(&["commit-tree", &tree, "-p", base.as_str(), "-m", "newer"])?;
     let shown = bench.shown().display().to_string();
     bench.git(&[
         "push",
         "-q",
         "--no-verify",
         &shown,
-        &format!("{main}:refs/heads/main"),
+        &format!("{newest}:refs/heads/trunk"),
     ])?;
     assert!(
-        ran(bench.run(&TEST)?, &main)?.starts_with(b"diff\n"),
-        "main holds it"
+        ran(bench.run(&TEST)?, &newest)?.starts_with(b"diff\n"),
+        "the newest state of the trunk holds it"
     );
     // A file's own line that reads like git's word for packed bytes is text.
     let tree = bench.edited("kept.txt", "not pushed\nGIT binary patch\n")?;
@@ -302,82 +302,6 @@ fn files_go_as_their_difference_from_what_the_machine_holds() -> Outcome {
     let text = bench.of(bench.edited("picture.bin", "text\n")?)?;
     let sent = ran(text, picture.as_str())?;
     assert!(sent.starts_with(b"tar\n"), "a picture that went");
-    Ok(())
-}
-
-/// Breaks: send no list beside a tar; list the files against another commit than the machine's; go on with a folder of
-/// another line of history, or begin an empty one on the same; or tell a machine of a list that knows no commit, or one that
-/// the clone lacks.
-#[test]
-fn a_run_with_a_build_folder_tells_which_files_differ() -> Outcome {
-    let bench = kept()?;
-    let base = bench.head()?;
-    bench.git(&["switch", "-q", "-c", "work"])?;
-    let first = bench.commit(&[("kept.txt", "changed\n")])?;
-    bench.push("work")?;
-    let ran = |what: What, says: &str| -> Outcome<(String, Vec<u8>)> {
-        let sent = bench.folder().join("sent");
-        let queue = Queue::new();
-        let call = format!(
-            "read -r order; echo \"$order\" > '{0}'\necho '{says}'\ncat >> '{0}'\n{STARTED}\n{PASSED}\n{1}",
-            sent.display(),
-            ends(0)
-        );
-        let what = What {
-            branch: Some("work".to_owned()),
-            ..what
-        };
-        let id = queue.sent_by(&bench, what, &call)?;
-        let ended = queue.ended(id);
-        assert_eq!(ended, State::Ended(End::Passed), "{}", queue.output(id));
-        let sent = fs::read(sent)?;
-        let mut lines = sent.splitn(3, |byte| *byte == b'\n');
-        let order = lines.next().ok_or("no order")?;
-        assert!(
-            String::from_utf8_lossy(order)
-                .contains(r#""folder":{"branch":"work","kind":"tests","who":""#)
-        );
-        let line = String::from_utf8(lines.next().ok_or("no line")?.to_vec())?;
-        Ok((line, lines.next().ok_or("no files")?.to_vec()))
-    };
-    let listed = |to: &str| -> Outcome<Vec<u8>> {
-        let words = ["diff-tree", "-r", "-z", base.as_str(), to];
-        Ok(bench.git(&words)?.into_bytes())
-    };
-
-    let (line, files) = ran(bench.run(&TEST)?, &format!("base {base} built none"))?;
-    let list = listed("HEAD")?;
-    assert_eq!(line, format!("diff {}", list.len()));
-    assert!(files.starts_with(&list) && files[list.len()..].starts_with(b"diff --git"));
-
-    let tree = bench.edited("kept.txt", "not pushed\n")?;
-    let edited = bench.of(tree.clone())?;
-    let (line, files) = ran(edited.clone(), &format!("base {base} built {first}"))?;
-    let list = listed(tree.as_str())?;
-    assert_eq!(line, format!("diff {}", list.len()));
-    assert!(files.starts_with(&list) && files[list.len()..].starts_with(b"diff --git"));
-
-    let beside = format!("{base}^{{tree}}");
-    let beside = bench.git(&["commit-tree", &beside, "-m", "beside it"])?;
-    let (line, _) = ran(edited.clone(), &format!("base {base} built {beside}"))?;
-    assert_eq!(line, format!("diff {} anew", list.len()));
-    let unknown = "c".repeat(40);
-    for lacks in ["none", &unknown] {
-        let (line, _) = ran(edited.clone(), &format!("base {lacks} built none"))?;
-        assert_eq!(line, "tar", "{lacks}");
-    }
-
-    bench.put("picture.bin", vec![0])?;
-    bench.git(&["add", "picture.bin"])?;
-    let picture = bench.commit(&[("kept.txt", "with a picture\n")])?;
-    bench.push("work")?;
-    let (line, files) = ran(bench.run(&TEST)?, &format!("base {base} built {first}"))?;
-    let list = listed(picture.as_str())?;
-    assert_eq!(line, format!("tar {}", list.len()));
-    // Git begins a tar with this name.
-    assert!(
-        files.starts_with(&list) && files[list.len()..].starts_with(b"pax_global_header")
-    );
     Ok(())
 }
 
@@ -533,7 +457,7 @@ fn a_test_that_starts_a_sandbox_runs_from_a_branch_that_ends_with_it() -> Outcom
         !said.contains(&format!("run-{id} ")),
         "everybody reads the name: {said}"
     );
-    assert_eq!(bench.branches()?, "refs/heads/main");
+    assert_eq!(bench.branches()?, "refs/heads/trunk");
     Ok(())
 }
 
@@ -553,7 +477,7 @@ fn a_whole_run_goes_by_a_branch_that_ends_with_it() -> Outcome {
         said.contains("refs/heads/linux/run-") && said.contains(" runs every test"),
         "{said}"
     );
-    assert_eq!(bench.branches()?, "refs/heads/main");
+    assert_eq!(bench.branches()?, "refs/heads/trunk");
     Ok(())
 }
 
@@ -599,7 +523,7 @@ fn whoever_takes_a_run_out_takes_its_branch_away() -> Outcome {
         at: SystemClock.now().into(),
     };
     assert!(queue.runs.take_out(id, &out, GRACE)?);
-    assert_eq!(bench.branches()?, "refs/heads/main");
+    assert_eq!(bench.branches()?, "refs/heads/trunk");
     Ok(())
 }
 
@@ -620,7 +544,7 @@ fn the_branch_of_a_run_that_is_over_goes_and_every_other_stays() -> Outcome {
             bench.push(branch)?;
         }
         bench.clears(&queue)?;
-        let left = ["main", &door, &mine].map(|name| format!("refs/heads/{name}"));
+        let left = ["trunk", &door, &mine].map(|name| format!("refs/heads/{name}"));
         let left: BTreeSet<_> = left.into_iter().collect();
         let stands = bench.branches()?;
         assert_eq!(

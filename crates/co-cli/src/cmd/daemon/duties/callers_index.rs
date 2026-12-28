@@ -12,9 +12,12 @@ use co_core::{
     Env,
     Refusal,
 };
-use co_watch::callersindex::{
-    CallersIndex,
-    Reviewed,
+use co_watch::{
+    callersindex::{
+        CallersIndex,
+        Reviewed,
+    },
+    mainnames::MainNames,
 };
 
 use super::Starting;
@@ -67,7 +70,7 @@ impl Starting<'_> {
             reviewed: Arc::clone(standings) as Arc<dyn Reviewed>,
             runs,
             heard: indexes_heard.clone(),
-            mains: BTreeMap::new(),
+            mains: MainNames::default(),
             looked: BTreeMap::new(),
             waits: BTreeMap::new(),
             stranger_waits: None,

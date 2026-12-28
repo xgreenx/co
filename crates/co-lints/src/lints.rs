@@ -8,7 +8,10 @@ use std::collections::{
 use co_core::{
     Build,
     ConfigError,
+    Positions,
     Refuses,
+    SwitchPosition,
+    Switches,
 };
 use serde::{
     Deserialize,
@@ -260,7 +263,7 @@ impl Lint {
     ];
 
     /// The lint called `name`; none where there is none, as of a later version.
-    fn called(name: &str) -> Option<&'static Lint> {
+    pub(crate) fn called(name: &str) -> Option<&'static Lint> {
         Lint::ALL.iter().find(|lint| lint.name == name)
     }
 
@@ -294,13 +297,18 @@ impl Lint {
         Lint::ALL.iter().any(|lint| lint.reads_compiled(path))
     }
 
+    /// Its name.
+    pub fn name(&self) -> LintName {
+        LintName::fixed(self.name)
+    }
+
     /// Whether a compiler reads the file at `path` for it.
     pub fn reads_compiled(&self, path: &str) -> bool {
         self.compiled.iter().any(|end| path.ends_with(end))
     }
 
     /// Whether it reads the text of the file at `path`.
-    fn reads_text(&self, path: &str) -> bool {
+    pub(crate) fn reads_text(&self, path: &str) -> bool {
         self.reads.iter().any(|end| path.ends_with(end))
     }
 
@@ -334,7 +342,7 @@ impl Lint {
 }
 
 /// `lints.toml`: what each lint does in a company.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Settings {
     /// Whether the authors of changes are asked. Where they are not, no lint runs.
@@ -365,7 +373,7 @@ impl Default for Settings {
 }
 
 /// What the settings say of one lint.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct OfLint {
     /// What it does; none for what it starts with.
@@ -396,8 +404,26 @@ impl Refuses for LintsError {}
 
 /// What each lint does, by a company's settings: what it starts with where they are not there, and nothing where they ask
 /// nobody.
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct LintRules(Option<Settings>);
+
+impl Switches for LintRules {
+    fn switches(&self) -> Positions {
+        let LintRules(settings) = self;
+        let asked = ("asked".to_owned(), settings.is_some().into());
+        let lints = Lint::ALL.iter().map(|lint| {
+            let stands = match self.of_lint(lint) {
+                // One switch keeps them all from asking.
+                LintMode::Off if settings.is_none() => SwitchPosition::Told,
+                LintMode::Off => SwitchPosition::Off,
+                LintMode::Told => SwitchPosition::Told,
+                LintMode::Ask | LintMode::Refuse => SwitchPosition::On,
+            };
+            (format!("lint.{}.mode", lint.name), stands)
+        });
+        [asked].into_iter().chain(lints).collect()
+    }
+}
 
 impl LintRules {
     /// Those of the build folder.
@@ -413,13 +439,6 @@ impl LintRules {
     /// Whether the author of a change is asked about what they find.
     pub fn ask(&self) -> bool {
         self.0.is_some() && self.any(|mode| mode != LintMode::Off)
-    }
-
-    /// The lints that are off; none where nobody is asked, which is one switch for them all.
-    pub fn off(&self) -> Option<Vec<&'static Lint>> {
-        self.0.as_ref()?;
-        let off = |lint: &&Lint| self.of_lint(lint) == LintMode::Off;
-        Some(Lint::ALL.iter().filter(off).collect())
     }
 
     /// The lints that are not off and need nothing but the texts of the changed files.
@@ -439,6 +458,19 @@ impl LintRules {
             .iter()
             .filter(|lint| matches!(lint.finds, Finds::InFile(_) | Finds::InTree(_)));
         by_text.any(|lint| lint.reads_text(path) && self.of_lint(lint) != LintMode::Off)
+    }
+
+    /// The lints that are not off and that read the text of the file at `path`.
+    pub fn of_text(&self, path: &str) -> impl Iterator<Item = LintName> {
+        let on = |lint: &&Lint| {
+            !matches!(lint.finds, Finds::InChange)
+                && lint.reads_text(path)
+                && self.of_lint(lint) != LintMode::Off
+        };
+        Lint::ALL
+            .iter()
+            .filter(on)
+            .map(|lint| LintName::fixed(lint.name))
     }
 
     /// The lints that are not off and that a compiler reads files for.

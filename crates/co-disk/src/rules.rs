@@ -12,8 +12,10 @@ use co_core::{
     Build,
     CommandRunner,
     ConfigError,
+    Positions,
     Refusal,
     Repo,
+    Switches,
 };
 use serde::Deserialize;
 
@@ -41,6 +43,21 @@ pub struct DiskRules {
     pub keep: Vec<PathBuf>,
     /// When the disk is freed without a press; none where it waits for one.
     pub by_itself: Option<ByItself>,
+}
+
+impl Switches for DiskRules {
+    fn switches(&self) -> Positions {
+        let DiskRules {
+            by_itself,
+            repos: _,
+            clones: _,
+            builds: _,
+            caches: _,
+            images: _,
+            keep: _,
+        } = self;
+        vec![("by_itself".to_owned(), by_itself.is_some().into())]
+    }
 }
 
 impl DiskRules {

@@ -3,6 +3,8 @@
 use co_core::{
     Build,
     ConfigError,
+    Positions,
+    Switches,
 };
 use serde::Deserialize;
 
@@ -16,6 +18,13 @@ pub struct MemoryToml {
     /// Whether `co hook write` refuses a write into a Claude project's memory folder. The file must say it: a slip in the
     /// key would switch the refusal off.
     only_way: bool,
+}
+
+impl Switches for MemoryToml {
+    fn switches(&self) -> Positions {
+        let MemoryToml { only_way } = self;
+        vec![("only_way".to_owned(), (*only_way).into())]
+    }
 }
 
 impl MemoryToml {

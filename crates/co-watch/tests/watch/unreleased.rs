@@ -10,6 +10,7 @@ use std::{
 
 use co_core::{
     Build,
+    SwitchPosition,
     TEAM_LEAD,
 };
 use co_github::{
@@ -23,8 +24,9 @@ use co_watch::{
     },
     unreleased::{
         Asked,
+        Feature,
         Merged,
-        Switch,
+        Switched,
         Trials,
         Unreleased,
     },
@@ -60,59 +62,81 @@ by = "ann"
 switch = { file = "lints.toml", key = "lint.ask-in-loop.mode", off = "told" }
 trial = { until = "2026-12-20", lead = "ann" }
 "#;
-const LINTS: &str = "[lint.unused-code]\nmode = \"off\"\n[lint.ask-in-loop]\nmode = \"told\"\n[lint.program-start]\nmode = \"refuse\"\n";
+const LINTS: &str = "lints.toml";
+const UNUSED: &str = "lint.unused-code.mode";
+const LOOPS: &str = "lint.ask-in-loop.mode";
+const FORM: &str = "lint.stored-form.mode";
+/// The first lint off, the second one told, as [`ENTRIES`] has them.
+const STANDS: [(&str, SwitchPosition); 2] =
+    [(UNUSED, SwitchPosition::Off), (LOOPS, SwitchPosition::Told)];
 
 impl Desk {
-    /// The settings of a company, `files` beside [`ENTRIES`].
-    fn settings(&self, files: &[(&str, &str)]) -> Build {
+    /// The settings of a company with the entries `entries`.
+    fn entries(&self, entries: &str) -> Build {
         let folder: PathBuf = self.tasks.root().join("build");
         fs::create_dir_all(&folder).unwrap();
-        for (name, text) in files.iter().chain(&[(Unreleased::FILE, ENTRIES)]) {
-            fs::write(folder.join(name), text).unwrap();
-        }
+        fs::write(folder.join(Unreleased::FILE), entries).unwrap();
         Build::at(folder)
     }
 
-    /// The features that the settings `files` keep off and those on trial, each by the first line that is printed of it.
-    fn listed(&self, files: &[(&str, &str)]) -> [Vec<String>; 2] {
-        let build = self.settings(files);
-        let unreleased = Unreleased::of(&build).unwrap().unwrap();
-        unreleased.split(&build).unwrap().map(|part| {
-            let lines = part.iter().map(ToString::to_string);
-            lines
-                .map(|feature| feature.lines().next().unwrap().to_owned())
-                .collect()
-        })
+    /// What `entries` say.
+    fn unreleased(&self, entries: &str) -> Unreleased {
+        Unreleased::of(&self.entries(entries)).unwrap().unwrap()
     }
 }
 
+/// How the switches stand in each of `files`.
+fn switched(files: &[(&str, &[(&str, SwitchPosition)])]) -> Switched {
+    let mut switched = Switched::default();
+    for (file, switches) in files {
+        let switches = switches.iter();
+        let switches = switches.map(|(key, stands)| ((*key).to_owned(), *stands));
+        switched.add(file, switches.collect());
+    }
+    switched
+}
+
+/// The first line that is printed of each of `features`.
+fn heads<'a>(features: impl Iterator<Item = &'a Feature>) -> Vec<String> {
+    let texts = features.map(ToString::to_string);
+    texts
+        .map(|text| text.lines().next().unwrap().to_owned())
+        .collect()
+}
+
 /// Breaks: list what the entries say and not what the switches do; take a file that is not there for one that turns its
-/// features on; or list a trial among what is off.
+/// features on; list a trial among what is off; or drop one whose switch is on.
 #[test]
 fn a_feature_is_listed_as_long_as_its_switch_is_off() {
     let desk = Desk::new();
+    let unreleased = desk.unreleased(ENTRIES);
+    let listed = |switched: &Switched| {
+        [heads(unreleased.off(switched)), heads(unreleased.tried())]
+    };
     let unused = "- unused code: names code that nobody uses".to_owned();
     let rest = "- rest: gives a member an empty conversation".to_owned();
     let crashes = "- crashes: tells of a crash".to_owned();
     assert_eq!(
-        desk.listed(&[("lints.toml", LINTS)]),
-        [vec![unused.clone(), rest], vec![crashes]]
+        listed(&switched(&[(LINTS, &STANDS)])),
+        [vec![unused.clone(), rest], vec![crashes.clone()]]
     );
-
-    let on = LINTS.replace("told", "ask");
-    let on = [("lints.toml", on.as_str()), ("fresh.toml", "[rest]\n")];
-    assert_eq!(desk.listed(&on), [vec![unused], vec![]]);
+    let on = switched(&[
+        (
+            LINTS,
+            &[(UNUSED, SwitchPosition::Told), (LOOPS, SwitchPosition::On)],
+        ),
+        ("fresh.toml", &[("rest", SwitchPosition::On)]),
+    ]);
+    assert_eq!(listed(&on), [vec![unused], vec![crashes]]);
 }
 
 /// Breaks: drop from the text why it is not on, what it needs, who turns it on or the end of a trial.
 #[test]
 fn an_entry_says_why_what_it_needs_and_who() {
     let desk = Desk::new();
-    let build = desk.settings(&[("lints.toml", LINTS)]);
-    let unreleased = Unreleased::of(&build).unwrap().unwrap();
-    let [_, tried] = unreleased.split(&build).unwrap();
+    let unreleased = desk.unreleased(ENTRIES);
     assert_eq!(
-        tried[0].to_string(),
+        unreleased.tried().next().unwrap().to_string(),
         "- crashes: tells of a crash\n  \
          Not on: it runs beside the old one\n  \
          To turn it on: a week without a wrong word\n  \
@@ -125,121 +149,72 @@ fn an_entry_says_why_what_it_needs_and_who() {
 #[test]
 fn an_entry_without_a_reason_is_refused() {
     let desk = Desk::new();
-    let build = desk.settings(&[]);
-    let file = build.path().join(Unreleased::FILE);
-    fs::write(&file, ENTRIES.replace("the notes are not tried", " ")).unwrap();
+    let build = desk.entries(&ENTRIES.replace("the notes are not tried", " "));
     let why = Unreleased::of(&build).unwrap_err().to_string();
     assert!(why.contains("it says nothing"), "{why}");
 }
 
-/// Breaks: keep silent of an entry whose switch is on; or of a switch that is off without one; or name one twice.
+/// Breaks: keep silent of an entry whose switch is on; of a switch that is off without one; or of an entry that names no switch
+/// of its file; ask an entry for a switch that tells; call a trial's switch a fault, on or off; or refuse the entry of a file
+/// that is not there.
 #[test]
 fn an_entry_and_its_switch_say_the_same() {
     let desk = Desk::new();
-    let faults = |lints: &str| {
-        let build = desk.settings(&[("lints.toml", lints)]);
-        let off = Switch::modes(&build, "lints.toml").unwrap();
-        let unreleased = Unreleased::of(&build).unwrap().unwrap();
-        unreleased.faults(&build, &off).unwrap()
+    let unreleased = desk.unreleased(ENTRIES);
+    let faults = |stands: &[(&str, SwitchPosition)]| {
+        unreleased.faults(&switched(&[(LINTS, stands)]))
     };
-    assert_eq!(faults(LINTS), Vec::<String>::new());
-    let more = LINTS.replace(
-        "unused-code]\nmode = \"off\"",
-        "unused-code]\nmode = \"told\"",
-    ) + "[lint.stored-form]\nmode = \"off\"\n";
+    assert_eq!(faults(&STANDS), Vec::<String>::new());
+    for tried in [SwitchPosition::Off, SwitchPosition::On] {
+        let stands = [(UNUSED, SwitchPosition::Off), (LOOPS, tried)];
+        assert_eq!(faults(&stands), Vec::<String>::new(), "{tried:?}");
+    }
+    let told = [STANDS[0], STANDS[1], (FORM, SwitchPosition::Told)];
+    assert_eq!(faults(&told), Vec::<String>::new());
     assert_eq!(
-        faults(&more),
+        faults(&[
+            (UNUSED, SwitchPosition::On),
+            STANDS[1],
+            (FORM, SwitchPosition::Off)
+        ]),
         [
             "unused code is on, by `lint.unused-code.mode` of lints.toml: take its entry out",
             "`lint.stored-form.mode` of lints.toml is off, and no entry says why, what it needs and who turns it on",
         ]
     );
-}
-
-/// Break: tell a guard that the file leaves out from one that is `false`, and the entry of one that is off is called on.
-#[test]
-fn a_guard_that_is_left_out_is_off_as_one_that_is_false() {
-    let desk = Desk::new();
-    let shell = |text: &str, off: &str| {
-        let build = desk.settings(&[("shell.toml", text)]);
-        let entry = format!(
-            "[[feature]]\nname = \"a\"\ndoes = \"b\"\nwhy = \"c\"\nneeds = \"d\"\nby = \"e\"\n\
-             switch = {{ file = \"shell.toml\", key = \"closed\"{off} }}\n"
-        );
-        fs::write(build.path().join(Unreleased::FILE), entry).unwrap();
-        let unreleased = Unreleased::of(&build).unwrap().unwrap();
-        unreleased.split(&build).unwrap()[0].len()
-    };
-    for off in ["", ", off = false"] {
-        for (text, listed) in [("", 1), ("closed = false\n", 1), ("closed = true\n", 0)] {
-            assert_eq!(shell(text, off), listed, "{text:?} beside {off:?}");
-        }
-    }
-}
-
-/// Breaks: call a feature on whose `mode`, which stands above every table, is left out; or a lint off for the same, or on,
-/// and not what it starts with.
-#[test]
-fn a_mode_that_is_left_out_is_off_at_the_top_of_a_file_alone() {
-    let desk = Desk::new();
-    let listed = |file: &str, key: &str, texts: &[&str]| -> Vec<bool> {
-        let build = desk.settings(&[]);
-        let entry = format!(
-            "[[feature]]\nname = \"a\"\ndoes = \"b\"\nwhy = \"c\"\nneeds = \"d\"\nby = \"e\"\n\
-             switch = {{ file = \"{file}\", key = \"{key}\", off = \"off\" }}\n"
-        );
-        fs::write(build.path().join(Unreleased::FILE), entry).unwrap();
-        let unreleased = Unreleased::of(&build).unwrap().unwrap();
-        let is_listed = || !unreleased.split(&build).unwrap()[0].is_empty();
-        let without = is_listed();
-        let stands = texts.iter().map(|text| {
-            fs::write(build.path().join(file), text).unwrap();
-            assert_eq!(
-                unreleased.faults(&build, &[]).unwrap().is_empty(),
-                is_listed()
-            );
-            is_listed()
-        });
-        [without].into_iter().chain(stands).collect()
-    };
-    let texts = ["", "mode = \"off\"\n", "mode = \"told\"\n"];
     assert_eq!(
-        listed("outside.toml", "mode", &texts),
-        [true, true, true, false]
+        faults(&[STANDS[1]]),
+        ["unused code: lints.toml has no switch `lint.unused-code.mode`"]
     );
-    // Without the file, too, a lint does what it starts with.
-    let listed = |lint: &str| {
-        let texts = ["", "off", "told"].map(|mode| match mode {
-            "" => format!("[lint.{lint}]\n"),
-            mode => format!("[lint.{lint}]\nmode = \"{mode}\"\n"),
-        });
-        let texts = texts.each_ref().map(String::as_str);
-        listed("lints.toml", &format!("lint.{lint}.mode"), &texts)
-    };
-    assert_eq!(listed("ask-in-loop"), [false, false, true, false]);
-    assert_eq!(listed("program-start"), [true, true, true, false]);
+}
+
+/// Breaks: take the switch of one file for that of another with the same key; or name one that has its entry.
+#[test]
+fn a_switch_that_is_off_without_an_entry_is_named() {
+    let desk = Desk::new();
+    let unreleased = desk.unreleased(ENTRIES);
+    let switched = switched(&[
+        (LINTS, &STANDS),
+        ("fresh.toml", &[("rest", SwitchPosition::Off)]),
+        ("shell.toml", &[("rest", SwitchPosition::Off)]),
+    ]);
+    assert_eq!(unreleased.unsaid(&switched), ["`rest` of shell.toml"]);
 }
 
 /// Breaks: keep silent of an entry that nothing ends; or refuse a trial that no switch ends.
 #[test]
 fn an_entry_without_a_switch_has_a_last_day() {
     let desk = Desk::new();
-    let build = desk.settings(&[]);
     let entry = "[[feature]]\nname = \"a\"\ndoes = \"b\"\nwhy = \"c\"\nneeds = \"d\"\nby = \"e\"\n";
     let trial = "trial = { until = \"2026-12-20\", lead = \"ann\" }\n";
-    let faults = |text: &str| {
-        fs::write(build.path().join(Unreleased::FILE), text).unwrap();
-        let unreleased = Unreleased::of(&build).unwrap().unwrap();
-        unreleased.faults(&build, &[]).unwrap()
-    };
+    let none = Switched::default();
     assert_eq!(
-        faults(entry),
+        desk.unreleased(entry).faults(&none),
         ["a names no switch, and no trial with a last day: nobody sees when it is on"]
     );
-    assert_eq!(faults(&format!("{entry}{trial}")), Vec::<String>::new());
-    let unreleased = Unreleased::of(&build).unwrap().unwrap();
-    let [off, tried] = unreleased.split(&build).unwrap();
-    assert_eq!((off.len(), tried.len()), (0, 1));
+    let tried = desk.unreleased(&format!("{entry}{trial}"));
+    assert_eq!(tried.faults(&none), Vec::<String>::new());
+    assert_eq!((tried.off(&none).count(), tried.tried().count()), (0, 1));
 }
 
 /// Breaks: list a note that the version which serves had, moved into the log by a number since; take a file beside the notes
@@ -299,13 +274,13 @@ fn what_waits_for_a_version_is_what_the_notes_of_main_add() {
     );
 }
 
-/// Breaks: ask on the last day; ask again at each pass; keep silent of a trial that goes on until a later day; ask of a feature
-/// that is on; or write to a lead who left.
+/// Breaks: ask on the last day; ask again at each pass; keep silent of a trial that goes on until a later day; or write to a
+/// lead who left.
 #[test]
 fn a_trial_past_its_end_asks_its_lead_once() {
     let desk = Desk::new();
     desk.hire("local_ann", "ann", "developer");
-    let build = desk.settings(&[("lints.toml", LINTS)]);
+    let build = desk.entries(ENTRIES);
     let mut told = BTreeSet::new();
     let pass = |told: &mut BTreeSet<Asked>, day: &str| -> Vec<Tell> {
         let mut duty = Trials {
@@ -322,7 +297,10 @@ fn a_trial_past_its_end_asks_its_lead_once() {
         panic!("one ask: {asks:?}")
     };
     assert_eq!((ask.address.as_str(), ask.notice), ("ann", false));
-    assert!(ask.text.contains("`lint.ask-in-loop.mode` of lints.toml"));
+    assert!(
+        ask.text
+            .contains("`lint.ask-in-loop.mode` of lints.toml: once that is on for good, take the entry out")
+    );
     assert!(
         ask.text
             .starts_with("**The trial of crashes is over since 2026-12-20: "),
@@ -360,26 +338,5 @@ fn a_trial_past_its_end_asks_its_lead_once() {
             && !asks[0].text.contains("take `trial` out"),
         "{}",
         asks[0].text
-    );
-    fs::write(&file, ENTRIES).unwrap();
-
-    fs::write(
-        build.path().join("lints.toml"),
-        LINTS.replace("told", "ask"),
-    )
-    .unwrap();
-    assert_eq!(pass(&mut BTreeSet::new(), "2026-12-26"), []);
-}
-
-/// Break: call a feature on since its switch stands lower than its trial has it.
-#[test]
-fn a_trial_that_is_switched_off_is_not_on() {
-    let desk = Desk::new();
-    let build = desk.settings(&[("lints.toml", &LINTS.replace("told", "off"))]);
-    let off = Switch::modes(&build, "lints.toml").unwrap();
-    let unreleased = Unreleased::of(&build).unwrap().unwrap();
-    assert_eq!(
-        unreleased.faults(&build, &off).unwrap(),
-        Vec::<String>::new()
     );
 }

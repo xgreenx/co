@@ -63,6 +63,7 @@ mod newer;
 mod notes;
 mod roles;
 mod routing;
+mod switches;
 
 pub use acts::{
     Acts,
@@ -129,6 +130,11 @@ pub use routing::{
     Route,
     Routing,
     ScopeRule,
+};
+pub use switches::{
+    Positions,
+    SwitchPosition,
+    Switches,
 };
 
 /// One group of roles: an approval from any of them satisfies it.
@@ -217,6 +223,16 @@ pub enum ConfigError {
     Empty {
         /// The file and the setting.
         place: String,
+    },
+    /// One thing named by two entries of which one alone can count.
+    #[error("{place} names {named} twice: {why}")]
+    Twice {
+        /// The file and the setting.
+        place: String,
+        /// What they name.
+        named: String,
+        /// Why one alone counts.
+        why: &'static str,
     },
     /// A regular expression that does not compile.
     #[error("{place}: {source}")]

@@ -16,6 +16,7 @@ impl Starting<'_> {
             daemon,
             standings,
             staff,
+            merges,
             ..
         } = self.common;
         self.start(Lints {
@@ -23,7 +24,9 @@ impl Starting<'_> {
             linter: daemon.linter.clone(),
             reviewed: Arc::clone(standings) as Arc<dyn Reviewed>,
             staff: Arc::clone(staff),
-            unread: false,
+            looks: daemon.head_looks.clone(),
+            merges: merges.clone(),
+            again: false,
         })
     }
 }
