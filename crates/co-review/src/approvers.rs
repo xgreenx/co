@@ -1,12 +1,17 @@
 //! Who gives a pull request the company's approval on GitHub, and when: a manager, a team lead of its task or one of its
 //! reviewers, once the review round is finished at its head.
 
+use std::fmt;
+
 use co_core::{
     Decision,
     PullRequestRef,
     Refusal,
 };
-use co_github::GitHub;
+use co_github::{
+    Approval,
+    GitHub,
+};
 use co_store::{
     called::called,
     store::ReadStore,
@@ -25,9 +30,30 @@ use crate::{
         Company,
         CompanyError,
     },
-    merge::MergeRequest,
+    merge::{
+        MergeRequest,
+        Stop,
+        StopKind,
+    },
     state::State,
 };
+
+/// Why a review round is not finished, in words.
+#[derive(Debug)]
+pub(crate) enum Lack {
+    /// A member or a person asks for changes.
+    Changes(String),
+    /// A review or an answer is still to come, or something holds the approval back.
+    Review(String),
+}
+
+impl fmt::Display for Lack {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Lack::Changes(why) | Lack::Review(why) => f.write_str(why),
+        }
+    }
+}
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// Refused unless this session may approve `pr` on GitHub now: it leads the task that links it, or its own last
@@ -74,6 +100,28 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }
     }
 
+    /// What the company's approval of `pr` comes to at its head: due once the round is finished, undue while a member or a
+    /// person asks for changes.
+    pub fn approval(
+        &mut self,
+        github: &impl GitHub,
+        pr: &PullRequestRef,
+    ) -> Result<Approval, CompanyError> {
+        let state = self.state(github, pr)?;
+        let head = state.standing.ci.head.clone();
+        Ok(match self.round_lacks(github, pr, &state)? {
+            Some(Lack::Changes(_)) => Approval::Undue { head },
+            Some(Lack::Review(_)) => Approval::Open,
+            None => {
+                let given = state.counted().filter(|last| !last.own);
+                given
+                    .map(|last| last.at)
+                    .max()
+                    .map_or(Approval::Open, |since| Approval::Due { head, since })
+            }
+        })
+    }
+
     /// What the review round of `pr` lacks at the head that `state` tells, or what holds an approval back; none once
     /// every review that the change needs approves it there and nobody's last word asks for changes.
     pub(crate) fn round_lacks(
@@ -81,24 +129,28 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         github: &impl GitHub,
         pr: &PullRequestRef,
         state: &State,
-    ) -> Result<Option<String>, CompanyError> {
+    ) -> Result<Option<Lack>, CompanyError> {
         let sha = &state.standing.ci.head;
         let Some((task_id, _)) = &state.reviews else {
-            return Ok(Some(format!("No task links {pr}.")));
+            return Ok(Some(Lack::Review(format!("No task links {pr}."))));
         };
         state.holds.as_ref().map_err(Refusal::clone)?;
         let request = MergeRequest::at(pr.clone(), sha.clone());
         let stops = self.stops(github, &request, state)?;
-        if let Some(stop) = stops.into_iter().find(|stop| stop.kind.keeps_approval()) {
-            return Ok(Some(stop.why));
+        let veto = |stop: &&Stop| matches!(stop.kind, StopKind::Veto { .. });
+        if let Some(stop) = stops.iter().find(veto) {
+            return Ok(Some(Lack::Changes(stop.why.clone())));
         }
         let mut last = state.counted();
         if let Some(asks) = last.find(|last| last.decision == Decision::Changes) {
-            return Ok(Some(format!(
+            return Ok(Some(Lack::Changes(format!(
                 "{} {} asked for changes and has not approved since.",
                 called(asks.role.as_str()),
                 asks.by
-            )));
+            ))));
+        }
+        if let Some(stop) = stops.into_iter().find(|stop| stop.kind.keeps_approval()) {
+            return Ok(Some(Lack::Review(stop.why)));
         }
         // `Company::stops` reads these only where nothing else is in the way, and GitHub's lack of an approval is.
         let at = AskedAt {
@@ -109,9 +161,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             linted: None,
         };
         if let Some(why) = self.unjudged(github, at)? {
-            return Ok(Some(format!("{why}.")));
+            return Ok(Some(Lack::Review(format!("{why}."))));
         }
         let unfitting = self.unfitting(github, at)?.into_iter().next();
-        Ok(unfitting.map(|unfitting| format!("{}.", unfitting.why)))
+        Ok(unfitting.map(|unfitting| Lack::Review(format!("{}.", unfitting.why))))
     }
 }

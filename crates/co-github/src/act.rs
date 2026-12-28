@@ -595,6 +595,35 @@ pub enum ActError {
     GitHub(#[from] GitHubError),
 }
 
+impl ActError {
+    /// Whether GitHub said no to the call itself, so that the same call gets the same answer.
+    pub fn refused(&self) -> bool {
+        let ActError::GitHub(error) = self else {
+            return false;
+        };
+        !error.limited() && error.refused(|status| (400..500).contains(&status))
+    }
+}
+
+/// What the company's approval of a pull request comes to at its head, by its review round.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Approval {
+    /// Every review that the change needs approves it.
+    Due {
+        /// The head.
+        head: Sha,
+        /// When the newest of the reviews was given.
+        since: At,
+    },
+    /// Somebody asks for changes there, so none may stand.
+    Undue {
+        /// The head.
+        head: Sha,
+    },
+    /// Something is still to come, or holds it: none is given, and one that stands stays.
+    Open,
+}
+
 /// The taking back of a merged pull request by the owner's recorded word.
 #[derive(Clone, Copy, Debug)]
 pub struct TakenBack<'a> {
@@ -641,6 +670,15 @@ pub trait Acting {
     /// Takes back the approval that a start of `act` gave of its commit, where GitHub still shows one. One that the
     /// owner gave himself stays.
     fn withdraw(&self, act: &Act) -> Result<(), ActError> {
+        Err(ActError::Stands(format!(
+            "no approval of {} can be taken back here",
+            act.page()
+        )))
+    }
+
+    /// Takes back the App's own approval of the commit that `act` approves, where the open pull request still shows one at
+    /// that head, and answers whether it did. One that anybody else gave stays.
+    fn retract(&self, act: &Act) -> Result<bool, ActError> {
         Err(ActError::Stands(format!(
             "no approval of {} can be taken back here",
             act.page()

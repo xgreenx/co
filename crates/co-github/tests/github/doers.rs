@@ -992,6 +992,67 @@ fn only_the_approval_that_the_company_gave_is_taken_back() {
     }
 }
 
+/// Breaks: dismiss a person's approval, or the owner's; one of an earlier commit; one at a head that has moved on; or from
+/// the owner's account.
+#[test]
+fn only_the_app_s_own_approval_of_the_head_is_retracted() {
+    let ours = |head: &str| review(42, head, BOT_LOGIN, "");
+    let both = format!("[{},{}]", review(41, HEAD, "bea", ""), ours(HEAD));
+    let script = ScriptedGh::new(&[Answer::ok(both), open(), Answer::ok("{}")]);
+    let company = Company::new(script.gh());
+    assert!(
+        company
+            .doers()
+            .retract(&approve())
+            .expect("it is taken back")
+    );
+    let call = "api -X PUT repos/acme/site/pulls/12/reviews/42/dismissals --input -";
+    assert_eq!(script.calls()[2].join(" "), call);
+    assert_eq!(
+        script.body(3),
+        r#"{"message":"A reviewer asked for a change after this approval.","event":"DISMISS"}"#
+    );
+    for answers in [
+        vec![approved(41, HEAD, "bea")],
+        vec![approved(41, HEAD, OWNER_LOGIN)],
+        vec![Answer::ok(format!("[{}]", ours(OTHER)))],
+        vec![
+            Answer::ok(format!("[{}]", ours(HEAD))),
+            pull(OTHER, "main", None),
+        ],
+        vec![
+            Answer::ok(format!("[{}]", ours(HEAD))),
+            pull(HEAD, "main", Some("bea")),
+        ],
+    ] {
+        let script = ScriptedGh::new(&answers);
+        let company = Company::new(script.gh());
+        assert!(!company.doers().retract(&approve()).expect("none stands"));
+        assert_eq!(script.writes(), 0);
+    }
+}
+
+/// Breaks: take a limit or no answer for a no, and what would pass later is given up; or take a no for either, and it is
+/// asked again for ever.
+#[test]
+fn a_no_of_github_is_told_from_no_answer() {
+    for (says, refused) in [
+        (
+            "gh: Resource not accessible by integration (HTTP 403)",
+            true,
+        ),
+        ("gh: Unprocessable Entity (HTTP 422)", true),
+        ("gh: API rate limit exceeded (HTTP 403)", false),
+        ("gh: Bad Gateway (HTTP 502)", false),
+    ] {
+        let kept = Answer::ok(format!("[{}]", review(42, HEAD, BOT_LOGIN, "")));
+        let script = ScriptedGh::new(&[kept, open(), Answer::failed(says)]);
+        let company = Company::new(script.gh());
+        let error = company.doers().retract(&approve()).expect_err(says);
+        assert_eq!(error.refused(), refused, "{says}");
+    }
+}
+
 /// Break: tell an approval that GitHub keeps as taken back.
 #[test]
 fn an_approval_github_keeps_is_told() {

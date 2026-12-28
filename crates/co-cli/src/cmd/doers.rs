@@ -190,6 +190,10 @@ impl Acting for CompanyDoers {
         self.doers().reserve(pr)
     }
 
+    fn retract(&self, act: &Act) -> Result<bool, ActError> {
+        self.doers().retract(act)
+    }
+
     fn withdraw(&self, act: &Act) -> Result<(), ActError> {
         self.doers().withdraw(act)
     }

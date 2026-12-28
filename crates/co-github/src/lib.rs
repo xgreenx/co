@@ -21,6 +21,7 @@ pub use act::{
     Act,
     ActError,
     Acting,
+    Approval,
     Before,
     HeldBack,
     NotAWorkflowFile,

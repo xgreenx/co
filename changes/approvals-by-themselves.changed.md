@@ -1,0 +1,1 @@
+- **`co` approves other people's pull requests on GitHub from the application's account** once every review they need approves their newest commit. It takes the approval back when a reviewer or a person asks for changes there, and gives it again after the next approve. It merges nothing. Where GitHub refuses either, the task's team lead hears of it once.

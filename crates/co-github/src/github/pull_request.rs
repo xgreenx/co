@@ -479,6 +479,11 @@ impl GitHubReview {
         named.parse().ok()
     }
 
+    /// Whether the App gave it at `head`.
+    pub fn by_app_at(&self, head: &Sha) -> bool {
+        self.author == BOT_LOGIN && self.commit.as_ref() == Some(head)
+    }
+
     /// A review the App posted, or one an agent posted under the owner's login, signed in its first line.
     pub fn from_agent(&self) -> bool {
         self.author == BOT_LOGIN

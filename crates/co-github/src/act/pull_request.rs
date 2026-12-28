@@ -41,6 +41,11 @@ use crate::{
 /// What marks a draft ready for review: REST has no call for it.
 const MARK_READY: &str = include_str!("../../graphql/mark_ready.graphql");
 
+/// Why an approval from the owner's account is dismissed.
+pub(crate) const UNMERGED: &str = "The merge that it was given for did not go through.";
+/// Why the App's is.
+const CHANGE_ASKED: &str = "A reviewer asked for a change after this approval.";
+
 /// An act on a pull request.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct OnPull<'a> {
@@ -219,8 +224,14 @@ pub(crate) trait Approvals {
     /// GitHub's number of each approval that the company gave from the owner's account and that stands, with its commit.
     fn by_company(&self, github: &Gh) -> Result<Vec<(u64, Sha)>, GitHubError>;
 
-    /// Dismisses the approval `id` on the account of `sign`.
-    fn dismiss(&self, github: &Gh, id: u64, sign: Sign<'_>) -> Result<(), GitHubError>;
+    /// Dismisses the approval `id` on the account of `sign`, and says `why` there.
+    fn dismiss(
+        &self,
+        github: &Gh,
+        id: u64,
+        why: &'static str,
+        sign: Sign<'_>,
+    ) -> Result<(), GitHubError>;
 }
 
 impl Approvals for PullRequestRef {
@@ -230,9 +241,15 @@ impl Approvals for PullRequestRef {
         Ok(reviews.iter().filter_map(ours).collect())
     }
 
-    fn dismiss(&self, github: &Gh, id: u64, sign: Sign<'_>) -> Result<(), GitHubError> {
+    fn dismiss(
+        &self,
+        github: &Gh,
+        id: u64,
+        why: &'static str,
+        sign: Sign<'_>,
+    ) -> Result<(), GitHubError> {
         let taken = Dismissing {
-            message: "The merge that it was given for did not go through.",
+            message: why,
             event: "DISMISS",
         };
         let route = format!(
@@ -268,9 +285,27 @@ impl OnPull<'_> {
             .into_iter()
             .find(|(_, head)| head == self.head);
         if let Some((id, _)) = given {
-            self.pr.dismiss(github, id, sign)?;
+            self.pr.dismiss(github, id, UNMERGED, sign)?;
         }
         Ok(())
+    }
+
+    /// Takes back the App's approval of this very commit on the account of `sign`, while it is the head of the open pull
+    /// request; whether there was one.
+    pub(crate) fn retract(self, github: &Gh, sign: Sign<'_>) -> Result<bool, ActError> {
+        let reviews = github.reviews(self.pr)?;
+        let ours = |review: &&GitHubReview| {
+            review.state == ReviewState::Approved && review.by_app_at(self.head)
+        };
+        let Some(given) = reviews.iter().find(ours) else {
+            return Ok(false);
+        };
+        let pull = github.pulled(self.pr)?;
+        if pull.state != PrState::Open || pull.head.sha != *self.head {
+            return Ok(false);
+        }
+        self.pr.dismiss(github, given.id, CHANGE_ASKED, sign)?;
+        Ok(true)
     }
 
     /// Reads the open pull request `again` while `goes_on` holds for it.

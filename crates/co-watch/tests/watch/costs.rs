@@ -76,6 +76,7 @@ use co_github::{
     ActError,
     Acting,
     Activity,
+    Approval,
     Before,
     GitHub as _,
     Head,
@@ -118,6 +119,11 @@ use co_store::{
 };
 use co_watch::{
     acted::Acted,
+    appapprovals::{
+        AppApprovals,
+        ApprovalNews,
+        Rounds,
+    },
     approved::Approved,
     authorless::Authorless,
     calls::{
@@ -309,6 +315,15 @@ impl Acting for NothingLeft {
 
     fn take_back_left(&self, _: &PullRequestRef) -> Result<Vec<Sha>, ActError> {
         Ok(Vec::new())
+    }
+}
+
+/// The rounds of nobody else's request.
+struct NoRounds;
+
+impl Rounds for NoRounds {
+    fn approval(&self, pr: &PullRequestRef) -> Result<Approval, Refusal> {
+        panic!("the round of {pr} was read")
     }
 }
 
@@ -845,6 +860,18 @@ impl Company {
         )
     }
 
+    fn app_approvals(&self) -> AppApprovals<FakeGitHub, NothingLeft, NoRounds> {
+        AppApprovals {
+            staff: self.staff(),
+            settings: settings(StaffLimits::default()),
+            github: Arc::clone(&self.github),
+            acting: NothingLeft,
+            rounds: NoRounds,
+            news: ApprovalNews::of(Arc::clone(&self.desk.duties.sends.room)),
+            looked: Default::default(),
+        }
+    }
+
     fn left_approvals(&self) -> LeftApprovalsDuty<NothingLeft> {
         LeftApprovalsDuty {
             acting: NothingLeft,
@@ -1000,6 +1027,7 @@ fn a_duty_over_approved_requests_asks_once_for_all_of_them() {
         .hold(Company::unbegun)
         .hold(Company::store_link)
         .hold(Company::run_ends)
+        .hold(Company::app_approvals)
         .hold(Company::left_approvals)
         .hold(Company::weekly)
         .hold(Company::crowded)
