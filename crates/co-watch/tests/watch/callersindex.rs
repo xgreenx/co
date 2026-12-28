@@ -559,6 +559,8 @@ struct Told {
     origin: PathBuf,
     /// The minutes of the clock by which events are heard.
     minutes: Arc<AtomicU64>,
+    /// How many of them pass after each look at that clock.
+    pace: Arc<AtomicU64>,
     carry: Arc<KeptCarry>,
     duty: CallersIndex<FakeGitHub>,
 }
@@ -571,9 +573,12 @@ impl Told {
         let head = Desk::commit("b");
         desk.settle(&head);
         let minutes = Arc::new(AtomicU64::new(0));
-        let clock = Arc::clone(&minutes);
-        let carry =
-            desk.carry(move || Duration::from_secs(60 * clock.load(Ordering::Relaxed)));
+        let pace = Arc::new(AtomicU64::new(0));
+        let (clock, passes) = (Arc::clone(&minutes), Arc::clone(&pace));
+        let carry = desk.carry(move || {
+            let passed = passes.load(Ordering::Relaxed);
+            Duration::from_secs(60 * clock.fetch_add(passed, Ordering::Relaxed))
+        });
         let duty = CallersIndex {
             carry: Arc::clone(&carry),
             ..desk.duty(FakeGitHub::new(), &[head])
@@ -582,6 +587,7 @@ impl Told {
             desk,
             origin,
             minutes,
+            pace,
             carry,
             duty,
         }
@@ -648,6 +654,18 @@ fn a_push_during_a_long_pass_has_main_fetched_at_the_next_look() {
     let second = Desk::merged(&told.origin, 4);
     told.push(8, "trunk");
     assert_eq!(told.newest(10, 30), second);
+}
+
+/// Break: tell the time of a fetch by its end.
+#[test]
+fn a_push_while_main_is_fetched_has_it_fetched_at_the_next_look() {
+    let mut told = Told::new();
+    told.push(0, "other");
+    told.pace.store(1, Ordering::Relaxed);
+    told.newest(0, 5);
+    let second = Desk::merged(&told.origin, 4);
+    told.push(5, "trunk");
+    assert_eq!(told.newest(10, 10), second);
 }
 
 /// Breaks: take the fetch of a branch for its place in the copy; or that of one branch for another's.
