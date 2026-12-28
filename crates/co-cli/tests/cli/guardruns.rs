@@ -305,22 +305,16 @@ fn the_guards_of_a_ready_request_are_tried_once() {
 #[test]
 fn what_github_does_not_name_ours_and_ready_is_not_tried() {
     let mut case = Case::new();
-    let changes: [(&str, Changes); 6] = [
+    let changes: [(&str, Changes); 5] = [
         ("a fork", |head| head.fork = true),
         ("a bot", |head| head.author = Login::from("dependabot[bot]")),
         ("a person", |head| head.author = Login::from("grace")),
         ("a draft", |head| head.draft = true),
         ("closed", |head| head.state = PrState::Closed),
-        ("pushed since", |head| {
-            head.sha = Sha::try_from("1".repeat(40)).expect("a commit")
-        }),
     ];
     for (name, change) in changes {
         let mut github = case.github();
-        let head = github.head_states.get_mut(URL).expect("the request");
-        change(head);
-        let touched = Case::written(&head.sha, &[Some(APP_LOGIN)]);
-        github.touched.insert(URL.to_owned(), touched);
+        change(github.head_states.get_mut(URL).expect("the request"));
         assert_eq!(case.pass(github).len(), 0, "{name}");
     }
     let mut github = case.github();
@@ -329,6 +323,13 @@ fn what_github_does_not_name_ours_and_ready_is_not_tried() {
     let mut github = case.github();
     github.prs.get_mut(URL).expect("the request").base = "beside".to_owned();
     assert_eq!(case.pass(github).len(), 0, "into another branch");
+    let before = case.head.clone();
+    case.push("one\ntwo\nthree\nfour\n");
+    let mut github = case.github();
+    let touched = Case::written(&before, &[Some(APP_LOGIN)]);
+    github.touched.insert(URL.to_owned(), touched);
+    github.head_states.get_mut(URL).expect("the request").sha = before;
+    assert_eq!(case.pass(github).len(), 0, "pushed between two answers");
     assert_eq!(case.told, GuardRunsTold::default());
     assert_eq!(case.pass(case.github()).len(), 1);
 }
