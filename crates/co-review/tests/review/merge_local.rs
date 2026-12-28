@@ -518,6 +518,9 @@ fn every_test_of_each_project_runs_before_a_merge() -> Outcome {
         why.contains("-- cargo test --workspace` at the top of a checkout"),
         "{why}"
     );
+    let row = "Where the project needs another command, build/approvals.toml of the company takes a row \
+               `[[gate.merge.tested]]` with `repo = \"this.computer/shop\"`";
+    assert!(why.contains(row), "{why}");
     let own = shop.git(&["rev-parse", "brakes^{tree}"]);
     shop.asks.run = Some((
         own,
@@ -537,8 +540,8 @@ fn every_test_of_each_project_runs_before_a_merge() -> Outcome {
     Ok(())
 }
 
-/// Breaks: merge a project whose tests nobody knows; ask for more than the row of a project says; or keep a change of the
-/// company's own settings, which their check tries.
+/// Breaks: merge a project whose tests nobody knows; leave the row out of a refusal; ask for more than the row of a project
+/// says; or keep a change of the company's own settings, which their check tries.
 #[test]
 fn a_project_whose_tests_nobody_knows_names_them_in_a_row() -> Outcome {
     let shop = Shop::over(Desk::open()?.asking_every_test("")?, SHOP)?;
@@ -548,6 +551,10 @@ fn a_project_whose_tests_nobody_knows_names_them_in_a_row() -> Outcome {
         why.contains("co knows no command that runs the tests of this.computer/shop"),
         "{why}"
     );
+    assert!(why.contains("`repo = \"this.computer/shop\"`"), "{why}");
+    shop.pushes("package.json", "{")?;
+    let why = shop.refuses(shop.reviewed()?)?;
+    assert!(why.contains("package.json does not read"), "{why}");
     assert!(why.contains("`repo = \"this.computer/shop\"`"), "{why}");
 
     let shop = Shop::over(Desk::open()?.asking_every_test(TESTED)?, SHOP)?;

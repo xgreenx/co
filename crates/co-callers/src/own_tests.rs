@@ -18,7 +18,9 @@ const CARGO: &str = "cargo test --workspace";
 /// Runs every test of a project of Foundry.
 const FORGE: &str = "forge test";
 /// The folders whose packages are libraries, or files of a test.
-const BESIDE: [&str; 3] = ["node_modules", "test", "tests"];
+const BESIDE: [&str; 4] = ["node_modules", "test", "tests", "vendor"];
+/// The folder of a project of Foundry that holds its libraries.
+const LIBRARIES: &str = "lib/";
 /// The lock file of each program that starts a package's scripts, and how it starts the tests.
 const RUNNERS: [(&str, &str); 4] = [
     ("pnpm-lock.yaml", "pnpm test"),
@@ -80,7 +82,15 @@ impl OwnTests {
     pub fn of(files: &Files<'_>) -> Result<Vec<OwnTests>, OwnTestsError> {
         let paths = files.paths()?;
         let mut own = Vec::new();
-        let is_own = |folder: &str| !folder.split('/').any(|part| BESIDE.contains(&part));
+        let contracts = Project::folders(&paths);
+        let is_own = |folder: &str| {
+            let is_library = |project: &&str| {
+                let within = folder.strip_prefix(*project);
+                within.is_some_and(|within| within.starts_with(LIBRARIES))
+            };
+            !folder.split('/').any(|part| BESIDE.contains(&part))
+                && !contracts.iter().any(is_library)
+        };
         if let Ok(rust) = Workspaces::among(&paths) {
             let folders = rust.each.into_iter().map(|root| root.folder);
             own.extend(
@@ -92,8 +102,8 @@ impl OwnTests {
                     }),
             );
         }
-        own.extend(Project::folders(&paths).into_iter().map(|folder| OwnTests {
-            folder: folder.to_owned(),
+        own.extend(contracts.iter().map(|folder| OwnTests {
+            folder: (*folder).to_owned(),
             command: FORGE.to_owned(),
         }));
         let packages = paths.iter().filter(|path| {

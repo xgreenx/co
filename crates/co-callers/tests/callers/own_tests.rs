@@ -35,7 +35,7 @@ fn told(files: &[(&str, &str)]) -> Result<Vec<(String, String)>, OwnTestsError> 
 const TESTED: &str = r#"{"scripts":{"test":"vitest run"}}"#;
 
 /// Breaks: know one kind of project alone; name no folder; take a library's project, or the files of a test, for one of the
-/// repository.
+/// repository; or pass over its own package in a folder `lib`.
 #[test]
 fn each_project_of_a_commit_names_its_command_and_folder() {
     let own = told(&[
@@ -46,7 +46,12 @@ fn each_project_of_a_commit_names_its_command_and_folder() {
         ("crates/shop/tests/old/Cargo.lock", ""),
         ("contracts/foundry.toml", ""),
         ("contracts/lib/std/foundry.toml", ""),
-        ("contracts/lib/std/package.json", "{}"),
+        ("contracts/lib/std/package.json", TESTED),
+        ("contracts/lib/std/tool/Cargo.toml", ""),
+        ("contracts/lib/std/tool/Cargo.lock", ""),
+        ("vendor/bytes/Cargo.toml", ""),
+        ("vendor/bytes/Cargo.lock", ""),
+        ("web/lib/parts/package.json", TESTED),
         ("page/package.json", TESTED),
         ("page/node_modules/vite/package.json", TESTED),
     ]);
@@ -61,6 +66,7 @@ fn each_project_of_a_commit_names_its_command_and_folder() {
             ("", "cargo test --workspace"),
             ("contracts/", "forge test"),
             ("page/", "npm test"),
+            ("web/lib/parts/", "npm test"),
         ]
     );
 }

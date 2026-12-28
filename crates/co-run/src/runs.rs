@@ -824,9 +824,10 @@ impl Runs {
         Ok(self.ids()?.into_iter().rev().filter_map(read))
     }
 
-    /// The newest run over exactly the files of `tree` whose command is `words`, among those that passed or failed: its
-    /// number, and whether it passed. One in a folder below the top counts as another command, and so does one that keeps
-    /// to some of its tests. None older than `since` is read.
+    /// The newest run in `folder` over exactly the files of `tree` whose command is `words`, among those that passed or
+    /// failed: its number, and whether it passed. Where `words` run every test of a workspace of cargo, another command that
+    /// does so counts too. One in another folder does not count, nor one that keeps to some of its tests. None older than
+    /// `since` is read.
     pub fn last_of(
         &self,
         tree: &str,

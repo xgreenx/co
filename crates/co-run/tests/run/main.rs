@@ -1257,6 +1257,7 @@ fn the_last_run_of_some_words_is_the_newest_that_ended_over_the_same_files() {
     // Nothing here is a workspace of cargo, so it fails.
     let every = ends(&["cargo", "test", "--workspace", "--no-fail-fast"]);
     assert_eq!(words(&what, "cargo test --workspace"), Some((every, false)));
+    assert_eq!(words(&what, "forge test"), None, "of another kind");
     ends(&["cargo", "test", "--workspace", "--test", "one"]);
     assert_eq!(words(&what, "cargo test --workspace"), Some((every, false)));
 

@@ -189,6 +189,21 @@ impl Stand {
 }
 
 impl Company<'_> {
+    /// The row of approvals.toml by which `repo` names the command of its tests, in words.
+    fn row_of_tests(repo: &Repo) -> String {
+        format!(
+            "`[[gate.merge.tested]]` with `repo = \"{repo}\"`, `globs = [\"**\"]` and that command as `run`"
+        )
+    }
+
+    /// How `repo` goes by another command than the one that `co` found, in words.
+    fn by_another(repo: &Repo) -> String {
+        format!(
+            "Where the project needs another command, build/approvals.toml of the company takes a row {}.",
+            Company::row_of_tests(repo)
+        )
+    }
+
     /// The test runs that a change of `paths` to `head` asks for in `place`, whose checkout is `clone`: those of the rows of
     /// `table` that name the repository, else every test of the project. Refused for a project whose tests nobody named and
     /// `co` does not know; the company's own files are tried by the check of its settings.
@@ -214,11 +229,13 @@ impl Company<'_> {
             commit: head,
             runner: &System::default(),
         };
-        let own = OwnTests::of(&files).map_err(Refusal::of)?;
+        let own = OwnTests::of(&files).map_err(|why| {
+            Refusal::new(format!("{why}. {}", Company::by_another(repo)))
+        })?;
         if own.is_empty() && !REPOSITORY.eq_ignore_ascii_case(repo.as_str()) {
             return Err(Refusal::new(format!(
-                "co knows no command that runs the tests of {repo}, so build/approvals.toml of the company needs a row \
-                 `[[gate.merge.tested]]` with `repo = \"{repo}\"`, `globs = [\"**\"]` and that command as `run`."
+                "co knows no command that runs the tests of {repo}, so build/approvals.toml of the company needs a row {}.",
+                Company::row_of_tests(repo)
             )));
         }
         Ok(own)
@@ -331,6 +348,10 @@ impl Company<'_> {
         let since = clone
             .committed(opened.base.as_str())
             .map_err(Refusal::from)?;
+        let by_another = match table.asks_every_test(&place.repo) {
+            true => format!(" {}", Company::by_another(&place.repo)),
+            false => String::new(),
+        };
         let mut runs = Vec::new();
         for OwnTests { folder, command } in
             Company::asked_runs(place, table, &paths, &opened.head, &clone)
@@ -342,7 +363,7 @@ impl Company<'_> {
                 false => format!("in `{}`", folder.trim_end_matches('/')),
             };
             let again = format!(
-                "`co run add --task {} {}` {at} of a checkout of {} runs it.",
+                "`co run add --task {} {}` {at} of a checkout of {} runs it.{by_another}",
                 task.id,
                 local.asks.whole_run(words),
                 opened.head.short_sha()
