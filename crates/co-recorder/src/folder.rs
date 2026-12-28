@@ -250,7 +250,7 @@ impl Folder {
         }
     }
 
-    /// The record of all tests of `list` at `commit`, whose code was compiled in the folder `root`; none where one is missing.
+    /// The record of all tests of `list` at `commit`, whose files lie in the folder `root`; none where one is missing.
     pub fn record(
         &self,
         list: &List,

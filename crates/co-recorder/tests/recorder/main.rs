@@ -305,6 +305,40 @@ fn a_workspace_s_tests_are_recorded_by_the_program_alone() {
     assert_eq!(record.commit.to_string(), commit);
 }
 
+/// Breaks: start cargo in the folder of the repository; name a file as seen from the workspace; or take one of two.
+#[test]
+fn a_workspace_in_a_folder_of_its_repository_is_recorded() {
+    let root = TempDir::new().unwrap();
+    let package = |folder: &str| {
+        let folder = root.path().join(folder);
+        fs::create_dir_all(folder.join("src")).unwrap();
+        let manifest = "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[workspace]\n";
+        fs::write(folder.join("Cargo.toml"), manifest).unwrap();
+        fs::write(folder.join("src/lib.rs"), "#[test]\nfn sells() {}\n").unwrap();
+    };
+    package("rust");
+    let commit = "0123456789abcdef0123456789abcdef01234567";
+    let ended = recorder(commit, root.path()).output().unwrap();
+    let said = String::from_utf8_lossy(&ended.stderr);
+    assert!(ended.status.success(), "{said}");
+    let output = String::from_utf8(ended.stdout).unwrap();
+    let record = Record::in_output(&output, &commit.parse().unwrap());
+    let record = record.unwrap().unwrap();
+    assert_eq!(record.tests.len(), 1);
+    let files: BTreeSet<&str> = record
+        .functions
+        .iter()
+        .map(|one| one.file.as_str())
+        .collect();
+    assert_eq!(files, BTreeSet::from(["rust/src/lib.rs"]));
+
+    package("tools");
+    let ended = recorder(commit, root.path()).output().unwrap();
+    let said = String::from_utf8_lossy(&ended.stderr);
+    assert!(!ended.status.success());
+    assert!(said.contains("2 of its folders have one"), "{said}");
+}
+
 #[test]
 fn counts_of_another_form_are_refused() {
     assert_eq!(Counts(&[0; 200]).ran(), Ok(BTreeSet::new()));

@@ -14,6 +14,7 @@ use object::{
 use std::{
     collections::HashMap,
     io::Read as _,
+    path::Path,
 };
 
 /// The section with the names of the files.
@@ -136,7 +137,7 @@ impl<'b> Bytes<'b> {
 pub struct Places(HashMap<u64, Option<RanFunction>>);
 
 impl Places {
-    /// Takes in those of `program`, which was compiled in the folder `root`.
+    /// Takes in those of `program`, whose repository lies in the folder `root`.
     pub fn take(&mut self, program: &[u8], root: &str) -> Result<(), PlacesError> {
         let program = object::File::parse(program)?;
         let section = |name: &str| {
@@ -163,8 +164,13 @@ impl Places {
             if let Some((file, first, last)) = Bytes(regions).lines().ok_or_else(form)? {
                 let names = files.get(&of).ok_or_else(form)?;
                 let file = names.get(file).ok_or_else(form)?;
-                let function = file.below(root).map(|file| RanFunction {
-                    file: file.to_owned(),
+                // The compiler was told it as seen from the first, the folder that it stood in.
+                let file = names.first().map(|folder| Path::new(folder).join(file));
+                let file = file
+                    .as_deref()
+                    .and_then(|file| file.strip_prefix(root).ok());
+                let function = file.map(|file| RanFunction {
+                    file: file.to_string_lossy().into_owned(),
                     first,
                     last,
                 });
@@ -179,21 +185,5 @@ impl Places {
     /// repository.
     pub fn of(&self, name: u64) -> Option<Option<&RanFunction>> {
         self.0.get(&name).map(Option::as_ref)
-    }
-}
-
-/// The name of a file, as the compiler was told it.
-trait Below {
-    /// The same as seen from the repository in the folder `root`; none where it lies elsewhere.
-    fn below(&self, root: &str) -> Option<&str>;
-}
-
-impl Below for str {
-    fn below(&self, root: &str) -> Option<&str> {
-        match self.strip_prefix(root) {
-            Some(below) => below.strip_prefix('/'),
-            None if self.starts_with('/') => None,
-            None => Some(self),
-        }
     }
 }
