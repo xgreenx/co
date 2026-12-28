@@ -237,10 +237,11 @@ impl<'t> Resting<'t> {
                 name: &one.name,
                 repo: &one.repo,
             };
-            match &one.row {
-                Some(row) => drop(rows.insert((row.task.as_str(), row.row.as_str()))),
-                None => *unclear.entry(author).or_default() += 1,
+            if one.rows.is_empty() {
+                *unclear.entry(author).or_default() += 1;
             }
+            let own = one.rows.iter().map(|one| &one.row);
+            rows.extend(own.map(|row| (row.task.as_str(), row.row.as_str())));
         }
         for (author, branches) in unclear {
             let left = tasks.iter().filter(|task| task.open()).flat_map(|task| {

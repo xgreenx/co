@@ -29,6 +29,7 @@ use co_watch::{
         ApartRoute,
         CrowdRoute,
         FirstRoute,
+        FitsRoute,
         PlaceRoute,
         ThroughRoute,
     },
@@ -172,6 +173,10 @@ impl Common<'_> {
                 identify.clone(),
             )),
             Arc::new(Served::<PlaceRoute, _>::of(
+                self.crowd.clone(),
+                identify.clone(),
+            )),
+            Arc::new(Served::<FitsRoute, _>::of(
                 self.crowd.clone(),
                 identify.clone(),
             )),

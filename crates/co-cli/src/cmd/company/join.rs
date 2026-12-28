@@ -39,9 +39,16 @@ use co_messages::{
     envelope::Kind,
     queue::QueueCheck,
 };
-use co_review::company::Company;
-
-use co_watch::crowded::ThroughRoute;
+use co_review::{
+    company::Company,
+    pr_row::JoinedRows,
+};
+use co_store::order::Subtask;
+use co_watch::crowded::{
+    FitsAsk,
+    FitsRoute,
+    ThroughRoute,
+};
 
 use super::Post;
 use crate::{
@@ -49,9 +56,12 @@ use crate::{
     Command,
     Context,
     about::About,
-    cmd::msg::{
-        ANSWER,
-        Print,
+    cmd::{
+        changed::Changed,
+        msg::{
+            ANSWER,
+            Print,
+        },
     },
 };
 
@@ -61,8 +71,9 @@ const CALL: Duration = Duration::from_secs(120);
 /// Put the commits of this folder's branch onto the branch of an open PR, each with its author, so that both have one
 /// set of checks, one set of reviews and one merge. The PR's text names what was joined, its author is told, and a PR of
 /// this branch is closed with a link and its rows go along. A branch without a PR is for your open row there, or for
-/// those `--row` names. Where both change the same lines, nothing is pushed and the files are named. With `--row` and a
-/// PR that merged with your work in it, the PR is recorded for those rows of yours, and nothing else is written.
+/// those `--row` names. Where both change the same lines, nothing is pushed and the files are named. Nor is it where one
+/// PR would hold too much with yours, by what the line for a place puts together. With `--row` and a PR that merged with
+/// your work in it, the PR is recorded for those rows of yours, and nothing else is written.
 #[derive(Debug, Args)]
 pub struct JoinArgs {
     /// The PR that takes them in: https://github.com/<owner>/<repo>/pull/<n>
@@ -74,6 +85,9 @@ pub struct JoinArgs {
     /// Join it although it merges within minutes: its reviews and its tests start anew.
     #[arg(long)]
     anew: bool,
+    /// Why it goes in although the PR has more changes or points with it than one may (team lead): its author reads it.
+    #[arg(long)]
+    because: Option<String>,
 }
 
 impl Command for JoinArgs {
@@ -90,7 +104,12 @@ impl Command for JoinArgs {
         ctx: &mut Context<'_>,
         checked: Checked<Self>,
     ) -> Result<ExitCode, Refusal> {
-        let JoinArgs { url, row, anew } = self;
+        let JoinArgs {
+            url,
+            row,
+            anew,
+            because,
+        } = self;
         let place = &ctx.company;
         let github = place.github()?.with_reserve();
         let cwd = env::current_dir()
@@ -173,19 +192,57 @@ impl Command for JoinArgs {
                 None
             })
         };
-        let joined = here.join(&into, goes_on, || match anew {
-            true => None,
-            false => starts_anew(),
+        let fits = || {
+            let changed = here.changed(&into.base)?;
+            let rows = along.iter().flat_map(JoinArgs::named);
+            let ask = FitsAsk {
+                into: url.clone(),
+                branch: branch.clone(),
+                own: own.as_ref().map(|own| own.pr.clone()),
+                files: changed.files,
+                lines: changed.lines,
+                rows: rows.collect(),
+                because: because.clone(),
+            };
+            Ok(place
+                .daemon()
+                .and_then(|daemon| Ok(ask::<FitsRoute>(daemon, &ask, ANSWER)?)))
+        };
+        let mut unchecked = None;
+        let joined = here.join(&into, goes_on, || {
+            match fits()? {
+                Ok(None) => {}
+                Ok(Some(why)) => {
+                    return Err(Refusal::new(format!(
+                        "nothing is joined: {why}. Ask for a place of your own with `gh pr create`. A team lead alone has \
+                         yours go into {url} all the same, with --because \"<why>\""
+                    )));
+                }
+                Err(why) => unchecked = Some(why),
+            }
+            match (!anew).then(starts_anew).flatten() {
+                None => Ok(()),
+                Some(through) => Err(Refusal::new(format!(
+                    "nothing is joined: {url} merges within minutes, and a join starts {through} anew. Ask for a place of \
+                     your own with `gh pr create`: one comes free once it merged. To join all the same, add --anew"
+                ))),
+            }
         })?;
         ctx.out.print(format_args!(
             "{} put onto the branch of {url}, now at {}\n",
             joined.counted(),
             joined.head
         ))?;
+        if let Some(why) = unchecked {
+            ctx.out.print(format_args!(
+                "Whether both are small enough for one request was not checked: {why}\n"
+            ))?;
+        }
         let piece = Piece {
             own: own.as_ref(),
             branch: &branch,
             joined: &joined,
+            because: because.as_deref(),
         };
         // Merged or closed while this ran, it takes in no commit any more, and the own request has to stay.
         let read = github.pull_request(Some(&url.to_string()), None, &cwd);
@@ -235,6 +292,18 @@ impl Command for JoinArgs {
 }
 
 impl JoinArgs {
+    /// Each of `rows` with its task.
+    fn named(rows: &JoinedRows) -> impl Iterator<Item = Subtask> {
+        let task = rows.task.parse().ok();
+        let named = rows.rows.iter();
+        named.filter_map(move |row| {
+            Some(Subtask {
+                task: task.clone()?,
+                row: row.clone(),
+            })
+        })
+    }
+
     /// Records that `url`, which merged, brought the work of the caller's rows `named`: those rows.
     fn brought(
         co: &mut Company<'_>,
@@ -296,14 +365,22 @@ impl Tools<'_> {
         Ok(())
     }
 
+    /// What this folder's commits change since they left origin's `base`.
+    fn changed(&self, base: &str) -> Result<Changed, RunError> {
+        let since = Changed::since(base);
+        let told = self.git(&[&Changed::ARGS[..], &[&since]].concat())?;
+        let lines: Vec<String> = told.lines().map(str::to_owned).collect();
+        Ok(Changed::from(lines.as_slice()))
+    }
+
     /// Puts this folder's commits onto the branch of `into` by a merge, made in a folder of its own. Where they stand there
-    /// already, an earlier join broke off after its push: nothing is left to push, and it `goes_on` or is refused. Where a
-    /// push would start anew what `starts_anew` names, nothing is pushed.
+    /// already, an earlier join broke off after its push: nothing is left to push, and it `goes_on` or is refused. Nothing
+    /// is pushed where `checks` refuses it.
     fn join(
         &self,
         into: &OpenPull,
         goes_on: bool,
-        starts_anew: impl FnOnce() -> Option<String>,
+        checks: impl FnOnce() -> Result<(), Refusal>,
     ) -> Result<Joined, Refusal> {
         if !self
             .git(&["status", "--porcelain", "--untracked-files=no"])?
@@ -334,13 +411,7 @@ impl Tools<'_> {
                 into.pr
             )));
         }
-        if let Some(through) = starts_anew() {
-            let url = &into.pr;
-            return Err(Refusal::new(format!(
-                "nothing is joined: {url} merges within minutes, and a join starts {through} anew. Ask for a place of your \
-                 own with `gh pr create`: one comes free once it merged. To join all the same, add --anew"
-            )));
-        }
+        checks()?;
         // What the base brought is no work of this branch, by a merge of it or because the branch began there later.
         let base = format!("^refs/remotes/origin/{}", into.base);
         let subjects = self.git(&[
@@ -438,6 +509,8 @@ struct Piece<'a> {
     /// Its branch.
     branch: &'a str,
     joined: &'a Joined,
+    /// Why it goes in whatever its size, by a team lead.
+    because: Option<&'a str>,
 }
 
 impl Piece<'_> {
@@ -496,6 +569,9 @@ impl Piece<'_> {
         }
         if let Some(own) = self.own {
             write!(text, "\n\n{} is closed with a link to it.", own.pr).ok();
+        }
+        if let Some(because) = self.because {
+            write!(text, "\n\nIt goes in whatever its size: {because}").ok();
         }
         text
     }

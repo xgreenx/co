@@ -92,6 +92,8 @@ use co_watch::{
         CrowdRoute,
         Crowded,
         FirstRoute,
+        FitsAsk,
+        FitsRoute,
         Marks,
         OpenPulls,
         PlaceRoute,
@@ -122,6 +124,7 @@ use co_watch::{
         OpenRequests,
         RequestSources,
     },
+    together::Counted,
 };
 use jiff::{
     SignedDuration,
@@ -1165,6 +1168,12 @@ fn a_branch_that_another_request_holds_leaves_the_line() {
     );
 }
 
+/// The row `name` alone, without points.
+fn rows(name: &str) -> Vec<Counted> {
+    let row = format!("{TASK}/{name}").parse().expect("a row");
+    vec![Counted { row, points: None }]
+}
+
 /// The change on `branch`, whose draft is `own`, as it waits in line.
 fn waits(own: Option<&str>, branch: &str) -> Finished {
     Finished {
@@ -1172,7 +1181,7 @@ fn waits(own: Option<&str>, branch: &str) -> Finished {
         name: "dry-developer".to_owned(),
         repo: REPO.parse().expect("a repository"),
         own: own.map(pull),
-        row: None,
+        rows: Vec::new(),
         tip: tip(branch, "a").expect("a branch"),
         since: "2026-12-17T10:05:00+00:00".parse().expect("a time"),
         told: None,
@@ -1310,16 +1319,15 @@ fn two_finished_changes_go_into_one_request_and_that_gets_the_place() {
 /// request opened by one that says it stands alone.
 #[test]
 fn a_group_has_three_at_most_that_share_no_file_and_have_no_order() {
-    let row = |name: &str| Some(format!("{TASK}/{name}").parse().expect("a row"));
     let mut crowding = Crowding::full(vec![
         Finished {
-            row: row("Oven"),
+            rows: rows("Oven"),
             alone: true,
             ..changes("developer", "oven", &["c.rs"])
         },
         changes("peer", "same", &["c.rs", "x.rs"]),
         Finished {
-            row: row("Door"),
+            rows: rows("Door"),
             ..changes("peer", "door", &["d.rs"])
         },
         changes("peer", "sign", &["e.rs"]),
@@ -1578,7 +1586,7 @@ fn a_change_put_first_reads_whose_place_it_waits_behind() {
 #[test]
 fn what_goes_together_has_eight_points_at_most() {
     let sized = |name: &str, lines: Option<u64>| Finished {
-        row: Some(format!("{TASK}/{name}").parse().expect("a row")),
+        rows: rows(name),
         lines,
         ..changes("peer", &name.to_lowercase(), &[&format!("{name}.rs")])
     };
@@ -1670,6 +1678,7 @@ fn a_long_branch_without_points_waits_by_itself() {
             text: LAST.to_owned(),
             tip: tip("oven", "a"),
             draft: false,
+            unbuilt: false,
         };
         let why = crowding.judge.answers("local_developer", ask);
         assert!(
@@ -1745,6 +1754,112 @@ fn no_change_is_sent_into_a_large_request() {
         why.contains("with it one request would have more than 8 points"),
         "{why}"
     );
+}
+
+/// Breaks: send a change of a workflow into another request, or one more into a request that has three.
+#[test]
+fn no_change_is_sent_into_a_request_that_it_does_not_go_with() {
+    let of_two = |n: u64, file: &str| OpenPull {
+        body: "Why it is.\n\n**Joined**\n\n- One\n- Two\n".to_owned(),
+        ..open(n, file)
+    };
+    let why = |crowding: &Crowding, files: &[&str]| {
+        let why = crowding.judge.refused(None, files, "");
+        why.expect("both places are taken")
+    };
+    let crowding = Crowding::new(vec![open(5, "a.rs"), open(12, "b.rs")]);
+    let of_workflow = why(&crowding, &["a.rs", ".github/workflows/ci.yml"]);
+    assert!(
+        of_workflow.contains("Yours changes a workflow")
+            && !of_workflow.contains("nearest is"),
+        "{of_workflow}"
+    );
+    let crowding = Crowding::new(vec![of_two(5, "a.rs"), open(12, "b.rs")]);
+    assert_eq!(crowding.judge.nearest(&["a.rs"]), Some(12));
+    let crowding = Crowding::new(vec![of_two(5, "a.rs"), of_two(12, "b.rs")]);
+    let full = why(&crowding, &["a.rs"]);
+    assert!(full.contains("more than 3 changes"), "{full}");
+}
+
+/// Breaks: read the points of a row anew at each look; or forget them once the row left the plan.
+#[test]
+fn a_change_in_line_keeps_the_points_of_its_rows() {
+    let of = |row: &str, file: &str| Finished {
+        rows: rows(row),
+        ..changes("peer", &row.to_lowercase(), &[file])
+    };
+    let mut crowding = Crowding::full(vec![of("Oven", "c.rs"), of("Door", "d.rs")]);
+    let path = crowding.desk.tasks.root().join(TASK).join("plan.md");
+    let oven = |points: u8| format!("| Oven: it bakes | a | {points} | open |\n");
+    for now in [oven(5), oven(1), String::new()] {
+        let plan = format!(
+            "| task | owner | points | state |\n|---|---|---|---|\n{now}| Door: it opens | b | 5 | open |\n"
+        );
+        fs::write(&path, plan).expect("a plan");
+        crowding.told();
+        assert_eq!(
+            crowding.groups(),
+            [into("oven", None), into("door", None)],
+            "{now}"
+        );
+    }
+}
+
+/// Breaks: let a branch into a request that the line lets it not go into; leave out those that are to go in by the line, or
+/// count the branch itself among them; or take anybody's word for one of more.
+#[test]
+fn a_join_asks_what_the_line_asks() {
+    let mut crowding = Crowding::full(vec![
+        waits(None, "change-9"),
+        changes("peer", "door", &["d.rs"]),
+        changes("peer", "sign", &["e.rs"]),
+    ]);
+    crowding.has(vec![open(5, "a.rs"), open(12, "b.rs"), drafts(9, "c.rs")]);
+    crowding.told();
+    let one = Some("change-9");
+    assert_eq!(
+        crowding.groups(),
+        [into("change-9", one), into("door", one), into("sign", one)]
+    );
+    let fits = |member: &str, ask: FitsAsk| {
+        let answer = Answer::<FitsRoute>::answer(&crowding.judge.0, &asking(member), ask);
+        answer.expect("an answer")
+    };
+    let ask = |branch: &str, file: &str| FitsAsk {
+        into: pull(URL),
+        branch: branch.to_owned(),
+        own: None,
+        files: vec![file.to_owned()],
+        lines: Some(1),
+        rows: Vec::new(),
+        because: None,
+    };
+    let member = "local_developer";
+    for (branch, file) in [("door", "d.rs"), ("sign", "e.rs")] {
+        assert_eq!(fits(member, ask(branch, file)), None, "{branch}");
+    }
+    let why = fits(member, ask("roof", "f.rs")).expect("a fourth");
+    assert!(why.contains("more than 3 changes"), "{why}");
+    let said = |member: &str| {
+        let ask = FitsAsk {
+            because: Some("each build waits for it".to_owned()),
+            ..ask("roof", "f.rs")
+        };
+        fits(member, ask)
+    };
+    assert!(said(member).is_some_and(|why| why.contains("team-lead's word")));
+    assert_eq!(said(LEAD), None);
+
+    let into_other = |file: &str, lines: u64| FitsAsk {
+        into: open(12, "").pr,
+        lines: Some(lines),
+        ..ask("roof", file)
+    };
+    assert_eq!(fits(member, into_other("f.rs", 1500)), None);
+    let long = fits(member, into_other("f.rs", 1501)).expect("a long one");
+    assert!(long.contains("more than 8 points"), "{long}");
+    let workflow = fits(member, into_other(".github/workflows/ci.yml", 1));
+    assert!(workflow.is_some_and(|why| why.contains("a workflow")));
 }
 
 /// Breaks: count a request that its author made a draft again as open; let it take the next place before its author asks; or
@@ -1960,14 +2075,13 @@ fn a_change_that_goes_into_another_takes_no_place() {
 /// Break: put two together though the plan that may name an order between them does not read.
 #[test]
 fn two_changes_whose_plan_does_not_read_stay_apart() {
-    let row = |name: &str| Some(format!("{TASK}/{name}").parse().expect("a row"));
     let mut crowding = Crowding::full(vec![
         Finished {
-            row: row("Oven"),
+            rows: rows("Oven"),
             ..changes("developer", "oven", &["c.rs"])
         },
         Finished {
-            row: row("Door"),
+            rows: rows("Door"),
             ..changes("peer", "door", &["d.rs"])
         },
     ]);
@@ -2414,7 +2528,7 @@ fn a_change_in_line_keeps_the_one_row_that_it_is_for() {
     );
     fs::write(crowding.desk.tasks.root().join(TASK).join("plan.md"), plan)
         .expect("a plan");
-    let mut rows = Vec::new();
+    let mut kept = Vec::new();
     for (row, branch) in [("Oven", "oven"), ("Door", "door")] {
         let taken = Taken {
             role: "developer".to_owned(),
@@ -2438,13 +2552,9 @@ fn a_change_in_line_keeps_the_one_row_that_it_is_for() {
                 .is_some()
         );
         let waiting = crowding.judge.0.line.waiting();
-        rows.push(
-            waiting
-                .last()
-                .and_then(|one| one.row.as_ref().map(ToString::to_string)),
-        );
+        kept.push(waiting.last().expect("one that waits").rows.clone());
     }
-    assert_eq!(rows, [Some(format!("{TASK}/Oven")), None]);
+    assert_eq!(kept, [rows("Oven"), Vec::new()]);
 }
 
 /// Break: go on calling a branch whose row the owner cancelled; or let go one whose row goes on.
@@ -2453,7 +2563,7 @@ fn a_branch_of_a_cancelled_row_leaves_the_line() {
     let mut crowding = Crowding::new(Vec::new());
     for row in ["Oven", "Door"] {
         crowding.judge.0.line.join(Finished {
-            row: Some(format!("{TASK}/{row}").parse().expect("a row")),
+            rows: rows(row),
             ..waits(None, &row.to_lowercase())
         });
     }

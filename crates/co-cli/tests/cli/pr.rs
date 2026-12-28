@@ -146,6 +146,8 @@ use co_watch::{
     crowded::{
         CrowdAsk,
         CrowdRoute,
+        FitsAsk,
+        FitsRoute,
         PlaceRoute,
         ThroughRoute,
     },
@@ -2000,6 +2002,65 @@ fn a_join_into_a_request_that_merges_within_minutes_asks_once_more() {
     assert_eq!(joining.theirs(), after);
 }
 
+/// Breaks: push what does not go together; ask of another branch, of no row or of nothing that it changes; or leave out the
+/// lead's reason, there or for the author.
+#[test]
+fn a_join_asks_whether_both_go_together() {
+    let listed = [Listed::of(9, Joining::THEIRS, "b.txt")];
+    let mut joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+    joining.plans();
+    joining.links_for_a_row(URL);
+    joining.case.home = short_home();
+    let row = format!("{}/Bread", joining.case.task);
+    let fits = FitsAsk {
+        into: pull(URL),
+        branch: BRANCH.to_owned(),
+        own: None,
+        files: vec!["c.txt".to_owned()],
+        lines: Some(1),
+        rows: vec![row.parse().expect("a row")],
+        because: None,
+    };
+    let stand_in = StandIn {
+        home: joining.case.home.path(),
+        tasks: joining.case.folder.root(),
+    };
+    stand_in.serve(
+        move |asked: Request<Box<RawValue>>| match asked.route.as_str() {
+            OpenRoute::NAME => Answer::of(&Vec::<Item>::new()),
+            ThroughRoute::NAME => Answer::of(&None::<String>),
+            FitsRoute::NAME => {
+                let ask: FitsAsk = serde_json::from_str(asked.ask.get()).expect("an ask");
+                let why = ask.because.is_none().then_some("both are too large");
+                let because = None;
+                assert_eq!(FitsAsk { because, ..ask }, fits);
+                Answer::of(&why)
+            }
+            other => Answer::refused(other),
+        },
+    );
+    let before = joining.theirs();
+    let ran = joining.joins_with(&["--row", "Bread"]);
+    assert_eq!(ran.code, Some(1), "{}", ran.out);
+    assert!(
+        ran.err.contains("nothing is joined: both are too large")
+            && ran.err.contains("--because"),
+        "{}",
+        ran.err
+    );
+    assert_eq!(joining.theirs(), before);
+    let because = "each build waits for it";
+    let ran = joining.joins_with(&["--row", "Bread", "--because", because]);
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    assert!(!ran.out.contains("not checked"), "{}", ran.out);
+    assert_ne!(joining.theirs(), before);
+    let told = joining.case.inbox("developer");
+    assert!(
+        matches!(told.as_slice(), [one] if one.contains(because)),
+        "{told:?}"
+    );
+}
+
 /// Breaks: refuse a large one; push nothing; leave out the piece in the text; tell the author nothing; leave the row behind;
 /// or leave the own request open.
 #[test]
@@ -2021,6 +2082,7 @@ fn a_join_puts_the_commits_onto_the_other_branch_and_closes_the_own_request() {
         "{}",
         ran.out
     );
+    assert!(ran.out.contains("was not checked"), "{}", ran.out);
     let mut theirs: Vec<String> = joining.theirs().lines().map(str::to_owned).collect();
     theirs.sort();
     assert_eq!(theirs, ["a.txt", "b.txt", "c.txt"]);

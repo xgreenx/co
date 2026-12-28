@@ -116,6 +116,7 @@ use co_watch::{
         OpenRequests,
         RequestSources,
     },
+    together::Counted,
 };
 use jiff::{
     SignedDuration,
@@ -413,6 +414,12 @@ fn each_open_row_has_its_stage() {
     );
 }
 
+/// `row`, without points.
+fn counted(row: &str) -> Counted {
+    let row = row.parse().expect("a row");
+    Counted { row, points: None }
+}
+
 /// `dry-developer`'s change on `branch` at `head`, which waits for a place, with the draft `own` where it has one.
 fn finished(own: Option<&str>, head: &str) -> Finished {
     Finished {
@@ -420,7 +427,10 @@ fn finished(own: Option<&str>, head: &str) -> Finished {
         name: "dry-developer".to_owned(),
         repo: pull(URL).repo,
         own: own.map(pull),
-        row: own.is_none().then(|| "T-0001/Oven".parse().expect("a row")),
+        rows: match own {
+            Some(_) => Vec::new(),
+            None => vec![counted("T-0001/Oven")],
+        },
         tip: Tip {
             branch: "oven".to_owned(),
             head: commit_id(head),
@@ -616,7 +626,7 @@ fn a_finished_change_that_waits_for_a_place_leaves_nothing_to_write() {
 
     assert_eq!(stood(false, github(), finished(None, HEAD)), rests);
     let others = Finished {
-        row: Some("T-0001/Door".parse().expect("a row")),
+        rows: vec![counted("T-0001/Door")],
         ..finished(None, HEAD)
     };
     assert_eq!(stood(false, github(), others), works);
@@ -628,7 +638,7 @@ fn a_finished_change_that_waits_for_a_place_leaves_nothing_to_write() {
 fn a_branch_of_an_unclear_row_frees_the_last_one_left() {
     let unclear = |name: &str| Finished {
         name: name.to_owned(),
-        row: None,
+        rows: Vec::new(),
         ..finished(None, HEAD)
     };
     let writes = |rows: &[&str], waits: &[Finished]| {

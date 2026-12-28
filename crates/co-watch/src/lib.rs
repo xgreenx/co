@@ -93,6 +93,7 @@ pub mod stillneeded;
 pub mod storelink;
 pub mod stuck;
 pub mod taken;
+pub mod together;
 pub mod toolless;
 pub mod train;
 pub mod tried;
