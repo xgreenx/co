@@ -58,7 +58,8 @@ const ASKS: &str = "index-asks.json";
 /// The file of [`OrderlyEnd`] beside them.
 const ORDERLY: &str = "index-orderly-end";
 
-/// Who waits, the longest first. Whoever's build begins goes to the end, so that one which never ends keeps no other back.
+/// Whose build a crash of the daemon cut, the longest ago first. They go behind the others, so that a build which ends the
+/// daemon each time keeps no other back.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub(crate) struct Line<T>(Vec<T>);
@@ -70,29 +71,25 @@ impl<T> Default for Line<T> {
 }
 
 impl<T: Clone + PartialEq> Line<T> {
-    /// Has each of `waiting` that does not stand in it yet stand at its end.
-    pub(crate) fn join(&mut self, waiting: &[T]) {
-        for one in waiting {
-            if !self.0.contains(one) {
-                self.0.push(one.clone());
-            }
-        }
-    }
-
     /// Lets go whoever is not among `waiting`.
     pub(crate) fn keep_only(&mut self, waiting: &[T]) {
         self.0.retain(|one| waiting.contains(one));
     }
 
-    /// Has `one`, whose build begins, stand at its end.
-    pub(crate) fn begins(&mut self, one: &T) {
-        self.0.retain(|other| other != one);
+    /// Has `one`, whose build was cut, stand at its end.
+    pub(crate) fn cuts(&mut self, one: &T) {
+        self.ends(one);
         self.0.push(one.clone());
     }
 
-    /// Those that stand in it, the next first.
-    pub(crate) fn waiting(&self) -> &[T] {
-        &self.0
+    /// Lets go `one`, whose build ended.
+    pub(crate) fn ends(&mut self, one: &T) {
+        self.0.retain(|other| other != one);
+    }
+
+    /// Where `one` stands in it; none, which is less than each place, where it does not.
+    pub(crate) fn place(&self, one: &T) -> Option<usize> {
+        self.0.iter().position(|other| other == one)
     }
 }
 
@@ -130,8 +127,9 @@ pub(crate) struct Lines {
     /// The heads of ours that wait still and whose build went on as the daemon crashed: they go behind the others.
     #[serde(default)]
     pub(crate) cut: Line<Head>,
-    /// The repositories whose main branch is followed.
-    pub(crate) mains: Line<Repo>,
+    /// The repositories whose main branch was being built as the daemon crashed: they go behind the others.
+    #[serde(default)]
+    pub(crate) cut_mains: Line<Repo>,
     /// The build that goes on.
     #[serde(default)]
     pub(crate) under_way: Option<UnderWay>,
@@ -183,8 +181,10 @@ impl Turns {
         let mut lines = file.state().clone();
         let orderly = OrderlyEnd::below(state).taken();
         if let Some(build) = lines.under_way.take() {
-            if let Some(head) = build.head.as_ref().filter(|_| !orderly) {
-                lines.cut.begins(head);
+            match &build.head {
+                _ if orderly => {}
+                Some(head) => lines.cut.cuts(head),
+                None => lines.cut_mains.cuts(&build.repo),
             }
             lines.outlived = Some(build);
         }
@@ -319,8 +319,7 @@ impl Waiting<'_> {
         }
         due.requests.sort_by_cached_key(|request| {
             let head = Head::of(request);
-            let cut = lines.cut.waiting().iter().position(|one| *one == head);
-            (cut, asks.state().turn(request))
+            (lines.cut.place(&head), asks.state().turn(request))
         });
         Ok(due)
     }

@@ -34,6 +34,7 @@ use toml::{
 };
 
 use crate::{
+    builds::PastBuilds as _,
     cache::PORT,
     entry::What,
     lanes::Lane,
@@ -180,8 +181,11 @@ impl Copy {
         self.set_cargo()?;
         let mut command = process::Command::new("nice");
         command.arg("-n").arg(self.nice.to_string()).args(words);
-        let env = Env::current().real().for_repo().0.into_iter();
-        let env = env.filter(|(name, _)| !Copy::is_callers(name));
+        let env = Env::current().real().for_repo().with_programs();
+        let env = env
+            .0
+            .into_iter()
+            .filter(|(name, _)| !Copy::is_callers(name));
         command.env_clear().envs(env).envs(&self.building.env);
         if let Some(jobs) = self.jobs {
             command.env("RUST_TEST_THREADS", jobs.to_string());
