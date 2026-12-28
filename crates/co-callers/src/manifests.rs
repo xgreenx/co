@@ -58,7 +58,7 @@ pub(crate) trait Cargos {
     /// The dependencies of a manifest that its table `kind` takes from the workspace as they stand there, for every system.
     fn plain(&self, kind: &str) -> BTreeSet<&str>;
 
-    /// Takes `name` out of the table `of`.
+    /// Takes `name` out of the table `of`, and with the last one the table.
     fn forget(&mut self, of: &str, name: &str);
 }
 
@@ -135,8 +135,14 @@ impl Cargos for Value {
     }
 
     fn forget(&mut self, of: &str, name: &str) {
-        if let Some(own) = self.get_mut(of).and_then(Value::as_table_mut) {
+        let Some(all) = self.as_table_mut() else {
+            return;
+        };
+        if let Some(own) = all.get_mut(of).and_then(Value::as_table_mut) {
             own.remove(name);
+            if own.is_empty() {
+                all.remove(of);
+            }
         }
     }
 }
@@ -226,8 +232,8 @@ impl Side {
         source.is_some() && own.next().is_none()
     }
 
-    /// Whether a package other than that of `file` asks for `name` always, with no feature of its own, and as `kind` or for
-    /// more than that; not one of `host`.
+    /// The packages beside that of `file` that ask for `name` always, with no feature of their own, and as `kind` or for more
+    /// than that, but for those of `host`; by their files.
     fn asked_beside(
         &self,
         file: &str,
@@ -307,11 +313,17 @@ impl Manifests {
             .flat_map(Cargos::dependencies)
             .map(|(_, name, _)| name)
             .collect();
-        let given = manifest
-            .get_mut(WORKSPACE)
-            .and_then(|one| one.get_mut(NORMAL));
-        if let Some(given) = given.and_then(Value::as_table_mut) {
-            given.retain(|name, _| used.contains(name));
+        let Some(workspace) = manifest.get_mut(WORKSPACE) else {
+            return;
+        };
+        let given = workspace.get(NORMAL).and_then(Value::as_table);
+        let names = given.into_iter().flat_map(|given| given.keys());
+        let unused: Vec<String> = names
+            .filter(|name| !used.contains(name.as_str()))
+            .cloned()
+            .collect();
+        for name in unused {
+            workspace.forget(NORMAL, &name);
         }
     }
 }
