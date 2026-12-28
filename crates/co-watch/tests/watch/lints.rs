@@ -620,7 +620,7 @@ fn a_file_that_was_only_parsed_holds_by_the_lints_that_need_types() {
         case.shelf().keep(&index, Some(&case.base)).expect("kept");
         let linted = case.said_by(&linter, &head);
         let rules = LintRules::of(&linter.build).expect("the settings");
-        linted.stops(&rules)
+        linted.stops(&rules, &UnreadFiles::default())
     };
     assert_eq!(said("nested-too-deep", &[]), None);
     let refused = said("nested-too-deep", &[deep]);

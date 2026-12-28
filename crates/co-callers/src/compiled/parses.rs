@@ -9,7 +9,10 @@ use super::{
 };
 use crate::{
     Files,
-    fenced::Step,
+    fenced::{
+        Fenced,
+        Step,
+    },
     manifests::MANIFEST,
     texts::{
         MOST_TEXT,
@@ -125,10 +128,8 @@ impl Build<'_> {
         let parses = steps
             .as_ref()
             .map_or(runner, |steps| steps as &dyn CommandRunner);
-        let program = match &fenced {
-            Some(fenced) => fenced.programs()[0],
-            None => self.program,
-        };
+        let wraps = fenced.as_ref().and_then(Fenced::programs);
+        let program = wraps.map_or(self.program, |[program, _]| program);
         // The program hands over to the clippy where it stands before a compiler, as cargo starts it.
         let rustc = env.0.get(OsStr::new("RUSTC")).cloned().unwrap_or_default();
         let words = [

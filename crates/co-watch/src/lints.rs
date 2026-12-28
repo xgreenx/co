@@ -300,8 +300,9 @@ impl Linter {
         let compare = Compare::listed(clone, sides, &System::default())?;
         let mut linted =
             Linter::read((rules, &self.reader), clone, sides, compare.sides())?;
-        let touched = compare.sides().map(|(_, path)| path).collect();
-        linted.miss_compiled(rules, &touched, &Gap::Tool(UNSHOWN.to_owned()));
+        let unseen = compare.sides().map(|(_, path)| (path, Unseen::ByAll));
+        let unshown = Gap::Tool(UNSHOWN.to_owned());
+        linted.miss_compiled(rules, &unseen.collect(), &unshown);
         Ok(linted)
     }
 

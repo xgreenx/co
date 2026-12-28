@@ -290,7 +290,7 @@ fn what_solc_refuses_leaves_the_others() {
         index.contains("New::sell") && index.contains(said),
         "{index}"
     );
-    let alone = text(&clone.read(&clone.alone(&faulty)).expect("an index"));
+    let alone = clone.index(&faulty).text();
     assert!(
         alone.contains(said) && !alone.contains("New::sell"),
         "{alone}"
