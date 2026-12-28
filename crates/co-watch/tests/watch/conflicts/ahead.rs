@@ -80,6 +80,7 @@ impl Desk {
         Head {
             sha: commit_id(&work.head()),
             draft: false,
+            branch: format!("branch-{n}"),
             ..self.head().clone()
         }
     }
@@ -108,7 +109,8 @@ fn ahead() -> Tell {
     let ready = pull(10);
     let text = format!(
         "T-0001: {URL} will conflict with what is ready to merge before it:\n- {ready}, {}'s: {FILE}\nSolve it now, on top \
-         of the ready one: `git fetch origin pull/<its number>/head && git merge FETCH_HEAD`. Once that has merged, you hear \
+         of {ready}: `git fetch origin branch-10 && git merge FETCH_HEAD`. Push, then put your request onto it: `gh pr edit \
+         {URL} --base branch-10`. It then shows your own lines alone, and merges after that one. Once that has merged, you hear \
          how to take `main` in without the same conflict. Or leave these lines until then, and take `main` in once.",
         OTHER.1
     );
@@ -221,18 +223,26 @@ fn a_blocked_request_hears_once_the_block_has_ended() {
     assert_eq!(desk.look(), [ahead()]);
 }
 
-/// The commands that the message names run as they stand. Break: name them without `-s ours`, or after main.
+/// It stood on the ready one's branch until that merged, and GitHub moved it to the main one. The commands that the message
+/// names run as they stand. Break: name them without `-s ours`, or after main.
 #[test]
 fn a_branch_on_top_of_a_squashed_one_takes_main_in_without_the_conflict() {
     let mut desk = Desk::ahead();
     desk.readies(OTHER.0, "the ready one\ntwo\n");
     let on_top = desk.work().head();
+    let below = "HEAD:refs/heads/branch-10";
+    desk.work().run(&["push", "-q", "origin", below]);
     let head = desk.commits(9, &on_top, "both\ntwo\n");
     let own = head.sha.to_string();
     desk.head().sha = head.sha;
+    desk.head().base = "branch-10".to_owned();
     desk.news.hear(&event(Kind::PullRequest, Some(9), None));
     assert_eq!(desk.look(), [], "it holds the ready one");
     desk.squashes("the ready one\ntwo\n");
+    desk.work()
+        .run(&["push", "-q", "origin", ":refs/heads/branch-10"]);
+    desk.head().base = "main".to_owned();
+    desk.news.hear(&event(Kind::PullRequest, Some(9), None));
     desk.put("b.txt", "beside it\n");
     desk.lands("Beside it (#11)");
 

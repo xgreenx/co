@@ -77,6 +77,7 @@ impl Case {
             },
             at: None,
             by: OWNER_LOGIN.to_string(),
+            base: "main".to_owned(),
             branch: "menu".to_owned(),
             fork: false,
             head: commit_id(HEAD),

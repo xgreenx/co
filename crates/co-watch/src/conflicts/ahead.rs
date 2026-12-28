@@ -140,9 +140,9 @@ pub(crate) struct Ahead<'r> {
     pub(crate) pr: &'r PullRequestRef,
     pub(crate) task: &'r str,
     pub(crate) base: &'r str,
-    /// Whether its author may solve it on top of the ready one: a draft, where a request lands as one commit. One that is ready
-    /// too could merge first, and bring the other's commits without their reviews.
-    pub(crate) on_top: bool,
+    /// The branch of the first ready one, where its author may solve it on top of that: a draft, where a request lands as one
+    /// commit. One that is ready too has reviews, which a push would ask for again.
+    pub(crate) on_top: Option<&'r str>,
     /// Each ready one with who goes on with it, by name.
     pub(crate) meets: Vec<(&'r PullRequestRef, &'r str, &'r Met)>,
 }
@@ -166,12 +166,13 @@ impl fmt::Display for Ahead<'_> {
                 write!(f, " and {} more", met.more)?;
             }
         }
-        if *on_top {
+        if let (Some(branch), Some((ready, ..))) = (on_top, meets.first()) {
             write!(
                 f,
-                "\nSolve it now, on top of the ready one: `git fetch origin pull/<its number>/head && git merge FETCH_HEAD`. \
-                 Once that has merged, you hear how to take `{base}` in without the same conflict. Or leave these lines until \
-                 then, and take `{base}` in once."
+                "\nSolve it now, on top of {ready}: `git fetch origin {branch} && git merge FETCH_HEAD`. Push, then put your \
+                 request onto it: `gh pr edit {pr} --base {branch}`. It then shows your own lines alone, and merges after that \
+                 one. Once that has merged, you hear how to take `{base}` in without the same conflict. Or leave these lines \
+                 until then, and take `{base}` in once."
             )
         } else {
             write!(

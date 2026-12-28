@@ -2155,6 +2155,7 @@ pub(crate) fn joining(parts: &[&str]) -> Outcome<FakeGitHub> {
             author: Login::from("bo"),
             member: true,
             base: "main".to_owned(),
+            branch: "feature".to_owned(),
             deleted_base: None,
             asked: Vec::new(),
         };

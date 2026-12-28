@@ -78,7 +78,6 @@ use co_fixtures::{
         Batch,
         FakeGitHub,
         OWNER_LOGIN,
-        TRUNK,
         app,
         ci_at,
     },
@@ -1224,6 +1223,7 @@ fn asking() -> Head {
         author: "bo".into(),
         member: true,
         base: "main".into(),
+        branch: "feature".to_owned(),
         deleted_base: None,
         asked: vec![
             request("dee", Some(ASKED)),
@@ -1328,6 +1328,7 @@ fn settlement(state: PrState) -> Settlement {
         },
         at: None,
         by: OWNER_LOGIN.to_owned(),
+        base: "main".to_owned(),
         branch: BRANCH.into(),
         fork: false,
         head: commit_id(HEAD),
@@ -1677,15 +1678,20 @@ fn each_review_since_the_companys_last_answer_is_told_once() {
 }
 
 /// Break: read who waited at a merge alone, and a close wakes nobody; tell the linker
-/// too, and it reads a close it made itself.
+/// too, and it reads a close it made itself; or name the default branch, and the lowest one's commits show in the highest
+/// of three.
 #[test]
 fn a_close_unmerged_wakes_each_member_whose_pr_waited_on_it_once() {
     let waited = |folder: &TaskFolder, task: &Task| {
         folder.twelve_linked(task);
         folder.link_as("local_peer", &task.id, &pr(13));
     };
+    let closed = Settlement {
+        base: "the-lowest".to_owned(),
+        ..settlement(PrState::Closed)
+    };
     let github = FakeGitHub {
-        settled: [(URL.to_owned(), settlement(PrState::Closed))].into(),
+        settled: [(URL.to_owned(), closed)].into(),
         ..heads([(pr(12), onto(BRANCH)), (pr(13), onto(BRANCH))])
     };
     let watched = Watched::with(github, false, waited);
@@ -1693,7 +1699,7 @@ fn a_close_unmerged_wakes_each_member_whose_pr_waited_on_it_once() {
         let own = pr(n);
         let text = format!(
             "{}: {URL} closed unmerged. Yours waited on it: {own}, stacked on it. Move it before the branch below it is \
-             deleted: `gh pr edit {own} --base {TRUNK}`. It still holds the commits of the closed one.",
+             deleted: `gh pr edit {own} --base the-lowest`. It still holds the commits of the closed one.",
             watched.task
         );
         (member.to_owned(), text, Wake::Now)

@@ -165,7 +165,7 @@ impl Pushing<'_, '_> {
             .filter(is_checked)
             .filter_map(|sent| Some((sent, sent.commit.as_ref()?)))
             .collect();
-        let Some(&(first, commit)) = branches.first() else {
+        let Some(&(_, commit)) = branches.first() else {
             if !sent.is_empty() {
                 self.unchecked("it sends no branch but the main one");
             }
@@ -237,7 +237,9 @@ impl Pushing<'_, '_> {
         if words.sets_upstream() {
             self.git.follow(&call, &remote, &sent)?;
         }
-        if let (Some(branch), Some(main)) = (first.branch(), main.as_deref()) {
+        if let ([(only, _)], Some(main)) = (branches.as_slice(), main.as_deref())
+            && let Some(branch) = only.branch()
+        {
             let place = (self.git, &call, clone.checkout());
             // A hint alone: the push goes on without it.
             match CatchUp::of(place, (branch, commit), main) {

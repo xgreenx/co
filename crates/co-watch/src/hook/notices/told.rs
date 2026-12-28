@@ -78,8 +78,8 @@ pub(crate) enum Told {
     /// The PR closed unmerged, and each of the member's own open PRs that waited on it.
     Closed {
         freed: Vec<Freed>,
-        /// The repository's default branch.
-        main: String,
+        /// The branch that it was to merge into.
+        base: String,
     },
     /// A review: GitHub's id, its author, its state and the commit it was given at.
     Reviewed {
@@ -179,10 +179,10 @@ impl Told {
                 };
                 format!("{task}: {url} merged{by}.{freed}")
             }
-            Told::Closed { freed, main } => {
+            Told::Closed { freed, base } => {
                 let moves: Vec<String> = freed
                     .iter()
-                    .map(|one| format!("`gh pr edit {} --base {main}`", one.url))
+                    .map(|one| format!("`gh pr edit {} --base {base}`", one.url))
                     .collect();
                 format!(
                     "{task}: {url} closed unmerged. Yours waited on it: {}. Move it before the branch below it is deleted: {}. \

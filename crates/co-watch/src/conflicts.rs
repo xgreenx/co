@@ -196,6 +196,9 @@ pub struct ConflictsTold(pub BTreeMap<PullRequestRef, Request>);
 pub struct Request {
     /// The branch it merges into.
     pub base: String,
+    /// Its own branch; none until GitHub is asked anew of a request that an older version kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
     /// Its head, as GitHub names it.
     pub head: Sha,
     /// Whether it is a draft.
@@ -473,6 +476,7 @@ impl<G: GitHub> Conflicts<G> {
                 });
             let request = Request {
                 base: read.base,
+                branch: Some(read.branch),
                 head: read.sha,
                 draft: read.draft,
                 clean,
@@ -722,12 +726,15 @@ impl<G: GitHub> Conflicts<G> {
                 continue;
             }
             let approvals = &self.staff.settings.now().config.approvals;
+            let is_on_top = request.draft
+                && approvals.merge.method_of(&pr.repo) == AskedMethod::Squash;
+            let first = meets.first().filter(|_| is_on_top);
             let text = Ahead {
                 pr,
                 task: &own.task,
                 base: &request.base,
-                on_top: request.draft
-                    && approvals.merge.method_of(&pr.repo) == AskedMethod::Squash,
+                on_top: first
+                    .and_then(|(ready, ..)| told.0.get(*ready)?.branch.as_deref()),
                 meets,
             };
             all.push(Tell::notice(own.to.as_str(), text.to_string(), Wake::Ride));

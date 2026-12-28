@@ -75,7 +75,7 @@ fn a_take_names_the_requests_that_change_functions_of_its_files() {
         request: request.clone(),
         author: Some("dev-3".to_owned()),
         functions: [("docs/flow.md".to_owned(), ["steps".to_owned()].into())].into(),
-        is_base: false,
+        below: None,
     };
     post.1.lock().expect("the queue").also = AlsoChanged(vec![changing]);
 

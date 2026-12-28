@@ -879,6 +879,16 @@ fn a_push_that_only_takes_main_in_is_told_that_it_was_not_needed() {
     assert!(said.contains(NOT_NEEDED), "{said}");
 }
 
+/// One commit goes to both. Break: judge the first branch alone.
+#[test]
+fn a_push_of_two_branches_hears_no_hint() {
+    let pushes = Pushes::new();
+    pushes.main_moves("road", "road");
+    pushes.takes_main_in();
+    let said = pushes.waits(&["push", "origin", "HEAD", "HEAD:refs/heads/lamps"]);
+    assert!(!said.contains(NOT_NEEDED), "{said}");
+}
+
 /// Breaks: say it of a merge that solved a conflict, of one that was changed by hand, of a commit beside it, of another
 /// branch taken in, or of the first push of a branch.
 #[test]

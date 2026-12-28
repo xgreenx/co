@@ -173,6 +173,7 @@ pub fn ci_at(
         opener: app(),
         branch: branch.into(),
         base: base.into(),
+        into_default: base == TRUNK,
         title: String::new(),
         cross: false,
         passed: Vec::new(),

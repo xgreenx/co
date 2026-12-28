@@ -2698,6 +2698,7 @@ fn the_requests_under_review_are_not_known_before_the_first_look() {
         name: pull(URL).into(),
         head: ready.head.clone(),
         base: ReviewBase::Branch(ready.base.clone()),
+        below: None,
         ours: true,
         draft: false,
         pushed: Some(pushed.into()),
