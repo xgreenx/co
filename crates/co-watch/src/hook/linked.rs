@@ -31,7 +31,7 @@ impl Present<'_> {
             .filter(|member| member.role == MANAGER);
         managers
             .map(|member| member.session.clone())
-            .filter(|session| !gone.contains(session))
+            .filter(|session| !gone.has(session))
             .collect()
     }
 
@@ -77,7 +77,7 @@ impl Linked {
             .into_iter()
             .chain([TEAM_LEAD, MANAGER].into_iter().flat_map(holding));
         let gone = present.roster.gone(present.limits);
-        let mut staffed = heirs.filter(|member| !gone.contains(*member));
+        let mut staffed = heirs.filter(|member| !gone.has(member));
         let first = staffed.next()?;
         let to = iter::once(first)
             .chain(staffed)

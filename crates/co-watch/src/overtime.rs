@@ -45,7 +45,10 @@ use co_store::{
         TaskQuestions,
         TellsQuestions as _,
     },
-    roster::Roster,
+    roster::{
+        Absent,
+        Roster,
+    },
     store::ReadStore,
     task::{
         Clock,
@@ -389,8 +392,8 @@ impl Duty for Overtime {
             }
         }
         told.asked = Some(asked);
-        let (lead, over) =
-            Overtime::unanswered(&mut told.unanswered, &all, &look.roster, now);
+        let gone = look.roster.gone(&self.sends.settings.now().limits);
+        let (lead, over) = Overtime::unanswered(&mut told.unanswered, &all, &gone, now);
         tells.extend(lead);
         for text in over {
             self.sends.take_back(&text)?;
@@ -414,13 +417,13 @@ impl Overtime {
     fn unanswered(
         unanswered: &mut BTreeMap<String, Unanswered>,
         tasks: &[Arc<Task>],
-        roster: &Roster,
+        gone: &Absent,
         now: Timestamp,
     ) -> (Vec<Tell>, Vec<String>) {
         let mut tells = Vec::new();
         let mut over = Vec::new();
         unanswered.retain(|_, waits| {
-            let waiting = Overtime::waits(waits, tasks, roster, now, &mut tells);
+            let waiting = Overtime::waits(waits, tasks, gone, now, &mut tells);
             if !waiting {
                 over.push(std::mem::take(&mut waits.text));
             }
@@ -433,7 +436,7 @@ impl Overtime {
     fn waits(
         waits: &mut Unanswered,
         tasks: &[Arc<Task>],
-        roster: &Roster,
+        gone: &Absent,
         now: Timestamp,
         tells: &mut Vec<Tell>,
     ) -> bool {
@@ -459,7 +462,7 @@ impl Overtime {
         }
         if !waits.lead && now.duration_since(waits.at) >= ANSWER_WITHIN {
             waits.lead = true;
-            let lead = task.standing_lead(roster).unwrap_or(MANAGER);
+            let lead = task.lead(gone).unwrap_or(MANAGER);
             let rows = waits.rows.join(", ");
             let text = format!(
                 "co asked {} at {} why {rows} of {} ran over its time, and the row's talk holds no answer yet.",

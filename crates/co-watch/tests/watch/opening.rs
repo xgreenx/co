@@ -32,6 +32,7 @@ use co_watch::{
         Conflicts,
     },
     duty::Duty,
+    onduty::OnDuty,
 };
 use jiff::Timestamp;
 
@@ -115,7 +116,10 @@ fn the_staff_answers_while_the_conflicts_wait_for_the_log() {
     let (staff, room) = (Arc::clone(&start.staff), Arc::clone(&start.room));
     start.answers_beside(Conflicts::of(
         Arc::new(FakeGitHub::new()),
-        staff,
+        OnDuty {
+            staff,
+            settings: settings(StaffLimits::default()),
+        },
         mirrors,
         heard,
         room,

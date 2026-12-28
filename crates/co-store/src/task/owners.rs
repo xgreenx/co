@@ -1,8 +1,5 @@
 //! Whose move an open task waits on, from its events, its plan rows and what the gate and GitHub say of its PRs.
 
-use std::collections::BTreeSet;
-
-use crate::Row;
 use co_core::{
     ChangeName,
     MANAGER,
@@ -34,8 +31,10 @@ use super::{
     Who,
 };
 use crate::{
+    Row,
     called::called,
     raised::TaskQuestions,
+    roster::Absent,
 };
 
 /// Whose move an open task waits on: each member that owns it, with why. With none, `held` says why the task rests: its
@@ -147,19 +146,11 @@ pub trait Merges {
     fn state(&self, pr: &PullRequestRef) -> Option<MergeState>;
 }
 
-/// The members a task's moves skip: the fired, who own nothing. [`Roster::staffing`](crate::roster::Roster::staffing)
-/// reads them from the roster.
-#[derive(Clone, Debug)]
-pub struct Staffing<'m> {
-    /// The fired members.
-    pub gone: &'m BTreeSet<String>,
-}
-
 /// What a task's owners are read against besides its events.
 #[derive(Clone, Copy)]
 pub struct Moves<'m> {
-    /// Who is around.
-    pub staffing: &'m Staffing<'m>,
+    /// Who owns nothing.
+    pub gone: &'m Absent,
     /// The task's open plan rows, at execution.
     pub rows: &'m [Row],
     /// What the gate and GitHub say of its PRs.
@@ -209,11 +200,11 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
     /// for its open PRs' turns, done rests, and so does a PR only the owner merges. A PR rests
     /// too while its base is another open PR's head, or, once
     /// reviewed or approved, on an outside author. A PR whose GitHub merge state conflicts, is behind or asks for
-    /// changes is its author's. Fired members own nothing: a move only they held falls to the managers, and a team
-    /// lead's move falls to the managers when the task has none.
+    /// changes is its author's. Members who were fired or are off own nothing: a move only they held falls to the
+    /// managers, and a team lead's move falls to the managers when the task has none.
     pub fn next_owners(&mut self, moves: &Moves<'_>) -> Owners {
         let task = self.task;
-        let gone = moves.staffing.gone;
+        let gone = moves.gone;
         if !task.open() {
             return Owners::held("done");
         }
@@ -301,7 +292,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         idle: Owners,
     ) -> Owners {
         let task = self.task;
-        let gone = moves.staffing.gone;
+        let gone = moves.gone;
         let (mut found, mut held, mut unread) = (Vec::new(), Vec::new(), Vec::new());
         for change in task.unsettled() {
             let shown = task.shown_by(change).cloned().map(ChangeName::from);
@@ -322,7 +313,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
             }
         }
         for one in &mut found {
-            one.members.retain(|m| !m.is_empty() && !gone.contains(m));
+            one.members.retain(|m| !m.is_empty() && !gone.has(m));
         }
         let owners = match (found.is_empty(), held.is_empty()) {
             (true, false) => Owners::held(held.join("; ")),
@@ -345,10 +336,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
             return Ok((found, held));
         };
         let sha = turn.sha.as_ref();
-        let developer: Vec<&str> = task
-            .developer(pr, moves.staffing.gone)
-            .into_iter()
-            .collect();
+        let developer: Vec<&str> = task.developer(pr, moves.gone).into_iter().collect();
         let notify: Vec<&str> = turn.notify.iter().map(String::as_str).collect();
         let outside = task.outside.contains_key(pr);
         match turn.who {

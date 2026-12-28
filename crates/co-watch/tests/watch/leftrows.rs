@@ -1,5 +1,6 @@
 //! The rows that a closed task left open: who hears of them, and a pass that is repeated or failed.
 
+use co_core::StaffLimits;
 use std::{
     fs::{
         self,
@@ -10,9 +11,15 @@ use std::{
     time::Duration,
 };
 
-use co_fixtures::tasks::{
-    session,
-    step,
+use co_fixtures::{
+    settings::{
+        off,
+        settings,
+    },
+    tasks::{
+        session,
+        step,
+    },
 };
 use co_messages::members::KeptStaff;
 use co_store::{
@@ -108,9 +115,15 @@ impl Desk {
 
     /// One turn at `now` of the duty, as a daemon started then holds it.
     fn turn(&self, now: &str) -> Passed {
+        self.turn_by(now, StaffLimits::default())
+    }
+
+    /// The same in a company with these limits.
+    fn turn_by(&self, now: &str, limits: StaffLimits) -> Passed {
         self.at(now);
         self.duties.turn(&mut LeftRows {
             staff: Arc::new(KeptStaff::of(Arc::clone(self.store.reading()))),
+            settings: settings(limits),
             store: Arc::clone(self.store.reading()),
             tried: Vec::new(),
         })
@@ -118,7 +131,12 @@ impl Desk {
 
     /// Whom a turn at `now` told, and the rows it told each of, without the notice's first line.
     fn told(&self, now: &str) -> Vec<(String, String)> {
-        let Passed::Told(ids) = self.turn(now) else {
+        self.names_told(self.turn(now))
+    }
+
+    /// The same of a turn that ended as `passed`.
+    fn names_told(&self, passed: Passed) -> Vec<(String, String)> {
+        let Passed::Told(ids) = passed else {
             panic!("the turn did not run")
         };
         ids.into_iter()
@@ -174,6 +192,16 @@ fn a_task_whose_lead_and_manager_left_is_the_managers_to_hear_of() {
     assert_eq!(desk.told(NEXT), told("local_chief", LISTED));
 }
 
+/// Break: count only who left as gone, and the rows go to a lead who reads nothing.
+#[test]
+fn a_task_whose_lead_is_off_is_its_managers_to_hear_of() {
+    let desk = Desk::planned(&[CHECK]);
+    assert_eq!(desk.told(EVE), vec![]);
+    desk.close();
+    let passed = desk.turn_by(NEXT, off("dry-team-lead"));
+    assert_eq!(desk.names_told(passed), told(MANAGER, LISTED));
+}
+
 /// Break: move the last pass on before the messages are out.
 #[test]
 fn a_pass_whose_message_fails_tells_it_at_the_next_once() {
@@ -212,6 +240,7 @@ fn the_next_pass_is_at_the_start_of_the_next_utc_day() {
     let desk = Desk::planned(&[]);
     let duty = LeftRows {
         staff: Arc::new(KeptStaff::of(Arc::clone(desk.store.reading()))),
+        settings: settings(StaffLimits::default()),
         store: Arc::clone(desk.store.reading()),
         tried: Vec::new(),
     };

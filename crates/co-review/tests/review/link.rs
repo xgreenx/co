@@ -37,6 +37,7 @@ use co_fixtures::{
         opened,
     },
     pr,
+    settings::nobody,
     tasks::{
         BASE_TIP,
         HEAD,
@@ -797,10 +798,10 @@ fn the_daemons_own_request_has_no_member_as_its_author() -> Outcome {
     );
     assert_eq!(task.self_reviewer(&pull(OTHER)), None);
     assert_eq!(task.rows_of(&pull(OTHER), Of::Any), ["A"]);
-    let lead = task.lead(&BTreeSet::new());
+    let lead = task.lead(&nobody());
     assert!(lead.is_some());
     assert_eq!(
-        task.developer(&pull(OTHER), &BTreeSet::new()),
+        task.developer(&pull(OTHER), &nobody()),
         lead,
         "who fixes it"
     );

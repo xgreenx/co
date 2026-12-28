@@ -620,6 +620,7 @@ impl Company {
     fn left_rows(&self) -> LeftRows {
         LeftRows {
             staff: self.staff(),
+            settings: settings(StaffLimits::default()),
             store: Arc::clone(self.desk.store.reading()),
             tried: Vec::new(),
         }
@@ -713,6 +714,7 @@ impl Company {
         Resolved {
             store: Arc::clone(self.desk.store.reading()),
             staff: self.staff(),
+            settings: settings(StaffLimits::default()),
             room: Arc::clone(&self.desk.room),
             offers: ToNobody,
         }

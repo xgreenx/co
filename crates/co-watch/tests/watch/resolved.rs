@@ -19,10 +19,12 @@ use co_core::{
     Resumed,
     RowMoved,
     RunOver,
+    StaffLimits,
 };
 use co_fixtures::{
     orders::Orders as _,
     pr,
+    settings::settings,
     tasks::{
         pull,
         session,
@@ -178,6 +180,7 @@ impl Desk {
         Resolved {
             store: Arc::clone(self.store.reading()),
             staff: Arc::clone(&self.staff),
+            settings: settings(StaffLimits::default()),
             room: Arc::clone(&self.room),
             offers,
         }

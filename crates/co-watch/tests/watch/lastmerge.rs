@@ -40,6 +40,7 @@ use co_fixtures::{
     cost::Cost,
     github::FakeGitHub,
     pr,
+    settings::nobody,
     tasks::{
         AT,
         URL,
@@ -557,7 +558,7 @@ fn a_merged_design_is_told_to_the_team_lead_once_until_its_row_ends() {
     let [(to, text)] = told.as_slice() else {
         panic!("one ask: {told:?}")
     };
-    assert_eq!(Some(to.as_str()), case.task().lead(&BTreeSet::new()));
+    assert_eq!(Some(to.as_str()), case.task().lead(&nobody()));
     let command = format!("bin/co plan split {TASK}/Menu");
     assert!(text.contains(&command) && text.contains(URL), "{text}");
     assert_eq!(case.told(), []);

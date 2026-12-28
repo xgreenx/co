@@ -14,7 +14,8 @@ use co_messages::{
 };
 use co_store::{
     Row,
-    roster::Roster,
+    roster::Absent,
+    settings::Settings,
     store::ReadStore,
     task::{
         Task,
@@ -46,6 +47,8 @@ use crate::{
 pub struct LeftRows {
     /// The staff, whose tasks and roster the pass reads.
     pub staff: Arc<KeptStaff>,
+    /// The settings, which say who is off.
+    pub settings: Settings,
     /// The store, whose plans it reads.
     pub store: Arc<ReadStore>,
     /// Each plan's read at the last pass.
@@ -66,7 +69,7 @@ pub struct LeftTold {
 /// A task as a pass reads it beside its plan.
 struct Planned {
     id: String,
-    /// Who hears of its rows: its lead still on the staff, else the managers.
+    /// Who hears of its rows: its lead, else the managers.
     lead: String,
     /// When it closed.
     closed: Timestamp,
@@ -74,11 +77,11 @@ struct Planned {
 
 impl Planned {
     /// None for an open task.
-    fn of(task: &Task, roster: &Roster) -> Option<Planned> {
+    fn of(task: &Task, gone: &Absent) -> Option<Planned> {
         let closed = task.steps.last().filter(|_| !task.open())?;
         Some(Planned {
             id: task.id.clone(),
-            lead: task.standing_lead(roster).unwrap_or(MANAGER).to_owned(),
+            lead: task.lead(gone).unwrap_or(MANAGER).to_owned(),
             closed: closed.at.into(),
         })
     }
@@ -120,7 +123,8 @@ impl Duty for LeftRows {
         now: Timestamp,
     ) -> Result<Vec<Tell>, PassError> {
         let tasks: Vec<Planned> = self.staff.read(|index, roster| {
-            let closed = index.tasks().filter_map(|task| Planned::of(task, roster));
+            let gone = roster.gone(&self.settings.now().limits);
+            let closed = index.tasks().filter_map(|task| Planned::of(task, &gone));
             closed.collect()
         })?;
         let mut left = Vec::new();

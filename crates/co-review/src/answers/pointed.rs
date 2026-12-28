@@ -33,6 +33,7 @@ use co_ledger::decisions::{
 };
 use co_store::{
     Plan,
+    roster::Absent,
     stamp::UtcDay as _,
     store::ReadStore,
     task::{
@@ -251,16 +252,21 @@ impl OwnerPoint {
 pub(crate) trait PointJudge {
     /// The role that judges the answers about points of `pr`: the task's lead, or an architect where the lead wrote a row of
     /// `pr`, by the last split of the plan that names it, or builds `pr`.
-    fn points_role(&self, pr: &PullRequestRef) -> &'static str;
+    fn points_role(&self, pr: &PullRequestRef, gone: &Absent) -> &'static str;
 
     /// That role where it has a seat: a merge of `pr` needs a review of each of `groups` and of those its tags ask for.
-    fn point_judge(&self, pr: &PullRequestRef, groups: &[Group]) -> Option<&'static str>;
+    fn point_judge(
+        &self,
+        pr: &PullRequestRef,
+        groups: &[Group],
+        gone: &Absent,
+    ) -> Option<&'static str>;
 }
 
 impl PointJudge for Task {
-    fn points_role(&self, pr: &PullRequestRef) -> &'static str {
+    fn points_role(&self, pr: &PullRequestRef, gone: &Absent) -> &'static str {
         let task = self;
-        let lead = task.lead(&BTreeSet::new());
+        let lead = task.lead(gone);
         let builds = lead.is_some() && task.prs.get(pr).map(String::as_str) == lead;
         let writer = |row: &String| {
             let split = task.events.iter().rev().find(|event| match &event.body {
@@ -280,8 +286,13 @@ impl PointJudge for Task {
         }
     }
 
-    fn point_judge(&self, pr: &PullRequestRef, groups: &[Group]) -> Option<&'static str> {
-        let role = self.points_role(pr);
+    fn point_judge(
+        &self,
+        pr: &PullRequestRef,
+        groups: &[Group],
+        gone: &Absent,
+    ) -> Option<&'static str> {
+        let role = self.points_role(pr, gone);
         let mut seats = groups.iter().chain(self.tagged_groups(pr));
         let seated = seats.any(|group| group.iter().any(|one| one == role));
         seated.then_some(role)

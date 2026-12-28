@@ -355,7 +355,7 @@ impl<G> StageReads<G> {
         let reviewed: Vec<Option<Reviewed>> = self.staff.read(|index, roster| {
             let gone = roster.gone(&set.limits);
             let of = |(pr, ..): &(&PullRequestRef, _, _)| {
-                Reviewed::of(pr, "", (index, roster), gone.clone(), &set.config)
+                Reviewed::of(pr, "", (index, roster), &gone, &set.config)
             };
             known.iter().map(of).collect()
         })?;

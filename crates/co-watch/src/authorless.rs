@@ -105,7 +105,7 @@ impl Orphan {
             for (pr, author) in task.unsettled_pr_links() {
                 let author = task.member_id(author);
                 // A person outside the company wrote it, and its member only follows it.
-                if !gone.contains(author) || task.outside.contains_key(pr) {
+                if !gone.has(author) || task.outside.contains_key(pr) {
                     continue;
                 }
                 let owner = index.task_of(&pr.into()).ok().flatten();

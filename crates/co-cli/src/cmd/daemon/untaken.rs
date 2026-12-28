@@ -87,6 +87,7 @@ impl Duty for LeftFree {
         let others = self.offers.to_others(&due)?;
         let key =
             |one: &Untaken| (one.task.id.clone(), one.row.id().to_owned(), one.since);
+        let gone = roster.gone(&self.offers.looks.settings().limits);
         let mut lists: BTreeMap<&str, Vec<String>> = BTreeMap::new();
         let mut heard: Self::Told = due.iter().chain(&waits).map(key).collect();
         heard.retain(|key| told.contains(key));
@@ -103,7 +104,7 @@ impl Duty for LeftFree {
             if !heard.insert(key(one)) {
                 continue;
             }
-            let lead = one.task.standing_lead(&roster).unwrap_or(MANAGER);
+            let lead = one.task.lead(&gone).unwrap_or(MANAGER);
             lists
                 .entry(lead)
                 .or_default()

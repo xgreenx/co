@@ -33,6 +33,7 @@ use std::{
 
 use crate::{
     Row,
+    roster::Absent,
     steps::Mark,
 };
 use co_core::{
@@ -156,7 +157,6 @@ pub use owners::{
     Merges,
     Moves,
     Owners,
-    Staffing,
 };
 pub use read::{
     Listing,
@@ -1737,13 +1737,9 @@ impl Task {
 
     /// Who fixes a PR's findings: its author, else, when the author is among `gone` or is the watcher, the task's lead;
     /// none for a PR the task does not link.
-    pub fn developer(
-        &self,
-        pr: &impl NamesChange,
-        gone: &BTreeSet<String>,
-    ) -> Option<&str> {
+    pub fn developer(&self, pr: &impl NamesChange, gone: &Absent) -> Option<&str> {
         let author = self.prs.get(pr)?;
-        if gone.contains(author) || author == WATCHER {
+        if gone.has(author) || author == WATCHER {
             self.lead(gone)
         } else {
             Some(author)
@@ -1751,21 +1747,37 @@ impl Task {
     }
 
     /// The members, not among `gone`, whose role is one of `roles`.
-    pub fn holding(&self, roles: &[&str], gone: &BTreeSet<String>) -> Vec<&str> {
-        self.members
+    pub fn holding(&self, roles: &[&str], gone: &Absent) -> Vec<&str> {
+        let present = self
+            .members
             .iter()
-            .filter(|(member, role)| {
-                roles.contains(&role.as_str()) && !gone.contains(*member)
-            })
-            .map(|(member, _)| member.as_str())
-            .collect()
+            .filter(|(member, role)| roles.contains(&role.as_str()) && !gone.has(member));
+        present.map(|(member, _)| member.as_str()).collect()
     }
 
     /// Who runs the task: its first team lead not among `gone`, else its manager.
-    pub fn lead(&self, gone: &BTreeSet<String>) -> Option<&str> {
-        [TEAM_LEAD, MANAGER]
-            .into_iter()
-            .find_map(|role| self.holding(&[role], gone).first().copied())
+    pub fn lead(&self, gone: &Absent) -> Option<&str> {
+        self.first_lead(|member| !gone.has(member))
+    }
+
+    /// The same but for `author`, who does not take the merge line of its own request.
+    pub fn lead_beside(&self, author: &str, gone: &Absent) -> Option<&str> {
+        self.first_lead(|member| member != author && !gone.has(member))
+    }
+
+    /// Whether `member` may decide for the task: its first team lead who has not left the staff of `roster`, else its
+    /// manager. A lead who is switched off keeps this right, though its notices go to whoever runs the task meanwhile.
+    pub fn decided_by(&self, member: &str, roster: &Roster) -> bool {
+        self.first_lead(|lead| !roster.fired.contains(lead)) == Some(member)
+    }
+
+    /// The first of the task's team leads that `counts`, else the first such manager.
+    fn first_lead(&self, counts: impl Fn(&str) -> bool) -> Option<&str> {
+        [TEAM_LEAD, MANAGER].into_iter().find_map(|role| {
+            let mut held = self.members.iter().filter(|(_, held)| *held == role);
+            held.find(|(member, _)| counts(member))
+                .map(|(member, _)| member.as_str())
+        })
     }
 
     /// The name of the member `id`: as the task gave it, else as the staff knows it, else the id. An empty one is none.
@@ -1786,15 +1798,6 @@ impl Task {
             "" => self.names.get(member).map_or(member, String::as_str),
             name => name,
         }
-    }
-
-    /// Who runs the task among the members of `roster`: [`Task::lead`] with everyone else gone.
-    pub fn standing_lead(&self, roster: &Roster) -> Option<&str> {
-        let gone = self
-            .members
-            .keys()
-            .filter(|member| roster.by_session(member).is_none());
-        self.lead(&gone.cloned().collect())
     }
 
     /// The member whose verdicts on a PR are its self-review: the one that linked it, none when someone outside the

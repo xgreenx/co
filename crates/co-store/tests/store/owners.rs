@@ -23,6 +23,7 @@ use co_core::{
     Resolved,
     RouteName,
     Routed,
+    StaffLimits,
     Standing,
     StepTaken,
     Verdict,
@@ -63,6 +64,7 @@ use co_store::{
         Stands,
         TaskQuestions,
     },
+    roster::Roster,
     task::{
         MergeState,
         Merger,
@@ -70,7 +72,6 @@ use co_store::{
         Moves,
         NoCarry,
         Owners,
-        Staffing,
         Step,
         Task,
     },
@@ -277,9 +278,10 @@ impl Around {
 
     /// The task's owners, with `carry` telling which earlier verdicts count.
     fn owners_by(&self, task: &Task, carry: &mut impl Carries) -> Owners {
-        let staffing = Staffing { gone: &self.gone };
+        let mut roster = Roster::default();
+        roster.fired = self.gone.clone();
         let moves = Moves {
-            staffing: &staffing,
+            gone: &roster.gone(&StaffLimits::default()),
             rows: &self.rows,
             merges: &self.merges,
             questions: &self.questions,
@@ -938,6 +940,18 @@ fn an_outside_authors_pr_approved_by_every_position_rests_on_its_author() {
             .owners(&task_)
             .is(&[], &format!("{URL} waits on its outside author's merge"));
     }
+}
+
+/// Breaks: let a lead who is off decide nothing, or let one who left the staff decide.
+#[test]
+fn a_lead_who_is_off_still_decides_and_one_who_left_does_not() {
+    let task = task([]);
+    let mut roster = Roster::default();
+    let deciding =
+        |roster: &Roster| [LEAD, MGR, DEV].map(|member| task.decided_by(member, roster));
+    assert_eq!(deciding(&roster), [true, false, false]);
+    roster.fired.insert(LEAD.to_owned());
+    assert_eq!(deciding(&roster), [false, true, false]);
 }
 
 #[test]

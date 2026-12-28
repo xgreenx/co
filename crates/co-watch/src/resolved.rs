@@ -23,6 +23,7 @@ use co_core::{
     MANAGER,
     PrState,
     Refusal,
+    StaffLimits,
     TaskId,
 };
 use co_messages::{
@@ -56,10 +57,12 @@ use co_store::{
         TellsQuestions as _,
     },
     roster::{
+        Absent,
         Hold,
         Roster,
         RosterError,
     },
+    settings::Settings,
     steps::Listed,
     store::{
         ReadStore,
@@ -128,6 +131,8 @@ pub struct Resolved<O> {
     pub store: Arc<ReadStore>,
     /// The kept task index shared across the daemon.
     pub staff: Arc<KeptStaff>,
+    /// The settings, which say who is off.
+    pub settings: Settings,
     /// Counts the changes of the store.
     pub room: Arc<Room>,
     /// Who hears of a free row.
@@ -263,6 +268,8 @@ struct Look {
     /// The orders their work is offered in.
     orders: Orders,
     roster: Arc<Roster>,
+    /// Who runs no task.
+    gone: Absent,
     waits: Waits,
     /// The open tasks' questions, with their answers.
     questions: TaskQuestions,
@@ -276,6 +283,7 @@ impl Look {
     fn of(
         store: &ReadStore,
         staff: &KeptStaff,
+        limits: &StaffLimits,
         room: &Room,
         asks_steps: bool,
     ) -> Result<Look, ResolvedError> {
@@ -288,10 +296,12 @@ impl Look {
         let questions = room.of(&open).map_err(ResolvedError::Questions)?;
         let needs: Vec<Need> = room.read(|mailroom| mailroom.needs().cloned().collect());
         let waits = Waits::with(&tasks, |id| store.plan(id), &questions, &needs)?;
+        let roster = store.roster()?;
         Ok(Look {
             parked: needs.into_iter().map(|need| waits.alone(need)).collect(),
             orders: Orders::of(store)?,
-            roster: store.roster()?,
+            gone: roster.gone(limits),
+            roster,
             listed: asks_steps
                 .then(|| Listed::of(store, tasks.iter().map(|task| &**task))),
             tasks,
@@ -533,7 +543,7 @@ impl Look {
 
     /// Who hears of `task`'s rows.
     fn lead<'t>(&self, task: &'t Task) -> &'t str {
-        task.standing_lead(&self.roster).unwrap_or(MANAGER)
+        task.lead(&self.gone).unwrap_or(MANAGER)
     }
 
     /// Each end of a row that `task`'s log has, oldest first, with the member who ended it.
@@ -898,6 +908,7 @@ impl<O: Offering> Duty for Resolved<O> {
         let look = Look::of(
             &self.store,
             &self.staff,
+            &self.settings.now().limits,
             &self.room,
             self.offers.asks_steps(),
         )?;

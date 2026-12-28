@@ -56,12 +56,14 @@ use co_core::{
     Home,
     Pid,
     SessionRecord,
+    StaffLimits,
     SystemClock,
     TEAM_LEAD,
     company::OWNER,
 };
 use co_fixtures::{
     company_session,
+    settings::settings,
     staff::{
         held,
         hired,
@@ -210,6 +212,7 @@ impl Company {
         StoreStaffed::of(
             &Home::at(self.home.path()),
             Arc::new(KeptStaff::of(Arc::clone(store.reading()))),
+            settings(StaffLimits::default()),
             Arc::clone(store.reading()),
         )
     }
@@ -713,6 +716,7 @@ fn a_member_s_open_rows_name_their_task_s_team_lead() {
     let staffed = StoreStaffed::of(
         &Home::at(folder.suite().root()),
         Arc::new(KeptStaff::of(Arc::clone(store.reading()))),
+        settings(StaffLimits::default()),
         Arc::clone(store.reading()),
     );
     let row = |id: &str| Row {

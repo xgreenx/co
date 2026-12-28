@@ -50,7 +50,7 @@ use co_store::{
     called::called,
     index::Index,
     raised::TaskQuestions,
-    roster::Roster,
+    roster::Absent,
     settings::Settings,
     task::{
         ChangedPaths,
@@ -145,7 +145,7 @@ impl Followed {
     /// holds.
     fn all(
         index: &Index,
-        roster: &Roster,
+        gone: &Absent,
         table: &MergeTable,
         questions: &TaskQuestions,
     ) -> Vec<Followed> {
@@ -175,7 +175,7 @@ impl Followed {
                         .collect(),
                     pr: pr.clone(),
                     task: task.clone(),
-                    lead: task.lead(&roster.fired).unwrap_or(MANAGER).to_owned(),
+                    lead: task.lead(gone).unwrap_or(MANAGER).to_owned(),
                 });
             }
         }
@@ -363,9 +363,9 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
         // The log may still open, and the staff answers meanwhile: neither is read inside the other.
         let ids = self.staff.read(|index, _| index.ids())?;
         let questions = self.room.read(|mailroom| mailroom.questions().of(&ids));
-        let followed = self
-            .staff
-            .read(|index, roster| Followed::all(index, roster, table, &questions))?;
+        let followed = self.staff.read(|index, roster| {
+            Followed::all(index, &roster.gone(&set.limits), table, &questions)
+        })?;
         let prs: Vec<PullRequestRef> =
             followed.iter().map(|one| one.pr.clone()).collect();
         if prs.is_empty() {

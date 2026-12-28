@@ -666,7 +666,7 @@ impl<G: GitHub + Send + Sync + 'static, L: Looks> Duty for LastMerge<G, L> {
         told: &mut LastMergeTold,
         now: Timestamp,
     ) -> Result<Vec<Tell>, PassError> {
-        let (tasks, hold, names, resting, fired) = self.staff.read(|index, roster| {
+        let (tasks, hold, names, resting, gone) = self.staff.read(|index, roster| {
             let names = roster.members().iter().map(|one| one.name.clone());
             let rests = |name: &String| roster.rest_of(name).is_some();
             (
@@ -674,7 +674,7 @@ impl<G: GitHub + Send + Sync + 'static, L: Looks> Duty for LastMerge<G, L> {
                 roster.hold.clone(),
                 names.clone().collect::<BTreeSet<_>>(),
                 names.filter(rests).collect(),
-                roster.fired.clone(),
+                roster.gone(&self.sends.settings.now().limits),
             )
         })?;
         let mut round = Round {
@@ -698,7 +698,7 @@ impl<G: GitHub + Send + Sync + 'static, L: Looks> Duty for LastMerge<G, L> {
             };
             let held =
                 |row: &Row| hold.as_ref().is_some_and(|hold| hold.stops(task, row));
-            let lead = task.lead(&fired);
+            let lead = task.lead(&gone);
             for row in plan.unfinished().iter().filter(|row| !held(row)) {
                 round.design(task, row, lead, told);
             }

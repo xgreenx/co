@@ -1,7 +1,10 @@
 //! The approved PRs still open: which one is told, when and to whom, what its line says it waits for, and what keeps a
 //! line back.
 
-use co_fixtures::github::APP_LOGIN;
+use co_fixtures::{
+    github::APP_LOGIN,
+    settings::off,
+};
 use std::sync::Arc;
 
 use co_core::{
@@ -222,6 +225,17 @@ impl Merges {
             .expect("what it waits for");
         waits.to_owned()
     }
+}
+
+/// Break: count only who left as gone, and the line goes to a lead who is switched off.
+#[test]
+fn an_approved_pr_whose_lead_is_off_is_told_to_the_managers() {
+    let merges = Merges::approved();
+    let mut duty = merges.duty();
+    duty.settings = settings(off("dry-team-lead"));
+    let told = merges.told_by(&mut duty, DUE);
+    let to: Vec<&str> = told.iter().map(|(to, _)| to.as_str()).collect();
+    assert_eq!(to, [MANAGER]);
 }
 
 /// Break: count the day from the first approve's pass, or tell at each pass; drop the week, and it is told once.
