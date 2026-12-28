@@ -1,7 +1,8 @@
-//! `co git commit` formats the Rust files that the commit takes, and no other.
+//! `co git commit` formats the files that the commit takes by the repository's own settings, and no other.
 
 use std::{
     fs,
+    os::unix::fs::symlink,
     path::PathBuf,
 };
 
@@ -14,8 +15,12 @@ use co_fixtures::{
 use crate::run::Case;
 
 /// A `rustfmt` that takes the files after `--`: it writes each run of spaces as one, names the files it changed, and
-/// refuses one with `BROKEN`. It notes its other words, and whether the settings stand in its folder.
+/// refuses one with `BROKEN`. It knows the one setting `max_width`. It notes its other words, and whether the settings stand in its folder.
 const RUSTFMT: &str = r#"#!/bin/sh
+if [ "$1" = --help=config ]; then
+  printf '      max_width <unsigned integer> Default: 100\n          Maximum width of each line\n'
+  exit
+fi
 printf 'rustfmt' >> 'JOURNAL'
 while [ "$1" != -- ]; do printf ' %s' "$1" >> 'JOURNAL'; shift; done
 shift
@@ -32,6 +37,21 @@ for file do
   if cmp -s "$file" "$file.new"; then rm "$file.new"; else mv "$file.new" "$file"; echo "$file"; fi
 done
 exit $code
+"#;
+
+/// A formatter that takes files among its words: it writes each run of spaces as one, and notes its other words with the
+/// name of the folder where it starts.
+const FORMATTER: &str = r#"#!/bin/sh
+printf 'NAME' >> 'JOURNAL'
+for word do
+  if [ -f "$word" ]; then
+    sed 's/  */ /g' "$word" > "$word.new" && mv "$word.new" "$word"
+  else
+    printf ' %s' "$word" >> 'JOURNAL'
+  fi
+done
+echo " in $(basename "$PWD")" >> 'JOURNAL'
+exit CODE
 "#;
 
 /// A clone whose repository is formatted by a toolchain of its own, with two files in its one commit.
@@ -60,6 +80,18 @@ impl Clone {
         clone.writes("rustfmt.toml", "");
         clone.folder.commit_all("one");
         clone
+    }
+
+    /// Lays a [`FORMATTER`] at `path` below the home, which ends with `code`.
+    fn has(&self, path: &str, name: &str, code: u8) {
+        let journal = self.case.path("journal").display().to_string();
+        let program = self.case.path(path);
+        fs::create_dir_all(program.parent().expect("a folder")).expect("its folder");
+        let text = FORMATTER
+            .replace("JOURNAL", &journal)
+            .replace("NAME", name)
+            .replace("CODE", &code.to_string());
+        program.script(&text).expect("a program");
     }
 
     fn writes(&self, name: &str, text: &str) {
@@ -197,7 +229,7 @@ fn a_file_is_formatted_by_the_edition_of_its_crate() {
 }
 
 /// Breaks: read the last commit's own files as none of the amended one; end at the file that does not read, and the commit
-/// is not made or the other file keeps its two spaces; format for `--no-verify` or a repository without the setting.
+/// is not made or the other file keeps its two spaces; format for `--no-verify` or a repository without settings.
 #[test]
 fn an_amended_commit_is_formatted_and_no_fault_stops_one() {
     let clone = Clone::open("format = \"nightly-2026-08-10\"");
@@ -222,7 +254,174 @@ fn an_amended_commit_is_formatted_and_no_fault_stops_one() {
     assert_eq!(clone.committed("b.rs"), "b file\n");
 
     let other = Clone::open("");
+    other.folder.run(&["rm", "-q", "rustfmt.toml"]);
     other.writes("b.rs", "b  file\n");
     assert_eq!(other.commits(&["-a"]), "");
     assert_eq!(other.committed("b.rs"), "b  file\n");
+}
+
+/// Breaks: ask for a line in our settings, and the repository's own are not followed; let a rustfmt that passes over a
+/// setting lay the file out without it; or ask that of the toolchain that our settings name, too.
+#[test]
+fn a_repository_that_our_settings_name_nowhere_is_formatted_by_its_own() {
+    let clone = Clone::open("");
+    clone.writes("rustfmt.toml", "max_width = 90\n");
+    clone.writes("b.rs", "b  file\n");
+    let said = clone.commits(&["-a"]);
+    assert_eq!(said, "co: formatted for this commit: b.rs\n");
+    assert_eq!(clone.committed("b.rs"), "b file\n");
+    let told = "rustfmt -l --config skip_children=true with settings\n";
+    assert_eq!(clone.case.journal(), told);
+
+    clone.writes(
+        "rustfmt.toml",
+        "max_width = 90\nimports_layout = \"Vertical\"\n",
+    );
+    clone.writes("b.rs", "b  again\n");
+    let said = clone.commits(&["-a"]);
+    assert!(
+        said.contains("does not know `imports_layout` of its `rustfmt.toml`"),
+        "{said}"
+    );
+    assert_eq!(clone.committed("b.rs"), "b  again\n");
+    assert_eq!(clone.case.journal(), told);
+
+    let named = Clone::open("format = \"nightly-2026-08-10\"");
+    named.writes("rustfmt.toml", "imports_layout = \"Vertical\"\n");
+    named.writes("b.rs", "b  file\n");
+    let said = named.commits(&["-a"]);
+    assert_eq!(said, "co: formatted for this commit: b.rs\n");
+}
+
+/// Breaks: format Solidity wherever a `foundry.toml` stands, or where a workflow only names the command or writes with it;
+/// take the workflow's release before the job's; take the forge on PATH for the release that the workflow
+/// checks with; start forge outside the folder of its settings; or stop a commit where the release is not there.
+#[test]
+fn solidity_is_formatted_by_the_forge_that_checks_its_format() {
+    let clone = Clone::open("");
+    clone.has("bin/forge", "another forge", 0);
+    clone.has(".foundry/versions/v1.8.5/forge", "forge 1.8.5", 0);
+    for folder in ["contracts/src", ".github/workflows"] {
+        fs::create_dir_all(clone.folder.join(folder)).expect("a folder");
+    }
+    clone.writes("contracts/foundry.toml", "[fmt]\nline_length = 100\n");
+    let commits = |workflow: &str, text: &str| {
+        clone.writes(".github/workflows/ci.yml", workflow);
+        clone.writes("contracts/src/A.sol", text);
+        clone.folder.run(&["add", "."]);
+        clone.commits(&[])
+    };
+
+    let runs = |command: &str| {
+        format!("# forge fmt --check\njobs:\n  ci:\n    steps:\n      - run: {command}\n")
+    };
+    let release = "env:\n  FOUNDRY_VERSION: v1.8.5\n";
+    for (at, command) in ["forge test", "forge fmt --raw -", "echo forge fmt --check"]
+        .into_iter()
+        .enumerate()
+    {
+        let text = format!("a  file, {at}\n");
+        assert_eq!(commits(&(runs(command) + release), &text), "");
+    }
+
+    let checks = runs("\"cd contracts && forge fmt --check\"");
+    let named = |release: &str| format!("{checks}env:\n  FOUNDRY_VERSION: {release}\n");
+    let formatted = "co: formatted for this commit: contracts/src/A.sol\n";
+    for release in ["v1.8.5", "\"1.8.5\""] {
+        let text = format!("a  file of {release}\n");
+        assert_eq!(commits(&named(release), &text), formatted);
+        assert_eq!(
+            clone.committed("contracts/src/A.sol"),
+            text.replace("  ", " ")
+        );
+    }
+    let told = "forge 1.8.5 fmt in contracts\n".repeat(2);
+    assert_eq!(clone.case.journal(), told);
+
+    for (workflow, why) in [
+        (checks.to_owned(), "names Foundry's release"),
+        (named("stable"), "names Foundry's release"),
+        (named("v1.8.5-rc1"), "names Foundry's release"),
+        (named("v1.8"), "names Foundry's release"),
+        (named("v1.7.1"), "/v1.7.1/forge is not there"),
+    ] {
+        let said = commits(&workflow, &format!("no  format by\n{workflow}"));
+        assert!(
+            said.contains("keeps its format: ") && said.contains(why),
+            "{said}"
+        );
+    }
+    let near = format!(
+        "{}    env:\n      FOUNDRY_VERSION: v1.8.5\nenv:\n  FOUNDRY_VERSION: v1.7.1\n",
+        checks
+    );
+    assert_eq!(commits(&near, "the  nearest\n"), formatted);
+    let told = told + "forge 1.8.5 fmt in contracts\n";
+    assert_eq!(clone.case.journal(), told);
+}
+
+/// Breaks: start the Biome that the clone brings, or one of another release; say nothing where it does not read its
+/// settings; format a file above which no settings stand, or one through a link; leave the lockfile out of the copies of
+/// what is staged in part; or stop a commit where Biome is not there.
+#[test]
+fn scripts_are_formatted_by_the_biome_of_the_lockfile_that_no_clone_brings() {
+    let clone = Clone::open("");
+    fs::create_dir_all(clone.folder.join("web/src")).expect("a folder");
+    clone.has("clone/web/node_modules/.bin/biome", "the clone's", 0);
+    clone.writes(".gitignore", "node_modules\n");
+    clone.writes("web/biome.json", "{}\n");
+    let commits = |text: &str| {
+        clone.writes("web/src/a.ts", text);
+        clone.folder.run(&["add", "."]);
+        clone.commits(&[])
+    };
+    let said = commits("a  one\n");
+    assert!(said.contains("no `pnpm-lock.yaml` names"), "{said}");
+
+    let locked = "packages:\n\n  '@biomejs/biome@2.6.11':\n    resolution: {}\n";
+    clone.writes("pnpm-lock.yaml", locked);
+    clone.has(".local/share/co-biome/2.5.8/biome", "another", 0);
+    let said = commits("a  two\n");
+    assert!(
+        said.contains("co-biome/2.6.11/biome is not there"),
+        "{said}"
+    );
+    assert_eq!(clone.committed("web/src/a.ts"), "a  two\n");
+    assert_eq!(clone.case.journal(), "");
+
+    clone.has(".local/share/co-biome/2.6.11/biome", "biome", 0);
+    clone.writes("other.ts", "no  settings\n");
+    let outside = clone.case.path("outside.ts");
+    fs::write(&outside, "not  its own\n").expect("a file");
+    symlink(&outside, clone.folder.join("web/src/link.ts")).expect("a link");
+    let formatted = "co: formatted for this commit: web/src/a.ts\n";
+    assert_eq!(commits("a  three\n"), formatted);
+    assert_eq!(clone.committed("web/src/a.ts"), "a three\n");
+
+    clone.writes("web/src/a.ts", "a  four\n");
+    clone.folder.run(&["add", "."]);
+    clone.writes("web/src/a.ts", "a  four\nmore  beside\n");
+    assert_eq!(clone.commits(&[]), formatted);
+    assert_eq!(clone.committed("web/src/a.ts"), "a four\n");
+    assert_eq!(clone.holds("web/src/a.ts"), "a  four\nmore  beside\n");
+    let told = ["lint", "format"].map(|verb| {
+        format!("biome {verb} --write --no-errors-on-unmatched --files-ignore-unknown=true in web\n")
+    });
+    assert_eq!(clone.case.journal(), told.concat().repeat(2));
+    assert_eq!(clone.committed("other.ts"), "no  settings\n");
+    let left = fs::read_to_string(&outside).expect("the file");
+    assert_eq!(left, "not  its own\n");
+
+    let refuses =
+        "#!/bin/sh\nprintf 'biome.json:2:1\\n  × Found an unknown key\\n' >&2\nexit 1\n";
+    clone
+        .case
+        .path(".local/share/co-biome/2.6.11/biome")
+        .script(refuses)
+        .expect("a program");
+    let said = commits("a  five\n");
+    assert!(
+        said.contains("keeps its format: × Found an unknown key"),
+        "{said}"
+    );
 }
