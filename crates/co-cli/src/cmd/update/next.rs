@@ -20,13 +20,13 @@ use std::{
 
 use co_core::{
     IfThere as _,
-    ORIGIN_MAIN,
     PrState,
     PullRequestRef,
     Refusal,
     ReleaseRef,
     Replace as _,
     Sha,
+    company::ORIGIN_MAIN,
 };
 use co_github::{
     Answers,
@@ -741,7 +741,7 @@ impl Way<'_> {
             return Ok(());
         }
         let main = self.main();
-        let head = main.commit(ORIGIN_MAIN)?;
+        let head = main.commit(&ORIGIN_MAIN)?;
         let back = Next::of(&To::Back, &main, proofs.versions(), (&head, serves))?;
         let history = self.history(serves)?;
         let beyond = format!("^{}", serves.rev);

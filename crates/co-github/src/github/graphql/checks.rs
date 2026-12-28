@@ -36,9 +36,9 @@ use crate::github::{
 
 mod rollup;
 
+pub(crate) use rollup::Rollup;
 use rollup::{
     Context,
-    Rollup,
     status,
 };
 
