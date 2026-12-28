@@ -7,9 +7,12 @@ use std::{
 };
 
 use clap::Args;
+use co_callers::ORIGIN_HEAD;
 use co_core::{
     ChangeName,
     GitDir,
+    LOCAL_MAIN,
+    ORIGIN_MAIN,
     Refusal,
     Repo,
     Sha,
@@ -42,11 +45,7 @@ use crate::{
 };
 
 /// Where a repository's main branch stands in a clone, the first of these that is there.
-const MAINS: [&str; 3] = [
-    "refs/remotes/origin/HEAD",
-    "refs/remotes/origin/main",
-    "refs/heads/main",
-];
+const MAINS: [&str; 3] = [ORIGIN_HEAD, ORIGIN_MAIN, LOCAL_MAIN];
 
 /// Open the branch of the working folder as a change of a task, under a number, `C-0001`. Its reviewers read the commit it
 /// stands at, and give their verdicts by that number: `co verdict <task> C-0001 approve --sha <commit>`. After more commits,
