@@ -1067,22 +1067,82 @@ fn a_model_co_does_not_know_is_told_and_no_fault() -> Outcome {
 /// A session that the company's settings pay for ends at its price, so its model has one. Break: tell of it alone.
 #[test]
 fn a_model_that_reads_for_the_company_has_a_price() -> Outcome {
-    let named = "model = \"claude-opus-5-6\"";
-    let checkout = Checkout::open()?.turned(
-        "build/reader.toml",
-        named,
-        "model = \"acme-small-2\"",
-    )?;
+    let checkout = Checkout::open()?;
+    let build = checkout.0.path().join("build");
+    let faults = |model: &str| {
+        let reader = format!("model = \"{model}\"\ndollars = 1.0\n[repositories]\n");
+        fs::write(build.join("reader.toml"), reader)?;
+        checkout.faults()
+    };
     assert_eq!(
-        checkout.faults()?,
+        faults("acme-small")?,
         [
-            "build/reader.toml: acme-small-2 has no price, so nothing would end a session that costs too much: write it \
+            "- build/reader.toml: acme-small has no price, so nothing would end a session that costs too much: write it \
              into build/prices.toml"
         ]
     );
-    let checkout =
-        Checkout::open()?.turned("build/reader.toml", named, "model = \"acme-small\"")?;
-    assert_eq!(checkout.faults()?, Vec::<String>::new(), "zero is a price");
+    assert_eq!(faults("claude-haiku-5-5[1m]")?, Vec::<String>::new());
+    fs::write(
+        build.join("prices.toml"),
+        "[page.own]\nurl = \"https://example.com\"\nread = \"2026-01-31\"\n[model.acme-small]\npage = \"own\"\n\
+         card = { input = 0, write_5m = 0, write_1h = 0, read = 0, output = 0 }\n",
+    )?;
+    assert_eq!(
+        faults("acme-small")?,
+        Vec::<String>::new(),
+        "zero is a price"
+    );
+    Ok(())
+}
+
+/// Breaks: hold the settings back for a role's model without a price; or say nothing of what it spends unseen.
+#[test]
+fn a_role_s_model_without_a_price_is_told_and_no_fault() -> Outcome {
+    let checkout = Checkout::open()?.turned(
+        "build/roles.toml",
+        "model = \"opus\"",
+        "model = \"acme-small\"",
+    )?;
+    assert_eq!(checkout.faults()?, Vec::<String>::new());
+    let said = checkout.said()?;
+    assert_eq!(
+        said.matches("is acme-small, a model whose price co does not know")
+            .count(),
+        1,
+        "{said}"
+    );
+    Ok(())
+}
+
+/// Break: leave a model that the search cannot run to the first question of a member.
+#[test]
+fn the_model_that_finds_notes_is_one_that_the_search_runs() -> Outcome {
+    let checkout = Checkout::open()?;
+    let revision = "0123456789abcdef0123456789abcdef01234567";
+    fs::write(
+        checkout.0.path().join("build/memory.toml"),
+        format!(
+            "only_way = false\n[model]\nrepository = \"acme/small\"\nrevision = \"{revision}\"\n"
+        ),
+    )?;
+    let said = checkout.said()?;
+    assert!(
+        said.contains("https://huggingface.co/acme/small/resolve/"),
+        "{said}"
+    );
+    let models = checkout
+        .1
+        .path()
+        .join(".cache/co/memory/models/small-01234567");
+    fs::create_dir_all(&models)?;
+    for file in ["config.json", "tokenizer.json", "model.safetensors"] {
+        fs::write(models.join(file), "{\"model_type\": \"xlm-roberta\"}")?;
+    }
+    let faults = checkout.faults()?;
+    assert!(
+        matches!(&faults[..], [one] if one.contains("of the kind \"xlm-roberta\"")),
+        "{faults:?}"
+    );
     Ok(())
 }
 

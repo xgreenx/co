@@ -2682,7 +2682,7 @@ fn a_running_daemon_counts_every_token_at_the_price_that_the_company_writes()
         loop {
             let ask_all = Ask {
                 tasks: Vec::new(),
-                staff: None,
+                staff: Some(vec![standing("c1")]),
                 since: None,
             };
             let days = ask::<UsageRoute>(&socket, &ask_all, DEADLINE)?.days;
@@ -2789,6 +2789,22 @@ fn a_page_over_a_copy_is_told_whether_a_file_may_come() -> Result<(), Box<dyn Er
     Ok(())
 }
 
+/// The standing developer `name`, whose session is `local_<name>`.
+fn standing(name: &str) -> StaffRow {
+    StaffRow {
+        session: format!("local_{name}"),
+        name: name.to_owned(),
+        role: "developer".to_owned(),
+        hired: String::new(),
+        state: Presence::Idle,
+        since: None,
+        unread: 0,
+        woke: None,
+        limits: Vec::new(),
+        older_settings: false,
+    }
+}
+
 /// `co usage --json` through a real daemon: it reads the board's tasks and staff on standard input and prints the
 /// tally's version-3 document, each standing member live; input that is no tasks and staff is refused. The home holds
 /// no log, so the answer is the same before and after the tally's first pass. Break: no `usage.read` handler in
@@ -2802,18 +2818,7 @@ fn co_usage_prints_the_tallys_document_for_the_tasks_and_staff_on_its_input() {
     };
     let ask = Ask {
         tasks: Vec::new(),
-        staff: Some(vec![StaffRow {
-            session: "local_peer".to_owned(),
-            name: "peer".to_owned(),
-            role: "developer".to_owned(),
-            hired: String::new(),
-            state: Presence::Idle,
-            since: None,
-            unread: 0,
-            woke: None,
-            limits: Vec::new(),
-            older_settings: false,
-        }]),
+        staff: Some(vec![standing("peer")]),
         since: None,
     };
 

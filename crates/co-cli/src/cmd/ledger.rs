@@ -65,6 +65,10 @@ use co_ledger::{
         Unit,
     },
 };
+use co_memory::{
+    Model,
+    SearchFiles,
+};
 use co_messages::{
     answer::Identify,
     awaited::Item,
@@ -694,7 +698,10 @@ impl RecallArgs {
         office: &Office<'_>,
         daemon: &dyn Daemon,
     ) -> Result<String, Refusal> {
-        let known = Known::of(office.store, office.session, office.home)?;
+        let vectors = office.home.cache(known::VECTORS);
+        let model = Model::of(office.build)?;
+        let files = SearchFiles::of(model, office.home, &vectors);
+        let known = Known::of(office.store, office.session, files)?;
         if self.topics {
             return Ok(known.topics());
         }

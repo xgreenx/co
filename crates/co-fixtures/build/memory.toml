@@ -1,2 +1,11 @@
 # Whether a note goes through `co memory propose` alone: a write into Claude's own memory folders is refused then.
 only_way = false
+
+# The model that `co recall` finds a note by its meaning with, of the kind `bert`, as https://huggingface.co has it; without
+# this table, the same one. `pooling` is `first` where a text's vector is that of its first word piece, and `mean` where it is
+# the mean of all, as the model's page says. A model whose page wants words before a query finds less here: none are added.
+# Another model reads every note once more.
+[model]
+repository = "BAAI/bge-small-en-v1.5"
+revision = "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a"
+pooling = "first"

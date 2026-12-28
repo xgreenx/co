@@ -419,7 +419,7 @@ bin/co staff hire <its session id> reviewer --name rev-1
 
 ### Model files
 
-`co recall` finds the members' notes by their words. To find them by meaning too, put `config.json`, `tokenizer.json` and `model.safetensors` of [bge-small-en-v1.5](https://huggingface.co/BAAI/bge-small-en-v1.5/tree/5c38ec7c405ec4b44b94cc5a9bb96e735b38267a) into `~/.cache/co/memory/models/bge-small-en-v1.5-5c38ec7c`.
+`co recall` finds the members' notes by their words. To find them by meaning too, run the command that `co settings check` prints for the search by meaning: it brings the files of [bge-small-en-v1.5](https://huggingface.co/BAAI/bge-small-en-v1.5/tree/5c38ec7c405ec4b44b94cc5a9bb96e735b38267a), or of the model that `[model]` of [`memory.toml`](crates/co-fixtures/build/memory.toml) names.
 
 ## Set up a project in Rust
 

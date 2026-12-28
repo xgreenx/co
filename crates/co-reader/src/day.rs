@@ -58,14 +58,6 @@ const TOKENS: Most = Most {
 };
 /// How much more than the text's price a session may cost.
 const ABOVE: f64 = 1.5;
-/// How a text begins that the app writes for itself.
-const APP: [&str; 5] = [
-    "<side-sessions-event>",
-    "<command-name>",
-    "<local-command",
-    "<ci-monitor-event>",
-    "<task-notification>",
-];
 
 /// Who said something, and to whom.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -157,7 +149,7 @@ impl Day {
             .into_iter()
             .filter_map(|row| {
                 let text = row.text.trim();
-                if text.is_empty() || APP.iter().any(|own| text.starts_with(own)) {
+                if text.is_empty() {
                     return None;
                 }
                 let announces = Key::announced(text);

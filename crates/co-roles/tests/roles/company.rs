@@ -161,22 +161,45 @@ fn a_card_in_org_without_a_role_fails() -> Outcome {
     Ok(())
 }
 
-/// A model outside the catalog's `MODELS` is refused with the sorted list Python prints.
+/// Breaks: take the names of today alone; or a text that is no name, which would stand in the head of the role's agent file.
 #[test]
-fn a_role_on_an_unknown_model_names_the_models_in_order() -> Outcome {
+fn a_role_runs_on_any_model_that_has_a_name() -> Outcome {
     let company = Company::open()?;
     let roles = company.build().join("roles.toml");
-    fs::write(
-        &roles,
-        fs::read_to_string(&roles)?.replacen("model = \"opus\"", "model = \"gpt\"", 1),
-    )?;
-    let refused = company.catalog().err().map(|e| e.to_string());
-    assert_eq!(
-        refused.as_deref(),
-        Some(
-            r#"role developer: model "gpt" is not one of ["fable", "haiku", "inherit", "opus", "sonnet"]"#
-        )
-    );
+    let text = fs::read_to_string(&roles)?;
+    let named = |model: &str| -> Result<_, Box<dyn Error>> {
+        let row = format!("model = {model:?}");
+        fs::write(&roles, text.replacen("model = \"opus\"", &row, 1))?;
+        Ok(company.catalog())
+    };
+    for (model, id) in [
+        ("opus", None),
+        ("opus[1m]", None),
+        ("inherit", None),
+        ("claude-opus-7", Some("claude-opus-7")),
+        (
+            "Acme/small_2:latest@eu.1[1m]",
+            Some("Acme/small_2:latest@eu.1[1m]"),
+        ),
+    ] {
+        let catalog = named(model)?.map_err(|e| format!("{model}: {e}"))?;
+        assert_eq!(catalog.role("manager")?.model_id(), id, "{model}");
+    }
+    for model in [
+        "",
+        "-opus",
+        "opus\ntools: Bash",
+        "opus 5",
+        "opus[2m]",
+        "[1m]",
+    ] {
+        let refused = named(model)?.err().map(|e| e.to_string());
+        let refused = refused.ok_or(model)?;
+        assert!(
+            refused.starts_with(&format!("role manager: {model:?} is no model's name")),
+            "{refused}"
+        );
+    }
     Ok(())
 }
 

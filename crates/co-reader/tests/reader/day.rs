@@ -82,7 +82,7 @@ fn a_day_s_text_is_in_the_order_of_time_with_who_said_it() {
         row("05:00", Voice::Owner, " Merge it.\n"),
         row("08:00", Voice::Page, "Thanks."),
         row("07:00", member("manager", "lead-1"), "Please review."),
-        row("09:00", Voice::Owner, "<command-name>/clear"),
+        row("09:00", Voice::Owner, " \n"),
     ];
     assert_eq!(
         text(rows, &[]),

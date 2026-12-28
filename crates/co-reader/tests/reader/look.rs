@@ -2,6 +2,7 @@
 
 use co_fixtures::tasks::commit_id;
 use std::{
+    error::Error,
     fs,
     path::{
         Path,
