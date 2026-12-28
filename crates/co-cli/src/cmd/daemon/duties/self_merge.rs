@@ -18,6 +18,7 @@ impl Starting<'_> {
             staff,
             merges,
             merge_looks,
+            turns,
             ..
         } = common;
         // A rehearsal merges nothing, and that is no news.
@@ -28,6 +29,7 @@ impl Starting<'_> {
             room,
             staff,
             common.sending(),
+            turns,
             (merges.clone(), merge_looks.clone()),
         ) {
             Ok(merging) => self.start(merging)?,

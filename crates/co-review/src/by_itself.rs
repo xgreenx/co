@@ -486,6 +486,9 @@ impl Found {
         }
         match merge {
             Some(complete) if leaves.is_empty() => Standing::Merges(Box::new(complete)),
+            _ if !leaves.is_empty() && leaves.iter().all(Leaves::is_unread) => {
+                Standing::Unread
+            }
             _ if leaves.iter().any(|why| {
                 matches!(why, Leaves::Work(_) | Leaves::Unsettled) || why.is_unread()
             }) =>

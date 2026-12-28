@@ -138,6 +138,7 @@ use co_watch::{
     },
     stages::StageReads,
     standings::OpenRequests,
+    turns::TurnServed,
 };
 
 use super::{
@@ -650,12 +651,14 @@ impl Daemon {
         )
     }
 
-    /// What merges complete merge lines by themselves, with what the routes `news` hear.
+    /// What merges complete merge lines by themselves, with what the routes `news` hear. One that waits for its index alone
+    /// has that built first by `turns`.
     pub fn self_merging(
         &self,
         room: &Arc<Room>,
         staff: &Arc<KeptStaff>,
         sending: Sending,
+        turns: &Arc<TurnServed>,
         (news, kept): (OfferNews, MergeLooks<LiveLines>),
     ) -> Result<SelfMerging<Gh, LiveLines, CompanyDoers>, ActsError> {
         let github = self.github();
@@ -677,6 +680,7 @@ impl Daemon {
             acts: Acts::installed(&self.build)?,
             again: AskAgain::default(),
             github,
+            turns: Arc::clone(turns),
             news,
             judged: Judged::default(),
         })

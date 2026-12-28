@@ -105,6 +105,8 @@ pub enum Standing {
     Runs,
     /// The same, and no event tells when it ends: GitHub works out whether it merges, or the owner stops all work.
     Untold,
+    /// Nothing is missing but what the lints say of its last commit, which no event tells.
+    Unread,
     /// Somebody has to clear something first.
     Left {
         /// What, and who clears it, a line each.

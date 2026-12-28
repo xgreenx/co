@@ -1,5 +1,5 @@
-//! Whose index is built next: a draft first whose author was refused for want of it, since they wait. The builds
-//! that began and the last times stand on disk, so that they outlive the daemon.
+//! Whose index is built next: that of a merge first which waits for nothing else, then a draft whose author was refused
+//! for want of it. The builds that began and the last times stand on disk, so that they outlive the daemon.
 
 use std::{
     cmp::Reverse,
@@ -229,11 +229,24 @@ impl OrderlyEnd {
     }
 }
 
-/// The head that `gh pr ready` was refused for, since it had no index, and when that was first.
+/// Who waits for the index of a head.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum Asker {
+    /// The author, whom `gh pr ready` refused.
+    #[default]
+    Author,
+    /// A merge that nothing else keeps back.
+    Merge,
+}
+
+/// The head that somebody waits for, since it has no index, and since when.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Asked {
     head: Sha,
     at: Timestamp,
+    #[serde(default)]
+    by: Asker,
 }
 
 /// That of each request.
@@ -251,13 +264,13 @@ impl Asks {
     /// When `request` is built. One that is ready passed the lints, so that its author was refused once counts no more.
     fn turn(&self, request: &UnderReview) -> Turn {
         let pushed = Reverse(request.pushed);
-        if !request.draft {
-            return Turn::Ready(pushed);
-        }
         let asked = self.0.get(&request.pr);
-        match asked.filter(|asked| asked.head == request.head) {
-            Some(asked) => Turn::Refused(asked.at),
-            None => Turn::Rests(pushed),
+        let asked = asked.filter(|asked| asked.head == request.head);
+        match (request.draft, asked) {
+            (false, Some(asked)) if asked.by == Asker::Merge => Turn::Merges(asked.at),
+            (false, _) => Turn::Ready(pushed),
+            (true, Some(asked)) => Turn::Refused(asked.at),
+            (true, None) => Turn::Rests(pushed),
         }
     }
 }
@@ -265,6 +278,8 @@ impl Asks {
 /// When a head is built: the least is next.
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Turn {
+    /// A finished request whose merge waits for its index alone, since then.
+    Merges(Timestamp),
     /// A draft whose author waits for it, refused first then.
     Refused(Timestamp),
     /// A finished request, last pushed then: a question of its reader may wait for it.
@@ -460,9 +475,14 @@ pub struct TurnServed {
 }
 
 impl TurnServed {
-    /// Keeps that `head` was asked for at `now`, and lets go the asks of requests that are open no more. One at another head
+    /// Has `head`, whose merge waits for its index alone at `now`, built before all others.
+    pub fn merge_waits(&self, head: &Head, now: Timestamp) -> Result<(), StateError> {
+        self.keep(head, Asker::Merge, now)
+    }
+
+    /// Keeps that `by` asked for `head` at `now`, and lets go the asks of requests that are open no more. One at another head
     /// than the open request has stays: the daemon may not have read the last push yet.
-    fn keep(&self, head: &Head, now: Timestamp) -> Result<(), StateError> {
+    fn keep(&self, head: &Head, by: Asker, now: Timestamp) -> Result<(), StateError> {
         let writes = self.writes.lock().whole();
         let mut file = Asks::file(&self.state)?;
         let mut asks = file.state().clone();
@@ -473,9 +493,10 @@ impl TurnServed {
         let asked = Asked {
             head: head.sha.clone(),
             at: now,
+            by,
         };
         let known = asks.0.get(&head.pr);
-        if known.is_none_or(|known| known.head != head.sha) {
+        if known.is_none_or(|known| known.head != head.sha || known.by != by) {
             asks.0.insert(head.pr.clone(), asked);
         }
         let saved = file.save(&asks).map(drop);
@@ -490,7 +511,7 @@ impl Serves for TurnServed {
 
     fn serve(&self, head: Head) -> Result<Option<Wait>, CallersIndexError> {
         let now = Timestamp::now();
-        self.keep(&head, now)?;
+        self.keep(&head, Asker::Author, now)?;
         let kept: StateFile<Lines> = StateFile::open(self.state.join(FILE))?;
         let waiting = Waiting {
             state: &self.state,
