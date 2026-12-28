@@ -193,10 +193,13 @@ impl Program {
         }
     }
 
-    /// The options that would point `verb`, a light command that writes files, past the clone it starts in.
+    /// The options that would point `verb`, a light command that writes or removes files, past the clone it starts in.
     fn past_clone(self, verb: &str) -> &'static [&'static str] {
         match (self, verb) {
             (Program::Forge, "fmt") => &["--root", "--config-path"],
+            (Program::Cargo, "clean") => {
+                &["--target-dir", "--manifest-path", "--config", "-C"]
+            }
             _ => &[],
         }
     }
@@ -361,10 +364,12 @@ impl CliCommand for StartCommand {
                 let past = program.past_clone(verb);
                 let named = judged.iter().take_while(|word| *word != "--").find(|word| {
                     past.iter().any(|option| {
+                        // A short option takes its value right after it too, as `-C../other`.
+                        let short = !option.starts_with("--");
                         word.as_str() == *option
                             || word
                                 .strip_prefix(option)
-                                .is_some_and(|rest| rest.starts_with('='))
+                                .is_some_and(|rest| rest.starts_with('=') || short)
                     })
                 });
                 if let Some(option) = named {

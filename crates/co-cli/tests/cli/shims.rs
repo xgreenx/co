@@ -379,6 +379,50 @@ fn a_session_start_puts_the_stand_ins_of_the_builds_on_path() -> Result<(), Box<
     Ok(())
 }
 
+/// Sessions that start at once each get the links: the daemon lays for each on a thread of its own. Break: name the fresh
+/// link by the process alone, and two lays meet on one name.
+#[test]
+fn starts_at_once_each_lay_the_links() -> Result<(), Box<dyn Error>> {
+    let start = Start::new()?;
+    let tools = start.tools();
+    let [cargo, _] = &tools.hidden;
+    fs::create_dir_all(cargo)?;
+    for name in ["rustfmt", "cargo-nextest", "cargo-deny", "clippy-driver"] {
+        fs::write(cargo.join(name), "#!/bin/sh\n")?;
+    }
+    for _ in 0..20 {
+        fs::remove_dir_all(&tools.folder).or_else(|error| {
+            if error.kind() == io::ErrorKind::NotFound {
+                Ok(())
+            } else {
+                Err(error)
+            }
+        })?;
+        let together = std::sync::Barrier::new(8);
+        let laid: Vec<io::Result<()>> = std::thread::scope(|scope| {
+            let lays: Vec<_> = (0..8)
+                .map(|_| {
+                    scope.spawn(|| {
+                        together.wait();
+                        tools.lay()
+                    })
+                })
+                .collect();
+            lays.into_iter()
+                .map(|lay| lay.join().expect("a lay ends"))
+                .collect()
+        });
+        for one in laid {
+            one?;
+        }
+        assert_eq!(
+            fs::read_link(tools.folder.join("rustfmt"))?,
+            cargo.join("rustfmt")
+        );
+    }
+    Ok(())
+}
+
 /// A start takes the folders of rustup's and Foundry's programs off PATH and puts the daemon's links in their place:
 /// each program of them by its name, but cargo, forge, rustup and foundryup. Breaks: leave `~/.cargo/bin` on PATH; link
 /// cargo or rustup; or keep a link whose program is gone.

@@ -2089,6 +2089,39 @@ fn a_stand_in_formats_solidity_in_its_clone_alone() {
     assert_eq!(case.journal(), "forge fmt --check\n");
 }
 
+/// A light command that removes files stays in its clone: `cargo clean` names no other target folder, manifest,
+/// settings or folder to start in. Break: leave `clean` out of `past_clone`, or match the short `-C` only when it stands
+/// alone.
+#[test]
+fn a_light_command_that_removes_files_stays_in_its_clone() {
+    let case = Case::new();
+    let refused: [&[&str]; 7] = [
+        &["clean", "--target-dir", "/elsewhere"],
+        &["clean", "--target-dir=/elsewhere"],
+        &["clean", "--manifest-path", "/elsewhere/Cargo.toml"],
+        &["clean", "--config", "build.target-dir='/elsewhere'"],
+        &["-C", "/elsewhere", "clean"],
+        &["-C/elsewhere", "clean"],
+        &["--config=build.target-dir='/elsewhere'", "clean"],
+    ];
+    for words in refused {
+        let said = case.stand_in("cargo", words);
+        assert!(!said.status.success(), "{words:?}");
+        let said = String::from_utf8_lossy(&said.stderr);
+        assert!(
+            said.contains("writes in the clone it starts in alone: leave out"),
+            "{words:?}: {said}"
+        );
+    }
+    let cleaned = case.stand_in("cargo", &["clean"]);
+    assert!(
+        cleaned.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cleaned.stderr)
+    );
+    assert_eq!(case.journal(), "cargo clean\n");
+}
+
 /// A stand-in's command that acts in the owner's name stays refused. Break: start a stand-in's `cargo publish`.
 #[test]
 fn a_stand_in_refuses_what_is_the_owner_s() {

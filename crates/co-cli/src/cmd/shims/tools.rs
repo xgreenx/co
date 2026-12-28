@@ -12,6 +12,10 @@ use std::{
         PathBuf,
     },
     process,
+    sync::atomic::{
+        AtomicU64,
+        Ordering,
+    },
 };
 
 use co_core::{
@@ -22,6 +26,10 @@ use co_core::{
 /// The programs of those folders that get no link: co starts cargo and forge, and rustup and foundryup install a
 /// toolchain.
 const UNLINKED: [&str; 4] = ["cargo", "forge", "rustup", "foundryup"];
+
+/// The number of the next fresh link of this process: the daemon lays for sessions that start at once, on threads of
+/// one process, so the pid alone names no link of its own.
+static FRESH: AtomicU64 = AtomicU64::new(0);
 
 /// The daemon's folder of links, and the folders whose programs it links.
 #[derive(Clone, Debug)]
@@ -81,10 +89,12 @@ impl Tools {
         if fs::read_link(&at).if_there()?.as_deref() == Some(program) {
             return Ok(());
         }
-        let fresh =
-            self.folder
-                .join(format!(".{}.{}", name.to_string_lossy(), process::id()));
-        fs::remove_file(&fresh).if_there()?;
+        let fresh = self.folder.join(format!(
+            ".{}.{}.{}",
+            name.to_string_lossy(),
+            process::id(),
+            FRESH.fetch_add(1, Ordering::Relaxed)
+        ));
         symlink(program, &fresh)?;
         fs::rename(&fresh, &at)
     }
