@@ -431,7 +431,7 @@ fn the_lints_of_a_change_in_a_clone_are_printed() -> Outcome {
 }
 
 /// Breaks: read the texts of a request here in place of the daemon, or leave out a part of its answer; ask it of another start
-/// than `--since` names; or take a short id there, which the daemon can't read.
+/// than `--since` names, or print it as from there where it is not; or take a short id there, which the daemon can't read.
 #[test]
 fn the_lints_of_a_request_are_the_daemon_s_answer() -> Outcome {
     let mut world = World::new()?;
@@ -440,7 +440,8 @@ fn the_lints_of_a_request_are_the_daemon_s_answer() -> Outcome {
     world.program = company.at("bin/co");
     world.program.copy_of(Path::new(env!("CARGO_BIN_EXE_co")))?;
     fs::write(company.at("build/lints.toml"), "")?;
-    let [base, head, since] = ["a", "b", "c"].map(commit_id);
+    let [base, head, since, outside] = ["a", "b", "c", "d"].map(commit_id);
+    let outside_s = outside.clone();
     let asks = Arc::new(Mutex::new(Vec::new()));
     let heard = Arc::clone(&asks);
     let mut linted = Linted {
@@ -464,6 +465,7 @@ fn the_lints_of_a_request_are_the_daemon_s_answer() -> Outcome {
     }
     .serve(move |asked: Request<LintAsk>| {
         assert_eq!(asked.route, LintRoute::NAME);
+        linted.outside = asked.ask.base == outside_s;
         heard.lock().expect("the asks").push(asked.ask);
         Answer::of(&linted)
     });
@@ -475,6 +477,9 @@ fn the_lints_of_a_request_are_the_daemon_s_answer() -> Outcome {
     world.co_elsewhere(ends, &["lints", REQUEST, "--since", since.as_str()])?;
     let refused = world.co_elsewhere(ends, &["lints", REQUEST, "--since", "ccccccc"])?;
     assert!(refused.stderr.contains("takes the full id"), "{refused}");
+    let refused =
+        world.co_elsewhere(ends, &["lints", REQUEST, "--since", outside.as_str()])?;
+    assert!(refused.stderr.contains("without `--since`"), "{refused}");
     let ask = |base| LintAsk {
         repo: "acme/station".parse().expect("a repository"),
         base,
@@ -482,7 +487,7 @@ fn the_lints_of_a_request_are_the_daemon_s_answer() -> Outcome {
         pr: Some(REQUEST.parse().expect("a link")),
     };
     let asks = asks.lock().expect("the asks");
-    assert_eq!(*asks, [ask(base.clone()), ask(since)]);
+    assert_eq!(*asks, [base, since, outside].map(ask));
     Ok(())
 }
 

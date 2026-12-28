@@ -62,7 +62,7 @@ impl LintsArgs {
         })
     }
 
-    /// What the daemon says of `pr`, whose texts it reads itself.
+    /// What the daemon says of `pr`, whose texts it reads itself. One from outside it reads from its own base alone.
     fn of_request(
         &self,
         pr: &PullRequestRef,
@@ -73,13 +73,20 @@ impl LintsArgs {
             .map_err(|error| Refusal::new(format!("co callers: {error}")))?;
         let github = ctx.company.github()?.with_reserve();
         let pull = github.pull_request(Some(&pr.to_string()), None, &cwd)?;
-        let base = from.or_else(|| pull.base_sha.clone());
-        ctx.company.linted_at(&LintAsk {
+        let base = from.clone().or_else(|| pull.base_sha.clone());
+        let linted = ctx.company.linted_at(&LintAsk {
             repo: pr.repo.clone(),
             base: base.ok_or_else(|| Change::no_start(pr))?,
             head: pull.head_sha,
             pr: Some(pr.clone()),
-        })
+        })?;
+        if linted.outside && from.is_some() {
+            return Err(Refusal::new(format!(
+                "co callers: {pr} is not known to be ours, and the lints read such a request from its own base alone: ask \
+                 without `--since`"
+            )));
+        }
+        Ok(linted)
     }
 
     /// What the compiler's lints of `rules` find in the change of the reader's clone.
