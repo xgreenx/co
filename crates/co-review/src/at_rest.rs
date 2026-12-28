@@ -228,9 +228,9 @@ impl fmt::Display for Moved {
 
 impl Moves {
     /// What moves on `one`, which its member took at `taken`, none for a row nobody took: whoever owes the member an
-    /// answer to an ask since then does. What names its task alone is for it where it is the `only` row that the member
-    /// holds there.
-    fn on(&self, one: &FreeRow, taken: Option<At>, only: bool) -> Option<Moved> {
+    /// answer to an ask since then does. What names its task alone is for the rows that the member holds there, `held` of
+    /// them, and is known to be for it where it is the only one; where it holds none, perhaps for each that is meant for it.
+    fn on(&self, one: &FreeRow, taken: Option<At>, held: usize) -> Option<Moved> {
         let row = one.row.id();
         let is = |task: &TaskId, of: &str| task.as_str() == one.task && of == row;
         let since = |ask: &&OpenAsk| taken.is_some_and(|taken| taken <= ask.at);
@@ -241,10 +241,11 @@ impl Moves {
         let asks = || self.asks.iter().filter(since);
         let works = |(task, of): &(TaskId, Option<String>)| match of {
             Some(of) => is(task, of),
-            None => only && is(task, row),
+            None => taken.is_some() && held == 1 && is(task, row),
         };
-        let perhaps =
-            |(task, of): &(TaskId, Option<String>)| of.is_none() && is(task, row);
+        let perhaps = |(task, of): &(TaskId, Option<String>)| {
+            (taken.is_some() || held == 0) && of.is_none() && is(task, row)
+        };
         if let Some(ask) = asks().find(about) {
             return Some(Moved::Answer(ask.id));
         }
@@ -270,7 +271,7 @@ impl Board<'_> {
         let take = self.take(one).filter(|take| take.name == member.name);
         let held = self.held(member).into_iter();
         let there = held.filter(|row| row.task.as_str() == one.task).count();
-        moves.on(one, take.map(|take| take.at), take.is_some() && there == 1)
+        moves.on(one, take.map(|take| take.at), there)
     }
 
     /// What `member` has in work, without the rows that `moves` goes on with.

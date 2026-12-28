@@ -587,7 +587,7 @@ fn who_waits_for_an_answer_or_a_run_is_named_the_row_that_a_take_gives() -> Outc
             let took = desk.co("dev-row").take(desk.id(), alone("B", beside.moves));
             match expected {
                 Ok(why) => {
-                    let named = named.ok_or("no piece is named")?;
+                    let named = named.ok_or_else(|| format!("{case}: none is named"))?;
                     assert_eq!(named.free.row.id(), "B", "{case}");
                     let why = format!("(A for {why})");
                     assert!(named.to_string().contains(&why), "{case}: {named}");

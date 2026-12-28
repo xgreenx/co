@@ -940,7 +940,7 @@ fn who_asks_about_its_row_takes_another_one_before_the_answer() {
     assert!(refused.err.contains("Bell in work"), "{}", refused.err);
 
     let ask = Logged {
-        id: "M-0002".parse().expect("an id"),
+        id: case.duty.room.read(|mailroom| mailroom.next_id()),
         at: Timestamp::now().into(),
         sender: "local_dev-1".to_owned(),
         name: "dev-1".to_owned(),
