@@ -224,8 +224,9 @@ pub struct AddArgs {
     /// branch, on files that GitHub does not show yet.
     #[arg(long, conflicts_with = "mac")]
     public: bool,
-    /// Why every test runs, in one line: else `cargo test --workspace`, with `--test <file>` or without, keeps to those
-    /// that what differs from main in the folder can affect, and starts nothing where there are none.
+    /// Why every test runs, in one line: else `cargo test --workspace`, `--test <file>` and `-p <crate>` keep to those that
+    /// what differs from main in the folder can affect, without the tests in the code's comments, and start nothing where
+    /// there are none.
     #[arg(long, value_name = "WHY")]
     all: Option<String>,
     /// The folder is a trial: a line of its commit is taken out, to see which test notices. Only the tests run that what

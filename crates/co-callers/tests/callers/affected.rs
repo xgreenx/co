@@ -1203,8 +1203,8 @@ fn a_test_is_picked_by_what_it_ran() -> Outcome {
     Ok(())
 }
 
-/// Breaks: hold a trial against main alone, so that one which takes back all that its commit brought picks nothing, drop a test that the commit's list alone knows, and any other
-/// what the whole commit picks; or go past what the tests of main ran.
+/// Breaks: hold a trial against main alone, so that one which takes back all that its commit brought picks nothing, and any other
+/// what the whole commit picks; go past what the tests of main ran; or drop a test that the commit's list alone knows.
 #[test]
 fn a_trial_picks_what_it_changes_of_its_commit() -> Outcome {
     let base = Base::of(&FILES)?;

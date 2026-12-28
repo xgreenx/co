@@ -1,4 +1,4 @@
-//! Which tests `co run add` of every test, or of whole test files, keeps to: those that the change in its folder can affect.
+//! Which tests `co run add` of every test, or of whole test files or crates, keeps to: those that the change in its folder can affect.
 
 use co_callers::{
     Picked,
@@ -54,7 +54,7 @@ impl Choice {
             return match (asks.all, asks.trial) {
                 (None, false) => Ok(Choice::Unasked),
                 (Some(_), _) => Err(Refusal::new(
-                    "`--all` is for a run of every test, `cargo test --workspace`, or of whole test files: this command says \
+                    "`--all` is for a run of every test, `cargo test --workspace`, or of whole test files and crates, `--test <file>` and `-p <crate>`: this command says \
                      itself which it runs",
                 )),
                 (None, true) => Err(Refusal::new(
@@ -66,17 +66,17 @@ impl Choice {
         if let Some(why) = asks.all {
             return Ok(Choice::All(format!("all tests run: {why}\n")));
         }
+        if asks.trial && files.is_committed()? {
+            return Err(Refusal::new(
+                "nothing runs: the folder is as its commit has it. Commit the change first, then take the line out",
+            ));
+        }
         let made = match command.iter().any(|word| word == "--") {
             true => Err(Refusal::new(
                 "the names of some would stand behind the `--`, which this command has for itself",
             )),
             false => Choice::made(asks, &named, files, company),
         };
-        if asks.trial && files.is_committed()? {
-            return Err(Refusal::new(
-                "nothing runs: the folder is as its commit has it. Commit the change first, then take the line out",
-            ));
-        }
         made.or_else(|why| {
             if asks.trial {
                 return Err(Refusal::new(format!(
@@ -85,7 +85,8 @@ impl Choice {
                 )));
             }
             tracing::debug!(%why, "co run: no tests are picked");
-            let of = if named.whole_crates() { "" } else { " of those files" };
+            let is_every = named.whole_crates() && named.packages.is_empty();
+            let of = if is_every { "" } else { " that it names" };
             Ok(Choice::All(format!("all tests{of} run: {why}\n")))
         })
     }
