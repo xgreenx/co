@@ -133,7 +133,7 @@ impl Serves {
     }
 
     /// Where git fetches from: a repository of this computer from its checkout below `home`, any other from GitHub, signed
-    /// in as `login`. For a rehearsal nowhere, and nobody signs in.
+    /// in as `login`. A rehearsal has the first alone, below its own home, and nobody signs in.
     pub fn source(&self, login: FetchLogin, home: &Home) -> Source {
         match self {
             Serves::Company | Serves::Copy(_) => {
@@ -144,7 +144,8 @@ impl Serves {
                 protocol: "file",
                 login: FetchLogin::Nobody,
                 checkouts: BTreeMap::new(),
-            },
+            }
+            .with_places(places(), home),
         }
     }
 }

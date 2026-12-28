@@ -2,7 +2,12 @@
 
 use std::{
     error::Error,
-    fs,
+    fs::{
+        self,
+        OpenOptions,
+    },
+    io::Write as _,
+    os::unix::fs::symlink,
     path::{
         Path,
         PathBuf,
@@ -32,6 +37,7 @@ use co_store::{
         NoCarry,
     },
 };
+use tempfile::TempDir;
 
 use super::{
     COMMITS_AS,
@@ -63,6 +69,8 @@ fn swapped(text: &str, old: &str, new: &str) -> String {
 /// A company on this computer alone, its daemon, and a checkout of dev-1's beside its main one.
 struct Alone {
     lab: Lab,
+    /// Where the main checkout stands, which the home links to: the watcher's duties run under no home that holds it.
+    _elsewhere: TempDir,
     main: PathBuf,
     own: PathBuf,
 }
@@ -79,7 +87,11 @@ impl Alone {
             let text = fs::read_to_string(&gate)?;
             fs::write(&gate, swapped(&text, TAKEN, MAIN))
         })?;
-        let main = lab.home.path().join("main");
+        let elsewhere = TempDir::new()?;
+        let main = elsewhere.path().join("main");
+        let linked = lab.home.path().join("main");
+        fs::rename(&linked, &main)?;
+        symlink(&main, &linked)?;
         let own = lab.home.path().join("own");
         git(
             &main,
@@ -92,15 +104,20 @@ impl Alone {
                 &own.to_string_lossy(),
             ],
         );
-        Ok(Alone { lab, main, own })
+        Ok(Alone {
+            lab,
+            _elsewhere: elsewhere,
+            main,
+            own,
+        })
     }
 
-    /// The installed program as the daemon of the store. It says on its errors that it serves.
+    /// The installed program as the daemon of the store, with the watcher's duties and no GitHub. It says on its errors that it serves.
     fn serving(&self) -> Result<Serving, Box<dyn Error>> {
         let program = self.lab.installed.as_ref().ok_or("no program")?;
         Ok(Serving::spawn(
             Command::new("/bin/sh")
-                .args(["-c", "exec \"$0\" daemon --tasks \"$1\" 2>&1"])
+                .args(["-c", "exec \"$0\" daemon --rehearse --tasks \"$1\" 2>&1"])
                 .arg(program)
                 .arg(self.lab.store.root())
                 .env("HOME", self.lab.home.path())
@@ -159,19 +176,50 @@ impl Alone {
         Ok(task.id)
     }
 
-    /// co with `args` in the checkout at `folder`, as `member`'s session; `text` is its input.
+    /// co with `args` in the checkout at `folder`, as `member`'s session; `text` is its input. A member whom a message keeps
+    /// from it reads that and asks again.
     fn co(&self, member: &str, folder: &Path, text: &str, args: &[&str]) -> Ran {
-        Ran::of(self.lab.co(member, text, args).current_dir(folder))
+        let until = Instant::now() + LOOKED;
+        loop {
+            let ran = Ran::of(self.lab.co(member, text, args).current_dir(folder));
+            if !ran.err.contains("resolve them first") || Instant::now() > until {
+                return ran;
+            }
+            self.mail(member);
+        }
+    }
+
+    /// What `member`'s unread messages say, each read by its id: an inbox printed into a pipe marks none.
+    fn mail(&self, member: &str) -> String {
+        let run = |args: &[&str]| Ran::of(&mut self.lab.co(member, "", args)).out;
+        let told = run(&["msg", "inbox"]);
+        let lines = told.lines().filter_map(|line| line.split_once(" from "));
+        for (id, _) in lines.filter(|(id, _)| id.starts_with("M-")) {
+            run(&["msg", "read", id]);
+        }
+        told
+    }
+
+    /// Lands what a member's command wrote in `task`, as the store does for a member of its own: such a command holds the
+    /// store for a plain folder, whose writes the daemon does not hear.
+    fn lands(&self, task: &str) -> Result<(), Box<dyn Error>> {
+        let store = &self.lab.store;
+        store.git(&["add", "-A"]);
+        store.git(&["commit", "-q", "-m", task]);
+        let journal = store.store().journal()?.ok_or("no journal")?;
+        let mut journal = OpenOptions::new().append(true).open(journal)?;
+        Ok(writeln!(journal, "{task}")?)
     }
 
     /// A commit of dev-1's files, opened as the change of `task`: the commit.
-    fn opens(&self, task: &str, message: &str) -> String {
+    fn opens(&self, task: &str, message: &str) -> Result<String, Box<dyn Error>> {
         git(&self.own, &["add", "a.ts", "b.ts"]);
         git(&self.own, &["commit", "-qam", message]);
         let open = ["change", "open", task, "--body-file", "-"];
         let opened = self.co("local_dev", &self.own, "A developer merges.", &open);
         assert_eq!(opened.code, Some(0), "{}{}", opened.out, opened.err);
-        git(&self.own, &["rev-parse", "HEAD"]).trim().to_owned()
+        self.lands(task)?;
+        Ok(git(&self.own, &["rev-parse", "HEAD"]).trim().to_owned())
     }
 
     /// `member` asks for the merge of the change.
@@ -188,6 +236,16 @@ impl Alone {
                 return ran;
             }
             thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    /// Dev-1 reads its messages until one says `what`: none of its other commands goes on before that.
+    fn hears(&self, what: &str) {
+        let until = Instant::now() + LOOKED;
+        let mut told = String::new();
+        while !told.contains(what) {
+            assert!(Instant::now() < until, "{told}");
+            told += &self.mail("local_dev");
         }
     }
 
@@ -209,7 +267,7 @@ impl Alone {
             let read = self.co(reviewer, &self.own, "", &read);
             assert_eq!(read.code, Some(0), "{}{}", read.out, read.err);
         }
-        Ok(())
+        self.lands(task)
     }
 }
 
@@ -234,7 +292,8 @@ fn neither_an_edit_nor_the_change_itself_says_who_merges() -> Result<(), Box<dyn
     fs::write(&lints, "[lint.value-written-twice]\nmode = \"refuse\"\n")?;
     let _serving = company.serving()?;
 
-    let head = company.opens(&task, "A developer merges");
+    let head = company.opens(&task, "A developer merges")?;
+    company.hears("value-written-twice");
     let refuses = |why: &str, refused: Ran| {
         assert_ne!(refused.code, Some(0), "{}", refused.out);
         assert!(refused.err.contains(why), "{}", refused.err);
@@ -246,13 +305,13 @@ fn neither_an_edit_nor_the_change_itself_says_who_merges() -> Result<(), Box<dyn
 
     company.read(&task, &head)?;
     refuses("manager", company.merge("local_dev"));
-    refuses("value-written-twice, b.ts:1", company.merge_looked());
+    refuses("value-written-twice, b.ts:1", company.merge("local_boss"));
 
     fs::write(
         company.own.join("b.ts"),
         "export { lamp as ink } from './a';\n",
     )?;
-    let mended = company.opens(&task, "One value");
+    let mended = company.opens(&task, "One value")?;
     company.read(&task, &mended)?;
     let merged = company.merge_looked();
     assert_eq!(merged.code, Some(0), "{}{}", merged.out, merged.err);
