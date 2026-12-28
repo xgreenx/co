@@ -147,7 +147,7 @@ impl Desk {
             ],
             pages: vec![Page {
                 name: "versions".to_owned(),
-                text: "shop on mainnet: 1.4.2\nshop on testnet: 1.5.0\n".to_owned(),
+                text: "shop on production: 1.4.2\nshop on staging: 1.5.0\n".to_owned(),
                 level: SlackLevel::Company,
             }],
         };
@@ -295,7 +295,7 @@ fn requests_and_pages_are_those_on_the_shelf() {
     let page = desk.answer(r#"{"name": "page", "arguments": {"name": "Versions"}}"#);
     assert_eq!(
         page,
-        "#1\npage versions\n1: shop on mainnet: 1.4.2\n2: shop on testnet: 1.5.0\n"
+        "#1\npage versions\n1: shop on production: 1.4.2\n2: shop on staging: 1.5.0\n"
     );
 }
 

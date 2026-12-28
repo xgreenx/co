@@ -33,11 +33,13 @@ use co_core::{
     Done,
     IfThere as _,
     ORIGIN_MAIN,
+    Positions,
     PullRequestRef,
     Refusal,
     Replace as _,
     Sha,
     ShortSha as _,
+    Switches,
     System,
     SystemClock,
     company::{
@@ -47,7 +49,6 @@ use co_core::{
 };
 use co_github::Commit;
 use co_messages::queue::QueueCheck;
-use co_run::PastBuilds as _;
 use co_store::{
     order::Subtask,
     store::Store,
@@ -110,7 +111,10 @@ use crate::{
     Checked,
     Command as CliCommand,
     Context,
-    cmd::msg::Print as _,
+    cmd::{
+        msg::Print as _,
+        toolchain::OwnToolchains,
+    },
     git_in::GitIn,
 };
 
@@ -337,6 +341,22 @@ struct Log {
     starts: Vec<String>,
 }
 
+impl Switches for Trials {
+    fn switches(&self) -> Positions {
+        let Trials {
+            next,
+            follow,
+            trial: _,
+            look: _,
+            passed: _,
+            log: _,
+        } = self;
+        [("next", next.is_some()), ("follow", *follow)]
+            .map(|(key, is_on)| (key.to_owned(), is_on.into()))
+            .into()
+    }
+}
+
 impl Trials {
     /// The file, from the root of the main checkout.
     pub(crate) const FILE: &str = "build/version.toml";
@@ -421,6 +441,7 @@ impl CliCommand for VersionArgs {
             update: Update {
                 checkout: main.clone(),
                 builds: work.join(BUILDS),
+                toolchains: OwnToolchains::of(&work.join(BUILDS)),
                 github: &github,
                 env,
                 tell: &tell,
@@ -773,10 +794,12 @@ impl Way<'_> {
                 let text = fs::read_to_string(&manifest).at(Stage::Pin)?;
                 let text = release.pinned_in(&text, &next.named).at(Stage::Pin)?;
                 fs::write(&manifest, text).at(Stage::Pin)?;
-                let cargo =
-                    ["cargo", "update", "--quiet", "--workspace"].map(str::to_owned);
-                self.ran(&cargo, &checkout.join(FOLDER), &[])
+                let words = ["update", "--quiet", "--workspace"];
+                let (cargo, folder) = self
+                    .update
+                    .cargo(&words, &checkout.join(FOLDER))
                     .at(Stage::Pin)?;
+                self.ran(&cargo, &folder, &[]).at(Stage::Pin)?;
             }
             Made::Merge(merge) => {
                 // A merge is undone against its first parent; git takes no `-m` for a squash, which has one.
@@ -1094,7 +1117,7 @@ impl Way<'_> {
         folder: &Path,
         vars: &[(&str, OsString)],
     ) -> Result<Done, Refusal> {
-        let mut env = self.update.env.clone().real().with_programs();
+        let mut env = self.update.env_of_builds()?;
         for (name, value) in vars {
             env.0.insert(name.into(), value.clone());
         }

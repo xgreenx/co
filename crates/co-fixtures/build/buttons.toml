@@ -17,16 +17,16 @@ passkey = false
 does = "merge"
 repository = "acme/deployment"
 branch = "main"
-paths = ["testnet/**"]
-says = "Testnet runs this a few minutes later."
+paths = ["staging/**"]
+says = "Staging runs this a few minutes later."
 passkey = false
 
 [[act]]
 does = "merge"
 repository = "acme/deployment"
 branch = "main"
-paths = ["mainnet/**"]
-says = "Mainnet runs this a few minutes later."
+paths = ["production/**"]
+says = "Production runs this a few minutes later."
 
 [[act]]
 does = "start_workflow"
@@ -49,6 +49,6 @@ does = "approve_run"
 repository = "acme/deployment"
 workflow = "roll.yml"
 branch = "main"
-environment = "testnet"
-says = "Testnet gets the image."
+environment = "staging"
+says = "Staging gets the image."
 passkey = false

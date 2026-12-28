@@ -25,7 +25,7 @@ fn the_look_ups_of_an_answer_are_served_from_its_file() -> Result<(), Box<dyn Er
     let shelf = Shelf {
         pages: vec![Page {
             name: "versions".to_owned(),
-            text: "shop on mainnet: 1.4.2".to_owned(),
+            text: "shop on production: 1.4.2".to_owned(),
             level: SlackLevel::Company,
         }],
         ..Shelf::default()
@@ -50,7 +50,7 @@ fn the_look_ups_of_an_answer_are_served_from_its_file() -> Result<(), Box<dyn Er
     assert!(out.status.success(), "{out:?}");
     let said = String::from_utf8(out.stdout)?;
     assert!(
-        said.contains(r"#1\npage versions\n1: shop on mainnet: 1.4.2\n"),
+        said.contains(r"#1\npage versions\n1: shop on production: 1.4.2\n"),
         "{said}"
     );
     Ok(())

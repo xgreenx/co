@@ -79,7 +79,7 @@ card = "cards/developer.md:4"
 
 impl Case {
     /// The points of [`Case::of_points`], with a free row `Oven` that builds P-0001.1 and P-0002.1, `Later` that builds
-    /// them too, and `Alone` that names no feature.
+    /// them too, `Alone` that builds none, and `Silent` that leaves it open.
     fn of_free_rows() -> Outcome<Case> {
         let case = Case::of_points()?;
         case.frees_rows()?;
@@ -91,9 +91,10 @@ impl Case {
         self.set("questions.toml", ASKED)?;
         self.desk.hire("dev-a", "developer", "claude")?;
         let plan = "| task | owner | files | feature | points | state |\n|---|---|---|---|---|---|\n\
-                    | Oven: it bakes [no build] | free (developer) | a.rs | Marks | 3 | open |\n\
+                    | Oven: it bakes [no build] | free (developer) | crates/oven.rs | Marks | 3 | open |\n\
                     | Later: it shows later [no build] | dry-peer | b.rs | Marks | 3 | open |\n\
-                    | Alone: it stands alone [no build] | free (developer) | c.rs | | 3 | open |\n";
+                    | Alone: it stands alone [no build] | free (developer) | c.rs | none | 3 | open |\n\
+                    | Silent: nobody said it [no build] | free (developer) | crates/oven.rs | | 3 | open |\n";
         fs::write(self.desk.path("plan.md"), plan)?;
         Ok(())
     }
@@ -106,6 +107,14 @@ impl Case {
         assert_ne!(free, plan);
         fs::write(path, free)?;
         Ok(())
+    }
+
+    /// The ids of the rows that `dev-a` is offered.
+    fn offered(&self) -> Outcome<Vec<String>> {
+        let co = self.desk.co("dev-a");
+        let roster = self.desk.store().roster()?;
+        let free = co.free_rows(co.standing(&roster)?)?.0;
+        Ok(free.iter().map(|free| free.row.id().to_owned()).collect())
     }
 
     /// Takes `row` with `points`: why it is refused, or nothing.
@@ -238,7 +247,7 @@ fn a_row_that_changes_during_its_take_is_asked_about_as_it_stands() -> Outcome {
     let mut case = Case::of_free_rows()?;
     let plan = format!("{}/plan.md", case.desk.task);
     let hands = case.beside(&plan, |plan| {
-        plan.replacen("a.rs | Marks |", "a.rs | Marks, Talk |", 1)
+        plan.replacen("oven.rs | Marks |", "oven.rs | Marks, Talk |", 1)
     })?;
     let why = case.takes("Oven", &["P-0001.1=as asked", "P-0002.1=as asked"])?;
     assert_eq!(hands.load(Ordering::Relaxed), 1);
@@ -553,6 +562,15 @@ fn a_link_that_takes_a_row_asks_about_its_points_before_it() -> Outcome {
         co.rows_answered(id, Some(&name), Vec::new(), &[])?
             .is_empty()
     );
+    let silent = vec![co.open_row(id, "Silent")?];
+    let refused = co
+        .rows_answered(id, None, silent, &[])
+        .expect_err("Silent names no feature")
+        .to_string();
+    assert!(
+        refused.starts_with("Silent of T-0001 names no feature"),
+        "{refused}"
+    );
     let alone = vec![co.open_row(id, "Alone")?];
     let stray = co
         .rows_answered(id, None, alone, &both[..1])
@@ -780,5 +798,72 @@ fn a_part_of_a_design_is_not_asked_again_and_shows_what_the_owner_said() -> Outc
     let owner = "The owner answered Q-0101: \"Yes, with the sum\"";
     assert_eq!(agreed("Oven")?[0], format!("{changed}{owner}"));
     assert!(agreed("Later")?.is_empty());
+    Ok(())
+}
+
+/// Breaks: give a row whose cell says nothing, or whose table has no such column; ask it of a company that asks nothing
+/// about points; or offer one whose take is refused.
+#[test]
+fn a_row_that_leaves_its_feature_open_is_given_to_nobody() -> Outcome {
+    let case = Case::of_free_rows()?;
+    let path = case.desk.path("plan.md");
+    let plan = fs::read_to_string(&path)?;
+    // A row of another file, whose feature is none of those that the refusal names.
+    fs::write(&path, plan.replace("| b.rs | Marks |", "| b.rs | Scales |"))?;
+    case.set("questions.toml", "")?;
+    assert_eq!(case.offered()?, ["Oven", "Alone", "Silent"]);
+    case.set("questions.toml", ASKED)?;
+    assert_eq!(case.offered()?, ["Oven", "Alone"]);
+    let refused = case.takes("Silent", &[])?;
+    let says = "Silent of T-0001 names no feature, so nobody knows what the owner asked of it. Ask ";
+    assert!(refused.starts_with(says), "{refused}");
+    let ends = "or `none` where it builds nothing of the owner's. Rows of the same files name Marks.";
+    assert!(refused.ends_with(ends), "{refused}");
+
+    let plan = fs::read_to_string(&path)?;
+    let said = plan.replace("| crates/oven.rs | | 3", "| crates/oven.rs | none | 3");
+    assert_ne!(said, plan);
+    fs::write(&path, said)?;
+    assert_eq!(case.takes("Silent", &[])?, "");
+
+    let bare =
+        "| task | owner | state |\n|---|---|---|\n| Bare | free (developer) | open |\n";
+    fs::write(&path, bare)?;
+    assert!(
+        case.takes("Bare", &[])?
+            .starts_with("Bare of T-0001 names no feature")
+    );
+    case.set("questions.toml", "")?;
+    assert_eq!(case.takes("Bare", &[])?, "");
+    Ok(())
+}
+
+/// Breaks: let a row that leaves its feature open join one that names its own, whose take is then refused; or part the two in
+/// a company that asks nothing about points.
+#[test]
+fn a_silent_row_joins_no_take_that_asks_about_points() -> Outcome {
+    for asks in [true, false] {
+        let case = Case::of_free_rows()?;
+        if !asks {
+            case.set("questions.toml", "")?;
+        }
+        let path = case.desk.path("plan.md");
+        let plan = fs::read_to_string(&path)?;
+        fs::write(&path, plan.replace("| 3 | open |", "| 0 | open |"))?;
+        let wanted = Wanted {
+            rows: vec!["Oven".to_owned()],
+            said: TakeSaid::default(),
+            points: match asks {
+                true => vec!["P-0001.1=as asked".parse()?, "P-0002.1=as asked".parse()?],
+                false => Vec::new(),
+            },
+        };
+        let took = case.desk.co("dev-a").take(case.desk.id(), wanted);
+        assert_eq!(took.map(|took| took.row.id().to_owned())?, "Oven");
+        let plan = case.desk.file("plan.md");
+        let silent = plan.lines().find(|line| line.starts_with("| Silent"));
+        let is_free = silent.is_some_and(|line| line.contains("| free (developer) |"));
+        assert_eq!(is_free, asks);
+    }
     Ok(())
 }

@@ -90,11 +90,12 @@ impl AsksBeforeMerge for Asks<'_> {
     fn last_run(
         &self,
         tree: &str,
+        folder: &Path,
         words: &str,
         since: At,
     ) -> Result<Option<EndedRun>, Refusal> {
         let runs = Runs::home(&self.merges.home)?;
-        let last = runs.last_of(tree, words, since)?;
+        let last = runs.last_of(tree, folder, words, since)?;
         Ok(last.map(|(id, passed)| EndedRun { id, passed }))
     }
 

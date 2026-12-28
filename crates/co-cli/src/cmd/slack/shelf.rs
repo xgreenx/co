@@ -44,7 +44,6 @@ use co_slack::{
     ShelfRoute,
     SlackSettings,
 };
-use co_watch::versions::Versions;
 use jiff::Timestamp;
 
 use super::merged::Merged;
@@ -86,19 +85,6 @@ impl Pages for ToldPages {
             })
         };
         names.into_iter().map(page).collect()
-    }
-}
-
-/// Which version runs at each of the two places.
-impl<G: GitHub + Send + Sync> Pages for Versions<G> {
-    fn pages(&self) -> Result<Vec<Page>, Refusal> {
-        let text = self.document()?.and_then(|document| document.told());
-        let page = text.map(|text| Page {
-            name: "versions".to_owned(),
-            text,
-            level: SlackLevel::Company,
-        });
-        Ok(page.into_iter().collect())
     }
 }
 

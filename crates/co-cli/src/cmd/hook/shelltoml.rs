@@ -6,6 +6,8 @@ use co_command::lock::Lock;
 use co_core::{
     Build,
     ConfigError,
+    Positions,
+    Switches,
 };
 use co_docker::Labels;
 use serde::Deserialize;
@@ -33,6 +35,25 @@ pub struct ShellToml {
     /// The lock of macOS that a member's commands start under; without it none does.
     #[serde(default)]
     pub(crate) lock: Option<Lock>,
+}
+
+impl Switches for ShellToml {
+    fn switches(&self) -> Positions {
+        let ShellToml {
+            closed,
+            refuse_crashed,
+            lock,
+            instead: _,
+            container: _,
+        } = self;
+        [
+            ("closed", *closed),
+            ("refuse_crashed", *refuse_crashed),
+            ("lock.on", lock.as_ref().is_some_and(|lock| lock.on)),
+        ]
+        .map(|(key, is_on)| (key.to_owned(), is_on.into()))
+        .into()
+    }
 }
 
 impl ShellToml {

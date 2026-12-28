@@ -10,6 +10,8 @@ use co_core::{
     Build,
     ConfigError,
     ForWhom,
+    Positions,
+    Switches,
 };
 use jiff::{
     Timestamp,
@@ -33,6 +35,20 @@ pub struct FreshReviews {
     pub latest: NonZeroU8,
     /// When a member at rest begins an empty conversation; never where the company does not say.
     pub rest: Option<FreshRest>,
+}
+
+impl Switches for FreshReviews {
+    fn switches(&self) -> Positions {
+        let FreshReviews {
+            members,
+            rest,
+            after: _,
+            latest: _,
+        } = self;
+        [("for", members.is_anybody()), ("rest", rest.is_some())]
+            .map(|(key, is_on)| (key.to_owned(), is_on.into()))
+            .into()
+    }
 }
 
 /// `[rest]`: the conversation of a member at rest that costs more to read again than to begin anew.

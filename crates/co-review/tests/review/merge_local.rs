@@ -1,7 +1,10 @@
 //! `co change merge`: a reviewed change goes into the main branch of a repository that stands on this computer.
 
 use std::{
-    cell::Cell,
+    cell::{
+        Cell,
+        RefCell,
+    },
     fs,
     os::unix::fs::PermissionsExt as _,
     path::{
@@ -93,6 +96,8 @@ struct Shop {
 struct Machine {
     /// The last run of any command, by the tree it was over.
     run: Option<(String, EndedRun)>,
+    /// Each command that was asked for, with its folder.
+    asked: RefCell<Vec<(PathBuf, String)>>,
     /// Since when the last one was asked for.
     since: Cell<Option<At>>,
     settings: Files,
@@ -103,9 +108,12 @@ impl AsksBeforeMerge for Machine {
     fn last_run(
         &self,
         tree: &str,
-        _: &str,
+        folder: &Path,
+        words: &str,
         since: At,
     ) -> Result<Option<EndedRun>, Refusal> {
+        let asked = (folder.to_owned(), words.to_owned());
+        self.asked.borrow_mut().push(asked);
         self.since.set(Some(since));
         let run = self.run.as_ref().filter(|(of, _)| of == tree);
         Ok(run.map(|(_, run)| *run))
@@ -144,6 +152,7 @@ impl Shop {
             },
             asks: Machine {
                 run: None,
+                asked: RefCell::default(),
                 since: Cell::default(),
                 settings: Files::Elsewhere,
                 lints: Files::Clean("nothing".to_owned()),
@@ -500,6 +509,69 @@ fn a_test_that_the_table_asks_for_passes_on_the_very_files_first() -> Outcome {
         .parse::<Timestamp>()?;
     assert_eq!(shop.asks.since.get(), Some(At::from(base)));
     assert_eq!(shop.merges("team-lead", change)?.runs, [7]);
+    Ok(())
+}
+
+/// Breaks: merge a project whose tests did not run; ask for those of one folder alone; or go by the files of the checkout.
+#[test]
+fn every_test_of_each_project_runs_before_a_merge() -> Outcome {
+    let mut shop = Shop::over(Desk::open()?.asking_every_test("")?, SHOP)?;
+    shop.pushes("Cargo.toml", "")?;
+    shop.pushes("contracts/foundry.toml", "")?;
+    let change = shop.reviewed()?;
+    let why = shop.refuses(change)?;
+    assert!(why.contains("a run of `cargo test --workspace`"), "{why}");
+    assert!(
+        why.contains("-- cargo test --workspace` at the top of a checkout"),
+        "{why}"
+    );
+    let row = "Where the project needs another command, build/approvals.toml of the company takes a row \
+               `[[gate.merge.tested]]` with `repo = \"this.computer/shop\"`";
+    assert!(why.contains(row), "{why}");
+    let own = shop.git(&["rev-parse", "brakes^{tree}"]);
+    shop.asks.run = Some((
+        own,
+        EndedRun {
+            id: 7,
+            passed: true,
+        },
+    ));
+    shop.asks.asked.take();
+    let cleared = shop.clears("team-lead", change)?;
+    assert_eq!(cleared.told().runs, [7, 7]);
+    let asked = [
+        ("".into(), "cargo test --workspace".to_owned()),
+        ("contracts".into(), "forge test".to_owned()),
+    ];
+    assert_eq!(shop.asks.asked.take(), asked);
+    Ok(())
+}
+
+/// Breaks: merge a project whose tests nobody knows; leave the row out of a refusal; ask for more than the row of a project
+/// says; or keep a change of the company's own settings, which their check tries.
+#[test]
+fn a_project_whose_tests_nobody_knows_names_them_in_a_row() -> Outcome {
+    let shop = Shop::over(Desk::open()?.asking_every_test("")?, SHOP)?;
+    let change = shop.reviewed()?;
+    let why = shop.refuses(change)?;
+    assert!(
+        why.contains("co knows no command that runs the tests of this.computer/shop"),
+        "{why}"
+    );
+    assert!(why.contains("`repo = \"this.computer/shop\"`"), "{why}");
+    shop.pushes("package.json", "{")?;
+    let why = shop.refuses(shop.reviewed()?)?;
+    assert!(why.contains("package.json does not read"), "{why}");
+    assert!(why.contains("`repo = \"this.computer/shop\"`"), "{why}");
+
+    let shop = Shop::over(Desk::open()?.asking_every_test(TESTED)?, SHOP)?;
+    shop.pushes("Cargo.toml", "")?;
+    let change = shop.reviewed()?;
+    shop.merges("team-lead", change)?;
+
+    let own = Shop::over(Desk::open()?.asking_every_test("")?, &REPOSITORY)?;
+    let change = own.reviewed()?;
+    own.merges("team-lead", change)?;
     Ok(())
 }
 

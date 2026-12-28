@@ -13,9 +13,11 @@ use co_core::{
     ConfigError,
     Globs,
     InScope,
+    Positions,
     Refuses,
     RoleKey,
     ScopeName,
+    Switches,
     checked_text,
 };
 use co_lints::{
@@ -84,6 +86,35 @@ pub struct QuestionSets {
     /// The sets.
     #[serde(default)]
     set: Vec<QuestionSet>,
+}
+
+impl Switches for QuestionSets {
+    fn switches(&self) -> Positions {
+        let QuestionSets {
+            closing,
+            ways,
+            traces,
+            bonds,
+            points,
+            uses,
+            author: _,
+            reviewer: _,
+            asked_at_once: _,
+            set: _,
+        } = self;
+        let before = points.as_ref().and_then(|points| points.before.as_ref());
+        [
+            ("closing", closing.is_some()),
+            ("ways", ways.is_some()),
+            ("traces", traces.is_some()),
+            ("bonds", bonds.is_some()),
+            ("points", points.is_some()),
+            ("points.before", before.is_some()),
+            ("uses", uses.is_some()),
+        ]
+        .map(|(key, is_on)| (key.to_owned(), is_on.into()))
+        .into()
+    }
 }
 
 /// What is asked about the ways from a change up to where a person or a program comes in.
@@ -584,12 +615,17 @@ impl Questions {
 }
 
 impl QuestionSets {
+    /// The file in `build` as it stands, not yet held against the others; none where the company has none.
+    pub fn written(build: &Build) -> Result<Option<QuestionSets>, ConfigError> {
+        build.read_if_there(QUESTIONS)
+    }
+
     /// The sets of the build folder and the scopes they name, checked against each other and `calls`.
     fn of(
         build: &Build,
         calls: Option<&OutsideCalls>,
     ) -> Result<(Option<QuestionSets>, Option<Scopes>), QuestionsError> {
-        let Some(sets) = build.read_if_there::<QuestionSets>(QUESTIONS)? else {
+        let Some(sets) = QuestionSets::written(build)? else {
             return Ok((None, None));
         };
         let scopes = Scopes::of(build)?;

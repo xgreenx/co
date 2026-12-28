@@ -40,9 +40,15 @@ use std::{
 };
 
 use super::lacking::Lacking;
-use crate::cmd::compiles::{
-    Given,
-    Machine,
+use crate::cmd::{
+    compiles::{
+        Given,
+        Machine,
+    },
+    toolchain::{
+        OwnToolchain,
+        OwnToolchains,
+    },
 };
 use co_callers::{
     CLIPPY,
@@ -139,6 +145,8 @@ const COPYING: Duration = Duration::from_secs(5 * 60);
 const MAIN: &str = "main";
 /// The name that each folder of a repository bears while it builds.
 const SITE: &str = "building";
+/// How the name of a folder ends until it is copied whole.
+const HALF: &str = ".half";
 /// The ending of the file beside the folder of the main branch's builds that stands as long as that may hold what a build
 /// there read of a folder of `[reads]`.
 const HAD_READS: &str = "had-reads";
@@ -154,6 +162,8 @@ pub struct OwnCompiler {
     pub program: PathBuf,
     /// The clippy that it carries, packed by gzip; empty where it has none, and then the one beside it serves.
     pub clippy: Carried,
+    /// Where the compiler lies that it starts; without it the machine's own reads the code.
+    pub toolchains: Option<OwnToolchains>,
     /// Whose queue goes first.
     pub home: Home,
     /// The settings, which say what stays free on the disk.
@@ -335,6 +345,7 @@ impl Compiles for OwnCompiler {
             let begun = Begun {
                 asked: &asked,
                 before: &laid.before,
+                toolchain: laid.toolchain.as_ref(),
                 beside: &beside,
                 turn: &turn,
             };
@@ -390,7 +401,7 @@ impl Compiles for OwnCompiler {
         }
     }
 
-    fn keep_only(&self, open: &BTreeMap<Repo, BTreeSet<u64>>) {
+    fn keep_only(&self, open: &BTreeMap<Repo, Option<BTreeSet<u64>>>) {
         if let Err(error) = self.let_go_but(open) {
             tracing::warn!(%error, "what the builds of repositories out of work left stays");
         }
@@ -593,9 +604,9 @@ impl StrangerFolder<'_> {
 }
 
 impl OwnCompiler {
-    /// Removes the folder of each repository that `open` leaves out, and of each request that it leaves out of the others. One
-    /// that does not go keeps none of the others.
-    fn let_go_but(&self, open: &BTreeMap<Repo, BTreeSet<u64>>) -> io::Result<()> {
+    /// Removes the folder of each repository that `open` leaves out, and of each request that it leaves out of the others but
+    /// those that it names with none. One that does not go keeps none of the others.
+    fn let_go_but(&self, open: &BTreeMap<Repo, Option<BTreeSet<u64>>>) -> io::Result<()> {
         for (name, of_repo) in self.left()? {
             let mut open = open.iter();
             let open = open.find(|(repo, _)| repo.to_string() == name);
@@ -617,12 +628,17 @@ impl OwnCompiler {
             if let Err(error) = &free {
                 tracing::warn!(%name, %error, "a folder does not leave the place where it was built");
             }
+            let Some(numbers) = numbers else { continue };
             for folder in Folders::of(&site.of_repo)? {
                 let place = folder.file_name().and_then(OsStr::to_str);
                 let is_open = |number| numbers.contains(&number);
+                // One is copied under another name while its build holds the turn.
+                let copied = place.filter(|_| !matches!(&free, Ok(Some(_))));
+                let copied = copied.and_then(|place| place.strip_suffix(HALF));
                 let stays = place.is_some_and(|place| {
                     // A build goes on there, whose end gives the folder its own name.
-                    [MAIN, SITE].contains(&place) || place.parse().is_ok_and(is_open)
+                    [MAIN, SITE].contains(&place)
+                        || copied.unwrap_or(place).parse().is_ok_and(is_open)
                 });
                 if !stays {
                     folder.let_go();
@@ -674,7 +690,9 @@ impl OwnCompiler {
             return fs::create_dir(folder).map_err(folder.refused());
         }
         // Under another name until it is whole.
-        let half = folder.with_extension("half");
+        let mut half = folder.as_os_str().to_owned();
+        half.push(HALF);
+        let half = PathBuf::from(half);
         fs::remove_dir_all(&half)
             .if_there()
             .map_err(half.refused())?;
@@ -698,6 +716,7 @@ impl OwnCompiler {
         let Begun {
             asked,
             before,
+            toolchain,
             beside,
             turn,
         } = begun;
@@ -711,7 +730,7 @@ impl OwnCompiler {
         ]);
         let mut words = words.chain([OsStr::new(commit.as_str())]);
         let first = words.next().unwrap_or(self.program.as_os_str());
-        let mut env = self.env();
+        let mut env = self.env(toolchain);
         env.0.insert(CLIPPY.into(), asked.clippy.clone().into());
         env.0.insert(BEFORE.into(), before.into());
         let mut child = Process::new(first)
@@ -719,6 +738,11 @@ impl OwnCompiler {
             .arg(beside.came())
             .args(asked.others.then_some("--others"))
             .args(&asked.lent)
+            .args(
+                toolchain
+                    .iter()
+                    .flat_map(|own| [OsStr::new("--toolchain"), own.root().as_os_str()]),
+            )
             .current_dir(copy)
             .env_clear()
             .envs(env.0)
@@ -766,7 +790,13 @@ impl OwnCompiler {
             // Another clippy may come to stand at the same path.
             false => self.program.clone(),
         };
-        Ok(Laid { clippy, before })
+        let own = self.toolchains.as_ref();
+        let toolchain = own.map(|own| own.laid(&System::default()));
+        Ok(Laid {
+            clippy,
+            before,
+            toolchain: toolchain.transpose().map_err(Refusal::of)?,
+        })
     }
 
     /// This program beside `clippy`, whose path tells it from each other clippy. Cargo compiles each crate of a workspace again
@@ -795,10 +825,14 @@ impl OwnCompiler {
         Ok(at)
     }
 
-    /// This program's own with the real cargo on PATH, which launchd leaves out. What the code starts gets one of
-    /// the fence's own.
-    fn env(&self) -> Env {
-        let mut env = self.env.clone().without_builds().with_programs();
+    /// This program's own with the cargo of `toolchain` on PATH, else the real one, which launchd leaves out. What the code
+    /// starts gets one of the fence's own.
+    fn env(&self, toolchain: Option<&OwnToolchain>) -> Env {
+        let env = self.env.clone().without_builds();
+        let mut env = match toolchain {
+            Some(own) => own.env(env),
+            None => env.with_programs(),
+        };
         env.0
             .insert("RUST_LOG".into(), "warn,co_callers=info".into());
         env
@@ -894,12 +928,15 @@ struct Laid {
     clippy: PathBuf,
     /// The program that cargo starts in the compiler's place, which hands over to the clippy.
     before: PathBuf,
+    /// The compiler that cargo is of; none where the machine's own serves.
+    toolchain: Option<OwnToolchain>,
 }
 
 /// A build that begins.
 struct Begun<'b> {
     asked: &'b Asked,
     before: &'b Path,
+    toolchain: Option<&'b OwnToolchain>,
     beside: &'b Beside,
     /// The turn at its repository, of which it gets a share.
     turn: &'b File,
