@@ -122,6 +122,23 @@ impl LookTells {
         }))
     }
 
+    /// What `look` at the row `name` saw, of each part too, and how the row `goes_on`.
+    fn line(name: &str, look: &EndedLook, goes_on: &str) -> String {
+        let (works, saw) = match &look.found {
+            Found::Works(saw) => ("works, but was not seen whole", saw),
+            Found::Fails(saw) => ("does not work", saw),
+        };
+        let shown = look.shown.iter();
+        let shown = shown
+            .map(|part| format!("\n  - {} Seen: {}", part.says, part.saw.one_line()));
+        format!(
+            "\n- **{name}** {works}, as {} saw: {}{}\n  {goes_on}",
+            look.by.as_deref().unwrap_or("somebody"),
+            saw.one_line(),
+            shown.collect::<String>()
+        )
+    }
+
     /// Each look of `task` that did not see its row work whole and is not in `before`: whether the row fails, and as a line
     /// who looked, what they saw, of each part too, and how the row goes on. Each goes into `told`, but for one whose plan
     /// does not read.
@@ -142,24 +159,10 @@ impl LookTells {
                         continue;
                     }
                 };
-                if let Some(goes_on) = goes_on {
-                    let (works, saw) = match &look.found {
-                        Found::Works(saw) => ("works, but was not seen whole", saw),
-                        Found::Fails(saw) => ("does not work", saw),
-                    };
-                    let shown = look.shown.iter().map(|part| {
-                        format!("\n  - {} Seen: {}", part.says, part.saw.one_line())
-                    });
-                    found.push((
-                        look.found.fails(),
-                        format!(
-                            "\n- **{name}** {works}, as {} saw: {}{}\n  {goes_on}",
-                            look.by.as_deref().unwrap_or("somebody"),
-                            saw.one_line(),
-                            shown.collect::<String>()
-                        ),
-                    ));
-                }
+                let line = goes_on.map(|goes_on| {
+                    (look.found.fails(), Self::line(&name, look, &goes_on))
+                });
+                found.extend(line);
             }
             told.insert(name, look.at);
         }
