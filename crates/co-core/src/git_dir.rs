@@ -39,6 +39,7 @@ const DEADLINE: Duration = Duration::from_secs(60);
 /// A checkout's own folder and the git folder its work trees share, as the checkout's own files name them.
 pub struct GitDir {
     top: PathBuf,
+    own: PathBuf,
     common: PathBuf,
 }
 
@@ -64,10 +65,11 @@ impl GitDir {
         }
         let common = match fs::read_to_string(git.join(COMMONDIR)).if_there().ok()? {
             Some(text) => fs::canonicalize(git.join(text.trim_end())).ok()?,
-            None => git,
+            None => git.clone(),
         };
         Some(GitDir {
             top: top.to_path_buf(),
+            own: git,
             common,
         })
     }
@@ -92,6 +94,11 @@ impl GitDir {
     /// The checkout itself, a linked work tree or a main one: the folder that holds its `.git`.
     pub fn checkout(&self) -> &Path {
         &self.top
+    }
+
+    /// The checkout's own git folder, which holds its index and `HEAD`.
+    pub fn own(&self) -> &Path {
+        &self.own
     }
 
     /// Whether both are checkouts of one repository: work trees of one git folder, or clones of one `origin`.

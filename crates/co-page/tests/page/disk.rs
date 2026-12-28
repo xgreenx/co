@@ -2,6 +2,7 @@
 
 use std::{
     fs,
+    path::Path,
     slice,
     sync::{
         Arc,
@@ -20,6 +21,7 @@ use std::{
 
 use co_core::{
     Build,
+    Clock,
     Command,
     CommandRunner,
     Done,
@@ -29,7 +31,13 @@ use co_core::{
     SystemClock,
     daemon::Serves as _,
 };
-use co_disk::KindName;
+use co_disk::{
+    CameTo,
+    Closes,
+    FreesItself as _,
+    IsClosed,
+    KindName,
+};
 use co_docker::{
     Because,
     GaveBack,
@@ -74,7 +82,10 @@ use co_store::{
     store::Store,
 };
 use co_sys::LSOF;
-use jiff::SignedDuration;
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 use tempfile::TempDir;
 
 use crate::day::{
@@ -89,6 +100,27 @@ clones = []
 [[caches]]
 path = "cache"
 "#;
+
+/// The same, and without a press under any free space once nobody used it for a day.
+const BY_ITSELF: &str = r#"
+repos = []
+clones = []
+[[caches]]
+path = "cache"
+[by_itself]
+below_gb = 1000000
+kinds = ["caches"]
+unused = "24h"
+"#;
+
+/// A clock that runs so far ahead of the machine's.
+struct Ahead(SignedDuration);
+
+impl Clock for Ahead {
+    fn now(&self) -> Timestamp {
+        SystemClock.now() + self.0
+    }
+}
 
 /// The settings that let nothing go.
 const NOTHING: &str = "repos = []\nclones = []\n";
@@ -167,6 +199,15 @@ impl OwnersMachine for Held {
     }
 }
 
+/// No member may remove a file named `closed`.
+struct Closed;
+
+impl Closes for Closed {
+    fn closed(&self) -> Result<IsClosed, Refusal> {
+        Ok(Box::new(|path| path.ends_with("closed")))
+    }
+}
+
 /// A home whose cache holds one file, and the company's checkout beside it.
 struct Page {
     home: TempDir,
@@ -184,6 +225,20 @@ impl Page {
 
     /// The same beside a machine that stands so.
     fn beside(main: &str, tree: &str, docker: i32, power: Power) -> Page {
+        Page::at(main, tree, (docker, power), SystemClock)
+    }
+
+    /// A page that frees its disk by itself, by settings that origin's main holds as `main`, `later` after its files came.
+    fn itself(main: &str, later: SignedDuration) -> Page {
+        Page::at(main, BY_ITSELF, (0, Power::On), Ahead(later))
+    }
+
+    fn at(
+        main: &str,
+        tree: &str,
+        (docker, power): (i32, Power),
+        clock: impl Clock + Send + Sync + 'static,
+    ) -> Page {
         let home = tempfile::tempdir().expect("a folder");
         let company = home.path().join("company");
         fs::create_dir_all(home.path().join("cache")).expect("a cache");
@@ -215,12 +270,13 @@ impl Page {
                 go: Mutex::new(wait),
                 docker,
             }),
-            clock: Arc::new(SystemClock),
+            clock: Arc::new(clock),
             room: Arc::clone(&room),
             store: Arc::clone(store.reading()),
             log: home.path().join("runs"),
             screens: Arc::new(Listed(Build::at(company.join("build")))),
             docker: Some(Arc::new(Held(power))),
+            closes: Arc::new(Closed),
         });
         Page {
             home,
@@ -279,6 +335,83 @@ impl Page {
         assert!(refused.to_string().contains(why), "{refused}");
         assert!(self.has_package() && self.ask().facts.freeing.is_none());
     }
+}
+
+/// Two days.
+const LATER: SignedDuration = SignedDuration::from_hours(48);
+
+impl Page {
+    /// What a run that begins now without a press came to.
+    fn freed(&self) -> CameTo {
+        let began = self.looks.begin().expect("a run").expect("one begins");
+        assert_eq!(
+            self.looks.came_to(began).expect("an answer"),
+            CameTo::GoesOn
+        );
+        assert_eq!(self.looks.begin().expect("an answer"), None);
+        // The look, what is taken, and the look after it each ask who uses what.
+        for _ in 0..3 {
+            self.go.send(()).expect("a machine");
+        }
+        self.settled();
+        self.looks.came_to(began).expect("an answer")
+    }
+}
+
+/// Break: go by a press alone.
+#[test]
+fn what_nobody_used_for_a_day_goes_without_a_press() {
+    let page = Page::itself(BY_ITSELF, LATER);
+    assert_eq!(
+        page.looks.below().expect("the settings"),
+        Some(1_000_000_000_000_000)
+    );
+    let CameTo::Went(ran) = page.freed() else {
+        panic!("nothing went")
+    };
+    assert_eq!(
+        (ran.went[0].kind, ran.went[0].things),
+        (KindName::Caches, 1)
+    );
+    assert!(ran.ended.is_some() && !page.has_package());
+}
+
+/// Breaks: leave out the age, the closed paths, or what goes at a press alone.
+#[test]
+fn what_is_new_closed_or_the_owners_to_press_stays_without_a_press() {
+    let new = Page::itself(BY_ITSELF, SignedDuration::from_hours(1));
+    assert_eq!(new.freed(), CameTo::Nothing);
+    assert!(new.has_package());
+
+    let closed = Page::itself(BY_ITSELF, LATER);
+    fs::write(closed.home.path().join("cache/closed"), "").expect("a file");
+    assert_eq!(closed.freed(), CameTo::Nothing);
+    assert!(closed.has_package());
+
+    let pressed =
+        BY_ITSELF.replace("path = \"cache\"", "path = \"cache\"\nby_press = true");
+    let pressed = Page::itself(&pressed, LATER);
+    assert_eq!(pressed.freed(), CameTo::Nothing);
+    assert!(pressed.has_package());
+    assert_eq!(pressed.looked().kinds[1].things, 1);
+}
+
+/// Breaks: go by the working tree's word alone; or by a stop's time, as after a press.
+#[test]
+fn the_owners_stop_and_settings_of_the_tree_alone_begin_no_run() {
+    let page = Page::itself(BY_ITSELF, LATER);
+    page.stops("2026-12-18T09:00:00+00:00");
+    assert_eq!(page.looks.begin().expect("an answer"), None);
+
+    let page = Page::itself(CACHE, LATER);
+    let began = page.looks.begin().expect("a run").expect("one begins");
+    page.go.send(()).expect("a machine");
+    page.settled();
+    assert_eq!(
+        page.looks.came_to(began).expect("an answer"),
+        CameTo::Nothing
+    );
+    assert!(page.has_package());
 }
 
 /// Breaks: begin a look at every ask; clear the last look when the next begins.

@@ -333,6 +333,11 @@ const LINES: &[Line] = &[
         again: &[],
     },
     Line {
+        of: "disk-clean",
+        first: &[],
+        again: &[],
+    },
+    Line {
         of: "disk-space",
         first: &[],
         again: &[],

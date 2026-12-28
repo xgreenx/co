@@ -376,8 +376,9 @@ fn together(turns: &BTreeMap<String, Used>) -> Cost {
 }
 
 /// The duties that work on no task: what else they look at is the machine, the settings or a list of their own.
-const APART: [&str; 8] = [
+const APART: [&str; 9] = [
     "closed places",
+    "disk-clean",
     "disk-space",
     "github-calls",
     "lost-page-entries",

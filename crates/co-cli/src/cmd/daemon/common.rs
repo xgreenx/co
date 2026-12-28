@@ -3,6 +3,7 @@
 use std::sync::{
     Arc,
     Mutex,
+    OnceLock,
 };
 
 use co_core::{
@@ -44,6 +45,7 @@ use co_messages::{
     word::Words,
 };
 use co_page::{
+    disk::DiskLooks,
     seen::Seen,
     written::Written,
 };
@@ -122,6 +124,8 @@ pub struct Common<'d> {
     pub daemon: &'d Daemon,
     /// The messages.
     pub room: Arc<Room>,
+    /// The machine's disk, from its first use on.
+    pub disk: OnceLock<DiskLooks>,
     /// The store's one fold of the members and their plans.
     pub staff: Arc<KeptStaff>,
     /// What the routes read GitHub through.
@@ -373,6 +377,7 @@ impl<'d> Common<'d> {
             hearing: Arc::new(hearing),
             screens,
             begun: Arc::default(),
+            disk: OnceLock::new(),
             daemon,
         })
     }

@@ -71,6 +71,7 @@ use super::{
         Takes,
         Tended,
     },
+    removable::LockedPaths,
 };
 use crate::cmd::slack::{
     members::Members,
@@ -139,8 +140,13 @@ impl Common<'_> {
         }
     }
 
-    /// The machine's disk: one for the page's look and for the press that deletes, so that both go by the same look.
-    fn disk(&self) -> DiskLooks {
+    /// The machine's disk: one for the page's look, for the press that deletes and for a run without a press, so that no
+    /// two of them go on at once.
+    pub(crate) fn disk(&self) -> DiskLooks {
+        self.disk.get_or_init(|| self.looks()).clone()
+    }
+
+    fn looks(&self) -> DiskLooks {
         DiskLooks::of(DiskLooker {
             build: self.daemon.build.clone(),
             home: self.daemon.home.path().to_owned(),
@@ -155,6 +161,10 @@ impl Common<'_> {
                 .join(RunLog::FILE),
             screens: self.screens.clone(),
             docker: self.docker(),
+            closes: Arc::new(LockedPaths {
+                build: self.daemon.build.clone(),
+                home: self.daemon.home.path().to_owned(),
+            }),
         })
     }
 

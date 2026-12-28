@@ -41,6 +41,7 @@ use crate::{
         DiskRules,
     },
     run::ASIDE,
+    unpressed::Unpressed,
     users::{
         Users,
         UsersError,
@@ -60,6 +61,8 @@ pub struct Disk<'a> {
     pub home: &'a Path,
     /// What runs git.
     pub runner: &'a dyn CommandRunner,
+    /// What holds a thing back where no press asked for it; none for a press.
+    pub unpressed: Option<Unpressed<'a>>,
 }
 
 /// What a kind of things is.
@@ -155,20 +158,28 @@ impl Disk<'_> {
     pub fn look(&self, now: At, users: &Result<Users, UsersError>) -> io::Result<Look> {
         let clones = Clones::of(self.runner);
         let mut builds = Kind::new(KindName::Builds);
-        for folder in self.build_folders() {
-            self.sort(&mut builds, &folder, users, &clones);
+        if self.takes(KindName::Builds) {
+            for folder in self.build_folders() {
+                self.sort(&mut builds, &folder, users, &clones);
+            }
         }
         let mut caches = Kind::new(KindName::Caches);
-        for cache in &self.rules.caches {
-            let folder = self.home.join(&cache.path);
-            self.sort(&mut caches, &folder, users, &clones);
+        if self.takes(KindName::Caches) {
+            for cache in &self.rules.caches {
+                let folder = self.home.join(&cache.path);
+                self.sort(&mut caches, &folder, users, &clones);
+            }
         }
         let mut packages = Kind::new(KindName::Packages);
-        for folder in self.package_folders(&mut packages, &clones) {
-            self.sort(&mut packages, &folder, users, &clones);
+        if self.takes(KindName::Packages) {
+            for folder in self.package_folders(&mut packages, &clones) {
+                self.sort(&mut packages, &folder, users, &clones);
+            }
         }
         let mut images = Kind::new(KindName::Images);
-        self.images().sort(&mut images, users);
+        if self.takes(KindName::Images) {
+            self.images().sort(&mut images, users);
+        }
         let mut kinds = vec![builds, caches, packages, images];
         for kind in &mut kinds {
             kind.goes
@@ -180,6 +191,13 @@ impl Disk<'_> {
             free: self.home.free_space()?,
             kinds,
         })
+    }
+
+    /// Whether things of `kind` go at all.
+    fn takes(&self, kind: KindName) -> bool {
+        self.unpressed
+            .as_ref()
+            .is_none_or(|unpressed| unpressed.takes(kind))
     }
 
     /// Docker's images under the rules.
@@ -336,10 +354,19 @@ impl Disk<'_> {
             KindName::Builds | KindName::Caches | KindName::Images => folder,
             KindName::Packages => self.clone_around(folder).unwrap_or(folder),
         };
-        Ok(match goods {
-            Examined::Goes(_) => used(using).map_or(goods, Examined::Stays),
-            stays => stays,
-        })
+        let Examined::Goes(goods) = goods else {
+            return Ok(goods);
+        };
+        if let Some(why) = used(using) {
+            return Ok(Examined::Stays(why));
+        }
+        let kept = match &self.unpressed {
+            Some(unpressed) => {
+                unpressed.keeps(&goods.paths, self.clone_around(folder))?
+            }
+            None => None,
+        };
+        Ok(kept.map_or(Examined::Goes(goods), Examined::Stays))
     }
 
     fn build(&self, folder: &Path, clones: &Clones<'_>) -> io::Result<Examined> {
@@ -391,6 +418,9 @@ impl Disk<'_> {
                 "we don't know what it is, so it stays".to_owned(),
             ));
         };
+        if cache.by_press && self.unpressed.is_some() {
+            return Ok(Examined::Stays("it goes at a press alone".to_owned()));
+        }
         let Some(held) = Held::of(cache.locks.iter().map(|lock| self.home.join(lock)))?
         else {
             return Ok(Examined::Stays("a program fetches into it".to_owned()));
