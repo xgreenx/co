@@ -14,9 +14,11 @@ use rustc_ast::{
         TokenTree,
     },
 };
-use rustc_attr_ir::AttrArgs;
-use rustc_hir::{
+use rustc_attr_ir::{
+    AttrArgs,
     Attribute,
+};
+use rustc_hir::{
     HirId,
     def::DefKind,
     def_id::LocalDefId,
@@ -133,7 +135,7 @@ impl<'tcx> Shaped<'tcx> for TyCtxt<'tcx> {
     fn given(self, id: HirId) -> Vec<Given> {
         let attributes = self.hir_attrs(id).iter();
         let given = attributes.filter_map(|attribute| {
-            let Attribute::Unparsed(written) = attribute else {
+            let Attribute::DeriveHelper(written) = attribute else {
                 return None;
             };
             let word = written.path.segments.last()?.as_str().to_owned();

@@ -18,10 +18,10 @@ use rustc_ast::{
 };
 use rustc_attr_ir::{
     AttrArgs,
+    Attribute,
     lang_items::LangItem,
 };
 use rustc_hir::{
-    Attribute,
     HirId,
     PatKind,
     def::DefKind,
@@ -346,7 +346,7 @@ impl Stores for TyCtxt<'_> {
     fn serde(self, id: HirId) -> Serde {
         let mut told = Serde::default();
         for attribute in self.hir_attrs(id) {
-            if let Attribute::Unparsed(written) = attribute
+            if let Attribute::DeriveHelper(written) = attribute
                 && written
                     .path
                     .segments

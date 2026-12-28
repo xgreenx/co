@@ -138,13 +138,13 @@ fn main() -> ExitCode {
             words.extend(["--sysroot".to_owned(), root]);
         }
         if asks {
-            rustc_driver::run_compiler(&words, &mut Plain);
+            rustc_driver::compiler_entrypoint(&words, &mut Plain);
         } else {
             words.extend(["--cfg", "clippy"].map(str::to_owned));
             if env::var_os(REFUSES).is_some() {
                 words.extend(["-D", "warnings"].map(str::to_owned));
             }
-            rustc_driver::run_compiler(&words, &mut Clippy);
+            rustc_driver::compiler_entrypoint(&words, &mut Clippy);
         }
         ExitCode::SUCCESS
     })
