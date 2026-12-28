@@ -149,6 +149,7 @@ use co_core::{
     WATCHER,
     Whole as _,
     company::{
+        MAIN,
         PROGRAM_REPOSITORY,
         REPOSITORY,
         remote,
@@ -3956,6 +3957,7 @@ fn a_company_without_a_remote_serves_what_its_own_main_holds() {
         return alone.passes(&[test]).expect("its suite");
     }
     let checkout = Checkout::open();
+    checkout.git(&["switch", "-q", "-c", &MAIN]);
     fs::write(checkout.root.join("build/rust/lib.rs"), "local").expect("the file");
     checkout.git(&["commit", "-qam", "local"]);
 

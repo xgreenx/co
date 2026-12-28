@@ -30,6 +30,7 @@ use co_github::{
     GitReads as _,
     PinState,
 };
+use co_store::origin::NAMED;
 use tempfile::TempDir;
 
 /// The suite runs this again as a program of such a company, whose checkout has an `origin` that leads nowhere and another
@@ -82,15 +83,24 @@ fn main_is_the_branch_of_origin_that_the_settings_name() -> Result<(), Box<dyn E
     origin.run(&["commit", "-q", "--allow-empty", "-m", "first"]);
     let words = [&origin, &clone].map(|place| place.display().to_string());
     origin.run(&["clone", "-q", &words[0], &words[1]]);
-    origin.run(&["commit", "-q", "--allow-empty", "-m", "second"]);
-    let merged = origin.head();
-    origin.run(&["switch", "-q", "-c", "main"]);
-    origin.run(&["commit", "-q", "--allow-empty", "-m", "aside"]);
-    let aside = origin.head();
+    let merges = |subject: &str| {
+        origin.run(&["commit", "-q", "--allow-empty", "-m", subject]);
+        origin.head()
+    };
+    let second = merges("second");
 
     let git = Git::new("git");
-    assert_eq!(git.pin_state(&clone, &merged.parse()?)?, PinState::Merged);
-    assert_eq!(MainHead::of(&Env::current(), &clone).newest()?, merged);
+    assert_eq!(git.pin_state(&clone, &second.parse()?)?, PinState::Merged);
+    let third = merges("third");
+    let address = format!("https://github.com/{REPOSITORY}.git");
+    clone.run(&["remote", "set-url", "origin", &address]);
+    let mut env = Env::current();
+    env.0.insert(NAMED.into(), origin.clone().into());
+    assert_eq!(MainHead::of(&env, &clone).newest()?, third);
+
+    clone.run(&["remote", "set-url", "origin", &words[0]]);
+    origin.run(&["switch", "-q", "-c", "main"]);
+    let aside = merges("aside");
     clone.run(&["fetch", "-q", "origin", "main"]);
     assert_eq!(git.pin_state(&clone, &aside.parse()?)?, PinState::Unmerged);
     assert_eq!(REPOSITORY.parse::<Repo>()?.settled_branch(), Some(TRUNK));

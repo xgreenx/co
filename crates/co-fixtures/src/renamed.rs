@@ -135,23 +135,21 @@ impl Renamed {
         folder.init(TRUNK);
         folder.commit_all("the company");
         folder.holds_origins(TRUNK, "HEAD");
+        // The suite, and a version by its own sample, belong to a company whose main branch has the usual name.
+        let usual = format!("refs/remotes/origin/{USUAL_MAIN}");
+        folder.run(&["update-ref", &usual, "HEAD"]);
         company.at("bin/co").copy_of(program)?;
         Ok(company)
     }
 
     /// Has a copy of `program` serve the company, as `co update` leaves a version: under a name of its own, with its
     /// settings beside it, and `bin/co-current` a link to it. Its settings are the sample of its own version where that
-    /// lies beside it, `<program>.toml`, as a version reads only the keys it knows; else the company's. That sample's main
-    /// branch is `main`, so origin has one at the same commit.
+    /// lies beside it, `<program>.toml`, as a version reads only the keys it knows; else the company's.
     pub fn serves(&self, program: &Path) -> io::Result<()> {
         self.at("bin/co-serving").copy_of(program)?;
         let own = program.with_extension("toml");
         let settings = match fs::read_to_string(&own) {
-            Ok(sample) => {
-                let main = format!("refs/remotes/origin/{USUAL_MAIN}");
-                self.at(".").run(&["update-ref", &main, "HEAD"]);
-                sample.replacen("sample = true\n", "", 1)
-            }
+            Ok(sample) => sample.replacen("sample = true\n", "", 1),
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 fs::read_to_string(self.at("bin/co.toml"))?
             }

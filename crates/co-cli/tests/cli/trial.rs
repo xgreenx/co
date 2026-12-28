@@ -183,7 +183,9 @@ fn a_company_without_a_remote_tries_a_version() {
     let tried = Tried::open();
     tried.company.leaves_github().expect("its settings");
     let checkout = tried.company.at(".");
-    checkout.run(&["update-ref", "-d", "refs/remotes/origin/trunk"]);
+    for main in ["trunk", "main"] {
+        checkout.run(&["update-ref", "-d", &format!("refs/remotes/origin/{main}")]);
+    }
     let ran = Process::new(tried.company.at("bin/co"))
         .args(["update", "try", "co"])
         .current_dir(tried.company.at("bin"))

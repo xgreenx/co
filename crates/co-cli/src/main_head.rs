@@ -25,7 +25,10 @@ use co_core::{
     System,
     WATCHER,
     Whole as _,
-    company::main_ref,
+    company::{
+        MAIN,
+        main_ref,
+    },
 };
 use co_github::{
     Git,
@@ -164,7 +167,7 @@ impl<'m> MainHead<'m> {
     pub fn newest(&self) -> Result<String, Refusal> {
         let head = GitIn::of(self.main, &self.env).fetched();
         head.map(String::from)
-            .map_err(|e| Refusal::new(format!("cannot fetch origin main: {e}")))
+            .map_err(|e| Refusal::new(format!("cannot fetch origin {MAIN}: {e}")))
     }
 }
 
