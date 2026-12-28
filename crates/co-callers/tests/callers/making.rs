@@ -182,7 +182,7 @@ impl Version {
     }
 
     /// The clippy and the program, each built in its folder.
-    fn made(&self) -> Outcome<Result<(Vec<u8>, Vec<u8>), MakeError>> {
+    fn made(&self) -> Outcome<Result<[Vec<u8>; 2], MakeError>> {
         let told = Command::new("rustc")
             .args(["--print", "sysroot"])
             .output()?;
@@ -205,7 +205,7 @@ impl Version {
         };
         Ok(making(&program)
             .program(&packed)
-            .map(|built| (packed, built)))
+            .map(|built| [packed, built]))
     }
 }
 
@@ -214,7 +214,7 @@ fn a_version_is_built_and_its_build_script_reaches_nothing_beside_it() -> Outcom
     let version = Version::of(TRIES_ALL, BEFORE_NOTHING, Compiler::SERVES.version())?;
     let record = version.kept.path().join("record.toml");
     fs::write(&record, "ours")?;
-    let (packed, program) = version.made()??;
+    let [packed, program] = version.made()??;
     assert!(program.windows(packed.len()).any(|bytes| bytes == packed));
     assert_eq!(fs::read_to_string(record)?, "ours");
     assert!(!version.kept.path().join("co").exists());
