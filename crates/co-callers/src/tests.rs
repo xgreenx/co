@@ -706,6 +706,8 @@ impl Piece {
 /// What a test may run.
 struct Ways<'l> {
     links: &'l Links,
+    /// What each piece uses, by a trait too: a tree of each would make the way of every test several times as long.
+    uses: Vec<Vec<u32>>,
     /// What stands for each item of a trait.
     stand: HashMap<u32, Vec<u32>>,
     /// What stands for the items of other repositories' traits, by a type that each needs: they call it, as a `drop`.
@@ -718,13 +720,23 @@ struct Way<'s> {
     mark: u32,
     /// The last test that met each piece.
     seen: &'s mut [u32],
-    /// What is met and not looked at.
+    /// What is met and not looked at, each piece once.
     open: Vec<u32>,
     /// What waits for a type.
     waits: HashMap<u32, Vec<u32>>,
 }
 
 impl Way<'_> {
+    /// Meets `number`, unless it did.
+    fn meet(&mut self, number: u32) {
+        if let Some(seen) = self.seen.get_mut(number as usize)
+            && *seen != self.mark
+        {
+            *seen = self.mark;
+            self.open.push(number);
+        }
+    }
+
     /// Meets `stands`, code for a trait's item, where all types that it needs are met; else it waits for one of them.
     fn offer(&mut self, stands: u32, links: &Links) {
         let needs = links
@@ -733,15 +745,20 @@ impl Way<'_> {
         let mut needs = needs.into_iter().flat_map(|stands_for| &stands_for.needs);
         match needs.find(|on| self.seen.get(**on as usize) != Some(&self.mark)) {
             Some(on) => self.waits.entry(*on).or_default().push(stands),
-            None => self.open.push(stands),
+            None => self.meet(stands),
         }
     }
 }
 
 impl<'l> Ways<'l> {
     fn of(links: &'l Links) -> Ways<'l> {
+        let uses = links.pieces.iter().map(|piece| {
+            let all = piece.uses.iter().chain(&piece.by_trait);
+            all.copied().collect()
+        });
         let mut ways = Ways {
             links,
+            uses: uses.collect(),
             stand: HashMap::new(),
             outside: HashMap::new(),
         };
@@ -769,15 +786,12 @@ impl<'l> Ways<'l> {
             // No piece is met yet by a test of the number 0.
             mark: test + 1,
             seen,
-            open: vec![test],
+            open: Vec::new(),
             waits: HashMap::new(),
         };
+        way.meet(test);
         let mut all = Digest::default();
         while let Some(number) = way.open.pop() {
-            match way.seen.get_mut(number as usize) {
-                Some(seen) if *seen != way.mark => *seen = way.mark,
-                _ => continue,
-            }
             let own = digests.get(number as usize).copied();
             all = all.with(own.unwrap_or_default());
             let waited = way.waits.remove(&number).into_iter().flatten();
@@ -788,7 +802,9 @@ impl<'l> Ways<'l> {
             let Some(piece) = self.links.piece(number) else {
                 continue;
             };
-            way.open.extend(piece.uses.iter().chain(&piece.by_trait));
+            for used in self.uses.get(number as usize).into_iter().flatten() {
+                way.meet(*used);
+            }
             let standing = piece.by_trait.iter().filter_map(|of| self.stand.get(of));
             for stands in standing.flatten() {
                 way.offer(*stands, self.links);
