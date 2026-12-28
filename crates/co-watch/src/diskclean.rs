@@ -1,5 +1,5 @@
 //! The disk clean-up duty: under a mark of the settings it frees the disk without a press, and tells the manager what
-//! went.
+//! went, and the team leads too where that was not enough.
 
 use std::{
     io,
@@ -9,16 +9,20 @@ use std::{
 
 use co_core::{
     At,
+    Build,
+    ConfigError,
     MANAGER,
     Refusal,
 };
 use co_disk::{
     CameTo,
     FreesItself,
+    Gone,
     KindName,
     Ran,
 };
 use co_messages::messages::record::Wake;
+use co_run::Lanes;
 use co_sys::Bytes;
 use jiff::{
     SignedDuration,
@@ -48,6 +52,18 @@ pub struct DiskClean<D> {
     pub disk: D,
     /// What frees it.
     pub frees: Arc<dyn FreesItself>,
+    /// The settings, which say how much has to be free for a run of the queue.
+    pub build: Build,
+}
+
+/// How far under the mark the disk was after a run, from the first that is told to the last.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Short {
+    /// Under the mark at which a run begins.
+    Mark,
+    /// Under what a run of the queue needs too, so that none starts.
+    Queue,
 }
 
 /// What the duty keeps between passes.
@@ -62,6 +78,9 @@ pub struct DiskCleanTold {
     /// Why the last run stopped, where it did.
     #[serde(default)]
     pub failed: Option<String>,
+    /// What was told of a disk that is short after a run, until it was above the mark.
+    #[serde(default)]
+    pub short: Option<Short>,
 }
 
 /// Why a pass failed.
@@ -73,6 +92,9 @@ pub enum CleanError {
     /// The settings or the runs' log did not read.
     #[error(transparent)]
     Refused(#[from] Refusal),
+    /// The settings of the queue did not read.
+    #[error(transparent)]
+    Lanes(#[from] ConfigError),
 }
 
 impl<D: Disk> Duty for DiskClean<D> {
@@ -87,34 +109,46 @@ impl<D: Disk> Duty for DiskClean<D> {
         told: &mut DiskCleanTold,
         now: Timestamp,
     ) -> Result<Vec<Tell>, CleanError> {
-        if let Some(began) = told.began {
-            return Ok(self.ended(told, began)?.into_iter().collect());
+        let below = self.frees.below()?;
+        let free = self.disk.free()?;
+        let below = below.filter(|below| free < *below);
+        if below.is_none() {
+            told.short = None;
         }
+        if let Some(began) = told.began {
+            return self.ended(told, began, (free, below));
+        }
+        // It fills up further between two runs too.
+        let tells = match told.short {
+            Some(_) => self.short(told, (free, below))?,
+            None => Vec::new(),
+        };
         let rests = |last: At| now.duration_since(last.into()) < REST;
         if told.last.is_some_and(rests) {
-            return Ok(Vec::new());
+            return Ok(tells);
         }
-        if let Some(below) = self.frees.below()?
-            && self.disk.free()? < below
-        {
+        if below.is_some() {
             told.began = self.frees.begin()?;
             told.last = told.began.or(told.last);
         }
-        Ok(Vec::new())
+        Ok(tells)
     }
 }
 
 impl<D: Disk> DiskClean<D> {
-    /// What the manager hears of the run that began at `began`; none while it goes on, and for one that found nothing.
+    /// What is told of the run that began at `began`, on a disk as [`DiskClean::short`] takes it: nothing while it goes on,
+    /// and for one that found nothing where room is left.
     fn ended(
         &self,
         told: &mut DiskCleanTold,
         began: At,
-    ) -> Result<Option<Tell>, CleanError> {
+        disk: (u64, Option<u64>),
+    ) -> Result<Vec<Tell>, CleanError> {
         let came_to = self.frees.came_to(began)?;
         if came_to == CameTo::GoesOn {
-            return Ok(None);
+            return Ok(Vec::new());
         }
+        let short = self.short(told, disk)?;
         told.began = None;
         let before = told.failed.take();
         let text = match came_to {
@@ -127,25 +161,68 @@ impl<D: Disk> DiskClean<D> {
                 })
             }
         };
-        Ok(text.map(|text| Tell::notice(MANAGER, text, Wake::Ride)))
+        let went = text.map(|text| Tell::notice(MANAGER, text, Wake::Ride));
+        Ok(went.into_iter().chain(short).collect())
+    }
+
+    /// What the manager and the team leads hear of a disk with `free` bytes free, which is under the mark `below` after a
+    /// run; nothing where they heard as much since it was above.
+    fn short(
+        &self,
+        told: &mut DiskCleanTold,
+        (free, below): (u64, Option<u64>),
+    ) -> Result<Vec<Tell>, CleanError> {
+        let Some(below) = below else {
+            return Ok(Vec::new());
+        };
+        let lanes = Lanes::if_there(&self.build)?;
+        let needs = lanes.and_then(|lanes| lanes.programs_need_gb());
+        let needs = needs.filter(|needs| free / Bytes::GB < *needs);
+        let now = match needs {
+            Some(_) => Short::Queue,
+            None => Short::Mark,
+        };
+        if told.short >= Some(now) {
+            return Ok(Vec::new());
+        }
+        told.short = Some(now);
+        let left = match self.frees.by_press().as_deref() {
+            None => "What the button on the page could free is not known: the last look at the disk failed.".to_owned(),
+            Some([]) => "The button on the page would free nothing either.".to_owned(),
+            Some(left) => format!(
+                "Only the button on the page frees the rest, {}: {}.",
+                Bytes(left.iter().map(|gone| gone.bytes).sum()),
+                DiskClean::<D>::kinds(left)
+            ),
+        };
+        let stops = needs.map_or_else(String::new, |needs| {
+            format!(" No run starts under {}.", Bytes(needs * Bytes::GB))
+        });
+        let text = format!(
+            "**The disk stays short of room after co cleaned it by itself:** {} are free, and {} should be.{stops} {left}",
+            Bytes(free),
+            Bytes(below)
+        );
+        Ok(Tell::leads(&text).into())
+    }
+
+    /// `gone` in words, kind by kind.
+    fn kinds(gone: &[Gone]) -> String {
+        let kinds = gone.iter().map(|gone| {
+            let kind = match gone.kind {
+                KindName::Builds => "build folders",
+                KindName::Caches => "caches",
+                KindName::Packages => "folders of installed packages",
+                KindName::Images => "Docker images",
+            };
+            format!("{} {kind} ({})", gone.things, Bytes(gone.bytes))
+        });
+        kinds.collect::<Vec<_>>().join(", ")
     }
 
     /// The line on what went in `ran`.
     fn freed(ran: &Ran) -> String {
         let bytes = ran.went.iter().map(|gone| gone.bytes).sum();
-        let kinds: Vec<String> = ran
-            .went
-            .iter()
-            .map(|gone| {
-                let kind = match gone.kind {
-                    KindName::Builds => "build folders",
-                    KindName::Caches => "caches",
-                    KindName::Packages => "folders of installed packages",
-                    KindName::Images => "Docker images",
-                };
-                format!("{} {kind} ({})", gone.things, Bytes(gone.bytes))
-            })
-            .collect();
         let end = match ran.free_after {
             Some(free) => format!("{} are free now.", Bytes(free)),
             None => "The run was cut off before its end.".to_owned(),
@@ -154,7 +231,7 @@ impl<D: Disk> DiskClean<D> {
             "**co freed {} of the disk by itself, which had {} left:** {}. {end}",
             Bytes(bytes),
             Bytes(ran.free_before),
-            kinds.join(", ")
+            DiskClean::<D>::kinds(&ran.went)
         )
     }
 }

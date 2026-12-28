@@ -177,6 +177,28 @@ impl Stretch {
         }
     }
 
+    /// What of the whole daemon's cost belongs to none of its parts.
+    fn unnamed(&self) -> Cost {
+        let named = self.parts.values().fold(Cost::default(), |mut all, part| {
+            all += *part;
+            all
+        });
+        let Cost {
+            own_us,
+            children_us,
+            read,
+            programs,
+            ..
+        } = self.whole;
+        Cost {
+            turns: 0,
+            own_us: own_us.saturating_sub(named.own_us),
+            children_us: children_us.saturating_sub(named.children_us),
+            read: read.saturating_sub(named.read),
+            programs: programs.saturating_sub(named.programs),
+        }
+    }
+
     /// The commands that ran in it.
     pub fn runs(&self) -> usize {
         let ran = self.commands.values().chain(self.refused.values());

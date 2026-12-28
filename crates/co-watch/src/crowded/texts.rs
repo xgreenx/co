@@ -103,9 +103,16 @@ pub(crate) struct Nearest<'l> {
 }
 
 impl Nearest<'_> {
-    /// How the member `asker` puts their change into it.
+    /// How the member `asker` puts their change into it: into a draft at once, as nobody reads it yet.
     pub(crate) fn joins(&self, asker: &str) -> String {
         let link = &self.into.pr;
+        if self.into.draft {
+            return format!(
+                "Yours goes into the draft {self}. Do it now: `co pr join {link}`, from the folder of your branch, puts your \
+                 commits onto its branch and tells its author. A draft takes in a change of any feature and size, so nobody is \
+                 asked first"
+            );
+        }
         let other = self.author.filter(|author| *author != asker);
         let ask = other.map_or_else(String::new, |author| {
             format!(

@@ -20,6 +20,7 @@ impl Starting<'_> {
             room: Arc::clone(room),
             settings: daemon.settings.clone(),
             github: daemon.github(),
+            yes: daemon.yes(),
             known: daemon.known.clone(),
             unread: false,
         };
