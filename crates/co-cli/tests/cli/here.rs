@@ -23,14 +23,12 @@ type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 /// The commits of a main branch, whose compiler is another than ours, so that each build ends once its files lie there.
 struct Main {
     history: TempDir,
-    folder: TempDir,
 }
 
 impl Main {
     fn new() -> Outcome<Main> {
         let main = Main {
             history: tempfile::tempdir()?,
-            folder: tempfile::tempdir()?,
         };
         main.history.path().init("main");
         Ok(main)
@@ -55,11 +53,12 @@ impl Main {
         serves: Option<&str>,
         packed: &'static [u8],
     ) -> Outcome<&'static str> {
-        let folder = self.folder.path().join(commit.as_str());
+        let folder = tempfile::tempdir()?;
+        let folder = folder.path();
         let here = Here {
             history: self.history.path(),
-            folder: &folder,
-            toolchain: self.folder.path(),
+            folder,
+            toolchain: folder,
             carried: Carried {
                 packed,
                 ..Carried::OURS
