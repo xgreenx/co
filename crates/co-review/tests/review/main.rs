@@ -42,6 +42,7 @@ mod link;
 mod linted;
 mod member_now;
 mod merge;
+mod merge_local;
 mod merges;
 mod new;
 mod news;

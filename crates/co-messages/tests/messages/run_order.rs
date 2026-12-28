@@ -107,6 +107,7 @@ impl Origin {
                 protocol: "file",
                 login: FetchLogin::Nobody,
             },
+            forks: Arc::default(),
         }
     }
 }
@@ -120,6 +121,7 @@ fn nowhere() -> Mirrors {
             protocol: "file",
             login: FetchLogin::Nobody,
         },
+        forks: Arc::default(),
     }
 }
 

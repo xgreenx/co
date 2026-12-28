@@ -6,6 +6,8 @@ use std::{
     fmt,
 };
 
+use co_core::Repo;
+
 use crate::{
     github::pull_request::OpenPull,
     mains::MainRow,
@@ -169,10 +171,8 @@ pub struct Few {
 
 impl Few {
     /// For the repository `repo`, by its row of `rows`.
-    pub fn of(rows: &[MainRow], repo: &str) -> Few {
-        let row = rows
-            .iter()
-            .find(|row| row.repo.as_str().eq_ignore_ascii_case(repo));
+    pub fn of(rows: &[MainRow], repo: &Repo) -> Few {
+        let row = rows.iter().find(|row| row.repo == *repo);
         Few {
             base: row.map_or_else(|| "main".to_owned(), |row| row.branch.clone()),
             most: row.map_or(MainRow::most_ready(), |row| row.most_ready),

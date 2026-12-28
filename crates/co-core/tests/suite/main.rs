@@ -31,6 +31,7 @@ mod refusal;
 mod replace;
 mod ruling;
 mod sessions;
+mod solidity;
 mod subject;
 mod text;
 mod there;

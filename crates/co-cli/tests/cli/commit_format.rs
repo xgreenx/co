@@ -152,6 +152,50 @@ fn changes_that_are_not_staged_stay_so() {
     assert!(clone.case.journal().ends_with(" with settings\n"));
 }
 
+/// Breaks: leave the edition to `rustfmt.toml`, and `cargo fmt` lays the file out in another way; go by the manifest
+/// nearest to the folder of the commit; read the workspace's edition for a crate that names its own, or none for one that
+/// takes the workspace's; or leave the copies of what is staged in part without the manifests.
+#[test]
+fn a_file_is_formatted_by_the_edition_of_its_crate() {
+    let clone = Clone::open("format = \"nightly-2026-08-10\"");
+    clone.writes("rustfmt.toml", "edition = \"2024\"\n");
+    clone.writes(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"*\"]\n[workspace.package]\nedition = \"2021\"\n",
+    );
+    for (folder, package) in [
+        ("own", "edition = \"2018\""),
+        ("shared", "edition.workspace = true"),
+        ("bare", ""),
+    ] {
+        fs::create_dir_all(clone.folder.join(folder).join("src")).expect("a folder");
+        let manifest = format!("[package]\nname = \"{folder}\"\n{package}\n");
+        clone.writes(&format!("{folder}/Cargo.toml"), &manifest);
+        clone.writes(&format!("{folder}/src/lib.rs"), "one  line\n");
+    }
+    clone.writes("b.rs", "b  file\n");
+    clone.folder.run(&["add", "."]);
+
+    clone.commits(&[]);
+
+    let told = |edition: &str| {
+        format!(
+            "rustfmt +nightly-2026-08-10 -l --config skip_children=true{edition} with settings\n"
+        )
+    };
+    let each = ["", " --edition 2015", " --edition 2018", " --edition 2021"].map(told);
+    assert_eq!(clone.case.journal(), each.concat());
+
+    clone.writes("own/src/lib.rs", "one  line\ntwo\nthree\nfour\n");
+    clone.folder.run(&["add", "."]);
+    clone.writes("own/src/lib.rs", "one  line\ntwo\nthree\nfour  words\n");
+    clone.commits(&[]);
+    assert_eq!(
+        clone.case.journal(),
+        each.concat() + &told(" --edition 2018")
+    );
+}
+
 /// Breaks: read the last commit's own files as none of the amended one; end at the file that does not read, and the commit
 /// is not made or the other file keeps its two spaces; format for `--no-verify` or a repository without the setting.
 #[test]

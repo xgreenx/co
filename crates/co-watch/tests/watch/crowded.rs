@@ -1637,6 +1637,7 @@ fn a_place_is_kept_for_as_long_as_its_draft_is_tested() {
         public: false,
         part: None,
         in_turn: None,
+        picked: None,
         github: None,
     };
     let add = |crowding: &Crowding, commit: &str, at: &str| {
@@ -3565,7 +3566,7 @@ fn a_repository_s_row_says_how_many_may_be_ready() {
             most,
             most_drafts,
             most_points,
-        } = Few::of(&rows, repo);
+        } = Few::of(&rows, &repo.parse().expect("a repository"));
         (base, most, most_drafts, most_points)
     };
     assert_eq!(few("Acme/shop"), ("trunk".to_owned(), 9, 2, 13));

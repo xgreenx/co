@@ -37,6 +37,7 @@ pub use look::{
 pub use rules::{
     Cache,
     DiskRules,
+    KeepError,
 };
 pub use run::Run;
 pub use unpressed::{

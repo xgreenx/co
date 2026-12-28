@@ -8,6 +8,7 @@ use std::{
     },
     os::unix::fs::PermissionsExt as _,
     path::Path,
+    sync::Arc,
 };
 
 use co_core::PullRequestRef;
@@ -160,6 +161,7 @@ fn a_head_that_only_takes_the_base_brings_nothing_of_its_own() {
             protocol: "file",
             login: FetchLogin::Nobody,
         },
+        forks: Arc::default(),
     };
     let cases = [
         ("the pressed commit", &pressed, "open", SITE, false),
@@ -363,6 +365,7 @@ fn a_request_takes_a_merge_back_where_it_leaves_what_git_would() {
             protocol: "file",
             login: FetchLogin::Nobody,
         },
+        forks: Arc::default(),
     };
     let request: PullRequestRef = "https://github.com/acme/site/pull/12"
         .parse()
@@ -548,6 +551,7 @@ fn the_landings_are_the_base_s_own_commits_with_their_requests() {
             protocol: "file",
             login: FetchLogin::Nobody,
         },
+        forks: Arc::default(),
     };
     let mirror = mirrors.of(&repo("acme/site"));
     mirror
@@ -586,6 +590,7 @@ fn a_fetch_has_the_user_s_home_only_where_that_signs_in() {
                 protocol: "ext",
                 login,
             },
+            forks: Arc::default(),
         };
         let mirror = mirrors.of(&repo("acme/site"));
         mirror

@@ -279,14 +279,15 @@ impl Company<'_> {
         (named, path): (Option<String>, String),
     ) -> Vec<(String, String)> {
         let repos = task.repos.iter().filter(|repo| {
-            let name = repo.rsplit('/').next().unwrap_or(repo);
             named
                 .as_ref()
-                .is_none_or(|named| name.eq_ignore_ascii_case(named))
+                .is_none_or(|named| repo.name().eq_ignore_ascii_case(named))
         });
         let (rules, path) = (&self.config.routing.paths, path.as_str());
         let ruled = repos.flat_map(|repo| {
-            let own = rules.iter().filter(move |rule| rule.matches(repo, path));
+            let own = rules
+                .iter()
+                .filter(move |rule| rule.matches(repo.as_str(), path));
             own.map(move |rule| (rule.importance.clone(), format!("{repo}: {path}")))
         });
         ruled.collect()

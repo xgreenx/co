@@ -2484,29 +2484,29 @@ fn a_merge_is_recorded_in_each_task_whose_row_went_into_the_pr_and_told_once() {
     }
 }
 
-/// Break: record only merges and closes, and PR 9, open again on GitHub, stays settled in its task.
+/// Breaks: record only merges and closes, and PR 9, open again on GitHub, stays settled in its task; ask only whether an
+/// end is recorded, and PR 9, merged after it was opened again unseen, stays closed.
 #[test]
-fn a_reopened_pr_is_recorded_open_in_its_task() {
-    let github = FakeGitHub {
-        settled: [(URL.to_owned(), settlement(PrState::Open))].into(),
-        ..merged().answering_at_start()
-    };
-    let closed = |folder: &TaskFolder, task: &Task| {
-        let settled = PrSettled {
-            url: pull(URL).into(),
-            state: PrState::Closed,
+fn what_became_of_a_closed_pr_is_recorded_in_its_task() {
+    for state in [PrState::Open, PrState::Merged] {
+        let github = FakeGitHub {
+            settled: [(URL.to_owned(), settlement(state))].into(),
+            ..merged().answering_at_start()
         };
-        folder
-            .append(&task.id, &session(WATCHER), settled.into(), None)
-            .expect("a close");
-    };
-    let watched = Watched::with(github, false, closed);
+        let closed = |folder: &TaskFolder, task: &Task| {
+            let settled = PrSettled {
+                url: pull(URL).into(),
+                state: PrState::Closed,
+            };
+            folder
+                .append(&task.id, &session(WATCHER), settled.into(), None)
+                .expect("a close");
+        };
+        let watched = Watched::with(github, false, closed);
 
-    watched.event(Kind::PullRequest, Some(9));
-    assert_eq!(
-        watched.recorded(),
-        (watched.task, URL.to_owned(), PrState::Open)
-    );
+        watched.event(Kind::PullRequest, Some(9));
+        assert_eq!(watched.recorded(), (watched.task, URL.to_owned(), state));
+    }
 }
 
 #[test]
@@ -3935,6 +3935,31 @@ fn passed_ci_is_told_to_an_author_with_something_to_do() {
         }
         assert_eq!(watched.next(), watched.reviewed());
     }
+}
+
+/// Break: name the first lead whoever wrote the request, and a lead is told to send the merge line to itself.
+#[test]
+fn the_merge_line_of_a_lead_s_own_request_goes_to_the_next_lead() {
+    let watched = Watched::with(passed_ci(false), false, |folder, task| {
+        let vice = Assigned {
+            role: "team-lead".to_owned(),
+            member: "local_vice-lead".to_owned(),
+            name: "dry-vice-lead".to_owned(),
+            repo: None,
+            reviews: String::new(),
+        };
+        folder
+            .append(&task.id, &session("local_manager"), vice.into(), None)
+            .expect("a second lead");
+        folder.link_as(LEAD.0, &task.id, URL);
+        for by in [PEER, ("local_vice-lead", "team-lead")] {
+            folder.decided(&task.id, by, Decision::Approve);
+        }
+    });
+    watched.event(Kind::CheckSuite, Some(9));
+    let (_, text, wake) = watched.completed();
+    let text = text.replace("send dry-team-lead", "send dry-vice-lead");
+    assert_eq!(watched.next(), (LEAD.0.to_owned(), text, wake));
 }
 
 /// A request that a person outside the company opened is theirs to merge, and a bot's is ours. Breaks: name the merge

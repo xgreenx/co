@@ -587,16 +587,21 @@ impl Desk {
     }
 
     /// The same desk where a change of a file that `glob` matches needs an approve of the security auditor.
-    pub(crate) fn audited(mut self, glob: &str) -> Outcome<Desk> {
+    pub(crate) fn audited(self, glob: &str) -> Outcome<Desk> {
+        self.read_by(SECURITY_AUDITOR, glob)
+    }
+
+    /// The same desk where a change of a file of `glob` needs the approve of `role`.
+    pub(crate) fn read_by(mut self, role: &str, glob: &str) -> Outcome<Desk> {
         let routing = &mut self.config.routing;
-        let auditor = vec![SECURITY_AUDITOR.to_owned()];
+        let importance = format!("read by {role}");
         routing
             .importance
-            .insert("audited".to_owned(), vec![auditor]);
+            .insert(importance.clone(), vec![vec![role.to_owned()]]);
         routing.paths.push(PathRule {
             repo: "*".to_owned(),
             globs: Globs::new(vec![glob.to_owned()])?,
-            importance: "audited".to_owned(),
+            importance,
         });
         Ok(self)
     }

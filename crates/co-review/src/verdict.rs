@@ -330,7 +330,8 @@ pub struct SinceBase {
 impl Since<'_> {
     /// The head of the reviewer's own last typed verdict and the change from it to `head`, as `clone`'s
     /// git objects give them; refused where the clone lacks a commit, that head is no ancestor of `head`,
-    /// the base does not hold the one that verdict was given on, or the read passes the cap [`Task::since_refusal`] counts.
+    /// the base does not hold the one that verdict was given on or took in what that head holds, or the read passes the cap
+    /// [`Task::since_refusal`] counts.
     pub fn measure(
         &self,
         task: &Task,
@@ -534,9 +535,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 );
             }
             Subject::Release(_) | Subject::Push(_)
-                if subject.repo().is_some_and(|repo| {
-                    !task.repos.iter().any(|r| r == repo.as_str())
-                }) =>
+                if subject
+                    .repo()
+                    .is_some_and(|repo| !task.repos.contains(repo)) =>
             {
                 let repo = subject.repo().map(ToString::to_string).unwrap_or_default();
                 return Err(
@@ -919,8 +920,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }
         let name = task.names.get(member).map_or("", String::as_str);
         let rows = tasks.plan(&task.id)?.open_rows();
-        let (rows, paths_only) =
-            task.author_rows(&rows, push.repo.as_str(), &push.branch);
+        let (rows, paths_only) = task.author_rows(&rows, &push.repo, &push.branch);
         // Rows of several first owners leave the push's author open, which the gate refuses until a row names its
         // branch.
         let names: Vec<&str> = task.names.values().map(String::as_str).collect();

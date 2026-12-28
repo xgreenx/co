@@ -16,6 +16,7 @@ use co_core::{
     PrSettled,
     PrState,
     PrTagged,
+    Repo,
     ReposAdded,
     ScopePlaces,
     Sha,
@@ -46,6 +47,7 @@ use co_fixtures::{
         URL,
         commit_id,
         pull,
+        repositories,
         subject,
     },
 };
@@ -757,7 +759,8 @@ fn a_pull_request_stays_a_draft_until_its_author_answered() -> Outcome {
     let why = why.ok_or("a request of no task is held back")?;
     assert!(why.starts_with("no open task links https://"), "{why}");
 
-    let asked_in = |key: &str, repo: &str| case.desk.co(key).asked_in(Some(repo));
+    let asked_in =
+        |key: &str, repo: &str| case.desk.co(key).asked_in(repositories(&[repo]).first());
     let one = |id: &str| Some(AskedTask::One(id.to_owned()));
     assert_eq!(asked_in("developer", REPO)?, one(&case.desk.task));
     assert_eq!(asked_in("developer", "acme/elsewhere")?, None);
@@ -775,8 +778,9 @@ fn a_pull_request_stays_a_draft_until_its_author_answered() -> Outcome {
 fn the_task_of_a_new_pull_request_is_that_of_the_row_its_author_took() -> Outcome {
     let case = Case::open("told")?;
     let second = case.desk.fresh(&[])?;
-    let asked = |repo: Option<&str>| case.desk.co("developer").asked_in(repo);
-    assert_eq!(asked(Some(REPO))?, Some(AskedTask::OneOf));
+    let here = &repositories(&[REPO])[0];
+    let asked = |repo: Option<&Repo>| case.desk.co("developer").asked_in(repo);
+    assert_eq!(asked(Some(here))?, Some(AskedTask::OneOf));
     assert_eq!(AskedTask::OneOf.to_string(), "<task>");
     let plan = |state: &str| {
         let row = format!(
@@ -789,10 +793,10 @@ fn the_task_of_a_new_pull_request_is_that_of_the_row_its_author_took() -> Outcom
     };
     plan("open")?;
     let one = Some(AskedTask::One(second.clone()));
-    assert_eq!(asked(Some(REPO))?, one);
+    assert_eq!(asked(Some(here))?, one);
     assert_eq!(asked(None)?, one);
     plan("done")?;
-    assert_eq!(asked(Some(REPO))?, Some(AskedTask::OneOf));
+    assert_eq!(asked(Some(here))?, Some(AskedTask::OneOf));
 
     plan("open")?;
     let more = ReposAdded {
@@ -809,7 +813,7 @@ fn the_task_of_a_new_pull_request_is_that_of_the_row_its_author_took() -> Outcom
         said: TakeSaid::default(),
     };
     case.desk.write_to(&second, "developer", elsewhere)?;
-    assert_eq!(asked(Some(REPO))?, Some(AskedTask::OneOf));
+    assert_eq!(asked(Some(here))?, Some(AskedTask::OneOf));
     Ok(())
 }
 

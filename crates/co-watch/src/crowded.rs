@@ -831,7 +831,7 @@ impl<G: GitHub> Crowd<G> {
             let says = self.lead_says(asking, because);
             return Ok(says.err().map(|why| why.to_string()));
         }
-        let few = Few::of(&MainRow::all(&self.build)?, repo.as_str());
+        let few = Few::of(&MainRow::all(&self.build)?, repo);
         let own = open.iter().find(|one| Some(&one.pr) == ask.own.as_ref());
         let in_line = self.line.piece(repo, &ask.branch);
         Ok(self.staff.read(|index, roster| {

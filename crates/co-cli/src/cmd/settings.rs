@@ -5,6 +5,7 @@ pub mod check;
 mod checkout;
 mod commands;
 mod expected;
+mod extras;
 pub mod follow;
 pub mod head;
 pub mod kept;
@@ -135,12 +136,14 @@ use crate::{
         },
         lock::Gaps,
         msg::Print,
+        settings::extras::Extras,
         update::version::Trials,
     },
 };
 
 /// `co settings`: reads every setting, and prints those the services read at their start, one name a line, as
-/// `co update` asks for them.
+/// `co update` asks for them. Standard error then says of each part that a company may add whether it is found, and how
+/// to add it.
 #[derive(Debug, Args)]
 pub struct SettingsArgs {
     #[command(subcommand)]
@@ -175,8 +178,8 @@ enum Alone {
         #[arg(long, conflicts_with = "hooks")]
         lock: bool,
     },
-    /// Set up a Rust repository for co: lay the workflow that makes its index of who calls whom, and say what it has of the
-    /// checks, the traces and the questions; it ends with 3 where something is missing.
+    /// Say what a Rust repository has of the checks, the traces and the questions; it changes no file, and ends with 3 where
+    /// something is missing.
     Project {
         /// A clone of the repository; without it the one it is run in.
         #[arg(default_value = ".")]
@@ -418,6 +421,8 @@ impl Command for SettingsArgs {
             |e: &dyn Error| Refusal::new(format!("co settings: build/company.toml: {e}"));
         let approvals = Config::load(&build).map_err(|e| refused(&e))?.approvals;
         SecretValue::none_in(claude_env(), &approvals).map_err(|e| refused(&e))?;
+        // Beside the names, which `co update` reads.
+        write!(io::stderr(), "{}", Extras::of(ctx, &build, &main)).ok();
         Ok(ExitCode::SUCCESS)
     }
 }

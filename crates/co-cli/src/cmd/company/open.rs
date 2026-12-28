@@ -22,6 +22,7 @@ use co_core::{
     company::{
         REPOSITORY,
         main_ref,
+        places,
     },
 };
 use co_github::GitReads as _;
@@ -53,8 +54,8 @@ const MAINS: [&str; 3] = [ORIGIN_HEAD, ORIGIN_MAIN, LOCAL_MAIN];
 
 /// Open the branch of the working folder as a change of a task, under a number, `C-0001`. Its reviewers read the commit it
 /// stands at, and give their verdicts by that number: `co verdict <task> C-0001 approve --sha <commit>`. After more commits,
-/// open it again: it keeps its number, and is read at the new commit. It ends by the merge or the close of the pull request
-/// that shows it alone: `co` does not see a merge by git.
+/// open it again: it keeps its number, and is read at the new commit. It ends by `co change merge`, or by the merge or the
+/// close of the pull request that shows it: `co` does not see a merge by git.
 #[derive(Debug, Args)]
 pub struct OpenArgs {
     /// The task.
@@ -164,7 +165,7 @@ impl crate::Company<'_> {
         let files = clone.files(&base, &head)?;
         let sha = |commit: String| commit.parse::<Sha>().map_err(Refusal::of);
         Ok(Branch {
-            files: files.lines().map(str::to_owned).collect(),
+            files,
             repo,
             name,
             base: sha(base)?,
@@ -172,15 +173,19 @@ impl crate::Company<'_> {
         })
     }
 
-    /// The repository of `folder` and the names of its main branch there: the company's own as its settings have it, any
-    /// other as its `origin` does.
-    fn repository_in(&self, folder: &Path) -> Result<(Repo, Vec<&'static str>), Refusal> {
+    /// The repository of `folder` and the names of its main branch there: the company's own and each of this computer as
+    /// the settings have it, any other as its `origin` does.
+    fn repository_in(&self, folder: &Path) -> Result<(Repo, Vec<String>), Refusal> {
         let here = GitDir::of(folder).ok_or_else(|| {
             Refusal::new(format!("{} is no checkout of git.", folder.display()))
         })?;
+        let home = self.home()?;
+        if let Some(own) = places().iter().find(|one| one.holds(&here, home)) {
+            return Ok((own.repo.clone(), vec![own.main_ref()]));
+        }
         let company = GitDir::of(&self.main_checkout()?);
         if company.is_some_and(|company| here.same_repository(&company)) {
-            return Ok((REPOSITORY.parse()?, vec![main_ref()]));
+            return Ok((REPOSITORY.parse()?, vec![main_ref().to_owned()]));
         }
         let repo = here.origin().ok_or_else(|| {
             Refusal::new(
@@ -188,6 +193,6 @@ impl crate::Company<'_> {
                  of one of the task's repositories.",
             )
         })?;
-        Ok((repo, MAINS.to_vec()))
+        Ok((repo, MAINS.map(str::to_owned).to_vec()))
     }
 }

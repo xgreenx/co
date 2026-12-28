@@ -174,20 +174,17 @@ impl Projects {
     /// files looked for from `build`.
     pub fn older<'r>(
         &self,
-        repos: impl IntoIterator<Item = &'r str>,
+        repos: impl IntoIterator<Item = &'r Repo>,
         build: &Build,
     ) -> Result<Vec<Older>, ConfigError> {
-        let repos: Vec<Repo> = repos
-            .into_iter()
-            .filter_map(|repo| repo.parse().ok())
-            .collect();
+        let repos: Vec<&Repo> = repos.into_iter().collect();
         let checkout = build.checkout();
         let mut older = Vec::new();
         for (name, project) in &self.0 {
             let Some(earlier) = &project.earlier else {
                 continue;
             };
-            let holds = |repo: &Repo| project.repositories.holds(repo.as_str());
+            let holds = |repo: &&Repo| project.repositories.holds(repo.as_str());
             if !repos.iter().any(holds) {
                 continue;
             }

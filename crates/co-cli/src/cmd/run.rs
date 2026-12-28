@@ -128,6 +128,7 @@ use jiff::{
     Timestamp,
 };
 
+use self::affected::Choice;
 use crate::{
     Checked,
     Command as CliCommand,
@@ -135,6 +136,7 @@ use crate::{
     Context,
 };
 
+mod affected;
 pub mod hand;
 pub mod order;
 pub mod start;
@@ -213,6 +215,10 @@ pub struct AddArgs {
     /// branch, on files that GitHub does not show yet.
     #[arg(long, conflicts_with = "mac")]
     public: bool,
+    /// Why every test runs, in one line: else `cargo test --workspace` keeps to those that what differs from main in the
+    /// folder can affect, and starts nothing where there are none.
+    #[arg(long, value_name = "WHY")]
+    all: Option<String>,
     /// The command, after `--`: its program and words, read by no shell.
     #[arg(last = true, required = true)]
     command: Vec<String>,
@@ -487,8 +493,13 @@ impl<'c, 'e> Queue<'c, 'e> {
             Refusal::new("the thread that asks GitHub for its jobs panicked")
         })?;
         let jobs = came.as_ref().map_err(Refusal::clone)?;
-        let command = &what.command;
-        let said = Asked { ci, repo, command }.said(jobs, &self.company.github()?);
+        let asked = Asked {
+            ci,
+            repo,
+            command: &what.command,
+            runs: &self.runs,
+        };
+        let said = asked.said(jobs, &self.company.github()?);
         said.map(Some).map_err(Refusal::of)
     }
 
@@ -726,12 +737,14 @@ enum Added {
     Queued(String),
     /// GitHub's jobs answered it, so nothing waits.
     Answered(Answer),
+    /// Its change affects no test, so there is nothing to run; in words.
+    Nothing(String),
 }
 
 impl fmt::Display for Added {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Added::Queued(said) => f.write_str(said),
+            Added::Queued(said) | Added::Nothing(said) => f.write_str(said),
             Added::Answered(answer) => {
                 writeln!(
                     f,
@@ -798,6 +811,7 @@ impl AddArgs {
             let words = command.join(" ");
             let beside = AddArgs {
                 command,
+                all: None,
                 ..asked.clone()
             };
             // The run that was asked for waits already, so what stops this one is said and stops nothing.
@@ -863,6 +877,13 @@ impl AddArgs {
             why => self.server.or(why),
         };
         let lane = files.lane(&self.command);
+        let (all, company) = (self.all.as_deref(), &queue.company);
+        let (picked, tests) = match Choice::of(&self.command, &files, all, company)? {
+            Choice::Unasked => (None, String::new()),
+            Choice::All(said) => (None, said),
+            Choice::Some(picked, said) => (Some(picked), said),
+            Choice::Nothing(said) => return Ok((files.repo, Added::Nothing(said))),
+        };
         let mut what = What {
             owner: queue.company.caller(queue.company.reader()?)?,
             task: self.task,
@@ -885,6 +906,7 @@ impl AddArgs {
                 .filter(|front| front.alone)
                 .and_then(|front| front.part),
             in_turn: None,
+            picked,
         };
         // Its answer takes the longest, so all else goes on beside it. What fails here is told where the answer is read.
         if let Some((repo, _)) = Queue::answers(&what, lanes)
@@ -967,7 +989,11 @@ impl AddArgs {
                     _ => None,
                 };
                 wait.map(|why| lanes.leaves_to_ci(&what, &why))
-                    .transpose()?;
+                    .transpose()
+                    .map_err(|refusal| match tests.trim_end() {
+                        "" => refusal,
+                        tests => refusal.and(Refusal::new(tests)),
+                    })?;
                 Told(said).to_string()
             }
         };
@@ -1006,7 +1032,7 @@ impl AddArgs {
         let id = queue.start(what)?;
         let log = queue.runs.log(id);
         let said = format!(
-            "{github}{untold}{shared}{here}run {id} waits in the {lane} lane for {}, {keep}; its output: {}\n",
+            "{tests}{github}{untold}{shared}{here}run {id} waits in the {lane} lane for {}, {keep}; its output: {}\n",
             starts.display(),
             log.display()
         );
@@ -1128,7 +1154,7 @@ impl fmt::Display for Listed<'_> {
         if let Some(commit) = &what.commit {
             write!(f, " at {}", commit.as_str().short_sha())?;
         }
-        write!(f, ": {}", what.command.join(" "))?;
+        write!(f, ": {}", what.said())?;
         if !matches!(
             self.seen.state,
             State::Waiting | State::AtLock | State::Running | State::Ended(End::Passed)
@@ -1263,6 +1289,7 @@ impl HoldArgs {
             part: self.span.or(longest),
             github: None,
             in_turn: None,
+            picked: None,
         })?;
         Ok(format!(
             "hold {id} starts once what runs now has ended; `co run out {id} --because …` ends it\n"

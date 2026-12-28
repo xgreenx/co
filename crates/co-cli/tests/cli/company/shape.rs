@@ -308,6 +308,7 @@ impl Station {
                     protocol: "file",
                     login: FetchLogin::Nobody,
                 },
+                forks: Arc::default(),
             })),
             jobs: self.jobs(),
             main: self.desk.case.folder.suite().root().to_owned(),

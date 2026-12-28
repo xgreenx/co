@@ -397,7 +397,11 @@ impl Clone {
     }
 
     /// The step to `head` as a reviewer of the PR's first head reads it, the base's tip at `tip`.
-    fn step(&self, head: &str, tip: &str) -> Outcome<(Option<String>, String, String)> {
+    fn step(
+        &self,
+        head: &str,
+        tip: &str,
+    ) -> Outcome<(Option<String>, Vec<String>, String)> {
         let read = SinceRead {
             role: &"developer".into(),
             since: &commit_id(&self.head),
@@ -410,7 +414,7 @@ impl Clone {
     }
 
     /// The whole difference between the reviewer's head and `head`, as `step` gives it.
-    fn unmerged(&self, head: &str) -> Outcome<(Option<String>, String, String)> {
+    fn unmerged(&self, head: &str) -> Outcome<(Option<String>, Vec<String>, String)> {
         let checkout = self.checkout();
         let diff = checkout.tree_diff(&self.head, head)?;
         Ok((
@@ -429,7 +433,7 @@ fn a_step_leaves_out_what_a_merge_of_the_base_brought() -> Outcome {
     c.merge(&tip, "d.txt", "on the base\n")?;
     let head = c.later()?;
     let (merged, files, diff) = c.step(&head, &tip)?;
-    assert_eq!((merged, files.as_str()), (Some(tip), "a.txt\n"));
+    assert_eq!((merged, files), (Some(tip), vec!["a.txt".to_owned()]));
     assert!(
         diff.contains("+three\n") && !diff.contains("on the base"),
         "{diff}"
@@ -444,7 +448,7 @@ fn a_step_shows_a_line_the_merge_commit_added() -> Outcome {
     let tip = c.trunk("d.txt", "on the base\n")?;
     let head = c.merge(&tip, "d.txt", "on the base\nslipped in\n")?;
     let (_, files, diff) = c.step(&head, &tip)?;
-    assert_eq!(files, "d.txt\n");
+    assert_eq!(files, ["d.txt"]);
     assert!(
         diff.contains("+slipped in\n") && !diff.contains("+on the base"),
         "{diff}"
@@ -510,7 +514,7 @@ fn a_merge_git_cannot_make_leaves_the_step_whole() -> Outcome {
         since: &commit_id(&read),
         head: &commit_id(&head),
         base_sha: &commit_id(&tip),
-        read_on: Some(&commit_id(&c.base)),
+        read_on: Some(&commit_id(&fork)),
     };
     assert_eq!(c.checkout().measure(&since)?.step.merged, Some(tip));
     let blob = path.run(&["rev-parse", &format!("{fork}:e.txt")]);
@@ -682,6 +686,53 @@ fn a_read_since_a_verdict_on_another_base_is_refused() -> Outcome {
         Err(SinceError::OtherBase { .. })
     ));
     assert!(matches!(since(None), Err(SinceError::OtherBase { .. })));
+    Ok(())
+}
+
+/// The base took in the commit that was read. Break: read on from there, and the reader sees none of the change.
+#[test]
+fn a_read_since_a_head_that_the_base_took_in_is_refused() -> Outcome {
+    let c = Clone::new()?;
+    let (base, first) = (commit_id(&c.base), commit_id(&c.head));
+    let read = SinceRead {
+        role: &"developer".into(),
+        since: &first,
+        head: &commit_id(&c.later()?),
+        base_sha: &first,
+        read_on: Some(&base),
+    };
+    let refused = c.checkout().measure(&read);
+    assert!(
+        matches!(refused, Err(SinceError::MovedBase { .. })),
+        "{refused:?}"
+    );
+    Ok(())
+}
+
+/// Breaks: list the files as the clone's settings, its `.gitmodules` or `git replace` have them; or quote a name.
+#[test]
+fn each_file_of_a_change_is_listed_by_its_name() -> Outcome {
+    let c = Clone::new()?;
+    let path = c.path();
+    path.put(
+        ".gitmodules",
+        "[submodule \"lib\"]\n\tpath = lib\n\turl = ../lib\n\tignore = all\n",
+    )?;
+    path.put("a\"b.txt", "quoted\n")?;
+    path.run(&["add", ".gitmodules", "a\"b.txt"]);
+    let lib = |commit: &str| {
+        let entry = format!("160000,{commit},lib");
+        path.run(&["update-index", "--add", "--cacheinfo", &entry]);
+        path.run(&["commit", "-q", "-m", "lib"]);
+        path.run(&["rev-parse", "HEAD"]).trim().to_owned()
+    };
+    let first = lib(&c.base);
+    let second = lib(&c.head);
+    let files = |from: &str, to: &str| c.checkout().files(from, to);
+    assert_eq!(files(&c.head, &first)?, [".gitmodules", "a\"b.txt", "lib"]);
+    assert_eq!(files(&first, &second)?, ["lib"]);
+    path.run(&["replace", &second, &first]);
+    assert_eq!(files(&first, &second)?, ["lib"]);
     Ok(())
 }
 

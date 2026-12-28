@@ -17,6 +17,7 @@ use co_core::{
     Body,
     Build,
     CODE_OWNER,
+    Cell as _,
     Chatted,
     CompanyRoles,
     Config,
@@ -53,6 +54,7 @@ use co_core::{
     TaskId,
     Titled,
     Unassigned,
+    WATCHER,
     company::OWNER,
 };
 use co_github::{
@@ -162,6 +164,9 @@ use crate::{
         Wanted,
     },
 };
+
+/// The name of the row that a task opened outside every session begins with.
+const FIRST_ROW: &str = "First";
 
 /// Who merges what `[gate.merge]` leaves to the company, in one task.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1294,7 +1299,11 @@ impl Company<'_> {
                 member: id.clone(),
                 name: name.clone(),
                 row: row.id().to_owned(),
-                repos: row.repos_in(&now.repos),
+                repos: row
+                    .repos_in(&now.repos)
+                    .iter()
+                    .map(Repo::to_string)
+                    .collect(),
                 word: None,
                 said: TakeSaid {
                     alone: said.alone.take(),
@@ -1375,7 +1384,18 @@ impl Company<'_> {
             .tasks
             .iter()
             .any(|task| task.open() && self.role(task, &staff) == Some(MANAGER));
-        if !empty && !manages {
+        // The first task may stand without a manager: the first session that opens another one manages both, unless the
+        // staff has a manager already.
+        let managers = |task: &Task| task.members.values().any(|role| role == MANAGER);
+        let standing = staff
+            .members()
+            .iter()
+            .any(|member| member.role == MANAGER && member.session != self.session.id);
+        let unmanaged = listing.broken.is_empty()
+            && !listing.tasks.iter().any(|task| managers(task))
+            && !standing
+            && self.session.id != WATCHER;
+        if !empty && !manages && !unmanaged {
             return Err(Refusal::new(format!(
                 "only the {} opens a task: this session manages no open task.",
                 called(MANAGER)
@@ -1408,13 +1428,36 @@ impl Company<'_> {
                 .into());
             }
         }
+        if unmanaged {
+            for task in listing.tasks.iter().filter(|task| task.open()) {
+                let manager = Assigned {
+                    role: MANAGER.to_owned(),
+                    member: self.session.id.clone(),
+                    name: MANAGER.to_owned(),
+                    repo: None,
+                    reviews: String::new(),
+                };
+                self.append(write, &task.id, manager.into(), None)?;
+            }
+        }
         let build = self.build;
         let created = Created {
             title: title.to_owned(),
-            repos: names,
+            repos: names.iter().map(Repo::to_string).collect(),
             differs: differs.map(str::to_owned),
         };
         let task = write.create(created, &goal.whole, self.writer(), build)?;
+        // Nobody manages it who could write its plan, and a member joins a task by a row.
+        if self.session.id == WATCHER {
+            let label = format!("{FIRST_ROW}: {}", goal.sentence).cell();
+            let owner = format!("free ({DEVELOPER})");
+            let row = |held: &str| -> Result<String, CompanyError> {
+                let cells = [("owner", owner.as_str()), ("state", "open")];
+                Ok(Plan::from(held).with_new_row(&label, &cells, &[("points", "1")]))
+            };
+            let plan = HandFile::Plan;
+            write.replace(&task.id, plan.file(), row, plan.name())?;
+        }
         // In the write that opens it: a task without it would never be told of in its thread.
         if let Some(chatted) = chatted {
             self.append(write, &task.id, chatted.clone().into(), None)?;
@@ -1498,7 +1541,7 @@ impl Company<'_> {
                 return Err(Refusal::new(format!("session name {name:?}: {}", Session::NAME_FORM)).into());
             }
             let repo = repo
-                .map(|repo| repo.parse::<Repo>().map(String::from))
+                .map(|repo| repo.parse::<Repo>())
                 .transpose()
                 .map_err(Refusal::from)?;
             if role == CODE_OWNER && repo.is_none() {
@@ -1524,7 +1567,7 @@ impl Company<'_> {
                 role: role.to_owned(),
                 member: member.to_owned(),
                 name: name.to_owned(),
-                repo,
+                repo: repo.map(String::from),
                 reviews: bound,
             };
             self.append(write, task_id.as_str(), assigned.into(), None)
@@ -1629,7 +1672,7 @@ impl Company<'_> {
             let held: Vec<&str> = names
                 .iter()
                 .filter(|name| task.repos.contains(name))
-                .map(String::as_str)
+                .map(Repo::as_str)
                 .collect();
             if !held.is_empty() {
                 return Err(Refusal::new(format!(
@@ -1643,7 +1686,7 @@ impl Company<'_> {
                 write,
                 task_id,
                 ReposAdded {
-                    repos: names.clone(),
+                    repos: names.iter().map(Repo::to_string).collect(),
                 }
                 .into(),
                 None,
@@ -1844,7 +1887,7 @@ impl Company<'_> {
             let missing: Vec<&str> = names
                 .iter()
                 .filter(|name| !task.repos.contains(name))
-                .map(String::as_str)
+                .map(Repo::as_str)
                 .collect();
             if !missing.is_empty() {
                 return Err(Refusal::new(format!(
@@ -1862,7 +1905,7 @@ impl Company<'_> {
             }
             let linked: Vec<String> = task
                 .unsettled_prs()
-                .filter(|pr| names.iter().any(|name| name == pr.repo.as_str()))
+                .filter(|pr| names.contains(&pr.repo))
                 .map(PullRequestRef::to_string)
                 .collect();
             if !linked.is_empty() {
@@ -1872,7 +1915,7 @@ impl Company<'_> {
                 ))
                 .into());
             }
-            self.append(write, task_id, ReposRemoved { repos: names.clone() }.into(), None)
+            self.append(write, task_id, ReposRemoved { repos: names.iter().map(Repo::to_string).collect() }.into(), None)
         })
     }
 
@@ -1985,10 +2028,10 @@ impl Company<'_> {
 
 /// `repos` lowercase, as the company keeps them (GitHub matches names without case); a name that is not `owner/name`,
 /// or one named twice, is refused.
-fn named_repos(repos: &[String]) -> Result<Vec<String>, Refusal> {
-    let mut names: Vec<String> = Vec::with_capacity(repos.len());
+fn named_repos(repos: &[String]) -> Result<Vec<Repo>, Refusal> {
+    let mut names: Vec<Repo> = Vec::with_capacity(repos.len());
     for repo in repos {
-        let name = String::from(repo.parse::<Repo>().map_err(Refusal::from)?);
+        let name: Repo = repo.parse().map_err(Refusal::from)?;
         if names.contains(&name) {
             return Err(Refusal::new(format!("{name} is named twice")));
         }

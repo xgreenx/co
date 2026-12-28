@@ -75,6 +75,7 @@ use co_store::{
     roster::{
         Roster,
         Session,
+        StartedPrograms,
     },
     store::Store,
 };
@@ -244,7 +245,8 @@ impl Desk {
             Some(_) => Session::from_env(env, None)?,
             None => {
                 let user = Company::user_home()?;
-                Session::of_process(&user)?
+                let state = user.state_dir(&StoreId::of(&tasks)?);
+                Session::of_process(&user, Some(StartedPrograms::of(&state)))?
             }
         };
         let session = session.id.parse::<CompanySession>()?;

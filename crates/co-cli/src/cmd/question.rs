@@ -354,8 +354,7 @@ impl<'p> Asked<'p> {
     /// Where the older answers of `task`'s projects stand.
     fn older(task: &TaskId, company: &Company<'_>) -> Result<Vec<Older>, Refusal> {
         let task = company.reader()?.load(task.as_str())?;
-        let repos = task.repos.iter().map(String::as_str);
-        Ok(Projects::of(company.build())?.older(repos, company.build())?)
+        Ok(Projects::of(company.build())?.older(&task.repos, company.build())?)
     }
 }
 

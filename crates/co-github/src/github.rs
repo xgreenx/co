@@ -29,7 +29,7 @@ pub mod merging;
 pub mod mirror;
 pub mod object;
 pub mod pause;
-mod process;
+pub(crate) mod process;
 pub mod pull_request;
 mod rate;
 pub mod reader;

@@ -391,7 +391,7 @@ impl RunEnds {
             self.tried(seen),
             self.runs.log(entry.id).display()
         );
-        let command = entry.what.command.join(" ");
+        let command = entry.what.said();
         Some(match command.split_once('\n') {
             _ if command.is_empty() => {
                 format!("{ended}.** It was your hold of the queue.")

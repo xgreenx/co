@@ -351,7 +351,17 @@ pub(super) const ASKS: &[Asks] = &[
     asks("developer", "prs --json", &["prs.read"])
         .given(r#"{"prs":["https://github.com/ada/company/pull/100"]}"#),
     asks("developer", "pr take", &["calls.take"]),
+    asks(
+        "developer",
+        "start developer -- /usr/bin/true",
+        &["staff.start"],
+    ),
     asks("developer", "change take", &["calls.take"]),
+    asks(
+        "developer",
+        "change merge C-0001",
+        &["queue.open", "change.merge"],
+    ),
     asks(
         "developer",
         "pr propose $PR --none busy",

@@ -519,11 +519,7 @@ impl Company<'_> {
             };
         }
         for (task, own) in &mut mine {
-            own.retain(|row| {
-                task.works_in(row)
-                    .iter()
-                    .any(|one| one.eq_ignore_ascii_case(repo.as_str()))
-            });
+            own.retain(|row| task.works_in(row).contains(repo));
         }
         mine.retain(|(_, own)| !own.is_empty());
         if mine.first().is_some_and(|(task, _)| links(task)) {

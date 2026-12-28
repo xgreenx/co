@@ -20,6 +20,7 @@ pub mod idlelints;
 pub mod installed;
 mod lacking;
 pub mod live;
+pub mod localmerge;
 pub mod locked;
 pub mod managers;
 pub mod moving;
@@ -41,6 +42,7 @@ pub mod serves;
 pub mod sessions;
 pub mod spent;
 pub mod staffed;
+pub mod starts;
 pub mod states;
 pub mod taking;
 pub mod together;
@@ -117,6 +119,7 @@ use co_github::{
     Carry,
     Copies,
     Counts,
+    Forks,
     Gh,
     KeptCarry,
     Known,
@@ -165,6 +168,7 @@ use co_store::{
         Logs,
         Spawn,
     },
+    roster::StartedPrograms,
     settings::Settings,
     store::{
         ReadStore,
@@ -354,8 +358,8 @@ impl CliCommand for DaemonArgs {
             && ctx.company.env().0.contains_key(OsStr::new(CLAUDE_CHILD))
         {
             return Err(Refusal::new(
-                "co daemon: launchd starts the company's daemon, no session. For a trial, name a copy of the store: \
-                 `co daemon --tasks <folder>`",
+                "co daemon: launchd or a terminal of your own starts the company's daemon, no session. For a trial, name a \
+                 copy of the store: `co daemon --tasks <folder>`",
             ));
         }
         let unwound = Unwound::hold()
@@ -619,6 +623,8 @@ pub struct Daemon {
     known: Known,
     /// Reads what a request adds, from the copies that commits are compared in.
     linter: Linter,
+    /// Where two commits part, as any of its copies told it.
+    forks: Arc<Forks>,
     /// Which earlier verdicts count at a head, for each of its parts that only tells of them.
     carry: Arc<KeptCarry>,
     /// What tells how far the rows are, for each of its parts that asks who is at work; empty until the daemon reads them.
@@ -727,9 +733,11 @@ impl Daemon {
         let reader = FreeFunctionsArgs::reader()
             .map_err(|e| Refusal::new(format!("co daemon: this binary's path: {e}")))?;
         let state = home.state_dir(&id);
+        let forks = Arc::<Forks>::default();
         let copies = Copies::of(Mirrors {
             folder: StateCopies::of(state.clone()).at(CopyUse::Compares),
             source: serves.source(build.fetches_as()),
+            forks: Arc::clone(&forks),
         });
         let copies = Arc::new(copies.holding(PATCHES));
         let known =
@@ -756,6 +764,7 @@ impl Daemon {
             .looking(parts.second_look.clone());
         Ok(Daemon {
             known,
+            forks,
             linter: Linter {
                 copies,
                 reader,
@@ -1121,6 +1130,7 @@ impl Daemon {
             records: SessionRecords(self.home.claude_sessions()),
             wakes: Wakes::of(&self.home),
             launchers: Launchers::of(&self.home),
+            started: StartedPrograms::of(&self.home.state_dir(&self.id)),
             settings: self.settings.clone(),
             stamps: Arc::clone(&self.stamps),
         }
@@ -1209,6 +1219,7 @@ impl Daemon {
         Mirrors {
             folder: self.copies().at(used),
             source: self.serves.source(self.build.fetches_as()),
+            forks: Arc::clone(&self.forks),
         }
     }
 

@@ -39,6 +39,7 @@ use std::{
     },
     slice,
     sync::{
+        Arc,
         LazyLock,
         mpsc::{
             self,
@@ -222,6 +223,9 @@ use crate::{
     ran::short_home,
 };
 
+mod merged;
+mod started;
+
 /// The test that runs as a daemon child or a sender child, by the variable set below.
 const RESTART: &str = "daemon::a_daemon_restarts_over_its_log_and_a_second_start_while_it_runs_touches_nothing";
 /// The test whose children ask a question and take its delivery, each through the daemon then running.
@@ -281,6 +285,8 @@ const ASK: &str = "CO_DAEMON_TEST_ASK";
 const ASKED: &str = "co-daemon-test: asked ";
 /// The line a daemon child prints once its socket is bound.
 const SERVING: &str = "co-daemon-test: serving";
+/// What the program itself says as a daemon that is bound, with its socket behind it.
+const SERVES: &str = "co daemon: serving on ";
 /// The line a sender child prints before the daemon's answer to its send.
 const SENT: &str = "co-daemon-test: sent ";
 /// The staff: the sender, the member it sends to, and the manager who switches the ask gate.
@@ -525,7 +531,7 @@ impl Serving {
         let (said, output) = mpsc::channel();
         thread::spawn(move || {
             let mut lines = BufReader::new(stdout).lines().map_while(Result::ok);
-            if lines.any(|line| line == SERVING) {
+            if lines.any(|line| line == SERVING || line.contains(SERVES)) {
                 // The receiver is gone only once the test panicked on its deadline.
                 let _ = said.send(());
                 lines.for_each(drop);
@@ -1133,6 +1139,17 @@ fn a_daemon_s_start_takes_no_folder_into_its_copies() {
             "{used:?}"
         );
     }
+}
+
+/// Where two commits part is asked of git once for all copies. Break: give each use a record of its own.
+#[test]
+fn a_daemon_s_copies_share_where_commits_part() {
+    let lab = Lab::open();
+    let daemon = lab.daemon();
+    let [one, other] =
+        [CopyUse::Compares, CopyUse::Callers].map(|used| daemon.mirrors(used).forks);
+
+    assert!(Arc::ptr_eq(&one, &other));
 }
 
 /// `co tell --file` through a real daemon. Breaks: have the command store the file, or the daemon keep the command's own.

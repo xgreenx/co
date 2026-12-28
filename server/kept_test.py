@@ -13,6 +13,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "host"))
@@ -168,6 +169,12 @@ class Store(unittest.TestCase):
         self.hand_in("long first", short, taken=3, found=1)
         self.assertEqual(self.call({"of": self.key("long first")})[1], short)
         self.assertEqual(len(list((self.place / "store").glob("*.disk"))), 2)
+
+    def test_the_folder_of_the_largest_build_is_kept(self):
+        """Break: let go of what 4.7 GB of a build take, the folder with the most to save."""
+        takes = SimpleNamespace(st_blocks=47 * 10**8 // 512)
+        with mock.patch.object(folders.os, "fstat", return_value=takes), mock.patch.object(folders, "copy", lambda _, to: to.write_bytes(b"x")):
+            self.assertEqual(self.folders.take(self.key("one"), folders.State("image", "head", 1, {}), 0, None), "kept, 4.7 GB")
 
     def test_a_folder_past_the_quota_leaves_the_one_before(self):
         """Break: take any size."""

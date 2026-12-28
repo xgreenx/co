@@ -15,6 +15,7 @@ use co_core::{
     ConfigError,
     PullRequestRef,
     Refusal,
+    Repo,
     Sha,
     ShapeAsked,
     ShapeSettled,
@@ -464,16 +465,16 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let holding = ledger.holding(task, &projects, &moment);
         let own: Option<RowName> = row.id().parse().ok();
         let take = task.take_of(row);
-        let changes = |repo: &str| match looked.pr() {
-            Some(pr) => pr.repo.as_str() == repo,
-            None => take.is_some_and(|take| take.repos.iter().any(|one| one == repo)),
+        let changes = |repo: &Repo| match looked.pr() {
+            Some(pr) => pr.repo == *repo,
+            None => take.is_some_and(|take| take.repos.contains(repo)),
         };
         let near = holding.own.iter().chain(&holding.wider).filter(|held| {
             match held.reach.level() {
                 Level::Task { rows, .. } => {
                     own.as_ref().is_some_and(|own| rows.contains(own))
                 }
-                Level::Repository(repo) => changes(repo.as_str()),
+                Level::Repository(repo) => changes(repo),
                 Level::Project(_) | Level::Company => false,
             }
         });

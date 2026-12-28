@@ -411,7 +411,7 @@ impl fmt::Display for BeforeCode<'_> {
         let mut groups: Vec<Vec<String>> = Vec::new();
         for group in repos
             .iter()
-            .flat_map(|repo| self.routing.review_groups(repo, &self.row.paths()))
+            .flat_map(|repo| self.routing.review_groups(repo.as_str(), &self.row.paths()))
         {
             if !groups.contains(&group) {
                 groups.push(group);

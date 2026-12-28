@@ -18,6 +18,7 @@ use co_core::{
     Paused,
     Refusal,
     Refuses,
+    Repo,
     Resumed,
     RowCancelled,
     RowMoved,
@@ -633,7 +634,7 @@ impl Changes<'_> {
                 member: member_id,
                 name: shown,
                 row: row_id,
-                repos: found.unwrap_or_default(),
+                repos: found.iter().flatten().map(Repo::to_string).collect(),
                 word: Some(said.id),
                 said: TakeSaid::default(),
             };

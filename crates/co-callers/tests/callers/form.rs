@@ -1,0 +1,130 @@
+//! The form of an index's file.
+
+use co_callers::Index;
+
+/// An index with each of its fields, but the tests, which have a file and a number of their own.
+const WRITTEN: &str = r#"
+{
+    "commit":"1111111111111111111111111111111111111111",
+    "items":[
+        {
+            "name":"lamp::on",
+            "at":{"file":"src/lamp.rs","line":3},
+            "first":2,
+            "last":5,
+            "is_type":false,
+            "test":false,
+            "entry":["command","lamp on"],
+            "off":true,
+            "tested":true,
+            "callers":[
+                {"by":0,"line":4,"how":"Named"},
+                {"by":0,"line":4,"how":"Trait"},
+                {"by":0,"line":4,"how":"Type"},
+                {"by":0,"line":4,"how":"Picked"}
+            ]
+        }
+    ],
+    "files":["src/lamp.rs"],
+    "gaps":["no calls of pages"],
+    "unread":{"the page":"no compiler"},
+    "outside":{"tool/":"tool"},
+    "lints":{
+        "finds":[{"file":"src/lamp.rs","line":3,"lint":"loop","key":"on","says":"a loop"}],
+        "stored":[
+            {
+                "file":"src/lamp.rs",
+                "line":3,
+                "path":"lamp::Lamp",
+                "strict":true,
+                "takes_any_kind":true,
+                "told_by":["kind"],
+                "fields":[
+                    {
+                        "name":{"writes":"on","reads":["on","lit"]},
+                        "kind":"Lit",
+                        "line":4,
+                        "required":true,
+                        "flat":"lamp::Rest"
+                    }
+                ],
+                "kinds":[{"writes":"Lit","reads":["Lit"]}]
+            }
+        ],
+        "copies":[
+            {"file":"src/lamp.rs","first":3,"lines":9,"other":"src/lantern.rs","stands":7,"mark":11}
+        ],
+        "uncalled":[{"at":{"file":"src/lamp.rs","line":3},"name":"lamp::off"}],
+        "scripts":{
+            "read":["page.ts"],
+            "places":[
+                {"file":"page.ts","line":1,"lint":"loop","of":["lamp"],"size":2,"says":"a loop"}
+            ]
+        },
+        "contracts":{"read":["Lamp.sol"],"places":[]},
+        "guards":[
+            {
+                "folder":"contracts/",
+                "file":"Lamp.sol",
+                "line":8,
+                "within":"Lamp.on",
+                "words":"require(paid)",
+                "off":{"Statement":90}
+            },
+            {
+                "folder":"contracts/",
+                "file":"Lamp.sol",
+                "line":9,
+                "within":"Lamp.on",
+                "words":"onlyOwner",
+                "off":{
+                    "Modifier":{
+                        "named":70,
+                        "twin":{"name":"onlyOwner","takes":"()","checks":"require(mine);"},
+                        "into":["Lamp.sol",90]
+                    }
+                }
+            }
+        ]
+    },
+    "shapes":[
+        {
+            "file":"src/lamp.rs",
+            "line":3,
+            "name":"Lamp",
+            "path":"lamp::Lamp",
+            "derives":["Parser"],
+            "is_enum":true,
+            "given":[
+                {
+                    "word":"command",
+                    "text":"name = \"lamp\"",
+                    "texts":["lamp"],
+                    "within":[{"word":"name","text":"\"lamp\"","texts":["lamp"],"within":[]}]
+                }
+            ],
+            "fields":[{"name":"on","line":4,"of":"bool","holds":["bool"],"given":[]}],
+            "variants":[
+                {
+                    "name":"Lit",
+                    "line":4,
+                    "given":[],
+                    "fields":[{"name":null,"line":4,"of":"u8","holds":[],"given":[]}]
+                }
+            ]
+        }
+    ]
+}
+"#;
+
+/// Break: rename, add or take away a field of what an index holds.
+#[test]
+fn an_index_of_the_version_before_reads_whole() {
+    let written: String = WRITTEN.lines().map(str::trim).collect();
+    let read = Index::read(written.as_bytes()).expect("an index");
+    let again = String::from_utf8(read.written().expect("written")).expect("text");
+    assert_eq!(
+        again, written,
+        "the form changed: raise `FORM` beside `Index`, then put the new form here"
+    );
+}

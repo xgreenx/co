@@ -18,7 +18,11 @@ use std::{
     path::PathBuf,
     process::Stdio,
     slice,
-    sync::Arc,
+    sync::{
+        Arc,
+        Barrier,
+    },
+    thread,
     time::Duration,
 };
 
@@ -27,6 +31,7 @@ use co_core::{
     IfThere as _,
     PrState,
     Sha,
+    System,
     Verdict,
 };
 use co_fixtures::{
@@ -54,7 +59,6 @@ use co_github::{
     Copies,
     FetchLogin,
     FileDiff,
-    Forks,
     GitHub as _,
     GitHubError,
     Known,
@@ -63,6 +67,7 @@ use co_github::{
     Source,
     TellsCompares,
 };
+use co_sys::Used;
 use tempfile::TempDir;
 
 use crate::repo;
@@ -105,6 +110,7 @@ impl Shelf {
         Copies::of(Mirrors {
             folder: self.root.path().join("copies"),
             source: self.source(),
+            forks: Arc::default(),
         })
     }
 
@@ -489,6 +495,7 @@ fn no_program_that_a_copy_s_folder_names_is_started() {
     let mirrors = Mirrors {
         folder: shelf.root.path().join("copies"),
         source: shelf.source(),
+        forks: Arc::default(),
     };
     let copy = mirrors.of(&repo(REPO));
     let bases = |names: &[&str]| names.iter().map(|&name| name.to_owned()).collect();
@@ -734,6 +741,22 @@ fn a_copy_fetches_what_it_lacks_and_nothing_else() {
     assert!(borrowed.to_string().contains("borrows"), "{borrowed}");
 }
 
+/// A commit that the copy lacks is looked for once before it is fetched: the common commit, each of the two, the size of the
+/// copy and the fetch, then the common commit, the sizes and the change. Break: look for it again where nobody fetched
+/// meanwhile, and three programs more start for each push.
+#[test]
+fn a_commit_that_is_lacking_is_looked_for_once_before_its_fetch() {
+    let shelf = Shelf::open();
+    let [before, between, after] = shelf.two_changes();
+    let copies = shelf.copies();
+    let name = repo(REPO);
+    let first = copies.compare(&name, (&before, &between));
+    first.expect("git tells it");
+    let (programs, second) = started(|| copies.compare(&name, (&between, &after)));
+    second.expect("it is fetched");
+    assert_eq!(programs, 9);
+}
+
 /// Whether the base holds the one that an approve was given on. A no counts nothing, and a commit that comes later is
 /// fetched for it.
 ///
@@ -954,24 +977,91 @@ fn a_list_of_the_files_keeps_where_the_two_commits_part() {
     assert!(copies.fork(&name, (&after, &before)).is_err());
 }
 
-/// A copy that keeps where two commits part starts no git for the same two again. Break: ask git each time.
+/// The copies of two folders that share where commits part ask git once for a pair, though the second lacks both commits.
+/// Break: keep it for each folder apart.
 #[test]
-fn a_copy_that_keeps_forks_asks_git_once_for_a_pair() {
+fn copies_that_share_their_forks_ask_git_once_for_a_pair() {
     let shelf = Shelf::open();
     let [before, _, after] = shelf.two_changes();
     let mirrors = Mirrors {
         folder: shelf.root.path().join("copies"),
         source: shelf.source(),
+        forks: Arc::default(),
     };
-    let forks = Forks::default();
     let name = repo(REPO);
-    let copy = || mirrors.of(&name).keeping(&forks);
-    copy().hold(&[&before, &after]).expect("it is fetched");
-    let first = copy().fork(&before, &after).expect("git tells it");
+    let copy = mirrors.of(&name);
+    copy.hold(&[&before, &after]).expect("it is fetched");
+    let first = copy.fork(&before, &after).expect("git tells it");
     assert_eq!(first.as_ref(), Some(&before));
-    shelf.gone();
-    assert_eq!(copy().fork(&before, &after).expect("it is kept"), first);
-    assert!(mirrors.of(&name).fork(&before, &after).is_err());
+    let folder = shelf.root.path().join("others");
+    let others = Mirrors {
+        folder: folder.clone(),
+        ..mirrors.clone()
+    };
+    let told = others.of(&name).fork(&before, &after);
+    assert_eq!(told.expect("it is kept"), first);
+    let apart = Mirrors {
+        folder,
+        forks: Arc::default(),
+        ..mirrors
+    };
+    assert!(apart.of(&name).fork(&before, &after).is_err());
+}
+
+/// Of several who ask of one pair at once, one starts git, and nothing stays of their turns. Breaks: ask where commits part
+/// without a turn, or compare them or ask whether one holds the other without one; or leave a pair's place in the list.
+#[test]
+fn several_who_ask_of_a_pair_at_once_start_one_git() {
+    const ASKING: usize = 8;
+    System::tell_ended(Used::ended);
+    let shelf = Shelf::open();
+    let [before, between, after] = shelf.two_changes();
+    let mirrors = Mirrors {
+        folder: shelf.root.path().join("copies"),
+        source: shelf.source(),
+        forks: Arc::default(),
+    };
+    let name = repo(REPO);
+    let copy = mirrors.of(&name);
+    copy.hold(&[&before, &after]).expect("it is fetched");
+    let begins = Barrier::new(ASKING);
+    let programs = |ask: &(dyn Fn() + Sync)| -> u64 {
+        thread::scope(|scope| {
+            let asks = (0..ASKING).map(|_| {
+                scope.spawn(|| {
+                    begins.wait();
+                    ask();
+                    Used::so_far().programs
+                })
+            });
+            let asks: Vec<_> = asks.collect();
+            asks.into_iter().map(|one| one.join().expect("told")).sum()
+        })
+    };
+    let forks = programs(&|| {
+        mirrors.of(&name).fork(&before, &after).expect("git tells");
+    });
+    assert_eq!(forks, 1);
+    assert_eq!(mirrors.forks.asked(), 0);
+
+    let copies = Copies::of(mirrors);
+    // The first compare asks git for its version too.
+    copies.compared(&name, (&before, &after)).expect("told");
+    let started = Used::so_far().programs;
+    copies.compared(&name, (&before, &between)).expect("told");
+    let alone = Used::so_far().programs - started;
+    let compares = programs(&|| {
+        copies.compared(&name, (&between, &after)).expect("told");
+    });
+    assert_eq!(compares, alone);
+
+    let started = Used::so_far().programs;
+    copies.holds(&name, &between, &before).expect("told");
+    let alone = Used::so_far().programs - started;
+    let holds = programs(&|| {
+        assert!(copies.holds(&name, &after, &between).expect("told"));
+    });
+    assert_eq!(holds, alone);
 }
 
 /// Who reads in the copy again gets the kept compare without git, and a copy made anew is given the commits first.
@@ -1003,6 +1093,161 @@ fn a_second_reading_compares_nothing_and_finds_its_commits_in_a_copy_made_anew()
     fs::rename(&objects, shelf.copy().join("away")).expect("they stood");
     fs::rename(shelf.origin(), shelf.root.path().join("away")).expect("it stood");
     assert_eq!(read().expect("it is kept"), (first, false));
+}
+
+impl Shelf {
+    /// The files of the kept compares.
+    fn filed(&self) -> Vec<PathBuf> {
+        let made_by = fs::read_dir(self.copy().join("told")).expect("a folder");
+        let made_by: Vec<_> = made_by.map(|one| one.expect("an entry").path()).collect();
+        let [folder] = made_by.as_slice() else {
+            panic!("one folder: {made_by:?}")
+        };
+        let files = fs::read_dir(folder).expect("a folder");
+        files.map(|one| one.expect("an entry").path()).collect()
+    }
+}
+
+/// How many programs `ask` starts, with what it answers.
+fn started<T>(ask: impl FnOnce() -> T) -> (u64, T) {
+    System::tell_ended(Used::ended);
+    let before = Used::so_far().programs;
+    let answer = ask();
+    (Used::so_far().programs - before, answer)
+}
+
+/// A daemon that starts again reads what the last one compared: git is asked for its version alone. Who reads in the copy
+/// has git show that it holds the two. Breaks: keep the compares in memory alone; or take a file for the word that the
+/// copy holds the commits.
+#[test]
+fn a_new_start_compares_nothing_again() {
+    let shelf = Shelf::open();
+    let [before, _, after] = shelf.two_changes();
+    let first = shelf.compared(&before, &after).expect("git tells it");
+    let copies = shelf.copies();
+    let name = repo(REPO);
+    let again = || copies.compared(&name, (&before, &after));
+    let (programs, told) = started(again);
+    assert_eq!((programs, told.expect("it is kept")), (1, first));
+    assert_eq!(started(again).0, 0);
+    let reading = || copies.reading(&name, (&before, &after), |_, _, _| ());
+    let (programs, read) = started(reading);
+    read.expect("git tells it");
+    assert!(programs > 1, "git shows the commits");
+}
+
+/// Compares made at once in a copy that keeps none of this git are all kept, and those of something else go. Each round is
+/// a start of its own, and the many files of the others keep their folder going while the rest come. Break: remove the
+/// folder of them all before the own one is made.
+#[test]
+fn compares_made_at_once_at_a_first_start_are_all_kept() {
+    const AT_ONCE: usize = 8;
+    const ROUNDS: usize = 5;
+    let shelf = Shelf::open();
+    let [base, ..] = shelf.two_changes();
+    let heads: Vec<Sha> = (0..AT_ONCE)
+        .map(|n| {
+            shelf.write("b.txt", numbered("more", n + 1));
+            shelf.commit("more")
+        })
+        .collect();
+    let name = repo(REPO);
+    for head in &heads {
+        let held = shelf.copies().holds(&name, head, &base);
+        assert!(held.expect("git tells it"));
+    }
+    let told = shelf.copy().join("told");
+    let mut wanted: Vec<String> = heads
+        .iter()
+        .map(|head| format!("{base}-{head}.json"))
+        .collect();
+    wanted.sort();
+    for round in 0..ROUNDS {
+        fs::remove_dir_all(&told).if_there().expect("it goes");
+        let others = told.join("others");
+        fs::create_dir_all(&others).expect("a folder");
+        for n in 0..500 {
+            fs::write(others.join(n.to_string()), "").expect("a file");
+        }
+        let copies = shelf.copies();
+        let together = Barrier::new(AT_ONCE);
+        thread::scope(|threads| {
+            for head in &heads {
+                threads.spawn(|| {
+                    together.wait();
+                    let compared = copies.compared(&name, (&base, head));
+                    compared.expect("git tells it");
+                });
+            }
+        });
+        let mut kept: Vec<String> = shelf
+            .filed()
+            .iter()
+            .map(|file| file.file_name().expect("a name").to_string_lossy().into())
+            .collect();
+        kept.sort();
+        assert_eq!(kept, wanted, "round {round}");
+    }
+}
+
+/// A kept compare counts for the git and the pair it was made of alone, and only where it reads. Breaks: leave git's
+/// version out of the folder's name; leave the folders of others there; take a file that is cut for an answer; or don't
+/// compare the pair in it with the one asked for.
+#[test]
+fn a_kept_compare_of_something_else_is_made_again() {
+    let shelf = Shelf::open();
+    let [before, between, after] = shelf.two_changes();
+    let name = repo(REPO);
+    let first = shelf.compared(&before, &after).expect("git tells it");
+    let made_again = |copies: Copies| {
+        let (programs, told) = started(|| copies.compared(&name, (&before, &after)));
+        assert_eq!(told.expect("git tells it"), first);
+        programs > 1
+    };
+    assert!(!made_again(shelf.copies()));
+
+    let [own] = shelf.filed().try_into().expect("one file");
+    let text = fs::read(&own).expect("it stands");
+    fs::write(&own, &text[..text.len() / 2]).expect("it is cut");
+    assert!(made_again(shelf.copies()));
+
+    shelf.compared(&before, &between).expect("git tells it");
+    let other = shelf.filed().into_iter().find(|file| *file != own);
+    fs::copy(other.expect("the other pair"), &own).expect("it is written");
+    assert!(made_again(shelf.copies()));
+
+    let newer = shelf.root.path().join("newer-git");
+    fs::write(&newer, "#!/bin/sh\necho git version 99\n").expect("a program");
+    fs::set_permissions(&newer, Permissions::from_mode(0o755)).expect("it runs");
+    assert!(made_again(shelf.copies().filed_by(&newer)));
+    assert_eq!(shelf.filed().len(), 1);
+}
+
+/// The kept compares of a copy hold so many bytes at most, and the one asked for longest ago goes. Breaks: count nothing;
+/// or let the one written first go, though it was asked for again.
+#[test]
+fn the_compares_on_disk_hold_so_many_bytes_at_most() {
+    let shelf = Shelf::open();
+    let [before, between, after] = shelf.two_changes();
+    let name = repo(REPO);
+    let copies = || shelf.copies().filing(5000);
+    for pair in [(&before, &between), (&between, &after)] {
+        copies().compared(&name, pair).expect("git tells it");
+    }
+    let bytes = |file: &PathBuf| fs::metadata(file).expect("it stands").len();
+    let held = shelf.filed();
+    let (one, both) = (bytes(&held[0]), held.iter().map(bytes).sum::<u64>());
+    let copies = || shelf.copies().filing(both + one / 2);
+    copies()
+        .compared(&name, (&before, &between))
+        .expect("it is kept");
+    copies()
+        .compared(&name, (&before, &after))
+        .expect("git tells it");
+    let kept = |pair| started(|| copies().compared(&name, pair)).0 == 1;
+    assert_eq!(shelf.filed().len(), 2);
+    assert!(kept((&before, &between)));
+    assert!(kept((&before, &after)));
 }
 
 /// A list asked without its lines is kept too, and never told as a compare with them. Break: keep both in one place.
@@ -1159,6 +1404,7 @@ fn a_source_that_does_not_answer_in_time_is_asked_once_for_two_questions() {
             protocol: "git",
             login: FetchLogin::Nobody,
         },
+        forks: Arc::default(),
     })
     .fetching_within(Duration::from_secs(1));
     let (base, head) = (commit_id(&"a".repeat(40)), commit_id(&"b".repeat(40)));

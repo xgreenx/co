@@ -65,16 +65,13 @@ const KEPT: [&str; 4] = ["PATH", "HOME", "USER", "LANG"];
 
 /// The surroundings of a claude without a window.
 pub(crate) trait Bare {
-    /// The environment a session runs with: [`KEPT`] of these, and the five-minute cache, whose writes cost 1.25 times the
-    /// input and not twice: a reading's turns follow one another at once.
+    /// The environment a session runs with: [`KEPT`] of these.
     fn bare(&self) -> Env;
 }
 
 impl Bare for Env {
     fn bare(&self) -> Env {
-        let mut env = Headless::env(self, &KEPT);
-        env.0.insert("FORCE_PROMPT_CACHING_5M".into(), "1".into());
-        env
+        Headless::env(self, &KEPT)
     }
 }
 
