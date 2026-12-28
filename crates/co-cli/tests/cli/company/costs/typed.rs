@@ -171,7 +171,17 @@ pub(super) const TYPED: &[Typed] = &[
     typed("developer", "pr link $TASK $PR").may(&[NAMED]),
     typed("developer", "change open $TASK --body-file -")
         .given("The brakes hold on a wet road.")
-        .may(&[NAMED, GH_AND_GIT]),
+        .may(&[
+            PLANS,
+            grows(
+                What::Looks,
+                2,
+                "the time of each task's log: for the number that is next, and for the row that it takes",
+            ),
+            VERDICTS,
+            GH_AND_GIT,
+        ])
+        .then(&[LOGS, STAMPS, VERDICTS, GH_AND_GIT]),
     typed("team-lead", "pr tag $PR security").may(&[LOGS, STAMPS]),
     typed("team-lead", "pr helped $PR mended --took 10m").may(&[LOGS, STAMPS]),
     typed("developer", "run list"),

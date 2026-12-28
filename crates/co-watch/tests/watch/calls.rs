@@ -413,8 +413,8 @@ impl Seats {
         self.write(by, verdict);
     }
 
-    /// The author opens the branch `brakes` as the change `C-0001`, which stands at `head` and needs a developer and a team
-    /// lead.
+    /// The author opens the branch `brakes` as the change `C-0001`, which stands at `head` and needs an architect
+    /// beside the developer and the team lead that every change needs.
     fn opens(&self, head: &str) {
         let change = "C-0001".parse().unwrap();
         self.write(
@@ -427,7 +427,7 @@ impl Seats {
                 head: commit_id(head),
             },
         );
-        let required: Vec<Group> = ["developer", "team-lead"]
+        let required: Vec<Group> = ["architect", "developer", "team-lead"]
             .map(|role| vec![role.to_owned()])
             .into();
         self.write(
@@ -667,7 +667,7 @@ fn a_change_that_no_request_shows_calls_its_reviewers() {
     seats.opens(HEAD);
     let calls = seats.turn();
     let to: Vec<&str> = calls.iter().map(|(to, _)| to.as_str()).collect();
-    assert_eq!(to, [FIRST, LEAD]);
+    assert_eq!(to, [ARCHITECT, FIRST, LEAD]);
     for (_, text) in &calls {
         assert!(text.starts_with("C-0001 waits for a review as "), "{text}");
         assert!(
@@ -694,7 +694,7 @@ fn a_change_that_no_request_shows_calls_its_reviewers() {
         let open = followed.seats.into_iter();
         open.map(|seat| seat.group.join(" ")).collect::<Vec<_>>()
     };
-    assert_eq!(groups(&seats), ["team-lead"]);
+    assert_eq!(groups(&seats), ["architect", "team-lead"]);
     assert_eq!(seats.open(FIRST), 0, "its verdict ends the ask");
     seats.opens(NEXT);
     assert_eq!(
@@ -702,7 +702,7 @@ fn a_change_that_no_request_shows_calls_its_reviewers() {
         [FIRST],
         "it stands at a commit it did not read"
     );
-    assert_eq!(groups(&seats), ["developer", "team-lead"]);
+    assert_eq!(groups(&seats), ["architect", "developer", "team-lead"]);
 
     let shown = ChangeShown {
         change: "C-0001".parse().unwrap(),

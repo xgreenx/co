@@ -2322,7 +2322,11 @@ fn a_branch_is_reviewed_as_a_change_before_a_request_shows_it() {
     assert_eq!(ran.code, Some(0), "{}\n{}", ran.out, ran.err);
     assert_eq!(case.gh_calls(), Vec::<String>::new());
 
-    case.gh(&second, &"b".repeat(40));
+    let ours = Author {
+        login: APP_LOGIN,
+        is_bot: true,
+    };
+    case.gh_by(&second, &"b".repeat(40), &ours);
     let ran = case.co("developer", &["pr", "link", &case.task, NEW], &at);
     assert_eq!(ran.code, Some(0), "{}", ran.err);
     let shown = format!("{NEW} shows C-0001 from now on: ");
