@@ -17,6 +17,7 @@ mod loaded;
 mod older;
 mod opens;
 mod own_tests;
+mod packages;
 mod page;
 mod readers;
 mod scriptlints;

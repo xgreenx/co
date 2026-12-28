@@ -78,6 +78,10 @@ pub use index::{
     Index,
     MAKER,
 };
+pub use lints::{
+    IN_LOOP,
+    NOT_KNOWN,
+};
 pub use names::NameKind;
 pub use opened::{
     Lent,
