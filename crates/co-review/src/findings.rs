@@ -27,10 +27,7 @@
 //! ```
 
 use std::{
-    collections::{
-        BTreeMap,
-        BTreeSet,
-    },
+    collections::BTreeSet,
     fmt,
     fs,
     io,
@@ -918,15 +915,8 @@ struct Numbers(Vec<usize>);
 impl Numbers {
     /// Each of `numbers` once.
     fn distinct(numbers: impl Iterator<Item = usize>) -> Numbers {
-        Numbers(Numbers::counted(numbers).into_keys().collect())
-    }
-
-    fn counted(numbers: impl Iterator<Item = usize>) -> BTreeMap<usize, usize> {
-        let mut counts = BTreeMap::new();
-        for n in numbers {
-            *counts.entry(n).or_insert(0) += 1;
-        }
-        counts
+        let numbers: BTreeSet<usize> = numbers.collect();
+        Numbers(numbers.into_iter().collect())
     }
 
     fn is_empty(&self) -> bool {
