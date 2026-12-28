@@ -112,7 +112,6 @@ impl WritesCompiled for Whose {
             compiler,
             typescript: &ScriptPrograms::place(home.path()),
             whose: self,
-            submodules: &[],
             opened: Opened::default(),
         };
         Readers::of(build, home.path())

@@ -5,12 +5,15 @@ use crate::{
     BuildError,
     Files,
     Index,
+    NoPart,
     Opened,
-    Submodule,
     checkout::CheckoutError,
     dependencies::Features,
     facts::Target,
-    fence::Bounds,
+    fence::{
+        Bounds,
+        Fence,
+    },
     fenced::{
         Fenced,
         FencedError,
@@ -20,12 +23,17 @@ use crate::{
         Toolchain,
         Written as _,
     },
+    libraries::{
+        Brought,
+        Store,
+    },
     toolchain::{
         CLIPPY,
         Compiler,
     },
     workspaces::{
         NoWorkspace,
+        Root,
         Workspaces,
     },
 };
@@ -112,6 +120,17 @@ pub enum CompileError {
     /// The code compiles in a fence alone, and there it does not.
     #[error(transparent)]
     Fenced(#[from] FencedError),
+    /// The submodules that the commit names gave no answer.
+    #[error(transparent)]
+    Submodules(#[from] NoPart),
+    /// It does not compile, and files that it names are not there.
+    #[error("{}; it was built without {without}", why.sentence())]
+    Lacking {
+        /// What was said of it.
+        why: Box<CompileError>,
+        /// The submodules that are not to be had, each with the reason.
+        without: String,
+    },
     /// A file did not read or write.
     #[error("{}: {source}", path.display())]
     Io {
@@ -150,8 +169,12 @@ impl CompileError {
     /// bound of the fence. Another try at the code of others would let them keep this machine at work.
     pub fn lies_in_commit(&self) -> bool {
         match self {
+            CompileError::Run(RunError::TooMuch { .. })
+            | CompileError::Nothing(NoWorkspace::Run(RunError::TooMuch { .. })) => true,
             CompileError::Run(refused) => refused.names_a_place(),
             CompileError::Theirs(_) | CompileError::TooMuch => true,
+            CompileError::Lacking { why, .. } => why.lies_in_commit(),
+            CompileError::Submodules(why) => matches!(why, NoPart::InCommit(_)),
             CompileError::Nothing(nothing) => !matches!(nothing, NoWorkspace::Run(_)),
             _ => false,
         }
@@ -364,8 +387,6 @@ pub struct Build<'b> {
     pub typescript: &'b Path,
     /// Whose code the clone holds.
     pub whose: Whose,
-    /// The submodules to lay among the files. Another that the commit names stays an empty folder.
-    pub submodules: &'b [Submodule],
     /// What of this machine it starts and reads in the fence.
     pub opened: Opened<'b>,
 }
@@ -377,15 +398,20 @@ impl Build<'_> {
         commit: &Sha,
         runner: &dyn CommandRunner,
     ) -> Result<Compiled, CompileError> {
-        let Workspaces(folders) = Workspaces::of(self.clone, commit, runner)?;
+        let Workspaces { each, linked } = Workspaces::of(self.clone, commit, runner)?;
+        let began = Instant::now();
         let files = Files {
             clone: self.clone,
             commit,
             runner,
         };
-        files.lay_with(&self.code(), self.whose, self.submodules)?;
+        let brought = match linked {
+            true => self.brought(&files, began)?,
+            false => Brought::default(),
+        };
+        files.lay_with(&self.code(), self.whose, &brought.held)?;
         let mut so_far = SoFar {
-            began: Instant::now(),
+            began,
             done: BTreeSet::new(),
             left: Left::default(),
             room: MOST_FACTS,
@@ -394,7 +420,7 @@ impl Build<'_> {
                 ..Compiled::default()
             },
         };
-        for folder in folders {
+        for Root { folder, locked } in each {
             if let Some(bounds) = self.whose.bounds()
                 && so_far.began.elapsed() >= bounds.time
             {
@@ -403,7 +429,7 @@ impl Build<'_> {
                 continue;
             }
             // The outermost must compile. A later one that does not is told as missing.
-            match self.compile(&folder, &mut so_far, runner) {
+            match self.compile(&folder, locked, &mut so_far, runner) {
                 Err(CompileError::Run(refused)) if !so_far.done.is_empty() => {
                     so_far.compiled.unread.insert(folder, (&refused).into());
                 }
@@ -412,6 +438,15 @@ impl Build<'_> {
                 {
                     let linked = Unread::for_now(linked.to_string());
                     so_far.compiled.unread.insert(folder, linked);
+                }
+                Err(why @ (CompileError::Run(_) | CompileError::Theirs(_))) => {
+                    return Err(match brought.without(self.whose.is_others()) {
+                        None => why,
+                        Some(without) => CompileError::Lacking {
+                            why: Box::new(why),
+                            without,
+                        },
+                    });
                 }
                 other => other?,
             }
@@ -425,6 +460,25 @@ impl Build<'_> {
             })
         });
         Ok(compiled)
+    }
+
+    /// The submodules that `files` name, fetched in the fence of a build that `began` where it needs one.
+    fn brought(
+        &self,
+        files: &Files<'_>,
+        began: Instant,
+    ) -> Result<Brought, CompileError> {
+        let folder = self.folder.canonicalize().map_err(io_at(self.folder))?;
+        let fence = match self.whose.bounds() {
+            None => None,
+            Some(bounds) => {
+                let within = (bounds, began);
+                let fence = Fence::around(&folder, Vec::new(), within, files.runner);
+                Some(fence.map_err(FencedError::from)?)
+            }
+        };
+        let store = Store::in_folder(&folder, fence.as_ref(), files.runner)?;
+        Ok(store.brought(files)?)
     }
 
     /// The index of `commit`, which the clone holds.
@@ -442,10 +496,12 @@ impl Build<'_> {
         )?)
     }
 
-    /// Compiles the workspace of `folder` too; nothing where it is one of those done.
+    /// Compiles the workspace of `folder` too; nothing where it is one of those done. Where the commit holds no `Cargo.lock`
+    /// of it, it is not `locked`: cargo then writes one to our checkout alone.
     fn compile(
         &self,
         folder: &str,
+        locked: bool,
         so_far: &mut SoFar,
         runner: &dyn CommandRunner,
     ) -> Result<(), CompileError> {
@@ -465,13 +521,19 @@ impl Build<'_> {
             }
             other => other,
         };
-        if let Some(fenced) = &fenced {
-            let words = ["cargo", "fetch", "--locked"].map(str::to_owned);
+        if fenced.is_some() || !locked {
+            let words = ["cargo", "fetch"].into_iter();
+            let words = words.chain(locked.then_some("--locked")).map(str::to_owned);
             let mut bare = env.clone();
             // Cargo asks the compiler for its version through it, and in the fetch no program of ours starts.
             bare.0.remove(OsStr::new(WRAPPER));
             let fetch = Command::new(words, BUILD).cwd(&at).env(bare);
-            let fetched = fenced.step(Step::Fetch, outer).run(&fetch);
+            let step = if locked { Step::Fetch } else { Step::Lock };
+            let fetches = fenced.as_ref().map(|fenced| fenced.step(step, outer));
+            let fetches = fetches
+                .as_ref()
+                .map_or(outer, |steps| steps as &dyn CommandRunner);
+            let fetched = fetches.run(&fetch);
             if let Err(refused) = fetched.and_then(Done::checked) {
                 if self.whose.is_others() && !Network::is_there(outer) {
                     return Err(CompileError::NoNetwork);

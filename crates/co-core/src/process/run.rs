@@ -79,6 +79,8 @@ pub struct Command<'lock> {
     held: Option<Held<'lock>>,
     /// How much of each output is read, for a guest.
     guest: Option<u64>,
+    /// What its standard output is, and the most bytes that may take.
+    most: Option<(&'static str, u64)>,
     deadline: Duration,
 }
 
@@ -108,6 +110,7 @@ impl<'lock> Command<'lock> {
             said: None,
             held: None,
             guest: None,
+            most: None,
             deadline,
         }
     }
@@ -196,6 +199,13 @@ impl<'lock> Command<'lock> {
     /// as many of its standard error.
     pub fn guest(mut self, longest: u64) -> Command<'lock> {
         self.guest = Some(longest);
+        self
+    }
+
+    /// Refuse its standard output, which holds `what`, past `most` bytes: the run ends as [`RunError::TooMuch`], and no more
+    /// than that is held of it.
+    pub fn at_most(mut self, what: &'static str, most: u64) -> Command<'lock> {
+        self.most = Some((what, most));
         self
     }
 
@@ -288,6 +298,14 @@ pub enum RunError {
         /// What it wrote to standard error.
         stderr: String,
     },
+    /// What it tells takes more than its reader holds, and would the next time.
+    #[error("{what} take more than {} MB", .most >> 20)]
+    TooMuch {
+        /// What it tells.
+        what: &'static str,
+        /// The most bytes of it.
+        most: u64,
+    },
     /// Git read nothing of a clone that others write, for it starts in a sandbox alone.
     #[error("{} is not read, for git starts there in a sandbox alone: {why}", .clone.display())]
     Unread {
@@ -338,8 +356,11 @@ impl CommandRunner for System {
         let said =
             Background::start(command.said.clone().map(|said| said.to(&mut child)));
         let longest = command.guest.unwrap_or(u64::MAX);
-        let stdout =
-            Background::start(child.stdout.take().map(|pipe| pipe.drain(longest)));
+        // One byte past the limit tells that there is more.
+        let told = command
+            .most
+            .map_or(longest, |(_, most)| longest.min(most + 1));
+        let stdout = Background::start(child.stdout.take().map(|pipe| pipe.drain(told)));
         let stderr =
             Background::start(child.stderr.take().map(|pipe| pipe.drain(longest)));
         let exited = Exited::watch(&child);
@@ -376,6 +397,11 @@ impl CommandRunner for System {
         let talked = said.within(until).ok_or_else(timeout)?.flatten();
         let stdout = stdout.within(until).ok_or_else(timeout)?;
         let stderr = stderr.within(until).ok_or_else(timeout)?;
+        if let Some((what, most)) = command.most
+            && stdout.as_ref().is_some_and(|told| told.len() as u64 > most)
+        {
+            return Err(RunError::TooMuch { what, most });
+        }
         Ok(Done {
             program,
             code: status.code(),

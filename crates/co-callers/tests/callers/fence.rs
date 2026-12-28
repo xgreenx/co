@@ -63,7 +63,10 @@ use tempfile::TempDir;
 use crate::{
     code,
     compiled::Written as _,
-    contracts,
+    contracts::{
+        self,
+        Linked as _,
+    },
 };
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
@@ -146,7 +149,6 @@ impl Project {
             compiler: Compiler::SERVES,
             typescript: crate::NOWHERE.as_ref(),
             whose,
-            submodules: &[],
             opened,
         };
         Ok(build.run(&commit.parse()?, runner))
@@ -341,7 +343,6 @@ fn this_repository_compiles_in_the_fence() -> Outcome {
             processes: 256,
             folder: Bytes(12 * Bytes::GB),
         }),
-        submodules: &[],
         opened: Opened::default(),
     };
     let index = build.index(&clone.head().parse()?, &System::default())?;
@@ -436,6 +437,83 @@ fn a_package_that_git_serves_is_fetched() -> Outcome {
         ),
     ])?;
     project.build(Whose::Fenced(Bounds::default()))??;
+    Ok(())
+}
+
+/// Breaks: keep cargo in the fence from writing the lock file that the project lacks; or have it choose other versions at the
+/// next build, though the first ones do.
+#[test]
+fn a_project_without_a_lock_file_gets_one_in_the_checkout_alone() -> Outcome {
+    let manifest = "[package]\nname = \"theirs\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\ncfg-if = \"1\"\n";
+    let build =
+        "fn main() {\n    assert!(std::fs::write(\"Cargo.lock\", \"\").is_err());\n}\n";
+    let project = Project::of(&[
+        ("Cargo.toml", manifest),
+        ("Cargo.lock", ""),
+        ("build.rs", build),
+    ])?;
+    let committed = project.clone.path().join("Cargo.lock");
+    fs::remove_file(&committed)?;
+    let commit = project.clone.path().commit_all("the project");
+    let whose = Whose::Others(Bounds::default());
+    project.build_at(&commit, whose)??;
+    let ours = project.kept()?.join("code/Cargo.lock");
+    assert!(fs::read_to_string(&ours)?.contains("name = \"cfg-if\""));
+    // As a build before the newest version left it.
+    let lock = "version = 4\n\n[[package]]\nname = \"cfg-if\"\nversion = \"1.0.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"baf1de4339761588bc0619e3cbc0120ee582ebb74b53b4efbf79117bd2da40fd\"\n\n[[package]]\nname = \"theirs\"\nversion = \"0.1.0\"\ndependencies = [\"cfg-if\"]\n";
+    fs::write(&ours, lock)?;
+    project.build_at(&commit, whose)??;
+    assert!(fs::read_to_string(&ours)?.contains("version = \"1.0.0\""));
+    assert!(!committed.exists());
+    Ok(())
+}
+
+/// Break: keep the fence from fetching a submodule, or cargo in it from reading one.
+#[test]
+fn a_submodule_is_fetched_and_built_in_the_fence() -> Outcome {
+    let project = Project::of(&[
+        (
+            "Cargo.toml",
+            "[package]\nname = \"theirs\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\ncfg-if = { path = \"lib/cfg-if\" }\n",
+        ),
+        (
+            "src/lib.rs",
+            "cfg_if::cfg_if! { if #[cfg(all())] { pub fn one() {} } }\n",
+        ),
+        ("Cargo.lock", ""),
+    ])?;
+    let at = project.clone.path();
+    fs::remove_file(at.join("Cargo.lock"))?;
+    let named = (
+        "lib/cfg-if".to_owned(),
+        "https://github.com/rust-lang/cfg-if",
+        "3510ca6abea34cbbc702509a4e50ea9709925eda",
+    );
+    let commit = at.commit_with(&[named]);
+    project.build_at(commit.as_str(), Whose::Others(Bounds::default()))??;
+    Ok(())
+}
+
+/// Break: tell the words of a commit of others, here the path of a submodule and its address.
+#[test]
+fn a_submodule_of_others_that_is_missing_is_told_in_our_words() -> Outcome {
+    let project = Project::of(&[
+        (
+            "Cargo.toml",
+            "[package]\nname = \"theirs\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\nword = { path = \"lib/word\" }\n",
+        ),
+        ("src/lib.rs", "pub use word::one;\n"),
+        ("Cargo.lock", ""),
+    ])?;
+    let at = project.clone.path();
+    fs::remove_file(at.join("Cargo.lock"))?;
+    let commit = "1".repeat(40);
+    let named = ("lib/word".to_owned(), "https://their.words/word", &*commit);
+    let commit = at.commit_with(&[named]);
+    let built = project.build_at(commit.as_str(), Whose::Others(Bounds::default()))?;
+    let why = built.map(drop).expect_err("it lacks a library").sentence();
+    assert!(why.contains("a submodule that is not to be had"), "{why}");
+    assert!(!why.contains("word"), "{why}");
     Ok(())
 }
 
@@ -1070,7 +1148,6 @@ impl Page {
             compiler: Compiler::SERVES,
             typescript: self.place.path(),
             whose: Whose::Others(Bounds::default()),
-            submodules: &[],
             opened: Opened::default(),
         };
         let commit = self.code.path().commit_all("a page").parse()?;
@@ -1273,12 +1350,13 @@ fn contracts_of_others_are_read_in_time() -> Outcome {
     };
     assert_eq!(
         refused.to_string(),
-        "the contracts take longer to read than a build may"
+        "its code takes longer to read than a build may"
     );
     Ok(())
 }
 
-/// Breaks: keep the real compiler of TypeScript from what it needs of the system.
+/// Breaks: keep the real compiler of TypeScript, as the lock file of our script installs it, from what it needs of the
+/// system; or let our script ask for a version that the lock file does not name.
 #[test]
 fn the_real_compiler_of_scripts_reads_in_the_fence() -> Outcome {
     let (code, kept, place) = (
@@ -1289,10 +1367,13 @@ fn the_real_compiler_of_scripts_reads_in_the_fence() -> Outcome {
     let node = Command::new("/usr/bin/which").arg("node").output()?.stdout;
     let node = Path::new(str::from_utf8(&node)?.trim()).canonicalize()?;
     symlink(node, place.path().join("node"))?;
+    let script = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/script"));
+    for file in ["package.json", "package-lock.json"] {
+        fs::copy(script.join(file), place.path().join(file))?;
+    }
     let installed = Command::new("npm")
-        .args(["install", "--ignore-scripts", "--prefix"])
-        .arg(place.path())
-        .arg("typescript@7.1.2")
+        .args(["ci", "--ignore-scripts", "--no-audit", "--no-fund"])
+        .current_dir(place.path())
         .status()?;
     assert!(installed.success());
     code.path().init("main");
@@ -1310,7 +1391,6 @@ fn the_real_compiler_of_scripts_reads_in_the_fence() -> Outcome {
         compiler: Compiler::SERVES,
         typescript: place.path(),
         whose: Whose::Fenced(Bounds::default()),
-        submodules: &[],
         opened: Opened::default(),
     };
     let commit = code.path().commit_all("a page").parse()?;

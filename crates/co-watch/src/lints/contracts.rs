@@ -1,5 +1,4 @@
-//! What the lints say of a change's contracts, read in a clone that holds the libraries which the contracts import. The
-//! daemon's copy of a repository does not.
+//! The guards that a change adds to its contracts, for a clone in which the tests can run without them.
 
 use std::{
     fmt,
@@ -11,8 +10,11 @@ use std::{
 };
 
 use co_callers::{
-    Files,
+    Asked,
     ORIGIN_HEAD,
+    Shelf,
+    ShelfError,
+    Switched,
 };
 use co_core::{
     Command,
@@ -24,12 +26,10 @@ use co_core::{
 };
 use co_github::github::login::Login;
 use co_lints::{
-    InContracts,
+    Lint,
+    LintMode,
     LintRules,
     Linted,
-    Solidity,
-    Switched,
-    Texts,
 };
 use thiserror::Error;
 
@@ -38,14 +38,20 @@ use super::LintAsk;
 /// How long git may take.
 const GIT: Duration = Duration::from_secs(60);
 
+/// How the name of a file of contracts ends.
+const CONTRACT: &str = ".sol";
+/// What is said while a side of the change waits for its index.
+const ON_ITS_WAY: &str = "no test ran without them yet: the change waits for its build, which takes a minute or two; run `co pr link` again after it";
 /// Whom git names as the committer of what GitHub merged.
 const GITHUB: &str = "noreply@github.com";
 
-/// What was read of a change's contracts.
+/// What a change adds to its contracts.
 #[derive(Debug)]
 pub struct Given {
-    /// It.
-    pub read: InContracts,
+    /// Why nothing tells of its guards; empty where something does.
+    pub linted: Linted,
+    /// The projects to which it adds a guard, each ready to have it switched off.
+    pub switched: Vec<Switched>,
     /// The top folder of the clone.
     pub clone: PathBuf,
 }
@@ -54,14 +60,12 @@ impl Given {
     /// Nothing, for the reason `why`.
     fn unread(clone: &Path, why: impl fmt::Display) -> Given {
         let linted = Linted {
-            unread: vec![format!("the contracts: {why}")],
+            unread: vec![format!("the guards of the contracts: {why}")],
             ..Linted::default()
         };
         Given {
-            read: InContracts {
-                linted,
-                ..InContracts::default()
-            },
+            linted,
+            switched: Vec::new(),
             clone: clone.to_owned(),
         }
     }
@@ -77,10 +81,10 @@ pub struct NoClone;
 impl NoClone {
     /// What did not read of a change of `files`; nothing where none of them tells something of its contracts.
     pub fn linted(self, files: &[String]) -> Linted {
-        let touched = files.iter().any(|path| Solidity::reads(path));
+        let touched = files.iter().any(|path| path.ends_with(CONTRACT));
         Linted {
             unread: touched
-                .then(|| format!("the contracts: {self}"))
+                .then(|| format!("the guards of the contracts: {self}"))
                 .into_iter()
                 .collect(),
             ..Linted::default()
@@ -88,24 +92,24 @@ impl NoClone {
     }
 }
 
-/// A folder in which contracts are read.
+/// A folder in which the tests of contracts can run.
 pub struct Contracts<'c> {
     /// It.
     pub folder: &'c Path,
-    /// The home folder, below which forge keeps the compilers.
-    pub home: &'c Path,
-    /// What starts git, forge and solc.
+    /// The indexes of its repository.
+    pub shelf: &'c Shelf,
+    /// What starts git.
     pub runner: &'c dyn CommandRunner,
 }
 
 impl Contracts<'_> {
-    /// What the contracts of `change` give; none where `rules` ask nothing about contracts or the change touches none.
+    /// The guards that `change` adds; none where `rules` ask nothing about them or it touches no contract.
     pub fn given(
         &self,
         change: &LintAsk,
         rules: &LintRules,
     ) -> Result<Option<Given>, NoClone> {
-        if !Solidity::asked(rules) && !Switched::asked(rules) {
+        if rules.mode(Lint::UNTESTED_GUARD.name) == LintMode::Off {
             return Ok(None);
         }
         let top = self
@@ -113,7 +117,7 @@ impl Contracts<'_> {
             .map_err(|_| NoClone)?;
         let clone = PathBuf::from(top.trim_end());
         let start = self.start(change).ok_or(NoClone)?;
-        let given = self.read(&clone, &start, change, rules);
+        let given = self.read(&clone, &start, change);
         Ok(given.unwrap_or_else(|why| Some(Given::unread(&clone, why))))
     }
 
@@ -129,28 +133,46 @@ impl Contracts<'_> {
         clone: &Path,
         start: &Sha,
         change: &LintAsk,
-        rules: &LintRules,
     ) -> Result<Option<Given>, RunError> {
         let head = &change.head;
         let (from, to) = (start.to_string(), head.to_string());
         let changed = self.git(&["diff", "--name-only", "--no-renames", &from, &to])?;
-        if !changed.lines().any(Solidity::reads) {
+        if !changed.lines().any(|path| path.ends_with(CONTRACT)) {
             return Ok(None);
         }
         if let Some(why) = self.others(change)? {
-            let why = format!("no compiler reads them here: {why}");
+            let why = format!("no test runs without them: {why}");
             return Ok(Some(Given::unread(clone, why)));
         }
-        let contracts = Solidity {
+        let asked = Asked {
             clone,
-            home: self.home,
-            runner: self.runner,
-            rules,
+            base: start.clone(),
+            head: change.head.clone(),
         };
-        let (before, after) = (self.texts(clone, start)?, self.texts(clone, head)?);
-        Ok(Some(Given {
-            read: contracts.read(&before, &after),
-            clone: clone.to_owned(),
+        // A side that nobody read yet, with no reason why it can't be.
+        let waits = |commit: &Sha| {
+            let is_kept = self.shelf.holds(commit)?;
+            Ok::<bool, ShelfError>(!is_kept && self.shelf.why(commit)?.is_none())
+        };
+        Ok(Some(match self.shelf.switched(&asked, self.runner) {
+            Ok(Some(switched)) => Given {
+                linted: Linted::default(),
+                switched,
+                clone: clone.to_owned(),
+            },
+            Ok(None) => {
+                let is_on_its_way =
+                    waits(&asked.head).and_then(|head| Ok(head || waits(&asked.base)?));
+                match is_on_its_way {
+                    Ok(true) => Given::unread(clone, ON_ITS_WAY),
+                    Ok(false) => Given::unread(
+                        clone,
+                        "the compiler did not read the contracts on both sides of the change",
+                    ),
+                    Err(why) => Given::unread(clone, why),
+                }
+            }
+            Err(why) => Given::unread(clone, why),
         }))
     }
 
@@ -183,22 +205,6 @@ impl Contracts<'_> {
         Ok(has_others.then_some(
             "it holds a commit of somebody outside the company that the default branch lacks, as last fetched",
         ))
-    }
-
-    /// The files of `commit` that tell something of its contracts.
-    fn texts(&self, clone: &Path, commit: &Sha) -> Result<Texts, RunError> {
-        let files = Files {
-            clone,
-            commit,
-            runner: self.runner,
-        };
-        let paths = files.paths()?;
-        files.texts(
-            paths
-                .iter()
-                .map(String::as_str)
-                .filter(|path| Solidity::reads(path)),
-        )
     }
 
     fn git(&self, args: &[&str]) -> Result<String, RunError> {

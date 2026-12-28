@@ -1,0 +1,1 @@
+- **A Rust repository without a `Cargo.lock` is read too:** cargo chooses the versions and writes the file to our own checkout alone. Such a repository had no index of callers.

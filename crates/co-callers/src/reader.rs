@@ -44,7 +44,10 @@ impl Refuses for NoPart {}
 
 impl From<RunError> for NoPart {
     fn from(error: RunError) -> NoPart {
-        NoPart::ForNow(error.to_string())
+        match error {
+            RunError::TooMuch { .. } => NoPart::InCommit(error.to_string()),
+            _ => NoPart::ForNow(error.to_string()),
+        }
     }
 }
 
@@ -78,6 +81,7 @@ impl Reader for Build<'_> {
             let why = error.sentence();
             match error {
                 CompileError::NoNetwork => NoPart::NoNetwork(why),
+                CompileError::Submodules(why) => why,
                 error if self.whose.is_others() || error.lies_in_commit() => {
                     NoPart::InCommit(why)
                 }
@@ -139,9 +143,6 @@ impl<'r> Readers<'r> {
         match Workspaces::among(&paths) {
             Ok(_) | Err(NoWorkspace::Run(_)) => None,
             Err(NoWorkspace::NoRust) => Some(Why::NoCode),
-            Err(nothing @ NoWorkspace::NoLock) => {
-                Some(Why::Hindered(nothing.to_string()))
-            }
         }
     }
 

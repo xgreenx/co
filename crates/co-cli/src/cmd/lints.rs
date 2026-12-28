@@ -34,7 +34,6 @@ use co_lints::{
     Program,
     Reader,
     Sides,
-    Switched,
 };
 use co_review::diff::Whole;
 use co_watch::{
@@ -76,14 +75,15 @@ impl Company<'_> {
         let linted = self.linted_at(&change)?;
         let folder = env::current_dir()
             .map_err(|e| Refusal::new(format!("the working folder: {e}")))?;
+        let shelf = Shelf::of(&self.state_dir()?, &change.repo);
         let contracts = Contracts {
             folder: &folder,
-            home: self.home()?.path(),
+            shelf: &shelf,
             runner: &System::default(),
         };
         let rules = self.lint_rules()?;
-        let (read, clone) = match contracts.given(&change, &rules) {
-            Ok(Some(Given { read, clone })) => (read, clone),
+        let given = match contracts.given(&change, &rules) {
+            Ok(Some(given)) => given,
             Ok(None) => return Ok(Some(linted)),
             Err(away) => {
                 let files = self.github()?.changed_files(pr);
@@ -92,7 +92,7 @@ impl Company<'_> {
                     Ok(files) => away.linted(&files),
                     Err(why) => Linted {
                         unread: vec![format!(
-                            "the contracts: {away}; the request's files: {why}"
+                            "the guards of the contracts: {away}; the request's files: {why}"
                         )],
                         ..Linted::default()
                     },
@@ -100,9 +100,13 @@ impl Company<'_> {
                 return Ok(Some(linted.join(away)));
             }
         };
-        let linted = linted.join(read.linted);
-        if !Switched::asked(&rules) {
-            return Ok(Some(linted));
+        let Given {
+            linted: unread,
+            switched,
+            clone,
+        } = given;
+        if !unread.unread.is_empty() {
+            return Ok(Some(linted.join(unread)));
         }
         let guards = Guards {
             company: self,
@@ -110,7 +114,7 @@ impl Company<'_> {
             runner: &System::default(),
         };
         let whole = linted.unread.is_empty();
-        let tried = guards.linted(&change, &read.switched, whole);
+        let tried = guards.linted(&change, &switched, whole);
         // The other lints have looked all the same.
         let tried = tried.unwrap_or_else(|why| Linted {
             unread: vec![format!("the guards: {why}")],

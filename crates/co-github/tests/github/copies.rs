@@ -54,6 +54,7 @@ use co_github::{
     Copies,
     FetchLogin,
     FileDiff,
+    Forks,
     GitHub as _,
     GitHubError,
     Known,
@@ -935,6 +936,42 @@ fn what_git_told_of_two_commits_is_told_again_without_it() {
     assert_eq!(listed.expect("the compare tells it"), first[1].0);
     let unasked = copies.compare(&name, (&after, &before));
     assert!(unasked.is_err(), "nobody asked for this pair: {unasked:?}");
+}
+
+/// Where two commits part is asked of git once, whichever question on them comes first. Break: keep the fork only where
+/// it is asked for by itself.
+#[test]
+fn a_list_of_the_files_keeps_where_the_two_commits_part() {
+    let shelf = Shelf::open();
+    let [before, _, after] = shelf.two_changes();
+    let copies = shelf.copies();
+    let name = repo(REPO);
+    let list = copies.listed(&name, (&before, &after));
+    let told = list.expect("git tells it").merge_base.clone();
+    shelf.gone();
+    let fork = copies.fork(&name, (&before, &after));
+    assert_eq!(fork.expect("it is kept").as_str(), told);
+    assert!(copies.fork(&name, (&after, &before)).is_err());
+}
+
+/// A copy that keeps where two commits part starts no git for the same two again. Break: ask git each time.
+#[test]
+fn a_copy_that_keeps_forks_asks_git_once_for_a_pair() {
+    let shelf = Shelf::open();
+    let [before, _, after] = shelf.two_changes();
+    let mirrors = Mirrors {
+        folder: shelf.root.path().join("copies"),
+        source: shelf.source(),
+    };
+    let forks = Forks::default();
+    let name = repo(REPO);
+    let copy = || mirrors.of(&name).keeping(&forks);
+    copy().hold(&[&before, &after]).expect("it is fetched");
+    let first = copy().fork(&before, &after).expect("git tells it");
+    assert_eq!(first.as_ref(), Some(&before));
+    shelf.gone();
+    assert_eq!(copy().fork(&before, &after).expect("it is kept"), first);
+    assert!(mirrors.of(&name).fork(&before, &after).is_err());
 }
 
 /// Who reads in the copy again gets the kept compare without git, and a copy made anew is given the commits first.

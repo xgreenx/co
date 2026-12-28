@@ -8,12 +8,15 @@ mod contracts;
 mod doors;
 #[cfg(target_os = "macos")]
 mod fence;
+mod guards;
+mod holes;
 mod lints;
 mod loaded;
 mod opens;
 mod page;
 mod readers;
 mod scriptlints;
+mod solidity;
 mod uses;
 
 use co_callers::{

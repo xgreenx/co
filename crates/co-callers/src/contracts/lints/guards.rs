@@ -1,45 +1,40 @@
 //! The guards of a project's contracts, and the same contracts with a switch at each of them.
 
+use super::tree::{
+    Call,
+    CallKind,
+    Contract,
+    Declared,
+    Expression,
+    Function,
+    Id,
+    Invocation,
+    Located,
+    Place,
+    Statement,
+    Unit,
+};
+use crate::{
+    Files,
+    contracts::project::Project,
+    texts::{
+        MOST_TEXT,
+        Texts,
+    },
+};
+use co_core::RunError;
+use co_facts::Find;
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use std::{
     collections::{
         BTreeMap,
+        BTreeSet,
         HashMap,
     },
     fmt::Write as _,
-    fs,
-};
-
-use super::{
-    Side,
-    compiler::{
-        Compiled,
-        Project,
-    },
-    tree::{
-        Call,
-        CallKind,
-        Contract,
-        Declared,
-        Expression,
-        Function,
-        Id,
-        Invocation,
-        Located,
-        Place,
-        Statement,
-    },
-};
-use crate::{
-    find::{
-        Find,
-        Found,
-        LintName,
-    },
-    lints::{
-        LintMode,
-        LintRules,
-        UNTESTED_GUARD,
-    },
 };
 
 /// The word a block has while the guard with switch 0 is off, which none has: the tests run as they are. The next one
@@ -47,60 +42,34 @@ use crate::{
 const WORD: u128 = 0x6775_6172_6400_0000;
 
 /// A check that refuses a call: a `revert` below an `if`, a `require`, or a modifier that only checks.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Guard {
-    /// The file it stands in, by its path below the project.
-    file: String,
-    /// Where, by what it is known, and what is wrong once no test misses it.
-    find: Find,
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Guard {
+    /// The folder of its project in the repository, which ends in a slash or is empty.
+    folder: String,
+    /// The file it stands in, by its path in the repository.
+    pub(crate) file: String,
+    line: u32,
+    /// The function it is in: `Escrow.deposit`.
+    within: String,
+    /// How it is written.
+    words: String,
     /// How it is switched off.
     off: Off,
 }
 
 /// How a guard is switched off.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 enum Off {
-    /// By a condition before the statement that begins here.
-    Statement(Place),
-    /// By a twin of the modifier, named here in the original's place.
+    /// By a condition before the statement that begins at this byte of its file.
+    Statement(usize),
+    /// By a twin of the modifier, named in the original's place.
     Modifier {
-        /// Where a function names it.
-        named: Place,
-        /// Where the modifier stands.
-        whole: Place,
-        /// Before which byte the twin goes.
-        twin: Place,
+        /// Where the name ends in the guard's file.
+        named: usize,
+        twin: Twin,
+        /// The file that the twin goes into, and before which byte.
+        into: (String, usize),
     },
-}
-
-/// The guards of a compile, in the order of its files.
-#[derive(Debug, Default)]
-pub(crate) struct Guards(Vec<Guard>);
-
-/// The path and the text of each file of a compile, by the number that a place gives.
-#[derive(Default)]
-pub(crate) struct Sources(BTreeMap<i64, (String, String)>);
-
-impl Sources {
-    /// Those of `trees`: the files of `side`, and the libraries as `project` has them on the disk.
-    pub(crate) fn of(
-        project: &Project<'_>,
-        trees: &BTreeMap<String, Compiled>,
-        side: &Side<'_>,
-    ) -> Sources {
-        let sources = trees.iter().filter_map(|(path, compiled)| {
-            let text = match side.texts.get(path.as_str()) {
-                Some(text) => (*text).to_owned(),
-                None => fs::read_to_string(project.folder.join(path)).ok()?,
-            };
-            Some((compiled.id, (path.clone(), text)))
-        });
-        Sources(sources.collect())
-    }
-
-    fn text(&self, source: i64) -> Option<&str> {
-        self.0.get(&source).map(|(_, text)| text.as_str())
-    }
 }
 
 /// A project in which each guard that a change adds has a switch.
@@ -108,75 +77,78 @@ impl Sources {
 pub struct Switched {
     /// The project's folder in the repository, which ends in a slash or is empty.
     pub folder: String,
-    /// The guards.
-    guards: Guards,
+    guards: Vec<Guard>,
     /// The files to lay in the place of the change's, by their paths in the repository.
     pub files: BTreeMap<String, String>,
 }
 
 impl Switched {
-    /// The project in `folder` with a switch at each of `guards`; none without a guard.
-    pub(crate) fn of(
-        folder: &str,
-        guards: Guards,
-        sources: &Sources,
-    ) -> Option<Switched> {
-        let files = guards.switched(sources).into_iter();
-        let files = files.map(|(path, text)| (format!("{folder}{path}"), text));
-        (!guards.0.is_empty()).then(|| Switched {
-            folder: folder.to_owned(),
-            files: files.collect(),
-            guards,
-        })
-    }
-
     /// The option of forge that sets the word.
     pub const OPTION: &str = "--block-prevrandao";
 
-    /// The lint's name.
-    pub fn lint() -> LintName {
-        LintName::fixed(UNTESTED_GUARD)
-    }
-
-    /// Whether the lint does something by `rules`.
-    pub fn asked(rules: &LintRules) -> bool {
-        rules.mode(UNTESTED_GUARD) != LintMode::Off
+    /// Each project of `files` with a switch at each of its `guards`; none for one without a guard.
+    pub(crate) fn all(
+        guards: Vec<Guard>,
+        files: &Files<'_>,
+    ) -> Result<Vec<Switched>, RunError> {
+        let edited = guards.iter().flat_map(Guard::edits);
+        let edited: BTreeSet<&str> = edited.collect();
+        let texts = files.texts_within(edited, MOST_TEXT)?;
+        let texts = texts.ok_or(RunError::TooMuch {
+            what: "the contracts with a new guard",
+            most: MOST_TEXT,
+        })?;
+        let mut projects: BTreeMap<String, Vec<Guard>> = BTreeMap::new();
+        for guard in guards {
+            let project = projects.entry(guard.folder.clone()).or_default();
+            project.push(guard);
+        }
+        let projects = projects.into_iter().map(|(folder, guards)| Switched {
+            files: Guard::switched(&guards, &texts),
+            folder,
+            guards,
+        });
+        Ok(projects.collect())
     }
 
     /// The word with which each guard stands.
     pub fn first() -> String {
-        Guards::word(0)
+        Guard::word(0)
     }
 
     /// The word that switches each guard off, in their order.
     pub fn words(&self) -> Vec<String> {
-        (1..=self.guards.0.len()).map(Guards::word).collect()
+        (1..=self.guards.len()).map(Guard::word).collect()
     }
 
-    /// What the lint finds: the guards at the indices for which `missed` holds.
-    pub fn finds(&self, missed: impl Fn(usize) -> bool) -> Vec<Found> {
-        let guards = self.guards.0.iter().enumerate();
+    /// What the lint `lint` says of the guards at the indices for which `missed` holds: no test misses them.
+    pub fn finds(&self, lint: &str, missed: impl Fn(usize) -> bool) -> Vec<Find> {
+        let guards = self.guards.iter().enumerate();
         guards
             .filter(|(index, _)| missed(*index))
-            .map(|(_, Guard { file, find, .. })| Found {
-                lint: Switched::lint(),
-                file: format!("{}{file}", self.folder),
-                find: find.clone(),
+            .map(|(_, guard)| {
+                let (within, words) = (&guard.within, &guard.words);
+                Find {
+                    file: guard.file.clone(),
+                    line: guard.line,
+                    lint: lint.to_owned(),
+                    key: format!("{within}: {words}"),
+                    says: format!("without `{words}` in `{within}` every test passes"),
+                }
             })
             .collect()
     }
 }
 
-impl Guards {
-    /// Those in the files of `side`. What `trees` hold beside them are libraries, whose files can't be changed.
-    pub(crate) fn of(
-        trees: &BTreeMap<String, Compiled>,
-        sources: &Sources,
-        side: &Side<'_>,
-    ) -> Guards {
+impl Guard {
+    /// Those in the files of `project`, in their order. What `units` hold beside them are libraries, whose files can't be
+    /// changed.
+    pub(crate) fn all(project: &Project, units: &BTreeMap<String, Unit>) -> Vec<Guard> {
         let mut modifiers = HashMap::new();
-        for compiled in trees.values() {
-            for node in &compiled.unit.nodes {
+        let mut files = HashMap::new();
+        for (path, unit) in units {
+            files.insert(unit.src.source, path.as_str());
+            for node in &unit.nodes {
                 let Declared::ContractDefinition(contract) = node else {
                     continue;
                 };
@@ -189,45 +161,54 @@ impl Guards {
             }
         }
         let mut guards = Vec::new();
-        for (path, compiled) in trees
-            .iter()
-            .filter(|(path, _)| side.texts.contains_key(path.as_str()))
-        {
-            let Some(text) = sources.text(compiled.id) else {
+        for (path, unit) in units.iter().filter(|(path, _)| project.own.contains(*path)) {
+            let Some(text) = project.texts.get(path) else {
                 continue;
             };
             let mut walk = Walk {
                 file: path,
                 text,
                 modifiers: &modifiers,
-                sources,
-                side,
+                files: &files,
+                project,
                 within: String::new(),
                 guards: &mut guards,
             };
-            walk.declared(&compiled.unit.nodes, None);
+            walk.declared(&unit.nodes, None);
         }
-        Guards(guards)
+        guards
     }
 
-    /// These without those that stood `before` in the same function and words.
-    pub(crate) fn since(self, before: &Guards) -> Guards {
-        let mut stood: HashMap<&str, HashMap<&str, usize>> = HashMap::new();
-        for Guard { file, find, .. } in &before.0 {
-            let keys = stood.entry(file).or_default();
-            *keys.entry(&find.key).or_default() += 1;
+    /// Those of `now` without those that stood `before` in the same function and words.
+    pub(crate) fn since(now: &[Guard], before: &[Guard]) -> Vec<Guard> {
+        let mut stood: HashMap<_, usize> = HashMap::new();
+        for guard in before {
+            *stood.entry(guard.known()).or_default() += 1;
         }
-        let new = self.0.into_iter().filter(|Guard { file, find, .. }| {
-            let keys = stood.get_mut(file.as_str());
-            match keys.and_then(|keys| keys.get_mut(find.key.as_str())) {
+        let new = now
+            .iter()
+            .filter(|guard| match stood.get_mut(&guard.known()) {
                 Some(left @ 1..) => {
                     *left -= 1;
                     false
                 }
                 _ => true,
-            }
-        });
-        Guards(new.collect())
+            });
+        new.cloned().collect()
+    }
+
+    /// Its file, its function and its words, by which it is the same in another commit.
+    fn known(&self) -> [&str; 3] {
+        [&self.file, &self.within, &self.words]
+    }
+
+    /// The files that change for its switch.
+    fn edits(&self) -> impl Iterator<Item = &str> {
+        let twin = match &self.off {
+            Off::Statement(_) => None,
+            Off::Modifier { into, .. } => Some(into.0.as_str()),
+        };
+        [self.file.as_str()].into_iter().chain(twin)
     }
 
     /// The word that a block has while the guard with the number `switch` is off; with 0 each stands.
@@ -235,74 +216,66 @@ impl Guards {
         format!("{:#066x}", WORD + switch as u128)
     }
 
-    /// The files that change so that each guard gets a switch, by their paths.
-    fn switched(&self, sources: &Sources) -> BTreeMap<String, String> {
-        // In each file: from where to where what stands in its place.
-        let mut edits: BTreeMap<i64, Vec<(usize, usize, String)>> = BTreeMap::new();
-        for (index, guard) in self.0.iter().enumerate() {
-            let switch = index + 1;
-            let on = |source: i64| format!("if (_guardOn{source}({switch}))");
-            match guard.off {
-                Off::Statement(Place { source, start, .. }) => {
-                    let edit = (start, start, format!("{} ", on(source)));
-                    edits.entry(source).or_default().push(edit);
-                }
+    /// Those of `texts` that change so that each of `guards` gets a switch, by their paths.
+    fn switched(guards: &[Guard], texts: &Texts) -> BTreeMap<String, String> {
+        // Functions of two files may meet in a third, so each file's own have its number.
+        let files: BTreeSet<&str> = guards.iter().flat_map(Guard::edits).collect();
+        let numbers: HashMap<&str, usize> = files.into_iter().zip(1..).collect();
+        let number = |file: &str| numbers.get(file).copied().unwrap_or_default();
+        // In each file: before which byte what goes.
+        let mut edits: BTreeMap<&str, Vec<(usize, String)>> = BTreeMap::new();
+        for (guard, switch) in guards.iter().zip(1..) {
+            let on = |file: &str| format!("if (_guardOn{}({switch}))", number(file));
+            let mut edit = |file, at, new| {
+                let edits: &mut Vec<_> = edits.entry(file).or_default();
+                edits.push((at, new));
+            };
+            let file = guard.file.as_str();
+            match &guard.off {
+                Off::Statement(start) => edit(file, *start, format!("{} ", on(file))),
                 Off::Modifier {
                     named,
-                    whole,
-                    twin: at,
+                    twin,
+                    into: (into, at),
                 } => {
-                    let Some(twin) = sources
-                        .text(whole.source)
-                        .and_then(|text| Twin::of(text, whole))
-                    else {
-                        continue;
-                    };
-                    let end = named.start + named.length;
                     let name = format!("_guardOff{switch}");
-                    edits
-                        .entry(named.source)
-                        .or_default()
-                        .push((end, end, name.clone()));
-                    let twin = twin.switched(&name, &on(at.source));
-                    edits
-                        .entry(at.source)
-                        .or_default()
-                        .push((at.start, at.start, twin));
+                    let twin = twin.switched(&name, &on(into));
+                    edit(file, *named, name);
+                    edit(into, *at, twin);
                 }
             }
         }
-        let files = edits.into_iter().filter_map(|(source, mut edits)| {
-            let (path, text) = sources.0.get(&source)?;
-            edits.sort_by_key(|(start, ..)| *start);
+        let files = edits.into_iter().filter_map(|(file, mut edits)| {
+            let text = texts.get(file)?;
+            edits.sort_by_key(|(at, _)| *at);
             let mut switched = String::with_capacity(text.len());
             let mut done = 0;
-            for (start, end, new) in edits {
-                switched.push_str(text.get(done..start)?);
+            for (at, new) in edits {
+                switched.push_str(text.get(done..at)?);
                 switched.push_str(&new);
-                done = end;
+                done = at;
             }
             switched.push_str(text.get(done..)?);
-            Self::add_switch(&mut switched, source);
-            Some((path.clone(), switched))
+            Guard::add_switch(&mut switched, number(file));
+            Some((file.to_owned(), switched))
         });
         files.collect()
     }
 
     /// Adds the function that says whether a guard stands. It reads the block and calls nobody, so the answer of the last
     /// call stays; a pure function may ask it too.
-    fn add_switch(text: &mut String, source: i64) {
+    fn add_switch(text: &mut String, number: usize) {
         // Writing into a text never fails.
         let _ = write!(
             text,
             "
-function _guardOn{source}(uint256 switched) pure returns (bool) {{
-    function(uint256) view returns (bool) reads = _guardRead{source};
+function _guardOn{number}(uint256 switched) pure returns (bool) {{
+    function(uint256) view returns (bool) reads = _guardRead{number};
     function(uint256) pure returns (bool) asked;
     assembly {{ asked := reads }}
     return asked(switched);
 }}
-function _guardRead{source}(uint256 switched) view returns (bool) {{
+function _guardRead{number}(uint256 switched) view returns (bool) {{
     return block.prevrandao != {WORD:#x} + switched;
 }}
 "
@@ -311,17 +284,18 @@ function _guardRead{source}(uint256 switched) view returns (bool) {{
 }
 
 /// A modifier's text, taken apart for a twin that a switch turns off.
-struct Twin<'t> {
-    name: &'t str,
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Twin {
+    name: String,
     /// With its parentheses; empty where it takes nothing.
-    takes: &'t str,
+    takes: String,
     /// What it does before the function's body.
-    checks: &'t str,
+    checks: String,
 }
 
-impl<'t> Twin<'t> {
+impl Twin {
     /// The parts of the modifier at `whole` in `text`; none where it does anything after the function's body.
-    fn of(text: &'t str, whole: Place) -> Option<Twin<'t>> {
+    fn of(text: &str, whole: Place) -> Option<Twin> {
         let text = text.get(whole.start..whole.start + whole.length)?;
         let (head, body) = text.split_once('{')?;
         let head = head.trim_start().strip_prefix("modifier")?.trim_start();
@@ -337,10 +311,10 @@ impl<'t> Twin<'t> {
         let checks = checks.strip_suffix(';')?.trim_end().strip_suffix('_')?;
         checks
             .ends_with(|last: char| last.is_whitespace() || "{};".contains(last))
-            .then_some(Twin {
-                name,
-                takes,
-                checks,
+            .then(|| Twin {
+                name: name.to_owned(),
+                takes: takes.to_owned(),
+                checks: checks.to_owned(),
             })
     }
 
@@ -371,8 +345,9 @@ struct Walk<'t, 'g> {
     file: &'t str,
     text: &'t str,
     modifiers: &'g HashMap<Id, &'t Function>,
-    sources: &'g Sources,
-    side: &'g Side<'t>,
+    /// The path of each file, by the number that a place gives.
+    files: &'g HashMap<i64, &'t str>,
+    project: &'t Project,
     /// The function it is in: `Escrow.deposit`.
     within: String,
     guards: &'g mut Vec<Guard>,
@@ -424,34 +399,33 @@ impl<'t> Walk<'t, '_> {
             return;
         };
         let whole = modifier.src;
-        let Some((path, text)) = self.sources.0.get(&whole.source) else {
+        let path = self.files.get(&whole.source).copied().unwrap_or_default();
+        let Some(text) = self.project.texts.get(path) else {
             return;
         };
-        let foreign = !self.side.texts.contains_key(path.as_str());
+        let foreign = !self.project.own.contains(path);
         let statements = modifier.body.iter().flat_map(|body| &body.statements);
         let mut checks = statements
             .take_while(|statement| !matches!(statement, Statement::Other))
             .peekable();
         let is_guard = checks.peek().is_some()
             && checks
-                .all(|check| check.only_checks() && (!foreign || check.only_calls()))
-            && Twin::of(text, whole).is_some();
-        if !is_guard {
+                .all(|check| check.only_checks() && (!foreign || check.only_calls()));
+        let Some(twin) = Twin::of(text, whole).filter(|_| is_guard) else {
             return;
-        }
-        let (stands, brace) = match foreign {
-            true => (contract.src, 1),
-            false => (whole, 0),
         };
+        let (into, stands, brace) = match foreign {
+            true => (self.file, contract.src, 1),
+            false => (path, whole, 0),
+        };
+        let into = format!("{}{into}", self.project.folder);
+        let Place { start, length, .. } = named.modifier_name.src;
         let off = Off::Modifier {
-            named: named.modifier_name.src,
-            whole,
-            twin: Place {
-                start: stands.start + stands.length - brace,
-                ..stands
-            },
+            named: start + length,
+            twin,
+            into: (into, stands.start + stands.length - brace),
         };
-        self.add(named.modifier_name.src.start, &modifier.name, off);
+        self.add(start, &modifier.name, off);
     }
 
     fn all(&mut self, statements: &'t [Statement], below: Below) {
@@ -532,18 +506,18 @@ impl<'t> Walk<'t, '_> {
             .get(start..call.src.start + call.src.length)
             .unwrap_or_default();
         let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
-        self.add(start, &words, Off::Statement(Place { start, ..call.src }));
+        self.add(start, &words, Off::Statement(start));
     }
 
     fn add(&mut self, start: usize, words: &str, off: Off) {
         let before = self.text.get(..start).unwrap_or_default();
+        let folder = &self.project.folder;
         self.guards.push(Guard {
-            file: self.file.to_owned(),
-            find: Find {
-                line: before.matches('\n').count() + 1,
-                key: format!("{}: {words}", self.within),
-                says: format!("without `{words}` in `{}` every test passes", self.within),
-            },
+            folder: folder.clone(),
+            file: format!("{folder}{}", self.file),
+            line: u32::try_from(before.matches('\n').count() + 1).unwrap_or(u32::MAX),
+            within: self.within.clone(),
+            words: words.to_owned(),
             off,
         });
     }

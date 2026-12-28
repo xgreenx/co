@@ -6,19 +6,17 @@ use std::collections::{
     HashMap,
 };
 
-use super::{
-    compiler::Compiled,
-    tree::{
-        Changes,
-        Contract,
-        ContractKind,
-        Declared,
-        Function,
-        FunctionKind,
-        Id,
-        Place,
-        Visibility,
-    },
+use super::tree::{
+    Changes,
+    Contract,
+    ContractKind,
+    Declared,
+    Function,
+    FunctionKind,
+    Id,
+    Place,
+    Unit,
+    Visibility,
 };
 
 /// The declarations of one compile.
@@ -35,8 +33,8 @@ pub(crate) struct Code<'t> {
 impl<'t> Code<'t> {
     /// Those of `trees`, of which `own` are the project's.
     pub(crate) fn of(
-        trees: &'t BTreeMap<String, Compiled>,
-        own: &BTreeSet<&str>,
+        trees: &'t BTreeMap<String, Unit>,
+        own: &BTreeSet<String>,
     ) -> Code<'t> {
         let mut code = Code {
             own: HashMap::new(),
@@ -44,11 +42,11 @@ impl<'t> Code<'t> {
             functions: HashMap::new(),
             fields: HashMap::new(),
         };
-        for (path, compiled) in trees {
-            if own.contains(path.as_str()) {
-                code.own.insert(compiled.id, path);
+        for (path, unit) in trees {
+            if own.contains(path) {
+                code.own.insert(unit.src.source, path);
             }
-            code.declare(&compiled.unit.nodes);
+            code.declare(&unit.nodes);
         }
         code
     }

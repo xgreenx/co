@@ -3,6 +3,7 @@
 
 use std::iter;
 
+use co_core::LONGEST_SOURCE;
 use thiserror::Error;
 use tree_sitter::{
     LanguageError,
@@ -15,16 +16,13 @@ use tree_sitter_typescript::{
     LANGUAGE_TYPESCRIPT,
 };
 
-use crate::words::{
-    LONGEST,
-    Tongue,
-};
+use crate::words::Tongue;
 
 /// Why a text is not read.
 #[derive(Debug, Error)]
 pub enum Unparsed {
     /// It is longer than any that a person writes.
-    #[error("{bytes} bytes, and at most {LONGEST} are read")]
+    #[error("{bytes} bytes, and at most {LONGEST_SOURCE} are read")]
     Long {
         /// Its length.
         bytes: usize,
@@ -58,7 +56,7 @@ impl<'t> Script<'t> {
 
     /// The file at `path` that holds `text`.
     pub fn of(path: &str, text: &'t str) -> Result<Script<'t>, Unparsed> {
-        if text.len() > LONGEST {
+        if text.len() > LONGEST_SOURCE {
             return Err(Unparsed::Long { bytes: text.len() });
         }
         // `<T>value` is a cast in these and an element in all others.

@@ -102,6 +102,15 @@ pub struct Given {
     pub refused: Vec<Refused>,
 }
 
+impl Given {
+    /// Them as `co callers make` takes them.
+    pub(crate) fn words(&self) -> Vec<String> {
+        let starts = self.starts.iter().map(|one| format!("--starts={one}"));
+        let reads = self.reads.iter().map(|one| format!("--reads={one}"));
+        starts.chain(reads).collect()
+    }
+}
+
 /// What no build may come near.
 struct Closed {
     /// The home folder, by its path without links.

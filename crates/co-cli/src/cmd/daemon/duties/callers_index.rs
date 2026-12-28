@@ -11,7 +11,7 @@ use co_core::{
     Env,
     Refusal,
 };
-use co_github::FetchLogin;
+use co_github::Forks;
 use co_watch::callersindex::{
     CallersIndex,
     Reviewed,
@@ -26,10 +26,6 @@ use crate::cmd::daemon::{
         OwnCompiler,
     },
     copies::CopyUse,
-    submodules::{
-        LARGEST,
-        Submodules,
-    },
 };
 
 impl Starting<'_> {
@@ -53,16 +49,12 @@ impl Starting<'_> {
                 home: daemon.home.clone(),
                 build: daemon.build.clone(),
                 env: Env::current(),
-                submodules: Submodules {
-                    folder: daemon.copies().at(CopyUse::Submodules),
-                    source: daemon.serves.source(FetchLogin::Nobody),
-                    largest: LARGEST,
-                },
                 laying: Mutex::default(),
                 longest: LONGEST,
             }),
             state,
             mirrors: daemon.mirrors(CopyUse::Callers),
+            forks: Forks::default(),
             beside: daemon.mirrors(CopyUse::Names),
             newest: BTreeMap::new(),
             build: daemon.build.clone(),

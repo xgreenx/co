@@ -1,43 +1,27 @@
 //! The repositories that a commit names by their commits, in folders of its own files.
 
-use std::{
-    fmt,
-    path::{
-        Component,
-        Path,
-        PathBuf,
-    },
-    str::FromStr,
+use std::path::{
+    Component,
+    Path,
+    PathBuf,
 };
 
 use co_core::Sha;
 
 /// One of them, with a repository that holds its commit.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Submodule {
+pub(crate) struct Submodule {
     path: String,
     /// Its commit.
-    pub commit: Sha,
+    pub(crate) commit: Sha,
     /// The git folder that holds the commit.
-    pub git_dir: PathBuf,
+    pub(crate) git_dir: PathBuf,
 }
 
-/// It lies in no folder of its own below the files of the commit.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("no submodule: a commit, a path below the files and a git folder, a line each")]
-pub struct NoSubmodule;
-
 impl Submodule {
-    /// The one at `path`, which whoever wrote the commit chose: it leads out of the files nowhere, nor into git's own.
-    pub fn at(
-        path: &str,
-        commit: Sha,
-        git_dir: PathBuf,
-    ) -> Result<Submodule, NoSubmodule> {
-        if !Submodule::may_lie_at(path) {
-            return Err(NoSubmodule);
-        }
-        Ok(Submodule {
+    /// The one at `path`, which whoever wrote the commit chose; none where that leads out of the files or into git's own.
+    pub(crate) fn at(path: &str, commit: Sha, git_dir: PathBuf) -> Option<Submodule> {
+        Submodule::may_lie_at(path).then(|| Submodule {
             path: path.to_owned(),
             commit,
             git_dir,
@@ -55,31 +39,7 @@ impl Submodule {
     }
 
     /// Its folder among the files of the commit.
-    pub fn path(&self) -> &str {
+    pub(crate) fn path(&self) -> &str {
         &self.path
-    }
-}
-
-impl fmt::Display for Submodule {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{}\n{}\n{}",
-            self.commit,
-            self.path,
-            self.git_dir.display()
-        )
-    }
-}
-
-impl FromStr for Submodule {
-    type Err = NoSubmodule;
-
-    fn from_str(text: &str) -> Result<Submodule, NoSubmodule> {
-        let mut lines = text.splitn(3, '\n');
-        let mut line = || lines.next().ok_or(NoSubmodule);
-        let commit = line()?.parse().map_err(|_| NoSubmodule)?;
-        let path = line()?;
-        Submodule::at(path, commit, line()?.into())
     }
 }

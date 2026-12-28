@@ -1,37 +1,44 @@
 //! The switches at the guards of a contract, from the tree that solc printed of `guards/`.
 
-use std::{
-    fs,
-    io::Write,
-    path::Path,
+use crate::contracts::Clone;
+use co_callers::{
+    Asked,
+    Shelf,
+    Switched,
 };
-
-use co_lints::Switched;
-use tempfile::NamedTempFile;
-
-use crate::solidity::{
-    FORGE,
-    Printed,
-};
+use co_core::System;
 
 const VAULT: &str = include_str!("guards/Vault.sol");
 const OWN: &str = include_str!("guards/lib/Own.sol");
 const TREES: &str = include_str!("guards/trees.json");
+/// The lint's name.
+const LINT: &str = "untested-guard";
 
-/// The project after a change from `before`, whose library lies on the disk as it does in a clone. The tests share the
-/// folder, so the file comes to its place whole: another test never reads it half written.
+/// The project after a change from `before`.
 fn switched(before: &[(&str, &str)]) -> Vec<Switched> {
-    let library = Path::new(env!("CARGO_TARGET_TMPDIR")).join("chain/lib");
-    fs::create_dir_all(&library).expect("a folder");
-    let mut file = NamedTempFile::new_in(&library).expect("a file");
-    file.write_all(OWN.as_bytes()).expect("its text");
-    file.persist(library.join("Own.sol")).expect("its place");
-    let after = Printed::texts(&[("src/Vault.sol", VAULT)]);
-    let read = Printed(FORGE, TREES)
-        .contracts()
-        .read(&Printed::texts(before), &after);
-    assert_eq!(read.linted.unread, [""; 0]);
-    read.switched
+    looked(before).expect("both sides were read")
+}
+
+/// The same; none where a side was not read.
+fn looked(before: &[(&str, &str)]) -> Option<Vec<Switched>> {
+    let clone = Clone::printing(TREES);
+    let kept = tempfile::tempdir().expect("a folder");
+    let shelf = Shelf::of(kept.path(), &"acme/vaults".parse().expect("a repository"));
+    let library = ("lib/Own.sol", OWN);
+    let read = |files: &[(&str, &str)]| {
+        let commit = clone.holding(&[files, &[library]].concat());
+        let index = clone.read(&commit).expect("an index");
+        shelf.keep(&index, None).expect("kept");
+        commit
+    };
+    let (base, head) = (read(before), read(&[("src/Vault.sol", VAULT)]));
+    let asked = Asked {
+        clone: clone.folder.path(),
+        base,
+        head,
+    };
+    let switched = shelf.switched(&asked, &System::default());
+    switched.expect("an answer")
 }
 
 /// Breaks: any rule of what a guard is. No guard: a modifier that writes or that ends after the function; a check whose
@@ -43,10 +50,10 @@ fn each_guard_is_named_with_its_line_and_what_else_refuses_is_not() {
     let [project] = &projects[..] else {
         panic!("one project: {projects:?}")
     };
-    let finds = project.finds(|_| true);
+    let finds = project.finds(LINT, |_| true);
     let named: Vec<String> = finds
         .iter()
-        .map(|found| format!("{} {}", found.find.line, found.find.key))
+        .map(|found| format!("{} {}", found.line, found.key))
         .collect();
     assert_eq!(
         named,
@@ -63,7 +70,7 @@ fn each_guard_is_named_with_its_line_and_what_else_refuses_is_not() {
     );
     assert_eq!(finds[0].file, "chain/src/Vault.sol");
     assert_eq!(project.words().len(), named.len());
-    assert_eq!(project.finds(|index| index == 2)[0], finds[2]);
+    assert_eq!(project.finds(LINT, |index| index == 2)[0], finds[2]);
 }
 
 /// Breaks: put a switch before the condition, whose call would not happen; lay a library's file; or count the bytes of a
@@ -94,4 +101,13 @@ fn a_switch_stands_right_before_what_refuses() {
 #[test]
 fn a_guard_that_stood_before_gets_no_switch() {
     assert!(switched(&[("src/Vault.sol", VAULT)]).is_empty());
+}
+
+/// Break: take the guards of a file that the side before holds, and that was not read there, for new ones.
+#[test]
+fn a_guard_that_may_have_stood_unread_gets_no_switch() {
+    let unread = format!("import \"./None.sol\";\n{VAULT}");
+    // One that is read: without any there is no index.
+    let read = ("src/Read.sol", "contract Read {}");
+    assert!(looked(&[("src/Vault.sol", &unread), read]).is_none());
 }

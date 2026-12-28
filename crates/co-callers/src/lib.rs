@@ -27,6 +27,7 @@ mod fenced;
 mod graph;
 mod index;
 mod known;
+mod libraries;
 mod lines;
 mod links;
 mod lints;
@@ -64,6 +65,7 @@ pub use compiled::{
     Compiled,
     Whose,
 };
+pub use contracts::Switched;
 pub use fence::{
     Bounds,
     FenceError,
@@ -115,10 +117,6 @@ pub use shelf::{
     ShelfError,
     TraceShelf,
     Why,
-};
-pub use submodules::{
-    NoSubmodule,
-    Submodule,
 };
 pub use tests::{
     Affected,
