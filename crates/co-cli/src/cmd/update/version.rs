@@ -25,6 +25,7 @@ use std::{
 };
 
 use clap::Args;
+use co_callers::ScriptPrograms;
 use co_core::{
     Build,
     Clock as _,
@@ -175,6 +176,10 @@ pub struct VersionArgs {
     /// way.
     #[arg(long, hide = true, requires = "by_itself")]
     pub builds: bool,
+    /// With `next --by-itself`, as the daemon calls it: runs the tests that start a fence, of the newest commit whose checks
+    /// passed, and brings no version.
+    #[arg(long, hide = true, requires = "by_itself", conflicts_with = "builds")]
+    pub fence_tests: bool,
     /// The row of a task that its request is for, such as T-0001/Menu: the call that opens the request links it there, with
     /// its caller as the author, and prints the questions on it.
     #[arg(long)]
@@ -458,6 +463,7 @@ impl CliCommand for VersionArgs {
         let env = ctx.company.env();
         let home = ctx.company.home()?.clone();
         let work = home.work();
+        let place = home.path().to_owned();
         let trial = Trial::at(home, &main);
         let toolchains = OwnToolchains::of(&work.join(BUILDS));
         let queue = Queue::of(&ctx.company)?;
@@ -467,6 +473,7 @@ impl CliCommand for VersionArgs {
             env,
             main: &main,
             versions: Proofs::folder_in(&work.join(BUILDS)),
+            scripts: ScriptPrograms::place(&place),
         };
         let way = Way {
             update: Update {
@@ -488,6 +495,8 @@ impl CliCommand for VersionArgs {
         };
         if self.builds {
             way.builds_own(ctx.out)?;
+        } else if self.fence_tests {
+            way.tests_fence(ctx.out)?;
         } else if self.by_itself {
             way.reports(&self, ctx.out)?;
         } else {

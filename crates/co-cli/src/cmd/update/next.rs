@@ -324,6 +324,7 @@ impl Way<'_> {
             row: args.row.clone(),
             by_itself: args.by_itself,
             builds: false,
+            fence_tests: false,
         };
         self.on(stands, &args, out)
     }
@@ -508,6 +509,7 @@ impl Way<'_> {
             // It merges nothing.
             by_itself: true,
             builds: false,
+            fence_tests: false,
         };
         let end = match self.begun(&stands).at(Stage::Checks)? {
             // Nothing newer comes beside a way back.

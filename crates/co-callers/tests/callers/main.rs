@@ -22,6 +22,7 @@ mod sandbox;
 mod scriptlints;
 mod sent;
 mod solidity;
+mod suites;
 mod uses;
 
 use co_callers::{
