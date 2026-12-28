@@ -1077,7 +1077,7 @@ impl Company<'_> {
             let questions = asked.for_tasks(write.question_tasks(open.tasks())?)?;
             let ended = co
                 .fresh_start(&roster, None)
-                .ended_in(&write.tasks()?.tasks)
+                .ended_in(&write.tasks()?.tasks, Some(&member.session))
                 .remove(&member.session);
             let known = Known {
                 questions,

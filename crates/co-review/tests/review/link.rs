@@ -303,10 +303,11 @@ fn a_settled_pr_and_an_outside_author_s_keep_their_entry() -> Outcome {
 }
 
 /// Names: the member who linked a PR links it to the same task again: the store answers that it is linked, and the
-/// link writes nothing. Break: refuse it as already linked.
+/// link writes nothing and looks at that task's log alone. Break: refuse it as already linked, or look at every task.
 #[test]
 fn a_member_linking_its_own_pr_again_writes_nothing() -> Outcome {
     let desk = Desk::open()?;
+    desk.open_task("Another task")?;
     let before = desk.file("events.jsonl");
     let looks = Used::so_far().looks;
     assert_eq!(
@@ -314,7 +315,7 @@ fn a_member_linking_its_own_pr_again_writes_nothing() -> Outcome {
         Linking::Again
     );
     desk.co("developer").link(&desk.task, &Pr::at(URL)?)?;
-    assert_eq!(Used::so_far().looks, looks);
+    assert_eq!(Used::so_far().looks, looks + 1);
     assert_eq!(desk.file("events.jsonl"), before);
     Ok(())
 }

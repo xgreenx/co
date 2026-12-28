@@ -15,6 +15,7 @@
 //! The team lead hears once of each merged design of an open row, with the command that writes its rows into the plan.
 
 use std::{
+    cell::RefCell,
     collections::{
         BTreeMap,
         BTreeSet,
@@ -249,7 +250,7 @@ struct Merged<'p> {
     row: &'p Row,
     requests: BTreeSet<ChangeName>,
     /// Reads the steps of a task's rows, for a row that has something to say of them.
-    steps: &'p dyn Fn(&Arc<Task>) -> Option<RowSteps>,
+    steps: &'p dyn Fn(&Arc<Task>) -> Option<Arc<RowSteps>>,
     now: Timestamp,
 }
 
@@ -725,7 +726,15 @@ impl<G: GitHub + Send + Sync + 'static, L: Looks> Duty for LastMerge<G, L> {
         } else {
             self.later_days(now)?
         };
-        let steps = |task: &Arc<Task>| self.steps(task, &tasks);
+        // One task's take long to work out, and many of its rows ask after a new version.
+        let read = RefCell::<HashMap<String, Option<Arc<RowSteps>>>>::default();
+        let steps = |task: &Arc<Task>| {
+            let mut read = read.borrow_mut();
+            let steps = read.entry(task.id.clone());
+            steps
+                .or_insert_with(|| self.steps(task, &tasks).map(Arc::new))
+                .clone()
+        };
         let mut ripe = Vec::new();
         for (task, row, requests) in &rows {
             let Ok(id) = task.id.parse::<TaskId>() else {

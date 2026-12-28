@@ -182,10 +182,7 @@ use co_store::{
     },
     task::Task,
 };
-use co_sys::{
-    ThisThread,
-    Used,
-};
+use co_sys::ThisThread;
 use co_usage::Tally;
 use co_watch::{
     dockerkeep::{
@@ -805,7 +802,7 @@ impl Daemon {
         if let Err(error) = OpenFiles::raise() {
             tracing::warn!(%error, "co daemon: the limit of open files stays as it was");
         }
-        System::tell_ended(Used::ended);
+        System::tell_ended(Work::ended);
         System::count_beside(Part::counts_beside);
         let writer = Writer::hold(&self.folder())
             .map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
