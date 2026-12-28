@@ -81,6 +81,7 @@ use crate::{
     },
     mergelooks::HearsComplete,
     prs::Hears,
+    unsaid::KnowsYes,
     watched::WatchedRows,
 };
 use co_core::{
@@ -193,6 +194,8 @@ pub struct WorkerReads<G> {
     pub reach: Arc<dyn Reach>,
     /// Which earlier verdicts count at a head, kept by the events that come.
     pub carry: Arc<KeptCarry>,
+    /// What the owner's decisions say of the requests that name them.
+    pub yes: Arc<dyn KnowsYes>,
     /// The time the links from outside a repository are told by.
     pub clock: Arc<dyn Clock + Send + Sync>,
 }

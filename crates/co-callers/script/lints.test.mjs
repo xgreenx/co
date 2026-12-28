@@ -204,6 +204,37 @@ test('a client is known by each way to hand it on', () => {
   queries(`${made}const one = await new Gull().join()`, "one.nest('a')")
 })
 
+// Breaks: read no package where the type itself imports it; take a name of a file of the project for one of a package; or lose
+// what `typeof` gives by its own name.
+test('a client typed by an import type is known', () => {
+  const query = (one, type, more = {}) => assert.deepEqual(packaged('ask-in-loop', `declare const ${one.split(/[.(]/)[0]}: ${type}`, `await ${one}.query(id)`, more), ['`query` runs once for each item'], type)
+  query('one', "import('gull').Gull")
+  query('one', "import('gull/east').Birds.Gull")
+  query('one', "Promise<import('gull').Gull> | import('gull').Gull")
+  query('has.one', "{ one: import('gull').Gull }")
+  query('gull', "typeof import('gull')")
+  query('one', "import('./one').Bird", { 'one.ts': "export type { Gull as Bird } from 'gull'\n" })
+  for (const type of ["typeof import('gull').ask", "typeof import('gull').far.ask"])
+    assert.deepEqual(packaged('ask-in-loop', `declare const call: ${type}`, 'await call(id)'), ['`ask` runs once for each item'], type)
+  const crab = packaged('ask-not-known', "declare const one: import('crab').Crab", 'await one.dig(id)')
+  assert.deepEqual(crab, ['`dig` of `crab`'])
+  assert.deepEqual(packaged('ask-in-loop', "declare const one: import('./one').Gull", 'await one.query(id)', { 'one.ts': 'export interface Gull { query(id: number): Promise<number> }\n' }), [])
+})
+
+// Break: read a type in a comment of JavaScript for a comment alone.
+test('a client typed in a JSDoc line is known', () => {
+  const loop = (above) => `${above}\nexport async function all(one, ids) {\n  for (const id of ids) await one.query(id)\n}\n`
+  const lines = [
+    "/** @param {import('gull').Gull} one @param {number[]} ids */",
+    "/** @typedef {import('gull').Gull} Bird */\n/** @param {Bird} one @param {number[]} ids */",
+    "/** @import { Gull } from 'gull' */\n/** @param {Gull} one @param {number[]} ids */",
+  ]
+  for (const line of lines) {
+    const found = finds('ask-in-loop', { 'package.json': NEEDS, 'a.js': loop(line) }, KNOWN)
+    assert.deepEqual(found.map((one) => one.replace(/^\S+ /, '')), ['`query` runs once for each item'], line)
+  }
+})
+
 // Breaks: take a name out of a value for a call of the package itself, or a method of the project's own for one of the package that
 // its class extends.
 test('a call goes by the name that the package gave it', () => {
@@ -415,4 +446,127 @@ test('a package of the project leads to its source', () => {
   }
   const met = names('top/top.ts', files).filter((one) => one.startsWith('4:'))
   assert.deepEqual(met.slice(1), ['4:20 @rail/low . low/src/`index.ts`/low.', '4:25 @rail/low . low/src/`deep.ts`/deep.', '4:31 old . old/`index.js`/old.'])
+})
+
+const PATHS = '{ "compilerOptions": { "paths": { "@/*": ["./src/*"] } } }'
+/** A package in `folder` with the settings `says`, whose script takes `used` and leaves `left`. */
+const pack = (folder, says, from = '@/lib') => ({
+  [`${folder}/tsconfig.json`]: says,
+  [`${folder}/src/main.ts`]: `import { used } from '${from}'\nused()\n`,
+  [`${folder}/src/lib.ts`]: 'export const used = () => 1\nexport const left = 1\n',
+})
+const LEFT = (folder) => `${folder}/src/lib.ts:2 nobody uses \`left\``
+/** What `depart` at the end of the first line of `file` means. */
+const depart = (file, files) => names(file, files).filter((one) => one.startsWith('1:9')).map((one) => one.split(' ').at(-1))
+
+// Break: read the settings at the top alone.
+test('each package goes by its own settings', () => {
+  const files = { ...pack('a', PATHS), ...pack('b', PATHS) }
+  assert.deepEqual(unused(files), [LEFT('a'), LEFT('b')])
+})
+
+// Breaks, each in turn: ask the settings at the top where those of the package lead nowhere; or those of a package that the
+// top refers to for a script outside it.
+test('the settings at the top say nothing of a package with its own', () => {
+  const files = {
+    'tsconfig.json': PATHS,
+    'src/util.ts': 'export const depart = 1\n',
+    'low/tsconfig.json': '{}',
+    'low/main.ts': "import { depart } from '@/util'\ndepart\n",
+  }
+  assert.deepEqual(depart('low/main.ts', files), [])
+  assert.deepEqual(depart('low/main.ts', { ...files, 'low/tsconfig.json': '{ "extends": "../tsconfig.json" }' }), ['src/`util.ts`/depart.'])
+  // Nor do those of a package say anything of what stands outside it.
+  const outside = { 'tsconfig.json': '{ "files": [], "references": [{ "path": "./low" }] }', 'low/tsconfig.json': PATHS, 'low/src/util.ts': files['src/util.ts'], 'main.ts': files['low/main.ts'] }
+  assert.deepEqual(depart('main.ts', outside), [])
+})
+
+// Break: leave the source of an own package unknown where the settings at the top alone name it.
+test('an own package is known by the settings at the top', () => {
+  const files = {
+    'tsconfig.json': '{ "compilerOptions": { "paths": { "@rail/low": ["./low/main.ts"] } } }',
+    'low/package.json': '{ "name": "@rail/low", "exports": "./dist/dev/index.js" }',
+    'low/main.ts': 'export const depart = 1\n',
+    'shown/tsconfig.json': '{}',
+    'shown/a.ts': "import { depart } from '@rail/low'\ndepart\n",
+  }
+  assert.deepEqual(depart('shown/a.ts', files), ['low/`main.ts`/depart.'])
+})
+
+// Break: take the library that the settings at the top name for that of every package.
+test('a request is known whatever library the settings name', () => {
+  const files = { 'tsconfig.json': '{ "compilerOptions": { "lib": ["ES2022"] } }', 'web/a.ts': 'export const all = async (ids: string[]) => {\n  for (const id of ids) await fetch(id)\n}\n' }
+  assert.equal(finds('ask-in-loop', files).length, 1)
+})
+
+// Breaks, each in turn: leave out `references`; or ask only the outer file for a script that none of them holds.
+test('settings that others stand beside are read with them', () => {
+  const app = '{ "include": ["src"], "exclude": ["src/main.ts"], "compilerOptions": { "paths": { "@/*": ["./src/*"] } } }'
+  const files = {
+    ...pack('a', '{ "files": [], "references": [{ "path": "./tsconfig.node.json" }, { "path": "./tsconfig.app.json" }] }'),
+    'a/tsconfig.node.json': '{ "files": ["vite.config.ts"], "compilerOptions": { "paths": { "@/*": ["./tools/*"] } } }',
+    'a/tools/lib.ts': 'export const used = () => 2\n',
+    'a/vite.config.ts': '',
+  }
+  // The settings that hold the script win over the first ones that would lead somewhere.
+  const held = { ...files, 'a/tsconfig.app.json': app.replace(', "exclude": ["src/main.ts"]', '') }
+  assert.deepEqual(unused(held), [LEFT('a')])
+  // Nobody holds it: the first that leads somewhere.
+  const { 'a/tools/lib.ts': _, ...loose } = { ...files, 'a/tsconfig.app.json': app }
+  assert.deepEqual(unused(loose), [LEFT('a')])
+})
+
+// Break: leave a test beside the code to the settings of the code, which do not hold it.
+test('settings that stand elsewhere say what they hold', () => {
+  const files = {
+    'src/tsconfig.json': '{ "exclude": ["*.test.ts"] }',
+    'src/a.test.ts': "import { depart } from '~test/util'\ndepart\n",
+    'test/tsconfig.json': '{ "include": [".", "../src"], "compilerOptions": { "paths": { "~test/*": ["./*"] } } }',
+    'test/util.ts': 'export const depart = 1\n',
+  }
+  assert.deepEqual(depart('src/a.test.ts', files), ['test/`util.ts`/depart.'])
+})
+
+// Break: leave out what a package of the project gives to the settings of another.
+test('settings that go on from a package of the project are read', () => {
+  const files = {
+    ...pack('a', '{ "extends": "@rail/settings/base" }', '~/a/src/lib'),
+    'settings/package.json': '{ "name": "@rail/settings" }',
+    'settings/base.json': '{ "compilerOptions": { "paths": { "~/*": ["../*"] } } }',
+  }
+  assert.deepEqual(unused(files), [LEFT('a')])
+  // One more file between them.
+  const far = { ...files, 'a/tsconfig.json': '{ "extends": "./near.json" }', 'a/near.json': '{ "extends": "@rail/settings/base" }' }
+  assert.deepEqual(unused(far), [LEFT('a')])
+})
+
+// Break: leave out `baseUrl`, which the compiler no longer reads.
+test('a name below the base of the settings leads to its file', () => {
+  const says = '{ "compilerOptions": { "baseUrl": "src", "paths": { "@/*": ["*"] } } }'
+  assert.deepEqual(unused({ ...pack('a', says), ...pack('b', says, 'lib') }), [LEFT('a'), LEFT('b')])
+})
+
+// Breaks, each in turn: tell of no settings; or tell of a package that is not installed where every name leads somewhere.
+test('settings that do not read are told, and what they say counts', () => {
+  const paths = '"compilerOptions": { "paths": { "@/*": ["./src/*"] } }'
+  const files = {
+    ...pack('a', `{ "extends": "./made/tsconfig.json", ${paths} }`),
+    ...pack('b', `{ ${paths} `),
+    ...pack('c', `{ "extends": "@tsconfig/node24", ${paths} }`),
+  }
+  assert.deepEqual(told(files).broken, ['a/tsconfig.json', 'b/tsconfig.json'])
+  assert.deepEqual(unused(files), [LEFT('a'), LEFT('b'), LEFT('c')])
+  assert.deepEqual(told(pack('c', '{ "extends": "@tsconfig/node24" }')).broken, ['c/tsconfig.json'])
+})
+
+// Breaks, each in turn: name what an import may take whose end is not known: from a file that its name fits, or by the name,
+// by one of all, or late; or spare what a file gives to nobody, or what a package of another has the name of.
+test('what is taken from an unknown end may be used', () => {
+  const lib = 'export const one = 1\nexport const two = 1\nexport const three = 1\nexport const four = 1\nexport const five = 1\nconst left = 1\n'
+  const main =
+    "import { one as other, left } from '#lib'\nimport * as all from '#lib'\nimport { four } from 'lodash'\nimport { five } from 'node:fs'\nvoid [other, left, all.two, four, five]\nexport const late = async () => {\n  const { three } = await import('#lib')\n  return three\n}\n"
+  const files = { 'main.ts': main, 'lib.ts': lib, 'lib.test.ts': "import './lib'\n", 'package.json': '{ "dependencies": { "lodash": "4" } }' }
+  assert.deepEqual(unused(files), ['lib.ts:4 nobody uses `four`', 'lib.ts:5 nobody uses `five`', 'lib.ts:6 nobody uses `left`'])
+  const button = { 'web/ui/button.tsx': 'export const Button = 1\nexport const Other = 1\nconst left = 1\n', 'web/button.test.ts': "import './ui/button'\n" }
+  assert.deepEqual(unused({ ...button, 'web/main.ts': "import Made from '$lib/ui/button'\nMade\n" }), ['web/ui/button.tsx:3 nobody uses `left`'])
 })

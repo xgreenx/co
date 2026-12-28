@@ -30,6 +30,7 @@ use co_command::{
     },
 };
 use co_core::{
+    Acts,
     Build,
     Compaction,
     Config,
@@ -49,12 +50,24 @@ use co_core::{
     pattern,
 };
 use co_disk::DiskRules;
-use co_github::Mirror;
+use co_github::{
+    Mirror,
+    Searched as _,
+};
 use co_ledger::Guide;
+use co_memory::{
+    Model,
+    SearchFiles,
+};
+use co_reader::ReaderToml;
 use co_roles::roles::Templates;
 use co_run::Lanes;
+use co_slack::SlackSettings;
 use co_store::hooks::HookFolder;
-use co_usage::tokens::PriceList;
+use co_usage::{
+    Prices,
+    prices::Unpriced,
+};
 use co_watch::unreleased::Unreleased;
 use co_web::{
     WebPage,
@@ -143,6 +156,23 @@ pub struct Found {
     skills: Vec<String>,
 }
 
+/// A model whose price co does not know, in the row of the settings that names it.
+struct NoPrice<'a> {
+    row: String,
+    model: &'a str,
+}
+
+impl fmt::Display for NoPrice<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let NoPrice { row, model } = self;
+        write!(
+            f,
+            "{row} is {model}, a model whose price co does not know: write it into build/prices.toml as {}",
+            Prices::name(model)
+        )
+    }
+}
+
 impl Found {
     /// What is wrong in the checkout `root` and in the skills and the lock of `home`; the page it names is fetched with `env`,
     /// and the members it names are those of `staff`.
@@ -171,6 +201,9 @@ impl Found {
         found.unreleased(&build);
         found.members(&build, expected.as_ref(), staff);
         found.guards(&build);
+        found.programs(&build);
+        found.judges(&build);
+        found.recall(&build, home);
         found.company(&root, &build, env);
         found.texts(&root, &build);
         found.page(&root, env);
@@ -181,6 +214,7 @@ impl Found {
         match Checkout::of(&root, home, env) {
             Ok(checkout) => {
                 found.briefs(&checkout);
+                found.role_models(&build, &checkout);
                 let unmet = expected
                     .map(|expected| expected.unmet(&checkout))
                     .unwrap_or_default();
@@ -404,6 +438,82 @@ impl Found {
         }
     }
 
+    /// The folders in which the company's own programs find others are ones that nobody else writes.
+    fn programs(&mut self, build: &Build) {
+        // A file that does not read is told where the files are.
+        let Ok(acts) = Acts::of(&build.path().join("acts"), build) else {
+            return;
+        };
+        let what = format!("build/{}: `path` of `[program]`", Setting::Acts);
+        for folder in acts.program().path.iter().flatten() {
+            if let Some(None) = self.hold(&what, folder.ready()) {
+                self.told.push(format!(
+                    "{what}: {} is not there, so it is passed over",
+                    folder.as_ref().display()
+                ));
+            }
+        }
+    }
+
+    /// The models whose sessions the company's settings pay for have a price: without one, nothing ends a session that
+    /// costs too much.
+    fn judges(&mut self, build: &Build) {
+        // A file that does not read is told where the files are.
+        let Ok(prices) = Prices::of(build) else {
+            return;
+        };
+        let reader = build.read_if_there::<ReaderToml>(Setting::Reader.file());
+        let slack = build.read_if_there::<SlackSettings>(Setting::Slack.file());
+        let models = [
+            (
+                Setting::Reader,
+                reader.ok().flatten().map(|file| file.model),
+            ),
+            (
+                Setting::Slack,
+                slack.ok().flatten().map(|file| file.answers.model),
+            ),
+        ];
+        for (file, model) in models {
+            if let Some(model) = model.filter(|model| !prices.lists(model)) {
+                self.wrong.push(format!(
+                    "build/{file}: {}",
+                    Unpriced(Prices::name(&model).to_owned())
+                ));
+            }
+        }
+    }
+
+    /// Tells each role whose model has no price: what its members spend counts for nothing until it has one.
+    fn role_models(&mut self, build: &Build, checkout: &Checkout) {
+        // A table that does not read is told where the tables are.
+        let prices = Prices::of(build).unwrap_or_default();
+        let roles = checkout.catalog.roles.values();
+        let unknown = roles
+            .filter_map(|role| Some((role, role.model_id()?)))
+            .filter(|(_, model)| !prices.lists(model));
+        self.told.extend(unknown.map(|(role, model)| {
+            let row = format!(
+                "build/{}: the `model` of `[role.{}]`",
+                Build::ROLES,
+                role.key
+            );
+            NoPrice { row, model }.to_string()
+        }));
+    }
+
+    /// The model that `co recall` searches by is one it can run, where its files are there.
+    fn recall(&mut self, build: &Build, home: &Home) {
+        // A file that does not read is told where the files are.
+        let Ok(model) = Model::of(build) else {
+            return;
+        };
+        let files = SearchFiles::of(model, home, home.path());
+        if files.stands() {
+            self.hold("build/memory.toml", files.check());
+        }
+    }
+
     /// Each role and repository that `[leaves]` of `lanes.toml` guards is one it can guard: one spelled wrong lets the changes
     /// go that it was to keep.
     fn guards(&mut self, build: &Build) {
@@ -426,13 +536,16 @@ impl Found {
         else {
             return;
         };
+        // A table that does not read is told where the tables are.
+        let prices = Prices::of(build).unwrap_or_default();
         let unknown = company
             .models()
             .into_iter()
-            .filter(|(_, model)| !PriceList::lists(model));
-        // A new model may serve before co knows its price: it is told, and holds no settings back.
+            .filter(|(_, model)| !prices.lists(model));
+        // A new model may serve before its price is known: it is told, and holds no settings back.
         self.told.extend(unknown.map(|(key, model)| {
-            format!("{what}: `{key}` of `models` under `[claude]` is {model}, a model whose price co does not know")
+            let row = format!("{what}: `{key}` of `models` under `[claude]`");
+            NoPrice { row, model }.to_string()
         }));
         // Settings that do not load are told where the lines are asked.
         if let Ok(config) = Config::load(build) {
@@ -631,8 +744,8 @@ impl Found {
         let Ok(rules) = DiskRules::of(build) else {
             return;
         };
-        if let Err(why) = rules.keep_holds(home.path()) {
-            self.told.push(format!("build/{}: {why}", DiskRules::FILE));
+        if let Some(told) = rules.told_of_keep(home.path()) {
+            self.told.push(format!("build/{}: {told}", DiskRules::FILE));
         }
     }
 

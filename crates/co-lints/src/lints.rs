@@ -227,6 +227,15 @@ impl Lint {
             finds: Finds::InChange,
         },
         Lint {
+            name: "words-decide",
+            question: "Is there a code, a typed field or a parser that says this? If none, put the words with the reason into one \
+                       `Wording`.",
+            starts: LintMode::Told,
+            reads: &[],
+            compiled: RUST,
+            finds: Finds::InChange,
+        },
+        Lint {
             name: "program-start",
             question: "Two programs that start at once on macOS can hold each other's pipes. Does this one wait its turn?",
             starts: LintMode::Off,
@@ -290,11 +299,6 @@ impl Lint {
             find,
         });
         finds.collect()
-    }
-
-    /// Whether a compiler reads the file at `path` for a lint.
-    pub fn is_compiled(path: &str) -> bool {
-        Lint::ALL.iter().any(|lint| lint.reads_compiled(path))
     }
 
     /// Its name.

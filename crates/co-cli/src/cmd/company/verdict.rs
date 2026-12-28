@@ -249,7 +249,8 @@ impl VerdictArgs {
     ) -> Option<AtHand> {
         let named = self.clone.clone().or_else(|| {
             let here = env::current_dir().ok()?;
-            (GitDir::of(&here)?.origin().as_ref() == Some(&pr.repo)).then_some(here)
+            (GitDir::of(&here)?.github_origin().as_ref() == Some(&pr.repo))
+                .then_some(here)
         })?;
         let commits: Vec<&Sha> = live.map(Live::commits).unwrap_or_default();
         let at_hand = AtHand::of(Checkout::at(named), source, &pr.repo, &commits);
@@ -342,6 +343,16 @@ impl VerdictArgs {
         });
         let asked = match early.ok().flatten() {
             Some(early) => Some(format!("{}{early}", asked.unwrap_or_default())),
+            None => asked,
+        };
+        let word = match co.reviewer(pr, self.on_behalf.as_deref()) {
+            Ok(reviewer) => co.word_asked(&reviewer.task, pr, reviewer.role.as_str())?,
+            // The verdict itself says why.
+            Err(CompanyError::Refused(_)) => None,
+            Err(other) => return Err(other.into()),
+        };
+        let asked = match word {
+            Some(word) => Some(format!("{}{word}\n", asked.unwrap_or_default())),
             None => asked,
         };
         Ok(asked.map(|asked| match KeptChecks::told(place, pr) {
@@ -590,6 +601,11 @@ impl VerdictArgs {
         let opened = held
             .as_ref()
             .and_then(|task| Some((task, task.unshown(&self.subject)?)));
+        let here = opened.map(|(_, opened)| {
+            let commits = [&opened.base, &opened.head];
+            place.holding(self.here()?, &opened.repo, &commits)
+        });
+        let here = here.transpose()?;
         let bare = self.decision.is_none() && typed.is_none() && text.is_none();
         if let Some(pr) = pr
             && bare
@@ -633,11 +649,11 @@ impl VerdictArgs {
                 };
                 Live::read(&reads, pr, Some(sha))
             }
-            (None, Some(sha)) => match opened {
-                Some((task, opened)) => {
-                    Some(Live::opened(task, opened, sha, &self.here()?))
+            (None, Some(sha)) => match (opened, &here) {
+                (Some((task, opened)), Some(here)) => {
+                    Some(Live::opened(task, opened, sha, here))
                 }
-                None => None,
+                _ => None,
             },
             _ => None,
         };
@@ -673,7 +689,6 @@ impl VerdictArgs {
             None => None,
         };
         let clone = pr.and_then(|pr| self.at_hand((github, &source), pr, live.as_ref()));
-        let here = opened.map(|_| self.here()).transpose()?;
         let clone = clone.as_ref().map(AtHand::checkout).or(here.as_ref());
         let taken = self.taken(place);
         let reading = self.reading(place, taken);
@@ -758,6 +773,17 @@ impl VerdictArgs {
             .next_back()
             .ok_or_else(|| Refusal::new(format!("{} holds no verdict", task.id)))?;
         let member = task.member_id(recorded.session);
+        let unsaid = match pr {
+            Some(pr) if approves => {
+                let head = live
+                    .as_ref()
+                    .zip(self.sha.as_ref())
+                    .and_then(|(live, sha)| live.at(sha));
+                let files = head.map(|head| head.files.as_slice()).unwrap_or_default();
+                co.word_unsaid(&task, (pr, files), recorded.body)?
+            }
+            _ => None,
+        };
         let change = task.first_name(&self.subject).change();
         // First, so that nobody who reads that it is recorded and no further misses them.
         if let Some(change) = &change {
@@ -765,6 +791,11 @@ impl VerdictArgs {
         }
         out.print(Recorded(&task, recorded.body))?;
         out.print(&weighed.said)?;
+        if let Some(word) = unsaid {
+            out.print(format_args!(
+                "This approve says no word on the owner's decision, so the request still waits for yours: {word}\n"
+            ))?;
+        }
         let Some(change) = &change else {
             return Ok(());
         };
@@ -795,6 +826,16 @@ impl VerdictArgs {
             gone: &gone,
         };
         out.print(format_args!("thread: {}\n", written.thread.display()))?;
+        let head = live
+            .as_ref()
+            .zip(self.sha.as_ref())
+            .and_then(|(live, sha)| live.at(sha));
+        if approves
+            && let Some((pr, head)) = pr.zip(head)
+            && let Some(asked) = co.decision_to_name(&task, (pr, member), &head.files)
+        {
+            out.print(format_args!("{asked}\n"))?;
+        }
         let mut post = Post { place, out };
         // A verdict at any other commit leaves the head without a review, so the ask for one stays open.
         let at_head = live

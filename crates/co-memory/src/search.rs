@@ -1,17 +1,22 @@
-//! The search of passages in this process: bge-small-en-v1.5 vectors on the Apple GPU and BM25 over the store's
+//! The search of passages in this process: a model's vectors on the Apple GPU and BM25 over the store's
 //! passages, the two rankings fused by reciprocal rank. Each half is as deep as the fused list.
 
 mod bm25;
 mod encoder;
 mod vectors;
 
-use std::path::{
-    Path,
-    PathBuf,
+use std::{
+    fs,
+    path::{
+        Path,
+        PathBuf,
+    },
 };
 
+use candle_transformers::models::bert::Config;
 use co_core::Home;
 use indexmap::IndexMap;
+use serde::Deserialize;
 
 pub use bm25::{
     Bm25,
@@ -23,20 +28,27 @@ pub use encoder::{
 };
 
 use self::vectors::Vectors;
-use crate::rank::{
-    Ranked,
-    Scored,
-    SearchError,
+use crate::{
+    model::{
+        CONFIG,
+        FILES,
+        FOLDER,
+        Model,
+        Pooling,
+    },
+    rank::{
+        Ranked,
+        Scored,
+        SearchError,
+    },
 };
 
 /// The fusion's constant: a passage at rank r of a ranking adds 1 / (60 + r).
 const FUSION: f64 = 60.0;
 /// The least depth of each half, however short the answer.
 const LEAST: usize = 100;
-/// The model whose vectors the folder keeps: bge-small-en-v1.5 at the revision in the name's end.
-const MODEL: &str = "bge-small-en-v1.5-5c38ec7c";
-/// The model's tokenizer in its folder.
-const TOKENIZER: &str = "tokenizer.json";
+/// The one kind of model that the encoder runs.
+const BERT: &str = "bert";
 
 /// A text a search embeds and ranks, by its number.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,33 +62,64 @@ pub struct Passage {
 /// The folders a search reads.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SearchFiles {
-    /// The model's folder: `config.json`, `tokenizer.json`, `model.safetensors`.
-    pub model: PathBuf,
+    model: Model,
+    /// The model's folder.
+    at: PathBuf,
     /// The store's folder, where the passages' vectors are kept.
-    pub folder: PathBuf,
+    folder: PathBuf,
 }
 
 impl SearchFiles {
-    /// The command that brings the model's files where [`SearchFiles::of`] finds them.
-    pub const FETCH: &str = "curl -fL --create-dirs --remote-name-all --output-dir \
-                             ~/.cache/co/memory/models/bge-small-en-v1.5-5c38ec7c \
-                             'https://huggingface.co/BAAI/bge-small-en-v1.5/resolve/5c38ec7c405ec4b44b94cc5a9bb96e735b38267a/{config.json,tokenizer.json,model.safetensors}'";
-
-    /// Whether each file of the model is there.
-    pub fn stands(&self) -> bool {
-        ["config.json", TOKENIZER, "model.safetensors"]
-            .iter()
-            .all(|file| self.model.join(file).is_file())
-    }
-
-    /// The model under `home`'s `.cache/co/memory/models/`, and the vectors in the store's
-    /// folder.
-    pub fn of(home: &Home, store: &Path) -> SearchFiles {
+    /// `model` where `home` has it, and the vectors in the folder `store`.
+    pub fn of(model: Model, home: &Home, store: &Path) -> SearchFiles {
         SearchFiles {
-            model: home.cache("co/memory/models").join(MODEL),
+            at: home.cache(FOLDER).join(model.to_string()),
+            model,
             folder: store.to_owned(),
         }
     }
+
+    /// Whether each file of the model is there.
+    pub fn stands(&self) -> bool {
+        FILES.iter().all(|file| self.at.join(file).is_file())
+    }
+
+    /// Refuses a model that the search cannot run.
+    pub fn check(&self) -> Result<(), SearchError> {
+        self.config().map(|_| ())
+    }
+
+    /// What the model says of itself; one that is not of the kind `bert` is refused, since its vectors would be wrong
+    /// without a word.
+    pub(crate) fn config(&self) -> Result<Config, SearchError> {
+        let path = self.at.join(CONFIG);
+        let text = fs::read_to_string(&path)
+            .map_err(|source| SearchError::file(&path, source))?;
+        // The kind first: another one lacks what is read of this one.
+        let Kind { model_type } = serde_json::from_str(&text)
+            .map_err(|source| SearchError::line(&path, 1, source))?;
+        if model_type != BERT {
+            return Err(SearchError::Kind { path, model_type });
+        }
+        serde_json::from_str(&text).map_err(|source| SearchError::line(&path, 1, source))
+    }
+
+    /// The file that keeps the vectors made on `backend`: another model, or another pooling of the same one, has its own.
+    pub fn vectors(&self, backend: Backend) -> PathBuf {
+        let pooled = match self.model.pooling {
+            Pooling::First => "",
+            Pooling::Mean => "-mean",
+        };
+        self.folder
+            .join(format!("{}{pooled}-{backend}.vectors", self.model))
+    }
+}
+
+/// What a model's `config.json` calls its kind.
+#[derive(Deserialize)]
+struct Kind {
+    #[serde(default)]
+    model_type: String,
 }
 
 /// The passages, their vectors and their BM25 index.
@@ -96,9 +139,8 @@ impl Search {
         files: &SearchFiles,
         backend: Backend,
     ) -> Result<Search, SearchError> {
-        let encoder = Encoder::load(&files.model, backend)?;
-        let path = files.folder.join(format!("{MODEL}-{backend}.vectors"));
-        let mut vectors = Vectors::read(path, encoder.width())?;
+        let encoder = Encoder::load(files, backend)?;
+        let mut vectors = Vectors::read(files.vectors(backend), encoder.width())?;
         let missing = passages
             .iter()
             .map(|passage| passage.text.as_str())

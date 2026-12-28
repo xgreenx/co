@@ -127,7 +127,10 @@ use thiserror::Error;
 
 use crate::{
     allowance::InWork,
-    at_work::Known,
+    at_work::{
+        Handing,
+        Known,
+    },
     before_code::{
         BeforeCode,
         Built,
@@ -141,6 +144,7 @@ use crate::{
     holds::{
         HeadLints,
         Holds,
+        TellsMoves,
         TellsStages,
         Untold,
     },
@@ -161,6 +165,7 @@ use crate::{
         Takes,
         Taking,
     },
+    tested::TellsTested,
     wanted::{
         Filled,
         Wanted,
@@ -409,14 +414,18 @@ pub struct Company<'a, S = Store> {
     pub holds: Box<dyn Holds + 'a>,
     /// What the lints keep from its merge.
     pub lints: Box<dyn HeadLints + 'a>,
+    /// Whether the tests of a request passed that GitHub runs no check of.
+    pub tests: Box<dyn TellsTested + 'a>,
     /// The open questions of a task, which keep it from closing.
     pub questions: Box<dyn TellsQuestions + 'a>,
     /// How far the open rows are.
     pub stages: Box<dyn TellsStages + 'a>,
+    /// What moves the members' rows on beside their own work.
+    pub moves: Box<dyn TellsMoves + 'a>,
 }
 
 impl<'a, S> Company<'a, S> {
-    /// The watcher's company over `store`: it carries no verdict, and holds, questions and stages tell nothing.
+    /// The watcher's company over `store`: it carries no verdict, and holds, questions, stages and moves tell nothing.
     pub fn watcher(config: &'a Config, build: &'a Build, store: &'a S) -> Company<'a, S> {
         Company {
             config,
@@ -426,8 +435,10 @@ impl<'a, S> Company<'a, S> {
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(Untold),
             lints: Box::new(Untold),
+            tests: Box::new(Untold),
             questions: Box::new(Untold),
             stages: Box::new(Untold),
+            moves: Box::new(Untold),
         }
     }
 }
@@ -768,7 +779,7 @@ impl Company<'_> {
         &mut self,
         write: &mut Write<'_>,
         rewrite: &Rewrite<'_>,
-        known: Option<Known>,
+        known: Option<Handing>,
     ) -> Result<Planned, CompanyError> {
         if let Some(known) = known
             && let Some(refusal) = self.hands_to_busy(write, rewrite, known)?
@@ -1077,7 +1088,7 @@ impl Company<'_> {
             let questions = asked.for_tasks(write.question_tasks(open.tasks())?)?;
             let ended = co
                 .fresh_start(&roster, None)
-                .ended_in(&write.tasks()?.tasks)
+                .ended_in(&write.tasks()?.tasks, Some(&member.session))
                 .remove(&member.session);
             let known = Known {
                 questions,

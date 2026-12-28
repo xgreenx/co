@@ -44,6 +44,7 @@ pub use act::{
     program::{
         Programs,
         Runnable,
+        Searched,
     },
 };
 pub use carry::{
@@ -126,8 +127,10 @@ pub use github::{
         GitReads,
     },
     commit::{
+        Checked,
         Commit,
         CommitError,
+        Proof,
     },
     connection::{
         ConnectionError,

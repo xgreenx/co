@@ -19,6 +19,7 @@ impl Starting<'_> {
         self.start(DiskClean {
             disk: DiskOf(daemon.home.work()),
             frees: Arc::new(self.common.disk.clone()),
+            build: daemon.build.clone(),
         })
     }
 }

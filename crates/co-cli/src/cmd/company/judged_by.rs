@@ -53,11 +53,22 @@ use co_messages::{
 };
 use co_review::{
     answers::AsksOwner,
+    at_rest::{
+        EachMoves,
+        EachMovesRoute,
+    },
     company::Company,
     holds::{
         HeadLints,
         Holds,
+        TellsMoves,
         TellsStages,
+    },
+    tested::{
+        TellsTested,
+        Tested,
+        TestedRoute,
+        UncheckedHead,
     },
 };
 use co_store::{
@@ -120,6 +131,17 @@ impl HeadLints for Told<'_, '_> {
     }
 }
 
+impl TellsTested for Told<'_, '_> {
+    fn tested(&self, head: &UncheckedHead) -> Tested {
+        let asked = self.0.daemon();
+        let asked =
+            asked.and_then(|daemon| Ok(ask::<TestedRoute>(daemon, head, ANSWER)?));
+        asked.unwrap_or_else(|error| {
+            Tested::Owed(format!("whether its tests passed is not known: {error}"))
+        })
+    }
+}
+
 impl TellsQuestions for crate::Company<'_> {
     fn of(&self, tasks: &[TaskId]) -> Result<TaskQuestions, Refusal> {
         let asked = ask::<question::RaisedRoute>(self.daemon()?, &tasks.to_vec(), ANSWER);
@@ -136,6 +158,16 @@ impl AsksOwner for crate::Company<'_> {
 impl TellsStages for &crate::Company<'_> {
     fn stages(&self) -> Option<Stages> {
         crate::Company::stages(self, None).ok()
+    }
+}
+
+impl TellsMoves for &crate::Company<'_> {
+    fn moves(&self) -> EachMoves {
+        let daemon = self.daemon();
+        let told =
+            daemon.and_then(|daemon| Ok(ask::<EachMovesRoute>(daemon, &(), ANSWER)?));
+        told.inspect_err(|error| tracing::warn!(%error, "co: whose rows wait for an answer or a run is not known"))
+            .unwrap_or_default()
     }
 }
 
@@ -229,8 +261,10 @@ impl crate::Company<'_> {
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(Told(self)),
             lints: Box::new(Told(self)),
+            tests: Box::new(Told(self)),
             questions: Box::new(self),
             stages: Box::new(self),
+            moves: Box::new(self),
         })
     }
 

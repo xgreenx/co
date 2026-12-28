@@ -3,6 +3,7 @@
 
 use std::{
     env,
+    ffi::OsString,
     fmt::{
         self,
         Write as _,
@@ -40,6 +41,7 @@ use co_core::{
     ShortSha as _,
     System,
     SystemClock,
+    company::places,
 };
 use co_run::{
     Adder,
@@ -70,12 +72,16 @@ use super::{
     Changes,
     Ground,
     HeadAsk,
+    PushOf,
     Queue,
     StaffHold,
     start::QUEUED,
     stopped::Stopped,
 };
-use crate::Company;
+use crate::{
+    Company,
+    cmd::shims::push_stop::Held,
+};
 
 /// Why the checks of a push never run on this machine.
 const THERE: &str = "a push is checked on the other machine";
@@ -128,11 +134,12 @@ impl Pushing<'_, '_> {
         else {
             return Ok(Next::Goes(call));
         };
-        let steps = lanes.push(clone.checkout(), clone.origin().as_ref());
+        let repo = clone.repository(places(), &self.company.records_home()?);
+        let steps = lanes.push(clone.checkout(), repo.as_ref());
         if words.is_dry() || words.deletes() {
             return Ok(Next::Goes(call));
         }
-        for left in lanes.push_leaves(clone.checkout(), clone.origin().as_ref()) {
+        for left in lanes.push_leaves(clone.checkout(), repo.as_ref()) {
             self.says(&format!(
                 "co: `{left}` checks no push here: `programs` of `build/lanes.toml` does not name it. `push` in the \
                  repository's row says what does.\n"
@@ -167,7 +174,7 @@ impl Pushing<'_, '_> {
             }
             return Ok(Next::Goes(call));
         };
-        let files = Files::at(&folder, commit.clone())?;
+        let files = Files::at(clone.checkout(), repo, commit)?;
         let target = Target {
             remote,
             refs: sent.iter().map(|sent| sent.to.clone()).collect(),
@@ -547,7 +554,7 @@ impl PushRun<'_, '_, '_> {
     fn checks(&self) -> Result<Checks, Refusal> {
         let commit = self.what.commit.clone();
         let commit = commit.ok_or_else(|| Refusal::new("the push is of no commit"))?;
-        let files = Files::at(&self.what.clone, commit)?;
+        let files = Files::at(&self.what.clone, self.what.repo.clone(), &commit)?;
         let steps = self.lanes.push(&files.clone, files.repo.as_ref());
         let ground = Ground {
             look: self.queue.look(&files.clone, self.lanes)?,
@@ -561,7 +568,10 @@ impl PushRun<'_, '_, '_> {
                 let words = command.join(" ");
                 let check = AddArgs {
                     server: Some(THERE.to_owned()),
-                    push: Some(self.id),
+                    push: Some(PushOf {
+                        run: self.id,
+                        owner: self.what.owner.clone(),
+                    }),
                     ..AddArgs::of(
                         (self.what.task.clone(), self.what.row.clone()),
                         command,
@@ -680,8 +690,16 @@ impl PushRun<'_, '_, '_> {
         )
     }
 
-    /// Pushes the commit, by the way that every push goes.
+    /// Pushes the commit, by the way that every push goes. No session runs that git, so the owner's stop is asked here, of
+    /// the member whose push it is.
     fn sent(&self) -> Result<(), Refusal> {
+        let words = self.what.command.iter().skip(1);
+        let call = GitCall::of(words.map(OsString::from));
+        let (company, owner) = (self.queue.company, self.what.owner.as_str());
+        let held = Held::by_the_stop(company, (&call, &self.what.clone), Some(owner))?;
+        if let Some(refusal) = held {
+            return Err(refusal);
+        }
         let program = env::current_exe()
             .map_err(|error| Refusal::new(format!("this program's file: {error}")))?;
         let program = program.to_string_lossy().into_owned();

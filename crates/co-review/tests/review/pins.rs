@@ -19,6 +19,7 @@ use co_fixtures::{
     github::{
         FakeGitHub,
         OWNER_LOGIN,
+        ci_at,
         opened,
     },
     tasks::{
@@ -32,12 +33,15 @@ use co_fixtures::{
 };
 use co_github::{
     ActionsRun,
+    CheckStands,
     Compare,
     Conclusion,
     FileDiff,
+    HeadCheck,
     JobAttempt,
     Landed,
     MergeMethod,
+    Outcome as Outcomes,
     RunEvent,
     RunStatus,
     Settlement,
@@ -56,7 +60,9 @@ use co_review::{
 };
 use co_store::task::{
     Judge,
+    MergedAlready,
     NoReviews,
+    Pin,
     Said,
     Task,
 };
@@ -66,11 +72,14 @@ use crate::{
         Desk,
         LATER,
         Outcome,
+        SECOND_REPO,
+        approve,
     },
     merge::{
         Merge,
         github as merging,
     },
+    state::Answers,
 };
 
 /// A path that the sample tables take a security auditor's and an architect's review for.
@@ -83,6 +92,8 @@ const NEW: &str = "2222222222222222222222222222222222222222";
 const BASE: &str = "3333333333333333333333333333333333333333";
 /// A commit on the line's main between the one it named and the one it names now.
 const BETWEEN: &str = "4444444444444444444444444444444444444444";
+/// The files of each commit on the line's main.
+const TREE: &str = "5555555555555555555555555555555555555555";
 /// A request merged into the line's main.
 const MERGED: &str = "https://github.com/acme/site/pull/5";
 /// A request that no task links.
@@ -219,10 +230,14 @@ impl Case {
             .zip(commits)
             .map(|((pr, _), commit)| Landed {
                 commit,
+                tree: commit_id(TREE),
+                parent: Some(commit_id(WAS)),
                 pr: pr.map(pull),
             });
         let named = Landed {
             commit: commit_id(WAS),
+            tree: commit_id(TREE),
+            parent: None,
             pr: None,
         };
         github
@@ -284,6 +299,181 @@ fn moves(from: &str, to: &str) -> String {
     format!(
         "@@ -1,2 +1,2 @@\n repository = \"{OF}\"\n-commit = \"{from}\"\n+commit = \"{to}\""
     )
+}
+
+/// How a move stands whose new commit's checks on main go on: by default its request held main's last commit and the same
+/// files, and passed `ci` and `browsers`.
+struct Early {
+    main: RunStatus,
+    conclusion: Option<Conclusion>,
+    /// Whether a job there failed.
+    red: bool,
+    checks: Vec<(&'static str, CheckStands)>,
+    head_tree: &'static str,
+    /// The commit of main that the request's head holds.
+    on: &'static str,
+}
+
+impl Early {
+    fn ended(outcome: Option<Outcomes>) -> CheckStands {
+        CheckStands::Ended {
+            outcome,
+            started: None,
+            ended: None,
+        }
+    }
+
+    fn good() -> Early {
+        let passed = Early::ended(Some(Outcomes::Passed));
+        Early {
+            main: RunStatus::InProgress,
+            conclusion: None,
+            red: false,
+            checks: vec![("ci", passed), ("browsers", passed)],
+            head_tree: TREE,
+            on: WAS,
+        }
+    }
+
+    /// The same, but that `browsers` stands so.
+    fn browsers(stands: CheckStands) -> Early {
+        let mut early = Early::good();
+        early.checks[1].1 = stands;
+        early
+    }
+
+    /// What the merge check finds.
+    fn pin(self) -> Outcome<Pin> {
+        let mut case = Case {
+            merges: vec![(Some(MERGED), "ada")],
+            ..Case::good()
+        };
+        case.run.status = self.main;
+        case.run.conclusion = self.conclusion;
+        let mut github = case.github();
+        if self.red {
+            let jobs = github.attempts.values_mut().next().ok_or("the jobs")?;
+            let mut failed = jobs[0].clone();
+            failed.name = "WebKit".to_owned();
+            failed.status = RunStatus::Completed;
+            failed.conclusion = Some(Conclusion::Failure);
+            jobs.push(failed);
+        }
+        let head = Landed {
+            commit: commit_id(HEAD),
+            tree: commit_id(self.head_tree),
+            parent: Some(commit_id(self.on)),
+            pr: None,
+        };
+        github
+            .merged_in
+            .entry(OF.to_owned())
+            .or_default()
+            .push(head);
+        let held = |commit: &str| (OF.to_owned(), commit.to_owned(), HEAD.to_owned());
+        github.lacks.insert(held(WAS));
+        github.lacks.remove(&held(self.on));
+        github.holds.insert(held(self.on));
+        let mut ci = ci_at(HEAD, None, "ship", "main");
+        let checks = self.checks.into_iter();
+        ci.checks = checks
+            .map(|(name, stands)| HeadCheck {
+                name: name.to_owned(),
+                stands,
+            })
+            .collect();
+        github.ci.insert(MERGED.to_owned(), ci);
+        let build = Build::compiled();
+        let approvals = build.text("approvals.toml")? + PINS;
+        let config = Config::load(&build)?
+            .with_merge_gate(&approvals, &build.text("routing.toml")?)?;
+        let judge = Judge {
+            table: &config.approvals.merge,
+            github: &github,
+        };
+        Ok(judge.pin(&REPO.parse()?, &case.files, &MergedAlready)?)
+    }
+}
+
+/// Breaks, each in turn, of `Commit::prove_early`: do not ask for the request's checks, or for `ci` or `browsers` alone;
+/// take a skipped check for one that passed; do not ask for the last commit of main in its head; take its head's files
+/// for the same; or ask no more whether a job on main is red,
+/// or whether its run is over.
+#[test]
+fn a_pinned_line_moves_before_the_checks_on_main_end_where_its_files_passed_before()
+-> Outcome {
+    let Pin::Proven(proven) = Early::good().pin()? else {
+        return Err("not proven".into());
+    };
+    let told = proven.to_string();
+    let stands = format!(
+        "but every one passed before the merge on the same files, at the head of {MERGED}"
+    );
+    assert!(told.contains(&stands), "{told}");
+
+    let red = Early {
+        red: true,
+        ..Early::good()
+    };
+    let over = Early {
+        main: RunStatus::Completed,
+        conclusion: Some(Conclusion::Failure),
+        ..Early::good()
+    };
+    let mut own = Early::good();
+    own.checks[0].1 = Early::ended(Some(Outcomes::Failed));
+    let mut none = Early::good();
+    none.checks.truncate(1);
+    let mut twice = Early::good();
+    twice.checks.push(("browsers", CheckStands::Runs(None)));
+    let moved = Early {
+        on: BETWEEN,
+        ..Early::good()
+    };
+    let other = Early {
+        head_tree: WAS,
+        ..Early::good()
+    };
+    let unpassed = "`browsers` has not passed at the head of";
+    let cases = [
+        ("a red job on main", red, "is red on main"),
+        (
+            "`ci` ended on main without a red job",
+            over,
+            "that ended in success, the newest",
+        ),
+        (
+            "its own ci failed",
+            own,
+            "`ci` has not passed at the head of",
+        ),
+        (
+            "its browsers failed",
+            Early::browsers(Early::ended(Some(Outcomes::Failed))),
+            unpassed,
+        ),
+        (
+            "its browsers were skipped",
+            Early::browsers(Early::ended(None)),
+            unpassed,
+        ),
+        (
+            "its browsers run",
+            Early::browsers(CheckStands::Runs(None)),
+            unpassed,
+        ),
+        ("a second run goes on", twice, unpassed),
+        ("no browsers ran", none, unpassed),
+        ("main moved on", moved, "the commit before it on main"),
+        ("other files", other, "had other files at its head"),
+    ];
+    for (case, early, why) in cases {
+        let Pin::Unproven(told) = early.pin()? else {
+            return Err(format!("{case}: moved").into());
+        };
+        assert!(told.contains(why), "{case}: {told}");
+    }
+    Ok(())
 }
 
 /// Breaks: leave out a condition of `FileDiff::swapped`, of `PinMove::made`, of `Judge::pinned` or of
@@ -502,6 +692,37 @@ fn a_pinned_line_that_asks_no_role_needs_no_approval_and_its_merge_writes_the_fa
         lacks,
         format!("{URL} has no approval of its newest version.")
     );
+    Ok(())
+}
+
+/// Break: go by the table alone, and an architect and a security auditor are missing from a merge that is the company's.
+#[test]
+fn the_state_of_a_proven_move_misses_nobody_on_the_decision_it_names() -> Outcome {
+    let path = "live/site.toml";
+    let url = format!("https://github.com/{SECOND_REPO}/pull/2");
+    let desk = Desk::open()?.with_a_line_pinned(SECOND_REPO, path, OF, &[])?;
+    let linked = PrLinked {
+        url: pull(&url).into(),
+        author: "developer".to_owned(),
+    };
+    desk.write_as("developer", linked)?;
+    let yes = desk.say_yes()?;
+    assert!(desk.co("developer").decides(desk.id(), &pull(&url), yes)?);
+    let untested = approve(&url, "team-lead", &["team-lead"]);
+    desk.write_as("team-lead", untested)?;
+    let asks = |mut case: Case| -> Outcome<bool> {
+        path.clone_into(&mut case.files[0].filename);
+        let mut github = Answers::passing().github(&url)?;
+        case.tell(&mut github, &url);
+        let state = desk.co("manager").stands(&github, &pull(&url))?;
+        Ok(state.to_string().contains(&format!("covers:{yes}")))
+    };
+    assert!(!asks(Case::good())?, "the line alone moves");
+    let unproven = Case {
+        main: Vec::new(),
+        ..Case::good()
+    };
+    assert!(asks(unproven)?, "to a commit that is not on main");
     Ok(())
 }
 

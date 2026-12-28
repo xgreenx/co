@@ -182,7 +182,7 @@ impl Pushes {
     fn told(&self) -> Option<String> {
         let repo = "ada/engine".parse().expect("a repository");
         let head: Sha = self.clone().head().parse().expect("a commit");
-        let since = Files::at(&self.clone(), head.clone())
+        let since = Files::at(&self.clone(), None, &head)
             .and_then(|files| files.committed_at(SystemClock.now()))
             .expect("its time");
         self.runs()
@@ -215,7 +215,7 @@ impl Pushes {
 }
 
 /// Breaks: send the branch before its checks are over; start the tests beside Clippy; send what the branch holds by then;
-/// leave `-u` out; or say nothing of the end.
+/// leave `-u` out; say nothing of the end; or ask the push's run, which no session starts, who runs it.
 #[test]
 fn a_push_sends_the_commit_it_checked_once_each_check_passed() {
     let pushes = Pushes::new();
@@ -230,6 +230,8 @@ fn a_push_sends_the_commit_it_checked_once_each_check_passed() {
     let tells = pushes.tells(1);
     assert!(tells.starts_with("**Pushed: "), "{tells}");
     assert!(tells.contains(" to lights of ada/engine**"), "{tells}");
+    let owners = [1, 2, 3, 4].map(|id| pushes.over(id).what.owner);
+    assert_eq!(owners, ["ada"; 4]);
     assert_eq!(pushes.tip(LIGHTS), commit);
     assert_ne!(commit, newer);
     let checks = [
@@ -513,7 +515,7 @@ fn the_branch_that_is_pushed_follows_and_no_other() {
     pushes.over(1);
 }
 
-/// Break: push by a way of its own, which asks no stop.
+/// Breaks: push by a way of its own, which asks no stop; or ask it of the session that runs git, which is none.
 #[test]
 fn a_stop_that_comes_during_the_checks_holds_the_push() {
     let pushes = Pushes::new();
@@ -534,6 +536,25 @@ fn a_stop_that_comes_during_the_checks_holds_the_push() {
     let tells = pushes.tells(1);
     assert!(tells.starts_with("**Not pushed: "), "{tells}");
     assert!(tells.contains("nothing was sent: "), "{tells}");
+    assert_eq!(pushes.tip(LIGHTS), "");
+}
+
+/// Break: send the commit past the clone's hook.
+#[test]
+fn a_hook_that_refuses_after_the_checks_holds_the_push() {
+    let pushes = Pushes::new();
+    let goes_on = pushes.halts("--workspace");
+    pushes.waits(&["push", "origin", "lights"]);
+    pushes.halted();
+    pushes
+        .clone()
+        .join(".git/hooks/pre-push")
+        .script("#!/bin/sh\necho 'a word of ours' >&2\nexit 1\n")
+        .expect("a hook");
+    fs::write(goes_on, "0\n").expect("it passes");
+    let tells = pushes.tells(1);
+    assert!(tells.starts_with("**Not pushed: "), "{tells}");
+    assert!(tells.contains("a word of ours"), "{tells}");
     assert_eq!(pushes.tip(LIGHTS), "");
 }
 
@@ -703,7 +724,7 @@ fn what_a_push_runs_is_not_started_by_hand_but_for_named_tests() {
     }
 }
 
-/// Breaks: hold the manager, a measurement, a trial or a test for this machine alone to the names; or refuse what no push
+/// Breaks: hold the manager, a measurement, a trial, the trials of a folder or a test for this machine alone to the names; or refuse what no push
 /// runs, in another workspace of the clone or where the settings say nothing.
 #[test]
 fn a_whole_run_starts_by_hand_where_the_settings_or_its_reason_let_it() {
@@ -713,6 +734,12 @@ fn a_whole_run_starts_by_hand_where_the_settings_or_its_reason_let_it() {
     let trial = ["add", "--trial", "--", "cargo", "test", "--workspace"];
     let said = pushes.case.refused("ada", &trial);
     assert!(said.contains("then take the line out"), "{said}");
+    let folder = pushes.clone().join("no-patches");
+    fs::create_dir(&folder).expect("a folder");
+    let folder = folder.display().to_string();
+    let trials = [&["add", "--trials", &folder][..], &whole, &["--workspace"]].concat();
+    let said = pushes.case.refused("ada", &trials);
+    assert!(said.contains("no `<name>.patch` is there"), "{said}");
     for (id, name, add) in [
         (1, "manager", &["add"][..]),
         (2, "ada", &mac[..]),

@@ -9,7 +9,10 @@ use std::{
 use co_core::{
     Assigned,
     Body,
+    ChangeId,
     ChangeName,
+    ChangeOpened,
+    ChangeShown,
     Found,
     LookOpened,
     PrLinked,
@@ -24,11 +27,13 @@ use co_core::{
 use co_fixtures::{
     github::FakeGitHub,
     pr,
-    tasks::pull,
+    tasks::{
+        commit_id,
+        pull,
+    },
 };
 use co_review::{
     at_rest::Moves,
-    company::Company,
     finish::{
         Done,
         How,
@@ -621,8 +626,8 @@ fn a_row_is_done_at_its_last_merge_and_its_look_goes_on() -> Outcome {
     Ok(())
 }
 
-/// Breaks: end the row without a word to its builder, or to the lead that the builder has no row left; or say it again at
-/// the next pass.
+/// Breaks: end the row without a word to its builder, or to the lead that the builder has no row left; leave out what merged,
+/// which nothing else tells the builder; or say it again at the next pass.
 #[test]
 fn the_builder_and_the_lead_hear_once_that_a_merged_row_is_done() -> Outcome {
     let desk = desk("free (developer)")?;
@@ -635,7 +640,9 @@ fn the_builder_and_the_lead_hear_once_that_a_merged_row_is_done() -> Outcome {
     let builder = to("local_dev-9");
     assert_eq!(builder.len(), 1, "{words:?}");
     assert!(
-        builder[0].contains("row A done.") && builder[0].contains("Clean up"),
+        builder[0].starts_with(&format!("{ONE} merged. "))
+            && builder[0].contains("row A done.")
+            && builder[0].contains("Clean up"),
         "{words:?}"
     );
     assert_eq!(to("local_team-lead").len(), 1, "{words:?}");
@@ -643,6 +650,54 @@ fn the_builder_and_the_lead_hear_once_that_a_merged_row_is_done() -> Outcome {
 
     let again = desk.co("manager").end_merged(desk.id(), at_gate(&[ONE]))?;
     assert_eq!(again, []);
+    Ok(())
+}
+
+/// Breaks: leave the change without a name where no pull request shows it; or name it by its number once one does.
+#[test]
+fn the_builder_hears_which_change_merged_without_a_pull_request() -> Outcome {
+    for (link, named) in [(None, "C-0001"), (Some(ONE), ONE)] {
+        let desk = Desk::open()?;
+        desk.hire("dev-9", "developer", "claude")?;
+        fs::write(
+            desk.path("plan.md"),
+            format!("{PLAN}| A. the gate | free (developer) | | open | 1 |\n"),
+        )?;
+        desk.co("dev-9").take(desk.id(), alone("A"))?;
+        let change: ChangeId = "C-0001".parse()?;
+        let opened = ChangeOpened {
+            change,
+            repo: pull(ONE).repo,
+            branch: "gate".to_owned(),
+            base: commit_id("b"),
+            head: commit_id("c"),
+        };
+        desk.write_as("dev-9", opened)?;
+        let row = PrRow {
+            url: ChangeName::from(change).into(),
+            row: "A".into(),
+            beside: Vec::new(),
+        };
+        desk.write_as("dev-9", row)?;
+        if let Some(link) = link {
+            let url = pull(link);
+            desk.write_as("dev-9", ChangeShown { change, url })?;
+        }
+        let merged = PrSettled {
+            url: ChangeName::from(change).into(),
+            state: PrState::Merged,
+        };
+        desk.write_as("manager", merged)?;
+
+        let look = LookOpened {
+            row: "A".into(),
+            requests: BTreeSet::from([ChangeName::from(change)]).into(),
+        };
+        let words = desk.co("manager").end_merged(desk.id(), look)?;
+        let builder = words.iter().find(|word| word.member == "local_dev-9");
+        let text = &builder.ok_or("the builder hears nothing")?.text;
+        assert!(text.starts_with(&format!("{named} merged. ")), "{text}");
+    }
     Ok(())
 }
 
@@ -880,6 +935,26 @@ fn a_row_that_ends_by_hand_has_its_look() -> Outcome {
     Ok(())
 }
 
+/// The end and the look that it opens stand in one write. Breaks, each in turn: ask the row alone whether it ended;
+/// or take the look about the linked requests alone.
+#[test]
+fn the_daemon_takes_the_look_that_the_end_of_a_row_opens() -> Outcome {
+    let mut failed = desk("free (developer)")?;
+    failed.looks(Found::Fails("the gate is shut".into()))?;
+    failed.co("dev-9").take(failed.id(), alone("A"))?;
+    failed.applied_for("local_dev-9")?;
+    failed.ends_gate("dev-9", &[ONE.parse()?])?;
+    assert_eq!(failed.looked_at()?, named(&[ONE]));
+
+    let mut more = desk("free (developer)")?;
+    more.co("dev-9").look_later(more.id(), "A", "the bell")?;
+    more.merges_gate(NEXT)?;
+    more.applied_for("local_dev-9")?;
+    more.ends_gate("dev-9", &[NEXT.parse()?])?;
+    assert_eq!(more.looked_at()?, named(&[ONE, NEXT]));
+    Ok(())
+}
+
 /// Breaks: open a look at a row that was given up.
 #[test]
 fn a_row_that_is_given_up_has_no_look() -> Outcome {
@@ -991,7 +1066,7 @@ fn a_look_goes_on_about_the_parts_that_nobody_saw() -> Outcome {
     let task = desk.store().load(&desk.task)?;
     let plan = desk.store().plan(&desk.task)?;
     let row = plan.of_id("A").next().ok_or("the row")?;
-    assert_eq!(Company::parts_to_see(&task, row)?, "3. It rings.\n");
+    assert_eq!(task.parts_left(row).to_string(), "3. It rings.\n");
     assert!(plan.open_row("A").is_none());
 
     let settled = desk.looks(seen(&[])?)?;
@@ -1068,6 +1143,54 @@ fn a_done_row_is_looked_at_once_more_on_a_word() -> Outcome {
     assert_eq!(desk.looked_at()?, None);
     again()?;
     assert_eq!(desk.looked_at()?, named(&[ONE]));
+    Ok(())
+}
+
+/// Each line of `co look` that a member's command hands to the daemon, which applies it as it stands. Breaks: take one of
+/// them from the daemon alone; or, of a look that opens, take one at an open row, a second one, or one about a request that
+/// the row does not have.
+#[test]
+fn the_daemon_takes_what_a_member_says_of_a_look() -> Outcome {
+    let applied = |ended: bool, giver: &'static str| -> Outcome<Desk> {
+        let mut desk = desk("free (developer)")?;
+        if ended {
+            desk.co("manager").end_merged(desk.id(), at_gate(&[ONE]))?;
+        }
+        desk.applied_for(giver)?;
+        Ok(desk)
+    };
+    let opens = |desk: &Desk, by: &str, pr: &str| {
+        let taken = desk.write_as(by, at_gate(&[pr]));
+        taken.map_or_else(|why| why.to_string(), |()| String::new())
+    };
+    for ended in [false, true] {
+        let desk = applied(ended, "local_dev-9")?;
+        desk.co("dev-9").look_later(desk.id(), "A", "the bell")?;
+        let early = opens(&desk, "dev-9", ONE);
+        assert!(early.contains("is open"), "{early}");
+
+        let desk = applied(ended, "local_rel-1")?;
+        desk.co("rel-1").take_look(desk.id(), "A")?;
+        let rest = Rest {
+            on: "the bell",
+            seen: SeenOnce::Event("it rings".to_owned()),
+            shown: &[],
+        };
+        desk.co("rel-1").look_waits(desk.id(), "A", rest)?;
+        desk.looks(works())?;
+        desk.co("rel-1").look_again(desk.id(), "A")?;
+        assert_eq!(desk.looked_at()?, named(&[ONE]));
+        let second = opens(&desk, "rel-1", ONE);
+        assert!(second.contains("has an open look already"), "{second}");
+        let settled = desk.looks(Found::Fails("the gate is shut".into()))?;
+        assert!(matches!(settled, Settled::Freed { .. }), "{settled:?}");
+    }
+
+    let desk = applied(true, "local_rel-1")?;
+    desk.looks(works())?;
+    let other = opens(&desk, "rel-1", NEXT);
+    assert!(other.contains("is about its merged requests"), "{other}");
+    assert_eq!(opens(&desk, "rel-1", ONE), "");
     Ok(())
 }
 

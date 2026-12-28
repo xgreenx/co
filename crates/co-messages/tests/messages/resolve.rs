@@ -1889,6 +1889,38 @@ fn a_park_until_an_ask_handed_on_returns_with_the_answer_to_its_hand() {
     assert!(desk.room.read(|mailroom| mailroom.answered(question)));
 }
 
+/// Breaks: look for an ask by its last sender alone, and who sent it waits for nothing; count it for who handed it on; keep
+/// the first hand of two alone; or keep it once the answer came.
+#[test]
+fn an_ask_handed_on_stays_the_one_of_who_sent_it_until_the_answer() {
+    let desk = Desk::new();
+    let question = desk.send(ME, "other", "does 9 pass?");
+    let waits = |member: &str| -> Vec<MessageId> {
+        let asks = desk.room.read(|mailroom| mailroom.awaits(member));
+        asks.into_iter().map(|ask| ask.id).collect()
+    };
+    let hand = |item: MessageId, to: &str| Resolve::Hand {
+        item,
+        to: member_name(to),
+        text: "yours: you ran it".to_owned(),
+    };
+    let first = desk.resolved(OTHER, hand(question, "lead-1"));
+    assert_eq!((waits(ME), waits(OTHER)), (vec![question], vec![]));
+    let last = desk.resolved(LEAD, hand(first.id, "boss"));
+    assert_eq!((waits(ME), waits(LEAD)), (vec![question], vec![]));
+    let re = Resolve::Re {
+        item: last.id,
+        to: "lead-1".to_owned(),
+        text: "yes".to_owned(),
+        notice: false,
+        ask: false,
+        files: Vec::new(),
+        about: None,
+    };
+    desk.resolved(BOSS, re);
+    assert_eq!(waits(ME), []);
+}
+
 /// Break: drop the check that the awaited message asks an answer, and a park until a notice or an answer never
 /// returns; drop the check of the ask itself, and an ask waits for its own answer.
 #[test]

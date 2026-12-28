@@ -1,8 +1,9 @@
 //! `co init`: makes a company of an empty folder below the home folder. It makes the git repository, writes the sample
 //! company that this program carries with the owner's name and address, as git knows them, and the company's folders in
 //! place of the sample's, lays a copy of this program in `bin/` beside a link to the settings, commits it all with the
-//! version that laid it, and opens the first task. Each `--project` names a repository of this computer that the company
-//! works on; in a company's folder it joins the settings there.
+//! version that laid it, and opens the first task. Each `--project` names a clone that the company works on: its
+//! origin says whether that is a repository of GitHub or a project of this computer. In a company's folder the projects of
+//! this computer join the settings there.
 
 use std::{
     borrow::Cow,
@@ -20,6 +21,7 @@ use std::{
         self,
         Write as _,
     },
+    mem,
     os::unix::{
         self,
         fs::PermissionsExt as _,
@@ -30,6 +32,7 @@ use std::{
     },
     process::ExitCode,
     str::FromStr,
+    sync::LazyLock,
     time::Duration,
 };
 
@@ -38,8 +41,11 @@ use co_core::{
     Command,
     CommandRunner as _,
     Env,
+    GitDir,
     Home,
+    Origin,
     Replace as _,
+    Repo,
     RunError,
     System,
     company::{
@@ -47,10 +53,28 @@ use co_core::{
         Settings,
         SettingsError,
     },
+    pattern,
+};
+use regex::{
+    Captures,
+    Regex,
 };
 use thiserror::Error;
+use toml_edit::{
+    Array,
+    ArrayOfTables,
+    DocumentMut,
+    Item,
+    Table,
+    TomlError,
+    Value,
+    value,
+};
 
-use crate::provenance::Provenance;
+use crate::{
+    cmd::company::land::Push,
+    provenance::Provenance,
+};
 
 include!(concat!(env!("OUT_DIR"), "/sample.rs"));
 
@@ -67,32 +91,26 @@ const FIRST: [&str; 2] = [
 ];
 /// The same settings, as the program's link names them.
 const LINKED: &str = "../build/company.toml";
-/// The line that keeps the sample's settings from serving; the lines above it speak of the placeholders.
-const SAMPLE_LINE: &str = "sample = true\n";
-/// The sample's repository on GitHub, with the words on it: a new company stands on this computer alone.
-const ON_GITHUB: &str = "# The repository that holds this file and the company's records.\nrepository = \"your-login/your-company\"\n";
-/// The sample's words on its owner, with a login at GitHub, and what a new company has there: no login, so nothing on
-/// GitHub is the owner's word.
-const OWNER: [&str; 2] = [
-    "# What co calls you, and your GitHub login.\nname = \"Owner\"\nlogin = \"your-login\"\n",
-    "# What co calls you. Once the company is on GitHub, `login` below it names your account there.\nname = \"Owner\"\n",
-];
-/// The sample's account whose repositories the board reads, and what a new company has there: none.
-const ACCOUNTS: [&str; 2] = ["accounts = [\"your-login\"]\n", "accounts = []\n"];
-/// The sample's address of its owner.
-const ADDRESS: &str = "your-login@users.noreply.github.com";
+/// The sample's words for a company: its repository, its owner's address, its folder below the home folder and its name.
+/// Each longer one comes first, so that none is taken for a part of another.
+static PLACEHOLDERS: LazyLock<Regex> = pattern!(
+    r"(?<repository>your-login/your-company)|(?<address>your-login@users\.noreply\.github\.com)|(?<folder>/your-company)|(?<name>your-company)"
+);
 /// The oldest git that a company works with: it makes the tasks' branch and folder in one step.
 const OLDEST_GIT: GitVersion = GitVersion(2, 42);
 /// How long one git of `co init` may run.
 const GIT: Duration = Duration::from_secs(30);
+/// How long `gh` may take to name its account.
+const GH: Duration = Duration::from_secs(15);
 /// How long the company's program may take to open the first task.
 const OPENS: Duration = Duration::from_secs(60);
 
 /// `co init`.
 #[derive(Debug, Args)]
 pub struct InitArgs {
-    /// A git repository on this computer that the company works on, once for each: its reviewed changes go into the
-    /// branch that it stands on now. In a company's folder it joins the settings there
+    /// A clone that the company works on, once for each. One whose origin is on GitHub is worked on there, by pull
+    /// requests. The reviewed changes of any other go into the branch that it stands on now, and in a company's folder it
+    /// joins the settings there
     #[arg(long = "project", value_name = "folder")]
     pub projects: Vec<PathBuf>,
 }
@@ -217,9 +235,12 @@ pub enum InitError {
         /// Why.
         source: io::Error,
     },
-    /// The sample that this program carries has no settings, or they keep no line that marks them the sample's.
-    #[error("the sample this program carries has no settings to fill in")]
-    NoSample,
+    /// The sample that this program carries has no settings, or not the table or the line named.
+    #[error("the sample this program carries has no {0} to fill in")]
+    NoSample(&'static str),
+    /// The settings are no TOML, which an edit keeps.
+    #[error("{SETTINGS} is no TOML: {0}")]
+    NoToml(#[from] TomlError),
     /// The settings it would write do not read as a company's.
     #[error("the settings it would write do not read: {0}")]
     Unread(#[from] SettingsError),
@@ -264,44 +285,90 @@ struct Owner {
     checkout: String,
     /// The folder's own name, which names the company.
     folder: String,
+    /// The owner's account at GitHub, asked for where a project is there.
+    login: Option<String>,
 }
 
 impl Owner {
-    /// `text` of the sample, with the company's `repository`, its folders and the owner's address in place of
-    /// the sample's: a path below the home folder is the folder, a quoted one in the settings too.
+    /// `text` of the sample, with the company's `repository`, its folder, its name and the owner's address in place of the
+    /// sample's. It is read once, so what is put in may hold a word of the sample's.
     fn fill(&self, text: &str, repository: &str) -> String {
-        let quoted = |value: String| toml::Value::String(value).to_string();
-        text.replace("your-login/your-company", repository)
-            .replace(ADDRESS, &self.email)
-            .replace("~/your-company", &format!("~/{}", self.checkout))
-            .replace("$HOME/your-company", &format!("$HOME/{}", self.checkout))
-            // The sandbox's rules put the home folder before it: `(string-append (param "HOME") "/your-company/…")`.
-            .replace("\"/your-company/", &format!("\"/{}/", self.checkout))
-            .replace(
-                "\"your-company-work\"",
-                &quoted(format!("{}-work", self.checkout)),
-            )
-            .replace("\"your-company\"", &quoted(self.checkout.clone()))
-            .replace("your-company", &self.folder)
+        let put = |found: &Captures<'_>| match found {
+            found if found.name("repository").is_some() => repository.to_owned(),
+            found if found.name("address").is_some() => self.email.clone(),
+            found if found.name("folder").is_some() => format!("/{}", self.checkout),
+            _ => self.folder.clone(),
+        };
+        PLACEHOLDERS.replace_all(text, put).into_owned()
+    }
+}
+
+/// The company's settings as they are written, with their comments.
+struct Written(DocumentMut);
+
+impl Written {
+    /// The sample's settings as those of `owner`'s company. The line that keeps them from serving goes, and so do the
+    /// repository on GitHub, the board's account there and a login that is not known: the company itself stands on this
+    /// computer alone. The comment above a line goes with it.
+    fn of(sample: &str, owner: &Owner) -> Result<Written, InitError> {
+        let mut written = Written(sample.parse()?);
+        written.0.remove("sample");
+        written.table("company")?.remove("repository");
+        match &owner.login {
+            Some(login) => written.set("owner", "login", login.into())?,
+            None => {
+                written.table("owner")?.remove("login");
+            }
+        }
+        let checkout = &owner.checkout;
+        let prefix = format!("co.{}", owner.folder);
+        written.set("owner", "name", Value::from(&owner.name))?;
+        written.set("owner", "email", Value::from(&owner.email))?;
+        written.set("folders", "checkout", Value::from(checkout))?;
+        written.set("folders", "work", Value::from(format!("{checkout}-work")))?;
+        written.set("launchd", "prefix", Value::from(prefix))?;
+        written.set("board", "accounts", Value::Array(Array::new()))?;
+        Ok(written)
     }
 
-    /// The sample's settings as the company's: the owner's name and address written, and without the words on the
-    /// placeholders, the line that keeps them from serving, and the login, the board's account and the repository on
-    /// GitHub, which co then names as one on this computer alone.
-    fn settings(&self, sample: &str) -> Result<String, InitError> {
-        let (_, kept) = sample.split_once(SAMPLE_LINE).ok_or(InitError::NoSample)?;
-        let (before, after) = kept.split_once(ON_GITHUB).ok_or(InitError::NoSample)?;
-        let kept = format!("{}{after}", before.trim_start_matches('\n'));
-        let mut kept = kept;
-        for [sample, own] in [OWNER, ACCOUNTS] {
-            let (before, after) = kept.split_once(sample).ok_or(InitError::NoSample)?;
-            kept = format!("{before}{own}{after}");
-        }
-        let quoted = |value: &str| toml::Value::String(value.to_owned()).to_string();
-        let email = format!("email = \"{ADDRESS}\"");
-        let kept = kept.replace(&email, &format!("email = {}", quoted(&self.email)));
-        let name = format!("name = {}", quoted(&self.name));
-        Ok(self.fill(&kept, "").replace("name = \"Owner\"", &name))
+    /// Puts `own` in place of the sample's value of `key` in `table`, below the comment that stands there.
+    fn set(
+        &mut self,
+        table: &'static str,
+        key: &'static str,
+        own: Value,
+    ) -> Result<(), InitError> {
+        let sample = self.table(table)?.get_mut(key);
+        *sample.ok_or(InitError::NoSample(key))? = value(own);
+        Ok(())
+    }
+
+    /// Its table `name`.
+    fn table(&mut self, name: &'static str) -> Result<&mut Table, InitError> {
+        self.0
+            .get_mut(name)
+            .and_then(Item::as_table_mut)
+            .ok_or(InitError::NoSample(name))
+    }
+
+    /// The text with a `[[repository]]` for each of `projects` that stands on this computer, once it reads as a company's.
+    fn join(mut self, projects: &[Project]) -> Result<String, InitError> {
+        let rows = self.0.entry("repository");
+        let rows = rows.or_insert_with(|| Item::ArrayOfTables(ArrayOfTables::new()));
+        // Rows between brackets, `repository = [{ … }]`, are the same table. What is no table at all stays, and is refused below.
+        *rows = match mem::take(rows).into_array_of_tables() {
+            Ok(mut tables) => {
+                for row in projects.iter().filter_map(Project::row) {
+                    tables.push(row);
+                }
+                Item::ArrayOfTables(tables)
+            }
+            Err(other) => other,
+        };
+        let text = self.0.to_string();
+        let text = text.trim_start_matches('\n').to_owned();
+        Settings::read(Path::new(SETTINGS), &text)?;
+        Ok(text)
     }
 }
 
@@ -311,46 +378,48 @@ fn quoted(path: &Path) -> String {
     shlex::try_quote(&path).map_or_else(|_| path.to_string(), Cow::into_owned)
 }
 
-/// A project of this computer that the company works on, a `[[repository]]` of its settings.
+/// Where the reviewed changes of a project go.
+enum Goes {
+    /// Into its repository on GitHub, by a pull request.
+    GitHub(Repo),
+    /// Into the branch that its checkout stood on: a `[[repository]]` of the settings.
+    Here {
+        /// Its name for good, `this.computer/<folder>`.
+        name: String,
+        /// Its folder below the home folder.
+        checkout: String,
+        /// The branch.
+        main: String,
+        /// Whether it has an origin, which gets no push.
+        origin: bool,
+    },
+}
+
+/// A clone that the company works on.
 struct Project {
     folder: PathBuf,
-    /// Its name for good, `this.computer/<folder>`.
-    repository: String,
-    /// Its folder below the home folder.
-    checkout: String,
-    /// The branch that it stands on.
-    main: String,
+    goes: Goes,
 }
 
 impl Project {
-    /// The git repository whose folder is `named`, below `home`.
+    /// The clone whose folder is `named`: its origin says where its changes go. One of this computer has a commit, stands
+    /// on a branch and lies below `home`.
     fn at(named: &Path, home: &Path) -> Result<Project, InitError> {
-        let named = fs::canonicalize(named).map_err(|source| InitError::NoFolder {
-            folder: named.to_owned(),
-            source,
-        })?;
-        let inside = Folder(named);
-        let none = |source| InitError::NoRepository {
-            folder: inside.0.clone(),
-            source: Box::new(source),
-        };
-        let top = inside
-            .git(&["rev-parse", "--show-toplevel"])
-            .map_err(none)?;
-        let top = PathBuf::from(top);
-        if top != inside.0 {
-            return Err(InitError::Inside {
-                folder: inside.0,
-                top,
+        let clone = Folder::clone_at(named)?;
+        let origin = GitDir::of(&clone.0).and_then(|git| git.origin_at());
+        if let Some(Origin::GitHub(repo)) = origin {
+            return Ok(Project {
+                folder: clone.0,
+                goes: Goes::GitHub(repo),
             });
         }
-        inside
+        clone
             .git(&["rev-parse", "--verify", "HEAD^{commit}"])
-            .map_err(none)?;
-        let main = inside
+            .map_err(|source| clone.no_repository(source))?;
+        let main = clone
             .git(&["symbolic-ref", "--quiet", "--short", "HEAD"])
-            .map_err(|_| InitError::NoBranch(inside.0.clone()))?;
-        let folder = top;
+            .map_err(|_| InitError::NoBranch(clone.0.clone()))?;
+        let folder = clone.0;
         let checkout = match folder.strip_prefix(home) {
             Ok(checkout) if !checkout.as_os_str().is_empty() => {
                 checkout.to_string_lossy().into_owned()
@@ -364,49 +433,133 @@ impl Project {
         };
         let name = folder.file_name().unwrap_or_default().to_string_lossy();
         Ok(Project {
-            repository: Place::named(&name),
+            goes: Goes::Here {
+                name: Place::named(&name),
+                checkout,
+                main,
+                origin: origin.is_some(),
+            },
             folder,
-            checkout,
-            main,
         })
     }
 
-    /// Its row of the settings.
-    fn row(&self) -> String {
-        let text = |value: &str| toml::Value::String(value.to_owned()).to_string();
-        format!(
-            "\n[[repository]]\nname = {}\ncheckout = {}\nmain = {}\n",
-            text(&self.repository),
-            text(&self.checkout),
-            text(&self.main)
-        )
+    /// The name of its repository.
+    fn repository(&self) -> &str {
+        match &self.goes {
+            Goes::GitHub(repo) => repo.as_str(),
+            Goes::Here { name, .. } => name,
+        }
     }
 
-    /// `settings` with a row for each of `projects`, once they read as a company's.
-    fn join(projects: &[Project], settings: String) -> Result<String, InitError> {
-        let rows = projects.iter().map(Project::row);
-        let joined = [settings].into_iter().chain(rows).collect::<String>();
-        Settings::read(Path::new(SETTINGS), &joined)?;
-        Ok(joined)
+    /// Its row of the settings; none for one on GitHub.
+    fn row(&self) -> Option<Table> {
+        let Goes::Here {
+            name,
+            checkout,
+            main,
+            ..
+        } = &self.goes
+        else {
+            return None;
+        };
+        let cells = [("name", name), ("checkout", checkout), ("main", main)];
+        Some(
+            cells
+                .into_iter()
+                .map(|(key, cell)| (key, value(cell)))
+                .collect(),
+        )
     }
 }
 
 impl Display for Project {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{} is {}: its reviewed changes go into `{}`.",
-            self.repository,
-            self.folder.display(),
-            self.main
-        )
+        let folder = self.folder.display();
+        match &self.goes {
+            Goes::GitHub(repo) => {
+                let folder = quoted(&self.folder);
+                write!(
+                    f,
+                    "{repo} is on GitHub: its changes are pull requests there. To merge them on this computer alone: \
+                     `git -C {folder} remote rename origin upstream`, then in the company's folder \
+                     `bin/co init --project {folder}`."
+                )
+            }
+            Goes::Here {
+                name, main, origin, ..
+            } => {
+                write!(
+                    f,
+                    "{name} is {folder}: its reviewed changes go into `{main}`."
+                )?;
+                if *origin {
+                    let push = Push {
+                        checkout: &self.folder,
+                        main,
+                    };
+                    write!(
+                        f,
+                        " Nothing is pushed to its origin: who may push there does it by `{push}`. Is that origin on GitHub \
+                         after all, then give it the address `https://github.com/<owner>/<name>`, take the project's row \
+                         out of {SETTINGS} and name it again."
+                    )?;
+                }
+                Ok(())
+            }
+        }
     }
 }
+
+/// What the owner of a company with a project on GitHub does where its settings have no login of theirs.
+const NO_LOGIN: &str = "co does not know your account at GitHub, and takes your pull requests for a stranger's. Sign in \
+                        with `gh auth login`, and write `login = \"<your login>\"` under `[owner]` of \
+                        build/company.toml.\n";
 
 /// The company's folder and git in it.
 struct Folder(PathBuf);
 
 impl Folder {
+    /// That it is no git repository, or one without a commit, as git said.
+    fn no_repository(&self, source: InitError) -> InitError {
+        InitError::NoRepository {
+            folder: self.0.clone(),
+            source: Box::new(source),
+        }
+    }
+
+    /// The account at GitHub that `gh` is signed in with; none where it names none.
+    fn login(&self) -> Option<String> {
+        let words = ["gh", "api", "user", "--jq", ".login"];
+        let command = Command::new(words.map(str::to_owned), GH)
+            .cwd(&self.0)
+            .env(Env::current().real().for_repo());
+        let done = System::default()
+            .run(&command)
+            .and_then(|done| done.checked());
+        let login = String::from_utf8(done.ok()?.stdout).ok()?;
+        Some(login.trim().to_owned()).filter(|login| !login.is_empty())
+    }
+
+    /// The git repository whose top folder is `named`.
+    fn clone_at(named: &Path) -> Result<Folder, InitError> {
+        let named = fs::canonicalize(named).map_err(|source| InitError::NoFolder {
+            folder: named.to_owned(),
+            source,
+        })?;
+        let inside = Folder(named);
+        let top = inside
+            .git(&["rev-parse", "--show-toplevel"])
+            .map_err(|source| inside.no_repository(source))?;
+        let top = PathBuf::from(top);
+        if top != inside.0 {
+            return Err(InitError::Inside {
+                folder: inside.0,
+                top,
+            });
+        }
+        Ok(inside)
+    }
+
     /// What `git args` printed in the folder, once it exited 0.
     fn git(&self, args: &[&str]) -> Result<String, InitError> {
         let command = Command::git(args, GIT)
@@ -559,18 +712,20 @@ impl InitArgs {
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
+        let on_github = projects.iter().any(|project| project.row().is_none());
         let owner = Owner {
             name: company.needed("user.name", "your name")?,
             email: company.address()?,
             checkout,
             folder: name,
+            login: on_github.then(|| company.login()).flatten(),
         };
         let program = env::current_exe().map_err(unknown("this program"))?;
         let sample = SAMPLE
             .iter()
             .find(|(path, ..)| *path == SETTINGS)
-            .ok_or(InitError::NoSample)?;
-        let settings = Project::join(&projects, owner.settings(sample.1)?)?;
+            .ok_or(InitError::NoSample("settings"))?;
+        let settings = Written::of(sample.1, &owner)?.join(&projects)?;
         // The first task's repository is the company's own, as co reads it from these settings.
         let repository = Settings::read(Path::new(SETTINGS), &settings)?.repository;
         company.git(&["init", "--quiet", "--initial-branch=main"])?;
@@ -600,19 +755,24 @@ impl InitArgs {
         ])?;
         let [title, goal] = FIRST;
         let mut first = vec![LAUNCHER, "task", "new", title, "--goal", goal];
-        let repositories = projects.iter().map(|project| &project.repository);
-        for repository in [&repository].into_iter().chain(repositories) {
+        let repositories = projects.iter().map(Project::repository);
+        for repository in [repository.as_str()].into_iter().chain(repositories) {
             first.extend(["--repo", repository]);
         }
         company.first_task(&first)?;
         let said = projects.iter().map(|project| format!("{project}\n"));
         Ok(format!(
             "A company stands in {}: its settings and tables in build/, its program in bin/. T-0001 is its first task.\n\
-             {}\
+             {}{}\
              Next, in this folder: `bin/co daemon` in a terminal of its own, then each member in another:\n\
              `bin/co start developer -- <program>` and `bin/co start reviewer -- <program>`.",
             company.0.display(),
-            said.collect::<String>()
+            said.collect::<String>(),
+            if on_github && owner.login.is_none() {
+                NO_LOGIN
+            } else {
+                ""
+            },
         ))
     }
 
@@ -623,14 +783,27 @@ impl InitArgs {
             file: file.clone(),
             source,
         })?;
-        let settings = Project::join(projects, settings)?;
-        file.replace_with(settings.as_bytes())
-            .and_then(|()| fs::set_permissions(&file, Permissions::from_mode(0o644)))
-            .map_err(|source| InitError::Write { file, source })?;
+        let login = Settings::read(Path::new(SETTINGS), &settings)?.owner_login;
         let said = projects.iter().map(|project| format!("{project}\n"));
-        Ok(format!(
-            "{}{SETTINGS} names them now: commit it. A daemon that runs reads it once it is started again.",
-            said.collect::<String>()
-        ))
+        let mut said = said.collect::<String>();
+        if projects.iter().any(|project| project.row().is_some()) {
+            let settings = Written(settings.parse()?).join(projects)?;
+            file.replace_with(settings.as_bytes())
+                .and_then(|()| fs::set_permissions(&file, Permissions::from_mode(0o644)))
+                .map_err(|source| InitError::Write { file, source })?;
+            said.push_str(&format!(
+                "{SETTINGS} names what is new on this computer: commit it. A daemon that runs reads it once it is \
+                 started again.\n"
+            ));
+        }
+        if login.is_none() && projects.iter().any(|project| project.row().is_none()) {
+            said.push_str(NO_LOGIN);
+        }
+        let names: Vec<&str> = projects.iter().map(Project::repository).collect();
+        said.push_str(&format!(
+            "A manager gives them to a task by `bin/co task repos <task> add {}`.",
+            names.join(" ")
+        ));
+        Ok(said)
     }
 }

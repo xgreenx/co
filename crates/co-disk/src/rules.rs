@@ -77,42 +77,47 @@ impl DiskRules {
         build.read_on_main(DiskRules::FILE, runner)
     }
 
-    /// Everything that stays is there below `home`: a kept path that is not, such as a misspelt one, holds nothing back.
-    pub fn keep_holds(&self, home: &Path) -> Result<(), KeepError> {
-        let mut gone = Vec::new();
+    /// What the settings keep and is not there below `home`, such as a folder that was removed or a misspelt one: it holds
+    /// nothing back.
+    pub fn lost(&self, home: &Path) -> Result<Vec<&Path>, KeepError> {
+        let mut lost = Vec::new();
         for keep in &self.keep {
-            match home.join(keep).try_exists() {
-                Ok(true) => {}
-                Ok(false) => gone.push(keep.display().to_string()),
-                Err(source) => {
-                    return Err(KeepError::Unread {
-                        keep: keep.clone(),
-                        source,
-                    });
-                }
+            let is_there = home.join(keep).try_exists();
+            if !is_there.map_err(|source| KeepError {
+                keep: keep.clone(),
+                source,
+            })? {
+                lost.push(keep.as_path());
             }
         }
-        match gone.is_empty() {
-            true => Ok(()),
-            false => Err(KeepError::Gone(gone)),
+        Ok(lost)
+    }
+
+    /// That the settings keep what is not there below `home`, or what does not read, in a sentence; none where all is there.
+    pub fn told_of_keep(&self, home: &Path) -> Option<String> {
+        match self.lost(home) {
+            Ok(lost) if lost.is_empty() => None,
+            Ok(lost) => {
+                let lost: Vec<_> =
+                    lost.iter().map(|keep| keep.display().to_string()).collect();
+                Some(format!(
+                    "the settings keep what is not there, which holds nothing back: {}",
+                    lost.join(", ")
+                ))
+            }
+            Err(why) => Some(why.to_string()),
         }
     }
 }
 
-/// Why nothing goes while the settings keep what they do.
+/// Why nothing goes: nobody can tell whether this is there, which the settings keep.
 #[derive(Debug, thiserror::Error)]
-pub enum KeepError {
-    /// These are not there.
-    #[error("nothing goes while the settings keep what is not there: {}", .0.join(", "))]
-    Gone(Vec<String>),
-    /// Nobody can tell whether it is there.
-    #[error("nothing goes while the settings keep {}, which does not read: {source}", .keep.display())]
-    Unread {
-        /// What the settings keep.
-        keep: PathBuf,
-        /// What the system said.
-        source: io::Error,
-    },
+#[error("nothing goes while the settings keep {}, which does not read: {source}", .keep.display())]
+pub struct KeepError {
+    /// What the settings keep.
+    pub keep: PathBuf,
+    /// What the system said.
+    pub source: io::Error,
 }
 
 /// A folder of what a program fetched and fetches again.

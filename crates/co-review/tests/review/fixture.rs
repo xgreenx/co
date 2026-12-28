@@ -72,6 +72,10 @@ use co_review::{
         AsksOwner,
         GivenAnswers,
     },
+    at_rest::{
+        EachMoves,
+        Moves,
+    },
     company::{
         Company,
         CompanyError,
@@ -79,6 +83,7 @@ use co_review::{
     holds::{
         HeadLints,
         Holds,
+        TellsMoves,
         TellsStages,
     },
     merge::{
@@ -91,6 +96,11 @@ use co_review::{
         Rewrite,
     },
     split::SplitAnswer,
+    tested::{
+        self,
+        TellsTested,
+        UncheckedHead,
+    },
     wanted::Wanted,
 };
 use co_store::{
@@ -214,6 +224,31 @@ impl HeadLints for &Looked {
     }
 }
 
+/// How the tests stand of each request that GitHub runs no check of: a run passed, until a test says otherwise.
+pub(crate) struct RunsOf(
+    pub(crate) RefCell<tested::Tested>,
+    pub(crate) RefCell<Vec<UncheckedHead>>,
+);
+
+impl Default for RunsOf {
+    fn default() -> RunsOf {
+        RunsOf(
+            RefCell::new(tested::Tested::Passed {
+                runs: vec![7],
+                left: None,
+            }),
+            RefCell::default(),
+        )
+    }
+}
+
+impl TellsTested for &RunsOf {
+    fn tested(&self, head: &UncheckedHead) -> tested::Tested {
+        self.1.borrow_mut().push(head.clone());
+        self.0.borrow().clone()
+    }
+}
+
 /// The questions a test sets, none and nobody tells them, how the ended ones were answered, and the task each one of
 /// them was asked in where that is one task alone; the others are told of every task asked about.
 pub(crate) struct AskedOf(
@@ -235,6 +270,16 @@ pub(crate) struct StagesOf(pub(crate) RefCell<Option<Stages>>);
 
 impl TellsStages for &StagesOf {
     fn stages(&self) -> Option<Stages> {
+        self.0.borrow().clone()
+    }
+}
+
+/// What moves the members' rows on, as a test says it.
+#[derive(Default)]
+pub(crate) struct MovesOf(pub(crate) RefCell<EachMoves>);
+
+impl TellsMoves for &MovesOf {
+    fn moves(&self) -> EachMoves {
         self.0.borrow().clone()
     }
 }
@@ -304,12 +349,16 @@ pub(crate) struct Desk {
     /// The holds on the pull requests.
     pub(crate) holds: Told,
     pub(crate) lints: Looked,
+    /// What it tells of the tests, and of which heads it was asked.
+    pub(crate) tests: RunsOf,
     /// The open questions of every task.
     pub(crate) questions: AskedOf,
     /// What was put to the owner.
     pub(crate) owner: PutToOwner,
     /// How far the rows are; nobody tells it until a test does.
     pub(crate) stages: StagesOf,
+    /// What moves the rows of the members on; nothing until a test says.
+    pub(crate) moves: MovesOf,
     /// Its store once [`Desk::later`].
     later: Option<Store>,
     /// The task's id.
@@ -372,6 +421,7 @@ impl Desk {
             config,
             holds: Told(RefCell::new(Some(Vec::new()))),
             lints: Looked::default(),
+            tests: RunsOf::default(),
             questions: AskedOf(
                 RefCell::new(Some(Vec::new())),
                 RefCell::new(Vec::new()),
@@ -379,6 +429,7 @@ impl Desk {
             ),
             owner: PutToOwner::default(),
             stages: StagesOf::default(),
+            moves: MovesOf::default(),
             later: None,
             task,
             id: OnceCell::new(),
@@ -686,6 +737,11 @@ impl Desk {
         self
     }
 
+    /// The company has `roles` alone, each of which reviews.
+    pub(crate) fn has_roles<'r>(&mut self, roles: impl IntoIterator<Item = &'r str>) {
+        self.config.roles = CompanyRoles::of(roles.into_iter().map(|role| (role, false)));
+    }
+
     /// The company calls `role` as `called` says, in a settings folder `at` that has every other file of the build.
     pub(crate) fn calling(self, at: &Path, role: &str, called: &str) -> Outcome<Desk> {
         let row = format!("[role.{role}]\n");
@@ -781,6 +837,17 @@ impl Desk {
         Ok(())
     }
 
+    /// From now on a run of the member `key` goes on for `row` of the task, or for the task alone.
+    pub(crate) fn runs_for(&self, key: &str, row: Option<&str>) -> Outcome {
+        let moves = Moves {
+            work: [(self.task.parse()?, row.map(str::to_owned))].into(),
+            ..Moves::default()
+        };
+        let session = member(key).id;
+        *self.moves.0.borrow_mut() = EachMoves([(session, moves)].into());
+        Ok(())
+    }
+
     /// The company as the member `key` acts through it, with no GitHub to carry verdicts.
     pub(crate) fn co(&self, key: &str) -> Company<'_> {
         Company {
@@ -791,8 +858,10 @@ impl Desk {
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(&self.holds),
             lints: Box::new(&self.lints),
+            tests: Box::new(&self.tests),
             questions: Box::new(&self.questions),
             stages: Box::new(&self.stages),
+            moves: Box::new(&self.moves),
         }
     }
 
@@ -856,6 +925,8 @@ struct Asked {
     globs: Vec<&'static str>,
     role: &'static str,
     check: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lines: Option<&'static str>,
 }
 
 /// A row of `[[gate.merge.tested]]`.
@@ -919,12 +990,22 @@ impl<'t> Table<'t> {
             method: BTreeMap::from([("*", "rebase"), (REPO, "squash")]),
             retargeter: BTreeMap::from([("*", "app"), (SECOND_REPO, OWNER_WORD)]),
             routine: BTreeMap::from([(SECOND_REPO, vec!["docs/**"])]),
-            asked: vec![Asked {
-                repos: vec![SECOND_REPO],
-                globs: vec!["live/**"],
-                role: "team-lead",
-                check: "on-staging",
-            }],
+            asked: vec![
+                Asked {
+                    repos: vec![SECOND_REPO],
+                    globs: vec!["live/**"],
+                    role: "team-lead",
+                    check: "on-staging",
+                    lines: None,
+                },
+                Asked {
+                    repos: vec![SECOND_REPO],
+                    globs: vec!["images/**"],
+                    role: "team-lead",
+                    check: "on-staging",
+                    lines: Some("tag: .*"),
+                },
+            ],
             tested,
             own_checks,
             by_itself: None,

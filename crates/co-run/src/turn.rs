@@ -71,11 +71,13 @@ use crate::{
         End,
         Entry,
         Out,
+        What,
     },
     lanes::{
         Lane,
         Places,
     },
+    picked::PickedTests,
     programs::NAMED,
     push::Cleared,
     quiet::Quiet,
@@ -503,9 +505,44 @@ impl Turn {
         }
     }
 
-    /// Runs the command on another machine. The call is of this process's group: whoever ends the run ends it too.
+    /// Runs the command on another machine: once, or in as many jobs as its trials take.
     fn there(&self, sends: &Sends<'_>) -> End {
-        let (what, began) = (&self.entry.what, Instant::now());
+        let what = &self.entry.what;
+        let Some(trials) = what.picked.as_ref().filter(|picked| picked.tries()) else {
+            return self.sent(sends, what);
+        };
+        let log = || self.runs.output(self.entry.id).unwrap_or_default();
+        let mut left = trials.untold(&log());
+        while let Some(picked) = left {
+            let job = What {
+                picked: Some(picked.clone()),
+                ..what.clone()
+            };
+            let end = self.sent(sends, &job);
+            left = trials.untold(&log());
+            if end != End::Passed {
+                return end;
+            }
+            // A job that answered none would go round for ever.
+            let answered = |left: &PickedTests| left.trials.len() < picked.trials.len();
+            left = left.filter(answered);
+        }
+        let log = log();
+        let Some(tried) = trials.tried(&log) else {
+            return End::Passed;
+        };
+        if let Err(error) = writeln!(io::stdout(), "\n{tried}") {
+            tracing::warn!(%error, "co run: what became of the trials is not written");
+        }
+        match tried.hold() {
+            true => End::Passed,
+            false => End::Failed(Some(1)),
+        }
+    }
+
+    /// One job of `what` on another machine. The call is of this process's group: whoever ends the run ends it too.
+    fn sent(&self, sends: &Sends<'_>, what: &What) -> End {
+        let began = Instant::now();
         let mut log = io::stdout();
         let why = match sends.run(
             (self.entry.id, what),
@@ -590,7 +627,7 @@ impl Turn {
                 command
             }
             (Starts::Copy(copies), Some(tree)) => {
-                let copy = copies.at(what.lane, self.entry.place.unwrap_or(1));
+                let copy = copies.at(what, self.entry.place.unwrap_or(1));
                 match copy.command(what, tree, &words) {
                     Ok(command) => {
                         output = Some(copy.into_output());
@@ -600,8 +637,8 @@ impl Turn {
                 }
             }
             _ => {
-                match Files::of(&what.clone) {
-                    Ok(now) if Some(&now.tree) == what.tree.as_ref() => {}
+                match Files::tree_in(&what.clone) {
+                    Ok(now) if Some(&now) == what.tree.as_ref() => {}
                     Ok(_) => return End::Moved,
                     Err(error) => return End::Unstarted(error.to_string()),
                 }

@@ -25,6 +25,7 @@ use co_core::{
     IfThere as _,
     RunError,
     Sha,
+    Wording,
     pattern,
     regex::Regex,
 };
@@ -57,12 +58,14 @@ const MOST: usize = 48;
 pub(crate) const MODULES: &str = ".gitmodules";
 /// What git says where another try gets no other answer: the repository is not there or asks for a sign-in, it lacks the
 /// commit, or it leads elsewhere.
-const FOR_GOOD: [&str; 4] = [
-    "could not read Username",
-    "not our ref",
-    "not found",
-    "returned error: 301",
+const FOR_GOOD: [Wording; 4] = [
+    Wording::new("could not read Username", EXIT),
+    Wording::new("not our ref", EXIT),
+    Wording::new("not found", EXIT),
+    Wording::new("returned error: 301", EXIT),
 ];
+/// Why git's words are read.
+const EXIT: &str = "git ends with 128 for each failure of a fetch";
 /// How git lists a submodule: by its commit.
 const LINK: &str = "160000 commit ";
 /// Git's own form, which has the commit of each.
@@ -393,7 +396,7 @@ impl<'s> Store<'s> {
                 Ok(done) if done.succeeded() => None,
                 Ok(done) => {
                     let said = done.said();
-                    Some(FOR_GOOD.iter().any(|sentence| said.contains(sentence)))
+                    Some(FOR_GOOD.iter().any(|sentence| sentence.is_in(&said)))
                 }
                 // It passed a bound of the fence, and would again.
                 Err(RunError::Failed { .. } | RunError::PastBound(_)) => Some(true),

@@ -20,6 +20,7 @@ use co_core::{
     LookOpened,
     LookTaken,
     LookWaits,
+    NamesChange as _,
     PartEnd,
     PrLook,
     PullRequestRef,
@@ -401,24 +402,32 @@ impl Company<'_> {
             Ok::<_, CompanyError>(Some(self.end_row(write, task_id, end)?))
         })?;
         match closed {
-            Some(closed) => self.end_words(task_id, &closed),
+            Some(closed) => self.end_words(task_id, &opened, &closed),
             None => Ok(Vec::new()),
         }
     }
 
-    /// What the owner of the row that `closed` ended hears of it, and what the leads hear where that member has no row left.
+    /// What the owner of the row that `closed` ended by the merges of `opened` hears of it, and what the leads hear where that member has no row left.
     fn end_words(
         &mut self,
         task_id: &TaskId,
+        opened: &LookOpened,
         closed: &Closed,
     ) -> Result<Vec<EndWord>, CompanyError> {
         let roster = self.staff()?;
         let ended = closed.planned.ended(&roster);
+        let requests = opened.requests.of(&closed.task);
+        let names = requests.map(|one| {
+            let change = one.first();
+            let shown = closed.task.shown_by(&change);
+            shown.map_or_else(|| change.to_string(), ToString::to_string)
+        });
+        let merged = names.collect::<Vec<_>>().join(", ");
         let mut words: Vec<EndWord> = ended
             .iter()
             .map(|one| EndWord {
                 member: one.member.clone(),
-                text: format!("{task_id} {one}"),
+                text: format!("{merged} merged. {task_id} {one}"),
             })
             .collect();
         // The end is written: a word to the leads that fails takes the owner's with it no more.
@@ -518,32 +527,36 @@ impl Company<'_> {
         store.write(|write| {
             let task = write.load(task_id.as_str())?;
             let row = Company::one_row(task_id, &*write.plan(&task.id)?, &words)?;
-            let refused =
-                |why: &str| Refusal::new(format!("row {} of {task_id} {why}", row.id()));
-            if row.dropped() {
-                return Err(refused("was given up, so nobody looks at it.").into());
-            }
-            if !row.ended() {
-                return Err(refused("is open: its last merge opens its look.").into());
-            }
-            if task.open_look(row.id()).is_some() {
-                return Err(refused("has an open look already.").into());
-            }
-            let opened = task
-                .opens_again(row.id(), task.merged_for(row.id()))
-                .ok_or_else(|| refused("has no merged request to look at."))?;
+            let opened = Company::once_more(&task, &row, None)?;
             let task = self.append(write, task_id.as_str(), opened.into(), None)?;
             Ok((task, row))
         })
     }
 
-    /// The parts of `row` that a look at it still has to see, each with its number, a line each; nothing of a row of one.
-    pub fn parts_to_see(task: &Task, row: &Row) -> Result<String, Refusal> {
-        let look = task.open_look(row.id());
-        let parts = look
-            .map(|look| Parts::of(task, row, look, &[]))
-            .transpose()?;
-        Ok(parts.map_or(String::new(), |parts| parts.to_string()))
+    /// What opens the look at the done `row` of `task` once more; refused as [`Company::look_again`] tells. A row that the
+    /// same write ends by `end` is done too, and its look is also about each request that this end names.
+    pub(crate) fn once_more(
+        task: &Task,
+        row: &Row,
+        end: Option<&Finished>,
+    ) -> Result<LookOpened, Refusal> {
+        let refused =
+            |why: &str| Refusal::new(format!("row {} of {} {why}", row.id(), task.id));
+        if row.dropped() {
+            return Err(refused("was given up, so nobody looks at it."));
+        }
+        if !row.ended() && end.is_none() {
+            return Err(refused("is open: its last merge opens its look."));
+        }
+        if task.open_look(row.id()).is_some() {
+            return Err(refused("has an open look already."));
+        }
+        let mut requests = task.merged_for(row.id());
+        let named = end.into_iter().flat_map(|end| &end.results);
+        let named = named.flat_map(|text| PullRequestRef::linked(text));
+        requests.extend(named.filter_map(|pr| task.first_name(&pr.subject()).change()));
+        task.opens_again(row.id(), requests)
+            .ok_or_else(|| refused("has no merged request to look at."))
     }
 
     /// Notes that the look at the row that `named` gives waits `on` something that can be `seen` later, and frees its holder:
@@ -584,7 +597,7 @@ impl Company<'_> {
             let (row, look) = self.looked(write, task_id, &task, named)?;
             self.may_say(&task, &*self.staff()?, &row, look)?;
             let parts = Parts::of(&task, &row, look, shown)?;
-            if !shown.is_empty() && parts.unseen().next().is_none() {
+            if !shown.is_empty() && parts.unseen() == 0 {
                 return Err(Refusal::new(format!(
                     "each part of row {} of {task_id} was seen: `co look works` ends the look.",
                     row.id()

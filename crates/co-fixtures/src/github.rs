@@ -268,6 +268,8 @@ pub struct FakeGitHub {
     pub followed_runs: Mutex<BTreeMap<String, WorkflowRun>>,
     /// The commit and the workflow file that each program was built of, by its content.
     pub built_of: BTreeMap<Vec<u8>, (Commit, String)>,
+    /// Whether nobody is signed in who could ask for such a record.
+    pub signed_out: bool,
     /// The workflow runs Actions lists at each repository and commit, newest first.
     pub head_runs_at: BTreeMap<(String, String), Vec<ActionsRun>>,
     /// How each run stands, by its link; one not here is not found.
@@ -1533,6 +1535,11 @@ impl GitHub for FakeGitHub {
 
     fn built(&self, file: &Path, commit: &Commit, workflow: &str) -> Result<()> {
         self.called("built", 1);
+        if self.signed_out {
+            return Err(GitHubError::SignedOut {
+                command: "gh attestation verify".to_owned(),
+            });
+        }
         let content =
             fs::read(file).map_err(|e| Self::none(format!("{}: {e}", file.display())))?;
         match self.built_of.get(&content) {

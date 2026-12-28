@@ -22,7 +22,6 @@ use co_core::{
 };
 use co_github::{
     GitHub as _,
-    Mirrors,
     Source,
 };
 use co_review::change::{
@@ -34,10 +33,7 @@ use super::Here;
 use crate::{
     Context,
     cmd::{
-        daemon::copies::{
-            CopyUse,
-            StateCopies,
-        },
+        daemon::copies::StateCopies,
         doers::FetchesAs as _,
     },
 };
@@ -83,7 +79,7 @@ impl Change {
     ) -> Result<Followed, Refusal> {
         match self {
             Change::Commit(head) => {
-                let here = Here::now()?;
+                let here = Here::now(&ctx.company)?;
                 let head = here.named(head)?;
                 let base = match since {
                     Some(since) => here.named(since)?,
@@ -138,15 +134,13 @@ impl Followed {
     ) -> Result<Followed, Refusal> {
         let place = &ctx.company;
         let state = place.state_dir()?;
-        let copies = StateCopies::of(state.clone()).at(CopyUse::Callers);
-        let copy = Mirrors::git_dir(&copies, &pr.repo);
-        if !copy.is_dir() {
+        let Some(copy) = StateCopies::of(state.clone()).read_by(&pr.repo) else {
             return Err(Refusal::new(format!(
                 "co callers: the daemon has no copy of {} and so no index of it. In a clone of it `co callers keep <scip> \
                  <commit>` makes one of what rust-analyzer wrote, and `co callers of <commit>` reads that",
                 pr.repo
             )));
-        }
+        };
         let from = since.map(str::parse::<Sha>).transpose().map_err(|_| {
             Refusal::new(format!(
                 "co callers: beside a link `--since` takes the full id of a commit of {}, 40 characters",

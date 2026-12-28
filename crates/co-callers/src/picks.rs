@@ -136,13 +136,16 @@ impl Tests {
         let homes: BTreeSet<&str> = changes_code
             .filter_map(|file| Some(links.home_of(file)?.0))
             .collect();
-        let of_homes = Sides::of_homes(homes, &files)?;
+        let of_homes = Sides::of_homes(homes, &files, &was_ids)?;
         let manifests = Manifests::files(links);
         let builds = manifests.iter().any(|file| read.contains(file.as_str()));
         if builds {
             read.extend(manifests.iter().map(String::as_str));
         }
-        let (was, now_texts) = (files.texts(read.iter().copied())?, now.texts(read)?);
+        let (was, now_texts) = (
+            files.listed_texts(&was_ids, read.iter().copied())?,
+            now.listed_texts(&now_ids, read)?,
+        );
         let manifests = builds.then(|| Manifests::of(links, &was, &now_texts));
         let sides = Sides {
             of_homes,
@@ -192,7 +195,8 @@ impl Tests {
             .iter()
             .map(|(file, _)| file.as_str())
             .collect();
-        let left_out = change.left_out(&self.left_out, &now.texts(files)?);
+        let left_out =
+            change.left_out(&self.left_out, &now.listed_texts(&now_ids, files)?);
         for (place, test) in &left_out {
             let home = links.home_of(&place.0);
             let of = home.map(|(_, package)| package.to_owned());
@@ -238,12 +242,13 @@ impl Sides {
     fn of_homes(
         homes: BTreeSet<&str>,
         files: &Files<'_>,
+        ids: &Ids,
     ) -> Result<BTreeMap<String, Value>, RunError> {
         let manifests: BTreeMap<String, &str> = homes
             .into_iter()
             .filter_map(|home| Some((Ids::led(home, MANIFEST)?, home)))
             .collect();
-        let texts = files.texts(manifests.keys().map(String::as_str))?;
+        let texts = files.listed_texts(ids, manifests.keys().map(String::as_str))?;
         let read = manifests.into_iter().filter_map(|(file, home)| {
             let manifest = texts.get(&file)?.parse().ok()?;
             Some((home.to_owned(), Value::Table(manifest)))

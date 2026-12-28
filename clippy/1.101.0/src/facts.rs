@@ -30,6 +30,10 @@ use rustc_attr_ir::{
     CfgEntry,
     find_attr,
 };
+use rustc_data_structures::base_n::{
+    CASE_INSENSITIVE,
+    ToBaseN as _,
+};
 use rustc_hir::{
     BinOpKind,
     BodyId,
@@ -98,6 +102,7 @@ use crate::{
     opens::Opening as _,
     says::Saying as _,
     shapes::Shaped as _,
+    words::Decides as _,
     written::Reading as _,
 };
 
@@ -120,6 +125,9 @@ const FOR_TESTS: [&str; 2] = ["fixture", "test"];
 pub(crate) trait Reads<'tcx> {
     /// Leaves the facts of the crate beside what the compiler makes of it.
     fn leave_facts(self) -> io::Result<()>;
+
+    /// The folder below the build's `incremental` from which the compiler takes up its work on the crate.
+    fn incremental(self) -> Option<String>;
 
     /// The path of `id` from its crate's name on.
     fn path_of(self, id: DefId) -> String;
@@ -335,11 +343,17 @@ impl<'tcx> Reads<'tcx> for TyCtxt<'tcx> {
                 }
             }
         }
+        let mut finds = written.finds;
+        // What a test compares decides nothing.
+        if !self.sess.is_test_crate() {
+            finds.extend(self.words());
+        }
         let facts = Facts {
             maker: co_facts::CODE.to_owned(),
             name: self.crate_name(LOCAL_CRATE).to_string(),
             compiler: self.sess.cfg_version.to_owned(),
             with_tests: self.sess.is_test_crate(),
+            incremental: self.incremental(),
             opens: self.opens(&mut paths),
             shapes: match self.sess.is_test_crate() {
                 true => Vec::new(),
@@ -347,7 +361,7 @@ impl<'tcx> Reads<'tcx> for TyCtxt<'tcx> {
             },
             paths: paths.into(),
             left_out,
-            finds: written.finds,
+            finds,
             free: free.into_iter().map(|(_, free)| free).collect(),
             stored: match self.sess.is_test_crate() {
                 true => Vec::new(),
@@ -359,6 +373,17 @@ impl<'tcx> Reads<'tcx> for TyCtxt<'tcx> {
         };
         let path = self.output_filenames(()).with_extension(ENDING);
         fs::write(path, facts.written()?)
+    }
+
+    fn incremental(self) -> Option<String> {
+        self.sess.opts.incremental.as_ref()?;
+        let id = self.stable_crate_id(LOCAL_CRATE).as_u64();
+        // As the compiler names it in `rustc_incremental::persist::fs`, which shows it to nobody.
+        Some(format!(
+            "{}-{}",
+            self.crate_name(LOCAL_CRATE),
+            id.to_base_fixed_len(CASE_INSENSITIVE)
+        ))
     }
 
     fn path_of(self, id: DefId) -> String {

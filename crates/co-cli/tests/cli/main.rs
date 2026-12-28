@@ -27,6 +27,7 @@ mod costs;
 mod cut;
 #[cfg(target_os = "macos")]
 mod daemon;
+mod decided;
 mod deciding;
 mod desk;
 mod docker;
@@ -35,6 +36,7 @@ mod duties;
 mod git;
 mod guardruns;
 mod guards;
+mod headtests;
 mod heard;
 mod hearing;
 mod held_but;
@@ -88,6 +90,8 @@ mod ring;
 mod roles;
 mod run;
 mod sample_tests;
+#[cfg(target_os = "macos")]
+mod sandbox;
 mod sessions;
 mod settings;
 mod shelf;

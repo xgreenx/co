@@ -1,7 +1,7 @@
 //! The tests that start a fence, of a commit of our own: a fence starts in no other, so their programs are built in one and
 //! started outside of it. Nothing that the build wrote is started but the bytes answered here.
 //!
-//! The place of a test decides: it is one of these where it stands below a module [`MODULE`] of a crate's test program.
+//! The place of a test decides: it is one of these where it stands below a module [`SANDBOX_TESTS`] of a crate's test program.
 
 use crate::{
     Files,
@@ -11,6 +11,7 @@ use crate::{
         Making,
         io_at,
     },
+    toolchain::TESTED_CLIPPY,
 };
 use co_core::{
     Command,
@@ -18,6 +19,7 @@ use co_core::{
     Env,
     Refuses,
     RunError,
+    SANDBOX_TESTS,
 };
 use serde::Deserialize;
 use sha2::{
@@ -55,8 +57,6 @@ use std::{
     },
 };
 
-/// The module of a test program whose tests start a fence.
-const MODULE: &str = "sandbox";
 /// The module in that one whose tests start `node`.
 const SCRIPTS: &str = "node";
 /// The most of what a test program says that is kept.
@@ -70,7 +70,7 @@ const SYSTEM: [&str; 4] = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
 /// The folder that a test's own files lie below: the path of a socket has room for 103 bytes.
 const FILES: &str = "/tmp";
 
-/// A test program with a module [`MODULE`].
+/// A test program with a module [`SANDBOX_TESTS`].
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Suite {
     /// Its package, whose folder has the same name.
@@ -132,8 +132,8 @@ pub enum SuiteError {
     /// A program is another than the build gave.
     #[error("{} is not the program that was built", .0.display())]
     Changed(PathBuf),
-    /// A test program has no test in its module [`MODULE`].
-    #[error("{0} has no test in a module `{MODULE}`")]
+    /// A test program has no test in its module [`SANDBOX_TESTS`].
+    #[error("{0} has no test in a module `{SANDBOX_TESTS}`")]
     NoTests(Suite),
     /// A test program ended without a result for each test.
     #[error("{suite} ended with {code:?} and without a result of each test: {said}")]
@@ -198,7 +198,7 @@ impl Suite {
         else {
             return None;
         };
-        parts.any(|part| part == MODULE).then(|| Suite {
+        parts.any(|part| part == SANDBOX_TESTS).then(|| Suite {
             package: package.to_owned(),
             test: test.to_owned(),
         })
@@ -206,7 +206,7 @@ impl Suite {
 }
 
 impl Making<'_> {
-    /// Builds the test programs of the commit that have a module [`MODULE`], and the programs that they start. The tests
+    /// Builds the test programs of the commit that have a module [`SANDBOX_TESTS`], and the programs that they start. The tests
     /// read their code with the clippy `packed`, which they find where it is laid.
     pub fn suites(&self, packed: &[u8]) -> Result<Suites, MakeError> {
         let began = Instant::now();
@@ -219,7 +219,7 @@ impl Making<'_> {
         for Suite { package, test } in &suites {
             build.extend(["-p", package, "--test", test]);
         }
-        let set = [("TESTED_CLIPPY", &*clippy)];
+        let set = [(TESTED_CLIPPY, &*clippy)];
         let told = self.cargo(&fenced, &folder.join("code"), &build, &set)?;
         let built = Told::programs(&told.stdout).filter(|(target, _)| {
             target.is("bin")
@@ -425,17 +425,19 @@ impl Start<'_> {
     /// Whether `test` starts `node`.
     fn is_of_scripts(test: &str) -> bool {
         let modules: Vec<&str> = test.split("::").collect();
-        modules.windows(2).any(|pair| pair == [MODULE, SCRIPTS])
+        modules
+            .windows(2)
+            .any(|pair| pair == [SANDBOX_TESTS, SCRIPTS])
     }
 
-    /// The tests that stand in a module [`MODULE`], which has to be there.
+    /// The tests that stand in a module [`SANDBOX_TESTS`], which has to be there.
     fn tests(&self) -> Result<Vec<String>, SuiteError> {
         let (_, said) = self.says(&["--list", "--format", "terse"])?;
         let tests = said.lines().filter_map(|line| line.strip_suffix(": test"));
         let tests: Vec<String> = tests
             .filter(|test| {
                 let modules = test.rsplit_once("::").map(|(modules, _)| modules);
-                modules.is_some_and(|all| all.split("::").any(|one| one == MODULE))
+                modules.is_some_and(|all| all.split("::").any(|one| one == SANDBOX_TESTS))
             })
             .map(str::to_owned)
             .collect();

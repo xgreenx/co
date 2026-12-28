@@ -123,6 +123,9 @@ use crate::ran::{
     short_home,
 };
 
+#[cfg(target_os = "macos")]
+mod sandbox;
+
 type Outcome = Result<(), Box<dyn Error>>;
 
 /// The build of an installed program, as its name holds it.
@@ -179,7 +182,10 @@ impl Installed {
 
     /// This suite's `co` under `name`.
     fn named(name: &str) -> Result<Installed, Box<dyn Error>> {
-        let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR"))?;
+        // Beside the program, which a hard link needs. Cargo makes the folder, and not everybody starts these tests by it.
+        let beside = env!("CARGO_TARGET_TMPDIR");
+        fs::create_dir_all(beside)?;
+        let dir = tempfile::tempdir_in(beside)?;
         fs::create_dir(dir.path().join("bin"))?;
         let installed = Installed(dir, name.to_owned());
         fs::hard_link(env!("CARGO_BIN_EXE_co"), installed.program()?)?;
@@ -1061,6 +1067,117 @@ fn a_model_co_does_not_know_is_told_and_no_fault() -> Outcome {
     assert!(checkout.faults()?.is_empty(), "{:#?}", checkout.faults()?);
     let told = "build/company.toml: `judge` of `models` under `[claude]` is claude-opus-9, a model whose price co does not know";
     assert!(checkout.said()?.contains(told), "{}", checkout.said()?);
+    Ok(())
+}
+
+/// Breaks: leave a folder that others write to the first act of a program; or hold back for one that is not there.
+#[test]
+fn the_folders_of_the_company_s_programs_are_looked_at() -> Outcome {
+    let checkout = Checkout::open()?;
+    let acts = checkout.0.path().join("build/acts");
+    let tools = checkout.1.path().join("tools");
+    fs::create_dir_all(&acts)?;
+    fs::create_dir(&tools)?;
+    fs::write(
+        acts.join("acts.toml"),
+        format!(
+            "[program]\npath = [\"{}\", \"/usr/bin\"]\n",
+            tools.display()
+        ),
+    )?;
+    fs::set_permissions(&tools, fs::Permissions::from_mode(0o775))?;
+    let faults = checkout.faults()?;
+    assert!(
+        matches!(&faults[..], [one] if one.contains("build/acts/acts.toml: `path` of `[program]`") && one.contains("it can be written by other accounts")),
+        "{faults:?}"
+    );
+    fs::set_permissions(&tools, fs::Permissions::from_mode(0o755))?;
+    assert_eq!(checkout.faults()?, Vec::<String>::new());
+    fs::remove_dir(&tools)?;
+    assert_eq!(checkout.faults()?, Vec::<String>::new());
+    let said = checkout.said()?;
+    assert!(
+        said.contains("is not there, so it is passed over"),
+        "{said}"
+    );
+    Ok(())
+}
+
+/// A session that the company's settings pay for ends at its price, so its model has one. Break: tell of it alone.
+#[test]
+fn a_model_that_reads_for_the_company_has_a_price() -> Outcome {
+    let checkout = Checkout::open()?;
+    let build = checkout.0.path().join("build");
+    let faults = |model: &str| {
+        let reader = format!("model = \"{model}\"\ndollars = 1.0\n[repositories]\n");
+        fs::write(build.join("reader.toml"), reader)?;
+        checkout.faults()
+    };
+    assert_eq!(
+        faults("acme-small[1m]")?,
+        [
+            "- build/reader.toml: acme-small has no price, so nothing would end a session that costs too much: write it \
+             into build/prices.toml"
+        ]
+    );
+    assert_eq!(faults("claude-haiku-5-5[1m]")?, Vec::<String>::new());
+    fs::write(
+        build.join("prices.toml"),
+        "[page.own]\nurl = \"https://example.com\"\nread = \"2026-01-31\"\n[model.acme-small]\npage = \"own\"\n\
+         card = { input = 0, write_5m = 0, write_1h = 0, read = 0, output = 0 }\n",
+    )?;
+    assert_eq!(
+        faults("acme-small")?,
+        Vec::<String>::new(),
+        "zero is a price"
+    );
+    Ok(())
+}
+
+/// Breaks: hold the settings back for a role's model without a price; or say nothing of what it spends unseen.
+#[test]
+fn a_role_s_model_without_a_price_is_told_and_no_fault() -> Outcome {
+    let checkout = Checkout::open()?.turned(
+        "build/roles.toml",
+        "model = \"opus\"",
+        "model = \"acme-small\"",
+    )?;
+    assert_eq!(checkout.faults()?, Vec::<String>::new());
+    let said = checkout.said()?;
+    assert_eq!(
+        said.matches("is acme-small, a model whose price co does not know")
+            .count(),
+        1,
+        "{said}"
+    );
+    Ok(())
+}
+
+/// Break: leave a model that the search cannot run to the first question of a member.
+#[test]
+fn the_model_that_finds_notes_is_one_that_the_search_runs() -> Outcome {
+    let checkout = Checkout::open()?;
+    let revision = "0123456789abcdef0123456789abcdef01234567";
+    fs::write(
+        checkout.0.path().join("build/memory.toml"),
+        format!(
+            "only_way = false\n[model]\nrepository = \"acme/small\"\nrevision = \"{revision}\"\npooling = \"mean\"\n"
+        ),
+    )?;
+    assert_eq!(checkout.faults()?, Vec::<String>::new());
+    let models = checkout
+        .1
+        .path()
+        .join(".cache/co/memory/models/small-01234567");
+    fs::create_dir_all(&models)?;
+    for file in ["config.json", "tokenizer.json", "model.safetensors"] {
+        fs::write(models.join(file), "{\"model_type\": \"xlm-roberta\"}")?;
+    }
+    let faults = checkout.faults()?;
+    assert!(
+        matches!(&faults[..], [one] if one.contains("of the kind \"xlm-roberta\"")),
+        "{faults:?}"
+    );
     Ok(())
 }
 
@@ -2049,7 +2166,7 @@ fn folders_that_the_lock_keeps_the_check_from_are_told() -> Outcome {
 /// Breaks: say nothing of a kept folder that is gone where somebody looks at the disk or checks the settings; name the
 /// first one alone; name one that is there; or call it a fault of the checkout, which another machine reads too.
 #[test]
-fn a_kept_folder_that_is_gone_is_named_before_a_run_stops_at_it() -> Outcome {
+fn a_kept_folder_that_is_gone_is_named() -> Outcome {
     let home = tempfile::tempdir()?;
     fs::create_dir_all(home.path().join("work/ada"))?;
     let installed = Installed::with(&settings("office"))?;
@@ -2070,10 +2187,9 @@ fn a_kept_folder_that_is_gone_is_named_before_a_run_stops_at_it() -> Outcome {
         assert!(!said.is_empty(), "{args:?}: {errors}");
         Ok(said)
     };
-    let gone =
-        "nothing goes while the settings keep what is not there: work/bob, work/eve\n";
+    let gone = "the settings keep what is not there, which holds nothing back: work/bob, work/eve\n";
     for (args, before) in [
-        (&["disk"][..], "A run would stop: "),
+        (&["disk"][..], "build/disk.toml: "),
         (
             &["settings", "check", "."][..],
             "Nothing wrong: build/disk.toml: ",
@@ -2082,7 +2198,7 @@ fn a_kept_folder_that_is_gone_is_named_before_a_run_stops_at_it() -> Outcome {
         let lost = said("\"work/bob\", \"work/ada\", \"work/eve\"", args)?;
         assert!(lost.contains(&format!("{before}{gone}")), "{lost}");
         let held = said("\"work/ada\"", args)?;
-        assert!(!held.contains("nothing goes"), "{held}");
+        assert!(!held.contains("the settings keep"), "{held}");
     }
     Ok(())
 }
@@ -2303,56 +2419,6 @@ fn shut_place() -> Result<(TempDir, Installed), Box<dyn Error>> {
     fs::write(build.join("shell.toml"), table)?;
     Origin::git(installed.0.path(), &["init", "--quiet"])?;
     Ok((home, installed))
-}
-
-/// Breaks: take a sandboxed process for a terminal where no session names it; or for the lead whom its environment names.
-#[cfg(target_os = "macos")]
-#[test]
-fn a_sandboxed_process_that_no_session_names_is_neither_a_terminal_nor_a_lead() -> Outcome
-{
-    let (home, installed) = shut_place()?;
-    let tasks = tempfile::tempdir()?;
-    let staff = tasks.path().join(FOLDER);
-    fs::create_dir(&staff)?;
-    let hire = hired(
-        "2026-12-17T09:00:00+00:00",
-        "local_team-lead",
-        "team-lead",
-        "team-lead",
-    );
-    fs::write(staff.join("events.jsonl"), hire + "\n")?;
-    let check = |mut co: Command, lead: bool| -> Result<_, Box<dyn Error>> {
-        co.args(["lock", "check", "--paths"])
-            .env("HOME", home.path())
-            .env("CO_STORE", tasks.path())
-            .env_remove("CLAUDE_CODE_SESSION_ID")
-            .env_remove(HOST_SESSION);
-        if lead {
-            co.env(HOST_SESSION, "local_team-lead");
-        }
-        let ran = co.output()?;
-        let said = String::from_utf8([ran.stdout, ran.stderr].concat())?;
-        Ok((ran.status.code(), said))
-    };
-    for lead in [false, true] {
-        let (code, said) = check(Command::new(installed.program()?), lead)?;
-        assert!(
-            code == Some(3) && said.contains("out leads out of it"),
-            "{lead}, {code:?}: {said}"
-        );
-
-        let mut held = Command::new("/usr/bin/sandbox-exec");
-        held.args(["-p", "(version 1)(allow default)"])
-            .arg(installed.program()?);
-        let (code, said) = check(held, lead)?;
-        assert!(
-            code == Some(1)
-                && said.contains("ask a team lead to run it")
-                && !said.contains("shut"),
-            "{lead}, {code:?}: {said}"
-        );
-    }
-    Ok(())
 }
 
 /// Breaks: take a store that is there and does not open for none; or refuse where none stands yet.

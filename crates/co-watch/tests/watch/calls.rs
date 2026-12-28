@@ -52,6 +52,7 @@ use co_core::{
     Trigger,
     Verdict,
     WATCHER,
+    company::OWNER_WORD,
 };
 use co_fixtures::{
     clock::Hands,
@@ -147,6 +148,7 @@ use co_watch::{
 };
 
 use crate::{
+    covers::Asks,
     crowded::{
         Judge,
         open,
@@ -278,7 +280,7 @@ pub(crate) struct Seats {
 
 impl Seats {
     /// GitHub answers as `github` does from now on, and nothing it told before stands.
-    fn reads(&mut self, github: Arc<FakeGitHub>) {
+    pub(crate) fn reads(&mut self, github: Arc<FakeGitHub>) {
         self.duty.carry = self.desk.carry(&github);
         let room = Arc::clone(&self.desk.room);
         self.duty.checks = Arc::new(HeadChecks::of(Arc::clone(&github), room));
@@ -351,6 +353,7 @@ impl Seats {
             pushes: Pushes(desk.tasks.suite().root().join("told").join(Pushes::FILE)),
             sides: Arc::new(Other(Vec::new())),
             designs: Arc::new(NoDesigns),
+            yes: Arc::new(Asks::of(false)),
             drafts,
             sizes: Arc::new(Sizes::default()),
             seed: 0,
@@ -430,7 +433,7 @@ impl Seats {
         self.duty.news.hear(&moved());
     }
 
-    fn write(&self, by: &str, body: impl Into<Body>) {
+    pub(crate) fn write(&self, by: &str, body: impl Into<Body>) {
         self.desk
             .tasks
             .append(TASK, &session(by), body.into(), None)
@@ -1416,6 +1419,27 @@ fn the_reviews_of_a_request_show_how_each_stands_and_who_reads() {
     seats.github(Told { sha: NEXT, ..READY });
     seats.called();
     shows(&seats, [&read(SECOND, later), &read(LEAD, later)], 1);
+}
+
+/// Break: look for a verdict in a role of the group alone, and the page shows no review once the owner approved.
+#[test]
+fn the_owners_approve_stands_for_each_review() {
+    let mut seats = Seats::of(READY);
+    seats.called();
+    seats.verdict(OWNER_WORD, OWNER_WORD, Decision::Approve);
+    seats.called();
+    let reviews = seats.duty.board.reviews().remove(&pull(URL));
+    let given = ReviewStands::Given {
+        by: OWNER_WORD.to_owned(),
+        decision: Decision::Approve,
+        at: At::from(AT.parse::<jiff::Timestamp>().expect("a moment")),
+    };
+    let stands: Vec<ReviewStands> = reviews
+        .expect("it needs reviews")
+        .into_iter()
+        .map(|one| one.stands)
+        .collect();
+    assert_eq!(stands, [given.clone(), given]);
 }
 
 /// Break: take the first request of the list, and the one that waits longest goes on waiting.

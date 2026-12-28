@@ -22,6 +22,8 @@ co-session.workspace = true
 co-store.workspace = true
 co-sys.workspace = true
 co-usage.workspace = true
+# indexmap: a wake names the tools in the order of their file.
+indexmap.workspace = true
 jiff.workspace = true
 # nix: the doorbell's socket, its send timeout set before the connect, which std cannot.
 nix.workspace = true
@@ -30,6 +32,8 @@ rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+# toml: the tools that every wake starts without, a file of this crate.
+toml.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]

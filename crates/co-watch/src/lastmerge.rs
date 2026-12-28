@@ -15,6 +15,7 @@
 //! The team lead hears once of each merged design of an open row, with the command that writes its rows into the plan.
 
 use std::{
+    cell::RefCell,
     collections::{
         BTreeMap,
         BTreeSet,
@@ -53,6 +54,7 @@ use co_messages::{
     msg::notices::WatcherSends,
 };
 use co_store::{
+    Plan,
     Row,
     order::Subtask,
     roster::{
@@ -187,6 +189,56 @@ pub struct LastMerge<G, L> {
     due: Option<Timestamp>,
 }
 
+/// Which rows of a task a merge is told by.
+pub(crate) struct MergedRows<'t> {
+    task: &'t Task,
+    /// The owner's stop.
+    hold: Option<&'t Hold>,
+}
+
+impl<'t> MergedRows<'t> {
+    /// Those of `task`, under the owner's `hold`.
+    pub(crate) fn of(task: &'t Task, hold: Option<&'t Hold>) -> MergedRows<'t> {
+        MergedRows { task, hold }
+    }
+
+    /// Whether the owner's hold stops `row`.
+    fn held(&self, row: &Row) -> bool {
+        self.hold.is_some_and(|hold| hold.stops(self.task, row))
+    }
+
+    /// Whether somebody took `row`.
+    fn taken(&self, row: &Row) -> bool {
+        row.taker().is_some() && self.task.take_of(row).is_some()
+    }
+
+    /// Whether `row` waits for its last merge and for no person.
+    fn opens(row: &Row) -> bool {
+        row.open() && row.on_hold().is_none()
+    }
+
+    /// The names of those in `plan` whose row the merge of `pr` at `at` leaves with each request merged: the pass then
+    /// asks them whether more is to come, or tells them that the row is done. A row without a state cell has no such end.
+    pub(crate) fn owners(
+        &self,
+        plan: &Plan,
+        pr: &PullRequestRef,
+        at: At,
+    ) -> BTreeSet<String> {
+        let name = ChangeName::from(pr.clone());
+        let merged = self.task.merged_rows(Some((&name, at)));
+        let told = plan.every().iter().filter(|row| {
+            let mut requests = merged.get(row.id()).into_iter().flatten();
+            MergedRows::opens(row)
+                && row.state.is_some()
+                && !self.held(row)
+                && requests.any(|(one, _)| self.task.is_one(*one, &name))
+        });
+        told.filter_map(|row| Some(self.task.take_of(row)?.name.clone()))
+            .collect()
+    }
+}
+
 /// What was said of the merged rows.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct LastMergeTold {
@@ -249,7 +301,7 @@ struct Merged<'p> {
     row: &'p Row,
     requests: BTreeSet<ChangeName>,
     /// Reads the steps of a task's rows, for a row that has something to say of them.
-    steps: &'p dyn Fn(&Arc<Task>) -> Option<RowSteps>,
+    steps: &'p dyn Fn(&Arc<Task>) -> Option<Arc<RowSteps>>,
     now: Timestamp,
 }
 
@@ -515,15 +567,13 @@ impl Merged<'_> {
                 holder.at
             ),
         };
-        let mut parts = self.task.looked_parts(self.row);
-        let all = parts.len();
-        parts.retain(|says| look.seen.iter().all(|part| part.says != *says));
-        let parts = match all {
-            0 | 1 => String::new(),
-            _ => format!(
-                "Say of each of its {all} parts what you saw, {} of them still to see: `bin/co look take {task} {row}` \
-                 numbers them.\n",
-                parts.len()
+        let left = self.task.parts_left(self.row);
+        let options = left.options();
+        let parts = match left.is_empty() {
+            true => String::new(),
+            false => format!(
+                "Say what you saw of each part; one `--seen` may answer for several, as `1,3-5=<what it showed>`. One without a \
+                 word goes to the row's team lead:\n{left}"
             ),
         };
         let waits = look.waits.as_ref();
@@ -531,7 +581,7 @@ impl Merged<'_> {
             waits.map_or(String::new(), |waits| format!("It waited for: {waits}\n"));
         format!(
             "{opens}\n{}{}{parts}{waits}\
-             - It works: `bin/co look works {task} {row} \"<what, where, what it showed>\"` ends the look.\n\
+             - It works: `bin/co look works {task} {row} \"<what, where, what it showed>\"{options}` ends the look.\n\
              - It does not: `bin/co look fails {task} {row} \"<what you saw>\"` opens the row for anybody.\n\
              - Nothing to see yet: `bin/co look waits {task} {row} \"<for what>\" --at <time>`, or `--event \"<what has to \
              happen>\"`, and you are free of it.",
@@ -736,7 +786,15 @@ impl<G: GitHub + Send + Sync + 'static, L: Looks> Duty for LastMerge<G, L> {
         } else {
             self.later_days(now)?
         };
-        let steps = |task: &Arc<Task>| self.steps(task, &tasks);
+        // One task's take long to work out, and many of its rows ask after a new version.
+        let read = RefCell::<HashMap<String, Option<Arc<RowSteps>>>>::default();
+        let steps = |task: &Arc<Task>| {
+            let mut read = read.borrow_mut();
+            let steps = read.entry(task.id.clone());
+            steps
+                .or_insert_with(|| self.steps(task, &tasks).map(Arc::new))
+                .clone()
+        };
         let mut ripe = Vec::new();
         for (task, row, requests) in &rows {
             let Ok(id) = task.id.parse::<TaskId>() else {
@@ -866,14 +924,14 @@ impl<G: GitHub, L: Looks> LastMerge<G, L> {
                 return Some(task.open_look(row.id())?.requests.clone());
             }
             let merged = merged.get(row.id())?.iter().map(|(pr, _)| (*pr).clone());
-            (row.open() && row.on_hold().is_none()).then(|| merged.collect())
+            MergedRows::opens(row).then(|| merged.collect())
         };
         let plan = self.store.plan(&task.id)?;
-        let whose = plan.every().iter().filter(|row| {
-            let held = hold.is_some_and(|hold| hold.stops(task, row));
-            let taken = row.taker().is_some() && task.take_of(row).is_some();
-            !held && (taken || row.ended())
-        });
+        let rows = MergedRows::of(task, hold);
+        let whose = plan
+            .every()
+            .iter()
+            .filter(|row| !rows.held(row) && (rows.taken(row) || row.ended()));
         Ok(whose
             .filter_map(|row| Some((row.clone(), requests(row)?)))
             .collect())

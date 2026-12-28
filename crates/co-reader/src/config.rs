@@ -16,6 +16,8 @@ use jiff::civil::Date;
 use regex::Regex;
 use serde::Deserialize;
 
+use crate::programs::Programs;
+
 /// The file's name in the build folder.
 pub const FILE: &str = "reader.toml";
 
@@ -29,6 +31,8 @@ pub struct ReaderToml {
     pub dollars: f64,
     /// Each repository's clone under the home, by `<owner>/<name>`.
     repositories: BTreeMap<String, PathBuf>,
+    /// The programs whose help it reads beside the shipped ones, or in their place.
+    program: Option<Programs>,
     /// The reading of each day; none without it.
     day: Option<DayToml>,
 }
@@ -40,6 +44,7 @@ impl Switches for ReaderToml {
             model: _,
             dollars: _,
             repositories: _,
+            program: _,
         } = self;
         vec![("day".to_owned(), day.is_some().into())]
     }
@@ -97,6 +102,11 @@ impl ReaderToml {
         let file: ReaderToml = build.read(FILE)?;
         file.day.as_ref().map(DayToml::left_out).transpose()?;
         Ok(file)
+    }
+
+    /// The programs whose help it reads.
+    pub fn programs(&self) -> Programs {
+        Programs::with(self.program.as_ref())
     }
 
     /// Each repository's clone, by `<owner>/<name>`.

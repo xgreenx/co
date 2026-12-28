@@ -21,8 +21,10 @@ use co_core::{
     CommandRunner,
     ConfigError,
     GitDir,
+    Home,
     Repo,
     RunError,
+    company::places,
 };
 use co_ledger::Projects;
 use co_review::sets::{
@@ -43,7 +45,7 @@ pub(crate) struct RustProject {
 #[derive(Debug, Error)]
 pub(crate) enum ProjectError {
     /// It is in no clone.
-    #[error("{} is in no clone of a repository of GitHub", .0.display())]
+    #[error("{} is in no clone of a repository of GitHub, nor of a `[[repository]]` of company.toml", .0.display())]
     NoClone(PathBuf),
     /// git knows no `Cargo.toml` in it.
     #[error("git knows no Cargo.toml in {}, so there is no Rust to set up", .0.display())]
@@ -86,7 +88,7 @@ pub(crate) struct SetUp {
 impl RustProject {
     /// The clone that holds `folder`.
     pub(crate) fn at(
-        folder: &Path,
+        (folder, home): (&Path, &Home),
         git: &impl CommandRunner,
     ) -> Result<RustProject, ProjectError> {
         let no_clone = || ProjectError::NoClone(folder.to_owned());
@@ -95,7 +97,7 @@ impl RustProject {
             source,
         })?;
         let dir = GitDir::of(&folder).ok_or_else(no_clone)?;
-        let repo = dir.origin().ok_or_else(no_clone)?;
+        let repo = dir.repository(places(), home).ok_or_else(no_clone)?;
         let clone = dir.checkout();
         let crates =
             Command::git(["ls-files", "-z", "--", "Cargo.toml", "*/Cargo.toml"], GIT)

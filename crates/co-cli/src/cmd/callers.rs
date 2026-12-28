@@ -71,7 +71,9 @@ use co_core::{
     RunError,
     Sha,
     ShortSha as _,
+    SteadyGit,
     System,
+    company::places,
 };
 use co_github::PullRequest;
 use co_messages::queue::QueueCheck;
@@ -209,12 +211,19 @@ impl InClone {
 
     /// The clone that holds `folder`; none where it is in no clone of a repository.
     pub fn at(company: &Company<'_>, folder: &Path) -> Option<InClone> {
-        let here = Here::of(folder).ok()?;
+        let here = Here::of(folder, &company.records_home().ok()?).ok()?;
+        InClone::of(company, &here.repo, &here.clone)
+    }
+
+    /// `folder`, which holds commits of `repo`; none without the daemon's folder.
+    pub fn of(company: &Company<'_>, repo: &Repo, folder: &Path) -> Option<InClone> {
         let state = company.state_dir().ok()?;
-        let shelf = Shelf::of(&state, &here.repo);
         Some(InClone {
-            here,
-            shelf,
+            shelf: Shelf::of(&state, repo),
+            here: Here {
+                clone: folder.to_owned(),
+                repo: repo.clone(),
+            },
             state,
             build: company.build().clone(),
             base: None,
@@ -287,14 +296,13 @@ pub(crate) struct Here {
 }
 
 impl Here {
-    fn now() -> Result<Here, Refusal> {
-        Here::of(
-            &env::current_dir()
-                .map_err(|error| Refusal::new(format!("co callers: {error}")))?,
-        )
+    fn now(company: &Company<'_>) -> Result<Here, Refusal> {
+        let folder = env::current_dir()
+            .map_err(|error| Refusal::new(format!("co callers: {error}")))?;
+        Here::of(&folder, &company.records_home()?)
     }
 
-    fn of(folder: &Path) -> Result<Here, Refusal> {
+    fn of(folder: &Path, home: &Home) -> Result<Here, Refusal> {
         let git = GitDir::of(folder).ok_or_else(|| {
             Refusal::new(format!(
                 "co callers: {} is in no clone of a repository: run it in one, or name a pull request by its link, which is \
@@ -302,9 +310,10 @@ impl Here {
                 folder.display()
             ))
         })?;
-        let repo = git.origin().ok_or_else(|| {
+        let repo = git.repository(places(), home).ok_or_else(|| {
             Refusal::new(format!(
-                "co callers: the origin of {} is no repository of GitHub: `git remote -v` prints it",
+                "co callers: {} is a clone of no `[[repository]]` of company.toml, and its origin is no repository of GitHub: \
+                 `git remote -v` prints it",
                 git.checkout().display()
             ))
         })?;
@@ -390,7 +399,7 @@ impl Here {
 
 impl Ancestry for Here {
     fn ran(&self, args: &[&str]) -> Result<Done, RunError> {
-        System::default().run(&Run::git(args, GIT).cwd(&self.clone))
+        SteadyGit::default().run(&Run::git(args, GIT).cwd(&self.clone))
     }
 }
 
@@ -476,7 +485,7 @@ impl Named<'_> {
 
 impl KeepArgs {
     fn keep(&self, ctx: &Context<'_>) -> Result<String, Refusal> {
-        let here = Here::now()?;
+        let here = Here::now(&ctx.company)?;
         let scip = fs::read(&self.scip).map_err(|error| {
             Refusal::new(format!("co callers: {}: {error}", self.scip.display()))
         })?;

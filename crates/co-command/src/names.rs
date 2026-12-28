@@ -455,6 +455,15 @@ impl Names {
         Ok(finds)
     }
 
+    /// The same for a clone whose settings others may have written: git starts no program that they name to fetch what it
+    /// lacks.
+    pub fn steady(self) -> Names {
+        Names {
+            git: self.git.steady(),
+            ..self
+        }
+    }
+
     /// What the files at `paths` below `root` hold, counted as [`Names::tree`] counts them.
     pub fn files(
         &self,

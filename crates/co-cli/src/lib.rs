@@ -64,6 +64,7 @@ pub mod cmd {
     pub mod usage;
     pub mod watch;
     pub mod word;
+    pub mod yes;
 }
 
 // The crates a company's own tests of its tables use, so its package depends on this one alone.
@@ -178,6 +179,7 @@ use cmd::{
     usage::UsageArgs,
     watch::WatchArgs,
     word::WordCommand,
+    yes::YesArgs,
 };
 use co_core::{
     Build,
@@ -667,6 +669,12 @@ impl Cli {
         if let Area::Init(args) = &self.command {
             return args.run();
         }
+        // The fence around it keeps the settings closed.
+        if let Area::FreeFunctions(args) = &self.command {
+            let code = args.alone();
+            Cli::tell_used();
+            return code;
+        }
         if let Err(e) = Settings::check() {
             let said = match (e, &self.command) {
                 (SettingsError::Missing(file), Area::Update(_)) => {
@@ -697,6 +705,12 @@ impl Cli {
             writeln!(io::stderr(), "co: {refusal}").ok();
             ExitCode::FAILURE
         });
+        Cli::tell_used();
+        code
+    }
+
+    /// Logs what this process asked of the system.
+    fn tell_used() {
         let used = Used::by_the_process();
         tracing::debug!(
             programs = used.programs,
@@ -706,7 +720,6 @@ impl Cli {
             tallies = used.tallies,
             "what the command asked of the system"
         );
-        code
     }
 }
 
@@ -735,6 +748,9 @@ pub enum Area {
     /// member; the same name can be started again once it ended.
     #[command(name = "start")]
     Member(StartArgs),
+    /// Approve a change where one member is the whole staff, as you, the owner: in a terminal of your own, for the one
+    /// commit you name. With several members they review each other's changes.
+    Yes(YesArgs),
     /// Starts Claude Code with the arguments given, signed in as every claude that co starts, by `[claude]` in
     /// `company.toml`. In the company's checkout or a worktree of it, it reads the user's settings and the main checkout's,
     /// as a member that co wakes does: not the folder's own settings, `CLAUDE.md`, skills and agents. Give `--settings` or
@@ -851,6 +867,7 @@ impl Command for Area {
             Area::Names(args) => args.queue(),
             Area::Timeout(args) => args.queue(),
             Area::Member(args) => args.queue(),
+            Area::Yes(args) => args.queue(),
             Area::Claude(args) => args.queue(),
             Area::Hook(args) => args.queue(),
             Area::Msg(args) => args.queue(),
@@ -864,15 +881,14 @@ impl Command for Area {
             Area::Company(args) => args.queue(),
             Area::Daemon(args) => args.queue(),
             Area::Page(args) => args.queue(),
-            // It runs before any settings, store or queue are read.
-            Area::Init(_) => QueueCheck::Read,
+            // Both run before any settings, store or queue are read.
+            Area::Init(_) | Area::FreeFunctions(_) => QueueCheck::Read,
             Area::Update(args) => args.queue(),
             Area::Version(args) => args.queue(),
             Area::Unreleased(args) => args.queue(),
             Area::Lock(args) => args.queue(),
             Area::Aws(args) => args.queue(),
             Area::Commands(args) => args.queue(),
-            Area::FreeFunctions(args) => args.queue(),
             Area::Settings(args) => args.queue(),
             Area::Staff(args) => args.queue(),
             Area::Roles(args) => args.queue(),
@@ -919,6 +935,7 @@ impl Command for Area {
             Area::Names(args) => checked.hand(ctx, args),
             Area::Timeout(args) => checked.hand(ctx, args),
             Area::Member(args) => checked.hand(ctx, args),
+            Area::Yes(args) => checked.hand(ctx, args),
             Area::Claude(args) => checked.hand(ctx, args),
             Area::Hook(args) => checked.hand(ctx, args),
             Area::Msg(args) => checked.hand(ctx, args),
@@ -934,13 +951,14 @@ impl Command for Area {
             Area::Page(args) => checked.hand(ctx, args),
             // `Cli::run` makes the company before anything is read.
             Area::Init(args) => Ok(args.run()),
+            // `Cli::run` answers it before the settings are read.
+            Area::FreeFunctions(args) => Ok(args.alone()),
             Area::Update(args) => checked.hand(ctx, args),
             Area::Version(args) => checked.hand(ctx, args),
             Area::Unreleased(args) => checked.hand(ctx, args),
             Area::Lock(args) => checked.hand(ctx, args),
             Area::Aws(args) => checked.hand(ctx, args),
             Area::Commands(args) => checked.hand(ctx, args),
-            Area::FreeFunctions(args) => checked.hand(ctx, args),
             Area::Settings(args) => checked.hand(ctx, args),
             Area::Staff(args) => checked.hand(ctx, args),
             Area::Roles(args) => checked.hand(ctx, args),

@@ -30,6 +30,7 @@ use co_core::{
     Build,
     CommandRunner,
     Done,
+    Home,
     RoleKey,
     RunError,
     Sha,
@@ -190,6 +191,10 @@ impl Bench {
         Ok(())
     }
 
+    pub(crate) fn place(&self) -> &Path {
+        &self.clone
+    }
+
     pub(crate) fn folder(&self) -> &Path {
         self.folder.path()
     }
@@ -282,6 +287,7 @@ impl Bench {
             clone: self.clone.clone(),
             folder: PathBuf::new(),
             commit: Some(self.head()?),
+            of_commit: false,
             tree: Some(self.git(&["rev-parse", "HEAD^{tree}"])?.parse()?),
             command: command.iter().map(|word| (*word).to_owned()).collect(),
             lane: Lane::Away,
@@ -345,7 +351,7 @@ impl Bench {
     }
 
     /// `what` stays, and `why` is part of the reason.
-    fn stays(&self, why: &str, what: &What) -> Outcome<Stays> {
+    pub(crate) fn stays(&self, why: &str, what: &What) -> Outcome<Stays> {
         self.stays_since(why, what, LATER)
     }
 
@@ -1018,7 +1024,7 @@ fn a_new_file_goes_and_the_clone_s_index_stays() -> Outcome {
     for file in ["loose.txt", "own.log", "web/test-results/last.json"] {
         fs::write(bench.clone.join(file), "new\n")?;
     }
-    let what = bench.of(Files::of(&bench.clone)?.tree)?;
+    let what = bench.of(Files::of(&bench.clone, &Home::at("/nowhere"))?.tree)?;
     assert_eq!(what.new_files()?, ["loose.txt"]);
     let goes = bench.job(&what)?.commit;
     let files = bench.git(&["ls-tree", "-r", "--name-only", goes.as_str()])?;
@@ -1593,10 +1599,18 @@ pub(crate) fn sandboxes() -> Outcome<Bench> {
 /// The same with the settings `hosted` of GitHub's macOS machines.
 pub(crate) fn boxed(hosted: &str) -> Outcome<Bench> {
     let bench = Bench::with(&format!("{SETTINGS}{hosted}"))?;
-    let starts = "#[test]\nfn a_door_stays_shut() {\n    starts(\"sandbox-exec\");\n}\n";
+    let starts = "mod node;\n\n#[test]\nfn a_door_stays_shut() {\n    starts(\"sandbox-exec\");\n}\n";
     bench.commit(&[
         ("tests/command/main.rs", &format!("{MAC}mod sandbox;\n")),
         ("tests/command/sandbox.rs", starts),
+        (
+            "tests/command/sandbox/node.rs",
+            "#[test]\nfn a_script_is_read() {}\n",
+        ),
+        (
+            "tests/lid/my_sandbox.rs",
+            &format!("{MAC}#[test]\nfn a_lid_stands_open() {{}}\n"),
+        ),
         (
             "tests/cli.rs",
             &format!(
@@ -1618,9 +1632,9 @@ pub(crate) fn boxed(hosted: &str) -> Outcome<Bench> {
     Ok(bench)
 }
 
-/// A test that starts a sandbox is known by a word of its file, one new to the settings too.
-/// Breaks: leave the words out of the choice; count a test that every system runs; count a whole
-/// suite.
+/// A test that starts a sandbox is known by its module `sandbox`, else by a word of its file, one new to the settings too.
+/// Breaks: leave the words or the module out of the choice; go by a part of the module's name; count a test that every
+/// system runs; count a whole suite.
 #[test]
 fn a_test_that_starts_a_sandbox_goes_to_github_s_mac() -> Outcome {
     let bench = sandboxes()?;
@@ -1631,6 +1645,8 @@ fn a_test_that_starts_a_sandbox_goes_to_github_s_mac() -> Outcome {
         &["cargo", "test", "--test", "command", "sandbox"][..],
         &["cargo", "test", "--test", "command", "a_door_stays_shut"],
         &["cargo", "test", "--workspace", "sandbox::a_door"],
+        &["cargo", "test", "--test", "command", "a_script_is_read"],
+        &["cargo", "test", "--test", "command", "sandbox::node"],
         &["cargo", "test", "--test", "cli", "boxed"],
         &["cargo", "test", "--test", "trial", "shut_in"],
     ] {
@@ -1645,11 +1661,13 @@ fn a_test_that_starts_a_sandbox_goes_to_github_s_mac() -> Outcome {
     ] {
         assert!(!hosted(words)?, "{words:?}");
     }
-    // One of another file stays on this machine, as before.
-    bench.stays(
-        "picks tests for macOS",
-        &bench.run(&["cargo", "test", "--test", "power", "lid"])?,
-    )?;
+    // One of another file stays on this machine, also where its module is named alike.
+    for [suite, name] in [["power", "lid"], ["lid", "stands_open"]] {
+        bench.stays(
+            "picks tests for macOS",
+            &bench.run(&["cargo", "test", "--test", suite, name])?,
+        )?;
+    }
     Ok(())
 }
 
