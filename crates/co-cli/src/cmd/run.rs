@@ -487,8 +487,13 @@ impl<'c, 'e> Queue<'c, 'e> {
             Refusal::new("the thread that asks GitHub for its jobs panicked")
         })?;
         let jobs = came.as_ref().map_err(Refusal::clone)?;
-        let command = &what.command;
-        let said = Asked { ci, repo, command }.said(jobs, &self.company.github()?);
+        let asked = Asked {
+            ci,
+            repo,
+            command: &what.command,
+            runs: &self.runs,
+        };
+        let said = asked.said(jobs, &self.company.github()?);
         said.map(Some).map_err(Refusal::of)
     }
 

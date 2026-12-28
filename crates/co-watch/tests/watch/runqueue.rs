@@ -28,6 +28,7 @@ use co_run::{
     Host,
     Hosted,
     Lanes,
+    Runs,
 };
 use co_watch::{
     runners::Runners,
@@ -42,6 +43,11 @@ use co_watch::{
         Results,
     },
 };
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+use tempfile::TempDir;
 
 pub(crate) const REPO: &str = "ada/engine";
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -59,6 +65,7 @@ pub(crate) struct Case {
     pub(crate) github: FakeGitHub,
     pub(crate) repo: Repo,
     pub(crate) commit: Sha,
+    folder: TempDir,
 }
 
 impl Case {
@@ -67,7 +74,12 @@ impl Case {
             github: FakeGitHub::default(),
             repo: REPO.parse().expect("a repository"),
             commit: COMMIT.parse().expect("a commit"),
+            folder: TempDir::new().expect("a folder"),
         }
+    }
+
+    fn runs(&self) -> Runs {
+        Runs::at(self.folder.path()).expect("the queue's folder")
     }
 
     /// One more workflow run of the commit, with each job's name, attempt and conclusion; the jobs' ids are the run's
@@ -132,6 +144,7 @@ impl Case {
             ci: &ci,
             repo: &self.repo,
             command: &command,
+            runs: &self.runs(),
         };
         let jobs =
             HeadJobs::of(&self.github, &self.repo, &self.commit).expect("the jobs");
@@ -536,6 +549,44 @@ const PARTS: [&str; 6] = [
     include_str!("parts/2.log"),
     include_str!("parts/3.log"),
 ];
+
+/// Breaks: ask GitHub again for the log of an ended job; keep one that answers nothing yet; go by a kept one that lacks the
+/// test; or keep any for ever.
+#[test]
+fn the_log_of_an_ended_job_is_asked_for_once() {
+    let mut case = Case::new();
+    let passed = Some(Conclusion::Success);
+    case.run(10, RunEvent::PullRequest, &[("Tests", 1, passed)]);
+    let asked = |case: &Case| {
+        let calls = case.github.take_calls();
+        calls.get("job_log").map_or(0, |logs| logs.calls)
+    };
+    case.log(10, "2026-12-17T10:00:00.0000000Z begins\n");
+    let brakes = "cargo test -p engine brakes";
+    assert_eq!(case.said(brakes), Said::Silent(case.link(10)));
+    case.log(10, LOG);
+    let answer = case.said(brakes);
+    assert!(matches!(&answer, Said::Answered(answer) if answer.passed()));
+    assert_eq!(asked(&case), 2);
+    assert_eq!(case.said(brakes), answer);
+    assert!(matches!(case.said(NAMED), Said::Answered(answer) if !answer.passed()));
+    assert_eq!(asked(&case), 0, "it is kept, for each test of it");
+
+    let wheel = "2026-12-17T10:00:00.3000000Z         PASS [   0.002s] (4/4) engine::suite wheels::first\n";
+    case.log(10, &format!("{LOG}{wheel}"));
+    for asks in [1, 0] {
+        let wheels = case.said("cargo test -p engine wheels");
+        assert!(matches!(wheels, Said::Answered(answer) if answer.passed()));
+        assert_eq!(asked(&case), asks);
+    }
+
+    let now = Timestamp::now();
+    case.runs().drop_unheard(now.into()).expect("the folder");
+    assert!(case.runs().job_log(10).expect("reads").is_some());
+    let later = now + SignedDuration::from_hours(25);
+    case.runs().drop_unheard(later.into()).expect("the folder");
+    assert_eq!(case.runs().job_log(10).expect("reads"), None);
+}
 
 /// Breaks: look for the parts by another name than GitHub gives them; or read a line of their logs otherwise than it is.
 #[test]
