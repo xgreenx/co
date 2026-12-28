@@ -194,8 +194,9 @@ impl Daemon {
             merges: common.merges.clone(),
         };
         let last_call = Way::last_call(&builds);
+        let files = (last_call.clone(), Way::built_file(&builds));
         let unlaid = |e| Refusal::new(format!("{}: {e}", last_call.display()));
-        Train::of(drives, last_call.clone(), common.train_heard.clone())
+        Train::of(drives, files, common.train_heard.clone())
             .map(Some)
             .map_err(unlaid)
     }

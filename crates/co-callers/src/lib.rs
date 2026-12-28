@@ -31,6 +31,7 @@ mod lines;
 mod links;
 mod lints;
 mod loaded;
+mod making;
 mod manifests;
 mod names;
 mod opened;
@@ -81,6 +82,10 @@ pub use index::{
 pub use lints::{
     IN_LOOP,
     NOT_KNOWN,
+};
+pub use making::{
+    MakeError,
+    Making,
 };
 pub use names::NameKind;
 pub use opened::{

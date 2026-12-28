@@ -112,23 +112,30 @@ pub trait Drives: Send + 'static {
     fn looked(&self);
 }
 
-/// Hears what may let the program go on: the end of the workflow that releases `co`, and a push to the main branch of the
-/// company's repository, which may name another version.
+/// Hears what may let the program go on: the end of the workflow that releases `co`, that of its tests on its main branch,
+/// after which a version may be built here, and a push to the main branch of the company's repository, which may name
+/// another version.
 pub struct TrainNews {
     program: Repo,
     releases: String,
+    tests: String,
     company: Repo,
     bell: Bell,
 }
 
 impl TrainNews {
-    /// What hears of `program`, whose workflow file `releases` builds a version, and of `company`, and what the duty
-    /// waits on.
-    pub fn of(program: Repo, releases: &str, company: Repo) -> (TrainNews, BellNews) {
+    /// What hears of `program`, whose workflow file `releases` builds a version and whose `tests` prove a commit, and of
+    /// `company`, and what the duty waits on.
+    pub fn of(
+        program: Repo,
+        (releases, tests): (&str, &str),
+        company: Repo,
+    ) -> (TrainNews, BellNews) {
         let (bell, rung) = Bell::hung();
         let news = TrainNews {
             program,
             releases: releases.to_owned(),
+            tests: tests.to_owned(),
             company,
             bell,
         };
@@ -142,10 +149,11 @@ impl Hears for TrainNews {
             Kind::WorkflowRun => {
                 event.repo == self.program
                     && !event.going
-                    && event
-                        .workflow
-                        .as_ref()
-                        .is_none_or(|file| *file == self.releases)
+                    && event.workflow.as_ref().is_none_or(|file| {
+                        *file == self.releases
+                            || *file == self.tests
+                                && event.branch.as_deref() == Some(MAIN)
+                    })
             }
             Kind::Push => {
                 event.repo == self.company && event.branch.as_deref() == Some(&*MAIN)
@@ -192,6 +200,8 @@ pub struct Train<D> {
     drives: D,
     /// Where the program writes its end.
     last_call: PathBuf,
+    /// Where a build of a version writes that a call has something to go on with.
+    built: PathBuf,
     /// What rings when it may go on.
     rung: BellNews,
     /// Whether this daemon started it yet.
@@ -199,9 +209,13 @@ pub struct Train<D> {
 }
 
 impl<D: Drives> Train<D> {
-    /// The duty over the calls that write to `last_call`, which it lays where no call has ended yet: the duty hears of
-    /// a file alone that is there as it starts.
-    pub fn of(drives: D, last_call: PathBuf, rung: BellNews) -> io::Result<Train<D>> {
+    /// The duty over the calls that write to `last_call` and the builds that write to `built`. It lays both where nothing has
+    /// ended yet: the duty hears of a file alone that is there as it starts.
+    pub fn of(
+        drives: D,
+        (last_call, built): (PathBuf, PathBuf),
+        rung: BellNews,
+    ) -> io::Result<Train<D>> {
         if !last_call.try_exists()? {
             if let Some(folder) = last_call.parent() {
                 fs::create_dir_all(folder)?;
@@ -212,9 +226,13 @@ impl<D: Drives> Train<D> {
             };
             none.keep(&last_call)?;
         }
+        if !built.try_exists()? {
+            built.replace_with(b"")?;
+        }
         Ok(Train {
             drives,
             last_call,
+            built,
             rung,
             started: false,
         })
@@ -235,7 +253,7 @@ impl<D: Drives> Duty for Train<D> {
     type Error = TrainError;
 
     fn follows(&self) -> Vec<PathBuf> {
-        vec![self.last_call.clone()]
+        vec![self.last_call.clone(), self.built.clone()]
     }
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {

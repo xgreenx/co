@@ -536,6 +536,57 @@ fn two_of_a_clone_never_overlap_and_hold_no_other_clone_s_back() {
     );
 }
 
+/// Breaks: begin before the turn; wait in another lane than the runs of this machine; let the next run begin beside the work; end it with nothing said.
+#[test]
+fn work_of_this_process_takes_a_turn_as_a_run_does() {
+    let machine = Machine::new();
+    let first = machine.add(machine.talking("first"));
+    machine.started("first");
+    let commit = "a".repeat(40).parse().expect("a commit");
+    let repo = "acme/tool".parse().expect("a repository");
+    let clone = machine.clone();
+    let what = What::by_itself((&repo, &clone, &commit), vec!["work".to_owned()]);
+    let place = machine.runs.add(what, SystemClock.now().into());
+    let place = place.expect("a place");
+    let own = place.id();
+    let standing =
+        machine
+            .runs
+            .standing(place.entry(), NonZeroUsize::MIN, &mut Over::default());
+    assert_eq!(
+        standing.expect("a look"),
+        Standing::Behind(vec![(first, Lane::Main)])
+    );
+    let (mut turn, mut log) = place.taken(&machine.runs).expect("its turn");
+    let behind = machine.add(machine.apart("behind"));
+    assert_eq!(machine.state(own), State::Waiting);
+
+    machine.go("first");
+    let places = Places {
+        main: NonZeroUsize::MIN,
+        away: NonZeroUsize::MIN,
+    };
+    let folder = machine.folder.path();
+    let (stop, news) = (FileStop(folder.to_owned()), Told(folder.to_owned()));
+    assert!(
+        turn.wait(places, &stop, &news, &SystemClock)
+            .expect("a turn")
+    );
+    assert_eq!(
+        (machine.state(own), machine.state(behind)),
+        (State::Running, State::Waiting)
+    );
+    writeln!(log, "it does not compile").expect("its output");
+    turn.worked(false, &SystemClock).expect("its end");
+
+    machine.started("behind");
+    assert_eq!(machine.state(own), State::Ended(End::Failed(None)));
+    let said = machine.runs.output(own).expect("its output");
+    assert_eq!(said, "it does not compile\n");
+    machine.go("behind");
+    machine.ended(behind);
+}
+
 #[test]
 fn a_run_alone_waits_for_each_place_and_holds_each() {
     let machine = Machine::new();

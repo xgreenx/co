@@ -444,6 +444,21 @@ fn a_push_names_the_branch_it_moved() {
     }
 }
 
+/// Break: name no branch for a run, or one for a check.
+#[test]
+fn a_workflow_s_run_names_its_branch() {
+    for (kind, named) in [("workflow_run", Some("main")), ("check_suite", None)] {
+        let head = "a".repeat(40);
+        let body = format!(
+            r#"{{"action": "completed", "{kind}": {{"head_sha": "{head}", "head_branch": "main"}}, "repository": {{"full_name": "ada/company"}}}}"#
+        );
+        let hook = Hook::start();
+        assert_eq!(hook.deliver(kind, &body), Status::Accepted.answer());
+        let taken: Vec<_> = hook.taken().into_iter().map(|event| event.branch).collect();
+        assert_eq!(taken, [named.map(str::to_owned)], "{kind}");
+    }
+}
+
 /// Break: read a push as any other change, and the daemon asks GitHub for the state of the pull request at each.
 #[test]
 fn a_pull_request_s_event_says_what_it_did() {
