@@ -196,7 +196,7 @@ impl Note {
     }
 
     /// Whether it was not read for something that may pass, and another try comes.
-    pub fn is_tried_again(&self) -> bool {
+    fn is_tried_again(&self) -> bool {
         matches!(self.reading, Reading::None(NoIndex::NotNow { .. }))
     }
 
