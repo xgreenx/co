@@ -214,12 +214,39 @@ fn a_guard_that_went_to_the_other_branch_is_new() {
     assert_eq!(keys, ["Vault._both: _late(by)", "Vault._both: _zero()"]);
 }
 
-/// Break: ask each call anew whether it comes back: with forty functions of two calls each that has no end.
+/// Breaks: ask each call anew whether it comes back, and forty functions of two calls each have no end; or follow the calls
+/// by calls of our own, and a long chain takes the whole stack.
 #[test]
 fn a_long_chain_of_helpers_is_read() {
-    let clone = Clone::printing(DEEP_TREES);
-    let commit = clone.holding(&[("src/Deep.sol", DEEP)]);
-    clone.read(&commit).expect("an index");
+    let read = |trees: &str| {
+        let clone = Clone::printing(trees);
+        let commit = clone.holding(&[("src/Deep.sol", DEEP)]);
+        clone.read(&commit).expect("an index");
+    };
+    read(DEEP_TREES);
+
+    // Copies of `step39`, whose ids are 395 to 404, each of which calls the next. The last one reverts.
+    let at = |node: &str| DEEP_TREES.find(node).expect(node);
+    let nodes = at(r#"{"body":{"id":403,"#)..at(r#",{"body":{"id":407,"#);
+    let (count, node) = (20_000, &DEEP_TREES[nodes.clone()]);
+    let copies = (0..count).map(|copy| {
+        let ids = 1000 + 2 * copy;
+        let copied = node
+            .replace(r#""id":39"#, &format!(r#""id":{ids}"#))
+            .replace(r#""id":40"#, &format!(r#""id":{}"#, ids + 1))
+            .replace(":408,", &format!(":{}4,", ids + 3));
+        match copy + 1 == count {
+            true => copied.replace("step40", "revert"),
+            false => copied,
+        }
+    });
+    let copies = copies.collect::<Vec<_>>().join(",");
+    let trees = [
+        &DEEP_TREES[..nodes.start],
+        &copies,
+        &DEEP_TREES[nodes.end..],
+    ];
+    read(&trees.concat().replace(":404,", ":10014,"));
 }
 
 /// Break: take the guards of a file that the side before holds, and that was not read there, for new ones.
