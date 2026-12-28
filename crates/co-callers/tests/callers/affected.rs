@@ -1510,8 +1510,13 @@ fn nothing_is_said() {
         ("kit/1.txt", &[], &["kit/1.txt"]),
     ] {
         let change = Change(file, "", "other\n");
-        assert_eq!(base.picked(&change)?, picks, "{file}");
-        assert_eq!(base.affected(&change)?.unread, unread, "{file}");
+        let found = base.affected(&change)?;
+        assert_eq!(found.unread, unread, "{file}");
+        let Picked::Some { tests, whole } = found.picked else {
+            return Err(format!("{file}: all").into());
+        };
+        let names: Vec<&str> = tests.iter().map(|test| test.name.as_str()).collect();
+        assert_eq!((names.as_slice(), whole.len()), (picks, 0), "{file}");
     }
     Ok(())
 }
