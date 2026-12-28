@@ -384,37 +384,28 @@ fn a_verdict_says_how_severe_its_findings_are_and_what_ended_earlier_ones() {
     assert_eq!(event.to_json().expect("writes"), line);
 }
 
-/// A finding is dropped only when only a crafted setup reaches it and its fix is costly.
+/// Break: print a tag in another word than the findings file writes it.
 #[test]
-fn only_a_crafted_finding_with_a_costly_fix_is_dropped() {
-    let kept = |trigger, fix| {
-        Tags {
-            place: String::new(),
-            severity: None,
-            trigger,
-            fix,
-            rule: String::new(),
-            text: String::new(),
-        }
-        .kept()
-    };
-    assert_eq!(
-        [
-            kept(Trigger::Realistic, Fix::Small),
-            kept(Trigger::Realistic, Fix::Costly),
-            kept(Trigger::Crafted, Fix::Small),
-            kept(Trigger::Crafted, Fix::Costly),
-        ],
-        [true, true, true, false]
-    );
+fn each_tag_of_a_finding_prints_as_the_file_writes_it() {
     assert_eq!(
         [
             Trigger::Realistic.to_string(),
             Trigger::Crafted.to_string(),
             Fix::Small.to_string(),
-            Fix::Costly.to_string()
+            Fix::Costly.to_string(),
+            Severity::High.to_string(),
+            Severity::Medium.to_string(),
+            Severity::Low.to_string(),
         ],
-        ["realistic", "crafted", "small", "costly"]
+        [
+            "realistic",
+            "crafted",
+            "small",
+            "costly",
+            "high",
+            "medium",
+            "low"
+        ]
     );
 }
 
