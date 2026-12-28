@@ -19,7 +19,6 @@ use co_core::{
     CommandRunner as _,
     Done,
     Env,
-    PrState,
     PullRequestRef,
     Refusal,
     Repo,
@@ -90,7 +89,7 @@ impl LiveArgs {
     /// Goes on from where the page stands, in the company of `ctx`.
     pub(crate) fn run(self, ctx: &mut Context<'_>) -> Result<ExitCode, Refusal> {
         let main = ctx.company.main_checkout()?;
-        let github = ctx.company.owners_github()?;
+        let github = ctx.company.github()?;
         let server = CompanyDaemon {
             tasks: Store::company_folder(&main),
         };
@@ -384,14 +383,13 @@ impl Live<'_> {
     }
 
     /// The open request that a run before made for one of the commits of `next`, the newest first: it goes in before a
-    /// newer commit gets its own. Refused where the newest commit's was closed.
+    /// newer commit gets its own. None where a run before ended right after it pushed the branch, or the request was closed.
     fn asked(&self, ours: &Repo, next: &Next) -> Result<Option<PullRequest>, Refusal> {
         let pushed = self.here().git(&[
             "ls-remote",
             &self.here().address()?,
             &format!("refs/heads/{BRANCH}*"),
         ])?;
-        let mut closed = None;
         for one in &next.brings {
             let branch = one.commit.page_branch();
             if !pushed
@@ -400,25 +398,16 @@ impl Live<'_> {
             {
                 continue;
             }
-            // Without a request, a run before ended right after it pushed the branch.
-            if let Ok(request) =
-                self.github
-                    .pull_request(Some(&branch), Some(ours), &self.main)
-            {
-                if request.state == PrState::Open {
-                    return Ok(Some(request));
-                }
-                if one.commit == next.newest.rev {
-                    closed = Some(request.reference);
-                }
+            if let Some(request) = self.github.open_pr(ours, &branch)? {
+                let link = request.to_string();
+                return Ok(Some(self.github.pull_request(
+                    Some(&link),
+                    None,
+                    &self.main,
+                )?));
             }
         }
-        closed.map_or(Ok(None), |request| {
-            let newest = &next.newest;
-            Err(Refusal::new(format!(
-                "{request} is no longer open, and main does not name {newest}"
-            )))
-        })
+        Ok(None)
     }
 
     /// The commit of origin's main after a fetch now, and the page that it names.

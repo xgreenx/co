@@ -9,3 +9,6 @@
   passed. It prints them and asks for no `--read`.
 - **`co page live` opens no request for commits that change no file under `page/`,** and says so. The next one that changes the
   page brings them along.
+- **`co page live` finds its open request in a session without the owner's login too,** and tells when GitHub does not answer.
+  It took that for a request not opened yet, and stopped at opening a second one. Where the open one was closed unmerged, the
+  next call opens another.

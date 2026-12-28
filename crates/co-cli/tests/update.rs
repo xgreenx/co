@@ -204,6 +204,7 @@ use co_github::{
     JobAttempt,
     Landed,
     Outcome,
+    PullRequest,
     RunEvent,
     RunStatus,
     WorkflowRun,
@@ -4624,9 +4625,12 @@ impl Origin {
         landed.rotate_right(1);
         for (at, (branch, _)) in self.requests.lock().whole().iter().enumerate() {
             let head = self.folder.run(&["rev-parse", branch]);
-            github
-                .prs
-                .insert(branch.clone(), opened(Origin::link(at + 1), head));
+            let link = Origin::link(at + 1);
+            let request = PullRequest {
+                head_branch: branch.clone(),
+                ..opened(link.clone(), head)
+            };
+            github.prs.insert(link.to_string(), request);
         }
         let folder = self.folder.display().to_string();
         let env = self.paged.env(&[
