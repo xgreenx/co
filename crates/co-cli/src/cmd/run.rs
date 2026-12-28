@@ -88,6 +88,7 @@ use co_run::{
     Place,
     Places,
     Quiet,
+    Readers,
     Runs,
     RunsError,
     Search,
@@ -639,6 +640,7 @@ impl Search for Queue<'_, '_> {
         clone: &Path,
         base: &Sha,
         commit: &Sha,
+        readers: Readers,
     ) -> Result<Option<String>, String> {
         let company = self.company;
         let home = company.home().map_err(|error| error.to_string())?;
@@ -648,6 +650,10 @@ impl Search for Queue<'_, '_> {
         let push = format!("refs/heads/changes {commit} refs/heads/changes {base}\n");
         let finds = names
             .push(clone, "away", &push)
+            .and_then(|finds| match readers {
+                Readers::Anybody => Ok(finds),
+                Readers::Machine => names.news(clone, base.as_str(), finds),
+            })
             .map_err(|error| error.to_string())?;
         Ok((!finds.is_empty()).then(|| finds.to_string()))
     }

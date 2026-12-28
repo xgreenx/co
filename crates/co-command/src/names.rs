@@ -171,6 +171,16 @@ enum What {
     Address,
 }
 
+impl Found {
+    /// Its word; none of a credential and an address.
+    fn word(&self) -> Option<&str> {
+        match &self.what {
+            What::Word(word) | What::WordInPath(word) => Some(word),
+            What::Credential | What::Address => None,
+        }
+    }
+}
+
 impl fmt::Display for Found {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}: ", self.place)?;
@@ -240,6 +250,24 @@ impl Finds {
         self.all.iter().any(|found| found.what == What::Address)
     }
 
+    /// Each word among them, one in a path too.
+    fn words(&self) -> BTreeSet<&str> {
+        self.all.iter().filter_map(Found::word).collect()
+    }
+
+    /// Those that are none of `words`.
+    fn without(self, words: &HashSet<String>) -> Finds {
+        let mut rest = Finds::default();
+        for Found { place, what } in self
+            .all
+            .into_iter()
+            .filter(|found| !found.word().is_some_and(|word| words.contains(word)))
+        {
+            rest.add(place, what);
+        }
+        rest
+    }
+
     /// Whether `word` stands anywhere but in a path.
     fn holds(&self, word: &str) -> bool {
         self.all
@@ -269,6 +297,12 @@ impl Counts {
         names: true,
         ids: true,
         skills: true,
+    };
+    /// The names alone.
+    const NAMES: Counts = Counts {
+        names: true,
+        ids: false,
+        skills: false,
     };
 }
 
@@ -508,6 +542,17 @@ impl Names {
         words
     }
 
+    /// Whether `word`, found by the search, is a name of the company's and holds nothing else that counts.
+    fn is_name_alone(&self, word: &str) -> bool {
+        let other = Counts {
+            names: false,
+            ..Counts::ALL
+        };
+        !MEMBER.is_match(word)
+            && self.words(word, other).is_empty()
+            && Shape::LooseId.all(word).next().is_none()
+    }
+
     /// Takes the words of `line` into `finds`: as it stands, and as it reads once a program has turned its escapes into
     /// white space.
     fn read_line(&self, place: &str, line: &str, counts: Counts, finds: &mut Finds) {
@@ -534,12 +579,7 @@ impl Names {
 
     /// Takes the names in a file's own path.
     fn read_path(&self, path: &str, finds: &mut Finds) {
-        let counts = Counts {
-            names: true,
-            ids: false,
-            skills: false,
-        };
-        for word in self.words(path, counts) {
+        for word in self.words(path, Counts::NAMES) {
             finds.add(path, What::WordInPath(word.to_owned()));
         }
     }
