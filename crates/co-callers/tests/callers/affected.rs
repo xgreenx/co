@@ -1594,6 +1594,13 @@ fn another_s_neighbour_is_read() {
     let path = format!(\"{}/../../{}/last.txt\", env!(\"CARGO_MANIFEST_DIR\"), name);
     assert!(std::fs::read(path).is_err());
 }
+
+#[test]
+fn it_is_read_from_a_folder() {
+    let (folder, name) = (\"src\", \"yard\");
+    let path = format!(\"{}/{}/../../{}/last.txt\", env!(\"CARGO_MANIFEST_DIR\"), folder, name);
+    assert!(std::fs::read(path).is_ok());
+}
 ",
         ),
         ("yard/last.txt", "last\n"),
@@ -1607,7 +1614,11 @@ fn another_s_neighbour_is_read() {
     let found = base.picked(&Change("yard/last.txt", "", "other\n"))?;
     assert_eq!(
         found,
-        ["a_neighbour_is_read", "another_s_neighbour_is_read"]
+        [
+            "a_neighbour_is_read",
+            "another_s_neighbour_is_read",
+            "it_is_read_from_a_folder"
+        ]
     );
     Ok(())
 }

@@ -181,7 +181,7 @@ trait Leads {
     /// Whether it names anything, but for the folders that it leads through.
     fn is_named(&self) -> bool;
 
-    /// What stands behind a folder that the code puts in at its start, as in `{}/../texts`, where it leads up from there.
+    /// What stands behind a folder that the code puts in at its start, as in `{}/../texts`, where it leads up further on.
     fn behind_home(&self) -> Option<&str>;
 }
 
@@ -196,7 +196,7 @@ impl Leads for str {
 
     fn behind_home(&self) -> Option<&str> {
         let (_, behind) = self.strip_prefix('{')?.split_once("}/")?;
-        behind.starts_with("..").then_some(behind)
+        behind.contains("..").then_some(behind)
     }
 }
 
