@@ -101,6 +101,7 @@ use co_watch::{
     event::GitHubEvent,
     hook::Kind,
     offers::OfferNews,
+    openchanges::Here,
     prs::Hears as _,
     selfmerge::{
         Judged,
@@ -359,6 +360,7 @@ impl Desk {
                 state: tasks.suite().root().to_owned(),
                 build: Build::at(tasks.suite().root().join("build")),
                 reviewed: Arc::new(Unknown),
+                here: Here { places: Vec::new() },
                 writes: Mutex::default(),
             }),
             news: news.clone(),

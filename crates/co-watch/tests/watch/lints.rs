@@ -4,6 +4,7 @@
 use std::{
     collections::BTreeSet,
     fs,
+    mem,
     path::PathBuf,
     sync::{
         Arc,
@@ -37,7 +38,11 @@ use co_callers::{
 };
 use co_core::{
     Build,
+    ChangeId,
+    ChangeName,
+    ChangeOpened,
     Done,
+    LintsPassed,
     PrState,
     PullRequestRef,
     Refusal,
@@ -45,10 +50,12 @@ use co_core::{
     RunError,
     Sha,
     UnreadFiles,
+    company::Place,
     daemon::Serves as _,
 };
 use co_fixtures::{
     github::{
+        Batch,
         FakeGitHub,
         Repo as _,
         TRUNK,
@@ -57,6 +64,7 @@ use co_fixtures::{
         REPO,
         URL,
         commit_id,
+        session,
     },
 };
 use co_github::{
@@ -81,6 +89,7 @@ use co_messages::{
 };
 use co_watch::{
     callersindex::{
+        ReviewBase,
         Reviewed,
         UnderReview,
     },
@@ -105,6 +114,11 @@ use co_watch::{
     },
     mergelooks::HearsLints,
     offers::OfferNews,
+    openchanges::{
+        Here as Computer,
+        ReviewName,
+    },
+    turns::TurnServed,
 };
 use jiff::Timestamp;
 
@@ -326,14 +340,87 @@ impl Case {
         self.write(path, text);
         let head = commit_id(&self.origin().commit_all("a change"));
         *self.open.0.lock().expect("the requests") = Some(vec![UnderReview {
-            pr: URL.parse().expect("a pull request"),
+            name: URL.parse().expect("a pull request"),
             head: head.clone(),
-            base: TRUNK.to_owned(),
+            base: ReviewBase::Branch(TRUNK.to_owned()),
             ours: true,
             draft: false,
             pushed: None,
         }]);
         head
+    }
+
+    /// The change `C-0001`, which no request shows, at a commit of `text` in the new file, opened from the base.
+    pub(crate) fn opens(&self, text: &str) -> Sha {
+        let head = self.push(NEXT.file, text);
+        let (repo, change): (Repo, _) =
+            (REPO.parse().expect("a repository"), ChangeId::after(0));
+        for one in self
+            .open
+            .0
+            .lock()
+            .expect("the changes")
+            .iter_mut()
+            .flatten()
+        {
+            one.name = ReviewName::Change(repo.clone(), change);
+            one.base = ReviewBase::Commit(self.base.clone());
+        }
+        let opened = ChangeOpened {
+            change,
+            repo,
+            branch: "next".to_owned(),
+            base: self.base.clone(),
+            head: head.clone(),
+        };
+        let author = session("local_developer");
+        self.desk
+            .tasks
+            .append("T-0001", &author, opened.into(), None)
+            .expect("the change");
+        head
+    }
+
+    /// One pass, where GitHub does not tell where a request began, and whether it could not read one.
+    pub(crate) fn pass_here(&mut self) -> (Vec<Tell>, bool) {
+        let silent = FakeGitHub {
+            failing: [Batch::Tips].into(),
+            ..FakeGitHub::default()
+        };
+        self.passes_over(silent, Arc::clone(&self.open) as _)
+    }
+
+    /// Why the merge of `C-0001` at `head` does not go, which `member` asks for.
+    fn merge(&self, head: &Sha, member: &str) -> Option<Gap> {
+        let change = ChangeId::after(0).into();
+        let member = member.parse().expect("a member");
+        let by = (&member, self.now);
+        let none = UnreadFiles::default();
+        self.looks
+            .awaited(&self.turns(), (&change, head), &none, by)
+    }
+
+    /// What keeps the ask of a refused merge.
+    fn turns(&self) -> TurnServed {
+        let place = Place {
+            repo: REPO.parse().expect("a repository"),
+            checkout: "next".to_owned(),
+            main: TRUNK.to_owned(),
+        };
+        TurnServed {
+            state: self.state(),
+            build: self.build.clone(),
+            reviewed: Arc::clone(&self.open) as _,
+            here: Computer {
+                places: vec![place],
+            },
+            writes: Mutex::default(),
+        }
+    }
+
+    /// Why `C-0001` does not merge at `head`, where `passed` are the files let pass.
+    pub(crate) fn stops_change(&self, head: &Sha, passed: &UnreadFiles) -> Option<Gap> {
+        self.looks.stops(&ChangeId::after(0).into(), head, passed)
     }
 
     /// The same of a new function, beside a value that two scripts write, which a lint refuses from now on.
@@ -402,7 +489,7 @@ impl Case {
         let mut shelf = self.shelf();
         let open = self.open.0.lock().expect("the requests").clone();
         if let Some(stranger_s) = open.iter().flatten().find(|one| !one.ours) {
-            shelf = shelf.stranger_s(stranger_s.pr.number);
+            shelf = shelf.stranger_s(stranger_s.name.number());
         }
         shelf.keep(&index, Some(&self.base)).expect("kept");
     }
@@ -420,6 +507,7 @@ impl Case {
         });
         let modes: String = modes.collect();
         fs::write(build.join("lints.toml"), modes).expect("the settings");
+        fs::write(build.join("projects.toml"), "").expect("no project");
         Build::at(build)
     }
 
@@ -479,6 +567,7 @@ impl Case {
                     address: format!("file://{}/", self.root().join("origin").display()),
                     protocol: "file",
                     login: FetchLogin::Nobody,
+                    checkouts: Default::default(),
                 },
                 forks: Arc::default(),
             })),
@@ -497,11 +586,20 @@ impl Case {
     }
 
     fn said_by(&self, linter: &Linter, head: &Sha) -> Linted {
+        self.said_of((linter, head), Some(URL.parse().expect("a pull request")))
+    }
+
+    /// The same, asked of the request `pr`; without one the ask names none.
+    fn said_of(
+        &self,
+        (linter, head): (&Linter, &Sha),
+        pr: Option<PullRequestRef>,
+    ) -> Linted {
         let ask = LintAsk {
             repo: REPO.parse().expect("a repository"),
             base: self.base.clone(),
             head: head.clone(),
-            pr: Some(URL.parse().expect("a pull request")),
+            pr,
         };
         let served = LintsServed {
             linter: linter.clone(),
@@ -575,11 +673,14 @@ impl Case {
             github: Arc::new(github),
             linter: self.linter(),
             reviewed,
+            here: Computer { places: Vec::new() },
+            room: Arc::clone(&self.desk.room),
             staff: self.staff(),
             looks: self.looks.clone(),
             drafts: Arc::clone(&self.turned) as Arc<dyn ToDraft>,
             merges: self.merges.clone(),
             judged: Arc::clone(&self.judged) as Arc<dyn HearsLints>,
+            turns: Arc::new(self.turns()),
             again: false,
             outside: self.outside,
         };
@@ -931,7 +1032,7 @@ fn what_is_too_large_is_not_read_and_said() {
     assert!(linted.looked().next().is_some(), "no approve waits for it");
 }
 
-/// Breaks: leave the old name of a renamed file out, for a pull request or for a change that none shows.
+/// Break: leave the old name of a renamed file out.
 #[test]
 fn a_file_that_is_renamed_adds_nothing() {
     let mut case = Case::new();
@@ -941,16 +1042,9 @@ fn a_file_that_is_renamed_adds_nothing() {
     fs::remove_file(case.origin().join("site/old.ts")).expect("it was there");
     let head = case.push("site/rows.ts", ink);
     let linter = case.asks();
-    let rules = LintRules::of(&linter.build).expect("the settings");
-    let unshown = |head: &Sha| {
-        let linted = linter.unshown(&rules, &case.origin(), (&case.base, head));
-        linted.expect("the lints looked").finds
-    };
     assert_eq!(case.said_by(&linter, &head).finds, []);
-    assert_eq!(unshown(&head), []);
     let more = case.push("site/more.ts", &ink.replace("ink", "more"));
     assert_eq!(case.said_by(&linter, &more).finds.len(), 1);
-    assert_eq!(unshown(&more).len(), 1);
 }
 
 /// Breaks: tell of a head at each pass; or tell somebody else than the author.
@@ -1048,7 +1142,7 @@ fn a_request_without_a_known_author_stays_ready() {
         .iter_mut()
         .flatten()
     {
-        request.pr = pr.clone();
+        request.name = pr.clone().into();
     }
     case.built(&head, &[NEXT]);
     let link = pr.to_string();
@@ -1061,7 +1155,9 @@ fn a_request_without_a_known_author_stays_ready() {
         assert_eq!(case.passes_over(github, open).0, []);
     }
     assert!(case.turned().is_empty(), "nobody would hear why");
-    let stop = case.looks.stops(&pr, &head, &UnreadFiles::default());
+    let stop = case
+        .looks
+        .stops(&pr.clone().into(), &head, &UnreadFiles::default());
     assert!(matches!(stop, Some(Gap::Author(_))), "{stop:?}");
 }
 
@@ -1089,7 +1185,7 @@ fn the_route_counts_what_was_let_pass() {
     case.pass(&head);
     let stop = |passed| {
         let ask = StopsAsk {
-            pr: URL.parse().expect("a pull request"),
+            name: URL.parse().expect("a pull request"),
             sha: head.clone(),
             passed,
         };
@@ -1134,10 +1230,11 @@ fn the_author_hears_all_that_is_refused_at_a_head_in_one_message() {
         Vec::new(),
         "the compiler's lints may find more"
     );
-    let pr = URL.parse().expect("a pull request");
+    let pr: PullRequestRef = URL.parse().expect("a pull request");
     assert!(
         matches!(
-            case.looks.stops(&pr, &head, &UnreadFiles::default()),
+            case.looks
+                .stops(&pr.clone().into(), &head, &UnreadFiles::default()),
             Some(Gap::Author(_))
         ),
         "the text alone keeps it"
@@ -1190,18 +1287,26 @@ fn a_merge_asks_what_the_lints_said_of_the_last_commit() {
     let head = case.push(NEXT.file, "pub fn next(row: &Row) {}\n");
     let not_yet = |stop: Option<Gap>| matches!(stop, Some(Gap::NotYet(_)));
     assert!(
-        not_yet(case.looks.stops(&pr, &head, &UnreadFiles::default())),
+        not_yet(
+            case.looks
+                .stops(&pr.clone().into(), &head, &UnreadFiles::default())
+        ),
         "no pass was made"
     );
     case.pass(&head);
     assert!(
-        not_yet(case.looks.stops(&pr, &head, &UnreadFiles::default())),
+        not_yet(
+            case.looks
+                .stops(&pr.clone().into(), &head, &UnreadFiles::default())
+        ),
         "it waits for its build"
     );
 
     case.built(&head, &[NEXT]);
     case.pass(&head);
-    let Some(Gap::Author(why)) = case.looks.stops(&pr, &head, &UnreadFiles::default())
+    let Some(Gap::Author(why)) =
+        case.looks
+            .stops(&pr.clone().into(), &head, &UnreadFiles::default())
     else {
         panic!("it has a place that a lint refuses")
     };
@@ -1210,23 +1315,31 @@ fn a_merge_asks_what_the_lints_said_of_the_last_commit() {
     let mended = case.push(NEXT.file, "impl Row { pub fn next(&self) {} }\n");
     case.built(&mended, &[]);
     assert!(
-        not_yet(case.looks.stops(&pr, &mended, &UnreadFiles::default())),
+        not_yet(
+            case.looks
+                .stops(&pr.clone().into(), &mended, &UnreadFiles::default())
+        ),
         "a push came"
     );
     case.pass(&mended);
     assert_eq!(
-        case.looks.stops(&pr, &mended, &UnreadFiles::default()),
+        case.looks
+            .stops(&pr.clone().into(), &mended, &UnreadFiles::default()),
         None
     );
     assert!(
-        not_yet(case.looks.stops(&pr, &head, &UnreadFiles::default())),
+        not_yet(
+            case.looks
+                .stops(&pr.clone().into(), &head, &UnreadFiles::default())
+        ),
         "it is another commit"
     );
 
     let elsewhere = "https://github.com/a/other/pull/7".parse();
-    let elsewhere = elsewhere.expect("a pull request");
+    let elsewhere: PullRequestRef = elsewhere.expect("a pull request");
     assert_eq!(
-        case.looks.stops(&elsewhere, &head, &UnreadFiles::default()),
+        case.looks
+            .stops(&elsewhere.into(), &head, &UnreadFiles::default()),
         None,
         "nobody watches it"
     );
@@ -1235,27 +1348,36 @@ fn a_merge_asks_what_the_lints_said_of_the_last_commit() {
         ..pr.clone()
     };
     assert!(
-        not_yet(case.looks.stops(&new, &head, &UnreadFiles::default())),
+        not_yet(
+            case.looks
+                .stops(&new.into(), &head, &UnreadFiles::default())
+        ),
         "it opened since the last pass"
     );
 
     let unread = format!("https://github.com/{UNREAD}/pull/7");
-    let unread = unread.parse().expect("a pull request");
+    let unread: PullRequestRef = unread.parse().expect("a pull request");
     assert!(
-        not_yet(case.looks.stops(&unread, &head, &UnreadFiles::default())),
+        not_yet(
+            case.looks
+                .stops(&unread.into(), &head, &UnreadFiles::default())
+        ),
         "nobody read which are open there"
     );
 
     let mut open = case.open.0.lock().expect("the requests");
     open.iter_mut()
         .flatten()
-        .for_each(|request| request.base = "release".to_owned());
+        .for_each(|request| request.base = ReviewBase::Branch("release".to_owned()));
     drop(open);
     // No look at the other branch succeeds.
     case.base = commit_id("d");
     case.pass(&mended);
     assert!(
-        not_yet(case.looks.stops(&pr, &mended, &UnreadFiles::default())),
+        not_yet(
+            case.looks
+                .stops(&pr.clone().into(), &mended, &UnreadFiles::default())
+        ),
         "it goes into another branch"
     );
 }
@@ -1265,7 +1387,7 @@ fn a_merge_asks_what_the_lints_said_of_the_last_commit() {
 #[test]
 fn what_a_change_breaks_elsewhere_keeps_its_merge() {
     let mut case = Case::new();
-    let pr = URL.parse().expect("a pull request");
+    let pr: PullRequestRef = URL.parse().expect("a pull request");
     let head = case.push(NEXT.file, "pub fn next(row: &Row) {}\n");
     for files in [format!(r#"["{}"]"#, NEXT.file), "[]".to_owned()] {
         let broken = r#""unread":{"the tests":"error: no `old`, at main.rs:2:1"}"#;
@@ -1279,7 +1401,8 @@ fn what_a_change_breaks_elsewhere_keeps_its_merge() {
         case.looks = HeadLooks::default();
         case.pass(&head);
         let Some(Gap::Author(why)) =
-            case.looks.stops(&pr, &head, &UnreadFiles::default())
+            case.looks
+                .stops(&pr.clone().into(), &head, &UnreadFiles::default())
         else {
             panic!("{files}: it does not compile")
         };
@@ -1287,7 +1410,9 @@ fn what_a_change_breaks_elsewhere_keeps_its_merge() {
         case.opened_outside();
         case.looks = HeadLooks::default();
         case.pass(&head);
-        let stop = case.looks.stops(&pr, &head, &UnreadFiles::default());
+        let stop = case
+            .looks
+            .stops(&pr.clone().into(), &head, &UnreadFiles::default());
         assert!(matches!(stop, Some(Gap::Tool(_))), "{files}: {stop:?}");
         for request in case
             .open
@@ -1363,12 +1488,13 @@ fn a_merge_line_is_read_again_once_the_lints_let_its_request_go() {
 #[test]
 fn a_commit_is_read_again_once_the_settings_of_the_lints_change() {
     let mut case = Case::new();
-    let pr = URL.parse().expect("a pull request");
+    let pr: PullRequestRef = URL.parse().expect("a pull request");
     let head = case.push(NEXT.file, "pub fn next(row: &Row) {}\n");
     case.built(&head, &[NEXT]);
     case.pass(&head);
     assert!(matches!(
-        case.looks.stops(&pr, &head, &UnreadFiles::default()),
+        case.looks
+            .stops(&pr.clone().into(), &head, &UnreadFiles::default()),
         Some(Gap::Author(_))
     ));
     case.build = case.asks().build;
@@ -1376,7 +1502,8 @@ fn a_commit_is_read_again_once_the_settings_of_the_lints_change() {
     fs::write(case.root().join("build/lints.toml"), told).expect("the settings");
     case.pass(&head);
     assert_eq!(
-        case.looks.stops(&pr, &head, &UnreadFiles::default()),
+        case.looks
+            .stops(&pr.clone().into(), &head, &UnreadFiles::default()),
         None,
         "it only tells"
     );
@@ -1392,8 +1519,10 @@ fn a_head_that_can_not_be_read_is_read_later() {
     let aside = case.root().join("aside");
     fs::rename(&origin, &aside).expect("it moves");
     assert_eq!(case.pass(&head), (Vec::new(), true));
-    let pr = URL.parse().expect("a pull request");
-    let Some(Gap::NotYet(why)) = case.looks.stops(&pr, &head, &UnreadFiles::default())
+    let pr: PullRequestRef = URL.parse().expect("a pull request");
+    let Some(Gap::NotYet(why)) =
+        case.looks
+            .stops(&pr.clone().into(), &head, &UnreadFiles::default())
     else {
         panic!("nobody read it")
     };
@@ -1447,6 +1576,24 @@ fn only_a_request_known_to_be_ours_is_read_outside_the_fence() {
         unlisted.outside && !unlisted.finds.is_empty(),
         "{unlisted:?}"
     );
+}
+
+/// Breaks: take a commit for ours because the ask names no request; or a change that a member opened on this computer for a
+/// stranger's.
+#[test]
+fn an_ask_that_names_no_request_is_ours_only_at_the_head_of_an_open_change() {
+    let case = Case::new();
+    let head = case.push(NEXT.file, "pub fn next(row: &Row) {}\n");
+    let unnamed = |case: &Case, head: &Sha| case.said_of((&case.linter(), head), None);
+    assert!(unnamed(&case, &head).outside, "a request's, left out");
+    case.opened_outside();
+    assert!(unnamed(&case, &head).outside, "a stranger's");
+
+    let case = Case::new();
+    let before = case.push(NEXT.file, "pub fn next(row: Row) {}\n");
+    let opened = case.opens("pub fn next(row: &Row) {}\n");
+    assert!(!unnamed(&case, &opened).outside, "a member's change");
+    assert!(unnamed(&case, &before).outside, "another commit");
 }
 
 /// Breaks: parse a stranger's text without a fence; keep still about it; let its merge through unread; or keep it once a team
@@ -1526,9 +1673,9 @@ fn heads_from_outside_have_their_own_time_of_a_pass_and_take_turns() {
     };
     let gone = commit_id("d");
     let request = |number: u64, head: &Sha, ours: bool| UnderReview {
-        pr: of(number),
+        name: of(number).into(),
         head: head.clone(),
-        base: TRUNK.to_owned(),
+        base: ReviewBase::Branch(TRUNK.to_owned()),
         ours,
         draft: false,
         pushed: None,
@@ -1541,7 +1688,7 @@ fn heads_from_outside_have_their_own_time_of_a_pass_and_take_turns() {
     let pass = |case: &mut Case| {
         let mut github = FakeGitHub::default();
         for one in &open {
-            let link = one.pr.to_string();
+            let link = one.name.to_string();
             github.add(&link, one.head.as_str(), &[]);
             let base = Some(case.base.clone());
             github.prs.get_mut(&link).expect("the request").base_sha = base;
@@ -1551,7 +1698,7 @@ fn heads_from_outside_have_their_own_time_of_a_pass_and_take_turns() {
         case.passes_over(github, reviewed);
         [2, 3].map(|number| {
             case.looks
-                .stops(&of(number), &head, &UnreadFiles::default())
+                .stops(&of(number).into(), &head, &UnreadFiles::default())
                 .is_none()
         })
     };
@@ -1768,4 +1915,159 @@ fn the_lints_are_asked_of_whoever_s_request() {
         let ask = ask.expect("its base is known");
         assert_eq!((ask.head, ask.base), (commit_id("a"), commit_id("b")));
     }
+}
+
+/// Breaks: let the first change of a repository merge that no pass had named; ask GitHub where a change began; compare it
+/// with something else than the commit it was opened from; name `gh pr ready` to its author, or make a draft of it; or tell
+/// of a head at each pass.
+#[test]
+fn a_change_that_no_request_shows_waits_for_its_look_and_is_told_to_its_author() {
+    let none = UnreadFiles::default();
+    let mut case = Case::new();
+    case.looks = Case::looks_elsewhere();
+    let head = case.opens("pub fn next(row: &Row) {}\n");
+    let stop = case.stops_change(&head, &none);
+    assert!(matches!(stop, Some(Gap::NotYet(_))), "{stop:?}");
+
+    case.built(&head, &[NEXT]);
+    let (sent, _) = case.pass_here();
+    let [tell] = sent.as_slice() else {
+        panic!("one message: {sent:?}")
+    };
+    assert_eq!(tell.address, "local_developer");
+    for part in ["C-0001 of ", "`co change open`", "fn next belongs on Row"] {
+        assert!(tell.text.contains(part), "{part}: {}", tell.text);
+    }
+    assert!(!tell.text.contains("draft"), "{}", tell.text);
+    let stop = case.stops_change(&head, &none);
+    assert!(matches!(stop, Some(Gap::Author(_))), "{stop:?}");
+    assert_eq!(case.pass_here().0, [], "the same head");
+    assert_eq!(case.turned(), <[String; 0]>::default());
+
+    let mended = case.opens("impl Row { pub fn next(&self) {} }\n");
+    case.built(&mended, &[]);
+    assert_eq!(case.pass_here().0, []);
+    assert_eq!(case.stops_change(&mended, &none), None);
+    let stop = case.stops_change(&head, &none);
+    assert!(matches!(stop, Some(Gap::NotYet(_))), "{stop:?}");
+}
+
+/// Breaks: say nothing once the refused merge goes, or to its author; say it twice, of a change that nobody asked for, or while
+/// it still waits; take an ask for another commit; keep the first who asked alone; or refuse without a word of what comes.
+#[test]
+fn a_refused_merge_of_a_change_is_told_to_whoever_asked_once_it_goes() {
+    let mut case = Case::new();
+    let waits = |case: &Case, head: &Sha, member: &str| {
+        let Some(Gap::NotYet(why)) = case.merge(head, member) else {
+            panic!("the lints have not read it")
+        };
+        let told = "tells you once `co change merge C-0001` merges it";
+        assert!(why.contains(told), "{why}");
+        why.contains("its build is next")
+    };
+    let before = case.opens("impl Row { pub fn next(&self) {} }\n");
+    assert!(waits(&case, &before, "local_boss"));
+    assert_eq!(case.pass_here().0, [], "it waits for its build");
+
+    let head = case.opens("impl Row { pub fn next(&self) -> u8 { 1 } }\n");
+    case.built(&head, &[]);
+    assert_eq!(case.pass_here().0, [], "nobody asked for this commit");
+
+    case.looks = HeadLooks::default();
+    for member in ["local_boss", "local_lead", "local_boss"] {
+        assert!(!waits(&case, &head, member), "it is built");
+    }
+    let (sent, _) = case.pass_here();
+    let heard: Vec<&str> = sent.iter().map(|tell| tell.address.as_str()).collect();
+    assert_eq!(heard, ["local_boss", "local_lead"]);
+    for tell in &sent {
+        let goes = "merges now: run `co change merge C-0001`";
+        assert!(tell.text.contains(goes), "{}", tell.text);
+    }
+    assert_eq!(case.merge(&head, "local_boss"), None);
+    case.looks = HeadLooks::default();
+    assert_eq!(case.pass_here().0, [], "it was answered");
+}
+
+/// The lints let the change go after its merge was refused, and it is merged before their next pass. Break: keep the look
+/// of a change that is open no more.
+#[test]
+fn nobody_hears_that_a_closed_change_merges() {
+    let mut case = Case::new();
+    let head = case.opens("impl Row { pub fn next(&self) {} }\n");
+    case.built(&head, &[]);
+    case.pass_here();
+    let read = mem::take(&mut case.looks);
+    let stop = case.merge(&head, "local_boss");
+    assert!(matches!(stop, Some(Gap::NotYet(_))), "{stop:?}");
+    case.looks = read;
+    let changes = Arc::clone(&case.open);
+    let sees = |open| changes.0.lock().expect("the changes").replace(open);
+    let change = sees(Vec::new()).expect("the change");
+    assert_eq!(case.pass_here().0, [], "it is closed");
+    sees(change);
+    assert_eq!(case.pass_here().0.len(), 1, "it is open");
+}
+
+/// The team lead lets the file pass before the commit that is asked for, or after the lints looked at that. Breaks: count such
+/// a file as a stop; or answer an ask at a new look alone.
+#[test]
+fn a_refused_merge_goes_past_a_file_let_pass() {
+    for before in [true, false] {
+        let mut case = Case::new();
+        let first = case.opens("pub fn next(row: &Row) {}\n");
+        case.never_builds(&first);
+        case.pass_here();
+        let files = case.unread();
+        let passes = |case: &Case| {
+            let passed = LintsPassed {
+                url: ChangeName::from(ChangeId::after(0)).into(),
+                sha: None,
+                files: files.clone(),
+                because: "the crate comes tomorrow".to_owned(),
+            };
+            let lead = session("local_team-lead");
+            let tasks = &case.desk.tasks;
+            tasks
+                .append("T-0001", &lead, passed.into(), None)
+                .expect("a pass");
+        };
+        if before {
+            passes(&case);
+        }
+        let head = case.opens("pub fn next(row: &Row) -> u8 { 1 }\n");
+        let stop = case.merge(&head, "local_boss");
+        assert!(matches!(stop, Some(Gap::NotYet(_))), "{stop:?}");
+        case.never_builds(&head);
+        let (mut sent, _) = case.pass_here();
+        if !before {
+            assert_eq!(sent, [], "the file still stops it");
+            passes(&case);
+            (sent, _) = case.pass_here();
+        }
+        assert_eq!(case.stops_change(&head, &files), None);
+        let heard: Vec<&str> = sent.iter().map(|tell| tell.address.as_str()).collect();
+        assert_eq!(heard, ["local_boss"], "let pass before: {before}");
+    }
+}
+
+/// Break: leave the changes of this computer unread while GitHub does not answer.
+#[test]
+fn a_change_is_read_while_github_does_not_tell_where_a_request_began() {
+    let mut case = Case::new();
+    let request = case.push(NEXT.file, "pub fn next(row: Row) {}\n");
+    let waits = case.open.0.lock().expect("the requests").take();
+    let head = case.opens("impl Row { pub fn next(&self) {} }\n");
+    let mut open = case.open.0.lock().expect("the requests");
+    open.iter_mut()
+        .for_each(|open| open.extend(waits.clone().into_iter().flatten()));
+    drop(open);
+    case.built(&head, &[]);
+    let (_, again) = case.pass_here();
+    let none = UnreadFiles::default();
+    assert_eq!(case.stops_change(&head, &none), None);
+    let pr: PullRequestRef = URL.parse().expect("a pull request");
+    let stop = case.looks.stops(&pr.into(), &request, &none);
+    assert!(matches!(stop, Some(Gap::NotYet(_))), "{stop:?}");
+    assert!(again, "the request is read later");
 }

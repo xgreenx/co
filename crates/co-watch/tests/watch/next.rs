@@ -155,6 +155,7 @@ use co_store::{
 use co_sys::Used;
 use co_watch::{
     callersindex::{
+        ReviewBase,
         Reviewed as _,
         UnderReview,
     },
@@ -2693,9 +2694,9 @@ fn the_requests_under_review_are_not_known_before_the_first_look() {
         ..ready.clone()
     };
     let open = UnderReview {
-        pr: pull(URL),
+        name: pull(URL).into(),
         head: ready.head.clone(),
-        base: ready.base.clone(),
+        base: ReviewBase::Branch(ready.base.clone()),
         ours: true,
         draft: false,
         pushed: Some(pushed.into()),

@@ -19,6 +19,8 @@ use std::{
 use clap::Args;
 use co_callers::Shelf;
 use co_core::{
+    ChangeName,
+    NamesChange as _,
     PullRequestRef,
     Refusal,
     Sha,
@@ -38,6 +40,10 @@ use co_lints::{
     Program,
     Reader,
     Sides,
+};
+use co_store::{
+    store::ReadStore,
+    task::Tasks as _,
 };
 use co_watch::{
     guests::{
@@ -156,17 +162,34 @@ impl Company<'_> {
         Ok(ask::<LintRoute>(self.daemon()?, change, JUDGED)?)
     }
 
-    /// The files of `pr` that the tool keeps from a lint which refuses, and the commit that a pass of them holds at alone: its
-    /// last where it is from outside, none where it is ours.
+    /// The files of `change` that the tool keeps from a lint which refuses, and the commit that a pass of them holds at alone:
+    /// its last where it is from outside, none where it is ours. `store` tells what stands behind a number; one that no task
+    /// gave has none.
     pub(crate) fn unread_by_tool(
         &self,
-        pr: &PullRequestRef,
+        change: &ChangeName,
+        store: &ReadStore,
     ) -> Result<(UnreadFiles, Option<Sha>), Refusal> {
-        let folder = Path::new(".");
-        let request = self
-            .github()?
-            .pull_request(Some(&pr.to_string()), None, folder)?;
-        let Some(change) = LintAsk::of(&request) else {
+        let of_request = |pr: &PullRequestRef| -> Result<Option<LintAsk>, Refusal> {
+            let folder = Path::new(".");
+            let github = self.github()?;
+            let request = github.pull_request(Some(&pr.to_string()), None, folder)?;
+            Ok(LintAsk::of(&request))
+        };
+        let ask = match change.pull_request() {
+            Some(pr) => of_request(pr)?,
+            None => {
+                let (tasks, subject) = (store.tasks()?, change.subject());
+                let task = tasks.task_of(&subject);
+                match task.and_then(|task| task.link_of(&subject)) {
+                    Some(pr) => of_request(&pr)?,
+                    None => task
+                        .and_then(|task| task.unshown(&subject))
+                        .map(LintAsk::of_change),
+                }
+            }
+        };
+        let Some(change) = ask else {
             return Ok((UnreadFiles::default(), None));
         };
         let linted = self.linted_at(&change)?;
@@ -178,7 +201,7 @@ impl Company<'_> {
     /// now on; none where it waits for no build.
     pub(crate) fn turn(&self, pr: &PullRequest) -> Result<Option<Wait>, Refusal> {
         let head = Head {
-            pr: pr.reference.clone(),
+            name: pr.reference.clone().into(),
             sha: pr.head_sha.clone(),
         };
         Ok(ask::<TurnRoute>(self.daemon()?, &head, JUDGED)?)

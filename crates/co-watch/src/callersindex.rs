@@ -21,6 +21,10 @@ use std::{
         Arc,
         Mutex,
         OnceLock,
+        atomic::{
+            AtomicU64,
+            Ordering,
+        },
     },
     thread,
     time::{
@@ -43,7 +47,6 @@ use co_callers::{
 use co_core::{
     Build,
     ConfigError,
-    PullRequestRef,
     Repo,
     Sha,
     System,
@@ -57,6 +60,7 @@ use co_github::{
     Part,
 };
 use co_ledger::Projects;
+use co_messages::messages::room::Room;
 use co_run::{
     Runs,
     RunsError,
@@ -77,14 +81,15 @@ use crate::{
         Duty,
         News,
         Tell,
-        news::{
-            Bell,
-            BellNews,
-        },
     },
     event::GitHubEvent,
     hook::Kind,
     mainnames::MainNames,
+    openchanges::{
+        HeadNews,
+        Here,
+        ReviewName,
+    },
     prs::Hears,
     standings::OpenRequests,
     state::StateError,
@@ -111,11 +116,11 @@ const NOT_OURS: &str = "the repository stands in no project of `projects.toml`";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnderReview {
     /// Which.
-    pub pr: PullRequestRef,
+    pub name: ReviewName,
     /// Its last commit.
     pub head: Sha,
-    /// The branch it goes into.
-    pub base: String,
+    /// What it is compared with.
+    pub base: ReviewBase,
     /// Whether the company opened it, from a branch of the repository's own: a stranger who may write opens one from there
     /// too.
     pub ours: bool,
@@ -125,13 +130,32 @@ pub struct UnderReview {
     pub pushed: Option<Timestamp>,
 }
 
+/// What a head under review is compared with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReviewBase {
+    /// The newest commit of the branch that the request goes into.
+    Branch(String),
+    /// The commit that a change was opened from, which its head holds.
+    Commit(Sha),
+}
+
+impl ReviewBase {
+    /// The branch, where it is one.
+    pub fn branch(&self) -> Option<&String> {
+        match self {
+            ReviewBase::Branch(name) => Some(name),
+            ReviewBase::Commit(_) => None,
+        }
+    }
+}
+
 impl UnderReview {
     /// The indexes below `state` that keep that of its head.
     pub(crate) fn shelf(&self, state: &Path) -> Shelf {
-        let shelf = Shelf::of(state, &self.pr.repo);
+        let shelf = Shelf::of(state, self.name.repo());
         match self.ours {
             true => shelf,
-            false => shelf.stranger_s(self.pr.number),
+            false => shelf.stranger_s(self.name.number()),
         }
     }
 }
@@ -217,28 +241,36 @@ pub trait Compiles: Send + Sync {
 
 /// What tells the duty of a push.
 pub struct IndexNews {
-    bell: Bell,
+    room: Arc<Room>,
+    count: Arc<AtomicU64>,
     pushed: Arc<Mutex<BTreeSet<(Repo, String)>>>,
 }
 
 /// Where the duty hears it.
 #[derive(Clone)]
 pub struct IndexHeard {
-    rung: BellNews,
+    room: Arc<Room>,
+    /// How many pushes came since the start.
+    count: Arc<AtomicU64>,
     /// The branches pushed to since the last look.
     pushed: Arc<Mutex<BTreeSet<(Repo, String)>>>,
 }
 
 impl IndexNews {
-    /// What hears, and what the duty takes from it.
-    pub fn of() -> (IndexNews, IndexHeard) {
-        let (bell, rung) = Bell::hung();
-        let pushed = Arc::new(Mutex::default());
+    /// What hears, and what the duty takes from it: both wait in `room`.
+    pub fn of(room: Arc<Room>) -> (IndexNews, IndexHeard) {
+        let (count, pushed) = (Arc::default(), Arc::default());
         let heard = IndexHeard {
-            rung,
+            room: Arc::clone(&room),
+            count: Arc::clone(&count),
             pushed: Arc::clone(&pushed),
         };
-        (IndexNews { bell, pushed }, heard)
+        let news = IndexNews {
+            room,
+            count,
+            pushed,
+        };
+        (news, heard)
     }
 }
 
@@ -249,7 +281,8 @@ impl Hears for IndexNews {
                 .lock()
                 .whole()
                 .insert((event.repo.clone(), branch.clone()));
-            self.bell.ring();
+            self.count.fetch_add(1, Ordering::SeqCst);
+            self.room.wake();
         }
     }
 }
@@ -271,6 +304,8 @@ pub struct CallersIndex<G> {
     pub build: Build,
     /// Tells whose requests are open.
     pub reviewed: Arc<dyn Reviewed>,
+    /// The repositories that stand on this computer, of which GitHub is asked nothing.
+    pub here: Here,
     /// The queue, whose runs tell where members work.
     pub runs: Runs,
     /// Makes the indexes: one at a time for ourselves, and one for strangers beside it.
@@ -288,13 +323,13 @@ pub struct CallersIndex<G> {
     /// The build of one, which goes on beside the passes.
     pub building: Option<Building>,
     /// The request whose head was built last of the strangers': those behind it are next.
-    pub last_stranger: Option<PullRequestRef>,
+    pub last_stranger: Option<ReviewName>,
 }
 
 /// The build of a stranger's head, on a thread of its own.
 pub struct Building {
     /// Whose head.
-    pub pr: PullRequestRef,
+    pub name: ReviewName,
     /// Its end, once it came.
     pub ended: Arc<OnceLock<Ended>>,
 }
@@ -452,7 +487,7 @@ pub enum CallersIndexError {
     Projects(#[from] ConfigError),
     /// The next pass fetches again.
     #[error("the copy holds no {1} yet, the head of {0}")]
-    NoHead(PullRequestRef, Sha),
+    NoHead(ReviewName, Sha),
     /// The queue did not tell where members work.
     #[error(transparent)]
     Runs(#[from] RunsError),
@@ -476,7 +511,9 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
     type Error = CallersIndexError;
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
-        Ok(self.heard.rung.taken())
+        let IndexHeard { room, count, .. } = &self.heard;
+        let open = (Arc::clone(&self.reviewed), self.here.clone());
+        Ok(Some(Box::new(HeadNews::of(room, Arc::clone(count), open))))
     }
 
     /// The heads of our requests go first, whichever the repository, then the main branches and at last the strangers' heads.
@@ -493,14 +530,9 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
         let repos = self.in_work(&turns, &projects);
         kept = kept.and(self.fetch_beside(&projects, &pushed, now));
         for repo in &repos {
-            if projects.of_repo(repo).next().is_some() {
+            if self.here.compiles(&projects, repo) {
                 if self.mains.last(repo).is_none() {
-                    kept = kept.and(
-                        self.mains
-                            .of(repo, &*self.github, now)
-                            .map(drop)
-                            .map_err(Into::into),
-                    );
+                    kept = kept.and(self.main_of(repo, now).map(drop));
                 }
                 kept = kept.and(self.watched(repo).forget());
             }
@@ -573,8 +605,9 @@ impl<G: GitHub> CallersIndex<G> {
             .into_iter()
             .map(|repo| {
                 let requests = self.reviewed.under_review(&repo);
-                let numbers = requests
-                    .map(|open| open.iter().map(|request| request.pr.number).collect());
+                let numbers = requests.map(|open| {
+                    open.iter().map(|request| request.name.number()).collect()
+                });
                 (repo, numbers)
             })
             .collect();
@@ -623,9 +656,30 @@ impl<G: GitHub> CallersIndex<G> {
     }
 
     fn newest(&self, repo: &Repo, now: Timestamp) -> Result<Newest, CallersIndexError> {
-        let main = self.github.repo_default_branch(repo)?;
+        let main = self.named_main(repo)?;
         self.beside.of(repo).fetch_newest()?;
         Ok(Newest { main, came: now })
+    }
+
+    /// The name of the main branch of `repo`, by the settings where it stands on this computer, else by GitHub.
+    fn named_main(&self, repo: &Repo) -> Result<String, CallersIndexError> {
+        match self.here.place(repo) {
+            Some(place) => Ok(place.main.clone()),
+            None => Ok(self.github.repo_default_branch(repo)?),
+        }
+    }
+
+    /// The same as GitHub told it of late: what it named is kept.
+    fn main_of(
+        &mut self,
+        repo: &Repo,
+        now: Timestamp,
+    ) -> Result<String, CallersIndexError> {
+        if let Some(place) = self.here.place(repo) {
+            self.mains.keep(repo.clone(), place.main.clone(), now);
+            return Ok(place.main.clone());
+        }
+        Ok(self.mains.of(repo, &*self.github, now)?)
     }
 
     /// Who waits for the index of a head, among the requests of `projects`.
@@ -634,6 +688,7 @@ impl<G: GitHub> CallersIndex<G> {
             state: &self.state,
             reviewed: &*self.reviewed,
             projects,
+            here: &self.here,
         }
     }
 
@@ -656,12 +711,13 @@ impl<G: GitHub> CallersIndex<G> {
                 turns.lines.keep_only(&waiting);
             }
             let next = due.requests.iter().find(|one| {
-                self.mains.last(&one.pr.repo).is_some() && !tried.contains(&Head::of(one))
+                self.mains.last(one.name.repo()).is_some()
+                    && !tried.contains(&Head::of(one))
             });
             let Some(next) = next else {
                 return kept.and(turns.save().map_err(CallersIndexError::from));
             };
-            let (repo, head) = (&next.pr.repo, Head::of(next));
+            let (repo, head) = (next.name.repo(), Head::of(next));
             tried.insert(head.clone());
             let tells_time = turns.lines.tells_time(&head);
             turns.lines.under_way = Some(UnderWay {
@@ -696,12 +752,12 @@ impl<G: GitHub> CallersIndex<G> {
         if self.looked.get(repo).is_some_and(|at| *at + EVERY > now) {
             return Ok(());
         }
-        if projects.of_repo(repo).next().is_none() {
+        if !self.here.compiles(projects, repo) {
             self.looked.insert(repo.clone(), now);
             let main = MainBranch::Unread(NOT_OURS.to_owned());
             return Ok(self.watched(repo).shelf().keep_main(&main)?);
         }
-        let main = self.mains.of(repo, &*self.github, now)?;
+        let main = self.main_of(repo, now)?;
         let due = self.watched(repo).due(&main, now).inspect_err(|_| {
             // It may have another name by now: the next look asks.
             self.mains.forget(repo);
@@ -737,9 +793,9 @@ impl<G: GitHub> CallersIndex<G> {
         if let Some(building) = &self.building
             && building.ended.get().is_none()
         {
-            let pr = &building.pr;
-            tracing::info!(%pr, "the build of a stranger's head is stopped for one of ours");
-            self.compiler.stop(&pr.repo, pr.number);
+            let name = &building.name;
+            tracing::info!(%name, "the build of a stranger's head is stopped for one of ours");
+            self.compiler.stop(name.repo(), name.number());
         }
     }
 
@@ -752,12 +808,12 @@ impl<G: GitHub> CallersIndex<G> {
         projects: &Projects,
         now: Timestamp,
     ) -> Result<(), CallersIndexError> {
-        if let Some(Building { pr, ended }) = &self.building {
+        if let Some(Building { name, ended }) = &self.building {
             let Some(ended) = ended.get().cloned() else {
                 return Ok(());
             };
             if ended != Ended::Stopped {
-                self.last_stranger = Some(pr.clone());
+                self.last_stranger = Some(name.clone());
             }
             self.building = None;
             if let Ended::Unkept(why) = ended {
@@ -766,14 +822,17 @@ impl<G: GitHub> CallersIndex<G> {
         }
         let mut due = Vec::new();
         for repo in repos {
-            if projects.of_repo(repo).next().is_some() && self.mains.last(repo).is_some()
-            {
+            if self.here.compiles(projects, repo) && self.mains.last(repo).is_some() {
                 due.extend(self.waiting(projects).heads(repo, false, now)?);
             }
         }
-        let had_its_turn = |pr: &PullRequestRef| self.last_stranger.as_ref() >= Some(pr);
+        let had_its_turn = |name: &ReviewName| self.last_stranger.as_ref() >= Some(name);
         let Some(next) = due.into_iter().min_by_key(|request| {
-            (request.draft, had_its_turn(&request.pr), request.pr.clone())
+            (
+                request.draft,
+                had_its_turn(&request.name),
+                request.name.clone(),
+            )
         }) else {
             self.stranger_waits = None;
             return Ok(());
@@ -783,10 +842,10 @@ impl<G: GitHub> CallersIndex<G> {
             return Ok(());
         }
         self.stranger_waits = None;
-        let build = self.watched(&next.pr.repo).stranger_s(&next, now);
+        let build = self.watched(next.name.repo()).stranger_s(&next, now);
         // One whose commits do not come had its turn too.
         let Some(build) =
-            build.inspect_err(|_| self.last_stranger = Some(next.pr.clone()))?
+            build.inspect_err(|_| self.last_stranger = Some(next.name.clone()))?
         else {
             return Ok(());
         };
@@ -803,7 +862,10 @@ impl<G: GitHub> CallersIndex<G> {
             end.get_or_init(|| ran.unwrap_or_else(Ended::Unkept));
         };
         named.spawn(run).map_err(CallersIndexError::Thread)?;
-        self.building = Some(Building { pr: next.pr, ended });
+        self.building = Some(Building {
+            name: next.name,
+            ended,
+        });
         Ok(())
     }
 
@@ -820,6 +882,25 @@ impl<G: GitHub> Watched<'_, G> {
     /// The copy that tells what a request of the repository changes.
     fn copy(&self) -> Mirror<'_> {
         self.duty.mirrors.of(self.repo)
+    }
+
+    /// Brings the newest of `bases` and the heads of `requests` into `copy`, and lets the others go: a request's by its
+    /// number, and a change's by the commit that its author opened. Answers the bases that are gone.
+    fn bring(
+        copy: &Mirror<'_>,
+        bases: &BTreeSet<String>,
+        requests: &[&UnderReview],
+    ) -> Result<BTreeSet<String>, CallersIndexError> {
+        let numbers = requests.iter().filter_map(|one| one.name.pull_request());
+        let gone = copy.fetch(bases, &numbers.map(|pr| pr.number).collect())?;
+        let changes = requests
+            .iter()
+            .filter(|one| one.name.pull_request().is_none());
+        let commits: Vec<&Sha> = changes.map(|one| &one.head).collect();
+        if !commits.is_empty() {
+            copy.hold(&commits)?;
+        }
+        Ok(gone)
     }
 
     /// The newest commit of the branch `main` where it is to be read. Where nothing can be read there, that is
@@ -920,7 +1001,7 @@ impl<G: GitHub> Watched<'_, G> {
             &ours.iter().map(|one| one.head.clone()).collect(),
             &strangers
                 .iter()
-                .map(|one| (one.pr.number, one.head.clone()))
+                .map(|one| (one.name.number(), one.head.clone()))
                 .collect(),
         )?;
         Ok(())
@@ -949,20 +1030,25 @@ impl<G: GitHub> Watched<'_, G> {
         let Some(main) = self.duty.mains.last(self.repo) else {
             return Ok(None);
         };
-        let gone = copy.fetch(
-            &[request.base.as_str(), main].map(str::to_owned).into(),
-            &[request.pr.number].into(),
-        )?;
+        let bases = request
+            .base
+            .branch()
+            .into_iter()
+            .map(String::as_str)
+            .chain([main]);
+        let bases = bases.map(str::to_owned).collect();
+        let gone = Watched::<G>::bring(copy, &bases, &[request])?;
         let main = copy.base(main)?;
-        let base = match gone.contains(&request.base) {
+        let base = match &request.base {
             // A merge deleted it, and what it held is in main.
-            true => main.clone(),
-            false => copy.base(&request.base)?,
+            ReviewBase::Branch(name) if gone.contains(name) => main.clone(),
+            ReviewBase::Branch(name) => copy.base(name)?,
+            ReviewBase::Commit(commit) => commit.clone(),
         };
         // GitHub moves the ref of a request a moment after its head can be read.
         if !copy.has(&[&request.head])? {
             return Err(CallersIndexError::NoHead(
-                request.pr.clone(),
+                request.name.clone(),
                 request.head.clone(),
             ));
         }
@@ -1008,7 +1094,7 @@ impl<G: GitHub> Watched<'_, G> {
         };
         Ok(Some(StrangerBuild {
             builder: self.builder(),
-            number: request.pr.number,
+            number: request.name.number(),
             head: request.head.clone(),
             base,
             with_base,
@@ -1044,7 +1130,7 @@ impl<G: GitHub> Watched<'_, G> {
         if !shelf.is_due(head, now)? {
             return Ok(());
         }
-        let at = (Place::Request(request.pr.number), Pace::Awaited);
+        let at = (Place::Request(request.name.number()), Pace::Awaited);
         self.build(at, &shelf, (head, base.as_ref()), now)
     }
 
@@ -1056,7 +1142,11 @@ impl<G: GitHub> Watched<'_, G> {
         };
         let mut due = Vec::new();
         for request in &requests {
-            let traces = TraceShelf::of(&self.duty.state, &request.pr);
+            // Whoever asks for those of a change names its commit, whose index gives them.
+            let Some(pr) = request.name.pull_request() else {
+                continue;
+            };
+            let traces = TraceShelf::of(&self.duty.state, pr);
             let note = request.shelf(&self.duty.state).note(&request.head)?;
             if let Some(note) = note
                 && traces.is_due(&request.head, &note)?
@@ -1069,30 +1159,39 @@ impl<G: GitHub> Watched<'_, G> {
         }
         let copy = self.copy();
         let main = self.duty.mains.last(self.repo);
-        let bases = due.iter().map(|(request, _)| request.base.as_str());
-        let gone = copy.fetch(
-            &bases.chain(main).map(str::to_owned).collect(),
-            &due.iter().map(|(request, _)| request.pr.number).collect(),
-        )?;
+        let bases = due.iter().filter_map(|(request, _)| request.base.branch());
+        let bases = bases.map(String::as_str).chain(main);
+        let bases = bases.map(str::to_owned).collect();
+        let requests: Vec<&UnderReview> =
+            due.iter().map(|(request, _)| *request).collect();
+        let gone = Watched::<G>::bring(&copy, &bases, &requests)?;
         let mut kept = Ok(());
         for (request, traces) in &due {
-            // What a base held that a merge deleted is in main.
-            let base = main.filter(|_| gone.contains(&request.base));
-            let into = base.unwrap_or(&request.base);
-            kept = kept.and(self.trace_one(&copy, (request, into), traces));
+            let into = match &request.base {
+                ReviewBase::Branch(name) => {
+                    // What a base held that a merge deleted is in main.
+                    let main = main.filter(|_| gone.contains(name));
+                    copy.base(main.unwrap_or(name.as_str()))
+                }
+                ReviewBase::Commit(commit) => Ok(commit.clone()),
+            };
+            let traced = into.map_err(CallersIndexError::from);
+            let traced =
+                traced.and_then(|into| self.trace_one(&copy, (request, &into), traces));
+            kept = kept.and(traced);
         }
         kept
     }
 
-    /// Keeps the traces of `request`; none where its branch shares no commit with the branch `into` which it goes.
+    /// Keeps the traces of `request`; none where its branch shares no commit with `into`, what it is compared with.
     fn trace_one(
         &self,
         copy: &Mirror<'_>,
-        (request, into): (&UnderReview, &str),
+        (request, into): (&UnderReview, &Sha),
         kept: &TraceShelf,
     ) -> Result<(), CallersIndexError> {
         let head = request.head.clone();
-        let Some(base) = copy.fork(&copy.base(into)?, &head)? else {
+        let Some(base) = copy.fork(into, &head)? else {
             return Ok(());
         };
         let clone = copy.git_dir();

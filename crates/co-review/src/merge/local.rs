@@ -92,8 +92,6 @@ pub struct LocalMerge {
     pub runs: Vec<u64>,
     /// What the check of the company's settings found, where it found something that stops no merge.
     pub settings: Option<String>,
-    /// What the lints did not read of it for a fault of the tool.
-    pub unread: Option<String>,
     /// Its branch, where that has commits which no reviewer read and which stay out.
     pub ahead: Option<String>,
 }
@@ -125,9 +123,6 @@ pub trait AsksBeforeMerge {
 
     /// What the check of the company's settings finds once `change` of the company's own repository is in at `head`.
     fn settings(&self, change: &ChangeName, head: &Sha) -> Result<Files, Refusal>;
-
-    /// What the lints find in the change in `clone` from the first of `sides` to the second.
-    fn lints(&self, clone: &Path, sides: (&Sha, &Sha)) -> Result<Files, Refusal>;
 }
 
 /// The repositories that `co` merges in, and what it asks there.
@@ -250,7 +245,7 @@ impl Company<'_> {
     /// merge gate, while the owner's stop or hold covers it, for a repository of no row of `local`, before every review that
     /// its files and tags ask for approved the commit it stands at, for a file that the merge table leaves to the owner,
     /// without a passed run of each test that the table asks for, for a fault of the company's settings, for a
-    /// place that a lint refuses, and where the main branch moved on.
+    /// place that a lint refuses, before the lints looked at that commit, and where the main branch moved on.
     pub fn clears(
         &self,
         local: &Local<'_>,
@@ -382,17 +377,17 @@ impl Company<'_> {
             }
         }
         let own = REPOSITORY.eq_ignore_ascii_case(place.repo.as_str());
-        let told = |found: Files| match found {
-            Files::Clean(_) | Files::Elsewhere => Ok(None),
-            Files::Pass(told) => Ok(Some(told)),
-            Files::Faulty(why) => Err(stays(why)),
-        };
         let settings = match own.then(|| local.asks.settings(name, &opened.head)) {
-            Some(found) => told(found?)?,
+            Some(found) => match found? {
+                Files::Clean(_) | Files::Elsewhere => None,
+                Files::Pass(told) => Some(told),
+                Files::Faulty(why) => return Err(stays(why).into()),
+            },
             None => None,
         };
-        let sides = (&opened.base, &opened.head);
-        let unread = told(local.asks.lints(&place.folder(local.home), sides)?)?;
+        if let Some(stop) = self.stop_of_lints(name, &opened.head)? {
+            return Err(Refusal::new(stop.why).into());
+        }
         let tip = clone.resolve(&format!("refs/heads/{}", opened.branch)).ok();
         let ahead = tip.filter(|tip| tip != opened.head.as_str());
         Ok(Cleared {
@@ -409,7 +404,6 @@ impl Company<'_> {
                 head: opened.head.clone(),
                 runs,
                 settings,
-                unread,
                 ahead: ahead.map(|_| opened.branch.clone()),
             },
         })

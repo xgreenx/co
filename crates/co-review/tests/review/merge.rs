@@ -1714,7 +1714,7 @@ fn a_file_that_the_tool_can_not_read_keeps_a_merge_until_a_team_lead_lets_it_pas
     let lints = |lint: &str| [lint.to_owned()].into();
     let unread = UnreadFiles([("a.rs".to_owned(), lints("free-function"))].into());
     let pass = |file: &str, because: &str| LintsPass {
-        pr: URL.parse().expect("a pull request"),
+        change: URL.parse().expect("a pull request"),
         sha: None,
         files: vec![file.to_owned()],
         because: because.to_owned(),
@@ -1749,7 +1749,7 @@ fn a_file_let_pass_at_one_commit_keeps_the_merge_of_the_next() -> Outcome {
     let unread = UnreadFiles([("a.rs".to_owned(), lints)].into());
     let merges_once_passed_at = |sha: Sha| -> Outcome<bool> {
         let pass = LintsPass {
-            pr: URL.parse()?,
+            change: URL.parse()?,
             sha: Some(sha),
             files: vec!["a.rs".to_owned()],
             because: "I read it".to_owned(),

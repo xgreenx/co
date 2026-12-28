@@ -79,6 +79,7 @@ use co_store::{
 };
 use co_watch::{
     callersindex::{
+        ReviewBase,
         Reviewed,
         UnderReview,
     },
@@ -126,11 +127,11 @@ struct Open(UnderReview, bool);
 impl Reviewed for Open {
     fn repositories(&self) -> BTreeSet<Repo> {
         let other = "acme/unread".parse().expect("a repository");
-        [self.0.pr.repo.clone(), other].into()
+        [self.0.name.repo().clone(), other].into()
     }
 
     fn under_review(&self, repo: &Repo) -> Option<Vec<UnderReview>> {
-        (self.1 && *repo == self.0.pr.repo).then(|| vec![self.0.clone()])
+        (self.1 && repo == self.0.name.repo()).then(|| vec![self.0.clone()])
     }
 }
 
@@ -286,6 +287,7 @@ impl Case {
             address: format!("file://{}/", self.path("origin").display()),
             protocol: "file",
             login: FetchLogin::Nobody,
+            checkouts: Default::default(),
         };
         let runs = Runs::at(self.path("runs")).expect("the queue");
         let mut duty = GuardRuns {
@@ -303,9 +305,9 @@ impl Case {
             },
             reviewed: Arc::new(Open(
                 UnderReview {
-                    pr: URL.parse().expect("a request"),
+                    name: URL.parse().expect("a request"),
                     head: self.head.clone(),
-                    base: self.into.clone(),
+                    base: ReviewBase::Branch(self.into.clone()),
                     ours: self.known.0,
                     draft: self.known.1,
                     pushed: None,
