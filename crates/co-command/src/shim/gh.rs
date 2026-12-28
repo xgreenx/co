@@ -304,6 +304,13 @@ impl<'a> GhCall<'a> {
         self.verb.map(|at| self.args[at].as_str())
     }
 
+    /// The arguments before the verb and those after it; all of them stand before one that the call lacks.
+    pub(crate) fn around_verb(self) -> (&'a [String], &'a [String]) {
+        let at = self.verb.unwrap_or(self.args.len());
+        let after = self.args.get(at + 1..).unwrap_or_default();
+        (&self.args[..at], after)
+    }
+
     /// The arguments after the command.
     fn after_command(self) -> &'a [String] {
         self.command.map_or(&[], |at| &self.args[at + 1..])
@@ -575,11 +582,15 @@ impl<'a> GhCall<'a> {
     /// The repository in the route of a `gh api` call that merges, as it is written there: gh fills in `{owner}/{repo}`,
     /// and a route that gives the repository's number names none.
     pub(crate) fn merge_route(self) -> Option<String> {
-        let route = self
-            .api_route()
-            .filter(|_| ApiArgs(self.after_command()).writes())?;
+        let route = self.write_route()?;
         let found = MERGE_ROUTE.captures(&route)?;
         Some(found.get(1).map_or("", |name| name.as_str()).to_owned())
+    }
+
+    /// The route of a `gh api` call that writes.
+    pub(crate) fn write_route(self) -> Option<String> {
+        self.api_route()
+            .filter(|_| ApiArgs(self.after_command()).writes())
     }
 
     /// Whether the call opens a pull request over `gh api repos/<owner>/<repo>/pulls`.

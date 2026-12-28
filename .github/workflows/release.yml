@@ -526,13 +526,23 @@ jobs:
               echo '```sh'
               echo "curl -fLO $page/releases/download/$TAG/$PROGRAM &&"
               echo "curl -fLO $page/releases/download/$TAG/$PROGRAM.sha256 &&"
-              echo "shasum -a 256 -c $PROGRAM.sha256 &&"
-              echo "gh attestation verify $PROGRAM --repo $GITHUB_REPOSITORY &&"
+              echo "shasum -a 256 -c $PROGRAM.sha256"
+              echo '```'
+              echo
+              echo "\`shasum\` says \`OK\` where the file arrived whole, and nothing of who built it. GitHub's signed record says from which commit this repository built it. With [\`gh\`](https://cli.github.com), signed in, check that too:"
+              echo
+              echo '```sh'
+              echo "gh attestation verify $PROGRAM --repo $GITHUB_REPOSITORY"
+              echo '```'
+              echo
+              echo 'Then start it:'
+              echo
+              echo '```sh'
               echo "chmod +x $PROGRAM &&"
               echo "./$PROGRAM --version"
               echo '```'
               echo
-              echo "**Fetched with a browser,** macOS blocks it, since it is not signed with an Apple certificate. After the two checks, and before the first start: \`xattr -d com.apple.quarantine $PROGRAM\`."
+              echo "**Fetched with a browser,** macOS blocks it, since it is not signed with an Apple certificate. After the checks, and before the first start: \`xattr -d com.apple.quarantine $PROGRAM\`."
               echo
               echo "It needs a company's settings beside it: [Set up a company]($page/blob/$TAG/README.md#set-up-a-company)."
               echo

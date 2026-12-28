@@ -10,6 +10,7 @@ pub mod deciding;
 pub mod designs;
 pub mod duties;
 pub mod early;
+pub mod fencetests;
 pub mod free;
 pub mod fresh;
 pub mod gaps;
