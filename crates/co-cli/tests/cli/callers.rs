@@ -333,8 +333,15 @@ fn a_change_is_answered_once_its_head_has_an_index() -> Outcome {
         NoIndex::Never(why),
     )?;
     let broken = world.co_as("local_other", &["of"])?;
-    let why = format!("no call paths at {short}: it does not compile");
-    assert!(broken.stderr.contains(&why), "{broken}");
+    let why = format!("no call paths at {short}: it does not compile\n");
+    assert!(broken.stderr.ends_with(&why), "{broken}");
+    world.indexed(&world.base, "")?;
+    let broken = world.co_as("local_other", &["of"])?;
+    let why = format!(
+        "no call paths at {short}: it does not compile; the last commit before it that has them is {}\n",
+        &world.base[..7]
+    );
+    assert!(broken.stderr.ends_with(&why), "{broken}");
     Ok(())
 }
 
