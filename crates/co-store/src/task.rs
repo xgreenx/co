@@ -785,6 +785,10 @@ impl Task {
                 }
                 self.request_becomes(&url, |request| request.names(joined.rows.clone()));
             }
+            Body::PrHolds(holds) => {
+                let url = holds.url.of(&*self).first().into_owned();
+                self.request_becomes(&url, |request| request.holds(holds.design));
+            }
             Body::PrMends(mend) => {
                 let url = mend.url.of(&*self).first().into_owned();
                 let merged = mend.mends.of(&*self).first().into_owned();
@@ -1207,7 +1211,7 @@ impl Task {
         self.row_places
             .get(row.id())
             .copied()
-            .filter(|_| row.unfinished())
+            .filter(|_| row.open())
     }
 
     /// The order in which its rows are taken: by orbit, on each the longest placed first. One that nobody placed comes
@@ -1637,15 +1641,14 @@ impl Task {
 
     /// Its team leads but `writer`, else its managers, without those who have left the staff of `roster`.
     pub fn above(&self, roster: &Roster, writer: &str) -> Vec<&str> {
-        let holding = |role: &str| -> Vec<&str> {
-            let members = self.members.iter().filter(|(member, held)| {
-                *held == role && *member != writer && roster.left(member).is_none()
-            });
-            members.map(|(member, _)| member.as_str()).collect()
-        };
-        let leads = holding(TEAM_LEAD);
+        self.leading(|member| member != writer && roster.left(member).is_none())
+    }
+
+    /// Its team leads that `counts` takes, else its managers that it takes.
+    pub fn leading(&self, counts: impl Fn(&str) -> bool) -> Vec<&str> {
+        let leads: Vec<&str> = self.team_leads().filter(|one| counts(one)).collect();
         match leads.is_empty() {
-            true => holding(MANAGER),
+            true => self.managers().filter(|one| counts(one)).collect(),
             false => leads,
         }
     }
@@ -1807,13 +1810,29 @@ impl Task {
         self.first_lead(|lead| !roster.fired.contains(lead)) == Some(member)
     }
 
-    /// The first of the task's team leads that `counts`, else the first such manager.
+    /// The first of those who may lead the task that `counts`.
     fn first_lead(&self, counts: impl Fn(&str) -> bool) -> Option<&str> {
-        [TEAM_LEAD, MANAGER].into_iter().find_map(|role| {
-            let mut held = self.members.iter().filter(|(_, held)| *held == role);
-            held.find(|(member, _)| counts(member))
-                .map(|(member, _)| member.as_str())
-        })
+        self.heads().find(|member| counts(member))
+    }
+
+    /// Those who may lead the task, whoever comes first ahead: its team leads, then its managers.
+    pub fn heads(&self) -> impl Iterator<Item = &str> {
+        self.team_leads().chain(self.managers())
+    }
+
+    /// The task's team leads, those who are gone among them.
+    pub fn team_leads(&self) -> impl Iterator<Item = &str> {
+        self.members_as(TEAM_LEAD)
+    }
+
+    /// The task's managers, those who are gone among them.
+    pub fn managers(&self) -> impl Iterator<Item = &str> {
+        self.members_as(MANAGER)
+    }
+
+    fn members_as(&self, role: &'static str) -> impl Iterator<Item = &str> {
+        let held = self.members.iter().filter(move |(_, held)| *held == role);
+        held.map(|(member, _)| member.as_str())
     }
 
     /// The name of the member `id`: as the task gave it, else as the staff knows it, else the id. An empty one is none.

@@ -551,12 +551,6 @@ impl Task {
         }
     }
 
-    /// Its managers.
-    fn managers(&self) -> Vec<&str> {
-        let managers = self.members.iter().filter(|(_, role)| *role == MANAGER);
-        managers.map(|(member, _)| member.as_str()).collect()
-    }
-
     /// The line an entry of a PR's thread starts with: when, who, at which commit, and a verdict's decision.
     pub fn heading(&self, entry: &Entry<'_>) -> String {
         let session = &entry.event.session;
@@ -1269,7 +1263,8 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
                     Who::Reviewers
                 };
                 return Ok(Some(
-                    Turn::new(who, at, sha, &task.managers()).missing(&missing),
+                    Turn::new(who, at, sha, &task.managers().collect::<Vec<_>>())
+                        .missing(&missing),
                 ));
             }
             _ => {
@@ -1351,7 +1346,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
     ) -> Result<Vec<&'t str>, C::Error> {
         let task = self.task;
         if task.judge(pr) == MANAGER {
-            return Ok(task.managers());
+            return Ok(task.managers().collect());
         }
         let listed = task.reviewers(pr, &[vec![TEAM_LEAD.to_owned()]]);
         if listed.is_empty() {
@@ -1451,7 +1446,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
     /// a team lead.
     pub fn leads(&mut self, pr: &impl NamesChange) -> Result<Vec<&'t str>, C::Error> {
         if self.task.judge(pr) == MANAGER {
-            return Ok(self.task.managers());
+            return Ok(self.task.managers().collect());
         }
         let sha = self.turn(pr)?.and_then(|turn| turn.sha);
         self.judged_by(pr, sha.as_ref())

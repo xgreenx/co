@@ -45,7 +45,7 @@ impl Awaited for Store {
         let mut awaited = BTreeMap::new();
         for task in tasks.iter().filter(|task| task.open()) {
             let rows = self.plan(&task.id)?.rows();
-            let open = rows.into_iter().filter(|row| !row.closed());
+            let open = rows.into_iter().filter(|row| !row.ended());
             let needs = open.flat_map(|row| row.held_for().into_iter().chain(row.needs));
             for one in needs.filter_map(|need| pick(need.what)) {
                 awaited.entry(one).or_insert_with(|| task.id.clone());

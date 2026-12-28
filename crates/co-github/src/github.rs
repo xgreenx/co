@@ -4,7 +4,6 @@
 pub mod actions;
 pub mod acts;
 pub mod again;
-pub mod ancestry;
 pub mod answers;
 pub(crate) mod api;
 mod asks;
