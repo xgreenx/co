@@ -18,6 +18,7 @@ mod ids;
 mod json;
 mod launchd;
 mod launcher;
+mod live;
 mod named;
 mod noted;
 mod others;

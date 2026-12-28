@@ -25,6 +25,7 @@ mod diskspace;
 mod dockerkeep;
 mod dockertests;
 mod duties;
+mod ends;
 mod followmain;
 mod githubcalls;
 mod gripes;

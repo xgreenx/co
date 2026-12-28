@@ -810,8 +810,8 @@ impl Route for HeldRoute {
 /// What `msg.held` answers: the notice it posted, as `co msg send` answers a message, and the address it went to.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Told {
-    /// The address, as the log keeps it: the one member's session, `every live member`, or `each member whose rows it
-    /// changes`.
+    /// The address, as the log keeps it: the one member's session, or which members it went to in words, such as `every
+    /// live member`.
     pub address: String,
     /// The notice and who got it.
     pub sent: SentTo,

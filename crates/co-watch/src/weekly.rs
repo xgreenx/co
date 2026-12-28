@@ -146,21 +146,22 @@ pub struct WeeklyRuns {
 }
 
 impl WeeklyRuns {
-    /// The runs `build`'s roles name, told to the members `staff` holds, with the takes and the
-    /// times of `store`'s rows, whose runs waited in `runs`.
+    /// The runs of `schedules`, told to the members `staff` holds, with the takes and the times of `store`'s rows by the
+    /// table in `build`, whose runs waited in `runs`.
     pub fn of(
-        build: &Build,
+        schedules: BTreeMap<String, Every>,
+        build: Build,
         staff: Arc<KeptStaff>,
         store: Arc<ReadStore>,
         runs: Runs,
-    ) -> Result<WeeklyRuns, WeeklyError> {
-        Ok(WeeklyRuns {
-            schedules: WeeklyRuns::schedules(build)?,
+    ) -> WeeklyRuns {
+        WeeklyRuns {
+            schedules,
             staff,
             store,
             runs,
-            build: build.clone(),
-        })
+            build,
+        }
     }
 
     /// The rows that ended from `since` until `due`, as a paragraph too.

@@ -24,13 +24,15 @@ use co_fixtures::{
     },
 };
 use co_store::{
-    Next,
     Requested,
+    RowState,
+    Stood,
     steps::{
         GivenSteps,
         RowSteps,
         StepRow,
         StepText,
+        Steps,
         StepsError,
     },
 };
@@ -129,6 +131,9 @@ fn a_draft_is_written_until_the_steps_before_its_merge_are_done() {
     let task = folder.create("Menu", &session("local_manager")).id;
     let file = folder.root().join(&task).join("steps.jsonl");
     let draft = requests(&[Requested::Draft]);
+    let writes_by = |steps: Option<&Steps>| {
+        Stood::of(&RowState::Taken("ada"), &draft, steps, None).writes(&draft, steps)
+    };
     let writes = |steps: &str, done: &[&str]| {
         let mut lines = vec![line(
             "Menu",
@@ -141,14 +146,14 @@ fn a_draft_is_written_until_the_steps_before_its_merge_are_done() {
         fs::write(&file, format!("{}\n", lines.join("\n"))).expect("the steps");
         let rows =
             RowSteps::of(folder.store().reading().as_ref(), &task).expect("they read");
-        Next::Finish.writes(&draft, rows.of_row("Menu"))
+        writes_by(rows.of_row("Menu"))
     };
     let whole = r#""draw it","request: the page","merged: the page","print it","live: a guest pays""#;
     assert!(writes(whole, &[]));
     assert!(!writes(whole, &["draw it"]));
     assert!(writes(r#""draw it","see it""#, &[]));
     assert!(!writes(r#""draw it","see it""#, &["draw it"]));
-    assert!(Next::Finish.writes(&draft, None));
+    assert!(writes_by(None));
 }
 
 /// A task whose row `Menu` is built in steps that `co` marks by itself.

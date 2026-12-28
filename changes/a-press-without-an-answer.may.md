@@ -1,0 +1,1 @@
+- The page tells of a press that got no answer: which kind it was and what came instead, never what was typed.

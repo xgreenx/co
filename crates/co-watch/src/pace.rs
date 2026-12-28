@@ -124,6 +124,25 @@ impl Budget {
     }
 }
 
+impl Budget {
+    /// Whether an account reached its limit after `since`, by its file below `home`; not where the company names no
+    /// accounts.
+    pub fn limited_since(
+        &self,
+        home: &Home,
+        since: Timestamp,
+    ) -> Result<bool, PaceError> {
+        let Some(file) = &self.accounts else {
+            return Ok(false);
+        };
+        let Accounts { accounts } = Accounts::read(&home.path().join(file))?;
+        Ok(accounts.values().any(|account| {
+            account.status == Some(Allowance::Rejected)
+                && account.checked.is_some_and(|checked| checked > since)
+        }))
+    }
+}
+
 /// More of the accounts' budget is used than of their weeks has passed: each share is over all of them, 1 for all.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Ahead {
@@ -153,6 +172,35 @@ struct Account {
     /// Its week; none, or of another shape, while its use is not known.
     #[serde(rename = "7d")]
     week: Option<Known>,
+    /// What its last answer said of its limits.
+    #[serde(default)]
+    status: Option<Allowance>,
+    /// When that was.
+    #[serde(default, with = "jiff::fmt::serde::timestamp::second::optional")]
+    checked: Option<Timestamp>,
+}
+
+/// What an account's limits let through.
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Allowance {
+    /// No call before the limit's reset.
+    Rejected,
+    /// Calls.
+    #[serde(other)]
+    Open,
+}
+
+impl Accounts {
+    /// Those in `file`.
+    fn read(file: &Path) -> Result<Accounts, PaceError> {
+        serde_json::from_str(&PaceError::text(file)?).map_err(|source| {
+            PaceError::Accounts {
+                path: file.to_owned(),
+                source,
+            }
+        })
+    }
 }
 
 /// An account's week as the file has it.
@@ -234,13 +282,7 @@ impl Standing {
         counted: Option<&Path>,
         now: Timestamp,
     ) -> Result<Standing, PaceError> {
-        let accounts =
-            serde_json::from_str(&PaceError::text(file)?).map_err(|source| {
-                PaceError::Accounts {
-                    path: file.to_owned(),
-                    source,
-                }
-            })?;
+        let accounts = Accounts::read(file)?;
         let named = counted.map(|path| {
             let named = PaceError::text(path)?;
             let named: BTreeSet<String> =

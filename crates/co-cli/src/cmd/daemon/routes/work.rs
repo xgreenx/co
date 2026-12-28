@@ -135,7 +135,7 @@ impl Common<'_> {
             room: self.room.clone(),
             store: Arc::clone(&self.daemon.store),
             identify: identify.clone(),
-            work: self.daemon.home.work(),
+            home: self.daemon.home.clone(),
         };
         let nexts = Nexts {
             store: Arc::clone(store.reading()),

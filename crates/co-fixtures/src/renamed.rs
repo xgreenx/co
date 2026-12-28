@@ -2,6 +2,7 @@
 
 use std::{
     env,
+    ffi::OsStr,
     fs,
     io,
     os::unix::fs::symlink,
@@ -89,13 +90,18 @@ impl Renamed {
     /// The company without a repository on GitHub: its settings name none.
     pub fn alone() -> io::Result<Renamed> {
         let company = Renamed::open()?;
-        let file = company.at("bin/co.toml");
+        company.leaves_github()?;
+        Ok(company)
+    }
+
+    /// Takes the repository on GitHub out of the settings that its program goes by.
+    pub fn leaves_github(&self) -> io::Result<()> {
+        let file = self.at("bin/co.toml");
         let settings = fs::read_to_string(&file)?;
         let left = |line: &&str| !line.starts_with("repository = ");
         let alone: Vec<&str> = settings.lines().filter(left).collect();
         assert_eq!(alone.len() + 1, settings.lines().count(), "{settings}");
-        fs::write(&file, alone.join("\n"))?;
-        Ok(company)
+        fs::write(&file, alone.join("\n"))
     }
 
     /// `name` in the company's folder.
@@ -141,9 +147,12 @@ impl Renamed {
     }
 
     /// The version that serves tries `bin/co` as it tries the next version before it installs it: by its own trial, on a
-    /// store under `home`.
-    pub fn tried_by_serving(&self, home: &Path) -> io::Result<Output> {
-        Command::new(self.at("bin/co-current"))
+    /// store under `home`. It is started by `lead`, a program and its arguments, where that names one.
+    pub fn tried_by_serving(&self, lead: &[&str], home: &Path) -> io::Result<Output> {
+        let serving = self.at("bin/co-current");
+        let mut argv = lead.iter().map(OsStr::new).chain([serving.as_os_str()]);
+        Command::new(argv.next().unwrap_or_default())
+            .args(argv)
             .args(["update", "try", "co"])
             .current_dir(self.at("bin"))
             .env("HOME", home)

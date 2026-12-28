@@ -1260,6 +1260,7 @@ impl Company<'_> {
                 name: name.clone(),
                 row: row.id().to_owned(),
                 repos: row.repos_in(&now.repos),
+                word: None,
                 said: TakeSaid {
                     alone: said.alone.take(),
                     because: said.because.take(),

@@ -1,4 +1,4 @@
-//! A lock on a file that one holder has at a time, in this process or another.
+//! A lock on a file that one holder has at a time, in this process or another, or that several share.
 
 use std::{
     fs::{
@@ -26,6 +26,14 @@ impl FileLock {
         FileLock::made(path).and_then(FileLock::try_of)
     }
 
+    /// A share of the lock of the file at `path`, which is made when missing: many hold one at a time, and beside them nobody
+    /// has the whole. None while another holder has that.
+    pub fn try_share(path: &Path) -> io::Result<Option<FileLock>> {
+        let file = FileLock::made(path)?;
+        let tried = file.try_lock_shared();
+        FileLock::held(file, tried)
+    }
+
     /// The file at `path`, made when missing.
     fn made(path: &Path) -> io::Result<File> {
         File::options()
@@ -37,7 +45,13 @@ impl FileLock {
 
     /// The lock of `file`; none while another holder has it.
     pub fn try_of(file: File) -> io::Result<Option<FileLock>> {
-        match file.try_lock() {
+        let tried = file.try_lock();
+        FileLock::held(file, tried)
+    }
+
+    /// The lock that `tried` gave on `file`; none where another holder kept it.
+    fn held(file: File, tried: Result<(), TryLockError>) -> io::Result<Option<FileLock>> {
+        match tried {
             Ok(()) => Ok(Some(FileLock(file))),
             Err(TryLockError::WouldBlock) => Ok(None),
             Err(TryLockError::Error(error)) => Err(error),

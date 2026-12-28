@@ -410,6 +410,14 @@ impl<'r> Board<'r> {
                 let stage = self
                     .standing(&open.task, row)
                     .map(|standing| standing.stage);
+                let first = share.waiting.iter().find(|(id, _)| id == row.id());
+                if stage != Some(Stage::Stopped)
+                    && let Some((_, Wait::For(needed))) = first
+                {
+                    let names: Vec<String> =
+                        needed.iter().map(ToString::to_string).collect();
+                    return (row.id().to_owned(), names.join(" and "));
+                }
                 let waits = match stage {
                     Some(Stage::Stopped) => "the end of the stop",
                     Some(Stage::Waiting | Stage::NotStarted) => "other work",
@@ -418,12 +426,10 @@ impl<'r> Board<'r> {
                     Some(Stage::Merged | Stage::Live) => "its last look",
                     Some(Stage::InReview) => "its review",
                     Some(Stage::Working) => "you to mark it ready",
-                    None if share.waiting.iter().any(|(id, _)| id == row.id()) => {
-                        "other work"
-                    }
+                    None if first.is_some() => "other work",
                     None => "its review",
                 };
-                (row.id().to_owned(), waits)
+                (row.id().to_owned(), waits.to_owned())
             });
             named.collect::<Vec<_>>()
         };
@@ -466,6 +472,12 @@ impl<'r> Board<'r> {
             free.collect::<Vec<FreeRow>>()
         };
         self.in_order(self.tasks.iter().flat_map(of))
+    }
+
+    /// Whether a pull request of `member` is open, a draft too, in a task that is not paused.
+    pub(crate) fn has_request(&self, member: &Member) -> bool {
+        let mut going = self.tasks.iter().filter(|open| open.task.paused.is_none());
+        going.any(|open| open.share(member, self).prs > 0)
     }
 
     /// What `member` has in work, nothing of a paused task or under the owner's hold: a row with an open pull request, a

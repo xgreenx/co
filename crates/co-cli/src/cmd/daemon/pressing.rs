@@ -26,6 +26,7 @@ use co_core::{
     Config,
     Env,
     Home,
+    Live,
     PullRequestRef,
     Refusal,
     Sha,
@@ -166,7 +167,7 @@ pub struct LiveLooks {
     build: Build,
     store: Arc<Store>,
     known: Known,
-    second_look: SecondLook,
+    second_look: Live<SecondLook>,
     room: Arc<Room>,
     staff: Arc<dyn Staff>,
     stages: LiveStages,
@@ -248,7 +249,7 @@ impl LiveLooks {
     /// Which approves count at a head.
     fn carry(&self) -> Carry<'_> {
         Carry::new(&*self.github, self.known.clone(), Carry::monotonic())
-            .looking(self.second_look.clone())
+            .looking(SecondLook::clone(&self.second_look.now()))
     }
 
     /// What the buttons do. A sentence that can't be read is left out; the act stays what it is.
@@ -606,7 +607,7 @@ impl Daemon {
             build: self.build.clone(),
             store: Arc::clone(&self.store),
             known: self.known.clone().for_merges(),
-            second_look: self.carry.second_look().clone(),
+            second_look: self.parts.second_look.clone(),
             room: Arc::clone(room),
             staff,
             stages: self.stages.clone(),

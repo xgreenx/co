@@ -39,6 +39,7 @@ use co_core::{
     Clock,
     ConfigError,
     Home,
+    Live,
     MANAGER,
     Refusal,
     TEAM_LEAD,
@@ -623,26 +624,8 @@ impl Running {
         mut duty: D,
     ) -> io::Result<()> {
         let duties = Arc::clone(duties);
-        let (bell, heard) = mpsc::channel();
-        let paths = duty.follows();
-        let kernel = if paths.is_empty() {
-            None
-        } else {
-            Some(Kernel::start(bell.clone())?)
-        };
-        for path in &paths {
-            if let Some(Err(error)) = kernel.as_ref().map(|kernel| kernel.follow(path)) {
-                tracing::warn!(%error, "duties: no change there brings {} a pass", D::NAME);
-            }
-        }
-        match duty.news() {
-            Ok(Some(news)) => self.hear(news, bell.clone(), D::NAME)?,
-            Ok(None) => {}
-            Err(error) => {
-                tracing::warn!(%error, "duties: no news there brings {} a pass", D::NAME)
-            }
-        }
-        self.bells.push(bell);
+        let (ear, heard) = self.ear();
+        let kernel = ear.hears(&duty)?;
         tracing::debug!(duty = D::NAME, "duties: one starts");
         let thread = thread::Builder::new()
             .name(format!("co duty {}", D::NAME))
@@ -660,14 +643,136 @@ impl Running {
         Ok(())
     }
 
-    /// Rings `bell` at each of `news`, on a thread of its own, which ends at the first news after the duty stopped, or
+    /// Starts the thread of the duty that `make` makes of `part` as it stands. A change of `part` has the duty made anew
+    /// once its turn has ended, and its next turn begin; where `make` makes none, the duty rests until the next change.
+    pub fn start_live<T, D>(
+        &mut self,
+        duties: &Arc<Duties>,
+        part: &Live<T>,
+        make: impl Fn(&T) -> Option<D> + Send + 'static,
+    ) -> io::Result<()>
+    where
+        T: Send + Sync + 'static,
+        D: Duty,
+    {
+        let duties = Arc::clone(duties);
+        let (ear, heard) = self.ear();
+        let bell = ear.bell.clone();
+        part.on_change(move || {
+            if bell.send(Input::News).is_err() {
+                tracing::debug!("duties: the thread of {} had ended", D::NAME);
+            }
+        });
+        let part = part.clone();
+        let mut of = part.now();
+        let mut made = Made::of(make(&of), &ear);
+        let thread = thread::Builder::new()
+            .name(format!("co duty {}", D::NAME))
+            .spawn(move || {
+                loop {
+                    let now = part.now();
+                    if !Arc::ptr_eq(&of, &now) {
+                        made = Made::of(make(&now), &ear);
+                        of = now;
+                    }
+                    let wait = match &mut made.duty {
+                        Some(duty) => {
+                            let passed = Part::here().does(|| duties.turn(duty));
+                            passed.wait(duty.every(duties.clock.now()))
+                        }
+                        None => D::EVERY,
+                    };
+                    if heard.stopped_within(wait, D::REST) {
+                        break;
+                    }
+                }
+            })?;
+        self.threads.push(thread);
+        Ok(())
+    }
+
+    /// What a duty's thread waits on, and what rings it. The duties' stop rings it too.
+    fn ear(&mut self) -> (Ear, Receiver<Input>) {
+        let (bell, heard) = mpsc::channel();
+        self.bells.push(bell.clone());
+        let stopped = Arc::clone(&self.stopped);
+        (Ear { bell, stopped }, heard)
+    }
+
+    /// Stops each duty at its next wait, and waits for its thread to end.
+    #[cfg(feature = "test-helpers")]
+    pub fn stop(mut self) {
+        self.ring();
+        for thread in self.threads.drain(..) {
+            if thread.join().is_err() {
+                tracing::error!("duties: a duty's thread panicked outside its turns");
+            }
+        }
+    }
+}
+
+/// A duty made of its settings, with what follows its paths until the next one is made.
+struct Made<D> {
+    duty: Option<D>,
+    _kernel: Option<Kernel>,
+}
+
+impl<D: Duty> Made<D> {
+    /// `duty`, whose changes and news ring `ear`; without them it keeps to its pace.
+    fn of(duty: Option<D>, ear: &Ear) -> Made<D> {
+        if duty.is_some() {
+            tracing::debug!(duty = D::NAME, "duties: one starts");
+        }
+        let kernel = duty.as_ref().and_then(|duty| {
+            ear.hears(duty)
+                .inspect_err(|error| {
+                    tracing::warn!(%error, "duties: nothing brings {} a pass before its time", D::NAME)
+                })
+                .ok()?
+        });
+        Made {
+            duty,
+            _kernel: kernel,
+        }
+    }
+}
+
+/// What rings a duty's thread.
+struct Ear {
+    bell: Sender<Input>,
+    /// [`Running::stopped`].
+    stopped: Arc<AtomicBool>,
+}
+
+impl Ear {
+    /// Hears of the changes of what `duty` follows, for as long as the answer is kept, and of its news. A path that is
+    /// not followed and news that is not heard are logged.
+    fn hears<D: Duty>(&self, duty: &D) -> io::Result<Option<Kernel>> {
+        let paths = duty.follows();
+        let kernel = if paths.is_empty() {
+            None
+        } else {
+            Some(Kernel::start(self.bell.clone())?)
+        };
+        for path in &paths {
+            if let Some(Err(error)) = kernel.as_ref().map(|kernel| kernel.follow(path)) {
+                tracing::warn!(%error, "duties: no change there brings {} a pass", D::NAME);
+            }
+        }
+        match duty.news() {
+            Ok(Some(news)) => self.hear(news, D::NAME)?,
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(%error, "duties: no news there brings {} a pass", D::NAME)
+            }
+        }
+        Ok(kernel)
+    }
+
+    /// Rings the bell at each of `news`, on a thread of its own, which ends at the first news after the duty stopped, or
     /// with the news: a warning unless the duties were told to stop.
-    fn hear(
-        &self,
-        mut news: Box<dyn News>,
-        bell: Sender<Input>,
-        duty: &'static str,
-    ) -> io::Result<()> {
+    fn hear(&self, mut news: Box<dyn News>, duty: &'static str) -> io::Result<()> {
+        let bell = self.bell.clone();
         let stopped = Arc::clone(&self.stopped);
         let hearing = move || {
             loop {
@@ -686,17 +791,6 @@ impl Running {
             .name(format!("co news {duty}"))
             .spawn(hearing)
             .map(drop)
-    }
-
-    /// Stops each duty at its next wait, and waits for its thread to end.
-    #[cfg(feature = "test-helpers")]
-    pub fn stop(mut self) {
-        self.ring();
-        for thread in self.threads.drain(..) {
-            if thread.join().is_err() {
-                tracing::error!("duties: a duty's thread panicked outside its turns");
-            }
-        }
     }
 }
 

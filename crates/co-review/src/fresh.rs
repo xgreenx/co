@@ -129,6 +129,15 @@ pub struct Reviewed {
     pub at: At,
 }
 
+/// A long conversation whose member came to rest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rested {
+    /// When it began.
+    pub since: At,
+    /// Whether the cache holds it no more, so that its next call would write it whole.
+    pub cold: bool,
+}
+
 /// Why nothing needs the memory of a member's conversation any more. It reads as what the member did in it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Over {
@@ -136,6 +145,8 @@ pub enum Over {
     Row(EndedRow),
     /// It judged as many requests as the company says.
     Reviews(Reviewed),
+    /// It has nothing to go on with.
+    Rested(Rested),
 }
 
 impl Over {
@@ -144,6 +155,8 @@ impl Over {
         match self {
             Over::Row(ended) => ended.at,
             Over::Reviews(reviewed) => reviewed.at,
+            // Its note has to know all it wrote in the conversation.
+            Over::Rested(rested) => rested.since,
         }
     }
 }
@@ -158,6 +171,7 @@ impl fmt::Display for Over {
             Over::Reviews(Reviewed { requests, .. }) => {
                 write!(f, "reviewed {requests} requests")
             }
+            Over::Rested(_) => f.write_str("came to rest"),
         }
     }
 }
@@ -267,6 +281,12 @@ impl Due {
         self.note.written_since(self.wrote)
     }
 
+    /// Whether it begins anew now: one at rest only once the cache holds its conversation no more.
+    pub fn clears(&self) -> bool {
+        let cached = matches!(self.over, Over::Rested(Rested { cold: false, .. }));
+        self.noted() && !cached
+    }
+
     /// The same, knowing what the member left open by message; none while it is in the middle of a review, which it knows
     /// from this conversation alone.
     pub fn leaving(self, left_open: LeftOpen) -> Option<Due> {
@@ -278,11 +298,17 @@ impl Due {
     /// the decisions come with each review.
     pub fn asks_note(&self) -> String {
         let (over, note) = (&self.over, self.note.0.display());
+        let rows = "your open rows with their next step, and each open request with its link and what is left on it. Keep \
+                    it under 9 KB, so that one read shows it whole.";
         let (next, holds) = match self.over {
             Over::Row(_) => (
                 "so your next work begins in an empty conversation: `co` offers you nothing before, and clears this one",
-                "your open rows with their next step, and each open request with its link and what is left on it. Keep it \
-                 under 9 KB, so that one read shows it whole.",
+                rows,
+            ),
+            Over::Rested(_) => (
+                "and this conversation is long. Where the cache holds it no more when your next work comes, that begins in \
+                 an empty one: `co` clears this one",
+                rows,
             ),
             Over::Reviews(_) => (
                 "so your next review begins in an empty conversation: `co` clears this one",
@@ -479,7 +505,7 @@ impl FreshStart<'_> {
         let unneeded = self.unneeded(store, over, tells, allowance)?.into_iter();
         let rows = unneeded.filter_map(|(session, (over, _))| match over {
             Over::Row(row) => Some((session, row)),
-            Over::Reviews(_) => None,
+            Over::Reviews(_) | Over::Rested(_) => None,
         });
         Ok(rows.collect())
     }
@@ -494,6 +520,15 @@ impl FreshStart<'_> {
         work: &Path,
     ) -> Result<BTreeMap<String, Due>, CompanyError> {
         let unneeded = self.unneeded(store, self.over(store)?, tells, allowance)?;
+        Ok(self.with_notes(unneeded, work))
+    }
+
+    /// Each of `unneeded` with its note below `work`.
+    fn with_notes(
+        &self,
+        unneeded: BTreeMap<String, (Over, At)>,
+        work: &Path,
+    ) -> BTreeMap<String, Due> {
         let due = unneeded.into_iter().filter_map(|(session, (over, wrote))| {
             let due = Due {
                 over,
@@ -504,12 +539,12 @@ impl FreshStart<'_> {
             };
             Some((session, due))
         });
-        Ok(due.collect())
+        due.collect()
     }
 
     /// Those of `over` whose memory nothing needs any more, each with when it last wrote to a task's log: none that
     /// still writes a row which it can work on now, or could without a hold of the owner's. At a row's end that is one
-    /// it took in the same conversation; reviews end none in the middle of any row. What waits for others, a last look
+    /// it took in the same conversation; reviews and a rest end none in the middle of any row. What waits for others, a last look
     /// too, needs no memory. `tells` says what rows wait for and how far they are: a question it does not know would pass
     /// for a wait, and a half-written row for nothing to remember.
     fn unneeded(
@@ -548,19 +583,19 @@ impl FreshStart<'_> {
         let board = board.told(tells.stages.stages());
         let unneeded = over.into_iter().filter_map(|(wrote, session, over)| {
             let keeps =
-                self.keeps_memory(&board, &session, matches!(over, Over::Reviews(_)));
+                self.keeps_memory(&board, &session, !matches!(over, Over::Row(_)));
             (!keeps).then_some((session, (over, wrote)))
         });
         Ok(unneeded.collect())
     }
 
-    /// Whether `session`, whose conversation ended by reviews (`by_reviews`) or an ended row, still writes a row on
+    /// Whether `session`, whose conversation ended by an ended row or else (`between_rows`), still writes a row on
     /// `board` (without the owner's hold) that its memory is needed for, or is not running on the roster.
     pub(crate) fn keeps_memory(
         &self,
         board: &Board<'_>,
         session: &str,
-        by_reviews: bool,
+        between_rows: bool,
     ) -> bool {
         let Some((member, running)) = self
             .roster
@@ -571,7 +606,7 @@ impl FreshStart<'_> {
         };
         board.to_start(member).iter().any(|row| {
             let take = board.take(row).filter(|take| take.name == member.name);
-            take.is_some_and(|take| take.at > running.since || by_reviews)
+            take.is_some_and(|take| take.at > running.since || between_rows)
         })
     }
 }
@@ -604,6 +639,26 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             allowance,
             work,
         )
+    }
+
+    /// The member with `session` of `roster`, whose long conversation came to rest, `cold` where the cache holds it no
+    /// more; none for one that never begins anew, and while it writes a row it took. `work` holds the members' folders.
+    pub fn due_at_rest(
+        &self,
+        roster: &Roster,
+        work: &Path,
+        session: &str,
+        cold: bool,
+    ) -> Result<Option<Due>, CompanyError> {
+        let fresh = self.fresh_start(roster, None);
+        let Some(since) = fresh.since().get(session).copied() else {
+            return Ok(None);
+        };
+        let over = Over::Rested(Rested { since, cold });
+        let over = BTreeMap::from([(session.to_owned(), over)]);
+        let (store, allowance) = (self.store.as_ref(), self.config.routing.allowance);
+        let unneeded = fresh.unneeded(store, over, self.tells(), allowance)?;
+        Ok(fresh.with_notes(unneeded, work).remove(session))
     }
 
     fn tells(&self) -> Tells<'_> {

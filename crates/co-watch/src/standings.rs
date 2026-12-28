@@ -484,14 +484,17 @@ impl Told {
             .iter()
             .filter(|(pr, one)| pr.repo == *repo && one.open());
         let read: Option<Vec<_>> = requests
-            .map(|(pr, one)| Some((pr, one.ci.as_ref()?)))
+            .map(|(pr, one)| Some((pr, one.ci.as_ref()?, one.activity.as_ref())))
             .collect();
-        let told = read?.into_iter().map(|(pr, ci)| UnderReview {
+        let told = read?.into_iter().map(|(pr, ci, activity)| UnderReview {
             pr: pr.clone(),
             head: ci.head.clone(),
             base: ci.base.clone(),
             ours: !ci.cross && ci.opener.opened_by_us(),
             draft: ci.draft,
+            pushed: activity
+                .and_then(|kept| kept.told.pushed)
+                .map(Timestamp::from),
         });
         Some(told.collect())
     }

@@ -104,6 +104,9 @@ pub struct HeadlessEnd<A> {
     /// The answer's text.
     #[serde(default)]
     pub result: Option<String>,
+    /// Why claude ended the session, where that is no answer of the model's: the limit of its money, say.
+    #[serde(default)]
+    pub errors: Vec<String>,
     /// The answer in its schema.
     #[serde(default = "Option::default")]
     pub structured_output: Option<A>,

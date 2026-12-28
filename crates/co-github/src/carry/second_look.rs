@@ -8,7 +8,7 @@ use co_core::{
 use serde::Deserialize;
 
 /// Who reads a request again after a push that changes it.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct SecondLook {
     /// Whether every reviewer does, whatever the files that their approves name.

@@ -26,6 +26,7 @@ use co_core::{
     PlanLimit,
     Refusal,
     SessionRecords,
+    Sha,
     StaffRoute,
     TEAM_LEAD,
     TaskId,
@@ -70,9 +71,13 @@ use co_review::fresh::{
     FreshStart,
     HandOver,
 };
+use co_roles::roles::TaskPin;
 use co_session::prompt::Prompted;
 use co_staff::{
-    card::Card,
+    card::{
+        Card,
+        Pinned,
+    },
     doorbell::Doorbell,
     harness::launcher::{
         Exit,
@@ -126,7 +131,7 @@ use std::{
         IsTerminal,
         Read as _,
     },
-    path::PathBuf,
+    path::Path,
     process::ExitCode,
     sync::Arc,
 };
@@ -348,7 +353,7 @@ impl CliCommand for StaffArgs {
                     .clone()
                     .unwrap_or_else(|| home.co().to_string_lossy().into_owned());
                 let read =
-                    card.text(&desk, &co, || MainHead::of(company.env(), &main).pin())?;
+                    card.text(&desk, &co, |role| company.role_card(&main, role))?;
                 // Standard output may be closed: a SessionStart hook's reader can be gone.
                 ctx.out.write_all(read.text.as_bytes()).ok();
                 if card.hook
@@ -447,6 +452,19 @@ impl CliCommand for StaffArgs {
 }
 
 impl Company<'_> {
+    /// The card of `role` at the head of the main branch of `main`, the company's checkout.
+    fn role_card(&self, main: &Path, role: &str) -> Result<Pinned, Refusal> {
+        let pin = MainHead::of(self.env(), main).pin()?;
+        let commit: Result<Sha, _> = pin.parse();
+        let file = commit
+            .ok()
+            .map(|commit| TaskPin::new(main, &commit).card(role));
+        Ok(Pinned {
+            file: file.filter(|file| file.is_file()),
+            pin,
+        })
+    }
+
     /// The members of `store` and the one this session runs as; refused when it manages nothing: `what` belongs to
     /// the manager.
     fn managing(
@@ -548,6 +566,8 @@ const QUIET: &str = "quiet";
 const REST: &str = "rest";
 /// The list of its open work a member keeps in its folder of [`Home::work`].
 const OPEN_WORK: &str = "open.md";
+/// A longer note is told to the member who keeps it: about 4000 tokens.
+const LONG_NOTE: u64 = 16_000;
 
 /// `co staff quiet`: how this machine's builds go.
 #[derive(Debug, Args)]
@@ -1181,12 +1201,12 @@ impl RunArgs {
             .map_err(|e| refused(&e))?;
         let adapter = vendor.adapter(install).map_err(|e| refused(&e))?;
         let main = company.main_checkout()?;
-        let pin = MainHead::of(company.env(), &main).pin()?;
+        let pinned = company.role_card(&main, &member.role)?;
         let co = home.co().display().to_string();
         let text = row.card(
             Card::of(member, &build)
                 .map_err(|e| refused(&e))?
-                .text(&pin, &co, true),
+                .text(&pinned, &co, true),
         );
         let skills = home.claude_skills();
         let mail = DaemonMail(company.daemon()?);
@@ -1481,13 +1501,13 @@ impl Stands for Company<'_> {
 
 impl CardArgs {
     /// The text the session reads: what keeps it from its work first, then a standing member's card at main's head
-    /// (`pin`), or a manager's card, whole without `--hook` and within one hook's output with it; any other session is
-    /// refused without `--hook`.
+    /// (`pinned`, by its role), or a manager's card, whole without `--hook` and within one hook's output with it; any
+    /// other session is refused without `--hook`.
     pub fn text(
         &self,
         desk: &Desk<'_>,
         co: &str,
-        pin: impl FnOnce() -> Result<String, Refusal>,
+        pinned: impl FnOnce(&str) -> Result<Pinned, Refusal>,
     ) -> Result<CardText, Refusal> {
         let roster = Roster::of(&**desk.store)?;
         // The roster names a standing member's own session; any other is looked up in every task's log.
@@ -1513,7 +1533,7 @@ impl CardArgs {
         };
         match member {
             Some(member) => {
-                let pin = pin()?;
+                let pinned = pinned(&member.role)?;
                 if desk.waking(&member.session) {
                     text.push_str(BESIDE);
                 }
@@ -1524,20 +1544,22 @@ impl CardArgs {
                     ));
                 }
                 let card = Card::of(member, desk.build)?;
-                text.push_str(&card.text(&pin, co, desk.in_wake));
+                text.push_str(&card.text(&pinned, co, desk.in_wake));
                 if desk.start == Start::Compacted {
                     text.push_str(&card.compacted());
                 }
                 if let Some(note) = desk.note(&member.name) {
                     text.push_str(&format!(
-                        "\n\nThis conversation is empty. Your last one left you a note: read `{}` first, with the Read tool.\n",
-                        note.display()
+                        "\n\nThis conversation is empty. Your last one left you a note: read `{}` first, with the Read tool.{}\n",
+                        note.0.display(),
+                        note.too_long()
                     ));
                 }
                 if let Some(open) = desk.open_work(&member.name) {
                     text.push_str(&format!(
-                        "\n\nYour own list of open work: read `{}` next, before anything new.\n",
-                        open.display()
+                        "\n\nYour own list of open work: read `{}` next, before anything new.{}\n",
+                        open.0.display(),
+                        open.too_long()
                     ));
                 }
                 let mut room = self.room();
@@ -1591,6 +1613,25 @@ impl CardArgs {
     }
 }
 
+/// A note that a member keeps for itself.
+trait Kept {
+    /// What its member reads beside its name where it is long, with a space before it; else nothing.
+    fn too_long(&self) -> String;
+}
+
+impl Kept for HandOver {
+    fn too_long(&self) -> String {
+        match fs::metadata(&self.0) {
+            Ok(note) if note.len() > LONG_NOTE => format!(
+                " It holds {} KB, and each start reads it again: cut it to {} KB at once, to what still holds.",
+                note.len() / 1000,
+                LONG_NOTE / 1000
+            ),
+            _ => String::new(),
+        }
+    }
+}
+
 impl Desk<'_> {
     /// What keeps the session from its work, as the line it reads first: the owner's hold, else a person's stop of it;
     /// while that cannot be told, a line saying so.
@@ -1606,20 +1647,25 @@ impl Desk<'_> {
     }
 
     /// The note `member` wrote in its last conversation for this one, which began empty; none for any other start.
-    fn note(&self, member: &str) -> Option<PathBuf> {
+    fn note(&self, member: &str) -> Option<HandOver> {
         let Start::Empty(since) = self.start else {
             return None;
         };
         let note = HandOver::of(&self.home.work(), member);
-        note.written_since(since).then_some(note.0)
+        note.written_since(since).then_some(note)
     }
 
-    /// The list of open work that `member` keeps in its work folder; none when it keeps none, or an empty one.
-    fn open_work(&self, member: &str) -> Option<PathBuf> {
-        let list = self.home.work().join(member).join(OPEN_WORK);
-        fs::metadata(&list)
-            .is_ok_and(|list| list.is_file() && list.len() > 0)
-            .then_some(list)
+    /// The list of open work that `member` keeps in its work folder, or its note for a next conversation where that is
+    /// newer; none when it keeps no list, an empty one, or that note is what it reads already.
+    fn open_work(&self, member: &str) -> Option<HandOver> {
+        let work = self.home.work();
+        let list = HandOver(work.join(member).join(OPEN_WORK));
+        let listed = list.written()?;
+        let note = HandOver::of(&work, member);
+        if note.written().is_none_or(|noted| noted <= listed) {
+            return Some(list);
+        }
+        self.note(member).is_none().then_some(note)
     }
 
     /// Whether a watcher's wake of `member` runs now; never inside a wake, whose own claude is no wake.
