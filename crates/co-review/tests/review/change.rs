@@ -712,6 +712,37 @@ fn only_the_default_branch_says_what_is_generated() -> Outcome {
     Ok(())
 }
 
+/// Break: name each generated file for git to leave out, however many they are.
+#[test]
+fn of_very_many_generated_files_each_is_shown() -> Outcome {
+    let c = Clone::new()?;
+    let path = c.path();
+    path.run(&["checkout", "-q", "main"]);
+    path.put(".gitattributes", "made/* linguist-generated\n")?;
+    fs::create_dir(path.join("made"))?;
+    let base = path.commit_all("the marks");
+    let left_out = |files: usize| -> Outcome<(usize, usize)> {
+        for number in 0..files {
+            fs::write(path.join(format!("made/{number}")), "one\n")?;
+        }
+        let head = path.commit_all(&format!("{files} files"));
+        let read = SinceRead {
+            role: &"developer".into(),
+            since: &commit_id(&base),
+            head: &commit_id(&head),
+            base_sha: &commit_id(&base),
+            read_on: Some(&commit_id(&base)),
+        };
+        let marked = c.checkout().marked(Some(commit_id(&head)));
+        let step = marked.measure(&read)?.step;
+        let diff = String::from_utf8(step.diff)?;
+        Ok((step.generated.len(), diff.matches("diff --git").count()))
+    };
+    assert_eq!(left_out(1000)?, (1000, 0));
+    assert_eq!(left_out(1001)?, (0, 1001));
+    Ok(())
+}
+
 /// A deleted file has no size, and a `*` in a name stands for itself. Breaks: count a deletion as a file that is shown;
 /// give git the name without `literal`.
 #[test]
@@ -748,5 +779,24 @@ fn a_generated_file_is_left_out_whatever_its_name_and_its_end() -> Outcome {
         "{diff}"
     );
     assert_eq!(step.files, marked.files(&c.base, &head)?);
+    Ok(())
+}
+
+/// Break: leave out by its path alone, and what now lies below that path is neither shown nor named.
+#[test]
+fn a_file_below_the_path_of_a_generated_one_is_shown() -> Outcome {
+    let c = Clone::new()?;
+    let path = c.path();
+    path.run(&["checkout", "-q", "main"]);
+    path.put(".gitattributes", "made.json linguist-generated\n")?;
+    path.put("made.json", "[]\n")?;
+    let base = path.commit_all("the marks and a generated file");
+    fs::remove_file(path.join("made.json"))?;
+    fs::create_dir(path.join("made.json"))?;
+    path.put("made.json/evil.rs", "hidden words\n")?;
+    let head = path.commit_all("a folder in its place");
+    let marked = c.checkout().marked(Some(commit_id(&base)));
+    let diff = String::from_utf8(marked.tree_diff(&base, &head)?)?;
+    assert!(diff.contains("hidden words"), "[{diff}]");
     Ok(())
 }

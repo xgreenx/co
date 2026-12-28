@@ -2,7 +2,10 @@
 //! left its base, and the tree diff `co pr diff` prints and whose size caps a since-read.
 
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeSet,
+        HashSet,
+    },
     fmt,
     fs,
     io,
@@ -680,7 +683,7 @@ impl Checkout {
     }
 
     /// The files between `revs` that the `.gitattributes` of `marks` call generated. A path that is no UTF-8 is none, nor
-    /// is a submodule, which has no size.
+    /// is a submodule, which has no size, nor one that is a folder on the other side: git would leave out what lies below too.
     fn generated(
         &self,
         marks: &Sha,
@@ -698,10 +701,17 @@ impl Checkout {
         let listed = self.plain(&listed, Vec::new())?;
         // Each file is two words: `:<mode> <mode> <blob> <blob> <status>` and its path.
         let words: Vec<&[u8]> = listed.split(|byte| *byte == 0).collect();
-        let changed: Vec<(&str, &str)> = words
-            .as_chunks::<2>()
-            .0
+        let words = words.as_chunks::<2>().0;
+        let folders: HashSet<&[u8]> = words
             .iter()
+            .flat_map(|[_, path]| {
+                let ends = path.iter().enumerate().filter(|(_, byte)| **byte == b'/');
+                ends.map(|(end, _)| &path[..end])
+            })
+            .collect();
+        let changed: Vec<(&str, &str)> = words
+            .iter()
+            .filter(|[_, path]| !folders.contains(path))
             .filter_map(|[change, path]| {
                 let blob = str::from_utf8(change).ok()?.split(' ').nth(3)?;
                 Some((str::from_utf8(path).ok()?, blob))
