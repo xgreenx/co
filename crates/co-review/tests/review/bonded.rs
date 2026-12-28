@@ -419,7 +419,7 @@ fn a_side_that_nobody_compared_keeps_the_approval() -> Outcome {
     case.push(HEAD, &["fn main() {}"]);
     case.opened("c")?;
     case.desk = case.desk.approved(URL)?.later();
-    let why = approvers::refused(&case.desk, &case.github, "team-lead")?;
+    let why = case.desk.refuses_approval(&case.github, "team-lead")?;
     assert!(why.contains("its author has yet to compare"), "{why}");
     Ok(())
 }

@@ -729,7 +729,7 @@ fn an_answer_that_is_due_keeps_the_approval() -> Outcome {
     case.github = approvers::unapproved()?;
     case.push(HEAD, ONE);
     case.desk = case.desk.approved(URL)?;
-    let why = approvers::refused(&case.desk, &case.github, "team-lead")?;
+    let why = case.desk.refuses_approval(&case.github, "team-lead")?;
     assert!(why.contains("wait for the author's answers"), "{why}");
     Ok(())
 }

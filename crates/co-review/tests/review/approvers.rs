@@ -39,10 +39,16 @@ pub(crate) fn unapproved() -> Outcome<FakeGitHub> {
     })
 }
 
-/// Why `key` may not approve PR 9; empty where they may.
-pub(crate) fn refused(desk: &Desk, github: &FakeGitHub, key: &str) -> Outcome<String> {
-    let may = desk.co(key).may_approve(github, &URL.parse()?);
-    Ok(may.err().map(|why| why.to_string()).unwrap_or_default())
+impl Desk {
+    /// Why `key` may not approve PR 9; empty where they may.
+    pub(crate) fn refuses_approval(
+        &self,
+        github: &FakeGitHub,
+        key: &str,
+    ) -> Outcome<String> {
+        let may = self.co(key).may_approve(github, &URL.parse()?);
+        Ok(may.err().map(|why| why.to_string()).unwrap_or_default())
+    }
 }
 
 /// Breaks: let every member through; count the author's own approve; or count a reviewer whose last word asks for changes.
@@ -52,14 +58,14 @@ fn a_lead_and_the_reviewers_who_approved_it_approve_a_pull_request() -> Outcome 
     desk.write_as("developer", approve(URL, "developer", &[]))?;
     let github = unapproved()?;
     for key in ["manager", "team-lead", "peer"] {
-        assert_eq!(refused(&desk, &github, key)?, "", "{key}");
+        assert_eq!(desk.refuses_approval(&github, key)?, "", "{key}");
     }
     for key in ["developer", "architect", "stranger"] {
-        let why = refused(&desk, &github, key)?;
+        let why = desk.refuses_approval(&github, key)?;
         assert!(why.contains("this session is neither"), "{key}: {why}");
     }
     desk.write_as("peer", verdict_of("developer", Decision::Changes))?;
-    let why = refused(&desk, &github, "peer")?;
+    let why = desk.refuses_approval(&github, "peer")?;
     assert!(why.contains("this session is neither"), "{why}");
     Ok(())
 }
@@ -74,7 +80,7 @@ fn nobody_approves_ahead_of_a_review_that_is_missing() -> Outcome {
     )?;
     let github = unapproved()?;
     for key in ["peer", "team-lead", "manager"] {
-        let why = refused(&desk, &github, key)?;
+        let why = desk.refuses_approval(&github, key)?;
         assert!(
             why.contains("its reviews are not finished") && why.contains("by team-lead"),
             "{key}: {why}"
@@ -91,7 +97,7 @@ fn nobody_approves_ahead_of_a_review_that_is_missing() -> Outcome {
 fn a_veto_a_hold_a_draft_and_changes_keep_the_approval() -> Outcome {
     let reviewed = || Desk::open()?.approved(URL);
     let says = |desk: &Desk, github: &FakeGitHub, says: &str| -> Outcome {
-        let why = refused(desk, github, "team-lead")?;
+        let why = desk.refuses_approval(github, "team-lead")?;
         assert!(why.contains(says), "{says}: {why}");
         Ok(())
     };
