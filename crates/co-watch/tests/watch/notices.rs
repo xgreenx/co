@@ -3937,6 +3937,31 @@ fn passed_ci_is_told_to_an_author_with_something_to_do() {
     }
 }
 
+/// Break: name the first lead whoever wrote the request, and a lead is told to send the merge line to itself.
+#[test]
+fn the_merge_line_of_a_lead_s_own_request_goes_to_the_next_lead() {
+    let watched = Watched::with(passed_ci(false), false, |folder, task| {
+        let vice = Assigned {
+            role: "team-lead".to_owned(),
+            member: "local_vice-lead".to_owned(),
+            name: "dry-vice-lead".to_owned(),
+            repo: None,
+            reviews: String::new(),
+        };
+        folder
+            .append(&task.id, &session("local_manager"), vice.into(), None)
+            .expect("a second lead");
+        folder.link_as(LEAD.0, &task.id, URL);
+        for by in [PEER, ("local_vice-lead", "team-lead")] {
+            folder.decided(&task.id, by, Decision::Approve);
+        }
+    });
+    watched.event(Kind::CheckSuite, Some(9));
+    let (_, text, wake) = watched.completed();
+    let text = text.replace("send dry-team-lead", "send dry-vice-lead");
+    assert_eq!(watched.next(), (LEAD.0.to_owned(), text, wake));
+}
+
 /// A request that a person outside the company opened is theirs to merge, and a bot's is ours. Breaks: name the merge
 /// line of a request whose author merges it; or take a bot for such an author.
 #[test]
