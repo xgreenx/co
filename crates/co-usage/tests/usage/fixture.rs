@@ -20,6 +20,7 @@ use std::{
 use co_core::{
     At,
     Build,
+    Live,
     Pid,
     Presence,
     SessionRecord,
@@ -45,6 +46,7 @@ use co_usage::{
     JobSpend,
     Jobs,
     Places,
+    Prices,
     Reviewed,
     Tally,
     Tokens,
@@ -52,6 +54,7 @@ use co_usage::{
     document::TaskSpend,
     lines::Reader,
     log::Log as Read,
+    prices::FILE,
     refs::Words,
 };
 use indexmap::IndexMap;
@@ -484,6 +487,8 @@ pub(crate) struct Company {
     root: TempDir,
     /// The verdicts its members gave.
     given: Arc<Given>,
+    /// What its tallies count tokens at.
+    pub(crate) prices: Live<Prices>,
 }
 
 /// Verdicts as the store tells them.
@@ -502,6 +507,7 @@ impl Company {
         let company = Company {
             root,
             given: Arc::default(),
+            prices: Live::default(),
         };
         fs::create_dir_all(company.places().sessions.0).unwrap_or_else(|e| panic!("{e}"));
         company
@@ -551,9 +557,18 @@ impl Company {
             .unwrap_or_else(|e| panic!("{e}"));
     }
 
+    /// Writes `text` as the build's file of prices and has the tallies go by it.
+    pub(crate) fn reprice(&self, text: &str) {
+        let build = self.places().build;
+        fs::create_dir_all(build.path()).unwrap_or_else(|e| panic!("{e}"));
+        fs::write(build.path().join(FILE), text).unwrap_or_else(|e| panic!("{e}"));
+        self.prices
+            .take(Prices::of(&build).unwrap_or_else(|e| panic!("{e}")));
+    }
+
     /// A tally reading whole logs, from what earlier tallies kept.
     pub(crate) fn tally(&self) -> Tally {
-        Tally::new(self.places(), self.verdicts())
+        Tally::new(self.places(), self.verdicts(), self.prices.clone())
     }
 
     /// A new tally's answer to `ask` now, once its first pass ended: as a restarted daemon answers.
@@ -832,7 +847,13 @@ pub(crate) trait Reading {
 impl Reading for Read {
     fn read_piece(&mut self, path: &Path, piece: u64) {
         let size = fs::metadata(path).map_or(0, |meta| meta.len());
-        let grown = self.cursor.grow(path, size, piece, &mut Reader::default());
+        let grown = self.cursor.grow(
+            path,
+            size,
+            piece,
+            &Prices::default(),
+            &mut Reader::default(),
+        );
         self.cursor = grown.cursor;
         self.add(&grown.entries, &mut Words::default());
     }

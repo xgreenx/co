@@ -253,7 +253,11 @@ impl<'d> Common<'d> {
             &daemon.home.state_dir(&daemon.id),
             &daemon.home.members_dir(&daemon.id),
         );
-        let tally = Tally::new(places, Arc::clone(daemon.store.reading()) as Arc<_>);
+        let tally = Tally::new(
+            places,
+            Arc::clone(daemon.store.reading()) as Arc<_>,
+            daemon.parts.prices.clone(),
+        );
         let underway = Arc::new(Underway::of(Arc::clone(&room)));
         let (runs, runs_heard) =
             RunNews::of(daemon.parts.deploys.clone(), Arc::clone(&underway));

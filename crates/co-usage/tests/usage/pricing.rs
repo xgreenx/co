@@ -1,15 +1,20 @@
 //! Each request's tokens at its model's list price, and the tasks and PRs a text names.
 
-use std::collections::BTreeSet;
-
-use co_usage::{
-    Tokens,
-    refs::refs,
-    tokens::{
-        ClaudeUsage,
-        PriceList,
-    },
+use std::{
+    collections::BTreeSet,
+    fs,
 };
+
+use co_core::Build;
+use co_usage::{
+    Prices,
+    Tokens,
+    prices::FILE,
+    refs::refs,
+    tokens::ClaudeUsage,
+};
+
+use tempfile::TempDir;
 
 use crate::fixture::{
     CacheCreation,
@@ -27,7 +32,7 @@ impl Usage {
         let text = serde_json::to_string(self).unwrap_or_else(|e| panic!("{e}"));
         serde_json::from_str::<ClaudeUsage>(&text)
             .unwrap_or_else(|e| panic!("{e}"))
-            .tokens(model)
+            .tokens(&Prices::default(), model)
     }
 }
 
@@ -60,7 +65,7 @@ fn a_long_prompt_is_priced_at_the_models_second_card_whole() {
     };
     near(million.priced("claude-sonnet-5").usd, 2.00);
 
-    let printed = PriceList.to_string();
+    let printed = Prices::default().to_string();
     let haiku = printed
         .lines()
         .filter(|line| line.starts_with("claude-haiku-5-5"))
@@ -91,7 +96,7 @@ fn fable_5_2_and_astra_are_priced_at_their_list_cards() {
     // 8 input + 0.40 cached input + 40 output.
     near(
         Tokens::counted(1_000_000, 0, 1_000_000, 1_000_000)
-            .priced("gpt-6.3-astra", 0)
+            .priced(&Prices::default(), "gpt-6.3-astra", 0)
             .usd,
         48.40,
     );
@@ -135,17 +140,103 @@ fn cache_writes_are_priced_by_their_lifetime() {
 #[test]
 fn a_model_without_a_card_costs_nothing_and_is_named() {
     let few = Tokens::counted(5, 0, 0, 0);
-    let unknown = few.clone().priced("claude-unknown", 0);
+    let unknown = few.clone().priced(&Prices::default(), "claude-unknown", 0);
     assert_eq!(
         (unknown.usd, unknown.unpriced),
         (0.0, BTreeSet::from(["claude-unknown".to_owned()]))
     );
-    assert!(few.priced(MODEL, 0).unpriced.is_empty());
+    assert!(few.priced(&Prices::default(), MODEL, 0).unpriced.is_empty());
     // The records Claude Code writes itself name a model of their own and carry no tokens.
     assert_eq!(
-        Tokens::default().priced("<synthetic>", 0),
+        Tokens::default().priced(&Prices::default(), "<synthetic>", 0),
         Tokens::default()
     );
+}
+
+/// Prices of a company that writes `text`, or why it is refused.
+fn own(text: &str) -> Result<Prices, String> {
+    let folder = TempDir::new().unwrap_or_else(|e| panic!("{e}"));
+    fs::write(folder.path().join(FILE), text).unwrap_or_else(|e| panic!("{e}"));
+    Prices::of(&Build::at(folder.path())).map_err(|e| e.to_string())
+}
+
+const OWN_PAGE: &str =
+    "[page.own]\nurl = \"https://example.com/models\"\nread = \"2026-01-31\"\n";
+
+/// Breaks: leave the company's rows out; lay a row over the shipped one, so that the second card stays; or look a name
+/// up with its window.
+#[test]
+fn a_company_s_row_takes_the_place_of_the_list_price_and_leaves_the_others() {
+    let row = |model: &str, input: f64| {
+        format!(
+            "[model.\"{model}\"]\npage = \"own\"\n\
+             card = {{ input = {input:?}, write_5m = 0.0, write_1h = 0.0, read = 0.0, output = 0.0 }}\n"
+        )
+    };
+    let rows = [
+        OWN_PAGE.to_owned(),
+        row("claude-haiku-5-5", 3.0),
+        row("Acme/coder:7b@fast", 7.0),
+        row("acme-free", 0.0),
+    ];
+    let prices = own(&rows.concat()).unwrap_or_else(|e| panic!("{e}"));
+
+    let million = |prices: &Prices, model: &str| {
+        let priced = Tokens::counted(1_000_000, 0, 0, 0).priced(prices, model, 0);
+        (priced.usd, priced.unpriced.is_empty())
+    };
+    assert_eq!(million(&prices, "claude-haiku-5-5"), (3.0, true));
+    assert_eq!(million(&prices, "Acme/coder:7b@fast"), (7.0, true));
+    assert_eq!(
+        million(&prices, "acme-free"),
+        (0.0, true),
+        "zero is a price"
+    );
+    assert_eq!(million(&prices, MODEL), (4.0, true));
+    assert_eq!(million(&prices, &format!("{MODEL}[1m]")), (4.0, true));
+    let printed = prices.to_string();
+    assert!(
+        printed.contains("2026-01-31  https://example.com/models"),
+        "{printed}"
+    );
+
+    let none = TempDir::new().unwrap_or_else(|e| panic!("{e}"));
+    let shipped = Prices::of(&Build::at(none.path())).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(shipped, Prices::default());
+}
+
+/// Breaks: take a row without its page, a price below zero, one that is no number, or a key that says nothing.
+#[test]
+fn a_price_that_nobody_can_ask_is_refused_with_its_model_and_key() {
+    let card = |output: &str| {
+        format!(
+            "{{ input = 1.0, write_5m = 1.0, write_1h = 1.0, read = 1.0, output = {output} }}"
+        )
+    };
+    let model = |page: &str, rest: &str| {
+        format!("{OWN_PAGE}[model.acme]\npage = \"{page}\"\n{rest}\n")
+    };
+    let plain = format!("card = {}", card("1.0"));
+    let long = format!("{plain}\nlong = {{ over = 10, card = {} }}", card("-2.0"));
+    for (text, why) in [
+        (model("other", &plain), "[page.other]"),
+        (
+            model("own", &format!("card = {}", card("-1.0"))),
+            "`output` of \"acme\" is -1",
+        ),
+        (
+            model("own", &format!("card = {}", card("nan"))),
+            "`output` of \"acme\" is NaN",
+        ),
+        (model("own", &long), "`output` of \"acme\" is -2"),
+        (
+            model("own", &format!("{plain}\nlnog = 1")),
+            "unknown field `lnog`",
+        ),
+    ] {
+        let refused = own(&text).err().unwrap_or_default();
+        assert!(refused.contains(why), "{why}: {refused}");
+    }
 }
 
 #[test]

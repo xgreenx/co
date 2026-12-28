@@ -1,0 +1,12 @@
+# What a model's tokens cost, in US dollars for a million of them. The usual models have their vendors' list prices without a line
+# here: `co usage --prices` prints what counts. A page or a model written here takes the whole place of the one of its name.
+# A changed price counts for the past too: every log is counted again. A model without a price counts its tokens, and each sum
+# names it. A model that the company runs itself may cost 0.
+
+[page.own]
+url = "https://example.com/models"
+read = "2026-01-31"
+
+[model."acme-small"]
+page = "own"
+card = { input = 0.0, write_5m = 0.0, write_1h = 0.0, read = 0.0, output = 0.0 }

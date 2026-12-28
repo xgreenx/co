@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use co_usage::{
+    Prices,
     READS,
     lines::Reader,
     log::{
@@ -11,7 +12,6 @@ use co_usage::{
         Kind,
         PIECE,
     },
-    tokens::PriceList,
 };
 use serde::{
     Deserialize,
@@ -31,7 +31,13 @@ impl Reads {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/usage/data")
             .join(log);
-        let grown = Cursor::of(kind).grow(&path, u64::MAX, PIECE, &mut Reader::default());
+        let grown = Cursor::of(kind).grow(
+            &path,
+            u64::MAX,
+            PIECE,
+            &Prices::default(),
+            &mut Reader::default(),
+        );
         let reads = Reads {
             cursor: grown.cursor,
             entries: grown.entries,
@@ -73,10 +79,15 @@ fn a_log_is_read_to_what_its_name_says() {
 
     assert_eq!(
         (name, read_back.as_slice(), rest.next()),
-        (READS, logs.as_slice(), Some(PriceList.to_string().as_str())),
+        (
+            READS,
+            logs.as_slice(),
+            Some(Prices::default().to_string().as_str())
+        ),
         "daemons hold reads this build would not make: first give READS a new name, then data/kept-reads.txt is\n\
-         {READS}\n{}\n{PriceList}",
-        logs.join("\n")
+         {READS}\n{}\n{}",
+        logs.join("\n"),
+        Prices::default()
     );
 }
 

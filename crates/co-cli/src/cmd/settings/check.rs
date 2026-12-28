@@ -54,7 +54,7 @@ use co_ledger::Guide;
 use co_roles::roles::Templates;
 use co_run::Lanes;
 use co_store::hooks::HookFolder;
-use co_usage::tokens::PriceList;
+use co_usage::Prices;
 use co_watch::unreleased::Unreleased;
 use co_web::{
     WebPage,
@@ -426,13 +426,15 @@ impl Found {
         else {
             return;
         };
+        // A table that does not read is told where the tables are.
+        let prices = Prices::of(build).unwrap_or_default();
         let unknown = company
             .models()
             .into_iter()
-            .filter(|(_, model)| !PriceList::lists(model));
-        // A new model may serve before co knows its price: it is told, and holds no settings back.
+            .filter(|(_, model)| !prices.lists(model));
+        // A new model may serve before its price is known: it is told, and holds no settings back.
         self.told.extend(unknown.map(|(key, model)| {
-            format!("{what}: `{key}` of `models` under `[claude]` is {model}, a model whose price co does not know")
+            format!("{what}: `{key}` of `models` under `[claude]` is {model}, a model whose price co does not know: write it into build/prices.toml")
         }));
         // Settings that do not load are told where the lines are asked.
         if let Ok(config) = Config::load(build) {

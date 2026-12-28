@@ -48,7 +48,10 @@ use std::{
         },
     },
     thread,
-    time::Duration,
+    time::{
+        Duration,
+        Instant,
+    },
 };
 
 use co_cli::{
@@ -192,6 +195,7 @@ use co_store::{
 };
 use co_usage::{
     Document,
+    UsageRoute,
     document::{
         Ask,
         Live,
@@ -2638,6 +2642,70 @@ fn a_daemon_takes_new_settings_and_goes_on_by_them_where_the_next_do_not_read()
     fs::write(&page, quiet)?;
     assert_eq!(take()?, Took::NeedsStart, "what follows the file is built");
     assert_eq!(serving.child.try_wait()?, None, "the same process");
+    serving.crash();
+    Ok(())
+}
+
+/// Through a real daemon: a price written while it runs counts for what its members used before. Break: leave
+/// `Prices` out of the parts that hear of a change, and the daemon counts at the prices of its start.
+#[test]
+fn a_running_daemon_counts_every_token_at_the_price_that_the_company_writes()
+-> Result<(), Box<dyn Error>> {
+    if let (Some(build), Some(home), Some(tasks)) = (
+        env::var_os(SERVE_BUILD),
+        env::var_os(SERVE_HOME),
+        env::var_os(SERVE_TASKS),
+    ) {
+        Daemon::at(&Build::at(build), Home::at(home), Some(tasks.into()))?.serve_here();
+        return Ok(());
+    }
+    let lab = Lab::open();
+    let build = lab.main_with(|_| Ok(()))?;
+    let project = Home::at(lab.home.path())
+        .claude_projects()
+        .join("-home-ada");
+    fs::create_dir_all(&project)?;
+    fs::write(
+        project.join("c1.jsonl"),
+        r#"{"type":"user","timestamp":"2026-01-01T12:00:00Z","message":{"role":"user","content":"go"}}
+{"type":"assistant","timestamp":"2026-01-01T12:00:01Z","requestId":"r1","message":{"id":"m1","role":"assistant","model":"claude-opus-5-6","content":[],"usage":{"input_tokens":1000000}}}
+"#,
+    )?;
+    let serving = lab.serving_build(
+        "daemon::a_running_daemon_counts_every_token_at_the_price_that_the_company_writes",
+        &build,
+    );
+    let socket = Socket::at(lab.socket)?;
+    // Nothing tells that the tally read its logs, so it is asked until then.
+    let counts = |dollars: f64| -> Result<(), Box<dyn Error>> {
+        let began = Instant::now();
+        loop {
+            let ask_all = Ask {
+                tasks: Vec::new(),
+                staff: None,
+                since: None,
+            };
+            let days = ask::<UsageRoute>(&socket, &ask_all, DEADLINE)?.days;
+            if days.values().sum::<f64>() == dollars {
+                return Ok(());
+            }
+            if began.elapsed() > DEADLINE {
+                return Err(format!("{days:?}, not {dollars}").into());
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    };
+
+    counts(4.0)?;
+    fs::write(
+        build.join("prices.toml"),
+        "[page.own]\nurl = \"https://example.com\"\nread = \"2026-01-31\"\n\
+         [model.\"claude-opus-5-6\"]\npage = \"own\"\n\
+         card = { input = 9.0, write_5m = 0.0, write_1h = 0.0, read = 0.0, output = 0.0 }\n",
+    )?;
+    let took = ask::<TakeSettingsRoute>(&socket, &(), DEADLINE)?;
+    assert_eq!(took, Took::These(vec!["prices.toml".to_owned()]));
+    counts(9.0)?;
     serving.crash();
     Ok(())
 }
