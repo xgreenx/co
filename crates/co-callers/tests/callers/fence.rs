@@ -1176,7 +1176,8 @@ fn contracts_of_others_are_read_in_time() -> Outcome {
     Ok(())
 }
 
-/// Breaks: keep the real compiler of TypeScript from what it needs of the system.
+/// Breaks: keep the real compiler of TypeScript, as the lock file of our script installs it, from what it needs of the
+/// system; or let our script ask for a version that the lock file does not name.
 #[test]
 fn the_real_compiler_of_scripts_reads_in_the_fence() -> Outcome {
     let (code, kept, place) = (
@@ -1187,10 +1188,13 @@ fn the_real_compiler_of_scripts_reads_in_the_fence() -> Outcome {
     let node = Command::new("/usr/bin/which").arg("node").output()?.stdout;
     let node = Path::new(str::from_utf8(&node)?.trim()).canonicalize()?;
     symlink(node, place.path().join("node"))?;
+    let script = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/script"));
+    for file in ["package.json", "package-lock.json"] {
+        fs::copy(script.join(file), place.path().join(file))?;
+    }
     let installed = Command::new("npm")
-        .args(["install", "--ignore-scripts", "--prefix"])
-        .arg(place.path())
-        .arg("typescript@7.1.2")
+        .args(["ci", "--ignore-scripts", "--no-audit", "--no-fund"])
+        .current_dir(place.path())
         .status()?;
     assert!(installed.success());
     code.path().init("main");
