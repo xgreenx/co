@@ -2,19 +2,23 @@
 
 use std::iter;
 
-use regex::Regex;
 use serde::Deserialize;
+
+use crate::cmd::hook::triggers::sought::{
+    Sought,
+    SoughtError,
+};
 
 /// What a trigger looks for in one text: a regular expression, others the text must hold too, and those it must not.
 #[derive(Debug, Deserialize)]
 #[serde(try_from = "Written")]
 pub struct Pattern {
     /// The one found.
-    find: Regex,
+    find: Sought,
     /// Those the same text holds too.
-    also: Vec<Regex>,
+    also: Vec<Sought>,
     /// Those the same text holds none of.
-    unless: Vec<Regex>,
+    unless: Vec<Sought>,
 }
 
 impl Pattern {
@@ -23,15 +27,15 @@ impl Pattern {
         find: &str,
         also: &[String],
         unless: &[String],
-    ) -> Result<Pattern, regex::Error> {
+    ) -> Result<Pattern, SoughtError> {
         let all = |texts: &[String]| {
             texts
                 .iter()
-                .map(|text| Regex::new(text))
+                .map(|text| Sought::of(text))
                 .collect::<Result<_, _>>()
         };
         Ok(Pattern {
-            find: Regex::new(find)?,
+            find: Sought::of(find)?,
             also: all(also)?,
             unless: all(unless)?,
         })
@@ -41,8 +45,8 @@ impl Pattern {
     pub(crate) fn is_in(&self, text: &str) -> bool {
         iter::once(&self.find)
             .chain(&self.also)
-            .all(|held| held.is_match(text))
-            && !self.unless.iter().any(|barred| barred.is_match(text))
+            .all(|held| held.is_in(text))
+            && !self.unless.iter().any(|barred| barred.is_in(text))
     }
 }
 
@@ -71,9 +75,9 @@ struct Narrowed {
 }
 
 impl TryFrom<Written> for Pattern {
-    type Error = regex::Error;
+    type Error = SoughtError;
 
-    fn try_from(written: Written) -> Result<Pattern, regex::Error> {
+    fn try_from(written: Written) -> Result<Pattern, SoughtError> {
         match written {
             Written::Plain(find) => Pattern::new(&find, &[], &[]),
             Written::Narrowed(Narrowed { find, also, unless }) => {

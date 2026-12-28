@@ -83,6 +83,7 @@ mod number;
 mod pattern;
 mod rule;
 mod sleep;
+mod sought;
 mod told;
 mod transcript;
 mod trigger;

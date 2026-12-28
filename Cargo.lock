@@ -490,6 +490,7 @@ dependencies = [
  "jiff 0.2.46",
  "nix",
  "regex",
+ "regex-syntax",
  "rustix",
  "serde",
  "serde_json",
