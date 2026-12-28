@@ -2,7 +2,6 @@
 //! piece meanwhile, and hears once a place is free, whoever waited longest first, but for one that a team lead puts first.
 //! As soon as two that share no file wait, they go together into one request, which gets the place.
 
-use co_store::task::Of;
 use std::{
     collections::BTreeSet,
     mem,
@@ -36,7 +35,10 @@ use co_messages::messages::{
 };
 use co_store::{
     order::Subtask,
-    task::Task,
+    task::{
+        Of,
+        Task,
+    },
 };
 use jiff::{
     SignedDuration,
