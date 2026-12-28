@@ -561,6 +561,7 @@ fn a_member_at_work_takes_every_row_of_its_feature() -> Outcome {
                 alone: Some("the test's".to_owned()),
                 ..TakeSaid::default()
             },
+            ..Wanted::default()
         };
         desk.co(name)
             .take(desk.id(), wanted)

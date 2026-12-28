@@ -192,16 +192,37 @@ impl World {
 
 /// Break: call it a fault that code in no language of the index has none.
 #[test]
-fn a_repository_without_rust_is_told_so() -> Outcome {
+fn a_repository_without_code_to_read_is_told_so() -> Outcome {
     let world = World::new()?;
     let shelf = Shelf::of(&world.state()?, &"acme/station".parse()?);
     shelf.keep_main(&MainBranch::At(world.base.parse()?))?;
     shelf.keep_none(&world.base.parse()?, None, NoIndex::Never(Why::NoCode))?;
     let told = world.co(&["of"])?;
     assert_eq!(
-        told.stderr, "co: co callers: this repository holds no Rust code\n",
+        told.stderr,
+        "co: co callers: this repository holds no code that can be read here\n",
         "{told}"
     );
+    Ok(())
+}
+
+/// Break: end as at a commit that never gives an index, which the daemon would keep: once the programs are installed, a later
+/// try gives one.
+#[test]
+fn scripts_wait_for_the_programs_that_read_them() -> Outcome {
+    let world = World::new()?;
+    let clone = world.folder.path().join("station");
+    fs::write(clone.join("package.json"), "{}")?;
+    fs::write(clone.join("page.js"), "export const one = 1\n")?;
+    let commit = clone.commit_all("a page");
+    fs::create_dir(world.folder.path().join("build"))?;
+    let made = world.co(&["make", "../build", &commit, "../index.json"])?;
+    assert_eq!(made.code, Some(75), "{made}");
+    assert!(
+        made.stdout.contains("co-typescript/node is not there"),
+        "{made}"
+    );
+    assert!(!world.folder.path().join("index.json").exists());
     Ok(())
 }
 
