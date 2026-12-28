@@ -85,7 +85,12 @@ impl Place {
     pub(crate) fn holds(self, other: Place) -> bool {
         self.source == other.source
             && self.start <= other.start
-            && other.start + other.length <= self.start + self.length
+            && other.end() <= self.end()
+    }
+
+    /// The first byte behind it.
+    pub(crate) fn end(self) -> usize {
+        self.start + self.length
     }
 }
 
@@ -132,6 +137,16 @@ pub(crate) enum Declared {
     StructDefinition(Struct),
     #[serde(other)]
     Other,
+}
+
+impl Declared {
+    /// The function it is; none for a modifier.
+    pub(crate) fn function(&self) -> Option<&Function> {
+        match self {
+            Declared::FunctionDefinition(function) => Some(function),
+            _ => None,
+        }
+    }
 }
 
 /// A contract, an interface or a library.
@@ -281,6 +296,7 @@ pub(crate) enum Changes {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Invocation {
+    pub(crate) src: Place,
     pub(crate) modifier_name: Path,
     #[serde(default)]
     pub(crate) arguments: Option<Vec<Expression>>,

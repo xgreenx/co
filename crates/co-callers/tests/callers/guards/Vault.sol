@@ -81,3 +81,11 @@ contract Door {
 contract Gate is Door {
     modifier shut() override { if (msg.sender == address(1)) revert(); _; }
 }
+
+contract Ways {
+    uint256 private calls;
+    modifier often() { if (calls++ > 9) revert(); _; }
+    function go(uint256 by) external often {
+        if (by > 7) require(by < 9); else require(by > 3);
+    }
+}

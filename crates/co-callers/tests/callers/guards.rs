@@ -7,10 +7,13 @@ use co_callers::{
     Switched,
 };
 use co_core::System;
+use std::fs;
 
 const VAULT: &str = include_str!("guards/Vault.sol");
 const OWN: &str = include_str!("guards/lib/Own.sol");
 const TREES: &str = include_str!("guards/trees.json");
+const DEEP: &str = include_str!("guards/Deep.sol");
+const DEEP_TREES: &str = include_str!("guards/deep.json");
 /// The lint's name.
 const LINT: &str = "untested-guard";
 
@@ -27,12 +30,19 @@ fn looked(before: &[(&str, &str)]) -> Option<Vec<Switched>> {
 /// The same, where solc printed `trees` of the side before.
 fn looked_from(trees: &str, before: &[(&str, &str)]) -> Option<Vec<Switched>> {
     let clone = Clone::printing(TREES);
+    let beside = clone.folder.path().join("beside");
+    fs::create_dir(&beside).expect("a folder");
+    for (file, text) in [("foundry.toml", ""), ("Dice.sol", "block.prevrandao")] {
+        fs::write(beside.join(file), text).expect("another project");
+    }
     let kept = tempfile::tempdir().expect("a folder");
     let shelf = Shelf::of(kept.path(), &"acme/vaults".parse().expect("a repository"));
     let library = ("lib/Own.sol", OWN);
     let block = [
         ("Dice.sol", "block.prevrandao"),
+        ("src/lib/Roll.sol", "block.prevrandao"),
         ("test/Dice.t.sol", "vm.prevrandao(5);"),
+        ("test/lib/Fork.sol", "vm.rollFork(5);"),
         ("test/Vault.t.sol", "vm.roll(5);"),
         ("lib/Vm.sol", "vm.prevrandao(5);"),
     ];
@@ -54,7 +64,7 @@ fn looked_from(trees: &str, before: &[(&str, &str)]) -> Option<Vec<Switched>> {
     switched.expect("an answer")
 }
 
-/// Breaks: any rule of what a guard is. No guard: a modifier that writes, that ends after the function or that another
+/// Breaks: any rule of what a guard is. No guard: a modifier that writes, in a condition too, that ends after the function or that another
 /// contract overrides; a refusal that has an `else` behind it, or no condition before it; a library's modifier whose
 /// check names what the contract may not know; a check in a function that has to set the pointer it gives back; a call of a
 /// function that may come back, or of which nothing says that it refuses.
@@ -91,6 +101,9 @@ fn each_guard_is_named_with_its_line_and_what_else_refuses_is_not() {
             "72 half: revert()",
             "77 Door.shut: revert()",
             "82 Gate.shut: revert()",
+            "87 Ways.often: revert()",
+            "89 Ways.go: require(by < 9)",
+            "89 Ways.go: require(by > 3)",
         ]
     );
     assert_eq!(finds[0].file, "chain/src/Vault.sol");
@@ -98,8 +111,14 @@ fn each_guard_is_named_with_its_line_and_what_else_refuses_is_not() {
         finds[0].says,
         "with `revert Late(spare)` off in `Vault.open`, every test still passes"
     );
-    assert_eq!(project.sets_block, ["chain/test/Dice.t.sol"]);
-    assert_eq!(project.reads_word, ["chain/Dice.sol"]);
+    assert_eq!(
+        project.sets_block,
+        ["chain/test/Dice.t.sol", "chain/test/lib/Fork.sol"]
+    );
+    assert_eq!(
+        project.reads_word,
+        ["chain/Dice.sol", "chain/src/lib/Roll.sol"]
+    );
     assert_eq!(project.words().len(), named.len());
     assert_eq!(project.finds(LINT, |index| index == 2)[0], finds[2]);
 }
@@ -135,8 +154,8 @@ fn a_guard_that_stood_before_gets_no_switch() {
     assert!(switched(&[("src/Vault.sol", VAULT)]).is_empty());
 }
 
-/// Breaks: compare a guard without its condition, or with the innermost alone, or a modifier by its name; ask about one that is only laid out anew, or
-/// about the others of the same words.
+/// Breaks: compare a guard without its condition, or with the innermost alone, or a modifier by its name or without what it is given; ask
+/// about one that is only laid out anew, or about the others of the same words.
 #[test]
 fn a_guard_whose_condition_changed_is_new() {
     let asked = |stood: &str, stands: &str| {
@@ -165,6 +184,7 @@ fn a_guard_whose_condition_changed_is_new() {
         asked("spare < until", "spare > until"),
         ["Vault.open: revert Late(spare)", "Vault.pay: open"]
     );
+    assert_eq!(asked("open(61)", "open(60)"), ["Vault.pay: open"]);
     assert_eq!(asked("(end ==0 )", "(end == 0)"), [""; 0]);
 }
 
@@ -192,6 +212,14 @@ fn a_guard_that_went_to_the_other_branch_is_new() {
     let finds = projects.iter().flat_map(|one| one.finds(LINT, |_| true));
     let keys: Vec<String> = finds.map(|found| found.key).collect();
     assert_eq!(keys, ["Vault._both: _late(by)", "Vault._both: _zero()"]);
+}
+
+/// Break: ask each call anew whether it comes back: with forty functions of two calls each that has no end.
+#[test]
+fn a_long_chain_of_helpers_is_read() {
+    let clone = Clone::printing(DEEP_TREES);
+    let commit = clone.holding(&[("src/Deep.sol", DEEP)]);
+    clone.read(&commit).expect("an index");
 }
 
 /// Break: take the guards of a file that the side before holds, and that was not read there, for new ones.
