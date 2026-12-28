@@ -17,6 +17,7 @@ mod cases;
 mod change;
 mod commands;
 mod compiled;
+mod dependencies;
 mod doors;
 mod facts;
 mod fence;
@@ -25,7 +26,9 @@ mod graph;
 mod index;
 mod known;
 mod lines;
+mod links;
 mod lints;
+mod loose;
 mod names;
 mod page;
 mod reaches;
@@ -35,6 +38,7 @@ mod script;
 mod shelf;
 mod symbol;
 mod testcode;
+mod tests;
 mod texts;
 mod toolchain;
 mod traces;
@@ -90,6 +94,11 @@ pub use shelf::{
     ShelfError,
     TraceShelf,
     Why,
+};
+pub use tests::{
+    Affected,
+    Picked,
+    Test,
 };
 pub use texts::Files;
 pub use toolchain::{

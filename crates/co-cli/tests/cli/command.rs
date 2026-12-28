@@ -1245,6 +1245,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "wait show 1",
                 "word show W-0001",
                 "callers of",
+                "callers tests",
                 "callers traces",
                 "callers uses",
                 "callers keep /tmp/index.scip 0123456789abcdef0123456789abcdef01234567",

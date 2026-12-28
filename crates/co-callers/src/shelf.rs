@@ -2,6 +2,7 @@
 //! is none.
 
 use crate::{
+    Affected,
     Answer,
     Asked,
     Find,
@@ -12,6 +13,7 @@ use crate::{
     Traces,
     Uses,
     index::MAKER,
+    tests::Tests,
 };
 use co_core::{
     Command,
@@ -79,6 +81,11 @@ const GIT: Duration = Duration::from_secs(10);
 const TRACES: &str = ".json.gz";
 /// The ending of every reading's file, whoever made it.
 const ENDING: &str = ".gz";
+/// The ending of the file of a commit's tests. Its number is that of the rule by which a test's digest is made, and of the
+/// file's form: a change of either raises it, since digests of two rules tell nothing of each other.
+const TESTS: &str = ".tests-1.gz";
+/// How many bytes those of all commits may take together before one goes that none needs.
+const MOST_OF_TESTS: u64 = 64 * 1024 * 1024;
 /// The file that names the newest commit of main.
 const MAIN: &str = "main.json";
 /// What programs before this one kept beside the indexes.
@@ -316,6 +323,16 @@ impl Shelf {
         let reading = Reading::Index {
             unread: index.unread.clone(),
         };
+        let Some(tests) = &index.tests else {
+            return self.write(index.commit(), base, reading, index.written());
+        };
+        self.folder.make_own().map_err(failed(&self.folder))?;
+        let path = self.path_of_tests(index.commit());
+        path.pack(&tests.written().map_err(garbled(&path))?)?;
+        let index = Index {
+            tests: None,
+            ..index.clone()
+        };
         self.write(index.commit(), base, reading, index.written())
     }
 
@@ -410,7 +427,8 @@ impl Shelf {
         }
         let ending = Shelf::ending();
         for (name, path) in self.folder.files()? {
-            if name.ends_with(ENDING) && !name.ends_with(&ending) {
+            let is_known = name.ends_with(&ending) || name.ends_with(TESTS);
+            if name.ends_with(ENDING) && !is_known {
                 fs::remove_file(&path).if_there().map_err(failed(&path))?;
             }
         }
@@ -422,22 +440,8 @@ impl Shelf {
         if let Some(MainBranch::At(newest)) = self.main()? {
             needed.insert(newest);
         }
-        let (stay, mut may_go): (Vec<_>, Vec<_>) = self
-            .kept()?
-            .into_iter()
-            .partition(|(commit, _)| needed.contains(commit));
-        let mut bytes: u64 = stay.iter().map(|(_, one)| one.bytes).sum();
-        may_go.sort_unstable_by(|(_, one), (_, other)| other.cmp(one));
-        let since = SystemTime::now().checked_sub(KEPT);
-        for (_, one) in may_go {
-            bytes += one.bytes;
-            if bytes > MOST || since.is_some_and(|since| one.written < since) {
-                fs::remove_file(&one.path)
-                    .if_there()
-                    .map_err(failed(&one.path))?;
-            }
-        }
-        Ok(())
+        self.kept(&ending)?.make_room(&needed, MOST)?;
+        self.kept(TESTS)?.make_room(&needed, MOST_OF_TESTS)
     }
 
     /// Lets go of what the strangers' requests gave, but for the head of each that is open, and answers with the commits that
@@ -454,9 +458,9 @@ impl Shelf {
                 continue;
             };
             let shelf = self.stranger_s(number);
-            let stays = shelf.path(head);
+            let stays = [shelf.path(head), shelf.path_of_tests(head)];
             for (_, path) in folder.files()? {
-                if path != stays {
+                if !stays.contains(&path) {
                     fs::remove_file(&path).if_there().map_err(failed(&path))?;
                 }
             }
@@ -515,6 +519,24 @@ impl Shelf {
             None => Read::Not(NO_BASE),
         };
         Ok(change.found(read, runner)?)
+    }
+
+    /// The tests that `asked` can affect; where nothing is kept of its base, it is held against the nearest commit before
+    /// that. None where the tests of its head are not kept.
+    pub fn affected(
+        &self,
+        asked: &Asked<'_>,
+        runner: &dyn CommandRunner,
+    ) -> Result<Option<Affected>, ShelfError> {
+        let Some(tests) = self.tests(&asked.head)? else {
+            return Ok(None);
+        };
+        let bases = self.bases();
+        let mut commits = asked.before(runner)?.into_iter();
+        let before = commits.find_map(|commit| bases.tests(&commit).transpose());
+        Ok(Some(
+            tests.affected(before.transpose()?.as_ref(), &asked.base),
+        ))
     }
 
     /// Every way between what `asked` changes and the entry points, by the same index; none without one.
@@ -592,26 +614,26 @@ impl Shelf {
         asked: &Asked<'_>,
         runner: &dyn CommandRunner,
     ) -> Result<Option<Index>, ShelfError> {
-        let kept = self.kept()?;
+        let kept = self.kept(&Shelf::ending())?;
         if kept.is_empty() {
             return Ok(None);
         }
-        let args = ["rev-list", BEHIND, asked.base.as_str(), "--"];
-        let before = runner
-            .run(
-                &Command::git(args, GIT)
-                    .cwd(asked.clone)
-                    .env(Env::current().real().for_repo()),
-            )?
-            .checked()?;
-        let before = String::from_utf8_lossy(&before.stdout).into_owned();
-        let mut commits = before.lines().filter_map(|line| line.parse::<Sha>().ok());
         // Those that gave none are few.
+        let mut commits = asked.before(runner)?.into_iter();
         commits
             .by_ref()
             .filter(|commit| kept.contains_key(commit))
             .find_map(|commit| self.read(&commit).transpose())
             .transpose()
+    }
+
+    /// The tests of `commit`; none where they are not kept.
+    fn tests(&self, commit: &Sha) -> Result<Option<Tests>, ShelfError> {
+        self.path_of_tests(commit).unpack(Tests::read)
+    }
+
+    fn path_of_tests(&self, commit: &Sha) -> PathBuf {
+        self.folder.join(format!("{commit}{TESTS}"))
     }
 
     /// The index of `commit`; none where none is kept.
@@ -639,12 +661,12 @@ impl Shelf {
         format!(".{MAKER}{ENDING}")
     }
 
-    /// The files that this program made, by their commits.
-    fn kept(&self) -> Result<BTreeMap<Sha, Kept>, ShelfError> {
+    /// The files with this `ending`, by their commits.
+    fn kept(&self, ending: &str) -> Result<BTreeMap<Sha, Kept>, ShelfError> {
         let mut kept = BTreeMap::new();
         for (name, path) in self.folder.files()? {
             let commit = name
-                .strip_suffix(&Shelf::ending())
+                .strip_suffix(ending)
                 .and_then(|commit| commit.parse::<Sha>().ok());
             if let Some(commit) = commit
                 && let Some(about) =
@@ -735,6 +757,56 @@ impl Noted for Unpacked {
         self.read_until(b'\n', &mut line).map_err(failed(path))?;
         let Written::V1(note) = serde_json::from_slice(&line).map_err(garbled(path))?;
         Ok(note)
+    }
+}
+
+/// The files of one kind.
+trait Room {
+    /// Lets go of those that are too old, and of the oldest beyond `most` bytes, but for the ones of `needed`.
+    fn make_room(self, needed: &BTreeSet<Sha>, most: u64) -> Result<(), ShelfError>;
+}
+
+impl Room for BTreeMap<Sha, Kept> {
+    fn make_room(self, needed: &BTreeSet<Sha>, most: u64) -> Result<(), ShelfError> {
+        let (stay, mut may_go): (Vec<_>, Vec<_>) = self
+            .into_iter()
+            .partition(|(commit, _)| needed.contains(commit));
+        let mut bytes: u64 = stay.iter().map(|(_, one)| one.bytes).sum();
+        may_go.sort_unstable_by(|(_, one), (_, other)| other.cmp(one));
+        let since = SystemTime::now().checked_sub(KEPT);
+        for (_, one) in may_go {
+            bytes += one.bytes;
+            if bytes > most || since.is_some_and(|since| one.written < since) {
+                fs::remove_file(&one.path)
+                    .if_there()
+                    .map_err(failed(&one.path))?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The commits before a change.
+trait Before {
+    /// Its base and those before that, the nearest first.
+    fn before(&self, runner: &dyn CommandRunner) -> Result<Vec<Sha>, RunError>;
+}
+
+impl Before for Asked<'_> {
+    fn before(&self, runner: &dyn CommandRunner) -> Result<Vec<Sha>, RunError> {
+        let args = ["rev-list", BEHIND, self.base.as_str(), "--"];
+        let before = runner
+            .run(
+                &Command::git(args, GIT)
+                    .cwd(self.clone)
+                    .env(Env::current().real().for_repo()),
+            )?
+            .checked()?;
+        let before = String::from_utf8_lossy(&before.stdout);
+        Ok(before
+            .lines()
+            .filter_map(|line| line.parse().ok())
+            .collect())
     }
 }
 
