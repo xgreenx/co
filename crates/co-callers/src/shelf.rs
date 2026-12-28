@@ -182,6 +182,11 @@ impl Note {
         matches!(&self.reading, Reading::None(NoIndex::NotNow { again, .. }) if *again <= now)
     }
 
+    /// Whether it was not read, as the head of a request that touches no code.
+    fn is_untouched(&self) -> bool {
+        matches!(self.reading, Reading::None(NoIndex::Never(Why::Untouched)))
+    }
+
     /// Whether an index stands behind it.
     pub fn has_index(&self) -> bool {
         matches!(self.reading, Reading::Index { .. })
@@ -326,6 +331,12 @@ impl Shelf {
     /// Whether `commit` is to be read into it at `now`: nobody did yet, or what stood in the way may have passed.
     pub fn is_due(&self, commit: &Sha, now: Timestamp) -> Result<bool, ShelfError> {
         Ok(self.note(commit)?.is_none_or(|note| note.is_due(now)))
+    }
+
+    /// The same of `commit` as the one that a change is compared with: one that touched no code itself is read for that.
+    pub fn is_base_due(&self, commit: &Sha, now: Timestamp) -> Result<bool, ShelfError> {
+        let note = self.note(commit)?;
+        Ok(note.is_none_or(|note| note.is_due(now) || note.is_untouched()))
     }
 
     /// What `commit` gave; none where nobody read it yet.

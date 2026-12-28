@@ -919,7 +919,8 @@ impl<G: GitHub> Watched<'_, G> {
         let bases = self.shelf();
         let with_base = match &base {
             Some(base) => {
-                bases.is_due(base, now)? && Watched::<G>::nothing(&copy, base).is_none()
+                bases.is_base_due(base, now)?
+                    && Watched::<G>::nothing(&copy, base).is_none()
             }
             None => false,
         };
@@ -948,7 +949,7 @@ impl<G: GitHub> Watched<'_, G> {
             return Ok(shelf.keep_none(head, None, why)?);
         }
         if let Some(base) = &base
-            && shelf.is_due(base, now)?
+            && shelf.is_base_due(base, now)?
         {
             match Watched::<G>::nothing(copy, base) {
                 Some(nothing) => shelf.keep_none(base, None, nothing)?,

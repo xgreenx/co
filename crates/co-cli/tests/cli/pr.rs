@@ -673,6 +673,48 @@ fn a_link_takes_a_free_row_once_its_points_are_answered() -> Result<(), Box<dyn 
     Ok(())
 }
 
+/// Breaks: open a change whose free row builds a point that nobody answered; or drop the answer that comes with it.
+#[test]
+fn a_change_takes_a_free_row_once_its_points_are_answered() -> Result<(), Box<dyn Error>>
+{
+    let (case, _company) = of_a_point("free (developer)")?;
+    case.hires_developers()?;
+    let checkout = Checkout::on("main");
+    checkout.commit("a.txt", "one\n");
+    let at = checkout.path();
+    at.run(&["switch", "-q", "-c", BRANCH]);
+    let origin = format!("https://github.com/{REPO}");
+    at.run(&["remote", "add", "origin", &origin]);
+    checkout.commit("b.txt", "two\n");
+    let said = case.tools.path().join("text.md");
+    fs::write(&said, "One key opens all.\n")?;
+    let said = said.display().to_string();
+    let open = |more: &[&str]| {
+        let words = [
+            "change",
+            "open",
+            &case.task,
+            "--row",
+            "Lock",
+            "--body-file",
+            &said,
+        ];
+        case.co("developer", &[&words[..], more].concat(), &at)
+    };
+
+    let refused = open(&[]);
+    assert_ne!(refused.code, Some(0), "{}", refused.out);
+    let missing = "--point \"P-0001.1=<answer>\"";
+    assert!(refused.err.contains(missing), "{}", refused.err);
+    assert!(case.task().changes.is_empty(), "nothing is opened");
+
+    let opened = open(&["--point", "P-0001.1=as asked"]);
+    assert_eq!(opened.code, Some(0), "{}{}", opened.out, opened.err);
+    assert!(opened.out.contains("which is yours now"), "{}", opened.out);
+    assert!(case.task().points.contains_key("Lock"));
+    Ok(())
+}
+
 /// Breaks: record a changed point without asking the owner; tell its lead nothing, or without the question's number; or
 /// tell the author that answered it.
 #[test]

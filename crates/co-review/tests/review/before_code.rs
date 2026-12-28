@@ -19,7 +19,9 @@ use co_core::{
     NamesChange as _,
     PointAnswer,
     PrLinked,
+    PrTagged,
     RowsDesigned,
+    ScopePlaces,
     TakeSaid,
 };
 use co_fixtures::tasks::{
@@ -454,6 +456,51 @@ fn a_take_asks_about_each_point_of_the_owner_before_the_code() -> Outcome {
     Ok(())
 }
 
+impl Case {
+    /// `dev-a` is in the task, and links a request that is for no row yet.
+    fn links_a_request(&self) -> Outcome {
+        let linked = PrLinked {
+            url: pull(OTHER).into(),
+            author: String::new(),
+        };
+        let assigned = Assigned {
+            role: "developer".to_owned(),
+            member: "local_dev-a".to_owned(),
+            name: "dev-a".to_owned(),
+            repo: None,
+            reviews: String::new(),
+        };
+        self.desk.write_as("manager", assigned)?;
+        self.desk.write_as("dev-a", linked)?;
+        Ok(())
+    }
+}
+
+/// Breaks: ask a session that is no standing member, or the author of a design: the link takes no row for either.
+#[test]
+fn a_link_asks_nothing_of_a_row_that_it_does_not_take() -> Outcome {
+    let case = Case::of_free_rows()?;
+    let id = case.desk.id();
+    case.links_a_request()?;
+    let name = pull(OTHER).name();
+    let asked = |who: &str| -> Outcome<bool> {
+        let co = case.desk.co(who);
+        let oven = vec![co.open_row(id, "Oven")?];
+        Ok(co.rows_answered(id, Some(&name), oven, &[]).is_err())
+    };
+    assert!(!asked("developer")?, "it is no standing member");
+    assert!(asked("dev-a")?);
+    let seat = PrTagged {
+        url: pull(OTHER).into(),
+        importance: "design:architect".to_owned(),
+        groups: vec![vec!["architect".to_owned()]],
+        holds: ScopePlaces::default(),
+    };
+    case.desk.write_as("manager", seat)?;
+    assert!(!asked("dev-a")?, "it is a design");
+    Ok(())
+}
+
 /// Breaks: link the member's only open row, which it has not begun, with a point unanswered; ask again of a request that is
 /// for its row already; take an answer about a row that the link does not take; or take the row where the points are open by
 /// the time of the write.
@@ -467,19 +514,7 @@ fn a_link_that_takes_a_row_asks_about_its_points_before_it() -> Outcome {
         .replacen("free (developer)", "dev-a", 1);
     fs::write(case.desk.path("plan.md"), plan)?;
     let request = pull(OTHER);
-    let linked = PrLinked {
-        url: request.clone().into(),
-        author: String::new(),
-    };
-    let assigned = Assigned {
-        role: "developer".to_owned(),
-        member: "local_dev-a".to_owned(),
-        name: "dev-a".to_owned(),
-        repo: None,
-        reviews: String::new(),
-    };
-    case.desk.write_as("manager", assigned)?;
-    case.desk.write_as("dev-a", linked)?;
+    case.links_a_request()?;
     let points = |given: &[&str]| -> Outcome<Vec<AnsweredPoint>> {
         Ok(given
             .iter()

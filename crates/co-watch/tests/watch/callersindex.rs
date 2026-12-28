@@ -1866,3 +1866,37 @@ fn a_push_brings_the_next_pass() {
     drop(news);
     assert!(bell.wait().is_err(), "it rang once");
 }
+
+/// Break: leave the head of a merged request of texts without an index once a branch goes on from it.
+#[test]
+fn a_merged_head_of_texts_is_compiled_for_the_branch_that_goes_on_from_it() {
+    for merge in [
+        &["merge", "--quiet", "--ff-only", "wider"][..],
+        &["merge", "--quiet", "--no-ff", "-m", "merged", "wider"],
+    ] {
+        let desk = Desk::new();
+        let (origin, first) = desk.main_of("o/r");
+        desk.project(&["o/r"]);
+        let texts = Desk::texts(&origin, "wider");
+        let mut duty = desk.duty(FakeGitHub::new(), &[]);
+        let mut pass = |head: &Sha, minutes| {
+            duty.reviewed = Arc::new(Open(vec![desk.request(head)]));
+            duty.pass(&mut KeepsNothing, Desk::at(minutes))
+                .expect("a pass");
+            let asked = desk.compiler.asked().into_iter();
+            asked.map(|(_, commit)| commit).collect::<Vec<_>>()
+        };
+        assert_eq!(pass(&texts, 0), [first.to_string()]);
+        origin.run(merge);
+        origin.run(&["checkout", "--quiet", "wider"]);
+        let next = Desk::merged(&origin, 2);
+        origin.run(&["update-ref", "refs/pull/7/head", next.as_str()]);
+        origin.run(&["checkout", "--quiet", "trunk"]);
+        let asked = pass(&next, 20);
+        assert!(asked.contains(&next.to_string()), "{merge:?}: {asked:?}");
+        assert!(
+            asked.contains(&texts.to_string()),
+            "{merge:?}: base {texts} is not compiled: {asked:?}"
+        );
+    }
+}

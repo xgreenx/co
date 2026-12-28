@@ -239,7 +239,7 @@ impl Company<'_> {
         let store = self.store.as_ref();
         let (task, plan) = (store.load(task_id.as_str())?, store.plan(task_id.as_str())?);
         let roster = self.staff()?;
-        if rows.is_empty() && pr.is_none_or(|pr| task.rows_of(pr).is_empty()) {
+        if rows.is_empty() && pr.is_none_or(|pr| task.rows_of(pr, Of::Any).is_empty()) {
             let name = task.names.get(task.member_id(&self.session.id));
             let mut own = plan.unfinished();
             own.retain(|row| name.is_some_and(|name| row.owned_by(name)));
@@ -253,7 +253,7 @@ impl Company<'_> {
         }
         // Only a standing member takes a row, and a design stays that of its row.
         let takes = roster.by_session(&self.session.id).is_some()
-            && !pr.is_some_and(|pr| task.designs.contains_key(pr));
+            && !pr.is_some_and(|pr| task.is_design(pr));
         let begun: Vec<Row> = rows
             .iter()
             .filter(|_| takes)
