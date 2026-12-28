@@ -43,6 +43,7 @@ use crate::{
     },
     event::GitHubEvent,
     hook::Kind,
+    program,
     prs::Hears,
 };
 
@@ -152,7 +153,7 @@ impl Hears for TrainNews {
                     && event.workflow.as_ref().is_none_or(|file| {
                         *file == self.releases
                             || *file == self.tests
-                                && event.branch.as_deref() == Some(MAIN)
+                                && event.branch.as_deref() == Some(program::MAIN)
                     })
             }
             Kind::Push => {
