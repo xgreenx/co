@@ -119,6 +119,8 @@ impl Desk {
     /// main's newest commit holds the architect's card, which nobody asked for yet; the checkout holds another text.
     fn with_card(self) -> Desk {
         let main = self.case.folder.suite().root();
+        // The desk has a link to the sample's roles there.
+        fs::remove_file(main.join(".claude")).expect("the link");
         fs::create_dir_all(main.join(AGENTS)).expect("a folder");
         let card = main.join(AGENTS).join("architect.md");
         fs::write(&card, "You are an architect.").expect("a card");
