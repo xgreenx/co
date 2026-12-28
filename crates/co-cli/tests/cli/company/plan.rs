@@ -24,11 +24,12 @@ fn a_plan_that_types_a_row_s_state_is_refused_with_the_line_as_it_should_read() 
     assert!(!case.file("plan.md").contains("B. the page"));
 }
 
-/// Breaks: say it of a task without features, or read the open row a close leaves as one that builds.
+/// Breaks: say it of a task without features; let its lead not hear of it; or read the open row a close leaves as one that
+/// builds.
 #[test]
 fn a_feature_without_a_row_is_told_to_the_plans_writer_and_at_the_close() {
     let case = Case::new();
-    case.daemon();
+    let post = case.daemon();
     let plan = |feature: &str| {
         format!(
             "| task | owner | after | points | feature | state |\n|---|---|---|---|---|---|\n\
@@ -42,6 +43,11 @@ fn a_feature_without_a_row_is_told_to_the_plans_writer_and_at_the_close() {
     assert!(!case.plan(&plan("Talk")).contains(silent));
     let printed = case.plan(&plan(""));
     assert!(printed.contains(silent), "{printed}");
+    let mail = post.mail("team-lead");
+    let heard = mail
+        .iter()
+        .filter(|(kind, text)| *kind == Kind::Notice && text.contains(silent));
+    assert_eq!(heard.count(), 1, "{mail:?}");
     case.plan(&plan("Talk"));
 
     let closed = case.step_done("stopped: a trial");

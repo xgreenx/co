@@ -139,7 +139,7 @@ impl Kitchen {
         self.plan_of(&self.task);
     }
 
-    fn plan_of(&self, task: &TaskId) {
+    pub(crate) fn plan_of(&self, task: &TaskId) {
         let rows = [("Menu", "open"), ("Till", "open"), ("Oven", "done")]
             .map(|(row, state)| format!("| {row}: its part | dev-1 | {state} |\n"));
         let plan = format!("| task | owner | state |\n|---|---|---|\n{}", rows.concat());

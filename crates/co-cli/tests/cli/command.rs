@@ -1381,6 +1381,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "task new Postcards --repo a/b --slack S-0007",
                 "assign T-0001 team-lead local_x --name x",
                 "take T-0001 Core",
+                "point T-0001 Core 'P-0001.1=as asked'",
                 "finish T-0001 Core",
                 "look take T-0001 Core",
                 "look works T-0001 Core w",
@@ -1406,6 +1407,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "decision end P-0001 --why w",
                 "decision work P-0001 --feature none",
                 "decision confirm P-0001",
+                "decision confirm .tasks/T-0001/intake.md:1",
                 "decision none .tasks/T-0001/intake.md:1 --because question",
                 "remind add 2026-12-19 ask",
                 "remind move R-0001 2026-12-20",
@@ -1461,7 +1463,11 @@ fn each_command_meets_the_queue_as_it_says() {
     ];
     for (check, lines) in table {
         for line in lines {
-            let words: Vec<&str> = ["co"].into_iter().chain(line.split(' ')).collect();
+            let typed = shlex::split(line).expect("its quotes are closed");
+            let words: Vec<&str> = ["co"]
+                .into_iter()
+                .chain(typed.iter().map(String::as_str))
+                .collect();
             let parsed =
                 Words::try_parse_from(&words).unwrap_or_else(|e| panic!("{line}: {e}"));
             assert_eq!(parsed.area.queue(), check, "{line}");

@@ -49,7 +49,6 @@ use crate::{
         Company,
         CompanyError,
     },
-    design::Behind,
     outside::{
         ChangedFile,
         QuestionName,
@@ -184,7 +183,7 @@ impl Company<'_, Store> {
         }
         let mut texts = HeadTexts::new(github, at);
         let Some(asker) = self.asker(&mut texts, &questions, on_behalf)? else {
-            let asked = self.ask_author(github, at, None, false)?;
+            let asked = self.ask_author(github, at, None, false)?.text;
             return Ok(Some(match asked.is_empty() {
                 true => format!("You wrote {}, and nothing is asked of you.\n", at.pr),
                 false => asked,
@@ -527,17 +526,13 @@ impl Company<'_, Store> {
         }
         self.ask(texts, questions, Sides::Unread)?;
         let log = AnswerLog::of(self.store, task_id, pr)?;
-        let mut scopes = match log.here(sha).and_then(|here| here.scopes.clone()) {
+        let scopes = match log.here(sha).and_then(|here| here.scopes.clone()) {
             Some(scopes) => scopes,
             None => texts
                 .asked(questions, &log, None)?
                 .scopes
                 .unwrap_or_default(),
         };
-        for design in reviewer.task.designs_behind(pr) {
-            let task = task_id;
-            scopes.push(Behind { task, design }.scope()?);
-        }
         Ok(Some(Asker {
             task: reviewer.task,
             role: reviewer.role,

@@ -15,6 +15,7 @@ use co_core::{
     Build,
     Config,
     PullRequestRef,
+    QuestionId,
     Refusal,
     TaskId,
     daemon::{
@@ -37,13 +38,17 @@ use co_ledger::stages::{
     StagesRoute,
 };
 use co_messages::{
-    question,
+    question::{
+        self,
+        Change,
+    },
     queue::{
         HeldPr,
         HoldsRoute,
     },
 };
 use co_review::{
+    answers::AsksOwner,
     company::Company,
     holds::{
         Holds,
@@ -88,6 +93,12 @@ impl TellsQuestions for crate::Company<'_> {
     fn of(&self, tasks: &[TaskId]) -> Result<TaskQuestions, Refusal> {
         let asked = ask::<question::RaisedRoute>(self.daemon()?, &tasks.to_vec(), ANSWER);
         asked.map_err(|e| Refusal::new(format!("cannot tell the open questions: {e}")))
+    }
+}
+
+impl AsksOwner for crate::Company<'_> {
+    fn change(&self, change: &Change) -> Result<QuestionId, Refusal> {
+        Ok(ask::<question::ChangeRoute>(self.daemon()?, change, ANSWER)?.id)
     }
 }
 

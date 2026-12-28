@@ -70,6 +70,11 @@ impl FeatureName {
     pub fn task<'n>(&'n self, own: &'n str) -> &'n str {
         self.task.as_ref().map_or(own, TaskId::as_str)
     }
+
+    /// It with its task, as a decision names it, where a row of the task `own` names it: `T-0001/Talk`.
+    pub fn qualified(&self, own: &str) -> String {
+        format!("{}/{}", self.task(own), self.name)
+    }
 }
 
 impl From<&str> for FeatureName {

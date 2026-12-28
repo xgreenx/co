@@ -22,6 +22,7 @@ use std::{
 
 use co_core::{
     ARCHITECT,
+    AnsweredPoint,
     At,
     MANAGER,
     PullRequestRef,
@@ -93,7 +94,7 @@ pub enum DraftTextError {
     #[error("a draft says something, or `--none \"<why>\"` says why there is none")]
     Empty,
     /// It has more lines than a draft may have.
-    #[error("a draft has at most {most} lines, blank ones aside, and this one has {0}", most = DraftText::LINES)]
+    #[error("a draft has at most {most} lines, blank ones and answers to points aside, and this one has {0}", most = DraftText::LINES)]
     Lines(usize),
     /// It has more characters than all who read it take in.
     #[error("a draft has at most {most} characters, and this one has {0}", most = DraftText::LONGEST)]
@@ -103,7 +104,7 @@ pub enum DraftTextError {
 impl Refuses for DraftTextError {}
 
 impl DraftText {
-    /// How many lines it has at most, blank ones aside.
+    /// How many lines it has at most, blank ones and those that answer a point of the owner aside.
     pub const LINES: usize = 25;
     /// How many characters it has at most.
     const LONGEST: usize = 4_000;
@@ -114,7 +115,10 @@ impl TryFrom<String> for DraftText {
 
     fn try_from(text: String) -> Result<DraftText, DraftTextError> {
         let text = text.trim();
-        let lines = text.lines().filter(|line| !line.trim().is_empty()).count();
+        let counts = |line: &&str| {
+            !line.trim().is_empty() && AnsweredPoint::of_line(line).is_none()
+        };
+        let lines = text.lines().filter(counts).count();
         let long = text.chars().count();
         match lines {
             0 => Err(DraftTextError::Empty),
@@ -124,6 +128,12 @@ impl TryFrom<String> for DraftText {
             1..=DraftText::LINES => Err(DraftTextError::Long(long)),
             many => Err(DraftTextError::Lines(many)),
         }
+    }
+}
+
+impl AsRef<str> for DraftText {
+    fn as_ref(&self) -> &str {
+        &self.0
     }
 }
 

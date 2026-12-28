@@ -957,7 +957,7 @@ impl PlaceLine {
                     first.unwrap_or_default()
                 ));
             }
-            if !one.follows() {
+            if !one.follows() && !one.unbuilt {
                 before.push(one);
             }
         }

@@ -57,6 +57,7 @@ use co_review::{
         Callers,
         GivenAnswers,
         NoCallers,
+        ToldAuthor,
         Weighed,
     },
     findings::Findings,
@@ -180,7 +181,7 @@ text = "The guard is empty?"
 card = "cards/auditor.md:4"
 "#;
 /// The file the change adds, with one call and the line that bounds it.
-const ONE: &[&str] = &[
+pub(crate) const ONE: &[&str] = &[
     "fn go() {",
     "    http.get(first);",
     "    within(LIMIT);",
@@ -218,6 +219,26 @@ pub(crate) struct Entry {
     pub(crate) finding: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) mended: Option<&'static str>,
+    /// Of a point: what is built in place of the owner's words, and why.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) changed: Option<Changed>,
+    /// Of a point: the row that builds it, and why.
+    #[serde(rename = "in", skip_serializing_if = "Option::is_none")]
+    pub(crate) elsewhere: Option<Elsewhere>,
+}
+
+/// A point built otherwise, as its author writes it.
+#[derive(Clone, Copy, Serialize)]
+pub(crate) struct Changed {
+    pub(crate) proposed: &'static str,
+    pub(crate) why: &'static str,
+}
+
+/// A point left to another row, as its author writes it.
+#[derive(Clone, Copy, Serialize)]
+pub(crate) struct Elsewhere {
+    pub(crate) row: &'static str,
+    pub(crate) why: &'static str,
 }
 
 /// The calls an entry speaks of, by their numbers.
@@ -251,13 +272,15 @@ pub(crate) const SILENT: Entry = Entry {
     held: None,
     finding: None,
     mended: None,
+    changed: None,
+    elsewhere: None,
 };
 const REFUSING: Entry = Entry {
     question: "refusing",
     ..SILENT
 };
 /// The author's answers for the first call.
-const ANSWERS: [Entry; 2] = [
+pub(crate) const ANSWERS: [Entry; 2] = [
     Entry {
         shown: Some("src/net.rs:3"),
         ..SILENT
@@ -268,7 +291,7 @@ const ANSWERS: [Entry; 2] = [
     },
 ];
 /// The reviewer's judgements of them.
-const HELD: [Entry; 2] = [
+pub(crate) const HELD: [Entry; 2] = [
     Entry {
         held: Some(true),
         ..SILENT
@@ -520,6 +543,16 @@ impl Case {
         answers: Option<&[Entry]>,
         all: bool,
     ) -> Outcome<String> {
+        Ok(self.author_told(key, answers, all)?.text)
+    }
+
+    /// All that it tells `key`.
+    pub(crate) fn author_told(
+        &self,
+        key: &str,
+        answers: Option<&[Entry]>,
+        all: bool,
+    ) -> Outcome<ToldAuthor> {
         let answers = answers
             .map(|answers| serde_json::to_string(&List { answers }))
             .transpose()?;
@@ -531,10 +564,12 @@ impl Case {
             callers: &NoCallers,
             linted: self.linted.as_ref(),
         };
-        Ok(self
-            .desk
-            .co(key)
-            .ask_author(&self.github, at, given.as_ref(), all)?)
+        Ok(self.desk.co(key).ask_author(
+            &self.github,
+            at,
+            self.desk.answering(given.as_ref()),
+            all,
+        )?)
     }
 
     /// An approve of `key` with `findings` and `answers`, weighed.

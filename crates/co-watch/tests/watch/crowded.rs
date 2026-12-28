@@ -2382,8 +2382,8 @@ fn a_team_lead_puts_a_change_first_in_line() {
     );
 }
 
-/// Breaks: count what waits behind it, what waits elsewhere, or what goes into another's request; do not say whose word goes first; or say a place of a request that
-/// waits in no line.
+/// Breaks: count what waits behind it, what waits elsewhere, what is not built, or what goes into another's request; do not
+/// say whose word goes first; or say a place of a request that waits in no line.
 #[test]
 fn a_request_reads_where_it_waits_in_line() {
     let crowding = Crowding::new(vec![open(5, "a.rs"), open(12, "b.rs")]);
@@ -2403,6 +2403,10 @@ fn a_request_reads_where_it_waits_in_line() {
             heard: Vec::new(),
         }),
         ..waits(None, "tile")
+    });
+    crowding.judge.0.line.join(Finished {
+        unbuilt: true,
+        ..waits(None, "wall")
     });
     crowding.judge.0.line.join(waits(Some(URL), "door"));
     crowding.judge.0.line.join(waits(None, "sign"));
