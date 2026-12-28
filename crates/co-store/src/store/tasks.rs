@@ -5,14 +5,10 @@ use std::{
     collections::{
         BTreeMap,
         BTreeSet,
-        HashMap,
     },
     fs,
     io::ErrorKind,
-    sync::{
-        Arc,
-        Mutex,
-    },
+    sync::Arc,
 };
 
 use co_core::{
@@ -170,7 +166,9 @@ impl Tasks for ReadStore {
     /// The plan as the store keeps it, read again once its file changed.
     fn plan(&self, task_id: &str) -> Result<Arc<Plan>, StoreError> {
         let path = format!("{task_id}/{}", TaskFile::Plan);
-        self.unchanged(&self.read_plans, task_id, &path, || {
+        let mut kept = self.read_plans.lock().whole();
+        let kept = kept.entry(task_id.to_owned()).or_default();
+        self.unchanged(kept, &path, || {
             Ok(Plan::from(self.text_at(&path)?.as_str()))
         })
     }
@@ -178,17 +176,15 @@ impl Tasks for ReadStore {
     /// The steps as the store keeps them, read again once their file changed.
     fn steps(&self, task_id: &str) -> Result<Arc<RowSteps>, StepsError> {
         let path = format!("{task_id}/{}", TaskFile::Steps);
-        self.unchanged(&self.read_steps, task_id, &path, || {
-            RowSteps::read(self, task_id)
-        })
+        let mut kept = self.read_steps.lock().whole();
+        let kept = kept.entry(task_id.to_owned()).or_default();
+        self.unchanged(kept, &path, || RowSteps::read(self, task_id))
     }
 
     /// The orders as the store keeps them, read again once their log changed.
     fn orders(&self) -> Result<Arc<Orders>, OrderError> {
-        let path = Change::path();
-        self.unchanged(&self.read_orders, Change::FOLDER, &path, || {
-            Orders::read(self)
-        })
+        let mut kept = self.read_orders.lock().whole();
+        self.unchanged(&mut kept, &Change::path(), || Orders::read(self))
     }
 
     /// Whether the disk holds a file spelt `path`, each part as its folder lists it and none a link: a disk that
@@ -367,28 +363,26 @@ impl Tasks for Write<'_> {
 }
 
 impl ReadStore {
-    /// What `read` makes of the file at `path`, as `kept` holds it under `name`, and read again once that file changed. The
-    /// lock holds through the read, so two that ask at once read it once.
+    /// What `read` makes of the file at `path`: as `kept` holds it, and read again once that file changed. Whoever asks
+    /// holds the lock of `kept` through the read, so two that ask at once read it once.
     fn unchanged<T, E: From<StoreError>>(
         &self,
-        kept: &Mutex<HashMap<String, Kept<T>>>,
-        name: &str,
+        kept: &mut Option<Kept<T>>,
         path: &str,
         read: impl FnOnce() -> Result<T, E>,
     ) -> Result<Arc<T>, E> {
-        let mut kept = kept.lock().whole();
         self.see(path)?;
         // Looked at before the read: a write between the two makes the next ask read again.
         let file = self.root.join(path);
         let stamp = FileStamp::of(&file)
             .map_err(|source| StoreError::Io { path: file, source })?;
-        if let Some((at, held)) = kept.get(name)
+        if let Some((at, held)) = kept
             && *at == stamp
         {
             return Ok(Arc::clone(held));
         }
         let new = Arc::new(read()?);
-        kept.insert(name.to_owned(), (stamp, Arc::clone(&new)));
+        *kept = Some((stamp, Arc::clone(&new)));
         Ok(new)
     }
 
@@ -404,19 +398,10 @@ impl ReadStore {
         if self.git {
             self.check_out()?;
         }
-        self.see(&format!("{FOLDER}/{CURRENT}"))?;
-        let path = self.root.join(FOLDER).join(CURRENT);
         let mut kept = self.roster.lock().whole();
-        let stamp =
-            FileStamp::of(&path).map_err(|source| StoreError::Io { path, source })?;
-        if let Some((at, roster)) = kept.as_ref()
-            && *at == stamp
-        {
-            return Ok(Arc::clone(roster));
-        }
-        let roster = Arc::new(Roster::of(self)?);
-        *kept = Some((stamp, Arc::clone(&roster)));
-        Ok(roster)
+        self.unchanged(&mut kept, &format!("{FOLDER}/{CURRENT}"), || {
+            Roster::of(self)
+        })
     }
 
     /// How each task's log stands, by the task's id.
