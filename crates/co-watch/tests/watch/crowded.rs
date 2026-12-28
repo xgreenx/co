@@ -3562,16 +3562,15 @@ fn a_repository_s_row_says_how_many_may_be_ready() {
     .expect("the rows");
     let few = |repo: &str| {
         let Few {
-            base,
             most,
             most_drafts,
             most_points,
         } = Few::of(&rows, &repo.parse().expect("a repository"));
-        (base, most, most_drafts, most_points)
+        (most, most_drafts, most_points)
     };
-    assert_eq!(few("Acme/shop"), ("trunk".to_owned(), 9, 2, 13));
-    assert_eq!(few("acme/bank"), ("trunk".to_owned(), 5, 3, 8));
-    assert_eq!(few("acme/elsewhere"), ("main".to_owned(), 5, 3, 8));
+    assert_eq!(few("Acme/shop"), (9, 2, 13));
+    assert_eq!(few("acme/bank"), (5, 3, 8));
+    assert_eq!(few("acme/elsewhere"), (5, 3, 8));
 }
 
 /// Breaks: tell the author of the oldest; name a younger one to join; leave its author out; tell at each pass; or end the

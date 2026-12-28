@@ -53,6 +53,7 @@ use co_github::{
 };
 use co_lints::{
     Answers,
+    Lint,
     LintRules,
     Linted,
     Reader,
@@ -162,6 +163,7 @@ impl Case {
             told: LintsTold::default(),
             build: Build::compiled(),
         };
+        case.build = case.refuses();
         fs::create_dir_all(case.origin()).expect("the repository");
         case.origin().init(TRUNK);
         case.write("onchain/program/src/lib.rs", "pub fn old(row: &Row) {}\n");
@@ -253,6 +255,22 @@ impl Case {
     fn built(&self, head: &Sha, finds: &[Found]) {
         let index = Case::index(head, finds);
         self.shelf().keep(&index, Some(&self.base)).expect("kept");
+    }
+
+    /// Settings by which the lint of free functions refuses, and no other runs.
+    fn refuses(&self) -> Build {
+        let build = self.root().join("refuses");
+        fs::create_dir_all(&build).expect("a folder");
+        let modes = Lint::ALL.iter().map(|lint| {
+            let mode = match lint.name {
+                "free-function" => "refuse",
+                _ => "off",
+            };
+            format!("[lint.{}]\nmode = \"{mode}\"\n", lint.name)
+        });
+        let modes: String = modes.collect();
+        fs::write(build.join("lints.toml"), modes).expect("the settings");
+        Build::at(build)
     }
 
     /// The linter with settings by which each lint of the change asks.

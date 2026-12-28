@@ -60,7 +60,6 @@ use co_core::{
     Repo,
     System,
     SystemClock,
-    company::places,
     daemon::ask,
 };
 use co_github::{
@@ -634,7 +633,7 @@ impl RealGh<'_> {
         };
         let Changed { files, lines } = match own {
             Some(_) => Changed::default(),
-            None => self.changed(&cwd)?,
+            None => self.changed(&cwd, &repo)?,
         };
         let change = CrowdAsk {
             repo,
@@ -680,13 +679,13 @@ impl RealGh<'_> {
         Ok(github.pull_request(Some(&named), repo.as_ref(), cwd)?)
     }
 
-    /// What the commits of the folder `cwd` change since they left origin's default branch.
-    fn changed(&self, cwd: &Path) -> Result<Changed, Refusal> {
+    /// What the commits of the folder `cwd` change since they left the default branch of `repo`, its origin.
+    fn changed(&self, cwd: &Path, repo: &Repo) -> Result<Changed, Refusal> {
         let clone = GitDir::of(cwd).ok_or_else(|| {
             Refusal::new(format!("{} is no checkout of git", cwd.display()))
         })?;
         let github = self.company.github()?;
-        let found = FoundRepo::asked(&clone, places(), self.company.home()?, &github);
+        let found = FoundRepo::asked(repo, &clone, &github);
         let since = Changed::since(&found.map_err(Refusal::of)?.main.name);
         let args = [&Changed::ARGS[..], &[&since]].concat();
         Ok(Changed::from(self.git_lines(cwd, &args)?.as_slice()))

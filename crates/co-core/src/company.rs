@@ -241,6 +241,16 @@ pub fn main_ref() -> &'static str {
     }
 }
 
+/// The name of the default branch of `repo` as the settings have it: of the company's own repository, and of each that stands
+/// on this computer; none for any other.
+pub fn settled_branch(repo: &Repo) -> Option<&'static str> {
+    let place = places().iter().find(|place| place.repo == *repo);
+    let own = || LOCAL_MAIN.trim_start_matches("refs/heads/");
+    place
+        .map(|place| place.main.as_str())
+        .or_else(|| (repo.as_str() == REPOSITORY).then(own))
+}
+
 /// The repositories whose reviewed changes co merges itself: the company's own where the settings name none on GitHub, and
 /// each `[[repository]]`.
 pub fn places() -> &'static [Place] {

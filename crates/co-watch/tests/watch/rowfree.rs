@@ -45,6 +45,7 @@ use co_core::{
 use co_fixtures::{
     AnySystem,
     Program as _,
+    github::Repo as _,
     store::{
         Clones,
         git,
@@ -586,7 +587,7 @@ fn a_row_that_is_free_again_names_no_trunk_as_its_work() {
     let case = Case::new();
     let clone = case.clone();
     git(&clone, &["branch", "-m", "work"]);
-    git(&clone, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    clone.holds_origins("main", "HEAD");
     git(
         &clone,
         &["branch", "-q", "--set-upstream-to", "origin/main"],

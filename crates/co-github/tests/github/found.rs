@@ -57,7 +57,7 @@ impl Shop {
         let clone = GitDir::of(&self.home.path().join("shop")).expect("a clone");
         let home = Home::at(self.home.path());
         let found = match github {
-            Some(github) => FoundRepo::asked(&clone, places, &home, github),
+            Some(github) => FoundRepo::asked(&repo("acme/shop"), &clone, github),
             None => FoundRepo::in_clone(&clone, places, &home),
         }?;
         let (main, at) = (found.main.clone(), found.main.in_clone());
@@ -66,7 +66,7 @@ impl Shop {
 }
 
 /// The settings name the branch of a repository of this computer, GitHub that of one it holds, and the clone while GitHub is
-/// not asked or does not answer. Break: ask GitHub before the settings, or the clone before GitHub.
+/// not asked or does not answer. Break: ask the clone before the settings, or before GitHub.
 #[test]
 fn the_default_branch_is_named_by_who_holds_the_repository() {
     let shop = Shop::open();
@@ -92,7 +92,7 @@ fn the_default_branch_is_named_by_who_holds_the_repository() {
         main: "first".to_owned(),
     };
     assert_eq!(
-        shop.found(&[place], Some(&github)),
+        shop.found(&[place], None),
         Ok((
             "this.computer/shop".to_owned(),
             "first".to_owned(),

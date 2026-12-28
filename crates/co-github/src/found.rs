@@ -42,35 +42,6 @@ impl FoundRepo {
         places: &[Place],
         home: &Home,
     ) -> Result<FoundRepo, NotFound> {
-        FoundRepo::named(clone, places, home, |_| None)
-    }
-
-    /// The same, where GitHub names the branch of a repository that it holds; the clone does while it does not answer. What
-    /// is only read may go by that, and no merge.
-    pub fn asked(
-        clone: &GitDir,
-        places: &[Place],
-        home: &Home,
-        github: &impl GitHub,
-    ) -> Result<FoundRepo, NotFound> {
-        FoundRepo::named(clone, places, home, |repo| {
-            let named = github.repo_default_branch(repo);
-            let named = named.inspect_err(
-                |error| tracing::warn!(%repo, %error, "GitHub does not name the default branch"),
-            );
-            named.ok().map(|name| DefaultBranch {
-                name,
-                by: NamedBy::GitHub,
-            })
-        })
-    }
-
-    fn named(
-        clone: &GitDir,
-        places: &[Place],
-        home: &Home,
-        by_host: impl FnOnce(&Repo) -> Option<DefaultBranch>,
-    ) -> Result<FoundRepo, NotFound> {
         if let Some(place) = places.iter().find(|place| place.holds(clone, home)) {
             return Ok(FoundRepo {
                 repo: place.repo.clone(),
@@ -78,9 +49,32 @@ impl FoundRepo {
             });
         }
         let repo = clone.origin().ok_or(NotFound::NoOrigin)?;
-        match by_host(&repo).or_else(|| clone.origin_main()) {
+        match clone.origin_main() {
             Some(main) => Ok(FoundRepo { repo, main }),
             None => Err(NotFound::NoMain(repo)),
+        }
+    }
+
+    /// What `github` says of `repo`, which it holds; `clone` names the branch while it does not answer. What is only read may
+    /// go by that, and no merge.
+    pub fn asked(
+        repo: &Repo,
+        clone: &GitDir,
+        github: &impl GitHub,
+    ) -> Result<FoundRepo, NotFound> {
+        let named = github.repo_default_branch(repo).inspect_err(
+            |error| tracing::warn!(%repo, %error, "GitHub does not name the default branch"),
+        );
+        let named = named.ok().map(|name| DefaultBranch {
+            name,
+            by: NamedBy::GitHub,
+        });
+        match named.or_else(|| clone.origin_main()) {
+            Some(main) => Ok(FoundRepo {
+                repo: repo.clone(),
+                main,
+            }),
+            None => Err(NotFound::NoMain(repo.clone())),
         }
     }
 }

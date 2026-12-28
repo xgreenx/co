@@ -28,6 +28,7 @@ use co_core::{
 use co_github::{
     Answers,
     FileDiff,
+    GitHub,
     GitHubError,
     RequiredChecks,
 };

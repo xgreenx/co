@@ -13,10 +13,7 @@ use co_core::{
     Repo,
     Sha,
     TaskId,
-    company::{
-        Place,
-        places,
-    },
+    company::settled_branch,
 };
 use co_store::{
     roster::Left,
@@ -106,12 +103,11 @@ impl Opener<'_> {
         numbers.max().map_or(ChangeId::after(0), |last| last.next())
     }
 
-    /// Refused for the default branch of a repository of this computer, for a branch that is a change of another task or member, and for any number but its own,
+    /// Refused for the default branch that the settings name for its repository, for a branch that is a change of another task or member, and for any number but its own,
     /// which for a new change is the next one.
     pub(crate) fn may_open(&self, opened: &ChangeOpened) -> Result<(), Refusal> {
         let branch = &opened.branch;
-        let is_main = |place: &Place| place.repo == opened.repo && place.main == *branch;
-        if places().iter().any(is_main) {
+        if settled_branch(&opened.repo) == Some(branch) {
             return Err(Branch::is_the_main(branch));
         }
         let number = match self.tasks.opened_on(&opened.repo, branch) {

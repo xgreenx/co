@@ -25,6 +25,7 @@ use co_core::{
     RunError,
     company::{
         OWNER,
+        REPOSITORY,
         places,
     },
 };
