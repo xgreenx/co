@@ -205,7 +205,7 @@ impl Process {
     #[cfg(target_os = "macos")]
     pub fn sandboxed(self) -> bool {
         // SAFETY: with no operation the call reads no further argument; it reads the kernel's answer on the pid alone.
-        unsafe { sandbox_check(self.0, std::ptr::null(), 0) != 0 }
+        unsafe { sandbox_check(self.0, ptr::null(), 0) != 0 }
     }
 
     /// Whether a sandbox of macOS holds this process: nowhere else.
