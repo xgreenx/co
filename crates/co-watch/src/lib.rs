@@ -40,6 +40,7 @@ pub mod fencetests;
 pub mod followmain;
 pub mod githubcalls;
 pub mod gripes;
+pub mod guests;
 pub mod headchecks;
 pub mod hook;
 pub mod hostedends;

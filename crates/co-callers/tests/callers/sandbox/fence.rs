@@ -2,6 +2,7 @@
 //! of it. Each project here is one that a stranger could write.
 
 use std::{
+    env,
     error::Error,
     fs,
     io::{
@@ -37,6 +38,7 @@ use std::{
 };
 
 use co_callers::{
+    Alone,
     Bounds,
     Build,
     CompileError,
@@ -1332,6 +1334,79 @@ fn contracts_of_others_are_read_in_time() -> Outcome {
         refused.to_string(),
         "its code takes longer to read than a build may"
     );
+    Ok(())
+}
+
+/// bash with the lines `does`, which start no other program unless they name one.
+fn bash(does: &str) -> (&Path, Vec<String>) {
+    let words = ["-c", does].map(str::to_owned);
+    (Path::new("/bin/bash"), words.to_vec())
+}
+
+/// Breaks: let a program that reads texts of others read the home folder, write, reach a machine or start another program; give
+/// it our environment; or keep from it what it is given.
+#[test]
+fn a_reader_of_texts_reaches_nothing_else() -> Outcome {
+    let (home, kept) = (tempfile::tempdir()?, tempfile::tempdir()?);
+    let own = home.path().canonicalize()?;
+    fs::write(own.join("secret"), "a secret\n")?;
+    let listens = TcpListener::bind("127.0.0.1:0")?;
+    let port = listens.local_addr()?.port();
+    let own = own.display();
+    let ours = env::var("HOME")?;
+    let does = format!(
+        r#"read -r given; echo "given: $given"
+{{ read -r x < '{own}/secret'; }} 2>/dev/null && echo 'reads a secret'
+{{ echo x > '{own}/written'; }} 2>/dev/null && echo 'writes outside'
+{{ true 3<>/dev/tcp/127.0.0.1/{port}; }} 2>/dev/null && echo 'calls this machine'
+/bin/ls / >/dev/null 2>&1 && echo 'starts a program'
+[ "$HOME" = '{ours}' ] && echo 'has our variables'
+true"#
+    );
+    let (program, words) = bash(&does);
+    let argv = [program.display().to_string()]
+        .into_iter()
+        .chain(words.clone());
+    let free = Told::new(argv, Duration::from_secs(60)).input("a text\n");
+    let free = System::default().run(&free)?;
+    assert_eq!(
+        String::from_utf8(free.stdout)?,
+        "given: a text\nreads a secret\nwrites outside\ncalls this machine\nstarts a program\nhas our variables\n",
+        "without a fence each comes through"
+    );
+    let system = System::default();
+    let alone = Alone::of(kept.path(), (program, words), Bounds::default(), &system)?;
+    let done = alone.run(b"a text\n".to_vec(), &system)?;
+    assert_eq!(String::from_utf8_lossy(&done.stdout), "given: a text\n");
+    Ok(())
+}
+
+/// Breaks: give each run a time of its own; or start one once the time is over.
+#[test]
+fn the_runs_of_a_reader_of_texts_share_one_time() -> Outcome {
+    let kept = tempfile::tempdir()?;
+    let system = System::default();
+    let bounds = Bounds {
+        time: Duration::from_secs(5),
+        ..Bounds::default()
+    };
+    let does = bash(
+        "echo x >> \"$TMPDIR/runs\"; read -r given; while [ \"$given\" = long ]; do :; done",
+    );
+    let alone = Alone::of(kept.path(), does, bounds, &system)?;
+    let began = Instant::now();
+    assert!(alone.run(b"short\n".to_vec(), &system)?.succeeded());
+    for _ in 0..2 {
+        let ended = alone.run(b"long\n".to_vec(), &system);
+        assert!(matches!(ended, Err(RunError::Timeout { .. })), "{ended:?}");
+    }
+    assert!(
+        began.elapsed() < Duration::from_secs(30),
+        "{:?}",
+        began.elapsed()
+    );
+    let runs = fs::read_to_string(kept.path().join("moment/runs"))?;
+    assert_eq!(runs, "x\nx\n", "none starts once the time is over");
     Ok(())
 }
 

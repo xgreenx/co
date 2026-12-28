@@ -342,3 +342,38 @@ fn neither_an_edit_nor_the_change_itself_says_who_merges() -> Result<(), Box<dyn
 fn a_change_goes_into_a_main_branch_of_another_name() -> Result<(), Box<dyn Error>> {
     Alone::open("trunk")?.merges_by_its_main_branch()
 }
+
+/// Breaks: read the text of a member's change on this computer as a stranger's, in a sandbox alone, so that a file which the
+/// lints read counts as one that the tool can't read.
+#[test]
+fn a_member_s_change_is_no_stranger_s_to_who_lets_a_file_pass()
+-> Result<(), Box<dyn Error>> {
+    let alone = Alone::open("main")?;
+    let task = alone.task()?;
+    let lints = alone.main.join("build/lints.toml");
+    fs::write(&lints, "[lint.value-written-twice]\nmode = \"refuse\"\n")?;
+    let _serving = alone.serving()?;
+    fs::write(alone.own.join("a.ts"), "export const lamp = '#123ABC';\n")?;
+    fs::write(alone.own.join("b.ts"), "export const ink = '#123ABC';\n")?;
+    alone.opens(&task, "Two values")?;
+    alone.hears("local_dev", "value-written-twice, b.ts:1");
+    let pass = [
+        "pr",
+        "pass",
+        "C-0001",
+        "--file",
+        "b.ts",
+        "--because",
+        "it waits",
+    ];
+    let passed = alone.co("local_lead", &alone.own, "", &pass);
+    assert!(
+        passed.err.contains("no fault of the tool keeps b.ts"),
+        "{:?}: {}{}\n{}",
+        passed.code,
+        passed.out,
+        passed.err,
+        alone.lab.store.git(&["grep", "-h", "lints-passed"])
+    );
+    Ok(())
+}
