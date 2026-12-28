@@ -614,6 +614,7 @@ fn a_name_that_the_base_holds_is_no_news() -> Outcome {
         "tidy-prose",
         &token(),
         &format!("{OWNER}New"),
+        &format!("{OWNER}Pa"),
     ]
     .map(str::to_owned);
     let company = Company::new()?;
