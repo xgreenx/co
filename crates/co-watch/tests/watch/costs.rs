@@ -283,6 +283,10 @@ impl Offering for ToNobody {
     fn asks_steps(&self) -> bool {
         false
     }
+
+    fn asks_feature(&self) -> Result<bool, Refusal> {
+        Ok(false)
+    }
 }
 
 /// Gives no row back.

@@ -109,6 +109,14 @@ impl Case {
         Ok(())
     }
 
+    /// The ids of the rows that `dev-a` is offered.
+    fn offered(&self) -> Outcome<Vec<String>> {
+        let co = self.desk.co("dev-a");
+        let roster = self.desk.store().roster()?;
+        let free = co.free_rows(co.standing(&roster)?)?.0;
+        Ok(free.iter().map(|free| free.row.id().to_owned()).collect())
+    }
+
     /// Takes `row` with `points`: why it is refused, or nothing.
     fn takes(&self, row: &str, points: &[&str]) -> Outcome<String> {
         self.takes_as("dev-a", row, points)
@@ -794,10 +802,14 @@ fn a_part_of_a_design_is_not_asked_again_and_shows_what_the_owner_said() -> Outc
 }
 
 /// Breaks: give a row whose cell says nothing, or whose table has no such column; ask it of a company that asks nothing
-/// about points; or have a silent row keep back one that it would come with.
+/// about points; or offer one whose take is refused.
 #[test]
 fn a_row_that_leaves_its_feature_open_is_given_to_nobody() -> Outcome {
     let case = Case::of_free_rows()?;
+    case.set("questions.toml", "")?;
+    assert_eq!(case.offered()?, ["Oven", "Alone", "Silent"]);
+    case.set("questions.toml", ASKED)?;
+    assert_eq!(case.offered()?, ["Oven", "Alone"]);
     let refused = case.takes("Silent", &[])?;
     let says = "Silent of T-0001 names no feature, so nobody knows what the owner asked of it. Ask ";
     assert!(refused.starts_with(says), "{refused}");
@@ -823,22 +835,32 @@ fn a_row_that_leaves_its_feature_open_is_given_to_nobody() -> Outcome {
     Ok(())
 }
 
-/// Breaks: let a row that leaves its feature open join one that names its own, whose take is then refused.
+/// Breaks: let a row that leaves its feature open join one that names its own, whose take is then refused; or part the two in
+/// a company that asks nothing about points.
 #[test]
-fn a_silent_row_joins_none_that_names_its_feature() -> Outcome {
-    let case = Case::of_free_rows()?;
-    let path = case.desk.path("plan.md");
-    let plan = fs::read_to_string(&path)?;
-    fs::write(&path, plan.replace("| 3 | open |", "| 0 | open |"))?;
-    let wanted = Wanted {
-        rows: vec!["Oven".to_owned()],
-        said: TakeSaid::default(),
-        points: vec!["P-0001.1=as asked".parse()?, "P-0002.1=as asked".parse()?],
-    };
-    let took = case.desk.co("dev-a").take(case.desk.id(), wanted);
-    assert_eq!(took.map(|took| took.row.id().to_owned())?, "Oven");
-    let plan = case.desk.file("plan.md");
-    let silent = plan.lines().find(|line| line.starts_with("| Silent"));
-    assert!(silent.is_some_and(|line| line.contains("| free (developer) |")));
+fn a_silent_row_joins_no_take_that_asks_about_points() -> Outcome {
+    for asks in [true, false] {
+        let case = Case::of_free_rows()?;
+        if !asks {
+            case.set("questions.toml", "")?;
+        }
+        let path = case.desk.path("plan.md");
+        let plan = fs::read_to_string(&path)?;
+        fs::write(&path, plan.replace("| 3 | open |", "| 0 | open |"))?;
+        let wanted = Wanted {
+            rows: vec!["Oven".to_owned()],
+            said: TakeSaid::default(),
+            points: match asks {
+                true => vec!["P-0001.1=as asked".parse()?, "P-0002.1=as asked".parse()?],
+                false => Vec::new(),
+            },
+        };
+        let took = case.desk.co("dev-a").take(case.desk.id(), wanted);
+        assert_eq!(took.map(|took| took.row.id().to_owned())?, "Oven");
+        let plan = case.desk.file("plan.md");
+        let silent = plan.lines().find(|line| line.starts_with("| Silent"));
+        let is_free = silent.is_some_and(|line| line.contains("| free (developer) |"));
+        assert_eq!(is_free, asks);
+    }
     Ok(())
 }

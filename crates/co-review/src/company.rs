@@ -1246,7 +1246,7 @@ impl Company<'_> {
                             && plan.named(&[row.id()]).len() == 1
                             && Company::awaits_answer(waits, &task, row).is_none()
                             && board.goes_on(&task, row)
-                            && board.listed(&task, row)
+                            && board.meets_needs(&task, row)
                             && !on_offer.contains(&(task.id.clone(), row.id().to_owned()))
                             && !rows().any(|one| one.line == row.line)
                     });
@@ -1260,10 +1260,7 @@ impl Company<'_> {
                 };
                 // Whoever says why it takes a row alone gets that row alone.
                 if wanted.said.alone.is_none() {
-                    // One that leaves its features open would keep back a row that names its own.
-                    let mut with = free.clone();
-                    with.retain(|row| first.names_no_feature || !row.names_no_feature);
-                    joined = group.beside(with);
+                    joined = group.beside(free.clone());
                 }
                 free.retain(|row| !joined.iter().any(|one| one.line == row.line));
                 let area = Area::of(first, &task.repos);

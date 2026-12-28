@@ -349,7 +349,7 @@ impl OpenPoint {
     }
 }
 
-impl Company<'_> {
+impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// Whether whoever takes a row is asked about the points of the owner that it builds.
     pub fn asks_before_code(&self) -> Result<bool, CompanyError> {
         let (questions, _) = Questions::of_approve(self.build)?;
@@ -358,7 +358,9 @@ impl Company<'_> {
             .and_then(Questions::before_code)
             .is_some())
     }
+}
 
+impl Company<'_> {
     /// What a take of the rows of `built` asks before their code; none where the settings ask nothing or no row names a
     /// point. Refused for a row that leaves open which features it serves: nobody knows which points it builds.
     pub(crate) fn before_code(
