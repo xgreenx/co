@@ -1390,5 +1390,6 @@ fn the_look_at_a_done_row_that_nobody_holds_is_given() {
     let told = case.told();
     assert_eq!(case.looker("Menu").as_deref(), Some("dev-3"));
     let told = [told, case.told()].concat();
-    assert!(told[0].1.contains("Say of each of its 2 parts"), "{told:?}");
+    let parts = "1. the page.\n2. It lists both.\n";
+    assert!(told[0].1.contains(parts), "{told:?}");
 }
