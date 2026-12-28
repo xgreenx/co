@@ -1,6 +1,7 @@
 //! A `cargo test` that another machine runs by nextest: which commands it takes so, and what each of their ends says.
 
 use std::{
+    fs,
     path::PathBuf,
     process::Command,
 };
@@ -143,39 +144,116 @@ fn the_end_is_that_of_the_tests_and_of_those_in_texts() -> Outcome {
     Ok(())
 }
 
-/// Breaks: run every test on a machine or for a project without nextest; test the texts beside the picked ones; or hide the
-/// end of a run.
-#[test]
-fn a_run_of_every_test_keeps_to_the_picked_ones_with_nextest_and_without() -> Outcome {
-    let bench = Bench::open()?;
-    let command = "cargo test --workspace";
-    let sent = |bench: &Bench| -> Outcome<Vec<String>> {
-        let names = ["shims::a_link_stands", "it_stands"].map(str::to_owned);
-        let mut what = bench.run(&command.split(' ').collect::<Vec<_>>())?;
-        what.picked = PickedTests::of(names.into(), 9)?;
-        assert_eq!(what.said(), "cargo test --workspace (2 of 9 tests)");
-        Ok(bench.job(&what)?.command)
-    };
-    let without = sent(&bench)?;
-    bench.commit(&[(SETTINGS, "")])?;
-    let with = sent(&bench)?;
-    let picks = "-- --exact it_stands shims::a_link_stands";
-    let own = format!("{command} {picks}\n");
-    let nextest = format!("{BEGINS} --workspace {picks}\n");
-    for (words, has, ran) in [(&without, 0, &own), (&with, 1, &own), (&with, 0, &nextest)]
-    {
+/// The tests that a machine built, by the program of each.
+struct Built<'n>(&'n [(&'n str, &'n [String])]);
+
+impl Built<'_> {
+    /// What `words` run and how they end on a machine that has these tests, and nextest or not: each command of cargo a line,
+    /// with how many words stand behind `--exact`, and then these.
+    fn ran(&self, words: &[String], has_nextest: bool) -> Outcome<(String, Option<i32>)> {
+        let folder = tempfile::tempdir()?;
+        let suites = self.0.iter().map(|(program, names)| {
+            let names = names
+                .iter()
+                .map(|name| format!("{name:?}:{{\"ignored\":false}}"));
+            let names = names.collect::<Vec<_>>().join(",");
+            format!("{program:?}:{{\"testcases\":{{{names}}}}}")
+        });
+        let suites = suites.collect::<Vec<_>>().join(",");
+        let json = format!("{{\"test-count\":0,\"rust-suites\":{{{suites}}}}}");
+        fs::write(folder.path().join("nextest"), json)?;
+        let lines = self.0.iter().map(|(_, names)| {
+            let each = names.iter().map(|name| format!("{name}: test\n"));
+            format!(
+                "{}\n{} tests, 0 benchmarks\n",
+                each.collect::<String>(),
+                names.len()
+            )
+        });
+        fs::write(folder.path().join("cargo"), lines.collect::<String>())?;
+        let has = if has_nextest { 0 } else { 1 };
         let cargo = format!(
-            "cargo() {{ [ \"$*\" = 'nextest --version' ] && return {has}; echo \"cargo $*\"; return 100; }}\n"
+            "cargo() {{ case \"$*\" in
+               'nextest --version') return {has} ;;
+               'nextest list --message-format json --workspace') cat nextest; return ;;
+               'test --workspace -- --list') cat cargo; return ;;
+             esac
+             printf 'cargo'
+             while [ \"$#\" -gt 0 ] && [ \"$1\" != --exact ]; do printf ' %s' \"$1\"; shift; done
+             shift; echo \" $#: $*\"; return 100; }}\n"
         );
         let done = Command::new("bash")
+            .current_dir(&folder)
             .arg("-c")
             .arg(cargo + &words[2])
             .args(&words[3..])
             .output()?;
-        assert_eq!(&String::from_utf8(done.stdout)?, ran);
-        assert_eq!(done.status.code(), Some(100));
+        Ok((String::from_utf8(done.stdout)?, done.status.code()))
     }
-    let many = (0..20_000).map(|number| format!("a::test_{}", number * 7_919));
-    assert_eq!(PickedTests::of(many.collect(), 20_000)?, None);
+}
+
+/// The words that a machine gets for a run of every test that keeps to `names`.
+fn kept_to(bench: &Bench, names: &[String]) -> Outcome<Vec<String>> {
+    let mut what = bench.run(&["cargo", "test", "--workspace"])?;
+    what.picked = PickedTests::of(names.iter().cloned().collect(), 9_000);
+    assert_eq!(
+        what.said(),
+        format!("cargo test --workspace ({} of 9000 tests)", names.len())
+    );
+    Ok(bench.job(&what)?.command)
+}
+
+/// Breaks: run every test on a machine or for a project without nextest; test the texts beside the picked ones; hide the end
+/// of a run; or call one good that finds none of its tests.
+#[test]
+fn a_run_of_every_test_keeps_to_the_picked_ones_with_nextest_and_without() -> Outcome {
+    let bench = Bench::open()?;
+    let names = ["it_stands", "shims::a_link_stands"].map(str::to_owned);
+    let others = ["it_stands_too", "shims::a_link"].map(str::to_owned);
+    let without = kept_to(&bench, &names)?;
+    bench.commit(&[(SETTINGS, "")])?;
+    let with = kept_to(&bench, &names)?;
+    let picks = "-- 2: it_stands shims::a_link_stands\n";
+    let own = format!("cargo test --workspace {picks}");
+    let nextest = format!("{BEGINS} --workspace {picks}");
+    let built = [
+        ("one", &names[..1]),
+        ("one::two", &names[..]),
+        ("two", &others[..]),
+    ];
+    for (words, has, ran) in [
+        (&without, true, &own),
+        (&with, false, &own),
+        (&with, true, &nextest),
+    ] {
+        assert_eq!(Built(&built).ran(words, has)?, (ran.clone(), Some(100)));
+        let none = Built(&[("two", &others)]).ran(words, has)?;
+        assert_eq!(none, (String::new(), Some(1)));
+    }
+    Ok(())
+}
+
+/// Breaks: send so much for each test that a machine's order, one line of 32 kB, holds fewer than this; or take more than it
+/// holds.
+#[test]
+fn thousands_of_picked_tests_go_to_another_machine() -> Outcome {
+    let bench = Bench::open()?;
+    bench.commit(&[(SETTINGS, "")])?;
+    let named = |number: usize| format!("{:a<54}{number:06}", "crowded::room::");
+    let names: Vec<String> = (0..3_000).map(named).collect();
+    let words = kept_to(&bench, &names)?;
+    let (ran, _) = Built(&[("one", &names)]).ran(&words, true)?;
+    let all = format!("{BEGINS} --workspace -- 3000: {}\n", names.join(" "));
+    assert_eq!(ran, all);
+
+    let most = kept_to(&bench, &(0..6_000).map(named).collect::<Vec<_>>())?;
+    assert!(
+        serde_json::to_string(&most)?.len() < 30_000,
+        "with the rest of an order"
+    );
+    assert_eq!(
+        PickedTests::of((0..6_001).map(named).collect(), 9_000),
+        None
+    );
     Ok(())
 }

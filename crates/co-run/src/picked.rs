@@ -3,28 +3,27 @@
 use std::{
     collections::BTreeSet,
     fmt,
-    io::{
-        self,
-        Write as _,
-    },
 };
 
 use base64::{
     Engine as _,
     prelude::BASE64_STANDARD,
 };
-use flate2::{
-    Compression,
-    write::GzEncoder,
-};
 use serde::{
     Deserialize,
     Serialize,
 };
+use sha2::{
+    Digest as _,
+    Sha256,
+};
 
-/// The most bytes that their names may take on the way to another machine: it reads what it is told of a run as one line of
-/// 32 kB.
-const MOST: usize = 24_000;
+/// How many bytes of a name's SHA-256 stand for it on the way to another machine. Two names with the same ones cost a test
+/// more, never one less.
+const DIGEST: usize = 3;
+/// The most tests of which another machine is told: it reads what it is told of a run as one line of 32 kB, and each takes
+/// four letters there.
+const MOST: usize = 6_000;
 
 /// They, by their names in the test programs.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,18 +35,17 @@ pub struct PickedTests {
 
 impl PickedTests {
     /// Those of `names` of `all` tests; none where they are too many to be sent.
-    pub fn of(names: BTreeSet<String>, all: usize) -> io::Result<Option<PickedTests>> {
-        let picked = PickedTests { names, all };
-        Ok((picked.packed()?.len() <= MOST).then_some(picked))
+    pub fn of(names: BTreeSet<String>, all: usize) -> Option<PickedTests> {
+        (names.len() <= MOST).then_some(PickedTests { names, all })
     }
 
-    /// The names, a line each, packed as one word.
-    pub(crate) fn packed(&self) -> io::Result<String> {
-        let mut packed = GzEncoder::new(Vec::new(), Compression::best());
+    /// The digests of the names, one behind the other, as one word.
+    pub(crate) fn digests(&self) -> String {
+        let mut digests = Vec::with_capacity(self.names.len() * DIGEST);
         for name in &self.names {
-            writeln!(packed, "{name}")?;
+            digests.extend(Sha256::digest(name).into_iter().take(DIGEST));
         }
-        Ok(BASE64_STANDARD.encode(packed.finish()?))
+        BASE64_STANDARD.encode(digests)
     }
 
     /// What picks them behind the words of a `cargo test`.

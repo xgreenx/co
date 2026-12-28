@@ -125,14 +125,11 @@ impl Nextest {
         if nextest.is_none() && picked.is_none() {
             return Ok(command);
         }
-        let packed = picked
-            .map(PickedTests::packed)
-            .transpose()
-            .map_err(|error| Stays::Here(format!("its tests are not packed: {error}")))?;
+        let digests = picked.map(PickedTests::digests).unwrap_or_default();
         let texts = nextest.as_ref().is_some_and(|nextest| nextest.texts);
         let texts = if texts { "texts" } else { "none" };
         let script = ["bash", "-c", SCRIPT, "nextest", texts].map(str::to_owned);
-        let own = [packed.unwrap_or_default(), command.len().to_string()];
+        let own = [digests, command.len().to_string()];
         let words = script.into_iter().chain(own).chain(command);
         let nextest = nextest.into_iter().flat_map(|nextest| nextest.words);
         Ok(words.chain(nextest).collect())
