@@ -51,6 +51,11 @@ use co_github::{
     Mirrors,
     Source,
 };
+use co_run::{
+    Lane,
+    Runs,
+    What,
+};
 use co_watch::{
     callersindex::{
         CallersIndex,
@@ -341,6 +346,7 @@ impl Desk {
             newest: BTreeMap::new(),
             build: Build::at(build),
             reviewed: Arc::new(Open(open.collect())),
+            runs: self.runs(),
             heard,
             compiler: Arc::new(self.compiler.clone()),
             mains: BTreeMap::new(),
@@ -350,6 +356,41 @@ impl Desk {
             building: None,
             last_stranger: None,
         }
+    }
+
+    /// The queue.
+    fn runs(&self) -> Runs {
+        Runs::at(self.state.path().join("runs")).expect("a queue")
+    }
+
+    /// Adds a run in a clone of `repo` to it.
+    fn run(&self, repo: &str, minutes: u64) {
+        let what = What {
+            owner: "ada".to_owned(),
+            task: None,
+            row: None,
+            repo: Some(repo.parse().expect("a repository")),
+            clone: PathBuf::from("/work/clone"),
+            folder: PathBuf::new(),
+            commit: None,
+            branch: None,
+            tree: None,
+            command: vec!["cargo".to_owned(), "test".to_owned()],
+            lane: Lane::Away,
+            front: None,
+            alone: false,
+            mac: None,
+            server: None,
+            public: false,
+            part: None,
+            in_turn: None,
+            github: None,
+        };
+        drop(
+            self.runs()
+                .add(what, Desk::at(minutes).into())
+                .expect("a place"),
+        );
     }
 
     /// Request 7 of ours at `head`.
@@ -1546,6 +1587,72 @@ fn main_branches_go_by_the_last_push_to_a_request() {
     };
     pass(vec![busy, theirs], 400);
     assert_eq!(repos(), ["p/q", "a/b", "a/b", "p/q"]);
+}
+
+/// Breaks: compile a main branch before anybody works there, or that of a repository of no project; wait for a request; take a
+/// push or a run for nothing where a pass fails or the daemon starts anew; let go what a build left while somebody works there;
+/// or follow it for good.
+#[test]
+fn a_repository_is_in_work_for_days_after_a_run_or_a_push_without_a_request() {
+    let desk = Desk::new();
+    let mains =
+        ["a/ran", "b/pushed", "c/rests", "d/theirs"].map(|repo| desk.main_of(repo));
+    desk.project(&["a/ran", "b/pushed", "c/rests"]);
+    let (news, heard) = IndexNews::of();
+    let anew = || CallersIndex {
+        heard: heard.clone(),
+        ..desk.duty(FakeGitHub::new(), &[])
+    };
+    let kept = || {
+        let kept = desk.compiler.0.lock().expect("it").kept.clone();
+        kept.map(|kept| {
+            kept.into_keys()
+                .map(|repo| repo.to_string())
+                .collect::<Vec<_>>()
+        })
+    };
+    let asked = || -> Vec<_> {
+        let asked = desk.compiler.asked().into_iter();
+        asked.map(|(repo, _)| repo).collect()
+    };
+    anew().pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
+    assert_eq!((asked(), kept()), (vec![], None), "nobody works anywhere");
+
+    desk.run("a/ran", 1);
+    desk.run("d/theirs", 1);
+    news.hear(&Desk::push("b/pushed", "topic"));
+    // The requests are not read yet, as after a start.
+    let mut unread = anew();
+    unread.reviewed = Arc::new(Unread);
+    unread.pass(&mut KeepsNothing, Desk::at(2)).expect("a pass");
+    assert_eq!((asked(), kept()), (vec![], None));
+    anew().pass(&mut KeepsNothing, Desk::at(3)).expect("a pass");
+    assert_eq!(
+        asked(),
+        ["b/pushed", "a/ran"],
+        "the last one worked in first"
+    );
+
+    let four_days = 4 * 24 * 60;
+    for (origin, _) in &mains {
+        Desk::merged(origin, 2);
+    }
+    anew()
+        .pass(&mut KeepsNothing, Desk::at(four_days))
+        .expect("a pass");
+    assert_eq!(asked().len(), 4, "both are followed");
+    assert_eq!(
+        kept(),
+        Some(vec!["a/ran".to_owned(), "b/pushed".to_owned()])
+    );
+    for (origin, _) in &mains {
+        Desk::merged(origin, 3);
+    }
+    anew()
+        .pass(&mut KeepsNothing, Desk::at(four_days + 1))
+        .expect("a pass");
+    assert_eq!(asked().len(), 5);
+    assert_eq!(kept(), Some(vec!["b/pushed".to_owned()]), "the run is over");
 }
 
 /// Break: look for requests at the start of a pass alone.
