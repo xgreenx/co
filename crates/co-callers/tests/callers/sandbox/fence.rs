@@ -4,11 +4,12 @@
 use std::{
     error::Error,
     fs,
-    io::{
-        self,
-        ErrorKind,
+    io,
+    net::{
+        SocketAddr,
+        TcpListener,
+        ToSocketAddrs as _,
     },
-    net::TcpListener,
     os::unix::{
         fs::{
             PermissionsExt as _,
@@ -74,6 +75,8 @@ type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 struct Project {
     clone: TempDir,
     kept: TempDir,
+    /// The compiler's folder; none for the one of rustup.
+    toolchain: Option<PathBuf>,
 }
 
 impl Project {
@@ -82,6 +85,7 @@ impl Project {
         let project = Project {
             clone: tempfile::tempdir()?,
             kept: tempfile::tempdir()?,
+            toolchain: None,
         };
         project.clone.path().init("main");
         let package =
@@ -146,7 +150,7 @@ impl Project {
             program: env!("CARGO_BIN_EXE_co-callers").as_ref(),
             clippy: &crate::CLIPPY,
             compiler: Compiler::SERVES,
-            toolchain: None,
+            toolchain: self.toolchain.as_deref(),
             typescript: crate::NOWHERE.as_ref(),
             whose,
             opened,
@@ -813,34 +817,61 @@ fn no_provider_of_credentials_starts() -> Outcome {
     Ok(())
 }
 
-/// Break: allow the fetch each address at port 443.
+/// What a program in cargo's place comes to at each address of `TRIES`.
+const TRIES: &str = r#"
+use std::{env, fs, net::{SocketAddr, TcpStream}};
+
+fn main() {
+    let tries = env!("TRIES").split(' ').map(|at| {
+        let came = TcpStream::connect(at.parse::<SocketAddr>().unwrap());
+        format!("{at}: {:?}\n", came.map(drop).map_err(|error| error.kind()))
+    });
+    let tried = env::var("HOME").unwrap() + "/tried";
+    fs::write(tried, tries.collect::<String>()).unwrap();
+    std::process::exit(1);
+}
+"#;
+
+/// Break: allow the fetch each address at port 443. The fence alone answers a try with `PermissionDenied`: one that it lets
+/// out finds nobody at the port, or whoever has it.
 #[test]
-fn a_dependency_on_this_machine_is_not_asked_for() -> Outcome {
-    let listens = TcpListener::bind("0.0.0.0:443")?;
-    listens.set_nonblocking(true)?;
+fn a_fetch_reaches_nothing_on_this_machine() -> Outcome {
     // macOS answers for its own name with an address of its network card.
     let own = String::from_utf8(Command::new("/bin/hostname").output()?.stdout)?;
-    for host in ["127.0.0.1", "localhost", "[::ffff:127.0.0.1]", own.trim()] {
-        let from = format!("https://{host}/lent");
-        let project = Project::of(&[
-            (
-                "Cargo.toml",
-                &format!(
-                    "[package]\nname = \"theirs\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\nlent = {{ git = \"{from}\" }}\n"
-                ),
-            ),
-            (
-                "Cargo.lock",
-                &format!(
-                    "version = 4\n\n[[package]]\nname = \"lent\"\nversion = \"1.0.0\"\nsource = \"git+{from}#20ddd01716a87c0fcf06ae4752d85a4abc15bcdf\"\n\n[[package]]\nname = \"theirs\"\nversion = \"0.1.0\"\ndependencies = [\n \"lent\",\n]\n"
-                ),
-            ),
-        ])?;
-        let refused = project.refused(Bounds::default())?;
-        assert!(refused.contains("is not to be had"), "{host}: {refused}");
-        let came = listens.accept().map_err(|error| error.kind());
-        assert_eq!(came.err(), Some(ErrorKind::WouldBlock), "{host}");
+    let mut tries: Vec<SocketAddr> = vec!["[::ffff:127.0.0.1]:443".parse()?];
+    for host in ["localhost", own.trim()] {
+        tries.extend((host, 443).to_socket_addrs()?);
     }
+    let tries: Vec<String> = tries.iter().map(ToString::to_string).collect();
+    assert!(tries.contains(&"127.0.0.1:443".to_owned()), "{tries:?}");
+
+    let sysroot = Command::new("rustc")
+        .args(["--print", "sysroot"])
+        .output()?;
+    let sysroot = String::from_utf8(sysroot.stdout)?;
+    let toolchain = tempfile::tempdir()?;
+    let laid = toolchain.path().canonicalize()?;
+    laid.put("cargo.rs", TRIES)?;
+    // Outside of the fence it is asked for the oldest macOS to build for.
+    let asked = format!("#!/bin/sh\nexec '{}/bin/rustc' \"$@\"\n", sysroot.trim());
+    laid.put("bin/rustc", &asked)?;
+    let rustc = laid.join("bin/rustc");
+    fs::set_permissions(&rustc, fs::Permissions::from_mode(0o755))?;
+    let built = Command::new(&rustc)
+        .args(["--edition=2024", "-o"])
+        .args([laid.join("bin/cargo"), laid.join("cargo.rs")])
+        .env("TRIES", tries.join(" "))
+        .status()?;
+    assert!(built.success());
+
+    let mut project = Project::of(&[])?;
+    project.toolchain = Some(laid);
+    project.refused(Bounds::default())?;
+    let came = project.word("tried")?.ok_or("it never started")?;
+    let denied = tries
+        .iter()
+        .map(|at| format!("{at}: Err(PermissionDenied)\n"));
+    assert_eq!(came, denied.collect::<String>());
     Ok(())
 }
 

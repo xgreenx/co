@@ -203,6 +203,54 @@ fn a_test_is_red_that_fails_again_alone() -> Outcome {
     Ok(())
 }
 
+/// What a real test program says of three tests, one of them ignored, with all others passed and with one failed.
+const IGNORES: [&str; 2] = [
+    r"
+running 3 tests
+test sandbox::c ... ignored, takes minutes
+test sandbox::a ... ok
+test sandbox::b ... ok
+
+test result: ok. 2 passed; 0 failed; 1 ignored; 0 measured; 4 filtered out; finished in 0.00s
+",
+    r"
+running 3 tests
+test sandbox::c ... ignored, takes minutes
+test sandbox::b ... ok
+test sandbox::a ... FAILED
+
+failures:
+
+---- sandbox::a stdout ----
+Error: no
+
+
+failures:
+    sandbox::a
+
+test result: FAILED. 1 passed; 1 failed; 1 ignored; 0 measured; 4 filtered out; finished in 0.00s
+",
+];
+
+/// Breaks: take a test that is ignored for one without a result, or for one that this machine has no program for.
+#[test]
+fn an_ignored_test_keeps_no_other_from_its_result() -> Outcome {
+    let tests = ["sandbox::a", "sandbox::b", "sandbox::c"];
+    let [passes, fails] = IGNORES.map(|said| format!("cat <<'END'\n{said}END\n"));
+    let results = Place::new()?.run(&tests, &passes)??;
+    assert!(
+        results.red.is_empty() && results.left.is_empty(),
+        "{results:?}"
+    );
+
+    let does = format!("if [ $# = 1 ]; then {FAILS}; fi\n{fails}exit 101");
+    let results = Place::new()?.run(&tests, &does)??;
+    let red: Vec<&String> = results.red.iter().collect();
+    assert_eq!(red, ["shop all sandbox::a"]);
+    assert!(results.left.is_empty(), "{results:?}");
+    Ok(())
+}
+
 /// Breaks: take a program without such a test for one that passed; or one that ended midway, or that ran fewer tests.
 #[test]
 fn a_program_without_a_result_of_each_test_tells_nothing() -> Outcome {

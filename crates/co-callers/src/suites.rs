@@ -175,8 +175,8 @@ struct Target {
 
 /// What a test program says at its end.
 struct Ended {
-    /// How many tests ran.
-    ran: usize,
+    /// How many tests it has a word of: passed, failed or ignored. The program's list names the ignored ones too.
+    told: usize,
     /// The names of those that failed.
     red: BTreeSet<String>,
 }
@@ -337,6 +337,7 @@ impl Ended {
             counts.find_map(|one| one.strip_suffix(what)?.parse().ok())
         };
         let (passed, failed) = (count(" passed")?, count(" failed")?);
+        let ignored = count(" ignored")?;
         let red: BTreeSet<String> = match said.rsplit_once("\nfailures:\n") {
             Some((_, names)) if failed > 0 => names
                 .lines()
@@ -346,7 +347,7 @@ impl Ended {
             _ => BTreeSet::new(),
         };
         (red.len() == failed).then_some(Ended {
-            ran: passed + failed,
+            told: passed + failed + ignored,
             red,
         })
     }
@@ -455,7 +456,7 @@ impl Start<'_> {
         heard.push_str(&said);
         match Ended::of(&said) {
             Some(ended)
-                if ended.ran == tests.len()
+                if ended.told == tests.len()
                     && ended.red.iter().all(|red| tests.contains(red))
                     && ended.red.is_empty() == (code == Some(0)) =>
             {
