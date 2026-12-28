@@ -520,7 +520,7 @@ fn a_head_waits_for_its_build_and_tells_why_it_has_none() {
     let head = case.push(NEXT.file, "pub fn next(row: &Row) {}\n");
     let tells = |said: &str, was_tried: bool| {
         let linted = case.says(&head);
-        assert!(linted.looked().next().is_none(), "{linted:?}");
+        assert_eq!(linted.looked().next().is_some(), was_tried, "{linted:?}");
         let is_told = match case.stops(&linted) {
             Some(Gap::NotYet(_)) => !was_tried,
             Some(Gap::Tool(_)) => was_tried,

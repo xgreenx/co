@@ -469,9 +469,10 @@ fn a_verdict_given_on_the_link_before_still_counts() -> Outcome {
     Ok(())
 }
 
-/// Break: leave what a team lead let pass at the link once that shows a change, so that its merge waits for the lints again.
+/// Break: look under the link alone, or under the change's number alone, for what a team lead let pass, so that its merge waits
+/// for the lints again.
 #[test]
-fn a_file_let_pass_on_the_link_before_still_counts() -> Outcome {
+fn a_file_let_pass_counts_before_and_after_the_link_shows_a_change() -> Outcome {
     let desk = Desk::open()?;
     let pr = pull(&url(4));
     let linked = PrLinked {
@@ -479,20 +480,24 @@ fn a_file_let_pass_on_the_link_before_still_counts() -> Outcome {
         author: String::new(),
     };
     desk.write_as("developer", linked)?;
-    let lints = ["free-function".to_owned()].into();
-    let files = UnreadFiles([("a.rs".to_owned(), lints)].into());
-    let passed = LintsPassed {
-        url: pr.clone().into(),
-        files: files.clone(),
-        because: "no such crate".to_owned(),
+    let lets_pass = |file: &str| {
+        let lints = ["free-function".to_owned()].into();
+        let passed = LintsPassed {
+            url: pr.clone().into(),
+            files: UnreadFiles([(file.to_owned(), lints)].into()),
+            because: "no such crate".to_owned(),
+        };
+        desk.write_as("team-lead", passed)
     };
-    desk.write_as("team-lead", passed)?;
+    lets_pass("a.rs")?;
     let change = desk
         .opens_change("developer", &branch("brakes", HEAD)?)?
         .change;
     let linked = desk.co("developer").link(&desk.task, &link(4, "brakes"))?;
     assert_eq!(linked.shows, Some(change));
-    assert_eq!(linked.task.lints_passed.get(&pr), Some(&files));
+    lets_pass("b.rs")?;
+    let passed = desk.co("developer").lints_passed(&pr)?;
+    assert_eq!(passed.0.into_keys().collect::<Vec<_>>(), ["a.rs", "b.rs"]);
     Ok(())
 }
 
