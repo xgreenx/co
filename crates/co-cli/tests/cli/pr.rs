@@ -1254,9 +1254,9 @@ fn a_diff_prints_the_prs_change_from_its_clone() {
     assert!(!ran.out.contains("[1]"), "{}", ran.out);
 }
 
-/// Breaks: end no request's diff with what the lints say, not that of another app's, or that of our App's too; leave out what they did not read, what
-/// somebody looks at by hand, or that nobody tells; say that they looked at a change that they do not read; or try the guards of
-/// a stranger's contracts here.
+/// Breaks: end no request's diff with what the lints say, not that of another app's, or that of our App's too; leave out what
+/// they did not read, what somebody looks at by hand, or that nobody tells; say that they looked at a change that they do not
+/// read; or try the guards of a stranger's contracts here.
 #[test]
 fn a_diff_of_a_request_from_outside_ends_with_what_the_lints_say() {
     let (case, _company) = Case::alone().refusing();
