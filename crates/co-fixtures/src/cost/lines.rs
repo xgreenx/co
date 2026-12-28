@@ -446,6 +446,10 @@ const UNMEASURED: &[(&str, &str)] = &[
         "it asks for the runs of a workflow, which the tests' company has none of",
     ),
     (
+        "disk-clean",
+        "it reads the disk's folders, whatever tasks there are",
+    ),
+    (
         "follow-main",
         "it asks git in the main checkout, and GitHub once for all new commits",
     ),

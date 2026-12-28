@@ -58,6 +58,26 @@ impl Trigger {
         )
     }
 
+    /// The pattern it looks for.
+    pub(crate) fn pattern(&self) -> Option<&Pattern> {
+        match self {
+            Trigger::Call(pattern)
+            | Trigger::Wrote(pattern)
+            | Trigger::Program(pattern)
+            | Trigger::Output(pattern)
+            | Trigger::Message(pattern)
+            | Trigger::Prompt(pattern) => Some(pattern),
+            Trigger::Rust
+            | Trigger::Sleep(_)
+            | Trigger::CutVariable
+            | Trigger::DiskUnder(_)
+            | Trigger::LongOutput
+            | Trigger::BareNumber
+            | Trigger::Battery(_)
+            | Trigger::PowerBack => None,
+        }
+    }
+
     /// Whether the trigger fires on `event`.
     pub(crate) fn fires_on(&self, event: &Event) -> bool {
         match (self, event) {

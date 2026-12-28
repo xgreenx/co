@@ -57,6 +57,7 @@ hex.workspace = true
 jiff.workspace = true
 # regex and toml: `build/triggers.toml`, the hook's plain trigger rules.
 regex.workspace = true
+regex-syntax.workspace = true
 rustix.workspace = true
 serde.workspace = true
 # serde_json: Claude Code's transcripts, whose first `cwd` msg ring reads.

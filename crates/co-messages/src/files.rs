@@ -22,13 +22,16 @@ use std::{
     str,
 };
 
-use co_core::IfThere as _;
 pub use co_core::attached::{
     Attached,
     FileKind,
     FileName,
     NotASum,
     Sum,
+};
+use co_core::{
+    IfThere as _,
+    Random as _,
 };
 use co_sys::{
     Bytes,
@@ -54,7 +57,6 @@ pub use self::handed::{
     LaidName,
     NotALaidName,
 };
-use crate::door::Random as _;
 
 /// The most bytes one file has.
 pub const LARGEST: u64 = 50 * 1024 * 1024;

@@ -36,6 +36,7 @@ thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+co-disk.workspace = true
 co-fixtures = { workspace = true, features = ["test-helpers"] }
 co-github.workspace = true
 co-ledger.workspace = true

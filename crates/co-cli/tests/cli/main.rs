@@ -76,6 +76,7 @@ mod readies;
 mod reading;
 mod records;
 mod rehearsal;
+mod removable;
 mod renamed;
 mod research;
 mod resumer;

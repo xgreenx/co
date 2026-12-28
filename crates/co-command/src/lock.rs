@@ -30,7 +30,10 @@ use co_core::{
     Replace as _,
 };
 use co_store::hooks::ReplaceAs as _;
-use regex::Regex;
+use regex::{
+    Regex,
+    RegexSet,
+};
 use serde::Deserialize;
 use thiserror::Error;
 
@@ -333,6 +336,18 @@ impl LockedPath {
         (!names.contains('*')).then(|| names.split('/').collect())
     }
 
+    /// The expression of all that no locked command removes for its sake. Below the start of one at any depth with a `*`
+    /// no folder is removed.
+    fn unremovable(&self, home: &Path) -> String {
+        let (fixed, names) = self.split(home);
+        let path = match self.anywhere() {
+            Some(names) => LockedPath::names(&names),
+            None if self.is_deep() => LockedPath::expression(&fixed, &[]),
+            None => LockedPath::expression(&fixed, &names),
+        };
+        format!("(?i){path}(/|$)")
+    }
+
     /// Whether it is `path`, or a folder that `path` lies below.
     fn holds(&self, path: &Path, home: &Path) -> bool {
         self.reach(home)
@@ -584,10 +599,26 @@ impl Looked {
     }
 }
 
+/// What no locked command removes: each closed or kept path and all below it.
+pub struct Unremovable(RegexSet);
+
+impl Unremovable {
+    /// Whether `path` is one of them.
+    pub fn holds(&self, path: &Path) -> bool {
+        self.0.is_match(&path.to_string_lossy())
+    }
+}
+
 impl Lock {
     /// Whether no locked command writes to `path`, in `home`, or below it.
     pub fn keeps(&self, path: &Path, home: &Path) -> bool {
         self.kept.iter().any(|kept| kept.holds(path, home))
+    }
+
+    /// What no locked command removes in `home`, read once for many paths.
+    pub fn unremovable(&self, home: &Path) -> Result<Unremovable, regex::Error> {
+        let paths = self.places.iter().chain(&self.kept);
+        RegexSet::new(paths.map(|path| path.unremovable(home))).map(Unremovable)
     }
 
     /// The closed place that `folder`, by its path without links, lies in or holds; none where it is clear of all. It goes

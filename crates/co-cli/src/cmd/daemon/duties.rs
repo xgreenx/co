@@ -15,6 +15,7 @@ mod crowded;
 mod days;
 mod deploys;
 mod design_drafts;
+mod disk_clean;
 mod disk_space;
 mod follow_main;
 mod github_calls;
@@ -146,6 +147,10 @@ const TIMED: &[Timed] = &[
     Timed {
         names: &["deploys"],
         start: |starting| starting.deploys(),
+    },
+    Timed {
+        names: &["disk-clean"],
+        start: |starting| starting.disk_clean(),
     },
     Timed {
         names: &["disk-space"],

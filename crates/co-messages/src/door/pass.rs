@@ -2,15 +2,14 @@
 
 use std::{
     fmt,
-    fs::File,
-    io::{
-        self,
-        Read as _,
-    },
+    io,
     str::FromStr,
 };
 
-use co_core::Hex as _;
+use co_core::{
+    Hex as _,
+    Random as _,
+};
 use serde::{
     Deserialize,
     Serialize,
@@ -20,22 +19,6 @@ use sha2::{
     Sha256,
 };
 use thiserror::Error;
-
-/// Where the random bytes come from.
-pub(crate) const RANDOM: &str = "/dev/urandom";
-
-/// The system's random bytes.
-pub(crate) trait Random: Sized {
-    fn random() -> io::Result<Self>;
-}
-
-impl<const N: usize> Random for [u8; N] {
-    fn random() -> io::Result<Self> {
-        let mut bytes = [0; N];
-        File::open(RANDOM)?.read_exact(&mut bytes)?;
-        Ok(bytes)
-    }
-}
 
 /// What only its browser holds. It prints as no more than its kind, so no log keeps one.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
