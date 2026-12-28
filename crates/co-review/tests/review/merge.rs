@@ -87,6 +87,7 @@ use co_github::{
     Seen,
     Tips,
 };
+use co_lints::Gap;
 use co_messages::queue::HeldPr;
 use co_review::merge::{
     Attempt,
@@ -1655,6 +1656,32 @@ fn a_held_pr_merges_once_it_is_let_go_and_never_while_nobody_tells() -> Outcome 
 
     desk.holds.0.replace(Some(Vec::new()));
     assert!(merge(None)?.is_ok());
+    Ok(())
+}
+
+/// Breaks: leave the lints out of `stops`, or merge while they have not looked.
+#[test]
+fn a_merge_waits_for_what_the_lints_say_of_its_last_commit() -> Outcome {
+    let desk = Desk::open()?.approved(URL)?;
+    let merge = || {
+        let github = github();
+        let merge = Merge {
+            desk: &desk,
+            github: &github,
+            read: Some(LATER.parse()?),
+        };
+        merge.by("team-lead")
+    };
+    for gap in [
+        Gap::Author("`a.rs` does not compile".to_owned()),
+        Gap::NotYet("its build waits".to_owned()),
+    ] {
+        desk.lints.0.replace(Some(gap.clone()));
+        let refused = merge()?.expect_err("the lints keep it");
+        assert!(refused.contains(gap.why()), "{refused}");
+    }
+    desk.lints.0.replace(None);
+    assert!(merge()?.is_ok());
     Ok(())
 }
 

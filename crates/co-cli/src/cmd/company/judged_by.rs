@@ -17,6 +17,7 @@ use co_core::{
     PullRequestRef,
     QuestionId,
     Refusal,
+    Sha,
     TaskId,
     daemon::{
         Socket,
@@ -37,6 +38,7 @@ use co_ledger::stages::{
     Stages,
     StagesRoute,
 };
+use co_lints::Gap;
 use co_messages::{
     question::{
         self,
@@ -51,6 +53,7 @@ use co_review::{
     answers::AsksOwner,
     company::Company,
     holds::{
+        HeadLints,
         Holds,
         TellsStages,
     },
@@ -66,7 +69,11 @@ use co_store::{
         Store,
     },
 };
-use co_watch::ownlogin::Refused;
+use co_watch::{
+    lints::LintStopsRoute,
+    ownlogin::Refused,
+    turns::Head,
+};
 
 use crate::{
     cmd::{
@@ -80,13 +87,26 @@ use crate::{
 /// hangs.
 const STAGES: Duration = Duration::from_secs(1);
 
-/// The holds as the daemon tells them.
+/// The holds and the lints as the daemon tells them.
 struct Told<'c, 'a>(&'c crate::Company<'a>);
 
 impl Holds for Told<'_, '_> {
     fn on(&self, pr: &PullRequestRef) -> Result<Vec<HeldPr>, Refusal> {
         let asked = ask::<HoldsRoute>(self.0.daemon()?, &vec![pr.clone()], ANSWER);
         asked.map_err(|e| Refusal::new(format!("cannot tell whether {pr} is held: {e}")))
+    }
+}
+
+impl HeadLints for Told<'_, '_> {
+    fn stops(&self, pr: &PullRequestRef, head: &Sha) -> Result<Option<Gap>, Refusal> {
+        let head = Head {
+            pr: pr.clone(),
+            sha: head.clone(),
+        };
+        let asked = ask::<LintStopsRoute>(self.0.daemon()?, &head, ANSWER);
+        asked.map_err(|e| {
+            Refusal::new(format!("whether the lints read it is not known: {e}"))
+        })
     }
 }
 
@@ -198,6 +218,7 @@ impl crate::Company<'_> {
             session,
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(Told(self)),
+            lints: Box::new(Told(self)),
             questions: Box::new(self),
             stages: Box::new(self),
         })

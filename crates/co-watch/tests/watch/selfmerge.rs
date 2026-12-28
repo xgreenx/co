@@ -279,19 +279,19 @@ fn left(why: &str) -> Result<Standing, Refusal> {
 }
 
 /// The staffed task with request 9 open, its author's complete line for it, the switch on, and the duty.
-struct Desk {
+pub(crate) struct Desk {
     tasks: TaskFolder,
     room: Arc<Room>,
     judge: Judge,
     merges: Merges,
-    news: OfferNews,
+    pub(crate) news: OfferNews,
     duty: SelfMerging<FakeGitHub, Judge, Merges>,
     told: BTreeMap<PullRequestRef, Told>,
     now: Timestamp,
 }
 
 impl Desk {
-    fn open() -> Desk {
+    pub(crate) fn open() -> Desk {
         let tasks = TaskFolder::open();
         tasks.staffed();
         let mut github = FakeGitHub::new();
@@ -379,7 +379,7 @@ impl Desk {
         self.says(url, Ok(Standing::Merges(Box::new(complete(line)))));
     }
 
-    fn says(&self, url: &str, standing: Result<Standing, Refusal>) {
+    pub(crate) fn says(&self, url: &str, standing: Result<Standing, Refusal>) {
         self.judge.rules().says.insert(url.to_owned(), standing);
     }
 
@@ -407,7 +407,7 @@ impl Desk {
     }
 
     /// One pass `minutes` after the last: what it tells the author, line by line.
-    fn passes(&mut self, minutes: u64) -> Vec<String> {
+    pub(crate) fn passes(&mut self, minutes: u64) -> Vec<String> {
         self.tells(minutes, AUTHOR)
     }
 
@@ -437,7 +437,7 @@ impl Desk {
         world.started.iter().map(|(pr, ..)| pr.clone()).collect()
     }
 
-    fn judged(&self) -> usize {
+    pub(crate) fn judged(&self) -> usize {
         self.judge.rules().asked.len()
     }
 

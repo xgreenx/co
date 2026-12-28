@@ -42,6 +42,7 @@ use co_core::{
     ReposAdded,
     SECURITY_AUDITOR,
     ScopeRule,
+    Sha,
     TaskId,
     Verdict,
     company::OWNER_WORD,
@@ -58,6 +59,7 @@ use co_fixtures::{
 };
 use co_github::Carry;
 use co_ledger::stages::Stages;
+use co_lints::Gap;
 use co_messages::{
     question,
     queue::HeldPr,
@@ -73,6 +75,7 @@ use co_review::{
         CompanyError,
     },
     holds::{
+        HeadLints,
         Holds,
         TellsStages,
     },
@@ -193,6 +196,16 @@ impl Holds for &Told {
     }
 }
 
+/// What the lints keep each request for in a test; nothing at first.
+#[derive(Default)]
+pub(crate) struct Looked(pub(crate) RefCell<Option<Gap>>);
+
+impl HeadLints for &Looked {
+    fn stops(&self, _: &PullRequestRef, _: &Sha) -> Result<Option<Gap>, Refusal> {
+        Ok(self.0.borrow().clone())
+    }
+}
+
 /// The questions a test sets, none and nobody tells them, how the ended ones were answered, and the task each one of
 /// them was asked in where that is one task alone; the others are told of every task asked about.
 pub(crate) struct AskedOf(
@@ -282,6 +295,7 @@ pub(crate) struct Desk {
     config: Config,
     /// The holds on the pull requests.
     pub(crate) holds: Told,
+    pub(crate) lints: Looked,
     /// The open questions of every task.
     pub(crate) questions: AskedOf,
     /// What was put to the owner.
@@ -349,6 +363,7 @@ impl Desk {
             build,
             config,
             holds: Told(RefCell::new(Some(Vec::new()))),
+            lints: Looked::default(),
             questions: AskedOf(
                 RefCell::new(Some(Vec::new())),
                 RefCell::new(Vec::new()),
@@ -767,6 +782,7 @@ impl Desk {
             session: member(key),
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(&self.holds),
+            lints: Box::new(&self.lints),
             questions: Box::new(&self.questions),
             stages: Box::new(&self.stages),
         }

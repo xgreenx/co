@@ -37,6 +37,7 @@ pub use change::{
 pub use find::{
     Find,
     Found,
+    Gap,
     LintName,
     Linted,
 };

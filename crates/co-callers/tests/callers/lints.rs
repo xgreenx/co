@@ -1007,7 +1007,7 @@ fn a_build_script_is_read() -> Outcome {
     let brings = |touched: &[&str]| -> Outcome<_> {
         let touched = touched.iter().copied().collect();
         let brought = shelf.brings(&asked, &touched, &System::default())?;
-        let Brought::Looked { finds, unread } = brought else {
+        let Brought::Looked { finds, unread, .. } = brought else {
             return Err(format!("{brought:?}").into());
         };
         let finds: Vec<_> = finds

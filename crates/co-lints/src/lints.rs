@@ -263,7 +263,7 @@ impl Lint {
     ];
 
     /// The lint called `name`; none where there is none, as of a later version.
-    fn called(name: &str) -> Option<&'static Lint> {
+    pub(crate) fn called(name: &str) -> Option<&'static Lint> {
         Lint::ALL.iter().find(|lint| lint.name == name)
     }
 
@@ -297,13 +297,18 @@ impl Lint {
         Lint::ALL.iter().any(|lint| lint.reads_compiled(path))
     }
 
+    /// Its name.
+    pub fn name(&self) -> LintName {
+        LintName::fixed(self.name)
+    }
+
     /// Whether a compiler reads the file at `path` for it.
     pub fn reads_compiled(&self, path: &str) -> bool {
         self.compiled.iter().any(|end| path.ends_with(end))
     }
 
     /// Whether it reads the text of the file at `path`.
-    fn reads_text(&self, path: &str) -> bool {
+    pub(crate) fn reads_text(&self, path: &str) -> bool {
         self.reads.iter().any(|end| path.ends_with(end))
     }
 
@@ -337,7 +342,7 @@ impl Lint {
 }
 
 /// `lints.toml`: what each lint does in a company.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Settings {
     /// Whether the authors of changes are asked. Where they are not, those lints alone run that refuse from the start.
@@ -358,7 +363,7 @@ impl Settings {
 }
 
 /// What the settings say of one lint.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct OfLint {
     /// What it does; none for what it starts with.
@@ -389,7 +394,7 @@ impl Refuses for LintsError {}
 
 /// What each lint does, by a company's settings. Without them, or where they ask nobody, those alone run that refuse from
 /// the start.
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct LintRules(Option<Settings>);
 
 impl Switches for LintRules {
@@ -443,6 +448,19 @@ impl LintRules {
             .iter()
             .filter(|lint| matches!(lint.finds, Finds::InFile(_) | Finds::InTree(_)));
         by_text.any(|lint| lint.reads_text(path) && self.of_lint(lint) != LintMode::Off)
+    }
+
+    /// The lints that are not off and that read the text of the file at `path`.
+    pub fn of_text(&self, path: &str) -> impl Iterator<Item = LintName> {
+        let on = |lint: &&Lint| {
+            !matches!(lint.finds, Finds::InChange)
+                && lint.reads_text(path)
+                && self.of_lint(lint) != LintMode::Off
+        };
+        Lint::ALL
+            .iter()
+            .filter(on)
+            .map(|lint| LintName::fixed(lint.name))
     }
 
     /// The lints that are not off and that a compiler reads files for.
