@@ -104,8 +104,17 @@ impl<G: GitHub> Crowd<G> {
                 change.overlaps(one) || !features.is_disjoint(&theirs)
             };
             let repo = &ask.repo;
+            let with_others = |one: &&OpenPull| !one.change().alone();
             let fits = |one: &&OpenPull| fits(one) && (one.draft || !change.may_wait());
-            if !stands && let Some(nearest) = look.nearest(sized, all().filter(fits)) {
+            // A draft that says why it stands alone gets the change only where no other one takes it in.
+            let nearest = || {
+                let nearest = look.nearest(sized, all().filter(fits).filter(with_others));
+                nearest.or_else(|| {
+                    look.nearest(sized, all().filter(fits))?;
+                    self.draft_for(asking, ask, &look, sized)
+                })
+            };
+            if !stands && let Some(nearest) = nearest() {
                 let else_ = match nearest.into.draft {
                     true => String::new(),
                     false => format!(
@@ -117,7 +126,7 @@ impl<G: GitHub> Crowd<G> {
                     nearest.joins(asker)
                 ));
             }
-            let drafts = look.drafts.iter().filter(|one| !one.change().alone()).count();
+            let drafts = look.drafts.iter().copied().filter(with_others).count();
             if !ask.draft || drafts < few.most_drafts {
                 return None;
             }

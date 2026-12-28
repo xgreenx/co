@@ -51,7 +51,9 @@ use co_github::{
     Copies,
     GitHub,
     GitHubError,
+    TellsCompares as _,
     github::pull_request::{
+        Compare,
         PullRequest,
         Tips,
     },
@@ -59,6 +61,7 @@ use co_github::{
 use co_lints::{
     Edited,
     Find,
+    Found,
     Gap,
     Lint,
     LintRules,
@@ -303,37 +306,126 @@ impl ByIndex for Linted {
 }
 
 impl Linter {
-    /// What the lints say of the change of `repo` from where `head` left `base`, which has its build by `built`.
+    /// What the lints say of the change that `ask` names, from where its head left its base, which has its build by `built`.
+    /// What a function grew by in another request below it, one of the `open` ones, is asked about there alone.
     pub fn linted(
         &self,
-        repo: &Repo,
-        (base, head): (&Sha, &Sha),
+        ask: &LintAsk,
+        open: &[UnderReview],
         built: HeadBuild,
     ) -> Result<Linted, LintError> {
         let rules = LintRules::of(&self.build)?;
-        self.copies
-            .reading(repo, (base, head), |clone, start, compare| {
-                let mut linted = Linter::read(
-                    (&rules, &self.reader),
+        let (repo, base, head) = (&ask.repo, &ask.base, &ask.head);
+        let mut linted =
+            self.copies
+                .reading(repo, (base, head), |clone, start, compare| {
+                    let mut linted = Linter::read(
+                        (&rules, &self.reader),
+                        clone,
+                        (start, head),
+                        compare.sides(),
+                    )?;
+                    let touched = compare.sides().map(|(_, path)| path).collect();
+                    let asked = Asked {
+                        clone,
+                        base: start.clone(),
+                        head: head.clone(),
+                    };
+                    let shelf = Shelf::of(&self.state, repo);
+                    Linter::by_compiler(
+                        (&shelf, &rules, built),
+                        &asked,
+                        &touched,
+                        &mut linted,
+                    );
+                    Ok::<Linted, LintError>(linted)
+                })??;
+        self.without_below(&rules, ask, open, &mut linted)?;
+        Ok(linted)
+    }
+
+    /// Reads the files of `linted` anew in which a lint that reads one file at a time found something, where the change of
+    /// `ask` stands on that of another request of ours: one of the `open` ones, whose head this one holds.
+    fn without_below(
+        &self,
+        rules: &LintRules,
+        ask: &LintAsk,
+        open: &[UnderReview],
+        linted: &mut Linted,
+    ) -> Result<(), LintError> {
+        let by_text = rules.by_text();
+        let found = |find: &&Found| by_text.contains(&find.lint);
+        let files: BTreeSet<String> = linted
+            .finds
+            .iter()
+            .filter(found)
+            .map(|find| find.file.clone())
+            .collect();
+        if files.is_empty() {
+            return Ok(());
+        }
+        // Only a ready one was let go by the lints: a merge of this one would bring what they still ask there.
+        let is_own = |one: &&UnderReview| one.name.pull_request() == ask.pr.as_ref();
+        let is_draft = open.iter().find(is_own).is_some_and(|own| own.draft);
+        let others = open
+            .iter()
+            .filter(|other| ask.may_stand_on(other) && (is_draft || !other.draft));
+        let below: Vec<&Sha> = others
+            .filter(|other| {
+                let held = self.copies.holds(&ask.repo, &ask.head, &other.head);
+                held.unwrap_or_else(|error| {
+                    tracing::warn!(name = %other.name, %error, "lints: whether a change stands on this one is not known");
+                    false
+                })
+            })
+            .map(|other| &other.head)
+            .collect();
+        if below.is_empty() {
+            return Ok(());
+        }
+        let read = |clone: &Path, start: &Sha, compare: &Compare| {
+            let runner = System::default();
+            let texts = |commit, paths: &mut dyn Iterator<Item = &str>| {
+                Files {
                     clone,
-                    (start, head),
-                    compare.sides(),
-                )?;
-                let touched = compare.sides().map(|(_, path)| path).collect();
-                let asked = Asked {
-                    clone,
-                    base: start.clone(),
-                    head: head.clone(),
-                };
-                let shelf = Shelf::of(&self.state, repo);
-                Linter::by_compiler(
-                    (&shelf, &rules, built),
-                    &asked,
-                    &touched,
-                    &mut linted,
-                );
-                Ok(linted)
-            })?
+                    commit,
+                    runner: &runner,
+                }
+                .texts(paths)
+            };
+            let sides = compare.sides().filter(|(_, new)| files.contains(*new));
+            let sides: Vec<(&str, &str)> = sides.collect();
+            let mut under: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+            for commit in &below {
+                let mut told = texts(commit, &mut sides.iter().map(|(_, new)| *new))?;
+                for (_, new) in &sides {
+                    under.entry(new).or_default().extend(told.remove(*new));
+                }
+            }
+            let before = texts(start, &mut sides.iter().map(|(old, _)| *old))?;
+            let after = texts(&ask.head, &mut sides.iter().map(|(_, new)| *new))?;
+            let edited: Vec<Edited<'_>> = sides
+                .iter()
+                .map(|(old, new)| Edited {
+                    path: new,
+                    before: before.get(*old).map(String::as_str),
+                    after: after.get(*new).map(String::as_str),
+                    below: under.get(new).map_or(&[], Vec::as_slice),
+                })
+                .collect();
+            Ok::<_, LintError>(self.reader.added(&edited, by_text.clone())?)
+        };
+        let added = self
+            .copies
+            .reading(&ask.repo, (&ask.base, &ask.head), read)??;
+        // Of a file that does not read this time the first answer stands.
+        let unread: BTreeSet<&str> =
+            added.unread.iter().map(|(path, _)| path.as_str()).collect();
+        linted
+            .finds
+            .retain(|find| !found(&find) || unread.contains(find.file.as_str()));
+        linted.finds.extend(added.found);
+        Ok(())
     }
 
     /// Adds to `linted` what `asked`, a change to the files `touched`, brings by the lints of `rules` that a compiler reads files for: the
@@ -456,6 +548,7 @@ impl Linter {
                 path: new,
                 before: before.get(*old).map(String::as_str),
                 after: after.get(*new).map(String::as_str),
+                below: &[],
             })
             .collect();
         let mut linted = reader.added(&edited, rules.by_text())?.linted();
@@ -514,6 +607,15 @@ pub struct LintAsk {
 }
 
 impl LintAsk {
+    /// Whether its change may hold that of `other`, a request of ours: not its own, nor one at the same commit.
+    fn may_stand_on(&self, other: &UnderReview) -> bool {
+        let named = other.name.pull_request();
+        named.is_some_and(|named| named.repo == self.repo)
+            && named != self.pr.as_ref()
+            && other.ours
+            && other.head != self.head
+    }
+
     /// That of `pr`; none where its base was not read, and for a stranger's, whose text is not parsed.
     pub fn of(pr: &PullRequest) -> Option<LintAsk> {
         let base = pr.base_sha.clone().filter(|_| !pr.outside())?;
@@ -588,7 +690,8 @@ impl Serves for LintsServed {
             .pr
             .as_ref()
             .map_or(HeadBuild::Soon, |pr| self.builds(pr));
-        self.linter.linted(&ask.repo, (&ask.base, &ask.head), built)
+        let open = self.reviewed.under_review(&ask.repo).unwrap_or_default();
+        self.linter.linted(&ask, &open, built)
     }
 }
 
@@ -872,7 +975,7 @@ impl<G: GitHub> Lints<G> {
         let rules = LintRules::of(&self.linter.build).map_err(Refusal::of)?;
         self.looks
             .keep_only((repos, unknown.clone()), &open, &rules);
-        let mut due = open;
+        let mut due = open.clone();
         due.retain(|request| request.ours);
         let ready: Vec<UnderReview> = due
             .iter()
@@ -908,11 +1011,13 @@ impl<G: GitHub> Lints<G> {
                 self.again = true;
                 continue;
             };
-            let linted = self.linter.linted(
-                request.name.repo(),
-                (base, &request.head),
-                HeadBuild::Soon,
-            );
+            let ask = LintAsk {
+                repo: request.name.repo().clone(),
+                base: base.clone(),
+                head: request.head.clone(),
+                pr: pr.cloned(),
+            };
+            let linted = self.linter.linted(&ask, &open, HeadBuild::Soon);
             let linted = match linted {
                 Ok(linted) => linted,
                 Err(error) => {

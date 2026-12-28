@@ -1,9 +1,12 @@
 //! The blocks of code that stand in two places.
 
 use co_facts::{
+    Block,
+    Blocks,
     Find,
     Piece,
     Run,
+    Stands,
 };
 use serde::{
     Deserialize,
@@ -26,7 +29,7 @@ use std::{
 const LINT: &str = "copied-block";
 /// How many words a copy has at least.
 const WORDS: u32 = 50;
-/// How many lines a copy has at least. Shorter ones are mostly the first lines of two tests, which nobody would join.
+/// How many lines a copy has at least, without those that a trait gives. Shorter ones are mostly the first lines of two tests, which nobody would join.
 const LINES: u32 = 10;
 
 /// A block that stands somewhere else too: statements or items that follow one another.
@@ -38,10 +41,8 @@ pub(crate) struct Copied {
     first: u32,
     /// How many lines it has.
     lines: u32,
-    /// The file of the other one.
-    other: String,
-    /// The other one's first line.
-    stands: u32,
+    /// Each other place where it stands, those in other files first.
+    stands: Vec<Stands>,
     /// What two blocks of the same words have in common.
     mark: u64,
 }
@@ -79,23 +80,47 @@ impl<'r> Runs<'r> {
         same.count().min(apart)
     }
 
-    /// The block of `count` pieces at `at`, which stands at `other` too; none where it is a short one.
-    fn copied(&self, at: At, other: At, count: usize) -> Option<Copied> {
+    /// Whether the `count` pieces from `one` on stand at `other` too.
+    fn begins(&self, one: At, other: At, count: usize) -> bool {
+        let same = self.marks(one).take(count).zip(self.marks(other));
+        same.filter(|(one, other)| one == other).count() == count
+    }
+
+    /// The block of `count` pieces that stands at the one of `places` with the number `nth`, and wherever else in them;
+    /// whatever begins alike stands side by side there. None where it is a short one.
+    fn copied(&self, places: &[At], nth: usize, count: usize) -> Option<Copied> {
+        let at = *places.get(nth)?;
         let block = self.from(at).get(..count)?;
         let (first, last) = (block.first()?.first, block.last()?.last);
         let lines = last + 1 - first;
+        let given: u32 = block.iter().map(|piece| piece.head).sum();
         let words: u32 = block.iter().map(|piece| piece.words).sum();
-        if lines < LINES || words < WORDS {
+        if lines.saturating_sub(given) < LINES || words < WORDS {
             return None;
         }
+        let file = &self.0.get(at.0)?.file;
+        let (before, behind) = (places.get(..nth)?, places.get(nth + 1..)?);
+        let alike = |other: &&At| self.begins(at, **other, count);
+        let others = before.iter().rev().take_while(alike);
+        let others = others.chain(behind.iter().take_while(alike));
+        // One that begins inside the block is no second one.
+        let others = others.filter(|other| self.same(at, **other) >= count);
+        let mut stands: Vec<Stands> = others
+            .filter_map(|other| {
+                Some(Stands {
+                    file: self.0.get(other.0)?.file.clone(),
+                    line: self.from(*other).first()?.first,
+                })
+            })
+            .collect();
+        Stands::sort(file, &mut stands);
         let mut mark = DefaultHasher::new();
         block.iter().for_each(|piece| piece.mark.hash(&mut mark));
         Some(Copied {
-            file: self.0.get(at.0)?.file.clone(),
+            file: file.clone(),
             first,
             lines,
-            other: self.0.get(other.0)?.file.clone(),
-            stands: self.from(other).first()?.first,
+            stands,
             mark: mark.finish(),
         })
     }
@@ -114,24 +139,23 @@ impl Copied {
                 .cmp(runs.marks(*other))
                 .then(one.cmp(other))
         });
-        let mut best: BTreeMap<At, (usize, At)> = BTreeMap::new();
-        for pair in places.windows(2) {
+        // The number of each place there, and how many pieces from it on stand somewhere else.
+        let mut best: BTreeMap<At, (usize, usize)> = BTreeMap::new();
+        for (nth, pair) in places.windows(2).enumerate() {
             let &[one, other] = pair else { continue };
             let count = runs.same(one, other);
-            for (at, other) in [(one, other), (other, one)] {
-                let longest = best.entry(at).or_insert((0, other));
-                if count > longest.0 {
-                    *longest = (count, other);
-                }
+            for (at, nth) in [(one, nth), (other, nth + 1)] {
+                let (_, longest) = best.entry(at).or_insert((nth, 0));
+                *longest = count.max(*longest);
             }
         }
         let mut found: Vec<Copied> = Vec::new();
         let mut covered = (0, 0);
-        for (at, (count, other)) in best {
+        for (at, (nth, count)) in best {
             if at.0 == covered.0 && at.1 + count <= covered.1 {
                 continue;
             }
-            if let Some(copied) = runs.copied(at, other, count) {
+            if let Some(copied) = runs.copied(&places, nth, count) {
                 covered = (at.0, at.1 + count);
                 found.push(copied);
             }
@@ -156,52 +180,58 @@ impl Copied {
         outermost
     }
 
-    /// The blocks that a change adds, where `before` stood without it and `after` with it: one between the same two files,
-    /// the longest. The other file has to be one that `is_known`.
+    /// The blocks that a change adds, where `before` stood without it and `after` with it: one find for those of a file that
+    /// stand in the same others. One between two files that shared a block before is an edit of that. Another file has to be
+    /// one that `is_known`.
     pub(crate) fn added(
         before: &[Copied],
         after: &[Copied],
         is_known: &dyn Fn(&str) -> bool,
     ) -> Vec<Find> {
+        // How often each block stands, in all files and in each.
         let times = |all: &[Copied]| {
-            let mut times: HashMap<u64, u32> = HashMap::new();
+            let mut times: HashMap<(Option<String>, u64), u32> = HashMap::new();
             for one in all {
-                *times.entry(one.mark).or_default() += 1;
+                for file in [None, Some(one.file.clone())] {
+                    *times.entry((file, one.mark)).or_default() += 1;
+                }
             }
             times
         };
         let (had, has) = (times(before), times(after));
-        let paired: BTreeSet<(&str, &str)> = before
+        let grew = |file: Option<String>, one: &Copied| {
+            let of = (file, one.mark);
+            has.get(&of) > had.get(&of)
+        };
+        let shares = |one: &'_ Copied, of: &Stands| (one.file.clone(), of.file.clone());
+        let shared: BTreeSet<(String, String)> = before
             .iter()
-            .map(|one| (one.file.as_str(), one.other.as_str()))
+            .flat_map(|one| one.stands.iter().map(move |of| shares(one, of)))
             .collect();
-        let mut pairs: BTreeMap<(&str, &str), Vec<&Copied>> = BTreeMap::new();
-        for one in after.iter().filter(|one| is_known(&one.other)) {
-            let pair = (one.file.as_str(), one.other.as_str());
-            if has.get(&one.mark) > had.get(&one.mark) && !paired.contains(&pair) {
-                pairs.entry(pair).or_default().push(one);
-            }
-        }
-        let longest = pairs.values().filter_map(|blocks| {
-            let longest = blocks.iter().max_by_key(|one| one.lines)?;
-            Some((longest, blocks.len()))
+        let new = after.iter().filter(|one| {
+            let mut stands = one.stands.iter();
+            grew(None, one)
+                && grew(Some(one.file.clone()), one)
+                && stands
+                    .any(|of| is_known(&of.file) && !shared.contains(&shares(one, of)))
         });
-        longest
-            .map(|(one, count)| {
-                let more = match count {
-                    1 => String::new(),
-                    _ => format!(", and {} more blocks of the two files", count - 1),
-                };
-                Find {
-                    file: one.file.clone(),
-                    line: one.first,
-                    lint: LINT.to_owned(),
-                    key: format!("copy of {}", one.other),
-                    says: format!(
-                        "{} lines stand at {}:{} too{more}",
-                        one.lines, one.other, one.stands
-                    ),
-                }
+        let blocks = new.map(|one| {
+            let block = Block {
+                first: one.first,
+                lines: one.lines,
+                mark: one.mark,
+                stands: &one.stands,
+            };
+            (one.file.as_str(), block)
+        });
+        let finds = Blocks::by_files(blocks).into_iter();
+        finds
+            .map(|(file, blocks)| Find {
+                file: file.to_owned(),
+                line: blocks.first(),
+                lint: LINT.to_owned(),
+                key: blocks.key(),
+                says: blocks.to_string(),
             })
             .collect()
     }

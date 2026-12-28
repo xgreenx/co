@@ -691,6 +691,7 @@ version = "0.1.0"
 dependencies = [
  "cargo_metadata",
  "co-core",
+ "co-facts",
  "cpd-core",
  "serde",
  "serde_json",

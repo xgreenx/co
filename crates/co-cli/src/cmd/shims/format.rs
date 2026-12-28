@@ -140,7 +140,7 @@ impl<'a> Format<'a> {
     }
 
     fn formatters(&self) -> Formatters<'_> {
-        Formatters::new(&self.git.env, self.toolchain.as_deref())
+        Formatters::new(self.git.env, self.toolchain.as_deref())
     }
 
     /// Formats `files` where they stand.

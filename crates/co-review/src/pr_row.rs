@@ -517,11 +517,20 @@ impl Company<'_> {
     ) -> Result<Option<JoinedRows>, CompanyError> {
         let repo = &into.repo;
         let listing = self.store.tasks()?;
+        let staff = self.staff()?;
         let is_own = |name: &str| {
             let mut own = listing
                 .iter()
                 .filter_map(|task| task.names.get(task.member_id(&self.session.id)));
             own.any(|own| own == name)
+                || staff
+                    .by_session(&self.session.id)
+                    .is_some_and(|own| own.name == name)
+        };
+        let is_member = |name: &str| {
+            let mut named = listing.iter().flat_map(|task| task.names.values());
+            named.any(|named| named == name)
+                || staff.harnesses().any(|(member, _)| member == name)
         };
         let (is_open, at) = match what {
             JoinInto::Open { at } => (true, at),
@@ -543,8 +552,14 @@ impl Company<'_> {
                 ))
                 .into());
             }
+            if is_member(other) {
+                return Err(Refusal::new(format!(
+                    "this folder is {other}'s, who has no open row in {repo}: run it again with `--row` for each row that \
+                     the branch is for"
+                ))
+                .into());
+            }
         }
-        let staff = self.staff()?;
         let goes_on = self
             .author_of(into)?
             .is_some_and(|(author, _)| author == self.session.id);

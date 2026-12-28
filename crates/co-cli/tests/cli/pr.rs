@@ -635,7 +635,12 @@ fn of_a_point(owner: &str) -> Result<(Case, TempDir), Box<dyn Error>> {
 impl Case {
     /// Two developers are standing members, who take rows and review each other.
     fn hires_developers(&self) -> Result<(), Box<dyn Error>> {
-        let hired = |key: &str| -> Result<String, Box<dyn Error>> {
+        self.hires(&["developer", "peer"])
+    }
+
+    /// The developers `keys` are standing members, each under the session `local_<key>` and the name `dry-<key>`.
+    fn hires(&self, keys: &[&str]) -> Result<(), Box<dyn Error>> {
+        let hired = |key: &&str| -> Result<String, Box<dyn Error>> {
             let hired = Change::Hired {
                 at: "2026-12-17T10:00:00+00:00".parse()?,
                 session: format!("local_{key}"),
@@ -645,10 +650,10 @@ impl Case {
             };
             Ok(hired.line()?)
         };
-        let hired = [hired("developer")?, hired("peer")?];
+        let hired = keys.iter().map(hired).collect::<Result<Vec<_>, _>>()?;
         self.folder
             .store()
-            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(hired.to_vec()))?;
+            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(hired.clone()))?;
         Ok(())
     }
 }
@@ -2591,6 +2596,48 @@ fn a_join_from_another_member_s_clone_asks_for_its_row() {
     let says = "this folder is dry-developer's: run it again with `--row` for each row that the branch is for, of Butter";
     assert!(ran.err.contains(says), "{}", ran.err);
     assert_eq!(joining.theirs().lines().count(), 2, "{}", joining.theirs());
+}
+
+/// Breaks: take the caller's only row for the branch of a member whose rows are all done, or who is on no task; or ask for one
+/// in a folder that is no member's, or in the clone of the caller, who is on no task.
+#[test]
+fn a_join_from_the_clone_of_a_member_without_a_row_asks_for_one() {
+    for (key, folder, asks, rows) in [
+        ("team-lead", "dry-developer", true, &[][..]),
+        ("team-lead", "dry-baker", true, &[]),
+        ("team-lead", "tries", false, &["Bread"]),
+        ("baker", "dry-baker", false, &[]),
+    ] {
+        let listed = [Listed::of(9, Joining::THEIRS, "b.txt")];
+        let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+        joining.plans();
+        joining
+            .case
+            .hires(&["developer", "baker"])
+            .expect("the staff");
+        let plan = joining.case.folder.root().join(&joining.case.task);
+        let plan = plan.join("plan.md");
+        let text = fs::read_to_string(&plan).expect("the plan");
+        let done = text.replace("b.rs | | open", "b.rs | | done");
+        assert_ne!(done, text);
+        fs::write(&plan, done).expect("the plan");
+        let work = Home::at(joining.case.home.path()).work().join(folder);
+        fs::create_dir_all(&work).expect("the folder");
+        let clone = work.join("co");
+        fs::rename(joining.checkout.path(), &clone).expect("the clone");
+        let ran = joining.case.co(key, &["pr", "join", URL], &clone);
+        let says = format!("this folder is {folder}'s, who has no open row in");
+        assert_eq!(
+            ran.err.contains(&says),
+            asks,
+            "{key}, {folder}: {}",
+            ran.err
+        );
+        assert_eq!(ran.code != Some(0), asks, "{key}, {folder}: {}", ran.err);
+        let into: ChangeName = pull(URL).into();
+        let is_for = joining.case.task().rows_of(&into, Of::Any).to_vec();
+        assert_eq!(is_for, rows, "{key}, {folder}");
+    }
 }
 
 /// Break: join a request that no open task of ours links, such as a person's, and it holds commits nobody asked for.

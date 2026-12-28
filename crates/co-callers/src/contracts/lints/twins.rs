@@ -14,6 +14,7 @@ use crate::{
     },
     lints::Place,
 };
+use co_facts::Stands;
 use std::collections::{
     BTreeMap,
     HashMap,
@@ -123,19 +124,23 @@ impl Look<'_, '_> {
         for all in alike.into_values().filter(|all| all.len() > 1) {
             for (nth, (id, node)) in all.iter().enumerate() {
                 self.has_time()?;
-                let Some((other, twin)) = all.get(usize::from(nth == 0)) else {
-                    continue;
-                };
-                let (Some(name), Some(other), Some((file, line))) = (
-                    self.laid.name(*id),
-                    self.laid.name(*other),
-                    self.line(twin.src),
-                ) else {
+                let others = all.iter().enumerate().filter(|(at, _)| *at != nth);
+                let others: Vec<String> = others
+                    .filter_map(|(_, (other, twin))| {
+                        let (file, line) = self.line(twin.src)?;
+                        Some(format!(
+                            "`{}` does at {file}:{line}",
+                            self.laid.name(*other)?
+                        ))
+                    })
+                    .collect();
+                let Some(name) = self.laid.name(*id).filter(|_| !others.is_empty())
+                else {
                     continue;
                 };
                 let asks = Asks {
                     lint: "copied-block",
-                    says: format!("`{name}` does what `{other}` does at {file}:{line}"),
+                    says: format!("`{name}` does what {}", Stands::listed(&others)),
                     of: vec![name],
                     size: None,
                 };

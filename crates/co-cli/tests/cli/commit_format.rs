@@ -339,7 +339,7 @@ fn solidity_is_formatted_by_the_forge_that_checks_its_format() {
     assert_eq!(clone.case.journal(), told);
 
     for (workflow, why) in [
-        (checks.to_owned(), "names Foundry's release"),
+        (checks.clone(), "names Foundry's release"),
         (named("stable"), "names Foundry's release"),
         (named("v1.8.5-rc1"), "names Foundry's release"),
         (named("v1.8"), "names Foundry's release"),

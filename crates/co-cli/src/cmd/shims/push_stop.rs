@@ -1,4 +1,5 @@
-//! Whether the owner's stop holds a push, asked by `co git` before git runs one. A push is refused
+//! Whether the owner's stop holds a push, asked by `co git` before git runs one, and by the run that
+//! checked a push before it sends the commit. A push is refused
 //! where the open pull request of a branch it sends is for rows the stop holds, or, where no linked request has that
 //! branch, where its pusher owns one open row and the stop holds that row. A commit, a fetch and every other command go
 //! on. A push it cannot place is told and goes. GitHub is asked only where the stop holds an open request of the
