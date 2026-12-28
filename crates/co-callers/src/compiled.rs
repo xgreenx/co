@@ -708,23 +708,24 @@ impl Build<'_> {
         runner: &dyn CommandRunner,
     ) -> Result<Option<Fenced>, FencedError> {
         let code = self.code();
-        let fencing = self.whose.bounds().map(|bounds| Fencing {
+        let Some(bounds) = self.whose.bounds() else {
+            return Ok(None);
+        };
+        let variables = so_far.left.variables(&code, folder)?;
+        let fencing = Fencing {
             folder: self.folder,
             code: &code,
             workspace: folder,
             built: self.target(),
             compiler: self.compiler,
             toolchain: self.toolchain,
-            program: self.program,
-            clippy: self.clippy,
+            wraps: Some([self.program, self.clippy]),
             others: self.whose.is_others(),
             opened: self.opened,
             bounds,
             began: so_far.began,
-        });
-        fencing
-            .map(|fencing| fencing.stand(&mut so_far.left, runner))
-            .transpose()
+        };
+        fencing.stand(variables, runner).map(Some)
     }
 
     /// The environment of a build, by our compiler whatever the project names.
@@ -746,8 +747,9 @@ impl Build<'_> {
             }
         };
         // Behind a link lies another path, and the fence lets only the program itself start.
-        let [program, clippy] =
-            fenced.map_or([self.program, self.clippy], Fenced::programs);
+        let [program, clippy] = fenced
+            .and_then(Fenced::programs)
+            .unwrap_or([self.program, self.clippy]);
         env.0
             .insert("RUSTUP_TOOLCHAIN".into(), self.compiler.version().into());
         for (name, value) in [

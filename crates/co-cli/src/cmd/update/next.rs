@@ -20,6 +20,7 @@ use std::{
 
 use co_core::{
     IfThere as _,
+    ORIGIN_MAIN,
     PrState,
     PullRequestRef,
     Refusal,
@@ -135,10 +136,30 @@ struct Answer<'a> {
     again: bool,
 }
 
-/// A version that is out.
-struct Out {
-    commit: Commit,
-    version: Version,
+/// A version.
+pub(crate) struct Out {
+    pub(crate) commit: Commit,
+    pub(crate) version: Version,
+}
+
+/// What comes after the version that main names.
+enum Comes {
+    /// This one, whose program is there.
+    Out(Out),
+    /// This one, whose program this machine builds.
+    Own(Out),
+    /// Nothing.
+    Nothing,
+}
+
+impl Comes {
+    /// The version.
+    fn version(&self) -> Option<&Out> {
+        match self {
+            Comes::Out(next) | Comes::Own(next) => Some(next),
+            Comes::Nothing => None,
+        }
+    }
 }
 
 impl Way<'_> {
@@ -192,18 +213,22 @@ impl Way<'_> {
             self.goes_past_left(&mut known, &mut answer)
                 .at(Stage::Answer)?;
         }
-        let next = self.newest(&stands.named, &mut known).at(Stage::Checks)?;
-        if let Some(next) = &next {
+        let comes = self.newest(&stands.named, &mut known).at(Stage::Checks)?;
+        if let Some(next) = comes.version() {
             self.goes_past_notes(&stands.named, next, &mut known, &mut answer)
                 .at(Stage::Answer)?;
         }
         if answer.done.is_some() {
             return Err("nothing waits for --done").at(Stage::Checks);
         }
-        let Some(next) = next else {
-            let named = &stands.named;
-            out.print(format_args!("nothing newer than {named} is out\n"))?;
-            return Ok(End::Newest);
+        let own = matches!(comes, Comes::Own(_));
+        let next = match comes {
+            Comes::Out(next) | Comes::Own(next) => next,
+            Comes::Nothing => {
+                let named = &stands.named;
+                out.print(format_args!("nothing newer than {named} is out\n"))?;
+                return Ok(End::Newest);
+            }
         };
         if self.leaves_to_daemon(args).at(Stage::Checks)? {
             out.print(format_args!(
@@ -213,7 +238,17 @@ impl Way<'_> {
             ))?;
             return Ok(End::Answered);
         }
+        if own && !args.by_itself {
+            let version = &next.version;
+            out.print(format_args!(
+                "GitHub has no program of {version}: the daemon has this machine build it\n"
+            ))?;
+            return Ok(End::Answered);
+        }
         drop(lock);
+        if own {
+            return self.has_built((&stands.named, &next), out);
+        }
         let went = self.to(To::Version(next.version), stands, args, out);
         let lock = self.locks(KNOWN_LOCK)?;
         let mut known = self.known()?;
@@ -243,6 +278,29 @@ impl Way<'_> {
         went
     }
 
+    /// The version that main names and the one that comes next, where this machine builds it.
+    pub(crate) fn next_own(&self) -> Result<Option<(Commit, Out)>, Refusal> {
+        let stands = self.stands()?;
+        let lock = self.locks(KNOWN_LOCK)?;
+        let comes = self.newest(&stands.named, &mut self.known()?)?;
+        drop(lock);
+        Ok(match comes {
+            Comes::Own(next) => Some((stands.named, next)),
+            Comes::Out(_) | Comes::Nothing => None,
+        })
+    }
+
+    /// Leaves the version of `rev`, whose build failed as `why` says.
+    pub(crate) fn leaves_own(&self, rev: &Sha, why: String) -> Result<(), Refusal> {
+        let lock = self.locks(KNOWN_LOCK)?;
+        let mut known = self.known()?;
+        known.tried();
+        known.leave(rev, why);
+        self.keep_known(&known)?;
+        drop(lock);
+        Ok(())
+    }
+
     /// Whether the daemon goes on after the answer that `args` give: a trial starts sandboxes, which the session of who
     /// answers may not. A call with a row of its own opens the request itself, for that row.
     pub(crate) fn leaves_to_daemon(&self, args: &VersionArgs) -> Result<bool, Refusal> {
@@ -265,6 +323,7 @@ impl Way<'_> {
             again: false,
             row: args.row.clone(),
             by_itself: args.by_itself,
+            builds: false,
         };
         self.on(stands, &args, out)
     }
@@ -448,6 +507,7 @@ impl Way<'_> {
             row: None,
             // It merges nothing.
             by_itself: true,
+            builds: false,
         };
         let end = match self.begun(&stands).at(Stage::Checks)? {
             // Nothing newer comes beside a way back.
@@ -464,7 +524,12 @@ impl Way<'_> {
     /// Leaves the version that the company went back from, and forgets those that the serving one holds.
     fn leaves(&self, stands: &Stands, known: &mut Known) -> Result<(), Refusal> {
         if self.went_back(&stands.named)? {
-            let left = Next::of(&To::Back, &self.main(), (&stands.head, &stands.named))?;
+            let left = Next::of(
+                &To::Back,
+                &self.main(),
+                self.proofs().versions(),
+                (&stands.head, &stands.named),
+            )?;
             known.leave(&left.commit.rev, "the company went back from it".to_owned());
         }
         self.drop_older(&stands.named, known)
@@ -565,12 +630,17 @@ impl Way<'_> {
         self.keep_known(known)
     }
 
-    /// The newest version after `named` that is out; none where a version that was left is newer than all others. One
-    /// whose request was closed is left from then on.
-    fn newest(&self, named: &Commit, known: &mut Known) -> Result<Option<Out>, Refusal> {
+    /// The newest commit on the main of the repository of `of`; none where it has no main.
+    pub(crate) fn tip(&self, of: &Commit) -> Result<Option<Sha>, Refusal> {
+        self.main().tip(&of.url(), "main")
+    }
+
+    /// The newest version after `named` that is out or that this machine built, else what it builds itself; nothing where a
+    /// version that was left is newer than all others. One whose request was closed is left from then on.
+    fn newest(&self, named: &Commit, known: &mut Known) -> Result<Comes, Refusal> {
         let main = self.main();
         let url = named.url();
-        let tip = main.tip(&url, "main")?;
+        let tip = self.tip(named)?;
         let tip =
             tip.ok_or_else(|| Refusal::new(format!("{} has no main", named.repo)))?;
         let tags = Tags::of(&main.git(&["ls-remote", "--tags", &url])?);
@@ -578,32 +648,37 @@ impl Way<'_> {
             .update
             .github
             .merged(&named.repo, &tip, Some(&named.rev));
+        let mut without = Vec::new();
         for landed in merged.map_err(Refusal::of)? {
             if known
                 .left
                 .get(&landed.commit)
                 .is_some_and(|left| !left.again)
             {
-                return Ok(None);
-            }
-            let Some(version) = tags.version(&landed.commit) else {
-                continue;
-            };
-            let release = ReleaseRef {
-                repo: named.repo.clone(),
-                tag: version.to_string(),
-            };
-            if !self
-                .update
-                .github
-                .published(&release)
-                .map_err(Refusal::of)?
-            {
-                continue;
+                break;
             }
             let commit = Commit {
                 repo: named.repo.clone(),
                 rev: landed.commit.clone(),
+            };
+            let version = match self.ours(&commit)? {
+                Some(ours) => ours.version().clone(),
+                None => {
+                    let Some(version) = tags.version(&landed.commit) else {
+                        without.push(landed.commit);
+                        continue;
+                    };
+                    let release = ReleaseRef {
+                        repo: named.repo.clone(),
+                        tag: version.to_string(),
+                    };
+                    let published = self.update.github.published(&release);
+                    if !published.map_err(Refusal::of)? {
+                        without.push(landed.commit);
+                        continue;
+                    }
+                    version
+                }
             };
             if let Some(why) = self.closed(&commit, &version)? {
                 known.tried();
@@ -614,9 +689,18 @@ impl Way<'_> {
                     known.left[&landed.commit].why
                 )));
             }
-            return Ok(Some(Out { commit, version }));
+            return Ok(Comes::Out(Out { commit, version }));
         }
-        Ok(None)
+        Ok(match self.own(&named.repo, without)? {
+            Some(rev) => Comes::Own(Out {
+                version: Version::of_main(&rev),
+                commit: Commit {
+                    repo: named.repo.clone(),
+                    rev,
+                },
+            }),
+            None => Comes::Nothing,
+        })
     }
 
     /// That somebody closed the request that this machine opened for `version`, made of `commit`. Refused where GitHub does
@@ -643,6 +727,51 @@ impl Way<'_> {
                 "GitHub does not tell what became of {request}"
             ))),
         }
+    }
+
+    /// Removes each program that this machine built of a version before `serves`, but that of the version to which a way
+    /// back leads, and that of one whose request is open. Refused where GitHub does not tell of a request.
+    pub(crate) fn drops_built(&self, serves: &Commit) -> Result<(), Refusal> {
+        let proofs = self.proofs();
+        let mut old = proofs.versions().built()?;
+        old.retain(|rev| *rev != serves.rev);
+        if old.is_empty() {
+            return Ok(());
+        }
+        let main = self.main();
+        let head = main.commit(ORIGIN_MAIN)?;
+        let back = Next::of(&To::Back, &main, proofs.versions(), (&head, serves))?;
+        let history = self.history(serves)?;
+        let beyond = format!("^{}", serves.rev);
+        let newer = ["rev-list", &beyond]
+            .into_iter()
+            .chain(old.iter().map(Sha::as_str))
+            .collect::<Vec<_>>();
+        let newer = GitIn::of(&history, self.update.env).git(&newer)?;
+        old.retain(|rev| {
+            *rev != back.commit.rev && !newer.lines().any(|line| line == rev.as_str())
+        });
+        let mut requests = BTreeMap::new();
+        for rev in old {
+            let commit = Commit {
+                repo: serves.repo.clone(),
+                rev,
+            };
+            let request = proofs.kept::<PullRequestRef>(&commit, REQUEST)?;
+            requests.insert(commit.rev, request);
+        }
+        let asked: Vec<_> = requests.values().flatten().cloned().collect();
+        let states = self.update.github.pr_states(&asked);
+        let states = states.and_then(Answers::whole).map_err(Refusal::of)?;
+        for (rev, request) in &requests {
+            let over = request.as_ref().is_none_or(|request| {
+                matches!(states.get(request), Some(PrState::Closed | PrState::Merged))
+            });
+            if over {
+                proofs.versions().drop_built(rev)?;
+            }
+        }
+        Ok(())
     }
 
     /// The repository on this machine that holds the main branch of the one `of` is of, fetched now.
