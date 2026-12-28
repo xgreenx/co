@@ -59,6 +59,12 @@ use co_review::{
         Holds,
         TellsStages,
     },
+    tested::{
+        TellsTested,
+        Tested,
+        TestedRoute,
+        UncheckedHead,
+    },
 };
 use co_store::{
     raised::{
@@ -116,6 +122,17 @@ impl HeadLints for Told<'_, '_> {
         let asked = ask::<LintStopsRoute>(self.0.daemon()?, &head, ANSWER);
         asked.map_err(|e| {
             Refusal::new(format!("whether the lints read it is not known: {e}"))
+        })
+    }
+}
+
+impl TellsTested for Told<'_, '_> {
+    fn tested(&self, head: &UncheckedHead) -> Tested {
+        let asked = self.0.daemon();
+        let asked =
+            asked.and_then(|daemon| Ok(ask::<TestedRoute>(daemon, head, ANSWER)?));
+        asked.unwrap_or_else(|error| {
+            Tested::Owed(format!("whether its tests passed is not known: {error}"))
         })
     }
 }
@@ -229,6 +246,7 @@ impl crate::Company<'_> {
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(Told(self)),
             lints: Box::new(Told(self)),
+            tests: Box::new(Told(self)),
             questions: Box::new(self),
             stages: Box::new(self),
         })

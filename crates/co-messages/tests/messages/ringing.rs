@@ -75,6 +75,8 @@ const LEAD: &str = "local_lead";
 /// Whose first unread line opens a quiet window.
 const MANAGER: &str = "local_manager";
 const GONE: &str = "local_gone";
+/// Whom a closed task alone names.
+const PAST: &str = "local_past";
 /// A recipient key from before members had ids.
 const LEGACY: &str = "dev-1";
 const CALLER: Caller = Caller {
@@ -86,15 +88,20 @@ const LONG: Duration = Duration::from_secs(10);
 /// Within this an ask has answered on a loaded machine too, and one that waits out [`LONG`] has not.
 const WOKEN: Duration = Duration::from_secs(5);
 
-/// A developer, its lead and the manager, standing; `local_gone` left the staff.
+/// A developer, its lead and the manager, standing; `local_gone` left the staff, and `local_past` never was on it.
 fn directory() -> Directory {
-    let names = [(ME, "me"), (LEAD, "lead-1"), (MANAGER, "manager-1")];
+    let names = [
+        (ME, "me"),
+        (LEAD, "lead-1"),
+        (MANAGER, "manager-1"),
+        (PAST, "me"),
+    ];
     Directory {
         names: names
             .iter()
             .map(|(id, name)| (id.to_string(), name.to_string()))
             .collect(),
-        roles: [("developer", ME), ("manager", MANAGER)]
+        roles: [("developer", ME), ("team-lead", LEAD), ("manager", MANAGER)]
             .map(|(role, member)| (role.to_owned(), [member.to_owned()].into()))
             .into(),
         aliases: Default::default(),
@@ -144,6 +151,7 @@ fn sent(n: u32, sender: &str, to: &str) -> Sent {
         follows: None,
         offer: false,
         wake: None,
+        about: None,
     }
 }
 
@@ -294,6 +302,23 @@ fn an_ask_behind_the_log_answers_every_member_s_due_set_by_name_at_once() {
             opens: None,
         }
     );
+}
+
+/// Breaks: give the ringer a member that only a closed task names, with its asks or its old notices.
+#[test]
+fn a_member_that_only_a_closed_task_names_is_due_nothing() {
+    let notice = Sent {
+        notice: true,
+        ..sent(2, LEAD, PAST)
+    };
+    let desk = Desk::of(vec![sent(1, LEAD, PAST), notice, sent(3, LEAD, ME)]);
+    let answer = desk.ringing.served(&DueAsk {
+        after: Seq::default(),
+        served: 0,
+        until: SystemClock.now() + LONG,
+    });
+    assert_eq!(answer.due, [due(ME, "me", vec![prompting(3, true)])]);
+    assert_eq!(answer.overdue, []);
 }
 
 #[test]

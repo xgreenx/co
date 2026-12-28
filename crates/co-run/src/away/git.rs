@@ -55,6 +55,20 @@ pub(crate) struct Git<'a> {
     pub(crate) runner: &'a dyn CommandRunner,
 }
 
+/// The words of git before two trees whose difference `git apply` takes, byte for byte.
+const PATCH: [&str; 10] = [
+    "diff",
+    "--binary",
+    "--full-index",
+    "--no-renames",
+    "--no-color",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+    "--end-of-options",
+];
+
 /// A file that differs between two trees, as the second one has it.
 pub(crate) struct Change {
     pub(crate) mode: String,
@@ -313,6 +327,11 @@ impl Git<'_> {
         changes.collect()
     }
 
+    /// What `tree` changes in the files of `base`, as `git apply` takes it.
+    pub(crate) fn patch(&self, base: &Sha, tree: &Sha) -> Result<String, Stays> {
+        self.read(&[&PATCH[..], &[base.as_str(), tree.as_str()]].concat())
+    }
+
     /// What each of these files holds, in their order, read by one git for all.
     pub(crate) fn held<'i>(
         &self,
@@ -465,20 +484,8 @@ impl<'a> Objects<'a> {
         base: &Sha,
         commit: &Sha,
     ) -> Result<Option<Vec<u8>>, Stays> {
-        let difference = self.written(&[
-            "diff",
-            "--binary",
-            "--full-index",
-            "--no-renames",
-            "--no-color",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--src-prefix=a/",
-            "--dst-prefix=b/",
-            "--end-of-options",
-            base.as_str(),
-            commit.as_str(),
-        ])?;
+        let words = [&PATCH[..], &[base.as_str(), commit.as_str()]].concat();
+        let difference = self.written(&words)?;
         // A line of a file's text stands behind a sign or a space.
         let packed = difference
             .split(|byte| *byte == b'\n')

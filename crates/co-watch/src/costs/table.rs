@@ -62,6 +62,7 @@ impl fmt::Display for Table {
             "part of the daemon", "turns", "own s", "programs s", "read MB", "programs"
         )?;
         write!(f, "{}", Line("the whole daemon", whole))?;
+        write!(f, "{}", Line("of it in no part", &self.stretch.unnamed()))?;
         let mut parts: Vec<_> = parts.iter().collect();
         parts.sort_by_key(|(_, cost)| Reverse(cost.core_us()));
         for (part, cost) in parts {

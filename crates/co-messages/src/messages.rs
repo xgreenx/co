@@ -223,6 +223,7 @@ impl WatcherNotice {
             follows: None,
             offer: false,
             wake: Some(self.wake),
+            about: None,
         }
     }
 }
@@ -500,7 +501,7 @@ impl Sent {
     }
 
     /// The message of `logged`, in the order logged, that this draft repeats: its sender's latest one to the same
-    /// address within [`RESENT`] before it, with the same text and flags, that none of its recipients has written to
+    /// address within [`RESENT`] before it, with the same text, flags and row, that none of its recipients has written to
     /// the sender since.
     pub fn repeats<'a>(&self, logged: &'a [Sent]) -> Option<&'a Sent> {
         let since = self.at - RESENT;
@@ -515,7 +516,8 @@ impl Sent {
                 let same = m.text == self.text
                     && m.files == self.files
                     && flags(m) == flags(self)
-                    && (m.reply, m.follows) == (self.reply, self.follows);
+                    && (m.reply, m.follows) == (self.reply, self.follows)
+                    && m.about == self.about;
                 return (same && m.to.iter().all(|to| !answering.contains(to.as_str())))
                     .then_some(m);
             }

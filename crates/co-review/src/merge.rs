@@ -60,7 +60,6 @@ use co_messages::queue::HeldPr;
 use co_store::{
     called::called,
     task::{
-        Judge,
         Listing,
         NoReviews,
         Pin,
@@ -90,6 +89,7 @@ use crate::{
         Standing,
         State,
     },
+    tested::Tested,
     verdict::Writer,
 };
 
@@ -1230,6 +1230,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 RequiredChecks::Untested(untested)
             )));
         }
+        if let Some(Tested::Owed(why)) = &state.tests {
+            stops.push(Stop::company(format!("{pr} does not merge yet: {why}")));
+        }
         if state.reviews.is_some() {
             // Read again at the merge, where the store's reviews are not at hand.
             let pin = || state.pin(github, &self.config.approvals.merge, &NoReviews);
@@ -1380,11 +1383,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         if yes.links || request.reverts.is_some() {
             return Ok(yes);
         }
-        let reviews = self
-            .reviews(&request.pr)?
-            .map(|(_, reviews)| reviews)
-            .unwrap_or_default();
-        match self.uncovered(&reviews, &request.sha, id) {
+        let listing = self.store.as_ref().tasks()?;
+        let task = self.linking(&listing, &request.pr)?;
+        let own = |member: &str| task.self_reviewer(&request.pr) == Some(member);
+        let on = (&request.pr).into();
+        match self.uncovered(task, &on, (&request.sha, id), own) {
             None => Ok(yes),
             Some(lacks) => Err(Refusal::new(format!(
                 "{} is not merged by {id} before {lacks}.",
@@ -1416,10 +1419,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         state: &State,
     ) -> Result<Ruling, CompanyError> {
         let table = &self.config.approvals.merge;
-        let judge = Judge { table, github };
         // The pin as `Company::state` judged it with the store's reviews.
         let pin = |_: &[FileDiff]| state.pin(github, table, &NoReviews).cloned();
-        Ok(judge.ruled(pr, &state.approved.said, state.files(github)?, pin)?)
+        let said = &state.approved.said;
+        Ok(said.ruled(table, &pr.repo, state.files(github)?, pin)?)
     }
 
     /// Refused as [`Company::merger`] refuses it.

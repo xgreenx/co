@@ -2,7 +2,10 @@
 //! folder of its own.
 
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fs,
     mem,
     path::PathBuf,
@@ -686,7 +689,8 @@ fn a_head_waits_for_its_build_and_tells_why_it_has_none() {
     );
 }
 
-/// Breaks: keep the package to itself; name it at each place; or name it where the lint is off.
+/// Breaks: keep the package to itself; name it at each place; name the row of a crate for a script; or
+/// name it where the lint is off.
 #[test]
 fn a_package_that_nobody_knows_is_looked_at_by_hand() {
     let case = Case::new();
@@ -705,6 +709,18 @@ fn a_package_that_nobody_knows_is_looked_at_by_hand() {
         NEXT.file
     );
     assert_eq!(told, Some(line));
+    let page = Found {
+        file: "page/board.ts",
+        ..calls(1)
+    };
+    let scripted = case.push(page.file, "export const board = 1;\n");
+    case.built(&scripted, &[page]);
+    let told = case.said_by(&case.asks(), &scripted).by_hand();
+    let told = told.expect("a line");
+    assert!(
+        told.contains("a `[[module]]` row in callers.toml"),
+        "{told}"
+    );
     let mut off = case.asks();
     let build = case.root().join("off");
     fs::create_dir_all(&build).expect("a folder");
@@ -1502,6 +1518,93 @@ fn a_change_that_no_request_shows_waits_for_its_look_and_is_told_to_its_author()
     assert_eq!(case.stops_change(&mended, &none), None);
     let stop = case.stops_change(&head, &none);
     assert!(matches!(stop, Some(Gap::NotYet(_))), "{stop:?}");
+}
+
+/// Breaks: keep from the author of a change what a lint that refuses nothing found there; tell it before each lint has
+/// looked, twice of one commit, in place of what a later look refuses there, without its question, as an ask that nobody waits for, or to the author of a request; or
+/// leave out what is asked beside what is refused, or run the two together.
+#[test]
+fn what_the_lints_ask_of_a_change_that_no_request_shows_reaches_its_author_once() {
+    let mode = |case: &mut Case, text: &str| {
+        case.build = case.asks().build;
+        fs::write(case.root().join("build/lints.toml"), text).expect("the settings");
+    };
+    let own = "mode = \"told\"\nquestion = \"Whose is it?\"\n";
+    let mut case = Case::new();
+    mode(&mut case, &format!("[lint.free-function]\n{own}"));
+    case.write("a.ts", "export const lamp = '#123ABC';\n");
+    case.write("b.ts", "export const ink = '#123ABC';\n");
+    let head = case.opens("pub fn next(row: &Row) {}\n");
+    assert_eq!(case.pass_here().0, [], "its build may find more");
+    case.built(&head, &[NEXT]);
+    let (sent, _) = case.pass_here();
+    let [tell] = sent.as_slice() else {
+        panic!("one message: {sent:?}")
+    };
+    assert_eq!(tell.address, "local_developer");
+    assert!(tell.notice, "{tell:?}");
+    let asked = "- free-function: Whose is it?\n  - onchain/program/src/next.rs:1: fn next belongs on Row\n";
+    for part in ["C-0001 of ", "`co change open`", head.as_str(), asked] {
+        assert!(tell.text.contains(part), "{part}: {}", tell.text);
+    }
+    assert_eq!(case.stops_change(&head, &UnreadFiles::default()), None);
+    assert_eq!(case.pass_here().0, [], "the same commit");
+    let kept = serde_json::to_string(&case.told).expect("the marks");
+    let read: BTreeMap<String, Sha> =
+        serde_json::from_str(&kept).expect("an earlier version reads them");
+    assert_eq!(read.len(), 1, "{kept}");
+
+    let ask = own.replace("told", "ask");
+    mode(&mut case, &format!("[lint.free-function]\n{ask}"));
+    let next = case.opens("pub fn next(row: &Row, by: u8) {}\n");
+    case.built(&next, &[NEXT]);
+    let (sent, _) = case.pass_here();
+    assert!(
+        matches!(sent.as_slice(), [tell] if !tell.notice && tell.text.contains(asked)),
+        "{sent:?}"
+    );
+
+    mode(&mut case, "[lint.free-function]\nmode = \"refuse\"\n");
+    let both = case.opens("pub fn next(row: &Row, at: u8) {}\n");
+    case.built(&both, &[NEXT]);
+    let (sent, _) = case.pass_here();
+    let [tell] = sent.as_slice() else {
+        panic!("one message: {sent:?}")
+    };
+    let refused = tell.text.find(NEXT.says).expect("what is refused");
+    let beside = tell.text.find("is '#123ABC', and so is").expect("the rest");
+    assert!(refused < beside, "{}", tell.text);
+
+    let broken = case.opens("pub fn next(row: &Row, up: u8 {}\n");
+    let why = Why::Hindered("error: no `)`, at next.rs:1:31".to_owned());
+    case.shelf()
+        .keep_none(&broken, Some(&case.base), NoIndex::Never(why))
+        .expect("kept");
+    let (sent, _) = case.pass_here();
+    assert!(
+        matches!(sent.as_slice(), [tell] if tell.text.contains("next.rs:1:31\n\nThey also ask:\n- ")),
+        "{sent:?}"
+    );
+
+    let refuses = |tell: &Tell| !tell.notice && tell.text.contains(NEXT.says);
+    let later: [(&str, &[Found]); 2] = [("on", &[]), ("or", &[NEXT])];
+    for (name, finds) in later {
+        let late = case.opens(&format!("pub fn next(row: &Row, {name}: u8) {{}}\n"));
+        case.never_builds(&late);
+        let (sent, _) = case.pass_here();
+        assert!(matches!(sent.as_slice(), [tell] if tell.notice), "{sent:?}");
+        let base = Case::index(&case.base, &[]);
+        case.shelf().keep(&base, None).expect("kept");
+        case.built(&late, finds);
+        let (sent, _) = case.pass_here();
+        assert_eq!(sent.len(), finds.len(), "a later look: {sent:?}");
+        assert!(sent.iter().all(refuses), "{sent:?}");
+    }
+
+    mode(&mut case, &format!("[lint.free-function]\n{own}"));
+    let shown = case.push(NEXT.file, "pub fn next(row: &Row, to: u8) {}\n");
+    case.built(&shown, &[NEXT]);
+    assert_eq!(case.pass(&shown).0, [], "`co pr link` tells of a request");
 }
 
 /// Breaks: say nothing once the refused merge goes, or to its author; say it twice, of a change that nobody asked for, or while

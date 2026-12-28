@@ -6,6 +6,7 @@ mod allowance;
 mod answers;
 mod approval;
 mod approvers;
+mod asked_row;
 mod assign;
 mod at_rest;
 mod before_code;

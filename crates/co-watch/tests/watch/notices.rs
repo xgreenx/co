@@ -45,6 +45,7 @@ use co_core::{
     MANAGER,
     MergesWithoutOwner,
     Never,
+    PrDecided,
     PrJoined,
     PrLinked,
     PrRow,
@@ -216,6 +217,8 @@ use serde_json::value::{
     to_raw_value,
 };
 use tempfile::TempDir;
+
+use crate::covers::Asks;
 
 /// How long a test waits for the worker's next notice.
 const TOLD: Duration = Duration::from_secs(10);
@@ -484,6 +487,7 @@ pub(crate) struct Ground {
     pub(crate) mains: Live<WatchedRows>,
     roles: CompanyRoles,
     build: Build,
+    yes: Asks,
 }
 
 impl Ground {
@@ -503,6 +507,7 @@ impl Ground {
             mains: Live::default(),
             roles: Build::compiled().roles().expect("the roles"),
             build: Build::compiled(),
+            yes: Asks::of(true),
         }
     }
 }
@@ -598,6 +603,7 @@ impl Worker {
                 build: on.build.clone(),
                 reach: Arc::clone(&on.reach),
                 carry: Arc::new(carry),
+                yes: Arc::new(on.yes.clone()),
                 clock: Arc::new(on.clock.clone()),
             },
             ledgers: Ledgers {
@@ -3949,6 +3955,79 @@ fn passed_ci_is_told_to_an_author_with_something_to_do() {
     }
 }
 
+/// Breaks, each in turn: tell the author that every review is in while one has yet to say whether the decision covers the
+/// request; tell nobody of a no; tell of a no as if all were in; or wait for a word where the merge is the company's.
+#[test]
+fn a_no_to_the_decision_is_told_to_the_author_and_a_word_to_come_is_not() {
+    const COVERS: &str = "covers:P-0001";
+    const NO: &str = "not-covered:P-0001";
+    enum Hears {
+        Nothing,
+        AllIn,
+        No,
+    }
+    let cases = [
+        ("CODEOWNERS", vec![], Hears::Nothing),
+        ("CODEOWNERS", vec![("architect", COVERS)], Hears::Nothing),
+        (
+            "CODEOWNERS",
+            vec![("architect", COVERS), ("security-auditor", COVERS)],
+            Hears::AllIn,
+        ),
+        ("CODEOWNERS", vec![("security-auditor", NO)], Hears::No),
+        ("src/lib.rs", vec![], Hears::AllIn),
+    ];
+    for (file, words, hears) in cases {
+        let mut github = passed_ci(false);
+        github.files.insert(URL.into(), vec![file.to_owned()]);
+        let watched = Watched::with(github, false, |folder, task| {
+            let named = PrDecided {
+                url: pull(URL).into(),
+                decision: "P-0001".parse().expect("an id"),
+            };
+            folder
+                .append(&task.id, &session("local_developer"), named.into(), None)
+                .expect("a decision");
+            for by in [PEER, LEAD] {
+                folder.decided(&task.id, by, Decision::Approve);
+            }
+            for (role, check) in words {
+                let verdict = Verdict {
+                    sha: Some(commit_id(HEAD)),
+                    checks: vec![check.to_owned()],
+                    ..verdict_of(role, Decision::Approve)
+                };
+                let by = session(&format!("local_{role}"));
+                folder
+                    .append(&task.id, &by, verdict.into(), None)
+                    .expect("a verdict");
+            }
+        });
+
+        watched.event(Kind::CheckSuite, Some(9));
+        watched.event(Kind::PullRequestReview, Some(9));
+
+        match hears {
+            Hears::Nothing => {}
+            Hears::AllIn => assert_eq!(watched.next(), watched.completed()),
+            Hears::No => {
+                let (to, text, wake) = watched.next();
+                assert_eq!((to.as_str(), wake), ("local_developer", Wake::Now));
+                for says in [
+                    "does not merge by",
+                    "decision P-0001: ",
+                    "says that it does not cover the change",
+                    &format!("pr link {} {URL} --decision P-…`", watched.task),
+                ] {
+                    assert!(text.contains(says), "{says}: {text}");
+                }
+                assert!(!text.contains("architect"), "{text}");
+            }
+        }
+        assert_eq!(watched.next(), watched.reviewed(), "{file}");
+    }
+}
+
 /// Break: name the first lead whoever wrote the request, and a lead is told to send the merge line to itself.
 #[test]
 fn the_merge_line_of_a_lead_s_own_request_goes_to_the_next_lead() {
@@ -4554,6 +4633,7 @@ fn asked(id: &str, member: &str, text: String) -> Sent {
         follows: None,
         offer: false,
         wake: None,
+        about: None,
     }
 }
 
@@ -4721,6 +4801,7 @@ fn lined(id: &str, pr: &str, sha: &str) -> [Record; 2] {
         follows: None,
         offer: false,
         wake: None,
+        about: None,
     };
     let line = MergeLine {
         id: ask.id,

@@ -128,6 +128,7 @@ pub use reader::{
     Readers,
 };
 pub use scip::NotScip;
+pub use script::is_script;
 pub use sent::{
     Sent,
     SentError,
@@ -143,6 +144,7 @@ pub use shelf::{
     Recorded,
     Shelf,
     ShelfError,
+    Since,
     TraceShelf,
     Why,
 };

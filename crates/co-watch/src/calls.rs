@@ -5,9 +5,12 @@
 //! drawn at random. Who had the seat and gave no verdict hears last. The first to take it gets one ask with the link. Who gave the last verdict gets that ask after a push
 //! without a take, while free. An architect's seat waits first until the question about the design of the request is
 //! answered, and its ask says the answer. An ask without a verdict goes back to the role after [`READ`]. It ends with the
-//! verdict, and the watcher takes it back once the request merges, closes, turns draft or is held.
+//! verdict, and the watcher takes it back once the request merges, closes, turns draft or is held. Where a request is to
+//! merge by a decision of the owner that does not name it, an architect and a security auditor are called too, to say
+//! whether the words cover it.
 
 mod board;
+mod covers;
 mod lonely;
 
 use std::{
@@ -56,7 +59,6 @@ use co_github::{
     Answers,
     ByPr,
     Carry,
-    CarryError,
     FileDiff,
     GitHub,
     GitHubError,
@@ -97,7 +99,9 @@ use co_store::{
     task::{
         Asking,
         Cast,
+        KeptFiles,
         LinkedRequest,
+        MissingError,
         Of,
         OwnChecks,
         Task,
@@ -111,6 +115,10 @@ use serde::{
     Serialize,
 };
 
+use covers::{
+    Cover,
+    Named,
+};
 use lonely::Lonely;
 
 pub use board::{
@@ -148,6 +156,7 @@ use crate::{
         Reader as PushReader,
     },
     unbegun::Attendance,
+    unsaid::KnowsYes,
 };
 
 /// How often the requests are read with no change of a task and no event, at least.
@@ -228,6 +237,8 @@ pub struct Calls<G, A> {
     pub sides: Arc<dyn KnowsSides>,
     /// What came of the question about the design, which a request's architect is told.
     pub designs: Arc<dyn KnowsDesigns>,
+    /// Whether the decision that a request names lets it merge once others say that its words cover it.
+    pub yes: Arc<dyn KnowsYes>,
     /// The drafts of the designs: a role that handed one in is called no more.
     pub drafts: Arc<DraftBox>,
     /// How long the members' conversations are.
@@ -280,6 +291,8 @@ pub struct Looked {
     next: Option<Timestamp>,
     /// Who heard of an open seat in this pass: of another seat somebody else hears first.
     rung: BTreeSet<String>,
+    /// The files of each request that is to merge by a decision of the owner, with the lines it changes.
+    files: KeptFiles,
 }
 
 /// How the reviews of a request stood.
@@ -290,6 +303,8 @@ struct Known {
     sha: Sha,
     /// The roles that it called as a design.
     design: Vec<Group>,
+    /// The decision that others were to say covers it.
+    named: Option<Named>,
     reviews: Reviews,
 }
 
@@ -309,6 +324,7 @@ impl Looked {
                 || known.sha != live.sha
                 || known.reviews.calling != calling
                 || known.design != one.design
+                || known.named != one.named
         })
     }
 
@@ -339,7 +355,7 @@ impl Stage {
 
 /// How a request or a change stands now.
 #[derive(Debug, Clone)]
-struct Live {
+pub(crate) struct Live {
     sha: Sha,
     /// Whether our App, the owner or a member opened it.
     ours: bool,
@@ -447,6 +463,8 @@ struct Vacant {
     asking: Vec<String>,
     /// Whose `changes` stand without such findings, which nobody else can end.
     bound: Option<String>,
+    /// What it is asked of the decision by which the request is to merge.
+    covers: Option<Cover>,
 }
 
 /// The last verdict for a seat, given at an older commit.
@@ -472,7 +490,7 @@ impl Vacant {
 }
 
 /// An open request or change whose reviewers are the duty's to call and that no word holds.
-struct Open {
+pub(crate) struct Open {
     /// Its link, or its number where no request shows it.
     change: ChangeName,
     /// Its number, where it has one.
@@ -496,6 +514,8 @@ struct Open {
     outside: Option<String>,
     /// The roles that it calls while it is a draft, as the design of a row does.
     design: Vec<Group>,
+    /// The decision of the owner by which it is to merge, where others say whether its words cover it.
+    named: Option<Named>,
     /// Whether its author may stand for the reviews every request needs.
     own: bool,
     events: usize,
@@ -539,6 +559,10 @@ impl Open {
                     let links = index.tasks().filter(|task| task.prs.contains_key(pr));
                     OwnChecks::<()>::allowed(&set.config.approvals.merge, pr, links)
                 });
+                let named = link.as_ref().and_then(|pr| {
+                    let asking = index.tasks().any(|task| task.asks_owner(pr));
+                    Named::of(task, pr, asking)
+                });
                 let change = link.map_or_else(|| name.clone(), ChangeName::from);
                 let same = looked.vacant.get(&change).is_some_and(|known| {
                     known.events == events && known.design == design
@@ -560,6 +584,7 @@ impl Open {
                     wrote: task.wrote.get(name).cloned().unwrap_or_default(),
                     lead: None,
                     design,
+                    named,
                     own,
                     events,
                     changed: (!same).then(|| Arc::clone(task)),
@@ -777,14 +802,29 @@ impl Words {
             Design::Told(line) if vacant.is_architects() => format!("\n{line}"),
             Design::Told(_) | Design::Waits | Design::Unasked => String::new(),
         };
+        // One who approved the same commit has read all of it.
+        let approved = vacant.covers.is_some_and(|covers| covers.approved);
+        let old = match approved {
+            true => String::new(),
+            false => old,
+        };
+        let what = match approved {
+            true => "your word on the decision it is to merge by",
+            false => "your review",
+        };
+        let again = match approved {
+            true => what,
+            false => "your review again, at a commit newer than your verdict",
+        };
+        let covers = vacant
+            .covers
+            .map(|covers| covers.asks())
+            .unwrap_or_default();
         // Only a read of the whole change shows another's findings.
-        let since = others.is_empty();
+        let since = others.is_empty() && !approved;
         Words {
-            first: ask("your review", false) + &old + &lifts(None) + &design,
-            again: ask(
-                "your review again, at a commit newer than your verdict",
-                since,
-            ) + &others,
+            first: ask(what, false) + &old + &lifts(None) + &design + &covers,
+            again: ask(again, since) + &others + &covers,
             offer: format!(
                 "{pr} waits for a review as {positions}, at `{sha}`. {whose}\n{take} makes it yours. \
                  {next}{old}"
@@ -955,7 +995,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         (open, live, calling): (&Open, &Live, Calling),
         task: &Task,
         carry: &mut Carry<'_>,
-    ) -> Result<Reviews, CarryError> {
+    ) -> Result<Reviews, MissingError> {
         let pr = &open.change;
         let thread = task.thread(&pr.subject());
         let tags: Vec<Group> = task.tagged_groups(pr).into_iter().cloned().collect();
@@ -985,6 +1025,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             .map(str::to_owned)
             .collect();
         let cast = Cast(reviews.into_values().collect());
+        let said = turns.said(pr, Some(&live.sha), iter::empty())?;
         let answered = |group: &Group| {
             cast.0
                 .iter()
@@ -1036,7 +1077,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             .unmet(&groups, &[])
             .into_iter()
             .filter(|group| !answered(group));
-        let vacant = unmet.map(|group| {
+        let seat = |group: Group| {
             let (asking, bare) = asking(&group);
             let judged = judged(&group);
             Vacant {
@@ -1045,10 +1086,27 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                 knows: knows(&group),
                 asking,
                 bound: bare.into_iter().next(),
+                covers: None,
                 group,
             }
-        });
-        let vacant: Vec<Vacant> = vacant.collect();
+        };
+        let mut vacant: Vec<Vacant> = unmet.map(seat).collect();
+        if calling == Calling::Reviews {
+            let covers = self.covers(config, (open, live), task, &said)?;
+            for (role, covers) in covers {
+                let group = vec![role.to_owned()];
+                if answered(&group) {
+                    continue;
+                }
+                match vacant.iter_mut().find(|seat| seat.group == group) {
+                    Some(seat) => seat.covers = Some(covers),
+                    None => vacant.push(Vacant {
+                        covers: Some(covers),
+                        ..seat(group)
+                    }),
+                }
+            }
+        }
         let filled = groups
             .iter()
             .filter(|group| !vacant.iter().any(|seat| seat.group == **group));
@@ -1129,7 +1187,9 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         &mut self,
         open: &[Open],
         set: &Arc<SettingsSet>,
+        now: Timestamp,
     ) -> (HashMap<ChangeName, Reviews>, BTreeSet<String>) {
+        let mut unread = false;
         let reads = Arc::clone(&self.carry);
         let mut carry = reads.carry();
         let moved = open
@@ -1181,6 +1241,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                         events: one.events,
                         sha: live.sha.clone(),
                         design: one.design.clone(),
+                        named: one.named,
                         reviews: reviews.clone(),
                     };
                     kept.insert(one.change.clone(), known);
@@ -1189,8 +1250,12 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                 Err(error) => {
                     tracing::warn!(%error, pr = %one.change, "co_watch::calls: its open seats are not known");
                     unknown.insert(one.change.to_string());
+                    unread = true;
                 }
             }
+        }
+        if unread {
+            self.wake(now + AGAIN);
         }
         self.looked.vacant = kept;
         self.looked.by = Some(Arc::clone(set));
@@ -1631,11 +1696,12 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
                     .is_empty()
             })
         });
+        open.iter_mut().for_each(|one| self.weigh(one));
         told.follow(&open);
         self.looked.next = None;
         self.looked.rung.clear();
         self.look(&open, now)?;
-        let (vacant, unknown) = self.stand(&open, &set);
+        let (vacant, unknown) = self.stand(&open, &set, now);
 
         let stop = members.roster.hold.clone();
         let mut rows = None;

@@ -4441,9 +4441,11 @@ impl Drafted for Offer<'_> {
         }
         let change = Change {
             own: None,
+            branch: Some(self.branch),
             files: &[],
             text: &self.text(),
         };
+        assert!(change.brings_version(), "{}: nothing joins it", self.branch);
         match change.alone() {
             true => Ok((self.branch.to_owned(), self.body.to_owned())),
             false => Err(Refusal::new(
@@ -4765,6 +4767,8 @@ struct Versions {
 struct ByMachine {
     /// Whether each passed its checks, the oldest commit first.
     passed: Vec<bool>,
+    /// The places of those whose checks go on.
+    checking: Vec<usize>,
     /// Whether main moves on to the branch `later` while a build waits for its turn.
     lands: bool,
     /// Why the next builds give no program, the last one first.
@@ -5270,21 +5274,26 @@ impl ByMachine {
     /// Has `github` tell of it, whose main holds the commits `merged`, the newest first.
     fn at(&self, merged: &str, github: &mut FakeGitHub) {
         let commits: Vec<_> = merged.lines().rev().skip(1).collect();
-        let runs = commits
-            .iter()
-            .zip(&self.passed)
-            .filter(|(_, passed)| **passed)
-            .map(|(rev, _)| WorkflowRun {
-                id: 7,
-                workflow: "ci.yml".to_owned(),
-                head: sha(rev),
-                head_repo: PROGRAM_REPOSITORY.to_owned(),
-                url: String::new(),
-                started: Timestamp::UNIX_EPOCH.into(),
-                changed: Timestamp::UNIX_EPOCH.into(),
-                conclusion: Some(Conclusion::Success),
-                attempt: 1,
-            });
+        let runs =
+            commits
+                .iter()
+                .zip(&self.passed)
+                .enumerate()
+                .map(|(place, (rev, passed))| WorkflowRun {
+                    id: 7,
+                    workflow: "ci.yml".to_owned(),
+                    head: sha(rev),
+                    head_repo: PROGRAM_REPOSITORY.to_owned(),
+                    url: String::new(),
+                    started: Timestamp::UNIX_EPOCH.into(),
+                    changed: Timestamp::UNIX_EPOCH.into(),
+                    conclusion: match passed {
+                        true => Some(Conclusion::Success),
+                        false if self.checking.contains(&place) => None,
+                        false => Some(Conclusion::Cancelled),
+                    },
+                    attempt: 1,
+                });
         let repo: &str = &PROGRAM_REPOSITORY;
         let asked = [repo, "ci.yml", "push", "main"].map(str::to_owned);
         let known = github.workflow_runs.get_mut().expect("its runs");
@@ -5416,6 +5425,43 @@ fn a_build_that_waits_gives_its_turn_to_the_newest_commit_that_passed() {
         assert_eq!(versions.here.taken(), [versions.commits[built].clone()]);
         assert!(matches!(end, End::Opened(_)), "{end:?}");
     }
+}
+
+/// Two commits land one after the other, and the checks of the older one end first. Breaks: build the older one then; wait
+/// for checks that did not pass; wait too for a commit that lands later; or go by what an
+/// earlier build waited for.
+#[test]
+fn a_build_waits_for_the_checks_of_the_newer_commits_that_are_there() {
+    let mut versions = Versions::without_releases([true, false, false]);
+    versions.here.checking = vec![2];
+    // What a build of an earlier version waited for.
+    let folder = versions.checkout._folder.path().join("co-update/versions");
+    fs::create_dir_all(&folder).expect("a folder");
+    let earlier = "a".repeat(40);
+    let reached = format!("{{\"named\":\"{earlier}\",\"tip\":\"{earlier}\"}}");
+    fs::write(folder.join("build-reached"), reached).expect("a file");
+    assert_eq!(versions.once(), End::Newest);
+    assert!(!versions.built() && versions.here.taken().is_empty());
+
+    let program = versions.checkout._folder.path().join("program");
+    fs::write(program.join("co"), "five").expect("a file");
+    program.commit_all("five");
+    versions.here.passed = vec![true, false, false, false];
+    versions.here.checking = vec![3];
+    versions.once();
+    versions.puts_off("the disk is full");
+    assert_eq!(
+        versions.here.taken(),
+        [versions.commits[1].clone()],
+        "the newer one did not pass, and the third came later"
+    );
+    versions.once();
+    assert!(!versions.built() && versions.here.taken().is_empty());
+
+    versions.here.passed = vec![true, false, true, false];
+    versions.here.checking.clear();
+    versions.end();
+    assert_eq!(versions.here.taken(), [versions.commits[2].clone()]);
 }
 
 /// Breaks: test a commit that did not pass its checks; the one of a call that waited, once main moved on; the same one

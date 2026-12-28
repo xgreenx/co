@@ -21,6 +21,7 @@ pub use act::{
     Act,
     ActError,
     Acting,
+    Approval,
     Before,
     HeldBack,
     NotAWorkflowFile,
@@ -125,6 +126,7 @@ pub use github::{
         GitReads,
     },
     commit::{
+        Checked,
         Commit,
         CommitError,
     },

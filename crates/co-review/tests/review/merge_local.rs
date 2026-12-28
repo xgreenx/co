@@ -59,12 +59,17 @@ use co_review::{
         local::{
             AsksBeforeMerge,
             Cleared,
-            EndedRun,
             Local,
             LocalMerge,
         },
     },
     opened::Branch,
+    tested::{
+        EndedRun,
+        TestRuns,
+        Tested,
+        Untested,
+    },
 };
 use co_store::{
     roster::{
@@ -106,7 +111,7 @@ struct Machine {
     settings: Files,
 }
 
-impl AsksBeforeMerge for Machine {
+impl TestRuns for Machine {
     fn last_run(
         &self,
         tree: &str,
@@ -124,7 +129,9 @@ impl AsksBeforeMerge for Machine {
     fn whole_run(&self, words: &str) -> String {
         format!("--all \"why\" -- {words}")
     }
+}
 
+impl AsksBeforeMerge for Machine {
     fn settings(&self, _: &ChangeName, _: &Sha) -> Result<Files, Refusal> {
         Ok(self.settings.clone())
     }
@@ -260,6 +267,7 @@ impl Shop {
         let local = Local {
             places: &places,
             home: &Home::at(self.clones.dir()),
+            runs: &self.asks,
             asks: &self.asks,
         };
         self.desk.co(key).clears(&local, change)
@@ -554,6 +562,53 @@ fn every_test_of_each_project_runs_before_a_merge() -> Outcome {
         ("contracts".into(), "forge test".to_owned()),
     ];
     assert_eq!(shop.asks.asked.take(), asked);
+    Ok(())
+}
+
+/// Breaks: ask a named row for nothing at a request; take a run that failed; tell a member to run a stranger's code; or call
+/// a commit tested of which no row asks a run.
+#[test]
+fn a_head_stands_by_the_runs_that_its_files_ask_for() -> Outcome {
+    let mut shop = Shop::over(Desk::open()?.with_merge_table(TESTED)?, SHOP)?;
+    shop.pushes("build/app.txt", "wide\n")?;
+    let (base, head) = (shop.main(), shop.head().parse()?);
+    let clone = Checkout::at(shop.folder());
+    let desk = Desk::open()?.with_merge_table(TESTED)?;
+    let table = &desk.co("manager").config.approvals.merge;
+    let stands = |shop: &Shop, paths: &[&str], fork| {
+        let untested = Untested {
+            repo: &shop.place.repo,
+            base: &base,
+            head: &head,
+            paths,
+            clone: &clone,
+            task: Some("T-0001"),
+            fork,
+        };
+        untested.stands(table, &shop.asks)
+    };
+    let built = ["build/app.txt"];
+    let Tested::Owed(why) = stands(&shop, &built, false)? else {
+        panic!("no run ended on its files")
+    };
+    assert!(why.contains("ask for a run of `make test`"), "{why}");
+    assert!(why.contains("`co run add --task T-0001 "), "{why}");
+    let Tested::Owed(why) = stands(&shop, &built, true)? else {
+        panic!("no run ended on a stranger's files")
+    };
+    assert!(!why.contains("co run add"), "{why}");
+    assert!(why.contains("the team lead of its task decides"), "{why}");
+    assert!(matches!(
+        stands(&shop, &["brakes.txt"], false)?,
+        Tested::NotAsked(_)
+    ));
+
+    let tree = shop.git(&["rev-parse", "brakes^{tree}"]);
+    for (passed, is_tested) in [(false, false), (true, true)] {
+        shop.asks.run = Some((tree.clone(), EndedRun { id: 7, passed }));
+        let stands = stands(&shop, &built, false)?;
+        assert_eq!(stands == Tested::Passed(vec![7]), is_tested, "{stands}");
+    }
     Ok(())
 }
 

@@ -5,6 +5,7 @@ use std::{
     collections::BTreeMap,
     fs,
     path::PathBuf,
+    process,
     sync::{
         Arc,
         Mutex,
@@ -270,6 +271,29 @@ fn a_part_costs_its_threads_time_and_its_programs() {
         "{kneads:?}"
     );
     assert_eq!(work("route inside"), None);
+    drop(meter);
+}
+
+/// A turn that goes on for hours costs what its programs did so far. Breaks: count them once the turn ends; count them then once
+/// more; or count the turn at each.
+#[test]
+fn a_program_counts_for_its_part_before_the_turn_ends() {
+    let meter = meter();
+    let work = |parts: BTreeMap<Part, Work>| {
+        let found = parts
+            .into_iter()
+            .find(|(part, _)| part.to_string() == "route proves");
+        found.map(|(_, work)| (work.turns, work.used.programs))
+    };
+    let (first, second) = Part::route("proves").does(|| {
+        Work::ended(process::id());
+        let first = work(Work::take());
+        Work::ended(process::id());
+        Work::ended(process::id());
+        (first, work(Work::take()))
+    });
+    assert_eq!((first, second), (Some((0, 1)), Some((0, 2))));
+    assert_eq!(work(Work::take()), Some((1, 0)));
     drop(meter);
 }
 
@@ -727,7 +751,7 @@ fn only_the_stretches_that_are_compared_are_read() {
     assert_eq!(compared.now.began, at(4));
 }
 
-/// Breaks: sort by name; leave out the refused runs, or a command that was only refused.
+/// Breaks: sort by name; leave out what belongs to no part, the refused runs, or a command that was only refused.
 #[test]
 fn the_table_begins_with_the_dearest() {
     let mut now = stretch("2.0", 1, (100, 50), 5);
@@ -736,6 +760,7 @@ fn the_table_begins_with_the_dearest() {
         ..Cost::default()
     };
     now.parts.insert("route zeta".to_owned(), dear);
+    now.whole.children_us = 20_000_000;
     now.commands.insert("slow".to_owned(), vec![10, 900, 700]);
     now.refused.insert("slow".to_owned(), vec![5, 5]);
     now.refused.insert("never".to_owned(), vec![5]);
@@ -757,4 +782,5 @@ fn the_table_begins_with_the_dearest() {
     };
     assert_eq!(line("slow"), ["slow", "3", "700", "900", "2"]);
     assert_eq!(line("never"), ["never", "0", "0", "0", "1"]);
+    assert_eq!(line("of it in no part")[7], "11.0", "{printed}");
 }
