@@ -33,7 +33,12 @@ impl Starting<'_> {
         self.start_live(&daemon.parts.days, move |days| {
             let (model, day) = days.clone()?;
             Some(ReadDays {
-                staff: StoreStaffed::of(&home, Arc::clone(&staff), Arc::clone(&store)),
+                staff: StoreStaffed::of(
+                    &home,
+                    Arc::clone(&staff),
+                    settings.clone(),
+                    Arc::clone(&store),
+                ),
                 store: Arc::clone(&store),
                 room: Arc::clone(&room),
                 build: build.clone(),

@@ -45,7 +45,6 @@ use crate::{
     raised::TaskQuestions,
     store::StoreError,
     task::{
-        Staffing,
         Task,
         Tasks,
     },
@@ -531,6 +530,18 @@ pub struct Roster {
     holds: BTreeSet<String>,
 }
 
+/// The sessions that no work or notice goes to, as [`Roster::gone`] alone finds them: a member who is switched off runs
+/// no task, as one who left the staff does. A session that a task names and the staff never held is not among them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Absent(BTreeSet<String>);
+
+impl Absent {
+    /// Whether nothing goes to `session`.
+    pub fn has(&self, session: &str) -> bool {
+        self.0.contains(session)
+    }
+}
+
 impl FromStr for Roster {
     type Err = RosterError;
 
@@ -919,26 +930,18 @@ impl Roster {
     }
 
     /// The sessions no work or notice goes to: the fired, and the members `limits` keep off.
-    pub fn gone(&self, limits: &StaffLimits) -> BTreeSet<String> {
+    pub fn gone(&self, limits: &StaffLimits) -> Absent {
         let off = self
             .members
             .iter()
             .filter(|member| limits.off(&member.name).is_some());
-        self.fired
-            .iter()
-            .chain(off.map(|member| &member.session))
-            .cloned()
-            .collect()
+        let gone = self.fired.iter().chain(off.map(|member| &member.session));
+        Absent(gone.cloned().collect())
     }
 
     /// Whether `session` runs in Claude Code: every session but a standing member's in another harness.
     pub fn is_claude(&self, session: &str) -> bool {
         self.by_session(session).is_none_or(|m| m.harness == CLAUDE)
-    }
-
-    /// Who a task's moves skip: the fired.
-    pub fn staffing(&self) -> Staffing<'_> {
-        Staffing { gone: &self.fired }
     }
 
     /// The task's members who owe no answer on what they learned: everybody but its manager when it is quiet; else

@@ -185,6 +185,12 @@ fn a_finish_asks_about_the_red_runs_of_its_row_and_counts_what_its_runs_waited()
     fs::create_dir_all(&runs).expect("the queue");
     let now = Timestamp::now();
     let red = |id: u64, owner: &str, row: &str, words: &str, added: Timestamp| {
+        // One that said nothing for too long failed as well.
+        let end = match id {
+            2 => r#"{"silent":"PT30M"}"#,
+            3 => r#"{"over":"PT1H"}"#,
+            _ => r#"{"failed":101}"#,
+        };
         let words: Vec<String> =
             words.split(' ').map(|word| format!("{word:?}")).collect();
         let at = |minutes| At::from(added + SignedDuration::from_mins(minutes));
@@ -192,7 +198,7 @@ fn a_finish_asks_about_the_red_runs_of_its_row_and_counts_what_its_runs_waited()
         let entry = format!(
             r#"{{"v":1,"id":{id},"owner":"{owner}","task":"{task}","row":"{row}","clone":"/clone","folder":"",
                 "command":[{words}],"lane":"main","alone":false,"added":"{}","started":"{started}","ended":"{ended}",
-                "end":{{"failed":101}}}}"#,
+                "end":{end}}}"#,
             at(0)
         );
         fs::write(runs.join(format!("{id}.json")), entry).expect("a file");

@@ -60,6 +60,7 @@ use co_fixtures::{
     member_name,
     settings::{
         configured,
+        off,
         settings,
     },
     staff::{
@@ -211,6 +212,8 @@ struct Desk {
     folder: TaskFolder,
     task: String,
     config: Config,
+    /// What the members never take.
+    limits: StaffLimits,
     /// The duty's record; none where it does not read.
     conflicts: Option<ConflictsTold>,
     /// What the daemon answers of the holds.
@@ -230,6 +233,7 @@ impl Desk {
             folder,
             task,
             config,
+            limits: StaffLimits::default(),
             conflicts: Some(ConflictsTold::default()),
             holds: Ok(Vec::new()),
             now: Stopped.now(),
@@ -314,6 +318,7 @@ impl Desk {
             ledger: Some(&ledger),
             store: self.folder.store(),
             staff: None,
+            limits: &self.limits,
             told,
             conflicts: self.conflicts.as_ref(),
             holds: &|_| self.holds.clone(),
@@ -394,6 +399,7 @@ fn github(ci: Ci) -> FakeGitHub {
         into_default: true,
         by_itself: false,
         landed: None,
+        vetoers: Vec::new(),
         methods: ALL_METHODS,
     };
     FakeGitHub {
@@ -1379,6 +1385,7 @@ fn an_ask_after_a_look_asks_github_nothing() {
     let nexts = Nexts {
         store: Arc::clone(desk.folder.shared().reading()),
         staff: Arc::new(KeptStaff::of(Arc::clone(desk.folder.shared().reading()))),
+        settings: settings(StaffLimits::default()),
         standings: standings.clone(),
         holds: Arc::new(Items(Vec::new())),
         items: Arc::new(Items(vec![item("M-0008", true)])),
@@ -1630,6 +1637,7 @@ fn a_merged_pr_drops() {
                 into_default: true,
                 by_itself: false,
                 landed: None,
+                vetoers: Vec::new(),
                 methods: ALL_METHODS,
             },
         )]
@@ -1695,6 +1703,7 @@ fn only_the_queues_asks_and_owed_answers_print() {
     let reads = Reads {
         store: desk.folder.store(),
         staff: None,
+        limits: &StaffLimits::default(),
         told: None,
         conflicts: Some(&ConflictsTold::default()),
         ledger: None,
@@ -1715,6 +1724,32 @@ fn only_the_queues_asks_and_owed_answers_print() {
         "ask: M-0008 from dev-4, unanswered\n\
          learned: T-0073: say what you learned (co memory learned T-0073 <N-… or nothing>)\n"
     );
+}
+
+/// Break: count only who left as gone, and what the lead and the author owe waits on members who are off.
+#[test]
+fn what_a_member_who_is_off_owes_waits_on_who_runs_the_task() {
+    let mut desk = Desk::open();
+    desk.self_review(HEAD);
+    desk.verdict("team-lead", Decision::Changes);
+    desk.verdict("security-auditor", Decision::Approve);
+    let staff = [
+        hired(AT, "local_developer", "dry-developer", "developer"),
+        hired(AT, "local_team-lead", "dry-team-lead", "team-lead"),
+    ];
+    let store = desk.folder.store();
+    store
+        .write(|write| write.add_lines(FOLDER, &staff, "staff"))
+        .expect("a roster");
+    let owed = |desk: &Desk| {
+        ["developer", "team-lead", "manager"].map(|key| desk.moves(key).len())
+    };
+    assert_eq!(owed(&desk), [1, 0, 0]);
+
+    desk.limits = off("dry-developer");
+    assert_eq!(owed(&desk), [0, 1, 0]);
+    desk.limits.limits.extend(off("dry-team-lead").limits);
+    assert_eq!(owed(&desk), [0, 0, 1]);
 }
 
 /// Breaks: show them to the author alone, or to every member of the task; or take a record that does not read for one
@@ -2743,6 +2778,7 @@ fn developer_next_reads_no_plan_and_carries_the_hold() {
     let reads = Reads {
         store: desk.folder.store(),
         staff: Some(&staff),
+        limits: &StaffLimits::default(),
         told: None,
         conflicts: Some(&ConflictsTold::default()),
         ledger: None,

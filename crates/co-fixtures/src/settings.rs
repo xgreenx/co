@@ -10,11 +10,19 @@ use std::{
 use co_core::{
     Build,
     Config,
+    Limit,
+    Never,
     StaffLimits,
 };
-use co_store::settings::{
-    Settings,
-    SettingsSet,
+use co_store::{
+    roster::{
+        Absent,
+        Roster,
+    },
+    settings::{
+        Settings,
+        SettingsSet,
+    },
 };
 
 use crate::Program as _;
@@ -63,6 +71,23 @@ pub fn without(part: &str, child: &str) {
 pub fn settings(limits: StaffLimits) -> Settings {
     let config = Config::load(&Build::compiled()).expect("the build's tables");
     configured(config, limits)
+}
+
+/// The sessions that a staff with nobody on it finds gone: none.
+pub fn nobody() -> Absent {
+    Roster::default().gone(&StaffLimits::default())
+}
+
+/// The limits of a company whose member `name` is switched off.
+pub fn off(name: &str) -> StaffLimits {
+    StaffLimits {
+        limits: vec![Limit {
+            member: name.parse().expect("a member's name"),
+            never: Never::Anything,
+            reason: "rests".to_owned(),
+        }],
+        ..StaffLimits::default()
+    }
 }
 
 /// Those of the compiled build, with `config` and `limits` in place of its own.

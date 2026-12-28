@@ -648,7 +648,7 @@ mod times {
     fn a_merged_pr_beside_an_open_one_tells_when_it_merged() {
         let one = |state: &str, merged: &str| {
             format!(
-                r#"{{"pullRequest": {{"mergeStateStatus": "UNKNOWN", "reviewDecision": null, "canBeRebased": false, "state": "{state}", "baseRefName": "main", "baseRef": null, "autoMergeRequest": null, {merged}, "baseRepository": {{"defaultBranchRef": {{"name": "main"}}, "rebaseMergeAllowed": true, "mergeCommitAllowed": true, "squashMergeAllowed": true}}}}}}"#
+                r#"{{"pullRequest": {{"opinions": {{"nodes": []}}, "mergeStateStatus": "UNKNOWN", "reviewDecision": null, "canBeRebased": false, "state": "{state}", "baseRefName": "main", "baseRef": null, "autoMergeRequest": null, {merged}, "baseRepository": {{"defaultBranchRef": {{"name": "main"}}, "rebaseMergeAllowed": true, "mergeCommitAllowed": true, "squashMergeAllowed": true}}}}}}"#
             )
         };
         let merged = format!(

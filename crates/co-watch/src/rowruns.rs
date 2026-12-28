@@ -88,8 +88,9 @@ impl Ran {
         }
     }
 
-    /// Whether the member that took `row` of `task` asked for it, and it names no other row.
-    pub(crate) fn is_of(&self, task: &Task, row: &str) -> bool {
+    /// Whether the member that took `row` of `task` waited for it: it asked for the run, which names no other row. Each row
+    /// that the member holds waits for one that names none. To which of them that one belongs, the end of a row says.
+    pub(crate) fn waited_for(&self, task: &Task, row: &str) -> bool {
         task.row_takes
             .get(row)
             .is_some_and(|take| take.name == self.owner)
@@ -169,7 +170,7 @@ impl RowRuns {
         let late = kept.iter().flat_map(BTreeMap::values).rev();
         let own: Vec<&Ran> = late
             .take_while(|one| one.added >= since)
-            .filter(|one| one.is_of(task, row))
+            .filter(|one| one.waited_for(task, row))
             .collect();
         RunTimes {
             turns: own.iter().filter_map(|one| one.turn(now)).collect(),

@@ -83,6 +83,7 @@ use co_store::{
     called::called,
     order::Subtask,
     roster::{
+        Absent,
         Directory,
         Roster,
         Session,
@@ -423,6 +424,14 @@ pub struct Office<'o> {
     pub decisions_md: PathBuf,
     /// Now.
     pub now: At,
+}
+
+impl Office<'_> {
+    /// Who of the staff runs no task and gets no notice, as the build's limits have it.
+    fn gone(&self) -> Result<Absent, Refusal> {
+        let limits = self.build.limits().map_err(Refusal::of)?;
+        Ok(Roster::of(self.store)?.gone(&limits))
+    }
 }
 
 /// The company's tasks and members, read once for a whole search, and the tasks that stay with their members.

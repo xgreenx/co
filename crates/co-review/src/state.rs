@@ -42,6 +42,7 @@ use co_github::{
     Activity,
     Answers,
     Beside as _,
+    Blocked,
     Carries,
     CarryError,
     Ci,
@@ -57,7 +58,6 @@ use co_github::{
     RollupState,
     Tips,
 };
-use co_ledger::needs::Blocked;
 use co_messages::queue::HeldPr;
 use co_store::{
     called::called,
@@ -509,14 +509,16 @@ impl Standing {
     /// by who asks: an App that may not write workflows hears so of a PR that changes one, where the login that merges
     /// hears that it merges.
     pub(crate) fn denies_block(&self) -> bool {
-        Blocked::of(Some(&self.merge)) == Some(Blocked::RequiredCheck)
-            && self.ci.passes_the_rules()
+        self.merge.button() == Some(Blocked::RequiredCheck) && self.ci.passes_the_rules()
     }
 
     /// Whether the PR merges now, in words, with GitHub's own word.
     fn mergeable(&self) -> String {
         let status = self.merge.status;
-        match (status, Blocked::of(Some(&self.merge))) {
+        match (status, self.merge.blocks().next()) {
+            (_, Some(base @ (Blocked::After(_) | Blocked::OtherBase))) => {
+                format!("no, {base} ({status})")
+            }
             (MergeStatus::Unknown, _) => {
                 "not known yet, GitHub is working it out: ask again".to_owned()
             }

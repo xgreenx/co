@@ -60,3 +60,19 @@ why = "a fault in a check would stop every command of the company"
 needs = "weeks in which no check crashed"
 by = "manager"
 switch = { file = "shell.toml", key = "refuse_crashed", off = false }
+
+[[feature]]
+name = "room made by itself"
+does = "removes what can be built again once the disk has too little free, without a press"
+why = "nobody has read yet what it would remove on the company's machine"
+needs = "a look at what `co disk` lists, then the kinds that may go, and under how many GB"
+by = "manager"
+switch = { file = "disk.toml", key = "by_itself" }
+
+[[feature]]
+name = "notes in one place"
+does = "refuses a write into Claude's own memory folders, so a note goes through `co memory propose` alone"
+why = "a new company's notes still stand in those folders"
+needs = "the old notes proposed, then `true`"
+by = "manager"
+switch = { file = "memory.toml", key = "only_way", off = false }

@@ -87,7 +87,7 @@ impl NamedFiles {
         };
         let mut taken = BTreeSet::new();
         for row in rows {
-            let repos = row.repos_in(&task.repos);
+            let repos = task.works_in(row);
             named
                 .repos
                 .extend(repos.iter().filter_map(|repo| repo.parse().ok()));

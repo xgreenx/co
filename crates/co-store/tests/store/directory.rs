@@ -1,11 +1,14 @@
 //! What the roster and the tasks say of the members together: who a name, a session or a role addresses, who owes
 //! a task no answer on what they learned, and who a task's moves skip or add.
 
-use co_fixtures::tasks::{
-    TaskFolder,
-    commit_id,
-    pull,
-    subject,
+use co_fixtures::{
+    settings::off,
+    tasks::{
+        TaskFolder,
+        commit_id,
+        pull,
+        subject,
+    },
 };
 use std::{
     collections::{
@@ -286,7 +289,7 @@ fn the_members_owing_no_answer_are_the_quiet_tasks_and_the_standing_leads_the_br
 }
 
 #[test]
-fn the_staffing_names_the_fired() {
+fn who_was_fired_or_is_off_is_gone_and_nobody_else() {
     let staff = roster(&[
         Hand::of("arch-1", "local_a1", "architect").hired(CLAUDE),
         Hand::of("dev-9", "local_d9", "developer").hired("codex"),
@@ -294,8 +297,16 @@ fn the_staffing_names_the_fired() {
         Hand::of("dev-8", "local_d8", "developer").hired(CLAUDE),
         fired("dev-8"),
     ]);
-    let staffing = staff.staffing();
-    assert_eq!(*staffing.gone, BTreeSet::from(["local_d8".to_owned()]));
+    let gone = staff.gone(&off("dev-9"));
+    let all = [
+        "local_a1",
+        "local_d9",
+        "local_a2",
+        "local_d8",
+        "local_unhired",
+    ];
+    let gone: Vec<&str> = all.into_iter().filter(|one| gone.has(one)).collect();
+    assert_eq!(gone, ["local_d9", "local_d8"]);
 }
 
 fn session(id: &str, claude: Option<&str>) -> Session {

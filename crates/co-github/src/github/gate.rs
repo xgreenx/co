@@ -95,10 +95,7 @@ impl Gate<'_> {
                 let unsaid = jobs.into_iter().filter(|job| {
                     job.attempt == run.attempt
                         && job.name != self.0
-                        && !matches!(
-                            job.conclusion,
-                            Some(Conclusion::Success | Conclusion::Skipped)
-                        )
+                        && !job.conclusion.as_ref().is_some_and(Conclusion::passed)
                         && !failed.iter().any(|red| red.name == job.name)
                 });
                 Ended::Red {
@@ -198,7 +195,7 @@ impl Gate<'_> {
             other.name == job.name && other.attempt > job.attempt
         };
         ended()
-            .filter(|(_, how)| !matches!(how, Conclusion::Success | Conclusion::Skipped))
+            .filter(|(_, how)| !how.passed())
             .filter(move |(job, _)| !ended().any(|other| later(job, other)))
             .map(|(job, _)| job)
     }

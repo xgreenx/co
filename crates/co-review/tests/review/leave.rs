@@ -612,20 +612,31 @@ fn a_let_go_names_the_pushed_branch_and_refuses_unpushed_work() -> Outcome {
     );
     git(&clone, &["push", "-q", "kept", "reader"]);
     assert_eq!(not_origins(&clone)?, refused, "origin's branch is behind");
+    git(
+        &clone,
+        &["update-ref", "refs/remotes/origin/reader", "HEAD"],
+    );
+    git(&clone, &["branch", "-q", "--unset-upstream"]);
+    let by_name = Leaving::of(summary())?.from_clone(&clone, &System::default())?;
+    let first = desk()?;
+    let (task, _) = first.co("dev-9").leave(first.id(), "A", by_name)?;
+    let named = |branch: &str| -> Outcome<PushRef> {
+        Ok(PushRef {
+            repo: "o/r".parse()?,
+            branch: branch.to_owned(),
+        })
+    };
+    let left = |task: &Task| task.row_lefts.get("A").and_then(|left| left.branch.clone());
+    assert_eq!(left(&task), Some(named("reader")?), "it follows none");
     git(&clone, &["update-ref", "refs/remotes/origin/work", "HEAD"]);
+    git(
+        &clone,
+        &["branch", "-q", "--set-upstream-to", "origin/work"],
+    );
     let pushed = Leaving::of(summary())?.from_clone(&clone, &System::default())?;
     let desk = desk()?;
     let (task, _) = desk.co("dev-9").leave(desk.id(), "A", pushed)?;
-    let branch = PushRef {
-        repo: "o/r".parse()?,
-        branch: "work".to_owned(),
-    };
-    assert_eq!(
-        task.row_lefts
-            .get("A")
-            .and_then(|left| left.branch.as_ref()),
-        Some(&branch)
-    );
+    assert_eq!(left(&task), Some(named("work")?));
     let nowhere = tempfile::tempdir()?;
     let none = Leaving::of(summary())?
         .from_clone(nowhere.path(), &System::default())

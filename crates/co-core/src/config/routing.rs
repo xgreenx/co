@@ -62,7 +62,7 @@ fn holds_for(rule: &str, repo: &str) -> bool {
 }
 
 /// A rule giving the PRs that change some paths of a repo an importance.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct PathRule {
     /// The repo, or `*` for every repo.
     pub repo: String,

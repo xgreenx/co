@@ -577,6 +577,38 @@ fn a_link_that_takes_a_row_asks_about_its_points_before_it() -> Outcome {
     Ok(())
 }
 
+/// Breaks: ask whoever links a design about the points of its row, which the link does not take.
+#[test]
+fn a_design_is_asked_for_no_point_of_its_row() -> Outcome {
+    let case = Case::of_free_rows()?;
+    let id = case.desk.id();
+    let design = pull(OTHER);
+    let seat = PrTagged {
+        url: design.clone().into(),
+        importance: "design:developer".to_owned(),
+        groups: vec![vec!["developer".to_owned()]],
+        holds: ScopePlaces::default(),
+    };
+    let assigned = Assigned {
+        role: "developer".to_owned(),
+        member: "local_dev-a".to_owned(),
+        name: "dev-a".to_owned(),
+        repo: None,
+        reviews: String::new(),
+    };
+    case.desk.write_as("manager", assigned)?;
+    case.desk.write_as("manager", seat)?;
+    let co = case.desk.co("dev-a");
+    let oven = || -> Outcome<_> { Ok(vec![co.open_row(id, "Oven")?]) };
+    let named = co.rows_answered(id, Some(&design.name()), oven()?, &[])?;
+    assert_eq!(named.len(), 1, "it is a design of the row");
+
+    let work = co.rows_answered(id, None, oven()?, &[]);
+    let open = work.expect_err("work on the row is asked").to_string();
+    assert!(open.contains("P-0001.1, P-0002.1"), "{open}");
+    Ok(())
+}
+
 /// Breaks: keep no answer, or one under another row; or ask a later taker again what stands answered.
 #[test]
 fn the_answers_of_a_take_stand_under_its_row() -> Outcome {

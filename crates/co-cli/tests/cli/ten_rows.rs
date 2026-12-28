@@ -607,7 +607,7 @@ fn ten_rows_go_from_written_to_closed_and_nobody_types_a_state() {
         "dev-3 may take Store",
         "dev-1 may take Fee",
         "dev-2 may take Clean",
-        "manager hears of the unknown https://github.com/ada/company/pull/21",
+        "team-lead hears of the unknown https://github.com/ada/company/pull/21",
     ]);
 
     let typed = ["done", "in review", "waiting"]
@@ -679,7 +679,7 @@ fn ten_rows_go_from_written_to_closed_and_nobody_types_a_state() {
         "Page is ready for free (developer)",
         "Docs waits for `Store`",
         "dev-2 may take Page",
-        "manager hears the end of Shape",
+        "team-lead hears the end of Shape",
         "arch-1 has nothing to start",
     ]);
 
@@ -730,7 +730,7 @@ fn ten_rows_go_from_written_to_closed_and_nobody_types_a_state() {
         "Page is done",
         "Names is ready for only dev-1",
         "dev-1 goes on with Names",
-        "manager hears the end of Page",
+        "team-lead hears the end of Page",
         "dev-2 starts Wire next",
     ]);
 
@@ -779,12 +779,12 @@ fn ten_rows_go_from_written_to_closed_and_nobody_types_a_state() {
         "Store is done",
         "Docs is ready for free (developer)",
         "dev-2 may take Docs",
-        "manager hears the end of Store",
+        "team-lead hears the end of Store",
         "dev-1 starts Names next",
     ]);
 
     let nobody_can_begin = format!(
-        "manager: These open tasks have no open subtask, so nobody can begin work on them. Give each its subtasks with \
+        "team-lead: These open tasks have no open subtask, so nobody can begin work on them. Give each its subtasks with \
          `co plan`, or close it.\n- {task} Gate dry run"
     );
     let last: [(&str, &str, &[&str], &[&str]); 7] = [
@@ -829,7 +829,7 @@ fn ten_rows_go_from_written_to_closed_and_nobody_types_a_state() {
         case.finishes(name, row);
         let (done, heard) = (
             format!("{row} is done"),
-            format!("manager hears the end of {row}"),
+            format!("team-lead hears the end of {row}"),
         );
         case.then(&[&[done.as_str()], now, &[heard.as_str()], next].concat());
     }

@@ -314,6 +314,36 @@ fn a_whole_run_hears_which_jobs_failed() {
     assert_eq!(case.said(WHOLE), red);
 }
 
+/// Breaks: take a job that ran out of its time for one that somebody stopped; or let its log, which ends early, answer for
+/// tests by name.
+#[test]
+fn a_job_that_ran_out_of_its_time_is_red_for_a_whole_run_alone() {
+    let mut case = Case::new();
+    let (passed, cut_off) = (Some(Conclusion::Success), Some(Conclusion::TimedOut));
+    let failed = Some(Conclusion::Failure);
+    let jobs = [
+        ("Tests", 1, passed),
+        ("Lint", 1, cut_off.clone()),
+        ("ci", 1, failed.clone()),
+    ];
+    case.run(10, RunEvent::PullRequest, &jobs);
+    let red = |case: &Case, run: u64, job: &str| Said::Red {
+        run: case.link(run),
+        jobs: vec![job.to_owned()],
+    };
+    assert_eq!(case.said(WHOLE), red(&case, 10, "Lint"));
+
+    let mut case = Case::new();
+    let jobs = [("Tests", 1, cut_off), ("ci", 1, failed)];
+    case.run(20, RunEvent::PullRequest, &jobs);
+    case.log(
+        20,
+        "    PASS [   0.003s] (1/2) engine::suite turns::first\n",
+    );
+    assert_eq!(case.said("cargo test -p engine"), red(&case, 20, "Tests"));
+    assert_eq!(case.said(NAMED), Said::Silent(case.link(20)));
+}
+
 #[test]
 fn a_cancelled_run_gives_no_answer() {
     let mut case = Case::new();
