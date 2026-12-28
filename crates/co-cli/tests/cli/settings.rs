@@ -9,6 +9,7 @@ use std::{
     io::{
         BufRead as _,
         BufReader,
+        Write as _,
     },
     os::unix::{
         fs::{
@@ -16,14 +17,18 @@ use std::{
             symlink,
         },
         net::UnixListener,
+        process::CommandExt as _,
     },
     path::{
         Path,
         PathBuf,
     },
     process::{
+        Child,
+        ChildStdin,
         Command,
         Output,
+        Stdio,
     },
     sync::{
         Arc,
@@ -31,7 +36,10 @@ use std::{
         mpsc,
     },
     thread,
-    time::Duration,
+    time::{
+        Duration,
+        Instant,
+    },
 };
 
 use co_cli::{
@@ -43,6 +51,10 @@ use co_cli::{
             follow::MainCheckout,
             head::HeadCheck,
             kept::KeptChecks,
+            older::{
+                Older,
+                Seat,
+            },
             staff::{
                 RollCall,
                 StaffRoll,
@@ -57,7 +69,10 @@ use co_core::{
     Env,
     HOST_SESSION,
     Home,
+    Pid,
+    Proc,
     Refusal,
+    SessionRecord,
     Sha,
     SwitchPosition,
     company::{
@@ -114,6 +129,13 @@ use co_watch::{
 use jiff::{
     SignedDuration,
     Timestamp,
+};
+use nix::{
+    sys::signal::{
+        Signal,
+        killpg,
+    },
+    unistd,
 };
 use serde_json::value::RawValue;
 use tempfile::TempDir;
@@ -2211,6 +2233,170 @@ fn the_lock_s_check_counts_what_the_walk_found_at_any_depth() -> Outcome {
         "{code:?}: {said}"
     );
     Ok(())
+}
+
+/// The lay that changes the lock names each member with a command from before, by its first word, and what the app started
+/// apart from it; the next one, which changes nothing, tells of what began before that change alone. Breaks: tell of every
+/// child of a session as a command; tell of one that began after; print a value; leave out the member's name; or take the
+/// time of the last lay for that of the last change.
+#[test]
+fn a_lay_names_the_members_whose_commands_began_before_it() -> Outcome {
+    let home = tempfile::tempdir()?;
+    fs::create_dir(home.path().join("shut"))?;
+    let installed = Installed::with(&settings("office"))?;
+    let build = installed.0.path().join("build");
+    fs::create_dir(&build)?;
+    let table = "[lock]\non = true\nwho = { only = [\"one\"] }\nplaces = [\"~/shut\"]\n";
+    fs::write(build.join("shell.toml"), table)?;
+    Origin::git(installed.0.path(), &["init", "--quiet"])?;
+    let tasks = tempfile::tempdir()?;
+    let staff = tasks.path().join(FOLDER);
+    fs::create_dir(&staff)?;
+    let hires = ["cook", "waiter"].map(|name| {
+        hired(
+            "2026-12-17T09:00:00+00:00",
+            &format!("local_{name}"),
+            name,
+            "developer",
+        )
+    });
+    fs::write(staff.join("events.jsonl"), hires.join("\n") + "\n")?;
+    let sessions = home.path().join(".claude/sessions");
+    fs::create_dir_all(&sessions)?;
+
+    // A session starts each line it reads as a program of its own: a command with Claude Code's settings, a helper without.
+    let seat = |name: &str| -> Result<Seated, Box<dyn Error>> {
+        let mut claude = Command::new("/bin/bash")
+            .args([
+                "-c",
+                "while read -r line; do /bin/bash -c \"$line\" & done; wait",
+            ])
+            .stdin(Stdio::piped())
+            .process_group(0)
+            .spawn()?;
+        let pid = Pid(i32::try_from(claude.id())?);
+        let record = SessionRecord {
+            pid: Some(pid.0),
+            proc_start: Some(pid.read().ok_or("no process")?.start().started),
+            host_session_id: Some(format!("local_{name}")),
+            ..SessionRecord::default()
+        };
+        fs::write(
+            sessions.join(format!("{}.json", pid.0)),
+            serde_json::to_string(&record)?,
+        )?;
+        let lines = claude.stdin.take().ok_or("no input")?;
+        Ok(Seated { claude, lines })
+    };
+    let (mut cook, waiter) = (seat("cook")?, seat("waiter")?);
+    let command = |own: &str| {
+        format!(
+            "source /nowhere/shell-snapshots/a.sh 2>/dev/null; eval '{own}; sleep 60; :'"
+        )
+    };
+    let runs = |line: &str| -> Outcome {
+        let until = Instant::now() + Duration::from_secs(20);
+        while !Proc::every()
+            .iter()
+            .any(|one| one.argv.iter().any(|word| word == line))
+        {
+            assert!(Instant::now() < until, "{line} did not start");
+            thread::yield_now();
+        }
+        Ok(())
+    };
+    let helper = "sleep 61; :";
+    let secret = command("KEY=made-up");
+    for line in [helper, &secret] {
+        writeln!(cook.lines, "{line}")?;
+        runs(line)?;
+    }
+    let lay = |who: Option<&str>| -> Result<String, Box<dyn Error>> {
+        let mut co = installed.typed()?;
+        co.args(["settings", "lay", "--lock"])
+            .env("HOME", home.path())
+            .env("CO_STORE", tasks.path());
+        if let Some(who) = who {
+            co.env(HOST_SESSION, who);
+        }
+        Ok(String::from_utf8(co.output()?.stderr)?)
+    };
+
+    let first = lay(None)?;
+    assert!(first.contains("- cook: `KEY` since 20"), "{first}");
+    assert!(first.contains("a plugin started (bash)"), "{first}");
+    assert!(
+        !first.contains("waiter") && !first.contains("made-up"),
+        "{first}"
+    );
+    let counted = lay(Some("local_waiter"))?;
+    assert!(
+        counted.contains("commands of 1 members") && !counted.contains("KEY"),
+        "{counted}"
+    );
+
+    #[expect(clippy::disallowed_methods, reason = "starts are told to the second")]
+    thread::sleep(Duration::from_millis(1100));
+    let later = command("later");
+    writeln!(cook.lines, "{later}")?;
+    runs(&later)?;
+    let same = lay(None)?;
+    assert!(
+        same.contains("`KEY`") && !same.contains("`later`"),
+        "{same}"
+    );
+    fs::write(build.join("shell.toml"), table.replace("~/shut", "~/else"))?;
+    let changed = lay(None)?;
+    assert!(
+        changed.contains("`KEY`") && changed.contains("`later`"),
+        "{changed}"
+    );
+    drop((cook, waiter));
+    let none = lay(None)?;
+    assert!(
+        !none.contains("began before") && !none.contains("older too"),
+        "{none}"
+    );
+    Ok(())
+}
+
+/// A lead lays the lock from a command of its own session, which ends by itself. Break: name that one too.
+#[test]
+fn the_command_that_lays_the_lock_is_not_older_than_it() {
+    let process = |pid: i32, own: &str| Proc {
+        pid: Pid(pid),
+        ppid: Pid(7),
+        exe: String::new(),
+        argv: vec![format!("source ~/shell-snapshots/a.sh; eval '{own}'")],
+        env: None,
+        since: 5,
+    };
+    let seats = [Seat {
+        member: "cook".to_owned(),
+        claude: Pid(7),
+    }];
+    let processes = [process(8, "co settings lay --lock"), process(9, "until x")];
+    let laid = Timestamp::from_second(5).expect("a moment");
+    let lines = Older::of(&seats, &processes, laid, &[Pid(8)]).lines(true);
+    let named = "- cook: `until` since 1970-01-01T00:00:05Z";
+    assert_eq!(lines.get(1).map(String::as_str), Some(named), "{lines:?}");
+}
+
+/// What stands for a session's claude, and where it reads what to start.
+struct Seated {
+    claude: Child,
+    lines: ChildStdin,
+}
+
+impl Drop for Seated {
+    fn drop(&mut self) {
+        // It leads a group of its own, which holds all it started.
+        drop(killpg(
+            unistd::Pid::from_raw(self.claude.id().cast_signed()),
+            Signal::SIGKILL,
+        ));
+        drop(self.claude.wait());
+    }
 }
 
 /// Breaks, each in turn: let every member look; let none; name a place to a member as the lock is laid or switched on, or to
