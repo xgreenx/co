@@ -237,6 +237,7 @@ impl Clone {
             program: nowhere,
             clippy: nowhere,
             compiler: Compiler::SERVES,
+            toolchain: None,
             typescript,
             whose,
             opened: Opened::default(),

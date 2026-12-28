@@ -1,0 +1,217 @@
+//! The compiler in a folder of its own, laid from archives that the test packs.
+
+use std::{
+    collections::BTreeMap,
+    error::Error,
+    ffi::OsStr,
+    fs,
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::Command as Process,
+    sync::{
+        Barrier,
+        atomic::{
+            AtomicUsize,
+            Ordering,
+        },
+    },
+    thread,
+};
+
+use co_callers::Compiler;
+use co_cli::cmd::toolchain::{
+    Archive,
+    OwnToolchain,
+    OwnToolchains,
+    ToolchainError,
+};
+use co_core::{
+    Command,
+    CommandRunner,
+    Done,
+    Env,
+    RunError,
+    System,
+};
+use sha2::{
+    Digest as _,
+    Sha256,
+};
+use tempfile::TempDir;
+
+type Outcome = Result<(), Box<dyn Error>>;
+
+/// The system, for which curl brings the one archive that is packed.
+struct Server {
+    world: TempDir,
+    archive: Vec<u8>,
+    /// How often it was fetched.
+    fetched: AtomicUsize,
+}
+
+impl CommandRunner for Server {
+    fn run(&self, command: &Command) -> Result<Done, RunError> {
+        if command.argv().first().map(String::as_str) != Some("/usr/bin/curl") {
+            return System::default().run(command);
+        }
+        self.fetched.fetch_add(1, Ordering::SeqCst);
+        Ok(Done {
+            program: "curl".to_owned(),
+            code: Some(0),
+            signal: None,
+            stdout: self.archive.clone(),
+            stderr: Vec::new(),
+        })
+    }
+}
+
+impl Server {
+    /// One whose archive has a cargo, below its own folder and its part's as the Rust project packs one, and an installer
+    /// beside the part.
+    fn open() -> Result<Server, Box<dyn Error>> {
+        let world = tempfile::tempdir()?;
+        let packed = world.path().join("packed");
+        let bin = packed.join("cargo-1/cargo/bin");
+        fs::create_dir_all(&bin)?;
+        fs::write(bin.join("cargo"), "a cargo")?;
+        fs::write(packed.join("cargo-1/install.sh"), "an installer")?;
+        let tar = Process::new("tar")
+            .args(["-cf", "-", "-C"])
+            .arg(&packed)
+            .arg("cargo-1")
+            .output()?;
+        assert!(tar.status.success());
+        Ok(Server {
+            world,
+            archive: tar.stdout,
+            fetched: AtomicUsize::new(0),
+        })
+    }
+
+    /// The compilers whose one part has the SHA-256 `named`.
+    fn toolchains(&self, named: String) -> OwnToolchains {
+        OwnToolchains {
+            folder: self.world.path().join("toolchains"),
+            archives: Vec::leak(vec![Archive {
+                url: "https://station.test/cargo.tar.xz",
+                sha256: named.leak(),
+            }]),
+        }
+    }
+
+    /// Those of the archive that it gives.
+    fn whole(&self) -> OwnToolchains {
+        self.toolchains(hex::encode(Sha256::digest(&self.archive)))
+    }
+
+    /// What lies in the folder `within` the compilers'.
+    fn lies(&self, within: &str) -> Result<Vec<String>, Box<dyn Error>> {
+        let mut names = fs::read_dir(self.world.path().join("toolchains").join(within))?
+            .map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned()))
+            .collect::<Result<Vec<_>, std::io::Error>>()?;
+        names.sort();
+        Ok(names)
+    }
+}
+
+/// Breaks: fetch it at each start; or lay the installer too.
+#[test]
+fn a_compiler_is_laid_once() -> Outcome {
+    let server = Server::open()?;
+    let toolchains = server.whole();
+    let first = toolchains.laid(&server)?;
+    assert_eq!(fs::read_to_string(first.cargo())?, "a cargo");
+    assert_eq!(server.lies(Compiler::SERVES.version())?, ["bin"]);
+    assert_eq!(toolchains.laid(&server)?, first);
+    assert_eq!(server.fetched.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
+/// Break: unpack an archive before its SHA-256 is compared.
+#[test]
+fn an_archive_of_another_sha_256_is_not_laid() -> Outcome {
+    let server = Server::open()?;
+    let toolchains = server.toolchains("0".repeat(64));
+    let why = toolchains.laid(&server).expect_err("another archive");
+    assert!(matches!(why, ToolchainError::Other { .. }), "{why}");
+    let half = format!("{}.half", Compiler::SERVES.version());
+    assert_eq!(server.lies("")?, [half.as_str(), "lock"]);
+    assert!(server.lies(&half)?.is_empty());
+    Ok(())
+}
+
+/// Break: go on from the half that a killed program left.
+#[test]
+fn a_half_laid_compiler_is_laid_anew() -> Outcome {
+    let server = Server::open()?;
+    let version = Compiler::SERVES.version();
+    let half = server
+        .world
+        .path()
+        .join(format!("toolchains/{version}.half"));
+    fs::create_dir_all(&half)?;
+    fs::write(half.join("left"), "")?;
+    server.whole().laid(&server)?;
+    assert_eq!(server.lies(version)?, ["bin"]);
+    assert_eq!(server.lies("")?, [version, "lock"]);
+    Ok(())
+}
+
+/// Break: lay it without the lock.
+#[test]
+fn two_at_once_lay_one_compiler() -> Outcome {
+    let server = Server::open()?;
+    let toolchains = server.whole();
+    let both = Barrier::new(2);
+    let lay = || {
+        both.wait();
+        toolchains.laid(&server).map_err(|e| e.to_string())
+    };
+    let laid = thread::scope(|scope| {
+        [scope.spawn(lay), scope.spawn(lay)].map(|one| one.join().expect("it lays"))
+    });
+    assert_eq!(laid[0], laid[1]);
+    assert!(laid[0].is_ok(), "{laid:?}");
+    assert_eq!(server.fetched.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
+/// Breaks: leave rustup's folder on `PATH`; put the compiler behind the caller's folders; or keep a wrapper or a home of
+/// cargo's that the caller names.
+#[test]
+fn what_it_starts_finds_this_compiler_alone() -> Outcome {
+    let server = Server::open()?;
+    let own: OwnToolchain = server.whole().laid(&server)?;
+    let given = [
+        ("PATH", "/home/ada/.cargo/bin:/usr/bin:/opt/cargo/bin"),
+        ("HOME", "/home/ada"),
+        ("CARGO_HOME", "/opt/cargo"),
+        ("RUSTC", "/opt/rustc"),
+        ("RUSTC_WRAPPER", "/opt/wrapper"),
+        ("RUSTUP_TOOLCHAIN", "nightly"),
+    ];
+    let env = Env(given
+        .map(|(name, value)| (name.into(), value.into()))
+        .into());
+    let bin = own.root().join("bin");
+    let path = format!("{}:/usr/bin:/home/ada/.foundry/bin", bin.display());
+    let home = own.root().with_file_name("cargo-home");
+    let named: BTreeMap<&OsStr, PathBuf> = [
+        ("CARGO_HOME", home.as_path()),
+        ("HOME", Path::new("/home/ada")),
+        ("PATH", Path::new(&path)),
+        ("RUSTC", bin.join("rustc").as_path()),
+        ("RUSTDOC", bin.join("rustdoc").as_path()),
+    ]
+    .map(|(name, value)| (OsStr::new(name), value.to_owned()))
+    .into();
+    let env = own.env(env).0;
+    let told = env.iter();
+    let told: BTreeMap<_, _> = told
+        .map(|(name, value)| (name.as_os_str(), PathBuf::from(value)))
+        .collect();
+    assert_eq!(told, named);
+    Ok(())
+}
