@@ -333,11 +333,6 @@ const LINES: &[Line] = &[
         again: &[],
     },
     Line {
-        of: "disk-clean",
-        first: &[],
-        again: &[],
-    },
-    Line {
         of: "disk-space",
         first: &[],
         again: &[],
@@ -444,6 +439,10 @@ const UNMEASURED: &[(&str, &str)] = &[
     (
         "deploys",
         "it asks for the runs of a workflow, which the tests' company has none of",
+    ),
+    (
+        "disk-clean",
+        "it reads the disk's folders, whatever tasks there are",
     ),
     (
         "follow-main",
