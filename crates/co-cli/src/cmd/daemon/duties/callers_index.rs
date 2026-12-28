@@ -11,12 +11,10 @@ use co_core::{
     Env,
     Refusal,
 };
-use co_watch::{
-    callersindex::{
-        CallersIndex,
-        Reviewed,
-    },
-    ends::Builds,
+use co_github::FetchLogin;
+use co_watch::callersindex::{
+    CallersIndex,
+    Reviewed,
 };
 
 use super::Starting;
@@ -24,9 +22,14 @@ use crate::cmd::daemon::{
     common::Common,
     compiler::{
         Carried,
+        LONGEST,
         OwnCompiler,
     },
     copies::CopyUse,
+    submodules::{
+        LARGEST,
+        Submodules,
+    },
 };
 
 impl Starting<'_> {
@@ -50,8 +53,13 @@ impl Starting<'_> {
                 home: daemon.home.clone(),
                 build: daemon.build.clone(),
                 env: Env::current(),
+                submodules: Submodules {
+                    folder: daemon.copies().at(CopyUse::Submodules),
+                    source: daemon.serves.source(FetchLogin::Nobody),
+                    largest: LARGEST,
+                },
                 laying: Mutex::default(),
-                longest: Builds::LONGEST,
+                longest: LONGEST,
             }),
             state,
             mirrors: daemon.mirrors(CopyUse::Callers),

@@ -165,7 +165,7 @@ pub enum NotPressed {
     /// GitHub does not say how the act stands.
     #[error("GitHub did not say what stands there: {0}")]
     Unread(Refusal),
-    /// GitHub shows something else than the act names, or did not say.
+    /// GitHub shows something else than the act names, or did not say; or the settings name no account that does it.
     #[error(transparent)]
     Unable(ActError),
     /// Whoever does the act is not set up for it.
@@ -187,7 +187,9 @@ pub enum NotPressed {
 impl From<ActError> for NotPressed {
     fn from(error: ActError) -> NotPressed {
         match error {
-            ActError::Stands(_) | ActError::GitHub(_) => NotPressed::Unable(error),
+            ActError::Stands(_) | ActError::GitHub(_) | ActError::NoOwnerLogin => {
+                NotPressed::Unable(error)
+            }
             ActError::SignIn(_) | ActError::NoStart | ActError::Program { .. } => {
                 tracing::error!(%error, "co_messages::msg::press: nothing is set up to start an act");
                 NotPressed::Unready(error)

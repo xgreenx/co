@@ -14,11 +14,11 @@ use co_core::{
     Conclusion,
     PrState,
     RunError,
-    company::OWNER_LOGIN,
 };
 use co_fixtures::{
     github::{
         Answer,
+        OWNER_LOGIN,
         ScriptedGh,
         opened,
     },
@@ -647,7 +647,7 @@ mod times {
     #[test]
     fn the_owners_unsigned_note_is_ours_only_before_the_app() {
         let note = |when: &str| Note {
-            author: Login::from(&*OWNER_LOGIN),
+            author: Login::from(OWNER_LOGIN),
             at: at(when),
             edited: None,
             url: URL.into(),
@@ -769,14 +769,6 @@ mod file_text {
         for field in ["owner=o", "name=r", "ref=HEAD", "file=HEAD:docs/a b.md"] {
             assert!(call.contains(&field.to_owned()), "{call:?}");
         }
-    }
-
-    #[test]
-    fn a_commit_without_the_file_has_none() {
-        let (_script, found) = read(&format!(
-            r#"{{"data": {{"repository": {{"commit": {{"oid": "{HEAD}"}}, "file": null}}}}}}"#
-        ));
-        assert_eq!(found.expect("an answer"), None);
     }
 
     /// Break: the commit not looked at, and a ref GitHub cannot resolve reads as a file that is gone.

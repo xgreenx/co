@@ -37,7 +37,10 @@ use co_core::{
     IfThere as _,
     Refusal,
     SettingsStamp,
-    company::Settings,
+    company::{
+        OWNER,
+        Settings,
+    },
     pattern,
 };
 use co_github::Mirror;
@@ -69,6 +72,11 @@ use super::{
 use crate::{
     Cli,
     cmd::{
+        compiles::{
+            FILE as COMPILES,
+            Machine,
+            Refused,
+        },
         hook::{
             closed::SETTINGS,
             settings::{
@@ -92,7 +100,7 @@ use crate::{
 
 /// The company's own table, and the ones beside the settings that a program of co reads.
 const COMPANY: &str = "company.toml";
-const TABLES: [&str; 3] = [COMPANY, "web.toml", FILE];
+const TABLES: [&str; 4] = [COMPANY, "web.toml", FILE, COMPILES];
 /// The folders of a checkout whose files the check reads, beside those that its settings name.
 const FOLDERS: [&str; 3] = ["build", "docs", "personality"];
 /// The most bytes of the documents that a role's text points at, together: each session reads them at its start.
@@ -157,6 +165,7 @@ impl Found {
         found.texts(&root, &build);
         found.page(&root, env);
         found.lock(&build, home);
+        found.compiles(&build, home);
         found.commands(&root, expected.as_ref(), &home.claude_skills());
         match Checkout::of(&root, home, env) {
             Ok(checkout) => {
@@ -382,6 +391,11 @@ impl Found {
         if let Some(text) = &text {
             self.stamp(text);
         }
+        if company.owner_login.is_none() {
+            self.told.push(format!(
+                "{what}: no `login` under `[owner]`, so no comment, review or merge on GitHub counts as {OWNER}'s"
+            ));
+        }
         let hooks = text.and_then(|text| {
             self.hold(SETTINGS, serde_json::from_str::<Standings>(&text))
         });
@@ -502,6 +516,25 @@ impl Found {
                     path.display()
                 )),
                 Err(e) => self.wrong.push(format!("{}: {e}", path.display())),
+            }
+        }
+    }
+
+    /// Each folder that a build gets is one that it may have; one that is not installed is told.
+    fn compiles(&mut self, build: &Build, home: &Home) {
+        let what = format!("build/{COMPILES}");
+        let given = Machine::of(build).and_then(|table| table.given(build, home));
+        let Some(given) = self.hold(&what, given) else {
+            return;
+        };
+        for refused in given.refused {
+            let said = format!("{what}: {refused}");
+            match refused {
+                // What a machine has installed is no state of the checkout.
+                Refused::Gone(_) | Refused::NoFolder(_) | Refused::Io(..) => {
+                    self.told.push(said);
+                }
+                _ => self.wrong.push(said),
             }
         }
     }

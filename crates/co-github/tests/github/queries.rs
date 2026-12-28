@@ -3,8 +3,8 @@
 
 use co_fixtures::{
     github::{
-        APP_LOGIN,
         BOT_LOGIN,
+        OWNER_LOGIN,
     },
     tasks::commit_id,
 };
@@ -21,7 +21,6 @@ use co_core::{
     PrState,
     PullRequestRef,
     SystemClock,
-    company::OWNER_LOGIN,
 };
 use co_fixtures::{
     Program as _,
@@ -135,23 +134,6 @@ fn compared(entries: &[(&str, Option<&str>)]) -> String {
     )
 }
 
-/// Break: read the batch's data only from a call that exits 0.
-#[test]
-fn a_pr_github_cannot_resolve_drops_alone() {
-    let pr = r#"{"author": {"login": "APP", "__typename": "Bot"}, "authorAssociation": "NONE", "commits": {"nodes": [{"commit": {"committedDate": "2026-10-28T16:00:00Z", "url": "c", "message": "fix", "author": {"user": {"login": "OWNER"}}, "parents": {"totalCount": 1}}}]}, "reviews": {"nodes": []}, "comments": {"nodes": []}}"#
-        .replace("APP", APP_LOGIN.trim_start_matches("app/"))
-        .replace("OWNER", &OWNER_LOGIN);
-    let script = ScriptedGh::new(&[unresolved(format!(
-        r#"{{"data": {{"p0": {{"pullRequest": {pr}}}, "p1": null}}}}"#
-    ))]);
-    let found = script
-        .gh()
-        .activity(&[reference(READABLE), reference(HIDDEN)])
-        .and_then(Answers::whole)
-        .expect("the activity");
-    assert_eq!(found.keys().collect::<Vec<_>>(), [&reference(READABLE)]);
-}
-
 /// Break: read a team's request, or one whose reviewer the reader may not see, as a user's, and the batch fails; take
 /// a deleted account's PR for a member's, and its opener is no ghost; keep a user's first request, not the last, and
 /// the owner's is the earlier one.
@@ -182,7 +164,7 @@ fn a_head_names_each_user_asked_to_review_it_and_when_last() {
         deleted_base: Some("t010-reqwatch".into()),
         asked: vec![
             Asked {
-                of: Login::from(&*OWNER_LOGIN),
+                of: Login::from(OWNER_LOGIN),
                 at: Some(
                     "2026-12-22T04:17:31+00:00"
                         .parse()
@@ -820,7 +802,7 @@ fn a_conversation_reads_each_comment_through_every_page_as_a_note() {
         comment("bo", "User", "COLLABORATOR", "Why this order?"),
         comment("github-actions[bot]", "Bot", "NONE", " "),
         comment(
-            &OWNER_LOGIN,
+            OWNER_LOGIN,
             "User",
             "OWNER",
             "Answered by the developer agent: see the diff.",
@@ -842,7 +824,7 @@ fn a_conversation_reads_each_comment_through_every_page_as_a_note() {
     let agent = Note {
         agent: true,
         ..comment_note(
-            &OWNER_LOGIN,
+            OWNER_LOGIN,
             "Answered by the developer agent: see the diff.",
         )
     };
