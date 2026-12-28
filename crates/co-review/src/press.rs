@@ -277,16 +277,7 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
             };
             return Ok(Some(Look::Stopped(vec![why])));
         }
-        let request = MergeRequest {
-            pr: pr.clone(),
-            sha: head.clone(),
-            joint: false,
-            // No merge line comes to a press, so none can leave a run out.
-            unnamed: Some(Vec::new()),
-            read: None,
-            decision: None,
-            reverts: None,
-        };
+        let request = MergeRequest::at(pr.clone(), head.clone());
         let stops = self.stops(github, &request, &state)?;
         let files = state.files(github)?;
         let capped = files.is_none();
@@ -307,16 +298,20 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
                 }
                 StopKind::Conflict => blocks.push(why),
                 StopKind::Approval if approves => {} // the press gives it
-                StopKind::Approval | StopKind::Rule | StopKind::Denied
+                StopKind::Approval
+                | StopKind::Rule
+                | StopKind::Veto { by_rule: true }
+                | StopKind::Denied
                     if merges.is_some() =>
                 {
                     notes.push(format!(
                         "{why} If you press, we try to merge it anyway; GitHub may refuse."
                     ));
                 }
-                StopKind::Approval | StopKind::Rule | StopKind::Denied => {
-                    blocks.push(why)
-                }
+                StopKind::Approval
+                | StopKind::Rule
+                | StopKind::Veto { by_rule: true }
+                | StopKind::Denied => blocks.push(why),
                 StopKind::Draft if merges.is_some() => {
                     notes.push(format!(
                         "The author of {pr} hasn't marked it finished. If you press, it is marked finished and merged."
@@ -329,6 +324,7 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
                 | StopKind::Unread
                 | StopKind::Lints
                 | StopKind::Company
+                | StopKind::Veto { by_rule: false }
                 | StopKind::Owners(_)
                 | StopKind::Bond(_)
                 | StopKind::Review

@@ -138,6 +138,8 @@ struct Given {
     refused: Option<Sha>,
     /// Whether that may pass.
     may_pass: bool,
+    /// Whether each index lacks a part that another try may give.
+    lacks: bool,
     /// Whether the daemon dies as a build begins.
     dies: bool,
     /// The commit whose build it dies at.
@@ -222,8 +224,11 @@ impl Compiles for Noted {
                 true => Unmade::ForNow(why.clone()),
                 false => Unmade::ByCommit(why.clone()),
             }),
-            None => Ok(Index::read(Desk::index(commit, &given.items).as_bytes())
-                .expect("an index")),
+            None => Ok(match given.lacks {
+                true => Desk::index_of_part(commit),
+                false => Index::read(Desk::index(commit, &given.items).as_bytes())
+                    .expect("an index"),
+            }),
         }
     }
 
@@ -453,6 +458,14 @@ impl Desk {
         format!(r#"{{"commit":"{commit}","items":[{items}]}}"#)
     }
 
+    /// The index of `commit` without its Rust, which another try may give.
+    fn index_of_part(commit: &Sha) -> Index {
+        let text = format!(
+            r#"{{"commit":"{commit}","items":[],"gaps":["No Rust."],"later":true}}"#
+        );
+        Index::read(text.as_bytes()).expect("an index")
+    }
+
     /// Keeps all that the duty makes for a request at `head`.
     fn settle(&self, head: &Sha) {
         self.traces().keep(&Desk::traces_of(head)).expect("kept");
@@ -672,7 +685,7 @@ fn a_head_without_an_index_has_no_traces_and_is_not_fetched() {
         .set(|given| given.refuses = Some("error: no".to_owned()));
     let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
     duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
-    assert!(!desk.traces().holds(&head).expect("a look"));
+    assert!(desk.traces().read(&head).expect("a look").is_none());
     fs::rename(&origin, origin.with_extension("away")).expect("moved");
     duty.pass(&mut KeepsNothing, Desk::at(1))
         .expect("nothing is fetched again");
@@ -796,6 +809,86 @@ fn a_commit_that_does_not_compile_is_told_and_tried_once() {
     assert_eq!(desk.missing(), None);
 }
 
+/// Breaks: keep an index for good that lacks what another try may give; try it before an hour went; throw it away where that
+/// try gives nothing; go on after one that gave all; or leave the request with the traces of the first.
+#[test]
+fn an_index_that_lacks_a_part_serves_and_is_made_again() {
+    let desk = Desk::new();
+    let (_, head) = desk.head_beside_main();
+    let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
+    desk.compiler.set(|given| given.may_pass = true);
+    let no = "error: no";
+    for (minutes, refuses, lacks, asked, gaps) in [
+        (0, None, true, 1, 1),
+        (59, None, false, 1, 1),
+        (60, Some(no), false, 2, 1),
+        (119, None, false, 2, 1),
+        (120, None, false, 3, 0),
+        (24 * 60, None, true, 3, 0),
+    ] {
+        desk.compiler.set(|given| {
+            given.refuses = refuses.map(str::to_owned);
+            given.lacks = lacks;
+        });
+        duty.pass(&mut KeepsNothing, Desk::at(minutes))
+            .expect("a pass");
+        assert_eq!(desk.compiler.asked().len(), asked, "after {minutes}");
+        assert!(desk.shelf().holds(&head).expect("a look"));
+        let traces = desk.traces().read(&head).expect("a look");
+        let traces = traces.expect("traces");
+        assert_eq!(traces.gaps.len(), gaps, "after {minutes}");
+    }
+}
+
+/// Breaks: leave a part out for good that a setting mended; or build a commit that changes neither code nor a setting.
+#[test]
+fn a_setting_counts_where_main_s_index_lacks_a_part() {
+    for (file, lacks, asked) in [
+        ("Cargo.toml", true, 1),
+        ("README.md", true, 0),
+        ("Cargo.toml", false, 0),
+    ] {
+        let desk = Desk::new();
+        let (origin, main) = desk.main_of("o/r");
+        desk.project(&["o/r"]);
+        let head = Desk::commit("b");
+        desk.settle(&head);
+        let unread = if lacks { r#""No Rust":"error""# } else { "" };
+        let index = format!(r#"{{"commit":"{main}","items":[],"unread":{{{unread}}}}}"#);
+        let index = Index::read(index.as_bytes()).expect("an index");
+        desk.shelf().keep(&index, None).expect("kept");
+        fs::write(origin.join(file), "# changed\n").expect("written");
+        origin.commit_all("no code");
+        let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
+        duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
+        assert_eq!(desk.compiler.asked().len(), asked, "{file}, {lacks}");
+    }
+}
+
+/// Breaks: leave main's index without a part though no code merged since; or build a commit without code for it before its
+/// hour.
+#[test]
+fn main_s_index_that_lacks_a_part_is_made_again() {
+    let desk = Desk::new();
+    let (_, main) = desk.main_of("o/r");
+    desk.project(&["o/r"]);
+    let head = Desk::commit("b");
+    desk.settle(&head);
+    let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
+    for (minutes, lacks, asked) in [
+        (0, true, 1),
+        (50, false, 1),
+        (60, false, 2),
+        (120, false, 2),
+    ] {
+        desk.compiler.set(|given| given.lacks = lacks);
+        duty.pass(&mut KeepsNothing, Desk::at(minutes))
+            .expect("a pass");
+        assert_eq!(desk.compiler.asked().len(), asked, "after {minutes}");
+        assert!(desk.shelf().holds(&main).expect("a look"));
+    }
+}
+
 /// The request's branch began at a commit that gives no index. Breaks: build that commit again for each later head; leave
 /// it alone where its cause may pass, since the head has its index; or build the head again with it.
 #[test]
@@ -899,7 +992,7 @@ fn a_head_that_changes_no_code_is_not_compiled() {
         };
         let why = shelf.why(&head).expect("a look");
         assert_eq!(why, Some(Why::Untouched), "ours: {is_ours}");
-        assert!(!desk.traces().holds(&head).expect("a look"));
+        assert!(desk.traces().read(&head).expect("a look").is_none());
 
         fs::rename(&origin, origin.with_extension("away")).expect("moved");
         assert_eq!(pass(&head, 1).len(), 1, "nothing is fetched again");
@@ -1163,7 +1256,7 @@ fn a_stranger_s_head_is_built_as_other_people_s() {
     let kept =
         [&shelf, &shelf.stranger_s(7)].map(|one| one.holds(&head).expect("a look"));
     assert_eq!(kept, [false, true]);
-    assert!(desk.traces().holds(&head).expect("a look"));
+    assert!(desk.traces().read(&head).expect("a look").is_some());
 }
 
 /// Strangers' requests beside those of ours, each at a head of its own.
@@ -1452,7 +1545,7 @@ fn a_request_whose_base_is_gone_is_compared_with_main() {
         .expect("it is read");
     assert!(kept.base.is_some(), "a commit of main");
     let traces = TraceShelf::of(desk.state.path(), &desk.pr());
-    assert!(traces.holds(&head).expect("a look"));
+    assert!(traces.read(&head).expect("a look").is_some());
 }
 
 /// Two repositories whose main branches have no index, each with one request.
@@ -2330,4 +2423,36 @@ fn a_merged_head_of_texts_is_compiled_for_the_branch_that_goes_on_from_it() {
             "{merge:?}, ours: {is_ours}: base {texts} is not compiled: {asked:?}"
         );
     }
+}
+
+/// Breaks: leave the traces as an index with a gap gave them, though the next one lacks something else; or make them again
+/// for one that lacks the same.
+#[test]
+fn an_index_that_reads_more_has_its_traces_made_again() {
+    let desk = Desk::new();
+    let (_, head) = desk.head_beside_main();
+    let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
+    let keep = |gap: &str| {
+        let text =
+            format!(r#"{{"commit":"{head}","items":[],"gaps":["{gap}"],"later":true}}"#);
+        let index = Index::read(text.as_bytes()).expect("an index");
+        let again = Some(Desk::at(1000));
+        desk.shelf().keep_until(&index, None, again).expect("kept");
+    };
+    let gaps = || {
+        let traces = desk.traces().read(&head).expect("a look");
+        traces.expect("traces").gaps
+    };
+    let is_due = || {
+        let note = desk.shelf().note(&head).expect("a look").expect("a note");
+        desk.traces().is_due(&head, &note).expect("an answer")
+    };
+    desk.compiler.set(|given| given.lacks = true);
+    duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
+    assert!(!is_due());
+    keep("No library.");
+    duty.pass(&mut KeepsNothing, Desk::at(1)).expect("a pass");
+    assert_eq!(gaps(), ["No library."]);
+    keep("No library.");
+    assert!(!is_due());
 }

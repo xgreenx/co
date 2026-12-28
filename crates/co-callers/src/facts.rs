@@ -18,7 +18,7 @@ use std::{
     ops::RangeInclusive,
 };
 
-/// A program, library or test program of a package.
+/// A program, library, test program, example or bench of a package.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Target {
     /// The package.
@@ -29,6 +29,8 @@ pub(crate) struct Target {
     pub(crate) root: String,
     /// Whether other crates can name its items.
     pub(crate) library: bool,
+    /// Whether it is an example or a bench without tests of its own: no run of the tests starts one by itself.
+    pub(crate) beside: bool,
 }
 
 /// The names of each file, in the form of an indexer's.

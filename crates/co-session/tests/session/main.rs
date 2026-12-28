@@ -10,6 +10,7 @@ mod prompt;
 mod refused;
 mod seen;
 mod session;
+mod steps;
 mod stood;
 mod tools;
 mod transcript;

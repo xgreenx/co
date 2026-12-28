@@ -11,6 +11,10 @@ use crate::{
     build::RULES,
     contracts::Contracts,
     loaded,
+    missing::{
+        Language,
+        Missing,
+    },
     script::is_script,
     typescript::TypeScript,
     workspaces::{
@@ -25,17 +29,29 @@ use co_core::{
     Sha,
     SolidityPath as _,
 };
-use std::path::Path;
+use std::{
+    fs,
+    mem,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
 /// Why a commit gives no index, or none of one language. Each holds a sentence without its full stop.
-#[derive(Debug, thiserror::Error)]
+#[derive(Clone, Debug, thiserror::Error)]
 pub enum NoPart {
     /// The commit itself gives none, whenever it is tried.
     #[error("{0}")]
     InCommit(String),
     /// A program that this machine has not would read it.
-    #[error("{0}")]
-    NotInstalled(String),
+    #[error("{why}")]
+    NotInstalled {
+        /// Which, in a sentence without its full stop.
+        why: String,
+        /// The paths of which one holds it once it is installed; nothing stands there.
+        absent: Vec<PathBuf>,
+    },
     /// This machine reaches no other one now.
     #[error("{0}")]
     NoNetwork(String),
@@ -45,6 +61,18 @@ pub enum NoPart {
 }
 
 impl Refuses for NoPart {}
+
+/// A place where a program may come to stand.
+pub(crate) trait Taken {
+    /// Whether anything stands there, a link that leads nowhere too.
+    fn is_taken(&self) -> bool;
+}
+
+impl Taken for Path {
+    fn is_taken(&self) -> bool {
+        fs::symlink_metadata(self).is_ok()
+    }
+}
 
 impl From<RunError> for NoPart {
     fn from(error: RunError) -> NoPart {
@@ -65,6 +93,10 @@ impl From<BuildError> for NoPart {
         }
     }
 }
+
+/// The files that hold no code, and by which another part of it may compile: the settings of a build and the versions of
+/// what it takes.
+const SETTINGS: [&str; 4] = [".toml", ".lock", ".json", ".yaml"];
 
 /// Reads the code of one language.
 pub trait Reader {
@@ -154,9 +186,11 @@ impl<'r> Readers<'r> {
 
     /// Whether one of the files that differ between the commits `from` and `to` of the repository at `clone` is read here as
     /// text: code, or what tells where code is started. The settings of a build and the versions of what it takes are none.
+    /// Where the index of `from` `lacks` a part, those count too.
     pub fn any_reads(
         clone: &Path,
         (from, to): (&Sha, &Sha),
+        lacks: bool,
         runner: &dyn CommandRunner,
     ) -> Result<bool, RunError> {
         let to = Files {
@@ -170,13 +204,13 @@ impl<'r> Readers<'r> {
                 || is_script(path)
                 || path.is_solidity()
                 || loaded::tells(path)
+                || lacks && SETTINGS.iter().any(|ending| path.ends_with(ending))
         };
         Ok(to.differing(from)?.iter().any(reads))
     }
 
-    /// The index of `commit` with the part of each language that it holds. A part that the commit does not give, or that no
-    /// program here reads, is told as missing beside the others. One that another try may give refuses the whole: the index
-    /// of a commit is made once.
+    /// The index of `commit` with the part of each language that it holds. A part that is not read is told as missing beside
+    /// the others, with why. Only a stop refuses the whole.
     pub fn index(
         &self,
         commit: &Sha,
@@ -188,10 +222,10 @@ impl<'r> Readers<'r> {
             runner,
         };
         let paths = at.paths()?;
-        let each: [(&str, &dyn Reader); 3] = [
-            ("Rust", &self.rust),
-            ("JavaScript and TypeScript", &self.scripts),
-            ("Solidity", &self.contracts),
+        let each: [(Language, &dyn Reader); 3] = [
+            (Language::Rust, &self.rust),
+            (Language::Scripts, &self.scripts),
+            (Language::Solidity, &self.contracts),
         ];
         let mut whole: Option<Index> = None;
         let mut missing = Vec::new();
@@ -200,29 +234,22 @@ impl<'r> Readers<'r> {
                 continue;
             }
             match reader.index(&at) {
+                // What the stop cut off is no fault of the commit, and a part may lack it.
+                _ if self.is_stopped() => {
+                    return Err(NoPart::ForNow("it was stopped".to_owned()));
+                }
                 Ok(part) => match &mut whole {
                     Some(whole) => whole.join(part),
                     None => whole = Some(part),
                 },
-                // What the stop cut off is no fault of the commit.
-                Err(_) if self.is_stopped() => {
-                    return Err(NoPart::ForNow("it was stopped".to_owned()));
-                }
-                Err(why @ (NoPart::InCommit(_) | NoPart::NotInstalled(_))) => {
-                    missing.push((language, why));
-                }
-                Err(why) => return Err(why),
+                Err(why) => missing.push((language, why)),
             }
         }
         let Some(mut whole) = whole else {
-            return Err(NoPart::of(missing));
+            return Err(NoPart::of(missing.into_iter().map(|(_, why)| why)));
         };
         for (language, why) in missing {
-            let what = format!("The {language} was not read");
-            whole.gaps.push(format!("{what}: {why}."));
-            if let NoPart::InCommit(why) = why {
-                whole.unread.insert(what, why);
-            }
+            whole.leave_out(Missing::Language(language).to_string(), why);
         }
         Ok(match self.rust.whose.is_others() {
             true => whole.cut(),
@@ -232,19 +259,42 @@ impl<'r> Readers<'r> {
 }
 
 impl NoPart {
-    /// Why there is no index at all, where each language is `missing`.
-    fn of(missing: Vec<(&str, NoPart)>) -> NoPart {
-        let why: Vec<String> = missing.iter().map(|(_, why)| why.to_string()).collect();
+    /// That a program is not installed, and `why`: one of `places` would hold it. Only those where nothing stands are kept,
+    /// since what stands there already is not what is wanted.
+    pub(crate) fn not_installed(
+        why: String,
+        places: impl IntoIterator<Item = PathBuf>,
+    ) -> NoPart {
+        let absent = places.into_iter().filter(|place| !place.is_taken());
+        NoPart::NotInstalled {
+            why,
+            absent: absent.collect(),
+        }
+    }
+
+    /// Why there is no index at all, where each part is `missing`: by a cause that may pass, where one of them is.
+    pub(crate) fn of(missing: impl Iterator<Item = NoPart>) -> NoPart {
+        let mut missing: Vec<NoPart> = missing.collect();
+        let mut why: Vec<String> = missing.iter().map(NoPart::to_string).collect();
+        why.dedup();
         let why = why.join("; ");
         if missing.is_empty() {
             return NoPart::InCommit(Why::NoCode.to_string());
         }
-        match missing
-            .iter()
-            .any(|(_, why)| matches!(why, NoPart::NotInstalled(_)))
-        {
-            true => NoPart::NotInstalled(why),
-            false => NoPart::InCommit(why),
+        let is_any = |is: fn(&NoPart) -> bool| missing.iter().any(is);
+        if is_any(|why| matches!(why, NoPart::ForNow(_))) {
+            NoPart::ForNow(why)
+        } else if is_any(|why| matches!(why, NoPart::NoNetwork(_))) {
+            NoPart::NoNetwork(why)
+        } else if is_any(|why| matches!(why, NoPart::NotInstalled { .. })) {
+            let absent = missing.iter_mut().filter_map(|why| match why {
+                NoPart::NotInstalled { absent, .. } => Some(mem::take(absent)),
+                _ => None,
+            });
+            let absent = absent.flatten().collect();
+            NoPart::NotInstalled { why, absent }
+        } else {
+            NoPart::InCommit(why)
         }
     }
 }

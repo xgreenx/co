@@ -18,6 +18,7 @@ use co_callers::{
     Readers,
     STOP,
     Whose,
+    Why,
 };
 use co_core::{
     Command,
@@ -249,22 +250,25 @@ fn without_the_compiler_of_scripts_the_rest_is_read_and_a_line_says_so() -> Outc
     let scripts = Station::of(&[("package.json", "{}"), ("page/page.js", PAGE)])?;
     let refused = scripts.scripts(crate::NOWHERE.as_ref());
     assert!(
-        matches!(refused, Err(NoPart::NotInstalled(_))),
+        matches!(refused, Err(NoPart::NotInstalled { .. })),
         "{refused:?}"
     );
     Ok(())
 }
 
-/// Break: keep an index without the Rust code because cargo did not start this once.
+/// Breaks: throw the scripts away because cargo did not start this once; or keep them as if no other try gave the Rust.
 #[test]
-fn a_part_that_another_try_may_give_leaves_no_index() -> Outcome {
+fn a_part_that_another_try_may_give_leaves_the_others() -> Outcome {
     let station = Station::of_two()?;
     let commit = station.commit()?;
     let place = Place::that_writes(TOLD)?;
-    let refused = station.build(&CLIPPY, place.path(), |readers| {
+    let index = station.build(&CLIPPY, place.path(), |readers| {
         readers.index(&commit, &NoCargo)
-    });
-    assert!(matches!(refused, Err(NoPart::ForNow(_))), "{refused:?}");
+    })?;
+    let index = String::from_utf8(index.written()?)?;
+    assert!(index.contains("page::page.js::low"), "{index}");
+    assert!(index.contains("The Rust was not read: "), "{index}");
+    assert!(index.contains(r#""later":true"#), "{index}");
     Ok(())
 }
 
@@ -298,6 +302,21 @@ fn a_part_that_a_stop_cut_off_leaves_no_index() -> Outcome {
     let stop = station.kept.path().canonicalize()?.with_extension(STOP);
     fs::write(&stop, "")?;
     let refused = station.read(&commit, place.path());
+    fs::remove_file(&stop)?;
+    assert!(matches!(refused, Err(NoPart::ForNow(_))), "{refused:?}");
+    Ok(())
+}
+
+/// Break: keep a part that was read while a stop came, which may lack what the stop cut off.
+#[test]
+fn a_part_that_ended_after_a_stop_leaves_no_index() -> Outcome {
+    let station = Station::of(&[("package.json", "{}\n"), ("page/page.js", PAGE)])?;
+    let place = Place::that_writes(TOLD)?;
+    let commit = station.commit()?;
+    station.scripts_at(&commit, place.path())?;
+    let stop = station.kept.path().canonicalize()?.with_extension(STOP);
+    fs::write(&stop, "")?;
+    let refused = station.scripts_at(&commit, place.path());
     fs::remove_file(&stop)?;
     assert!(matches!(refused, Err(NoPart::ForNow(_))), "{refused:?}");
     Ok(())
@@ -416,14 +435,49 @@ fn a_change_of_what_is_read_is_told_from_one_of_texts() -> Outcome {
     ] {
         code.put(file, "# changed\n")?;
         let to = station.commit()?;
-        let read = Readers::any_reads(&code, (&from, &to), &System::default())?;
-        assert_eq!(read, reads, "{file}");
+        let git = System::default();
+        let read = |lacks| Readers::any_reads(&code, (&from, &to), lacks, &git);
+        assert_eq!(read(false)?, reads, "{file}");
+        let may_mend = !["README.md", "src/fares.sql"].contains(&file);
+        assert_eq!(read(true)?, may_mend, "{file}");
         from = to;
     }
     fs::remove_file(code.join("src/old.rs"))?;
     let to = station.commit()?;
     let git = System::default();
-    assert!(Readers::any_reads(&code, (&from, &to), &git)?, "one goes");
-    assert!(!Readers::any_reads(&code, (&to, &to), &git)?, "nothing");
+    assert!(
+        Readers::any_reads(&code, (&from, &to), false, &git)?,
+        "one goes"
+    );
+    assert!(
+        !Readers::any_reads(&code, (&to, &to), true, &git)?,
+        "nothing"
+    );
+    Ok(())
+}
+
+/// Git's answer for a commit of a hundred thousand folders, each a project of its own that holds a library alone.
+struct ManyFolders;
+
+impl CommandRunner for ManyFolders {
+    fn run(&self, command: &Command) -> Result<Done, RunError> {
+        let paths =
+            (0..100_000).map(|one| format!("p{one}/lib/A.sol\0p{one}/remappings.txt\0"));
+        Ok(Done {
+            program: command.argv()[0].clone(),
+            code: Some(0),
+            signal: None,
+            stdout: paths.collect::<String>().into_bytes(),
+            stderr: Vec::new(),
+        })
+    }
+}
+
+/// Break: hold each contract against each folder with settings, and this takes many minutes, past the limit of a test.
+#[test]
+fn the_folder_of_a_contract_is_looked_up() -> Outcome {
+    let commit = "a".repeat(40).parse()?;
+    let nothing = Readers::nothing_at(Path::new("/"), &commit, &ManyFolders);
+    assert_eq!(nothing, Some(Why::NoCode));
     Ok(())
 }

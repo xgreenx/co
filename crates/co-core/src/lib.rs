@@ -103,6 +103,7 @@ pub use default_branch::{
     DefaultBranch,
     NamedBy,
     ORIGIN_HEAD,
+    ORIGIN_UNTOLD,
 };
 pub use event::{
     ActGranted,
@@ -339,9 +340,7 @@ pub use seen::{
 };
 pub use settings_stamp::SettingsStamp;
 pub use sha::{
-    LOCAL_MAIN,
     NotASha,
-    ORIGIN_MAIN,
     Sha,
     ShortSha,
 };
