@@ -185,3 +185,31 @@ fn the_sessions_cargo_home_is_cloned_once_from_the_shared_one() {
         "1.0"
     );
 }
+
+/// A copy is made of the file itself, never of what a link leads to, wherever on the way to it the link stands. Break:
+/// open the original by its path.
+#[test]
+fn a_program_that_is_a_link_has_no_copy() {
+    let machine = Machine::new();
+    let other = machine.home.path().join("other/bin/cargo");
+    machine.put(&other, "not a program");
+    let kept = machine.kept();
+    let file = machine.cargo("file");
+    fs::create_dir_all(file.parent().expect("a folder")).expect("its folder");
+    symlink(&other, &file).expect("a link");
+    let bin = machine.home.path().join(".rustup/toolchains/folder");
+    fs::create_dir_all(&bin).expect("a folder");
+    symlink(other.parent().expect("a folder"), bin.join("bin")).expect("a link");
+    let forge = machine.home.path().join(".foundry/bin/forge");
+    fs::create_dir_all(forge.parent().expect("a folder")).expect("its folder");
+    symlink(&other, &forge).expect("a link");
+    for program in [
+        Kept::Cargo("file".parse().expect("a name")),
+        Kept::Cargo("folder".parse().expect("a name")),
+        Kept::Forge,
+    ] {
+        let laid = kept.lay(&program);
+        assert!(matches!(laid, Err(KeptError::Outside(..))), "{laid:?}");
+    }
+    assert!(!machine.home.path().join("state/kept").exists());
+}

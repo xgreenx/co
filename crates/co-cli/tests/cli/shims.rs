@@ -379,6 +379,28 @@ fn a_session_start_puts_the_stand_ins_of_the_builds_on_path() -> Result<(), Box<
     Ok(())
 }
 
+/// A folder of programs that is a link gives no name of the folder it leads to, and the other's programs are linked all
+/// the same. Break: read the folder through the link.
+#[test]
+fn a_folder_of_programs_that_is_a_link_gives_no_links() -> Result<(), Box<dyn Error>> {
+    let start = Start::new()?;
+    let tools = start.tools();
+    let [cargo, foundry] = &tools.hidden;
+    let other = start.home.path().join("other");
+    fs::create_dir_all(&other)?;
+    fs::write(other.join("elsewhere"), "")?;
+    fs::create_dir_all(cargo.parent().ok_or("no folder")?)?;
+    symlink(&other, cargo)?;
+    fs::create_dir_all(foundry)?;
+    fs::write(foundry.join("cast"), "#!/bin/sh\n")?;
+    tools.lay()?;
+    let names: Vec<_> = fs::read_dir(&tools.folder)?
+        .map(|entry| entry.map(|entry| entry.file_name()))
+        .collect::<io::Result<_>>()?;
+    assert_eq!(names, ["cast"]);
+    Ok(())
+}
+
 /// Sessions that start at once each get the links: the daemon lays for each on a thread of its own. Break: name the fresh
 /// link by the process alone, and two lays meet on one name.
 #[test]
@@ -469,6 +491,8 @@ fn a_session_start_puts_links_in_place_of_the_real_programs() -> Result<(), Box<
             .arg(". \"$1\" && . \"$1\" && printf %s \"$PATH\"")
             .arg(shell)
             .arg(&start.file)
+            // The home's own files of the shell may change PATH.
+            .env("HOME", start.home.path())
             .env("PATH", &before)
             .output()?;
         let path = String::from_utf8(path.stdout)?;

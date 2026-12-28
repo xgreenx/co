@@ -4,12 +4,23 @@
 use std::{
     ffi::OsStr,
     fmt,
-    fs,
+    fs::{
+        self,
+        File,
+        Permissions,
+    },
     io::{
         self,
+        BufRead as _,
+        BufReader,
+        Read,
+        Seek as _,
         Write as _,
     },
-    os::unix::ffi::OsStrExt as _,
+    os::unix::{
+        ffi::OsStrExt as _,
+        fs::PermissionsExt as _,
+    },
     path::{
         Component,
         Path,
@@ -31,6 +42,8 @@ use co_core::{
     StartsAlone as _,
     daemon::Route,
 };
+use co_sys::PlainFolder;
+use rustix::io::Errno;
 use serde::{
     Deserialize,
     Serialize,
@@ -274,11 +287,13 @@ impl KeptPrograms {
 
     /// The folder of `toolchain`'s own programs, rustc and rustfmt among them, once it is one of rustup's toolchains.
     pub fn programs(&self, toolchain: &Toolchain) -> Result<PathBuf, KeptError> {
-        let cargo = self.cargo_of(toolchain)?;
-        Ok(cargo.parent().map_or_else(PathBuf::new, Path::to_owned))
+        let kept = Kept::Cargo(toolchain.clone());
+        self.original(&kept)?;
+        let (folder, below) = self.place(&kept);
+        Ok(folder.join(below))
     }
 
-    /// The copy of `kept`, if it stands and the original is the file it was copied from: one stat of the original and
+    /// The copy of `kept`, if it stands and the original is the file it was copied from: one opening of the original and
     /// one read of the stamp. None asks the daemon to lay it.
     pub fn ready(&self, kept: &Kept) -> Result<Option<PathBuf>, KeptError> {
         let original = self.original(kept)?;
@@ -289,29 +304,37 @@ impl KeptPrograms {
         };
         let laid: FileStamp = serde_json::from_slice(&laid)
             .map_err(|error| KeptError::Stamp(stamp, error))?;
-        let now = FileStamp::of(&original).doing("stat", &original)?;
         let copy = folder.join(kept.name());
-        Ok((now == Some(laid) && copy.is_file()).then_some(copy))
+        Ok((original.stamp()? == laid && copy.is_file()).then_some(copy))
     }
 
-    /// Lays the copy of `kept` where it is not [`ready`](KeptPrograms::ready): copied to a new file, then the copy and
-    /// the original hashed and compared, then moved in place with the original's stamp beside it. Where it lies.
+    /// Lays the copy of `kept` where it is not [`ready`](KeptPrograms::ready): the original, opened once, is copied to a
+    /// new file, then both are hashed and compared, then the copy is moved in place with the original's stamp beside it.
+    /// Where it lies.
     pub fn lay(&self, kept: &Kept) -> Result<PathBuf, KeptError> {
         if let Some(copy) = self.ready(kept)? {
             return Ok(copy);
         }
-        let original = self.original(kept)?;
+        let mut original = self.original(kept)?;
         let folder = self.folder(kept);
         fs::create_dir_all(&folder).doing("create", &folder)?;
-        let stamp = fs::metadata(&original)
-            .and_then(|meta| FileStamp::told_by(&meta))
-            .doing("stat", &original)?;
+        let stamp = original.stamp()?;
         // A file of its own for each lay, so that two at once never write into the one the other moves in place.
-        let fresh = NamedTempFile::new_in(&folder).doing("create", &folder)?;
-        fs::copy(&original, fresh.path()).doing("copy", &original)?;
-        if fresh.path().sha256()? != original.sha256()? {
+        let mut fresh = NamedTempFile::new_in(&folder).doing("create", &folder)?;
+        io::copy(&mut original.file, &mut fresh).doing("copy", &original.path)?;
+        original
+            .file
+            .rewind()
+            .and_then(|()| fresh.rewind())
+            .doing("read", &original.path)?;
+        let read = (&original.file).sha256().doing("read", &original.path)?;
+        if fresh.as_file().sha256().doing("read", fresh.path())? != read {
             return Err(KeptError::Differs(kept.clone()));
         }
+        fresh
+            .as_file()
+            .set_permissions(Permissions::from_mode(0o755))
+            .doing("open to all", fresh.path())?;
         // The stamp of the time it was read: a change of the original during the copy makes the next start lay it again.
         let written = serde_json::to_vec(&stamp)
             .map_err(|error| KeptError::Stamp(folder.join(STAMP), error))?;
@@ -338,62 +361,78 @@ impl KeptPrograms {
         }
     }
 
-    /// The original of `kept`: a toolchain's cargo, or forge as a file of Foundry's folder and no link.
-    fn original(&self, kept: &Kept) -> Result<PathBuf, KeptError> {
+    /// The folder of the originals of `kept`'s kind, and the folder of this one below it.
+    fn place(&self, kept: &Kept) -> (&Path, PathBuf) {
         match kept {
-            Kept::Cargo(toolchain) => self.cargo_of(toolchain),
-            Kept::Forge => {
-                let forge = self.foundry.join(FORGE);
-                let meta = fs::symlink_metadata(&forge)
-                    .if_there()
-                    .doing("stat", &forge)?
-                    .ok_or(KeptError::Missing(Kept::Forge))?;
-                if !meta.is_file() {
-                    return Err(KeptError::Outside(Kept::Forge, self.foundry.clone()));
-                }
-                Ok(forge)
+            Kept::Cargo(toolchain) => {
+                (&self.toolchains, Path::new(&toolchain.0).join("bin"))
             }
+            Kept::Forge => (&self.foundry, PathBuf::new()),
         }
     }
 
-    /// The toolchain's own cargo, once its folder is a folder of rustup's toolchains and no link.
-    fn cargo_of(&self, toolchain: &Toolchain) -> Result<PathBuf, KeptError> {
-        let folder = self.toolchains.join(&toolchain.0);
-        let kept = || Kept::Cargo(toolchain.clone());
-        let outside = || KeptError::Outside(kept(), self.toolchains.clone());
-        let meta = fs::symlink_metadata(&folder)
-            .if_there()
-            .doing("stat", &folder)?
-            .ok_or_else(|| KeptError::Missing(kept()))?;
-        if !meta.is_dir() {
-            return Err(outside());
+    /// The original of `kept`, opened: the file itself, never what a link in its place or in that of a folder leads to.
+    fn original(&self, kept: &Kept) -> Result<Original, KeptError> {
+        let (folder, below) = self.place(kept);
+        let path = folder.join(&below).join(kept.name());
+        let outside = || KeptError::Outside(kept.clone(), folder.to_owned());
+        let opened = PlainFolder::below(folder, &below)
+            .and_then(|folder| folder.open_plain(OsStr::new(kept.name())));
+        match opened {
+            Ok(file) => {
+                let file = file.ok_or_else(outside)?;
+                Ok(Original { file, path })
+            }
+            Err(error) => Err(match Errno::from_io_error(&error) {
+                Some(Errno::NOENT) => KeptError::Missing(kept.clone()),
+                // A link in the place of the file, or of a folder, as Linux and macOS name it.
+                Some(Errno::LOOP | Errno::NOTDIR) => outside(),
+                _ => KeptError::Io {
+                    what: "open",
+                    path,
+                    source: error,
+                },
+            }),
         }
-        let root = self
-            .toolchains
-            .canonicalize()
-            .doing("resolve", &self.toolchains)?;
-        let real = folder.canonicalize().doing("resolve", &folder)?;
-        if real.parent() != Some(root.as_path()) {
-            return Err(outside());
-        }
-        let cargo = real.join("bin").join(CARGO);
-        if !cargo.is_file() {
-            return Err(KeptError::Missing(kept()));
-        }
-        Ok(cargo)
     }
 }
 
-/// A file's bytes, hashed.
+/// A program of rustup or Foundry, open: all that is told of it is of this one file.
+struct Original {
+    file: File,
+    /// Where it was opened, for what is said of it.
+    path: PathBuf,
+}
+
+impl Original {
+    /// How it stands.
+    fn stamp(&self) -> Result<FileStamp, KeptError> {
+        let stamp = self.file.metadata();
+        stamp
+            .and_then(|meta| FileStamp::told_by(&meta))
+            .doing("stat", &self.path)
+    }
+}
+
+/// What is read to its end, hashed.
 trait Hashed {
-    /// The sha256 of its bytes.
-    fn sha256(&self) -> Result<Vec<u8>, KeptError>;
+    /// The sha256 of its bytes, from where it stands.
+    fn sha256(self) -> io::Result<Vec<u8>>;
 }
 
-impl Hashed for Path {
-    fn sha256(&self) -> Result<Vec<u8>, KeptError> {
-        let bytes = fs::read(self).doing("read", self)?;
-        Ok(Sha256::digest(bytes).to_vec())
+impl<R: Read> Hashed for R {
+    fn sha256(self) -> io::Result<Vec<u8>> {
+        let mut read = BufReader::new(self);
+        let mut hash = Sha256::new();
+        loop {
+            let part = read.fill_buf()?;
+            if part.is_empty() {
+                return Ok(hash.finalize().to_vec());
+            }
+            hash.update(part);
+            let taken = part.len();
+            read.consume(taken);
+        }
     }
 }
 
