@@ -22,6 +22,13 @@ contract Crowd {
         }
     }
 
+    /// Its caller says where the walk ends.
+    function forgive(uint256 most) external {
+        for (uint256 i; i < members.length && i < most; ++i) {
+            paid[members[i]] = 0;
+        }
+    }
+
     /// Asked from outside the chain, where gas costs nothing.
     function sum() external view returns (uint256 all) {
         for (uint256 i; i < members.length; ++i) {

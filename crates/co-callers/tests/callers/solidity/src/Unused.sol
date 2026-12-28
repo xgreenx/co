@@ -15,9 +15,16 @@ function addPrice(Price one, Price two) pure returns (Price) {
 }
 
 library Sums {
+    event Told(uint256 sum);
+
     /// Reached by a `using` alone.
     function plus(uint256 one, uint256 two) internal pure returns (uint256) {
         return one + two;
+    }
+
+    /// Reached by a `using` too.
+    function tell(uint256 sum) internal {
+        emit Told(sum);
     }
 
     /// Nobody names it.
@@ -56,6 +63,8 @@ contract Used is Hooked, IAsked {
 
     event Seen(uint256 sum);
     event Forgotten(uint256 sum);
+    /// The library emits it, and whoever reads this contract finds it here.
+    event Told(uint256 sum);
 
     struct Pair {
         Price one;
@@ -79,6 +88,7 @@ contract Used is Hooked, IAsked {
     function see(uint256 more) external open {
         seen = seen.plus(more);
         _pick(more > 3 ? _low : _high);
+        seen.tell();
     }
 
     function both(Pair calldata pair) external returns (Price sum) {

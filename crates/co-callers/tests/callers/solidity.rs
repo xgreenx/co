@@ -90,8 +90,8 @@ fn flags_that_are_set_against_each_other_are_one_state() {
 }
 
 /// Breaks: name a walk over a list that the owner alone makes longer, over one that its caller fills for itself, over one
-/// that only the constructor or an initializer fills, or in a call that costs no gas; or a loop over a list of each row, or one that moves the
-/// outer loop on.
+/// that only the constructor or an initializer fills, over one whose end the caller picks, or in a call that costs no gas; or a loop over a
+/// list of each row, or one that moves the outer loop on.
 #[test]
 fn loops_that_others_make_longer_are_named_and_those_with_an_end_are_not() {
     let finds = brought(("src/Loops.sol", include_str!("solidity/src/Loops.sol")));
@@ -103,7 +103,8 @@ fn loops_that_others_make_longer_are_named_and_those_with_an_end_are_not() {
 }
 
 /// Breaks: name what is reached by a sign, a `using`, a modifier, a base, an interface, as a value, or in assembly alone; or
-/// what holds a place in storage; or miss an error, an event, a struct or a constant that nobody names.
+/// what holds a place in storage, or an event that a library emits and the contract declares once more; or miss an error, an
+/// event, a struct or a constant that nobody names.
 #[test]
 fn what_nobody_uses_is_named_and_what_is_reached_another_way_is_not() {
     let finds = brought(("src/Unused.sol", include_str!("solidity/src/Unused.sol")));
@@ -121,6 +122,17 @@ fn what_nobody_uses_is_named_and_what_is_reached_another_way_is_not() {
             "unused-code Used::_lost",
         ]
     );
+}
+
+/// Break: name an error that a test alone names.
+#[test]
+fn what_a_test_alone_uses_is_not_named() {
+    let test = "import {Used} from \"../src/Unused.sol\";\ncontract UsedTest { bytes4 internal refused = Used.Never.selector; }\n";
+    let unused = ("src/Unused.sol", include_str!("solidity/src/Unused.sol"));
+    let never =
+        |finds: Vec<String>| finds.iter().any(|find| find.contains("Used::Never"));
+    assert!(never(brought(unused)));
+    assert!(!never(brought_beside(&[("test/Used.t.sol", test)], unused)));
 }
 
 /// Breaks: name what a file of imports alone holds for others; or miss a name, or a second one for it, that a file imports
