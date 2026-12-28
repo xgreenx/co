@@ -104,6 +104,10 @@ fn each_guard_is_named_with_its_line_and_what_else_refuses_is_not() {
             "87 Ways.often: revert()",
             "89 Ways.go: require(by < 9)",
             "89 Ways.go: require(by > 3)",
+            "91 Ways.end: _ends(by)",
+            "92 Ways._ends: _none()",
+            "92 Ways._ends: _last(by)",
+            "93 Ways._last: _none()",
         ]
     );
     assert_eq!(finds[0].file, "chain/src/Vault.sol");
@@ -247,6 +251,34 @@ fn a_long_chain_of_helpers_is_read() {
         &DEEP_TREES[nodes.end..],
     ];
     read(&trees.concat().replace(":404,", ":10014,"));
+}
+
+/// Break: keep the condition around each guard whatever its length, so that a small contract fills the memory.
+#[test]
+fn guards_that_repeat_too_much_are_not_read() {
+    let part = |from: &str, to: &str| {
+        let start = DEEP_TREES.find(from).expect(from);
+        let length = DEEP_TREES[start..].find(to).expect(to) + to.len();
+        &DEEP_TREES[start..start + length]
+    };
+    // Two hundred of its one guard, below a condition of a hundred thousand bytes.
+    let guard = part(
+        r#"{"expression":{"arguments":[{"commonType":{"typeIdentifier":"t_uint256","typeString":"uint256"},"id":419,"#,
+        r#""nodeType":"ExpressionStatement","src":"1996:15:0"}"#,
+    );
+    let guards = vec![guard; 200].join(",");
+    let trees = DEEP_TREES
+        .replace(guard, &guards)
+        .replace(r#""src":"1986:6:0""#, r#""src":"1986:100000:0""#);
+    let clone = Clone::printing(&trees);
+    let long = format!("{DEEP}{}", " ".repeat(100_000));
+    let commit = clone.holding(&[("src/Deep.sol", &long)]);
+    let index = clone.read(&commit).expect("who calls whom is known");
+    let index = format!("{index:?}");
+    assert!(
+        index.contains("the guards of the contracts repeat more than"),
+        "{index}"
+    );
 }
 
 /// Break: take the guards of a file that the side before holds, and that was not read there, for new ones.

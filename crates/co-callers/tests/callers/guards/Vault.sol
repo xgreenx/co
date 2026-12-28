@@ -88,4 +88,8 @@ contract Ways {
     function go(uint256 by) external often {
         if (by > 7) require(by < 9); else require(by > 3);
     }
+    function end(uint256 by) external pure { if (by > 2) _ends(by); }
+    function _ends(uint256 by) private pure { if (by > 4) { _none(); } else { _last(by); } }
+    function _last(uint256 by) private pure { if (by > 1) _none(); _none(); }
+    function _none() private pure { revert(); }
 }

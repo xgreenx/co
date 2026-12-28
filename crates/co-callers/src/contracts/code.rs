@@ -23,6 +23,8 @@ use std::{
 const MOST_LINKS: usize = 2_000_000;
 /// The most values that are noted on the way through all calls, each with what it comes from: far more too.
 const MOST_NOTES: usize = 2_000_000;
+/// The most bytes of the contracts of a commit that their guards repeat: each keeps the condition of every `if` around it.
+const MOST_QUOTED: usize = 16 << 20;
 /// The most bytes in the name of a contract, of what it declares or of its file: each function is told with all three.
 const LONGEST: usize = 1_000;
 
@@ -31,6 +33,8 @@ pub(crate) struct Limits<'f> {
     fence: Option<&'f Fence>,
     links: Cell<usize>,
     notes: Cell<usize>,
+    /// How many bytes the guards of all projects of the commit repeat so far.
+    quoted: &'f Cell<usize>,
 }
 
 impl Limits<'_> {
@@ -56,6 +60,18 @@ impl Limits<'_> {
         match notes > MOST_NOTES {
             true => Err(NoPart::InCommit(format!(
                 "the calls of the contracts pass on more than {MOST_NOTES} values"
+            ))),
+            false => self.hold(0),
+        }
+    }
+
+    /// Counts `more` bytes that a guard repeats; refused where they or the time are too much.
+    pub(crate) fn quote(&self, more: usize) -> Result<(), NoPart> {
+        let quoted = self.quoted.get().saturating_add(more);
+        self.quoted.set(quoted);
+        match quoted > MOST_QUOTED {
+            true => Err(NoPart::InCommit(format!(
+                "the guards of the contracts repeat more than {MOST_QUOTED} bytes"
             ))),
             false => self.hold(0),
         }
@@ -106,10 +122,11 @@ pub(crate) struct Code<'t> {
 
 impl<'t> Code<'t> {
     /// Those of `trees`, by their paths, of which `own` are the project's; followed for as long as `fence` lets a build go on.
+    /// `quoted` counts what the guards of the commit repeat.
     pub(crate) fn of(
         trees: impl Iterator<Item = (&'t str, &'t Node)>,
         own: &'t BTreeSet<String>,
-        fence: Option<&'t Fence>,
+        (fence, quoted): (Option<&'t Fence>, &'t Cell<usize>),
     ) -> Result<Code<'t>, NoPart> {
         let mut code = Code {
             contracts: HashMap::new(),
@@ -119,6 +136,7 @@ impl<'t> Code<'t> {
                 fence,
                 links: Cell::default(),
                 notes: Cell::default(),
+                quoted,
             },
         };
         for (file, tree) in trees {
