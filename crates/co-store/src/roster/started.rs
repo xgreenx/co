@@ -109,7 +109,9 @@ impl StartedPrograms {
     /// Each record, or why it does not read.
     fn each(&self) -> io::Result<Vec<io::Result<(MemberName, ProcessStart)>>> {
         let entries = fs::read_dir(&self.folder).if_there();
-        let Some(entries) = entries.map_err(|error| at(&self.folder, &error))? else {
+        let Some(entries) =
+            entries.map_err(|error| StartedPrograms::unread(&self.folder, &error))?
+        else {
             return Ok(Vec::new());
         };
         let mut records = Vec::new();
@@ -129,13 +131,12 @@ impl StartedPrograms {
     fn read(path: &Path) -> io::Result<Option<ProcessStart>> {
         let read = fs::read(path)
             .if_there()
-            .map_err(|error| at(path, &error))?;
+            .map_err(|error| StartedPrograms::unread(path, &error))?;
         let program = read.map(|read| serde_json::from_slice(&read)).transpose();
-        program.map_err(|error| at(path, &error.into()))
+        program.map_err(|error| StartedPrograms::unread(path, &error.into()))
     }
-}
-
-/// `error` with the path that it came at.
-fn at(path: &Path, error: &io::Error) -> io::Error {
-    io::Error::new(error.kind(), format!("{}: {error}", path.display()))
+    /// `error` with the path that it came at.
+    fn unread(path: &Path, error: &io::Error) -> io::Error {
+        io::Error::new(error.kind(), format!("{}: {error}", path.display()))
+    }
 }
