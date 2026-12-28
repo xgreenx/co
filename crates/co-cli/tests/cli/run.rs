@@ -2915,7 +2915,7 @@ fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect()
     assert!(case.journal().ends_with(picked));
     // Cargo itself says that there is no such file.
     let said = case.passes("ada", &of("other", &[]));
-    assert!(said.contains("the list has no test in `other`"), "{said}");
+    assert!(said.contains("the list has no test in `other`: it has none at this commit, or did not compile"), "{said}");
     case.ended(6);
     assert!(
         case.journal()
@@ -2988,7 +2988,10 @@ fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect()
     );
     let one = ["add", "--trial", "--", "cargo", "test", "reads_one"];
     let said = case.refused("ada", &one);
-    assert!(said.contains("`--trial` picks the tests itself"), "{said}");
+    assert!(
+        said.contains("`--trial` and `--trials` pick the tests themselves"),
+        "{said}"
+    );
     clone.commit_all("one is one");
 
     fs::write(clone.join("src/lib.rs"), lib).expect("a file");
