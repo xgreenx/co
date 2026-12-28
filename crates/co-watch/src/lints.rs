@@ -637,7 +637,9 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Lints<G> {
             let link = request.pr.to_string();
             let stop = linted.stops(&rules, &UnreadFiles::default());
             let is_told = told.0.get(&link) == Some(&request.head);
-            if let Some(Gap::Author(why)) = stop.filter(|_| !is_told) {
+            // One message says all of a commit: it waits for the first build, but for no other try of one that failed.
+            let is_whole = !linted.waits(&rules) || builds.are_tried_again();
+            if let Some(Gap::Author(why)) = stop.filter(|_| is_whole && !is_told) {
                 let turned = self.drafts.to_draft(&request.pr);
                 let stands = match &turned {
                     Ok(()) => format!(
