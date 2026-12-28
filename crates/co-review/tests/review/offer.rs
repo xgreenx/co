@@ -46,9 +46,12 @@ use co_messages::{
         Whose,
     },
 };
-use co_review::merge::{
-    Files,
-    HeadFiles,
+use co_review::{
+    merge::{
+        Files,
+        HeadFiles,
+    },
+    tested::Tested,
 };
 use co_store::roster::Change;
 
@@ -387,6 +390,10 @@ fn where_github_runs_no_check_the_runs_that_the_line_names_stand_for_them() -> O
         .ok_or("PR 9's checks")?
         .required
         .clear();
+    let owed = Tested::Owed("no run ended on its files.".to_owned());
+    let passed = desk.tests.0.replace(owed);
+    assert_eq!(desk.whose(&github, &line()?)?, Whose::NotYet);
+    desk.tests.0.replace(passed);
     let offer = desk.offer(&github)?;
     assert!(
         offer.details.why.contains("Its checks: none at this head."),
@@ -402,6 +409,8 @@ fn where_github_runs_no_check_the_runs_that_the_line_names_stand_for_them() -> O
         desk.asking_no_run()?.whose(&github, &line()?)?,
         Whose::NotYet
     );
+    let every = Desk::asking()?.asking_every_test("")?;
+    every.offer(&github)?;
     Ok(())
 }
 

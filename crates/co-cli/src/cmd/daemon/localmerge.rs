@@ -1,10 +1,7 @@
 //! `change.merge`: the daemon alone moves the main branch of a repository that stands on this computer.
 
 use std::{
-    path::{
-        Path,
-        PathBuf,
-    },
+    path::PathBuf,
     sync::{
         Arc,
         Mutex,
@@ -12,7 +9,6 @@ use std::{
 };
 
 use co_core::{
-    At,
     ChangeId,
     ChangeName,
     CompanySession,
@@ -39,16 +35,11 @@ use co_review::{
         Files,
         local::{
             AsksBeforeMerge,
-            EndedRun,
             Local,
             LocalMerge,
             LocalMergeRoute,
         },
     },
-};
-use co_run::{
-    NamedTests,
-    Runs,
 };
 use co_store::{
     roster::Session,
@@ -60,7 +51,10 @@ use co_watch::{
 };
 use jiff::Timestamp;
 
-use super::pressing::LiveLooks;
+use super::{
+    headtests::HomeRuns,
+    pressing::LiveLooks,
+};
 use crate::{
     cmd::settings::head::HeadCheck,
     main_head::MainHead,
@@ -89,22 +83,6 @@ struct Asks<'l> {
 }
 
 impl AsksBeforeMerge for Asks<'_> {
-    fn last_run(
-        &self,
-        tree: &str,
-        folder: &Path,
-        words: &str,
-        since: At,
-    ) -> Result<Option<EndedRun>, Refusal> {
-        let runs = Runs::home(&self.merges.home)?;
-        let last = runs.last_of(tree, folder, words, since)?;
-        Ok(last.map(|(id, passed)| EndedRun { id, passed }))
-    }
-
-    fn whole_run(&self, words: &str) -> String {
-        NamedTests::whole_run(words, "a merge asks for every test")
-    }
-
     fn settings(&self, change: &ChangeName, head: &Sha) -> Result<Files, Refusal> {
         let LocalMerges {
             main, home, store, ..
@@ -165,6 +143,7 @@ impl Answer<LocalMergeRoute> for LocalMerges {
         let local = Local {
             places: places(),
             home: &self.home,
+            runs: &HomeRuns(&self.home),
             asks: &Asks {
                 merges: self,
                 env: &env,
