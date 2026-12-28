@@ -21,6 +21,7 @@ use serde::{
 
 use crate::{
     entry::{
+        End,
         Entry,
         Out,
         State,
@@ -147,6 +148,27 @@ impl Runs {
         let later = self.only(push, |_| true)?.into_iter();
         let checks = later.filter(|seen| seen.entry.check_of() == Some(push));
         Ok(checks.map(|seen| seen.entry).collect())
+    }
+
+    /// What kept the push that `seen` made from its remote, in words; none for a run that sent its commit or is no push.
+    pub fn kept_back(&self, seen: &Seen) -> Result<Option<String>, RunsError> {
+        let (id, entry) = (seen.entry.id, &seen.entry);
+        if entry.target().is_none() || seen.state != State::Ended(End::Failed(None)) {
+            return Ok(None);
+        }
+        if entry.cleared.is_some() {
+            return Ok(Some("refused by git or a rule after its checks".to_owned()));
+        }
+        let failed: Vec<String> = self
+            .checks_of(id)?
+            .iter()
+            .filter(|check| check.end.as_ref() != Some(&End::Passed))
+            .map(|check| format!("`{}`, run {}", check.what.said(), check.id))
+            .collect();
+        Ok(Some(match failed.is_empty() {
+            true => "refused, since a check did not start".to_owned(),
+            false => format!("refused by {}", failed.join(" and ")),
+        }))
     }
 
     /// What a reader of `commit` of `repo` is told of the checks before its push; none where it had none since `since`.

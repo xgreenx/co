@@ -65,6 +65,7 @@ use crate::{
             ANSWER,
             Print,
         },
+        run::start::QUEUED,
     },
 };
 
@@ -75,8 +76,9 @@ const CALL: Duration = Duration::from_secs(120);
 /// set of checks, one set of reviews and one merge. The PR's text names what was joined, its author is told, and a PR of
 /// this branch is closed with a link and its rows go along. A branch without a PR is for your open row there, or for
 /// those `--row` names. Where both change the same lines, nothing is pushed and the files are named. A draft takes in a
-/// change of any feature and size. Nothing is pushed to a ready PR that would hold too much with yours, by what the line
-/// for a place puts together. With `--row` and a PR that merged with
+/// change of any feature and size. They are checked before they go there, as at each push: run this again once a message
+/// says that they are pushed, for the text, the notice and the rows. Nothing is pushed to a ready PR that would hold too
+/// much with yours, by what the line for a place puts together. With `--row` and a PR that merged with
 /// your work in it, the PR is recorded for those rows of yours, and nothing else is written.
 #[derive(Debug, Args)]
 pub struct JoinArgs {
@@ -239,6 +241,15 @@ impl Command for JoinArgs {
                 ))),
             }
         })?;
+        if let Reached::Waits(said) = &joined.reached {
+            ctx.out.print(format_args!(
+                "{said}\n{} for the branch of {url}: once a message says that {} is pushed, run this again. It then writes \
+                 the text, tells the author and records the rows\n",
+                joined.counted(),
+                joined.head
+            ))?;
+            return Ok(ExitCode::from(QUEUED));
+        }
         ctx.out.print(format_args!(
             "{} put onto the branch of {url}, now at {}\n",
             joined.counted(),
@@ -343,10 +354,25 @@ struct Joined {
     subjects: Vec<String>,
     /// The branch's head after it.
     head: String,
+    /// How they came there.
+    reached: Reached,
+}
+
+/// How the commits of a join stand on the branch.
+enum Reached {
+    /// An earlier join pushed them.
+    Before,
+    /// This one pushed them.
+    Now,
+    /// They are checked first: what the push said.
+    Waits(String),
 }
 
 impl Joined {
     fn counted(&self) -> String {
+        if matches!(self.reached, Reached::Before) {
+            return "nothing new".to_owned();
+        }
         match self.subjects.len() {
             0 => "nothing new".to_owned(),
             1 => "1 commit".to_owned(),
@@ -393,7 +419,7 @@ impl Tools<'_> {
     }
 
     /// Puts this folder's commits onto the branch of `into` by a merge, made in a folder of its own. Where they stand there
-    /// already, an earlier join broke off after its push: nothing is left to push, and it `goes_on` or is refused. Nothing
+    /// already, an earlier join pushed them: nothing is left to push, and it `goes_on` or is refused. Nothing
     /// is pushed where `checks` refuses it.
     fn join(
         &self,
@@ -417,12 +443,20 @@ impl Tools<'_> {
             self.git(&["rev-parse", "FETCH_HEAD"])?,
             self.git(&["rev-parse", "HEAD"])?,
         );
+        // What the base brought is no work of this branch, by a merge of it or because the branch began there later.
+        let base = format!("^refs/remotes/origin/{}", into.base);
+        let brought = |range: &str| {
+            let log = ["log", "--first-parent", "--no-merges", "--format=%s"];
+            let told = self.git(&[&log[..], &[range, &base]].concat())?;
+            Ok::<_, RunError>(told.lines().map(str::to_owned).collect::<Vec<_>>())
+        };
         let range = format!("{theirs}..{own}");
         if self.git(&["rev-list", "--count", &range])? == "0" {
             if goes_on {
                 return Ok(Joined {
-                    subjects: Vec::new(),
+                    subjects: brought(&own)?,
                     head: theirs,
+                    reached: Reached::Before,
                 });
             }
             return Err(Refusal::new(format!(
@@ -431,16 +465,7 @@ impl Tools<'_> {
             )));
         }
         checks()?;
-        // What the base brought is no work of this branch, by a merge of it or because the branch began there later.
-        let base = format!("^refs/remotes/origin/{}", into.base);
-        let subjects = self.git(&[
-            "log",
-            "--first-parent",
-            "--no-merges",
-            "--format=%s",
-            &range,
-            &base,
-        ])?;
+        let subjects = brought(&range)?;
         let folder = tempfile::tempdir()
             .map_err(|e| Refusal::new(format!("no folder to join in: {e}")))?;
         let tree = Tree {
@@ -456,16 +481,33 @@ impl Tools<'_> {
             &theirs,
         ])?;
         let head = tree.joins(into, &own);
-        // Its folder goes with `folder`; git's list of trees names it no longer.
+        // Its folder goes with `folder`; git's list of trees names it no longer. The commit stays in the clone.
         let removed = self.git(&["worktree", "remove", "--force", &tree.named()]);
         Post::landed(
             removed.map(drop).map_err(Refusal::from),
             format!("the end of the tree {}", tree.named()),
         );
+        let head = head?;
+        let reached = self.pushes(into, &head)?;
         Ok(Joined {
-            subjects: subjects.lines().map(str::to_owned).collect(),
-            head: head?,
+            subjects,
+            head,
+            reached,
         })
+    }
+
+    /// Pushes `head` to the branch of `into`, or has it checked first. The run that checks it reads
+    /// this folder, which outlives the call.
+    fn pushes(&self, into: &OpenPull, head: &str) -> Result<Reached, RunError> {
+        let to = format!("{head}:refs/heads/{}", into.branch);
+        let push = Run::git(&["push", "--quiet", "origin", &to], CALL);
+        let command = push.env(self.env.clone()).cwd(self.folder);
+        let done = System::default().run(&command)?;
+        if done.code == Some(QUEUED.into()) {
+            let said = String::from_utf8_lossy(&done.stderr);
+            return Ok(Reached::Waits(said.trim().to_owned()));
+        }
+        done.checked().map(|_| Reached::Now)
     }
 }
 
@@ -480,7 +522,7 @@ impl Tree<'_> {
         self.path.display().to_string()
     }
 
-    /// Merges `own` into the tree and pushes it to the branch of `into`: the branch's head after it.
+    /// Merges `own` into the tree, for the branch of `into`: the commit that it makes.
     fn joins(&self, into: &OpenPull, own: &str) -> Result<String, Refusal> {
         let here = Tools {
             folder: &self.path,
@@ -511,12 +553,6 @@ impl Tree<'_> {
                 files.lines().collect::<Vec<_>>().join(", ")
             )));
         }
-        here.git(&[
-            "push",
-            "--quiet",
-            "origin",
-            &format!("HEAD:refs/heads/{}", into.branch),
-        ])?;
         Ok(here.git(&["rev-parse", "HEAD"])?)
     }
 }

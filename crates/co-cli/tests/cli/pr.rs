@@ -2709,6 +2709,49 @@ fn a_join_whose_last_look_fails_says_what_stands_and_what_is_left() {
     );
 }
 
+/// A push is checked first, by a run that reads the folder it came from. Breaks: push from the folder that goes with the
+/// join; write the text before the commits stand there; or name none of them in the text once they do.
+#[test]
+fn a_join_whose_push_is_checked_first_is_ended_by_the_next_one() {
+    let listed = [Listed::of(9, Joining::THEIRS, "b.txt")];
+    let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+    joining.plans();
+    joining.links_for_a_row(URL);
+    let tools = joining.case.tools.path();
+    let (git, asked) = (tools.join("git"), tools.join("asked"));
+    let path = std::env::var("PATH").expect("a PATH");
+    let script = format!(
+        "#!/bin/sh\nif [ \"$1\" = push ]; then pwd -P > '{asked}'; echo \"$4\" >> '{asked}'; echo 'co: not pushed yet: \
+         run 7 checks it' >&2; exit 75; fi\nPATH='{path}' exec git \"$@\"\n",
+        asked = asked.display()
+    );
+    git.script(&script).expect("the stand-in git");
+    let ran = joining.joins_with(&["--row", "Bread"]);
+    assert_eq!((ran.code, ran.err.as_str()), (Some(75), ""), "{}", ran.out);
+    for part in [
+        "run 7 checks it",
+        "1 commit for the branch",
+        "run this again",
+    ] {
+        assert!(ran.out.contains(part), "{part}: {}", ran.out);
+    }
+    let body = tools.join("body");
+    assert!(!body.exists(), "nothing is written yet");
+    let asked = fs::read_to_string(&asked).expect("the push");
+    let (from, sends) = asked.trim().split_once('\n').expect("its folder and words");
+    let folder = joining.checkout.path();
+    let own = folder.canonicalize().expect("the clone");
+    assert_eq!(Path::new(from), own);
+
+    fs::remove_file(&git).expect("the own git again");
+    folder.run(&["push", "--quiet", "origin", sends]);
+    let ran = joining.joins_with(&["--row", "Bread"]);
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+    let line = format!("**Joined**\n\n- c.txt, from the branch `{BRANCH}`\n");
+    let body = fs::read_to_string(&body).expect("the text");
+    assert!(body.ends_with(&line), "{body}");
+}
+
 /// Break: refuse the second run, as the other branch has the commits by then, and the own request stays open for good.
 #[test]
 fn a_join_that_broke_off_after_its_push_is_ended_by_the_next_one() {
