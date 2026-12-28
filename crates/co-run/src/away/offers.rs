@@ -100,7 +100,7 @@ impl Offers {
         if self.safe.is_empty() {
             return Ok(None);
         }
-        let files = git.files(commit)?;
+        let files = git.plain_files(commit)?;
         let mut offered: BTreeMap<&str, Vec<&Suggestion>> = BTreeMap::new();
         for one in &self.safe {
             let Some(name) = Offers::file(one) else {

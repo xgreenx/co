@@ -4,6 +4,7 @@ use std::{
     collections::BTreeSet,
     fs,
     io::Read as _,
+    os::unix::fs::symlink,
     time::{
         Duration,
         Instant,
@@ -124,7 +125,7 @@ impl Clippy<'_> {
             code => End::Failed(Some(code)),
         };
         assert_eq!(queue.ended(id), State::Ended(end));
-        let sent = fs::read(bench.folder().join("sent"))?;
+        let sent = fs::read(bench.folder().join("sent")).map_err(|_| queue.output(id))?;
         let sent = String::from_utf8_lossy(&sent).into_owned();
         Ok((id, sent.lines().next().unwrap_or_default().to_owned()))
     }
@@ -796,13 +797,9 @@ fn a_run_without_a_safe_rewrite_offers_none() -> Outcome {
     Ok(())
 }
 
-/// Break: put each rewrite into what the one before made: one is told for the crate and for its tests, and what it adds
-/// stands twice.
-#[test]
-fn what_is_told_twice_is_written_once() -> Outcome {
-    let (queue, bench) = (Queue::new(), Bench::open()?);
-    bench.commit(&[("src/lib.rs", TOOL)])?;
-    let adds: String = CLIPPY
+/// What Clippy prints of a rewrite that puts a line before all others of `src/lib.rs`.
+fn adds() -> String {
+    CLIPPY
         .split_inclusive('\n')
         .filter(|line| line.contains("unused import"))
         .map(|line| {
@@ -811,7 +808,35 @@ fn what_is_told_twice_is_written_once() -> Outcome {
                 "\"suggested_replacement\":\"// one\\n\"",
             )
         })
-        .collect();
+        .collect()
+}
+
+/// Break: take a link for a file: the rewrite then changes where it leads.
+#[test]
+fn a_link_is_no_file_to_rewrite() -> Outcome {
+    let (queue, bench) = (Queue::new(), Bench::open()?);
+    symlink("kept.txt", bench.clone.join("link.rs"))?;
+    bench.git(&["add", "link.rs"])?;
+    bench.git(&["commit", "-q", "--no-verify", "-m", "a link"])?;
+    // A run that changes a link stays here.
+    bench.push("trunk")?;
+    bench.commit(&[("src/lib.rs", TOOL)])?;
+    let (id, _) = Clippy {
+        told: &adds().replace("src/lib.rs", "link.rs"),
+        code: 101,
+    }
+    .run(&queue, &bench, "")?;
+    assert_eq!(queue.runs.mends(id)?, None);
+    Ok(())
+}
+
+/// Break: put each rewrite into what the one before made: one is told for the crate and for its tests, and what it adds
+/// stands twice.
+#[test]
+fn what_is_told_twice_is_written_once() -> Outcome {
+    let (queue, bench) = (Queue::new(), Bench::open()?);
+    bench.commit(&[("src/lib.rs", TOOL)])?;
+    let adds = adds();
     assert_eq!(adds.matches("// one").count(), 2, "{adds}");
     let (id, _) = Clippy {
         told: &adds,
