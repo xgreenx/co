@@ -145,6 +145,15 @@ const readSettings = (file) => {
     refers: refers.filter((one) => paths.has(one)),
   }
 }
+/** The settings that hold each script, wherever they stand; read once, for a script that the ones near it leave out. */
+let holders
+const holdersOf = (file) => {
+  if (!holders) {
+    holders = new Map()
+    for (const one of given.filter((path) => /(^|\/)tsconfig[^/]*\.json$/.test(path))) for (const held of settingsOf(one).holds) holders.set(held, [...(holders.get(held) ?? []), one])
+  }
+  return holders.get(whole(file)) ?? []
+}
 /** The settings that say what a name in `file` means, the first that lead somewhere: `undefined` stands for none. */
 const settingsFor = (file) => {
   let folder = path.posix.dirname(file)
@@ -153,7 +162,9 @@ const settingsFor = (file) => {
   if (!paths.has(outer)) return [undefined]
   const { refers } = settingsOf(outer)
   const holder = [outer, ...refers].find((one) => settingsOf(one).holds.has(whole(file)))
-  return holder ? [holder] : [outer, ...refers.filter((one) => !path.posix.relative(path.posix.dirname(one), file).startsWith('..'))]
+  if (holder) return [holder]
+  const above = refers.filter((one) => !path.posix.relative(path.posix.dirname(one), file).startsWith('..'))
+  return [...new Set([outer, ...above, ...holdersOf(file)])]
 }
 const resolvers = new Map()
 const resolverOf = (file) => {

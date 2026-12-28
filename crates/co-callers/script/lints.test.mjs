@@ -485,6 +485,17 @@ test('settings that others stand beside are read with them', () => {
   assert.deepEqual(unused(loose), [LEFT('a')])
 })
 
+// Break: leave a test beside the code to the settings of the code, which do not hold it.
+test('settings that stand elsewhere say what they hold', () => {
+  const files = {
+    'src/tsconfig.json': '{ "exclude": ["*.test.ts"] }',
+    'src/a.test.ts': "import { depart } from '~test/util'\ndepart\n",
+    'test/tsconfig.json': '{ "include": [".", "../src"], "compilerOptions": { "paths": { "~test/*": ["./*"] } } }',
+    'test/util.ts': 'export const depart = 1\n',
+  }
+  assert.deepEqual(depart('src/a.test.ts', files), ['test/`util.ts`/depart.'])
+})
+
 // Break: leave out what a package of the project gives to the settings of another.
 test('settings that go on from a package of the project are read', () => {
   const files = {
