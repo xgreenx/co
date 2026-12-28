@@ -149,8 +149,8 @@ fn a_build_script_runs_again_for_what_cargo_was_told() -> Outcome {
         for file in ["form.txt", "other.txt"] {
             let found =
                 base.affected(&Change(&format!("kit/{file}"), "a form", "the form"))?;
-            let Picked::Some { tests, .. } = found.picked else {
-                return Err(format!("{code}: {file} picks all").into());
+            let Picked::Some { tests, .. } = &found.picked else {
+                return Err(format!("{code}: {file}: {found:?}").into());
             };
             assert_eq!(
                 !tests.is_empty(),
@@ -174,7 +174,10 @@ fn a_build_script_without_its_output_picks_every_test() -> Outcome {
     let program = built("    println!(\"cargo::rerun-if-changed=form.txt\");\n")?;
     let place = tempfile::tempdir()?;
     let clippy = place.path().join("clippy");
-    clippy_that("find \"$CARGO_TARGET_DIR\" -name output -delete", &clippy)?;
+    clippy_that(
+        "find \"$CARGO_TARGET_DIR\" -path '*/run/stdout' -delete",
+        &clippy,
+    )?;
     let commit = program.path().commit_all("the program").parse()?;
     let mut build = program.build();
     build.clippy = &clippy;
@@ -191,7 +194,7 @@ fn a_build_script_without_its_output_picks_every_test() -> Outcome {
 /// A program whose functions `idle` nobody calls, each in a crate that cargo builds for something else.
 fn crates(rules: &str) -> Outcome<BTreeSet<String>> {
     let idle = |name: &str| format!("pub fn {name}() {{}}\n");
-    let shared = "#[path = \"../examples/shared.rs\"]\npub mod shared;\n\n#[cfg(any(test, feature = \"far\"))]\npub fn far_idle() {}\n\n#[cfg(feature = \"testnet\")]\npub mod net {\n    pub fn net_idle() {}\n}\n\n#[cfg(feature = \"test-helpers\")]\npub fn helper_idle() {}\n";
+    let shared = "pub fn first() {}\n\n#[path = \"../examples/shared.rs\"]\npub mod shared;\n\n#[cfg(any(test, feature = \"far\"))]\npub fn far_idle() {}\n\n#[cfg(feature = \"testnet\")]\npub mod net {\n    pub fn net_idle() {}\n}\n\n#[cfg(feature = \"test-helpers\")]\npub fn helper_idle() {}\n";
     let program = Program::of(&[
         (
             "Cargo.toml",
@@ -205,14 +208,17 @@ fn crates(rules: &str) -> Outcome<BTreeSet<String>> {
                 "[features]\ndefault = [\"far\", \"testnet\", \"test-helpers\"]\nfar = []\ntestnet = []\ntest-helpers = []\n\n[[test]]\nname = \"plain\"\npath = \"checks/plain.rs\"\nharness = false\n",
             ),
         ),
-        ("kit/src/lib.rs", ""),
+        ("kit/src/lib.rs", "pub fn first() {}\n"),
         ("kit/checks/plain.rs", "fn main() {}\n"),
         ("kit/examples/shared.rs", "fn main() {}\n"),
         (
             "examples/shop/Cargo.toml",
             &package("shop", "[dependencies]\nkit = { path = \"../../kit\" }\n"),
         ),
-        ("examples/shop/src/main.rs", "fn main() {}\n"),
+        (
+            "examples/shop/src/main.rs",
+            "fn main() {\n    kit::first();\n}\n",
+        ),
     ])?;
     let before = program.indexed()?;
     let changed = [
@@ -227,7 +233,10 @@ fn crates(rules: &str) -> Outcome<BTreeSet<String>> {
         ),
         (
             "examples/shop/src/main.rs",
-            format!("fn main() {{}}\n\n{}", idle("shop_idle")),
+            format!(
+                "fn main() {{\n    kit::first();\n}}\n\n{}",
+                idle("shop_idle")
+            ),
         ),
     ];
     for (file, text) in &changed {
@@ -277,7 +286,8 @@ fn an_entry_point_is_called_what_its_own_constant_says() -> Outcome {
         let base = program.path().commit_all("the program").parse()?;
         let text = std::fs::read_to_string(program.path().join("src/lib.rs"))?;
         program.write("src/lib.rs", &text.replace("drop(1)", "drop(2)"))?;
-        let index = program.indexed()?;
+        let commit = program.path().commit_all("a change").parse()?;
+        let index = program.build().index(&commit, &System::default())?;
         let asked = Asked {
             clone: program.path(),
             base,

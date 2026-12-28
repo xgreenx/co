@@ -674,6 +674,9 @@ impl Brought {
     }
 }
 
+/// Where cargo keeps what a build script printed, beside the folder of what it made: since 1.100, and before.
+const PRINTED: [&str; 2] = ["run/stdout", "output"];
+
 /// What cargo runs a build script again for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Again {
@@ -1292,7 +1295,8 @@ impl Build<'_> {
         made: &Path,
         read: &mut Read,
     ) -> Result<Option<String>, CompileError> {
-        let Some(file) = made.with_file_name("output").open_below(self.folder) else {
+        let mut places = PRINTED.iter().map(|place| made.with_file_name(place));
+        let Some(file) = places.find_map(|place| place.open_below(self.folder)) else {
             return Ok(None);
         };
         let mut text = Vec::new();
