@@ -42,6 +42,7 @@ use std::{
 #[cfg(target_os = "macos")]
 use co_callers::LeftIn;
 use co_callers::{
+    Bounds,
     MAKER,
     Started,
 };
@@ -66,6 +67,7 @@ use co_core::{
     Sha,
 };
 use co_fixtures::github::Repo as _;
+use co_sys::Bytes;
 use co_watch::callersindex::{
     Compiles as _,
     Pace,
@@ -132,6 +134,7 @@ fn compiler(world: &Path, repos: &[&str]) -> Result<OwnCompiler, Box<dyn Error>>
         env: Env::current(),
         laying: Mutex::default(),
         longest: LONGEST,
+        most: Bounds::default().folder,
     })
 }
 
@@ -172,6 +175,81 @@ fn a_full_disk_gets_back_what_every_build_left() -> Outcome {
     );
     for folder in left {
         assert!(!compiler.folder.join(folder).exists(), "{folder}");
+    }
+    Ok(())
+}
+
+/// A compiler in whose place a script adds 2 MB to its folder, which may hold 5. It says how often one did so there before,
+/// and ends without an answer where it passes the bound.
+fn adding(world: &Path) -> Result<OwnCompiler, Box<dyn Error>> {
+    let program = world.join("co");
+    let does = r#"echo >> "$0.tries"
+had=$(ls "$3" | grep -c '^made')
+head -c 2000000 /dev/zero > "$3/made$had"
+[ "$had" -lt 2 ] || { echo "it wrote too much"; exit 1; }
+never "$had""#;
+    fs::write(&program, script(does))?;
+    fs::set_permissions(&program, Permissions::from_mode(0o755))?;
+    Ok(OwnCompiler {
+        program,
+        most: Bytes(5_000_000),
+        ..compiler(world, &[])?
+    })
+}
+
+/// Breaks: keep a folder in which the next build finds too little room; or take one away after its first build, which adds
+/// more than any later one.
+#[test]
+fn a_folder_goes_before_a_build_would_fill_it() -> Outcome {
+    let world = tempfile::tempdir()?;
+    let compiler = adding(world.path())?;
+    for (digit, had) in [("a", "0"), ("b", "1"), ("c", "0")] {
+        let at = (Place::Main, Pace::AtLeisure);
+        let commit = digit.repeat(40).parse()?;
+        let made = compiler.index(&"acme/station".parse()?, at, world.path(), &commit);
+        assert_eq!(
+            made.expect_err("no index"),
+            Unmade::ByCommit(had.to_owned()),
+            "{digit}"
+        );
+    }
+    let tries = fs::read_to_string(world.path().join("co.tries"))?;
+    assert_eq!(tries.lines().count(), 3);
+    Ok(())
+}
+
+/// Breaks: leave a build that found a full folder for an hour; begin it again with main's, which is as full; or build again
+/// where the folder had room.
+#[test]
+fn a_build_that_finds_a_full_folder_is_made_once_more_from_an_empty_one() -> Outcome {
+    for (place, tried, came) in [
+        // The folder of the request begins as a copy of main's.
+        (Place::Request(7), 2, Some("0")),
+        (Place::Main, 2, Some("0")),
+        (Place::Request(8), 1, None),
+    ] {
+        let world = tempfile::tempdir()?;
+        let compiler = adding(world.path())?;
+        let main = compiler.folder.join("acme/station/main");
+        fs::create_dir_all(&main)?;
+        for number in 0..2 {
+            // Without a full folder the build ends the same way.
+            let bytes = if came.is_some() { 2_000_000 } else { 1 };
+            fs::write(main.join(format!("made{number}")), vec![1; bytes])?;
+        }
+        let commit = "a".repeat(40).parse()?;
+        let at = (place, Pace::AtLeisure);
+        let made = compiler
+            .index(&"acme/station".parse()?, at, world.path(), &commit)
+            .expect_err("no index");
+        match came {
+            Some(had) => assert_eq!(made, Unmade::ByCommit(had.to_owned()), "{place:?}"),
+            None => {
+                assert_eq!(made, Unmade::ForNow("it wrote too much".to_owned()));
+            }
+        }
+        let tries = fs::read_to_string(world.path().join("co.tries"))?;
+        assert_eq!(tries.lines().count(), tried, "{place:?}");
     }
     Ok(())
 }

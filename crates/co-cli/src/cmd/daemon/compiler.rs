@@ -33,7 +33,6 @@ use std::{
         ExitStatus,
         Stdio,
     },
-    slice,
     sync::Mutex,
     time::{
         Duration,
@@ -76,6 +75,7 @@ use co_run::{
     State,
 };
 use co_sys::{
+    Bytes,
     FreeSpace as _,
     NewSession as _,
     Size,
@@ -109,8 +109,6 @@ pub const BEFORE: &str = "CO_BEFORE_COMPILER";
 pub const LONGEST: Duration = Duration::from_secs(95 * 60);
 /// A GB, as the settings count it.
 const GB: u64 = 1_000_000_000;
-/// From this many GB on, what the builds of one repository left goes: cargo removes none of it.
-const MOST_GB: u64 = 12;
 /// This many GB beyond what a run of the queue needs are free where one starts: a build of 24 crates keeps 1.2 GB.
 const BEYOND_GB: u64 = 2;
 /// What starts a program behind all others: on macOS it gets the slow cores and the disk's leisure alone.
@@ -163,6 +161,8 @@ pub struct OwnCompiler {
     pub laying: Mutex<Option<PathBuf>>,
     /// How long one build may take, [`LONGEST`] unless a test says less.
     pub longest: Duration,
+    /// What the folder of one build may hold: the bound of its sandbox, unless a test says less.
+    pub most: Bytes,
 }
 
 impl Carried {
@@ -261,10 +261,11 @@ impl Compiles for OwnCompiler {
             Pace::AtLeisure => BEHIND,
             Pace::Awaited => BESIDE,
         };
-        let give_back = || {
-            if let Err(error) = self.give_back(&folder) {
+        let give_back = |had| {
+            self.give_back(&folder, had).unwrap_or_else(|error| {
                 tracing::warn!(%repo, %error, "what the build of an index left stays");
-            }
+                false
+            })
         };
         let mut lacking = Lacking::default();
         // Read again for each: what stood there at the last build may be another folder now.
@@ -311,7 +312,7 @@ impl Compiles for OwnCompiler {
             if let Some(strangers) = strangers {
                 strangers.leave();
             }
-            give_back();
+            give_back(0);
             return made.map_err(|why| lacking.told(why));
         }
         let begins = match (is_others, given.reads.is_empty()) {
@@ -338,13 +339,29 @@ impl Compiles for OwnCompiler {
             return made.map_err(|why| lacking.told(why));
         }
         // What the last build left may be what the disk lacks for this one.
-        give_back();
-        let made = self
-            .has_room()
-            .and_then(|()| self.begin(&folder, &main, begins))
-            .and_then(|()| site.build(&folder, build))
-            .unwrap_or_else(|error| Err(for_now(error)));
-        give_back();
+        give_back(0);
+        // What came of one build, and whether what was there before left it too little room.
+        let once = |begin: &dyn Fn() -> Result<(), Refusal>| {
+            let begun = self
+                .has_room()
+                .and_then(|()| begin())
+                .and_then(|()| folder.held().map_err(folder.refused()));
+            let (made, had) = match begun {
+                Ok(had) => (site.build(&folder, &build), had),
+                Err(error) => (Err(error), 0),
+            };
+            let made = made.unwrap_or_else(|error| Err(for_now(error)));
+            (made, give_back(had) && had > 0)
+        };
+        let (mut made, was_full) = once(&|| self.begin(&folder, &main, begins));
+        if was_full && matches!(made, Err(Unmade::ForNow(_))) {
+            tracing::info!(%repo, ?place, %commit, "the folder of a build was full, so it is built once more from an empty one");
+            // Main's may be as full.
+            (made, _) = once(&|| match folder == main {
+                true => self.begin(&folder, &main, begins),
+                false => fs::create_dir(&folder).map_err(folder.refused()),
+            });
+        }
         drop(turn);
         made.map_err(|why| lacking.told(why))
     }
@@ -701,8 +718,7 @@ impl OwnCompiler {
             tracing::info!(copy = %copy.display(), %commit, line, "a step of an index");
         }
         if let Some(made) = beside.take(asked)? {
-            let left =
-                Size::of(slice::from_ref(&folder.to_path_buf())).map_err(failed)?;
+            let left = folder.held().map_err(failed)?;
             tracing::info!(copy = %copy.display(), %commit, took = ?began.elapsed(), left_mb = left / 1_000_000, "an index of callers was built");
             return Ok(made);
         }
@@ -801,24 +817,28 @@ impl OwnCompiler {
         Ok(left)
     }
 
-    /// Removes what the build in `folder` left where it is too much, and where the queue's runs need the room as much as
-    /// they lack.
-    fn give_back(&self, folder: &Path) -> Result<(), Refusal> {
+    /// Removes what the build in `folder` left where the queue's runs need the room as much as they lack, and where the next
+    /// build there would have too little: one more that adds as much would pass [`OwnCompiler::most`]. The folder held `had`
+    /// bytes when the build began. One that began with none tells nothing of the next, which adds far less. Answers whether
+    /// it was too much.
+    fn give_back(&self, folder: &Path, had: u64) -> Result<bool, Refusal> {
         if !self.folder.exists() {
-            return Ok(());
+            return Ok(false);
         }
         let failed = |error: io::Error| folder.refused()(error);
         let least = self.least()?;
         self.give_until(folder, || Ok(self.folder.free_space()? / GB >= least))
             .map_err(failed)?;
-        if folder.exists() {
-            let left =
-                Size::of(slice::from_ref(&folder.to_path_buf())).map_err(failed)?;
-            if left / GB >= MOST_GB {
-                fs::remove_dir_all(folder).if_there().map_err(failed)?;
-            }
+        let left = folder.held().map_err(failed)?;
+        let added = match had {
+            0 => 0,
+            had => left.saturating_sub(had),
+        };
+        let is_too_much = left.saturating_add(added) >= self.most.0;
+        if is_too_much {
+            fs::remove_dir_all(folder).if_there().map_err(failed)?;
         }
-        Ok(())
+        Ok(is_too_much)
     }
 
     /// Removes one folder after the other until there is `enough` room: those of requests before those of main branches, from
@@ -911,6 +931,9 @@ trait Vacates {
 
     /// Removes it with what is known of it, or says in the log that it stays.
     fn let_go(&self);
+
+    /// The bytes in it; none where it is empty or not there.
+    fn held(&self) -> io::Result<u64>;
 }
 
 impl Vacates for Path {
@@ -929,6 +952,12 @@ impl Vacates for Path {
         if let Err(error) = gone {
             tracing::warn!(folder = %self.display(), %error, "what the builds of work that ended left stays");
         }
+    }
+
+    fn held(&self) -> io::Result<u64> {
+        let entries = fs::read_dir(self).if_there()?.into_iter().flatten();
+        let paths = entries.map(|entry| Ok(entry?.path()));
+        Size::of(&paths.collect::<io::Result<Vec<_>>>()?)
     }
 }
 
