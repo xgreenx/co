@@ -121,6 +121,21 @@ fn what_the_script_tells_is_found_in_the_change() -> Outcome {
     Ok(())
 }
 
+/// Break: take a script that the compiler gave nothing of for one that it read, and it looks clean.
+#[test]
+fn a_script_that_the_compiler_left_out_is_not_read() -> Outcome {
+    let station =
+        Station::of(&[("package.json", "{}"), ("a.ts", "1\n"), ("b.ts", "2\n")])?;
+    let facts = r#"{"symbols":[],"files":[],"finds":[],"unread":["b.ts"]}"#;
+    let index = station.scripts(Place::that_writes(facts)?.path())?;
+    let written = String::from_utf8(index.written()?)?;
+    assert!(
+        written.contains("a.ts") && !written.contains("b.ts"),
+        "{written}"
+    );
+    Ok(())
+}
+
 /// Breaks: read a project at the top alone; or take the scripts beside one for a part of it.
 #[test]
 fn a_project_in_a_folder_is_read_and_scripts_without_one_are_not() -> Outcome {

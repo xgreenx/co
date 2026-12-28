@@ -121,6 +121,24 @@ test('what nobody uses is named', () => {
   assert.deepEqual(unused({ 'main.ts': main, 'lib.ts': lib }), ['lib.ts:3 nobody uses `left`', 'lib.ts:4 nobody uses `Shape`'])
 })
 
+// Break: ask to take out what a `catch` or a loop at the top of a file has to name.
+test('the variable of a loop or a catch is asked about nowhere', () => {
+  const low = "import './low'\ntry { low() } catch (failure) { low() }\nfor (const step of [1, 2]) low()\nfor (const key in {}) low()\nfunction low() {}\nconst left = 1\n"
+  assert.deepEqual(unused({ 'main.ts': low, 'low.ts': 'export {}\n' }), ['main.ts:6 nobody uses `left`'])
+})
+
+// Break: ask about a function once for each of its forms.
+test('a function of several forms is named once', () => {
+  const lib = 'export const used = 1\nfunction gone(a: string): void\nfunction gone(a: number): void\nfunction gone(a: unknown) {}\n'
+  assert.deepEqual(unused({ 'main.ts': "import { used } from './lib'\nused\n", 'lib.ts': lib }), ['lib.ts:2 nobody uses `gone`'])
+})
+
+// Break: ask about what a page of HTML may call by its name.
+test('a script that is no module gives its names to each page', () => {
+  const page = '<script src="old.js"></script>\n<button onclick="save()">Save</button>\n'
+  assert.deepEqual(unused({ 'old.js': 'function save() {}\nconst kept = 1\n', 'old.html': page }), [])
+})
+
 // Breaks, each in turn: miss an import under another name, one of all names, one that a call makes late and takes apart, a
 // module that is handed on whole, a file that a text names, one that gives on what another holds, one that a package hands
 // out, or one that a page of another language loads.
@@ -158,7 +176,7 @@ test('an alias of a folder leads to its file', () => {
 
 // Break: ask about what a program wrote, whose lines nobody reads.
 test('a packed file is left alone', () => {
-  assert.deepEqual(told({ 'a.js': `const spare = 1;${'spare;'.repeat(200)}\nconst left = 1` }).finds, [])
+  assert.deepEqual(told({ 'a.js': `const spare = 1;${'spare;'.repeat(200)}\nconst left = 1\nexport {}` }).finds, [])
 })
 
 // Breaks: give a name inside a function; name a constant's lines for a function's; or leave out the parts of a class or a type.

@@ -246,7 +246,20 @@ const WORKER_NAMES: &[Name] = &[
     ),
 ];
 
+const TOOL: &str = "export default function tool() {\n  return 1\n}\n";
+
+const TOOL_NAMES: &[Name] = &[
+    ("export default", "web src/`tool.ts`/", Some("")),
+    (
+        "export default",
+        "web src/`tool.ts`/tool().",
+        Some("export default"),
+    ),
+];
+
 const HTML: &str = "<!-- a page -->\n<script src=\"https://example.com/other.js\"></script>\n<script type=\"module\" src=\"/src/main.tsx\"></script>\n";
+
+const SPEC: &str = "const tool = await import('../src/tool')\n";
 
 const WRANGLER: &str = r#"{
   // The worker.
@@ -263,11 +276,12 @@ fn ways(file: &str, old: &str, new: &str) -> Vec<String> {
         ("src/shell.tsx", SHELL, SHELL_NAMES),
         ("src/paid.tsx", PAID, PAID_NAMES),
         ("src/worker.ts", WORKER, WORKER_NAMES),
+        ("src/tool.ts", TOOL, TOOL_NAMES),
     ];
     let at = scripts.iter().position(|(name, ..)| *name == file);
     scripts.swap(0, at.expect("a script"));
     let more = [("index.html", HTML), ("wrangler.jsonc", WRANGLER)];
-    let changed = Post::page(&scripts, "", &more).changed(&[(old, new)]);
+    let changed = Post::page(&scripts, SPEC, &more).changed(&[(old, new)]);
     let innermost = changed.last().expect("a changed name");
     innermost.ways.iter().map(|way| way.told()).collect()
 }
@@ -312,8 +326,8 @@ fn an_effect_is_an_entry_point_and_a_comment_is_none() {
     assert_eq!(ways("src/shell.tsx", "return 6", "return 9"), [""; 0]);
 }
 
-/// Breaks, each in turn: read no page of HTML; take a script of another site for one of the page; or look for what
-/// `import()` loads by its whole name alone.
+/// Breaks, each in turn: read no page of HTML; take a script of another site for one of the page; look for what
+/// `import()` loads by its whole name alone; or take what a test loads for an entry point.
 #[test]
 fn what_is_loaded_begins_at_its_top_and_at_its_default() {
     let warm = ways("src/main.tsx", "  return 1", "  return 9");
@@ -321,6 +335,7 @@ fn what_is_loaded_begins_at_its_top_and_at_its_default() {
     let read = ways("src/paid.tsx", "  return 1", "  return 9");
     let load = "Handler load of src/paid.tsx, untested: src::paid.tsx::PaidPage";
     assert_eq!(read, [load]);
+    assert_eq!(ways("src/tool.ts", "return 1", "return 9"), [""; 0]);
 }
 
 /// Breaks, each in turn: take `import()` in a comment for code; read no settings of the worker; leave the table of its routes to nobody; or take a class that they do

@@ -547,7 +547,11 @@ const requests = () => {
 
 /** What declares a name that a whole file knows. */
 const isTop = (node) => {
-  if (ast.isVariableDeclaration(node)) return ast.isSourceFile(node.parent.parent.parent)
+  if (ast.isVariableDeclaration(node)) {
+    // That of a `catch` or a loop stands in no statement of its own.
+    const by = node.parent.parent
+    return by.kind === SyntaxKind.VariableStatement && ast.isSourceFile(by.parent)
+  }
   const kinds = [
     SyntaxKind.FunctionDeclaration,
     SyntaxKind.ClassDeclaration,
@@ -641,14 +645,17 @@ const unused = () => {
   const declared = []
   const key = (one) => `${one.path}#${one.index}`
   for (const symbol of handed()) for (const one of symbol?.declarations ?? []) used.add(key(one))
-  for (const { file, tree, names, taken, test } of trees) {
+  // The names of a script that is no module belong to each page that loads it.
+  const modules = checker.getSymbolAtLocation(trees.map((one) => one.tree))
+  for (const [nth, { file, tree, names, taken, test }] of trees.entries()) {
+    const isAsked = !test && modules[nth] !== undefined && !isPacked(tree.text)
     for (const symbol of taken) for (const one of symbol.declarations ?? []) used.add(key(one))
     for (const name of names) {
       const symbol = meaning(name)
       if (!symbol?.declarations?.length) continue
       const at = symbol.declarations.map((one) => one.resolve?.()).find((one) => one && ast.getNameOfDeclaration(one) === name)
       if (at) {
-        if (!test && isTop(at) && !isPacked(tree.text)) declared.push({ file, tree, at, name, symbol })
+        if (isAsked && isTop(at)) declared.push({ file, tree, name, symbol })
         continue
       }
       if (isPassed(name)) continue
@@ -659,8 +666,11 @@ const unused = () => {
       if (!above) for (const one of symbol.declarations) used.add(key(one))
     }
   }
-  for (const { file, tree, at, name, symbol } of declared) {
-    if (symbol.declarations.some((one) => used.has(key(one)))) continue
+  const told = new Set()
+  for (const { file, tree, name, symbol } of declared) {
+    // Each form of a function declares the same name.
+    if (told.has(symbol.id) || symbol.declarations.some((one) => used.has(key(one)))) continue
+    told.add(symbol.id)
     finds.push({ file, line: line(tree, name), lint: 'unused-code', of: [name.text], says: `nobody uses \`${name.text}\`` })
   }
 }
