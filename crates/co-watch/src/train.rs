@@ -73,8 +73,6 @@ pub enum End {
     Live,
     /// Nothing newer is out.
     Newest,
-    /// Nothing newer is out, and this machine may build a version from then on.
-    Until(Timestamp),
     /// Somebody said what was done about what stopped the way, and it goes on with the next call.
     Answered,
     /// It opened this request.
@@ -207,8 +205,6 @@ pub struct Train<D> {
     rung: BellNews,
     /// Whether this daemon started it yet.
     started: bool,
-    /// When it has something to do again, as its last call said; none once it started since.
-    until: Option<Timestamp>,
 }
 
 impl<D: Drives> Train<D> {
@@ -230,7 +226,6 @@ impl<D: Drives> Train<D> {
             last_call,
             rung,
             started: false,
-            until: None,
         })
     }
 
@@ -254,10 +249,6 @@ impl<D: Drives> Duty for Train<D> {
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
         Ok(self.rung.taken())
-    }
-
-    fn next(&self, _now: Timestamp) -> Option<Timestamp> {
-        self.until
     }
 
     fn pass(
@@ -294,25 +285,18 @@ impl<D: Drives> Duty for Train<D> {
                         told.told = Some(why.clone());
                     }
                     End::Stopped(_) | End::Missed(_) | End::Waits => {}
-                    End::Live | End::Newest | End::Until(_) | End::Answered => {
-                        told.told = None
-                    }
+                    End::Live | End::Newest | End::Answered => told.told = None,
                 }
                 if matches!(end, End::Live | End::Stopped(_)) {
                     self.drives.looked();
                 }
                 told.missed = matches!(end, End::Missed(_));
-                self.until = match end {
-                    End::Until(at) => Some(*at),
-                    _ => None,
-                };
                 matches!(end, End::Live | End::Answered)
             }
         };
         told.read = new.map(|last| last.at).or(told.read);
         if first || again {
             self.drives.start().map_err(|e| self.failed(e))?;
-            self.until = None;
         }
         Ok(tells)
     }

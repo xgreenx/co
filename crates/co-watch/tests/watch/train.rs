@@ -133,24 +133,6 @@ fn a_daemon_that_starts_and_a_version_that_is_live_begin_the_next() {
     assert_eq!(line.pass().0, ["start"]);
 }
 
-/// Breaks: start at the end that names the time; look again no sooner than each hour; look again at that time once the call
-/// after it began.
-#[test]
-fn a_version_that_may_be_built_later_begins_at_its_time() {
-    let mut line = Line::open();
-    line.pass();
-    let (now, at) = (Timestamp::UNIX_EPOCH, Timestamp::from_second(300));
-    let at = at.expect("a time");
-
-    assert_eq!(line.after(End::Until(at)).0, [""; 0]);
-    assert_eq!(line.train.next(now), Some(at));
-    assert_eq!(line.pass().0, ["start"]);
-    assert_eq!(line.train.next(now), None);
-    line.after(End::Until(at));
-    line.after(End::Waits);
-    assert_eq!(line.train.next(now), None);
-}
-
 /// Break: tell of the same stop at each call.
 #[test]
 fn a_lead_hears_of_a_stop_once_until_the_way_goes_on() {

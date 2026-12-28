@@ -49,7 +49,6 @@ use serde::{
 
 use super::{
     fetch::Version,
-    own::Own,
     proofs::Proofs,
     version::{
         At as _,
@@ -138,9 +137,9 @@ struct Answer<'a> {
 }
 
 /// A version.
-struct Out {
-    commit: Commit,
-    version: Version,
+pub(crate) struct Out {
+    pub(crate) commit: Commit,
+    pub(crate) version: Version,
 }
 
 /// What comes after the version that main names.
@@ -149,8 +148,6 @@ enum Comes {
     Out(Out),
     /// This one, whose program this machine builds.
     Own(Out),
-    /// Nothing, until a version may be built here.
-    Until(Timestamp),
     /// Nothing.
     Nothing,
 }
@@ -160,7 +157,7 @@ impl Comes {
     fn version(&self) -> Option<&Out> {
         match self {
             Comes::Out(next) | Comes::Own(next) => Some(next),
-            Comes::Until(_) | Comes::Nothing => None,
+            Comes::Nothing => None,
         }
     }
 }
@@ -225,15 +222,12 @@ impl Way<'_> {
             return Err("nothing waits for --done").at(Stage::Checks);
         }
         let own = matches!(comes, Comes::Own(_));
-        let next = match comes {
+        let mut next = match comes {
             Comes::Out(next) | Comes::Own(next) => next,
-            Comes::Until(_) | Comes::Nothing => {
+            Comes::Nothing => {
                 let named = &stands.named;
                 out.print(format_args!("nothing newer than {named} is out\n"))?;
-                return Ok(match comes {
-                    Comes::Until(at) => End::Until(at),
-                    _ => End::Newest,
-                });
+                return Ok(End::Newest);
             }
         };
         if self.leaves_to_daemon(args).at(Stage::Checks)? {
@@ -249,15 +243,15 @@ impl Way<'_> {
             out.print(format_args!(
                 "GitHub has no program of {version}: the daemon has this machine build it\n"
             ))?;
-            return Ok(End::Until(Timestamp::now()));
+            return Ok(End::Answered);
         }
         drop(lock);
         let went = match own {
-            true => self.builds_own(&next.commit, out),
-            false => Ok(true),
+            true => self.builds_own(&mut next, out),
+            false => Ok(None),
         };
-        if matches!(went, Ok(false)) {
-            return Ok(End::Newest);
+        if let Ok(Some(end)) = went {
+            return Ok(end);
         }
         let went =
             went.and_then(|_| self.to(To::Version(next.version), stands, args, out));
@@ -455,9 +449,6 @@ impl Way<'_> {
             if looks {
                 match self.ahead(watched, out) {
                     Ok(End::Newest) => {}
-                    Ok(End::Until(at)) => {
-                        kernel.wake_at(Some(at.min(until))).map_err(|e| deaf(&e))?;
-                    }
                     Ok(_) => looks = false,
                     // The call after this look meets it again, and tells whom it has to.
                     Err(halt) => {
@@ -467,13 +458,6 @@ impl Way<'_> {
             }
             loop {
                 match heard.recv().map_err(|e| deaf(&e))? {
-                    // It may be the time of the version after it alone.
-                    Input::Due if Timestamp::now() < until => {
-                        kernel.wake_at(Some(until)).map_err(|e| deaf(&e))?;
-                        if looks {
-                            break;
-                        }
-                    }
                     Input::Due => return Ok(()),
                     Input::Stopped(what) => return Err(deaf(&what)),
                     _ if looks => break,
@@ -683,15 +667,14 @@ impl Way<'_> {
             return Ok(Comes::Out(Out { commit, version }));
         }
         Ok(match self.own(&named.repo, without)? {
-            Own::Now(rev) => Comes::Own(Out {
+            Some(rev) => Comes::Own(Out {
                 version: Version::of_main(&rev),
                 commit: Commit {
                     repo: named.repo.clone(),
                     rev,
                 },
             }),
-            Own::From(at) => Comes::Until(at),
-            Own::Never => Comes::Nothing,
+            None => Comes::Nothing,
         })
     }
 

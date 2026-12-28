@@ -341,9 +341,9 @@ pub struct Trials {
 pub struct ByDaemon {
     /// The row of a task that each request is for.
     pub row: Subtask,
-    /// How long the commits after the last version wait for GitHub's program, from when the first of them passed its checks,
-    /// before this machine builds the newest; without it none is built here.
-    pub here_after: Option<SignedDuration>,
+    /// Whether this machine builds the newest commit whose checks passed, where GitHub has no program of it.
+    #[serde(default)]
+    pub here: bool,
 }
 
 /// The log that a look reads.
@@ -371,9 +371,14 @@ impl Switches for Trials {
             passed: _,
             log: _,
         } = self;
-        [("next", next.is_some()), ("follow", *follow)]
-            .map(|(key, is_on)| (key.to_owned(), is_on.into()))
-            .into()
+        let here = next.as_ref().is_some_and(|next| next.here);
+        [
+            ("next", next.is_some()),
+            ("next.here", here),
+            ("follow", *follow),
+        ]
+        .map(|(key, is_on)| (key.to_owned(), is_on.into()))
+        .into()
     }
 }
 

@@ -3,12 +3,11 @@
 
 use std::{
     cmp::Reverse,
-    collections::BTreeMap,
+    collections::BTreeSet,
     fmt,
 };
 
 use co_core::{
-    At,
     Conclusion,
     Refuses,
     Repo,
@@ -20,7 +19,6 @@ use super::{
     GitHub,
     actions::{
         ActionsRun,
-        JobAttempt,
         RunEvent,
     },
     error::GitHubError,
@@ -97,36 +95,17 @@ impl Commit {
     /// The file of the workflow whose run checks a commit, as GitHub's events name it.
     pub const CHECKS: &'static str = "ci.yml";
 
-    /// When the newest commits of `repo`'s main passed their checks. [`Commit::prove`] says it of one for sure.
+    /// Those of the newest commits of `repo`'s main that passed their checks. [`Commit::prove`] says it of one for sure.
     pub fn passed_on_main(
         repo: &Repo,
         github: &(impl GitHub + ?Sized),
-    ) -> Result<BTreeMap<Sha, At>, GitHubError> {
+    ) -> Result<BTreeSet<Sha>, GitHubError> {
         let runs = github.runs(repo, Commit::CHECKS, "push", Some(MAIN))?;
         Ok(runs
             .into_iter()
             .filter(|run| run.conclusion == Some(Conclusion::Success))
-            .map(|run| (run.head, run.changed))
+            .map(|run| run.head)
             .collect())
-    }
-
-    /// The jobs of the newest run of `workflow`, a file of its repository, for this commit on main, while that run goes on;
-    /// none where none does.
-    pub fn under_way(
-        &self,
-        workflow: &str,
-        github: &(impl GitHub + ?Sized),
-    ) -> Result<Vec<JobAttempt>, GitHubError> {
-        let runs = github.head_runs(&self.repo, &self.rev)?;
-        let of_it = runs.iter().filter(|run| {
-            run.path == workflow
-                && run.head_repo == self.repo.as_str()
-                && run.head_branch == MAIN
-        });
-        match of_it.max_by_key(|run| run.id) {
-            Some(run) if !run.completed() => github.job_attempts(&self.repo, run.id),
-            _ => Ok(Vec::new()),
-        }
     }
 
     /// Its repository's address.

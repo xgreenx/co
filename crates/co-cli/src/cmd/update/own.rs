@@ -3,7 +3,7 @@
 use std::{
     fs,
     io::Write,
-    path::Path,
+    path::PathBuf,
 };
 
 use co_callers::{
@@ -11,7 +11,6 @@ use co_callers::{
     MakeError,
 };
 use co_core::{
-    Clock as _,
     Env,
     IfThere as _,
     Refusal,
@@ -19,18 +18,18 @@ use co_core::{
     RunError,
     Sha,
     System,
-    SystemClock,
 };
 use co_github::Commit;
 use co_run::What;
-use jiff::Timestamp;
+use co_watch::train::End;
 
 use super::{
-    fetch::WORKFLOW,
+    fetch::Version,
     here::{
         Built,
         Here,
     },
+    next::Out,
     version::{
         At as _,
         Halt,
@@ -51,21 +50,29 @@ use crate::{
 
 /// The folder of the builds in that of the version.
 const FOLDER: &str = "build";
-/// How the name of each job of the release begins that builds the program.
-const BUILD: &str = "Build";
 /// The words by which the queue names a build.
 const WORDS: [&str; 4] = ["co", "version", "next", "--by-itself"];
 /// The file in which a commit names its compiler.
 const COMPILER: &str = "rust-toolchain.toml";
 
+/// A version that this machine builds.
+pub struct Wanted {
+    /// Its commit.
+    pub commit: Commit,
+    /// The repository that holds the commit.
+    pub history: PathBuf,
+    /// The folder below which it is built.
+    pub folder: PathBuf,
+}
+
 /// Builds the program of a version on this machine.
 pub trait Builds {
-    /// The program of `version`, whose commit the repository `history` holds, built below `folder`.
+    /// The program of `wanted`. Once the build's turn has come, `newer` gives the version that takes its place, if one did
+    /// since, and `wanted` is that one then.
     fn build(
         &self,
-        version: &Commit,
-        history: &Path,
-        folder: &Path,
+        wanted: &mut Wanted,
+        newer: &dyn Fn(&Commit) -> Result<Option<Wanted>, Refusal>,
     ) -> Result<Built, Unbuilt>;
 }
 
@@ -114,37 +121,47 @@ pub(crate) struct InQueue<'q, 'c, 'e> {
     pub(crate) env: &'q Env,
 }
 
+impl InQueue<'_, '_, '_> {
+    /// Refused where this program's compiler is another than the one that `wanted` names.
+    fn compiles(&self, wanted: &Wanted) -> Result<(), Unbuilt> {
+        let named = format!("{}:{COMPILER}", wanted.commit.rev);
+        let named = GitIn::of(&wanted.history, self.env).git(&["show", &named])?;
+        Ok(Compiler::SERVES.builds(&named)?)
+    }
+}
+
 impl Builds for InQueue<'_, '_, '_> {
     fn build(
         &self,
-        version: &Commit,
-        history: &Path,
-        folder: &Path,
+        wanted: &mut Wanted,
+        newer: &dyn Fn(&Commit) -> Result<Option<Wanted>, Refusal>,
     ) -> Result<Built, Unbuilt> {
         let toolchains = self.toolchains.as_ref().ok_or_else(|| {
             Refusal::new("this program names no compiler of its own for this system")
         })?;
-        let named = format!("{}:{COMPILER}", version.rev);
-        let named = GitIn::of(history, self.env).git(&["show", &named])?;
         // Before the turn: a commit that waits for GitHub's program is met again at each call.
-        Compiler::SERVES.builds(&named)?;
+        self.compiles(wanted)?;
         let what = What::by_itself(
-            (&version.repo, history, &version.rev),
+            (&wanted.commit.repo, &wanted.history, &wanted.commit.rev),
             WORDS.map(str::to_owned).into(),
         );
         self.queue.in_turn(what, || {
+            if let Some(newer) = newer(&wanted.commit)? {
+                *wanted = newer;
+                self.compiles(wanted)?;
+            }
             self.queue.room()?;
             let runner = System::default();
             let compiler = toolchains.laid(&runner).map_err(Refusal::of)?;
             let here = Here {
-                history,
-                folder,
+                history: &wanted.history,
+                folder: &wanted.folder,
                 toolchain: compiler.root(),
                 carried: Carried::OURS,
                 serves: Some(env!("CO_COMMIT")).filter(|commit| !commit.is_empty()),
                 runner: &runner,
             };
-            here.build(&version.rev)
+            here.build(&wanted.commit.rev)
                 .map_err(|error| match error.into() {
                     // A compiler that finds no room fails as one that finds a fault does.
                     Unbuilt::Faulty(error) => match self.queue.room() {
@@ -157,79 +174,84 @@ impl Builds for InQueue<'_, '_, '_> {
     }
 }
 
-/// What this machine does about the commits of which no version is out.
-pub(crate) enum Own {
-    /// It builds this one.
-    Now(Sha),
-    /// It may build one from then on.
-    From(Timestamp),
-    /// It waits for GitHub.
-    Never,
-}
-
 impl Way<'_> {
-    /// What this machine does about `later`, the commits of `repo`'s main after the last version, newest first: once the
-    /// first of them whose checks passed has waited as long as the settings say, it builds the newest that passed them.
-    /// A release that has a machine for its build goes on.
-    pub(crate) fn own(&self, repo: &Repo, later: Vec<Sha>) -> Result<Own, Refusal> {
-        let wait = self.daemon()?.and_then(|next| next.here_after);
-        let Some(wait) = wait.filter(|_| !later.is_empty()) else {
-            return Ok(Own::Never);
-        };
-        let github = self.update.github;
-        let passed = Commit::passed_on_main(repo, github).map_err(Refusal::of)?;
-        let mut passed = later
-            .into_iter()
-            .filter_map(|rev| Some((Timestamp::from(*passed.get(&rev)?), rev)))
-            .peekable();
-        let Some((_, newest)) = passed.peek().cloned() else {
-            return Ok(Own::Never);
-        };
-        let from = passed.map(|(at, _)| at).min().unwrap_or_default();
-        let from = from.checked_add(wait).map_err(Refusal::of)?;
-        if SystemClock.now() < from {
-            return Ok(Own::From(from));
+    /// The newest of `later`, the commits of `repo`'s main after a version, newest first, that this machine builds: its
+    /// checks passed. None where the settings have it build none.
+    pub(crate) fn own(
+        &self,
+        repo: &Repo,
+        later: Vec<Sha>,
+    ) -> Result<Option<Sha>, Refusal> {
+        if later.is_empty() || !self.daemon()?.is_some_and(|next| next.here) {
+            return Ok(None);
         }
-        let commit = Commit {
-            repo: repo.clone(),
-            rev: newest,
-        };
-        let jobs = commit.under_way(WORKFLOW, github).map_err(Refusal::of)?;
-        let builds = jobs
-            .iter()
-            .any(|job| job.machine && job.name.starts_with(BUILD));
-        Ok(match builds {
-            true => Own::Never,
-            false => Own::Now(commit.rev),
+        let passed = Commit::passed_on_main(repo, self.update.github);
+        let passed = passed.map_err(Refusal::of)?;
+        Ok(later.into_iter().find(|rev| passed.contains(rev)))
+    }
+
+    fn wanted(&self, commit: Commit) -> Result<Wanted, Refusal> {
+        commit.prove(self.update.github).map_err(Refusal::of)?;
+        Ok(Wanted {
+            history: self.history(&commit)?,
+            folder: self.proofs().own(&commit).join(FOLDER),
+            commit,
         })
     }
 
-    /// Builds the program of `version` and keeps it. False where GitHub's is waited for after all.
+    /// The newest version after `than` that this machine builds.
+    fn passed_since(&self, than: &Commit) -> Result<Option<Wanted>, Refusal> {
+        let Some(tip) = self.main().tip(&than.url(), "main")? else {
+            return Ok(None);
+        };
+        let github = self.update.github;
+        let later = github.merged(&than.repo, &tip, Some(&than.rev));
+        let later = later.map_err(Refusal::of)?;
+        let later = later.into_iter().map(|landed| landed.commit).collect();
+        let newest = self.own(&than.repo, later)?.map(|rev| Commit {
+            repo: than.repo.clone(),
+            rev,
+        });
+        newest.map(|commit| self.wanted(commit)).transpose()
+    }
+
+    /// Builds the program of `next` and keeps it, or that of a newer one, which `next` is then. How the call ends where it
+    /// does not go on with `next`: GitHub's program is waited for after all, or the newer one is looked at from the start.
     pub(crate) fn builds_own(
         &self,
-        version: &Commit,
+        next: &mut Out,
         out: &mut dyn Write,
-    ) -> Result<bool, Halt> {
-        version.prove(self.update.github).at(Stage::Checks)?;
-        let history = self.history(version).at(Stage::Checks)?;
-        let proofs = self.proofs();
-        let folder = proofs.own(version).join(FOLDER);
+    ) -> Result<Option<End>, Halt> {
+        let mut wanted = self.wanted(next.commit.clone()).at(Stage::Checks)?;
         out.print(format_args!(
-            "GitHub has no program of {version}: this machine builds it\n"
+            "GitHub has no program of {}: this machine builds it\n",
+            next.version
         ))?;
-        let built = self.builds.build(version, &history, &folder);
+        let newer = |than: &Commit| self.passed_since(than);
+        let built = self.builds.build(&mut wanted, &newer);
+        let Wanted { commit, folder, .. } = wanted;
         if let Err(error) = fs::remove_dir_all(&folder).if_there() {
             tracing::warn!(folder = %folder.display(), %error, "co version: the files of a build stay");
         }
+        let is_newer = commit != next.commit;
+        if is_newer {
+            next.version = Version::of_main(&commit.rev);
+            next.commit = commit;
+            out.print(format_args!(
+                "{} took its place in the queue\n",
+                next.version
+            ))?;
+        }
         match built {
             Ok(built) => {
-                let kept = proofs.versions().keep_built(&version.rev, built);
+                let proofs = self.proofs();
+                let kept = proofs.versions().keep_built(&next.commit.rev, built);
                 kept.at(Stage::Fetch)?;
-                Ok(true)
+                Ok(is_newer.then_some(End::Answered))
             }
             Err(Unbuilt::Elsewhere(why)) => {
                 out.print(format_args!("{why}\n"))?;
-                Ok(false)
+                Ok(Some(End::Newest))
             }
             // The run's output in the queue holds all of it.
             Err(Unbuilt::Later(why)) => Err(Tail(&why.to_string())).at(Stage::Fetch),
