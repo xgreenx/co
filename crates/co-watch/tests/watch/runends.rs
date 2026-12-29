@@ -910,7 +910,7 @@ fn a_run_of_trials_tells_what_fell_for_each() {
     let trials = ["it stops", "it goes"].map(|name| Trial {
         name: name.to_owned(),
         tree: "a".repeat(40).parse().expect("a tree"),
-        tests: [name.replace(' ', "_")].into(),
+        tests: Some([name.replace(' ', "_")].into()),
     });
     let what = What {
         picked: PickedTests::trying(trials.into(), 9),

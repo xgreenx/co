@@ -3133,7 +3133,86 @@ fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect()
     );
 }
 
-/// Breaks: try a commit whose own tests are not known; read a trial of files that nobody committed, or against another commit; take one that does not apply for a
+/// Breaks: refuse a commit that has no list, or a test file that its list lacks; keep a trial there to the tests that are known;
+/// take a test that the command names; or run a whole crate for each trial.
+#[test]
+fn a_trial_that_no_list_tells_of_runs_every_test_of_the_named_files() {
+    let (company, case) = Case::scripted("away = \"away\"");
+    company
+        .at("away")
+        .script("#!/bin/sh\nexit 0\n")
+        .expect("a script");
+    let clone = case.path("clone");
+    let commit = clone.lays_the_engine();
+    clone.holds_origins("main", &commit);
+    let folder = case.path("trials");
+    fs::create_dir(&folder).expect("a folder");
+    fs::write(clone.join("src/lib.rs"), ENGINE.replace("    1", "    3"))
+        .expect("a file");
+    let patch = clone.run(&["diff"]) + "\n";
+    fs::write(folder.join("one is one.patch"), patch).expect("a file");
+    clone.run(&["checkout", "--quiet", "--", "src/lib.rs"]);
+    let named = folder.display().to_string();
+    let trials = |picks: &str| {
+        let words = ["add", "--trials", &named, "--", "cargo", "test"];
+        let words = words.into_iter().chain(picks.split_whitespace());
+        words.map(str::to_owned).collect::<Vec<String>>()
+    };
+    let words = trials("--workspace reads_one");
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    let said = case.refused("ada", &words);
+    assert!(
+        said.contains("`--trial` and `--trials` pick the tests themselves"),
+        "{said}"
+    );
+
+    for whole in ["--workspace", "-p engine"] {
+        let words = trials(whole);
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        let said = case.refused("ada", &words);
+        assert!(
+            said.contains("Name the test files that have to notice"),
+            "{said}"
+        );
+    }
+
+    let runs = Runs::home(&Home::at(case.home.path())).expect("the queue");
+    let store = StoreId::of(case.folder.root()).expect("a store");
+    let state = Home::at(case.home.path()).state_dir(&store);
+    let repo = "ada/engine".parse().expect("a repository");
+    let shelf = Shelf::of(&state, &repo);
+    for (id, file, why) in [
+        (1, "engine", "has a list of its tests"),
+        (2, "engine", "the commit has no list of its tests"),
+        (3, "later", "the list has no test in `later`"),
+    ] {
+        if id == 3 {
+            clone.run(&["reset", "--quiet", "--hard", &commit]);
+        }
+        let words = trials(&format!("--workspace --test {file}"));
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        let said = case.passes("ada", &words);
+        assert!(
+            said.contains("every test that it names, then 1 trial run")
+                && said.contains(why),
+            "{said}"
+        );
+        case.ended(id);
+        let picked = runs.one(id).expect("the run").entry.what.picked;
+        let picked = picked.expect("trials");
+        assert!(picked.is_every(), "{picked:?}");
+        if id == 1 {
+            let index = TWO_TESTS
+                .replace("COMMIT", &commit)
+                .replace(r#"[["src/mac.rs","it_wakes"]]"#, "[]");
+            let index = Index::read(index.as_bytes()).expect("an index");
+            shelf.keep(&index, None).expect("kept");
+            clone.run(&["commit", "--quiet", "--allow-empty", "-m", "more"]);
+        }
+    }
+}
+
+/// Breaks: try every test at a commit without a list; read a trial of files that nobody committed, or against another commit; take one that does not apply for a
 /// rule that nothing notices; start a run where no test reaches any; let a trial keep to the tests of another; or send
 /// them where a run of one trial goes, to this machine.
 #[test]
@@ -3184,7 +3263,8 @@ fn the_trials_of_a_folder_are_one_run_for_the_other_machine() {
     let of_one = folder.join("one is one.patch");
     clone.run(&["commit", "--quiet", "--allow-empty", "-m", "more"]);
     let said = case.refused("ada", &trials);
-    assert!(said.contains("has no list of its tests yet"), "{said}");
+    let why = "the commit has no list of its tests, so each trial runs every test";
+    assert!(said.contains(why), "{said}");
     clone.run(&["reset", "--quiet", "--hard", &commit]);
     fs::remove_file(of_one).expect("gone");
 
