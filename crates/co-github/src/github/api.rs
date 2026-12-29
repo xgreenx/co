@@ -479,24 +479,25 @@ impl Calls<'_> {
         self.ask(|app| Ok(self.api.answer(query, texts, app)?.data))
     }
 
-    /// What [`GitHub::known`](crate::GitHub::known) tells, by one query. One that GitHub refuses a part of is an error, and
-    /// so is a commit that the answer does not name: it would read as one that is not there.
+    /// What [`GitHub::known`](crate::GitHub::known) tells, [`MOST_KNOWN`] of them per query, and no query for none.
     pub(crate) fn known(
         &self,
         repo: &Repo,
         commits: &BTreeSet<Sha>,
     ) -> Result<BTreeSet<Sha>> {
-        if commits.is_empty() {
-            return Ok(BTreeSet::new());
+        let commits: Vec<&Sha> = commits.iter().collect();
+        let mut known = BTreeSet::new();
+        for batch in commits.chunks(MOST_KNOWN) {
+            known.extend(self.known_of(repo, batch)?);
         }
-        if commits.len() > MOST_KNOWN {
-            return Err(GitHubError::TooMany {
-                what: format!("the question which of them {repo} knows"),
-                most: MOST_KNOWN,
-            });
-        }
+        Ok(known)
+    }
+
+    /// Which commits of `batch` the repository knows, by one query. One that GitHub refuses a part of is an error, and so
+    /// is a commit that the answer does not name: it would read as one that is not there.
+    fn known_of(&self, repo: &Repo, batch: &[&Sha]) -> Result<BTreeSet<Sha>> {
         let name = |commit: &Sha| format!("c{commit}");
-        let fields: String = commits
+        let fields: String = batch
             .iter()
             .map(|commit| {
                 let oid = literal(commit.as_str());
@@ -522,7 +523,7 @@ impl Calls<'_> {
                 .ok_or_else(|| GitHubError::Unreadable { repo: repo.clone() })
         })?;
         let mut known = BTreeSet::new();
-        for commit in commits {
+        for &commit in batch {
             let held = told
                 .get(&name(commit))
                 .ok_or_else(|| failed(format!("the answer does not tell of {commit}")))?;
