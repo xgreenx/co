@@ -604,7 +604,7 @@ impl Program {
     }
 
     /// Its build in this process.
-    fn build(&self) -> Build<'_> {
+    pub(crate) fn build(&self) -> Build<'_> {
         Build {
             clone: self.clone.path(),
             folder: self.kept.path(),
@@ -1108,7 +1108,7 @@ impl CommandRunner for Another {
 
 /// The clippy of these tests, then `changes`, a command of the shell on `$facts`, each file of facts where it wrote its own.
 /// It looks nowhere else: beside it other compilers make folders and take them away.
-fn clippy_that(changes: &str, at: &Path) -> Outcome {
+pub(crate) fn clippy_that(changes: &str, at: &Path) -> Outcome {
     let clippy = crate::CLIPPY.display();
     // The system's shell hands no search path of libraries on.
     let script = format!(

@@ -508,6 +508,21 @@ impl Turn {
         }
     }
 
+    /// Keeps the `patch` of what the compiler offers to rewrite by itself, and ends the output with the way to take it.
+    fn offers(&self, patch: Option<String>) {
+        let id = self.entry.id;
+        let Some(patch) = patch else {
+            return;
+        };
+        let kept = self.runs.keep_mends(id, &patch).and_then(|mends| {
+            writeln!(io::stdout(), "{}", mends.offer(id))
+                .map_err(RunsError::io(&self.runs.log(id)))
+        });
+        if let Err(error) = kept {
+            tracing::warn!(id, %error, "co run: what the compiler offers to rewrite is not kept");
+        }
+    }
+
     /// Runs the command on another machine: once, or in as many jobs as its trials take.
     fn there(&self, sends: &Sends<'_>) -> End {
         let what = &self.entry.what;
@@ -553,8 +568,11 @@ impl Turn {
             &self.runs.waits(self.entry.id),
             &mut log,
         ) {
-            Ok(0) => return End::Passed,
-            Ok(code) => return End::Failed(Some(code)),
+            Ok((0, _)) => return End::Passed,
+            Ok((code, patch)) => {
+                self.offers(patch);
+                return End::Failed(Some(code));
+            }
             Err(why) => why,
         };
         let ends = match what.server {

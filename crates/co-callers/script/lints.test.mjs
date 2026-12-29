@@ -8,8 +8,8 @@ import test from 'node:test'
 const here = import.meta.dirname
 const typescript = path.join(process.env.CO_TYPESCRIPT ?? here, 'node_modules/typescript')
 
-/** What the script writes of a project of `files`, by their paths. */
-const told = (files, modules = [[], []]) => {
+/** What the script writes of a project of `files`, by their paths, `tests` among them. */
+const told = (files, modules = [[], []], tests = []) => {
   const folder = realpathSync(mkdtempSync(path.join(tmpdir(), 'lints-')))
   try {
     const project = path.join(folder, 'project')
@@ -19,15 +19,15 @@ const told = (files, modules = [[], []]) => {
       writeFileSync(at, text)
     }
     const facts = path.join(folder, 'facts.json')
-    execFileSync(process.execPath, [path.join(here, '../src/typescript.mjs'), typescript, project, facts], { input: JSON.stringify({ paths: Object.keys(files), modules }) })
+    execFileSync(process.execPath, [path.join(here, '../src/typescript.mjs'), typescript, project, facts], { input: JSON.stringify({ paths: Object.keys(files), tests, modules }) })
     return JSON.parse(readFileSync(facts, 'utf8'))
   } finally {
     rmSync(folder, { recursive: true })
   }
 }
 /** The finds of `lint`, a line each. */
-const finds = (lint, files, modules) =>
-  told(files, modules)
+const finds = (lint, files, modules, tests) =>
+  told(files, modules, tests)
     .finds.filter((one) => one.lint === lint)
     .map((one) => `${one.file}:${one.line} ${one.says}`)
 const branches = (text) => finds('branches-on-one-value', { 'a.ts': text })
@@ -60,8 +60,8 @@ test('three branches on one value are named in each form', () => {
 // Breaks: ask in a test, where a stand-in answers one name after the other.
 test('branches in a test are nobody\'s to mend', () => {
   const text = "declare const k: string\nif (k === 'a') void 1\nelse if (k === 'b') void 2\nelse if (k === 'c') void 3\n"
-  assert.equal(finds('branches-on-one-value', { 'src/a.ts': text }).length, 1)
-  assert.deepEqual(finds('branches-on-one-value', { 'src/a.test.ts': text, 'tests/a.ts': text }), [])
+  const files = { 'src/a.ts': text, 'src/a.test.ts': text }
+  assert.deepEqual(finds('branches-on-one-value', files, undefined, ['src/a.test.ts']), ['src/a.ts:2 3 branches on `k`'])
 })
 
 // Breaks: take branches on several values for one chain, a comparison with another name for one with a value, or branches

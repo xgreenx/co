@@ -16,7 +16,6 @@ use crate::{
         Item,
     },
     script,
-    testcode::TestCode,
 };
 use co_core::SolidityPath as _;
 use std::{
@@ -170,7 +169,7 @@ impl<'i> Graph<'i> {
         let hunks = self.change.files.get(file)?;
         let read = self.index.files.as_ref()?;
         if file.is_solidity() {
-            let lacks = !read.contains(file) && !TestCode::is_beside(file);
+            let lacks = !read.contains(file) && !self.index.test_files.hold(file);
             let changes = hunks.parts.iter().any(|hunk| hunk.changes_code(true));
             return (lacks && changes)
                 .then(|| format!("The contracts of `{file}` were not read."));
@@ -178,7 +177,7 @@ impl<'i> Graph<'i> {
         let outside = self.index.outside.as_ref()?;
         if !file.ends_with(".rs")
             || read.contains(file)
-            || TestCode::is_beside(file)
+            || self.index.test_files.hold(file)
             || !hunks.parts.iter().any(|hunk| hunk.changes_code(false))
         {
             return None;

@@ -196,6 +196,25 @@ fn a_test_whose_counts_are_lost_has_no_record() {
     assert_eq!(named, [&test("sells")]);
 }
 
+/// Such a file is one of a program that its test leaves behind as it starts. Breaks: fail the test for it, or give the test a
+/// record without what that program ran.
+#[test]
+fn a_test_with_a_file_of_counts_that_is_cut_off_has_no_record() {
+    let shop = Shop::built();
+    let begins = format!(
+        "cd {}/*/ && ../../shop && for whole in *; do head -c 100 $whole > 1-1_0.profraw; break; done",
+        shop.folder.0.display()
+    );
+    let ended = shop
+        .folder
+        .run(&test("begins"), &["sh".into(), "-c".into(), begins.into()]);
+    assert!(ended.unwrap().success());
+    shop.folder.run(&test("sells"), &[shop.program()]).unwrap();
+    let record = shop.record(&["begins", "sells"]).unwrap();
+    let named: Vec<&Test> = record.tests.keys().collect();
+    assert_eq!(named, [&test("sells")]);
+}
+
 #[test]
 fn a_test_that_fails_ends_as_its_program_does() {
     let shop = Shop::built();

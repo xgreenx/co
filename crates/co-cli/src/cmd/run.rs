@@ -35,7 +35,10 @@ use clap::{
     Args,
     Subcommand,
 };
-use co_callers::TESTED_CLIPPY;
+use co_callers::{
+    NoList,
+    TESTED_CLIPPY,
+};
 use co_command::names::{
     Going,
     Names,
@@ -47,6 +50,7 @@ use co_core::{
     MANAGER,
     Pid,
     Refusal,
+    Refuses,
     Repo,
     RoleKey,
     RunRef,
@@ -142,6 +146,7 @@ use jiff::{
     SignedDuration,
     Timestamp,
 };
+use thiserror::Error;
 
 use self::affected::{
     Asks,
@@ -201,6 +206,9 @@ pub enum RunCommand {
     List(ListArgs),
     /// Take a run out: your own, or anybody's as the manager or a team lead.
     Out(OutArgs),
+    /// Put the rewrites that the compiler of your failed run calls safe into the files of its clone as they stand now. It
+    /// commits nothing and names each file that changed too much since.
+    Mend(MendArgs),
     /// Let nothing start for a time, or until the hold is taken out (manager, team lead).
     Hold(HoldArgs),
     /// Start a GitHub workflow run once more after it ended (manager), by the login that merges: never for a fork, a
@@ -257,7 +265,8 @@ pub struct AddArgs {
     commit: Option<Sha>,
     /// A folder with a patch for each rule of the commit that is checked out, `<what the rule does>.patch`, which takes it
     /// out: one run tests the commit as it is, then without each rule, and answers with a table of which test fell. It
-    /// runs what each patch can affect, on the other machine alone.
+    /// runs what each patch can affect, on the other machine alone; where no list tells that, as for a commit without a pull
+    /// request, every test of the files that `--test` names.
     #[arg(long, value_name = "FOLDER", conflicts_with_all = ["all", "trial", "mac", "public"])]
     trials: Option<PathBuf>,
     /// The command, after `--`: its program and words, read by no shell.
@@ -295,6 +304,13 @@ pub struct OutArgs {
     /// Why, in one line.
     #[arg(long)]
     because: String,
+}
+
+/// `co run mend`.
+#[derive(Debug, Args)]
+pub struct MendArgs {
+    /// The run's number.
+    id: u64,
 }
 
 /// `co run hold`.
@@ -923,6 +939,20 @@ impl fmt::Display for Told {
     }
 }
 
+/// Which tests a change affects is not known, so none ran: why, in one clause.
+#[derive(Debug, Error)]
+#[error(
+    "no test ran: {0}.\n{next}, or name the test: `cargo test --workspace --test <file> <name>`. `--all \"<why>\"` runs every \
+     test",
+    next = match .0.lacks {
+        Some(_) => "Mend that and push",
+        None => "Push the commit, which gets its list then",
+    }
+)]
+struct Untold(NoList);
+
+impl Refuses for Untold {}
+
 /// What became of a command given to the queue.
 enum Added {
     /// It waits in the queue by this number; where and how, in words.
@@ -931,12 +961,15 @@ enum Added {
     Answered(Answer),
     /// Its change affects no test, so there is nothing to run; in words.
     Nothing(String),
+    /// Which tests its change affects is not known, so none runs.
+    Untold(Untold),
 }
 
 impl fmt::Display for Added {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Added::Queued(_, said) | Added::Nothing(said) => f.write_str(said),
+            Added::Untold(untold) => writeln!(f, "{untold}"),
             Added::Answered(answer) => {
                 writeln!(
                     f,
@@ -1109,6 +1142,9 @@ impl AddArgs {
             Choice::All(said) => (None, said),
             Choice::Some(picked, said) => (Some(picked), said),
             Choice::Nothing(said) => return Ok((files.repo, Added::Nothing(said))),
+            Choice::Unlisted(no_list) => {
+                return Ok((files.repo, Added::Untold(Untold(no_list))));
+            }
         };
         let store = queue.company.reader()?;
         let owner = match &self.push {
@@ -1477,6 +1513,46 @@ impl OutArgs {
     }
 }
 
+impl MendArgs {
+    fn run(self, queue: &Queue<'_, '_>) -> Result<String, Refusal> {
+        let caller = queue.company.caller(queue.company.reader()?)?;
+        let id = self.id;
+        let what = queue.runs.one(id)?.entry.what;
+        if what.owner != caller {
+            return Err(Refusal::new(format!(
+                "run {id} is {}'s, and so are the files it would change",
+                what.owner
+            )));
+        }
+        let mends = queue.runs.mends(id)?.ok_or_else(|| {
+            Refusal::new(format!(
+                "the compiler of run {id} offers no rewrite that it calls safe"
+            ))
+        })?;
+        let mended = mends.apply(&what.clone, &System::default())?;
+        let mut said = String::new();
+        if !mended.files.is_empty() {
+            said.push_str(&format!(
+                "rewritten, not committed: {}; look at it with `git diff`\n",
+                mended.files.join(", ")
+            ));
+        }
+        if !mended.held.is_empty() {
+            said.push_str(&format!(
+                "nothing to do, they hold it already: {}\n",
+                mended.held.join(", ")
+            ));
+        }
+        if !mended.left.is_empty() {
+            said.push_str(&format!(
+                "not rewritten where they changed since: {}; run Clippy again for what is left\n",
+                mended.left.join(", ")
+            ));
+        }
+        Ok(said)
+    }
+}
+
 /// What goes on at GitHub of a run that was taken out: its own end is none for the tests there.
 struct AtGitHub {
     repo: Repo,
@@ -1653,9 +1729,13 @@ impl CliCommand for RunCommand {
     ) -> Result<ExitCode, Refusal> {
         let queue = || Queue::of(&ctx.company);
         let said = match self {
-            RunCommand::Add(args) => args.run(&queue()?)?.to_string(),
+            RunCommand::Add(args) => match args.run(&queue()?)? {
+                Added::Untold(untold) => return Err(Refusal::of(untold)),
+                added => added.to_string(),
+            },
             RunCommand::List(args) => args.run(&queue()?)?,
             RunCommand::Out(args) => args.run(&queue()?)?,
+            RunCommand::Mend(args) => args.run(&queue()?)?,
             RunCommand::Hold(args) => args.run(&queue()?)?,
             RunCommand::Again(args) => args.run(ctx.company.daemon()?, OnRun::Again)?,
             RunCommand::Stop(args) => args.run(ctx.company.daemon()?, OnRun::Stop)?,

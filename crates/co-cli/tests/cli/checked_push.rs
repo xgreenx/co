@@ -38,6 +38,8 @@ use nix::{
 
 use crate::run::{
     Case,
+    ENGINE,
+    Engine as _,
     TWO_TESTS,
 };
 
@@ -277,6 +279,48 @@ fn a_red_check_starts_no_later_one_and_pushes_nothing() {
     assert!(listed.starts_with(refused), "{listed}");
     let all = pushes.case.passes("ada", &["list", "--all"]);
     assert!(all.lines().any(|line| line.starts_with(refused)), "{all}");
+}
+
+/// Breaks: leave the command out of the words of a push that did not go; let another member change the owner's files, or
+/// commit for the owner; or take a run without a patch for one.
+#[test]
+fn a_push_names_the_command_that_makes_the_safe_rewrites() {
+    let pushes = Pushes::new();
+    let clone = pushes.clone();
+    pushes.checks("case \"$*\" in *clippy*) exit 101;; esac");
+    let patch = "diff --git a/lamp b/lamp\n--- a/lamp\n+++ b/lamp\n@@ -1 +1 @@\n-lamp\n\\ No newline at end of file\n+bulb\n";
+    let head = clone.head();
+    let kept = pushes.runs().log(2).with_extension("patch");
+    fs::create_dir_all(kept.parent().expect("a folder")).expect("the queue's folder");
+    fs::write(&kept, patch).expect("a patch");
+    pushes.waits(&["push", "origin", "lights"]);
+
+    let tells = pushes.tells(1);
+    assert!(
+        tells.contains("  - `co run mend 2` makes the rewrites that the compiler calls safe for what this run compiled, in lamp;"),
+        "{tells}"
+    );
+    let others = pushes.case.refused("grace", &["mend", "2"]);
+    assert!(others.contains("run 2 is ada's"), "{others}");
+    let holds = || fs::read_to_string(clone.join("lamp")).expect("a file");
+    assert_eq!(holds(), "lamp");
+    let said = pushes.case.passes("ada", &["mend", "2"]);
+    assert!(
+        said.starts_with("rewritten, not committed: lamp;"),
+        "{said}"
+    );
+    assert_eq!(holds(), "bulb\n");
+    assert_eq!(clone.head(), head);
+    let again = pushes.case.passes("ada", &["mend", "2"]);
+    assert_eq!(again, "nothing to do, they hold it already: lamp\n");
+    fs::write(clone.join("lamp"), "candle").expect("a file");
+    let changed = pushes.case.passes("ada", &["mend", "2"]);
+    assert_eq!(
+        changed,
+        "not rewritten where they changed since: lamp; run Clippy again for what is left\n"
+    );
+    let none = pushes.case.refused("ada", &["mend", "3"]);
+    assert!(none.contains("offers no rewrite"), "{none}");
 }
 
 /// Breaks: check the older commit to its end; leave one of its checks in the queue; or check the same commit twice.
@@ -917,6 +961,32 @@ fn a_push_with_a_sign_in_among_its_words_is_written_nowhere() {
     let follows = pushes.git(&["config", "--get-regexp", "^branch\\."]);
     assert_eq!(follows.stdout, b"");
     assert_eq!(pushes.tip(LIGHTS), "");
+}
+
+/// Breaks: run any test of a push where nothing tells which it affects; or count it as one whose tests passed.
+#[test]
+fn a_push_whose_tests_nothing_tells_runs_none_and_says_so() {
+    let pushes = Pushes::new();
+    let clone = pushes.clone();
+    let main = clone.lays_the_engine();
+    clone.holds_origins("main", &main);
+    pushes.case.keeps(&TWO_TESTS.replace("COMMIT", &main));
+    let library = format!("#![no_std]\n{ENGINE}");
+    fs::write(clone.join("src/lib.rs"), library).expect("a file");
+    clone.commit_paths(&["src/lib.rs"], "without std");
+    pushes.waits(&["push", "origin", "lights"]);
+    let tells = pushes.tells(1);
+    assert!(
+        tells.starts_with("**Pushed: ")
+            && tells.contains("unchecked, since no test ran: "),
+        "{tells}"
+    );
+    assert_eq!(
+        pushes.checked(),
+        ["cargo clippy --locked", "cargo test layers"]
+    );
+    let told = pushes.told().expect("words of its checks");
+    assert!(told.contains("no test ran: "), "{told}");
 }
 
 impl Pushes {

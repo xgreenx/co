@@ -3,15 +3,12 @@
 mod asks;
 mod copies;
 mod free;
+mod kept;
 mod packages;
 mod places;
 mod stored;
 mod uncalled;
 
-pub use self::asks::{
-    IN_LOOP,
-    NOT_KNOWN,
-};
 use self::{
     asks::Asks,
     copies::Copied,
@@ -19,8 +16,24 @@ use self::{
     stored::Changes as _,
     uncalled::Uncalled,
 };
+pub use self::{
+    asks::{
+        IN_LOOP,
+        NOT_KNOWN,
+    },
+    stored::{
+        SHOWN,
+        STORED,
+    },
+};
 pub(crate) use self::{
     free::TypeRow,
+    kept::{
+        Kept,
+        MARKS,
+        MOST_OLDER,
+        TEXTS,
+    },
     packages::{
         Lock,
         Module,
@@ -43,7 +56,6 @@ use crate::{
         Item,
     },
     rules::Rules,
-    testcode::TestCode,
 };
 use co_facts::{
     Find,
@@ -67,6 +79,9 @@ pub(crate) struct Lints {
     finds: Vec<Find>,
     /// The types that serde writes and reads.
     stored: Vec<Stored>,
+    /// What becomes of what they write; none in an index that an older version made.
+    #[serde(default)]
+    pub(crate) kept: Option<Kept>,
     /// The blocks that stand somewhere else too.
     copies: Vec<Copied>,
     /// What nothing outside tests names.
@@ -107,7 +122,8 @@ impl Index {
 
 impl Lints {
     /// Those of a repository's `compiled` crates, whose joined `items` tell who calls each and stand in the packages of a
-    /// program where `served` says so. What code that was not read names is `named`, and `rules` are the project's own words.
+    /// program where `served` says so. What code that was not read names is `named`, and `rules` are the project's
+    /// settings.
     pub(crate) fn of(
         compiled: &Compiled,
         known: &Crates<'_>,
@@ -118,7 +134,10 @@ impl Lints {
         let all = || compiled.facts.values().flatten();
         let handed: HashSet<(&str, u32)> = all()
             .flat_map(|facts| &facts.items)
-            .filter(|item| item.handed)
+            .filter(|item| {
+                let needs = item.needs.as_ref();
+                item.handed || needs.is_some_and(|needs| rules.tests.hold(needs))
+            })
             .map(|item| (item.file.as_str(), item.line))
             .collect();
         let with_scripts = || all().chain(&compiled.scripts);
@@ -148,9 +167,11 @@ impl Lints {
                 find.key = format!("{} {times}", find.key);
             }
         }
-        let stored = with_scripts().flat_map(|facts| &facts.stored);
-        let stored: BTreeSet<&Stored> =
-            stored.filter(|of| !TestCode::is_beside(&of.file)).collect();
+        let stored: BTreeSet<&Stored> = compiled
+            .products()
+            .chain(&compiled.scripts)
+            .flat_map(|facts| &facts.stored)
+            .collect();
         let runs: BTreeSet<_> = with_scripts().flat_map(|facts| &facts.runs).collect();
         Lints {
             finds,
@@ -209,6 +230,7 @@ impl Lints {
     pub(crate) fn join(&mut self, more: Lints) {
         self.finds.extend(more.finds);
         self.stored.extend(more.stored);
+        self.kept = self.kept.take().or(more.kept);
         self.copies.extend(more.copies);
         self.uncalled.extend(more.uncalled);
         self.scripts = self.scripts.take().or(more.scripts);
@@ -221,7 +243,11 @@ impl Lints {
     /// What a change to the files `touched` brings, where the lints found `before` without it.
     fn since(&self, before: &Lints, touched: &BTreeSet<&str>) -> Vec<Find> {
         let mut new: Vec<Find> = self.new_places(before);
-        new.extend(Stored::changed(&before.stored, &self.stored));
+        let none = Kept::default();
+        new.extend(Stored::changed(
+            (&before.stored, before.kept.as_ref().unwrap_or(&none)),
+            (&self.stored, self.kept.as_ref().unwrap_or(&none)),
+        ));
         new.extend(Copied::added(&before.copies, &self.copies));
         new.retain(|find| touched.contains(find.file.as_str()));
         for (after, before) in [
