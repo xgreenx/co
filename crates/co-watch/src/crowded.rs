@@ -636,7 +636,7 @@ impl<'l> Look<'l> {
 
     /// The draft that `change`, which is `pieces`, goes into: the one that shares the most files with it, else any one, the same
     /// for `key` at each ask. One that `waits` in line for its place comes after the others, since a push takes it out of the
-    /// line. None where no draft takes it in.
+    /// line. One that says why it stands alone comes last of all, whatever it shares. None where no draft takes it in.
     fn any_draft(
         &self,
         (change, pieces): (&Change<'_>, &[Piece]),
@@ -647,7 +647,13 @@ impl<'l> Look<'l> {
         let takes = takes.filter(|one| self.fits(one, pieces).is_ok());
         let into = takes.max_by_key(|one| {
             let lot = Sha256::digest(format!("{key} {}", one.pr));
-            (change.shares(one).len(), !waits(one), lot)
+            let stands_with_others = !one.change().alone();
+            (
+                stands_with_others,
+                change.shares(one).len(),
+                !waits(one),
+                lot,
+            )
         })?;
         Some(self.joined(change, into))
     }
