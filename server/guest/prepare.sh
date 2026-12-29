@@ -2,8 +2,8 @@
 # Makes a fresh Ubuntu into the machine of one repository: the tools, a checkout of its main at /home/dev/checkout, built.
 # Runs once, as root. $1: <owner>/<name>. repositories/<owner>/<name>.sh runs as `dev` with the functions of tools.sh; the variables in the .env beside it
 # hold for it and for each job; root installs the packages of Ubuntu that it writes into ~/packages; <name>.root.sh, where
-# there is one, runs then as root; <name>.job.sh as `dev` in each
-# job, after its files came in, with the job's command as its words.
+# there is one, runs then as root; <name>.build.sh, where there is one, builds the checkout, here and in next.sh;
+# <name>.job.sh as `dev` in each job, after its files came in, with the job's command as its words.
 # With a commit as $2 it is the machine of a repository without files of its own: any.sh prepares it at that commit, and
 # nothing of the repository runs while there is a network.
 set -euo pipefail
@@ -35,6 +35,9 @@ END
 
 install -m 0644 "$own.sh" /home/dev/prepare.sh
 install -m 0644 tools.sh /home/dev/tools.sh
+# What builds main is root's: no code of main puts another file in its place.
+install -m 0644 tools.sh /usr/local/lib/build-tools.sh
+[ ! -e "$own.build.sh" ] || install -m 0644 "$own.build.sh" /usr/local/lib/build-checkout.sh
 as_dev() { env -i $(cat /etc/build-environment) setpriv --reuid=dev --regid=dev --init-groups --no-new-privs "$@"; }
 cd /home/dev
 as_dev git config --global user.name Build
@@ -48,7 +51,7 @@ else
   as_dev env GIT_TERMINAL_PROMPT=0 git -c credential.helper= fetch -q --depth 1 --no-recurse-submodules "https://github.com/$1" "$2"
   as_dev git -c core.hooksPath=/dev/null checkout -q --detach FETCH_HEAD
 fi
-as_dev bash -euo pipefail -c '. ../tools.sh; . ../prepare.sh'
+as_dev bash -euo pipefail -c '. ../tools.sh; . ../prepare.sh; [ ! -e /usr/local/lib/build-checkout.sh ] || . /usr/local/lib/build-checkout.sh'
 # Names alone, each from Ubuntu's own archive: no option, no path, and none that ends in the sign for "remove".
 [ ! -e ../packages ] || grep -xE '[a-z0-9]([a-z0-9+.-]*[a-z0-9+])?' ../packages |
   xargs apt-get install -yq --no-install-recommends --no-remove
@@ -62,6 +65,7 @@ echo 'CARGO_NET_OFFLINE=true' >> /etc/build-environment
 cd /root/build
 install -m 0644 runner.py /usr/local/lib/build-runner.py
 install -m 0644 locks.py /usr/local/lib/build-locks.py
+install -m 0644 next.sh /usr/local/lib/build-next.sh
 install -m 0644 build-runner.service /etc/systemd/system/
 systemctl enable -q build-runner.service
 # Nothing of its own starts in a job's machine or waits for a network there.

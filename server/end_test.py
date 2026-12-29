@@ -5,6 +5,7 @@ python3 -I server/end_test.py
 import importlib.util
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -16,6 +17,7 @@ from unittest import mock
 
 HOST = Path(__file__).resolve().parent / "host"
 sys.path.insert(0, str(HOST))
+import base  # noqa: E402
 import door  # noqa: E402
 import stranger  # noqa: E402
 
@@ -320,6 +322,166 @@ class RowOfCalls(unittest.TestCase):
         first.stdin.close()
         third = self.call()
         self.assertEqual(third.stdout.readline(), b"in\n")
+
+
+class Images(unittest.TestCase):
+    """Which image a repository gets, and from what it is made. A stand-in makes them."""
+
+    def setUp(self):
+        place = tempfile.TemporaryDirectory()
+        self.addCleanup(place.cleanup)
+        self.store = Path(place.name)
+        recipes = self.store / "guest/repositories/ada"
+        for folder in (recipes, self.store / "images"):
+            folder.mkdir(parents=True)
+        self.builds = recipes / "engine.build.sh"
+        self.builds.touch()
+        self.main, self.files, self.day, self.fails, self.made = "a", "files", "monday", [], []
+        self.tried = []
+        seconds = iter(range(100, 200))
+        for name, value in {
+            "STORE": self.store, "HERE": self.store / "host", "prepared": self.prepared,
+            "state": lambda repository: (self.main * 40, self.files, self.day),
+        }.items():
+            patch = mock.patch.object(base, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        clock = mock.patch.object(base.time, "time", lambda: next(seconds))
+        clock.start()
+        self.addCleanup(clock.stop)
+
+    def prepared(self, command, made, size, hear, tries, says, start=None):
+        way = "step" if start else "full"
+        self.tried.append(way)
+        if way in self.fails:
+            made.write_text("a part")
+            raise base.Unmade(f"the {way} one ended with 1")
+        made.write_text(f"{start.read_text()}+{self.main}" if start else self.main)
+        self.made.append(way)
+        return re.match(says, f"{self.main * 40} now".encode())
+
+    def look_at_nothing_new(self):
+        """A look at the same `main` tries nothing again."""
+        before = len(self.tried)
+        with mock.patch("builtins.print"):
+            base.main("ada/engine")
+        self.assertEqual(len(self.tried), before)
+
+    def look(self, main=None) -> str:
+        """What the image holds that a job gets after a look at `main`: that of the full making, then that of a step."""
+        self.main = main or self.main
+        with mock.patch("builtins.print"):
+            base.main("ada/engine")
+        image = (self.store / "images/ada/engine.qcow2").resolve()
+        self.assertEqual(image.with_suffix(".commit").read_text(), self.main * 40 + "\n")
+        return image.read_text()
+
+    def test_each_step_starts_from_the_full_image(self):
+        """Breaks: start a step from the one before it; take the full image away among the old ones; make anything where
+        `main` stands still; or keep every image."""
+        self.assertEqual([self.look(main) for main in "aabbcde"], ["a", "a", "a+b", "a+b", "a+c", "a+d", "a+e"])
+        self.assertEqual(self.made, ["full", *["step"] * 4])
+        held = sorted(path.read_text() for path in (self.store / "images/ada").glob("engine.*.qcow2"))
+        self.assertEqual(held, ["a", "a+d", "a+e"])
+
+    def test_a_new_recipe_or_a_repository_without_builds_gets_a_full_image(self):
+        """Breaks: make a step over the image of another day or of other files; or one that builds nothing."""
+        self.look()
+        self.day = "tuesday"
+        self.assertEqual(self.look(), "a")
+        self.assertEqual(self.made, ["full", "full"])
+        self.files = "otherfiles"
+        self.assertEqual(self.look("b"), "b")
+        self.builds.unlink()
+        self.assertEqual(self.look("c"), "c")
+
+    def test_a_step_that_fails_is_made_in_full_at_once(self):
+        """Breaks: leave the image behind `main`; or start the next step from an older one."""
+        self.look()
+        self.fails = ["step"]
+        self.assertEqual(self.look("b"), "b")
+        self.fails = []
+        self.assertEqual(self.look("c"), "b+c")
+
+    def test_a_day_whose_full_making_fails_goes_on_by_steps(self):
+        """Breaks: stop at the older image for the day; or try in full again at each new `main`."""
+        self.look()
+        self.day, self.fails = "tuesday", ["full"]
+        self.assertEqual([self.look(main) for main in "bbc"], ["a+b", "a+b", "a+c"])
+        self.assertEqual(self.tried, ["full", "full", "step", "step"])
+        self.fails = ["step"]
+        self.assertEqual(self.look("d"), "d")
+
+    def test_no_step_starts_from_an_image_of_other_files(self):
+        """Break: hold the files that were tried last for those of the image, though its making failed."""
+        self.look()
+        self.files, self.fails = "otherfiles", ["full"]
+        with self.assertRaises(SystemExit):
+            self.look("b")
+        self.assertEqual((self.store / "images/ada/engine.qcow2").read_text(), "a")
+        self.look_at_nothing_new()
+        self.fails = []
+        self.assertEqual(self.look("c"), "c")
+
+    def test_a_step_waits_for_no_full_making_of_another_repository(self):
+        """Break: take the turn for a step too."""
+        self.look()
+        with mock.patch.object(base.fcntl, "flock", side_effect=AssertionError("it waits")):
+            self.assertEqual(self.look("b"), "a+b")
+
+
+class NextMain(unittest.TestCase):
+    """guest/next.sh, over a checkout of an older `main`."""
+
+    def test_it_builds_over_the_files_that_main_left_alone(self):
+        """Breaks: write a file anew that is the same, for which cargo builds what holds it; leave cargo without a network,
+        so that a new package fails; build before the files are there; give up where the network is not up at the first
+        try; or leave out a submodule."""
+        with tempfile.TemporaryDirectory() as place:
+            origin, checkout, part = Path(place) / "origin", Path(place) / "checkout", Path(place) / "part"
+            origin.mkdir()
+            part.mkdir()
+
+            def git(*words, at=origin):
+                own = ["git", "-c", "user.name=a", "-c", "user.email=a@example.com", "-c", "core.hooksPath=/dev/null"]
+                own += ["-c", "protocol.file.allow=always"]
+                subprocess.run([*own, *words], cwd=at, check=True, stdout=subprocess.DEVNULL)
+
+            git("init", "-q", at=part)
+            (part / "file").write_text("part")
+            git("add", "file", at=part)
+            git("commit", "-q", "-m", "part", at=part)
+            git("init", "-q", "-b", "main")
+            for name in ("same", "changed"):
+                (origin / name).write_text("one")
+            git("add", "-A")
+            git("commit", "-q", "-m", "one")
+            subprocess.run(["git", "clone", "-q", str(origin), str(checkout)], check=True)
+            for name in ("same", "changed"):
+                os.utime(checkout / name, (1, 1))
+            (origin / "changed").write_text("two")
+            git("submodule", "--quiet", "add", str(part), "part")
+            git("commit", "-q", "-a", "-m", "two")
+            own = Path(place) / "lib"
+            own.mkdir()
+            (own / "build-next.sh").write_bytes((HOST.parent / "guest" / "next.sh").read_bytes())
+            (own / "build-tools.sh").write_text("tool() { cat changed; }\n")
+            (own / "build-checkout.sh").write_text('echo "$(tool) $(cat part/file) $CARGO_NET_OFFLINE" > ../built\n')
+            # The first fetch finds no network, and the wait after it takes no time.
+            (own / "stand-ins").write_text(
+                f'git() {{ [ "$1" != fetch ] || ! mkdir "{place}/asked" 2>/dev/null || return 1; command git "$@"; }}\n'
+                "sleep() { :; }\n"
+            )
+            subprocess.run(
+                ["bash", str(own / "build-next.sh")], cwd=checkout, check=True,
+                env={
+                    **os.environ, "CARGO_NET_OFFLINE": "true", "GIT_ALLOW_PROTOCOL": "file",
+                    "BASH_ENV": str(own / "stand-ins"),
+                },
+            )
+            self.assertEqual((Path(place) / "built").read_text(), "two part false\n")
+            self.assertEqual((checkout / "same").stat().st_mtime, 1)
+            self.assertNotEqual((checkout / "changed").stat().st_mtime, 1)
 
 
 class Checkout(unittest.TestCase):

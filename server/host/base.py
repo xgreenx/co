@@ -1,7 +1,12 @@
-"""Makes the image of one repository anew: Ubuntu's own cloud image, prepared by guest/prepare.sh and tried once.
+"""Makes the image of one repository anew, in one of two ways, and tries it once.
 
-usage: base.py <owner>/<name>. Does nothing where an image stands and this was tried today with `main` as
-it is now: one that fails waits for a new commit, new files or the next day, and keeps no other image waiting. A repository
+In full: Ubuntu's own cloud image, prepared by guest/prepare.sh. By a step: the last full image, whose checkout guest/next.sh
+brings to `main` and builds. Steps are for a repository with a <name>.build.sh, over an image made with the files of guest/ as
+they are now, and each starts from the full one, so nothing gathers from step to step. The first image of a day is made in
+full; where that fails, steps go on from the older one. Where a step fails, the image is made in full.
+
+usage: base.py <owner>/<name>. Does nothing where the image that stands holds `main` as it is now, or where all was tried
+today with it: one that fails waits for a new commit, new files or the next day, and keeps no other image waiting. A repository
 without an image is tried at each look. The new image takes the old one's place only after a job's machine started from it.
 """
 import fcntl
@@ -73,7 +78,7 @@ def guest_files() -> list[bytes]:
     return [whole.getvalue()]
 
 
-def state(repository: str) -> str:
+def state(repository: str) -> tuple[str, str, str]:
     """What an image is made of: `main`'s commit, its files of guest/, and the day, for Ubuntu's own updates."""
     main = subprocess.run(
         ["git", "ls-remote", "--exit-code", f"https://github.com/{repository}", "refs/heads/main"],
@@ -83,20 +88,26 @@ def state(repository: str) -> str:
     guest = HERE.parent / "guest"
     for path in sorted([*guest.glob("*.*"), *guest.glob(f"repositories/{repository}.*")]):
         files.update(f"{path} ".encode() + hashlib.sha256(path.read_bytes()).digest())
-    return f"{main} {files.hexdigest()} {time.strftime('%F', time.gmtime())}"
+    return main, files.hexdigest(), time.strftime("%F", time.gmtime())
 
 
 class Unmade(Exception):
     """Why there is no new image."""
 
 
-def prepared(command: list[str], made: Path, size: Size, hear, tries: list[str], says: bytes) -> re.Match:
-    """Makes the image `made` from Ubuntu's by `command`, with a network. Then starts a job's machine from it, without one:
-    `tries` has to print a line that begins as the pattern `says`, which is given back."""
+def prepared(
+    command: list[str], made: Path, size: Size, hear, tries: list[str], says: bytes, start: Path | None = None,
+) -> re.Match:
+    """Makes the image `made` by `command`, with a network: from Ubuntu's as root, or from the standing image `start` as
+    `dev`. Then starts a job's machine from it, without one: `tries` has to print a line that begins as the pattern
+    `says`, which is given back."""
     with folder() as place:
         place = Path(place)
-        first = ["-drive", f"file={seed(place)},if=virtio,format=raw,readonly=on"]
-        code = Machine(place, size, NETWORK + first).run(ubuntu(place), command, guest_files(), hear, shut_down=True)
+        if start:
+            code = Machine(place, size, NETWORK).run(start, command, [], hear, shut_down=True)
+        else:
+            first = ["-drive", f"file={seed(place)},if=virtio,format=raw,readonly=on"]
+            code = Machine(place, size, NETWORK + first).run(ubuntu(place), command, guest_files(), hear, shut_down=True)
         print(used())
         if code != 0:
             raise Unmade(f"the preparation ended with {code}")
@@ -116,36 +127,72 @@ def prepared(command: list[str], made: Path, size: Size, hear, tries: list[str],
     return line
 
 
+def lay(link: Path, image: Path):
+    """`link` names `image` from here on, and at each moment before it one that stands."""
+    new = link.with_name(f"{link.name}.new")
+    new.symlink_to(image.name)
+    new.replace(link)
+
+
+def said(file: Path) -> list[str]:
+    """The words of a file; none where it is not there."""
+    return file.read_text().split() if file.exists() else []
+
+
 def main(repository: str):
     link = STORE / "images" / f"{repository}.qcow2"
     link.parent.mkdir(exist_ok=True)
-    # One image at a time: its machine takes as much memory as a job's.
-    turn = (STORE / "images" / "turn").open("w")
-    fcntl.flock(turn, fcntl.LOCK_EX)
-    now, known = state(repository), link.with_suffix(".state")
-    if link.exists() and known.exists() and known.read_text() == now:
+    main, files, day = state(repository)
+    # The last image that was made in full, with the files and the day it was made of beside it; and what was tried last.
+    full, tried = link.with_suffix(".full"), link.with_suffix(".state")
+    whole = full.resolve()
+    made_of, failed = said(whole.with_suffix(".recipe")), said(tried)
+    is_new = made_of == [files, day] or failed[1:] == [files, day]
+    held = said(link.resolve().with_suffix(".commit")) if link.exists() else []
+    if is_new and (held == [main] or link.exists() and failed == [main, files, day]):
         return
     made = link.with_name(f"{link.stem}.{int(time.time())}.qcow2")
-    try:
-        # The commit of main that lies in it.
-        commit = prepared(
-            ["bash", "/root/build/prepare.sh", repository], made, BASE, say, ["git", "log", "-1", "--format=%H %cI"],
-            rb"([0-9a-f]{40}) ",
-        )
-    except Unmade as why:
-        made.unlink(missing_ok=True)
-        known.write_text(now)
-        sys.exit(f"{repository}: {why}; the image before it stays")
-    # job.py tells it to a caller that sends a difference against it.
-    made.with_suffix(".commit").write_text(commit[1].decode() + "\n")
-    new = link.with_suffix(".new")
-    new.symlink_to(made.name)
-    new.replace(link)
-    known.write_text(now)
-    # A job may have opened the one before; older ones go.
-    for old in sorted(link.parent.glob(f"{link.stem}.*.qcow2"))[:-2]:
-        old.unlink()
-        old.with_suffix(".commit").unlink(missing_ok=True)
+
+    def make(command: list[str], start: Path | None = None) -> bool:
+        """Makes it, with the commit of main that lies in it beside it: job.py tells that to a caller that sends a
+        difference against it."""
+        try:
+            line = prepared(
+                command, made, BASE, say, ["git", "log", "-1", "--format=%H %cI"], rb"([0-9a-f]{40}) ", start=start,
+            )
+        except Unmade as why:
+            made.unlink(missing_ok=True)
+            print(f"{repository}: no {'step' if start else 'full image'}: {why}", flush=True)
+            return False
+        made.with_suffix(".commit").write_text(line[1].decode() + "\n")
+        return True
+
+    def step() -> bool:
+        return make(["bash", "/usr/local/lib/build-next.sh"], whole)
+
+    def in_full() -> bool:
+        # One at a time: it takes long, and as much memory as a job. A step waits for none.
+        with (STORE / "images" / "turn").open("w") as turn:
+            fcntl.flock(turn, fcntl.LOCK_EX)
+            if not make(["bash", "/root/build/prepare.sh", repository]):
+                tried.write_text(f"{main} {files} {day}")
+                return False
+        made.with_suffix(".recipe").write_text(f"{files} {day}")
+        lay(full, made)
+        return True
+
+    builds = HERE.parent / "guest" / "repositories" / f"{repository}.build.sh"
+    may_step = builds.exists() and made_of[:1] == [files]
+    ways = [step, in_full] if may_step and is_new else [in_full, step] if may_step else [in_full]
+    if not any(way() for way in ways):
+        sys.exit(f"{repository}: the image before it stays")
+    lay(link, made)
+    # A job may have opened the one before, and each step starts from the full one; older ones go.
+    stays = full.resolve()
+    others = [image for image in sorted(link.parent.glob(f"{link.stem}.*.qcow2")) if image.resolve() != stays]
+    for old in others[:-2]:
+        for file in (old, old.with_suffix(".commit"), old.with_suffix(".recipe")):
+            file.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":
