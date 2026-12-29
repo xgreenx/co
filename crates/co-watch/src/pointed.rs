@@ -213,26 +213,32 @@ impl Pointed {
     /// Each that was handed over below `members`, by its repository's name and its own. A folder that does not read keeps none
     /// of the others back. The folder of a command that ended as it packed goes, once no packing at `now` can be as old.
     pub(crate) fn all(members: &Path, now: Timestamp) -> Vec<Pointed> {
-        let folder = Path::new(POINTED);
         let mut all = Vec::new();
-        for owner in Pointed::names(members, folder) {
-            for name in Pointed::names(members, &folder.join(&owner)) {
-                let Ok(repo) = format!("{owner}/{name}").parse::<Repo>() else {
-                    continue;
-                };
-                let folder = folder.join(&owner).join(&name);
-                for file in Pointed::names(members, &folder) {
-                    if !file.starts_with(LAID) {
-                        all.extend(Pointed::of_file(&repo, &file));
-                    } else if let Err(error) =
-                        Pointed::let_laid_go(members, (&folder, &file), now)
-                    {
-                        tracing::warn!(%repo, %file, %error, "what a command left as it packed stays until the next look");
-                    }
+        for (repo, folder) in Pointed::repos(members) {
+            for file in Pointed::names(members, &folder) {
+                if !file.starts_with(LAID) {
+                    all.extend(Pointed::of_file(&repo, &file));
+                } else if let Err(error) =
+                    Pointed::let_laid_go(members, (&folder, &file), now)
+                {
+                    tracing::warn!(%repo, %file, %error, "what a command left as it packed stays until the next look");
                 }
             }
         }
         all
+    }
+
+    /// The repositories with a folder below `members`, each with it.
+    fn repos(members: &Path) -> Vec<(Repo, PathBuf)> {
+        let folder = Path::new(POINTED);
+        let owners = Pointed::names(members, folder).into_iter();
+        let named = owners.flat_map(|owner| {
+            let names = Pointed::names(members, &folder.join(&owner)).into_iter();
+            names.map(move |name| format!("{owner}/{name}"))
+        });
+        let repos =
+            named.filter_map(|name| Some((name.parse().ok()?, folder.join(name))));
+        repos.collect()
     }
 
     /// Takes away `laid` in the folder `below`, where a command packed that ended before.
