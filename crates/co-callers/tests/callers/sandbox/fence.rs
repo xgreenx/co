@@ -1215,8 +1215,9 @@ fn a_build_that_takes_too_much_memory_is_ended() -> Outcome {
 /// Breaks: count the folder once; tell nobody that the next build ends so too.
 #[test]
 fn a_build_that_writes_too_much_is_ended() -> Outcome {
+    // It ends by itself at 4 GB, so that a fence that fails fills no disk.
     let then = "let path = std::env::var(\"OUT_DIR\").unwrap();
-    for number in 0.. {
+    for number in 0..200 {
         std::fs::write(format!(\"{path}/{number}\"), vec![1_u8; 20_000_000]).unwrap();
         std::thread::sleep(std::time::Duration::from_millis(100));
     }";

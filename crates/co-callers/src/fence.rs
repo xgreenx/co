@@ -476,8 +476,16 @@ impl Inside {
                 break;
             }
             if let Some(bound) = self.passed(look, &mut most) {
-                // What still runs is ended once more after the program, and told there.
-                self.end().ok();
+                // One try can miss them, as where the list of processes did not read. What still runs is ended once more
+                // after the program, and told there.
+                loop {
+                    if let Err(error) = self.end() {
+                        tracing::warn!(%error, "what runs in the fence did not end yet");
+                    }
+                    if ended.recv_timeout(LOOK) != Err(RecvTimeoutError::Timeout) {
+                        break;
+                    }
+                }
                 return Watched {
                     passed: Some(bound),
                     most,
