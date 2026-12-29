@@ -1031,6 +1031,13 @@ impl<G: GitHub> CallersIndex<G> {
             let now = time.now();
             let mut due = self.waiting().ours(&turns.lines, now)?;
             kept = kept.and(mem::replace(&mut due.read, Ok(())));
+            // After a start the requests are known only once the pass goes on.
+            for one in &due.requests {
+                let repo = one.name.repo();
+                if self.mains.last(repo).is_none() {
+                    kept = kept.and(self.main_of(repo, now).map(drop));
+                }
+            }
             if due.known {
                 let waiting: Vec<_> = due.requests.iter().map(Head::of).collect();
                 turns.lines.keep_only(&waiting);

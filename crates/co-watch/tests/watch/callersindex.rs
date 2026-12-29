@@ -161,6 +161,23 @@ impl Reviewed for Comes {
     }
 }
 
+/// None of a repository until a build began, as after a start of the daemon.
+struct NotYetTold(Comes);
+
+impl Reviewed for NotYetTold {
+    fn repositories(&self) -> BTreeSet<Repo> {
+        match self.0.compiler.asked().is_empty() {
+            true => BTreeSet::new(),
+            false => self.0.repositories(),
+        }
+    }
+
+    fn under_review(&self, repo: &Repo) -> Option<Vec<UnderReview>> {
+        let is_told = !self.0.compiler.asked().is_empty();
+        is_told.then(|| self.0.under_review(repo)).flatten()
+    }
+}
+
 /// A compiler that notes what it is asked for.
 #[derive(Clone, Default)]
 pub(crate) struct Noted(Arc<Mutex<Given>>, Arc<Condvar>);
@@ -2074,6 +2091,27 @@ fn a_change_that_a_command_points_at_goes_before_a_stranger_s_build_that_keeps_i
     let pointed = [true, false].map(|first| Place::Pointed { first });
     assert_eq!(built[..2], pointed);
     assert_eq!(built[2..], [Place::Stranger(2)]);
+}
+
+/// Break: ask for the name of a main branch only as a pass begins, and a head of ours waits for the end of all that commands
+/// pointed at.
+#[test]
+fn a_head_of_ours_that_is_known_once_the_first_pass_goes_on_is_built_in_it() {
+    let mut yard = Yard::new();
+    let open = Open(vec![yard.ours(5, 3)]);
+    yard.points_at("o/r", &yard.origin);
+    let (elsewhere, _) = yard.desk.main_of("z/z");
+    yard.points_at("z/z", &elsewhere);
+    let compiler = yard.desk.compiler.clone();
+    yard.duty.reviewed = Arc::new(NotYetTold(Comes { open, compiler }));
+    yard.duty
+        .pass(&mut KeepsNothing, Desk::at(0))
+        .expect("a pass");
+    let places = yard.desk.compiler.places();
+    let places: Vec<_> = places.iter().map(|(place, _)| *place).collect();
+    let [first, second] = [true, false].map(|first| Place::Pointed { first });
+    let ours = Place::Request(5);
+    assert_eq!(places, [first, second, ours, first, second]);
 }
 
 /// Break: stop it for a change of another repository, beside which it can go on.
