@@ -73,6 +73,7 @@ use co_run::{
     Adder,
     Kept,
     KeptPrograms,
+    ProgramFolders,
     Readers,
     Runs,
     Search as _,
@@ -188,7 +189,8 @@ impl Case {
             .expect("a rustup");
         let home = Home::at(self.home.path());
         let store = StoreId::of(self.folder.root()).expect("a store");
-        let kept = KeptPrograms::of(&home, &home.state_dir(&store));
+        let kept =
+            KeptPrograms::of(&home, &home.state_dir(&store), ProgramFolders::default());
         let forge = self.path(".foundry/bin/forge");
         fs::create_dir_all(forge.parent().expect("a folder")).expect("its folder");
         forge

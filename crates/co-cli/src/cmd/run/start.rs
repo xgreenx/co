@@ -464,10 +464,10 @@ impl StartCommand {
             )));
         }
         let home = ctx.company.home()?;
-        let kept = KeptPrograms::of(home, &ctx.company.state_dir()?);
+        let folders = ShellToml::folders(ctx.company.build());
+        let kept = KeptPrograms::of(home, &ctx.company.state_dir()?, folders.clone());
         let folder = env::current_dir()
             .map_err(|error| Refusal::new(format!("no folder: {error}")))?;
-        let folders = ShellToml::folders(ctx.company.build());
         let holding = folders.holding(RUSTUP, home.path()).next();
         let rustup = holding.map(|folder| folder.join(RUSTUP)).ok_or_else(|| {
             let among: Vec<&str> = folders.below_home().collect();
@@ -504,9 +504,10 @@ impl StartCommand {
     /// Starts forge's light command `words` with the daemon's copy of forge, as the lock refuses the original: its exit
     /// code.
     fn forge(ctx: &Context<'_>, words: &[String]) -> Result<ExitCode, Refusal> {
-        let kept = KeptPrograms::of(ctx.company.home()?, &ctx.company.state_dir()?);
-        let copy = Self::copy(ctx, &kept, &Kept::Forge)?;
         let folders = ShellToml::folders(ctx.company.build());
+        let (home, state) = (ctx.company.home()?, ctx.company.state_dir()?);
+        let kept = KeptPrograms::of(home, &state, folders.clone());
+        let copy = Self::copy(ctx, &kept, &Kept::Forge)?;
         Ok(process::Command::new(copy)
             .args(words)
             .here_and_now(Program::Forge.name(), &folders))
