@@ -427,13 +427,13 @@ fn a_run_that_a_closed_machine_did_not_take_goes_here() -> Outcome {
     Ok(())
 }
 
-/// Break: send a run whose command the settings keep here; or take that for a machine that may answer later.
+/// Break: send a run whose command names a place on this machine; or take that for a machine that may answer later.
 #[test]
 fn a_run_for_the_other_machine_alone_that_may_not_go_ends() -> Outcome {
     let (queue, bench) = (Queue::new(), Bench::open()?);
     let what = What {
         server: Some("an outsider's code".to_owned()),
-        ..bench.run(&["cargo", "test", "$HOME"])?
+        ..bench.run(&["cargo", "test", "/opt/name"])?
     };
     let id = queue.sent_by(&bench, what, "exit 255")?;
     let State::Ended(End::Unstarted(_)) = queue.ended(id) else {
@@ -441,7 +441,7 @@ fn a_run_for_the_other_machine_alone_that_may_not_go_ends() -> Outcome {
     };
     let log = queue.output(id);
     assert!(
-        log.contains("away: not run, since the other machine takes plain words alone"),
+        log.contains("away: not run, since \"/opt/name\" is a place on this machine"),
         "{log}"
     );
     Ok(())

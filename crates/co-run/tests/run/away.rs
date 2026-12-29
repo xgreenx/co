@@ -1428,7 +1428,7 @@ fn after_a_merge_the_changes_are_those_of_the_branch() -> Outcome {
     Ok(())
 }
 
-/// Breaks: leave the folder out, or take any name for one.
+/// Breaks: leave the folder out, or have a shell read its name.
 #[test]
 fn a_run_of_a_folder_goes_with_it() -> Outcome {
     let bench = Bench::open()?;
@@ -1438,12 +1438,11 @@ fn a_run_of_a_folder_goes_with_it() -> Outcome {
             ..bench.run(&["forge", "test"])?
         })
     };
-    assert_eq!(
-        bench.job(&within("solidity")?)?.command,
-        ["env", "-C", "solidity", "forge", "test"]
-    );
-    for folder in ["../other", "a b"] {
-        bench.stays("not the folder", &within(folder)?)?;
+    for folder in ["solidity", "a b"] {
+        assert_eq!(
+            bench.job(&within(folder)?)?.command,
+            ["env", "-C", folder, "forge", "test"]
+        );
     }
     Ok(())
 }
