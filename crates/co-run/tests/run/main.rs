@@ -138,6 +138,8 @@ const SCRIPT: &str = "CO_RUN_TEST_SCRIPT";
 const AWAY: &str = "CO_RUN_TEST_AWAY";
 /// The folder of a bench whose `call` reaches another machine.
 const THERE: &str = "CO_RUN_TEST_THERE";
+/// A pipe on which the call says that it began, where GitHub answers no sooner.
+const CALLED: &str = "CO_RUN_TEST_CALLED";
 /// How many places the main lane has; one where it is not set.
 const PLACES: &str = "CO_RUN_TEST_PLACES";
 /// How many places the lane of the other machine has; one where it is not set.
@@ -260,7 +262,7 @@ fn a_run() {
                     leaves: lanes.leaving().expect("what may leave").clone(),
                     github,
                     search: &away::Finds,
-                    runner: Arc::new(System::default()),
+                    runner: Arc::new(away::AfterCall::of(std::env::var_os(CALLED))),
                     machine: Ok(co_run::Machine {
                         call: Reach::Program(vec![format!("{there}/call")]),
                         opens: Duration::from_secs(20),
