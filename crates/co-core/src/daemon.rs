@@ -230,6 +230,18 @@ pub trait Serves: Send + Sync {
     ) -> Result<<Self::Route as Route>::Answer, Self::Error>;
 }
 
+impl<S: Serves> Serves for std::sync::Arc<S> {
+    type Route = S::Route;
+    type Error = S::Error;
+
+    fn serve(
+        &self,
+        ask: <Self::Route as Route>::Ask,
+    ) -> Result<<Self::Route as Route>::Answer, Self::Error> {
+        S::serve(self, ask)
+    }
+}
+
 impl<S: Serves> Handler for S {
     fn routes(&self) -> &'static [&'static str] {
         const { &[<S::Route as Route>::NAME] }

@@ -19,7 +19,9 @@ use std::{
 use co_cli::cmd::slack::{
     merged::{
         Merged,
+        RULES,
         SETTINGS,
+        TellsRules,
     },
     shelf::{
         LACKING,
@@ -30,6 +32,10 @@ use co_cli::cmd::slack::{
         ToldPages,
     },
     site::Sites,
+    try_answers::{
+        BasisRoute,
+        TellsBasis,
+    },
 };
 use co_core::{
     At,
@@ -63,13 +69,17 @@ use co_github::{
     Part,
     Source,
 };
+use co_messages::answer::Answer as MemberAnswer;
 use co_reader::{
     Page,
     ReadVersion,
     SlackLevel,
 };
+use co_slack::SlackSettings;
 use jiff::Timestamp;
 use tempfile::TempDir;
+
+use crate::chat_members::member;
 
 /// The settings but for their sources.
 pub(crate) const LIMITS: &str = r#"
@@ -137,7 +147,7 @@ impl Clock for Hands {
 /// A company's checkout, and a GitHub of folders.
 struct Company<G = FakeGitHub> {
     folder: TempDir,
-    shelf: TellsShelf<G>,
+    shelf: Arc<TellsShelf<G>>,
     tasks: Arc<Tasks>,
     clock: Arc<Hands>,
 }
@@ -229,12 +239,12 @@ impl<G: GitHub + Send + Sync> Company<G> {
         let tasks = Arc::new(Tasks::default());
         let clock = Arc::new(Hands(Mutex::new(AT.parse()?)));
         let company = Company {
-            shelf: TellsShelf::of(
+            shelf: Arc::new(TellsShelf::of(
                 settings,
                 sources,
                 Arc::clone(&tasks) as Arc<dyn Pages>,
                 Arc::clone(&clock) as Arc<dyn Clock + Send + Sync>,
-            ),
+            )),
             folder,
             tasks,
             clock,
@@ -322,6 +332,48 @@ fn the_shelf_holds_main_s_files_the_company_s_requests_and_the_pages_for_telling
     assert_eq!(files, [format!("acme/shop {commit}")]);
     assert_eq!(requests, ["https://github.com/acme/shop/pull/1"]);
     assert_eq!(pages, ["told/fees.md: Fees are late today."]);
+    Ok(())
+}
+
+/// Break: give a member the pages of the tasks too, which only who gives tasks reads.
+#[test]
+fn a_member_gets_what_a_channel_is_answered_from_and_no_more()
+-> Result<(), Box<dyn Error>> {
+    let company = Company::that_opens(&["acme/shop"])?;
+    let commit = company.hosts("acme/shop")?;
+    company.merges("told/fees.md", "Fees are late today.")?;
+    company.merges(RULES, "Name the unit.")?;
+    company.tasks.0.lock().whole().push(Page {
+        name: "T-0001".to_owned(),
+        text: "It is kept back.".to_owned(),
+        level: SlackLevel::Work,
+    });
+    let main = company.folder.path().join("company");
+    let basis = TellsBasis {
+        settings: Arc::new(Merged::of(Env::current(), main.clone(), SETTINGS)),
+        rules: Arc::new(TellsRules(Merged::of(Env::current(), main.clone(), RULES))),
+        shelf: Arc::clone(&company.shelf),
+    };
+
+    let told = MemberAnswer::<BasisRoute>::answer(&basis, &member("local_one")?, ())?;
+
+    assert_eq!(told.commit, main.head());
+    assert_eq!(told.rules, "Name the unit.");
+    told.settings.parse::<SlackSettings>()?;
+    let files: Vec<&str> = told
+        .shelf
+        .files
+        .iter()
+        .map(|of| of.commit.as_str())
+        .collect();
+    assert_eq!(files, [commit]);
+    let pages: Vec<&str> = told
+        .shelf
+        .pages
+        .iter()
+        .map(|page| page.name.as_str())
+        .collect();
+    assert_eq!(pages, ["told/fees.md"]);
     Ok(())
 }
 

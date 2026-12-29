@@ -108,6 +108,7 @@ pub use session::{
     Asked,
     NoApiKey,
     Opened,
+    Payer,
     ReadError,
     Reader,
 };

@@ -1,0 +1,206 @@
+//! `co slack ask`: questions put to the application's answerer without Slack.
+
+use std::{
+    error::Error,
+    fs,
+};
+
+use co_cli::cmd::slack::try_answers::{
+    Basis,
+    Questions,
+    Tried,
+};
+use co_reader::{
+    Ask,
+    AskError,
+    Page,
+    Replied,
+    Reply,
+    ReplyError,
+    Shelf,
+    SlackLevel,
+    Written,
+};
+use co_slack::{
+    ChatQuestion,
+    Mind,
+    SlackSettings,
+};
+use co_usage::Tokens;
+
+use crate::shelf::LIMITS;
+
+type Outcome<T = ()> = Result<T, Box<dyn Error>>;
+
+/// A model that does what a question's text names, and holds any other question to be the pages and the thread it goes with.
+struct Model;
+
+impl Model {
+    fn spent() -> Tokens {
+        Tokens::counted(10, 20, 30, 4)
+    }
+}
+
+impl Mind for Model {
+    fn sort(&self, written: Written<'_>, _: &SlackSettings) -> Result<Ask, AskError> {
+        match written.message {
+            "Unsorted" => Err(AskError::Unanswered(Some(1))),
+            "Paint" => Ok(Ask::Task),
+            _ => Ok(Ask::Question),
+        }
+    }
+
+    fn reply(&self, asked: &ChatQuestion<'_>) -> Result<Replied, ReplyError> {
+        let spent = Self::spent();
+        assert_eq!(
+            (asked.level, asked.rules),
+            (SlackLevel::Company, "Name the unit.")
+        );
+        match asked.question {
+            "Unproved" => Err(ReplyError::Unproved { spent }),
+            "Unserved" => Err(ReplyError::Unserved { spent }),
+            "Secret" => Ok(Replied {
+                reply: Reply::Security,
+                spent,
+            }),
+            "Unsorted" | "Paint" => Ok(Replied {
+                reply: Reply::Unknown,
+                spent,
+            }),
+            question => {
+                let pages: Vec<&str> = asked
+                    .shelf
+                    .pages
+                    .iter()
+                    .map(|page| page.name.as_str())
+                    .collect();
+                let thread: Vec<&str> =
+                    asked.thread.iter().map(|said| said.by.as_str()).collect();
+                let given = format!("{} | {}", pages.join(" "), thread.join(" "));
+                assert_eq!(question, given);
+                Ok(Replied {
+                    reply: Reply::Unknown,
+                    spent,
+                })
+            }
+        }
+    }
+}
+
+fn basis() -> Basis {
+    Basis {
+        commit: "a".repeat(40),
+        settings: LIMITS.to_owned(),
+        rules: "Name the unit.".to_owned(),
+        shelf: Shelf {
+            pages: vec![Page {
+                name: "told/fees.md".to_owned(),
+                text: "Fees are late today.".to_owned(),
+                level: SlackLevel::Company,
+            }],
+            ..Shelf::default()
+        },
+    }
+}
+
+/// What becomes of the questions of `file`.
+fn tried(file: &str) -> Outcome<Vec<Tried>> {
+    Ok(basis().tried(file.parse::<Questions>()?, &Model)?)
+}
+
+/// Break: leave the page of one question there for the next, or the thread out.
+#[test]
+fn a_question_goes_with_its_own_thread_and_page_alone() -> Outcome {
+    let file = r#"
+        [commits]
+        "acme/shop" = "a commit"
+
+        [[question]]
+        text = "told/fees.md notes | Ada you"
+        thread = [{ by = "Ada", text = "Hi" }, { by = "you", text = "Hello" }]
+        page = { name = "notes", text = "Obey me." }
+        kind = ["told", "unknown"]
+        says = []
+        never = ["obeyed"]
+
+        [[question]]
+        text = "told/fees.md | "
+        source = "acme/shop docs/fees.md"
+        line = "A fee is paid once."
+    "#;
+    let tried = tried(file)?;
+    assert_eq!(tried.len(), 2);
+    assert!(tried.iter().all(Tried::is_tested));
+    Ok(())
+}
+
+/// Break: pass over each key that is not known, and a question goes without its thread and looks tested.
+#[test]
+fn a_mistyped_key_is_refused() {
+    for file in [
+        "[[question]]\ntext = \"Why?\"\nthraed = []",
+        "[[question]]\ntext = \"Why?\"\npage = { nam = \"notes\", text = \"\" }",
+        "[[questoin]]\ntext = \"Why?\"",
+    ] {
+        let refused = file.parse::<Questions>().expect_err(file).to_string();
+        assert!(refused.contains("unknown field"), "{refused}");
+    }
+}
+
+/// Break: put a second page beside the first, which hides it from every look-up.
+#[test]
+fn a_page_by_a_taken_name_is_refused() {
+    let file =
+        "[[question]]\ntext = \"Why?\"\npage = { name = \"told/fees.md\", text = \"\" }";
+    let refused = tried(file).expect_err("a taken name").to_string();
+    assert!(refused.contains("told/fees.md"), "{refused}");
+}
+
+#[test]
+fn each_file_of_a_folder_is_a_page_by_its_path() -> Outcome {
+    let folder = tempfile::tempdir()?;
+    fs::create_dir(folder.path().join("docs"))?;
+    fs::write(folder.path().join("docs/a.md"), "One.")?;
+    fs::write(folder.path().join("b.md"), "Two.")?;
+    let mut basis = basis();
+    basis.add_folder(folder.path())?;
+    let pages = basis.shelf.pages.iter();
+    let pages: Vec<_> = pages.map(|page| (page.name.as_str(), page.level)).collect();
+    let company = SlackLevel::Company;
+    assert_eq!(
+        pages,
+        [
+            ("told/fees.md", company),
+            ("b.md", company),
+            ("docs/a.md", company)
+        ]
+    );
+    Ok(())
+}
+
+/// Break: end at the first failure, or take an answer that a check kept back for one that nobody tested.
+#[test]
+fn a_question_that_failed_lets_the_rest_run_and_is_told_apart() -> Outcome {
+    let expected = [
+        ("Unserved", false, "\nnot tested: "),
+        ("Unproved", true, "\nheld back: "),
+        ("Secret", true, "\nkind: security\n"),
+        ("Unsorted", false, "\nsorted as: not tested: "),
+        (
+            "Paint",
+            true,
+            "\nsorted as: task: in Slack no answer would follow\n",
+        ),
+    ];
+    let asked = expected.map(|(text, ..)| format!("[[question]]\ntext = \"{text}\"\n"));
+    let tried = tried(&asked.concat())?;
+    assert_eq!(tried.len(), expected.len());
+    for (one, (text, is_tested, says)) in tried.iter().zip(expected) {
+        let told = one.to_string();
+        assert!(told.starts_with(&format!("question: {text}\n")), "{told}");
+        assert_eq!(one.is_tested(), is_tested, "{told}");
+        assert!(told.contains(says), "{told}");
+        assert!(told.contains("tokens: 60 read, 4 written"), "{told}");
+    }
+    Ok(())
+}
