@@ -333,7 +333,7 @@ pub struct FakeGitHub {
     pub lacks: BTreeSet<(String, String, String)>,
     /// The workflow files that are not there.
     pub gone_workflows: Mutex<BTreeSet<String>>,
-    /// The accounts whose limit is used up: the batched reads tell nothing of their PRs.
+    /// The accounts whose limit is used up: the batched reads tell nothing of their PRs, and no list is given.
     pub paused: BTreeSet<String>,
     /// The batched reads that fail, as GitHub's answer to a query it refused.
     pub failing: BTreeSet<Batch>,
@@ -1596,12 +1596,18 @@ impl GitHub for FakeGitHub {
 
     fn repositories(&self, owner: &str) -> Result<Vec<RepoName>> {
         self.called("repositories", 1);
+        if self.paused.contains(owner) {
+            return Err(Self::used_up());
+        }
         let named = self.repositories_of.get(owner).cloned();
         named.ok_or_else(|| Self::none(format!("no account {owner}")))
     }
 
     fn open_pulls(&self, repo: &RepoName) -> Result<Vec<OpenPull>> {
         self.called("open_pulls", 1);
+        if self.paused.contains(repo.owner()) {
+            return Err(Self::used_up());
+        }
         if self.hidden.contains(repo) {
             return Err(Self::none(format!("no repository {repo}")));
         }

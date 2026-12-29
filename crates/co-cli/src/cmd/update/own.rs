@@ -25,6 +25,7 @@ use std::{
 
 use co_callers::{
     Compiler,
+    LeftIn,
     MakeError,
     Results,
 };
@@ -518,6 +519,9 @@ impl Way<'_> {
         let Some(_lock) = FileLock::try_open(&lock).map_err(unlocked)? else {
             return Ok(());
         };
+        if let Err(error) = self.ends_left() {
+            tracing::warn!(%error, "co version: what a build that was cut left goes on or stays");
+        }
         let Some((named, mut next)) = self.next_own()? else {
             return Ok(());
         };
@@ -543,6 +547,25 @@ impl Way<'_> {
         }
         self.forgets(MISSED)?;
         self.writes(BUILT, &Timestamp::now())
+    }
+
+    /// Ends what still runs of a build whose process was itself ended, of whatever version, and removes its files: a build that
+    /// comes to its end does so itself. The caller holds [`LOCK`], so none goes on.
+    fn ends_left(&self) -> Result<(), Refusal> {
+        let proofs = self.proofs();
+        for rev in proofs.versions().commits()? {
+            let folder = proofs.versions().folder(&rev).join(FOLDER);
+            let stays = |e: io::Error| Refusal::new(format!("{}: {e}", folder.display()));
+            let Some(fenced) = fs::read_dir(&folder).if_there().map_err(stays)? else {
+                continue;
+            };
+            for one in fenced {
+                let one = one.and_then(|one| one.path().canonicalize());
+                LeftIn(&one.map_err(stays)?).end()?;
+            }
+            fs::remove_dir_all(&folder).map_err(stays)?;
+        }
+        Ok(())
     }
 
     /// Removes the file `name` of the folder, if it is there.

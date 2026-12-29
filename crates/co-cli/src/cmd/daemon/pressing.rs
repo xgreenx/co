@@ -291,7 +291,7 @@ impl LiveLooks {
     /// What the buttons do. A sentence that can't be read is left out; the act stays what it is.
     fn buttons(&self) -> Buttons {
         Buttons::of(&self.build).unwrap_or_else(|error| {
-            tracing::error!(%error, "co daemon: the page's buttons say nothing of what they do");
+            tracing::error!(%error, sentences = "unread", "co daemon: the page's buttons say nothing of what they do");
             Buttons::default()
         })
     }
@@ -637,7 +637,7 @@ impl Daemon {
             return None;
         }
         self.pressing((room, standings), github, &staff)
-            .inspect_err(|error| tracing::error!(%error, "co daemon: the page's buttons take no press"))
+            .inspect_err(|error| tracing::error!(%error, presses = "refused", "co daemon: the page's buttons take no press"))
             .ok()
     }
 

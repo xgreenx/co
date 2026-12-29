@@ -528,6 +528,56 @@ impl Workspace {
         Ok(found)
     }
 
+    /// The names of the fields of the log's line that `given`, what follows its opening bracket, writes.
+    fn log_fields(given: &str) -> BTreeSet<&str> {
+        // Its words come last, and only they and a field's value stand in quotes.
+        let (mut names, mut rest) = (BTreeSet::new(), given.trim_start());
+        while !rest.starts_with(['"', ')']) {
+            let (mut open, mut quoted) = (0, false);
+            let end = rest.find(|letter| {
+                quoted ^= letter == '"';
+                open += i32::from(!quoted && letter == '(');
+                open -= i32::from(!quoted && letter == ')');
+                open < 0 || open == 0 && !quoted && letter == ','
+            });
+            let (field, after) = rest.split_at(end.unwrap_or(rest.len()));
+            let name = field.split('=').next().unwrap_or(field);
+            names.insert(name.trim().trim_start_matches(['%', '?']));
+            rest = after.trim_start_matches(',').trim_start();
+            if rest.is_empty() {
+                break;
+            }
+        }
+        names
+    }
+
+    /// Each error line of `text` that has another before it with fields of the same names, by its line and those names.
+    fn alike_in(text: &str) -> Vec<String> {
+        let mut before = BTreeSet::new();
+        let lines = text.match_indices("tracing::error!(");
+        lines
+            .filter_map(|(at, written)| {
+                let names = Workspace::log_fields(&text[at + written.len()..]);
+                let line = text[..at].matches('\n').count() + 1;
+                let told = format!("{line}: {names:?}");
+                (!before.insert(names)).then_some(told)
+            })
+            .collect()
+    }
+
+    /// The same of each file of a crate's source.
+    fn errors_alike(&self) -> Result<Vec<String>, Box<dyn Error>> {
+        let mut found = Vec::new();
+        for package in self.0.workspace_packages() {
+            for path in Workspace::sources(package)? {
+                let shown = path.strip_prefix(&self.0.workspace_root)?.display();
+                let alike = Workspace::alike_in(&fs::read_to_string(&path)?);
+                found.extend(alike.iter().map(|line| format!("{shown}:{line}")));
+            }
+        }
+        Ok(found)
+    }
+
     /// Each line of a crate's source that makes a refusal of the bare words of a value by hand.
     fn refused_by_hand(&self) -> Result<Vec<String>, Box<dyn Error>> {
         let mut found = Vec::new();
@@ -667,6 +717,20 @@ fn an_error_becomes_a_refusal_in_one_way() -> Result<(), Box<dyn Error>> {
         Workspace::read()?.refused_by_hand()?,
         Vec::<String>::new(),
         "write `impl Refuses for` the error where its words say enough, else a refusal that names what failed",
+    );
+    Ok(())
+}
+
+/// The look at a new version knows an error by its module and the names of its fields: of two alike, a new one hides behind
+/// one that came before.
+/// Break: take `holds_save` out of its line in `dockerkeep.rs`, and `power` out of another.
+#[test]
+fn two_errors_of_one_file_differ_in_the_names_of_their_fields()
+-> Result<(), Box<dyn Error>> {
+    assert_eq!(
+        Workspace::read()?.errors_alike()?,
+        Vec::<String>::new(),
+        "give each a field that names what is lost, such as `slack_door = \"shut\"`",
     );
     Ok(())
 }

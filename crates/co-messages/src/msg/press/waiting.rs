@@ -130,7 +130,7 @@ impl Waiting {
     /// The presses that `file` keeps; none where it doesn't read. Its folder must stand.
     pub fn open(file: PathBuf) -> Waiting {
         let kept = File::read(&file).unwrap_or_else(|error| {
-            tracing::error!(file = %file.display(), %error, "the presses that waited end: their file does not read");
+            tracing::error!(file = %file.display(), %error, presses = "unread", "the presses that waited end: their file does not read");
             Vec::new()
         });
         let kept = kept.into_iter().map(|press| (press.step.n, press));
@@ -179,7 +179,7 @@ impl Kept {
         };
         let written = serde_json::to_vec(&file).map_err(io::Error::from);
         if let Err(error) = written.and_then(|bytes| self.file.replace_with(&bytes)) {
-            tracing::error!(file = %self.file.display(), %error, "the presses that wait were not written");
+            tracing::error!(file = %self.file.display(), %error, presses_save = "failed", "the presses that wait were not written");
         }
     }
 }
@@ -246,7 +246,7 @@ impl Pressing {
             Ok(Some(why)) => return self.tell(n, not_done(why)),
             Ok(None) => {}
             Err(error) => {
-                tracing::error!(item = n, %error, "a press waits on: nobody can tell whether it may go on");
+                tracing::error!(item = n, %error, sign_in = "unknown", "a press waits on: nobody can tell whether it may go on");
                 return;
             }
         }
@@ -291,7 +291,7 @@ impl Pressing {
                 if let Err(error) =
                     run.spawn(move || Part::here().does(|| begun.finish()))
                 {
-                    tracing::error!(item = n, %error, "a press that waited was written down and not started");
+                    tracing::error!(item = n, %error, press = "not started", "a press that waited was written down and not started");
                 }
             }
             Err(why) => self.tell(n, not_done(&why.to_string())),

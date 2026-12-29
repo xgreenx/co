@@ -6178,6 +6178,22 @@ fn a_build_that_failed_is_not_repeated_and_one_that_was_cut_is() {
     assert_eq!(versions.here.taken(), [""; 0]);
 }
 
+/// The programs that such a build left are ended where a fence is: this shows that its folder is found.
+/// Breaks: look in the folder of the next version alone; or remove what else is kept of a version.
+#[test]
+fn the_next_build_removes_what_one_of_another_version_left_that_was_cut() {
+    let versions = Versions::without_releases([true; 3]);
+    let kept = versions.checkout._folder.path().join("co-update/versions");
+    let cut = kept.join(&versions.commits[0]);
+    fs::create_dir_all(cut.join("build/program/target")).expect("a folder");
+    fs::write(cut.join("trial.json"), "").expect("written");
+
+    assert_eq!(versions.once(), End::Newest);
+    assert!(versions.built(), "a program");
+    assert!(!cut.join("build").exists(), "its process was ended");
+    assert!(cut.join("trial.json").exists());
+}
+
 /// Breaks: tell of the first build that was put off; tell of the second to a call alone, which another one takes back while
 /// the third goes on; tell each in words of its own.
 #[test]
