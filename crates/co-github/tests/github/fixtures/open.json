@@ -1,11 +1,13 @@
 {"data": {"repository": {"pullRequests": {"nodes": [
   {"number": 14, "title": "Bake at noon", "body": "The oven starts at noon.\n", "isDraft": false,
    "createdAt": "2026-12-27T20:17:36Z", "headRefName": "noon", "baseRefName": "main", "isCrossRepository": false,
+   "author": {"__typename": "User", "login": "ada"},
    "additions": 23, "deletions": 11, "files": {"nodes": [{"path": "changes/noon.md"}, {"path": "src/oven.rs"}]},
    "commits": {"nodes": [{"commit": {"oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
     {"commit": {"oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}]}},
   {"number": 12, "title": "Name the bread", "body": "", "isDraft": true,
    "createdAt": "2026-12-26T21:14:39Z", "headRefName": "bread", "baseRefName": "noon", "isCrossRepository": true,
+   "author": {"__typename": "User", "login": "eve"},
    "additions": 8, "deletions": 0, "files": null,
    "commits": {"nodes": [{"commit": {"oid": "cccccccccccccccccccccccccccccccccccccccc"}}]}}
 ]}}}}

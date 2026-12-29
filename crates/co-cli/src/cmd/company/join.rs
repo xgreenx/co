@@ -158,7 +158,7 @@ impl Command for JoinArgs {
         };
         if !into.takes_in() {
             return Err(Refusal::new(format!(
-                "{url} takes nothing in: its text says why it stands alone"
+                "{url} takes nothing in: it brings a version, or mends a red run"
             )));
         }
         let branch = here.git(&["branch", "--show-current"])?;

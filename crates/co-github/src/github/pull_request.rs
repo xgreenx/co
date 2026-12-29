@@ -1265,6 +1265,9 @@ pub struct OpenPull {
     pub base: String,
     /// Whether its head branch is a fork's.
     pub fork: bool,
+    /// Whether the App or the owner opened it.
+    #[serde(default)]
+    pub ours: bool,
     /// How many lines it adds and removes.
     pub lines: u64,
     /// The paths it changes, the first hundred.

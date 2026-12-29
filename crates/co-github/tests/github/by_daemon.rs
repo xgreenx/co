@@ -379,6 +379,7 @@ fn full() -> FakeGitHub {
             branch: "b/c".to_owned(),
             base: "main".to_owned(),
             fork: false,
+            ours: true,
             lines: 5,
             files: vec!["src/a.rs".to_owned()],
             commits: Vec::new(),

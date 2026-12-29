@@ -18,9 +18,6 @@ use crate::{
     mains::MainRow,
 };
 
-/// How the text of a pull request begins the line that says why it is joined with no other.
-pub const ALONE: &str = "Alone:";
-
 /// How the text of a pull request begins the line that names the red run on the main branch that it mends, by its link.
 pub const MENDS: &str = "Mends:";
 
@@ -28,11 +25,9 @@ pub const MENDS: &str = "Mends:";
 /// the change into one.
 pub const WAITS: &str = "Waits:";
 
-/// Why a request keeps apart from the others, as one line of its text says it: `Alone: it mends a gap`.
+/// Why a request keeps apart from the others, as one line of its text says it: `Waits: each merges soon`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Apart {
-    /// It is joined with no other, for this reason.
-    Alone(String),
     /// It mends this red run on the main branch.
     Mends(RunRef),
     /// Its author can neither help an open one to its merge nor put the change into one, for this reason.
@@ -41,9 +36,7 @@ pub enum Apart {
 
 /// A line that does not say why a request keeps apart.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error(
-    "{0:?} is none of `{ALONE} <why>`, `{MENDS} <the link of a run>` and `{WAITS} <why>`"
-)]
+#[error("{0:?} is neither `{MENDS} <the link of a run>` nor `{WAITS} <why>`")]
 pub struct ApartError(String);
 
 impl FromStr for Apart {
@@ -51,17 +44,12 @@ impl FromStr for Apart {
 
     fn from_str(line: &str) -> Result<Apart, ApartError> {
         let after = |label| line.trim().strip_prefix(label).map(str::trim);
-        let why = |label| {
-            after(label)
-                .filter(|why| !why.is_empty())
-                .map(str::to_owned)
-        };
+        let why = || after(WAITS).filter(|why| !why.is_empty());
         // A link copied from a page may name a step of a job, `#step:3:1`.
         let run = || after(MENDS)?.split(['#', '?', ' ']).next()?.parse().ok();
-        why(ALONE)
-            .map(Apart::Alone)
-            .or_else(|| run().map(Apart::Mends))
-            .or_else(|| why(WAITS).map(Apart::Waits))
+        run()
+            .map(Apart::Mends)
+            .or_else(|| why().map(|why| Apart::Waits(why.to_owned())))
             .ok_or_else(|| ApartError(line.to_owned()))
     }
 }
@@ -69,7 +57,6 @@ impl FromStr for Apart {
 impl fmt::Display for Apart {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Apart::Alone(why) => write!(f, "{ALONE} {why}"),
             Apart::Mends(run) => write!(f, "{MENDS} {run}"),
             Apart::Waits(why) => write!(f, "{WAITS} {why}"),
         }
@@ -136,12 +123,7 @@ impl Change<'_> {
         self.text.lines().filter_map(|line| line.parse().ok())
     }
 
-    /// Whether its text says why it goes into no other.
-    pub fn alone(&self) -> bool {
-        self.closed() || self.apart().any(|one| matches!(one, Apart::Alone(_)))
-    }
-
-    /// Whether nothing else goes in with it, as a draft too: it brings a version, or mends a red run.
+    /// Whether nothing goes in with it, nor it with another: it brings a version, or mends a red run.
     pub fn closed(&self) -> bool {
         self.brings_version() || self.mends().is_some()
     }
@@ -171,7 +153,7 @@ impl Change<'_> {
 
     /// Whether its text says why it needs a place of its own among the open ones.
     pub fn may_wait(&self) -> bool {
-        self.alone() || self.apart().any(|one| matches!(one, Apart::Waits(_)))
+        self.closed() || self.apart().any(|one| matches!(one, Apart::Waits(_)))
     }
 
     /// Whether its text names `branch` among what it took in.
@@ -193,7 +175,7 @@ impl Change<'_> {
     pub fn mends(&self) -> Option<RunRef> {
         self.apart().find_map(|one| match one {
             Apart::Mends(run) => Some(run),
-            Apart::Alone(_) | Apart::Waits(_) => None,
+            Apart::Waits(_) => None,
         })
     }
 
@@ -242,15 +224,9 @@ impl OpenPull {
         !self.draft && !self.fork
     }
 
-    /// Whether it may take another in, by itself: not one of a fork, nor one that stands alone. A draft that says why it
-    /// does is read by nobody yet, so it takes in what comes unless it brings a version or mends a red run.
+    /// Whether it may take another in, by itself: not one of a fork, nor one that brings a version or mends a red run.
     pub fn takes_in(&self) -> bool {
-        let change = self.change();
-        let closed = match self.draft {
-            true => change.closed(),
-            false => change.alone(),
-        };
-        !self.fork && !closed
+        !self.fork && !self.change().closed()
     }
 
     /// Whether it is so large that a small one is joined first.
@@ -274,7 +250,7 @@ impl OpenPull {
 pub struct Few {
     /// How many of them are ready at most.
     pub most: usize,
-    /// How many drafts there are at most beside them.
+    /// How many drafts there are at most beside them, whatever they are for and whoever opens them.
     pub most_drafts: usize,
     /// How many points the rows of one of them have together at most, where several changes go into it.
     pub most_points: u32,

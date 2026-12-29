@@ -84,6 +84,8 @@ use co_watch::{
     crowded::{
         CrowdAsk,
         CrowdRoute,
+        NewDraft,
+        NoDraftRoute,
     },
     placeline::Tip,
 };
@@ -365,7 +367,8 @@ impl GhAppArgs {
     }
 }
 
-/// The program of `co` that opens a pull request itself, which has no author to ask.
+/// The program of `co` that opens a pull request itself, which has no author to ask. It is counted among the open ones all
+/// the same.
 pub const OPENS: CoCommand = CoCommand(&["page", "live"]);
 
 /// A command of `co`, by its words.
@@ -483,11 +486,12 @@ impl RealGh<'_> {
             Ok(advice) => advice,
             Err(e) => return Err(format!("standard input could not be kept for gh: {e}")),
         };
-        if self.is_a_members() {
+        if self.company.session().is_ok() {
+            let has_author = !OPENS.started(&Pid::own().ancestors());
             let (approving, kept) = shim
                 .approving(&self.args, input, &mut io::stdin())
                 .map_err(|e| e.to_string())?;
-            if let Some(approving) = approving {
+            if let Some(approving) = approving.filter(|_| has_author) {
                 self.may_approve(&approving)
                     .map_err(|why| why.to_string())?;
             }
@@ -498,10 +502,8 @@ impl RealGh<'_> {
             input = kept;
             if let Some(opening) = opening {
                 let text = text.unwrap_or_default();
-                if let Some(why) = self
-                    .stays_draft(&opening)
-                    .or_else(|| self.goes_into(&opening, &text))
-                {
+                let unasked = has_author.then(|| self.stays_draft(&opening)).flatten();
+                if let Some(why) = unasked.or_else(|| self.goes_into(&opening, &text)) {
                     return Err(why);
                 }
             }
@@ -563,11 +565,6 @@ impl RealGh<'_> {
     fn asked(&self, read: &OwnersRead) -> Result<Answered, String> {
         let daemon = self.company.socket().map_err(|why| why.to_string())?;
         ask::<ReadRoute>(daemon, read, ANSWER).map_err(|why| why.to_string())
-    }
-
-    /// Whether a member's session makes the call: no person does, and not [`OPENS`].
-    fn is_a_members(&self) -> bool {
-        self.company.session().is_ok() && !OPENS.started(&Pid::own().ancestors())
     }
 
     /// Refuses a member's call that approves a pull request where it is not theirs to approve, and where the call does not
@@ -664,6 +661,12 @@ impl RealGh<'_> {
                     head: own.head_sha,
                 };
                 (Some(own.reference), Some(tip), Changed::default())
+            }
+            OpeningKind::BackToDraft(named) => {
+                let github = self.company.github()?;
+                let own = self.opened(&github, opening, named.as_deref(), &cwd)?;
+                let back = NewDraft::Back(own.reference);
+                return Ok(ask::<NoDraftRoute>(self.company.daemon()?, &back, JUDGED)?);
             }
             // It is not among the open ones, so it counts as one more.
             OpeningKind::Reopened(named) => {
@@ -813,10 +816,12 @@ impl RealGh<'_> {
             OpeningKind::Api => Ok(Some(
                 "nothing is sent: a pull request of a task is opened by `gh pr create --draft` and `gh pr ready <link>`, \
                  which ask its author the questions on it first, and opened again by `gh pr reopen <link>`, which counts \
-                 the open ones"
+                 the open ones. `gh pr ready --undo <link>` makes it a draft again"
                     .to_owned(),
             )),
-            OpeningKind::Drafted | OpeningKind::Reopened(_) => Ok(None),
+            OpeningKind::Drafted
+            | OpeningKind::BackToDraft(_)
+            | OpeningKind::Reopened(_) => Ok(None),
             OpeningKind::Ready(named) => {
                 let cwd = env::current_dir().map_err(|e| Refusal::new(format!("this process's folder: {e}")))?;
                 let github = self.company.github()?;

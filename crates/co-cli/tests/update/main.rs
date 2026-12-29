@@ -398,9 +398,18 @@ struct Heard {
     took: Option<Took>,
     /// The daemon that serves once the jobs restarted.
     serving: Option<Serving>,
+    /// Why it lets no draft be opened.
+    full: Option<String>,
 }
 
 impl Tell for Heard {
+    fn no_draft(&self, _: &Repo) -> Result<Option<String>, Refusal> {
+        match self.deaf {
+            true => Err(Refusal::new("co daemon not answering")),
+            false => Ok(self.full.clone()),
+        }
+    }
+
     fn serving(&self) -> Result<Option<Serving>, Refusal> {
         Ok(self.serving.clone())
     }
@@ -748,6 +757,7 @@ impl Checkout {
             failures: Mutex::new(Vec::new()),
             took: None,
             serving: None,
+            full: None,
         };
         self.update_by(&env, &heard, min_free, github)
     }
@@ -780,6 +790,7 @@ impl Checkout {
             failures: Mutex::new(Vec::new()),
             took: None,
             serving: None,
+            full: None,
         };
         self.update_by(&self.env, &heard, 0, github)
     }
@@ -889,6 +900,7 @@ impl Checkout {
             failures: Mutex::default(),
             took,
             serving: None,
+            full: None,
         };
         self.update_by(&env, &heard, 0, &FakeGitHub::new())
     }
@@ -906,6 +918,7 @@ impl Checkout {
             failures: Mutex::new(Vec::new()),
             took: None,
             serving: None,
+            full: None,
         };
         self.update_by(&env, &heard, min_free, &FakeGitHub::new())
     }
@@ -918,6 +931,7 @@ impl Checkout {
             failures: Mutex::default(),
             took: None,
             serving: Some(serving),
+            full: None,
         };
         self.update_by(&self.env, &heard, 0, &FakeGitHub::new())
     }
@@ -2427,6 +2441,7 @@ fn an_update_waits_for_the_running_one_then_builds_the_tree_it_left() {
                 failures: Mutex::new(Vec::new()),
                 took: None,
                 serving: None,
+                full: None,
             };
             let update = Update {
                 checkout: checkout.root.clone(),
@@ -4005,6 +4020,7 @@ impl Paged {
             failures: Mutex::new(Vec::new()),
             took: None,
             serving: None,
+            full: None,
         };
         checkout.update_by(&env, &heard, 0, github)
     }
@@ -4812,15 +4828,10 @@ impl Drafted for Offer<'_> {
             own: None,
             branch: Some(self.branch),
             files: &[],
-            text: &self.text(),
+            text: self.body,
         };
         assert!(change.brings_version(), "{}: nothing joins it", self.branch);
-        match change.alone() {
-            true => Ok((self.branch.to_owned(), self.body.to_owned())),
-            false => Err(Refusal::new(
-                "five ready requests hold it: its text says no `Alone:`",
-            )),
-        }
+        Ok((self.branch.to_owned(), self.body.to_owned()))
     }
 }
 
@@ -5219,6 +5230,8 @@ struct Versions {
     told: bool,
     /// Whether the open requests are drafts, as nobody made them ready.
     drafts: bool,
+    /// Why the daemon lets no draft be opened.
+    full: Option<String>,
     /// What GitHub has of the commits after the first, and what comes of their builds here.
     here: ByMachine,
     /// How long a look waits for a duty that fails to work again.
@@ -5376,6 +5389,7 @@ impl Versions {
             again: false,
             told: true,
             drafts: false,
+            full: None,
             here: ByMachine::default(),
             works_within: AGAIN,
         }
@@ -5590,6 +5604,7 @@ impl Versions {
             failures: Mutex::default(),
             took: None,
             serving: None,
+            full: self.full.clone(),
         };
         let work = self.checkout._folder.path();
         let way = Way {
@@ -6990,6 +7005,39 @@ fn a_call_of_the_daemon_writes_what_stopped_it() {
             "{stopped:?}"
         );
     }
+}
+
+/// Breaks: open a request beside as many drafts as may be; try the version first; or take it for a step that a later call may
+/// pass, of which a lead hears at the second one alone.
+#[test]
+fn a_version_stops_where_no_draft_more_may_be_open() {
+    let mut versions = Versions::open("");
+    versions.by_itself = true;
+    let why = "acme/company has 3 drafts: 5, 6, 7";
+    versions.full = Some(why.to_owned());
+    let file = versions
+        .checkout
+        ._folder
+        .path()
+        .join("co-update/versions/next.json");
+    let ends = |versions: &Versions| {
+        versions.go("next").expect("an answer");
+        let last = fs::read(&file).expect("the last call");
+        serde_json::from_slice::<LastCall>(&last)
+            .expect("its end")
+            .end
+    };
+    let stopped = ends(&versions);
+    assert!(
+        matches!(&stopped, End::Stopped(said) if said.contains(why)),
+        "{stopped:?}"
+    );
+    assert!(versions.requests.lock().whole().is_empty());
+    assert!(versions.tried.lock().whole().is_empty(), "no trial ran");
+
+    versions.full = None;
+    let opened = ends(&versions);
+    assert!(matches!(&opened, End::Opened(_)), "{opened:?}");
 }
 
 /// Break: merge the open request.

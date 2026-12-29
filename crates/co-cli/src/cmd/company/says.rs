@@ -41,9 +41,6 @@ pub struct SaysArgs {
 #[derive(Debug, Args)]
 #[group(required = true, multiple = false)]
 struct Line {
-    /// Why it is joined with no other
-    #[arg(long, value_name = "WHY")]
-    alone: Option<OneLine>,
     /// The red run on the main branch that it mends, by its link
     #[arg(long, value_name = "RUN")]
     mends: Option<RunRef>,
@@ -54,14 +51,9 @@ struct Line {
 
 impl Line {
     fn apart(self) -> Option<Apart> {
-        let Line {
-            alone,
-            mends,
-            waits,
-        } = self;
-        alone
-            .map(|why| Apart::Alone(why.as_ref().to_owned()))
-            .or(mends.map(Apart::Mends))
+        let Line { mends, waits } = self;
+        mends
+            .map(Apart::Mends)
             .or(waits.map(|why| Apart::Waits(why.as_ref().to_owned())))
     }
 }
@@ -82,7 +74,7 @@ impl Command for SaysArgs {
     ) -> Result<ExitCode, Refusal> {
         let SaysArgs { url, line } = self;
         let Some(apart) = line.apart() else {
-            return Err(Refusal::new("it says one of --alone, --mends and --waits"));
+            return Err(Refusal::new("it says one of --mends and --waits"));
         };
         let cwd = env::current_dir()
             .map_err(|error| Refusal::new(format!("no working folder: {error}")))?;

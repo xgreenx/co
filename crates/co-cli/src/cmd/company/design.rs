@@ -193,7 +193,6 @@ impl Opener<'_> {
                 "The goal of {} and, once it is ready, its design.",
                 design.row
             ),
-            alone: "a design takes no place among the changes.",
         })
     }
 

@@ -2616,6 +2616,7 @@ fn an_open_request_that_no_task_links_is_told_as_not_known_to_be_ours() {
         branch: "patch".to_owned(),
         base: TRUNK.to_owned(),
         fork: true,
+        ours: false,
         lines: 1,
         files: Vec::new(),
         commits: vec![commit_id(MERGED), commit_id(head)],

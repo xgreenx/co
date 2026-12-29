@@ -73,7 +73,7 @@ impl fmt::Display for NoneTakes {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             NoneTakes::OwnWord => {
-                f.write_str("Yours says why it stands alone, so it goes into none of them")
+                f.write_str("Yours goes in by itself, so it goes into none of them")
             }
             NoneTakes::Workflow => f.write_str(
                 "Yours changes a workflow, whose files no join pushes, so it goes into none of them",
@@ -83,7 +83,7 @@ impl fmt::Display for NoneTakes {
                  place comes free soon",
             ),
             NoneTakes::Misfits(why) if why.is_empty() => {
-                f.write_str("None of them takes yours in: each says why it stands alone")
+                f.write_str("None of them takes yours in: each goes in by itself")
             }
             NoneTakes::Misfits(why) => {
                 let why: Vec<String> = why.iter().map(Misfit::to_string).collect();
