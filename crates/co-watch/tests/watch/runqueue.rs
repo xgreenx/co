@@ -420,8 +420,7 @@ fn the_log_of_github_says_how_the_picked_tests_ended() {
     assert!(answer.passed());
     let counted = |answer: &Answer| {
         let log = answer.tests.as_ref().expect("its tests").to_string();
-        let log = JobLog(&log);
-        (log.tests_run(&Runners::default()), log.failed_tests())
+        (Runners::default().ran(&log), JobLog(&log).failed_tests())
     };
     assert_eq!(counted(&answer), (Some(1), BTreeSet::new()));
     assert_eq!(
