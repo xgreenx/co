@@ -2,7 +2,10 @@
 //! stand, and the words of the code.
 
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     hash::{
         DefaultHasher,
         Hash as _,
@@ -16,6 +19,7 @@ use co_facts::{
     LeftOut,
     Piece,
     Run,
+    Said,
 };
 use rustc_ast::{
     ast::{
@@ -59,7 +63,10 @@ use rustc_span::{
     sym,
 };
 
-use crate::facts::Reads as _;
+use crate::{
+    facts::Reads as _,
+    says::Worded as _,
+};
 
 /// The attributes that the compiler and `tracing` read. Any other hands the function, or the module around it, to a
 /// framework or to a macro, which wants it free.
@@ -105,7 +112,7 @@ impl<'tcx> Reading<'tcx> for TyCtxt<'tcx> {
             is_handed: false,
             for_tests: false,
             items: BTreeSet::new(),
-            handed: BTreeSet::new(),
+            handed: BTreeMap::new(),
             named: BTreeSet::new(),
             finds: Vec::new(),
             runs: Vec::new(),
@@ -141,8 +148,9 @@ pub(crate) struct Written<'tcx> {
     for_tests: bool,
     /// The items.
     items: BTreeSet<LeftOut>,
-    /// The places of the functions that an attribute hands to a framework or a macro, by file and line.
-    pub(crate) handed: BTreeSet<(String, u32)>,
+    /// The functions that an attribute hands to a framework or a macro, by file and line, each with its texts: those of its
+    /// attributes too, which no compiled function holds.
+    pub(crate) handed: BTreeMap<(String, u32), Vec<Said>>,
     /// The names that a macro outside a function gets, as in `entrypoint!(process)`: it wants such a function free.
     pub(crate) named: BTreeSet<String>,
     /// The blocks that stand too deep.
@@ -206,7 +214,14 @@ impl Written<'_> {
                     || one.is_doc_comment()
             })
         {
-            self.handed.insert((file.clone(), line));
+            let map = self.tcx.sess.source_map();
+            let own = attributes.iter().filter(|one| !one.is_doc_comment());
+            let own = own.map(|one| one.span).chain([span]);
+            let texts = own.filter_map(|span| map.span_to_snippet(span).ok());
+            self.handed.insert(
+                (file.clone(), line),
+                texts.flat_map(|text| text.said()).collect(),
+            );
         }
         // What stands inside of a function is part of that one.
         if self.function.is_some() {
