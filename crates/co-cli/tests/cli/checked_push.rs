@@ -1477,6 +1477,16 @@ fn a_push_taken_out_takes_its_checks_along() {
     drop(goes_on);
 }
 
+/// Breaks: build the checks of a push in the folder of the branch that the clone stands on, not of the one that it sends.
+#[test]
+fn the_checks_of_a_push_are_runs_of_the_branch_that_it_sends() {
+    let pushes = Pushes::new();
+    pushes.waits(&["push", "origin", "HEAD:lamps"]);
+    pushes.tells(1);
+    let branches = [2, 3, 4].map(|id| pushes.over(id).what.branch);
+    assert_eq!(branches, ["lamps"; 3].map(|name| Some(name.to_owned())));
+}
+
 /// Breaks: take the older push out and name no branch that it alone would have sent; or name one that the newer one sends.
 #[test]
 fn a_branch_that_the_newer_push_does_not_send_is_named() {

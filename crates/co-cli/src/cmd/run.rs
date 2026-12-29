@@ -310,6 +310,8 @@ struct PushOf {
     run: u64,
     /// Whose push it is: its run is a process of its own, which no session starts a command from.
     owner: String,
+    /// The branch that it sends.
+    branch: Option<String>,
 }
 
 /// `co run list`.
@@ -1451,7 +1453,9 @@ impl AddArgs {
             .roster()?
             .member(&owner)
             .map(|member| RoleKey::from(member.role.as_str()));
-        let branch = files.branch();
+        // The clone may stand on another branch by now than the one that its push sends.
+        let pushed = self.push.as_ref().and_then(|push| push.branch.clone());
+        let branch = pushed.or_else(|| files.branch());
         let mut what = What {
             owner,
             task: self.task,
