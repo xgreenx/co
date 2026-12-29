@@ -41,13 +41,13 @@ use crate::{
 };
 
 /// What a call holds until its end, in the folder of the versions.
-pub(super) const LOCK: &str = "fence-tests.lock";
+pub(crate) const LOCK: &str = "fence-tests.lock";
 /// How far the last one came, which the daemon follows.
 const LAST_CALL: &str = "fence-tests.json";
 /// What the last one says, beside it.
 const LOG: &str = "fence-tests.log";
 /// The folder that the tests are built in.
-pub(super) const FOLDER: &str = "fence-tests";
+pub(crate) const FOLDER: &str = "fence-tests";
 
 impl Way<'_> {
     /// Where a call writes how far it came, in the update's folder `builds`.

@@ -17,6 +17,7 @@ use std::{
         PathBuf,
     },
     process::Command as Process,
+    slice,
     time::{
         Duration,
         SystemTime,
@@ -412,7 +413,7 @@ fn a_kept_folder_goes_with_its_request() -> Outcome {
     assert!(runs.queue.runs.clear_left_copies()?.is_empty());
     let half = runs.kept("r6.half");
     fs::create_dir_all(half.join("target"))?;
-    assert_eq!(runs.queue.runs.clear_left_copies()?, [half.clone()]);
+    assert_eq!(runs.queue.runs.clear_left_copies()?, slice::from_ref(&half));
     assert!(!half.exists());
     let there = || ["trunk", "r7", "r8", "r9"].map(|line| runs.kept(line).exists());
     assert_eq!(there(), [true; 4]);
