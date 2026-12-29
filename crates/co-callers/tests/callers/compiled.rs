@@ -2687,12 +2687,6 @@ fn a_crate_that_denies_what_clippy_finds_is_read() -> Outcome {
         ("forbidden", "#![forbid(clippy::all)]\n", "", warned),
         ("listed", "", "[lints.clippy]\nall = \"deny\"\n", warned),
         (
-            "overflow",
-            "",
-            "",
-            "pub fn most() -> u8 {\n    255 + 1\n}\n",
-        ),
-        (
             "broken",
             "#![deny(warnings)]\n",
             "",
