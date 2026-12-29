@@ -190,6 +190,9 @@ pub struct Linted {
     /// What no lint can look at in such a change, a line each: somebody does it by hand.
     #[serde(default)]
     pub by_hand: Vec<String>,
+    /// The code of it that no lint reads, in one line: [`LintRules::unread_code`]. It asks nothing and holds nothing back.
+    #[serde(default)]
+    pub unread_code: Option<String>,
     /// Whose it is: nothing may run of one that is not known to be ours.
     #[serde(default = "Origin::untold")]
     pub origin: Origin,
@@ -209,6 +212,7 @@ impl Linted {
         }
         self.finds.extend(other.finds);
         self.by_hand.extend(other.by_hand);
+        self.unread_code = self.unread_code.or(other.unread_code);
         self
     }
 

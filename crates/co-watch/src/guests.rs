@@ -187,6 +187,9 @@ impl FromOutside for Linted {
         for line in &mut self.by_hand {
             line.cut_says();
         }
+        if let Some(line) = &mut self.unread_code {
+            line.cut_says();
+        }
         for gaps in self.looks.values_mut() {
             let mut cut: BTreeMap<String, Gap> = BTreeMap::new();
             for (path, gap) in mem::take(gaps) {
