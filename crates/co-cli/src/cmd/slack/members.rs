@@ -11,6 +11,7 @@ use clap::Args;
 use co_core::{
     ChatTaskId,
     IdError,
+    PullRequestRef,
     Refusal,
     RowIdError,
     TaskId,
@@ -34,6 +35,7 @@ use co_messages::{
 use co_reader::Leaving;
 use co_slack::{
     NewsKind,
+    QuestionNewsKind,
     SlackLink,
     TaskNews,
     TaskNewsKind,
@@ -43,7 +45,14 @@ use serde::{
     Serialize,
 };
 
-use super::tasks::ChatTasks;
+use super::{
+    answer::{
+        Bounds,
+        TeamAnswer,
+    },
+    released::ReleasedTasks,
+    tasks::ChatTasks,
+};
 use crate::{
     Context,
     cmd::msg::{
@@ -97,17 +106,23 @@ impl fmt::Display for ChatTaskName {
 /// `co slack say`.
 #[derive(Debug, Args)]
 pub struct Say {
-    /// The task, `T-…` or `S-…`.
+    /// The task, `T-…` or `S-…`, or the question, `S-…`.
     task: ChatTaskName,
     /// The words; - reads standard input.
     #[arg(long)]
     body_file: BodyFile,
+    /// Of an answer to a question: a pull request that proves it, by its link; one for each.
+    #[arg(long = "proof", value_name = "LINK")]
+    proofs: Vec<PullRequestRef>,
+    /// Post the answer that a call without this showed, by the letters it printed.
+    #[arg(long, value_name = "LETTERS")]
+    post: Option<String>,
 }
 
 /// `co slack drop`.
 #[derive(Debug, Args)]
 pub struct Drops {
-    /// The task, `S-…`.
+    /// The task or the question, `S-…`.
     task: ChatTaskId,
 }
 
@@ -125,10 +140,22 @@ impl Say {
         let said = Said {
             task: self.task,
             words,
+            proofs: self.proofs,
+            post: self.post,
         };
-        ask::<SayRoute>(ctx.company.daemon()?, &said, ANSWER)?;
-        ctx.out
-            .print(format!("the thread of {} hears it\n", said.task))?;
+        let task = &said.task;
+        let told = match ask::<SayRoute>(ctx.company.daemon()?, &said, ANSWER)? {
+            Saying::Said => format!("the thread of {task} hears it\n"),
+            Saying::Shown { readers, post } => format!(
+                "nothing is posted yet. This answer to {task} is read by {readers}.\nIf all of it may be told there, give the \
+                 same words again: `co slack say {task} --body-file - --post {post}`{}\n",
+                match said.proofs.is_empty() {
+                    true => "",
+                    false => ", with the same `--proof`",
+                }
+            ),
+        };
+        ctx.out.print(told)?;
         Ok(ExitCode::SUCCESS)
     }
 }
@@ -158,26 +185,45 @@ impl Forgets {
     }
 }
 
-/// `slack.say`: words for a task's thread.
+/// `slack.say`: words for the thread of a task or a question.
 pub struct SayRoute;
 
 /// What a member says, and in which task's thread.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Said {
-    /// The task.
+    /// The task or the question.
     pub task: ChatTaskName,
     /// The words.
     pub words: String,
+    /// The pull requests that prove an answer.
+    pub proofs: Vec<PullRequestRef>,
+    /// The letters of an answer whose readers the member has seen.
+    pub post: Option<String>,
+}
+
+/// What became of a member's words.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Saying {
+    /// The thread hears them.
+    Said,
+    /// They are an answer to a question, and nothing is posted before the member has seen who reads it.
+    Shown {
+        /// Who reads it.
+        readers: String,
+        /// The letters that post it.
+        post: String,
+    },
 }
 
 impl Route for SayRoute {
     const NAME: &'static str = "slack.say";
     type Ask = Said;
-    type Answer = ();
+    type Answer = Saying;
 }
 
-/// `slack.drop`: the team does not take a task on.
+/// `slack.drop`: the team does not take a task on, or gives no answer to a question.
 pub struct DropRoute;
 
 impl Route for DropRoute {
@@ -235,6 +281,80 @@ impl Members {
     /// Lets the application hear what was announced.
     fn announced(&self) {
         self.tasks.now.room.moved(Part::Chat);
+    }
+
+    /// The number of the question that `task` names; none where it names a task.
+    fn question(&self, task: &ChatTaskName) -> Result<Option<ChatTaskId>, Refusal> {
+        let ChatTaskName::Given(id) = task else {
+            return Ok(None);
+        };
+        let handed = self.tasks.file.read()?;
+        let is_asked = handed.asked().iter().any(|question| question.id == *id);
+        Ok(is_asked.then_some(*id))
+    }
+
+    /// Answers the question `id` with `answer` where `post` names it, else says who would read it.
+    fn answers(
+        &self,
+        asking: &Asking,
+        id: ChatTaskId,
+        answer: TeamAnswer,
+        post: Option<&str>,
+    ) -> Result<Saying, Refusal> {
+        self.only_manager(asking, "answers a question from the chat")?;
+        let settings = self.tasks.settings.now()?.value;
+        let handed = self.tasks.file.read()?;
+        let question = handed.question(id)?;
+        let Some(grant) = question.by.grant(&settings) else {
+            return Err(Refusal::new(format!(
+                "whoever asked {id} may ask nothing there any more: `co slack drop {id}`."
+            )));
+        };
+        let opened = ChatTasks::opened(&self.tasks.now.staff)?;
+        if let Some(there) = opened
+            .iter()
+            .find(|there| there.kept_back && there.chatted.thread == question.thread)
+        {
+            return Err(Refusal::new(format!(
+                "{id} stands in the thread of {0}, which is kept back from the chat: `co task release {0}` comes first.",
+                there.id
+            )));
+        }
+        let released = ReleasedTasks::ids(&self.tasks.now.staff)?;
+        let reach = self.tasks.now.staff.reach()?;
+        Bounds {
+            level: grant.level,
+            settings: &settings,
+            approvals: &self.tasks.tables.now().config.approvals,
+            directory: &reach.directory,
+            released: &released,
+        }
+        .allow(&answer)
+        .map_err(|why| Refusal::new(format!("this answer does not leave: {why}.")))?;
+        let seen = question.letters(&answer);
+        match post {
+            None => {
+                return Ok(Saying::Shown {
+                    readers: question.readers(&settings),
+                    post: seen,
+                });
+            }
+            Some(post) if post != seen => {
+                return Err(Refusal::new(format!(
+                    "--post {post} names another answer than this one: without it you see who reads these words."
+                )));
+            }
+            Some(_) => {}
+        }
+        let TeamAnswer { words, requests } = answer;
+        let kind = QuestionNewsKind::Answered { words, requests };
+        let now = self.tasks.clock.now().into();
+        self.tasks
+            .file
+            .change(|handed| handed.answer(id, kind, now))??;
+        self.tasks.tend();
+        self.announced();
+        Ok(Saying::Said)
     }
 
     /// `kind` for the thread of `task`, which `asking` leads or whose company they manage.
@@ -295,8 +415,27 @@ impl Members {
 }
 
 impl Answer<SayRoute> for Members {
-    /// Has the words said in the task's thread. The application reads them again before they leave.
-    fn answer(&self, asking: &Asking, Said { task, words }: Said) -> Result<(), Refusal> {
+    /// Has the words said in the task's thread, or the question answered. The application reads them again before they
+    /// leave.
+    fn answer(&self, asking: &Asking, said: Said) -> Result<Saying, Refusal> {
+        let Said {
+            task,
+            words,
+            proofs,
+            post,
+        } = said;
+        if let Some(id) = self.question(&task)? {
+            let answer = TeamAnswer {
+                words,
+                requests: proofs,
+            };
+            return self.answers(asking, id, answer, post.as_deref());
+        }
+        if !proofs.is_empty() || post.is_some() {
+            return Err(Refusal::new(format!(
+                "{task} is a task: --proof and --post are for the answer to a question."
+            )));
+        }
         Leaving::of(
             &words,
             Vec::new(),
@@ -310,15 +449,23 @@ impl Answer<SayRoute> for Members {
             .file
             .change(|handed| handed.announce(NewsKind::Task(news), now))?;
         self.announced();
-        Ok(())
+        Ok(Saying::Said)
     }
 }
 
 impl Answer<DropRoute> for Members {
     fn answer(&self, asking: &Asking, id: ChatTaskId) -> Result<(), Refusal> {
-        self.only_manager(asking, "drops a task from the chat")?;
-        let opened = ChatTasks::opened(&self.tasks.now.staff)?;
+        self.only_manager(asking, "drops what came from the chat")?;
         let now = self.tasks.clock.now().into();
+        if self.question(&ChatTaskName::Given(id))?.is_some() {
+            self.tasks
+                .file
+                .change(|handed| handed.answer(id, QuestionNewsKind::Declined, now))??;
+            self.tasks.tend();
+            self.announced();
+            return Ok(());
+        }
+        let opened = ChatTasks::opened(&self.tasks.now.staff)?;
         self.tasks.file.change(|handed| {
             let message = &handed.waiting(id)?.message;
             if let Some(there) = opened

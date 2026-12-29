@@ -256,6 +256,7 @@ use super::{
         tasks::{
             CancelsTasks,
             ChatTasks,
+            TakesQuestions,
             TakesTasks,
             TellsNews,
         },
@@ -982,6 +983,7 @@ impl Daemon {
             kept(TellsRules(rules)),
             kept(shelf),
             kept(TakesTasks(Arc::clone(&tasks))),
+            kept(TakesQuestions(Arc::clone(&tasks))),
             kept(CancelsTasks(Arc::clone(&tasks))),
             kept(TellsNews(Arc::clone(&tasks))),
         ];

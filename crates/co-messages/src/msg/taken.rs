@@ -8,6 +8,7 @@ use std::{
 
 use co_core::{
     At,
+    ChatTaskId,
     QuestionId,
     Refusal,
     WATCHER,
@@ -108,6 +109,27 @@ impl Answer<TakenRoute> for Sending {
             sender: reach.directory.label(to).to_owned(),
             question: self.room.read(|mailroom| mailroom.question_of(id)),
         })
+    }
+}
+
+impl Mailroom {
+    /// What ends the ask that brought `task` from a chat: a mark of each member who holds it; none where nobody does.
+    pub fn marks_chat(&self, task: ChatTaskId, at: At) -> Vec<Record> {
+        let sender = task.to_string();
+        self.open_asks()
+            .into_iter()
+            .filter(|(_, ask)| ask.sent.sender == sender)
+            .map(|(member, ask)| {
+                Record::Taken(Taken {
+                    id: ask.sent.id,
+                    by: member.to_owned(),
+                    to: sender.clone(),
+                    at,
+                    acts: Vec::new(),
+                    missed: Vec::new(),
+                })
+            })
+            .collect()
     }
 }
 

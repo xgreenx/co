@@ -63,6 +63,8 @@ use crate::{
     },
     socket::ConnectionError,
     team::{
+        Asked,
+        Before,
         Cancelled,
         ChatAsker,
         ChatTask,
@@ -70,12 +72,19 @@ use crate::{
         News,
         NewsId,
         NewsKind,
+        QuestionNews,
+        QuestionNewsKind,
+        SaidBefore,
         TaskNews,
         TaskNewsKind,
         Team,
+        TeamQuestion,
         TeamShut,
     },
-    thread::Speaker,
+    thread::{
+        Remark,
+        Speaker,
+    },
     words::ChatWords,
 };
 
@@ -108,6 +117,10 @@ const NOT_THEIRS: &str =
     "Only who gave this task, or who may give one here, can cancel it.";
 const ENDED: &str = "This task was over already.";
 const CANCELLED: &str = "The task is cancelled.";
+const PASSED: &str =
+    "I don't know that for sure. I asked the team and bring the answer here.";
+const NO_MORE_QUESTIONS: &str = "I don't know that for sure, and the team takes no more questions this hour. Please ask again later.";
+const DECLINED: &str = "The team can't answer that.";
 
 const HOUR: SignedDuration = SignedDuration::from_hours(1);
 const DAY: SignedDuration = SignedDuration::from_hours(24);
@@ -158,6 +171,17 @@ enum Read {
     Sorted(Ask),
     /// What it is told.
     Ready(Utterance),
+}
+
+/// What the sources gave a question.
+enum Answered {
+    /// What to say.
+    Here(Utterance),
+    /// No sure answer.
+    Nowhere {
+        /// What was said before it in its thread.
+        before: Vec<Remark>,
+    },
 }
 
 /// The program's own line.
@@ -322,21 +346,24 @@ impl<T: Team, M: Mind> Attendant<T, M> {
                 Err(error) => return Err(error.into()),
             }
         }
-        let mut unsaid = None;
+        let mut unsaid = Vec::new();
         loop {
             let answer = {
                 let mut book = self.book();
-                match book.answer(message).cloned() {
-                    // An answer that came meanwhile goes too.
-                    Some(answer) if unsaid.as_ref() != Some(&answer) => answer,
-                    _ => {
+                // An answer that came meanwhile goes too.
+                let left = book
+                    .answers(message)
+                    .find(|answer| !unsaid.contains(*answer));
+                match left.cloned() {
+                    Some(answer) => answer,
+                    None => {
                         book.forget(message)?;
                         return Ok(());
                     }
                 }
             };
             self.unsay(&answer)?;
-            unsaid = Some(answer);
+            unsaid.push(answer);
         }
     }
 
@@ -398,6 +425,10 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         if has(&ChatStep::Handed) {
             return self.hand(heard, &room, now);
         }
+        if has(&ChatStep::Passed) {
+            let before = self.slack.before(heard, &self.own)?;
+            return self.pass(heard, &room, before, now);
+        }
         let ask = match sorted.or_else(|| Ask::plain(&heard.words)) {
             Some(ask) => ask,
             None => {
@@ -437,7 +468,10 @@ impl<T: Team, M: Mind> Attendant<T, M> {
             Ask::Task => Ok(Some(line(NO_TASKS))),
             Ask::Cancel => self.cancel(heard, &room).map(Some),
             Ask::Question | Ask::Unclear if age > HOUR => Ok(Some(line(AWAY))),
-            Ask::Question | Ask::Unclear => self.reply(heard, grant, &settings).map(Some),
+            Ask::Question | Ask::Unclear => match self.reply(heard, grant, &settings)? {
+                Answered::Here(utterance) => Ok(Some(utterance)),
+                Answered::Nowhere { before } => self.pass(heard, &room, before, now),
+            },
         }
     }
 
@@ -563,16 +597,16 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         }))
     }
 
-    /// The answer to the question `heard`.
+    /// The answer to the question `heard`, where a source gives one.
     fn reply(
         &self,
         heard: &Heard,
         grant: SlackGrant,
         settings: &SlackSettings,
-    ) -> Result<Utterance, Unsettled> {
+    ) -> Result<Answered, Unsettled> {
         let before = self.slack.before(heard, &self.own)?;
         let thread: Vec<Earlier> = before
-            .into_iter()
+            .iter()
             .map(|remark| Earlier {
                 by: match &remark.by {
                     Speaker::Own => "you".to_owned(),
@@ -581,7 +615,7 @@ impl<T: Team, M: Mind> Attendant<T, M> {
                     }
                     Speaker::Program => "a program".to_owned(),
                 },
-                text: remark.words,
+                text: remark.words.clone(),
             })
             .collect();
         let (shelf, rules) = (self.team.shelf()?, self.team.rules()?);
@@ -594,58 +628,178 @@ impl<T: Team, M: Mind> Attendant<T, M> {
             settings,
         });
         Ok(match replied.map(|replied| replied.reply) {
-            Ok(Reply::Told(leaving)) => Utterance::Answer(leaving),
-            Ok(Reply::Unknown) => line(UNKNOWN),
-            Ok(Reply::Security) => line(SECURITY),
+            Ok(Reply::Told(leaving)) => Answered::Here(Utterance::Answer(leaving)),
+            Ok(Reply::Security) => Answered::Here(line(SECURITY)),
+            Ok(Reply::Unknown) => Answered::Nowhere { before },
             Err(error) => {
                 tracing::warn!(%error, "slack: a question has no answer");
-                line(UNKNOWN)
+                Answered::Nowhere { before }
             }
         })
     }
 
+    /// Asks the team what `heard` asks, and says what became of that; none where the question was forgotten. Of what was
+    /// said `before` it, the words of the asker and of the application go along alone.
+    fn pass(
+        &self,
+        heard: &Heard,
+        room: &Room,
+        before: Vec<Remark>,
+        now: At,
+    ) -> Result<Option<Utterance>, Unsettled> {
+        let message = heard.message();
+        if !self.step(&message, ChatStep::Passed, now)? {
+            return Ok(None);
+        }
+        let after: Vec<_> = before.iter().map(|remark| heard.at(remark.time)).collect();
+        // Slack still shows a message that was forgotten here alone, and what was said after it may repeat it.
+        let before = match after.iter().any(|message| self.book().forgot(message)) {
+            true => Vec::new(),
+            false => before,
+        };
+        let said = before.into_iter().filter_map(|remark| {
+            let by = match remark.by {
+                Speaker::Own => Before::Application,
+                Speaker::Other(person) if person == heard.from => Before::Asker,
+                Speaker::Other(_) | Speaker::Program => return None,
+            };
+            let words = ChatWords::from(remark.words);
+            Some(SaidBefore { by, words })
+        });
+        let asked = self.team.ask(&TeamQuestion {
+            message,
+            thread: heard.thread(),
+            by: Self::asker(heard, room),
+            words: ChatWords::from(heard.words.clone()),
+            before: said.collect(),
+            after,
+        })?;
+        Ok(Some(match asked {
+            Asked::Taken => line(PASSED),
+            Asked::NoRight => line(UNKNOWN),
+            Asked::Credential => line(CREDENTIAL),
+            Asked::TooLong { most } => {
+                let text = format!(
+                    "I don't know that for sure. A question for the team has {most} characters at most. Please ask it again, shorter."
+                );
+                self.told(&text, Vec::new(), "This is too long for a question.")
+            }
+            Asked::TooMany => line(NO_MORE_QUESTIONS),
+        }))
+    }
+
     /// Does what `news` wants, once however often it comes.
-    pub fn tell(&self, news: &News) -> Result<(), Unsettled> {
+    pub fn tell(&self, news: &News, now: At) -> Result<(), Unsettled> {
         match &news.what {
             NewsKind::Task(task) => self.say(news.id, task),
+            NewsKind::Question(question) => self.bring(news.id, question, now),
             NewsKind::Forget { message } => self.forget(message),
         }
     }
 
-    /// Says `news`, the piece `id`, in its task's thread. Where somebody from outside reads along now, it
-    /// goes to whoever gave the task, alone; so it does where Slack takes nothing there or the thread may not be read.
+    /// Says `news`, the piece `id`, in its task's thread.
     fn say(&self, id: NewsId, news: &TaskNews) -> Result<(), Unsettled> {
-        let ChatMessage::Slack { conversation, time } = &news.thread;
+        let Some(utterance) = self.news(&news.kind) else {
+            return Ok(());
+        };
+        self.post(id, &news.thread, &news.from, &utterance)?;
+        Ok(())
+    }
+
+    /// Brings `news`, the piece `id`, to whoever asked, while they may still ask there. Where the question was forgotten
+    /// nothing is said, and what was said meanwhile is taken back.
+    fn bring(&self, id: NewsId, news: &QuestionNews, now: At) -> Result<(), Unsettled> {
+        let question = &news.question;
+        let is_over = |record: &ChatRecord| {
+            matches!(record.step, ChatStep::Forgotten | ChatStep::Brought { .. })
+        };
+        let (is_heard, is_over) = {
+            let book = self.book();
+            let steps = book.steps(question);
+            (!steps.is_empty(), steps.iter().any(is_over))
+        };
+        if is_over {
+            return Ok(());
+        }
+        let ChatMessage::Slack { conversation, .. } = question;
+        let ChatPerson::Slack { person } = &news.from;
+        let room = match self.slack.room(conversation) {
+            Err(error) if error.is_final() || error.is_places_own() => {
+                tracing::warn!(news = %id, %error, "slack: the place of a question is gone");
+                return Ok(());
+            }
+            room => room?,
+        };
+        let settings = self.team.settings()?;
+        let right = settings.grant(person, room.standing(person), room.place());
+        if !matches!(right, SlackRight::May(_)) {
+            tracing::warn!(news = %id, "slack: whoever asked may not ask there any more");
+            return Ok(());
+        }
+        let utterance = match &news.kind {
+            QuestionNewsKind::Answered { words, requests } => {
+                let proofs = requests.iter().cloned().map(Proof::Request).collect();
+                match Leaving::of(words, proofs, [], &self.approvals) {
+                    Ok(leaving) => Utterance::Answer(leaving),
+                    Err(why) => {
+                        tracing::warn!(news = %id, %why, "slack: an answer of the team stays");
+                        line(DECLINED)
+                    }
+                }
+            }
+            QuestionNewsKind::Declined => line(DECLINED),
+        };
+        let Some(answer) = self.post(id, &news.thread, &news.from, &utterance)? else {
+            return Ok(());
+        };
+        let brought = ChatStep::Brought {
+            answer: answer.clone(),
+        };
+        // A question that the record holds no more by its age keeps its answer.
+        if is_heard && !self.step(question, brought, now)? {
+            self.take_back(question, &answer)?;
+        }
+        Ok(())
+    }
+
+    /// Posts `utterance`, the piece of news `id`, in `thread`, and answers where it stands; none where it reaches nobody
+    /// any more. Where somebody from outside reads along now, it goes to `from` alone; so it does where Slack takes
+    /// nothing there or the thread may not be read.
+    fn post(
+        &self,
+        id: NewsId,
+        thread: &ChatMessage,
+        from: &ChatPerson,
+        utterance: &Utterance,
+    ) -> Result<Option<ChatMessage>, Unsettled> {
+        let ChatMessage::Slack { conversation, time } = thread;
         let spot = Spot {
             conversation: conversation.clone(),
             thread: *time,
             mark: id.to_string(),
         };
-        let Some(utterance) = self.news(&news.kind) else {
-            return Ok(());
-        };
-        let ChatPerson::Slack { person } = &news.from;
+        let ChatPerson::Slack { person } = from;
         let said = match self.posted(&spot) {
             Ok(Some(post)) => Ok(post),
-            Ok(None) => self.slack.say(&spot, &utterance),
+            Ok(None) => self.slack.say(&spot, utterance),
             Err(error) => Err(error.into()),
         };
         let said = match said {
-            Err(Unsaid::Overheard) => self.slack.tell(person, &spot.mark, &utterance),
+            Err(Unsaid::Overheard) => self.slack.tell(person, &spot.mark, utterance),
             Err(Unsaid::Call(error)) if error.is_final() || error.is_places_own() => {
-                self.slack.tell(person, &spot.mark, &utterance)
+                self.slack.tell(person, &spot.mark, utterance)
             }
             said => said,
         };
         match said {
-            Ok(_) => Ok(()),
+            Ok(post) => Ok(Some(post)),
             Err(Unsaid::Overheard) => {
-                tracing::warn!(news = %id, "slack: nobody may hear a task's news any more");
-                Ok(())
+                tracing::warn!(news = %id, "slack: nobody may hear a piece of news any more");
+                Ok(None)
             }
             Err(Unsaid::Call(error)) if error.is_final() => {
-                tracing::warn!(news = %id, %error, "slack: a task's news reaches nobody any more");
-                Ok(())
+                tracing::warn!(news = %id, %error, "slack: a piece of news reaches nobody any more");
+                Ok(None)
             }
             Err(Unsaid::Call(error)) => Err(error.into()),
         }

@@ -211,7 +211,8 @@ fn a_mark_alone_ends_the_ask_of_a_chat() {
         files: Vec::new(),
         about: None,
     };
-    let whole = "S-0007 is a task from a chat, and nobody there reads a message: `co msg taken <id>` ends its ask.";
+    let whole = "S-0007 came from a chat, and nobody there reads a message: `co slack say S-0007 --body-file -` says \
+                 something in its thread, and `co msg taken <id>` ends the ask of a task.";
     for to in ["S-0007", "chat"] {
         assert_eq!(desk.resolve(ME, answer(to)), Err(whole.to_owned()));
     }
