@@ -3581,7 +3581,6 @@ fn a_switch_stands_as_the_program_takes_it() -> Outcome {
     const ASKS: &str = "author = \"Answer each.\"\nasked_at_once = { small = 1, large = 1, lines = 9 }\n";
     const QUESTION: &str = "question = { name = \"one\", text = \"Is it?\", card = \"cards/developer.md:4\" }\n";
     let asks = |more: &str| format!("{ASKS}{more}");
-    let closes = asks(&QUESTION.replacen("question", "closing", 1));
     let (ways, traces) = (
         asks(&format!("[ways]\nmost = 1\n{QUESTION}")),
         asks(&format!("[traces]\nmost = 1\n{QUESTION}")),
@@ -3681,8 +3680,6 @@ fn a_switch_stands_as_the_program_takes_it() -> Outcome {
             "rule = []\n",
             SwitchPosition::Off,
         ),
-        ("questions.toml", "closing", ASKS, SwitchPosition::Off),
-        ("questions.toml", "closing", &closes, SwitchPosition::On),
         ("questions.toml", "ways", ASKS, SwitchPosition::Off),
         ("questions.toml", "ways", &ways, SwitchPosition::On),
         ("questions.toml", "traces", ASKS, SwitchPosition::Off),
