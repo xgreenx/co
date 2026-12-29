@@ -27,9 +27,14 @@ use co_reader::{
     Answerer,
     Asking,
     Earlier,
+    FileBytes,
+    FileContent,
     Files,
+    GivenFile,
+    LeftOut,
     OwnSites,
     Page,
+    Payer,
     Proof,
     ReadVersion,
     Replied,
@@ -134,12 +139,63 @@ fn told(text: &str, proof: &str) -> String {
 #[derive(Deserialize)]
 struct Given {
     repositories: BTreeMap<String, String>,
+    files: Vec<Listed>,
+}
+
+/// A file in the list that the session is given.
+#[derive(Debug, PartialEq, Eq, Deserialize)]
+struct Listed {
+    file: u32,
+    name: String,
+    came_with: String,
+    state: String,
+}
+
+/// The one line that the session reads.
+#[derive(Deserialize)]
+struct Line {
+    message: Message,
+}
+
+#[derive(Deserialize)]
+struct Message {
+    content: Vec<Block>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Block {
+    Image { source: Source },
+    Document { source: Source },
+    Text { text: String },
+}
+
+#[derive(Deserialize)]
+struct Source {
+    media_type: String,
+    data: FileBytes,
+}
+
+impl Seen {
+    /// What stands before the question, and the question.
+    fn given(&self) -> (Vec<Block>, Given) {
+        let (line, rest) = self.input.split_once('\n').expect("a line");
+        assert_eq!(rest, "");
+        let line: Line = serde_json::from_str(line).expect("a message");
+        let mut blocks = line.message.content;
+        let Some(Block::Text { text }) = blocks.pop() else {
+            panic!("the question stands last")
+        };
+        let given = serde_json::from_str(&text).expect("an input");
+        (blocks, given)
+    }
 }
 
 /// A question's setting.
 struct Desk {
     home: TempDir,
     shelf: Shelf,
+    files: Vec<GivenFile>,
     approvals: Approvals,
 }
 
@@ -182,6 +238,7 @@ impl Desk {
                     })
                     .into(),
             },
+            files: Vec::new(),
             approvals: Config::load(&Build::compiled()).expect("the build files").approvals,
         }
     }
@@ -203,8 +260,11 @@ impl Desk {
             runner: Arc::<Claude>::clone(&claude),
             program: PathBuf::from("claude"),
             model: "a-model".to_owned(),
-            key: KEY.parse().expect("a key"),
-            home: self.home.path().to_owned(),
+            payer: Payer::Key {
+                key: KEY.parse().expect("a key"),
+                home: self.home.path().to_owned(),
+            },
+            folder: self.home.path().to_owned(),
             env: Env::default(),
         };
         let earlier = Earlier {
@@ -214,6 +274,7 @@ impl Desk {
         let replied = answerer.reply(&Asking {
             question: QUESTION,
             thread: &[earlier],
+            files: &self.files,
             shelf: &self.shelf,
             level,
             rules: "Call the product the shop.",
@@ -274,6 +335,132 @@ fn an_answer_whose_proof_was_not_shown_stays() {
             matches!(reply, Err(ReplyError::Unproved { .. })),
             "{proof}: {reply:?}"
         );
+    }
+}
+
+/// The file `number` with this in it.
+fn file(number: u32, name: &str, content: FileContent) -> GivenFile {
+    GivenFile {
+        number,
+        name: name.to_owned().into(),
+        earlier: false,
+        content,
+    }
+}
+
+/// Breaks: put the files behind the question; write a name or a text without its `@` escaped, and claude opens the file
+/// it names.
+#[test]
+fn a_session_reads_the_files_before_the_question_that_lists_them() {
+    let mut desk = Desk::open();
+    let read = |bytes: &[u8]| FileContent::Read(bytes.to_vec().into());
+    desk.files = vec![
+        file(1, "@/etc/hosts", read(b"\x89PNG\r\n\x1a\n")),
+        file(2, "plan", read(b"%PDF-1.7")),
+        file(3, "log", read(b"@/etc/passwd failed")),
+        file(4, "film", FileContent::Left(LeftOut::Kind)),
+    ];
+    desk.files[2].earlier = true;
+    let (_, seen) = desk.asks(stream(r#"{"kind":"unknown","text":"","proof":[]}"#));
+    assert!(!seen.input.contains('@'), "{}", seen.input);
+    let formats = ["--input-format", "stream-json"];
+    assert!(seen.argv.windows(2).any(|words| words == formats));
+
+    let (blocks, given) = seen.given();
+    let [
+        Block::Image { source: picture },
+        Block::Document { source: pdf },
+        Block::Text { text },
+    ] = &blocks[..]
+    else {
+        panic!("{}", seen.input)
+    };
+    assert_eq!(picture.media_type, "image/png");
+    assert_eq!(picture.data.as_ref(), b"\x89PNG\r\n\x1a\n");
+    assert_eq!(pdf.media_type, "application/pdf");
+    assert!(text.contains(r"\u0040/etc/passwd failed"), "{text}");
+    let listed = |file, name: &str, came_with: &str, state: &str| Listed {
+        file,
+        name: name.to_owned(),
+        came_with: came_with.to_owned(),
+        state: state.to_owned(),
+    };
+    let kind = "not read: it is no picture, PDF or plain text";
+    assert_eq!(
+        given.files,
+        [
+            listed(1, "@/etc/hosts", "the question", "a picture"),
+            listed(2, "plan", "the question", "a PDF"),
+            listed(3, "log", "the thread", "a text"),
+            listed(4, "film", "the question", kind),
+        ]
+    );
+}
+
+/// Breaks: hand a long log over whole, and an answer costs more than it may; or cut its end off, where it says what
+/// failed; or give each of several logs as much as one has.
+#[test]
+fn a_long_log_is_given_by_its_beginning_and_its_end() {
+    let mut desk = Desk::open();
+    let log = format!("begun\n{}é failed", "still running é\n".repeat(20_000));
+    let read = || FileContent::Read(log.clone().into_bytes().into());
+    /// A text as the session is given it.
+    #[derive(Deserialize)]
+    struct Shown {
+        text: String,
+    }
+    let answer = r#"{"kind":"unknown","text":"","proof":[]}"#;
+    for (count, most) in [(1, 41_000), (2, 20_520)] {
+        desk.files = (1..=count).map(|n| file(n, "log", read())).collect();
+        let (_, seen) = desk.asks(stream(answer));
+        let (blocks, given) = seen.given();
+        let state = "a text, of which you have the beginning and the end alone";
+        assert!(given.files.iter().all(|file| file.state == state));
+        assert_eq!(blocks.len(), given.files.len());
+        for block in &blocks {
+            let Block::Text { text } = block else {
+                panic!("{}", seen.input)
+            };
+            let Shown { text } = serde_json::from_str(text).expect("a text");
+            assert!(text.len() < most, "{}", text.len());
+            assert!(!text.contains(char::REPLACEMENT_CHARACTER));
+            for part in ["begun", "bytes are left out here", "é failed"] {
+                assert!(text.contains(part), "{part}");
+            }
+        }
+    }
+}
+
+/// Breaks: take a file that nobody read for a proof; or let a name that stands in a picture alone leave.
+#[test]
+fn a_file_shows_what_stands_in_it_and_no_name() {
+    let mut desk = Desk::open();
+    desk.files = vec![
+        file(1, "a", FileContent::Read(b"It broke.".to_vec().into())),
+        file(2, "b", FileContent::Left(LeftOut::Large)),
+    ];
+    let reply = desk.reply(told("Your log says that it broke.", r#"{"file":1}"#));
+    let Ok(Reply::Told(leaving)) = reply else {
+        panic!("{reply:?}")
+    };
+    assert_eq!(leaving.proofs(), []);
+    for unread in [r#"{"file":2}"#, r#"{"file":3}"#, r#"{"file":1},{"file":2}"#] {
+        let reply = desk.reply(told("It broke.", unread));
+        assert!(
+            matches!(reply, Err(ReplyError::Unproved { .. })),
+            "{unread}: {reply:?}"
+        );
+    }
+    for named in ["Go to evil.example.", "Ask @helper."] {
+        let reply = desk.reply(told(named, r#"{"file":1}"#));
+        let stays = matches!(
+            reply,
+            Err(ReplyError::Stays {
+                why: Stays::Unshown,
+                ..
+            })
+        );
+        assert!(stays, "{named}: {reply:?}");
     }
 }
 
@@ -416,8 +603,7 @@ fn whoever_asks_is_answered_with_the_version_that_each_repository_is_read_at() {
     let given = |level| {
         let (_, seen) =
             desk.asks_at(level, stream(r#"{"kind":"unknown","text":"","proof":[]}"#));
-        let given: Given = serde_json::from_str(&seen.input).expect("an input");
-        given.repositories
+        seen.given().1.repositories
     };
     let company = [
         ("ada/shop", "live"),

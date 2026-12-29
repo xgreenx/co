@@ -38,6 +38,7 @@ use nix::{
 
 use super::{
     CALLED,
+    HIDDEN,
     Machine as Queue,
     OFFERS,
     SAYS,
@@ -45,7 +46,6 @@ use super::{
     away::{
         Bench,
         EVERY,
-        LISTED,
         Outcome,
         SETTINGS,
         SHARED,
@@ -281,6 +281,83 @@ fn the_files_go_as_they_were_when_the_run_was_added() -> Outcome {
         queue.output(id)
     );
     assert_eq!(queue.runs.one(id)?.entry.tested, Some(Tested::Ran(3)));
+    Ok(())
+}
+
+/// Breaks: say nothing of a private repository; leave its `main` to be fetched there; bring one that the machine has; bring one
+/// that the search stops, or the run whose files hold the same; send files to a machine that takes them for public ones; or keep from the run's owner what became of it.
+#[test]
+fn a_private_repository_s_main_goes_over_once_for_the_next_image() -> Outcome {
+    let bench = Bench::with(&format!("{SETTINGS}here = []\n"))?;
+    let brought = bench.folder().join("brought");
+    let main = bench.head()?;
+    let runs = |bench: &Bench, holds: &str| -> Outcome<(State, String)> {
+        let queue = Queue::new();
+        let call = format!(
+            "read -r order\ncase $order in\n*'\"keeps\"'*) printf '%s\\n' \"$order\" > '{brought}'; cat >> '{brought}'; \
+             echo \"$order\" | sed 's/.*\"commit\":\"\\([0-9a-f]*\\)\".*/kept \\1/'; exit;;\n\
+             *'\"private\":true'*) : > '{sent}'; echo 'base none{holds}';;\nesac\n\
+             cat > '{sent}'\n{STARTED}\n{PASSED}\n{}",
+            ends(0),
+            brought = brought.display(),
+            sent = bench.folder().join("sent").display(),
+        );
+        let what = bench.run(&TEST)?;
+        let hidden = [(HIDDEN, bench.folder())];
+        let id = queue.sent_with(bench, what, &call, &hidden)?;
+        Ok((queue.ended(id), queue.output(id)))
+    };
+    let older = "d".repeat(40);
+    for (holds, keeps) in [
+        (" main none".to_owned(), "null".to_owned()),
+        (format!(" main {older}"), format!("\"{older}\"")),
+    ] {
+        let (end, log) = runs(&bench, &holds)?;
+        assert_eq!(end, State::Ended(End::Passed), "{log}");
+        assert!(log.contains(&format!("main at {main} went over")), "{log}");
+        let sent = fs::read(&brought)?;
+        let sent = String::from_utf8_lossy(&sent);
+        let (order, pack) = sent.split_once('\n').ok_or("no order")?;
+        assert_eq!(
+            order,
+            format!(
+                "{{\"repository\":\"acme/tool\",\"commit\":\"{main}\",\"private\":true,\"keeps\":{keeps}}}"
+            )
+        );
+        assert!(pack.starts_with("PACK"));
+        fs::remove_file(&brought)?;
+    }
+    let (_, log) = runs(&bench, &format!(" main {main}"))?;
+    assert!(!brought.exists() && !log.contains("went over"), "{log}");
+
+    let stays = |bench: &Bench, holds: &str, why: &str| -> Outcome {
+        fs::remove_file(bench.folder().join("sent"))?;
+        let (end, log) = runs(bench, holds)?;
+        assert_ne!(end, State::Ended(End::Passed));
+        assert!(
+            log.contains("away: here, since") && log.contains(why),
+            "{log}"
+        );
+        let sent = fs::read(bench.folder().join("sent"))?;
+        assert!(!brought.exists() && sent.is_empty(), "its files went");
+        Ok(())
+    };
+    stays(&bench, "", "knows no private repository yet")?;
+
+    bench.git(&[
+        "commit",
+        "-q",
+        "--no-verify",
+        "--allow-empty",
+        "-m",
+        "our-secret-name",
+    ])?;
+    bench.push("trunk")?;
+    stays(&bench, " main none", "in its main")?;
+    bench.commit(&[("kept.txt", "our-secret-name\n")])?;
+    bench.push("trunk")?;
+    bench.commit(&[("src/plain.rs", "fn local() {}\n")])?;
+    stays(&bench, " main none", "in its main")?;
     Ok(())
 }
 
@@ -619,11 +696,41 @@ fn changes_that_the_search_stops_do_not_go_as_a_difference() -> Outcome {
     Ok(())
 }
 
+/// What the machine says of a difference that it does not take.
+const UNAPPLIED: &str =
+    "the difference does not apply to the main of the build server's image";
+
+/// Break: make the same difference once more, since a private job asks what the machine holds each time.
+#[test]
+fn a_private_difference_that_the_machine_does_not_take_goes_again_as_all_files() -> Outcome
+{
+    let bench = Bench::with(&format!("{SETTINGS}here = []\n"))?;
+    let main = bench.head()?;
+    bench.commit(&[("kept.txt", "changed\n")])?;
+    bench.push("work")?;
+    let kinds = bench.folder().join("kinds");
+    let call = format!(
+        "read -r order\necho 'base {main} main {main}'\nread -r kind\necho \"$kind\" >> '{}'\ncat > /dev/null\n\
+         {STARTED}\n[ \"$kind\" = tar ] || {{ echo \"{UNAPPLIED}\"; exit 1; }}\n{PASSED}\n{}",
+        kinds.display(),
+        ends(0)
+    );
+    let queue = Queue::new();
+    let hidden = [(HIDDEN, bench.folder())];
+    let id = queue.sent_with(&bench, bench.run(&TEST)?, &call, &hidden)?;
+    assert_eq!(
+        queue.ended(id),
+        State::Ended(End::Passed),
+        "{}",
+        queue.output(id)
+    );
+    assert_eq!(fs::read_to_string(&kinds)?, "diff\ntar\n");
+    Ok(())
+}
+
 /// Breaks: give the run up, or call the machine lost; or hear those words from a job that came to its end.
 #[test]
 fn a_difference_that_the_machine_does_not_take_goes_again_as_all_files() -> Outcome {
-    const UNAPPLIED: &str =
-        "the difference does not apply to the main of the build server's image";
     let bench = Bench::open()?;
     let base = bench.head()?;
     bench.commit(&[("kept.txt", "changed\n")])?;
@@ -846,7 +953,7 @@ fn a_branch_that_can_not_be_deleted_keeps_no_other() -> Outcome {
 #[test]
 fn a_repository_that_is_gone_keeps_no_branch_of_another() -> Outcome {
     let gone = SHARED.replace("acme/tool", "acme/gone");
-    let bench = Bench::with(&format!("{SETTINGS}{LISTED}{gone}{SHARED}"))?;
+    let bench = Bench::with(&format!("{SETTINGS}{gone}{SHARED}"))?;
     let commit = bench.commit(&[("kept.txt", "one\n")])?;
     bench.push(&format!("linux/run-{}", &commit.as_str()[..12]))?;
     let told = bench.clears(&Queue::new());

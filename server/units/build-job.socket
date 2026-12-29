@@ -1,5 +1,7 @@
 [Unit]
 Description=Takes one job for each connection
+# They open and close with this one.
+Wants=build-private.socket build-keep.socket
 
 [Socket]
 ListenStream=/run/build-job.sock

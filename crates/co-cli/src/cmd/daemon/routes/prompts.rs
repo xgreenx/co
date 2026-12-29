@@ -69,6 +69,7 @@ impl Common<'_> {
             decisions: decisions.clone(),
             starts: self.runs.clone(),
             stamps: Arc::clone(&self.daemon.stamps),
+            files: self.files(),
             clock: self.clock.clone(),
         };
         let standing = Standing {

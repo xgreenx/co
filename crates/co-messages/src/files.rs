@@ -83,14 +83,8 @@ pub trait StoredAs: Sized {
     /// The ending of its name on this machine.
     fn ending(self) -> &'static str;
 
-    /// The type a browser is told.
-    fn content_type(self) -> &'static str;
-
     /// Whether a browser shows it under a policy that lets it do nothing; any other is only saved.
     fn shows(self) -> bool;
-
-    /// The kind whose files begin as `head` does.
-    fn begun(head: &[u8]) -> Option<FileKind>;
 }
 
 impl StoredAs for FileKind {
@@ -116,47 +110,8 @@ impl StoredAs for FileKind {
         }
     }
 
-    fn content_type(self) -> &'static str {
-        match self {
-            FileKind::Png => "image/png",
-            FileKind::Jpeg => "image/jpeg",
-            FileKind::Webp => "image/webp",
-            FileKind::Gif => "image/gif",
-            FileKind::Pdf => "application/pdf",
-            FileKind::Text => "text/plain; charset=utf-8",
-            FileKind::Other => "application/octet-stream",
-        }
-    }
-
     fn shows(self) -> bool {
         self != FileKind::Other
-    }
-
-    fn begun(head: &[u8]) -> Option<FileKind> {
-        match head {
-            [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n', ..] => {
-                Some(FileKind::Png)
-            }
-            [0xff, 0xd8, 0xff, ..] => Some(FileKind::Jpeg),
-            [
-                b'R',
-                b'I',
-                b'F',
-                b'F',
-                _,
-                _,
-                _,
-                _,
-                b'W',
-                b'E',
-                b'B',
-                b'P',
-                ..,
-            ] => Some(FileKind::Webp),
-            [b'G', b'I', b'F', b'8', b'7' | b'9', b'a', ..] => Some(FileKind::Gif),
-            [b'%', b'P', b'D', b'F', b'-', ..] => Some(FileKind::Pdf),
-            _ => None,
-        }
     }
 }
 
@@ -304,6 +259,21 @@ impl Files {
         })
     }
 
+    /// Stores `bytes`: on disk before it returns.
+    pub(crate) fn store(&self, bytes: &[u8]) -> io::Result<Stored> {
+        let mut incoming = self.receive()?;
+        incoming.write_all(bytes)?;
+        incoming.keep()
+    }
+
+    /// Deletes the file with this sum, where there is one.
+    pub(crate) fn delete(&self, sum: &Sum) -> io::Result<()> {
+        match self.path(sum)? {
+            Some(path) => fs::remove_file(path).if_there().map(drop),
+            None => Ok(()),
+        }
+    }
+
     /// Deletes each file that `named` denies and that waited a day, and each that stopped arriving an hour ago. Whether
     /// there is room for one more that waits, on the disk too.
     pub(crate) fn tidy(
@@ -436,10 +406,7 @@ impl Seen {
                 return;
             }
         };
-        let plain = |text: &str| {
-            !text.contains(|c: char| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
-        };
-        self.text = str::from_utf8(&self.cut[..whole]).is_ok_and(plain);
+        self.text = str::from_utf8(&self.cut[..whole]).is_ok_and(FileKind::is_plain);
         self.cut.drain(..whole);
     }
 

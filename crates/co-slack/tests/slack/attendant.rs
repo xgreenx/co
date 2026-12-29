@@ -9,7 +9,12 @@ use co_core::{
     ChatMessage,
     ChatPerson,
 };
-use co_reader::Ask;
+use co_reader::{
+    Ask,
+    FileContent,
+    GivenFile,
+    LeftOut,
+};
 use co_slack::{
     Asked,
     Attendant,
@@ -186,6 +191,7 @@ fn a_task_goes_to_the_team_with_whoever_gave_it() {
         thread: task.message(),
         by: asker("U0ADA"),
         words: ChatWords::from("Task: paint the door".to_owned()),
+        files: Vec::new(),
     };
     assert_eq!(office.did(), [Did::Handed(handed)]);
 }
@@ -466,16 +472,17 @@ fn what_is_too_old_is_asked_for_again() {
     assert_eq!(task.told_as(Ask::Task, 87_000), [stale]);
 }
 
+/// Break: say that the message is empty, and somebody who sent a picture alone sends it again.
 #[test]
-fn a_message_with_a_file_or_without_words_is_told_what_is_missing() {
-    let picture = Heard {
-        files: true,
-        ..heard("U0ADA", "What is this?", 0)
-    };
-    let file = "I can't see pictures or files. Please paste the text.";
-    assert_eq!(picture.told_as(Ask::Question, 1), [file]);
+fn a_message_without_words_is_told_what_is_missing() {
     let empty = "Please write what you want in the same message as my name.";
     assert_eq!(heard("U0ADA", "", 0).told_as(Ask::Question, 1), [empty]);
+    let hidden = Heard {
+        files: true,
+        ..heard("U0ADA", "", 0)
+    };
+    let unread = "I can't read the files in this place. Please paste the text.";
+    assert_eq!(hidden.told_as(Ask::Question, 1), [unread]);
 }
 
 /// Break: send whoever may only ask an answer that nobody else sees.
@@ -597,6 +604,7 @@ fn a_question_without_a_sure_answer_goes_to_the_team_with_the_asker_s_talk_alone
         after: [0, 5, 6, 7]
             .map(|second| heard("U0ADA", "", second).message())
             .into(),
+        files: Vec::new(),
     };
     assert_eq!(
         office.did(),
@@ -928,6 +936,20 @@ fn what_passes_the_door_reads_as_it_was_written() -> serde_json::Result<()> {
         thread: heard("U0ADA", "", 0).message(),
         by: asker("U0ADA"),
         words: ChatWords::from("a\n\"b\"".to_owned()),
+        files: vec![
+            GivenFile {
+                number: 1,
+                name: "a \"b\".log".to_owned().into(),
+                earlier: false,
+                content: FileContent::Read(b"\0\xff\n".to_vec().into()),
+            },
+            GivenFile {
+                number: 2,
+                name: "b".to_owned().into(),
+                earlier: true,
+                content: FileContent::Left(LeftOut::Large),
+            },
+        ],
     };
     assert_eq!(
         serde_json::from_str::<ChatTask>(&serde_json::to_string(&task)?)?,
@@ -952,6 +974,7 @@ fn what_passes_the_door_reads_as_it_was_written() -> serde_json::Result<()> {
             words: task.words,
         }],
         after: vec![task.thread],
+        files: task.files,
     };
     assert_eq!(
         serde_json::from_str::<TeamQuestion>(&serde_json::to_string(&question)?)?,

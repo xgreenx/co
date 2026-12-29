@@ -48,6 +48,7 @@ use tungstenite::{
 /// The stand-in.
 pub(crate) struct MadeUp {
     port: u16,
+    files: Arc<Mutex<BTreeMap<String, Stored>>>,
     folder: TempDir,
     heard: Receiver<Request>,
     sockets: Receiver<WebSocket<TcpStream>>,
@@ -71,6 +72,10 @@ pub(crate) struct Reply(pub u16, pub &'static str, pub &'static str);
 /// How long a test waits for the application before it fails.
 const LONG: Duration = Duration::from_secs(30);
 
+/// What stands at a file's address: the status, a header, and the bytes.
+#[derive(Clone)]
+struct Stored(u16, String, Vec<u8>);
+
 /// The answers left for each method and its query, the last one again and again.
 type Replies = Arc<Mutex<BTreeMap<&'static str, Vec<Reply>>>>;
 
@@ -79,6 +84,7 @@ type Replies = Arc<Mutex<BTreeMap<&'static str, Vec<Reply>>>>;
 struct Server {
     port: u16,
     replies: Replies,
+    files: Arc<Mutex<BTreeMap<String, Stored>>>,
     hears: Sender<Request>,
     opens: Sender<WebSocket<TcpStream>>,
 }
@@ -122,6 +128,27 @@ impl Server {
         let mut body = vec![0; length];
         reader.read_exact(&mut body).expect("a body");
         let sent = String::from_utf8(body).expect("UTF-8");
+        if let Some((_, path)) = line.split_once("/files/") {
+            let files = self.files.lock().expect("the files");
+            let gone = Stored(404, String::new(), Vec::new());
+            let Stored(status, header, bytes) = files.get(path).unwrap_or(&gone);
+            let length = bytes.len();
+            write!(
+                stream,
+                "HTTP/1.1 {status} Made Up\r\n{header}Content-Length: {length}\r\nConnection: close\r\n\r\n"
+            )
+            .expect("a head");
+            // curl ends the call where a file is longer than it takes.
+            stream.write_all(bytes).ok();
+            self.hears
+                .send(Request {
+                    line,
+                    bearer,
+                    body: sent,
+                })
+                .ok();
+            return;
+        }
         let asked = line.split_once("/api/").expect("a method").1.to_owned();
         let reply = {
             let mut replies = self.replies.lock().expect("the replies");
@@ -132,8 +159,15 @@ impl Server {
                     _ => left.remove(0),
                 })
         };
-        let Reply(status, header, body) =
-            reply.unwrap_or_else(|| panic!("no reply for {asked}"));
+        // A thread that no test laid down holds nothing.
+        let empty = asked.starts_with("conversations.replies?").then_some(Reply(
+            200,
+            "",
+            r#"{"ok":true,"messages":[]}"#,
+        ));
+        let Reply(status, header, body) = reply
+            .or(empty)
+            .unwrap_or_else(|| panic!("no reply for {asked}"));
         self.hears
             .send(Request {
                 line,
@@ -164,8 +198,10 @@ impl MadeUp {
             .map(|(asked, answers)| (*asked, answers.to_vec()));
         let (hears, heard) = mpsc::channel();
         let (opens, sockets) = mpsc::channel();
+        let files: Arc<Mutex<BTreeMap<String, Stored>>> = Arc::default();
         let server = Server {
             port,
+            files: Arc::clone(&files),
             replies: Arc::new(Mutex::new(replies.collect())),
             hears,
             opens,
@@ -178,10 +214,35 @@ impl MadeUp {
         });
         MadeUp {
             port,
+            files,
             folder,
             heard,
             sockets,
         }
+    }
+
+    /// It with the file `bytes` at `path`.
+    pub(crate) fn holding(self, path: &str, bytes: &[u8]) -> MadeUp {
+        self.answering(path, (200, "".to_owned()), bytes)
+    }
+
+    /// It with an answer of this status and header at the file's address `path`.
+    pub(crate) fn answering(
+        self,
+        path: &str,
+        (status, header): (u16, String),
+        bytes: &[u8],
+    ) -> MadeUp {
+        let stored = Stored(status, header, bytes.to_owned());
+        let mut files = self.files.lock().expect("the files");
+        files.insert(path.to_owned(), stored);
+        drop(files);
+        self
+    }
+
+    /// Its port.
+    pub(crate) fn port(&self) -> u16 {
+        self.port
     }
 
     /// The application's folder.

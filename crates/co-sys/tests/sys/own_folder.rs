@@ -51,3 +51,28 @@ fn a_folder_with_a_closed_one_in_it_goes_and_what_a_link_leads_to_stays() {
     assert_eq!(mode, 0o500);
     own.remove_own().expect("none is there");
 }
+
+/// Breaks: take what is named; leave a file, a closed folder or a link; follow the link; or fail where none stands.
+#[test]
+fn a_folder_keeps_what_is_named_and_nothing_else() {
+    let root = tempfile::tempdir().expect("a folder");
+    let (own, outside) = (root.path().join("own"), root.path().join("outside"));
+    for folder in [own.join("stays/in"), own.join("shut/in"), outside.clone()] {
+        fs::create_dir_all(folder).expect("a folder");
+    }
+    fs::write(own.join("file"), "").expect("a file");
+    symlink(&outside, own.join("link")).expect("a link");
+    fs::set_permissions(own.join("shut"), Permissions::from_mode(0o000))
+        .expect("its permissions");
+    own.keep_only(&["stays", "none"]).expect("the others go");
+    let left = fs::read_dir(&own).expect("it stands");
+    let left: Vec<_> = left.map(|one| one.expect("one").file_name()).collect();
+    assert_eq!(left, ["stays"]);
+    assert!(own.join("stays/in").exists() && outside.exists());
+
+    let link = root.path().join("own-link");
+    symlink(&outside, &link).expect("a link");
+    link.keep_only(&["stays"]).expect("the link goes");
+    assert!(!link.is_symlink() && outside.exists());
+    link.keep_only(&[]).expect("none is there");
+}

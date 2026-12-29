@@ -65,6 +65,7 @@ use co_messages::{
         ReadRoute,
         WaitAsk,
     },
+    files::Files,
     members::Reach,
     messages::{
         mailroom::{
@@ -440,6 +441,7 @@ impl Desk {
             decisions: Arc::new(self.decisions.clone()),
             starts: Arc::new(Untold),
             stamps: Arc::clone(&self.stamps),
+            files: Files::beside(self.folder.path()),
             clock: Arc::new(StoppedAt(at)),
         }
     }
@@ -555,6 +557,7 @@ impl Desk {
             })),
             owing: Arc::new(OwesNone),
             deliveries: Arc::clone(&self.deliveries),
+            files: Files::beside(self.folder.path()),
             clock: Arc::new(StoppedAt(now())),
         }
     }
