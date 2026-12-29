@@ -808,7 +808,8 @@ fn a_run_says_the_number_of_tests_that_the_other_machine_told() {
 }
 
 /// The logs are what each program printed over a few small tests, or over none. Breaks: count a skipped test or a test's own
-/// parts; read a run of none as one that tells nothing; or let a run pass without a word that its tests are not counted.
+/// parts; read a run of none as one that tells nothing; count cargo's tests alone where another runner
+/// ran beside it; or let a run pass without a word that its tests are not counted.
 #[test]
 fn the_settings_tell_how_other_runners_count() {
     let case = Case::new();
@@ -876,6 +877,13 @@ fn the_settings_tell_how_other_runners_count() {
             "forge test --match-contract Lid",
             include_str!("logs/forge-none.log"),
             ", no test ran",
+        ),
+        (
+            "make test",
+            "test result: ok. 3 passed; 0 failed; 0 ignored\n\
+             packages/door test:       Tests  26 passed (26)\n\
+             packages/oven test:       Tests  1 failed | 15 passed (16)\n",
+            ", 45 tests ran",
         ),
         ("go test ./...", "ok  \texample.com/oven\t0.671s\n", untold),
         ("node_modules/.bin/jest", "", untold),
