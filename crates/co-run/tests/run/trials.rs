@@ -249,16 +249,19 @@ fn a_trial_starts_its_likely_tests_ahead_of_the_others() -> Outcome {
     );
     let took = |line: &&str| line.contains(" took ") && line.contains("s:");
     assert_eq!(log.lines().filter(took).count(), 2, "{log}");
-    let order = "the list has the order\n[[profile.default.overrides]]\nfilter = 'test(/(^|::)(one|two)$/)'\npriority = 100\n";
+    let order = "[[profile.default.overrides]]\nfilter = 'test(/(^|::)(one|two)$/)'\npriority = 100\n";
+    let listed = "the list has the order\n";
     let ran = |how: &str, many: usize| format!("{how} {many} old.rs rules.rs \n");
     assert_eq!(
         saw,
         [
             &ran("--no-fail-fast", 3),
-            order,
+            listed,
             &ran("--fail-fast", 1),
             order,
+            listed,
             &ran("--fail-fast", 2),
+            order,
         ]
         .concat()
     );
