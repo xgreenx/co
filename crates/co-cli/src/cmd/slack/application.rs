@@ -36,6 +36,7 @@ use co_reader::{
     Asking,
     Replied,
     ReplyError,
+    Written,
 };
 use co_slack::{
     Attendant,
@@ -130,9 +131,13 @@ impl Answers {
 }
 
 impl Mind for Answers {
-    fn sort(&self, message: &str, settings: &SlackSettings) -> Result<Ask, AskError> {
+    fn sort(
+        &self,
+        written: Written<'_>,
+        settings: &SlackSettings,
+    ) -> Result<Ask, AskError> {
         let prices = Prices::of(&self.build)?;
-        self.answerer(settings).sort(message, &prices)
+        self.answerer(settings).sort(written, &prices)
     }
 
     fn reply(&self, asked: &ChatQuestion<'_>) -> Result<Replied, ReplyError> {

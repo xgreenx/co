@@ -37,6 +37,7 @@ pub use asks::{
     Answerer,
     Ask,
     AskError,
+    Written,
 };
 pub use config::{
     DayToml,

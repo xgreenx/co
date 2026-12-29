@@ -24,6 +24,7 @@ use co_reader::{
     OwnSites,
     Proof,
     Reply,
+    Written,
 };
 use jiff::{
     SignedDuration,
@@ -427,6 +428,7 @@ impl<T: Team, M: Mind> Attendant<T, M> {
             let before = self.slack.before(heard, &self.own)?;
             return self.pass(heard, &room, before, now);
         }
+        let in_task = self.book().task_in(&heard.thread()).is_some();
         let ask = match sorted.or_else(|| Ask::plain(&heard.words)) {
             Some(ask) => ask,
             None => {
@@ -438,7 +440,11 @@ impl<T: Team, M: Mind> Attendant<T, M> {
                         return Ok(None);
                     }
                 }
-                match self.mind.sort(&heard.words, &settings) {
+                let written = Written {
+                    message: &heard.words,
+                    in_task,
+                };
+                match self.mind.sort(written, &settings) {
                     Ok(ask) => {
                         self.read
                             .lock()
@@ -454,7 +460,6 @@ impl<T: Team, M: Mind> Attendant<T, M> {
             }
         };
         let age = Timestamp::from(now).duration_since(heard.time.into());
-        let in_task = self.book().task_in(&heard.thread()).is_some();
         match ask {
             Ask::Task | Ask::Unclear if grant.tasks && (in_task || ask == Ask::Task) => {
                 match age > DAY {
