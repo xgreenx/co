@@ -990,12 +990,7 @@ impl<G: GitHub> CallersIndex<G> {
             repo: &pointed.repo,
             is_used: false,
         };
-        for commit in pointed.commits() {
-            // It is asked for its tests alone, and was built behind another commit, so its list was not kept.
-            let lacks_tests = pointed.is_start() && shelf.lacks_tests(commit)?;
-            if !lacks_tests && !shelf.is_due(commit, None, now)? {
-                continue;
-            }
+        for commit in shelf.due((&pointed.base, &pointed.head), now)? {
             if let Some(nothing) = Readers::nothing_at(&copied.git_dir, commit, &git) {
                 shelf.keep_none(commit, None, NoIndex::Never(nothing))?;
                 continue;

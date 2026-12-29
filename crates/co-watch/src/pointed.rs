@@ -138,14 +138,9 @@ fn failed(path: &Path) -> impl FnOnce(io::Error) -> PointedError + use<> {
 
 impl Pointed {
     /// Its two commits, the base first; the one where both are the same.
-    pub(crate) fn commits(&self) -> impl Iterator<Item = &Sha> {
-        let base = (!self.is_start()).then_some(&self.base);
+    fn commits(&self) -> impl Iterator<Item = &Sha> {
+        let base = (self.base != self.head).then_some(&self.base);
         base.into_iter().chain([&self.head])
-    }
-
-    /// Whether it is the commit that a change starts from, alone.
-    pub(crate) fn is_start(&self) -> bool {
-        self.base == self.head
     }
 
     /// The folder of the repository's, below that of the members.
