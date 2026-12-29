@@ -201,7 +201,7 @@ struct Given {
     stops: Option<u64>,
     /// The one whose build is to end with its index.
     frees: Option<u64>,
-    /// A clock, and how far each build of ours moves it on.
+    /// A clock, and how far each build of ours moves it on, one of a main branch too.
     moves: Option<(Hands, Duration)>,
     /// The repositories of which the folder of a change went that a command pointed at.
     let_go: Vec<String>,
@@ -320,6 +320,10 @@ impl Compiles for Noted {
             let (mut given, waited) =
                 self.1.wait_timeout_while(given, long, goes_on).expect("it");
             if given.frees.take() == Some(number) {
+                if given.dies_at.as_ref() == Some(commit) {
+                    drop(given);
+                    panic!("the build dies");
+                }
                 return Ok(
                     Index::read(Desk::index(commit, "").as_bytes()).expect("an index")
                 );
@@ -330,7 +334,9 @@ impl Compiles for Noted {
                 false => Unmade::Stopped,
             });
         }
-        if let (Place::Request(_), Some((clock, long))) = (at.0, &given.moves) {
+        if let (Place::Request(_) | Place::Main, Some((clock, long))) =
+            (at.0, &given.moves)
+        {
             clock.pass(*long);
         }
         let gives_none = given.refused.as_ref().is_none_or(|one| one == commit);
@@ -1951,6 +1957,54 @@ fn a_stranger_s_build_that_kept_its_place_for_twenty_minutes_is_stopped_for_ours
     yard.settle();
 }
 
+/// Breaks, each in turn: name no moment, and ours waits for the next look; name it though nobody waits, or though ours are of
+/// another repository; or count it from the pass.
+#[test]
+fn ours_that_waits_for_a_stranger_s_build_is_looked_at_once_its_twenty_minutes_are_over()
+{
+    let (mut yard, mut open) = Yard::busy_with(&[(2, 2)]);
+    open.push(yard.ours_beside(8));
+    yard.pass(120, &open);
+    assert_eq!(yard.duty.next(Desk::at(121)), None, "none waits");
+    open.push(yard.ours(5, 3));
+    assert_eq!(yard.pass(125, &open), []);
+    assert_eq!(yard.duty.next(Desk::at(126)), Some(Desk::at(140)));
+    let next = [Place::Request(5), Place::Stranger(2)];
+    assert_eq!(yard.pass(140, &open), next);
+    assert_eq!(yard.duty.next(Desk::at(141)), None, "it is built");
+    yard.frees(2);
+}
+
+/// Break: name a moment for a build that keeps its place alone, and a main branch that asked for the place before the twenty
+/// minutes were over waits for the next look.
+#[test]
+fn a_main_branch_is_looked_at_again_when_the_twenty_minutes_end_within_a_pass() {
+    let (mut yard, mut open) = Yard::busy_with(&[(2, 2)]);
+    open.push(yard.ours_beside(8));
+    yard.pass(120, &open);
+    let beside = yard.desk.state.path().join("origin/a/b.git");
+    for origin in [&yard.origin, &beside] {
+        Desk::merged(origin, 5);
+    }
+    // The repository that was pushed to last goes first.
+    open[0].pushed = Some(Desk::at(130));
+    yard.duty.looked.clear();
+    yard.duty.fetched.clear();
+    let clock = Hands::at(Desk::at(131));
+    yard.duty.clock = Arc::new(clock.clone());
+    let long = Duration::from_secs(15 * 60);
+    yard.desk
+        .compiler
+        .set(|given| given.moves = Some((clock, long)));
+    assert_eq!(yard.pass(131, &open), [Place::Main], "that of a/b");
+    let now = Desk::at(146);
+    assert_eq!(yard.duty.next(now), Some(now));
+    let next = [Place::Main, Place::Stranger(2)];
+    assert_eq!(yard.pass(146, &open), next);
+    assert_eq!(yard.duty.next(Desk::at(161)), None, "it is built");
+    yard.frees(2);
+}
+
 /// Breaks, each in turn: begin a stranger's head before the merge; have the merge wait for the one that goes on; or let that go
 /// on again before the head of ours that waited for it.
 #[test]
@@ -3316,6 +3370,27 @@ fn a_stranger_s_build_whose_answer_was_not_kept_waits_for_the_next_look() {
     assert!(matches!(passed, Ok(_) | Err(CallersIndexError::Unkept(_))));
     assert!(!yard.desk.compiler.asked().is_empty());
     assert!(rings.recv_timeout(QUIET).is_err(), "it rang");
+}
+
+/// Break: leave out that one of ours waits, whose build then begins at the next look alone.
+#[test]
+fn a_stranger_s_build_whose_answer_was_not_kept_rings_for_ours_that_waits() {
+    let (mut yard, mut open) = Yard::busy_with(&[(2, 2)]);
+    open.push(yard.ours(5, 3));
+    let rings = Desk::rings(&yard.duty);
+    assert_eq!(yard.pass(120, &open), [Place::Stranger(2)]);
+    let head = open[0].head.clone();
+    yard.desk.compiler.set(|given| given.dies_at = Some(head));
+    assert!(rings.recv_timeout(QUIET).is_err(), "it goes on");
+    yard.frees(2);
+    rings.recv_timeout(RINGS).expect("the end");
+    // Theirs is due again, and behind the queue it does not begin at once.
+    yard.desk.compiler.set(|given| given.busy = true);
+    let passed = yard.duty.pass(&mut KeepsNothing, Desk::at(121));
+    assert!(matches!(passed, Err(CallersIndexError::Unkept(_))));
+    let places = yard.desk.compiler.places();
+    let places: Vec<_> = places.iter().map(|(place, _)| *place).collect();
+    assert_eq!(places, [Place::Stranger(2), Place::Request(5)]);
 }
 
 /// No server tells of it. Breaks: ring for a push alone; for whatever is written in the tasks; not for its next head; or
