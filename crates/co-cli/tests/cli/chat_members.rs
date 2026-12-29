@@ -247,13 +247,16 @@ fn what_waits_for_the_application_ends_with_a_keep_back_until_the_release() -> O
     Ok(())
 }
 
-/// Break: let the task open after it was dropped, or drop one that is open.
+/// Break: let the task open after it was dropped, drop one that is open, or leave its ask to the application's next call.
 #[test]
 fn a_task_the_manager_drops_ends_and_its_thread_hears_it() -> Outcome {
     let desk = Desk::open()?;
     let only = Some("only the manager drops what came from the chat.".to_owned());
     assert_eq!(desk.drops(LEAD, "S-0001")?, only);
+    let owed = || desk.tasks().now.room.read(Mailroom::chats_owed);
+    assert_eq!(owed(), BTreeSet::from(["S-0001".parse()?]));
     assert_eq!(desk.drops(MANAGER, "S-0001")?, None);
+    assert_eq!(owed(), BTreeSet::new(), "the drop itself ends the ask");
     let kinds = desk.hears()?;
     assert!(
         matches!(
@@ -318,6 +321,17 @@ fn a_task_that_the_manager_did_at_once_ends_as_done() -> Outcome {
             "S-0001 is {id}: its thread reads that it is done once that is."
         ))
     );
+    Ok(())
+}
+
+/// Break: name an addition's own number alone, though its task goes out with it again.
+#[test]
+fn a_forgotten_addition_names_its_task_too() -> Outcome {
+    let desk = Desk::open()?;
+    desk.tasks().hand(&words(ADA, 2, 1, "In blue"))?;
+    let link = "https://acme.slack.com/archives/C0TEAM/p1766000002000100".parse()?;
+    let quoted = Answer::<ForgetRoute>::answer(&desk.members, &member(MANAGER)?, link)?;
+    assert_eq!(quoted, ["S-0001".parse()?, "S-0002".parse()?]);
     Ok(())
 }
 
