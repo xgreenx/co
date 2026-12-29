@@ -514,6 +514,8 @@ fn the_time_of_a_row_tells_its_runs_and_its_wait_for_a_place() {
             server: None,
             public: false,
             part: None,
+            carries: Vec::new(),
+            carried_by: None,
             in_turn,
             picked: None,
             push: None,

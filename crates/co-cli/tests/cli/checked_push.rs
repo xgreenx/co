@@ -13,6 +13,7 @@ use std::{
 
 use co_cli::cmd::run::start::QUEUED;
 use co_core::{
+    At,
     Clock as _,
     Home,
     Sha,
@@ -29,8 +30,12 @@ use co_run::{
     Files,
     Runs,
     State,
+    What,
 };
-use jiff::SignedDuration;
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 use nix::{
     sys::stat::Mode,
     unistd::mkfifo,
@@ -347,6 +352,50 @@ fn a_newer_commit_takes_the_place_of_the_one_under_way() {
     assert!(tells.starts_with("**Pushed: "), "{tells}");
     assert_eq!(pushes.tip(LIGHTS), newer);
     drop(goes_on);
+}
+
+/// Breaks: have each check of a step be a job; or list one that another's job does as if it had its own.
+#[test]
+fn the_checks_of_a_step_are_one_job_and_the_list_says_so() {
+    let pushes = Pushes::new();
+    let runs = pushes.runs();
+    let repo = "ada/engine".parse().expect("a repository");
+    let clone = pushes.clone();
+    let commit = clone.head().parse().expect("a commit");
+    let check = |words: &str| What {
+        owner: "ada".to_owned(),
+        ..What::by_itself(
+            (&repo, &clone, &commit),
+            words.split(' ').map(str::to_owned).collect(),
+        )
+    };
+    assert!(What::one_job(Vec::new()).is_none());
+    let job = What::one_job(vec![check("cargo clippy"), check("cargo test layers")]);
+    let job = job.expect("a job");
+    let [carried] = &job.carries[..] else {
+        panic!("{job:?}");
+    };
+    let carried = carried.clone();
+    assert_eq!(
+        (job.said(), carried.said()),
+        ("cargo clippy".to_owned(), "cargo test layers".to_owned())
+    );
+    let now = At::from(Timestamp::now());
+    let first = runs.add(job, now).expect("it is queued");
+    let second = What {
+        carried_by: Some(first.id()),
+        ..carried
+    };
+    assert!(!second.takes_place_there());
+    let second = runs.add(second, now).expect("it is queued");
+    let listed = pushes.case.passes("ada", &["list"]);
+    let told: Vec<&str> = listed
+        .lines()
+        .filter(|line| line.contains(", in the job of run 1"))
+        .collect();
+    assert_eq!(told.len(), 1, "{listed}");
+    assert!(told[0].contains("cargo test layers"), "{listed}");
+    drop((first, second));
 }
 
 /// Break: take out the push alone, and its checks go on.

@@ -27,6 +27,7 @@ use co_core::{
 use serde::Deserialize;
 
 use crate::{
+    each::Each,
     entry::{
         Adder,
         What,
@@ -65,6 +66,7 @@ pub use hosted::{
 pub use machine::{
     Machine,
     Parcel,
+    Part,
     Reach,
 };
 use macos::MacCode;
@@ -78,6 +80,10 @@ use seen::{
     Shown,
 };
 pub use sends::Sends;
+pub(crate) use sends::{
+    Came,
+    Sent,
+};
 
 /// Where GitHub shows its repositories.
 pub const GITHUB: &str = "https://github.com";
@@ -220,6 +226,7 @@ impl Goes {
             Err(Stays::Amiss(why)) => Goes::Not(why.clone()),
             Err(Stays::Here(why)) if what.server.is_some() => Goes::Not(why.clone()),
             Err(Stays::Here(why) | Stays::Shut(why)) => Goes::Here(why.clone()),
+            Err(lost @ Stays::Lost(_)) => Goes::Here(lost.to_string()),
         }
     }
 }
@@ -236,6 +243,9 @@ pub enum Stays {
     /// Nobody can tell now; a later look may.
     #[error("{0}")]
     Shut(String),
+    /// The other machine began it and gave no end; these are the last lines that it said. A later try may end.
+    #[error("the other machine was lost before the end")]
+    Lost(Vec<String>),
 }
 
 impl Refuses for Stays {}
@@ -243,6 +253,11 @@ impl Refuses for Stays {}
 impl Stays {
     fn here(why: impl Into<String>) -> Stays {
         Stays::Here(why.into())
+    }
+
+    /// That a job has no end of its own, and nothing is known of what it said.
+    pub(crate) fn lost() -> Stays {
+        Stays::Lost(Vec::new())
     }
 
     /// That git did not read a commit, for `error`.
@@ -268,6 +283,28 @@ pub struct Job {
 }
 
 impl Job {
+    /// Whether one call takes it along with `first`: both are on the same files.
+    fn goes_with(&self, first: &Job) -> bool {
+        (&self.repo, &self.commit, &self.shown)
+            == (&first.repo, &first.commit, &first.shown)
+    }
+
+    /// The one that does all of `jobs`, which go together, in their order; none for no job.
+    fn of_all(jobs: &[Job]) -> Option<Job> {
+        let first = jobs.first()?;
+        let command = match jobs {
+            [_] => first.command.clone(),
+            _ => {
+                let commands = jobs.iter().map(|job| job.command.as_slice());
+                Each::of(&first.commit).command(commands)
+            }
+        };
+        Some(Job {
+            command,
+            ..first.clone()
+        })
+    }
+
     /// The tests and their modules that a member's `command` picks and macOS alone runs: the other machine leaves them out.
     pub fn left_out(
         &self,

@@ -25,6 +25,7 @@ use co_run::{
     Machine,
     Offers,
     Parcel,
+    Part,
     Reach,
     Relayed,
     Stays,
@@ -105,8 +106,13 @@ impl Door {
             &job,
             |_| Ok(Parcel::Tar(files.to_vec())),
             &waits,
-            (&mut Offers::default(), &mut log),
+            &mut [Part {
+                command: &job.command,
+                log: &mut log,
+                offers: &mut Offers::default(),
+            }],
         );
+        let ended = ended.and_then(|mut ends| ends.remove(0));
         Ok((ended, String::from_utf8(log)?))
     }
 }
@@ -136,7 +142,7 @@ fn an_end_that_the_call_does_not_confirm_is_a_lost_machine() -> Outcome {
         "cat > /dev/null\necho 'started 7 {WORD}'\necho 'test result: ok. 3 passed; 0 failed'\necho 'ended {WORD} 0 9'\nexit 255\n"
     ))?;
     let (ended, _) = door.run(b"files", Duration::from_secs(20))?;
-    assert!(matches!(ended, Err(Stays::Shut(_))), "{ended:?}");
+    assert!(matches!(ended, Err(Stays::Lost(_))), "{ended:?}");
     Ok(())
 }
 
@@ -154,7 +160,7 @@ fn a_caller_that_is_gone_ends_the_call() -> Outcome {
         // It reads to its end once the call, which holds it open, is gone.
         thread::spawn(move || ended.send(fs::read(lives)));
         let (run, _) = door.run(b"files", Duration::from_millis(300))?;
-        assert!(matches!(run, Err(Stays::Shut(_))), "{run:?}");
+        assert!(matches!(run, Err(Stays::Lost(_))), "{run:?}");
         end.recv_timeout(Duration::from_secs(20))??;
     }
     Ok(())
@@ -223,7 +229,7 @@ fn a_refused_sign_in_is_no_closed_machine() -> Outcome {
         "cat > /dev/null\necho 'started 7 {WORD}'\necho 'job: Permission denied (publickey).' >&2\nexit 255\n"
     ))?;
     let (ended, _) = door.run(b"files", Duration::from_secs(20))?;
-    assert!(matches!(ended, Err(Stays::Shut(why)) if why != refuses));
+    assert_eq!(ended, Err(Stays::Lost(Vec::new())));
     assert_eq!(door.relays()?, Relayed::Answered);
     Ok(())
 }
@@ -245,7 +251,11 @@ fn a_shut_door_is_no_reason_to_run_here() -> Outcome {
         &job,
         |_| Ok(Parcel::Tar(Vec::new())),
         &waits,
-        (&mut Offers::default(), &mut Vec::new()),
+        &mut [Part {
+            command: &job.command,
+            log: &mut Vec::new(),
+            offers: &mut Offers::default(),
+        }],
     );
     assert!(matches!(ended, Err(Stays::Shut(_))), "{ended:?}");
     Ok(())

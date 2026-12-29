@@ -286,7 +286,7 @@ impl Case {
     }
 
     /// Adds `more` to the settings of the queue.
-    fn settings(&self, company: &Renamed, more: &str) {
+    pub(crate) fn settings(&self, company: &Renamed, more: &str) {
         let lanes = company.at("build/lanes.toml");
         let settings = fs::read_to_string(&lanes).expect("the settings");
         fs::write(&lanes, format!("{settings}\n{more}")).expect("the settings");

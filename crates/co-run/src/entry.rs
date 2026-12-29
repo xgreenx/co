@@ -129,6 +129,12 @@ pub struct What {
     /// What it is to a push of its commit; none for a run that a push has nothing to do with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub push: Option<OfPush>,
+    /// Other commands on its files that its job on another machine does too. Each becomes a run of its own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub carries: Vec<What>,
+    /// The run whose job does it: it takes no turn itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub carried_by: Option<u64>,
 }
 
 impl What {
@@ -181,6 +187,8 @@ impl What {
             github: None,
             part: None,
             in_turn: None,
+            carries: Vec::new(),
+            carried_by: None,
             picked: None,
             trial: false,
             push: None,
@@ -212,13 +220,27 @@ impl What {
 
     /// Whether it is a few named tests, or the check of one crate: on another machine such a one goes before the long ones.
     pub fn is_short(&self) -> bool {
-        Lane::of(&self.command) == Lane::Short
+        Lane::of(&self.command) == Lane::Short && self.carries.iter().all(What::is_short)
     }
 
-    /// Whether it needs one of the places of the other machine. A push does its own work here: its checks take places.
+    /// The run whose job does all of `checks`, one after another; none where there are none.
+    pub fn one_job(checks: Vec<What>) -> Option<What> {
+        let mut checks = checks.into_iter();
+        let first = checks.next()?;
+        Some(What {
+            carries: checks.collect(),
+            ..first
+        })
+    }
+
+    /// Whether it needs one of the places of the other machine. A push does its own work here: its checks take places, one
+    /// for each job.
     pub fn takes_place_there(&self) -> bool {
         let waits_alone = matches!(self.push, Some(OfPush::Sends(_)));
-        self.lane == Lane::Away && self.github.is_none() && !waits_alone
+        self.lane == Lane::Away
+            && self.github.is_none()
+            && self.carried_by.is_none()
+            && !waits_alone
     }
 
     /// Whether it builds programs to be started.
@@ -260,6 +282,9 @@ pub struct Entry {
     /// Its last try on another machine that ran nothing of it, while it waits for that machine to answer somebody.
     #[serde(default)]
     pub shut: Option<Shut>,
+    /// How many tries in a row the other machine began and gave no end of.
+    #[serde(default)]
+    pub losses: u8,
     /// What lets its commit go to the remote, once a push knows it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cleared: Option<Cleared>,

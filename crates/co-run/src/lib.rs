@@ -15,6 +15,7 @@ mod begun;
 mod builds;
 mod cache;
 mod copies;
+mod each;
 mod entry;
 mod folders;
 mod in_turn;
@@ -49,6 +50,7 @@ pub use away::{
     Machine,
     Offers,
     Parcel,
+    Part,
     Reach,
     Readers,
     Relayed,
@@ -69,6 +71,11 @@ pub use copies::{
     Copies,
     CopyError,
     LeftOut,
+};
+pub use each::{
+    Each,
+    Ending,
+    Mark,
 };
 pub use entry::{
     Adder,

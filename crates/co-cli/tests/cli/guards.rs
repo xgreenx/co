@@ -193,6 +193,8 @@ fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
             server: Some("it tries them".to_owned()),
             public: false,
             part: None,
+            carries: Vec::new(),
+            carried_by: None,
             in_turn: Some(turn),
             picked: None,
             push: None,
@@ -210,6 +212,7 @@ fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
         cleared: None,
         tells: None,
         shut: None,
+        losses: 0,
         ended: Some(at),
         end: Some(End::Failed(Some(1))),
     };

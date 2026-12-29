@@ -56,6 +56,7 @@ use co_run::{
     Out,
     Seen,
     Silence,
+    Starts,
     State,
     Target,
     Turn,
@@ -68,8 +69,8 @@ use co_watch::{
 
 use super::{
     AddArgs,
-    Added,
     Changes,
+    Found,
     Ground,
     HeadAsk,
     PushOf,
@@ -568,7 +569,7 @@ impl fmt::Display for PushRun<'_, '_, '_> {
 }
 
 impl PushRun<'_, '_, '_> {
-    /// Runs the checks step by step, the runs of one step side by side.
+    /// Runs the checks step by step, those of one step whatever becomes of the others.
     fn checks(&self) -> Result<Checks, Refusal> {
         let commit = self.what.commit.clone();
         let commit = commit.ok_or_else(|| Refusal::new("the push is of no commit"))?;
@@ -589,7 +590,7 @@ impl PushRun<'_, '_, '_> {
         let mut cleared = Cleared::Nothing;
         let mut untold = None;
         for step in steps {
-            let (mut runs, mut failed) = (Vec::new(), String::new());
+            let (mut whats, mut failed) = (Vec::new(), String::new());
             for command in step {
                 let words = command.join(" ");
                 let check = AddArgs {
@@ -603,14 +604,24 @@ impl PushRun<'_, '_, '_> {
                         command,
                     )
                 };
-                match check.add(self.queue, self.lanes, &ground) {
-                    Ok((_, Added::Queued(run, _))) => {
+                match check.found(self.queue, self.lanes, &ground) {
+                    Ok((_, Found::Runs(ready))) => {
                         cleared = Cleared::Passed;
-                        runs.push(run);
+                        whats.push(*ready.what);
                     }
                     // GitHub's jobs answer no check of a push.
-                    Ok((_, Added::Nothing(_) | Added::Answered(_))) => {}
-                    Ok((_, Added::Untold(Untold(why)))) => untold = Some(why),
+                    Ok((_, Found::Nothing(_) | Found::Answered(_))) => {}
+                    Ok((_, Found::Untold(Untold(why)))) => untold = Some(why),
+                    Err(why) => {
+                        let _ = writeln!(failed, "- `{words}` did not start: {why}");
+                    }
+                }
+            }
+            let mut runs = Vec::new();
+            for what in self.jobs(whats)? {
+                let words = what.said();
+                match self.queue.start(what) {
+                    Ok(run) => runs.push(run),
                     Err(why) => {
                         let _ = writeln!(failed, "- `{words}` did not start: {why}");
                     }
@@ -637,7 +648,24 @@ impl PushRun<'_, '_, '_> {
         }))
     }
 
-    /// `runs` once each is over; none where the other machine takes none of them for [`SILENT`], and they are out then.
+    /// The runs that take a place for `checks`: one machine does those of a step one after another, by the first of them. A
+    /// repository's own script gets each by itself.
+    fn jobs(&self, checks: Vec<What>) -> Result<Vec<What>, Refusal> {
+        let (mut jobs, mut together) = (Vec::new(), Vec::new());
+        for check in checks {
+            let starts =
+                self.queue
+                    .starts(check.repo.as_ref(), check.lane, self.lanes)?;
+            match starts {
+                Starts::There(_) if check.takes_place_there() => together.push(check),
+                _ => jobs.push(check),
+            }
+        }
+        jobs.extend(What::one_job(together));
+        Ok(jobs)
+    }
+
+    /// `runs`, with those that their jobs do too, once each is over; none where the other machine takes none of them for [`SILENT`], and they are out then.
     fn ended(&self, runs: &[u64]) -> Result<Option<Vec<Seen>>, Refusal> {
         let (inputs, heard) = mpsc::channel();
         let unheard = |error: &dyn fmt::Display| {
@@ -655,7 +683,13 @@ impl PushRun<'_, '_, '_> {
                 .map(|id| queue.one(*id))
                 .collect::<Result<_, _>>()?;
             if seen.iter().all(|seen| !seen.state.open()) {
-                return Ok(Some(seen));
+                let mut checks = Vec::new();
+                for seen in seen {
+                    let carried = queue.carried(&seen.entry)?;
+                    checks.push(seen);
+                    checks.extend(carried);
+                }
+                return Ok(Some(checks));
             }
             if silence.lasts(&seen, Instant::now()) >= SILENT {
                 let out = Out {

@@ -376,6 +376,8 @@ impl Case {
             server: None,
             public: false,
             part: None,
+            carries: Vec::new(),
+            carried_by: None,
             in_turn,
             picked: None,
             push: None,

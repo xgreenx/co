@@ -7,6 +7,7 @@ mod builds;
 mod cache;
 mod copies;
 mod door;
+mod each;
 mod kept;
 mod lanes;
 mod machine;
@@ -372,6 +373,8 @@ impl Machine {
             public: false,
             part: None,
             in_turn: None,
+            carries: Vec::new(),
+            carried_by: None,
             picked: None,
             push: None,
             trial: false,
@@ -970,6 +973,7 @@ fn a_started_run_whose_file_names_no_place_has_the_first() {
         cleared: None,
         tells: None,
         shut: None,
+        losses: 0,
         ..machine.runs.one(first).expect("the run").entry
     };
     let file = serde_json::to_vec(&entry).expect("a document");
