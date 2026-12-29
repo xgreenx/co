@@ -1,67 +1,52 @@
-//! `co look`: what a member has to say of a look.
+//! `co look`: what a member says of a row whose work is merged.
 
-use crate::company::Desk;
+use crate::company::{
+    Desk,
+    is_action,
+};
 
-/// Breaks: note a look that waits for something nobody can tell the time of; or refuse it without the command to give.
+/// Breaks: hide who has to mend the row; free one that is not done; or let another member than its builder say so in vain.
 #[test]
-fn a_look_that_waits_says_when_it_can_be_seen() {
-    let desk = Desk::new();
-    let task = desk.task();
-    let refused = desk
-        .runs("dev-1", &["look", "waits", task, "Menu", "a guest"])
-        .expect_err("a refusal")
-        .to_string();
-    for flag in ["--at <time>`", "--event \"<what has to happen>\"`"] {
-        assert!(refused.contains(flag), "{refused}");
-    }
-    let command = format!("`co look waits {task} Menu \"<for what>\"");
-    assert!(refused.contains(&command), "{refused}");
-}
-
-/// Breaks: look once more at an open row, whose last merge opens its look; or refuse a done one.
-#[test]
-fn a_done_row_alone_is_looked_at_again() {
-    let desk = Desk::new();
-    let plan = |state: &str| {
-        desk.plans(&format!(
-            "| row | owner | state |\n|---|---|---|\n| Menu | dry-developer | {state} |\n"
-        ));
-    };
-    desk.merged("https://github.com/acme/site/pull/7", "Menu");
-    let again = || desk.runs("dev-1", &["look", "again", desk.task(), "Menu"]);
-    plan("open");
-    let refused = again().expect_err("a refusal").to_string();
-    assert!(refused.contains("is open"), "{refused}");
-    plan("done");
-    let noted = again().expect("a look");
-    assert!(noted.contains("once more whether row Menu"), "{noted}");
-}
-
-/// Breaks: take the look without the numbers of the parts; refuse its end while one has no word; or drop what
-/// `--seen` says.
-#[test]
-fn a_look_is_taken_and_ended_by_the_parts_of_its_row() {
+fn a_done_row_that_does_not_work_is_free_again() {
     let desk = Desk::new();
     desk.hired("dev-9");
-    desk.plans(
-        "| row | owner | state |\n|---|---|---|\n\
-         | Menu opens. It lists both dishes. | dry-developer | done |\n",
-    );
-    desk.merged("https://github.com/acme/site/pull/7", "Menu");
-    let look = |does: &str, rest: &[&str]| {
-        desk.runs(
-            "dev-9",
-            &[&["look", does, desk.task(), "Menu"], rest].concat(),
-        )
+    let plan = |state: &str| {
+        desk.plans(&format!(
+            "| row | owner | state |\n|---|---|---|\n\
+             | Menu | dry-developer (took; was free (developer)) | {state} |\n"
+        ));
     };
-    look("again", &[]).expect("a look");
-    let taken = look("take", &[]).expect("the look");
-    assert!(taken.contains("\n2. It lists both dishes.\n"), "{taken}");
+    plan("open");
+    desk.takes("Menu");
+    desk.merged("https://github.com/acme/site/pull/7", "Menu");
+    let fails = || {
+        let said = ["look", "fails", desk.task(), "Menu", "it lists nothing"];
+        desk.runs("dev-9", &said)
+    };
+    let refused = fails().expect_err("a refusal").to_string();
+    assert!(refused.contains("is not done yet"), "{refused}");
+    plan("done");
+    let noted = fails().expect("the row is free");
+    assert!(noted.contains("is open again"), "{noted}");
+    let plan = desk.plan();
+    assert!(
+        plan.contains("| Menu | free (developer) | open |"),
+        "{plan}"
+    );
+}
 
-    let parts = ["it works", "--seen", "1=it opened"];
-    let noted = look("works", &parts).expect("the end of the look");
-    assert!(noted.contains("row Menu of"), "{noted}");
-    assert!(look("works", &parts).is_err(), "the look is over");
+/// Break: go on naming a look to anybody: a list of them, or a word that takes or ends one.
+#[test]
+fn nobody_takes_a_look() {
+    for words in [
+        &["look"][..],
+        &["look", "take", "T-0001", "Menu"],
+        &["look", "works", "T-0001", "Menu", "it lists both"],
+        &["look", "waits", "T-0001", "Menu", "a guest"],
+        &["look", "again", "T-0001", "Menu"],
+    ] {
+        assert!(!is_action(words), "{words:?}");
+    }
 }
 
 /// Breaks: end the row without a word to the member it was meant for; or end it for a call that names none.

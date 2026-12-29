@@ -121,6 +121,19 @@ test('signs that a loop gathers are no state', () => {
   assert.deepEqual(flags(beside), ['a.tsx:4 `page.shut`, `page.idle` are asked one after the other'])
 })
 
+// Breaks: take a cause and its result for one state; or leave out flags of which one is the other's opposite, or that are worked out of nothing else.
+test('a flag worked out of another one and of something besides is no state with it', () => {
+  const snap = (sets) => `export function snap(page: { zoomed: boolean; left: boolean }) {\n  let focus = false\n  let can = false\n  const update = () => {\n    ${sets}\n  }\n  const typed = () => {\n    focus = true\n    can = false\n  }\n  return { update, typed, can: () => can }\n}\n`
+  for (const sets of ['const fits = page.left && !focus; can = !!fits && !page.zoomed', 'can = !focus && !page.zoomed']) assert.deepEqual(flags(snap(sets)), [], sets)
+  for (const sets of ['can = !focus', 'const free = !focus; can = Boolean(free)', 'can = !page.zoomed'])
+    assert.deepEqual(flags(snap(sets)), ['a.tsx:8 `focus`, `can` are set against each other'], sets)
+  const card = (sets) => `import { useState } from 'react'\nexport function Card({ ok }: { ok: boolean }) {\n  const [loading, setLoading] = useState(false)\n  const [failed, setFailed] = useState(false)\n  const load = () => {\n    setLoading(true)\n    setFailed(false)\n  }\n  const end = () => {\n    ${sets}\n  }\n  return <p onClick={load} onBlur={end}>card</p>\n}\n`
+  assert.deepEqual(flags(card('setFailed(!ok)')), ['a.tsx:6 `loading`, `failed` are set against each other'])
+  assert.deepEqual(flags(card('setFailed(!loading && !ok)')), [])
+  const three = 'export function load(ok: boolean) {\n  let loading = false\n  let failed = false\n  let idle = true\n  const begin = () => {\n    loading = true\n    failed = false\n    idle = false\n  }\n  const end = () => {\n    failed = !ok\n    idle = !loading && !failed\n  }\n  return { begin, end, idle: () => idle }\n}\n'
+  assert.deepEqual(flags(three), ['a.tsx:6 `loading`, `failed`, `idle` are set against each other'])
+})
+
 // Break: end at a flag that has no name.
 test('a state of which only the setter is taken is no flag', () => {
   assert.deepEqual(flags("import { useState } from 'react'\nexport function Card() {\n  const [, setCopied] = useState(false)\n  const copy = () => {\n    setCopied(true)\n  }\n  return <p onClick={copy}>copy</p>\n}\n"), [])

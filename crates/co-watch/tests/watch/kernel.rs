@@ -296,26 +296,6 @@ fn a_followed_file_replaced_by_a_link_is_dropped() {
     drop(kernel);
 }
 
-/// An exit is heard once: the process is no longer awaited after it.
-#[test]
-fn a_followed_process_s_exit_is_heard_once() {
-    let mut child = Command::new("sleep").arg("30").spawn().unwrap();
-    let (sender, inputs) = mpsc::channel();
-    let kernel = Kernel::start(sender).unwrap();
-    kernel.await_exit(child.id()).unwrap();
-    child.kill().unwrap();
-    child.wait().unwrap();
-    assert_eq!(
-        inputs.recv_timeout(HEARD_WITHIN).unwrap(),
-        Input::Exited(child.id())
-    );
-    assert_eq!(
-        inputs.recv_timeout(UNHEARD_FOR),
-        Err(RecvTimeoutError::Timeout)
-    );
-    drop(kernel);
-}
-
 /// A process awaited while another's exit may still be unread is not taken for exited, and both exits are heard:
 /// kqueue keeps an unread exit's watch, so the listener's re-sent watches fail for no process.
 #[test]

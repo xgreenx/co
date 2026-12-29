@@ -1,5 +1,5 @@
-//! The programs of a run on this machine: the daemon's copies of cargo and forge stand first on its PATH, since the lock of
-//! a member's session refuses the originals to the run and to all that it starts.
+//! The programs of a run on this machine: the daemon's copies of cargo and forge stand first on its PATH where the lock
+//! closes the folder of the originals to the run's member and may refuse them to all that the run starts.
 
 use std::{
     env,
@@ -17,6 +17,7 @@ use co_core::{
 };
 
 use crate::{
+    entry::What,
     folders::ProgramFolders,
     kept::{
         CARGO,
@@ -24,10 +25,11 @@ use crate::{
         Kept,
         KeptPrograms,
     },
+    pinned::Pinned,
 };
 
 /// The variable by which rustup's programs, and all that a run starts, take one toolchain in every folder.
-const TOOLCHAIN: &str = "RUSTUP_TOOLCHAIN";
+pub(crate) const TOOLCHAIN: &str = "RUSTUP_TOOLCHAIN";
 
 /// The daemon's copies, and what has the daemon lay one.
 pub struct Programs<'a> {
@@ -38,9 +40,41 @@ pub struct Programs<'a> {
     /// The CARGO_HOME of a run that the lock keeps from writing the shared one; none where it takes its caller's. A run of
     /// a commit has its own.
     pub cargo_home: Option<PathBuf>,
+    /// The folders of programs that the lock closes to the run's member. The copy of a program comes before an original in
+    /// one of these alone.
+    pub closed: Vec<PathBuf>,
 }
 
 impl Programs<'_> {
+    /// Takes the toolchain out of `words`, those of `cargo +<toolchain> …`: only rustup's cargo reads such a word, never the
+    /// copy. None where the words name none, or where `env` leads in `folder` to a cargo that no copy stands before.
+    pub(crate) fn named_in(
+        &self,
+        words: &mut Vec<String>,
+        env: &Env,
+        folder: &Path,
+    ) -> Option<String> {
+        let [program, word, ..] = words.as_slice() else {
+            return None;
+        };
+        let named = word.strip_prefix('+').filter(|_| program == CARGO)?;
+        let named = named.to_owned();
+        self.closed_rustup(env, folder)?;
+        words.remove(1);
+        Some(named)
+    }
+
+    /// Rustup, where `env` leads in `folder` to its cargo and the lock closes that one.
+    fn closed_rustup(&self, env: &Env, folder: &Path) -> Option<PathBuf> {
+        let rustup = self.kept.rustup()?;
+        (self.closes(rustup.parent()) && env.leads(CARGO, folder, rustup.parent()))
+            .then_some(rustup)
+    }
+
+    fn closes(&self, folder: Option<&Path>) -> bool {
+        folder.is_some_and(|folder| self.closed.iter().any(|closed| closed == folder))
+    }
+
     /// The copy of `program`: the one that stands where its original is unchanged, else the one the daemon lays on this
     /// ask.
     pub fn copy(&self, program: &Kept) -> Result<PathBuf, Refusal> {
@@ -55,10 +89,15 @@ impl Programs<'_> {
         &self.kept.folders
     }
 
-    /// Puts the copies first on the PATH of `command`, where that PATH leads to rustup's cargo or to Foundry's forge: the
-    /// cargo of the toolchain that its variable, or else rustup in its folder, names, with this toolchain's programs behind
-    /// it. A program without a copy starts as it did; the lines say why it has none.
-    pub(crate) fn come_first(&self, command: &mut Command) -> Vec<String> {
+    /// Puts the copies first on the PATH of `command`, where that PATH leads to rustup's cargo or to Foundry's forge and
+    /// the lock closes these: the cargo of the toolchain that its variable names, else the files that were queued for
+    /// `script`, the run that a repository's script starts and whose files it lays elsewhere, else rustup in its folder. This
+    /// toolchain's programs stand behind it. A program without a copy starts as it did; the lines say why it has none.
+    pub(crate) fn come_first(
+        &self,
+        command: &mut Command,
+        script: Option<&What>,
+    ) -> Vec<String> {
         let set = command.get_envs();
         let env = Env(set
             .filter_map(|(name, value)| Some((name.to_owned(), value?.to_owned())))
@@ -70,10 +109,8 @@ impl Programs<'_> {
 
         let (mut first, mut behind, mut said) = (Vec::new(), None, Vec::new());
         let mut toolchain = None;
-        if let Some(rustup) = self.kept.rustup()
-            && env.leads(CARGO, folder, rustup.parent())
-        {
-            match self.cargo(&rustup, folder, named) {
+        if let Some(rustup) = self.closed_rustup(&env, folder) {
+            match self.cargo(&rustup, folder, named, script) {
                 Ok(cargo) => {
                     first.extend(cargo.copy.parent().map(Path::to_owned));
                     behind = Some(cargo.programs);
@@ -83,6 +120,7 @@ impl Programs<'_> {
             }
         }
         if let Some(foundry) = self.folders().holding(FORGE, &self.kept.home).next()
+            && self.closes(Some(&foundry))
             && env.leads(FORGE, folder, Some(&foundry))
         {
             match self.copy(&Kept::Forge) {
@@ -107,13 +145,20 @@ impl Programs<'_> {
         said
     }
 
-    /// The copy of the cargo that `rustup` names in `folder`, or for the toolchain `named`.
+    /// The copy of the cargo for the toolchain `named`, else for that of the files of `script`, else for the one that
+    /// `rustup` names in `folder`.
     fn cargo(
         &self,
         rustup: &Path,
         folder: &Path,
         named: Option<&str>,
+        script: Option<&What>,
     ) -> Result<Cargo, Refusal> {
+        let pinned = match script.filter(|_| named.is_none()) {
+            Some(what) => what.pinned()?,
+            None => None,
+        };
+        let named = named.or(pinned.as_ref().map(Pinned::channel));
         let toolchain = self.kept.toolchain(rustup, folder, named)?;
         Ok(Cargo {
             copy: self.copy(&Kept::Cargo(toolchain.clone()))?,

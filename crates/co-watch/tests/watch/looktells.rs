@@ -1,4 +1,4 @@
-//! Who hears of the looks that failed, and of those that are open for long.
+//! Who hears that a done row does not work.
 
 use std::{
     collections::BTreeSet,
@@ -10,9 +10,7 @@ use co_core::{
     Found,
     LookEnded,
     LookOpened,
-    LookWaits,
-    PartSeen,
-    SeenOnce,
+    LookTaken,
     TakeSaid,
     Taken,
 };
@@ -25,8 +23,14 @@ use co_fixtures::{
 };
 use co_messages::members::KeptStaff;
 use co_watch::{
-    duty::Passed,
-    looktells::LookTells,
+    duty::{
+        Duty as _,
+        Passed,
+    },
+    looktells::{
+        LookTells,
+        LookTold,
+    },
 };
 
 use crate::{
@@ -39,14 +43,10 @@ const LEAD: &str = "local_team-lead";
 const MANAGER: &str = "local_manager";
 const FREE: Line = ("Menu: the page", "free (developer)", "open");
 
-/// The desk whose row Menu has an open look since 10:00 of the 17th.
-fn looked(row: Line) -> Desk {
+/// The desk with the row Menu, at 10:00 of the 17th.
+fn planned(row: Line) -> Desk {
     let desk = Desk::planned(&[row]);
     desk.clocked("2026-12-17T10:00:00Z");
-    desk.says(LookOpened {
-        row: "Menu".to_owned(),
-        requests: BTreeSet::from([pull(pr!(1)).into()]).into(),
-    });
     desk
 }
 
@@ -64,8 +64,16 @@ impl Desk {
         written.expect("the line");
     }
 
-    /// The look saw that the row does not work.
+    /// A member says that the row does not work.
     fn fails(&self, saw: &str) {
+        self.says(LookOpened {
+            row: "Menu".to_owned(),
+            requests: BTreeSet::from([pull(pr!(1)).into()]).into(),
+        });
+        self.says(LookTaken {
+            row: "Menu".to_owned(),
+            name: "dry-peer".to_owned(),
+        });
         self.says(LookEnded {
             row: "Menu".to_owned(),
             found: Found::Fails(saw.to_owned()),
@@ -74,15 +82,19 @@ impl Desk {
         });
     }
 
-    /// What a turn at `now` tells: to whom, whether as a notice, and the words.
-    fn hears(&self, now: &str) -> Vec<(String, bool, String)> {
-        self.at(now);
+    fn look_tells(&self) -> LookTells {
         let reading = self.store.reading();
-        let turn = self.duties.turn(&mut LookTells {
+        LookTells {
             staff: Arc::new(KeptStaff::of(Arc::clone(reading))),
             sends: self.duties.sends.clone(),
             store: Arc::clone(reading),
-        });
+        }
+    }
+
+    /// What a turn at `now` tells: to whom, whether as a notice, and the words.
+    fn hears(&self, now: &str) -> Vec<(String, bool, String)> {
+        self.at(now);
+        let turn = self.duties.turn(&mut self.look_tells());
         let Passed::Told(ids) = turn else {
             panic!("the turn did not run")
         };
@@ -95,8 +107,8 @@ impl Desk {
 /// Breaks: tell the lead or the manager alone; leave out what was seen or who takes the row; tell it at each pass; or no
 /// second failure of the same row.
 #[test]
-fn a_failed_look_is_told_to_the_lead_and_the_manager_once() {
-    let desk = looked(FREE);
+fn a_row_that_does_not_work_is_told_to_the_lead_and_the_manager_once() {
+    let desk = planned(FREE);
     assert_eq!(desk.hears("2026-12-17T10:01:00Z"), []);
     desk.fails("the second dish is missing");
     let told = desk.hears("2026-12-17T10:02:00Z");
@@ -107,7 +119,7 @@ fn a_failed_look_is_told_to_the_lead_and_the_manager_once() {
     assert_eq!(to, [(LEAD, false), (MANAGER, true)]);
     for (_, _, text) in &told {
         for part in [
-            "**T-0001/Menu**",
+            "**T-0001/Menu** does not work, as dry-peer saw",
             "the second dish is missing",
             "for: free (developer).",
         ] {
@@ -117,18 +129,14 @@ fn a_failed_look_is_told_to_the_lead_and_the_manager_once() {
     assert_eq!(desk.hears("2026-12-17T10:03:00Z"), []);
 
     desk.clocked("2026-12-17T11:00:00Z");
-    desk.says(LookOpened {
-        row: "Menu".to_owned(),
-        requests: BTreeSet::from([pull(pr!(2)).into()]).into(),
-    });
     desk.fails("it is missing still");
     assert_eq!(desk.hears("2026-12-17T11:01:00Z").len(), 2);
 }
 
 /// Break: tell the managers beside the question, and one who leads the task in place of its lead reads the failure twice.
 #[test]
-fn a_failed_look_of_a_task_without_a_lead_is_told_once() {
-    let desk = looked(FREE);
+fn a_failed_row_of_a_task_without_a_lead_is_told_once() {
+    let desk = planned(FREE);
     desk.leaderless();
     desk.fails("the second dish is missing");
     let told = desk.hears("2026-12-17T10:02:00Z");
@@ -139,9 +147,9 @@ fn a_failed_look_of_a_task_without_a_lead_is_told_once() {
     assert!(text.contains("the second dish is missing"), "{text}");
 }
 
-/// Breaks: say that a done row is free or how it is looked at once more, or that nobody has one that somebody took.
+/// Breaks: say that a done row is free, or that nobody has one that somebody took.
 #[test]
-fn a_failed_look_says_who_takes_the_row() {
+fn the_word_on_a_failed_row_says_who_takes_it() {
     let done = ("Menu: the page", "free (developer)", "done");
     let taken = (
         "Menu: the page",
@@ -149,10 +157,10 @@ fn a_failed_look_says_who_takes_the_row() {
         "open",
     );
     for (row, says) in [
-        (done, "`bin/co look again T-0001 Menu`"),
+        (done, "The row stands as done."),
         (taken, "dry-peer has the row."),
     ] {
-        let desk = looked(row);
+        let desk = planned(row);
         desk.fails("the second dish is missing");
         if row == taken {
             desk.says(Taken {
@@ -173,100 +181,38 @@ fn a_failed_look_says_who_takes_the_row() {
 
 /// Breaks: ask a lead how a row goes on that was given up since.
 #[test]
-fn a_failed_look_at_a_row_that_was_given_up_tells_nobody() {
-    let desk = looked(("Menu: the page", "free (developer)", "dropped"));
+fn nobody_hears_of_a_failed_row_that_was_given_up() {
+    let desk = planned(("Menu: the page", "free (developer)", "dropped"));
     desk.fails("the second dish is missing");
     assert_eq!(desk.hears("2026-12-17T10:02:00Z"), []);
 }
 
-/// Breaks: tell nobody of the part, or the managers beside; leave out what was seen of the others; or tell of a look that
-/// saw each.
+/// Logs of an earlier version hold looks that are open for weeks, and some that saw no part of a row. Break: tell of either.
 #[test]
-fn a_part_that_nothing_was_said_of_goes_to_the_lead() {
-    let done = ("Menu: the page", "free (developer)", "done");
-    for (unsaid, tells) in [(vec!["It prints.".to_owned()], 1), (Vec::new(), 0)] {
-        let desk = looked(done);
-        desk.says(LookEnded {
-            row: "Menu".to_owned(),
-            found: Found::Works("the page is there".to_owned()),
-            shown: vec![PartSeen {
-                says: "It opens.".to_owned(),
-                saw: "in a second".to_owned(),
-            }],
-            unsaid,
-        });
-        let told = desk.hears("2026-12-17T10:02:00Z");
-        assert_eq!(told.len(), tells, "{told:?}");
-        for (to, notice, text) in told {
-            assert_eq!((&*to, notice), (LEAD, false));
-            for part in [
-                "works, but was not seen whole",
-                "\n  - It opens. Seen: in a second\n",
-                "Nothing was said of: It prints.",
-                "`bin/co look again T-0001 Menu`",
-            ] {
-                assert!(text.contains(part), "{part}: {text}");
-            }
-        }
-    }
-}
-
-/// Breaks: tell of a look before its week is over, at each day after it, or never again; or leave out what it waits for.
-#[test]
-fn a_look_open_for_a_week_is_told_to_its_lead_each_week() {
-    let desk = looked(FREE);
-    desk.says(LookWaits {
+fn nobody_hears_of_a_look_that_is_open_or_saw_the_row_work() {
+    let desk = planned(("Menu: the page", "free (developer)", "done"));
+    desk.says(LookOpened {
         row: "Menu".to_owned(),
-        on: "a guest".to_owned(),
-        seen: Some(SeenOnce::Event("a guest comes".to_owned())),
-        shown: Vec::new(),
-    });
-    for (now, tells) in [
-        ("2026-12-24T09:59:00Z", false),
-        ("2026-12-24T10:00:00Z", true),
-        ("2026-12-25T10:00:00Z", false),
-        ("2026-12-31T09:59:00Z", false),
-        ("2026-12-31T10:00:00Z", true),
-    ] {
-        let told = desk.hears(now);
-        assert_eq!(told.len(), usize::from(tells), "{now}: {told:?}");
-        for (to, notice, text) in told {
-            assert_eq!((&*to, notice), (LEAD, true));
-            assert!(
-                text.contains("- T-0001/Menu, open since 2026-12-17"),
-                "{text}"
-            );
-            assert!(text.contains("waits for: a guest"), "{text}");
-        }
-    }
-}
-
-/// Break: forget that a lead had its list once no look is old, and the next one that comes of age brings a second list.
-#[test]
-fn a_lead_gets_one_list_a_week() {
-    let door = ("Door: it opens", "free (developer)", "open");
-    let desk = Desk::planned(&[FREE, door]);
-    let opened = |row: &str| LookOpened {
-        row: row.to_owned(),
         requests: BTreeSet::from([pull(pr!(1)).into()]).into(),
-    };
-    desk.clocked("2026-12-17T10:00:00Z");
-    desk.says(opened("Menu"));
-    desk.clocked("2026-12-18T10:00:00Z");
-    desk.says(opened("Door"));
-    assert_eq!(desk.hears("2026-12-24T10:00:00Z").len(), 1);
-    desk.clocked("2026-12-24T11:00:00Z");
+    });
+    assert_eq!(desk.hears("2026-12-31T10:00:00Z"), []);
     desk.says(LookEnded {
         row: "Menu".to_owned(),
-        found: Found::Works("both dishes show".to_owned()),
+        found: Found::Works("the page is there".to_owned()),
         shown: Vec::new(),
-        unsaid: Vec::new(),
+        unsaid: vec!["It prints.".to_owned()],
     });
-    for (now, lists) in [
-        ("2026-12-24T11:00:00Z", 0),
-        ("2026-12-25T10:00:00Z", 0),
-        ("2026-12-31T10:00:00Z", 1),
-    ] {
-        assert_eq!(desk.hears(now).len(), lists, "{now}");
-    }
+    assert_eq!(desk.hears("2026-12-31T10:01:00Z"), []);
+}
+
+/// Break: tell each failure anew that the version before told already, whose record also names who got a list of old looks.
+#[test]
+fn what_an_earlier_version_told_is_not_told_again() {
+    let desk = planned(FREE);
+    desk.fails("the second dish is missing");
+    let line = r#"{"failed":{"T-0001/Menu":"2026-12-17T10:00:00+00:00"},"listed":{"dry-lead":"2026-12-17T10:00:00Z"}}"#;
+    let mut told: LookTold = serde_json::from_str(line).expect("a record");
+    let now = "2026-12-17T10:02:00Z".parse().expect("a time");
+    let tells = desk.look_tells().pass(&mut told, now).expect("a pass");
+    assert!(tells.is_empty(), "{tells:?}");
 }

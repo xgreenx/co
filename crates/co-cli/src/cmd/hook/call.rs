@@ -13,6 +13,7 @@ use std::{
     sync::LazyLock,
 };
 
+use co_command::shim::GhCall;
 use co_core::{
     RunRef,
     pattern,
@@ -27,6 +28,11 @@ use serde::{
 use co_usage::shell::{
     Ran,
     Then,
+};
+
+use super::{
+    closed::Deeds as _,
+    heard::Inner,
 };
 
 /// The tool call in Claude Code's PostToolUse input: the tool, what it was given and what it answered, the fields
@@ -153,15 +159,25 @@ impl ToolCall {
         requests
     }
 
-    /// The workflow runs that a call with `gh workflow run` in its command line started, by the links it printed.
+    /// The workflow runs that a call which ran `gh workflow run` started, by the links it printed. Each link counts, also one
+    /// that another command of the call printed: the output does not tell whose it is.
     pub fn started(&self) -> BTreeSet<RunRef> {
+        let is_start = |ran: &Ran| {
+            ran.program == "gh"
+                && GhCall::of(&ran.args).is_ok_and(GhCall::starts_workflow)
+        };
+        let starts = |line: &str| {
+            Inner::all(line).iter().any(|Inner { ran, .. }| {
+                is_start(ran) || ran.started_by().as_ref().is_some_and(is_start)
+            })
+        };
         let line = self.tool_input.command.as_deref();
         let printed = self
             .tool_response
             .as_ref()
             .and_then(|answer| answer.stdout.as_deref());
         printed
-            .filter(|_| line.is_some_and(|line| line.contains("gh workflow run")))
+            .filter(|_| line.is_some_and(starts))
             .into_iter()
             .flat_map(str::split_whitespace)
             .filter_map(|word| word.parse().ok())

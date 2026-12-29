@@ -160,7 +160,6 @@ pub use reader::{
 };
 pub use report::{
     Report,
-    Reports,
     Tested,
 };
 pub use room::RoomError;

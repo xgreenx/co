@@ -70,7 +70,7 @@ pub struct LookWords {
     pub shows: OneLine,
 }
 
-/// The open rows that a pull request is for and whose last look nobody told yet, each with the member that took it.
+/// The open rows that a pull request is for and that nobody told how to see live, each with the member that took it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Untold {
     task: String,

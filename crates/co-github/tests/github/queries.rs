@@ -586,31 +586,21 @@ fn a_prs_file_name_is_whole_whatever_it_holds() {
 }
 
 /// Between the head read and the file read, another push can make the PR's files docs only: compare at the head still
-/// lists the code, and a rename its old path too. Break: read the PR's own list for an open PR under the cap.
+/// lists the code, and a rename its old path too. GitHub's count can be of an old base. Breaks: read the PR's own list for an
+/// open PR under the cap; check the count; or name the base alone, which a tag of that name answers.
 #[test]
 fn the_files_are_those_of_the_head_the_gate_read() {
     let script = ScriptedGh::new(&[Answer::ok(compared(&[
         ("ts/src/a.ts", None),
         ("ts/src/b.ts", Some("specs/old.md")),
     ]))]);
-    let files = script.gh().changed_files(&at_head(2)).expect("the files");
+    let files = script.gh().changed_files(&at_head(5)).expect("the files");
     assert_eq!(files, ["ts/src/a.ts", "ts/src/b.ts", "specs/old.md"]);
     let calls = script.calls();
     assert_eq!(calls.len(), 1);
     let repo = &reference(READABLE).repo;
     assert!(calls[0].contains(&format!("repos/{repo}/compare/refs/heads/main...{HEAD}")));
     assert!(!calls[0].contains(&"--paginate".to_owned()));
-}
-
-/// After the PR below merges, GitHub still counts 11 files against the old base while the compare of
-/// main with the head lists 7. Break: check the count on the compare path, and this errs.
-#[test]
-fn an_open_prs_list_is_the_compare_at_its_head_whatever_github_counts() {
-    let script = ScriptedGh::new(&[Answer::ok(compared(&[("src/a.rs", None)]))]);
-    assert_eq!(
-        script.gh().changed_files(&at_head(5)).expect("the files"),
-        ["src/a.rs"]
-    );
 }
 
 #[test]
@@ -623,15 +613,21 @@ fn a_pr_without_files_has_none() {
 }
 
 /// Once merged, main holds the head, so compare lists nothing: the PR's own list, a rename's old path too, is read
-/// from every page. Break: `changed_files` ignoring the merge.
+/// from every page. A link that becomes a file stands there twice, and GitHub counts it once. Breaks: `changed_files` ignoring
+/// the merge; or the entries counted in place of the paths.
 #[test]
 fn a_merged_prs_files_are_its_own_list() {
     let script = ScriptedGh::new(&[Answer::ok(listed(&[
         ("ts/src/a.ts", None),
         ("ts/src/b.ts", Some("specs/old.md")),
+        ("link", None),
+        ("link", None),
     ]))]);
-    let files = script.gh().changed_files(&merged(2)).expect("the files");
-    assert_eq!(files, ["ts/src/a.ts", "ts/src/b.ts", "specs/old.md"]);
+    let files = script.gh().changed_files(&merged(3)).expect("the files");
+    assert_eq!(
+        files,
+        ["ts/src/a.ts", "ts/src/b.ts", "specs/old.md", "link"]
+    );
     let calls = script.calls();
     assert_eq!(calls.len(), 1);
     let repo = &reference(READABLE).repo;

@@ -25,7 +25,7 @@ use co_review::{
     split::SplitAnswer,
     steps::{
         Apart,
-        ONE_LOOK,
+        ENDS_MERGED,
         Stepped,
     },
 };
@@ -118,8 +118,8 @@ impl PlanSplitArgs {
 pub struct PlanStepsArgs {
     /// the row, such as T-0001/Menu
     pub row: Subtask,
-    /// its steps, a line each, in the order they are done: 3 to 7, or 1 for a row of 0 or 1 point; the last says how
-    /// one sees that it works, in one look and not over an hour or a day; `co` marks by itself a step that begins
+    /// its steps, a line each, in the order they are done: 3 to 7, or 1 for a row of 0 or 1 point; the last is the
+    /// merge, with which the row is done; `co` marks by itself a step that begins
     /// with `request:`, `merged:` or `live:`, and your own before it: with the request whose link the step names,
     /// else with the row's next one that was not over when its first list was written; a step whose text stays keeps
     /// its mark; for a row that had another name or task, `from T-0001/Page` alone, which takes over the steps and
@@ -187,7 +187,7 @@ impl PlanStepsArgs {
         if writes {
             let last = stepped.steps.iter().last();
             if last.and_then(|step| step.text.sight()) == Some(Sight::Live) {
-                told.push_str(&format!("{ONE_LOOK}\n"));
+                told.push_str(&format!("{ENDS_MERGED}\n"));
             }
             let apart = Apart::of(&row, &stepped.steps);
             told.extend(apart.map(|apart| apart.to_string()));

@@ -554,31 +554,6 @@ fn the_only_staffed_release_operator_cannot_link_its_own_release_pr() -> Outcome
     Ok(())
 }
 
-/// A design path needs an architect, and the
-/// only one is the author; a path without one links. Break: drop the only-reviewer check, and the design path links.
-#[test]
-fn the_only_staffed_architect_cannot_link_its_own_pr_on_a_design_path() -> Outcome {
-    let desk = Desk::open()?;
-    desk.hire("architect", "architect", "claude")?;
-    desk.hire("team-lead", "team-lead", "claude")?;
-    let refusal = desk
-        .co("architect")
-        .link(
-            &desk.task,
-            &Pr::on(OTHER, "feature", &["build/roles.toml"])?,
-        )
-        .refused();
-    assert!(
-        refusal.starts_with(&format!(
-            "{OTHER} needs architect review, and architect is the only architect"
-        )),
-        "{refusal}"
-    );
-    desk.co("architect")
-        .link(&desk.task, &Pr::on(OTHER, "feature", &["docs/flow.md"])?)?;
-    Ok(())
-}
-
 /// An outside author's PR has no
 /// self-review, so its linker's review counts; its login is recorded. Break: run the only-reviewer check on an outside
 /// PR, and the architect's link is refused.

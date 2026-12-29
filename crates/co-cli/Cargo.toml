@@ -12,11 +12,13 @@ layer = 7
 
 [lib]
 test = false
+bench = false
 
 [[bin]]
 name = "co"
 path = "src/main.rs"
 test = false
+bench = false
 
 [dependencies]
 # cargo_metadata: the compiler-artifact lines of `co update`'s build, which name the built `co`.

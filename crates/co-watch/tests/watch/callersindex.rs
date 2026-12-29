@@ -99,7 +99,10 @@ use co_watch::{
         UnderReview,
         Unmade,
     },
-    duty::Duty as _,
+    duty::{
+        Duty as _,
+        news::Bell,
+    },
     event::GitHubEvent,
     hook::Kind,
     mainnames::MainNames,
@@ -322,6 +325,12 @@ impl Noted {
             (given.refuses, given.may_pass) = (Some(why.to_owned()), true);
         });
     }
+
+    /// Has `commit` alone get no index for now, and say `why`.
+    pub(crate) fn lacks_at(&self, commit: &Sha, why: &str) {
+        self.lacks(why);
+        self.set(|given| given.refused = Some(commit.clone()));
+    }
 }
 
 impl Compiles for Noted {
@@ -502,7 +511,7 @@ impl Desk {
     }
 
     /// The commit that has `size` give `n`.
-    fn merged(origin: &Path, n: u32) -> Sha {
+    pub(crate) fn merged(origin: &Path, n: u32) -> Sha {
         let text = format!("fn size() {{\n    {n};\n}}\n");
         fs::write(origin.join("src/lib.rs"), text).expect("written");
         let origin = origin.to_owned();
@@ -544,9 +553,14 @@ impl Desk {
 
     /// What hears a push, and what the duty takes from it.
     pub(crate) fn hears(&self) -> (IndexNews, IndexHeard) {
+        self.hears_beside(Bell::hung().0)
+    }
+
+    /// The same, which rings `drafts` once a build gave its answer.
+    pub(crate) fn hears_beside(&self, drafts: Bell) -> (IndexNews, IndexHeard) {
         // A daemon that starts anew has a room of its own.
         let folder = tempfile::tempdir_in(&self.state).expect("a folder");
-        IndexNews::of(room(&folder.keep()))
+        IndexNews::of(room(&folder.keep()), drafts)
     }
 
     /// The repository `this.computer/shop`, whose checkout `shop` has one commit on its main branch.
@@ -1725,6 +1739,26 @@ fn a_build_of_main_that_a_push_stopped_begins_again_at_the_next_pass() {
     assert_eq!(desk.compiler.asked().len(), 2);
 }
 
+/// Break: ring nothing after a build that failed, and a draft in line waits on for its end.
+#[test]
+fn the_end_of_a_head_s_build_rings_whether_or_not_it_compiles() {
+    for refuses in [None, Some("error: no".to_owned())] {
+        let desk = Desk::new();
+        let (_, head) = desk.head_beside_main();
+        desk.compiler
+            .set(|given| given.refuses.clone_from(&refuses));
+        let (bell, rung) = Bell::hung();
+        let mut news = rung.taken().expect("what waits on it");
+        let (_, heard) = IndexNews::of(room(desk.state.path()), bell);
+        let mut duty = CallersIndex {
+            heard,
+            ..desk.duty(FakeGitHub::new(), slice::from_ref(&head))
+        };
+        duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
+        news.wait().expect("it rings");
+    }
+}
+
 /// Breaks: forget what the compiler said of it; try it again; or take it for a fault of main.
 #[test]
 fn a_head_that_does_not_compile_keeps_the_reason() {
@@ -2656,7 +2690,17 @@ impl NewVersion {
         // The new head took the ref of request 7.
         let origin = two.desk.state.path().join("origin/p/q.git");
         origin.run(&["update-ref", "refs/pull/7/head", two.ours.head.as_str()]);
-        let folder = two.desk.state.path().join("indexes/p/q");
+        NewVersion::made_before(&two.desk, "p/q");
+        NewVersion {
+            open: vec![two.draft.clone(), two.ours.clone(), fresh.clone()],
+            fresh: fresh.head,
+            queue,
+        }
+    }
+
+    /// Has the indexes of `repo` be those that the version before made.
+    fn made_before(desk: &Desk, repo: &str) {
+        let folder = desk.state.path().join(format!("indexes/{repo}"));
         for file in fs::read_dir(&folder).expect("the folder") {
             let name = file.expect("a file").file_name();
             let name = name.to_str().expect("a name");
@@ -2665,11 +2709,6 @@ impl NewVersion {
                 folder.join(name.replace(MAKER, "before")),
             )
             .expect("renamed");
-        }
-        NewVersion {
-            open: vec![two.draft.clone(), two.ours.clone(), fresh.clone()],
-            fresh: fresh.head,
-            queue,
         }
     }
 
@@ -2716,6 +2755,20 @@ fn a_main_branch_never_read_goes_before_what_is_only_built_again() {
         }
         assert_eq!(version.pass(), ["main", "fresh", "new", "again"]);
     }
+}
+
+/// Break: take the main branch for read since the version before read it, and every push and request there is compared with
+/// nothing until the last head of any other repository is built again.
+#[test]
+fn a_main_branch_that_only_the_version_before_read_goes_first_too() {
+    let version = NewVersion::new();
+    let two = &version.queue.two;
+    let shelf = Shelf::of(two.desk.state.path(), two.draft.name.repo());
+    let index = Index::read(Desk::index(&two.mains[0], "").as_bytes());
+    shelf.keep(&index.expect("an index"), None).expect("kept");
+    shelf.keep_main(&two.mains[0]).expect("kept");
+    NewVersion::made_before(&two.desk, "a/b");
+    assert_eq!(version.pass(), ["main", "fresh", "new", "again"]);
 }
 
 /// Break: build a main branch first at each start that ends the daemon each time, and nothing is built again.
@@ -3729,7 +3782,7 @@ fn a_stranger_s_build_whose_answer_was_not_kept_rings_for_ours_that_waits() {
 #[test]
 fn a_change_that_is_opened_on_this_computer_brings_the_next_pass() {
     let (desk, shop) = (Desk::new(), Shop::new());
-    let (_, heard) = IndexNews::of(Arc::clone(&shop.room));
+    let (_, heard) = IndexNews::of(Arc::clone(&shop.room), Bell::hung().0);
     let duty = CallersIndex {
         heard,
         reviewed: Arc::clone(&shop.open) as Arc<dyn Reviewed>,

@@ -477,7 +477,7 @@ fn a_new_row_without_steps_is_refused_where_the_company_asks_for_them() {
         .plans(&[&held, SHELF].concat(), &[])
         .expect_err("a refusal");
     let three = "`Shelf` came without: write them into a file and add `--steps-file <the file>`. `Shelf` takes 3 to 7, \
-                 a line each:\n- <what is done first>\n- merged: ";
+                 a line each:\n- <what is done first>\n- <what is done next>\n- merged: ";
     assert!(why.contains(three), "{why}");
     assert_eq!(desk.0.plan(), held);
 
@@ -502,7 +502,7 @@ fn a_new_row_without_steps_is_refused_where_the_company_asks_for_them() {
     };
     let why = new(&[]).expect_err("a refusal");
     assert!(
-        why.contains("`Bulb` takes 1 to 7, a line each:\n- live: "),
+        why.contains("`Bulb` takes 1 to 7, a line each:\n- merged: "),
         "{why}"
     );
     let steps = desk.0.saved("steps.md", "- live: it shines\n");
@@ -528,21 +528,21 @@ fn a_new_row_without_steps_is_refused_where_the_company_asks_for_them() {
         .expect("a renamed row");
 }
 
-/// Breaks: refuse a last step for its words; or write one with no word on what a look is.
+/// Breaks: refuse a last step for its words; or take one that begins with `live:` without a word that it holds no row.
 #[test]
-fn a_last_step_live_is_told_to_be_one_look() {
+fn a_step_live_is_told_to_hold_no_row() {
     let desk = Rows::new();
-    let one_look = "The step `live:` is one look.";
+    let ends = "A row is done at its last merge: no step `live:` holds it";
     for last in [
         "its calls of a busy hour, counted again",
         "it answers within an hour",
     ] {
         let list = format!("draw it\nmerged: the page\nlive: {last}");
         let told = desk.writes("developer", "Page", &list).expect("steps");
-        assert!(told.contains(one_look), "{told}");
+        assert!(told.contains(ends), "{told}");
     }
     let read = desk.steps("developer", "Page", &[]).expect("the steps");
-    assert!(!read.contains(one_look), "{read}");
+    assert!(!read.contains(ends), "{read}");
 }
 
 /// Breaks: say nothing of a row with several merges, in either command that writes its steps; or ask it of one with one, or

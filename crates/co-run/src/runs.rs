@@ -46,6 +46,7 @@ use co_core::{
     At,
     Home,
     IfThere as _,
+    LastTest,
     Refuses,
     Replace as _,
     Sha,
@@ -852,17 +853,22 @@ impl Runs {
     /// The numbers of the folder's runs from `from` on, in their order. It looks for each number up to the last one given,
     /// not through the whole folder, which holds the files of every run of a week.
     fn ids_from(&self, from: u64) -> Result<Vec<u64>, RunsError> {
-        let path = self.folder.join(ORDER);
-        let last = fs::read_to_string(&path)
-            .if_there()
-            .map_err(RunsError::io(&path))?;
-        // Whoever gives a number empties the file before they write the next.
-        let Some(last) = last.and_then(|last| last.trim().parse::<u64>().ok()) else {
+        let Some(last) = self.last_given()? else {
             return Ok(self.ids()?.into_iter().filter(|id| *id >= from).collect());
         };
         Ok((from.max(1)..=last)
             .filter(|id| self.file(*id, "json").exists())
             .collect())
+    }
+
+    /// The last number given; none where the file does not say it, as whoever gives a number empties the file before they
+    /// write the next.
+    fn last_given(&self) -> Result<Option<u64>, RunsError> {
+        let path = self.folder.join(ORDER);
+        let last = fs::read_to_string(&path)
+            .if_there()
+            .map_err(RunsError::io(&path))?;
+        Ok(last.and_then(|last| last.trim().parse().ok()))
     }
 
     /// Every run the folder has, by number. A file that does not read is left out with a warning.
@@ -908,41 +914,66 @@ impl Runs {
     }
 
     /// The newest run in `folder` over exactly the files of `tree` whose command is `words`, among those that passed or
-    /// failed: its number, and whether it passed. Where `words` run every test of a workspace of cargo, another command that
-    /// does so counts too. One in another folder does not count, nor one that keeps to some of its tests. None older than
-    /// `since` is read.
+    /// failed. Where `words` run every test of a workspace of cargo, another command that does so counts too. One in another
+    /// folder does not count, nor one that keeps to some of its tests. None older than `since` is read. A newer record that
+    /// does not read or is gone may be of such a run, so the end is unknown until a run after it passes or fails.
     pub fn last_of(
         &self,
         tree: &str,
         folder: &Path,
         words: &str,
         since: At,
-    ) -> Result<Option<(u64, bool)>, RunsError> {
+    ) -> Result<Option<LastTest>, RunsError> {
         let asked: Vec<String> = words.split_whitespace().map(str::to_owned).collect();
         let is_every = NamedTests::every(&asked).is_some();
-        let fits = |command: &[String]| {
-            command == asked || is_every && NamedTests::every(command).is_some()
-        };
-        let mut newest = self.newest()?.take_while(|run| run.added >= since);
-        Ok(newest.find_map(|run| {
-            let passed = match run.end? {
-                End::Passed => true,
-                End::Failed(_) => false,
-                End::Moved
-                | End::Unstarted(_)
-                | End::Refused
-                | End::Answered(_)
-                | End::Released
-                | End::Over(_)
-                | End::Silent(_) => return None,
-            };
-            let what = run.what;
-            let there = what.tree.is_some_and(|own| own.as_str() == tree)
+        let fits = |what: &What| {
+            what.tree.as_ref().is_some_and(|own| own.as_str() == tree)
                 && what.folder == folder
                 && what.picked.is_none()
-                && fits(&what.command);
-            there.then_some((run.id, passed))
-        }))
+                && (what.command == asked
+                    || is_every && NamedTests::every(&what.command).is_some())
+        };
+        // Read before the folder is: a run added in between is above this number, and not missing below it.
+        let mut above = self.last_given()?.map_or(0, |last| last + 1);
+        let mut unknown = None;
+        for id in self.ids()?.into_iter().rev() {
+            for gone in (id + 1..above).rev() {
+                // One that is being added has its lock before its record.
+                if unknown.is_none() && !self.lives(gone)? {
+                    unknown = Some(gone);
+                }
+            }
+            above = id;
+            let read = Runs::read::<Entry>(&self.file(id, "json")).unwrap_or_else(|error| {
+                tracing::warn!(id, %error, "co_run::runs::Runs::last_of: how a run ended is not known");
+                None
+            });
+            let Some(run) = read else {
+                unknown = unknown.or(Some(id));
+                continue;
+            };
+            if run.added < since {
+                break;
+            }
+            let ended = match run.end {
+                Some(End::Passed) => LastTest::Passed(id),
+                Some(End::Failed(_)) => LastTest::Failed(id),
+                Some(
+                    End::Moved
+                    | End::Unstarted(_)
+                    | End::Refused
+                    | End::Answered(_)
+                    | End::Released
+                    | End::Over(_)
+                    | End::Silent(_),
+                )
+                | None => continue,
+            };
+            if fits(&run.what) {
+                return Ok(Some(unknown.map_or(ended, LastTest::Unknown)));
+            }
+        }
+        Ok(None)
     }
 
     /// How long a run of `what` usually takes here from its turn on: the middle one of the last [`USUAL_OF`] of the same

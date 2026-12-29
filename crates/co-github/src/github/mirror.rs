@@ -496,12 +496,17 @@ impl Mirror<'_> {
         self.weighed()
     }
 
+    /// The newest commit of the main branch, as [`Mirror::fetch_branches`] found it last.
+    pub fn newest(&self) -> Result<Sha> {
+        self.commit(Mirror::NEWEST)
+    }
+
     /// Whether the main branch holds `commit`, as [`Mirror::fetch_branches`] found it last.
     pub fn main_holds(&self, commit: &Sha) -> Result<bool> {
         if !Mirror::has_newest(&self.path) {
             return Ok(false);
         }
-        let newest = self.commit(Mirror::NEWEST)?;
+        let newest = self.newest()?;
         Ok(self.holds(&newest, commit)? == Some(true))
     }
 

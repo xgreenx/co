@@ -250,12 +250,7 @@ impl Heard {
         let given = &call.tool_input;
         let (calls, ran, speaks) = match &given.command {
             Some(command) => {
-                let filled = Ran::with_known_variables(command, "~");
-                let mut inner = Inner::each(&Ran::without_heredocs(&filled), DEEPEST);
-                // What fills the variables in leaves the heredocs out.
-                let script = Script::from(command.as_str());
-                let bodies = script.run_by(is_shell);
-                inner.extend(bodies.flat_map(|body| Inner::each(body, DEEPEST)));
+                let inner = Inner::all(command);
                 let speaks = inner.iter().any(|inner| inner.ran.speaks());
                 let ran = inner.iter().map(Inner::plain).collect();
                 let calls = if speaks {
@@ -441,6 +436,18 @@ pub(crate) struct Inner {
 }
 
 impl Inner {
+    /// Each command that a call of the shell with `command` runs, its variables filled in: those inside its quotes too, and
+    /// those of a heredoc that a shell reads.
+    pub(crate) fn all(command: &str) -> Vec<Inner> {
+        let filled = Ran::with_known_variables(command, "~");
+        let mut inner = Inner::each(&Ran::without_heredocs(&filled), DEEPEST);
+        // What fills the variables in leaves the heredocs out.
+        let script = Script::from(command);
+        let bodies = script.run_by(is_shell);
+        inner.extend(bodies.flat_map(|body| Inner::each(body, DEEPEST)));
+        inner
+    }
+
     /// Each command `line` runs, those inside its quotes too, as in `echo "$(curl x)"`, at most `deep` of them inside one
     /// another.
     fn each(line: &str, deep: usize) -> Vec<Inner> {

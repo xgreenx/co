@@ -15,6 +15,7 @@ unsafe_allowed = true
 
 [lib]
 test = false
+bench = false
 
 [dependencies]
 libc.workspace = true

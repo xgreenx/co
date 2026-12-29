@@ -2,18 +2,13 @@
 
 use std::{
     collections::{
-        BTreeMap,
         BTreeSet,
         HashSet,
     },
-    sync::{
-        Arc,
-        Mutex,
-    },
+    sync::Mutex,
 };
 
 use co_core::{
-    Refusal,
     Repo,
     Sha,
     Whole as _,
@@ -34,21 +29,6 @@ pub trait Program: Send + Sync {
 
     /// The commits on its branch that it holds and the program built at `before` doesn't, the oldest first.
     fn brought(&self, before: &str) -> Result<Vec<Arrived>, GitHubError>;
-}
-
-/// Tells what serves now.
-pub trait Serving: Send + Sync {
-    /// What is known of it now.
-    fn now(&self) -> Served;
-}
-
-/// What serves at one moment.
-#[derive(Clone, Default)]
-pub struct Served {
-    /// The programs whose commits are known, each by its repository.
-    pub programs: BTreeMap<Repo, Arc<dyn Program>>,
-    /// Why it is not known what else serves. A merge of any other repository waits then; without it, it is live at once.
-    pub unread: Option<Refusal>,
 }
 
 /// A program built at a commit of main, whose history git tells from a copy of the repository: one read answers for every

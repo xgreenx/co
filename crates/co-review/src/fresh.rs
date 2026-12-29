@@ -557,8 +557,8 @@ impl FreshStart<'_> {
 
     /// Those of `over` whose memory nothing needs any more, each with when it last wrote to a task's log: none that
     /// still writes a row which it can work on now, or could without a hold of the owner's. At a row's end that is one
-    /// it took in the same conversation; reviews and a rest end none in the middle of any row. What waits for others, a last look
-    /// too, needs no memory. `tells` says what rows wait for and how far they are: a question it does not know would pass
+    /// it took in the same conversation; reviews and a rest end none in the middle of any row. What waits for others needs
+    /// no memory. `tells` says what rows wait for and how far they are: a question it does not know would pass
     /// for a wait, and a half-written row for nothing to remember.
     fn unneeded(
         &self,

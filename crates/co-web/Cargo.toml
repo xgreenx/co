@@ -12,6 +12,7 @@ layer = 6
 
 [lib]
 test = false
+bench = false
 
 [dependencies]
 # base64: what a browser keeps on its way to a provider and back, as a cookie holds it.
