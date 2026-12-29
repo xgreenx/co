@@ -47,7 +47,6 @@ use serde::{
 
 use super::{
     answer::{
-        self,
         Bounds,
         TeamAnswer,
     },
@@ -332,11 +331,11 @@ impl Members {
         }
         .allow(&answer)
         .map_err(|why| Refusal::new(format!("this answer does not leave: {why}.")))?;
-        let seen = answer::seen(question, &answer);
+        let seen = question.letters(&answer);
         match post {
             None => {
                 return Ok(Saying::Shown {
-                    readers: answer::readers(question, &settings),
+                    readers: question.readers(&settings),
                     post: seen,
                 });
             }

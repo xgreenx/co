@@ -151,36 +151,38 @@ fn stands_in(name: &str, text: &str) -> bool {
         })
 }
 
-/// Who reads an answer to `question`, as `settings` name them.
-pub fn readers(question: &Question, settings: &SlackSettings) -> String {
-    match &question.by.place {
-        SlackPlace::Channel(channel) => {
-            format!("everybody in the channel {channel}, and whoever joins it later")
-        }
-        SlackPlace::Direct => {
-            let ChatPerson::Slack { person } = &question.by.person;
-            let name = settings
-                .name(person)
-                .map_or_else(|| person.to_string(), str::to_owned);
-            format!("{name} alone, in a direct message")
+impl Question {
+    /// Who reads an answer to it, as `settings` name them.
+    pub fn readers(&self, settings: &SlackSettings) -> String {
+        match &self.by.place {
+            SlackPlace::Channel(channel) => {
+                format!("everybody in the channel {channel}, and whoever joins it later")
+            }
+            SlackPlace::Direct => {
+                let ChatPerson::Slack { person } = &self.by.person;
+                let name = settings
+                    .name(person)
+                    .map_or_else(|| person.to_string(), str::to_owned);
+                format!("{name} alone, in a direct message")
+            }
         }
     }
-}
 
-/// What names `answer` to `question`: another text, place or proof has another.
-pub fn seen(question: &Question, answer: &TeamAnswer) -> String {
-    let mut sum = Sha256::new();
-    sum.update(question.id.to_string());
-    for part in answer
-        .requests
-        .iter()
-        .map(ToString::to_string)
-        .chain([answer.words.clone()])
-    {
-        sum.update([0]);
-        sum.update(part);
+    /// The letters that name `answer` to it: another text or proof, or the answer to another question, has others.
+    pub fn letters(&self, answer: &TeamAnswer) -> String {
+        let mut sum = Sha256::new();
+        sum.update(self.id.to_string());
+        for part in answer
+            .requests
+            .iter()
+            .map(ToString::to_string)
+            .chain([answer.words.clone()])
+        {
+            sum.update([0]);
+            sum.update(part);
+        }
+        let mut seen = hex::encode(sum.finalize());
+        seen.truncate(SEEN);
+        seen
     }
-    let mut seen = hex::encode(sum.finalize());
-    seen.truncate(SEEN);
-    seen
 }

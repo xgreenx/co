@@ -18,6 +18,11 @@ use co_core::{
     KeptBack,
     PullRequestRef,
 };
+use co_fixtures::tasks::{
+    REPO,
+    URL,
+    session,
+};
 use co_messages::{
     answer::Answer,
     messages::mailroom::Mailroom,
@@ -267,18 +272,18 @@ fn an_answer_that_names_what_is_ours_stays() -> Outcome {
     let task = desk
         .office
         .company
-        .create("Paint the door", &co_fixtures::tasks::session(MANAGER))
+        .create("Paint the door", &session(MANAGER))
         .id;
     let secret = format!("The key is ghp_{}.", "a1".repeat(18));
     let named = format!("It is {task}.");
-    let written = format!("It is in {}.", co_fixtures::tasks::REPO);
+    let written = format!("It is in {}.", REPO);
     for (words, why) in [
         (secret.as_str(), "what looks like a credential"),
         ("See https://example.com/door.", "holds a link"),
         ("It is written in P-1234.", "P-1234, a record of ours"),
         ("Dry-team-lead painted it.", "dry-team-lead, a member"),
         (named.as_str(), "a released task alone"),
-        (written.as_str(), co_fixtures::tasks::REPO),
+        (written.as_str(), REPO),
     ] {
         let refused = desk.answers(MANAGER, words, &[], None)?;
         assert!(
@@ -286,7 +291,7 @@ fn an_answer_that_names_what_is_ours_stays() -> Outcome {
             "{words}: {refused:?}"
         );
     }
-    let proof = [co_fixtures::tasks::URL];
+    let proof = [URL];
     let refused = desk.answers(MANAGER, "It is painted.", &proof, None)?;
     assert!(
         refused
