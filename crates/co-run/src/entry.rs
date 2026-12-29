@@ -94,6 +94,9 @@ pub struct What {
     pub folder: PathBuf,
     /// The clone's commit.
     pub commit: Option<Sha>,
+    /// The branch that the clone stood on when it was added; none where it stood on a bare commit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
     /// Whether it was asked for by that commit alone: its files then come from no other place.
     #[serde(default, skip_serializing_if = "ops::Not::not")]
     pub of_commit: bool,
@@ -201,6 +204,7 @@ impl What {
             clone: clone.into(),
             folder: PathBuf::new(),
             commit: None,
+            branch: None,
             of_commit: false,
             line: None,
             tree: None,

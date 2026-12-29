@@ -66,6 +66,7 @@ use co_core::{
     TEAM_LEAD,
     TaskId,
     company::{
+        OWNER,
         PROGRAM_REPOSITORY,
         PUBLIC_REPOSITORIES,
         places,
@@ -515,6 +516,40 @@ impl<'c, 'e> Queue<'c, 'e> {
         }))
     }
 
+    /// Whether the manager calls.
+    fn is_manager(&self) -> Result<bool, Refusal> {
+        if self.company.typed_for()?.is_some() {
+            return Ok(true);
+        }
+        let store = self.company.reader()?;
+        let caller = self.company.caller(store)?;
+        Ok(Directory::load(store)?.manager() == Some(caller.as_str()))
+    }
+
+    /// The refusal of `files` where a commit of an open request from a stranger's fork is in them: nothing of such a one is
+    /// built before the owner lets it.
+    fn stranger(&self, files: &Files) -> Result<Option<Refusal>, Refusal> {
+        let (Some(repo), Some(commit)) = (&files.repo, &files.commit) else {
+            return Ok(None);
+        };
+        let own = files.beyond_main(commit)?;
+        if own.is_empty() {
+            return Ok(None);
+        }
+        let open = self.company.github()?.open_pulls(repo)?;
+        let of = open.iter().find(|one| {
+            one.fork && !one.ours && one.commits.iter().any(|sha| own.contains(sha))
+        });
+        Ok(of.map(|one| {
+            Refusal::new(format!(
+                "not queued: {} comes from a stranger's fork, and none of its code runs before {OWNER} lets it. The {} asks, \
+                 and starts the run with `--server \"<why>\"` then",
+                one.pr,
+                called(MANAGER)
+            ))
+        }))
+    }
+
     /// Refused where the owner's stop holds `what`, or where it names a row its task's plan does not have. A store
     /// that does not read lets it through, with a warning.
     pub(crate) fn stopped(&self, what: &What) -> Result<(), Refusal> {
@@ -700,8 +735,14 @@ impl<'c, 'e> Queue<'c, 'e> {
             github: GITHUB,
             search: self,
             runner: &System::default(),
+            searched: &self.searched(),
         };
         away.goes(what, SystemClock.now().into())
+    }
+
+    /// The folder that keeps which commits of private repositories the search passed.
+    fn searched(&self) -> PathBuf {
+        self.runs.folder().join("searched")
     }
 
     /// By which the tests of a run are counted.
@@ -801,6 +842,7 @@ impl<'c, 'e> Queue<'c, 'e> {
                 search: self,
                 runner: Arc::new(System::default()),
                 machine,
+                searched: self.searched(),
                 tests: self,
             })));
         }
@@ -1283,12 +1325,19 @@ impl AddArgs {
                 queue.unnamed(&files, &self.command, self.commit.as_ref())?;
             }
         }
+        let by_hand = self.server.is_some();
         let server = match queue.foreign(&files.clone)? {
             Some(why) if self.mac.is_some() => {
                 return Err(Refusal::new(format!("no `--mac` here: {why}")))
             }
             why => self.server.or(why),
         };
+        if let Some(stranger) = queue.stranger(&files)? {
+            // The owner's yes stands in the manager's own words behind `--server`.
+            if !by_hand || !queue.is_manager()? {
+                return Err(stranger);
+            }
+        }
         let lane = files.lane(&self.command);
         let asks = Asks {
             command: &self.command,
@@ -1333,6 +1382,7 @@ impl AddArgs {
             .roster()?
             .member(&owner)
             .map(|member| RoleKey::from(member.role.as_str()));
+        let branch = files.branch();
         let mut what = What {
             owner,
             task: self.task,
@@ -1340,6 +1390,7 @@ impl AddArgs {
             repo: files.repo,
             clone: files.clone,
             folder: files.folder,
+            branch,
             commit: files.commit,
             of_commit: self.commit.is_some(),
             line,

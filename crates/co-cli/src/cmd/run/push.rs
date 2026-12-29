@@ -47,7 +47,6 @@ use co_run::{
     Files,
     Goes,
     JoinedInto,
-    Joins,
     Lane,
     Lanes,
     OfPush,
@@ -881,9 +880,6 @@ impl PushRun<'_, '_, '_> {
             seen.state,
             self.queue.runs.log(id).display()
         );
-        if let Some(main) = Joins::main_of(&output) {
-            let _ = writeln!(said, "  - tested as merged with main at {main}");
-        }
         for place in places.iter().take(PLACES) {
             let _ = writeln!(said, "  - {place}");
         }

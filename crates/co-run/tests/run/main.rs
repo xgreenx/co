@@ -140,6 +140,11 @@ use serde::Deserialize;
 use serde_json::value::RawValue;
 use tempfile::TempDir;
 
+/// What a stand-in for the other machine's call begins with, in bash: it reads the words of an order into `order`, each
+/// ended by a bar, and the length of its files into `size`. The files come next.
+const TAKES: &str = "read -r count || exit 255; order=\n\
+                     for ((n = 0; n < count; n++)); do IFS= read -r -d '' word; order+=\"$word|\"; done\nread -r size";
+
 /// The queue's folder, for the process of a run.
 const RUNS: &str = "CO_RUN_TEST_RUNS";
 /// The run, for its process.
@@ -305,6 +310,7 @@ fn a_run() {
                         silent: Duration::from_secs(20),
                         kept: 2_000_000,
                     }),
+                    searched: PathBuf::from(format!("{there}/searched")),
                     tests: &hears,
                 }))
             }

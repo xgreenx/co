@@ -3,8 +3,13 @@
 use std::{
     error::Error,
     fs,
+    io::Write as _,
+    os::unix::fs::PermissionsExt as _,
     path::PathBuf,
-    process::Command,
+    process::{
+        Command,
+        Stdio,
+    },
     slice,
     time::{
         Duration,
@@ -17,13 +22,14 @@ use co_run::{
     Job,
     Machine,
     Offers,
-    Parcel,
     Part,
     Reach,
     Runners,
     Stays,
 };
 use tempfile::TempDir;
+
+use super::TAKES;
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -45,8 +51,8 @@ impl Bench {
             job: Job {
                 repo: "acme/tool".parse()?,
                 commit: COMMIT.parse()?,
-                shown: None,
-                private: None,
+                tree: COMMIT.parse()?,
+                branch: "work".to_owned(),
                 hosted: None,
                 runners: Runners::default(),
                 command: command.iter().map(|word| (*word).to_owned()).collect(),
@@ -69,7 +75,10 @@ impl Bench {
         fs::write(&path, script)?;
         Ok(Machine {
             // By the shell: macOS looks at a new program before its first start, for longer than a machine has to open.
-            call: Reach::Program(vec!["/bin/sh".to_owned(), path.display().to_string()]),
+            call: Reach::Program(vec![
+                "/bin/bash".to_owned(),
+                path.display().to_string(),
+            ]),
             opens: Duration::from_secs(20),
             silent: Duration::from_secs(20),
             kept: self.kept,
@@ -84,25 +93,25 @@ impl Bench {
             .map(|line| format!("printf '%b\\n' '{}'\n", line.replace('\'', r"'\''")))
             .collect();
         let machine = self.machine(&format!(
-            "cat > '{folder}/sent'\nenv > '{folder}/env'\n{said}exit {code}\n"
+            "{TAKES}\n{{ printf '%s\\n' \"$order\"; head -c \"$size\"; }} > '{folder}/sent'\nenv > '{folder}/env'\n{said}exit {code}\n"
         ))?;
         self.run(&machine)
     }
 
     fn run(&self, machine: &Machine) -> Outcome<(Result<i32, Stays>, String)> {
-        self.sends(machine, || Ok(Parcel::Tar(b"the files".to_vec())))
+        self.sends(machine, b"the files")
     }
 
     /// The same with `files` for what goes over.
     fn sends(
         &self,
         machine: &Machine,
-        files: impl Fn() -> Result<Parcel, Stays>,
+        files: &[u8],
     ) -> Outcome<(Result<i32, Stays>, String)> {
         let mut log = Vec::new();
         let ended = machine.run(
             &self.job,
-            |_| files(),
+            files,
             &self.waits(),
             &mut [Part {
                 command: &self.job.command,
@@ -122,12 +131,12 @@ impl Bench {
             .iter()
             .map(|line| format!("printf '%b\\n' '{line}'\n"))
             .collect();
-        let machine = self.machine(&format!("cat > /dev/null\n{said}exit {code}\n"))?;
+        let machine = self.machine(&format!("{TAKES}\n{said}exit {code}\n"))?;
         let script = ["python3".to_owned(), "check.py".to_owned()];
         let (mut first, mut second) = (Vec::new(), Vec::new());
         let ends = machine.run(
             &self.job,
-            |_| Ok(Parcel::Tar(b"the files".to_vec())),
+            b"the files",
             &self.waits(),
             &mut [
                 Part {
@@ -315,11 +324,8 @@ fn the_job_and_its_files_go_and_nothing_of_the_session() -> Outcome {
     let bench = Bench::cargo()?;
     let (end, _) = bench.says(&[STARTED, PASSED, &ended(0)], 0)?;
     assert_eq!(end, Ok(0));
-    let asked = format!(
-        r#"{{"repository":"acme/tool","commit":"{COMMIT}","command":["cargo","test"],"send":"tar","private":false}}"#
-    );
     let sent = fs::read_to_string(bench.folder.path().join("sent"))?;
-    assert_eq!(sent, format!("{asked}\nthe files"));
+    assert_eq!(sent, "acme/tool|work|cargo|test|\nthe files");
     let env = fs::read_to_string(bench.folder.path().join("env"))?;
     // The shell of the stand-in sets some of its own.
     let own = ["PATH=/usr/bin:/bin", "HOME=/var/empty"];
@@ -444,7 +450,7 @@ fn a_machine_that_is_closed_or_silent_ran_nothing() -> Outcome {
 fn a_call_that_stays_after_its_last_line_has_no_end() -> Outcome {
     let bench = Bench::cargo()?;
     let stays = bench.machine(&format!(
-        "cat > /dev/null\necho '{STARTED}'\necho '{PASSED}'\necho '{}'\nexec > /dev/null\nexec sleep 60\n",
+        "{TAKES}\necho '{STARTED}'\necho '{PASSED}'\necho '{}'\nexec > /dev/null\nexec sleep 60\n",
         ended(0)
     ))?;
     let began = Instant::now();
@@ -460,13 +466,13 @@ fn a_call_that_takes_no_files_says_why() -> Outcome {
     let machine =
         bench.machine(&format!("echo '{STARTED}'\necho Compiling\nexit 1\n"))?;
     // More than a pipe holds, so the write is under way when the call ends.
-    let files = || Ok(Parcel::Tar(vec![b'x'; 4_000_000]));
+    let files = vec![b'x'; 4_000_000];
     let why = "the files did not all go over: Broken pipe (os error 32)";
-    assert_eq!(bench.sends(&machine, files)?.0, lost(&["Compiling", why]));
+    assert_eq!(bench.sends(&machine, &files)?.0, lost(&["Compiling", why]));
     Ok(())
 }
 
-/// The answers are those of `server/host/job.py`, to a red run and to an order that it does not take. Breaks: read the end
+/// The answers are those of `server/send.sh`, to a red run and to an order that the server does not take. Breaks: read the end
 /// from another line; call a machine that refuses closed.
 #[test]
 fn the_server_s_own_words_are_read() -> Outcome {
@@ -475,8 +481,15 @@ fn the_server_s_own_words_are_read() -> Outcome {
                4162e06460dee061873f94ced2ce9904 101 0";
     assert_eq!(bench.says(&[red], 101)?.0, Ok(101));
     assert_eq!(
-        bench.says(&["refused: no such way of sending"], 1)?.0,
-        here("the other machine refuses the job: no such way of sending")
+        bench
+            .says(
+                &["refused: no name of a repository or a line of work: tool work"],
+                1
+            )?
+            .0,
+        here(
+            "the other machine refuses the job: no name of a repository or a line of work: tool work"
+        )
     );
     Ok(())
 }
@@ -599,19 +612,55 @@ fn the_call_goes_to_an_address_and_trusts_the_pinned_key_alone() -> Outcome {
     let Reach::Program(call) = Machine::of(folder.path())?.call else {
         panic!("a program makes the call");
     };
-    let done = Command::new(&call[0]).arg("-G").args(&call[1..]).output()?;
-    let said = String::from_utf8(done.stdout)?;
+    // The program that the call starts by its name says how it was called.
+    let programs = folder.path().join("programs");
+    fs::create_dir(&programs)?;
+    fs::write(folder.path().join("run-key"), "")?;
+    let ssh = programs.join("ssh");
+    fs::write(&ssh, "#!/bin/bash\n/usr/bin/ssh -G \"$@\" >&2\n")?;
+    fs::set_permissions(&ssh, fs::Permissions::from_mode(0o755))?;
+    let called: Vec<String> = call
+        .iter()
+        .map(|word| {
+            word.replace(
+                "PATH=/usr/bin:/bin",
+                &format!("PATH={}:/usr/bin:/bin", programs.display()),
+            )
+        })
+        .collect();
+    let order = b"3\nacme/tool\0work\0true\0".to_vec();
+    let tar = Command::new("tar")
+        .args(["-cf", "-", "-C"])
+        .arg(&programs)
+        .arg("ssh")
+        .output()?
+        .stdout;
+    let mut child = Command::new(&called[0])
+        .args(&called[1..])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let mut input = child.stdin.take().ok_or("no input")?;
+    input.write_all(&order)?;
+    input.write_all(format!("{}\n", tar.len()).as_bytes())?;
+    input.write_all(&tar)?;
+    let done = child.wait_with_output()?;
+    drop(input);
+    let said = String::from_utf8(done.stderr)?;
     let known = format!("userknownhostsfile {}/known_hosts", folder.path().display());
+    let key = format!("identityfile {}/run-key", folder.path().display());
     for line in [
-        "user job",
+        "user dev",
         "hostname 192.0.2.7",
         "stricthostkeychecking true",
         "hostkeyalias build-server",
         "forwardagent no",
-        "clearallforwardings yes",
+        "forwardx11 no",
         "identitiesonly yes",
         "batchmode yes",
         known.as_str(),
+        key.as_str(),
     ] {
         assert!(said.lines().any(|has| has == line), "{line}: {said}");
     }

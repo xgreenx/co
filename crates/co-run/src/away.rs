@@ -8,6 +8,7 @@ use std::{
         BTreeSet,
     },
     fmt,
+    fs,
     io,
     num::NonZeroUsize,
     path::{
@@ -38,13 +39,13 @@ use crate::{
 };
 
 mod door;
+mod files;
 mod git;
 mod hosted;
 mod machine;
 mod macos;
 mod nextest;
 mod offers;
-mod packages;
 mod seen;
 mod sends;
 
@@ -64,11 +65,7 @@ pub use hosted::{
 };
 pub use machine::{
     Ended,
-    HeldMain,
-    Holds,
-    Joins,
     Machine,
-    Parcel,
     Part,
     Reach,
 };
@@ -76,7 +73,6 @@ use macos::MacCode;
 use nextest::Nextest;
 pub(crate) use offers::FILE;
 pub use offers::Offers;
-use packages::Package;
 pub use seen::Look;
 use seen::{
     GitHub,
@@ -98,6 +94,9 @@ const LEFT_BEHIND: &str = "test-results";
 const SUBMODULE: &str = "160000";
 const TEXT: [&str; 2] = ["100644", "100755"];
 const NO_FILE: &str = "000000";
+
+/// The branch that others begin from.
+const MAIN: &str = "main";
 
 /// A key that an earlier version read and this one passes over.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -133,9 +132,8 @@ pub struct Leaves {
     front: BTreeSet<String>,
     /// The threads of one place there: browser tests that ask for more workers lose the machine before their end.
     threads: NonZeroUsize,
-    /// The names of the files that say which packages a run needs: that machine holds those of `main` alone.
-    #[serde(default)]
-    pins: BTreeSet<String>,
+    #[serde(default, rename = "pins")]
+    _pins: Gone,
     /// How the tests of each repository that start a sandbox are known.
     #[serde(default)]
     hosted: BTreeMap<Repo, Hosted>,
@@ -273,11 +271,10 @@ pub struct Job {
     pub repo: Repo,
     /// The commit whose files it tests: a public one, or changes on such a one that no branch holds.
     pub commit: Sha,
-    /// The [`main`](Shown::main) that GitHub shows to strangers, where the difference from a commit of its line, or of the
-    /// commit's own, may go in place of all files.
-    pub shown: Option<Sha>,
-    /// The `main` of a private repository, which the other machine gets from here for its image; none for a public one.
-    pub private: Option<Sha>,
+    /// The tree of those files.
+    pub tree: Sha,
+    /// Whose work it is: the other machine keeps a folder for each branch, with all that was built in it.
+    pub branch: String,
     /// The words of the command.
     pub command: Vec<String>,
     /// Which of GitHub's machines run it, once the commit is pushed to a branch of its own; none for the other machine.
@@ -287,10 +284,21 @@ pub struct Job {
 }
 
 impl Job {
+    /// The branch whose folder there `what` builds in: `main` for its files as they are at GitHub alone, since each new
+    /// branch begins with a copy of that folder.
+    fn line(what: &What, main: &Sha) -> String {
+        match &what.branch {
+            _ if what.of_commit && what.commit.as_ref() == Some(main) => MAIN.to_owned(),
+            Some(branch) if branch != MAIN => branch.clone(),
+            Some(_) => "main-edited".to_owned(),
+            None => "no-branch".to_owned(),
+        }
+    }
+
     /// Whether one call takes it along with `first`: both are on the same files.
     fn goes_with(&self, first: &Job) -> bool {
-        (&self.repo, &self.commit, &self.shown)
-            == (&first.repo, &first.commit, &first.shown)
+        (&self.repo, &self.commit, &self.branch)
+            == (&first.repo, &first.commit, &first.branch)
     }
 
     /// The one that does all of `jobs`, which go together, in their order; none for no job.
@@ -312,6 +320,25 @@ impl Job {
             command,
             ..first.clone()
         })
+    }
+
+    /// What the other machine is asked: how many words follow and each of them, then how long the tar behind it is.
+    fn order(&self, files: usize) -> io::Result<Vec<u8>> {
+        let names = [self.repo.as_str(), &self.branch];
+        let words = names
+            .into_iter()
+            .chain(self.command.iter().map(String::as_str));
+        let words: Vec<&str> = words.collect();
+        if words.iter().any(|word| word.contains('\0')) {
+            return Err(io::Error::other("a word holds a zero byte"));
+        }
+        let mut order = format!("{}\n", words.len());
+        for word in words {
+            order.push_str(word);
+            order.push('\0');
+        }
+        order.push_str(&format!("{files}\n"));
+        Ok(order.into_bytes())
     }
 
     /// The tests and their modules that a member's `command` picks and macOS alone runs: the other machine leaves them out.
@@ -386,6 +413,8 @@ pub struct Away<'a> {
     pub search: &'a dyn Search,
     /// What runs git.
     pub runner: &'a dyn CommandRunner,
+    /// The folder that keeps which commits of private repositories the search passed.
+    pub searched: &'a Path,
 }
 
 impl Away<'_> {
@@ -444,13 +473,14 @@ impl Away<'_> {
                 ));
             }
             Whole::acts_as_main(&git, &files.shown.main, &goes)?;
+            let tree = git.tree_of(&goes)?;
             return Ok(Job {
                 repo: repo.clone(),
                 // A commit of its own: a request's checks stand on the one that GitHub shows, and its branch and its end are
                 // found by it.
-                commit: git.commit_now(&goes, &git.tree_of(&goes)?)?,
-                shown: None,
-                private: None,
+                commit: git.commit_now(&goes, &tree)?,
+                tree,
+                branch: Job::line(what, &files.shown.main),
                 command,
                 hosted: what.github,
                 runners: self.runners.clone(),
@@ -461,26 +491,6 @@ impl Away<'_> {
             false => Readers::Machine,
         };
         let (goes, _) = self.leaving(&files, readers)?;
-        let builds_rust = what.command.first().is_some_and(|word| word == "cargo");
-        let pinned = |commit| self.pinned(&git, commit, builds_rust);
-        if pinned(&goes)? != pinned(&files.shown.main)? {
-            return Err(Stays::here(
-                "it names other packages or submodules than main, and the other machine holds those of main",
-            ));
-        }
-        if builds_rust
-            && let Some(Package { name, version, .. }) =
-                Package::beyond(&git, &goes, &files.shown.main)?.first()
-        {
-            return Err(Stays::Here(format!(
-                "it needs {name} {version}, and the other machine holds the packages of main"
-            )));
-        }
-        if let Some(file) = git.filtered(&goes)? {
-            return Err(Stays::Here(format!(
-                "git writes {file} otherwise than it holds it, by a filter"
-            )));
-        }
         Away::for_mac(&git, &goes, &what.command)?;
         let (commit, command) = match &what.in_turn {
             Some(turn) => (git.commit(&goes, &turn.tree)?, turn.command(command)),
@@ -496,10 +506,9 @@ impl Away<'_> {
         };
         Ok(Job {
             repo: repo.clone(),
+            tree: git.tree_of(&commit)?,
             commit,
-            private: files.shown.private.then(|| files.shown.main.clone()),
-            // The files that a run in turn lays go whole.
-            shown: what.in_turn.is_none().then_some(files.shown.main),
+            branch: Job::line(what, &files.shown.main),
             command,
             hosted: None,
             runners: self.runners.clone(),
@@ -513,6 +522,15 @@ impl Away<'_> {
                 return Err(Stays::here("GitHub shows its repository to no stranger"));
             }
             self.unseen(files)?;
+        }
+        self.submodules(files.git, files.tree)?;
+        if files.shown.private {
+            let (nothing, main) = files.git.by_itself(&files.shown.main)?;
+            self.searched_once(files.git, (&nothing, &main), &files.shown.main)
+                .map_err(|why| match why {
+                    Stays::Here(why) => Stays::Here(format!("{why}, in its main")),
+                    why => why,
+                })?;
         }
         let public = files.public()?;
         if files.git.tree_of(&public)? == *files.tree {
@@ -542,16 +560,86 @@ impl Away<'_> {
         self.searched(git, base, &git.commit(base, tree)?, Readers::Within)
     }
 
-    /// The `main` of a private repository as the other machine takes it for its image, once the search passed over each file
-    /// of it and its message.
-    pub(crate) fn main_of(&self, git: &Git<'_>, main: &Sha) -> Result<Vec<u8>, Stays> {
-        let (nothing, whole) = git.by_itself(main)?;
-        self.searched(git, &nothing, &whole, Readers::Within)
-            .map_err(|why| match why {
-                Stays::Here(why) => Stays::Here(format!("{why}, in its main")),
-                why => why,
-            })?;
-        git.packed(main)
+    /// Passes `commit` on `base`, which stand for all of `whole`: once found clean it is not searched again.
+    fn searched_once(
+        &self,
+        git: &Git<'_>,
+        (base, commit): (&Sha, &Sha),
+        whole: &Sha,
+    ) -> Result<(), Stays> {
+        let passed = self.searched.join(whole.as_str());
+        if passed.exists() {
+            return Ok(());
+        }
+        self.searched(git, base, commit, Readers::Within)?;
+        let kept =
+            fs::create_dir_all(self.searched).and_then(|()| fs::write(&passed, ""));
+        if let Err(error) = kept {
+            tracing::warn!(path = %passed.display(), %error, "co run: a commit is searched again at the next run");
+        }
+        Ok(())
+    }
+
+    /// Passes the submodules of `tree`, whose files go along: each is a commit that GitHub shows to strangers, or the search
+    /// passed over all of it.
+    fn submodules(&self, git: &Git<'_>, tree: &Sha) -> Result<(), Stays> {
+        let listed = git.listed(tree)?;
+        let entries = listed.split_terminator('\0').filter_map(|entry| {
+            let (kind, path) = entry.split_once('\t')?;
+            kind.starts_with(SUBMODULE).then_some((kind, path))
+        });
+        for (kind, path) in entries {
+            let commit = kind
+                .rsplit(' ')
+                .next()
+                .and_then(|id| id.parse::<Sha>().ok());
+            let commit =
+                commit.ok_or_else(|| Stays::unread(format!("submodule {path}")))?;
+            let clone = git.clone.join(path);
+            // Without its own git folder, git there would answer for the clone around it.
+            if !clone.join(".git").exists() {
+                return Err(Stays::Amiss(format!(
+                    "the clone lacks the submodule {path}: git submodule update --init --recursive"
+                )));
+            }
+            let within = Git::of(&clone, self.runner);
+            if !within.holds(&commit)? {
+                return Err(Stays::Amiss(format!(
+                    "the clone lacks the commit of its submodule {path}: git submodule update --init --recursive"
+                )));
+            }
+            if !self.searched.join(commit.as_str()).exists()
+                && !self.shows(&within, &commit)?
+            {
+                let (nothing, whole) = within.by_itself(&commit)?;
+                self.searched_once(&within, (&nothing, &whole), &commit)
+                    .map_err(|why| match why {
+                        Stays::Here(why) => {
+                            Stays::Here(format!("{why}, in its submodule {path}"))
+                        }
+                        why => why,
+                    })?;
+            }
+            self.submodules(&within, &within.tree_of(&commit)?)?;
+        }
+        Ok(())
+    }
+
+    /// Whether GitHub shows `commit` of the submodule at `git` to strangers.
+    fn shows(&self, git: &Git<'_>, commit: &Sha) -> Result<bool, Stays> {
+        let remote = git.or_none(&["config", "--get", "remote.origin.url"])?;
+        let Some(repo) = Repo::of_remote(remote.trim()) else {
+            return Ok(false);
+        };
+        let github = GitHub {
+            address: self.github,
+            runner: self.runner,
+        };
+        match github.shown(git, (&repo, false)) {
+            Ok(shown) => Ok(git.beyond(commit, &shown.heads)?.is_empty()),
+            Err(Stays::Here(_)) => Ok(false),
+            Err(why) => Err(why),
+        }
     }
 
     /// Passes what `commit` changes on `base` where the search finds nothing that `readers` may not read.
@@ -630,27 +718,6 @@ impl Away<'_> {
             }
             None => Ok(()),
         }
-    }
-
-    /// The submodules of `commit` and its files that name packages, each as git holds it; but for a run that `builds_rust`
-    /// those that cargo reads nothing of.
-    fn pinned(
-        &self,
-        git: &Git<'_>,
-        commit: &Sha,
-        builds_rust: bool,
-    ) -> Result<Vec<String>, Stays> {
-        let entries = git.listed(commit)?;
-        let named = |entry: &&str| {
-            let file = entry.rsplit(['\t', '/']).next().unwrap_or_default();
-            let is_read = !builds_rust || !Package::OF_NODE.contains(&file);
-            entry.starts_with(SUBMODULE) || (is_read && self.leaves.pins.contains(file))
-        };
-        Ok(entries
-            .split_terminator('\0')
-            .filter(named)
-            .map(str::to_owned)
-            .collect())
     }
 
     /// Refuses what strangers may not read yet: a commit that no branch holds; the work of a hidden branch,
@@ -755,7 +822,8 @@ impl Away<'_> {
             .collect();
         let tree = git.without(tree, &left)?;
         let mut changed = git.changed(base, &tree)?;
-        changed.retain(|change| change.mode != NO_FILE);
+        // The files of a submodule were passed by themselves.
+        changed.retain(|change| ![NO_FILE, SUBMODULE].contains(&change.mode.as_str()));
         let unread = |change: &Change| {
             let path = &change.path;
             Stays::Here(format!(

@@ -286,6 +286,7 @@ impl Bench {
         Ok(What {
             repo: Some("acme/tool".parse()?),
             commit: Some(self.head()?),
+            branch: self.git(&["symbolic-ref", "--short", "HEAD"]).ok(),
             tree: Some(self.git(&["rev-parse", "HEAD^{tree}"])?.parse()?),
             lane: Lane::Away,
             ..What::of("dev-1", &self.clone, command.iter().copied())
@@ -321,6 +322,7 @@ impl Bench {
             github: &github,
             search,
             runner,
+            searched: &self.folder.path().join("searched"),
         }))
     }
 
@@ -495,6 +497,7 @@ fn a_look_that_began_early_is_the_one_question_to_github() -> Outcome {
             search: &Finds,
             runner: asked.clone(),
             machine,
+            searched: bench.folder().join("searched"),
             tests: &hears,
         })
     };
@@ -540,15 +543,15 @@ fn the_branches_are_listed_once_for_a_branch_s_last_commit() -> Outcome {
 
 /// Breaks: ask for the files of a commit and of its tree, which are the same; or start one git for each of its own files.
 #[test]
-fn the_files_of_a_run_and_of_main_are_listed_once_each() -> Outcome {
+fn the_files_of_a_run_are_listed_once() -> Outcome {
     let bench = Bench::open()?;
     bench.git(&["checkout", "-q", "-b", "work", "trunk"])?;
     bench.commit(&[("src/a.rs", "fn f() {}\n")])?;
     let (what, added) = (bench.for_all(&["cargo", "check"])?, LATER.parse::<At>()?);
-    for (word, many) in [("ls-tree", 2), ("--git-path", 1)] {
+    for word in ["ls-tree", "--git-path"] {
         let calls = Calls::of(word);
         let goes = bench.asks(&Finds, &calls, |away| away.goes(&what, added))?;
-        assert_eq!((goes, calls.seen()), (Goes::There, many), "{word}");
+        assert_eq!((goes, calls.seen()), (Goes::There, 1), "{word}");
     }
     Ok(())
 }
@@ -703,7 +706,6 @@ fn a_project_whose_default_branch_has_another_name_goes() -> Outcome {
     let what = bench.run(&TEST)?;
     let job = bench.job(&what)?;
     assert_eq!(Some(&job.commit), what.commit.as_ref());
-    assert_eq!(job.shown, what.commit);
 
     Bench::git_in(&github, &["symbolic-ref", "HEAD", "refs/heads/none"])?;
     bench.stays("no default branch", &what)?;
@@ -1298,19 +1300,6 @@ fn what_nobody_released_goes_to_our_machine_alone() -> Outcome {
     Ok(())
 }
 
-/// Break: let git put a file through a filter on its way.
-#[test]
-fn a_file_goes_as_the_search_read_it() -> Outcome {
-    let bench = Bench::open()?;
-    bench.git(&["config", "filter.other.smudge", "tr a-z A-Z"])?;
-    bench.put(".git/info/attributes", "kept.txt filter=other\n")?;
-    bench.stays(
-        "writes kept.txt otherwise than it holds it",
-        &bench.run(&TEST)?,
-    )?;
-    Ok(())
-}
-
 /// Breaks: ask no other branch; ask only those above the commit; or count one that holds public commits alone.
 #[test]
 fn a_commit_that_holds_work_of_such_a_branch_goes_to_our_machine_alone() -> Outcome {
@@ -1382,17 +1371,19 @@ fn a_private_repository_goes_to_our_machine_and_nowhere_else() -> Outcome {
     };
     let what = bench.run(&TEST)?;
     let job = asks(&bench, &what)??;
-    assert_eq!(
-        (Some(&job.commit), job.shown),
-        (what.commit.as_ref(), Some(main.clone()))
-    );
-    assert_eq!(job.private, Some(main.clone()));
-    assert_eq!(bench.job(&what)?.private, None);
+    assert_eq!(Some(&job.commit), what.commit.as_ref());
+    // All of its `main` was searched, which a public one needs not.
+    let passed = bench.folder().join("searched").join(main.as_str());
+    assert!(passed.exists());
+    fs::remove_file(&passed)?;
+    bench.job(&what)?;
+    assert!(!passed.exists());
 
     let at = bench.folder.path().display();
     let other = format!("url.file://{at}/other.insteadOf");
     bench.git(&["config", &other, &format!("file://{at}/github")])?;
-    assert_eq!(asks(&bench, &what)??.private, Some(main));
+    asks(&bench, &what)??;
+    assert!(passed.exists());
 
     let unread = what.clone();
     let changed = bench.of(bench.edited("kept.txt", "our-name\n")?)?;
@@ -1564,7 +1555,7 @@ fn a_run_in_turn_lays_its_files_and_tells_which_words_no_test_noticed() -> Outco
         ..run
     };
     let job = bench.job(&run)?;
-    assert_eq!(job.shown, None);
+    assert_eq!(Some(job.tree.as_str()), Some(turn.tree.as_str()));
     assert!(command(&job).ends_with("in-turn --word 0 1 2 3 -- forge test"));
     let forge = format!("{}:forge", job.commit);
     assert_eq!(bench.git(&["show", &forge])?, FORGE.trim());
@@ -1641,62 +1632,80 @@ fn a_run_in_turn_lays_its_files_and_tells_which_words_no_test_noticed() -> Outco
     Ok(())
 }
 
-/// Breaks: leave out the submodules, or the files that name packages; or compare with the `main` that the clone has.
+/// Breaks: send a commit whose submodule the clone lacks, which the build misses there; send one that no stranger can read
+/// and that the search stops, or that nobody searched; search one that GitHub shows; or search the same one twice.
 #[test]
-fn a_commit_that_names_other_packages_than_main_stays() -> Outcome {
+fn a_submodule_goes_where_github_shows_it_or_the_search_passes_it() -> Outcome {
     let bench = Bench::open()?;
-    let entry = format!("160000,{},lib", bench.head()?);
-    bench.git(&["update-index", "--add", "--cacheinfo", &entry])?;
-    bench.commit(&[])?;
-    bench.push("topic")?;
-    bench.stays("other packages or submodules", &bench.run(&TEST)?)?;
-    bench.push("trunk")?;
-    bench.job(&bench.run(&TEST)?)?;
-    bench.commit(&[("web/pnpm-lock.yaml", "new\n")])?;
-    bench.push("topic")?;
-    let browsers = bench.run(&["npx", "playwright", "test"])?;
-    bench.stays("other packages or submodules", &browsers)?;
-    bench.job(&bench.run(&TEST)?)?;
+    let library = bench.clone.join("lib");
+    let shown = bench.folder().join("github/acme/lib");
+    fs::create_dir(&library)?;
+    let within = |words: &[&str]| Bench::git_in(&library, words);
+    let commits = |text: &str| -> Outcome<String> {
+        fs::write(library.join("lib.txt"), text)?;
+        within(&["add", "lib.txt"])?;
+        let named = ["-c", "user.name=Lin", "-c", "user.email=lin@example.com"];
+        within(&[&named[..], &["commit", "-q", "--no-verify", "-m", "more"]].concat())?;
+        within(&["rev-parse", "HEAD"])
+    };
+    within(&["init", "-q", "-b", "trunk"])?;
+    within(&["remote", "add", "origin", "https://github.com/acme/lib.git"])?;
+    let moves = |to: &str| -> Outcome<What> {
+        let entry = format!("160000,{to},lib");
+        bench.git(&["update-index", "--add", "--cacheinfo", &entry])?;
+        bench.commit(&[])?;
+        bench.run(&TEST)
+    };
+    let passed = |commit: &str| bench.folder().join("searched").join(commit).exists();
+
+    commits("open\n")?;
+    let to = shown.display().to_string();
+    within(&["clone", "-q", "--bare", ".", &to])?;
+    let secret = commits("our-secret-name\n")?;
+    let what = moves(&secret)?;
+    bench.stays("in its submodule lib", &what)?;
+    within(&["push", "-q", "--no-verify", &to, "trunk"])?;
+    bench.job(&what)?;
+    assert!(!passed(&secret), "GitHub shows it");
+
+    within(&["checkout", "-q", "--orphan", "own"])?;
+    let own = commits("of our own\n")?;
+    let what = moves(&own)?;
+    bench.job(&what)?;
+    assert!(passed(&own));
+    bench.asks(&Broken, &System::default(), |away| -> Outcome {
+        away.job(&what, LATER.parse()?, None)?;
+        Ok(())
+    })??;
+
+    let what = moves(&"3".repeat(40))?;
+    bench.stays("lacks the commit of its submodule lib", &what)?;
+    fs::remove_dir_all(&library)?;
+    bench.stays("lacks the submodule lib", &what)?;
     Ok(())
 }
 
-/// Breaks: take a package of the repository's own for one from outside; compare the files as they stand; or read one
-/// `Cargo.lock` alone.
+/// Breaks: give the files of a branch to the folder of `main`, from which each new one begins; or those of a clone that stands
+/// on no branch, or whose `main` holds more than GitHub's.
 #[test]
-fn a_run_stays_that_needs_a_package_which_main_lacks() -> Outcome {
-    let lock = |packages: &[(&str, &str)]| -> String {
-        let outside = packages.iter().map(|(name, version)| {
-            format!(
-                "[[package]]\nname = \"{name}\"\nversion = \"{version}\"\nsource = \"registry\"\n\n"
-            )
-        });
-        format!("version = 4\n\n{}", outside.collect::<String>())
-    };
+fn a_run_goes_to_the_folder_of_its_branch() -> Outcome {
     let bench = Bench::open()?;
-    bench.commit(&[
-        (
-            "Cargo.lock",
-            &lock(&[("sha2", "0.10.9"), ("toml", "0.9.8")]),
-        ),
-        ("lints/Cargo.lock", &lock(&[("regex", "1.12.2")])),
-    ])?;
-    bench.push("trunk")?;
-    let own = "[[package]]\nname = \"acme\"\nversion = \"0.2.0\"\n";
-    let known = lock(&[("regex", "1.12.2"), ("sha2", "0.10.9")]) + own;
-    bench.commit(&[("Cargo.lock", &known)])?;
-    bench.job(&bench.run(&TEST)?)?;
-    for (file, name, version) in [
-        ("Cargo.lock", "serde", "1.0.228"),
-        ("Cargo.lock", "sha2", "0.11.0"),
-        ("lints/Cargo.lock", "syn", "2.0.111"),
-    ] {
-        bench.commit(&[
-            ("Cargo.lock", &known),
-            ("lints/Cargo.lock", &lock(&[])),
-            (file, &lock(&[(name, version)])),
-        ])?;
-        bench.stays(&format!("it needs {name} {version}"), &bench.run(&TEST)?)?;
-    }
+    let branch = |what: &What| bench.job(what).map(|job| job.branch);
+    let of_commit = |what: What| What {
+        of_commit: true,
+        ..what
+    };
+    assert_eq!(branch(&of_commit(bench.run(&TEST)?))?, "main");
+    assert_eq!(branch(&bench.run(&TEST)?)?, "trunk");
+    bench.git(&["checkout", "-q", "-b", "work/one"])?;
+    assert_eq!(branch(&bench.run(&TEST)?)?, "work/one");
+    bench.commit(&[("kept.txt", "of work\n")])?;
+    bench.push("work/one")?;
+    assert_eq!(branch(&of_commit(bench.run(&TEST)?))?, "work/one");
+    bench.git(&["checkout", "-q", "-b", "main"])?;
+    assert_eq!(branch(&bench.run(&TEST)?)?, "main-edited");
+    bench.git(&["checkout", "-q", "--detach"])?;
+    assert_eq!(branch(&bench.run(&TEST)?)?, "no-branch");
     Ok(())
 }
 

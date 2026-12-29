@@ -18,7 +18,6 @@ use co_run::{
     Job,
     Machine,
     Offers,
-    Parcel,
     Part,
     Reach,
     Report,
@@ -77,8 +76,8 @@ impl Programs {
         let job = Job {
             repo: "acme/tool".parse()?,
             commit: COMMIT.parse()?,
-            shown: None,
-            private: None,
+            tree: COMMIT.parse()?,
+            branch: "work".to_owned(),
             hosted: None,
             runners: Runners::of(&Build::at(SAMPLE))?,
             command: command.iter().map(|word| (*word).to_owned()).collect(),
@@ -91,7 +90,7 @@ impl Programs {
         fs::write(
             &call,
             format!(
-                "cat > /dev/null\necho 'started 7 {word}'\ncd '{folder}'\nexport PATH='{folder}':\"$PATH\" SECONDS={seconds}\n\
+                "echo 'started 7 {word}'\ncd '{folder}'\nexport PATH='{folder}':\"$PATH\" SECONDS={seconds}\n\
                  {words} < /dev/null 2>&1\ncode=$?\necho\necho \"ended {word} $code 9\"\nexit $code\n"
             ),
         )?;
@@ -104,7 +103,7 @@ impl Programs {
         let mut log = Vec::new();
         let ends = machine.run(
             &job,
-            |_| Ok(Parcel::Tar(b"the files".to_vec())),
+            b"the files",
             &self.folder().join("7.waits"),
             &mut [Part {
                 command: &job.command,

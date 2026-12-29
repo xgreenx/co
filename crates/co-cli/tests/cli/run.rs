@@ -1478,6 +1478,63 @@ fn a_project_that_no_settings_name_asks_the_other_machine_and_then_runs_here() {
     assert_eq!(case.journal(), "cargo test a_name\n".repeat(2));
 }
 
+/// Breaks: start the code of a stranger's request, or work on top of it, before the owner lets it; let a member say that he
+/// did; stop the manager; or start it where GitHub does not say whose the commits are.
+#[test]
+fn a_stranger_s_commit_starts_by_the_manager_alone() {
+    let (_company, case) = Case::scripted("");
+    let clone = case.path("clone");
+    let commit = |text: &str| {
+        fs::write(clone.join("notes.md"), text).expect("a file");
+        clone.commit_all("notes")
+    };
+    let main = commit("of main");
+    clone.holds_origins("main", &main);
+    let strangers = commit("of a stranger");
+    let answers = |fork: bool| {
+        let answer = format!(
+            r#"{{"data":{{"repository":{{"pullRequests":{{"nodes":[{{"number":7,"title":"One","body":"","isDraft":false,
+            "createdAt":"2026-12-20T10:00:00Z","headRefName":"one","baseRefName":"main","isCrossRepository":{fork},
+            "author":{{"login":"somebody"}},"additions":1,"deletions":0,"files":{{"nodes":[]}},
+            "commits":{{"nodes":[{{"commit":{{"oid":"{strangers}"}}}}]}}}}]}}}}}}}}"#
+        );
+        case.path("bin/gh")
+            .script(&format!("#!/bin/sh\ncat <<'END'\n{answer}\nEND\n"))
+            .expect("a gh");
+    };
+    let test = ["--", "cargo", "test", "a_name"];
+    let add = [&["add"], &test[..]].concat();
+    let lets = [&["add", "--server", "the owner lets it"], &test[..]].concat();
+    answers(true);
+    for _ in 0..2 {
+        for args in [&add, &lets] {
+            let said = case.refused("ada", args);
+            assert!(
+                said.contains("pull/7 comes from a stranger's fork"),
+                "{said}"
+            );
+        }
+        commit("on top of it");
+    }
+    let ran = case.typed(&lets);
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    case.path("bin/gh")
+        .script("#!/bin/sh\nexit 1\n")
+        .expect("a gh");
+    case.refused("ada", &add);
+    answers(false);
+    case.passes("ada", &add);
+    clone.run(&["checkout", "-q", "--detach", &main]);
+    case.path("bin/gh")
+        .script("#!/bin/sh\nexit 1\n")
+        .expect("a gh");
+    case.passes("ada", &add);
+}
+
 /// Break: let the names of the base pass for files that GitHub shows, or stop them on the way to our own machine.
 #[test]
 fn a_name_of_the_base_stops_only_what_github_shows() {
