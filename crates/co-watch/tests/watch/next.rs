@@ -2693,6 +2693,7 @@ fn an_open_request_that_no_task_links_is_told_as_not_known_to_be_ours() {
             head: commit_id(head),
             base: ReviewBase::Branch(TRUNK.to_owned()),
             ours: false,
+            below: None,
             draft: head == HEAD,
             pushed: None,
         };
