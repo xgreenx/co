@@ -154,8 +154,8 @@ const COPY: &[&str] = if cfg!(target_os = "macos") {
 const COPYING: Duration = Duration::from_secs(5 * 60);
 /// The ending of the file beside the folder of a branch that is written as a build begins there.
 const USED: &str = "used";
-/// How long the folder of a branch stays that nothing is built in.
-const RESTS: Duration = Duration::from_secs(24 * 60 * 60);
+/// How long the folder of a branch without an open request stays that nothing is built in.
+const RESTS: Duration = Duration::from_secs(2 * 60 * 60);
 /// The folder of the main branch's build, beside those that bear a request's number.
 const MAIN: &str = "main";
 /// The folder of the builds that commands point at, beside it.
@@ -305,14 +305,7 @@ impl Compiles for OwnCompiler {
         let turn = site.wait(!theirs).map_err(for_now)?;
         site.leave().map_err(for_now)?;
         let main = site.of_repo.join(MAIN);
-        let folder = match place {
-            Place::Main => main.clone(),
-            Place::Request(number)
-            | Place::Stranger(number)
-            | Place::StrangersBase(number) => site.of_repo.join(number.to_string()),
-            Place::Branch(branch) => site.of_repo.join(branch.to_string()),
-            Place::Pointed { .. } => site.of_repo.join(POINTED),
-        };
+        let folder = site.of_repo.join(OwnCompiler::name(place));
         let starts = match pace {
             Pace::AtLeisure => BEHIND,
             Pace::Awaited => BESIDE,
@@ -486,7 +479,7 @@ impl Compiles for OwnCompiler {
         }
     }
 
-    fn keep_only(&self, open: &BTreeMap<Repo, Option<BTreeSet<u64>>>) {
+    fn keep_only(&self, open: &BTreeMap<Repo, Option<BTreeSet<Place>>>) {
         if let Err(error) = self.let_go_but(open) {
             tracing::warn!(%error, "what the builds of repositories out of work left stays");
         }
@@ -703,9 +696,24 @@ impl StrangerFolder<'_> {
 }
 
 impl OwnCompiler {
-    /// Removes the folder of each repository that `open` leaves out, and of each request that it leaves out of the others but
-    /// those that it names with none. One that does not go keeps none of the others.
-    fn let_go_but(&self, open: &BTreeMap<Repo, Option<BTreeSet<u64>>>) -> io::Result<()> {
+    /// What the folder of `place` is called.
+    fn name(place: Place) -> String {
+        match place {
+            Place::Main => MAIN.to_owned(),
+            Place::Request(number)
+            | Place::Stranger(number)
+            | Place::StrangersBase(number) => number.to_string(),
+            Place::Branch(branch) => branch.to_string(),
+            Place::Pointed { .. } => POINTED.to_owned(),
+        }
+    }
+
+    /// Removes the folder of each repository that `open` leaves out, and in the others each that it leaves out, but for those
+    /// that it names with none. That of a branch goes once it rested. One that does not go keeps none of the others.
+    fn let_go_but(
+        &self,
+        open: &BTreeMap<Repo, Option<BTreeSet<Place>>>,
+    ) -> io::Result<()> {
         for (name, of_repo) in self.left()? {
             let mut open = open.iter();
             let open = open.find(|(repo, _)| repo.to_string() == name);
@@ -716,7 +724,7 @@ impl OwnCompiler {
                 }
                 Ok(turn)
             });
-            let Some((_, numbers)) = open else {
+            let Some((_, places)) = open else {
                 // Where a build goes on, the look after its end takes it along.
                 if matches!(&free, Ok(Some(_))) {
                     site.of_repo.let_go();
@@ -727,21 +735,24 @@ impl OwnCompiler {
             if let Err(error) = &free {
                 tracing::warn!(%name, %error, "a folder does not leave the place where it was built");
             }
-            let Some(numbers) = numbers else { continue };
+            let Some(places) = places else { continue };
+            let mut names: BTreeSet<String> = places
+                .iter()
+                .map(|place| OwnCompiler::name(*place))
+                .collect();
+            // A build goes on there, whose end gives the folder its own name.
+            names.extend([MAIN, SITE].map(str::to_owned));
             for folder in Folders::of(&site.of_repo)? {
                 let place = folder.file_name().and_then(OsStr::to_str);
-                let is_open = |number| numbers.contains(&number);
                 // One is copied under another name while its build holds the turn.
                 let copied = place.filter(|_| !matches!(&free, Ok(Some(_))));
                 let copied = copied.and_then(|place| place.strip_suffix(HALF));
                 let is_free = matches!(&free, Ok(Some(_)));
                 let stays = place.is_some_and(|place| {
-                    if folder.is_of_branch() && place != SITE {
-                        return !is_free || folder.is_used_lately();
-                    }
-                    // A build goes on there, whose end gives the folder its own name.
-                    [MAIN, SITE].contains(&place)
-                        || copied.unwrap_or(place).parse().is_ok_and(is_open)
+                    names.contains(copied.unwrap_or(place))
+                        || folder.is_of_branch()
+                            && (!is_free
+                                || !place.ends_with(HALF) && folder.is_used_lately())
                 });
                 if !stays {
                     folder.let_go();

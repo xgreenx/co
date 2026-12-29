@@ -164,6 +164,15 @@ impl ReviewBase {
 }
 
 impl UnderReview {
+    /// The folder that its head is built in.
+    fn place(&self) -> Place {
+        match &self.branch {
+            Some(branch) => Place::Branch(BranchFolder::of(branch)),
+            None if self.ours => Place::Request(self.name.number()),
+            None => Place::Stranger(self.name.number()),
+        }
+    }
+
     /// The indexes below `state` that keep that of its head.
     pub(crate) fn shelf(&self, state: &Path) -> Shelf {
         let shelf = Shelf::of(state, self.name.repo());
@@ -263,9 +272,10 @@ pub trait Compiles: Send + Sync {
     /// [`Unmade::Stopped`]: a push waits for the place. Nothing where another goes on.
     fn yields(&self, repo: &Repo);
 
-    /// Removes what the builds left of each repository that `open` does not name, and of each request that it does not. All
-    /// of a repository stays whose open requests are not known, which it names with none.
-    fn keep_only(&self, open: &BTreeMap<Repo, Option<BTreeSet<u64>>>);
+    /// Removes what the builds left of each repository that `open` does not name, and in the others each folder but main's and
+    /// those of the open requests, which it names. That of a branch of ours without a request rests a while first. All of a
+    /// repository stays whose open requests are not known, which it names with none.
+    fn keep_only(&self, open: &BTreeMap<Repo, Option<BTreeSet<Place>>>);
 }
 
 /// The folder that the commits of one change are built in which a command pointed at: what the first build finds there of
@@ -764,14 +774,13 @@ impl<G: GitHub> CallersIndex<G> {
     fn let_ended_go(&self, turns: &Turns, named: &Named) {
         let mut repos = self.reviewed.repositories();
         repos.extend(CallersIndex::<G>::worked_in(turns, named).cloned());
-        let open: BTreeMap<_, Option<BTreeSet<_>>> = repos
+        let open: BTreeMap<_, Option<BTreeSet<Place>>> = repos
             .into_iter()
             .map(|repo| {
                 let requests = self.reviewed.under_review(&repo);
-                let numbers = requests.map(|open| {
-                    open.iter().map(|request| request.name.number()).collect()
-                });
-                (repo, numbers)
+                let places =
+                    requests.map(|open| open.iter().map(UnderReview::place).collect());
+                (repo, places)
             })
             .collect();
         // After a start the requests of none are known, and so neither is which repository is out of work.
@@ -1382,11 +1391,7 @@ impl<G: GitHub> Watched<'_, G> {
         if !shelf.is_due(head, base.as_ref(), now)? {
             return Ok(());
         }
-        let place = match &request.branch {
-            Some(branch) => Place::Branch(BranchFolder::of(branch)),
-            None => Place::Request(request.name.number()),
-        };
-        let at = (place, Pace::Awaited);
+        let at = (request.place(), Pace::Awaited);
         self.build(at, &shelf, (head, base.as_ref()), now).map(drop)
     }
 

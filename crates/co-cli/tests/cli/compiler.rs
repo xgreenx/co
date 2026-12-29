@@ -392,7 +392,8 @@ fn what_builds_left_goes_with_the_work_on_a_repository_and_a_request() -> Outcom
         "acme/yard",
     ];
     let compiler = compiler(world.path(), &left)?;
-    compiler.keep_only(&[("acme/station".parse()?, Some([7].into()))].into());
+    compiler
+        .keep_only(&[("acme/station".parse()?, Some([Place::Request(7)].into()))].into());
     let stands = left.map(|folder| compiler.folder.join(folder).exists());
     assert_eq!(stands, [true, true, false, false]);
     Ok(())
@@ -423,7 +424,7 @@ fn a_copy_under_way_stays() -> Outcome {
     let left = ["acme/station/7.half", "acme/station/8.half"];
     let compiler = compiler(world.path(), &left)?;
     let stands = || left.map(|folder| compiler.folder.join(folder).exists());
-    let open = [("acme/station".parse()?, Some([7].into()))].into();
+    let open = [("acme/station".parse()?, Some([Place::Request(7)].into()))].into();
     let turn = File::create(compiler.folder.join("acme/station.turn"))?;
     turn.lock()?;
     compiler.keep_only(&open);
@@ -440,34 +441,39 @@ fn used(folder: &Path, hours: u64) -> Outcome {
     Ok(mark.set_modified(SystemTime::now() - Duration::from_secs(hours * 60 * 60))?)
 }
 
-/// Breaks: remove the folder of a branch between two pushes of a day, or in the middle of a build; or keep it for ever.
+/// Breaks: remove the folder of an open request that nobody built for days; that of a branch between two pushes, or in the
+/// middle of a build; keep it once its request is merged; or keep the one that a request of ours had by its number.
 #[test]
-fn the_folder_of_a_branch_goes_a_day_after_its_last_build() -> Outcome {
+fn the_folder_of_an_open_request_stays_and_another_goes_after_its_rest() -> Outcome {
     let world = tempfile::tempdir()?;
-    let folder = |branch| format!("acme/station/{}", BranchFolder::of(branch));
-    let left = ["fresh", "old", "never"].map(folder);
+    let of = |branch| BranchFolder::of(branch).to_string();
+    let left = [
+        of("open"),
+        of("fresh"),
+        of("merged"),
+        of("never"),
+        "7".to_owned(),
+    ];
+    let left = left.map(|name| format!("acme/station/{name}"));
     let compiler = compiler(world.path(), &left.each_ref().map(String::as_str))?;
-    used(&compiler.folder.join(&left[0]), 23)?;
-    used(&compiler.folder.join(&left[1]), 25)?;
+    for (folder, hours) in left.iter().zip([48, 1, 3]) {
+        used(&compiler.folder.join(folder), hours)?;
+    }
     let stands = || {
         left.each_ref()
             .map(|folder| compiler.folder.join(folder).exists())
     };
-    let open = [("acme/station".parse()?, Some([].into()))].into();
+    let open = Place::Branch(BranchFolder::of("open"));
+    let open = [("acme/station".parse()?, Some([open].into()))].into();
     let turn = File::create(compiler.folder.join("acme/station.turn"))?;
     turn.lock()?;
     compiler.keep_only(&open);
-    assert_eq!(stands(), [true, true, true]);
+    assert_eq!(stands(), [true, true, true, true, false]);
     drop(turn);
     compiler.keep_only(&open);
-    assert_eq!(stands(), [true, false, false]);
-    assert!(
-        !compiler
-            .folder
-            .join(&left[1])
-            .with_extension("used")
-            .exists()
-    );
+    assert_eq!(stands(), [true, true, false, false, false]);
+    let mark = compiler.folder.join(&left[2]).with_extension("used");
+    assert!(!mark.exists());
     Ok(())
 }
 
@@ -644,7 +650,8 @@ fn each_folder_of_a_repository_builds_at_one_path() -> Outcome {
     assert_eq!(made(Place::Main)?, at("main"));
     assert_eq!(made(Place::Request(7))?, at("7"));
     begun()?;
-    compiler.keep_only(&[("acme/station".parse()?, Some([7].into()))].into());
+    compiler
+        .keep_only(&[("acme/station".parse()?, Some([Place::Request(7)].into()))].into());
     let stands = ["main", "7", "building"].map(|name| station.join(name).exists());
     assert_eq!(stands, [true, true, false]);
     // As one leaves it that ends before the folder stands there.
@@ -1076,7 +1083,9 @@ fn a_stopped_build_goes_on_for_the_same_commit_alone() -> Outcome {
             scope.spawn(|| {
                 fs::read(&begun).expect("it began");
                 // A pass meanwhile leaves the folder where it builds.
-                compiler.keep_only(&[(repo.clone(), Some([8].into()))].into());
+                compiler.keep_only(
+                    &[(repo.clone(), Some([Place::Request(8)].into()))].into(),
+                );
                 compiler.stop(&repo, 8);
             });
             assert_eq!(made(digit)?, Unmade::Stopped);

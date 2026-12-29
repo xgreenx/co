@@ -197,9 +197,9 @@ struct Given {
     /// The repositories of which the folder of a change went that a command pointed at.
     let_go: Vec<String>,
     /// The repositories whose builds alone it was last told to keep, with their requests.
-    kept: Option<BTreeMap<Repo, Option<BTreeSet<u64>>>>,
+    kept: Option<BTreeMap<Repo, Option<BTreeSet<Place>>>>,
     /// The same, as it was when each build began.
-    kept_at: Vec<Option<BTreeMap<Repo, Option<BTreeSet<u64>>>>>,
+    kept_at: Vec<Option<BTreeMap<Repo, Option<BTreeSet<Place>>>>>,
 }
 
 impl Noted {
@@ -347,7 +347,7 @@ impl Compiles for Noted {
         self.set(|given| given.let_go.push(repo.to_string()));
     }
 
-    fn keep_only(&self, open: &BTreeMap<Repo, Option<BTreeSet<u64>>>) {
+    fn keep_only(&self, open: &BTreeMap<Repo, Option<BTreeSet<Place>>>) {
         self.set(|given| given.kept = Some(open.clone()));
     }
 }
@@ -1113,7 +1113,10 @@ fn builds_are_kept_for_the_repositories_in_work_alone() {
     assert_eq!(kept(), None);
     duty.reviewed = known;
     duty.pass(&mut KeepsNothing, Desk::at(1)).expect("a pass");
-    assert_eq!(kept(), Some([(desk.repo.clone(), Some([7].into()))].into()));
+    assert_eq!(
+        kept(),
+        Some([(desk.repo.clone(), Some([Place::Request(7)].into()))].into())
+    );
 }
 
 /// The requests of `o/r` are read, and those of `o/unread` not.
@@ -1141,12 +1144,17 @@ fn a_repository_whose_requests_are_not_known_keeps_no_other_s_builds() {
     let head = Desk::commit("b");
     desk.settle(&head);
     let mut duty = desk.duty(FakeGitHub::new(), &[]);
-    duty.reviewed = Arc::new(UnreadBeside(Open(vec![desk.request(&head)])));
+    let ours = UnderReview {
+        branch: Some("mend".to_owned()),
+        ..desk.request(&head)
+    };
+    duty.reviewed = Arc::new(UnreadBeside(Open(vec![ours])));
     // The other one's main branch is at no repository.
     let _ = duty.pass(&mut KeepsNothing, Desk::at(0));
     let kept = desk.compiler.0.lock().expect("it").kept.clone();
     let unread = "o/unread".parse().expect("a repository");
-    let known = (desk.repo, Some([7].into()));
+    let folder = Place::Branch(BranchFolder::of("mend"));
+    let known = (desk.repo, Some([folder].into()));
     assert_eq!(kept, Some([known, (unread, None)].into()));
 }
 
@@ -2699,7 +2707,8 @@ fn what_a_request_left_that_ends_during_a_build_goes_before_the_next_one() {
         Some(open.iter().copied().collect::<Vec<_>>())
     });
     // Its main branch and its head are one build, and the main branch of the other the next.
-    let expected = [vec![7, 8], vec![7, 8], vec![7]].map(Some);
+    let (ours, ended) = (Place::Request(7), Place::Stranger(8));
+    let expected = [vec![ours, ended], vec![ours, ended], vec![ours]].map(Some);
     assert_eq!(open.collect::<Vec<_>>(), expected);
 }
 
