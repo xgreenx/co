@@ -734,7 +734,6 @@ impl<'c, 'e> Queue<'c, 'e> {
             })));
         }
         if let Some(copies) = repo.and_then(|repo| lanes.copies(repo, lane, &self.runs)) {
-            let copies = self.standing_alone(copies)?;
             // Tests of co itself read code with its clippy. A program that was built without one carries none.
             let clippy = Some(Carried::OURS.packed).filter(|packed| {
                 !packed.is_empty()
@@ -748,6 +747,21 @@ impl<'c, 'e> Queue<'c, 'e> {
         Ok(self
             .script(repo, lane, lanes)?
             .map_or(Starts::Folder, Starts::Script))
+    }
+
+    /// Where `what` starts in `lane`: a run of a commit takes no program that its caller names.
+    fn starts_of(
+        &self,
+        what: &What,
+        lane: Lane,
+        lanes: &Lanes,
+    ) -> Result<Starts<'_>, Refusal> {
+        Ok(match self.starts(what.repo.as_ref(), lane, lanes)? {
+            Starts::Copy(copies) if what.of_commit => {
+                Starts::Copy(Box::new(self.standing_alone(*copies)?))
+            }
+            starts => starts,
+        })
     }
 
     /// `copies`, where a run of a commit takes its programs from the folders of rustup and Foundry that the company's lock
@@ -1142,7 +1156,7 @@ impl AddArgs {
         }
         queue.stopped(&what)?;
         let lane = what.lane;
-        let first = queue.starts(what.repo.as_ref(), lane, lanes)?;
+        let first = queue.starts_of(&what, lane, lanes)?;
         // A repository's own script says where its runs start: at the top of the tree.
         let starts = match first {
             Starts::Script(_) => what.clone.clone(),
@@ -1584,7 +1598,7 @@ impl TurnArgs {
                 tracing::warn!(%error, "co run: programs of ended runs stay");
             }
             let starts = match &lanes {
-                Some(lanes) => queue.starts(what.repo.as_ref(), turn.lane(), lanes)?,
+                Some(lanes) => queue.starts_of(&what, turn.lane(), lanes)?,
                 None => Starts::Folder,
             };
             let Some(back) = turn.run(starts, &SystemClock)? else {

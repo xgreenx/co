@@ -1018,31 +1018,25 @@ fn a_run_of_a_commit_takes_no_program_that_its_caller_names() {
     assert!(case.journal().ends_with(&theirs), "{}", case.journal());
 }
 
-/// Breaks: leave the folder of Apple's compilers off the PATH, or the variable that has them asked for anew.
+/// Break: look through the folders of programs for a run of the folder's own files too.
 #[test]
-#[cfg(target_os = "macos")]
-fn a_run_of_a_commit_starts_the_tools_of_the_developer_folder() {
-    let script = "command -v cc >> \"$HOME/journal\"\n\
-                  for cc in cc /usr/bin/cc; do xcrun_verbose=1 $cc --version >> \"$HOME/journal\" 2>&1; done";
-    let (company, case) = Case::copied(script);
+fn a_folder_of_programs_that_does_not_read_stops_a_run_of_a_commit_alone() {
+    let (company, case) = Case::copied("echo ran >> \"$HOME/journal\"");
     let commit = case.path("clone").commit_all("a change");
     let programs = case.path(".cargo/bin");
     fs::create_dir_all(&programs).expect("a folder");
-    fs::copy(case.path("bin/cargo"), programs.join("cargo")).expect("a program");
+    symlink("itself", programs.join("itself")).expect("a link");
     let table = "[lock]\non = true\nwho = { only = [\"one\"] }\nplaces = []\nkept = [\"~/.cargo/bin\"]\n";
     fs::write(company.at("build/shell.toml"), table).expect("the table");
     let test = [
         "--mac", "macos", "--", "cargo", "test", "-p", "engine", "a_name",
     ];
-    case.passes(
-        "ada",
-        &[&["add", "--commit", commit.trim()], &test[..]].concat(),
-    );
+    let of_commit = [&["add", "--commit", commit.trim()], &test[..]].concat();
+    let said = case.refused("ada", &of_commit);
+    assert!(said.contains("the programs in "), "{said}");
+    case.passes("ada", &[&["add"], &test[..]].concat());
     case.ended(1);
-    let journal = case.journal();
-    assert!(!journal.starts_with("/usr/bin/"), "{journal}");
-    assert_eq!(journal.matches("Target: ").count(), 2, "{journal}");
-    assert!(journal.contains("xcodebuild -find"), "{journal}");
+    assert_eq!(case.journal(), "ran\n");
 }
 
 /// Breaks: borrow the objects of the clone, by which a file under the id of another is laid as it stands; or let git
