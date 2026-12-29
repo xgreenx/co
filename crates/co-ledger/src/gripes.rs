@@ -84,6 +84,12 @@ impl From<SignedDuration> for Minutes {
     }
 }
 
+impl From<Minutes> for SignedDuration {
+    fn from(Minutes(minutes): Minutes) -> SignedDuration {
+        SignedDuration::from_mins(minutes.into())
+    }
+}
+
 impl fmt::Display for Minutes {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match (self.0 / 60, self.0 % 60) {

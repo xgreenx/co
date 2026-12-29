@@ -77,6 +77,8 @@ toml.workspace = true
 toml_edit.workspace = true
 tracing-subscriber.workspace = true
 tracing.workspace = true
+# yaml-rust2: the steps of a workflow, for the release that a repository formats with.
+yaml-rust2.workspace = true
 
 [dev-dependencies]
 co-fixtures = { workspace = true, features = ["test-helpers"] }

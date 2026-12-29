@@ -404,6 +404,48 @@ fn the_alerts_are_read_by_name_through_the_proxy() {
     );
 }
 
+/// Breaks: read each cluster, or its history, by the names of today; or take a name that leads to another part of the API.
+#[test]
+fn a_cluster_s_monitoring_is_read_by_the_names_the_file_says() {
+    let named = "context = \"acme-production\"\nnamespace = \"watch\"\nalertmanager = \"alerts:80\"\nprometheus = \"metrics:web\"";
+    let text = ALERTS.replace("context = \"acme-production\"", named);
+    let mut watch = Watch::new();
+    watch.source = source(&text).unwrap();
+    watch.told();
+    watch.daily(MORNING);
+    let read = watch.clusters.read.borrow();
+    let paths = |of: &str| -> BTreeSet<String> {
+        let of = read.iter().filter(|(context, _)| context == of);
+        of.map(|(_, path)| path.split('?').next().unwrap().to_owned())
+            .collect()
+    };
+    let services = "/api/v1/namespaces/watch/services";
+    assert_eq!(
+        paths("acme-production"),
+        BTreeSet::from([
+            format!("{services}/alerts:80/proxy/api/v2/alerts"),
+            format!("{services}/metrics:web/proxy/api/v1/query"),
+        ])
+    );
+    assert!(
+        paths("acme-staging")
+            .iter()
+            .all(|path| path.starts_with("/api/v1/namespaces/monitoring/services/kube-"))
+    );
+    for (name, bad) in [
+        ("\"watch\"", "\"watch/secrets\""),
+        ("\"watch\"", "\"-watch\""),
+        ("\"watch\"", "\"\""),
+        ("alerts:80", "alerts"),
+        ("alerts:80", "../secrets:80"),
+        ("alerts:80", "alerts:80/x"),
+        ("metrics:web", "metrics:web?a"),
+    ] {
+        let refused = source(&text.replace(name, bad)).unwrap_err().to_string();
+        assert!(refused.contains(bad.trim_matches('"')), "{bad}: {refused}");
+    }
+}
+
 /// The paths read byte for byte as Python's `urlencode` spells them: a space as `+`, everything but letters, digits
 /// and `-._~` percent-encoded.
 #[test]

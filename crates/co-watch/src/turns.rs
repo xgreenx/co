@@ -10,6 +10,7 @@ use std::{
     fmt,
     fs,
     io,
+    mem,
     path::{
         Path,
         PathBuf,
@@ -319,16 +320,45 @@ enum Turn {
     Rests(Reverse<Option<Timestamp>>),
 }
 
+impl Turn {
+    /// Whether somebody asked for the build and waits for it.
+    fn is_asked(&self) -> bool {
+        matches!(self, Turn::Merges(_) | Turn::Refused(_))
+    }
+}
+
 /// The open requests whose head is to be read.
 pub(crate) struct Due {
     /// Which, the next first.
     pub(crate) requests: Vec<UnderReview>,
+    /// How many of them, the first ones, go before a main branch that was never read: somebody waits for each, or no version
+    /// has its index. The others are only built again.
+    pub(crate) first: usize,
     /// Whether these are all.
     pub(crate) known: bool,
     /// Why some are missing.
     pub(crate) read: Result<(), CallersIndexError>,
     /// Those whose merge waits for it alone.
     pub(crate) merges: BTreeSet<ReviewName>,
+}
+
+impl Due {
+    /// Those whose turn it is in `round`.
+    pub(crate) fn of(&self, round: Round) -> &[UnderReview] {
+        match round {
+            Round::First => &self.requests[..self.first],
+            Round::All => &self.requests,
+        }
+    }
+}
+
+/// Which heads are built.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Round {
+    /// Those that go before a main branch that was never read.
+    First,
+    /// All that are due.
+    All,
 }
 
 /// Tells which requests wait for the index of their head.
@@ -348,15 +378,29 @@ impl Waiting<'_> {
     ) -> Result<Due, CallersIndexError> {
         let asks = Asks::file(self.state)?;
         let mut due = self.due(true, now);
-        due.requests.sort_by_cached_key(|request| {
-            let head = Head::of(request);
-            (lines.cut.place(&head), asks.state().turn(request))
-        });
-        let merges = due
-            .requests
+        let mut placed = Vec::new();
+        for request in mem::take(&mut due.requests) {
+            let turn = asks.state().turn(&request);
+            if matches!(turn, Turn::Merges(_)) {
+                due.merges.insert(request.name.clone());
+            }
+            let cut = lines.cut.place(&Head::of(&request));
+            let answers = request.shelf(self.state).answers(&request.head);
+            let answers = answers.unwrap_or_else(|error| {
+                due.known = false;
+                let read = mem::replace(&mut due.read, Ok(()));
+                due.read = read.and(Err(error.into()));
+                false
+            });
+            let again = answers && !turn.is_asked();
+            placed.push(((cut, again, turn), request));
+        }
+        placed.sort_by(|(one, _), (other, _)| one.cmp(other));
+        let is_first = placed
             .iter()
-            .filter(|request| matches!(asks.state().turn(request), Turn::Merges(_)));
-        due.merges = merges.map(|request| request.name.clone()).collect();
+            .take_while(|((cut, again, _), _)| cut.is_none() && !again);
+        due.first = is_first.count();
+        due.requests = placed.into_iter().map(|(_, request)| request).collect();
         Ok(due)
     }
 
@@ -365,6 +409,7 @@ impl Waiting<'_> {
         let repos = self.reviewed.repositories();
         let mut due = Due {
             requests: Vec::new(),
+            first: 0,
             // Before the requests are known, none of them is let go.
             known: !repos.is_empty(),
             read: Ok(()),

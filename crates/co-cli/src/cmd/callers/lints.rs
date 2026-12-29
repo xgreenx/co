@@ -80,7 +80,7 @@ impl LintsArgs {
             head: pull.head_sha,
             pr: Some(pr.clone()),
         })?;
-        if linted.outside && from.is_some() {
+        if !linted.origin.is_ours() && from.is_some() {
             return Err(Refusal::new(format!(
                 "co callers: {pr} is not known to be ours, and the lints read such a request from its own base alone: ask \
                  without `--since`"

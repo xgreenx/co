@@ -138,8 +138,6 @@ impl WakeEnv {
     }
 }
 
-/// How long a wake runs before it is stopped.
-pub const WAKE_DEADLINE: Duration = Duration::from_secs(4 * 3600);
 /// The flags that summarize a wake's thinking: hidden ones, which a claude release may drop, or drop the value of.
 pub const THINKING: [&str; 2] = ["--thinking-display", "summarized"];
 

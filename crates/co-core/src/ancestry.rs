@@ -59,7 +59,7 @@ pub trait Ancestry {
         match done.code {
             Some(0) => Ok(Holds::Yes),
             Some(1) => Ok(Holds::No),
-            _ => self.lacks([older, newer], done).map(|()| Holds::NotHere),
+            _ => self.lacks([newer, older], done).map(|()| Holds::NotHere),
         }
     }
 
@@ -71,11 +71,12 @@ pub trait Ancestry {
                 String::from_utf8_lossy(&done.stdout).trim().to_owned(),
             )),
             Some(1) => Ok(Fork::Apart),
-            _ => self.lacks([base, head], done).map(|()| Fork::NotHere),
+            _ => self.lacks([head, base], done).map(|()| Fork::NotHere),
         }
     }
 
-    /// That the repository has no commit by one of `names`, over which git `failed`; else that failure.
+    /// That the repository has no commit by one of `names`, over which git `failed`; else that failure. The newer one goes
+    /// first: it is the one that a copy lacks, and git is asked no more.
     fn lacks(&self, names: [&str; 2], failed: Done) -> Result<(), RunError> {
         // git exits 128 for a name it does not know and for a failure of its own alike.
         if failed.code == Some(128) {

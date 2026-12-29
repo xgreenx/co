@@ -69,7 +69,6 @@ use co_fixtures::{
 };
 use co_github::Hooks;
 use co_run::{
-    Adder,
     Lane,
     Runs,
     What,
@@ -176,31 +175,8 @@ fn a_run_that_goes_on_without_its_process_keeps_the_queue_busy() -> Outcome {
     let compiler = compiler(world.path(), &[])?;
     let runs = Runs::home(&Home::at(world.path()))?;
     let what = |lane| What {
-        owner: "ada".to_owned(),
-        task: None,
-        row: None,
-        repo: None,
-        clone: world.path().to_owned(),
-        folder: PathBuf::new(),
-        commit: None,
-        of_commit: false,
-        tree: None,
-        command: ["cargo", "test"].map(str::to_owned).into(),
         lane,
-        front: None,
-        alone: false,
-        mac: None,
-        server: None,
-        public: false,
-        github: None,
-        part: None,
-        in_turn: None,
-        carries: Vec::new(),
-        carried_by: None,
-        picked: None,
-        push: None,
-        trial: false,
-        adder: Adder::default(),
+        ..What::of("ada", world.path(), ["cargo", "test"])
     };
     let now = At::from(Timestamp::now());
     let away = runs.add(what(Lane::Away), now)?;

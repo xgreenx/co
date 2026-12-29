@@ -105,6 +105,13 @@ impl FailedHook {
             }
         };
         let mut added = Vec::new();
+        let whose = match (input.whose.conversation(), Home::of_env()) {
+            (Ok(Some(conversation)), Ok(home)) => Some((conversation, home)),
+            _ => None,
+        };
+        let read = whose
+            .as_ref()
+            .map(|(conversation, home)| Lines::of(home).take_read(conversation));
         let limit = ctx.company.env().0.get(OsStr::new(LIMIT)).cloned();
         if let Some(limit) = limit.and_then(|limit| limit.to_str()?.parse::<usize>().ok())
             && input.is_cut(limit)
@@ -113,7 +120,7 @@ impl FailedHook {
                 "The end of this command's output is missing: only its first {limit} characters are here. If it changes \
                  nothing, run it again into a file, `<command> > <file> 2>&1`, and read the file's last lines."
             );
-            if input.tool_input.marks_read() {
+            if read.is_some_and(|read| !read.is_empty()) {
                 line.push_str(
                     " The messages this call printed count as read now, the missing ones too. Before your next step run \
                      `co msg inbox --all > <file>`: the last ones there are these, and `co msg show <id>` prints one.",
@@ -121,9 +128,7 @@ impl FailedHook {
             }
             added.push(line);
         }
-        if let Ok(Some(conversation)) = input.whose.conversation()
-            && let Ok(home) = Home::of_env()
-        {
+        if let Some((conversation, home)) = whose {
             let lines = Lines::of(&home);
             let call = input.tool_name.map(|tool_name| ToolCall {
                 tool_name,

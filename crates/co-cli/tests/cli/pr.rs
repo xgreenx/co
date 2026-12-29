@@ -95,6 +95,7 @@ use co_lints::{
     Gap,
     LintName,
     Linted,
+    Origin,
 };
 use co_messages::{
     envelope::{
@@ -426,7 +427,7 @@ impl Case {
     fn gh(&self, head: &str, base: &str) {
         let author = Author {
             login: APP_LOGIN,
-            is_bot: false,
+            is_bot: true,
         };
         self.gh_by(head, base, &author);
     }
@@ -640,7 +641,12 @@ fn of_a_point(owner: &str) -> Result<(Case, TempDir), Box<dyn Error>> {
 impl Case {
     /// Two developers are standing members, who take rows and review each other.
     fn hires_developers(&self) -> Result<(), Box<dyn Error>> {
-        let hired = |key: &str| -> Result<String, Box<dyn Error>> {
+        self.hires(&["developer", "peer"])
+    }
+
+    /// The developers `keys` are standing members, each under the session `local_<key>` and the name `dry-<key>`.
+    fn hires(&self, keys: &[&str]) -> Result<(), Box<dyn Error>> {
+        let hired = |key: &&str| -> Result<String, Box<dyn Error>> {
             let hired = Change::Hired {
                 at: "2026-12-17T10:00:00+00:00".parse()?,
                 session: format!("local_{key}"),
@@ -650,10 +656,10 @@ impl Case {
             };
             Ok(hired.line()?)
         };
-        let hired = [hired("developer")?, hired("peer")?];
+        let hired = keys.iter().map(hired).collect::<Result<Vec<_>, _>>()?;
         self.folder
             .store()
-            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(hired.to_vec()))?;
+            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(hired.clone()))?;
         Ok(())
     }
 }
@@ -1126,17 +1132,20 @@ fn a_first_link_that_routes_a_task_says_so_and_tells_its_team_lead_once() {
 #[test]
 fn a_link_for_a_members_last_row_tells_its_team_lead() {
     let case = Case::new();
-    let hired = Change::Hired {
-        at: "2026-12-17T10:00:00+00:00".parse().expect("a moment"),
-        session: "local_developer".into(),
-        name: "dry-developer".into(),
-        role: "developer".into(),
-        harness: "claude".into(),
-    };
-    let line = hired.line().expect("a roster line");
+    // The second one is there to review what the first one links.
+    let lines = ["developer", "second"].map(|key| {
+        let hired = Change::Hired {
+            at: "2026-12-17T10:00:00+00:00".parse().expect("a moment"),
+            session: format!("local_{key}"),
+            name: format!("dry-{key}"),
+            role: "developer".into(),
+            harness: "claude".into(),
+        };
+        hired.line().expect("a roster line")
+    });
     let store = case.folder.store();
     store
-        .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line.clone()]))
+        .log(FOLDER, "staff", |_| Ok::<_, StoreError>(lines.to_vec()))
         .expect("the staff's log");
     let plan =
         "| task | owner | state |\n|---|---|---|\n| A. lock | dry-developer | open |\n";
@@ -1470,12 +1479,16 @@ fn a_diff_of_a_request_from_outside_ends_with_what_the_lints_say() {
     });
     assert!(of_an_app.contains(to_post), "{of_an_app}");
     // The App of the company that the settings name.
-    let ours = read(Author {
+    let app = || Author {
         login: "app/lin-app",
         is_bot: true,
-    });
+    };
+    let ours = read(app());
     assert!(ours.contains("+contract A { uint a; }"), "{ours}");
     assert!(!ours.contains("the lint"), "{ours}");
+    says.lock().expect("the answer").origin = Origin::Outside;
+    let of_a_fork = read(app());
+    assert!(of_a_fork.contains(to_post), "{of_a_fork}");
 }
 
 /// Break: start gh without the empty settings: it ends at the login that it may not read, and each command here fails.
@@ -1489,7 +1502,7 @@ fn a_request_is_linked_read_and_judged_while_gh_s_login_is_closed() {
     case.login_closes();
     let clone = checkout.path().display().to_string();
     let review = case.tools.path().join("review.json");
-    let held = r#"{"decision": "approve", "read": "whole", "findings": [], "components": [{"name": "a", "held": true, "why": "it holds"}]}"#;
+    let held = r#"{"decision": "approve", "read": "whole", "findings": [], "components": [{"name": "a", "held": true, "why": "it holds", "shown": ["a.rs:1"]}]}"#;
     fs::write(&review, held).expect("a review");
     let review = review.display().to_string();
     let calls: [(&str, &[&str]); 4] = [
@@ -2636,6 +2649,48 @@ fn a_join_from_another_member_s_clone_asks_for_its_row() {
     assert_eq!(joining.theirs().lines().count(), 2, "{}", joining.theirs());
 }
 
+/// Breaks: take the caller's only row for the branch of a member whose rows are all done, or who is on no task; or ask for one
+/// in a folder that is no member's, or in the clone of the caller, who is on no task.
+#[test]
+fn a_join_from_the_clone_of_a_member_without_a_row_asks_for_one() {
+    for (key, folder, asks, rows) in [
+        ("team-lead", "dry-developer", true, &[][..]),
+        ("team-lead", "dry-baker", true, &[]),
+        ("team-lead", "tries", false, &["Bread"]),
+        ("baker", "dry-baker", false, &[]),
+    ] {
+        let listed = [Listed::of(9, Joining::THEIRS, "b.txt")];
+        let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+        joining.plans();
+        joining
+            .case
+            .hires(&["developer", "baker"])
+            .expect("the staff");
+        let plan = joining.case.folder.root().join(&joining.case.task);
+        let plan = plan.join("plan.md");
+        let text = fs::read_to_string(&plan).expect("the plan");
+        let done = text.replace("b.rs | | open", "b.rs | | done");
+        assert_ne!(done, text);
+        fs::write(&plan, done).expect("the plan");
+        let work = Home::at(joining.case.home.path()).work().join(folder);
+        fs::create_dir_all(&work).expect("the folder");
+        let clone = work.join("co");
+        fs::rename(joining.checkout.path(), &clone).expect("the clone");
+        let ran = joining.case.co(key, &["pr", "join", URL], &clone);
+        let says = format!("this folder is {folder}'s, who has no open row in");
+        assert_eq!(
+            ran.err.contains(&says),
+            asks,
+            "{key}, {folder}: {}",
+            ran.err
+        );
+        assert_eq!(ran.code != Some(0), asks, "{key}, {folder}: {}", ran.err);
+        let into: ChangeName = pull(URL).into();
+        let is_for = joining.case.task().rows_of(&into, Of::Any).to_vec();
+        assert_eq!(is_for, rows, "{key}, {folder}");
+    }
+}
+
 /// Break: join a request that no open task of ours links, such as a person's, and it holds commits nobody asked for.
 #[test]
 fn a_request_no_member_goes_on_with_takes_nothing_in() {
@@ -3276,7 +3331,7 @@ fn a_team_lead_lets_a_file_of_a_stranger_s_request_pass() {
     stand_in.serve(|asked: Request<Box<RawValue>>| {
         match asked.route == LintRoute::NAME {
             true => Answer::of(&Linted {
-                outside: true,
+                origin: Origin::Outside,
                 ..missed(Gap::Tool("a crate can't be fetched".to_owned()))
             }),
             false => Answer::of(&Vec::<Item>::new()),
@@ -3323,7 +3378,7 @@ fn the_author_of_a_branch_hears_once_when_its_last_review_is_in() {
     );
 
     let review = case.tools.path().join("review.json");
-    let held = r#"{"decision": "approve", "read": "whole", "findings": [], "components": [{"name": "the brakes", "held": true, "why": "tried"}]}"#;
+    let held = r#"{"decision": "approve", "read": "whole", "findings": [], "components": [{"name": "the brakes", "held": true, "why": "tried", "shown": ["a.rs:1"]}]}"#;
     fs::write(&review, held).expect("a review");
     let review = review.display().to_string();
     let in_now = format!("{}: every review of C-0001 is in.", case.task);
@@ -3408,7 +3463,7 @@ fn a_branch_is_reviewed_as_a_change_before_a_request_shows_it() {
     assert!(ran.out.contains("It needs the approve of: "), "{}", ran.out);
 
     let review = case.tools.path().join("review.json");
-    let held = r#"{"decision": "approve", "read": "whole", "findings": [], "components": [{"name": "the brakes", "held": true, "why": "tried"}]}"#;
+    let held = r#"{"decision": "approve", "read": "whole", "findings": [], "components": [{"name": "the brakes", "held": true, "why": "tried", "shown": ["a.rs:1"]}]}"#;
     fs::write(&review, held).expect("a review");
     let review = review.display().to_string();
     let judge = |sha: &str, given: &[&str]| {

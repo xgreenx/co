@@ -35,7 +35,7 @@ use std::{
 pub const MAKER: &str = env!("CO_CALLERS_CODE");
 
 /// The number of the form in which a file holds an [`Index`]. An older version's file is read as long as its number is this.
-pub(crate) const FORM: u32 = 5;
+pub(crate) const FORM: u32 = 6;
 
 /// Who calls whom at one commit. Whoever renames, removes or adds a field here or in a type that it holds, or gives one
 /// another sense, raises [`FORM`]: else an older file reads as if it held nothing there.

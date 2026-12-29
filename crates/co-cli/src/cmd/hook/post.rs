@@ -480,9 +480,6 @@ impl PostHook {
         // The tool part reads apart from the input's routing fields, so a tool's own shape never holds the messages; a
         // call it does not fit fires no rule.
         let call = serde_json::from_str::<ToolCall>(text).ok();
-        if let Some(call) = &call {
-            added.extend(call.messages_in_file());
-        }
         let placed = serde_json::from_str::<PostInput>(text)
             .map_err(Skipped::Garbled)
             .and_then(|input| {
@@ -497,6 +494,9 @@ impl PostHook {
             Ok(None) => {}
             Ok(Some((conversation, input, home))) => {
                 let lines = Lines::of(&home);
+                if let Some(call) = &call {
+                    added.extend(call.messages_in_file(&lines.take_read(&conversation)));
+                }
                 let Gained { refused, ended } = lines.gained(&conversation, text);
                 let runs = LongRuns::of(&home, &conversation);
                 if let (Some(id), Some(call), Some(folder)) =

@@ -69,7 +69,10 @@ use co_core::{
     },
 };
 use co_github::GitHub;
-use co_messages::queue::QueueCheck;
+use co_messages::{
+    envelope::MessageId,
+    queue::QueueCheck,
+};
 use co_review::asked_row::AskedRow;
 use co_roles::knowledge::Checkout;
 use co_store::{
@@ -102,6 +105,10 @@ use crate::{
     Checked,
     Command,
     Context,
+    cmd::hook::{
+        lines::Lines,
+        post::Conversation,
+    },
 };
 pub(crate) use filtered::Reads;
 use outbox::Outbox;
@@ -175,6 +182,9 @@ impl Command for MsgArgs {
                     Msg::Send(send) if send.asks_anew() => Some(send.to.clone()),
                     _ => None,
                 };
+                let conversation = Session::from_env(company.env(), None)
+                    .ok()
+                    .and_then(|session| session.claude?.parse().ok());
                 let code = msg.run(&mut Mail {
                     daemon: &daemon,
                     github: &github,
@@ -185,6 +195,7 @@ impl Command for MsgArgs {
                     outbox: &|| company.outbox(),
                     home: &desk.home,
                     session: &desk.session,
+                    conversation,
                     filtered: company.reads() != Reads::Out,
                     out: &mut *ctx.out,
                 })?;
@@ -381,10 +392,25 @@ pub struct Mail<'a> {
     pub home: &'a Home,
     /// The caller's session.
     pub session: &'a CompanySession,
+    /// The conversation whose call this is; none in a terminal.
+    pub conversation: Option<Conversation>,
     /// Whether a filter may drop some of what is printed before the caller sees it.
     pub filtered: bool,
     /// Standard output, or the buffer of a caller that runs the command in-process.
     pub out: &'a mut dyn Output,
+}
+
+impl Mail<'_> {
+    /// Notes that this call marked `ids` read, so that the hook that hears of its end names those the conversation did not
+    /// see. They are read already: a note that fails is logged.
+    fn note_read(&self, ids: &[MessageId]) {
+        if let Some(conversation) = &self.conversation
+            && !ids.is_empty()
+            && let Err(error) = Lines::of(self.home).note_read(conversation, ids)
+        {
+            tracing::warn!(%error, "co msg: which messages this call read is not noted");
+        }
+    }
 }
 
 impl Msg {

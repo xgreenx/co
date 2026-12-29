@@ -27,13 +27,13 @@ use co_fixtures::{
     store::GitStore,
     tasks::TaskFolder,
 };
-use co_session::session::SessionId;
+use co_session::{
+    session::SessionId,
+    summon::WAKE_LIMIT,
+};
 use co_staff::{
     servers::WakeServers,
-    wake::{
-        Resume,
-        WAKE_DEADLINE,
-    },
+    wake::Resume,
 };
 use co_store::{
     roster::FOLDER,
@@ -94,7 +94,7 @@ impl Fake {
             settings: None,
             servers: WakeServers::default(),
             env: vec![(OsString::from("PATH"), OsString::from(path))],
-            deadline: WAKE_DEADLINE,
+            deadline: WAKE_LIMIT.unsigned_abs(),
         };
         let git = GitStore::open();
         let store = git.store();

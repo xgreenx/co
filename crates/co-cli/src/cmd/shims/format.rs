@@ -1,18 +1,13 @@
-//! `co git` formats the Rust files that a commit takes before git makes it, where the settings of the queue name the
-//! toolchain that formats the repository's code. Whatever keeps a file from its format is said, and the commit goes on.
+//! `co git` formats the files that a commit takes before git makes it, by the repository's own settings. Whatever keeps a
+//! file from its format is said, and the commit goes on.
 
 use std::{
-    collections::{
-        BTreeMap,
-        BTreeSet,
-    },
     ffi::OsString,
     fs,
     path::{
         Path,
         PathBuf,
     },
-    time::Duration,
 };
 
 use co_command::git::{
@@ -20,7 +15,7 @@ use co_command::git::{
     GitShim,
 };
 use co_core::{
-    Command,
+    Build,
     CommandRunner as _,
     Done,
     GitDir,
@@ -31,80 +26,19 @@ use co_core::{
 };
 use co_run::{
     Lanes,
-    PastBuilds as _,
+    ProgramFolders,
 };
-use serde::Deserialize;
 
-/// How long rustfmt has for the files of a commit.
-const TIMEOUT: Duration = Duration::from_secs(60);
+use super::formatters::{
+    Formatted,
+    Formatters,
+};
+use crate::cmd::hook::shelltoml::ShellToml;
+
 /// The options of `git commit` with which it tells what it would do and commits nothing.
 const TELLS: [&str; 4] = ["--dry-run", "--short", "--porcelain", "--long"];
-/// The files that say how a file is formatted, in any folder: rustfmt's settings, and cargo's, which name the edition.
-const SETTINGS: [&str; 3] = [
-    ":(glob)**/rustfmt.toml",
-    ":(glob)**/.rustfmt.toml",
-    ":(glob)**/Cargo.toml",
-];
-/// The edition of a crate that names none.
-const OLDEST: &str = "2015";
 
-/// What a `Cargo.toml` says of editions.
-#[derive(Debug, Deserialize)]
-struct Manifest {
-    package: Option<Package>,
-    workspace: Option<Workspace>,
-}
-
-#[derive(Debug, Deserialize)]
-struct Workspace {
-    package: Option<Package>,
-}
-
-#[derive(Debug, Deserialize)]
-struct Package {
-    edition: Option<Edition>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(untagged)]
-enum Edition {
-    Named(String),
-    /// `edition.workspace = true`.
-    OfWorkspace {},
-}
-
-impl Manifest {
-    /// The one in `folder`; none where there is none or it does not read.
-    fn read(folder: &Path) -> Option<Manifest> {
-        let text = fs::read_to_string(folder.join("Cargo.toml")).ok()?;
-        toml::from_str(&text).ok()
-    }
-
-    /// The edition of the crate that the files in `folder` of the repository in `root` belong to, which `cargo fmt` hands
-    /// to rustfmt; none where they belong to none, and rustfmt goes by its settings.
-    fn edition(root: &Path, folder: &Path) -> Option<String> {
-        let above: Vec<Manifest> = folder
-            .ancestors()
-            .filter_map(|folder| Manifest::read(&root.join(folder)))
-            .collect();
-        let own = above.iter().position(|one| one.package.is_some())?;
-        let above = above.get(own..)?;
-        let package = above.first()?.package.as_ref()?;
-        match &package.edition {
-            None => Some(OLDEST.to_owned()),
-            Some(Edition::Named(edition)) => Some(edition.clone()),
-            Some(Edition::OfWorkspace {}) => {
-                let workspace = above.iter().find_map(|one| one.workspace.as_ref())?;
-                match workspace.package.as_ref()?.edition.as_ref()? {
-                    Edition::Named(edition) => Some(edition.clone()),
-                    Edition::OfWorkspace {} => None,
-                }
-            }
-        }
-    }
-}
-
-/// The Rust files that a commit takes, by their paths in the repository.
+/// The files that a commit takes and a formatter may format, by their paths in the repository.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Taken {
     /// Those it takes as the folder holds them.
@@ -128,7 +62,7 @@ impl Taken {
             }
             let path = str::from_utf8(path)
                 .ok()
-                .filter(|path| path.ends_with(".rs") && b"MARCT".contains(index));
+                .filter(|path| Formatters::may_format(path) && b"MARCT".contains(index));
             let Some(path) = path else {
                 continue;
             };
@@ -142,15 +76,6 @@ impl Taken {
     }
 }
 
-/// What rustfmt did to the files it got.
-#[derive(Debug, Default, PartialEq, Eq)]
-struct Formatted {
-    /// Those it changed.
-    files: BTreeSet<String>,
-    /// Why it left one as it is.
-    why: Option<String>,
-}
-
 /// The format of the files that `commit` takes.
 pub(crate) struct Format<'a> {
     git: GitShim<'a>,
@@ -158,17 +83,19 @@ pub(crate) struct Format<'a> {
     /// The commit's own options of git, in the folder `root`.
     there: GitCall,
     root: PathBuf,
-    toolchain: String,
+    toolchain: Option<String>,
+    /// Where the formatters are looked for.
+    folders: ProgramFolders,
 }
 
 impl<'a> Format<'a> {
-    /// The format of what `commit` commits from `cwd`; none where it is no commit, keeps its hooks out, or `lanes` names
-    /// no toolchain for the repository.
+    /// The format of what `commit` commits from `cwd`; none where it is no commit or keeps its hooks out.
+    /// The settings in `build` name the toolchain that formats the repository's Rust, and the folders of programs.
     pub(crate) fn before(
         git: GitShim<'a>,
         commit: &'a GitCall,
         (cwd, home): (&Path, &Home),
-        lanes: impl FnOnce() -> Result<Lanes, Refusal>,
+        build: &Build,
     ) -> Result<Option<Format<'a>>, Refusal> {
         let tells =
             |word: &OsString| word == "-n" || TELLS.iter().any(|tells| word == tells);
@@ -180,12 +107,9 @@ impl<'a> Format<'a> {
         }
         let repo = GitDir::of(&commit.folder(cwd))
             .and_then(|git| git.repository(places(), home));
-        let Some(repo) = repo else {
-            return Ok(None);
-        };
-        let lanes = lanes()?;
-        let Some(toolchain) = lanes.formatter(&repo) else {
-            return Ok(None);
+        let toolchain = match repo {
+            Some(repo) => Lanes::of(build)?.formatter(&repo).map(str::to_owned),
+            None => None,
         };
         let question = git.question(commit, &["rev-parse", "--show-toplevel"])?;
         let root = System::default().run(&question)?.checked()?;
@@ -197,7 +121,8 @@ impl<'a> Format<'a> {
             commit,
             there,
             root: root.into(),
-            toolchain: toolchain.to_owned(),
+            toolchain,
+            folders: ShellToml::folders(build),
         }))
     }
 
@@ -225,9 +150,13 @@ impl<'a> Format<'a> {
         Ok((!said.is_empty()).then(|| said.join("; ")))
     }
 
+    fn formatters(&self) -> Formatters<'_> {
+        Formatters::new((self.git.env, &self.folders), self.toolchain.as_deref())
+    }
+
     /// Formats `files` where they stand.
     fn whole(&self, files: &[String]) -> Result<Formatted, Refusal> {
-        let formatted = self.rustfmt(&self.root, files)?;
+        let formatted = self.formatters().run(&self.root, files)?;
         if !formatted.files.is_empty() {
             let paths: Vec<&str> = formatted.files.iter().map(String::as_str).collect();
             self.told(&["update-index", "-z", "--stdin"], paths.join("\0"))?;
@@ -242,12 +171,14 @@ impl<'a> Format<'a> {
         }
         let copies = tempfile::tempdir().map_err(Refusal::of)?;
         let folder = fs::canonicalize(copies.path()).map_err(Refusal::of)?;
-        let settings =
-            self.told(&[&["ls-files", "-z", "--"], &SETTINGS[..]].concat(), "")?;
+        let settings = self.told(
+            &[&["ls-files", "-z", "--"], &Formatters::SETTINGS[..]].concat(),
+            "",
+        )?;
         let paths = [settings.stdout, files.join("\0").into_bytes()].concat();
         let prefix = format!("--prefix={}/", folder.display());
         self.told(&["checkout-index", "-z", "--stdin", &prefix], paths)?;
-        let formatted = self.rustfmt(&folder, files)?;
+        let formatted = self.formatters().run(&folder, files)?;
         if formatted.files.is_empty() {
             return Ok(formatted);
         }
@@ -280,78 +211,6 @@ impl<'a> Format<'a> {
             .collect();
         self.told(&["update-index", "-z", "--index-info"], entries)?;
         Ok(formatted)
-    }
-
-    /// Formats `files` of the folder `root`, each by the edition of its crate.
-    fn rustfmt(&self, root: &Path, files: &[String]) -> Result<Formatted, Refusal> {
-        let is_file = |file: &&String| {
-            fs::symlink_metadata(root.join(file)).is_ok_and(|found| found.is_file())
-        };
-        let mut folders: BTreeMap<&Path, Vec<&String>> = BTreeMap::new();
-        for file in files.iter().filter(is_file) {
-            let folder = Path::new(file).parent().unwrap_or(Path::new(""));
-            folders.entry(folder).or_default().push(file);
-        }
-        let mut editions: BTreeMap<Option<String>, Vec<&String>> = BTreeMap::new();
-        for (folder, files) in folders {
-            let edition = Manifest::edition(root, folder);
-            editions.entry(edition).or_default().extend(files);
-        }
-        let mut formatted = Formatted::default();
-        for (edition, files) in editions {
-            let one = self.rustfmt_by(root, edition.as_deref(), &files)?;
-            formatted.files.extend(one.files);
-            formatted.why = formatted.why.or(one.why);
-        }
-        Ok(formatted)
-    }
-
-    /// Formats `files` of the folder `root` by `edition`, and none of the modules that one names in files of their own.
-    fn rustfmt_by(
-        &self,
-        root: &Path,
-        edition: Option<&str>,
-        files: &[&String],
-    ) -> Result<Formatted, Refusal> {
-        let toolchain = format!("+{}", self.toolchain);
-        let edition = edition.map(|edition| ["--edition", edition]);
-        let words = [
-            "rustfmt",
-            &toolchain,
-            "-l",
-            "--config",
-            "skip_children=true",
-        ]
-        .into_iter()
-        .chain(edition.into_iter().flatten())
-        .chain(["--"])
-        .map(str::to_owned)
-        .chain(
-            files
-                .iter()
-                .map(|file| root.join(file).display().to_string()),
-        );
-        let mut env = self.git.env.clone().without_builds();
-        // rustup says that a toolchain is not there, and fetches none.
-        env.0.insert("RUSTUP_AUTO_INSTALL".into(), "0".into());
-        let done =
-            System::default().run(&Command::new(words, TIMEOUT).cwd(root).env(env))?;
-        let changed = String::from_utf8_lossy(&done.stdout)
-            .lines()
-            .filter_map(|line| Path::new(line).strip_prefix(root).ok())
-            .map(|path| path.display().to_string())
-            .collect();
-        // It formats the others where one does not read as Rust, and names that one in its second line.
-        let why = String::from_utf8_lossy(&done.stderr)
-            .lines()
-            .take(2)
-            .map(str::trim)
-            .collect::<Vec<&str>>()
-            .join(" ");
-        Ok(Formatted {
-            files: changed,
-            why: (!done.succeeded()).then_some(why),
-        })
     }
 
     /// What git answers `words` with in the repository's folder, given `input`.

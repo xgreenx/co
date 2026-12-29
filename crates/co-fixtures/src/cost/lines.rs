@@ -214,6 +214,11 @@ const LINES: &[Line] = &[
         again: &[],
     },
     Line {
+        of: "leftover",
+        first: &[LOG, STAMP],
+        again: &[],
+    },
+    Line {
         of: "calls",
         first: &[
             LOG,

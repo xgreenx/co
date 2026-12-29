@@ -119,6 +119,9 @@ pub(crate) struct Case {
 /// The toolchain rustup names for each folder in these cases.
 const STABLE: &str = "stable";
 
+/// rustup's folder of toolchains, as the lock names it.
+const TOOLCHAINS: &str = "~/.rustup/toolchains";
+
 /// The toolchain that a repository's settings name for its format.
 const FORMAT: &str = "nightly-2026-08-10";
 
@@ -311,6 +314,14 @@ impl Case {
     /// The folder of a lane's copy, `lane` with its place.
     fn copy(&self, lane: &str) -> PathBuf {
         Home::at(self.home.path()).work().join("copies").join(lane)
+    }
+
+    /// Has the company's lock, where it is `on`, close `kept` to its developers.
+    fn locks(&self, company: &Renamed, on: bool, kept: &str) {
+        let lock = format!(
+            "[lock]\non = {on}\nwho = {{ all-but = [\"team-lead\"] }}\nplaces = []\nkept = [\"{kept}\"]\n"
+        );
+        fs::write(company.at("build/shell.toml"), lock).expect("the settings");
     }
 
     /// Adds a test by its name and waits for its end.
@@ -827,7 +838,7 @@ fn a_test_that_starts_a_sandbox_is_asked_of_the_manager() {
         commit.trim()
     );
     for part in [
-        "co msg send manager --body-file - <<'ASK'\n",
+        "co msg send manager --ask --body-file - <<'ASK'\n",
         commit.trim(),
         &run,
     ] {
@@ -1691,7 +1702,7 @@ fn a_run_for_the_review_of_a_request_from_outside_goes_under_a_stop() {
     let plan = format!(
         "| task | owner | files | after | points | feature | state |\n|---|---|---|---|---|---|---|\n\
          | Brakes: its part | grace |  |  | 1 |  | open |\n\
-         | Theirs: the review of {theirs} | ada | ada/engine: none, a review |  | 1 |  | open |\n\
+         | Theirs: the review of {theirs} | ada | review {theirs} |  | 1 |  | open |\n\
          | Mends: what {theirs} lacks | ada | ada/engine: a.rs |  | 1 |  | open |\n"
     );
     case.planned(&plan);
@@ -1948,6 +1959,95 @@ fn a_cargo_command_in_no_package_is_refused_before_it_waits() {
         &["add", "--", "cargo", "test", "-p", "engine", "a_name"],
     );
     assert!(said.contains("is in no package"), "{said}");
+}
+
+/// Breaks: let rustup say it once the turn came; refuse where rustup may fetch the toolchain, which it may where the lock
+/// closes nothing and for whoever the lock leaves out; or ask it of a run with a toolchain of the caller's, of another
+/// program, or for another machine alone.
+#[test]
+fn a_run_whose_toolchain_is_missing_is_refused_with_the_way_on() {
+    let (company, case) = Case::strange();
+    let lanes = company.at("build/lanes.toml");
+    let settings = fs::read_to_string(&lanes).expect("the settings");
+    let programs = "programs = [\"cargo test\", ";
+    assert!(settings.contains(programs), "{settings}");
+    let more = format!("{programs}\"forge test\", ");
+    fs::write(&lanes, settings.replacen(programs, &more, 1)).expect("the settings");
+    case.locks(&company, true, TOOLCHAINS);
+    let names = "[toolchain]\nchannel = \"1.2.3\"\ncomponents = [\"clippy\"]\n";
+    fs::write(case.path("clone/rust-toolchain.toml"), names).expect("a toolchain file");
+    let test = ["--", "cargo", "test", "a_name"];
+    let here = ["add", "--mac", "its tests ask this screen"];
+    for add in [&["add"][..], &here] {
+        let said = case.refused("ada", &[add, &test[..]].concat());
+        assert!(
+            said.contains("not queued: the Rust toolchain 1.2.3 is not on this machine")
+                && said.contains("`rustup toolchain install 1.2.3 --no-self-update --profile minimal --component clippy`"),
+            "{said}"
+        );
+    }
+    let there = ["add", "--server", "a stranger's code"];
+    case.passes("ada", &[&there, &test[..]].concat());
+    case.passes("ada", &["out", "1", "--because", "seen"]);
+    case.ended(1);
+
+    // The lock holds neither of the two.
+    let cargo = [&here, &test[..]].concat();
+    for (id, free) in [(2, "lead"), (3, "nobody")] {
+        case.passes(free, &cargo);
+        case.ended(id);
+    }
+    // rustup reads the variable in place of the file.
+    let mut other = case.command(&case.path("clone"), "ada", &cargo);
+    other.env("RUSTUP_TOOLCHAIN", STABLE);
+    assert!(other.status().expect("co runs").success());
+    case.ended(4);
+    // First on PATH, so the machine's own forge never stands in for it.
+    let forge = format!(
+        "#!/bin/sh\necho \"forge $*\" >> '{}'\n",
+        case.path("journal").display()
+    );
+    case.path("bin/forge").script(&forge).expect("a program");
+    case.passes("ada", &[&here[..], &["--", "forge", "test"]].concat());
+    case.ended(5);
+    for (id, on, kept) in [(6, false, TOOLCHAINS), (7, true, "~/.rustup/tmp")] {
+        case.locks(&company, on, kept);
+        case.passes("ada", &cargo);
+        case.ended(id);
+    }
+    let cargo = "cargo test a_name\n";
+    let told = format!("{}forge test\n{}", cargo.repeat(3), cargo.repeat(2));
+    assert_eq!(case.journal(), told);
+}
+
+/// Break: look only as the run is added, and one that waited, or that the other machine sent back, ends with rustup's words.
+#[test]
+fn a_run_whose_toolchain_is_missing_at_its_turn_says_so() {
+    let (company, case) =
+        Case::copied("echo up > \"$HOME/up\"\nread line < \"$HOME/go\"");
+    let [up, go] = ["up", "go"].map(|name| case.path(name));
+    for pipe in [&up, &go] {
+        mkfifo(pipe, Mode::S_IRWXU).expect("a pipe");
+    }
+    let (clone, other) = (case.path("clone"), case.path("other"));
+    clone.copy_to(&other);
+    let names = "[toolchain]\nchannel = \"1.2.3\"\n";
+    fs::write(other.join("rust-toolchain.toml"), names).expect("a toolchain file");
+    let test = ["add", "--", "cargo", "test", "-p", "engine", "a_name"];
+    case.passes("ada", &test);
+    fs::read(&up).expect("the first goes");
+    assert!(case.run_in(&other, "ada", &test).status.success());
+
+    case.locks(&company, true, TOOLCHAINS);
+    fs::write(&go, "go\n").expect("the first ends");
+    case.ended(2);
+    let listed = case.passes("ada", &["list", "--all"]);
+    assert!(
+        listed.contains("1 passed")
+            && listed
+                .contains("2 not run: the Rust toolchain 1.2.3 is not on this machine"),
+        "{listed}"
+    );
 }
 
 /// Break: look at the clone only while the copy is laid, and its loss costs the copy: cargo builds everything again.
@@ -3161,7 +3261,7 @@ fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect()
     assert!(case.journal().ends_with(picked));
     // Cargo itself says that there is no such file.
     let said = case.passes("ada", &of("other", &[]));
-    assert!(said.contains("the list has no test in `other`"), "{said}");
+    assert!(said.contains("the list has no test in `other`: it has none at this commit, or did not compile"), "{said}");
     case.ended(6);
     assert!(
         case.journal()

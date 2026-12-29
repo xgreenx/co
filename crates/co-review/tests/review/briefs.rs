@@ -96,7 +96,7 @@ fn a_write_names_the_owners_no_brief_reaches() -> Outcome {
         |owner: &str, state: &str| format!("{head}| B. two | {owner} | {state} |\n");
     let open =
         |state: &str| said(&row("dry-developer", "open"), &row("dry-developer", state));
-    for state in ["done", "dropped", "Done", "in review", "dropped, by P-1"] {
+    for state in ["done", "dropped", "waiting", "dropped (by P-1)"] {
         assert_eq!(open(state), Vec::<String>::new(), "{state}");
     }
 
@@ -290,12 +290,12 @@ fn a_row_closed_as_done_asks_its_owner_once() -> Outcome {
         [asked("A"), asked("B")]
     );
     assert_eq!(
-        texts(&open, &plan("done: merged", "open")),
+        texts(&open, &plan("done (merged)", "open")),
         [asked("A")],
         "with a note"
     );
     assert_eq!(
-        ended(&plan("done: merged", "open"), &plan("done", "open")),
+        ended(&plan("done (merged)", "open"), &plan("done", "open")),
         [],
         "the note goes, and it was done before"
     );
@@ -421,7 +421,7 @@ fn a_row_that_is_a_review_passes_over_who_takes_no_reviews() -> Outcome {
     };
     for (files, takers, over) in [
         (
-            "none, a review",
+            "review https://github.com/ada/company/pull/9",
             vec!["dev-a"],
             vec!["dev-b takes no reviews (a test)"],
         ),

@@ -746,7 +746,7 @@ fn a_copy_fetches_what_it_lacks_and_nothing_else() {
     assert!(borrowed.to_string().contains("borrows"), "{borrowed}");
 }
 
-/// A commit that the copy lacks is looked for once before it is fetched: the common commit, each of the two, the size of the
+/// A commit that the copy lacks is looked for once before it is fetched: the common commit, the newer one, the size of the
 /// copy and the fetch, then the common commit, the sizes and the change. Break: look for it again where nobody fetched
 /// meanwhile, and three programs more start for each push.
 #[test]
@@ -759,7 +759,7 @@ fn a_commit_that_is_lacking_is_looked_for_once_before_its_fetch() {
     first.expect("git tells it");
     let (programs, second) = started(|| copies.compare(&name, (&between, &after)));
     second.expect("it is fetched");
-    assert_eq!(programs, 9);
+    assert_eq!(programs, 8);
 }
 
 /// Whether the base holds the one that an approve was given on. A no counts nothing, and a commit that comes later is

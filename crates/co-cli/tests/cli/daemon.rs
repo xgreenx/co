@@ -316,7 +316,7 @@ static STAFF: LazyLock<String> = LazyLock::new(|| {
 /// How long a child has to bind its socket or have its send answered.
 const DEADLINE: Duration = Duration::from_secs(20);
 
-/// What one run of the co binary printed, and its exit code.
+/// What one run of the co binary printed, and its exit code; where a signal ended it, `err` ends with which.
 #[derive(Debug, Serialize, Deserialize)]
 struct Ran {
     code: Option<i32>,
@@ -889,10 +889,14 @@ impl Asker {
         let _ = feed.write_all(stdin.as_bytes());
         drop(feed);
         let output = child.wait_with_output().unwrap_or_else(|e| panic!("{e}"));
+        let mut err = String::from_utf8_lossy(&output.stderr).into_owned();
+        if output.status.code().is_none() {
+            err.push_str(&output.status.to_string());
+        }
         let ran = Ran {
             code: output.status.code(),
             out: String::from_utf8_lossy(&output.stdout).into_owned(),
-            err: String::from_utf8_lossy(&output.stderr).into_owned(),
+            err,
         };
         println!(
             "{RAN}{}",

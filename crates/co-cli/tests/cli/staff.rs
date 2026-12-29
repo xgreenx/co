@@ -243,7 +243,7 @@ impl Hall {
                     .parse()
                     .expect("a place"),
             ),
-            settles: format!("{said} settles it"),
+            settles: Some(format!("{said} settles it")),
             task: self.task.parse().ok(),
             reach: ReachFlags {
                 whom: Some("company".parse().expect("a level")),
@@ -465,7 +465,7 @@ fn a_manager_s_hook_card_fits_one_hook_s_output_and_counts_the_rest() -> Outcome
     }
     for n in 0..DECISIONS {
         hall.record(DecisionAdd {
-            settles: "settled ".repeat(30),
+            settles: Some("settled ".repeat(30)),
             ..hall.decision(&format!("2026-12-{:02}", n + 1), "said")
         })?;
     }

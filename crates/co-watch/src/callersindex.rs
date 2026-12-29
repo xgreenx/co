@@ -65,6 +65,7 @@ use co_github::{
     Part,
 };
 use co_ledger::Projects;
+use co_lints::Origin;
 use co_messages::{
     messages::room::Room,
     msg::traffic::Works,
@@ -108,6 +109,7 @@ use crate::{
     state::StateError,
     turns::{
         Head,
+        Round,
         Turns,
         UnderWay,
         Waiting,
@@ -136,8 +138,8 @@ pub struct UnderReview {
     pub head: Sha,
     /// What it is compared with.
     pub base: ReviewBase,
-    /// Whether the company opened it, from a branch of the repository's own: a stranger who may write opens one from there
-    /// too.
+    /// Whether the company is known to have opened it, from a branch of the repository's own: a stranger who may write opens
+    /// one from there too. Of one that no open task links nobody knows it.
     pub ours: bool,
     /// The branch of ours that it goes from; none for a stranger's, and for a change of this computer.
     pub branch: Option<String>,
@@ -169,6 +171,14 @@ impl ReviewBase {
 }
 
 impl UnderReview {
+    /// Whose it is.
+    pub(crate) fn origin(&self) -> Origin {
+        match self.ours {
+            true => Origin::Ours,
+            false => Origin::Outside,
+        }
+    }
+
     /// The folder that its head is built in.
     fn place(&self) -> Place {
         match &self.branch {
@@ -724,7 +734,8 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
     }
 
     /// The heads of our requests go first, whichever the repository, then the main branches and at last the strangers' heads,
-    /// but for one that is [`LATE`].
+    /// but for one that is [`LATE`]. A main branch that was never read goes before the heads that are only built again, as each
+    /// is for a new version.
     /// One repository that fails keeps none of the others back.
     fn pass(
         &mut self,
@@ -745,12 +756,13 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
             kept = kept.and(self.watched(repo).trace());
         }
         let mut tried = BTreeSet::new();
+        let first = Round::First;
         let time = Passing {
             began: now,
             said: self.clock.now(),
             clock: Arc::clone(&self.clock),
         };
-        kept = kept.and(self.build_ours((&mut turns, &mut tried), &named, &time));
+        kept = kept.and(self.build_ours((&mut turns, &mut tried), first, &named, &time));
         kept = kept.and(self.build_pointed((&mut turns, &mut tried), &named, &time));
         let mut followed: Vec<_> = repos.iter().cloned().collect();
         if !followed.is_empty() {
@@ -762,10 +774,28 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
             let last = self.last_push(repo).max(turns.lines.worked.last(repo));
             (cut, Reverse(last))
         });
+        for repo in &followed {
+            match self.goes_first(repo, &turns) {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(error) => {
+                    kept = kept.and(Err(error));
+                    continue;
+                }
+            }
+            kept = kept.and(self.keep(repo, &mut turns, now));
+            kept =
+                kept.and(self.build_ours((&mut turns, &mut tried), first, &named, &time));
+            kept = kept.and(self.build_pointed((&mut turns, &mut tried), &named, &time));
+        }
+        let all = Round::All;
+        kept = kept.and(self.build_ours((&mut turns, &mut tried), all, &named, &time));
+        kept = kept.and(self.build_pointed((&mut turns, &mut tried), &named, &time));
         for repo in followed {
             kept = kept.and(self.keep(&repo, &mut turns, now));
             // One that came meanwhile waits for no other main branch.
-            kept = kept.and(self.build_ours((&mut turns, &mut tried), &named, &time));
+            kept =
+                kept.and(self.build_ours((&mut turns, &mut tried), all, &named, &time));
             kept = kept.and(self.build_pointed((&mut turns, &mut tried), &named, &time));
         }
         let theirs = self.build_stranger_s(&mut turns, (Theirs::Any, time.now()));
@@ -922,12 +952,20 @@ impl<G: GitHub> CallersIndex<G> {
         }
     }
 
-    /// Builds the head of each open request of ours that is due and not among `tried`, in the order that [`Waiting::ours`]
+    /// Whether the main branch of `repo` goes before the heads that are only built again: it was never read, and no build of it
+    /// ended the daemon.
+    fn goes_first(&self, repo: &Repo, turns: &Turns) -> Result<bool, CallersIndexError> {
+        Ok(turns.lines.cut_mains.place(repo).is_none()
+            && self.watched(repo).shelf().is_new()?)
+    }
+
+    /// Builds the head of each open request of ours that is due in `round` and not among `tried`, in the order that [`Waiting::ours`]
     /// gives before each build: one that comes while another is built has its turn too. What no build needs any more goes
     /// before each as well, since in a busy hour one always comes, and so does a stranger's head that is [`LATE`].
     fn build_ours(
         &mut self,
         (turns, tried): (&mut Turns, &mut BTreeSet<Head>),
+        round: Round,
         named: &Named,
         time: &Passing,
     ) -> Result<(), CallersIndexError> {
@@ -935,29 +973,31 @@ impl<G: GitHub> CallersIndex<G> {
         loop {
             self.let_ended_go(turns, named);
             let now = time.now();
-            let due = self.waiting().ours(&turns.lines, now)?;
-            kept = kept.and(due.read);
+            let mut due = self.waiting().ours(&turns.lines, now)?;
+            kept = kept.and(mem::replace(&mut due.read, Ok(())));
             if due.known {
                 let waiting: Vec<_> = due.requests.iter().map(Head::of).collect();
                 turns.lines.keep_only(&waiting);
             }
-            let mut left = due.requests;
-            left.retain(|one| {
+            let waits = |one: &&UnderReview| {
                 self.mains.last(one.name.repo()).is_some()
                     && !tried.contains(&Head::of(one))
-            });
-            let heads: BTreeSet<_> = left.iter().map(Head::of).collect();
+            };
+            let all: Vec<_> = due.requests.iter().filter(waits).collect();
+            let left: Vec<_> = due.of(round).iter().filter(waits).collect();
+            let heads: BTreeSet<_> = all.iter().map(|one| Head::of(one)).collect();
             self.aside.retain(|build| {
                 build.head.as_ref().is_none_or(|head| heads.contains(head))
             });
             let merges = |one: &&UnderReview| due.merges.contains(&one.name);
-            let ours_first = left.iter().filter(merges).map(|one| one.name.repo());
+            let ours_first = all.iter().filter(|one| merges(one));
+            let ours_first = ours_first.map(|one| one.name.repo());
             let ours_first = ours_first.chain(self.aside.iter().map(|build| &build.repo));
             let ours_first = ours_first.cloned().collect();
             let theirs = (Theirs::Late(&ours_first), now);
             kept = kept.and(self.build_stranger_s(turns, theirs));
             let (waiting, free): (Vec<_>, Vec<_>) = left
-                .iter()
+                .into_iter()
                 .partition(|one| self.is_taken(one.name.repo()) && !merges(one));
             self.aside.extend(waiting.into_iter().map(|one| UnderWay {
                 repo: one.name.repo().clone(),
@@ -1005,6 +1045,7 @@ impl<G: GitHub> CallersIndex<G> {
             head: None,
         };
         self.aside.remove(&own);
+        let is_first = self.goes_first(repo, turns)?;
         let main = self.main_of(repo, now)?;
         let newest = match self.stood(repo, &main) {
             Some(newest) => newest,
@@ -1029,7 +1070,8 @@ impl<G: GitHub> CallersIndex<G> {
             return Ok(());
         }
         let since = *self.waits.entry(repo.clone()).or_insert(now);
-        if self.compiler.is_busy() && since + WAITS > now {
+        // The wait begins anew with each start of the daemon, and a first index comes once.
+        if !is_first && self.compiler.is_busy() && since + WAITS > now {
             return Ok(());
         }
         self.waits.remove(repo);
@@ -1082,7 +1124,12 @@ impl<G: GitHub> CallersIndex<G> {
             self.heard.ends.ended.notify_all();
             kept = kept.and(built.map_err(Into::into));
             kept = kept.and(gone.map_err(Into::into));
-            kept = kept.and(self.build_ours((&mut *turns, &mut *tried), named, time));
+            kept = kept.and(self.build_ours(
+                (&mut *turns, &mut *tried),
+                Round::First,
+                named,
+                time,
+            ));
         }
         kept
     }

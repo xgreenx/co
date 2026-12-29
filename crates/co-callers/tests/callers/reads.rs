@@ -182,7 +182,7 @@ fn a_build_script_without_its_output_picks_every_test() -> Outcome {
     let place = tempfile::tempdir()?;
     let clippy = place.path().join("clippy");
     clippy_that(
-        "find \"$CARGO_TARGET_DIR\" -path '*/run/stdout' -delete",
+        "find \"$CARGO_TARGET_DIR\" -path '*/run/stdout' -delete || :",
         &clippy,
     )?;
     let commit = program.path().commit_all("the program").parse()?;

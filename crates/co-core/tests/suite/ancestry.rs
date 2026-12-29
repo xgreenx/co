@@ -1,6 +1,7 @@
 //! Whether one commit holds another, asked of real repositories.
 
 use std::{
+    cell::Cell,
     fs,
     path::PathBuf,
     time::Duration,
@@ -95,4 +96,31 @@ fn a_git_that_cannot_tell_is_no_answer() {
     );
     let bare = Folder(suite.root().to_path_buf()).holds("main", &first);
     assert!(matches!(bare, Err(RunError::Failed { .. })), "{bare:?}");
+}
+
+/// Counts what git is asked in its folder.
+struct Counted(Folder, Cell<usize>);
+
+impl Ancestry for Counted {
+    fn ran(&self, args: &[&str]) -> Result<Done, RunError> {
+        self.1.set(self.1.get() + 1);
+        self.0.ran(args)
+    }
+}
+
+/// A new head that a copy has yet to fetch costs two questions: the one that fails, and whether the head is there.
+/// Break: ask for the older commit first, which is there.
+#[test]
+fn a_newer_commit_that_is_not_here_is_found_out_by_one_more_question() {
+    let suite = Suite::open().expect("a folder");
+    let clone = suite.root().join("clone");
+    fs::create_dir(&clone).expect("the clone's folder");
+    clone.run(&["init", "-q", "-b", "main"]);
+    clone.run(&["commit", "-q", "--allow-empty", "-m", "first"]);
+    let missing = "f".repeat(40);
+    let git = Counted(Folder(clone), Cell::default());
+    let fork = git.fork("main", &missing).expect("an answer");
+    assert_eq!((fork, git.1.take()), (Fork::NotHere, 2));
+    let holds = git.holds(&missing, "main").expect("an answer");
+    assert_eq!((holds, git.1.take()), (Holds::NotHere, 2));
 }

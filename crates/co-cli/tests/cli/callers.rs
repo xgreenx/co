@@ -71,6 +71,7 @@ use co_lints::{
     Gap,
     Lint,
     Linted,
+    Origin,
 };
 use co_review::{
     answers::Callers as _,
@@ -465,7 +466,10 @@ fn the_lints_of_a_request_are_the_daemon_s_answer() -> Outcome {
     }
     .serve(move |asked: Request<LintAsk>| {
         assert_eq!(asked.route, LintRoute::NAME);
-        linted.outside = asked.ask.base == outside_s;
+        linted.origin = match asked.ask.base == outside_s {
+            true => Origin::Outside,
+            false => Origin::Ours,
+        };
         heard.lock().expect("the asks").push(asked.ask);
         Answer::of(&linted)
     });

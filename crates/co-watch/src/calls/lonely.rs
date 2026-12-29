@@ -1,11 +1,10 @@
-//! The last review a ready request lacks: where its seat stands open for [`LONELY`] since the last call for it, and the
+//! The last review a ready request lacks: where its seat stands open for [`Waits::alone`] since the last call for it, and the
 //! request's checks passed, its task's lead is asked once to say who reads it. A take, a verdict or a new commit takes
 //! that ask back.
 
 use std::{
     collections::BTreeSet,
     slice,
-    time::Duration,
 };
 
 use co_core::{
@@ -21,9 +20,13 @@ use co_github::{
     GitHub,
     RequiredChecks,
 };
+use co_ledger::gripes::Minutes;
 use co_messages::messages::record::Wake;
 use co_store::task::Turn;
-use jiff::Timestamp;
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 use serde::{
     Deserialize,
     Serialize,
@@ -41,9 +44,6 @@ use crate::{
     duty::Tell,
     unbegun::Attendance,
 };
-
-/// How long a seat stands open after its last call before the lead hears of it.
-const LONELY: Duration = Duration::from_secs(20 * 60);
 
 /// A seat that stands open at one commit.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -67,17 +67,19 @@ impl Lonely {
     }
 
     /// When its lead is asked, the last call for it being at `asked`; none once they were.
-    fn due(&self, asked: Option<At>) -> Option<Timestamp> {
+    fn due(&self, asked: Option<At>, alone: Minutes) -> Option<Timestamp> {
         let since = asked.map_or(self.since, |asked| asked.max(self.since));
-        self.told.is_none().then(|| Timestamp::from(since) + LONELY)
+        self.told
+            .is_none()
+            .then(|| Timestamp::from(since) + SignedDuration::from(alone))
     }
 }
 
 impl Call {
-    /// Whether its lead may be asked at `now` about the seat that stands open at `sha`.
-    pub(crate) fn asks_lead(&self, sha: &Sha, now: Timestamp) -> bool {
+    /// Whether its lead may be asked at `now` about the seat that stands open at `sha`, `alone` after its last call.
+    pub(crate) fn asks_lead(&self, sha: &Sha, now: Timestamp, alone: Minutes) -> bool {
         let lonely = self.lonely.as_ref().filter(|one| one.sha == *sha);
-        let due = lonely.and_then(|one| one.due(self.asked));
+        let due = lonely.and_then(|one| one.due(self.asked, alone));
         due.is_some_and(|due| due <= now)
     }
 }
@@ -93,7 +95,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         now: Timestamp,
     ) -> Option<Tell> {
         let lonely = call.lonely.as_mut()?;
-        let due = lonely.due(call.asked)?;
+        let due = lonely.due(call.asked, round.times.alone)?;
         if now < due {
             self.wake(due);
             return None;
@@ -173,7 +175,7 @@ impl Round<'_> {
              has taken it for {} minutes since the last call. {}\n- **Called:** {}.\n- **Takes such reviews now:** {}.\nAsk one \
              of them by name, or say who else reads it. A take, a verdict or a new commit ends this ask.",
             self.sha.short_sha(),
-            LONELY.as_secs() / 60,
+            self.times.alone.0,
             self.whose(),
             names(&mut called.iter()),
             names(&mut seat.able.iter().filter(|session| !self.off(session))),

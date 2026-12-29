@@ -30,7 +30,10 @@ use co_core::{
     Clock,
     CommandRunner,
     Fold as _,
+    GitDir,
     RunError,
+    Sha,
+    Whole as _,
     company::remote,
 };
 use co_sys::FileLock;
@@ -47,6 +50,7 @@ use super::{
     Remake,
     SEEN,
     StoreError,
+    Unpublished,
     Way,
     Write,
     Writers,
@@ -105,6 +109,8 @@ pub struct Store {
     way: Option<Box<dyn Way>>,
     /// How its last write left the store, where it keeps that: then it looks at the store again only once another wrote.
     pub(crate) left: Option<Mutex<Option<Left>>>,
+    /// What origin's branch lacked at this commit of it, when git was last asked. A write adds none older.
+    lacked: Mutex<Option<(Sha, Unpublished)>>,
 }
 
 impl Deref for Store {
@@ -228,6 +234,7 @@ impl Store {
             beside: None,
             way: None,
             left: None,
+            lacked: Mutex::default(),
         }
     }
 
@@ -482,16 +489,22 @@ impl Store {
     }
 
     /// Starts the publisher when origin's branch lacks commits, or where that can't be told, and none is at work: one at
-    /// work looks for this write once it let the lock go. Says what waits once the oldest of it waited a minute.
+    /// work looks for this write once it let the lock go. Says what waits once the oldest of it waited a minute; until then
+    /// git is asked once for each commit of origin's branch.
     pub(crate) fn publish_after(&self) {
-        match self.unpublished() {
-            Ok(None) => return,
-            Ok(Some(waiting)) if waiting.age(self.now()) > UNPUBLISHED => {
-                tracing::warn!(commits = waiting.count, since = %waiting.since, "co-store: commits wait for co publish");
-            }
-            Ok(Some(_)) => {}
-            Err(error) => {
-                tracing::warn!(%error, "co-store: what waits for co publish is unknown")
+        let seen = GitDir::of(&self.root).and_then(|git| git.commit(SEEN));
+        if !seen.as_ref().is_some_and(|seen| self.waits_briefly(seen)) {
+            match self.unpublished() {
+                Ok(None) => return,
+                Ok(Some(waiting)) => {
+                    if waiting.age(self.now()) > UNPUBLISHED {
+                        tracing::warn!(commits = waiting.count, since = %waiting.since, "co-store: commits wait for co publish");
+                    }
+                    *self.lacked.lock().whole() = seen.map(|seen| (seen, waiting));
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "co-store: what waits for co publish is unknown")
+                }
             }
         }
         let Some(publish) = &self.publish else {
@@ -506,6 +519,13 @@ impl Store {
         if !at_work {
             publish.start();
         }
+    }
+
+    /// Whether git told at the commit `seen` of origin's branch what it lacks, and the oldest of it waited no minute.
+    fn waits_briefly(&self, seen: &Sha) -> bool {
+        let lacked = self.lacked.lock().whole();
+        let waiting = lacked.as_ref().filter(|(at, _)| at == seen);
+        waiting.is_some_and(|(_, waiting)| waiting.age(self.now()) <= UNPUBLISHED)
     }
 
     /// Whether this store may write: the company's is written from one checkout, since two clones that both wrote would

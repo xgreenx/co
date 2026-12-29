@@ -36,6 +36,7 @@ use co_callers::{
     Asked,
     Count,
     Index,
+    MAKER,
     NoIndex,
     Shelf,
     TraceShelf,
@@ -77,7 +78,6 @@ use co_github::{
 };
 use co_messages::msg::traffic::Works;
 use co_run::{
-    Adder,
     Lane,
     Runs,
     What,
@@ -593,31 +593,9 @@ impl Desk {
     /// Adds a run in a clone of `repo` to it.
     fn run(&self, repo: &str, minutes: u64) {
         let what = What {
-            owner: "ada".to_owned(),
-            task: None,
-            row: None,
             repo: Some(repo.parse().expect("a repository")),
-            clone: PathBuf::from("/work/clone"),
-            folder: PathBuf::new(),
-            commit: None,
-            of_commit: false,
-            tree: None,
-            command: vec!["cargo".to_owned(), "test".to_owned()],
             lane: Lane::Away,
-            front: None,
-            alone: false,
-            mac: None,
-            server: None,
-            public: false,
-            part: None,
-            in_turn: None,
-            carries: Vec::new(),
-            carried_by: None,
-            picked: None,
-            push: None,
-            trial: false,
-            adder: Adder::default(),
-            github: None,
+            ..What::of("ada", "/work/clone", ["cargo", "test"])
         };
         drop(
             self.runs()
@@ -1021,6 +999,7 @@ fn a_build_waits_an_hour_for_the_queue() {
     desk.main_of("o/r");
     desk.project(&["o/r"]);
     desk.compiler.set(|given| given.busy = true);
+    desk.settle(&Desk::commit("c"));
     let mut duty = desk.duty(FakeGitHub::new(), &[Desk::commit("b")]);
     for (minutes, asked) in [(0, 0), (30, 0), (59, 0), (60, 1)] {
         // The request's own head is at no repository, so its traces fail.
@@ -2344,6 +2323,117 @@ fn a_request_goes_before_every_main_branch() {
             made("a/b", first)
         ]
     );
+}
+
+/// The main branch of `a/b` that was never read, the head of ours at `p/q` whose index the version before made, and one there
+/// that has none.
+struct NewVersion {
+    queue: Queue,
+    open: Vec<UnderReview>,
+    fresh: Sha,
+}
+
+impl NewVersion {
+    fn new() -> NewVersion {
+        let mut queue = Queue::new();
+        let fresh = queue.draft("p/q", 8, None);
+        // The two main branches begin with the same commit.
+        let new = queue.two.desk.state.path().join("origin/a/b.git");
+        queue.two.mains[0] = Desk::merged(&new, 9);
+        let Queue { two, .. } = &queue;
+        let shelf = Shelf::of(two.desk.state.path(), two.ours.name.repo());
+        let [_, main] = &two.mains;
+        for (commit, base) in [(main, None), (&two.ours.head, Some(main))] {
+            let index = Index::read(Desk::index(commit, "").as_bytes());
+            shelf.keep(&index.expect("an index"), base).expect("kept");
+        }
+        // The new head took the ref of request 7.
+        let origin = two.desk.state.path().join("origin/p/q.git");
+        origin.run(&["update-ref", "refs/pull/7/head", two.ours.head.as_str()]);
+        let folder = two.desk.state.path().join("indexes/p/q");
+        for file in fs::read_dir(&folder).expect("the folder") {
+            let name = file.expect("a file").file_name();
+            let name = name.to_str().expect("a name");
+            fs::rename(
+                folder.join(name),
+                folder.join(name.replace(MAKER, "before")),
+            )
+            .expect("renamed");
+        }
+        NewVersion {
+            open: vec![two.draft.clone(), two.ours.clone(), fresh.clone()],
+            fresh: fresh.head,
+            queue,
+        }
+    }
+
+    /// What a daemon that starts anew builds: each by its name.
+    fn pass(&self) -> Vec<&'static str> {
+        let two = &self.queue.two;
+        let before = two.asked().len();
+        let mut duty = two.desk.duty(FakeGitHub::new(), &[]);
+        duty.reviewed = Arc::new(Open(self.open.clone()));
+        let pass = || duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
+        drop(panic::catch_unwind(AssertUnwindSafe(pass)));
+        let [new, main] = &two.mains;
+        let named = [
+            (new, "new"),
+            (main, "main"),
+            (&two.ours.head, "again"),
+            (&self.fresh, "fresh"),
+        ];
+        let asked = two.asked().split_off(before).into_iter();
+        asked
+            .map(|(_, commit)| {
+                let mut of = named.iter().filter(|(sha, _)| sha.as_str() == commit);
+                of.next().expect("one of them").1
+            })
+            .collect()
+    }
+}
+
+/// Breaks: build each head again for a new version before a main branch that was never read; that branch before a head without
+/// any index; have it wait for the queue, whose hour each start of the daemon begins anew; or take it for read since no
+/// project named it before.
+#[test]
+fn a_main_branch_never_read_goes_before_what_is_only_built_again() {
+    for refused in [false, true] {
+        let version = NewVersion::new();
+        let two = &version.queue.two;
+        two.desk.compiler.set(|given| given.busy = true);
+        if refused {
+            let repo = two.draft.name.repo();
+            let folder = two.desk.state.path().join(format!("indexes/{repo}"));
+            fs::create_dir_all(&folder).expect("a folder");
+            let unread = r#"{"v1":{"unread":"in no project"}}"#;
+            fs::write(folder.join("main.json"), unread).expect("written");
+        }
+        assert_eq!(version.pass(), ["main", "fresh", "new", "again"]);
+    }
+}
+
+/// Break: build a main branch first at each start that ends the daemon each time, and nothing is built again.
+#[test]
+fn a_main_branch_never_read_whose_build_was_cut_goes_behind() {
+    let version = NewVersion::new();
+    let compiler = &version.queue.two.desk.compiler;
+    let new = version.queue.two.mains[0].clone();
+    compiler.set(|given| given.dies_at = Some(new));
+    assert_eq!(version.pass(), ["main", "fresh", "new"]);
+    assert_eq!(version.pass(), ["again", "new"]);
+}
+
+/// Break: have a merge that waits for its index alone wait for a main branch, since an older version read its head.
+#[test]
+fn a_head_that_is_asked_for_goes_before_a_main_branch_never_read() {
+    let version = NewVersion::new();
+    let ours = Head::of(&version.queue.two.ours);
+    version
+        .queue
+        .served(&version.open)
+        .merge_waits(&ours, Desk::at(0))
+        .expect("kept");
+    assert_eq!(version.pass(), ["main", "again", "fresh", "new"]);
 }
 
 /// Requests of ours at `p/q`, each at a head of its own, and one at `a/b`.

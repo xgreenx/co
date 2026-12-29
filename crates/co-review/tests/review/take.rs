@@ -106,6 +106,21 @@ fn an_edit_of_the_files_cell_moves_no_taken_row() -> Outcome {
     Ok(())
 }
 
+/// Breaks: give a row whose state cell is of no known form; or refuse it without the forms.
+#[test]
+fn a_row_of_an_unknown_state_is_given_to_nobody_and_its_forms_are_named() -> Outcome {
+    let desk = desk()?;
+    let parked = desk
+        .file("plan.md")
+        .replace("secrets.tf | open", "secrets.tf | parked");
+    fs::write(desk.path("plan.md"), parked)?;
+    let why = desk.co("dev-9").take(desk.id(), "A").refused();
+    let forms =
+        "the state `parked` is none of `open`, `held (<why>)`, `done` and `dropped`";
+    assert!(why.contains(forms), "{why}");
+    Ok(())
+}
+
 /// A free row names its taker who holds its role in the repos it names. Breaks: drop the `Taken` append, and the
 /// taker holds no role; drop the cell rewrite, and the row stays free for a second taker.
 #[test]

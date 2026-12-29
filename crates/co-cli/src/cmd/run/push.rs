@@ -2,7 +2,6 @@
 //! machine, waits for them, and pushes that commit once they passed.
 
 use std::{
-    env,
     ffi::OsString,
     fmt::{
         self,
@@ -31,15 +30,12 @@ use co_command::git::{
 };
 use co_core::{
     Clock as _,
-    Command,
-    CommandRunner as _,
     GitDir,
     Refusal,
     Repo,
     RoleKey,
     Sha,
     ShortSha as _,
-    System,
     SystemClock,
     company::places,
 };
@@ -87,7 +83,10 @@ use super::{
 };
 use crate::{
     Company,
-    cmd::shims::push_stop::Held,
+    cmd::shims::{
+        git::RealGit,
+        push_stop::Held,
+    },
 };
 
 mod catch_up;
@@ -389,15 +388,14 @@ impl Queue<'_, '_> {
         })
     }
 
-    /// Whether the commit went through its checks, or the run that calls this for its push let it go without them.
+    /// Whether the commit went through its checks.
     fn is_cleared(&self, checking: &Checking<'_>) -> Result<bool, Refusal> {
         let since = checking.files.committed_at(SystemClock.now())?;
         let cleared = self.runs.cleared(checking.repo, checking.commit, since)?;
-        Ok(match cleared {
-            Some((_, Cleared::Passed | Cleared::Nothing)) => true,
-            Some((entry, Cleared::Unchecked(_))) => entry.ended.is_none(),
-            None => false,
-        })
+        Ok(matches!(
+            cleared,
+            Some((_, Cleared::Passed | Cleared::Nothing))
+        ))
     }
 
     /// `words` over `commit` of `repo`, held by `clone`, as the caller asks for it.
@@ -826,24 +824,22 @@ impl PushRun<'_, '_, '_> {
         )
     }
 
-    /// Pushes the commit, by the way that every push goes. No session runs that git, so the owner's stop is asked here, of
-    /// the member whose push it is.
+    /// Pushes the commit from its clone, judged as each push of a member is. No session runs it, so the owner's stop is asked
+    /// of the member whose push it is.
     fn sent(&self) -> Result<(), Refusal> {
-        let words = self.what.command.iter().skip(1);
-        let call = GitCall::of(words.map(OsString::from));
-        let (company, owner) = (self.queue.company, self.what.owner.as_str());
-        let held = Held::by_the_stop(company, (&call, &self.what.clone), Some(owner))?;
-        if let Some(refusal) = held {
+        let (company, clone) = (self.queue.company, &self.what.clone);
+        let place = [OsString::from("-C"), clone.into()];
+        let words = self.what.command.iter().skip(1).map(OsString::from);
+        let call = GitCall::of(place.into_iter().chain(words));
+        let git = RealGit::of(company, clone)?
+            .ok_or_else(|| Refusal::new("no git on PATH besides its shim"))?;
+        let git = git.shim();
+        let call = git.judged(call)?;
+        let owner = Some(self.what.owner.as_str());
+        if let Some(refusal) = Held::by_the_stop(company, (&call, clone), owner)? {
             return Err(refusal);
         }
-        let program = env::current_exe()
-            .map_err(|error| Refusal::new(format!("this program's file: {error}")))?;
-        let program = program.to_string_lossy().into_owned();
-        let own = ["git".to_owned(), "--".to_owned()];
-        let words = self.what.command.iter().skip(1).cloned();
-        let argv: Vec<String> = [program].into_iter().chain(own).chain(words).collect();
-        let command = Command::new(argv, PUSH).cwd(&self.what.clone);
-        let done = System::default().run(&command)?;
+        let done = git.run(PUSH, &call)?;
         match done.succeeded() {
             true => Ok(()),
             false => Err(Refusal::new(format!(

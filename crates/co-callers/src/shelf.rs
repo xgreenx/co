@@ -81,6 +81,7 @@ use std::{
         Read as _,
         Write as _,
     },
+    ops::Not,
     path::{
         Path,
         PathBuf,
@@ -188,6 +189,15 @@ impl NoIndex {
     }
 }
 
+/// Which lints did not see a file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Unseen {
+    /// Those that need types: a compiler's parser alone read it.
+    ByTypes,
+    /// All that a compiler reads files for.
+    ByAll,
+}
+
 /// What a commit gave.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -205,6 +215,9 @@ pub enum Reading {
         /// What is missing from it, a sentence each, where it is made again.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         lacks: Vec<String>,
+        /// Whether it names nothing that anybody calls, since the code was not read.
+        #[serde(default, skip_serializing_if = "Not::not")]
+        bare: bool,
     },
     /// None.
     None(NoIndex),
@@ -260,6 +273,11 @@ impl Note {
         matches!(&self.reading, Reading::Index { unread, .. } if !unread.is_empty())
     }
 
+    /// Whether an index stands behind it that names what somebody may call.
+    fn names_callers(&self) -> bool {
+        matches!(self.reading, Reading::Index { bare: false, .. })
+    }
+
     /// Whether an index stands behind it.
     pub fn has_index(&self) -> bool {
         matches!(self.reading, Reading::Index { .. })
@@ -300,7 +318,7 @@ pub enum Brought {
         /// What they find.
         finds: Vec<Find>,
         /// The changed files that the compiler did not read, before the change or after it.
-        unread: Vec<String>,
+        unread: BTreeMap<String, Unseen>,
         /// What the change itself keeps the compiler from reading, with why.
         fault: Option<String>,
     },
@@ -604,6 +622,7 @@ impl Shelf {
             again,
             absent: index.absent.clone(),
             lacks: index.lacks_now(),
+            bare: index.items.is_empty() && !index.unread.is_empty(),
         };
         self.folder.make_own().map_err(failed(&self.folder))?;
         if let Some(tests) = &index.tests {
@@ -1058,12 +1077,15 @@ impl Shelf {
         }
         let new = asked.unread_by(&base, touched, runner)?;
         // What was not read before the change may have stood there.
-        finds.retain(|find| !new.contains(&find.file));
+        finds.retain(|find| new.get(&find.file) != Some(&Unseen::ByAll));
         let mut unread = asked.unread_by(&head, touched, runner)?;
-        unread.extend(new);
+        for (file, by) in new {
+            let known = unread.entry(file).or_insert(by);
+            *known = by.max(*known);
+        }
         Ok(Brought::Looked {
             finds,
-            unread: unread.into_iter().collect(),
+            unread,
             fault: self.fault(&asked.head, Some(&asked.base))?,
         })
     }
@@ -1191,6 +1213,27 @@ impl Shelf {
         commit: &Sha,
         runner: &dyn CommandRunner,
     ) -> Result<Option<Sha>, ShelfError> {
+        self.last(clone, commit, Note::has_index, runner)
+    }
+
+    /// The nearest one whose index names callers.
+    pub fn last_with_callers(
+        &self,
+        clone: &Path,
+        commit: &Sha,
+        runner: &dyn CommandRunner,
+    ) -> Result<Option<Sha>, ShelfError> {
+        self.last(clone, commit, Note::names_callers, runner)
+    }
+
+    /// The nearest one whose note `is_wanted`.
+    fn last(
+        &self,
+        clone: &Path,
+        commit: &Sha,
+        is_wanted: impl Fn(&Note) -> bool,
+        runner: &dyn CommandRunner,
+    ) -> Result<Option<Sha>, ShelfError> {
         let kept = self.kept(&self.ending())?;
         if kept.is_empty() {
             return Ok(None);
@@ -1202,7 +1245,9 @@ impl Shelf {
         };
         for commit in asked.before(runner)? {
             // Those that gave none are few.
-            if kept.contains_key(&commit) && self.holds(&commit)? {
+            if kept.contains_key(&commit)
+                && self.note(&commit)?.as_ref().is_some_and(&is_wanted)
+            {
                 return Ok(Some(commit));
             }
         }
@@ -1215,7 +1260,7 @@ impl Shelf {
         asked: &Asked<'_>,
         runner: &dyn CommandRunner,
     ) -> Result<Option<Index>, ShelfError> {
-        let last = self.last_indexed(asked.clone, &asked.base, runner)?;
+        let last = self.last_with_callers(asked.clone, &asked.base, runner)?;
         Ok(last.map(|last| self.read(&last)).transpose()?.flatten())
     }
 
@@ -1563,13 +1608,13 @@ impl Asked<'_> {
 /// What a change does to files that an index should tell of.
 trait Unread {
     /// The files of `touched` that stand in the commit of `index`, one of its two, and that their compiler did not read
-    /// there.
+    /// there, each with the lints that miss it.
     fn unread_by(
         &self,
         index: &Index,
         touched: &BTreeSet<&str>,
         runner: &dyn CommandRunner,
-    ) -> Result<BTreeSet<String>, ShelfError>;
+    ) -> Result<BTreeMap<String, Unseen>, ShelfError>;
 }
 
 impl Unread for Asked<'_> {
@@ -1578,7 +1623,7 @@ impl Unread for Asked<'_> {
         index: &Index,
         touched: &BTreeSet<&str>,
         runner: &dyn CommandRunner,
-    ) -> Result<BTreeSet<String>, ShelfError> {
+    ) -> Result<BTreeMap<String, Unseen>, ShelfError> {
         let is_read = |file: &str| {
             index
                 .files
@@ -1598,7 +1643,7 @@ impl Unread for Asked<'_> {
             })
             .collect();
         if missed.is_empty() {
-            return Ok(BTreeSet::new());
+            return Ok(BTreeMap::new());
         }
         let commit = index.commit().as_str();
         let words = [
@@ -1618,7 +1663,13 @@ impl Unread for Asked<'_> {
             )?
             .checked()?;
         let there = String::from_utf8_lossy(&there.stdout);
-        Ok(there.split_terminator('\0').map(str::to_owned).collect())
+        let lints = index.lints.as_ref();
+        let by = |file: &str| match lints.is_some_and(|lints| lints.has_parsed(file)) {
+            true => Unseen::ByTypes,
+            false => Unseen::ByAll,
+        };
+        let there = there.split_terminator('\0');
+        Ok(there.map(|file| (file.to_owned(), by(file))).collect())
     }
 }
 

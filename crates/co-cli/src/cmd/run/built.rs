@@ -17,7 +17,10 @@ use co_run::{
     Target,
     What,
 };
-use co_watch::lints::Linter;
+use co_watch::lints::{
+    HeadBuild,
+    Linter,
+};
 
 use crate::{
     Company,
@@ -95,7 +98,7 @@ impl<'c, 'e> Built<'c, 'e> {
         let compare = Compare::listed(&self.here.clone, ends, &System::default())?;
         let reader = FreeFunctionsArgs::reader()
             .map_err(|error| Refusal::new(format!("this program's file: {error}")))?;
-        let by = (&rules, &reader, &self.shelf);
+        let by = (&rules, &reader, (&self.shelf, &HeadBuild::Soon));
         let linted = Linter::of_ours(by, &self.asked(&self.base), &compare)
             .map_err(Refusal::of)?;
         let asked = [linted.asked(&rules), linted.unread()];

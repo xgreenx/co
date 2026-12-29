@@ -97,7 +97,47 @@ contract Near {
         }
     }
 
+    function wide(uint256 at, uint256 value) external {
+        uint256 one = kept[at];
+        unchecked {
+            one = one * 31 + 7;
+        }
+        kept[at] = one + kept[at + 1];
+        count += value * 3;
+    }
+
+    function narrow(uint128 at, uint256 value) external {
+        uint256 one = kept[at];
+        unchecked {
+            one = one * 31 + 7;
+        }
+        kept[at] = one + kept[at + 1];
+        count += value * 3;
+    }
+
+    /// One counts on with its own variable, and the other with that around it.
+    function countsOn(uint256[] calldata list) external pure returns (uint256 all) {
+        uint256 last = 1;
+        for (uint256 i; i < list.length; ++i) {
+            all = all * 31 + list[i] * last;
+            last = list[i] + i;
+        }
+    }
+
+    function countsBack(uint256[] calldata list) external pure returns (uint256 all) {
+        uint256 last = 1;
+        for (uint256 i; i < list.length; ++i) {
+            all = all * 31 + list[i] * i;
+            last = list[i] + last;
+        }
+    }
+
     function _halves(uint256 of_) private pure returns (uint256, uint256) {
         return (of_ >> 128, uint128(of_));
     }
+}
+
+/// `Loops.sol` has its value too.
+contract Seeds {
+    uint256 public constant SEED = 0x5eed5eed;
 }

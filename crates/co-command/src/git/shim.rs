@@ -235,6 +235,20 @@ impl GitShim<'_> {
         GitShimError::Start(git.exec())
     }
 
+    /// What git ends with for `call`, which it runs beside this process for `time` at most.
+    pub fn run(&self, time: Duration, call: &GitCall) -> Result<Done, GitShimError> {
+        let words: Vec<&str> = call
+            .words()
+            .skip(call.own().len())
+            .map(|word| {
+                word.to_str().ok_or_else(|| {
+                    GitShimError::NoText(word.to_string_lossy().into_owned())
+                })
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(System::default().run(&self.within(time, call, &words)?)?)
+    }
+
     /// The folder of the hook that searches the pushes of the clone `call` runs in; none where nothing searches them. The
     /// clone's files and the settings of a session say it, or else the call and its variables, which never hide what
     /// those say.

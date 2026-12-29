@@ -100,7 +100,7 @@ fn a_carry_github_does_not_tell_leaves_the_verdict() {
     assert_eq!(recorded(&out, "approve").as_deref(), Some(""), "{out}");
     let out = desk.judge("peer", &["changes", "--note", "a name"]);
     let untold = "local_developer (dry-developer) was not told of your changes: write to it with `co msg send \
-                  local_developer --body-file -`\n";
+                  local_developer --ask --body-file -`\n";
     let told = recorded(&out, "changes").unwrap_or_default();
     assert!(told.starts_with(untold), "{out}");
     let task = desk
@@ -130,7 +130,7 @@ fn a_late_verdict_on_a_merged_pr_wakes_no_one() {
         .expect("settled");
     let typed = desk.case.saved(
         "findings.json",
-        r#"{"decision": "approve", "read": "whole", "findings": [], "components": [{"name": "callers", "held": true, "why": "none changed"}]}"#,
+        r#"{"decision": "approve", "read": "whole", "findings": [], "components": [{"name": "callers", "held": true, "why": "none changed", "shown": ["build/approvals.toml:1"]}]}"#,
     );
     let out = desk
         .verdict("peer", &[URL, "--sha", HEAD, "--findings", &typed])
@@ -186,7 +186,7 @@ fn a_verdict_on_an_old_head_prints_what_changed_since() {
     let next = commit("two");
     let pr = desk.github.prs.get_mut(URL).expect("the PR");
     (pr.head_sha, pr.base_sha) = (commit_id(&next), Some(commit_id(&base)));
-    let whole = r#"{"decision": "approve", "read": "whole", "findings": [], "components": [{"name": "callers", "held": true, "why": "none changed"}]}"#;
+    let whole = r#"{"decision": "approve", "read": "whole", "findings": [], "components": [{"name": "callers", "held": true, "why": "none changed", "shown": ["build/approvals.toml:1"]}]}"#;
     let (typed, at) = (
         desk.case.saved("findings.json", whole),
         clone.display().to_string(),
@@ -246,7 +246,7 @@ fn a_generated_file_counts_in_no_read_since_the_last_verdict() {
     let at = clone.display().to_string();
     let typed = |scope: &str| {
         let findings = format!(
-            r#"{{"decision": "approve", "read": "{scope}", "findings": [], "components": [{{"name": "callers", "held": true, "why": "none changed"}}]}}"#
+            r#"{{"decision": "approve", "read": "{scope}", "findings": [], "components": [{{"name": "callers", "held": true, "why": "none changed", "shown": ["build/approvals.toml:1"]}}]}}"#
         );
         desk.case.saved(&format!("{scope}.json"), &findings)
     };
@@ -326,42 +326,41 @@ fn a_verdict_prints_its_checks_its_thread_and_whom_it_wakes() {
     assert!(!out.contains("Your reviews missed"), "{out}");
 }
 
-/// A typed approve over a finding the team lead leaves open asks the daemon for the message it names, and prints what
+/// A typed approve over a finding that the team lead calls no fault asks the daemon for the message it names, and prints what
 /// that says. Breaks: take the id without asking, and the review is refused as naming a message nobody read; print
 /// nothing of it, and a wrong number passes unseen.
 #[test]
-fn an_approve_over_a_decided_finding_reads_the_lead_s_message() {
+fn an_approve_over_a_finding_called_wrong_reads_the_lead_s_message() {
     let desk = Desk::new();
-    let part =
-        r#""components": [{"name": "callers", "held": true, "why": "none changed"}]"#;
+    let part = r#""components": [{"name": "callers", "held": true, "why": "none changed", "shown": ["build/approvals.toml:1"]}]"#;
     let review = |file: &str, rest: &str| {
         let typed = desk
             .case
             .saved(file, &format!(r#"{{"read": "whole", {part}, {rest}}}"#));
         desk.verdict("peer", &[URL, "--sha", HEAD, "--findings", &typed])
     };
-    let found = r#""decision": "changes", "findings": [{"where": "build/approvals.toml:1", "text": "t", "trigger": "realistic", "fix": "small", "rule": "none"}]"#;
+    let found = r#""decision": "changes", "findings": [{"where": "build/approvals.toml:1", "text": "t", "severity": "medium", "trigger": "realistic", "fix": "small", "rule": "none"}]"#;
     review("changes.json", found).expect("recorded");
     let left = |id: &str| {
         format!(
-            r#""decision": "approve", "findings": [], "prior": [{{"finding": 1, "fixed": false, "decided": "{id}"}}]"#
+            r#""decision": "approve", "findings": [], "prior": [{{"finding": 1, "fixed": false, "wrong": "{id}"}}]"#
         )
     };
     let refusal = review("unread.json", &left("the lead"))
         .expect_err("no id")
         .to_string();
-    assert!(refusal.starts_with("--findings: decided: "), "{refusal}");
+    assert!(refusal.starts_with("--findings: wrong: "), "{refusal}");
     let out = review("approve.json", &left("M-0007")).expect("recorded");
     assert!(
         out.contains(
-            "\nleft open by M-0007, sent 2026-12-17T16:26:38+00:00: \"Finding 1 stays open.\"\n  Warning: it is older \
+            "\ncalled no fault by M-0007, sent 2026-12-17T16:26:38+00:00: \"Finding 1 stays open.\"\n  Warning: it is older \
              than the finding, made at "
         ),
         "{out}"
     );
     let thread = fs::read_to_string(desk.thread()).expect("the thread");
     assert!(
-        thread.contains("- 1: not fixed, the team lead leaves it open in M-0007"),
+        thread.contains("- 1: no fault, the team lead says in M-0007"),
         "{thread}"
     );
 }

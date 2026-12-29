@@ -136,6 +136,7 @@ use co_github::{
     Known,
     Mirrors,
     Part,
+    TellsChecks,
     TellsCompares,
     Work,
 };
@@ -200,7 +201,10 @@ use co_watch::{
         Keeping,
     },
     duty::Running,
-    headchecks::HeadChecks,
+    headchecks::{
+        HeadChecks,
+        LiveChecks,
+    },
     hook::{
         GitHubPorts,
         Ledgers,
@@ -671,6 +675,8 @@ pub struct Daemon {
     carry: Arc<KeptCarry>,
     /// What tells how far the rows are, for each of its parts that asks who is at work; empty until the daemon reads them.
     stages: LiveStages,
+    /// How the checks of each head stand, for each client of GitHub that it opens; empty until it keeps them.
+    live_checks: LiveChecks,
     /// What the lints said of each open request.
     head_looks: HeadLooks,
     /// Where it binds its socket.
@@ -831,6 +837,7 @@ impl Daemon {
             asked,
             carry: Arc::new(carry),
             stages: LiveStages::default(),
+            live_checks: LiveChecks::default(),
             head_looks: HeadLooks::default(),
             home,
             socket,
@@ -1347,6 +1354,7 @@ impl Daemon {
             github: self
                 .serves
                 .github(&self.main, self.github_parts())
+                .checked_by(self.checks_kept())
                 .with_reserve(),
             compares: Arc::clone(&self.linter.copies) as Arc<dyn TellsCompares>,
             build: Build::at(self.main.join(BUILD)),
@@ -1363,9 +1371,23 @@ impl Daemon {
         }
     }
 
-    /// GitHub, as what it serves may reach it.
+    /// GitHub, as what it serves may reach it; how the checks of a head stand is asked of those that it keeps.
     pub fn github(&self) -> Arc<Gh> {
-        Arc::new(self.serves.github(&self.main, self.github_parts()))
+        let github = self.serves.github(&self.main, self.github_parts());
+        Arc::new(github.checked_by(self.checks_kept()))
+    }
+
+    /// How the checks of each head stand, kept over `room` for every client of GitHub from now on.
+    fn keep_checks(&self, room: &Arc<Room>) -> Arc<HeadChecks<Gh>> {
+        let github = self.serves.github(&self.main, self.github_parts());
+        let checks = HeadChecks::of(Arc::new(github), Arc::clone(room));
+        let checks = Arc::new(checks.told_by(self.parts.hooks()));
+        self.live_checks.follow(Arc::clone(&checks));
+        checks
+    }
+
+    fn checks_kept(&self) -> Arc<dyn TellsChecks> {
+        Arc::new(self.live_checks.clone())
     }
 
     /// The tasks branch's commit the store's work tree is at. A store that is not the top of its own work tree, such

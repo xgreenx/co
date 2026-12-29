@@ -6,6 +6,7 @@
 use std::collections::BTreeSet;
 
 use co_core::{
+    Became,
     Body,
     ChangeId,
     Decision,
@@ -13,6 +14,7 @@ use co_core::{
     EventError,
     Fix,
     Scope,
+    Severity,
     ShapeAsked,
     Tags,
     Trigger,
@@ -85,7 +87,7 @@ fn a_shape_s_answer_proposes_what_its_last_line_names() {
 fn each_kind_comes_back_as_written() {
     let text = include_str!("../fixtures/event/every-kind.jsonl");
     let lines = json_lines(text);
-    assert_eq!(lines.len(), 85);
+    assert_eq!(lines.len(), 86);
     for line in lines {
         let event = Event::from_json(line)
             .expect("reads")
@@ -313,6 +315,7 @@ fn a_typed_verdict_reads_its_findings_and_what_it_read() {
         [
             Tags {
                 place: "src/a.rs:12".into(),
+                severity: None,
                 trigger: Trigger::Realistic,
                 fix: Fix::Small,
                 rule: "D-122".into(),
@@ -320,6 +323,7 @@ fn a_typed_verdict_reads_its_findings_and_what_it_read() {
             },
             Tags {
                 place: "src/b.rs:3".into(),
+                severity: None,
                 trigger: Trigger::Crafted,
                 fix: Fix::Costly,
                 rule: "none".into(),
@@ -350,36 +354,58 @@ fn a_typed_verdict_writes_its_findings_and_reads_back_equal() {
     assert_eq!(event.to_json().expect("writes"), line);
 }
 
-/// A finding is dropped only when only a crafted setup reaches it and its fix is costly.
+/// `fixtures/event/judged.jsonl`: a verdict that names a finding of each severity and says what ended each of four earlier
+/// ones.
+///
+/// Break: rename a severity or an end, and the lines of the store read no more.
 #[test]
-fn only_a_crafted_finding_with_a_costly_fix_is_dropped() {
-    let kept = |trigger, fix| {
-        Tags {
-            place: String::new(),
-            trigger,
-            fix,
-            rule: String::new(),
-            text: String::new(),
-        }
-        .kept()
-    };
+fn a_verdict_says_how_severe_its_findings_are_and_what_ended_earlier_ones() {
+    let line = json_lines(include_str!("../fixtures/event/judged.jsonl"))[0];
+    let given = verdict(line);
+    let severities: Vec<Option<Severity>> =
+        given.findings.iter().map(|one| one.severity).collect();
     assert_eq!(
-        [
-            kept(Trigger::Realistic, Fix::Small),
-            kept(Trigger::Realistic, Fix::Costly),
-            kept(Trigger::Crafted, Fix::Small),
-            kept(Trigger::Crafted, Fix::Costly),
-        ],
-        [true, true, true, false]
+        severities,
+        [Severity::High, Severity::Medium, Severity::Low].map(Some)
     );
+    let became: Vec<Became> = given.judged.iter().map(|one| one.became.clone()).collect();
+    assert_eq!(
+        became,
+        [
+            Became::Fixed,
+            Became::Withdrawn("I misread the line.".to_owned()),
+            Became::Wrong("M-0007".to_owned()),
+            Became::Decided("P-0001".parse().expect("an id")),
+        ]
+    );
+    let event = Event::from_json(line)
+        .expect("reads")
+        .expect("a known kind");
+    assert_eq!(event.to_json().expect("writes"), line);
+}
+
+/// Break: print a tag in another word than the findings file writes it.
+#[test]
+fn each_tag_of_a_finding_prints_as_the_file_writes_it() {
     assert_eq!(
         [
             Trigger::Realistic.to_string(),
             Trigger::Crafted.to_string(),
             Fix::Small.to_string(),
-            Fix::Costly.to_string()
+            Fix::Costly.to_string(),
+            Severity::High.to_string(),
+            Severity::Medium.to_string(),
+            Severity::Low.to_string(),
         ],
-        ["realistic", "crafted", "small", "costly"]
+        [
+            "realistic",
+            "crafted",
+            "small",
+            "costly",
+            "high",
+            "medium",
+            "low"
+        ]
     );
 }
 

@@ -8,6 +8,7 @@ use std::{
 
 use clap::Subcommand;
 use co_core::{
+    DecisionId,
     PullRequestRef,
     Refusal,
     company::REPOSITORY,
@@ -174,6 +175,9 @@ impl SelfMergeCommand {
             match hand {
                 Hand::Ready(why) => hands.ready.push((line, why.join("; "))),
                 Hand::Read(why) => hands.read.push((line, why.join("; "))),
+                Hand::Decided(id, why) => {
+                    hands.decided.push((line, why.join("; "), id));
+                }
                 Hand::Missing(why) => hands.missing.push((line, why)),
             }
         }
@@ -240,13 +244,19 @@ pub struct Hands {
     pub ready: Vec<(MergeLine, String)>,
     /// The lines only a person's merge is missing for once they read what stops it, each with why.
     pub read: Vec<(MergeLine, String)>,
+    /// The lines only a manager's merge by a decision of the owner is missing for, each with why and the decision.
+    pub decided: Vec<(MergeLine, String, DecisionId)>,
     /// The lines something else is missing for first, each with what.
     pub missing: Vec<(MergeLine, String)>,
 }
 
 impl fmt::Display for Hands {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.ready.is_empty() && self.read.is_empty() && self.missing.is_empty() {
+        if self.ready.is_empty()
+            && self.read.is_empty()
+            && self.decided.is_empty()
+            && self.missing.is_empty()
+        {
             return writeln!(f, "no merge line waits for a person");
         }
         let each = |f: &mut fmt::Formatter<'_>, lines: &[(MergeLine, String)]| {
@@ -274,6 +284,16 @@ impl fmt::Display for Hands {
             self.read
                 .iter()
                 .try_for_each(|(line, _)| writeln!(f, "co pr merge --re {}", line.id))?;
+        }
+        if !self.decided.is_empty() {
+            writeln!(
+                f,
+                "Only a manager's merge by the owner's decision is missing:"
+            )?;
+            for (line, why, id) in &self.decided {
+                writeln!(f, "- {} at {}, by {}: {why}", line.pr, line.sha, line.id)?;
+                writeln!(f, "co pr merge --re {} --decision {id}", line.id)?;
+            }
         }
         if !self.missing.is_empty() {
             writeln!(f, "Something else is missing first:")?;

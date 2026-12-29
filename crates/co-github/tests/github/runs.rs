@@ -495,6 +495,21 @@ mod jobs {
         );
     }
 
+    /// Break: take an account that GitHub does not know for one without a repository.
+    #[test]
+    fn an_account_lists_its_repositories_and_one_that_is_not_there_none() {
+        let answer = r#"{"data":{"repositoryOwner":{"repositories":{"nodes":[{"nameWithOwner":"Acme/Site"},{"nameWithOwner":"acme/garden"}]}}}}"#;
+        let gone = r#"{"data":{"repositoryOwner":null}}"#;
+        let script = ScriptedGh::new(&[Answer::ok(answer), Answer::ok(gone)]);
+        let repos = script.gh().repositories("acme").expect("the repositories");
+        assert_eq!(repos, [repo("acme/site"), repo("acme/garden")]);
+        let refused = script.gh().repositories("nobody").expect_err("no account");
+        assert!(
+            refused.to_string().contains("the repositories of nobody"),
+            "{refused}"
+        );
+    }
+
     /// The answer has the shape of one that GitHub gave, with other names. Break: take a fork's for the repository's own, a
     /// draft for a ready one, or the added lines for all.
     #[test]
@@ -568,4 +583,19 @@ mod numbers {
         let read = runs(listed("5", "2")).expect("the runs");
         assert_eq!((read[0].id, read[0].attempt), (5, 2));
     }
+}
+
+/// GitHub's ci.yml runs with status=in_progress and per_page=1, keeping only the fields read by Gh.
+#[test]
+fn a_live_run_has_no_conclusion() {
+    let script = ScriptedGh::new(&[Answer::ok(include_str!("in_progress.json"))]);
+    let runs = script
+        .gh()
+        .runs(&repo("xgreenx/co"), "ci.yml", "pull_request", None)
+        .expect("the workflow runs");
+    let [run] = runs.as_slice() else {
+        panic!("expected the one recorded run");
+    };
+    assert_eq!(run.id, 52_397_343_991);
+    assert_eq!(run.conclusion, None);
 }

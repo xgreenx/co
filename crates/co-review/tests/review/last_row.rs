@@ -136,7 +136,7 @@ fn a_row_that_waits_for_an_open_row_is_named_and_not_counted() -> Outcome {
     let desk = desk()?;
     desk.plan(&[
         ("A", "dev-row", "any", "open"),
-        ("B", "dev-row", "after A", "open"),
+        ("B", "dev-row", "A", "open"),
     ])?;
     desk.linked(ONE)?;
     let last = desk.heard(&[])?.ok_or("nobody heard")?.to_string();
@@ -225,24 +225,23 @@ fn a_pull_request_takes_a_row_off_in_its_own_task_alone() -> Outcome {
     Ok(())
 }
 
-/// Break: read the wait from the `after` cell alone, and a parked row is one to start; read every note
-/// after `open` as a wait, and a row in review is held.
+/// Break: read the wait from the `after` cell alone, and a held row is one to start; or take a state of no
+/// known form for open.
 #[test]
 fn a_row_whose_state_says_it_waits_is_none_to_start() -> Outcome {
     let desk = desk()?;
-    let review = format!("open ({ONE}: in review)");
     desk.plan(&[
-        ("A", "dev-row", "any", &review),
-        ("B", "dev-row", "any", "parked (P-1)"),
-        ("C", "dev-row", "any", "open (a yes)"),
-        ("F", "free (developer)", "any", "held"),
+        ("A", "dev-row", "any", "open"),
+        ("B", "dev-row", "any", "held (P-1)"),
+        ("C", "dev-row", "any", "waiting"),
+        ("F", "free (developer)", "any", "held (P-2)"),
     ])?;
     assert_eq!(desk.heard(&[])?, None, "A has no pull request yet");
     desk.linked(ONE)?;
     let last = desk.heard(&[])?.ok_or("nobody heard")?.to_string();
     assert_eq!(
         last,
-        "dev-row owns 3 open rows and has 1 open pull request; `B` is parked (P-1); `C` is open (a yes). Free rows \
+        "dev-row owns 3 open rows and has 1 open pull request; `B` is held (P-1); `C` is waiting. Free rows \
          that fit: none."
     );
     Ok(())
@@ -311,7 +310,7 @@ fn a_free_row_that_waits_is_not_named() -> Outcome {
     let desk = desk()?;
     desk.plan(&[
         ("A", "dev-row", "any", "open"),
-        ("F", "free (developer)", "after A", "open"),
+        ("F", "free (developer)", "A", "open"),
     ])?;
     desk.linked(ONE)?;
     let last = desk.heard(&[])?.ok_or("nobody heard")?;

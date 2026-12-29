@@ -21,6 +21,8 @@ pub struct Edited<'c> {
     pub before: Option<&'c str>,
     /// Its text after; none for a deleted one.
     pub after: Option<&'c str>,
+    /// Its text at the head of each other change that this one stands on: what those add is none of this one's.
+    pub below: &'c [String],
 }
 
 /// What a change adds.

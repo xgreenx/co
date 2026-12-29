@@ -36,6 +36,7 @@ use serde::{
 
 use crate::github::{
     Result,
+    company_approval::CompanyApproval,
     copied::DIFF,
     error::GitHubError,
     graphql::Author,
@@ -54,8 +55,8 @@ use crate::github::{
     },
 };
 
-/// Agents posted under the owner's login until the App took every GitHub write; from then an unsigned note from
-/// that login is the owner's own. None without an App: every such note is the owner's.
+/// Agents posted under the owner's login until the App took every GitHub write; from then a note from that login
+/// is the owner's own, the company's approval apart. None without an App: every unsigned note is the owner's.
 #[expect(
     clippy::expect_used,
     reason = "the build refuses settings with a time in another form"
@@ -230,8 +231,10 @@ pub struct MergeState {
     pub state: PrState,
     /// Where its base is another open PR's head branch, that PR's link: merged now, it would land there.
     pub stacked_on: Option<PullRequestRef>,
-    /// Whether its base is the repo's default branch.
-    pub into_default: bool,
+    /// The branch it merges into.
+    pub base: String,
+    /// The repo's default branch.
+    pub default_branch: String,
     /// The merge methods its repo allows.
     pub methods: MergeMethods,
     /// Whether somebody set GitHub to merge it by itself, once nothing its base's rules ask is missing.
@@ -246,6 +249,11 @@ pub struct MergeState {
 }
 
 impl MergeState {
+    /// Whether its base is the repo's default branch.
+    pub fn into_default(&self) -> bool {
+        self.base == self.default_branch
+    }
+
     /// Whether somebody asks for changes: one of the repository's people, or a reviewer its rules count.
     pub fn asks_changes(&self) -> bool {
         !self.vetoers.is_empty()
@@ -472,11 +480,6 @@ pub enum PinState {
     Unknown,
 }
 
-/// How the text of an approval by the company begins, ahead of the commit.
-const BY_COMPANY: &str = "Approved at ";
-/// How it ends.
-const COMPANY_SIGNS: &str = " by the company agent.";
-
 /// One GitHub review of a PR.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GitHubReview {
@@ -513,22 +516,16 @@ impl GitHubReview {
             && self.commit.as_ref() == Some(head)
     }
 
-    /// The text of an approval that the company gives at `head` from the owner's account.
-    pub(crate) fn text_by_company(head: &Sha) -> String {
-        format!("{BY_COMPANY}{head}{COMPANY_SIGNS}")
+    /// It as an approval that the company gave from the owner's account, dismissed or not; none for any other review.
+    fn company_approval(&self) -> Option<CompanyApproval> {
+        CompanyApproval::of(&Login::from(self.author.as_str()), &self.body)
     }
 
     /// The commit that the company approved with it from the owner's account; none for any other review, and none once
     /// it is dismissed. An approval that the owner pressed has no text.
     pub(crate) fn by_company(&self) -> Option<Sha> {
-        if self.author != OWNER_LOGIN || self.state != ReviewState::Approved {
-            return None;
-        }
-        let named = self
-            .body
-            .strip_prefix(BY_COMPANY)?
-            .strip_suffix(COMPANY_SIGNS)?;
-        named.parse().ok()
+        let approval = self.company_approval()?;
+        (self.state == ReviewState::Approved).then_some(approval.0)
     }
 
     /// Whether it is an approval of the App's that stands, of whatever commit.
@@ -541,10 +538,9 @@ impl GitHubReview {
         self.author == BOT_LOGIN && self.commit.as_ref() == Some(head)
     }
 
-    /// A review the App posted, or one an agent posted under the owner's login, signed in its first line.
+    /// A review the App posted, or an approval that the company gave from the owner's account.
     pub fn from_agent(&self) -> bool {
-        self.author == BOT_LOGIN
-            || (self.author == OWNER_LOGIN && FirstLine::of(&self.body).signed_by_agent())
+        self.author == BOT_LOGIN || self.company_approval().is_some()
     }
 
     /// Whether one of the repo's own people wrote it, and no bot.
@@ -552,12 +548,15 @@ impl GitHubReview {
         !self.bot && self.association.inside()
     }
 
-    /// GitHub's changes-requested state, or a first line that starts "Changes requested", whoever wrote it, until
-    /// the review is dismissed.
+    /// GitHub's changes-requested state, or a comment whose first line starts "Changes requested", whoever wrote it.
     pub(crate) fn vetoes(&self) -> bool {
-        self.state != ReviewState::Dismissed
-            && (self.state == ReviewState::ChangesRequested
-                || FirstLine::of(&self.body).requests_changes())
+        match self.state {
+            ReviewState::ChangesRequested => true,
+            ReviewState::Commented => FirstLine::of(&self.body).requests_changes(),
+            ReviewState::Approved | ReviewState::Dismissed | ReviewState::Pending => {
+                false
+            }
+        }
     }
 
     /// Whether it states or withdraws its author's opinion: an approval, a veto or a dismissal. A thread reply is an
@@ -643,7 +642,7 @@ pub struct Activity {
 impl Activity {
     /// Whether the company opened it.
     pub fn ours(&self) -> bool {
-        self.opener.opened_by_us()
+        self.opener.looked_after()
     }
 
     /// When we last pushed or replied; none where we did neither.
@@ -762,6 +761,8 @@ pub struct Ci {
     /// The name of each check that has not ended, and what is still to list its own: a workflow, as `workflow CI`, or the
     /// head's first one.
     pub running: Vec<String>,
+    /// Whether the head has no workflow yet and waits for its first one, which `running` names beside the checks.
+    pub awaits_first: bool,
     /// The name of each check that the company's settings require for the base branch, or where they name none, its rules at
     /// GitHub, whether the head runs it or not.
     pub required: Vec<String>,
@@ -869,7 +870,7 @@ impl fmt::Display for RequiredChecks {
 }
 
 impl Ci {
-    /// What a head without any workflow waits for while its checks are fresh.
+    /// How people read what a head without any workflow waits for while its checks are fresh.
     pub const FIRST_WORKFLOW: &'static str = "the first workflow";
     /// How long after its last check ended such a head may still get one.
     const FRESH: Duration = Duration::from_secs(60);
@@ -911,7 +912,7 @@ impl Ci {
 
     /// When this answer changes with no event at GitHub: the head's wait for its first workflow ends.
     pub fn settles(&self) -> Option<At> {
-        if !self.running.iter().any(|name| name == Self::FIRST_WORKFLOW) {
+        if !self.awaits_first {
             return None;
         }
         let ended = self.checks.iter().filter_map(|check| match check.stands {
@@ -1004,7 +1005,7 @@ impl Ci {
 
     /// Whether the company opened the PR.
     pub fn ours(&self) -> bool {
-        self.opener.opened_by_us()
+        self.opener.looked_after()
     }
 
     /// Passed or failed; None while checks run, when there are none, or before one that tests the change has started.
@@ -1081,7 +1082,7 @@ impl Head {
         let waits = self.state == PrState::Open
             && !self.draft
             && self.member
-            && !self.author.opened_by_us();
+            && !self.author.looked_after();
         self.asked.iter().find(|asked| waits && asked.of.is_owner())
     }
 
@@ -1199,9 +1200,9 @@ pub struct SearchHit {
 }
 
 impl SearchHit {
-    /// Whether one of the repository's own people, the App or the owner opened it.
+    /// Whether one of the repository's own people or the company opened it.
     pub fn opened_inside(&self) -> bool {
-        self.author_association.inside() || self.author.login.opened_by_us()
+        self.author_association.inside() || self.author.login.looked_after()
     }
 }
 
@@ -1290,9 +1291,9 @@ pub struct Headline {
 }
 
 impl Headline {
-    /// Whether one of the repository's own people, the App or the owner opened it.
+    /// Whether one of the repository's own people or the company opened it.
     pub fn opened_inside(&self) -> bool {
-        self.association.inside() || self.author.opened_by_us()
+        self.association.inside() || self.author.looked_after()
     }
 }
 

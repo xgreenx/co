@@ -216,7 +216,9 @@ impl Choice {
         let all = affected.known.len();
         let programs = affected.known.iter().map(|test| test.program.as_str());
         if let Some(lacking) = named.lacking(programs) {
-            return Err(Refusal::new(format!("the list has no test in `{lacking}`")));
+            return Err(Refusal::new(format!(
+                "the list has no test in `{lacking}`: it has none at this commit, or did not compile where the list was made"
+            )));
         }
         let since = match asks.trial {
             true => format!("the commit {}", commit.short_sha()),

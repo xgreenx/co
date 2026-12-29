@@ -103,7 +103,7 @@ impl<'t> Named<'t> {
                 (None, _) => return None,
             },
             "NewExpression" => {
-                Named::Built(node.all(Role::Other).find_map(|one| one.names)?)
+                Named::Built(node.all(Role::Type).find_map(|one| one.names)?)
             }
             "ModifierInvocation" if node.sort == "baseConstructorSpecifier" => {
                 Named::Built(node.all(Role::Other).find_map(|one| one.names)?)
@@ -212,37 +212,60 @@ impl<'c, 't> Reader<'c, 't> {
                 if matches!(mention.names, Named::Blind) {
                     calls.blind.insert((by, mention.at));
                 }
-                let follows = mention.names.follows_the_line();
-                let looks = match follows {
-                    true => runs_in.as_slice(),
-                    false => runs_in.get(..1).unwrap_or_default(),
-                };
-                for deployed in looks {
-                    let mut new = 0;
-                    let mut put = |id, how| {
-                        let known = calls.all.entry((id, by)).or_default();
-                        new += usize::from(known.insert((mention.at, how)));
-                    };
-                    for (id, how) in self.meant(*deployed, by, mention) {
-                        if self.code.is_own(id) {
-                            put(id, how);
-                            continue;
-                        }
-                        // What a library calls back is chosen by who inherits it.
-                        let through = match follows {
-                            true => slice::from_ref(deployed),
-                            false => runs_in.as_slice(),
-                        };
-                        for deployed in through {
-                            let reached = self.reaches(*deployed, id)?;
-                            reached.into_iter().for_each(|id| put(id, How::Picked));
-                        }
-                    }
-                    self.code.limits.hold(new)?;
-                }
+                self.follow(&mut calls, (by, mention), &runs_in)?;
             }
         }
         Ok(calls)
+    }
+
+    /// Adds to `calls` what `mention`, a part of `by`, names in the contracts `runs_in` that run it.
+    fn follow(
+        &self,
+        calls: &mut Calls,
+        (by, mention): (Id, &Mention<'_>),
+        runs_in: &[Option<usize>],
+    ) -> Result<(), NoPart> {
+        let follows = mention.names.follows_the_line();
+        let looks = match follows {
+            true => runs_in,
+            false => runs_in.get(..1).unwrap_or_default(),
+        };
+        for deployed in looks {
+            // What a library calls back is chosen by who inherits it.
+            let through = match follows {
+                true => slice::from_ref(deployed),
+                false => runs_in,
+            };
+            let mut new = 0;
+            for (id, how) in self.called(*deployed, (by, mention), through)? {
+                let known = calls.all.entry((id, by)).or_default();
+                new += usize::from(known.insert((mention.at, how)));
+            }
+            self.code.limits.hold(new)?;
+        }
+        Ok(())
+    }
+
+    /// Whom of the project `mention`, a part of `by`, calls where that runs in `deployed`; a library that it calls is followed
+    /// in each contract of `through`.
+    fn called(
+        &self,
+        deployed: Option<usize>,
+        (by, mention): (Id, &Mention<'_>),
+        through: &[Option<usize>],
+    ) -> Result<BTreeSet<(Id, How)>, NoPart> {
+        let mut called = BTreeSet::new();
+        for (id, how) in self.meant(deployed, by, mention) {
+            if self.code.is_own(id) {
+                called.insert((id, how));
+                continue;
+            }
+            for deployed in through {
+                let reached = self.reaches(*deployed, id)?;
+                called.extend(reached.into_iter().map(|id| (id, How::Picked)));
+            }
+        }
+        Ok(called)
     }
 
     /// What of the project a library's function `id` reaches in the contract `deployed`, its own calls followed.
@@ -260,13 +283,12 @@ impl<'c, 't> Reader<'c, 't> {
         while let Some(by) = open.pop() {
             for mention in self.mentions.get(&by).into_iter().flatten() {
                 self.code.limits.hold(0)?;
-                for (id, _) in self.meant(deployed, by, mention) {
-                    if self.code.is_own(id) {
-                        found.insert(id);
-                    } else if seen.insert(id) {
-                        open.push(id);
-                    }
-                }
+                let meant = self.meant(deployed, by, mention).into_iter();
+                let (own, others): (Vec<Id>, Vec<Id>) = meant
+                    .map(|(id, _)| id)
+                    .partition(|id| self.code.is_own(*id));
+                found.extend(own);
+                open.extend(others.into_iter().filter(|id| seen.insert(*id)));
             }
         }
         self.code.limits.hold(found.len() + 1)?;

@@ -41,6 +41,10 @@ use crate::{
     },
 };
 
+/// What the last step of a row is, for whoever writes its steps.
+pub const ONE_LOOK: &str = "The step `live:` is one look. What takes time is measured on a copy, in a step before the merge; what only \
+                            time shows is a reminder, which holds no row: `co remind add <YYYY-MM-DD> \"<what to see>\" --row <task>/<row>`.";
+
 /// A row whose steps hold more than one merge to come, so more than one request.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Apart {
@@ -175,8 +179,7 @@ impl Company<'_> {
         Ok(steps.of_row(&row.row).cloned().unwrap_or_default())
     }
 
-    /// Refused where a row of `points` has another number of steps than `list`, its last one lasts, or one of them holds a
-    /// credential.
+    /// Refused where a row of `points` has another number of steps than `list`, or one of them holds a credential.
     fn fits(
         &self,
         row: &Subtask,
@@ -192,21 +195,12 @@ impl Company<'_> {
                 wanted.end()
             )));
         }
-        if let Some(step) = list.look()
-            && let Some(span) = step.lasts()
-        {
-            return Err(Refusal::new(format!(
-                "the last step of {row} takes `{span}`: {step}\nA row ends with one look at it live. Measure on a copy or a \
-                 trial daemon, in a step before the merge, and let the last step say what one look shows. What only time \
-                 shows is a reminder, which holds no row: `co remind add <YYYY-MM-DD> \"<what to see>\" --row {row}`"
-            )));
-        }
         list.iter()
             .try_for_each(|step| self.clean(&step.to_string()))
     }
 
     /// The lines that hold `given` as the steps of `row`, a row of `points`.
-    fn step_lines(
+    pub(crate) fn step_lines(
         &self,
         write: &Write<'_>,
         row: &Subtask,
@@ -269,7 +263,7 @@ impl Company<'_> {
         };
         Some(Refusal::new(format!(
             "a new row comes with the steps in which it is built, and {} came without: write them into a file and add \
-             `--steps-file <the file>`. `{}` takes {} to {}, a line each:\n{example}\nWith a whole plan.md the row's name \
+             `--steps-file <the file>`. `{}` takes {} to {}, a line each:\n{example}\n{ONE_LOOK}\nWith a whole plan.md the row's name \
              stands on a line above its steps, and in a file of features they are the row's `steps`. A row that had \
              another name takes its steps along: `- from {}/<the name before>` alone.",
             ids.join(", "),
