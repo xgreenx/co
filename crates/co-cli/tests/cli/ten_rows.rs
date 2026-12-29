@@ -962,6 +962,7 @@ fn who_asks_about_its_row_takes_another_one_before_the_answer() {
             task: case.task.parse().expect("an id"),
             row: "Bell".to_owned(),
         }),
+        teller: None,
     };
     case.duty
         .room
