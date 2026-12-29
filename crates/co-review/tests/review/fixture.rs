@@ -1119,17 +1119,16 @@ impl Answered {
 }
 
 impl Asks for Answered {
-    fn lets(&self, request: &MergeRequest) -> Result<Option<merge::Asked>, Refusal> {
+    fn lets(&self, _: &MergeRequest) -> Result<Option<merge::Asked>, Refusal> {
         let done = self.done.ok_or_else(|| Refusal::new("Name a key."))?;
         Ok(Some(merge::Asked {
-            main: request.sha.clone(),
-            files: vec!["changes/a-key.do.md".to_owned()],
+            keys: vec!["changes/a-key.do.md".to_owned()],
             done: done.to_owned(),
         }))
     }
 
-    fn keeps(&self, _: &MergeRequest, asked: &merge::Asked) -> String {
+    fn keeps(&self, asked: &merge::Asked) -> Result<(), Refusal> {
         self.kept.borrow_mut().push(asked.clone());
-        "the answer is kept".to_owned()
+        Ok(())
     }
 }

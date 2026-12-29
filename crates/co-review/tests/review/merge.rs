@@ -1552,8 +1552,8 @@ fn a_merge_is_started_once_and_then_read_until_github_tells() -> Outcome {
     Ok(())
 }
 
-/// What a merge asks of the company is answered before it starts, and the answer kept once it is done. Breaks: start it
-/// without an answer; keep the answer to a merge that did not go through; or tell nothing of what became of it.
+/// What a merge asks of the company is answered before it starts, and the answer is kept however it ends. Breaks: start it
+/// without an answer; or keep the answer once the merge is done.
 #[test]
 fn a_merge_that_asks_something_starts_once_that_is_answered() -> Outcome {
     let desk = Desk::open()?.approved(URL)?;
@@ -1569,12 +1569,13 @@ fn a_merge_that_asks_something_starts_once_that_is_answered() -> Outcome {
         link: None,
         by: None,
     };
-    let not = || Seen::NotDone {
-        why: "it moved".to_owned(),
+    let unknown = || Seen::Unknown {
+        why: "GitHub does not answer".to_owned(),
+        until: None,
     };
     for (said, seen, starts, kept) in [
         (None, done(), 0, 0),
-        (Some("named it"), not(), 1, 0),
+        (Some("named it"), unknown(), 1, 1),
         (Some("named it"), done(), 1, 1),
     ] {
         let asks = Answered::by(said);
@@ -1588,8 +1589,6 @@ fn a_merge_that_asks_something_starts_once_that_is_answered() -> Outcome {
         let merged = attempt.ok_or("the attempt")?.merged;
         assert_eq!(github.starts.get(), starts, "{said:?}: {merged:?}");
         assert_eq!(asks.kept.borrow().len(), kept, "{said:?}: {merged:?}");
-        let told = merged.ok().and_then(|merged| merged.answered);
-        assert_eq!(told.is_some(), kept == 1, "{said:?}: {told:?}");
     }
     Ok(())
 }

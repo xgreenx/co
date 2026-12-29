@@ -17,11 +17,9 @@ use co_core::{
     NOTES,
     Refusal,
     Replace as _,
-    Sha,
     company::PROGRAM_REPOSITORY,
 };
 use co_github::{
-    AskAgain,
     Commit,
     Merging,
 };
@@ -49,22 +47,16 @@ const HISTORY: &str = "history.git";
 
 /// A note on what a company has to do.
 pub(crate) struct Note {
-    /// The commit on main that brought it.
-    rev: String,
-    /// Its path.
     path: String,
+    /// The id that git gives its text.
+    blob: String,
     text: String,
 }
 
 impl Note {
-    /// Those on what a company has to do, as git takes paths.
-    fn asking() -> String {
-        format!("{NOTES}*{NOTE_ASKS}")
-    }
-
-    /// By what its answer is kept: its commit and its path.
+    /// By what its answer is kept: its path and its text, which stay the same however a merge brings them to main.
     pub(crate) fn key(&self) -> String {
-        format!("{}:{}", self.rev, self.path)
+        format!("{}:{}", self.path, self.blob)
     }
 }
 
@@ -122,40 +114,24 @@ impl<'a> Kept<'a> {
         Ok(address.trim().to_owned())
     }
 
-    /// The notes that came to main between `from` and `to`, those that a release took away again too.
+    /// The notes that main got or that changed there between `from` and `to`, each with its newest text; those that a release
+    /// took away again too.
     pub(crate) fn notes(&self, from: &Commit, to: &str) -> Result<Vec<Note>, Refusal> {
         let history = self.history(from)?;
         let there = GitIn::of(&history, self.env);
         let range = format!("{}..{to}", from.rev);
-        // A note of a branch that came by a merge commit counts as that commit's.
+        // A note of a branch that came by a merge commit counts as that commit's. The newest commit stands first.
         let log = [
             "log",
             "--first-parent",
             "--diff-merges=first-parent",
-            "--no-renames",
-            "--diff-filter=A",
-            "--name-only",
-            "-z",
-            "--format=%x00%H",
+            "--format=",
         ];
-        let told = there.git(&[&log[..], &[&range, "--", &Note::asking()]].concat())?;
-        // Nothing stands before the name of each commit, and each file and the name end with a zero byte.
-        let mut words = told.split('\0');
-        let mut rev = "";
-        let mut notes = Vec::new();
-        while let Some(word) = words.next() {
-            if word.is_empty() {
-                rev = words.next().unwrap_or_default();
-                continue;
-            }
-            let path = word.strip_prefix('\n').unwrap_or(word);
-            notes.push(there.note(rev, path)?);
-        }
-        Ok(notes)
+        there.changed_notes(&[&log[..], &[&range]].concat())
     }
 
-    /// Main as it stands now, and the notes that the merge of `head` into it brings.
-    fn brought(&self, head: &Commit) -> Result<(Sha, Vec<Note>), Refusal> {
+    /// The notes that the merge of `head` into main brings or changes.
+    fn brought(&self, head: &Commit) -> Result<Vec<Note>, Refusal> {
         let history = self.history(head)?;
         let there = GitIn::of(&history, self.env);
         let main = there.commit(Commit::MAIN)?;
@@ -170,20 +146,7 @@ impl<'a> Kept<'a> {
                 )));
             }
         };
-        let added = there.git(&[
-            "diff",
-            "--no-renames",
-            "--diff-filter=A",
-            "--name-only",
-            "-z",
-            main.as_str(),
-            &tree,
-            "--",
-            &Note::asking(),
-        ])?;
-        let added = added.split_terminator('\0');
-        let notes = added.map(|path| there.note(&tree, path));
-        Ok((main, notes.collect::<Result<_, _>>()?))
+        there.changed_notes(&["diff", main.as_str(), &tree])
     }
 
     /// The lock on what [`Kept::known`] reads, once no other call holds it.
@@ -219,13 +182,40 @@ impl<'a> Kept<'a> {
 }
 
 impl GitIn<'_> {
-    /// The note at `path` in `rev`.
-    fn note(&self, rev: &str, path: &str) -> Result<Note, Refusal> {
-        Ok(Note {
-            rev: rev.to_owned(),
-            path: path.to_owned(),
-            text: self.git(&["show", &format!("{rev}:{path}")])?,
-        })
+    /// The notes that `changes`, a call of git that lists changes, tells as new or changed: each path once, as it is told
+    /// first.
+    fn changed_notes(&self, changes: &[&str]) -> Result<Vec<Note>, Refusal> {
+        let asking = format!("{NOTES}*{NOTE_ASKS}");
+        let files = [
+            "--no-renames",
+            "--diff-filter=AM",
+            "--raw",
+            "--no-abbrev",
+            "-z",
+            "--",
+            &asking,
+        ];
+        let told = self.git(&[changes, &files].concat())?;
+        let mut words = told.split('\0');
+        let mut notes: Vec<Note> = Vec::new();
+        while let Some(word) = words.next() {
+            // `:<mode> <mode> <id before> <id> <kind>`, then the path; between two commits stands an empty word.
+            let Some(ids) = word.trim_start().strip_prefix(':') else {
+                continue;
+            };
+            let (Some(blob), Some(path)) = (ids.split(' ').nth(3), words.next()) else {
+                return Err(Refusal::new(format!("git tells no file in {word:?}")));
+            };
+            if notes.iter().any(|note| note.path == path) {
+                continue;
+            }
+            notes.push(Note {
+                path: path.to_owned(),
+                blob: blob.to_owned(),
+                text: self.git(&["cat-file", "blob", blob])?,
+            });
+        }
+        Ok(notes)
     }
 }
 
@@ -234,8 +224,6 @@ pub struct MergeNotes<'a> {
     kept: Kept<'a>,
     /// What was prepared, or who does what once the version serves; none where the call does not say.
     done: Option<&'a str>,
-    /// How often main is fetched again that does not show the merge yet.
-    again: AskAgain,
 }
 
 impl<'a> MergeNotes<'a> {
@@ -244,47 +232,11 @@ impl<'a> MergeNotes<'a> {
     pub fn of(
         (checkout, env, builds): (&'a Path, &'a Env, &Path),
         done: Option<&'a str>,
-        again: AskAgain,
     ) -> MergeNotes<'a> {
         MergeNotes {
             kept: Kept::of(checkout, env, builds),
             done,
-            again,
         }
-    }
-
-    /// Keeps the answer to each note of `asked` by the commit that brought it to main after `asked` was read.
-    fn keep(&self, request: &MergeRequest, asked: &Asked) -> Result<(), Refusal> {
-        let from = Commit {
-            repo: request.pr.repo.clone(),
-            rev: asked.main.clone(),
-        };
-        let landed = || -> Result<Vec<Note>, Refusal> {
-            let mut notes = self.kept.notes(&from, Commit::MAIN)?;
-            notes.retain(|note| asked.files.contains(&note.path));
-            Ok(notes)
-        };
-        let whole = |notes: &Result<Vec<Note>, Refusal>| {
-            let shows = |notes: &Vec<Note>| notes.len() >= asked.files.len();
-            notes.as_ref().is_ok_and(shows)
-        };
-        let mut notes = landed();
-        if !whole(&notes) {
-            self.again.until(|| {
-                notes = landed();
-                whole(&notes)
-            });
-        }
-        if !whole(&notes) {
-            notes?;
-            return Err(Refusal::new("main does not show the merge yet"));
-        }
-        let lock = self.kept.locks_known()?;
-        let mut known = self.kept.known()?;
-        known.answers(notes?, &asked.done);
-        self.kept.keep_known(&known)?;
-        drop(lock);
-        Ok(())
     }
 }
 
@@ -302,18 +254,17 @@ impl Asks for MergeNotes<'_> {
         let brought = brought.transpose().map_err(|why| {
             refused(format!("what it asks of the company is not known: {why}"))
         })?;
-        let asks = brought.filter(|(_, notes)| !notes.is_empty());
+        let asks = brought.filter(|notes| !notes.is_empty());
         match (asks, self.done) {
             (None, None) => Ok(None),
             (None, Some(_)) => Err(refused(
                 "it asks nothing of the company, so leave out --done".to_owned(),
             )),
-            (Some((main, notes)), Some(done)) => Ok(Some(Asked {
-                main,
-                files: notes.into_iter().map(|note| note.path).collect(),
+            (Some(notes), Some(done)) => Ok(Some(Asked {
+                keys: notes.iter().map(Note::key).collect(),
                 done: done.to_owned(),
             })),
-            (Some((_, notes)), None) => {
+            (Some(notes), None) => {
                 let notes: Vec<String> = notes.iter().map(Note::to_string).collect();
                 Err(refused(format!(
                     "it asks something of the company:\n{}\nAdd --done \"<what you prepared, or who does what once the \
@@ -324,15 +275,12 @@ impl Asks for MergeNotes<'_> {
         }
     }
 
-    fn keeps(&self, request: &MergeRequest, asked: &Asked) -> String {
-        match self.keep(request, asked) {
-            Ok(()) => {
-                "the answer is kept: the version with this change doesn't ask for it"
-                    .to_owned()
-            }
-            Err(why) => format!(
-                "the answer is not kept, so the version with this change asks for it: {why}"
-            ),
-        }
+    fn keeps(&self, asked: &Asked) -> Result<(), Refusal> {
+        let lock = self.kept.locks_known()?;
+        let mut known = self.kept.known()?;
+        known.answers(asked.keys.iter().cloned(), &asked.done);
+        self.kept.keep_known(&known)?;
+        drop(lock);
+        Ok(())
     }
 }

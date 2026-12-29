@@ -84,7 +84,7 @@ const KNOCK: &str = "knock";
 pub(crate) struct Known {
     /// The versions that no way goes to again, by their commits.
     left: BTreeMap<Sha, Left>,
-    /// What was done about each note, by the commit that brought it to main and its path.
+    /// What was done about each note, by [`Note::key`].
     notes: BTreeMap<String, String>,
 }
 
@@ -626,8 +626,23 @@ impl Way<'_> {
                 open.join("\n")
             )));
         };
-        known.answers(open, what);
+        known.answers(open.iter().map(Note::key), what);
         self.kept().keep_known(known)
+    }
+
+    /// Each note between `named` and `next` that was answered, with its answer.
+    pub(crate) fn answered(
+        &self,
+        named: &Commit,
+        next: &Commit,
+    ) -> Result<String, Refusal> {
+        let known = self.kept().known()?;
+        let notes = self.kept().notes(named, next.rev.as_str())?;
+        let answered = notes.iter().filter_map(|note| {
+            let done = known.notes.get(&note.key())?;
+            Some(format!("{note}\n  - Answer: {done}\n"))
+        });
+        Ok(answered.collect())
     }
 
     /// The newest commit on the main of the repository of `of`; none where it has no main.
@@ -820,10 +835,9 @@ const WAITS: &str = "nothing newer comes before `co version next --done \"<what 
                      `co version next --again`, which tries it anew";
 
 impl Known {
-    /// Keeps `what` as what was done about each of `notes`.
-    pub(crate) fn answers(&mut self, notes: Vec<Note>, what: &str) {
-        let answered = notes.iter().map(|note| (note.key(), what.to_owned()));
-        self.notes.extend(answered);
+    /// Keeps `what` as what was done about the note of each of `keys`.
+    pub(crate) fn answers(&mut self, keys: impl Iterator<Item = String>, what: &str) {
+        self.notes.extend(keys.map(|key| (key, what.to_owned())));
     }
 
     /// Leaves `version` for `why`, unless it was left before.
