@@ -119,7 +119,10 @@ jobs:
 
       - name: Install the toolchain
         # rust-toolchain.toml names the version, with clippy and rustfmt.
-        run: sh .github/again.sh rustup toolchain install
+        run: |
+          sh .github/again.sh rustup toolchain install
+          rust=$(sh .github/rust.sh)
+          echo "RUST=$rust" >> "$GITHUB_ENV"
 
       - name: Install nextest
         env:
@@ -149,23 +152,23 @@ jobs:
         id: clippy-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: clippy/1.100.1/target/release/co-clippy
+          path: clippy/${{ env.RUST }}/target/release/co-clippy
           key: co-clippy-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('clippy/**', 'crates/co-facts/**') }}
 
       - name: Build our clippy
         # It links the compiler itself, whose parts the toolchain leaves out.
         if: steps.clippy-cache.outputs.cache-hit != 'true'
         run: |
-          sh .github/again.sh rustup toolchain install 1.100.1 --profile minimal --component rustc-dev,llvm-tools
-          sh .github/again.sh sh clippy/fetch.sh 1.100.1
-          cd clippy/1.100.1
+          sh .github/again.sh rustup toolchain install "$RUST" --profile minimal --component rustc-dev,llvm-tools
+          sh .github/again.sh sh clippy/fetch.sh "$RUST"
+          cd "clippy/$RUST"
           cargo build --release --locked
 
       - name: Save our clippy
         if: github.ref == 'refs/heads/main' && steps.clippy-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: clippy/1.100.1/target/release/co-clippy
+          path: clippy/${{ env.RUST }}/target/release/co-clippy
           key: ${{ steps.clippy-cache.outputs.cache-primary-key }}
 
       - name: Take the git that co needs
