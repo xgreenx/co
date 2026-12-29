@@ -46,12 +46,25 @@ impl Store {
         path.split_once('/').map(|(folder, _)| folder)
     }
 
-    /// Names `folders`, which a commit changed, in the journal. A journal that takes no line leaves the commit as it
-    /// is, and its readers behind until the next write.
+    /// Names `folders`, which a commit changed, in the journal. One that takes no line leaves the commit as it is and
+    /// goes: without a journal every look reads the store, until the next write starts it anew.
     pub(crate) fn journal_folders(&self, folders: &BTreeSet<String>) {
-        if let Err(error) = self.append_journal(folders) {
-            tracing::warn!(%error, "the journal misses a write: a reader that keeps the tasks reads them again after the next one");
+        let Err(error) = self.append_journal(folders) else {
+            return;
+        };
+        tracing::warn!(%error, "the journal misses a write and is taken away: each look reads the tasks until the next one");
+        if let Err(error) = self.drop_journal() {
+            tracing::warn!(%error, "the journal stays: a reader that keeps the tasks reads them again after the next write");
         }
+    }
+
+    fn drop_journal(&self) -> Result<(), StoreError> {
+        let Some(path) = self.journal()? else {
+            return Ok(());
+        };
+        let gone = fs::remove_file(&path).if_there();
+        gone.map_err(|source| StoreError::Io { path, source })?;
+        Ok(())
     }
 
     /// Adds `folders`, one per line, under the store lock; past [`JOURNAL_LIMIT`] bytes they start the journal anew.
