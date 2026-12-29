@@ -251,6 +251,7 @@ impl Desk {
             offer: false,
             wake: None,
             about: None,
+            teller: None,
         };
         change(&mut sent);
         self.log(|_| vec![Record::Sent(sent)]);

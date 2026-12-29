@@ -4,7 +4,6 @@
 //! `co version next` finds by itself which version that is.
 
 use std::{
-    collections::BTreeMap,
     ffi::OsString,
     fmt,
     fs,
@@ -57,6 +56,11 @@ use co_store::{
 };
 use co_watch::{
     diskspace::Room,
+    duty::{
+        Fails,
+        RETRY,
+        Records,
+    },
     train::{
         End,
         Opened,
@@ -80,7 +84,10 @@ use super::{
     Tree,
     Update,
     beside::ACTS,
-    faults::Faults,
+    faults::{
+        Fault,
+        Faults,
+    },
     fetch::{
         Release,
         Version,
@@ -125,6 +132,10 @@ use crate::{
         toolchain::OwnToolchains,
     },
     git_in::GitIn,
+    happened::{
+        Happened,
+        What,
+    },
 };
 
 /// The settings of a version's trial and of the look at it, in the build folder.
@@ -132,7 +143,7 @@ const FILE: &str = "version.toml";
 /// The link of its request, in the folder of its trial.
 pub(crate) const REQUEST: &str = "request.json";
 /// The new faults that its looks named, beside it.
-const FAULTS: &str = "faults.json";
+const FAULTS: &str = "new-faults.json";
 /// Where a way that is under way is to.
 pub(crate) const UNDER_WAY: &str = "under-way";
 /// When it passed its look, beside it.
@@ -364,7 +375,7 @@ struct Log {
     after: SignedDuration,
     /// How long before the install a fault has to be missing to count as new.
     before: SignedDuration,
-    /// Parts of the faults that every start brings: they are named and stop nothing.
+    /// Without effect: a fault is known by where it is, not by its words.
     #[serde(default)]
     starts: Vec<String>,
 }
@@ -423,9 +434,37 @@ pub(crate) struct Stands {
     pub(crate) serves: bool,
 }
 
-/// The new faults that the looks at a version named, each with why it is no reason to go back once somebody said so.
+/// The new faults that the looks at a version named.
 #[derive(Default, Serialize, Deserialize)]
-struct Named(BTreeMap<String, Option<String>>);
+struct Named(Vec<Seen>);
+
+/// One of them, with why it is no reason to go back once somebody said so.
+#[derive(Serialize, Deserialize)]
+struct Seen {
+    fault: Fault,
+    why: Option<String>,
+}
+
+impl Named {
+    /// Why `fault` is no reason to go back; none where nobody said so.
+    fn why(&self, fault: &Fault) -> Option<&str> {
+        self.0
+            .iter()
+            .find(|seen| seen.fault == *fault)?
+            .why
+            .as_deref()
+    }
+
+    /// Names `fault`, which waits for a word.
+    fn name(&mut self, fault: &Fault) {
+        if self.0.iter().all(|seen| seen.fault != *fault) {
+            self.0.push(Seen {
+                fault: fault.clone(),
+                why: None,
+            });
+        }
+    }
+}
 
 /// The way of a version into the main checkout and onto its services.
 pub struct Way<'a> {
@@ -439,6 +478,10 @@ pub struct Way<'a> {
     pub builds: &'a dyn Builds,
     /// The members' work folder, which holds the log.
     pub work: &'a Path,
+    /// The state of the company's daemon.
+    pub state: &'a Path,
+    /// How long a look waits for a duty that fails to work again.
+    pub works_within: Duration,
     /// How long the restarted services may take to pass a look.
     pub up_within: Duration,
 }
@@ -496,6 +539,8 @@ impl CliCommand for VersionArgs {
             trial: &trial,
             builds: &builds,
             work: &work,
+            state: &ctx.company.state_dir()?,
+            works_within: RETRY,
             up_within: UP_WITHIN,
         };
         if self.builds {
@@ -755,15 +800,15 @@ impl Way<'_> {
         let mut named: Named = self.proofs().kept(version, FAULTS)?.unwrap_or_default();
         let mut open = named
             .0
-            .values_mut()
-            .filter(|seen| seen.is_none())
+            .iter_mut()
+            .filter(|seen| seen.why.is_none())
             .peekable();
         if open.peek().is_none() {
             return Err(Refusal::new(format!(
                 "no look at {version} named a fault that waits for --seen"
             )));
         }
-        open.for_each(|seen| *seen = Some(why.to_owned()));
+        open.for_each(|seen| seen.why = Some(why.to_owned()));
         self.proofs().keep(version, FAULTS, &named)
     }
 
@@ -1075,8 +1120,8 @@ impl Way<'_> {
         self.look(version, to, out)
     }
 
-    /// Looks at `version`, which serves: its own word on the settings, the company's looks, and the faults in the log
-    /// since it serves that the time before has not. A later call finds the same faults.
+    /// Looks at `version`, which serves: its own word on the settings, the company's looks, what its duties can't do, and the
+    /// faults since it serves that the time before has not. A later call finds the same faults.
     fn look(&self, version: &Commit, to: &To, out: &mut dyn Write) -> Result<(), Halt> {
         let checkout = &self.update.checkout;
         let program = checkout.join("bin").join(CURRENT);
@@ -1104,23 +1149,37 @@ impl Way<'_> {
                 .at(Stage::Look)?
                 .unwrap_or_default();
             let mut stops = Vec::new();
-            let (before, since) = log.around(self.work, began).at(Stage::Look)?;
+            for fails in self.fails(version, (began, log.after), &named, out)? {
+                let since = fails.since;
+                let fault = Fault::Duty {
+                    duty: fails.duty,
+                    what: fails.what,
+                };
+                let line = format!("fails since {since}: {fault}");
+                match named.why(&fault) {
+                    _ if since < began => {
+                        out.print(format_args!("as before, {line}\n"))?
+                    }
+                    Some(why) => out.print(format_args!("seen, {why}, {line}\n"))?,
+                    None => {
+                        named.name(&fault);
+                        stops.push(line);
+                    }
+                }
+            }
+            let (before, since) =
+                log.around((self.work, self.state), began).at(Stage::Look)?;
             for grown in since.grown_since(&before, log.after) {
                 out.print(format_args!("{grown}\n"))?;
             }
-            for (fault, count) in since.new_since(&before) {
-                if log
-                    .starts
-                    .iter()
-                    .any(|known| fault.contains(known.as_str()))
-                {
-                    out.print(format_args!(
-                        "as each start brings, {count} times: {fault}\n"
-                    ))?;
-                } else if let Some(why) = named.0.entry(fault.to_owned()).or_default() {
-                    out.print(format_args!("seen, {why}, {count} times: {fault}\n"))?;
-                } else {
-                    stops.push(format!("{count} times: {fault}"));
+            for new in since.new_since(&before) {
+                match named.why(new.fault) {
+                    _ if !new.fault.stops() => out.print(format_args!("new, {new}\n"))?,
+                    Some(why) => out.print(format_args!("seen, {why}, {new}\n"))?,
+                    None => {
+                        named.name(new.fault);
+                        stops.push(new.to_string());
+                    }
                 }
             }
             if !stops.is_empty() {
@@ -1128,7 +1187,7 @@ impl Way<'_> {
                     .keep(version, FAULTS, &named)
                     .at(Stage::Look)?;
                 let why = format!(
-                    "the log has faults that it had not before:\n{}\n`co version back` takes a version back; \
+                    "it has faults that the time before had not:\n{}\n`co version back` takes a version back; \
                      `co version {to} --seen \"<why>\"` goes on once you looked at them",
                     stops.join("\n")
                 );
@@ -1165,6 +1224,42 @@ impl Way<'_> {
         }
         out.print(format_args!("live: {version}\n"))?;
         Ok(())
+    }
+
+    /// What the duties can't do at the end of the look at `version`, which `began` and is `after` long: all but what began to fail
+    /// later. Where one began to fail in the look and nobody has `named` why that is no reason to go back, it waits for what
+    /// works again. That is long enough for a duty whose whole turn failed. One thing that failed in a turn is tried again at
+    /// the duty's own pace, which may be later, and one that is gone by then is not tried any more: `--seen` answers both.
+    fn fails(
+        &self,
+        version: &Commit,
+        (began, after): (Timestamp, SignedDuration),
+        named: &Named,
+        out: &mut dyn Write,
+    ) -> Result<Vec<Fails>, Halt> {
+        let end = began + after;
+        let read = || {
+            let mut fails = Records::in_state(self.state).fails().map_err(Refusal::of)?;
+            fails.retain(|fails| fails.since < end);
+            Ok::<_, Refusal>(fails)
+        };
+        let fails = read().at(Stage::Look)?;
+        let waits = |fails: &Fails| {
+            let fault = Fault::Duty {
+                duty: fails.duty.clone(),
+                what: fails.what.clone(),
+            };
+            fails.since >= began && named.why(&fault).is_none()
+        };
+        let again = end + self.works_within;
+        if !fails.iter().any(waits) || again <= Timestamp::now() {
+            return Ok(fails);
+        }
+        out.print(format_args!(
+            "a duty fails; the look waits until {again:.0} for what works again\n"
+        ))?;
+        self.waits(version, again, out).at(Stage::Look)?;
+        read().at(Stage::Look)
     }
 
     /// When the program that serves took its place: the time of its link.
@@ -1244,14 +1339,31 @@ impl fmt::Display for Tail<'_> {
 }
 
 impl Log {
-    /// The faults in the time before `began` and in the time after it.
-    fn around(&self, work: &Path, began: Timestamp) -> Result<(Faults, Faults), Refusal> {
+    /// The faults in the time before `began` and in the time after it, of the daemon whose state is `state` and whose log lies in
+    /// `work`. The log tells of the time that the daemon's file does not cover: of a version that wrote none. In the file the
+    /// time after begins with the new daemon, since the one before writes there until it ends.
+    fn around(
+        &self,
+        (work, state): (&Path, &Path),
+        began: Timestamp,
+    ) -> Result<(Faults, Faults), Refusal> {
         let file = work.join(&self.file);
-        let log = fs::read(&file)
-            .map_err(|e| Refusal::new(format!("{}: {e}", file.display())))?;
-        let log = String::from_utf8_lossy(&log);
-        let before = Faults::between(&log, began - self.before, began);
-        Ok((before, Faults::between(&log, began, began + self.after)))
+        let unread =
+            |file: &Path, e: io::Error| Refusal::new(format!("{}: {e}", file.display()));
+        let log = fs::read(&file).map_err(|e| unread(&file, e))?;
+        let logged = Happened::of_log(&String::from_utf8_lossy(&log));
+        let told = Happened::all(state).map_err(|e| unread(state, e))?;
+        let begins = |one: &&Happened| one.what == What::Begins;
+        let covered = told.iter().find(begins).map(|one| one.at);
+        let uncovered = |one: &&Happened| covered.is_none_or(|from| one.at < from);
+        let earlier = logged.iter().filter(uncovered).chain(&told);
+        let before = Faults::between(earlier, began - self.before, began);
+        let mut begun = told.iter().filter(begins).map(|one| one.at);
+        let (later, from) = match begun.find(|at| *at >= began) {
+            Some(at) => (&told, at),
+            None => (&logged, began),
+        };
+        Ok((before, Faults::between(later, from, began + self.after)))
     }
 }
 
