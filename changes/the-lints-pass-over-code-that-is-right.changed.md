@@ -1,6 +1,6 @@
 - **`copied-block` asks nobody about a file that a program writes,** where `.gitattributes` of the default branch calls it
-  `linguist-generated`. A copy of it that stands in another file is asked about. A request into another branch, or one from
-  outside, is still asked about each.
+  `linguist-generated`. A copy of it that stands in another file is asked about. For a request into
+  another branch, or from outside, the default branch counts too, at the commit where the request left it.
 - **`copied-block` names a copy once,** at the first of its places that the change adds, and no longer in each file.
 - **`nested-deep` and `nested-too-deep` count from the function's own block,** past four and five levels. A module or an
   `impl` around it no longer counts, so a free function is asked about one level earlier than before. Each function has one

@@ -239,8 +239,12 @@ impl LintsArgs {
         };
         let of = (&shelf, rules, &built);
         let asked = followed.asked();
-        let made = Written::of(&asked, touched.iter().map(|path| (*path, *path)))
-            .map_err(Refusal::of)?;
+        let made = Written::of(
+            asked.clone,
+            (Some(&asked.base), &asked.head),
+            touched.iter().map(|path| (*path, *path)),
+        )
+        .map_err(Refusal::of)?;
         Ok(Linter::in_clone(of, &asked, (&touched, &made), texts))
     }
 }
