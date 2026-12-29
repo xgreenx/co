@@ -7,7 +7,10 @@ use std::{
         self,
         File,
     },
-    io,
+    io::{
+        self,
+        BufReader,
+    },
     path::{
         Path,
         PathBuf,
@@ -152,8 +155,9 @@ impl Beside {
             Ok(match came {
                 Came::Index => {
                     let file = file.with_extension(INDEX);
-                    let index = fs::read(&file).map_err(file.refused())?;
-                    let index = Index::read(&index).map_err(|error| unread(&error))?;
+                    let index = File::open(&file).map_err(file.refused())?;
+                    let index = Index::read(BufReader::new(index));
+                    let index = index.map_err(|error| unread(&error))?;
                     Ok(match asked.lists {
                         true => index,
                         false => index.without_tests(),

@@ -66,6 +66,10 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
+    io::{
+        self,
+        Read as _,
+    },
     path::PathBuf,
     sync::LazyLock,
     time::{
@@ -411,11 +415,17 @@ fn a_change_is_read_without_a_program_of_the_clone() {
 #[test]
 fn an_index_is_the_same_once_it_was_written_and_read() {
     let index = Post::new().index;
-    let written = serde_json::to_vec(&index).expect("written");
-    assert_eq!(
-        serde_json::from_slice::<Index>(&written).expect("read"),
-        index
-    );
+    let written = index.written().expect("written");
+    assert_eq!(Index::read(written.as_slice()).expect("read"), index);
+}
+
+/// Breaks: hold the whole text of an index before any of it is parsed.
+#[test]
+fn an_index_is_parsed_as_it_is_read() {
+    let mut rest = io::repeat(b' ').take(1 << 20);
+    let refused = Index::read(b"{]".chain(&mut rest)).expect_err("no index");
+    assert!(refused.is_syntax(), "{refused}");
+    assert_eq!(rest.limit(), 1 << 20, "it read on behind the fault");
 }
 
 #[test]

@@ -77,7 +77,9 @@ use std::{
         self,
         BufRead as _,
         BufReader,
+        BufWriter,
         ErrorKind,
+        IntoInnerError,
         Read as _,
         Write as _,
     },
@@ -673,12 +675,7 @@ impl Shelf {
             let path = self.path_of_remarks(index.commit());
             path.pack(&serde_json::to_vec(remarks).map_err(garbled(&path))?)?;
         }
-        let index = Index {
-            tests: None,
-            remarks: None,
-            ..index.clone()
-        };
-        self.write((index.commit(), base), reading, index.written())
+        self.write((index.commit(), base), reading, Some(index))
     }
 
     /// Keeps what `own` holds of `commit`; false where a build at `now` tells more of it, its list of tests too.
@@ -740,7 +737,7 @@ impl Shelf {
         base: Option<&Sha>,
         why: NoIndex,
     ) -> Result<(), ShelfError> {
-        self.write((commit, base), Reading::None(why), Ok(Vec::new()))
+        self.write((commit, base), Reading::None(why), None)
     }
 
     /// Keeps that `head`, compared with `base`, touches no code, as its request goes into `into`, beside what else that was
@@ -764,14 +761,14 @@ impl Shelf {
             tries: 0,
             reading: Reading::None(NoIndex::Never(Why::Untouched)),
         };
-        self.write_note(head, note, Ok(Vec::new()))
+        self.write_note(head, note, None)
     }
 
     fn write(
         &self,
         (commit, base): (&Sha, Option<&Sha>),
         reading: Reading,
-        index: serde_json::Result<Vec<u8>>,
+        index: Option<&Index>,
     ) -> Result<(), ShelfError> {
         let tries = match reading.waits() {
             true => self.tries(commit)?.saturating_add(1),
@@ -791,14 +788,13 @@ impl Shelf {
         &self,
         commit: &Sha,
         note: Note,
-        index: serde_json::Result<Vec<u8>>,
+        index: Option<&Index>,
     ) -> Result<(), ShelfError> {
         self.folder.make_own().map_err(failed(&self.folder))?;
         let path = self.path(commit);
         let mut bytes = serde_json::to_vec(&Written::V1(note)).map_err(garbled(&path))?;
         bytes.push(b'\n');
-        bytes.extend(index.map_err(garbled(&path))?);
-        path.pack(&bytes)
+        path.pack_all(&bytes, index)
     }
 
     /// Keeps that `newest` is the newest commit of the main branch.
@@ -1516,9 +1512,7 @@ impl Shelf {
         if !file.note(&path)?.has_index() {
             return Ok(None);
         }
-        let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes).map_err(failed(&path))?;
-        let index = Index::read(&bytes).map_err(garbled(&path))?;
+        let index = Index::read(file).map_err(unread(&path))?;
         Ok(Some(Index {
             source: self.source,
             ..index
@@ -1820,7 +1814,12 @@ trait Packed {
     fn files(&self) -> Result<Vec<(String, PathBuf)>, ShelfError>;
 
     /// Writes `bytes`.
-    fn pack(&self, bytes: &[u8]) -> Result<(), ShelfError>;
+    fn pack(&self, bytes: &[u8]) -> Result<(), ShelfError> {
+        self.pack_all(bytes, None)
+    }
+
+    /// Writes `bytes` and the `index` behind them, which is packed as it is written.
+    fn pack_all(&self, bytes: &[u8], index: Option<&Index>) -> Result<(), ShelfError>;
 
     /// Whether the file is there.
     fn is_there(&self) -> Result<bool, ShelfError>;
@@ -1848,11 +1847,16 @@ impl Packed for PathBuf {
             .collect()
     }
 
-    fn pack(&self, bytes: &[u8]) -> Result<(), ShelfError> {
-        let mut packed = GzEncoder::new(Vec::new(), Compression::default());
-        let packed = packed.write_all(bytes).and_then(|()| packed.finish());
-        self.replace_synced(&packed.map_err(failed(self))?)
-            .map_err(failed(self))
+    fn pack_all(&self, bytes: &[u8], index: Option<&Index>) -> Result<(), ShelfError> {
+        let packed = GzEncoder::new(Vec::new(), Compression::default());
+        let mut packed = BufWriter::new(packed);
+        packed.write_all(bytes).map_err(failed(self))?;
+        if let Some(index) = index {
+            serde_json::to_writer(&mut packed, index).map_err(unread(self))?;
+        }
+        let packed = packed.into_inner().map_err(IntoInnerError::into_error);
+        let packed = packed.and_then(GzEncoder::finish).map_err(failed(self))?;
+        self.replace_synced(&packed).map_err(failed(self))
     }
 
     fn is_there(&self) -> Result<bool, ShelfError> {
@@ -1887,6 +1891,15 @@ fn failed(path: &Path) -> impl FnOnce(io::Error) -> ShelfError {
 fn garbled(path: &Path) -> impl FnOnce(serde_json::Error) -> ShelfError {
     let path = path.to_owned();
     move |source| ShelfError::Garbled { path, source }
+}
+
+/// The error of the file `path` that was parsed as it was read: of the file itself, or of its text.
+fn unread(path: &Path) -> impl FnOnce(serde_json::Error) -> ShelfError {
+    let path = path.to_owned();
+    move |source| match source.is_io() {
+        true => failed(&path)(source.into()),
+        false => garbled(&path)(source),
+    }
 }
 
 /// The list of a commit of main, with what its tests ran there where that was recorded.
