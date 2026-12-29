@@ -507,7 +507,7 @@ impl<E: RowEnds> Duty for LastMerge<E> {
                 continue;
             };
             let subtask = Subtask {
-                task: id.clone(),
+                task: id,
                 row: row.id().to_owned(),
             };
             let before = told.rows.get(&task.id).and_then(|rows| rows.get(row.id()));

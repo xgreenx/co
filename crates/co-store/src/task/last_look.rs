@@ -216,9 +216,7 @@ impl Task {
         let mut requests = self.merged_for(row);
         let named = end.results.iter().flat_map(|text| {
             let change = text.parse::<ChangeName>().ok();
-            let linked = PullRequestRef::linked(text)
-                .into_iter()
-                .map(ChangeName::from);
+            let linked = PullRequestRef::linked(text).map(ChangeName::from);
             change.into_iter().chain(linked)
         });
         let known = named.filter_map(|one| self.first_name(&one.subject()).change());
