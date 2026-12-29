@@ -1,5 +1,11 @@
-//! What a change does to the form that serde stores a type in.
+//! The change of a type that serde writes and reads which a reader of older data does not survive.
 
+use super::kept::{
+    Kept,
+    Lack,
+    Proof,
+    Told,
+};
 use co_facts::{
     Find,
     Stored,
@@ -11,42 +17,77 @@ use std::collections::{
     HashMap,
 };
 
-/// The lint's name.
-const LINT: &str = "stored-form";
+/// The lint of a change that a reader of older data does not survive.
+pub const STORED: &str = "stored-form";
+/// The name of a find that tells of a change which a test shows on a value of the version before.
+pub const SHOWN: &str = "stored-shown";
 
-/// Compares the stored types of two commits.
+/// What a change does to stored types.
 pub(crate) trait Changes: Sized {
-    /// Where the form of a type changes so that the version before fails on what the one after writes, or the one after on
-    /// what the version before wrote. A new kind passes, though the version before fails on it.
-    fn changed(before: &[Self], after: &[Self]) -> Vec<Find>;
+    /// The types of `before` that stand in `after` in a form that breaks a reader, each named with what breaks, by what their
+    /// commits tell of them: whoever stores such a type has to read what the version before wrote. A type that no other version
+    /// reads is passed over. What a test shows is told by itself.
+    fn changed(before: (&[Self], &Kept), after: (&[Self], &Kept)) -> Vec<Find>;
 
-    /// What it does to a reader of `stood`, the same type before: one find for all of it.
-    fn breaks(&self, stood: &Self) -> Option<Find>;
+    /// What it does to a reader of `stood`, the same type before.
+    fn breaks(&self, stood: &Self) -> Vec<Broken>;
+
+    /// The find of each `broken` thing together, with what mends it, beside the text that would show it.
+    fn asks(&self, broken: &[(Broken, String)]) -> Option<Find>;
+
+    /// The find of what is `shown`, each by a test.
+    fn shown(&self, shown: &[(Broken, String)]) -> Option<Find>;
+
+    /// A find of `lint` about each `broken` thing.
+    fn find(&self, lint: &str, broken: &[&Broken], says: String) -> Option<Find>;
 }
 
 impl Changes for Stored {
-    fn changed(before: &[Stored], after: &[Stored]) -> Vec<Find> {
+    fn changed(
+        (before, kept): (&[Stored], &Kept),
+        (after, keeps): (&[Stored], &Kept),
+    ) -> Vec<Find> {
         let stood: HashMap<&str, &Stored> =
             before.iter().map(|one| (one.path.as_str(), one)).collect();
-        let both = after
-            .iter()
-            .filter_map(|one| Some((one, stood.get(one.path.as_str())?)));
-        both.filter_map(|(one, stood)| one.breaks(stood)).collect()
+        let mut finds = Vec::new();
+        for one in after {
+            let Some(stood) = stood.get(one.path.as_str()) else {
+                continue;
+            };
+            let breaks = one.breaks(stood);
+            if breaks.is_empty() || kept.is_apart(keeps, stood) {
+                continue;
+            }
+            let (mut open, mut shown) = (Vec::new(), Vec::new());
+            let older = keeps.older(stood);
+            for broken in breaks {
+                match older.shows(&broken) {
+                    Proof::By(test) => shown.push((broken, test)),
+                    Proof::Lacking(lack) => {
+                        let lay = one.lays(&lack);
+                        open.push((broken, lay));
+                    }
+                    Proof::Beyond(why) => {
+                        let none =
+                            format!(". No text of the version before shows it: {why}");
+                        open.push((broken, none));
+                    }
+                }
+            }
+            finds.extend(one.asks(&open));
+            finds.extend(one.shown(&shown));
+        }
+        finds
     }
 
-    fn breaks(&self, stood: &Stored) -> Option<Find> {
-        let mut breaks = Breaks::default();
+    fn breaks(&self, stood: &Stored) -> Vec<Broken> {
+        let mut breaks = Vec::new();
         if self.told_by != stood.told_by {
-            breaks.add(self.line, Break::Tag, "tag");
+            breaks.push(Broken::kind(Break::Tag, self.line, "tag"));
         }
         for had in &stood.kinds {
-            let own = self.kinds.iter().find(|kind| kind.reads(had));
-            let is_known =
-                own.is_some_and(|own| stood.kinds.iter().any(|had| had.reads(own)));
-            if own.is_none() && !self.takes_any_kind {
-                breaks.add(self.line, Break::LostKind, &had.writes);
-            } else if own.is_some() && !is_known && !stood.takes_any_kind {
-                breaks.add(self.line, Break::NewName, &had.writes);
+            if !self.takes_any_kind && !self.kinds.iter().any(|kind| kind.reads(had)) {
+                breaks.push(Broken::kind(Break::LostKind, self.line, &had.writes));
             }
         }
         for (kind, stood_kind) in self.pairs(stood) {
@@ -54,11 +95,86 @@ impl Changes for Stored {
             if self.flat_of(kind) == stood.flat_of(stood_kind) {
                 let own = self.of_kind(kind);
                 let had = stood.of_kind(stood_kind);
-                breaks.come(&own, &had, stood.strict);
-                breaks.go(self, &own, &had);
+                breaks.extend(Broken::come(&own, &had, stood_kind));
+                breaks.extend(Broken::go(self, &own, &had));
             }
         }
-        breaks.find(self)
+        breaks.sort();
+        breaks
+    }
+
+    fn asks(&self, broken: &[(Broken, String)]) -> Option<Find> {
+        let all: Vec<&Broken> = broken.iter().map(|(broken, _)| broken).collect();
+        let same = |one: &&Broken, next: &&Broken| one.how == next.how;
+        let mends: Vec<String> = all
+            .chunk_by(same)
+            .map(|same| same[0].how.mend(&Broken::list(same)))
+            .collect();
+        let ways: BTreeSet<&str> = broken.iter().map(|(_, way)| way.as_str()).collect();
+        let ways: Vec<&str> = ways.into_iter().collect();
+        let says = format!("{}: {}{}", self.told(&all), mends.join(", "), ways.concat());
+        self.find(STORED, &all, says)
+    }
+
+    fn shown(&self, shown: &[(Broken, String)]) -> Option<Find> {
+        let all: Vec<&Broken> = shown.iter().map(|(broken, _)| broken).collect();
+        let (_, test) = shown.first()?;
+        let says = format!("{}: shown by `{test}`", self.told(&all));
+        self.find(SHOWN, &all, says)
+    }
+
+    fn find(&self, lint: &str, broken: &[&Broken], says: String) -> Option<Find> {
+        let names: Vec<&str> = broken.iter().map(|one| one.says.as_str()).collect();
+        Some(Find {
+            file: self.file.clone(),
+            line: broken.iter().map(|one| one.line).min()?,
+            lint: lint.to_owned(),
+            key: format!("{}::{}", self.name(), names.join(",")),
+            says,
+        })
+    }
+}
+
+/// A stored type in the words of a find.
+trait Words {
+    /// The last part of its path.
+    fn name(&self) -> &str;
+
+    /// What `broken` does to it.
+    fn told(&self, broken: &[&Broken]) -> String;
+
+    /// How a text of the version before shows a break, by what it `lacks`.
+    fn lays(&self, lacks: &Lack) -> String;
+}
+
+impl Words for Stored {
+    fn name(&self) -> &str {
+        self.path.rsplit("::").next().unwrap_or(&self.path)
+    }
+
+    fn told(&self, broken: &[&Broken]) -> String {
+        let says: Vec<String> = broken
+            .chunk_by(|one, next| one.how == next.how)
+            .map(|same| same[0].how.says(&Broken::list(same)))
+            .collect();
+        format!("`{}` {}", self.name(), says.join(", and "))
+    }
+
+    fn lays(&self, lacks: &Lack) -> String {
+        let (name, path) = (self.name(), self.path.replace("::", "."));
+        let reads = "by the program's own reader and say what comes out";
+        match lacks {
+            Lack::Text => format!(
+                ", or lay a `{name}` of the version before in `tests/stored/{path}.json`, and let a test read it {reads}"
+            ),
+            Lack::Value(why) => format!(
+                ", or add a `{name}` of the version before as one more line of `tests/stored/{path}.jsonl`, leave the older \
+                 values, and let a test read it {reads} ({why})"
+            ),
+            Lack::Test(file) => format!(
+                ", or let a test read `{file}` {reads} (no test that runs names it)"
+            ),
+        }
     }
 }
 
@@ -129,19 +245,15 @@ impl Says for StoredField {
     }
 }
 
-/// How a change breaks a reader.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+/// How a change breaks a reader of older data.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Break {
     /// A field has to be there that the version before does not write, or not always.
     Required,
-    /// The version before refuses the field.
-    Refused,
-    /// A field is gone without which one of the two versions fails.
+    /// A field is gone from a type that refuses what it does not know.
     LostField,
     /// A field is gone, and one of another name came.
     Renamed,
-    /// A field or a kind is written under a name that the version before does not read.
-    NewName,
     /// A kind is gone.
     LostKind,
     /// The kinds are told apart in another way.
@@ -152,93 +264,122 @@ impl Break {
     /// What it does with `names`.
     fn says(self, names: &str) -> String {
         match self {
-            Break::Required => format!("needs {names}, which stored data may lack"),
-            Break::Refused => format!("got {names}, which the version before refuses"),
-            Break::LostField => {
-                format!("lost {names}, which one of the two versions fails on")
-            }
+            Break::Required => format!("needs {names}, which a stored one may lack"),
+            Break::LostField => format!("refuses {names}, which a stored one may have"),
             Break::Renamed => format!("reads what stood as {names} no more"),
-            Break::NewName => format!(
-                "writes what stood as {names} under a name that the version before does not read"
-            ),
             Break::LostKind => format!("reads the kind {names} no more"),
             Break::Tag => "tells its kinds apart in another way".to_owned(),
         }
     }
-}
 
-/// What a change breaks in one type.
-#[derive(Default)]
-struct Breaks {
-    /// Each with its line and the name that it is about.
-    all: Vec<(Break, u32, String)>,
-}
-
-impl Breaks {
-    fn add(&mut self, line: u32, how: Break, name: &str) {
-        self.all.push((how, line, name.to_owned()));
+    /// What a change does so that nothing breaks, with `names`.
+    fn mend(self, names: &str) -> String {
+        match self {
+            Break::Required => format!("give {names} `#[serde(default)]`"),
+            Break::LostField => format!("let it read {names} still"),
+            Break::Renamed => {
+                format!("give what took the place of {names} a `#[serde(alias)]`")
+            }
+            Break::LostKind => format!("let it read {names} still"),
+            Break::Tag => "keep the way".to_owned(),
+        }
     }
+}
 
-    /// Adds what comes with the fields `own`, where those before were `had`, in a type that refused what it did not know
-    /// where it was `strict`.
-    fn come(&mut self, own: &[&StoredField], had: &[&StoredField], strict: bool) {
-        for field in own {
-            let stood = had.iter().find(|had| field.name.reads(&had.name));
-            let is_known = had.iter().any(|had| had.name.reads(&field.name));
-            if field.required && stood.is_none_or(|had| !had.required) {
-                self.add(field.line, Break::Required, &field.says());
-            }
-            match stood {
-                Some(had) if !is_known => {
-                    self.add(field.line, Break::NewName, &had.says())
-                }
-                None if strict && !is_known && !field.required => {
-                    self.add(field.line, Break::Refused, &field.says())
-                }
-                _ => {}
-            }
+/// What a change breaks in a type.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Broken {
+    how: Break,
+    line: u32,
+    /// What it is about, as a find names it.
+    says: String,
+    /// The kind of an older value that it is about, by the name that stood; none for one of any kind.
+    kind: Option<String>,
+    /// The names of the field: of a new one each that it is read by, of one that is gone the one that stood.
+    names: Vec<String>,
+}
+
+impl Broken {
+    fn kind(how: Break, line: u32, name: &str) -> Broken {
+        Broken {
+            how,
+            line,
+            says: name.to_owned(),
+            kind: (how == Break::LostKind).then(|| name.to_owned()),
+            names: Vec::new(),
         }
     }
 
-    /// Adds what goes with those of `had` that none of `own`, the fields of the type `of`, reads.
-    fn go(&mut self, of: &Stored, own: &[&StoredField], had: &[&StoredField]) {
+    /// What comes with the fields `own`, where those before were `had`, of the kind that stood as `kind`.
+    fn come(
+        own: &[&StoredField],
+        had: &[&StoredField],
+        kind: Option<&str>,
+    ) -> Vec<Broken> {
+        let new = own.iter().filter(|field| {
+            let stood = had.iter().find(|had| field.name.reads(&had.name));
+            field.required && stood.is_none_or(|had| !had.required)
+        });
+        new.map(|field| Broken {
+            how: Break::Required,
+            line: field.line,
+            says: field.says(),
+            kind: kind.map(str::to_owned),
+            names: field.name.reads.clone(),
+        })
+        .collect()
+    }
+
+    /// What goes with those of `had` that none of `own`, the fields of the type `of`, reads.
+    fn go(of: &Stored, own: &[&StoredField], had: &[&StoredField]) -> Vec<Broken> {
         let has_new = own
             .iter()
             .any(|field| !had.iter().any(|had| field.name.reads(&had.name)));
+        // Its value is lost without a word where another name took its place.
+        let how = match of.strict {
+            true => Break::LostField,
+            false if has_new => Break::Renamed,
+            false => return Vec::new(),
+        };
         let gone = had
             .iter()
             .filter(|had| !own.iter().any(|field| field.name.reads(&had.name)));
-        for had in gone {
-            if had.required || of.strict {
-                self.add(of.line, Break::LostField, &had.says());
-            } else if has_new {
-                // Its value is lost without a word where another name took its place.
-                self.add(of.line, Break::Renamed, &had.says());
-            }
-        }
+        gone.map(|had| Broken {
+            how,
+            line: of.line,
+            says: had.says(),
+            kind: had.kind.clone(),
+            names: vec![had.name.writes.clone()],
+        })
+        .collect()
     }
 
-    /// The find that names them all, for the type `of`; none where nothing breaks.
-    fn find(mut self, of: &Stored) -> Option<Find> {
-        self.all.sort();
-        let line = self.all.iter().map(|(_, line, _)| *line).min()?;
-        let says: Vec<String> = self
-            .all
-            .chunk_by(|(one, ..), (next, ..)| one == next)
-            .map(|same| {
-                let names: Vec<String> =
-                    same.iter().map(|(.., name)| format!("`{name}`")).collect();
-                same[0].0.says(&names.join(", "))
-            })
-            .collect();
-        let names: Vec<&str> = self.all.iter().map(|(.., name)| name.as_str()).collect();
-        let name = of.path.rsplit("::").next().unwrap_or(&of.path);
-        Some(Find {
-            file: of.file.clone(),
-            line,
-            lint: LINT.to_owned(),
-            key: format!("{name}::{}", names.join(",")),
-            says: format!("`{name}` {}", says.join(", and ")),
-        })
+    /// What each of `all` is about.
+    fn list(all: &[&Broken]) -> String {
+        let names: Vec<String> =
+            all.iter().map(|one| format!("`{}`", one.says)).collect();
+        names.join(", ")
+    }
+
+    /// Whether an older value that says `told` meets it.
+    pub(crate) fn is_met_by(&self, told: &Told) -> bool {
+        let has = self.names.iter().any(|name| told.fields.contains(name));
+        let is_of_kind = self.kind.is_none() || self.kind == told.kind;
+        is_of_kind
+            && match self.how {
+                Break::Required => !has,
+                Break::LostField | Break::Renamed => has,
+                Break::LostKind | Break::Tag => true,
+            }
+    }
+
+    /// What such a value is.
+    pub(crate) fn wants(&self) -> String {
+        match self.how {
+            Break::Required => format!("without `{}`", self.says),
+            Break::LostField | Break::Renamed => format!("with `{}`", self.says),
+            Break::LostKind => format!("of the kind `{}`", self.says),
+            Break::Tag => "in the form that it had".to_owned(),
+        }
     }
 }

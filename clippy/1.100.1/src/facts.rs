@@ -98,6 +98,7 @@ use rustc_span::{
 
 use crate::{
     REFUSES,
+    kept::Kept,
     lints::Lints as _,
     loops::{
         Loops,
@@ -376,6 +377,10 @@ impl<'tcx> Reads<'tcx> for TyCtxt<'tcx> {
                 true => Vec::new(),
                 false => self.stored(),
             },
+            carriers: self.of_program(Kept::carriers),
+            passed: self.of_program(Kept::passed),
+            constants: self.of_program(Kept::constants),
+            readers: self.readers(),
             runs: written.runs,
             files: written.files,
             items,

@@ -20,6 +20,7 @@ mod in_turn;
 mod kept;
 mod lanes;
 mod lent;
+mod mends;
 mod package;
 mod parts;
 mod picked;
@@ -45,6 +46,7 @@ pub use away::{
     Leaves,
     Look,
     Machine,
+    Offers,
     Parcel,
     Reach,
     Readers,
@@ -109,6 +111,10 @@ pub use lanes::{
 pub use lent::{
     LentError,
     LentRepo,
+};
+pub use mends::{
+    Mended,
+    Mends,
 };
 pub use parts::Parts;
 pub use picked::PickedTests;

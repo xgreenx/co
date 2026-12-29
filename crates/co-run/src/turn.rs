@@ -3,7 +3,10 @@
 use std::{
     collections::BTreeSet,
     env,
-    ffi::OsStr,
+    ffi::{
+        OsStr,
+        OsString,
+    },
     fs,
     fs::File,
     io::{
@@ -505,6 +508,21 @@ impl Turn {
         }
     }
 
+    /// Keeps the `patch` of what the compiler offers to rewrite by itself, and ends the output with the way to take it.
+    fn offers(&self, patch: Option<String>) {
+        let id = self.entry.id;
+        let Some(patch) = patch else {
+            return;
+        };
+        let kept = self.runs.keep_mends(id, &patch).and_then(|mends| {
+            writeln!(io::stdout(), "{}", mends.offer(id))
+                .map_err(RunsError::io(&self.runs.log(id)))
+        });
+        if let Err(error) = kept {
+            tracing::warn!(id, %error, "co run: what the compiler offers to rewrite is not kept");
+        }
+    }
+
     /// Runs the command on another machine: once, or in as many jobs as its trials take.
     fn there(&self, sends: &Sends<'_>) -> End {
         let what = &self.entry.what;
@@ -550,8 +568,11 @@ impl Turn {
             &self.runs.waits(self.entry.id),
             &mut log,
         ) {
-            Ok(0) => return End::Passed,
-            Ok(code) => return End::Failed(Some(code)),
+            Ok((0, _)) => return End::Passed,
+            Ok((code, patch)) => {
+                self.offers(patch);
+                return End::Failed(Some(code));
+            }
             Err(why) => why,
         };
         let ends = match what.server {
@@ -630,6 +651,11 @@ impl Turn {
                 let copy = copies.at(what, self.entry.place.unwrap_or(1));
                 match copy.command(what, tree, &words) {
                     Ok(command) => {
+                        if let Some(told) = copy.told(&command)
+                            && let Err(error) = writeln!(io::stdout(), "{told}")
+                        {
+                            tracing::warn!(%error, "co run: a line of the log is not written");
+                        }
                         output = Some(copy.into_output());
                         command
                     }
@@ -666,13 +692,7 @@ impl Turn {
         let program = command.get_program().to_string_lossy().into_owned();
         // The PATH the program was looked for on: the one the command sets, or the daemon's own.
         let path = command
-            .get_envs()
-            .find_map(|(key, value)| {
-                (key == "PATH")
-                    .then_some(value)
-                    .flatten()
-                    .map(OsStr::to_os_string)
-            })
+            .path()
             .or_else(|| env::var_os("PATH"))
             .unwrap_or_default();
         let folder = command.get_current_dir().map(Path::to_path_buf);
@@ -725,5 +745,19 @@ impl Turn {
             Ok(status) => End::Failed(status.code()),
             Err(error) => End::Unstarted(error.to_string()),
         }
+    }
+}
+
+/// A command that names where it finds its program.
+trait HasPath {
+    /// The PATH that it sets; none where it takes its caller's.
+    fn path(&self) -> Option<OsString>;
+}
+
+impl HasPath for Command {
+    fn path(&self) -> Option<OsString> {
+        let mut set = self.get_envs();
+        let (_, path) = set.find(|(name, _)| *name == "PATH")?;
+        path.map(OsStr::to_os_string)
     }
 }

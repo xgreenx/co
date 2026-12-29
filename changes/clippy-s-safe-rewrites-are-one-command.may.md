@@ -1,0 +1,1 @@
+- **`co run mend <run>` makes the rewrites that Clippy calls safe.** A Clippy run that failed on the other machine keeps them as a patch, and the message of a push that did not go names the command. It changes the files as they stand, names those that changed too much since, and commits nothing. Such a run goes on past a crate that fails, so one push shows the finds of all.
