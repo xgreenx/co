@@ -748,17 +748,9 @@ impl Daemon {
         Daemon::serving(build, home, tasks.map_or(Serves::Company, Serves::Copy))
     }
 
-    /// The copy `tasks` of a store with the watcher's duties, under `home`.
-    pub fn rehearsing(
-        build: &Build,
-        home: Home,
-        tasks: PathBuf,
-    ) -> Result<Daemon, Refusal> {
-        let rehearsal = Serves::rehearsal(build, &home, tasks)?;
-        Daemon::serving(build, home, rehearsal)
-    }
-
-    fn serving(build: &Build, home: Home, serves: Serves) -> Result<Daemon, Refusal> {
+    /// The daemon that `serves` one store, from the main checkout `build` lies in. For a copy of a store it keeps all it
+    /// keeps under `home`.
+    pub fn serving(build: &Build, home: Home, serves: Serves) -> Result<Daemon, Refusal> {
         let kind = match serves.copy() {
             None => StoreKind::Company,
             Some(_) => StoreKind::Copy(&home),

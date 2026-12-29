@@ -34,6 +34,7 @@ use co_cli::{
     cmd::daemon::{
         Daemon,
         copies::CopyUse,
+        serves::Serves,
     },
     happened::{
         Happened,
@@ -193,6 +194,18 @@ impl Lab {
     fn rehearsing(&self, copy: &Path, home: &Path) -> Result<Daemon, String> {
         let daemon = Daemon::rehearsing(&self.build(), Home::at(home), copy.to_owned());
         daemon.map_err(|refused| refused.reason().to_owned())
+    }
+}
+
+/// A daemon made as `co daemon --rehearse` makes it.
+trait Rehearsing: Sized {
+    fn rehearsing(build: &Build, home: Home, tasks: PathBuf) -> Result<Self, Refusal>;
+}
+
+impl Rehearsing for Daemon {
+    fn rehearsing(build: &Build, home: Home, tasks: PathBuf) -> Result<Daemon, Refusal> {
+        let rehearsal = Serves::rehearsal(build, &home, tasks)?;
+        Daemon::serving(build, home, rehearsal)
     }
 }
 
