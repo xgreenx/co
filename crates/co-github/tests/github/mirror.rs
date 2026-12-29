@@ -522,6 +522,12 @@ fn a_request_takes_a_merge_back_where_it_leaves_what_git_would() {
     assert_eq!(said("2026-05-04T13:00:01+00:00"), None);
     let older = said("2026-05-04T12:59:59+00:00").expect("a reason");
     assert!(older.contains("older than the merge"), "{older}");
+
+    // Break: heed `refs/replace`, and a line in the copy passes one request off as another.
+    let copy = Mirrors::git_dir(&mirrors.folder, &repo("acme/site"));
+    assert_eq!(look(&whole, undone, &squashed, true, None), None);
+    copy.run(&["update-ref", &format!("refs/replace/{more}"), &whole]);
+    assert!(look(&more, undone, &squashed, true, None).is_some());
 }
 
 /// Break: list what a merge brought in from its other side.

@@ -211,6 +211,7 @@ impl RepositoryArgs {
             ));
         }
         let store = copy.as_ref().unwrap_or(store);
+        store.writes_itself()?;
         let (moved, place) = match self.whose {
             Whose::Own => (store.own_repository()?, "a repository of its own"),
             Whose::Shared => {

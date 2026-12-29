@@ -425,6 +425,16 @@ pub enum StoreError {
         /// Why.
         source: jiff::Error,
     },
+    /// This program may not write the store by itself, as under a lock that keeps the records.
+    #[error(
+        "{} is kept from this command, so nothing was written. The manager writes the store past the daemon; a team lead does \
+         only where the manager can't, after `co lock off`, which opens the lock for everybody until `co lock on`",
+        path.display()
+    )]
+    Kept {
+        /// The file that it may not write.
+        path: PathBuf,
+    },
     /// A file of the store could not be read or written.
     #[error("{}: {source}", path.display())]
     Io {
@@ -997,6 +1007,21 @@ impl ReadStore {
             .open(&exclude)
             .and_then(|mut file| file.write_all(format!("{parted}{entry}\n").as_bytes()))
             .map_err(io)
+    }
+
+    /// Refuses where this program may not write the store's repository, before a write by itself that would stop halfway.
+    pub fn writes_itself(&self) -> Result<(), StoreError> {
+        if !self.git {
+            return Ok(());
+        }
+        let path = self.git_folder()?.join("HEAD");
+        match File::options().append(true).open(&path) {
+            Ok(_) => Ok(()),
+            Err(why) if why.kind() == io::ErrorKind::PermissionDenied => {
+                Err(StoreError::Kept { path })
+            }
+            Err(source) => Err(StoreError::Io { path, source }),
+        }
     }
 
     /// Where git keeps this store's `HEAD`: a work tree's `.git` is a file that names it.

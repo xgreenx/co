@@ -837,6 +837,17 @@ impl Runs {
         })
     }
 
+    /// The numbers of the runs whose process, or what a dead one started, still lives.
+    pub(crate) fn live(&self) -> Result<Vec<u64>, RunsError> {
+        let mut live = Vec::new();
+        for id in self.ids_from(self.settled())? {
+            if self.lives(id)? || Runs::held(&self.file(id, "build"))? {
+                live.push(id);
+            }
+        }
+        Ok(live)
+    }
+
     /// The numbers of the folder's runs, in their order.
     fn ids(&self) -> Result<Vec<u64>, RunsError> {
         Ok(self.listed()?.ids)
