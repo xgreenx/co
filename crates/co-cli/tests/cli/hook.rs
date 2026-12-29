@@ -2,10 +2,7 @@
 //! `co hook failed`'s line beside a cut output. The settings `co hook settings` prints.
 
 use std::{
-    collections::{
-        BTreeMap,
-        BTreeSet,
-    },
+    collections::BTreeMap,
     error::Error,
     fs,
     io::Write as _,

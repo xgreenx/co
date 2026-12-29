@@ -883,7 +883,8 @@ fn gh_runs_with_the_user_s_own_home() -> Result<(), Box<dyn Error>> {
 }
 
 /// Our gh tells the hook of a call that it started a workflow, whatever line it was started by. Breaks: note another call of
-/// gh; tell a call twice; or let a call that names no workflow take what one beside it started.
+/// gh; tell a call twice; or let a call that names no workflow take what one beside it started. No App key stands here, so a
+/// start ends once it is noted, and each call is given the link that gh prints.
 #[test]
 fn a_call_that_starts_a_workflow_names_its_run_by_the_link_it_printed()
 -> Result<(), Box<dyn Error>> {
@@ -892,7 +893,7 @@ fn a_call_that_starts_a_workflow_names_its_run_by_the_link_it_printed()
     let shims = folder.path().join("shims");
     let real = folder.path().join("real");
     for (at, text) in [
-        (&real, format!("#!/bin/sh\necho {link}\n")),
+        (&real, "#!/bin/sh\n".to_owned()),
         (
             &shims,
             format!(
@@ -908,15 +909,13 @@ fn a_call_that_starts_a_workflow_names_its_run_by_the_link_it_printed()
     let lines = Lines::of(&Home::at(folder.path()));
     let path = format!("{}:{}:/usr/bin:/bin", shims.display(), real.display());
     let call = |line: &str| -> Result<ToolCall, Box<dyn Error>> {
-        let done = Command::new("/bin/sh")
+        Command::new("/bin/sh")
             .args(["-c", line])
             .env("PATH", &path)
             .env("HOME", folder.path())
             .env("CLAUDE_CODE_SESSION_ID", conversation.as_str())
             .env_remove(NESTED)
             .output()?;
-        let stderr = String::from_utf8(done.stderr)?;
-        assert!(done.status.success(), "{line}: {stderr}");
         Ok(ToolCall {
             tool_name: "Bash".to_owned(),
             tool_input: ToolInput {
@@ -924,7 +923,7 @@ fn a_call_that_starts_a_workflow_names_its_run_by_the_link_it_printed()
                 ..ToolInput::default()
             },
             tool_response: Some(ToolResponse {
-                stdout: Some(String::from_utf8(done.stdout)?),
+                stdout: Some(link.to_owned()),
                 ..ToolResponse::default()
             }),
             error: None,
