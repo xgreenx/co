@@ -25,7 +25,10 @@ use co_slack::{
     SlackPlace,
     SlackSettings,
 };
-use co_store::roster::Directory;
+use co_store::{
+    holds_name,
+    roster::Directory,
+};
 use regex::Regex;
 use sha2::{
     Digest as _,
@@ -119,8 +122,10 @@ impl Bounds<'_> {
         }
         // A role such as `manager` is a word of everybody's.
         let mut names = self.directory.names.values();
+        let lowered = text.to_lowercase();
         if let Some(name) = names.find(|name| {
-            !self.directory.roles.contains_key(*name) && stands_in(name, text)
+            !self.directory.roles.contains_key(*name)
+                && holds_name(&lowered, &name.to_lowercase())
         }) {
             return Err(AnswerStays::Member(name.clone()));
         }
@@ -146,16 +151,6 @@ impl Bounds<'_> {
             None => Ok(()),
         }
     }
-}
-
-/// Whether `name` stands in `text` as a word of its own, whatever its case.
-fn stands_in(name: &str, text: &str) -> bool {
-    let (name, text) = (name.to_lowercase(), text.to_lowercase());
-    let part = |c: char| c.is_alphanumeric() || c == '-' || c == '_';
-    !name.is_empty()
-        && text.match_indices(&name).any(|(at, _)| {
-            !text[..at].ends_with(part) && !text[at + name.len()..].starts_with(part)
-        })
 }
 
 impl Question {

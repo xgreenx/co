@@ -470,7 +470,11 @@ impl<T: Team, M: Mind> Attendant<T, M> {
             Ask::Question | Ask::Unclear if age > HOUR => Ok(Some(line(AWAY))),
             Ask::Question | Ask::Unclear => match self.reply(heard, grant, &settings)? {
                 Answered::Here(utterance) => Ok(Some(utterance)),
-                Answered::Nowhere { before } => self.pass(heard, &room, before, now),
+                Answered::Nowhere { before } if ask == Ask::Question => {
+                    self.pass(heard, &room, before, now)
+                }
+                // What may be a task goes to nobody as a question.
+                Answered::Nowhere { .. } => Ok(Some(line(UNKNOWN))),
             },
         }
     }
