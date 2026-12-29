@@ -355,8 +355,8 @@ impl Found {
         Ok(())
     }
 
-    /// Each switch that is off has its entry in `unreleased.toml`, and each entry a switch that is off, where the company has
-    /// that file.
+    /// Each switch that is off has its entry in `unreleased.toml`, and no entry a switch that is on, where the company has
+    /// that file. An entry whose switch is gone is told.
     fn unreleased(&mut self, build: &Build) {
         let file = format!("build/{}", Unreleased::FILE);
         // A file that does not read is told among the tables.
@@ -367,6 +367,9 @@ impl Found {
         let faults = unreleased.faults(&switched).into_iter();
         self.wrong
             .extend(faults.map(|fault| format!("{file}: {fault}")));
+        let gone = unreleased.gone(&switched).into_iter();
+        self.told
+            .extend(gone.map(|entry| format!("{file}: {entry}")));
     }
 
     /// Tells each member that `limits.toml` or a `[[limits]]` line names and `staff` lacks, and each in `limits.toml`
