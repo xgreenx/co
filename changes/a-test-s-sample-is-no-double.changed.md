@@ -1,1 +1,0 @@
-- **`value-written-twice` leaves out the constants of tests** in TypeScript and JavaScript.
