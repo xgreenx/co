@@ -2,6 +2,7 @@
 
 use crate::{
     Kind,
+    NoPart,
     Place,
     Source,
     commands::Commands,
@@ -22,7 +23,20 @@ use crate::{
     },
     known::Known,
     lines::is_public,
-    lints::Lints,
+    links::Links,
+    lints::{
+        Elsewhere,
+        Kept,
+        Lints,
+        MARKS,
+        MOST_OLDER,
+        TEXTS,
+    },
+    loaded::{
+        self,
+        Loaded,
+    },
+    missing::Missing,
     page::Page,
     rules::Rules,
     scip::{
@@ -32,9 +46,14 @@ use crate::{
     },
     script,
     symbol::Symbol,
-    testcode::TestCode,
+    testcode::{
+        TestCode,
+        TestFiles,
+    },
+    tests::Tests,
     texts::{
         Files,
+        MOST_TEXT,
         Texts,
     },
 };
@@ -91,7 +110,7 @@ pub(crate) struct Code<'s> {
 }
 
 /// The file at the top of a repository that tells its entry points.
-const RULES: &str = "callers.toml";
+pub(crate) const RULES: &str = "callers.toml";
 
 /// Why a commit got no index.
 #[derive(Debug, thiserror::Error)]
@@ -103,11 +122,49 @@ pub enum BuildError {
     #[error(transparent)]
     Git(#[from] RunError),
     /// The entry points do not read.
-    #[error("`{RULES}` does not read: {0}")]
+    #[error("`{RULES}` does not read: {}: {}", .0.to_string().lines().next().unwrap_or_default(), .0.message())]
     Rules(#[from] TomlError),
+    /// What no other version reads does not read.
+    #[error("`{MARKS}` does not read: {0}")]
+    Marks(TomlError),
+    /// The texts of older versions are too many to be examples.
+    #[error("the texts below `{TEXTS}` take more than {} MB", MOST_OLDER >> 20)]
+    MuchOlder,
+    /// They are not held at once.
+    #[error("its code, its pages and their settings take more than {} MB", MOST_TEXT >> 20)]
+    TooMuch,
 }
 
 impl Refuses for BuildError {}
+
+impl Rules {
+    /// Those of the commit of `files`; the usual ones where it has none.
+    pub(crate) fn at(files: &Files<'_>) -> Result<Rules, BuildError> {
+        let texts = files.texts_within([RULES], MOST_TEXT)?;
+        Rules::among(&texts.ok_or(BuildError::TooMuch)?)
+    }
+
+    /// Those of the commit of `files`. Where `others` wrote it and they do not read, the usual ones, and that they do not.
+    pub(crate) fn or_usual(
+        files: &Files<'_>,
+        others: bool,
+    ) -> Result<(Rules, Option<String>), BuildError> {
+        match Rules::at(files) {
+            // The error quotes the file.
+            Err(BuildError::Rules(_)) if others => Ok((
+                Rules::default(),
+                Some(format!("Its {RULES} does not read.")),
+            )),
+            rules => Ok((rules?, None)),
+        }
+    }
+
+    /// Those that `texts` of a commit hold, each by its path; the usual ones where they hold none.
+    fn among(texts: &Texts) -> Result<Rules, BuildError> {
+        let rules = texts.get(RULES).map(|rules| toml::from_str(rules));
+        Ok(rules.transpose()?.unwrap_or_default())
+    }
+}
 
 impl Index {
     /// The index of `commit` in `clone`, where `scip` is what the indexer wrote of it. Its `callers.toml` tells the
@@ -118,28 +175,40 @@ impl Index {
         scip: &[u8],
         runner: &dyn CommandRunner,
     ) -> Result<Index, BuildError> {
-        let documents = scip::documents(scip)?;
-        let files = documents
-            .iter()
-            .map(|document| document.file)
-            .chain([RULES]);
+        Index::of_documents(clone, commit, scip::documents(scip)?, runner)
+    }
+
+    /// The index of `commit` in `clone`, where `documents` are the names in its files.
+    pub(crate) fn of_documents(
+        clone: &Path,
+        commit: Sha,
+        documents: Vec<Document<'_>>,
+        runner: &dyn CommandRunner,
+    ) -> Result<Index, BuildError> {
         let held = Files {
             clone,
             commit: &commit,
             runner,
         };
-        let texts = held.texts(files)?;
-        let rules = match texts.get(RULES) {
-            Some(rules) => toml::from_str(rules)?,
-            None => Rules::default(),
-        };
         let is_script = |document: &Document<'_>| script::is_script(document.file);
         let scripts = documents.iter().any(is_script);
+        let paths = if scripts { held.paths()? } else { Vec::new() };
+        let beside = paths.iter().map(String::as_str);
+        let files = documents
+            .iter()
+            .map(|document| document.file)
+            .chain([RULES])
+            .chain(beside.filter(|path| loaded::tells(path)));
+        let texts = held.texts_within(files, MOST_TEXT)?;
+        let texts = texts.ok_or(BuildError::TooMuch)?;
+        let rules = Rules::among(&texts)?;
         // An index without a file was read from code too.
         let others = !scripts || !documents.iter().all(is_script);
-        let code = Code::of(documents, None, &texts);
+        let test_files = TestFiles::of(&rules);
+        let code = Code::of(documents, None, &texts, &test_files);
         let items = Items::of(&code).with_entries(&rules);
         let mut index = Index::new(commit, items.items);
+        index.test_files = test_files;
         let gaps = [
             (
                 scripts,
@@ -165,27 +234,19 @@ impl Index {
         compiled: &Compiled,
         runner: &dyn CommandRunner,
     ) -> Result<Index, BuildError> {
+        let at = commit.clone();
         let files = Files {
             clone,
-            commit: &commit,
+            commit: &at,
             runner,
         };
-        let texts = files.texts([RULES])?;
-        let mut unruled = None;
-        let rules = match texts.get(RULES).map(|rules| toml::from_str(rules)) {
-            None => Rules::default(),
-            // The error quotes the file.
-            Some(Err(_)) if compiled.others => {
-                unruled = Some(format!("Its {RULES} does not read."));
-                Rules::default()
-            }
-            Some(rules) => rules?,
-        };
+        let (rules, unruled) = Rules::or_usual(&files, compiled.others)?;
         let crates = Crates::of(&compiled.facts, &compiled.packages);
         let joined = Joined::of(&compiled.facts, &crates);
         let known = Known::of(compiled, &crates);
         let texts = Texts::default();
-        let code = Code::of(joined.documents(), Some(&known), &texts);
+        let test_files = TestFiles::of(&rules);
+        let code = Code::of(joined.documents(), Some(&known), &texts, &test_files);
         let items = Items::of(&code).with_entries(&rules);
         let served = items.served();
         let mut index = Index::new(commit, items.items);
@@ -206,12 +267,15 @@ impl Index {
                 tested: false,
                 callers: Vec::new(),
             }));
-        index.lints = Some(Lints::of(&compiled.facts, &crates, &index.items, &served));
+        let named = Elsewhere::of(compiled, &files, &test_files)?;
+        let lints = Lints::of(compiled, &crates, (&index.items, &served), &named, &rules);
+        index.lints = Some(lints);
         index.outside = Some(compiled.outside.clone());
+        index.test_files = test_files;
         index.shapes = Some(compiled.shapes());
-        let files = compiled.facts.values().flatten();
+        let facts = compiled.facts.values().flatten();
         index.files = Some(
-            files
+            facts
                 .flat_map(|facts| facts.files.iter().cloned())
                 .collect(),
         );
@@ -220,27 +284,79 @@ impl Index {
                 "The calls of what a build script writes are missing, such as those of `{name}`."
             )
         }));
-        let no_tests = compiled.no_tests.iter().map(|(folder, unread)| {
-            let what = match folder.as_str() {
-                "" => "None of the tests was read".to_owned(),
-                folder => format!("None of the tests below `{folder}` was read"),
-            };
-            (what, unread)
-        });
-        let no_code = compiled.unread.iter().map(|(folder, unread)| {
-            (format!("The code below `{folder}` was not read"), unread)
-        });
-        for (what, unread) in no_tests.chain(no_code) {
-            index.gaps.push(format!("{what}: {}.", unread.why));
-            if unread.by_code {
-                index.unread.insert(what, unread.why.clone());
+        let missing = [
+            (Part::Tests, &compiled.no_tests, true),
+            (Part::Code, &compiled.unread, true),
+            // The list is of the tests of what was read, and those of another workspace are none of them.
+            (Part::Code, &compiled.apart, false),
+            // No test run starts what stands beside.
+            (Part::Beside, &compiled.beside, false),
+        ];
+        let mut lacks = index.gaps.clone();
+        for (part, places, holds_tests) in missing {
+            let told = part.told(places);
+            // A test in what was not read may reach anything.
+            if holds_tests {
+                lacks.extend(told.iter().cloned());
+            }
+            index.gaps.extend(told);
+            for (place, why) in places {
+                index.miss(part.missing(place).to_string(), why.clone());
             }
         }
+        index
+            .gaps
+            .extend(compiled.off.iter().map(|(file, features)| {
+                format!("`{file}` was not read: cargo compiles it only with {features}.")
+            }));
+        if let Some(why) = &compiled.unparsed {
+            let what = "The files that no crate names were not read".to_owned();
+            index.gaps.push(format!("{what}: {why}."));
+            index.miss(what, why.clone());
+        }
+        let other_rust = compiled.other_rust.iter();
+        index
+            .gaps
+            .extend(other_rust.map(|other| format!("Where code was not read: {other}.")));
         index.gaps.extend(unruled);
+        let (links, spoken) = Links::of(&compiled.facts, &crates);
+        let code = index.files.iter().flatten().cloned().collect();
+        let mut tests = Tests::of(links, &spoken, &compiled.builds, code, &files)?;
+        tests.lacks.extend(lacks);
+        let left_out = compiled.left_out().into_iter().filter(|(_, test)| *test);
+        tests.left_out = left_out
+            .map(|(item, _)| (item.file.clone(), item.name.clone()))
+            .collect();
+        index.tests = Some(tests);
+        index.remarks = compiled.remarks();
+        let kept = match Kept::of(compiled, &files, index.tests.as_ref()) {
+            Err(BuildError::Marks(_)) if compiled.others => {
+                index.gaps.push(format!("Its {MARKS} does not read."));
+                Kept::default()
+            }
+            Err(why @ BuildError::MuchOlder) if compiled.others => {
+                index.gaps.push(format!("Not read: {why}."));
+                Kept::default()
+            }
+            kept => kept?,
+        };
+        if let Some(lints) = &mut index.lints {
+            lints.kept = Some(kept);
+        }
         Ok(match compiled.others {
             true => index.cut(),
             false => index,
         })
+    }
+
+    /// That of a commit without code: every reader looked, and found nothing.
+    pub(crate) fn of_no_code(commit: Sha) -> Index {
+        Index {
+            files: Some(BTreeSet::new()),
+            lints: Some(Lints::default()),
+            shapes: Some(Vec::new()),
+            ..Index::new(commit, Vec::new())
+        }
     }
 
     fn new(commit: Sha, items: Vec<Item>) -> Index {
@@ -250,11 +366,72 @@ impl Index {
             files: None,
             gaps: Vec::new(),
             unread: BTreeMap::new(),
+            absent: BTreeSet::new(),
+            later: false,
             outside: None,
+            test_files: TestFiles::default(),
             lints: None,
             shapes: None,
+            tests: None,
+            remarks: None,
             source: Source::Run,
         }
+    }
+}
+
+/// What of a package or a workspace was not read.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Part {
+    Code,
+    Tests,
+    /// An example or a bench.
+    Beside,
+}
+
+impl Part {
+    /// How many places that are missing for one reason get a sentence each.
+    const EACH: usize = 3;
+
+    /// That it is missing at `place`, a folder or the first file of a crate.
+    fn missing(self, place: &str) -> Missing<'_> {
+        match self {
+            Part::Code => Missing::Code(place),
+            Part::Tests => Missing::Tests(place),
+            Part::Beside => Missing::Beside(place),
+        }
+    }
+
+    /// What is told of `places`, each with its reason: a sentence for each, or one for many that share a reason.
+    fn told(self, places: &BTreeMap<String, NoPart>) -> Vec<String> {
+        let mut by_reason = BTreeMap::<String, Vec<&str>>::new();
+        for (place, why) in places {
+            by_reason.entry(why.to_string()).or_default().push(place);
+        }
+        let told = by_reason.into_iter().flat_map(|(why, places)| {
+            let what = match places.split_at_checked(Part::EACH) {
+                Some((first, more)) if !more.is_empty() => {
+                    let first: Vec<String> = first
+                        .iter()
+                        .map(|place| self.missing(place).named())
+                        .collect();
+                    let part = match self {
+                        Part::Code => "code",
+                        Part::Tests => "tests",
+                        Part::Beside => "example or bench",
+                    };
+                    let (first, more) = (first.join(", "), more.len());
+                    vec![format!("No {part} of {first} and {more} more was read")]
+                }
+                _ => places
+                    .iter()
+                    .map(|place| self.missing(place).to_string())
+                    .collect(),
+            };
+            what.into_iter()
+                .map(move |what| format!("{what}: {why}."))
+                .collect::<Vec<_>>()
+        });
+        told.collect()
     }
 }
 
@@ -263,11 +440,12 @@ impl<'s> Code<'s> {
         documents: Vec<Document<'s>>,
         known: Option<&'s Known<'s>>,
         texts: &'s Texts,
+        test_files: &'s TestFiles,
     ) -> Code<'s> {
         let mut code = Code {
             known,
             texts,
-            tests: TestCode::of(texts),
+            tests: TestCode::of(texts, test_files),
             documents,
             defined: HashMap::new(),
             symbols: HashMap::new(),
@@ -349,6 +527,11 @@ impl<'s> Code<'s> {
                     .is_some_and(|defined| self.tests.holds(defined.file, defined.line))
             }
         }
+    }
+
+    /// Whether all of `file` serves tests alone.
+    pub(crate) fn is_test_file(&self, file: &str) -> bool {
+        self.tests.is_file(file)
     }
 
     /// The variants of the enum `symbol`, each with its name.
@@ -683,7 +866,11 @@ impl<'c, 's> Items<'c, 's> {
                 .find(|(around, _)| around == modules)
                 .map(|(_, words)| *words),
         };
-        let names = self.names();
+        let names: BTreeMap<&str, HashMap<Type<'s>, String>> = rules
+            .names()
+            .into_iter()
+            .map(|constant| (constant, self.names(constant)))
+            .collect();
         let types: BTreeSet<Type<'s>> = code
             .defined
             .keys()
@@ -724,19 +911,20 @@ impl<'c, 's> Items<'c, 's> {
                     })
                 });
                 let name = match words {
-                    "" => program(&known.at.file, symbol.package),
+                    "" => self.program(item).unwrap_or(symbol.package),
                     words => words,
                 };
                 entries.push((item, kind, name.to_owned(), tested));
             } else if let Some((of, Some(implemented))) = implements
-                && let Some(kind) = rules.implements(implemented)
+                && let Some((kind, constant)) = rules.implements(implemented)
                 && types.contains(&(symbol.package, of))
             {
                 let of = (symbol.package, of);
-                let name = names.get(&of).cloned().unwrap_or_else(|| of.1.to_owned());
+                let own = constant.and_then(|constant| names.get(constant)?.get(&of));
+                let name = own.map_or(of.1, String::as_str).to_owned();
                 entries.push((item, kind, name, started.contains(&of)));
             } else if self.is_main(item) {
-                let name = program(&known.at.file, symbol.package).to_owned();
+                let name = self.program(item).unwrap_or(symbol.package).to_owned();
                 entries.push((item, Kind::Command, name, true));
             }
         }
@@ -762,6 +950,8 @@ impl<'c, 's> Items<'c, 's> {
             items: &self,
             spoken: &spoken,
         };
+        // A page that is loaded is told as that, though it has effects of its own.
+        doors.extend(Loaded { items: &self }.doors());
         doors.extend(page.doors());
         for Door {
             item,
@@ -783,6 +973,17 @@ impl<'c, 's> Items<'c, 's> {
             item.entry = Some((kind, name));
             item.tested = tested;
         }
+    }
+
+    /// The program that holds `item`, as cargo names it; none for code of a library. Where the code was read, not compiled,
+    /// the folder in which cargo looks for programs tells it.
+    pub(crate) fn program(&self, item: u32) -> Option<&str> {
+        if let Some(known) = self.code.known {
+            return known.program(self.symbols.get(item as usize)?);
+        }
+        let file = &self.items.get(item as usize)?.at.file;
+        let (_, below) = file.split_once("src/bin/")?;
+        below.split(['/', '.']).next()
     }
 
     /// Whether a program begins at the item.
@@ -825,6 +1026,39 @@ impl<'c, 's> Items<'c, 's> {
         });
         let inner = holds.max_by_key(|(_, item)| (item.first, Reverse(item.last)));
         inner.map(|(number, _)| number)
+    }
+
+    /// The item of what stands at the top of the script `file`.
+    pub(crate) fn module(&self, file: &str) -> Option<u32> {
+        self.numbers().zip(&self.items).find_map(|(number, item)| {
+            (item.at.file == file && self.symbol(number)?.is_module()).then_some(number)
+        })
+    }
+
+    /// The item `name` of `file` that stands in no other but its module.
+    pub(crate) fn named(&self, file: &str, name: &str) -> Option<u32> {
+        let module = self.items.get(self.module(file)? as usize)?;
+        let whole = format!("{}::{name}", module.name);
+        self.numbers().zip(&self.items).find_map(|(number, item)| {
+            (item.at.file == file && item.name == whole).then_some(number)
+        })
+    }
+
+    /// The functions `method` of each class of a script that is named `class`.
+    pub(crate) fn of_class(
+        &self,
+        class: &str,
+        method: &str,
+    ) -> impl Iterator<Item = u32> {
+        let ends = format!("::{class}::{method}");
+        self.numbers()
+            .zip(&self.items)
+            .filter(move |(_, item)| {
+                script::is_script(&item.at.file)
+                    && !item.test
+                    && item.name.ends_with(&ends)
+            })
+            .map(|(number, _)| number)
     }
 
     /// Whether the repository defines a type or a trait of the name `name`.
@@ -937,14 +1171,15 @@ impl<'c, 's> Items<'c, 's> {
         }
     }
 
-    /// What each type calls itself: its constant `NAME`, or that of a type which it is joined to in an `impl`.
-    fn names(&self) -> HashMap<Type<'s>, String> {
+    /// What each type calls itself by its constant `wanted`, or by that of a type which it is joined to in an `impl`.
+    fn names(&self, wanted: &str) -> HashMap<Type<'s>, String> {
         let mut names = HashMap::new();
-        for (symbol, of) in self
-            .of_impls()
-            .filter(|(symbol, _)| symbol.ends_with("NAME."))
-        {
-            if let Some(name) = self.code.literal(symbol) {
+        for (symbol, of) in self.of_impls() {
+            let named = self.code.symbols.get(symbol).map(Symbol::name);
+            if symbol.ends_with('.')
+                && named == Some(wanted)
+                && let Some(name) = self.code.literal(symbol)
+            {
                 names.insert(of, name);
             }
         }
@@ -990,14 +1225,6 @@ impl<'c, 's> Items<'c, 's> {
         }
         started
     }
-}
-
-/// The program that the file `file` of `package` belongs to, as cargo names it.
-pub(crate) fn program<'f>(file: &'f str, package: &'f str) -> &'f str {
-    let own = file
-        .split_once("src/bin/")
-        .and_then(|(_, rest)| rest.split(['/', '.']).next());
-    own.unwrap_or(package)
 }
 
 /// Whether `file` is a package's build script, or a module of that name.

@@ -25,13 +25,18 @@ use co_core::{
     Decision,
     Event,
     Joined,
+    NamesChange as _,
+    PrJoined,
     StepTaken,
+    TakeSaid,
+    Taken,
     Unassigned,
     Verdict,
     WindowGranted,
 };
 use co_fixtures::{
     Suite,
+    assert_alike,
     tasks::{
         commit_id,
         linked,
@@ -112,7 +117,7 @@ impl Logs {
     /// The index the store keeps, checked equal to that of a store opened anew, which folds every log whole.
     fn updated(&self) -> Result<Arc<Index>, Box<dyn Error>> {
         let kept = self.store.index()?;
-        assert_eq!(kept, Store::folder(&self.root).index()?);
+        assert_alike!(kept, Store::folder(&self.root).index()?);
         Ok(kept)
     }
 }
@@ -152,7 +157,7 @@ fn noted(step: &str, note: &str) -> Body {
 
 fn approve(url: &str) -> Body {
     Verdict {
-        subject: subject(url),
+        subject: subject(url).into(),
         sha: Some(commit_id("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")),
         role: "developer".into(),
         decision: Decision::Approve,
@@ -166,6 +171,8 @@ fn approve(url: &str) -> Body {
         unled: false,
         beside: None,
         lifts: BTreeMap::new(),
+        judged: Vec::new(),
+        answered: Vec::new(),
         back: Vec::new(),
         taken: None,
         findings: Vec::new(),
@@ -252,8 +259,8 @@ fn a_log_in_parts_reads_as_the_whole_one() -> Outcome {
     let text = fs::read_to_string(folder.join("events.jsonl"))?;
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
     let read = |moment: &str| -> Outcome {
-        assert_eq!(logs.store.load("T-0001")?, whole, "{moment}");
-        assert_eq!(
+        assert_alike!(logs.store.load("T-0001")?, whole, "{moment}");
+        assert_alike!(
             logs.updated()?.task(&"T-0001".parse()?),
             Some(&whole),
             "{moment}"
@@ -283,7 +290,8 @@ fn a_log_in_parts_reads_as_the_whole_one() -> Outcome {
     read("a link is no part")
 }
 
-/// The index reads a closed part once: what changes is the last file. Break: fold every part again after each write.
+/// The index reads a closed part once and shares its events with who holds the task from before: what changes is the last
+/// file. Breaks: fold every part again after each write; or copy the closed events.
 #[test]
 fn a_closed_part_of_a_log_is_read_once() -> Outcome {
     let logs = readers()?;
@@ -293,17 +301,49 @@ fn a_closed_part_of_a_log_is_read_once() -> Outcome {
         folder.join("events-0001.jsonl"),
     )?;
     logs.write("T-0001", &[("local_member", noted("execution", "first"))])?;
-    let before = logs
-        .updated()?
-        .task(&"T-0001".parse()?)
-        .ok_or("no task")?
-        .events
-        .len();
+    let id = "T-0001".parse()?;
+    let closed = logs.updated()?.task(&id).ok_or("no task")?.events.len() - 1;
+    let held = logs.store.index()?;
+    let before = held.task(&id).ok_or("no task")?;
     fs::write(folder.join("events-0001.jsonl"), "no event\n")?;
     logs.write("T-0001", &[("local_member", noted("execution", "second"))])?;
     let index = logs.store.index()?;
-    let after = index.task(&"T-0001".parse()?).ok_or("no task")?;
-    assert_eq!(after.events.len(), before + 1);
+    let after = index.task(&id).ok_or("no task")?;
+    assert_eq!(after.events.len(), before.events.len() + 1);
+    assert!(closed > 0, "no closed event");
+    let mut events = before.events.iter().zip(&after.events).take(closed);
+    assert!(events.all(|(was, is)| Arc::ptr_eq(was, is)));
+    Ok(())
+}
+
+/// A log that grew gives its new lines alone, to the index and to a write. Breaks: read the lines from before once more; or
+/// take a line without its end for a whole one in a write.
+#[test]
+fn a_log_that_grew_gives_its_new_lines_alone() -> Outcome {
+    let logs = readers()?;
+    let (id, name) = ("T-0001".parse()?, "T-0001");
+    let before = logs.updated()?;
+    let before = &before.task(&id).ok_or("no task")?.events;
+    let holds = |events: &[Arc<Event>]| {
+        let mut pairs = before.iter().zip(events);
+        pairs.all(|(was, is)| Arc::ptr_eq(was, is))
+    };
+    logs.write(name, &[("local_member", noted("execution", "second"))])?;
+    let index = logs.store.index()?;
+    let after = &index.task(&id).ok_or("no task")?.events;
+    assert_eq!(after.len(), before.len() + 1);
+    assert!(holds(after), "the index");
+    let written = logs.store.write(|write| write.load(name))?;
+    assert_eq!(written.events.len(), after.len());
+    assert!(holds(&written.events), "a write");
+
+    let log = logs.root.join(name).join("events.jsonl");
+    let whole = fs::read_to_string(&log)?;
+    fs::write(&log, format!("{whole}{{\"at\""))?;
+    let kept = logs.store.index()?;
+    let kept = kept.task(&id).ok_or("no task")?;
+    assert_eq!(kept.events.len(), after.len());
+    assert!(logs.store.write(|write| write.load(name)).is_err());
     Ok(())
 }
 
@@ -368,7 +408,7 @@ fn the_store_reads_again_only_the_task_whose_log_changed() -> Outcome {
 fn one_task_is_shared_until_its_own_log_changes() -> Outcome {
     let logs = readers()?;
     let first = logs.store.shared("T-0001")?;
-    assert_eq!(*first, logs.store.load("T-0001")?);
+    assert_alike!(*first, logs.store.load("T-0001")?);
     logs.write("T-0003", &[("local_manager", created())])?;
     assert!(Arc::ptr_eq(&first, &logs.store.shared("T-0001")?));
     logs.write("T-0001", &[("local_member", noted("execution", "more"))])?;
@@ -382,6 +422,58 @@ fn one_task_is_shared_until_its_own_log_changes() -> Outcome {
             .is_some_and(|kept| Arc::ptr_eq(&kept, &after))
     );
     assert!(logs.store.shared("T-0009").is_err());
+    Ok(())
+}
+
+/// Breaks: tell it only where every log is looked at; or lose it once the task's own log grows; or tell a task nothing where
+/// the log of the other one was read alone.
+#[test]
+fn a_task_knows_who_wrote_a_part_of_its_change_by_a_row_of_another() -> Outcome {
+    let logs = readers()?;
+    let made = |row: &str, member: &'static str| {
+        let taken = Taken {
+            role: "developer".to_owned(),
+            member: member.to_owned(),
+            name: member.replace("local_", ""),
+            row: row.to_owned(),
+            repos: vec![REPO.to_owned()],
+            word: None,
+            said: TakeSaid::default(),
+        };
+        let joined = PrJoined {
+            url: pull(URL).into(),
+            rows: vec![row.to_owned()],
+        };
+        [(member, taken.into()), (member, joined.into())]
+    };
+    logs.write(
+        "T-0007",
+        &[("local_manager", created()), ("local_manager", linked(URL))],
+    )?;
+    logs.write("T-0008", &[("local_manager", created())])?;
+    logs.write("T-0008", &made("Roof", "local_late"))?;
+    let knows = |task: &Task, member: &str| {
+        let writers = task.written_elsewhere.get(&pull(URL).name());
+        writers.is_some_and(|writers| writers.contains(member))
+    };
+    let index = logs.updated()?;
+    assert!(
+        index
+            .tasks()
+            .any(|task| task.id == "T-0007" && knows(task, "local_late"))
+    );
+
+    logs.write("T-0007", &[("local_member", noted("execution", "more"))])?;
+    let alone = logs.store.shared("T-0007")?;
+    assert!(knows(&alone, "local_late"), "its log alone was read");
+    logs.write("T-0008", &made("Wall", "local_later"))?;
+    logs.store.shared("T-0008")?;
+    let told = logs.store.shared("T-0007")?;
+    assert!(
+        knows(&told, "local_later"),
+        "the other's log alone was read"
+    );
+    logs.updated()?;
     Ok(())
 }
 
@@ -402,7 +494,7 @@ fn an_edit_that_leaves_the_last_line_is_read() -> Outcome {
     let task = &listing.tasks[1];
     assert_eq!(task.events.len(), edited.lines().count() + 1);
     let first = Event::from_json(edited.lines().next().ok_or("a line")?)?;
-    assert_eq!(task.events.first(), first.as_ref());
+    assert_alike!(task.events.first().map(Arc::as_ref), first.as_ref());
     fs::remove_file(&log)?;
     assert_eq!(ids(logs.store.tasks()?.iter()), ["T-0001", "T-0003"]);
     Ok(())
@@ -652,7 +744,10 @@ fn a_kind_to_come_leaves_its_task_readable() -> Outcome {
     )?;
     let after = logs.store.index()?;
     assert!(after.broken().is_empty(), "{:?}", after.broken());
-    assert!(before.tasks().eq(after.tasks()));
+    assert_alike!(
+        before.tasks().collect::<Vec<_>>(),
+        after.tasks().collect::<Vec<_>>()
+    );
     logs.write("T-0001", &[("local_manager", step("done"))])?;
     let closed = logs.store.index()?;
     assert!(

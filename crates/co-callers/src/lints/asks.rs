@@ -1,5 +1,9 @@
-//! The loops that start a program, or ask a network or a database, once for each item.
+//! The loops that start a program, or ask a network or a database, once for each item and wait for each.
 
+use super::packages::{
+    Asking,
+    Packages,
+};
 use crate::{
     facts::{
         Crates,
@@ -8,7 +12,6 @@ use crate::{
         last,
     },
     symbol::Symbol,
-    testcode::TestCode,
 };
 use co_facts::{
     Facts,
@@ -24,84 +27,58 @@ use std::collections::{
     VecDeque,
 };
 
-/// The lint's name.
-const LINT: &str = "ask-in-loop";
-/// What starts a program or opens a connection in the standard library.
-const STANDARD: [&str; 5] = [
-    "std::net::tcp::TcpStream::connect",
-    "std::os::unix::net::stream::UnixStream::connect",
+/// The lint of the loops that ask.
+pub const IN_LOOP: &str = "ask-in-loop";
+/// The name of a find that tells of a loop which nobody could judge: whether the package that it calls asks is not known.
+pub const NOT_KNOWN: &str = "ask-not-known";
+/// The name of the lint for a program that is started by itself.
+const START: &str = "program-start";
+/// What starts a program in the standard library.
+pub(crate) const STARTS: [&str; 3] = [
     "std::process::Command::output",
     "std::process::Command::spawn",
     "std::process::Command::status",
 ];
-/// The calls of other crates that ask, by how the crate's name begins.
-const CRATES: [(&str, &[&str]); 10] = [
-    (
-        "alloy",
-        &[
-            "call",
-            "call_raw",
-            "get_receipt",
-            "register",
-            "request",
-            "send",
-            "watch",
-        ],
-    ),
-    ("hyper", &["request", "send_request"]),
-    (
-        "postgres",
-        &[
-            "batch_execute",
-            "execute",
-            "query",
-            "query_one",
-            "query_opt",
-        ],
-    ),
-    ("redis", &["exec", "exec_async", "query", "query_async"]),
-    ("reqwest", &["execute", "send"]),
-    (
-        "sqlx",
-        &[
-            "execute",
-            "execute_many",
-            "fetch",
-            "fetch_all",
-            "fetch_many",
-            "fetch_one",
-            "fetch_optional",
-        ],
-    ),
-    ("tokio", &["connect", "output", "spawn", "status"]),
-    (
-        "tokio_postgres",
-        &[
-            "batch_execute",
-            "execute",
-            "query",
-            "query_one",
-            "query_opt",
-        ],
-    ),
-    ("tonic", &["server_streaming", "unary"]),
-    ("ureq", &["call", "send", "send_json"]),
-];
-
-/// The functions of a repository that ask, themselves or through another one.
+/// The functions of a repository that ask each time they run, themselves or through another one. One that asks behind a
+/// condition may have the answer already.
 pub(crate) struct Asks<'f> {
     crates: &'f BTreeMap<Target, Vec<Facts>>,
     known: &'f Crates<'f>,
-    /// Those that ask, by their symbols, each with its next step on the shortest way. A trait's function asks by the one
-    /// of an `impl`.
-    asking: HashMap<String, Next>,
+    packages: Packages<'f>,
+    /// Those that ask.
+    asking: Ways,
+    /// Those that call a package of which nobody knows whether it asks.
+    may_ask: Ways,
+}
+
+/// Functions by their symbols, each with its next step on the shortest way to a call that asks or may ask. A trait's
+/// function asks by the one of an `impl`.
+type Ways = HashMap<String, Next>;
+
+/// The way from a call to one that asks, or may ask.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Way {
+    /// The names on it: the call's own, and behind it those through which it asks.
+    names: Vec<String>,
+    /// The path of the call at its end.
+    end: String,
+}
+
+impl Way {
+    /// Through what the call asks, in a clause; nothing where it asks itself.
+    fn through(&self) -> String {
+        match self.names.get(1..) {
+            None | Some([]) => String::new(),
+            Some(names) => format!(", which asks through `{}`", names.join("` > `")),
+        }
+    }
 }
 
 /// The next step on the way to what asks.
 enum Next {
     /// The function that has this symbol.
     By(String),
-    /// The call that asks, by its type and its name: `Command::status`.
+    /// The call that asks, by its path.
     Asks(String),
 }
 
@@ -115,60 +92,59 @@ fn called(path: &str) -> String {
         .map_or_else(|| name.to_owned(), |of| format!("{of}::{name}"))
 }
 
-/// Whether the call of `path` asks by itself.
-fn asks_itself(path: &str) -> bool {
-    let of = crate_of(path);
-    let name = last(path);
-    // Tokio's `spawn` starts a task, and its command a program.
-    let is_task = of == "tokio" && !path.contains("process") && !path.contains("net");
-    STANDARD.contains(&path)
-        || !is_task
-            && CRATES
-                .iter()
-                .any(|(begins, names)| of.starts_with(begins) && names.contains(&name))
-}
-
 impl<'f> Asks<'f> {
     pub(crate) fn of(
         crates: &'f BTreeMap<Target, Vec<Facts>>,
         known: &'f Crates<'f>,
+        packages: Packages<'f>,
     ) -> Asks<'f> {
         let mut asks = Asks {
             crates,
             known,
-            asking: HashMap::new(),
+            packages,
+            asking: Ways::new(),
+            may_ask: Ways::new(),
         };
+        asks.asking = asks.ways_to(Asking::Asks);
+        asks.may_ask = asks.ways_to(Asking::NotKnown);
+        asks
+    }
+
+    /// The functions that call what is `wanted`, themselves or through another one.
+    fn ways_to(&self, wanted: Asking) -> Ways {
+        let mut ways = Ways::new();
         // Whoever calls a function, by that one's symbol.
         let mut callers: HashMap<String, Vec<String>> = HashMap::new();
         let mut next = VecDeque::new();
-        for (number, target, facts, item) in asks.functions() {
+        for (number, target, facts, item) in self.functions() {
             let own = target.symbol(item);
             // The trait's function asks where one of its `impl`s does: who calls that one may mean this.
             if let Some(of) = item.implements.and_then(|of| facts.path(of))
-                && let Some(of) = known.symbol(number, of, How::Trait)
+                && let Some(of) = self.known.symbol(number, of, How::Trait)
             {
                 callers.entry(own.clone()).or_default().push(of);
             }
-            for used in item.uses.iter().filter(|used| used.how != How::Held) {
+            let calls = item.uses.iter().filter(|used| used.how != How::Held);
+            for used in calls.filter(|used| used.sure) {
                 let Some(path) = facts.path(used.path) else {
                     continue;
                 };
-                if asks_itself(path) {
-                    next.push_back((own.clone(), Next::Asks(called(path))));
-                } else if let Some(symbol) = known.symbol(number, path, used.how) {
+                if self.packages.asking(path) == wanted {
+                    next.push_back((own.clone(), Next::Asks(path.to_owned())));
+                } else if let Some(symbol) = self.known.symbol(number, path, used.how) {
                     callers.entry(symbol).or_default().push(own.clone());
                 }
             }
         }
         while let Some((one, by)) = next.pop_front() {
-            if asks.asking.contains_key(&one) {
+            if ways.contains_key(&one) {
                 continue;
             }
             let callers = callers.get(&one).into_iter().flatten();
             next.extend(callers.map(|caller| (caller.clone(), Next::By(one.clone()))));
-            asks.asking.insert(one, by);
+            ways.insert(one, by);
         }
-        asks
+        ways
     }
 
     /// The functions of the program, each with the number of its crate.
@@ -181,69 +157,125 @@ impl<'f> Asks<'f> {
             .flat_map(|(number, (target, compiled))| {
                 compiled.iter().flat_map(move |facts| {
                     let functions = facts.items.iter().filter(|item| {
-                        item.kind == Kind::Function
-                            && !facts.with_tests
-                            && !TestCode::is_beside(&item.file)
+                        item.kind == Kind::Function && target.serves(facts)
                     });
                     functions.map(move |item| (number, target, facts, item))
                 })
             })
     }
 
-    /// The names on the way from `used`, in the crate `number`, to what asks; none where it does not.
-    fn way(&self, number: usize, facts: &Facts, used: &Use) -> Option<Vec<String>> {
+    /// The way from `used`, in the crate `number`, to a call that is `wanted`; none where it does not lead to one.
+    fn way(
+        &self,
+        (number, facts): (usize, &Facts),
+        used: &Use,
+        wanted: Asking,
+    ) -> Option<Way> {
+        let ways = match wanted {
+            Asking::NotKnown => &self.may_ask,
+            Asking::Asks | Asking::Nobody => &self.asking,
+        };
         let path = facts.path(used.path)?;
-        let mut way = vec![last(path).to_owned()];
-        if asks_itself(path) {
-            return Some(way);
+        let mut names = vec![last(path).to_owned()];
+        if self.packages.asking(path) == wanted {
+            let end = path.to_owned();
+            return Some(Way { names, end });
         }
         let symbol = self.known.symbol(number, path, used.how)?;
-        let mut next = self.asking.get(&symbol)?;
+        let mut next = ways.get(&symbol)?;
         while let Next::By(one) = next {
             let name = Symbol::read(one).map_or("", |symbol| symbol.name());
             // A trait's function and its `impl`'s have one name.
-            if way.last().is_some_and(|last| last != name) {
-                way.push(name.to_owned());
+            if names.last().is_some_and(|last| last != name) {
+                names.push(name.to_owned());
             }
-            next = self.asking.get(one)?;
+            next = ways.get(one)?;
         }
-        if let Next::Asks(call) = next {
-            way.push(call.clone());
-        }
-        Some(way)
+        let Next::Asks(end) = next else {
+            return None;
+        };
+        names.push(called(end));
+        Some(Way {
+            names,
+            end: end.clone(),
+        })
     }
 
-    /// The loops of the program, each at the first of its asks.
-    pub(crate) fn in_loops(&self) -> Vec<Find> {
+    /// The places of the program where the standard library starts another one.
+    pub(crate) fn starts(&self) -> Vec<Find> {
         let mut finds = Vec::new();
-        for (number, _, facts, item) in self.functions() {
+        for (_, _, facts, item) in self.functions() {
             let function = facts.path(item.path).map_or("", last);
-            for calls in &item.loops {
-                let asks = calls
-                    .iter()
-                    .filter_map(|used| Some((used.line, self.way(number, facts, used)?)));
-                let Some((line, way)) = asks.min() else {
-                    continue;
-                };
-                let through = match way.get(1..) {
-                    None | Some([]) => String::new(),
-                    Some(through) => {
-                        format!(", which asks through `{}`", through.join("` > `"))
-                    }
-                };
-                let name = way.first().map_or("", String::as_str);
-                finds.push(Find {
-                    file: item.file.clone(),
-                    line,
-                    lint: LINT.to_owned(),
-                    key: format!("{function}::{name}"),
-                    says: format!("a loop in `{function}` calls `{name}` once for each item{through}"),
-                });
-            }
+            let used = item.uses.iter().filter(|used| used.how != How::Held);
+            let starts = used
+                .filter_map(|used| Some((used.line, facts.path(used.path)?)))
+                .filter(|(_, path)| STARTS.contains(path));
+            finds.extend(starts.map(|(line, path)| Find {
+                file: item.file.clone(),
+                line,
+                lint: START.to_owned(),
+                key: format!("{function}::{}", last(path)),
+                says: format!("`{function}` starts a program by `{}`", called(path)),
+            }));
         }
         // A crate is compiled once more with its own tests.
         finds.sort_unstable();
         finds.dedup();
         finds
+    }
+
+    /// The loops of the program, each at the first of its asks; then, by [`NOT_KNOWN`], each package in a file that a loop
+    /// without an ask calls and of which nobody knows whether it asks.
+    pub(crate) fn in_loops(&self) -> Vec<Find> {
+        let mut finds = Vec::new();
+        let mut unknown: BTreeMap<(&str, String), Find> = BTreeMap::new();
+        for (number, _, facts, item) in self.functions() {
+            let loops = item.loops.iter();
+            for find in
+                loops.filter_map(|calls| self.judged((number, facts), item, calls))
+            {
+                if find.lint == NOT_KNOWN {
+                    let package = find.key.clone();
+                    unknown.entry((&item.file, package)).or_insert(find);
+                } else {
+                    finds.push(find);
+                }
+            }
+        }
+        // A crate is compiled once more with its own tests.
+        finds.sort_unstable();
+        finds.dedup();
+        finds.extend(unknown.into_values());
+        finds
+    }
+
+    /// What a loop of `item` with these `calls` asks once for each of its items, or may ask; nothing where it asks nobody.
+    fn judged(&self, at: (usize, &'f Facts), item: &Item, calls: &[Use]) -> Option<Find> {
+        let first = |wanted: Asking| {
+            let ways = calls
+                .iter()
+                .filter_map(|used| Some((used.line, self.way(at, used, wanted)?)));
+            ways.min()
+        };
+        let find = |line, lint: &str, key, says| Find {
+            file: item.file.clone(),
+            line,
+            lint: lint.to_owned(),
+            key,
+            says,
+        };
+        if let Some((line, way)) = first(Asking::Asks) {
+            let function = at.1.path(item.path).map_or("", last);
+            let name = way.names.first().map_or("", String::as_str);
+            let says = format!(
+                "a loop in `{function}` calls `{name}` once for each item{}",
+                way.through()
+            );
+            return Some(find(line, IN_LOOP, format!("{function}::{name}"), says));
+        }
+        let (line, way) = first(Asking::NotKnown)?;
+        let package = crate_of(&way.end).to_owned();
+        let says = format!("`{}` of `{package}`", last(&way.end));
+        Some(find(line, NOT_KNOWN, package, says))
     }
 }

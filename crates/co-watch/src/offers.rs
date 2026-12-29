@@ -21,6 +21,7 @@ use std::{
 };
 
 use co_core::{
+    DecisionId,
     PrState,
     PullRequestRef,
     Refusal,
@@ -54,7 +55,13 @@ use co_messages::{
     },
     send::Sending,
 };
-use co_store::index::Index;
+use co_store::{
+    index::Index,
+    task::{
+        LinkedRequest,
+        PassedFiles,
+    },
+};
 use jiff::{
     SignedDuration,
     Timestamp,
@@ -72,6 +79,7 @@ use crate::{
     event::GitHubEvent,
     hook::Kind,
     prs::Hears,
+    turns::TurnServed,
 };
 
 /// The shortest sleep. A read is overdue only where no pass could run, which is no reason to turn without a pause.
@@ -128,6 +136,13 @@ impl OfferNews {
         self.room.wake();
     }
 
+    /// Has the line on `pr` read again.
+    pub fn moved(&self, pr: &PullRequestRef) {
+        self.named().requests.insert(pr.clone());
+        self.heard.fetch_add(1, Ordering::SeqCst);
+        self.room.wake();
+    }
+
     /// What wakes a duty that follows them: an event of a request with a line, another line, hold or merge on the owner's
     /// list, or a change of the tasks, whose verdicts and switches it reads.
     pub(crate) fn wakes(&self) -> Box<dyn News> {
@@ -180,7 +195,8 @@ impl Hears for OfferNews {
     }
 }
 
-/// What GitHub's answer about a request was read for: another line, verdict or hold, or the end of a press, makes it old.
+/// What GitHub's answer about a request was read for: another line, verdict, hold or pass of
+/// a file, or the end of a press, makes it old.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Subject {
     /// The last open merge line of each member; of a followed one its author's alone, who alone asks for its merge. None
@@ -194,6 +210,10 @@ pub(crate) struct Subject {
     pressed: bool,
     /// Whether its task asks the owner about each merge.
     asks: bool,
+    /// The files that a team lead let pass unread.
+    passed: PassedFiles,
+    /// The owner's decision that it names.
+    decision: Option<DecisionId>,
 }
 
 impl Subject {
@@ -217,6 +237,8 @@ impl Subject {
                 .items_on(pr)
                 .any(|item| mailroom.press(item.n).is_some_and(PressedAct::is_open)),
             asks: false,
+            passed: PassedFiles::default(),
+            decision: None,
         }
     }
 
@@ -228,6 +250,11 @@ impl Subject {
         self.lines.retain(|line| author == Some(&line.by));
         self.said = task.map_or(0, |task| task.thread(&on).len());
         self.asks = task.is_some_and(|task| !task.merges_without_owner());
+        let passed = task.and_then(|task| task.lints_passed.get(pr));
+        self.passed = passed.cloned().unwrap_or_default();
+        self.decision = task
+            .and_then(|task| task.request(pr))
+            .and_then(LinkedRequest::decision);
     }
 
     /// `pr`, whether anybody asks for its merge or not, with what the tasks that `staff` holds say of it.
@@ -289,6 +316,8 @@ pub struct Offers<G, J> {
     pub github: Arc<G>,
     /// What tells whose merge a line asks for.
     pub judge: J,
+    /// What has the index of a head built first.
+    pub turns: Arc<TurnServed>,
     /// What the routes heard.
     pub news: OfferNews,
     read: BTreeMap<PullRequestRef, Read>,
@@ -301,13 +330,14 @@ impl<G, J> Offers<G, J> {
         sending: Sending,
         github: Arc<G>,
         judge: J,
-        news: OfferNews,
+        (news, turns): (OfferNews, Arc<TurnServed>),
     ) -> Offers<G, J> {
         Offers {
             staff,
             sending,
             github,
             judge,
+            turns,
             news,
             read: BTreeMap::new(),
         }
@@ -332,31 +362,37 @@ impl<G, J> Offers<G, J> {
 
 impl<G, J: Judges> Offers<G, J> {
     /// Takes a merge of an older commit than `head` off the owner's list, and puts the one that `line` asks for there
-    /// where it is the owner's and nothing else is missing, or tells its author what the line lacks; answers when it is
-    /// read again without an event, never where the company merges it. A request without a `head` is not open.
+    /// where it is the owner's and nothing else is missing, or tells its author what the line lacks, or the managers that the
+    /// owner decided it. What the lints alone
+    /// keep has its index built first from `now` on. Answers when it is read again without an event, never where the
+    /// company merges it. A request without a `head` is not open.
     fn look(
         &self,
         pr: &PullRequestRef,
-        line: Option<&MergeLine>,
+        subject: &Subject,
         head: Option<&Sha>,
+        now: Timestamp,
     ) -> Result<Option<SignedDuration>, Refusal> {
         let Some(head) = head else {
             return Ok(Some(WHOLE));
         };
         self.sending.merge_moved(pr, head)?;
+        let line = subject.line();
         let Some(line) = line.filter(|line| line.sha == head.as_str()) else {
             return Ok(Some(WHOLE));
         };
-        if self
-            .sending
-            .room
-            .read(|mailroom| mailroom.was_offered(pr, head))
-        {
+        // One that a decision carries leaves the list, and the decision may be named or judged after it went there.
+        let offered = |mailroom: &Mailroom| mailroom.was_offered(pr, head);
+        if subject.decision.is_none() && self.sending.room.read(offered) {
             return Ok(Some(WHOLE));
         }
         match self.judge.whose(line)? {
             Whose::Company => Ok(None),
             Whose::NotYet => Ok(Some(WHOLE)),
+            Whose::Unread => {
+                self.turns.line_waits(line, now);
+                Ok(Some(AGAIN))
+            }
             Whose::Untold => Ok(Some(AGAIN)),
             Whose::Unsaid => self
                 .sending
@@ -365,6 +401,10 @@ impl<G, J: Judges> Offers<G, J> {
             Whose::Faulty(why) => self
                 .sending
                 .return_merge(line, Returned::Faulty(&why))
+                .map(|()| Some(WHOLE)),
+            Whose::Decided(decision) => self
+                .sending
+                .decided_merge(line, &decision)
                 .map(|()| Some(WHOLE)),
             Whose::Owner(offer) => {
                 self.sending.offer_merge(line, *offer).map(|_| Some(WHOLE))
@@ -417,7 +457,7 @@ impl<G: GitHub + Send + Sync + 'static, J: Judges> Duty for Offers<G, J> {
             if failed.is_none() && unread.why(&pr).is_none() {
                 let head = heads.get(&pr).filter(|head| head.state == PrState::Open);
                 let head = head.map(|head| head.sha.clone());
-                again = self.look(&pr, subject.line(), head.as_ref()).unwrap_or_else(|error| {
+                again = self.look(&pr, &subject, head.as_ref(), now).unwrap_or_else(|error| {
                     tracing::warn!(%error, %pr, "co_watch::offers: whose merge it is is not known");
                     Some(AGAIN)
                 });

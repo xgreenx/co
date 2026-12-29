@@ -147,7 +147,7 @@ fn a_fall_past_both_marks_is_told_once_to_the_manager_and_a_lead() {
     );
     assert_eq!(
         tells[0].text,
-        "**The disk has 43.5 GB free, under 48.0 GB.** Nothing is deleted."
+        "**The disk has 43.5 GB free, under 48.0 GB.**"
     );
     assert_eq!(work.pass(&mut told, 43 * GB), []);
 }

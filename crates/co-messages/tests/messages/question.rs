@@ -3,6 +3,7 @@
 //! answer, and a question that ended or went on takes no second word.
 
 use std::{
+    collections::BTreeSet,
     fs,
     slice,
     sync::Arc,
@@ -55,6 +56,8 @@ use co_messages::{
         Whom,
     },
     queue::{
+        Gate,
+        Item,
         Resolve,
         ResolveRoute,
     },
@@ -81,7 +84,10 @@ use crate::{
         beside,
         questioning,
     },
-    resolve::Desk,
+    resolve::{
+        BOSS,
+        Desk,
+    },
 };
 
 pub(crate) const DEVELOPER: &str = "local_developer";
@@ -139,7 +145,7 @@ impl Kitchen {
         self.plan_of(&self.task);
     }
 
-    fn plan_of(&self, task: &TaskId) {
+    pub(crate) fn plan_of(&self, task: &TaskId) {
         let rows = [("Menu", "open"), ("Till", "open"), ("Oven", "done")]
             .map(|(row, state)| format!("| {row}: its part | dev-1 | {state} |\n"));
         let plan = format!("| task | owner | state |\n|---|---|---|\n{}", rows.concat());
@@ -233,6 +239,14 @@ impl Kitchen {
             .collect()
     }
 
+    /// The unread notices that wake `member` once they are overdue.
+    pub(crate) fn wakes_late(&self, member: &str) -> Vec<MessageId> {
+        self.desk.room.read(|mailroom| {
+            let inbox = mailroom.inbox(member);
+            inbox.notices().map(|sent| sent.id).collect()
+        })
+    }
+
     /// The asks in `member`'s queue.
     pub(crate) fn queued(&self, member: &str) -> Vec<MessageId> {
         self.desk
@@ -262,6 +276,42 @@ pub(crate) fn whom(names: &[&str]) -> Vec<Whom> {
         .iter()
         .map(|name| name.parse().expect("somebody"))
         .collect()
+}
+
+/// Break: go by whether its sender asked for words, and a verdict on the request that a question links ends its ask, with
+/// the question open and nobody holding it.
+#[test]
+fn a_question_that_links_one_request_waits_for_words_and_no_verdict() {
+    let kitchen = Kitchen::new();
+    kitchen
+        .desk
+        .gate(BOSS, Gate::On)
+        .expect("the manager's gate");
+    let question = Asking {
+        why: "https://github.com/ada/company/pull/12 waits for it.".to_owned(),
+        ..kitchen.question()
+    };
+    kitchen.ask(DEVELOPER, &question).expect("a question");
+
+    let open = kitchen.desk.open(LEAD);
+    assert!(
+        matches!(open.as_slice(), [Item::Ask { review: None, .. }]),
+        "{open:?}"
+    );
+}
+
+/// Break: tell the ask that carries a question as one that names no row: the question names its own.
+#[test]
+fn the_ask_that_carries_a_question_is_none_that_its_asker_waits_for_beside_it() {
+    let kitchen = Kitchen::new();
+    kitchen
+        .ask(DEVELOPER, &kitchen.question())
+        .expect("a question");
+    let waits = kitchen
+        .desk
+        .room
+        .read(|mailroom| mailroom.awaits(DEVELOPER));
+    assert_eq!(waits, BTreeSet::new());
 }
 
 /// Break: wake the asker alone; ride the answer to who needs it; leave the ask in the lead's queue.
@@ -459,8 +509,9 @@ fn an_answer_by_message_and_a_mark_both_say_that_the_question_stays_open() {
             to: "dry-developer".to_owned(),
             text: "Yes.".to_owned(),
             notice: false,
-            ask: false,
+            ask: None,
             files: Vec::new(),
+            about: None,
         };
         let resolving = Resolving {
             sending: sending(),
@@ -591,16 +642,6 @@ fn a_question_that_nobody_could_answer_is_refused_and_leaves_no_line() {
                 ..whole.clone()
             },
             "--because",
-        ),
-        (
-            DEVELOPER,
-            Asking {
-                choices: ["yes: The menu goes live.", "no: Does it wait?"]
-                    .map(|choice| choice.parse().expect("a choice"))
-                    .to_vec(),
-                ..whole.clone()
-            },
-            "what follows \"no\"",
         ),
         (
             DEVELOPER,

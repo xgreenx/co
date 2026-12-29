@@ -14,12 +14,14 @@ use serde::Deserialize;
 
 use crate::tokens::Tokens;
 
-/// The switches that keep the user's own context out of a session's first request, beside `--setting-sources ""`.
-const SWITCHES: [&str; 4] = [
+/// The switches that keep the user's own context out of a session's first request, beside `--setting-sources ""`, and the
+/// five-minute cache, whose writes cost 1.25 times the input and not twice: a session's turns follow one another at once.
+const SWITCHES: [&str; 5] = [
     "CLAUDE_CODE_DISABLE_ATTACHMENTS",
     "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
     "CLAUDE_CODE_DISABLE_CLAUDE_MDS",
     "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS",
+    "FORCE_PROMPT_CACHING_5M",
 ];
 
 /// A session that reads its input from stdin and ends with its answer. It loads no settings, hooks, CLAUDE.md,
@@ -61,8 +63,7 @@ impl Headless<'_> {
             .collect()
     }
 
-    /// Its environment: the variables of `caller` that `kept` names, and no other, with the switches that keep the
-    /// user's context and attachments out.
+    /// Its environment: the variables of `caller` that `kept` names, and no other, with [`SWITCHES`].
     pub fn env(caller: &Env, kept: &[&str]) -> Env {
         let kept = kept.iter().filter_map(|name| {
             let (name, value) = caller.0.get_key_value(OsStr::new(name))?;
@@ -104,6 +105,9 @@ pub struct HeadlessEnd<A> {
     /// The answer's text.
     #[serde(default)]
     pub result: Option<String>,
+    /// Why claude ended the session, where that is no answer of the model's: the limit of its money, say.
+    #[serde(default)]
+    pub errors: Vec<String>,
     /// The answer in its schema.
     #[serde(default = "Option::default")]
     pub structured_output: Option<A>,

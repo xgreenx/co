@@ -7,6 +7,7 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
+    fmt,
     num::NonZeroUsize,
     path::{
         Path,
@@ -17,18 +18,26 @@ use std::{
 use co_core::{
     At,
     CommandRunner,
+    CompanyRoles,
     Refuses,
     Repo,
+    RoleKey,
     Sha,
 };
 use serde::Deserialize;
 
 use crate::{
-    entry::What,
+    each::Each,
+    entry::{
+        Adder,
+        What,
+    },
     lanes::{
         NamedTests,
         Program,
     },
+    report::Report,
+    runners::Runners,
 };
 
 mod door;
@@ -37,6 +46,8 @@ mod hosted;
 mod machine;
 mod macos;
 mod nextest;
+mod offers;
+mod packages;
 mod seen;
 mod sends;
 
@@ -55,18 +66,28 @@ pub use hosted::{
     Whole,
 };
 pub use machine::{
+    Ended,
+    Joins,
     Machine,
     Parcel,
+    Part,
     Reach,
 };
 use macos::MacCode;
 use nextest::Nextest;
+pub(crate) use offers::FILE;
+pub use offers::Offers;
+use packages::Package;
 pub use seen::Look;
 use seen::{
     GitHub,
     Shown,
 };
 pub use sends::Sends;
+pub(crate) use sends::{
+    Came,
+    Sent,
+};
 
 /// Where GitHub shows its repositories.
 pub const GITHUB: &str = "https://github.com";
@@ -81,6 +102,26 @@ const LEFT_BEHIND: &str = "test-results";
 const SUBMODULE: &str = "160000";
 const TEXT: [&str; 2] = ["100644", "100755"];
 const NO_FILE: &str = "000000";
+
+/// `[leaves.guarded]` of `lanes.toml`: whose changes of which repositories stay here until they are pushed, though those of
+/// others go.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Guarded {
+    roles: BTreeSet<RoleKey>,
+    repositories: BTreeSet<Repo>,
+}
+
+impl Guarded {
+    /// Whether changes of `repo` that `adder` tests stay. Those of an adder without a known role stay too; each may send
+    /// theirs by saying so.
+    fn keeps(&self, repo: &Repo, adder: &Adder) -> bool {
+        let named = |role: &RoleKey| self.roles.contains(role);
+        self.repositories.contains(repo)
+            && !adder.sends
+            && adder.role.as_ref().is_none_or(named)
+    }
+}
 
 /// `[leaves]` of `lanes.toml`: what may run on another machine, and what never leaves this one.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -97,6 +138,9 @@ pub struct Leaves {
     /// The repositories whose changes may go before they are pushed; of any other its pushed commits go alone.
     #[serde(default)]
     unpushed: BTreeSet<Repo>,
+    /// Those of them of which some members' changes stay all the same.
+    #[serde(default)]
+    guarded: Guarded,
     /// How a part of a branch's name begins whose work nobody outside may see before it is merged.
     unseen: Vec<String>,
     /// The reasons to go ahead whose runs any machine answers; every other needs this one.
@@ -107,7 +151,7 @@ pub struct Leaves {
     /// The names of the files that say which packages a run needs: that machine holds those of `main` alone.
     #[serde(default)]
     pins: BTreeSet<String>,
-    /// The tests of each repository that GitHub's macOS machines run.
+    /// How the tests of each repository that start a sandbox are known.
     #[serde(default)]
     hosted: BTreeMap<Repo, Hosted>,
     /// The repositories every test of which GitHub's Linux machines run at once.
@@ -121,7 +165,20 @@ impl Leaves {
         self.unpushed.contains(repo)
     }
 
-    /// The tests of `repo` that GitHub's macOS machines run.
+    /// Each name in `guarded` that guards nothing: a role that `roles` lacks, or a repository whose changes stay anyway.
+    pub fn idle_guards(&self, roles: &CompanyRoles) -> Vec<String> {
+        let Guarded {
+            roles: guarded,
+            repositories,
+        } = &self.guarded;
+        let unknown = guarded.iter().filter(|role| !roles.has(role.as_str()));
+        let unknown = unknown.map(|role| format!("{role}, no role of roles.toml"));
+        let idle = repositories.difference(&self.unpushed);
+        let idle = idle.map(|repo| format!("{repo}, which `unpushed` does not name"));
+        unknown.chain(idle).collect()
+    }
+
+    /// How the tests of `repo` that start a sandbox are known.
     pub fn hosted(&self, repo: &Repo) -> Option<&Hosted> {
         self.hosted.get(repo)
     }
@@ -133,16 +190,13 @@ impl Leaves {
 
     /// Where the runs on GitHub's machines go, by repository.
     fn branches(&self) -> impl Iterator<Item = (&Repo, &RunBranch)> {
-        let mac = self.hosted.iter().map(|(repo, mac)| (repo, &mac.branch));
-        mac.chain(self.whole.iter().map(|(repo, whole)| (repo, &whole.branch)))
+        self.whole.iter().map(|(repo, whole)| (repo, &whole.branch))
     }
 
     /// Where `job` goes, if to one of GitHub's machines.
     fn branch(&self, job: &Job) -> Option<&RunBranch> {
-        Some(match job.hosted? {
-            Host::Mac => &self.hosted(&job.repo)?.branch,
-            Host::Linux => &self.whole(&job.repo)?.branch,
-        })
+        let Host::Linux = job.hosted?;
+        Some(&self.whole(&job.repo)?.branch)
     }
 
     /// Whether nobody outside may see `branch` yet.
@@ -176,6 +230,7 @@ impl Goes {
             Err(Stays::Amiss(why)) => Goes::Not(why.clone()),
             Err(Stays::Here(why)) if what.server.is_some() => Goes::Not(why.clone()),
             Err(Stays::Here(why) | Stays::Shut(why)) => Goes::Here(why.clone()),
+            Err(lost @ Stays::Lost(_)) => Goes::Here(lost.to_string()),
         }
     }
 }
@@ -192,6 +247,9 @@ pub enum Stays {
     /// Nobody can tell now; a later look may.
     #[error("{0}")]
     Shut(String),
+    /// The other machine began it and gave no end; these are the last lines that it said. A later try may end.
+    #[error("the other machine was lost before the end")]
+    Lost(Vec<String>),
 }
 
 impl Refuses for Stays {}
@@ -200,45 +258,107 @@ impl Stays {
     fn here(why: impl Into<String>) -> Stays {
         Stays::Here(why.into())
     }
+
+    /// That a job has no end of its own, and nothing is known of what it said.
+    pub(crate) fn lost() -> Stays {
+        Stays::Lost(Vec::new())
+    }
+
+    /// That git did not read a commit, for `error`.
+    fn unread(error: impl fmt::Display) -> Stays {
+        Stays::Here(format!("git does not read the commit: {error}"))
+    }
 }
 
 /// What another machine is asked for.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct Job {
     /// The repository.
     pub repo: Repo,
     /// The commit whose files it tests: a public one, or changes on such a one that no branch holds.
     pub commit: Sha,
-    /// The [`main`](Shown::main) that GitHub shows to strangers, where it shows them that commit too. Its difference may then go in place
-    /// of all files: one of changes could hold a file's bytes as git packs them, which the search before a push does not
-    /// read.
+    /// The [`main`](Shown::main) that GitHub shows to strangers, where the difference from a commit of its line, or of the
+    /// commit's own, may go in place of all files.
     pub shown: Option<Sha>,
     /// The words of the command.
     pub command: Vec<String>,
     /// Which of GitHub's machines run it, once the commit is pushed to a branch of its own; none for the other machine.
     pub hosted: Option<Host>,
+    /// By which its tests are counted.
+    pub runners: Runners,
 }
 
 impl Job {
+    /// Whether one call takes it along with `first`: both are on the same files.
+    fn goes_with(&self, first: &Job) -> bool {
+        (&self.repo, &self.commit, &self.shown)
+            == (&first.repo, &first.commit, &first.shown)
+    }
+
+    /// The one that does all of `jobs`, which go together, in their order; none for no job.
+    fn of_all(jobs: &[Job]) -> Option<Job> {
+        let first = jobs.first()?;
+        let report = Report::of(&first.commit);
+        let told = jobs
+            .iter()
+            .map(|job| report.command(job.command.clone(), &job.runners));
+        let mut told: Vec<Vec<String>> = told.collect();
+        let command = match told.len() {
+            1 => told.remove(0),
+            _ => {
+                let commands = told.iter().map(Vec::as_slice);
+                Each::of(&first.commit).command(commands)
+            }
+        };
+        Some(Job {
+            command,
+            ..first.clone()
+        })
+    }
+
+    /// The tests and their modules that a member's `command` picks and macOS alone runs: the other machine leaves them out.
+    pub fn left_out(
+        &self,
+        command: &[String],
+        clone: &Path,
+        runner: &dyn CommandRunner,
+    ) -> Result<BTreeSet<String>, Stays> {
+        let Some(tests) = NamedTests::of(command) else {
+            return Ok(BTreeSet::new());
+        };
+        let code = MacCode::of(&Git::of(clone, runner), &self.commit)?;
+        Ok(code.picked(&tests))
+    }
+
     /// The files of `clone` in which it changes code that macOS alone compiles, which the other machine does not build.
     pub fn unbuilt(
         &self,
         clone: &Path,
         runner: &dyn CommandRunner,
     ) -> Result<BTreeSet<String>, Stays> {
-        MacCode::unbuilt(&Git { clone, runner }, &self.commit)
+        MacCode::unbuilt(&Git::of(clone, runner), &self.commit)
     }
+}
+
+/// Who can read the files of a run once they left.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Readers {
+    /// Anybody: GitHub shows them.
+    Anybody,
+    /// The company's own machine alone.
+    Machine,
 }
 
 /// The search before a push, for what strangers may not read.
 pub trait Search {
-    /// What it finds in the changes of `commit` on `base`, in `clone`; none where it finds nothing. An error where it did
-    /// not search.
+    /// What it finds in the changes of `commit` on `base`, in `clone`, that `readers` may not read; none where it finds
+    /// nothing. An error where it did not search.
     fn finds(
         &self,
         clone: &Path,
         base: &Sha,
         commit: &Sha,
+        readers: Readers,
     ) -> Result<Option<String>, String>;
 }
 
@@ -258,6 +378,8 @@ struct Files<'a> {
 pub struct Away<'a> {
     /// The settings.
     pub leaves: &'a Leaves,
+    /// By which the tests of a run are counted.
+    pub runners: &'a Runners,
     /// Where strangers read the repositories: [`GITHUB`].
     pub github: &'a str,
     /// The search before a push.
@@ -292,72 +414,61 @@ impl Away<'_> {
         else {
             return Err(Stays::here("it is of no commit"));
         };
-        let git = Git {
-            clone: &what.clone,
-            runner: self.runner,
-        };
+        let git = Git::of(&what.clone, self.runner);
         let github = GitHub {
             address: self.github,
             runner: self.runner,
         };
-        let hosted = match self
-            .leaves
-            .hosted(repo)
-            .filter(|_| what.github != Some(Host::Linux))
-        {
-            Some(hosted) => hosted.picked(&git, tree, &what.command)?,
-            None => None,
+        let shown = match look {
+            Some(look) => look.came(),
+            None => github.shown(&git, repo),
+        }?;
+        let files = Files {
+            own: git.beyond(commit, &shown.heads)?,
+            git: &git,
+            commit,
+            tree,
+            since,
+            shown,
         };
-        let files = || {
-            let shown = match look {
-                Some(look) => look.came(),
-                None => github.shown(&git, repo),
-            }?;
-            Ok(Files {
-                own: git.beyond(commit, &shown.heads)?,
-                git: &git,
-                commit,
-                tree,
-                since,
-                shown,
-            })
-        };
-        let public = |files: Files<'_>| {
-            let (goes, shows) = self.leaving(repo, &files)?;
+        if what.github.is_some() {
+            let (goes, shows) = self.leaving(what, repo, &files, Readers::Anybody)?;
             if !shows && !what.public {
                 return Err(Stays::here(
                     "GitHub does not show these files yet; `--public` lets everybody read them there while it runs",
                 ));
             }
-            Hosted::acts_as_main(&git, &files.shown.main, &goes)?;
-            Ok(goes)
-        };
-        let at_github = |(host, commit)| Job {
-            repo: repo.clone(),
-            commit,
-            shown: None,
-            command: command.clone(),
-            hosted: Some(host),
-        };
-        if what.github == Some(Host::Linux) {
-            let goes = files().and_then(public)?;
-            // A commit of its own: a request's checks stand on the one that GitHub shows.
-            let commit = git.commit(&goes, &git.tree_of(&goes)?)?;
-            return Ok(at_github((Host::Linux, commit)));
+            Whole::acts_as_main(&git, &files.shown.main, &goes)?;
+            return Ok(Job {
+                repo: repo.clone(),
+                // A commit of its own: a request's checks stand on the one that GitHub shows, and its branch and its end are
+                // found by it.
+                commit: git.commit_now(&goes, &git.tree_of(&goes)?)?,
+                shown: None,
+                command,
+                hosted: what.github,
+                runners: self.runners.clone(),
+            });
         }
-        if let Some(tests) = hosted {
-            let commit = files()
-                .and_then(public)
-                .and_then(|goes| Hosted::commit(&git, &goes, &tests))
-                .map_err(|why| Hosted::held(&why))?;
-            return Ok(at_github((Host::Mac, commit)));
-        }
-        let files = files()?;
-        let (goes, shows) = self.leaving(repo, &files)?;
-        if self.pinned(&git, &goes)? != self.pinned(&git, &files.shown.main)? {
+        let readers = match what.public {
+            true => Readers::Anybody,
+            false => Readers::Machine,
+        };
+        let (goes, _) = self.leaving(what, repo, &files, readers)?;
+        let builds_rust = what.command.first().is_some_and(|word| word == "cargo");
+        let pinned = |commit| self.pinned(&git, commit, builds_rust);
+        if pinned(&goes)? != pinned(&files.shown.main)? {
             return Err(Stays::here(
                 "it names other packages or submodules than main, and the other machine holds those of main",
             ));
+        }
+        if builds_rust
+            && let Some(Package { name, version, .. }) =
+                Package::beyond(&git, &goes, &files.shown.main)?.first()
+        {
+            return Err(Stays::Here(format!(
+                "it needs {name} {version}, and the other machine holds the packages of main"
+            )));
         }
         if let Some(file) = git.filtered(&goes)? {
             return Err(Stays::Here(format!(
@@ -370,23 +481,32 @@ impl Away<'_> {
             None => {
                 // What `command` has before the member's own words leads to their folder.
                 let mut command = command;
-                let own = command.split_off(command.len() - what.command.len());
-                command.extend(Nextest::instead(&git, &goes, &what.folder, own)?);
+                command.truncate(command.len() - what.command.len());
+                let mut own = Nextest::instead(&git, &goes, what)?;
+                Offers::asked_of(&mut own);
+                command.extend(own);
                 (goes, command)
             }
         };
         Ok(Job {
             repo: repo.clone(),
             commit,
-            // GitHub does not show the files that a run in turn lays.
-            shown: (shows && what.in_turn.is_none()).then_some(files.shown.main),
+            // The files that a run in turn lays go whole.
+            shown: what.in_turn.is_none().then_some(files.shown.main),
             command,
             hosted: None,
+            runners: self.runners.clone(),
         })
     }
 
-    /// The commit of `files` that may leave, and whether GitHub shows it.
-    fn leaving(&self, repo: &Repo, files: &Files<'_>) -> Result<(Sha, bool), Stays> {
+    /// The commit of `files` that may leave for `readers`, and whether GitHub shows it.
+    fn leaving(
+        &self,
+        what: &What,
+        repo: &Repo,
+        files: &Files<'_>,
+        readers: Readers,
+    ) -> Result<(Sha, bool), Stays> {
         self.unseen(files)?;
         let public = files.public()?;
         if files.git.tree_of(&public)? == *files.tree {
@@ -397,10 +517,19 @@ impl Away<'_> {
                 "what {repo} holds no pushed commit of stays on this machine: git push"
             )));
         }
-        Ok((self.changes(files, &public)?, false))
+        if self.leaves.guarded.keeps(repo, &what.adder) {
+            let whose = match &what.adder.role {
+                Some(role) => format!("of the role {role}"),
+                None => "of nobody whose role is known".to_owned(),
+            };
+            return Err(Stays::Here(format!(
+                "changes {whose} in {repo} stay on this machine until they are pushed; `--server \"<why>\"` lets this run go"
+            )));
+        }
+        Ok((self.changes(files, &public, readers)?, false))
     }
 
-    /// Whether a test that `what` picks starts a sandbox, so that GitHub's macOS machines run it.
+    /// Whether a test that `what` picks starts a sandbox, so that no run that a session holds can pass it.
     pub fn hosts(&self, what: &What) -> Result<bool, Stays> {
         let (Some(repo), Some(tree)) = (&what.repo, &what.tree) else {
             return Ok(false);
@@ -408,10 +537,7 @@ impl Away<'_> {
         let Some(hosted) = self.leaves.hosted(repo) else {
             return Ok(false);
         };
-        let git = Git {
-            clone: &what.clone,
-            runner: self.runner,
-        };
+        let git = Git::of(&what.clone, self.runner);
         Ok(hosted.picked(&git, tree, &what.command)?.is_some())
     }
 
@@ -469,18 +595,23 @@ impl Away<'_> {
         Ok(within.into_iter().chain(command.iter().cloned()).collect())
     }
 
-    /// Refuses tests that macOS alone runs, picked by their names.
+    /// Refuses a name that picks tests which macOS alone runs, and no other.
     fn for_mac(git: &Git<'_>, commit: &Sha, command: &[String]) -> Result<(), Stays> {
         let Some(tests) = NamedTests::of(command).filter(|tests| !tests.names.is_empty())
         else {
             return Ok(());
         };
         let code = MacCode::of(git, commit)?;
-        match tests
-            .names
-            .iter()
-            .find(|name| code.runs(&tests.suites, name))
-        {
+        let mut names = tests.names.iter();
+        let on_mac = names.clone().any(|name| code.runs(&tests.suites, name));
+        if !on_mac {
+            return Ok(());
+        }
+        let elsewhere = code.elsewhere(git, commit, &tests)?;
+        match names.find(|name| {
+            code.runs(&tests.suites, name)
+                && !elsewhere.iter().any(|test| test.contains(name.as_str()))
+        }) {
             Some(name) => {
                 Err(Stays::Here(format!("`{name}` picks tests for macOS alone")))
             }
@@ -488,12 +619,19 @@ impl Away<'_> {
         }
     }
 
-    /// The submodules of `commit` and its files that name packages, each as git holds it.
-    fn pinned(&self, git: &Git<'_>, commit: &Sha) -> Result<Vec<String>, Stays> {
-        let entries = git.read(&["ls-tree", "-r", "-z", commit.as_str()])?;
+    /// The submodules of `commit` and its files that name packages, each as git holds it; but for a run that `builds_rust`
+    /// those that cargo reads nothing of.
+    fn pinned(
+        &self,
+        git: &Git<'_>,
+        commit: &Sha,
+        builds_rust: bool,
+    ) -> Result<Vec<String>, Stays> {
+        let entries = git.listed(commit)?;
         let named = |entry: &&str| {
             let file = entry.rsplit(['\t', '/']).next().unwrap_or_default();
-            entry.starts_with(SUBMODULE) || self.leaves.pins.contains(file)
+            let is_read = !builds_rust || !Package::OF_NODE.contains(&file);
+            entry.starts_with(SUBMODULE) || (is_read && self.leaves.pins.contains(file))
         };
         Ok(entries
             .split_terminator('\0')
@@ -582,22 +720,21 @@ impl Away<'_> {
     /// A commit of the files on `base` that no branch holds, once each file it changes is known as text and the search passed
     /// over it. What browser tests left behind stays out, but for the files of it that git knows: by its index, or by the
     /// run's commit where the clone stands on another one by now.
-    fn changes(&self, files: &Files<'_>, base: &Sha) -> Result<Sha, Stays> {
+    fn changes(
+        &self,
+        files: &Files<'_>,
+        base: &Sha,
+        readers: Readers,
+    ) -> Result<Sha, Stays> {
         let Files {
             git, commit, tree, ..
         } = files;
         let mut known = git.names(&["ls-files", "-z"])?;
         if git.sha("HEAD")? != **commit {
-            known.extend(git.names(&[
-                "ls-tree",
-                "-r",
-                "-z",
-                "--name-only",
-                commit.as_str(),
-            ])?);
+            known.extend(git.paths(commit)?);
         }
         let left: Vec<String> = git
-            .names(&["ls-tree", "-r", "-z", "--name-only", tree.as_str()])?
+            .paths(tree)?
             .into_iter()
             .filter(|path| {
                 path.split('/').any(|part| part == LEFT_BEHIND) && !known.contains(path)
@@ -627,7 +764,7 @@ impl Away<'_> {
             return Err(unread(change));
         }
         let made = git.commit(base, &tree)?;
-        match self.search.finds(git.clone, base, &made) {
+        match self.search.finds(git.clone, base, &made, readers) {
             Ok(None) => Ok(made),
             Ok(Some(found)) => {
                 let found: Vec<&str> = found

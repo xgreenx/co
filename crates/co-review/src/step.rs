@@ -22,6 +22,7 @@ use co_core::{
     TEAM_LEAD,
 };
 use co_store::{
+    Plan,
     raised::{
         RaisedId,
         TaskQuestions,
@@ -70,6 +71,13 @@ impl Seen {
             .map(|(pr, settled)| (pr.clone(), settled.body.state));
         let read = states.into_iter().map(|(pr, state)| (pr.name(), state));
         Seen(recorded.chain(read).collect())
+    }
+
+    /// The end of one change of `task`, over what the task records for the others.
+    pub(crate) fn named(task: &Task, end: (ChangeName, PrState)) -> Seen {
+        let mut seen = Seen::reported(task, []);
+        seen.0.extend([end]);
+        seen
     }
 
     /// The PR's state, when GitHub gave one.
@@ -193,6 +201,11 @@ impl Company<'_> {
                 if !open.is_empty() {
                     return Err(Refusal::new(format!("open questions: {}", open.join(", "))).into());
                 }
+                if !note.starts_with(STOPPED)
+                    && let Some(left) = StillLeft::of(&task, &*write.plan(task_id)?)
+                {
+                    return Err(Refusal::new(format!("{task_id} stays open: {left}")).into());
+                }
                 let roster = Roster::of(write)?;
                 let members = match note.starts_with(STOPPED) {
                     true => Vec::new(),
@@ -215,6 +228,46 @@ impl Company<'_> {
             self.print_decisions(write, task_id)?;
             Ok(task)
         })
+    }
+}
+
+/// The findings that merged requests left open, which keep a task open.
+#[derive(Debug, thiserror::Error)]
+enum StillLeft {
+    /// These merged requests left some that no row holds yet.
+    #[error(
+        "the reviews of {} left findings open, and co's daemon has yet to write them into the plan as rows",
+        Self::listed(.0)
+    )]
+    Unwritten(Vec<ChangeName>),
+    /// These rows hold them, and nobody ended the rows.
+    #[error(
+        "the findings that its merged requests left open are rows of its plan: {}. Close it once they are done, or moved to \
+         another task",
+        .0.join(", ")
+    )]
+    Rows(Vec<String>),
+}
+
+impl StillLeft {
+    /// What keeps `task`, whose plan is `plan`, open; none where nothing does.
+    fn of(task: &Task, plan: &Plan) -> Option<StillLeft> {
+        let unwritten = task.left_open();
+        if !unwritten.is_empty() {
+            return Some(StillLeft::Unwritten(unwritten));
+        }
+        let held = task.events.iter().filter_map(|event| match &event.body {
+            Body::Leftover(left) => Some(&left.row),
+            _ => None,
+        });
+        let open = held.filter(|id| plan.of_id(id).any(|row| !row.ended()));
+        let open: Vec<String> = open.cloned().collect();
+        (!open.is_empty()).then_some(StillLeft::Rows(open))
+    }
+
+    fn listed(changes: &[ChangeName]) -> String {
+        let changes: Vec<String> = changes.iter().map(ChangeName::to_string).collect();
+        changes.join(", ")
     }
 }
 
@@ -290,12 +343,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let carrying: Vec<&ChangeName> =
             prs.iter().copied().chain(task.joined()).collect();
         for &url in &carrying {
-            let held = task.settled.contains_key(url);
             if let Some(state) = seen.state(url)
-                && held == (state == PrState::Open)
+                && state != task.recorded_state(url)
             {
                 let settled = PrSettled {
-                    url: url.clone(),
+                    url: url.clone().into(),
                     state,
                 };
                 return Ok(Some(settled.into()));
@@ -355,7 +407,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 taken(next, &format!("{} merged", named(&merged)))
             }
             // The one wait for the daemon under the store's lock: only here is it known that the task would close.
-            Step::Learning if task.open_blockers().is_empty() => {
+            Step::Learning
+                if task.open_blockers().is_empty()
+                    && StillLeft::of(task, &*write.plan(&task.id)?).is_none() =>
+            {
                 let Some(questions) = self.all_ended(&task.id) else {
                     return Ok(None);
                 };

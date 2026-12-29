@@ -21,8 +21,13 @@ use co_core::{
     RunError,
     SessionRecords,
     company::LAUNCHD_PREFIX,
+    daemon::StoreId,
 };
-use co_store::roster::Callers;
+use co_fixtures::logs::Warnings;
+use co_store::roster::{
+    Callers,
+    StartedPrograms,
+};
 use tempfile::TempDir;
 
 /// When the launcher started, in seconds since the epoch, as the kernel gives it.
@@ -128,6 +133,7 @@ impl Launched for LauncherRecord {
                 folder: dir.path().join("co-harness"),
                 launchd,
             },
+            started: Some(StartedPrograms::of(dir.path())),
         };
         (dir, callers)
     }
@@ -210,4 +216,86 @@ fn a_process_under_no_recorded_launcher_names_no_member() {
             .expect("no record"),
         LauncherRecord::default()
     );
+}
+
+/// A command below a started program is its member's, also where a claude runs between the two, and one below another
+/// process with the same pid is nobody's. Breaks: go by the pid alone; or name the claude in a started program for itself.
+#[test]
+fn a_process_under_a_started_program_is_its_members() {
+    let (dir, callers) = LauncherRecord::default().callers(running(LAUNCHER));
+    let program = proc(LAUNCHER, 1, STARTED);
+    let cook = "cook-1".parse().expect("a name");
+    StartedPrograms::of(dir.path())
+        .keep(&cook, &program.start())
+        .expect("the record is kept");
+    let claude = proc(30000, LAUNCHER, STARTED + 1);
+    let record = format!(
+        r#"{{"pid": 30000, "procStart": "{}", "sessionId": "c-1"}}"#,
+        claude.start().started
+    );
+    fs::write(callers.records.0.join("30000.json"), record)
+        .expect("the record is written");
+    assert_eq!(
+        callers.session(&chain()).map(|(id, _)| id),
+        Some("local_cook-1".to_owned())
+    );
+    let later = [
+        proc(31000, LAUNCHER, STARTED + 300),
+        proc(LAUNCHER, 1, STARTED + 60),
+    ];
+    assert_eq!(callers.session(&later), None);
+}
+
+/// Breaks: ask one store alone; or go by the pid.
+#[test]
+fn a_program_started_in_any_store_is_found_among_them_all() {
+    let state = TempDir::new().expect("a temp dir");
+    let any = |chain: &[Proc]| StartedPrograms::any(state.path(), None, chain);
+    assert!(!any(&chain()).expect("no store stands"));
+    fs::write(state.path().join("a-file"), "").expect("a file beside the stores");
+    fs::create_dir(state.path().join("one")).expect("a store without a record");
+    let other = state.path().join("other");
+    let cook = "cook-1".parse().expect("a name");
+    StartedPrograms::of(&other)
+        .keep(&cook, &proc(LAUNCHER, 1, STARTED).start())
+        .expect("the record is kept");
+
+    assert!(any(&chain()).expect("the records read"));
+    assert!(!any(&[proc(LAUNCHER, 1, STARTED + 60)]).expect("the records read"));
+}
+
+/// Breaks: refuse for a record of another store that does not read, or pass over it without a word, or over those beside it;
+/// or take one of the own store for none, or read the own store after one that names a member.
+#[test]
+fn a_damaged_record_refuses_in_its_own_store_alone() {
+    let state = TempDir::new().expect("a temp dir");
+    let tasks = TempDir::new().expect("the own store");
+    let own = StoreId::of(tasks.path()).expect("its id");
+    let other = "2".repeat(StoreId::LEN);
+    let any =
+        |chain: &[Proc]| StartedPrograms::any(state.path(), Some(tasks.path()), chain);
+    let programs = StartedPrograms::of(&state.path().join(&other));
+    let cook = "cook-1".parse().expect("a name");
+    let program = proc(LAUNCHER, 1, STARTED).start();
+    programs.keep(&cook, &program).expect("the record is kept");
+    let damaged = state.path().join(&other).join("started/baker-1");
+    fs::write(&damaged, "{").expect("a damaged record");
+
+    let (found, log) = Warnings::during(|| any(&chain()));
+    assert!(found.expect("the whole record beside it"));
+    assert!(log.contains(&damaged.display().to_string()), "{log}");
+    assert!(!any(&[proc(LAUNCHER, 1, STARTED + 60)]).expect("no member's"));
+
+    let folder = state.path().join(own.as_str()).join("started");
+    fs::create_dir_all(&folder).expect("the own store's folder");
+    let damaged = folder.join("cook-1");
+    fs::write(&damaged, "{").expect("a damaged record");
+    // The system lists the stores in an order of its own: of so many, one that names the member comes before the own.
+    for digit in 0..=0xf {
+        let other = format!("{digit:x}").repeat(StoreId::LEN);
+        let programs = StartedPrograms::of(&state.path().join(other));
+        programs.keep(&cook, &program).expect("the record is kept");
+    }
+    let why = any(&chain()).expect_err("nobody can tell").to_string();
+    assert!(why.contains(&damaged.display().to_string()), "{why}");
 }

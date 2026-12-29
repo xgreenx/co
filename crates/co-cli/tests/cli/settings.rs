@@ -9,6 +9,7 @@ use std::{
     io::{
         BufRead as _,
         BufReader,
+        Write as _,
     },
     os::unix::{
         fs::{
@@ -16,14 +17,19 @@ use std::{
             symlink,
         },
         net::UnixListener,
+        process::CommandExt as _,
     },
     path::{
         Path,
         PathBuf,
     },
     process::{
+        Child,
+        ChildStdin,
+        ChildStdout,
         Command,
         Output,
+        Stdio,
     },
     sync::{
         Arc,
@@ -38,10 +44,15 @@ use co_cli::{
     cmd::{
         daemon::closedplaces::Walk,
         settings::{
+            Setting,
             check::Found,
             follow::MainCheckout,
             head::HeadCheck,
             kept::KeptChecks,
+            older::{
+                Older,
+                Seat,
+            },
             staff::{
                 RollCall,
                 StaffRoll,
@@ -57,8 +68,12 @@ use co_core::{
     Env,
     HOST_SESSION,
     Home,
+    Pid,
+    Proc,
     Refusal,
+    SessionRecord,
     Sha,
+    SwitchPosition,
     company::{
         APP_LOGIN,
         BOT_LOGIN,
@@ -102,14 +117,24 @@ use co_store::{
     store::Store,
 };
 use co_sys::FileLock;
-use co_watch::followmain::{
-    Comes,
-    Followed,
-    Follows as _,
+use co_watch::{
+    followmain::{
+        Comes,
+        Followed,
+        Follows as _,
+    },
+    unreleased::Unreleased,
 };
 use jiff::{
     SignedDuration,
     Timestamp,
+};
+use nix::{
+    sys::signal::{
+        Signal,
+        killpg,
+    },
+    unistd,
 };
 use serde_json::value::RawValue;
 use tempfile::TempDir;
@@ -118,6 +143,8 @@ use crate::ran::{
     Ran,
     short_home,
 };
+
+mod sandbox;
 
 type Outcome = Result<(), Box<dyn Error>>;
 
@@ -175,7 +202,10 @@ impl Installed {
 
     /// This suite's `co` under `name`.
     fn named(name: &str) -> Result<Installed, Box<dyn Error>> {
-        let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR"))?;
+        // Beside the program, which a hard link needs. Cargo makes the folder, and not everybody starts these tests by it.
+        let beside = env!("CARGO_TARGET_TMPDIR");
+        fs::create_dir_all(beside)?;
+        let dir = tempfile::tempdir_in(beside)?;
         fs::create_dir(dir.path().join("bin"))?;
         let installed = Installed(dir, name.to_owned());
         fs::hard_link(env!("CARGO_BIN_EXE_co"), installed.program()?)?;
@@ -221,7 +251,7 @@ impl Installed {
     /// What it says as it refuses to run.
     fn refusal(&self) -> Result<String, Box<dyn Error>> {
         let ran = self.hooks()?;
-        assert_eq!(ran.status.code(), Some(1));
+        assert_eq!(ran.status.code(), Some(1), "{ran:?}");
         assert_eq!(String::from_utf8(ran.stdout)?, "");
         Ok(String::from_utf8(ran.stderr)?)
     }
@@ -317,6 +347,11 @@ impl Checkout {
 
     /// `co settings lay` of it with `args`: what it printed.
     fn lay(&self, args: &[&str]) -> Result<String, Box<dyn Error>> {
+        Ok(String::from_utf8(self.laid(args)?.stdout)?)
+    }
+
+    /// The same, with what it said beside.
+    fn laid(&self, args: &[&str]) -> Result<Output, Box<dyn Error>> {
         let installed = Installed::with(&settings("office"))?;
         let ran = Command::new(installed.program()?)
             .args(["settings", "lay"])
@@ -328,7 +363,7 @@ impl Checkout {
             "{}",
             String::from_utf8_lossy(&ran.stderr)
         );
-        Ok(String::from_utf8(ran.stdout)?)
+        Ok(ran)
     }
 
     /// Makes it a git repository.
@@ -897,6 +932,88 @@ fn a_company_without_the_owner_s_email_runs_and_is_told_what_is_not_laid() -> Ou
     Ok(())
 }
 
+/// A company that names no login of its owner has no fault, and the check says what does not count there. Break: say
+/// nothing, and an owner waits for their comment on GitHub to be heard.
+#[test]
+fn a_company_without_the_owner_s_login_is_told_what_does_not_count() -> Outcome {
+    let login = "login = \"your-login\"\n";
+    let checkout = Checkout::open()?.turned("build/company.toml", login, "")?;
+
+    let said = checkout.said()?;
+
+    assert!(!said.lines().any(|line| line.starts_with("- ")), "{said}");
+    assert!(
+        said.contains("Nothing wrong: build/company.toml: no `login` under `[owner]`"),
+        "{said}"
+    );
+    Ok(())
+}
+
+/// Breaks: say nothing, and co looks for a branch that origin lacks; or say nothing where the clone was never told.
+#[test]
+fn a_company_is_told_that_origin_calls_its_main_branch_otherwise() -> Outcome {
+    let checkout = Checkout::open()?;
+    let folder = checkout.0.path();
+    folder.init("trunk");
+    folder.commit_paths(&["build"], "the company");
+    let said = checkout.said()?;
+    assert!(
+        said.contains("this clone does not know origin's default branch: `git remote set-head origin -a`"),
+        "{said}"
+    );
+    folder.holds_origins("trunk", "HEAD");
+    let told = "Nothing wrong: build/company.toml: co takes main for the company's main branch, and origin's default \
+                branch is trunk: write `main = \"trunk\"` under `[company]`";
+    let said = checkout.said()?;
+    assert!(said.contains(told), "{said}");
+
+    let named = checkout.turned(
+        "build/company.toml",
+        "[company]\n",
+        "[company]\nmain = \"trunk\"\n",
+    )?;
+    let said = named.said()?;
+    assert!(!said.contains("origin's default branch is"), "{said}");
+    Ok(())
+}
+
+/// Origin's default branch goes into the settings by itself, in a clone that was never told of it too. Breaks: leave that to
+/// a person; write over a line that stands; or leave `main`, by which co works, where origin has it.
+#[test]
+fn a_company_s_main_branch_is_written_where_origin_has_no_main() -> Outcome {
+    let checkout = Checkout::open()?;
+    let folder = checkout.0.path();
+    let origin = tempfile::tempdir()?;
+    origin.path().init("trunk");
+    origin
+        .path()
+        .run(&["commit", "-q", "--allow-empty", "-m", "the first"]);
+    folder.init("trunk");
+    let origins = origin.path().display().to_string();
+    folder.run(&["remote", "add", "origin", &origins]);
+    let file = folder.join("build/company.toml");
+    let before = fs::read_to_string(&file)?;
+    let named = before.replacen("[company]\n", "[company]\nmain = \"trunk\"\n", 1);
+
+    // The hook after a merge holds the branch too.
+    let laid = "build/company.toml\nbuild/git-hooks/post-merge\n";
+    assert_eq!(checkout.lay(&[])?, laid);
+    assert_eq!(fs::read_to_string(&file)?, named);
+    assert_eq!(checkout.lay(&[])?, "");
+
+    let other = before.replacen("[company]\n", "[company]\nmain = \"main\"\n", 1);
+    fs::write(&file, &other)?;
+    let said = String::from_utf8(checkout.laid(&[])?.stderr)?;
+    assert!(!said.contains("the main branch"), "{said}");
+    assert_eq!(fs::read_to_string(&file)?, other);
+
+    fs::write(&file, &before)?;
+    origin.path().run(&["branch", "main"]);
+    checkout.lay(&[])?;
+    assert_eq!(fs::read_to_string(&file)?, before);
+    Ok(())
+}
+
 /// A skill lies in the home, no part of the checkout: a command it names that this program lacks is told apart, and the
 /// checkout has no fault. Break: add the skills' lines to `Found::wrong`.
 #[test]
@@ -965,6 +1082,117 @@ fn a_model_co_does_not_know_is_told_and_no_fault() -> Outcome {
     assert!(checkout.faults()?.is_empty(), "{:#?}", checkout.faults()?);
     let told = "build/company.toml: `judge` of `models` under `[claude]` is claude-opus-9, a model whose price co does not know";
     assert!(checkout.said()?.contains(told), "{}", checkout.said()?);
+    Ok(())
+}
+
+/// Breaks: leave a folder that others write to the first act of a program; or hold back for one that is not there.
+#[test]
+fn the_folders_of_the_company_s_programs_are_looked_at() -> Outcome {
+    let checkout = Checkout::open()?;
+    let acts = checkout.0.path().join("build/acts");
+    let tools = checkout.1.path().join("tools");
+    fs::create_dir_all(&acts)?;
+    fs::create_dir(&tools)?;
+    fs::write(
+        acts.join("acts.toml"),
+        format!(
+            "[program]\npath = [\"{}\", \"/usr/bin\"]\n",
+            tools.display()
+        ),
+    )?;
+    fs::set_permissions(&tools, fs::Permissions::from_mode(0o775))?;
+    let faults = checkout.faults()?;
+    assert!(
+        matches!(&faults[..], [one] if one.contains("build/acts/acts.toml: `path` of `[program]`") && one.contains("it can be written by other accounts")),
+        "{faults:?}"
+    );
+    fs::set_permissions(&tools, fs::Permissions::from_mode(0o755))?;
+    assert_eq!(checkout.faults()?, Vec::<String>::new());
+    fs::remove_dir(&tools)?;
+    assert_eq!(checkout.faults()?, Vec::<String>::new());
+    let said = checkout.said()?;
+    assert!(
+        said.contains("is not there, so it is passed over"),
+        "{said}"
+    );
+    Ok(())
+}
+
+/// A session that the company's settings pay for ends at its price, so its model has one. Break: tell of it alone.
+#[test]
+fn a_model_that_reads_for_the_company_has_a_price() -> Outcome {
+    let checkout = Checkout::open()?;
+    let build = checkout.0.path().join("build");
+    let faults = |model: &str| {
+        let reader = format!("model = \"{model}\"\ndollars = 1.0\n[repositories]\n");
+        fs::write(build.join("reader.toml"), reader)?;
+        checkout.faults()
+    };
+    assert_eq!(
+        faults("acme-small[1m]")?,
+        [
+            "- build/reader.toml: acme-small has no price, so nothing would end a session that costs too much: write it \
+             into build/prices.toml"
+        ]
+    );
+    assert_eq!(faults("claude-haiku-5-5[1m]")?, Vec::<String>::new());
+    fs::write(
+        build.join("prices.toml"),
+        "[page.own]\nurl = \"https://example.com\"\nread = \"2026-01-31\"\n[model.acme-small]\npage = \"own\"\n\
+         card = { input = 0, write_5m = 0, write_1h = 0, read = 0, output = 0 }\n",
+    )?;
+    assert_eq!(
+        faults("acme-small")?,
+        Vec::<String>::new(),
+        "zero is a price"
+    );
+    Ok(())
+}
+
+/// Breaks: hold the settings back for a role's model without a price; or say nothing of what it spends unseen.
+#[test]
+fn a_role_s_model_without_a_price_is_told_and_no_fault() -> Outcome {
+    let checkout = Checkout::open()?.turned(
+        "build/roles.toml",
+        "model = \"opus\"",
+        "model = \"acme-small\"",
+    )?;
+    assert_eq!(checkout.faults()?, Vec::<String>::new());
+    let said = checkout.said()?;
+    assert_eq!(
+        said.matches("is acme-small, a model whose price co does not know")
+            .count(),
+        1,
+        "{said}"
+    );
+    Ok(())
+}
+
+/// Break: leave a model that the search cannot run to the first question of a member.
+#[test]
+fn the_model_that_finds_notes_is_one_that_the_search_runs() -> Outcome {
+    let checkout = Checkout::open()?;
+    let revision = "0123456789abcdef0123456789abcdef01234567";
+    fs::write(
+        checkout.0.path().join("build/memory.toml"),
+        format!(
+            "only_way = false\n[model]\nrepository = \"acme/small\"\nrevision = \"{revision}\"\npooling = \"mean\"\n"
+        ),
+    )?;
+    assert_eq!(checkout.faults()?, Vec::<String>::new());
+    let models = checkout
+        .1
+        .path()
+        .join(".cache/co/memory/models/small-01234567");
+    fs::create_dir_all(&models)?;
+    for file in ["config.json", "tokenizer.json", "model.safetensors"] {
+        fs::write(models.join(file), "{\"model_type\": \"xlm-roberta\"}")?;
+    }
+    let faults = checkout.faults()?;
+    assert!(
+        matches!(&faults[..], [one] if one.contains("of the kind \"xlm-roberta\"")),
+        "{faults:?}"
+    );
     Ok(())
 }
 
@@ -1132,100 +1360,176 @@ fn a_line_reads_no_file_outside_the_checkout() -> Outcome {
     Ok(())
 }
 
-/// The long texts and the short ones beside them. Breaks, each in turn: compare no steps, no decisions, no length of a
-/// rule, no length of them all, and no place of `recall.toml`.
-#[test]
-fn a_short_text_lists_what_the_long_one_has_and_stays_short() -> Outcome {
-    let with = |file: &str, text: &str| -> Result<Vec<String>, Box<dyn Error>> {
+/// The lines of a company whose short texts follow long ones.
+const SHORT_TEXTS: &str = r#"
+[[size]]
+why = "each session reads them at its start"
+of = "named-by-templates"
+together = 60
+
+[[size]]
+why = "a rule is short"
+of = { file = ["docs/rules.md"] }
+each = { like = '(?m)^- \*\*(D-\d{3}) .*$', most = 17 }
+
+[[same]]
+why = "the short flow has each step"
+long = { file = "docs/flow.md", like = '(?m)^\| (\d+) \| \*\*([^*]+)\*\*' }
+short = { file = "docs/steps.md", like = '(?m)^(\d+)\. \*\*([^*]+)\*\*' }
+"#;
+
+impl Checkout {
+    /// The sample with [`SHORT_TEXTS`], and texts that agree with them to the last byte.
+    fn with_short_texts() -> Result<Checkout, Box<dyn Error>> {
         let checkout = Checkout::open()?;
+        let root = checkout.0.path();
+        let expected = root.join("build/expected.toml");
+        let lines = fs::read_to_string(&expected)? + SHORT_TEXTS;
+        fs::write(expected, lines)?;
         for (name, text) in [
             (
                 "docs/flow.md",
                 "| 1 | **Intake** | a |\n| 2 | **Plan** | b |\n",
             ),
-            ("docs/flow-steps.md", "1. **Intake** a\n2. **Plan** b\n"),
-            (
-                "docs/decisions.md",
-                "- **D-001 One** a\n- **D-002 Two** b\n",
-            ),
+            ("docs/steps.md", "1. **Intake** a\n2. **Plan** b\n"),
             ("docs/rules.md", "- **D-001 One** a\n- **D-002 Two** b\n"),
-            ("build/recall.toml", "guides = [\"docs\"]\n"),
-            (file, text),
+            (
+                "build/templates/agent.md",
+                "Read `docs/rules.md` and `docs/start.md`.",
+            ),
+            ("docs/start.md", "The page loads fast now\n"),
         ] {
-            fs::write(checkout.0.path().join(name), text)?;
+            fs::write(root.join(name), text)?;
         }
-        checkout.faults()
-    };
-    assert!(
-        with("docs/other.md", "")?.is_empty(),
-        "{:#?}",
-        with("docs/other.md", "")?
-    );
-    let long = format!("- **D-001 One** {}\n- **D-002 Two** b\n", "a".repeat(420));
-    let agent = "Read `docs/org.md` and `docs/other.md`.";
+        Ok(checkout)
+    }
+
+    /// Its faults once `file` holds `text`.
+    fn faults_with(&self, file: &str, text: &str) -> Result<Vec<String>, Box<dyn Error>> {
+        fs::write(self.0.path().join(file), text)?;
+        self.faults()
+    }
+}
+
+/// Breaks, each in turn: compare no parts, or not their order; ask no length of a part, or none of the texts together; pass
+/// over a pattern that finds nothing, or a document that is not there; or take the limit itself for too much.
+#[test]
+fn a_short_text_lists_what_the_long_one_has_and_stays_short() -> Outcome {
+    assert_eq!(Checkout::with_short_texts()?.faults()?, [""; 0]);
     for (file, text, told) in [
         (
-            "docs/flow-steps.md",
+            "docs/steps.md",
             "1. **Intake** a\n2. **Planning** b\n",
-            "differs from docs/flow.md in 2 Plan, 2 Planning",
+            "docs/steps.md: it differs from docs/flow.md in 2 Plan, 2 Planning",
         ),
         (
-            "docs/flow-steps.md",
+            "docs/steps.md",
             "2. **Plan** b\n1. **Intake** a\n",
-            "differs from docs/flow.md in the order, or one twice",
+            "docs/steps.md: it differs from docs/flow.md in the order, or one twice",
         ),
         (
             "docs/flow.md",
             "No table.\n",
-            "docs/flow.md: nothing in it reads as docs/flow-steps.md lists it",
+            "nothing in docs/flow.md is like",
         ),
         (
             "docs/rules.md",
-            "- **D-001 One** a\n",
-            "docs/rules.md: it differs from docs/decisions.md in D-002",
+            "- **D-001 One** ab\n",
+            "docs/rules.md: D-001 has 18 bytes, 17 at the most",
         ),
         (
-            "docs/rules.md",
-            &long,
-            "docs/rules.md: D-001 has 420 bytes or more",
+            "docs/start.md",
+            "The page loads fast now!!\n",
+            "docs/rules.md, docs/start.md: 62 bytes together, 60 at the most",
+        ),
+        (
+            "build/templates/agent.md",
+            "Read `docs/gone.md`.",
+            "docs/gone.md: No such file",
         ),
         (
             "build/recall.toml",
             "guides = [\"docs\", \"notes\"]\n",
             "build/recall.toml: notes holds no text",
         ),
-        (
-            "build/templates/agent.md",
-            agent,
-            "docs/other.md: No such file",
-        ),
     ] {
-        let faults = with(file, text)?;
+        let faults = Checkout::with_short_texts()?.faults_with(file, text)?;
         assert!(
             faults.iter().any(|fault| fault.contains(told)),
             "{told}: {faults:#?}"
         );
     }
+    Ok(())
+}
+
+/// A document that a card names is there in a company that measures none. Break: look for it in a `[[size]]` alone.
+#[test]
+fn a_document_that_a_template_names_is_there_without_a_size() -> Outcome {
     let checkout = Checkout::open()?;
-    fs::write(
-        checkout.0.path().join("build/templates/agent.md"),
-        "Read `docs/org.md`.",
-    )?;
-    fs::write(
-        checkout.0.path().join("docs/org.md"),
-        format!(
-            "{}{}",
-            fs::read_to_string(checkout.0.path().join("docs/org.md"))?,
-            "a".repeat(19_000)
+    let faults =
+        checkout.faults_with("build/templates/agent.md", "Read `docs/gone.md`.")?;
+    let gone = |fault: &String| fault.contains("docs/gone.md: No such file");
+    assert!(faults.iter().any(gone), "{faults:#?}");
+    Ok(())
+}
+
+/// Breaks: leave out a kind that is missing; or look for a changed text in the folders of the settings alone.
+#[test]
+fn a_company_is_told_what_is_not_measured_and_checks_the_texts_it_names() -> Outcome {
+    let checkout = Checkout::with_short_texts()?;
+    let build = Build::at(checkout.0.path().join("build"));
+    let reads = |path: &str| Found::reads(&build, &[path.to_owned()]);
+    assert!(!reads("handbook/start.md"));
+    let expected = checkout.0.path().join("build/expected.toml");
+    let text = fs::read_to_string(&expected)?;
+    let elsewhere = text.replace(r#""docs/rules.md""#, r#""handbook/start.md""#);
+    fs::write(&expected, elsewhere)?;
+    assert!(reads("handbook/start.md"));
+
+    let kinds = ["size", "same"];
+    let untold = |said: &str, kind: &str| {
+        said.contains(&format!(
+            "build/expected.toml: it has no `[[{kind}]]`, so nobody asks "
+        ))
+    };
+    fs::write(&expected, &text)?;
+    let said = checkout.said()?;
+    assert!(!kinds.iter().any(|kind| untold(&said, kind)), "{said}");
+    let lines = text.split_inclusive("\n\n");
+    let bare: String = lines
+        .filter(|part| !part.contains("[[size]]") && !part.contains("[[same]]"))
+        .collect();
+    fs::write(&expected, bare)?;
+    let said = checkout.said()?;
+    assert!(kinds.iter().all(|kind| untold(&said, kind)), "{said}");
+    assert_eq!(checkout.faults()?, [""; 0]);
+    Ok(())
+}
+
+/// Breaks, each in turn: take a size with both limits or with none, a pattern without a group, or two patterns that name
+/// their parts by another number of groups.
+#[test]
+fn a_size_or_a_pair_that_asks_nothing_is_refused() -> Outcome {
+    let each = "each = { like = '(?m)^- \\*\\*(D-\\d{3}) .*$', most = 17 }";
+    let short = "like = '(?m)^(\\d+)\\. \\*\\*([^*]+)\\*\\*'";
+    for (from, to, told) in [
+        ("together = 60", "", "either `together`"),
+        (each, &format!("together = 9\n{each}"), "either `together`"),
+        (
+            each,
+            "each = { like = '^- .*$', most = 17 }",
+            "has no group",
         ),
-    )?;
-    let faults = checkout.faults()?;
-    assert!(
-        faults
-            .iter()
-            .any(|fault| fault.contains("19000 are too many")),
-        "{faults:#?}"
-    );
+        (short, "like = '(?m)^(\\d+)'", "as many groups"),
+    ] {
+        let checkout =
+            Checkout::with_short_texts()?.turned("build/expected.toml", from, to)?;
+        let faults = checkout.faults()?;
+        assert!(
+            faults.iter().any(|fault| fault.contains(told)),
+            "{told}: {faults:#?}"
+        );
+    }
     Ok(())
 }
 
@@ -1277,6 +1581,29 @@ fn a_line_names_the_rules_that_its_call_fires() -> Outcome {
         faults[0].ends_with("triggers.toml has no rule gone"),
         "{faults:#?}"
     );
+    Ok(())
+}
+
+/// Break: leave out the expressions of `also` or of `unless`, or build none: the rule passes, and no text ever fires it.
+#[test]
+fn an_expression_too_large_to_build_is_a_fault_of_its_rule() -> Outcome {
+    let large = r"\w{1000}";
+    for when in [
+        format!("'{large}'"),
+        format!("{{ find = 'a', also = ['{large}'] }}"),
+        format!("{{ find = 'a', unless = ['{large}'] }}"),
+    ] {
+        let rule = format!(
+            "[[rule]]\nname = \"large\"\nwhen = [{{ output = {when} }}]\nsay = {{ live = true, line = \"Look closely.\" }}\n"
+        );
+        let faults = Checkout::open()?
+            .turned("build/triggers.toml", "rule = []\n", &rule)?
+            .faults()?;
+        assert!(
+            faults.iter().any(|fault| fault.contains("the rule large")),
+            "{when}: {faults:#?}"
+        );
+    }
     Ok(())
 }
 
@@ -1484,7 +1811,8 @@ fn the_tests_app_is_the_one_the_sample_names() {
 }
 
 /// One that anyone downloaded, under the name they gave it, and one `co update` installed. Break: refuse the sample to a
-/// program `co update` named alone, and one called `co` serves it.
+/// program `co update` named alone, and one called `co` serves it; or look for a mistyped command in the tables of a company
+/// that is not there.
 #[test]
 fn a_program_without_settings_says_what_is_missing_and_what_comes_next() -> Outcome {
     for name in ["co", "company-tool", &format!("co-{BUILD}")] {
@@ -1503,6 +1831,8 @@ fn a_program_without_settings_says_what_is_missing_and_what_comes_next() -> Outc
             let ran = Command::new(installed.program()?).arg(asked).output()?;
             assert!(ran.status.success() && !ran.stdout.is_empty(), "{asked}");
         }
+        let mistyped = Command::new(installed.program()?).arg("tsak").output()?;
+        assert_eq!(mistyped.status.code(), Some(2), "{mistyped:?}");
     }
     Ok(())
 }
@@ -1758,331 +2088,184 @@ fn approvals_that_do_not_read_stop_a_write_and_a_harness_and_no_read() -> Outcom
     Ok(())
 }
 
-/// The place holds a folder that nobody may list, so whatever goes through it fails. Breaks: lay the lock without its
-/// switch, compare nothing in `settings check` or go through the places there, call a place without a rule nothing wrong, pass
-/// over rules that do not read, leave out a place that is not there, or refuse a session that nobody knows once all is laid.
+/// Breaks: call the folders of a build wrong where the lock keeps the check itself out of its places; say nothing of it; or
+/// pass over a table that is wrong itself.
 #[test]
-fn the_lock_of_the_table_is_laid_compared_and_switched_in_the_home_alone() -> Outcome {
-    let checkout = Checkout::open()?;
-    let table = "[lock]\non = true\nwho = { only = [\"one\"] }\nplaces = [\"~/shut\", \"~/gone\"]\n";
-    fs::write(checkout.0.path().join("build/shell.toml"), table)?;
+fn folders_that_the_lock_keeps_the_check_from_are_told() -> Outcome {
     let home = tempfile::tempdir()?;
-    fs::create_dir(home.path().join("shut"))?;
+    let shut = home.path().join("shut");
+    fs::create_dir_all(shut.join("deep"))?;
+    fs::create_dir(home.path().join("programs"))?;
     let installed = Installed::with(&settings("office"))?;
-    let co = |args: &[&str],
-              root: Option<&Path>|
-     -> Result<(String, String), Box<dyn Error>> {
+    let build = installed.0.path().join("build");
+    fs::create_dir(&build)?;
+    let lock = "[lock]\non = true\nwho = { only = [\"one\"] }\nplaces = [\"~/shut/deep\"]\nkept = [\"~/programs\"]\n";
+    fs::write(build.join("shell.toml"), lock)?;
+    fs::write(build.join("compiles.toml"), "starts = [\"~/programs\"]\n")?;
+    Origin::git(installed.0.path(), &["init", "--quiet"])?;
+    let check = || -> Result<String, Box<dyn Error>> {
+        let checked = installed
+            .typed()?
+            .args(["settings", "check"])
+            .arg(installed.0.path())
+            .env("HOME", home.path())
+            .output()?;
+        Ok(String::from_utf8(checked.stdout)?)
+    };
+    let open = check()?;
+    assert!(!open.contains("compiles.toml"), "{open}");
+    fs::set_permissions(&shut, fs::Permissions::from_mode(0o000))?;
+    let closed = check();
+    fs::write(build.join("compiles.toml"), "start = [\"~/programs\"]\n")?;
+    let wrong = check();
+    fs::set_permissions(&shut, fs::Permissions::from_mode(0o700))?;
+    let closed = closed?;
+    let wrong = wrong?;
+    assert!(wrong.contains("- build/compiles.toml: "), "{wrong}");
+    assert!(
+        closed.contains(
+            "Nothing wrong: the folders of build/compiles.toml are not checked: "
+        ) && !closed.contains("- build/compiles.toml"),
+        "{closed}"
+    );
+    Ok(())
+}
+
+/// Breaks: say nothing of a kept folder that is gone where somebody looks at the disk or checks the settings; name the
+/// first one alone; name one that is there; or call it a fault of the checkout, which another machine reads too.
+#[test]
+fn a_kept_folder_that_is_gone_is_named() -> Outcome {
+    let home = tempfile::tempdir()?;
+    fs::create_dir_all(home.path().join("work/ada"))?;
+    let installed = Installed::with(&settings("office"))?;
+    let checkout = installed.0.path();
+    fs::create_dir(checkout.join("build"))?;
+    Origin::git(checkout, &["init", "--quiet"])?;
+    let said = |keep: &str, args: &[&str]| -> Result<String, Box<dyn Error>> {
+        let rules = format!("repos = []\nclones = []\nkeep = [{keep}]\n");
+        fs::write(checkout.join("build/disk.toml"), rules)?;
         let ran = installed
             .typed()?
             .args(args)
-            .args(root)
             .env("HOME", home.path())
+            .current_dir(checkout)
             .output()?;
-        Ok((
-            String::from_utf8(ran.stdout)?,
-            String::from_utf8(ran.stderr)?,
-        ))
+        let errors = String::from_utf8_lossy(&ran.stderr);
+        let said = String::from_utf8(ran.stdout)?;
+        assert!(!said.is_empty(), "{args:?}: {errors}");
+        Ok(said)
     };
-    let root = Some(checkout.0.path());
-    let parts = home.path().canonicalize()?.join(".local/state/co/lock");
-    let differs = "it is not as co lays it";
-    assert_eq!(
-        co(&["settings", "check"], root)?.0.matches(differs).count(),
-        5
-    );
-
-    let (script, open) = co(&["settings", "lay", "--lock"], root)?;
-
-    assert_eq!(
-        script,
-        format!("{}\n", parts.join("run").display()),
-        "{open}"
-    );
-    assert_eq!(
-        open,
-        "co settings lay: ~/gone is not there\nco settings lay: no list of locked sessions stands yet, so the lock holds nobody: co's daemon writes it within a minute\n"
-    );
-    let said = co(&["settings", "check"], root)?.0;
-    assert!(
-        said.contains("- .claude/settings.json: ~/shut is in `places` of the lock")
-            && said.contains("\"Read(~/shut/**)\"")
-            && !said.contains(differs)
-            && said.contains("the lock: ~/gone is not there"),
-        "{said}"
-    );
-    let rules = checkout.0.path().join(".claude/settings.json");
-    let bare = fs::read_to_string(&rules)?;
-    let unlisted = r#"{"permissions": {"deny": "Read(~/shut/**)"},"#;
-    fs::write(&rules, bare.replacen('{', unlisted, 1))?;
-    let said = co(&["settings", "check"], root)?.0;
-    assert!(
-        said.contains("- .claude/settings.json: invalid type: string"),
-        "{said}"
-    );
-    let ruled = r#"{"permissions": {"deny": ["Read(~/shut/**)", "Read(~/gone)"]},"#;
-    fs::write(&rules, bare.replacen('{', ruled, 1))?;
-    symlink("/", home.path().join("shut/out"))?;
-    let run = |args: &[&str], root: Option<&Path>| {
-        let mut run = installed.typed()?;
-        run.args(args).args(root).env("HOME", home.path());
-        Ok::<_, Box<dyn Error>>(run.output()?)
-    };
-    let laid = run(&["settings", "lay", "--lock"], root)?;
-    let said = String::from_utf8(laid.stderr)?;
-    assert!(
-        laid.status.code() == Some(1) && said.contains("leads out of it"),
-        "{said}"
-    );
-    // No main checkout tells whose this session is.
-    let laid = installed
-        .typed()?
-        .args(["settings", "lay", "--lock"])
-        .args(root)
-        .env("HOME", home.path())
-        .env(HOST_SESSION, "local_somebody")
-        .output()?;
-    let said = String::from_utf8(laid.stderr)?;
-    assert!(
-        laid.status.code() == Some(1)
-            && said.contains("1 way into closed places")
-            && !said.contains("leads out of it")
-            && !said.contains("\nco: "),
-        "{said}"
-    );
-    let nobodys = home.path().join("shut/nobodys");
-    fs::create_dir(&nobodys)?;
-    fs::set_permissions(&nobodys, fs::Permissions::from_mode(0o000))?;
-    let said = co(&["settings", "check"], root)?.0;
-    fs::set_permissions(&nobodys, fs::Permissions::from_mode(0o700))?;
-    assert!(
-        said.contains("the lock: ~/gone is not there")
-            && !said.contains("~/shut")
-            && !said.contains("the lock is not checked"),
-        "{said}"
-    );
-    let profile = fs::read_to_string(parts.join("profile.sb"))?;
-    assert!(
-        profile.contains("/shut\")") && profile.contains("/gone\")"),
-        "{profile}"
-    );
-    for (turn, off) in [("off", true), ("on", false)] {
-        co(&["lock", turn], None)?;
-        assert_eq!(parts.join("off").exists(), off, "co lock {turn}");
-        assert_eq!(
-            co(&["settings", "check"], root)?.0.contains("switched off"),
-            off
-        );
+    let gone = "the settings keep what is not there, which holds nothing back: work/bob, work/eve\n";
+    for (args, before) in [
+        (&["disk"][..], "build/disk.toml: "),
+        (
+            &["settings", "check", "."][..],
+            "Nothing wrong: build/disk.toml: ",
+        ),
+    ] {
+        let lost = said("\"work/bob\", \"work/ada\", \"work/eve\"", args)?;
+        assert!(lost.contains(&format!("{before}{gone}")), "{lost}");
+        let held = said("\"work/ada\"", args)?;
+        assert!(!held.contains("the settings keep"), "{held}");
     }
-    fs::remove_dir_all(home.path().join("shut"))?;
-    let gone = "~/shut stood there and is gone";
-    let checked = run(&["settings", "check"], root)?;
-    assert!(String::from_utf8(checked.stdout)?.contains(gone));
-    let laid = run(&["settings", "lay", "--lock"], root)?;
-    assert!(
-        laid.status.code() == Some(1) && String::from_utf8(laid.stderr)?.contains(gone)
-    );
     Ok(())
 }
 
-/// Breaks: go through the places without a word of a second name or of a link that leads out; leave the lock off where one
-/// is found; or go through them with nothing said where none is.
+/// Breaks: say nothing of a folder of programs that is gone; name one that is there, or a usual one that no line names; or
+/// call it a fault of the checkout.
 #[test]
-fn what_the_lock_leaves_open_is_printed_by_its_check_and_as_it_is_switched_on() -> Outcome
-{
+fn a_folder_of_programs_that_is_gone_is_named() -> Outcome {
     let home = tempfile::tempdir()?;
-    let shut = home.path().join("shut");
-    fs::create_dir(&shut)?;
-    fs::write(shut.join("word"), "made up")?;
+    fs::create_dir_all(home.path().join(".here/bin"))?;
     let installed = Installed::with(&settings("office"))?;
-    let table = "[lock]\non = true\nwho = { only = [\"one\"] }\nplaces = [\"~/shut\"]\n";
-    let build = installed.0.path().join("build");
-    fs::create_dir(&build)?;
-    fs::write(build.join("shell.toml"), table)?;
-    Origin::git(installed.0.path(), &["init", "--quiet"])?;
-    let co = |act: &str| -> Result<(Option<i32>, String), Box<dyn Error>> {
+    let checkout = installed.0.path();
+    fs::create_dir(checkout.join("build"))?;
+    Origin::git(checkout, &["init", "--quiet"])?;
+    for (table, told) in [
+        ("", 0),
+        ("program_folders = [\"~/.here/bin\", \"~/.gone/bin\"]\n", 1),
+    ] {
+        fs::write(checkout.join("build/shell.toml"), table)?;
         let ran = installed
             .typed()?
-            .arg("lock")
-            .args(act.split(' '))
+            .args(["settings", "check", "."])
             .env("HOME", home.path())
+            .current_dir(checkout)
             .output()?;
-        let said = String::from_utf8([ran.stdout, ran.stderr].concat())?;
-        Ok((ran.status.code(), said))
-    };
-    let (code, said) = co("check")?;
-    let none = "nothing in the closed places reads under the lock\n";
-    assert!(said.starts_with(none), "{said}");
-    // The jobs of the Mac that the tests run on are counted too.
-    assert!(cfg!(target_os = "macos") || code == Some(0), "{said}");
-
-    fs::hard_link(shut.join("word"), home.path().join("copy"))?;
-    symlink("/", shut.join("out"))?;
-    let found = |said: &str| {
-        said.contains("word has a second name") && said.contains("out leads out of it")
-    };
-    let (code, said) = co("check --paths")?;
-    assert!(code == Some(3) && found(&said), "{code:?}: {said}");
-    co("off")?;
-    let (code, said) = co("on")?;
-    assert!(code == Some(0) && found(&said), "{code:?}: {said}");
-    assert!(!home.path().join(".local/state/co/lock/off").exists());
+        let said = String::from_utf8(ran.stdout)?;
+        assert!(said.contains("Nothing wrong"), "{said}");
+        assert_eq!(
+            said.matches("`program_folders` names").count(),
+            told,
+            "{said}"
+        );
+        assert_eq!(said.matches(".gone/bin").count(), told, "{said}");
+    }
     Ok(())
 }
 
-/// Breaks: count what the walk found in the members' work folders with the rest; look at none of it for a second name;
-/// print a path to say how many; or call all well where no walk looked, where it was long ago, or where it looked for
-/// other places.
+/// Breaks: pass over a folder of programs that the lock does not keep, or only remark on it; or ask for a lock where the
+/// settings have none.
 #[test]
-fn the_lock_s_check_counts_what_the_walk_found_at_any_depth() -> Outcome {
+fn a_folder_of_programs_that_the_lock_does_not_keep_is_a_fault() -> Outcome {
     let home = tempfile::tempdir()?;
-    let folder = home.path().canonicalize()?;
-    let installed = Installed::with(&settings("office"))?;
-    let main = installed.0.path().canonicalize()?;
-    let table = "[lock]\non = true\nwho = { only = [\"one\"] }\nplaces = [\"~/all/**/secret\", \"~/office-work/**/secret\"]\n";
-    for (file, text) in [
-        (main.join("build/shell.toml"), table),
-        (folder.join("all/a/b/secret"), "made up"),
-        (folder.join("office-work/one/clone/secret"), "made up"),
-        (folder.join("office-work/two/clone/secret"), "made up"),
-        (folder.join("tasks/kept"), ""),
-    ] {
-        fs::create_dir_all(file.parent().ok_or("no folder")?)?;
-        fs::write(file, text)?;
+    for folder in [".here/bin", ".open/bin"] {
+        fs::create_dir_all(home.path().join(folder))?;
     }
-    Origin::git(&main, &["init", "--quiet"])?;
-    let tasks = folder.join("tasks");
-    let state = Home::at(&folder).state_dir(&StoreId::of(&tasks)?);
-    fs::create_dir_all(&state)?;
-    let (all, work) = ("~/all/**/secret", "~/office-work/**/secret");
-    let walk = |places: &[&str], began: Timestamp| -> Outcome {
-        let places = places.iter().map(|place| place.parse());
-        let places: Vec<LockedPath> = places.collect::<Result<_, _>>()?;
-        Ok(Walk::of(&places, &folder, &state, began)?.save(&state)?)
+    let installed = Installed::with(&settings("office"))?;
+    let checkout = installed.0.path();
+    fs::create_dir(checkout.join("build"))?;
+    Origin::git(checkout, &["init", "--quiet"])?;
+    let said = |folder: &str, lock: &str| -> Result<String, Box<dyn Error>> {
+        let table = format!("program_folders = [\"~/{folder}\"]\n{lock}");
+        fs::write(checkout.join("build/shell.toml"), table)?;
+        let ran = installed
+            .typed()?
+            .args(["settings", "check", "."])
+            .env("HOME", home.path())
+            .current_dir(checkout)
+            .output()?;
+        Ok(String::from_utf8([ran.stdout, ran.stderr].concat())?)
     };
-    let check = || -> Result<(Option<i32>, String), Box<dyn Error>> {
-        let mut co = installed.typed()?;
-        co.args(["lock", "check", "--paths"])
-            .env("HOME", &folder)
-            .env("CO_STORE", &tasks);
-        let ran = co.output()?;
-        Ok((
-            ran.status.code(),
-            String::from_utf8([ran.stdout, ran.stderr].concat())?,
-        ))
+    let lock = "[lock]\non = true\nwho = { only = [\"one\"] }\nplaces = []\nkept = [\"~/.here\"]\n";
+    // A fault begins with a dash, a remark with `Nothing wrong`.
+    let is_fault = |line: &str| {
+        line.starts_with("- build/shell.toml: `program_folders` names ")
+            && line.ends_with("/.open/bin, which `kept` of `[lock]` does not hold")
     };
-    let unsought = |count: u32| {
-        format!(
-            "{count} of the places at any depth: no walk of the last two hours looked for them, so nobody knows what \
-             reads there; the daemon walks each hour\n"
-        )
-    };
-    let (code, said) = check()?;
-    assert!(code == Some(3) && said.starts_with(&unsought(2)), "{said}");
-    let now = Timestamp::now();
-    walk(&[all, work], now - SignedDuration::from_hours(3))?;
-    let (code, said) = check()?;
-    assert!(code == Some(3) && said.starts_with(&unsought(2)), "{said}");
-    walk(&[all], now)?;
-    let (code, said) = check()?;
-    assert!(code == Some(3) && said.starts_with(&unsought(1)), "{said}");
-
-    walk(&[all, work], now)?;
-    let count = format!(
-        "3 closed at any depth, by the walk at {}; 2 of them in members' work folders\n",
-        now.strftime("%H:%M UTC")
+    let open = said(".open/bin", lock)?;
+    assert_eq!(
+        open.lines().filter(|line| is_fault(line)).count(),
+        1,
+        "{open}"
     );
-    let (_, said) = check()?;
-    let none = format!("{count}nothing in the closed places reads under the lock\n");
-    assert!(said.starts_with(&none), "{said}");
-
-    fs::hard_link(folder.join("all/a/b/secret"), folder.join("copy"))?;
-    let (code, said) = check()?;
-    assert!(
-        code == Some(3)
-            && said.contains("secret has a second name")
-            && said.contains(&count),
-        "{code:?}: {said}"
-    );
+    for (folder, lock) in [(".here/bin", lock), (".open/bin", "")] {
+        let held = said(folder, lock)?;
+        assert!(!held.contains("`program_folders` names"), "{held}");
+    }
     Ok(())
 }
 
-/// Breaks, each in turn: let every member look; let none; name a place to a member as the lock is laid or switched on, or to
-/// a lead who did not ask for the paths.
+/// A lead lays the lock from a command of its own session, which ends by itself. Break: name that one too.
 #[test]
-fn the_look_names_places_to_a_lead_and_a_count_to_the_others() -> Outcome {
-    let home = tempfile::tempdir()?;
-    let shut = home.path().join("shut");
-    fs::create_dir(&shut)?;
-    symlink("/", shut.join("out"))?;
-    let installed = Installed::with(&settings("office"))?;
-    let build = installed.0.path().join("build");
-    fs::create_dir(&build)?;
-    let table = "[lock]\non = true\nwho = { only = [\"one\"] }\nplaces = [\"~/shut\"]\nkept = [\"~/kept\"]\n";
-    fs::write(build.join("shell.toml"), table)?;
-    fs::create_dir(home.path().join("kept"))?;
-    fs::write(home.path().join("kept/word"), "made up")?;
-    fs::hard_link(home.path().join("kept/word"), home.path().join("copy"))?;
-    Origin::git(installed.0.path(), &["init", "--quiet"])?;
-    let tasks = tempfile::tempdir()?;
-    let staff = tasks.path().join(FOLDER);
-    fs::create_dir(&staff)?;
-    let roles = ["developer", "team-lead", "manager"];
-    let hires = roles.map(|role| {
-        hired(
-            "2026-12-17T09:00:00+00:00",
-            &format!("local_{role}"),
-            role,
-            role,
-        )
-    });
-    fs::write(staff.join("events.jsonl"), hires.join("\n") + "\n")?;
-    let co =
-        |who: &str, args: &[&str]| -> Result<(Option<i32>, String), Box<dyn Error>> {
-            let ran = Command::new(installed.program()?)
-                .args(args)
-                .env("HOME", home.path())
-                .env("CO_STORE", tasks.path())
-                .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{who}"))
-                .output()?;
-            let said = String::from_utf8([ran.stdout, ran.stderr].concat())?;
-            Ok((ran.status.code(), said))
-        };
-    let named = |said: &str| said.contains("out leads out of it");
-    let lay = ["settings", "lay", "--lock"];
-
-    for lead in ["team-lead", "manager"] {
-        let (code, said) = co(lead, &["lock", "check", "--paths"])?;
-        assert!(
-            code == Some(3) && named(&said) && said.contains("kept/word: has a name"),
-            "{lead}, {code:?}: {said}"
-        );
-        let (code, said) = co(lead, &["lock", "check"])?;
-        assert!(
-            code == Some(3)
-                && said.contains("1 way into closed places")
-                && said.contains("have a name outside those places: 1\n")
-                && !said.contains(&*home.path().to_string_lossy()),
-            "{lead}, {code:?}: {said}"
-        );
-        assert_eq!(co(lead, &["lock", "off", "--paths"])?.0, Some(1), "{lead}");
-        assert!(
-            named(&co(lead, &["lock", "on"])?.1) && named(&co(lead, &lay)?.1),
-            "{lead}"
-        );
-    }
-    for other in ["developer", "nobody"] {
-        let (code, said) = co(other, &["lock", "check"])?;
-        let refused =
-            said.contains("ask a team lead to run it") && !said.contains("shut");
-        assert!(code == Some(1) && refused, "{other}, {code:?}: {said}");
-        for args in [&["lock", "on"][..], &lay] {
-            let said = co(other, args)?.1;
-            let counted =
-                said.contains("1 way into closed places") && !said.contains("shut");
-            assert!(counted, "{other}, {args:?}: {said}");
-        }
-    }
-    Ok(())
+fn the_command_that_lays_the_lock_is_not_older_than_it() {
+    let process = |pid: i32, own: &str| Proc {
+        pid: Pid(pid),
+        ppid: Pid(7),
+        exe: String::new(),
+        argv: vec![format!("source ~/shell-snapshots/a.sh; eval '{own}'")],
+        env: None,
+        since: 5,
+    };
+    let seats = [Seat {
+        member: "cook".to_owned(),
+        claude: Pid(7),
+    }];
+    let processes = [process(8, "co settings lay --lock"), process(9, "until x")];
+    let laid = Timestamp::from_second(5).expect("a moment");
+    let lines = Older::of(&seats, &processes, laid, &[Pid(8)]).lines(true);
+    let named = "- cook: `until` since 1970-01-01T00:00:05Z";
+    assert_eq!(lines.get(1).map(String::as_str), Some(named), "{lines:?}");
 }
 
 /// A repository of the sample company, and the main checkout that clones it, as a merge into it finds them.
@@ -2236,7 +2419,6 @@ impl Origin {
         let request = MergeRequest {
             pr: pr.parse()?,
             sha: sha.parse()?,
-            joint: false,
             unnamed: None,
             read: None,
             decision: None,
@@ -2260,8 +2442,8 @@ const STALE: (&str, &str) = (
 
 /// A merge into the company's repository checks the tree it makes with a freshly fetched main: a head from before a
 /// mend of main merges, one that conflicts with main does not, and one into another repository is not checked; each pass
-/// says so. Breaks: let `HeadCheck::lets` pass every request; check the head's own tree in place of the merge's; or tell
-/// nothing of a pass.
+/// says so. Breaks: let `HeadCheck::lets` pass every request; check the head's own tree in place of the merge's; tell
+/// nothing of a pass; or fail on a conflict, which `co self-merge try` then keeps no word of.
 #[test]
 fn a_merge_into_the_company_checks_what_it_makes() -> Outcome {
     let origin = Origin::open()?;
@@ -2294,12 +2476,10 @@ fn a_merge_into_the_company_checks_what_it_makes() -> Outcome {
     let theirs = origin.commit("main", "docs/org.md", "Main's line.\n")?;
     let ours =
         origin.commit(&format!("{theirs}~1"), "docs/org.md", "The head's line.\n")?;
-    let refused = origin
-        .lets(COMPANY, &ours)?
-        .expect_err("a conflict stops the merge");
+    let told = origin.lets(COMPANY, &ours)?;
     assert!(
-        refused.contains("conflicts with main") && refused.contains("docs/org.md"),
-        "{refused}"
+        matches!(&told, Ok(Files::Conflicts(why)) if why.contains("conflicts with main") && why.contains("docs/org.md")),
+        "{told:?}"
     );
     Ok(())
 }
@@ -2669,6 +2849,120 @@ fn the_main_checkout_follows_main_unless_something_holds_it_back() -> Outcome {
     Ok(())
 }
 
+/// Breaks: ask no entry for a switch that is off, a list that names nobody among them, or for a `mode` that its file leaves
+/// out; take the lints for silent where their file says nothing; ask one of a company without the file; or leave an entry
+/// whose switch is on.
+#[test]
+fn a_switch_that_is_off_has_its_entry() -> Outcome {
+    let checkout = Checkout::open()?;
+    let build = checkout.0.path().join("build");
+    let (home, env) = (Home::at(checkout.1.path()), Env::current());
+    let faults = || -> Result<Vec<String>, Box<dyn Error>> {
+        let found = Found::at(checkout.0.path(), &home, &env, &StaffRoll::Unread)?;
+        let faults = found.wrong().iter();
+        let faults = faults.filter(|fault| fault.starts_with("build/unreleased.toml"));
+        Ok(faults.cloned().collect())
+    };
+    assert_eq!(faults()?, Vec::<String>::new());
+
+    let shell = build.join("shell.toml");
+    fs::write(&shell, "")?;
+    let lints = build.join("lints.toml");
+    fs::write(&lints, "asked = false\n")?;
+    let entries = build.join("unreleased.toml");
+    fs::write(&entries, "")?;
+    fs::write(build.join("disk.toml"), "repos = []\nclones = []\n")?;
+    let second_look = build.join("second-look.toml");
+    fs::write(&second_look, "enforce_reviews = true\n")?;
+    let missing = faults()?;
+    let off = [
+        "`by_itself` of disk.toml",
+        "`only_way` of memory.toml",
+        "`only_read_by` of second-look.toml",
+        "`asks_split` of routing.toml",
+        "`asks_steps` of routing.toml",
+        "`next_piece` of routing.toml",
+        "`news` of routing.toml",
+        "`named_rows_free` of routing.toml",
+        "`reviewers_called` of routing.toml",
+        "`gate.merge.self` of approvals.toml",
+        "`next` of version.toml",
+        "`follow` of version.toml",
+        "`fresh_start` of routing.toml",
+        "`asked` of lints.toml",
+        "`lock.on` of shell.toml",
+        "`programs_need_gb` of lanes.toml",
+        "`silent` of lanes.toml",
+        "`long_run` of triggers.toml",
+    ];
+    for switch in off {
+        let named = missing.iter().filter(|fault| fault.contains(switch));
+        assert_eq!(named.count(), 1, "{switch}: {missing:?}");
+    }
+    assert_eq!(missing.len(), off.len(), "{missing:?}");
+
+    let entry = |file: &str, key: &str| {
+        format!(
+            "[[feature]]\nname = \"{key}\"\ndoes = \"a\"\nwhy = \"b\"\nneeds = \"c\"\nby = \"d\"\n\
+             switch = {{ file = \"{file}\", key = \"{key}\" }}\n"
+        )
+    };
+    let all = [
+        ("disk.toml", "by_itself"),
+        ("memory.toml", "only_way"),
+        ("lanes.toml", "programs_need_gb"),
+        ("lanes.toml", "silent"),
+        ("triggers.toml", "long_run"),
+        ("second-look.toml", "only_read_by"),
+        ("routing.toml", "asks_split"),
+        ("routing.toml", "asks_steps"),
+        ("routing.toml", "next_piece"),
+        ("routing.toml", "news"),
+        ("routing.toml", "named_rows_free"),
+        ("routing.toml", "reviewers_called"),
+        ("approvals.toml", "gate.merge.self"),
+        ("version.toml", "next"),
+        ("version.toml", "follow"),
+        ("routing.toml", "fresh_start"),
+        ("lints.toml", "asked"),
+        ("shell.toml", "lock.on"),
+    ];
+    fs::write(&entries, all.map(|(file, key)| entry(file, key)).concat())?;
+    assert_eq!(faults()?, Vec::<String>::new());
+    let lock = "[lock]\non = true\nwho = { only = [\"one\"] }\nplaces = []\n";
+    fs::write(&shell, lock)?;
+    assert_eq!(
+        faults()?,
+        [
+            "build/unreleased.toml: lock.on is on, by `lock.on` of shell.toml: take its entry out"
+        ]
+    );
+    fs::write(&shell, "")?;
+    // The lints ask where the file says nothing of it, and one of them starts as off.
+    fs::write(&lints, "")?;
+    assert_eq!(
+        faults()?,
+        [
+            "build/unreleased.toml: asked is on, by `asked` of lints.toml: take its entry out",
+            "build/unreleased.toml: `lint.program-start.mode` of lints.toml is off, and no entry says why, what it needs and who turns it on"
+        ]
+    );
+    fs::write(&lints, "asked = false\n")?;
+    let outside = build.join("outside.toml");
+    let sample = Build::compiled().text("outside.toml")?;
+    fs::write(&outside, sample.replace("mode = \"off\"\n", ""))?;
+    assert_eq!(
+        faults()?,
+        [
+            "build/unreleased.toml: `mode` of outside.toml is off, and no entry says why, what it needs and who turns it on"
+        ]
+    );
+    fs::remove_file(&outside)?;
+    fs::remove_file(&entries)?;
+    assert_eq!(faults()?, Vec::<String>::new());
+    Ok(())
+}
+
 /// A member that `limits.toml` or a `[[limits]]` line names and the staff lacks is told, never a fault; one who left is
 /// told in `limits.toml` alone, and without a staff nothing is asked. Breaks: refuse such a name, tell none, or take one who
 /// left for unknown.
@@ -2817,6 +3111,170 @@ fn a_word_of_the_lock_is_a_role_or_a_member() -> Outcome {
     Ok(())
 }
 
+/// Each word of a list of `routing.toml` is a role or a member, as one of the lock. Break: leave out one of the lists, and
+/// those whom a misspelt word is for hear nothing.
+#[test]
+fn a_word_of_a_routing_list_is_a_role_or_a_member() -> Outcome {
+    let checkout = Checkout::open()?;
+    let root = checkout.0.path();
+    let (home, env) = (Home::at(checkout.1.path()), Env::current());
+    let staff = StaffRoll::Known {
+        now: ["dev-1".to_owned()].into(),
+        left: ["dev-2".to_owned()].into(),
+    };
+    let routing = root.join("build/routing.toml");
+    let sample = fs::read_to_string(&routing)?;
+    let keys = ["next_piece", "news", "fresh_start"];
+    let others = sample.lines().filter(|line| {
+        !keys
+            .iter()
+            .any(|key| line.starts_with(&format!("{key} = ")))
+    });
+    let others: Vec<&str> = others.collect();
+    for key in keys {
+        let words = r#"["developer", "dev-1", "dev-2", "develper"]"#;
+        fs::write(
+            &routing,
+            format!("{key} = {words}\n{}\n", others.join("\n")),
+        )?;
+        let found = Found::at(root, &home, &env, &staff)?;
+        let wrong = format!(
+            "build/routing.toml: {key} names develper, neither a role nor a member of the staff"
+        );
+        let names = |fault: &&String| fault.contains(" names ");
+        let named: Vec<_> = found.wrong().iter().filter(names).collect();
+        assert_eq!(named, [&wrong]);
+        let left =
+            format!("build/routing.toml: {key} names dev-2, who has left the staff");
+        assert!(found.to_string().contains(&left), "{found}");
+    }
+    Ok(())
+}
+
+/// Breaks: take a row whose name is a command of co, which never starts; or a `here` that is never read; or don't tell
+/// that a program lacks its stand-in.
+#[test]
+fn a_started_program_that_cannot_start_is_told() -> Outcome {
+    let checkout = Checkout::open()?;
+    let root = checkout.0.path();
+    let (home, env) = (Home::at(checkout.1.path()), Env::current());
+    let lanes = root.join("build/lanes.toml");
+    let text = fs::read_to_string(&lanes)?;
+    let rows = r#"
+[start.run]
+start = ["run"]
+[start.crates]
+start = ["cargo"]
+here = ["cargo", "-q"]
+[start.just]
+start = ["just"]
+"#;
+    fs::write(&lanes, format!("{text}{rows}"))?;
+    let builds = root.join("bin/builds");
+    fs::create_dir_all(&builds)?;
+    for name in ["run", "crates"] {
+        fs::write(builds.join(name), "")?;
+    }
+    let found = Found::at(root, &home, &env, &StaffRoll::Unread)?;
+    let starts = |line: &&String| line.contains("[start.");
+    assert_eq!(
+        found.wrong().iter().filter(starts).collect::<Vec<_>>(),
+        [
+            "build/lanes.toml: `[start.crates]`: `here` is never read, since co starts its own copy of that program",
+            "build/lanes.toml: `[start.run]` is never read: `co run` is a command of co",
+        ]
+    );
+    let said = found.to_string();
+    assert_eq!(said.matches("has no stand-in").count(), 1, "{said}");
+    assert!(said.contains("`[start.just]` has no stand-in"), "{said}");
+    Ok(())
+}
+
+/// Breaks: pass over a guard whose name no started program goes by; or refuse one that a row's name, a word that starts it or
+/// a shipped row meets.
+#[test]
+fn a_guard_that_no_started_program_meets_is_told() -> Outcome {
+    let checkout = Checkout::open()?;
+    let root = checkout.0.path();
+    let (home, env) = (Home::at(checkout.1.path()), Env::current());
+    let lanes = root.join("build/lanes.toml");
+    let text = fs::read_to_string(&lanes)?;
+    let guards = ["just", "make", "env", "forge", "Just", "mkae"];
+    let guards = guards.map(|name| format!("[guard.{name}]\nowners = [\"publish\"]\n"));
+    let rows = "[start.just]\nstart = [\"env\", \"/opt/Make\"]\n";
+    fs::write(&lanes, format!("{text}\n{rows}{}", guards.concat()))?;
+    let found = Found::at(root, &home, &env, &StaffRoll::Unread)?;
+    let named = |name| {
+        format!(
+            "build/lanes.toml: `[guard.{name}]` guards nothing: no program that co starts has this file name in small letters"
+        )
+    };
+    let wrong = found.wrong().iter();
+    let idle: Vec<&String> = wrong.filter(|line| line.contains("[guard.")).collect();
+    assert_eq!(idle, [&named("Just"), &named("mkae")]);
+    Ok(())
+}
+
+/// Breaks: take any role or any repository, so one spelled wrong guards nothing and nobody hears of it; or refuse one that
+/// is spelled right.
+#[test]
+fn a_guard_of_changes_names_a_role_and_a_repository_whose_changes_go() -> Outcome {
+    let checkout = Checkout::open()?;
+    let root = checkout.0.path();
+    let (home, env) = (Home::at(checkout.1.path()), Env::current());
+    let lanes = root.join("build/lanes.toml");
+    let text = fs::read_to_string(&lanes)?;
+    let leaves = r#"
+[leaves]
+programs = ["cargo test"]
+unpushed = ["ada/engine"]
+unseen = []
+threads = 4
+guarded = { roles = ["developer", "develper"], repositories = ["ada/engine", "ada/engin"] }
+"#;
+    fs::write(&lanes, format!("{text}{leaves}"))?;
+    let found = Found::at(root, &home, &env, &StaffRoll::Unread)?;
+    let guards = |fault: &&String| fault.contains("lanes.toml");
+    assert_eq!(
+        found.wrong().iter().filter(guards).collect::<Vec<_>>(),
+        [
+            "build/lanes.toml: `guarded` names develper, no role of roles.toml",
+            "build/lanes.toml: `guarded` names ada/engin, which `unpushed` does not name",
+        ]
+    );
+    Ok(())
+}
+
+/// Breaks: leave out one of the two lists, and each recording ends before its turn while the settings pass; or ask for the
+/// program where nothing asks for records.
+#[test]
+fn settings_that_ask_for_records_let_the_recorder_start() -> Outcome {
+    let checkout = Checkout::open()?;
+    let root = checkout.0.path();
+    let (home, env) = (Home::at(checkout.1.path()), Env::current());
+    let queue =
+        "build/lanes.toml: `[record]` needs `co-recorder`, which `programs` lacks";
+    let there = "build/lanes.toml: `[record]` needs `co-recorder`, which `programs` under `[leaves]` lacks";
+    let record = "[record]\ncommits = 20\nafter = \"24h\"\n";
+    for (programs, sent, record, wrong) in [
+        ("cargo test", "cargo test", record, &[queue, there][..]),
+        ("cargo test", "co-recorder", record, &[queue]),
+        ("co-recorder", "cargo test", record, &[there]),
+        ("co-recorder", "co-recorder", record, &[]),
+        ("cargo test", "cargo test", "", &[]),
+    ] {
+        let text = format!(
+            "programs = [\"{programs}\"]\n{record}[leaves]\nprograms = [\"{sent}\"]\nunseen = []\nthreads = 4\n"
+        );
+        fs::write(root.join("build/lanes.toml"), text)?;
+        let found = Found::at(root, &home, &env, &StaffRoll::Unread)?;
+        let lanes = |fault: &&String| fault.contains("lanes.toml");
+        let named: Vec<_> = found.wrong().iter().filter(lanes).collect();
+        assert_eq!(named, wrong);
+    }
+    Ok(())
+}
+
 /// A store with nobody ever on its staff, as a clone that tries a version has, gives no staff to ask; one with a hire
 /// gives it. Break: read an empty staff as one that knows nobody, so each named member is a stranger.
 #[test]
@@ -2893,12 +3351,12 @@ fn a_merge_tells_a_member_the_staff_lacks_and_refuses_a_lock_that_names_nobody()
     Ok(())
 }
 
-/// A clone of `acme/shop` whose main branch is `trunk`, in the office of an installed program with the sample's settings.
+/// A clone of `acme/shop` in the office of an installed program with the sample's settings.
 struct Shop(Installed);
 
 impl Shop {
-    /// One that holds `files`.
-    fn with(files: &[&str]) -> Result<Shop, Box<dyn Error>> {
+    /// One whose newest commit holds `files`, each with its text, on a machine with the compiler of Rust alone.
+    fn with(files: &[(&str, &str)]) -> Result<Shop, Box<dyn Error>> {
         let shop = Shop(Installed::with(&settings("office"))?);
         let office = shop.0.0.path();
         let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sample/.");
@@ -2921,16 +3379,32 @@ impl Shop {
                 "https://github.com/acme/shop.git",
             ],
         )?;
-        let [head, trunk] =
-            ["HEAD", "trunk"].map(|name| format!("refs/remotes/origin/{name}"));
-        shop.git(&clone, &["symbolic-ref", &head, &trunk])?;
-        for file in files {
-            let file = clone.join(file);
-            fs::create_dir_all(file.parent().ok_or("a file in a folder")?)?;
-            fs::write(file, "")?;
+        for (file, text) in files {
+            shop.lay(&format!("shop/{file}"), text)?;
         }
         shop.git(&clone, &["add", "."])?;
+        shop.git(
+            &clone,
+            &[
+                "-c",
+                "user.name=a",
+                "-c",
+                "user.email=a@b",
+                "commit",
+                "-qm",
+                "all",
+            ],
+        )?;
+        shop.lay("home/.rustup/toolchains/1.100.1/bin/cargo", "")?;
+        shop.setting("questions.toml", ASKS_WAYS)?;
         Ok(shop)
+    }
+
+    /// Writes `text` to `file` below the office.
+    fn lay(&self, file: &str, text: &str) -> Outcome {
+        let file = self.0.0.path().join(file);
+        fs::create_dir_all(file.parent().ok_or("a file in a folder")?)?;
+        Ok(fs::write(file, text)?)
     }
 
     fn clone(&self) -> PathBuf {
@@ -2957,13 +3431,11 @@ impl Shop {
         let ran = Command::new(self.0.program()?)
             .args(["settings", "project"])
             .current_dir(self.clone())
+            .env("HOME", self.0.0.path().join("home"))
+            .env_remove("CO_TYPESCRIPT")
             .output()?;
         let said = [ran.stdout, ran.stderr].concat();
         Ok((ran.status.code(), String::from_utf8(said)?))
-    }
-
-    fn workflow(&self) -> PathBuf {
-        self.clone().join(".github/workflows/callers.yml")
     }
 }
 
@@ -2975,39 +3447,112 @@ most = 3
 question = { name = "tested", text = "Which test goes this way?", card = "cards/developer.md:4" }
 "#;
 
-/// One command sets up a repository that holds Rust below its top, and a second run changes nothing. Break: lay the
-/// workflow for the branch `main`.
+/// The command names what a repository with Rust below its top gets, and changes nothing in it.
 #[test]
 fn a_rust_project_is_set_up_by_one_command() -> Outcome {
-    let shop = Shop::with(&["rust/Cargo.toml"])?;
-    shop.setting("questions.toml", ASKS_WAYS)?;
+    let shop = Shop::with(&[("rust/Cargo.toml", "")])?;
     let (code, said) = shop.set_up()?;
     assert_eq!(code, Some(0), "{said}");
+    assert!(said.contains("- Rust: nothing to set up"), "{said}");
+    assert!(!shop.clone().join(".github").exists());
+    fs::remove_dir_all(shop.0.0.path().join("home/.rustup"))?;
+    let (code, said) = shop.set_up()?;
+    assert_eq!(code, Some(3), "{said}");
     assert!(
-        said.contains("callers.yml is laid; once it is on `trunk`"),
+        said.contains("`rustup toolchain install 1.100.1 --profile minimal`"),
         "{said}"
     );
-    let laid = fs::read_to_string(shop.workflow())?;
-    assert!(laid.contains("branches: [\"trunk\"]"), "{laid}");
-    assert!(
-        laid.contains("uses: ada/co/.github/workflows/callers.yml@main"),
-        "{laid}"
-    );
-    let (code, said) = shop.set_up()?;
-    assert_eq!(code, Some(0), "{said}");
-    assert!(said.contains("callers.yml stands"), "{said}");
     Ok(())
 }
 
-/// What is missing is told and ends the command with 3: questions about the ways, the App on that account. Break: leave
-/// `asks_ways` or `reached` out of `SetUp::whole`.
+/// Breaks: read Rust alone; pass over a language that stands beside another; or ask for the reader of one that is not there.
+#[test]
+fn each_language_of_a_project_is_named_with_the_command_that_it_lacks() -> Outcome {
+    let page = [("page/package.json", "{}"), ("page/index.ts", "")];
+    let shop = Shop::with(&page)?;
+    let place = shop.0.0.path().join("home/.local/share/co-typescript");
+    let (code, said) = shop.set_up()?;
+    assert_eq!(code, Some(3), "{said}");
+    let brings = format!(
+        "`npm install --prefix \"{0}\" --ignore-scripts typescript@7.1.2 && ln -sfn \"$(command -v node)\" \"{0}/node\"`",
+        place.display()
+    );
+    assert!(said.contains(&brings), "{said}");
+    assert!(!said.contains("Rust"), "{said}");
+    shop.lay("home/.local/share/co-typescript/node", "")?;
+    let packages = "home/.local/share/co-typescript/node_modules";
+    shop.lay(
+        &format!("{packages}/typescript/package.json"),
+        r#"{"version": "7.1.2"}"#,
+    )?;
+    let (_, said) = shop.set_up()?;
+    assert!(said.contains("@typescript: "), "{said}");
+    shop.lay(&format!("{packages}/@typescript/its/package.json"), "")?;
+    let (code, said) = shop.set_up()?;
+    assert_eq!(code, Some(0), "{said}");
+    assert!(
+        said.contains("- JavaScript and TypeScript: nothing to set up"),
+        "{said}"
+    );
+
+    let [json, script] = page;
+    let shop = Shop::with(&[json, script, ("Cargo.toml", ""), ("src/A.sol", "")])?;
+    let (code, said) = shop.set_up()?;
+    assert_eq!(code, Some(3), "{said}");
+    assert!(said.contains("- Rust: nothing to set up"), "{said}");
+    assert!(
+        said.contains("- JavaScript and TypeScript, missing:"),
+        "{said}"
+    );
+    assert!(
+        said.contains("- Solidity, missing: no solc is installed"),
+        "{said}"
+    );
+    Ok(())
+}
+
+/// Breaks: pass over the version that the settings name; ask for one that no contract needs where another fits; read those of
+/// a library or a test; or name a version twice.
+#[test]
+fn a_project_of_contracts_hears_which_compiler_it_lacks() -> Outcome {
+    let named = ("foundry.toml", "[profile.default]\nsolc = \"0.8.30\"\n");
+    let own = ("src/A.sol", "pragma solidity ^0.8.20;\n");
+    let shop = Shop::with(&[named, own])?;
+    let (code, said) = shop.set_up()?;
+    assert_eq!(code, Some(3), "{said}");
+    assert!(said.contains("- Solidity, missing: solc 0.8.30 "), "{said}");
+    assert!(said.contains("`svm install 0.8.30`"), "{said}");
+
+    let open = ("foundry.toml", "");
+    let beside = [
+        ("lib/kit/src/B.sol", "pragma solidity 0.5.17;\n"),
+        ("test/A.t.sol", "pragma solidity 0.6.12;\n"),
+    ];
+    let also = ("src/C.sol", "pragma solidity ^0.8.20;\n");
+    let shop = Shop::with(&[open, own, also, beside[0], beside[1]])?;
+    let (_, said) = shop.set_up()?;
+    assert_eq!(said.matches("svm install").count(), 1, "{said}");
+    assert!(said.contains("`svm install 0.8.20`"), "{said}");
+    shop.lay("home/.svm/0.8.33/solc-0.8.33", "")?;
+    let (code, said) = shop.set_up()?;
+    assert_eq!(code, Some(0), "{said}");
+    assert!(said.contains("- Solidity: nothing to set up"), "{said}");
+    Ok(())
+}
+
+/// What is missing is told and ends the command with 3: questions about the ways, the App on that account. Breaks: leave
+/// `asks_ways` or `reached` out of `SetUp::whole`; or refuse a company without projects.
 #[test]
 fn a_project_hears_what_it_lacks() -> Outcome {
-    let shop = Shop::with(&["Cargo.toml"])?;
+    let shop = Shop::with(&[("Cargo.toml", "")])?;
+    fs::remove_file(shop.0.0.path().join("build/questions.toml"))?;
     let (code, said) = shop.set_up()?;
     assert_eq!(code, Some(3), "{said}");
     assert!(said.contains("questions, missing"), "{said}");
+    fs::remove_file(shop.0.0.path().join("build/projects.toml"))?;
     shop.setting("questions.toml", ASKS_WAYS)?;
+    let (code, said) = shop.set_up()?;
+    assert_eq!(code, Some(0), "{said}");
     shop.setting(
         "app.toml",
         "id = 1\nkey = \"~/app.pem\"\n\n[installations]\nada = 101\n",
@@ -3021,25 +3566,245 @@ fn a_project_hears_what_it_lacks() -> Outcome {
     Ok(())
 }
 
-/// A workflow of the project's own stays. Break: write over what stands.
+/// Break: say that nothing is missing where nothing is read, as of a script that no project holds.
 #[test]
-fn a_project_s_own_workflow_stays() -> Outcome {
-    let shop = Shop::with(&["Cargo.toml", ".github/workflows/callers.yml"])?;
-    shop.setting("questions.toml", ASKS_WAYS)?;
+fn a_repository_without_code_that_is_read_gets_nothing() -> Outcome {
+    let shop = Shop::with(&[("index.ts", "")])?;
     let (code, said) = shop.set_up()?;
-    assert_eq!(code, Some(3), "{said}");
-    assert!(said.contains("traces, missing"), "{said}");
-    assert_eq!(fs::read_to_string(shop.workflow())?, "");
+    assert_eq!(code, Some(1), "{said}");
+    assert!(said.contains("there is nothing to set up"), "{said}");
+    let none = shop.clone();
+    fs::remove_dir_all(none.join(".git/refs/heads"))?;
+    fs::create_dir(none.join(".git/refs/heads"))?;
+    let (code, said) = shop.set_up()?;
+    assert_eq!(code, Some(1), "{said}");
+    assert!(said.contains("git names no commit"), "{said}");
     Ok(())
 }
 
-/// Break: lay the workflow before git named a `Cargo.toml`.
+/// Breaks: take a key that its file leaves out for one that is off, where the program takes it for on; for on, where a lint starts
+/// as off; miss a table that is left out; take a feature that only tells for one that is on, or ask its entry; take a file
+/// that is not there for one that asks entries, or its switches for off where the program starts with one on; or refuse an
+/// entry with the `off` of an older version.
 #[test]
-fn a_repository_without_rust_gets_nothing() -> Outcome {
-    let shop = Shop::with(&["index.ts"])?;
-    let (code, said) = shop.set_up()?;
-    assert_eq!(code, Some(1), "{said}");
-    assert!(said.contains("git knows no Cargo.toml"), "{said}");
-    assert!(!shop.workflow().exists());
+fn a_switch_stands_as_the_program_takes_it() -> Outcome {
+    let checkout = Checkout::open()?;
+    let build = Build::at(checkout.0.path().join("build"));
+    let stands = |file: &str,
+                  key: &str,
+                  text: Option<&str>|
+     -> Result<SwitchPosition, Box<dyn Error>> {
+        let path = build.path().join(file);
+        match text {
+            Some(text) => fs::write(&path, text)?,
+            None => fs::remove_file(&path)?,
+        }
+        let listed = |switch: &str| -> Result<(usize, bool), Box<dyn Error>> {
+            let entry = format!(
+                "[[feature]]\nname = \"a\"\ndoes = \"b\"\nwhy = \"c\"\nneeds = \"d\"\nby = \"e\"\n\
+                 switch = {{ {switch} }}\n"
+            );
+            fs::write(build.path().join(Unreleased::FILE), entry)?;
+            let unreleased = Unreleased::of(&build)?.ok_or("no entries")?;
+            let (switched, unread) = Setting::switched(&build);
+            assert_eq!(unread, Vec::<String>::new(), "{file}: {text:?}");
+            let unsaid = unreleased.unsaid(&switched);
+            let asks = unsaid.contains(&format!("`{key}` of {file}"));
+            Ok((unreleased.off(&switched).count(), asks))
+        };
+        let own = format!("file = \"{file}\", key = \"{key}\"");
+        let is_listed = listed(&own)? == (1, false);
+        assert_eq!(
+            listed(&format!("{own}, off = false"))? == (1, false),
+            is_listed
+        );
+        // The entry of another file says nothing of it.
+        let (_, asks) = listed("file = \"none.toml\", key = \"none\"")?;
+        Ok(match (is_listed, asks) {
+            (true, true) => SwitchPosition::Off,
+            (true, false) => SwitchPosition::Told,
+            (false, false) => SwitchPosition::On,
+            (false, true) => return Err("it is on and asks for an entry".into()),
+        })
+    };
+    let outside = Build::compiled().text("outside.toml")?;
+    let mode = |line: &str| outside.replace("mode = \"off\"\n", line);
+    let (left_out, told, held) = (
+        mode(""),
+        mode("mode = \"told\"\n"),
+        mode("mode = \"held\"\n"),
+    );
+    let fresh = Build::compiled().text("fresh.toml")?;
+    let rests = format!("{fresh}[rest]\nover = 100000\ncached = \"1h\"\n");
+    let for_nobody = fresh.replace("[\"dev-2\"]", "[]");
+    let lanes = Build::compiled().text("lanes.toml")?;
+    let (silent, room) = (
+        format!("{lanes}\n[silent]\nafter = \"45m\"\n"),
+        format!("programs_need_gb = 40\n{lanes}"),
+    );
+    let reader = Build::compiled().text("reader.toml")?;
+    let (no_day, _) = reader.split_once("[day]").ok_or("a table of the days")?;
+    let triggers = Build::compiled().text("triggers.toml")?;
+    const ASKS: &str = "author = \"Answer each.\"\nasked_at_once = { small = 1, large = 1, lines = 9 }\n";
+    const QUESTION: &str = "question = { name = \"one\", text = \"Is it?\", card = \"cards/developer.md:4\" }\n";
+    let asks = |more: &str| format!("{ASKS}{more}");
+    let (ways, traces) = (
+        asks(&format!("[ways]\nmost = 1\n{QUESTION}")),
+        asks(&format!("[traces]\nmost = 1\n{QUESTION}")),
+    );
+    let (bonds, points) = (
+        asks(&format!("[bonds]\n{QUESTION}")),
+        asks(&format!("[points]\n{QUESTION}")),
+    );
+    let before = format!("{points}before = \"Will you?\"\n");
+    let uses = asks("[uses]\nmost = 1\n");
+    let cases = [
+        (
+            "second-look.toml",
+            "enforce_reviews",
+            "",
+            SwitchPosition::On,
+        ),
+        (
+            "second-look.toml",
+            "enforce_reviews",
+            "enforce_reviews = false\n",
+            SwitchPosition::Off,
+        ),
+        ("shell.toml", "lock.on", "", SwitchPosition::Off),
+        (
+            "shell.toml",
+            "lock.on",
+            "[lock]\non = false\nwho = { only = [\"one\"] }\nplaces = []\n",
+            SwitchPosition::Off,
+        ),
+        (
+            "shell.toml",
+            "lock.on",
+            "[lock]\non = true\nwho = { only = [\"one\"] }\nplaces = []\n",
+            SwitchPosition::On,
+        ),
+        ("outside.toml", "mode", &left_out, SwitchPosition::Off),
+        ("outside.toml", "mode", &outside, SwitchPosition::Off),
+        ("outside.toml", "mode", &told, SwitchPosition::Told),
+        ("outside.toml", "mode", &held, SwitchPosition::On),
+        (
+            "lints.toml",
+            "lint.ask-in-loop.mode",
+            "",
+            SwitchPosition::Told,
+        ),
+        (
+            "lints.toml",
+            "lint.ask-in-loop.mode",
+            "[lint.ask-in-loop]\nmode = \"off\"\n",
+            SwitchPosition::Off,
+        ),
+        (
+            "lints.toml",
+            "lint.ask-in-loop.mode",
+            "[lint.ask-in-loop]\nmode = \"ask\"\n",
+            SwitchPosition::On,
+        ),
+        (
+            "lints.toml",
+            "lint.program-start.mode",
+            "",
+            SwitchPosition::Off,
+        ),
+        (
+            "lints.toml",
+            "lint.program-start.mode",
+            "asked = false\n",
+            SwitchPosition::Told,
+        ),
+        (
+            "lints.toml",
+            "asked",
+            "asked = false\n",
+            SwitchPosition::Off,
+        ),
+        ("fresh.toml", "rest", &fresh, SwitchPosition::Off),
+        ("fresh.toml", "rest", &rests, SwitchPosition::On),
+        ("fresh.toml", "for", &fresh, SwitchPosition::On),
+        ("fresh.toml", "for", &for_nobody, SwitchPosition::Off),
+        ("lanes.toml", "silent", &lanes, SwitchPosition::Off),
+        ("lanes.toml", "silent", &silent, SwitchPosition::On),
+        (
+            "lanes.toml",
+            "programs_need_gb",
+            &lanes,
+            SwitchPosition::Off,
+        ),
+        ("lanes.toml", "programs_need_gb", &room, SwitchPosition::On),
+        ("reader.toml", "day", &reader, SwitchPosition::On),
+        ("reader.toml", "day", no_day, SwitchPosition::Off),
+        ("triggers.toml", "long_run", &triggers, SwitchPosition::On),
+        (
+            "triggers.toml",
+            "long_run",
+            "rule = []\n",
+            SwitchPosition::Off,
+        ),
+        ("questions.toml", "ways", ASKS, SwitchPosition::Off),
+        ("questions.toml", "ways", &ways, SwitchPosition::On),
+        ("questions.toml", "traces", ASKS, SwitchPosition::Off),
+        ("questions.toml", "traces", &traces, SwitchPosition::On),
+        ("questions.toml", "bonds", ASKS, SwitchPosition::Off),
+        ("questions.toml", "bonds", &bonds, SwitchPosition::On),
+        ("questions.toml", "points", ASKS, SwitchPosition::Off),
+        ("questions.toml", "points", &points, SwitchPosition::On),
+        (
+            "questions.toml",
+            "points.before",
+            &points,
+            SwitchPosition::Off,
+        ),
+        (
+            "questions.toml",
+            "points.before",
+            &before,
+            SwitchPosition::On,
+        ),
+        ("questions.toml", "uses", ASKS, SwitchPosition::Off),
+        ("questions.toml", "uses", &uses, SwitchPosition::On),
+    ];
+    for (file, key, text, expected) in cases {
+        assert_eq!(stands(file, key, Some(text))?, expected, "{key}: {text:?}");
+    }
+    // Without its file the reviews are enforced all the same.
+    assert_eq!(
+        stands("second-look.toml", "enforce_reviews", None)?,
+        SwitchPosition::On
+    );
+    // Off, and nobody is asked why.
+    for (file, key) in [
+        ("second-look.toml", "only_read_by"),
+        ("questions.toml", "ways"),
+    ] {
+        fs::write(build.path().join(file), "")?;
+        assert_eq!(stands(file, key, None)?, SwitchPosition::Told, "{key}");
+    }
+    Ok(())
+}
+
+/// Break: call a lint on that is off since it starts so, and ask for its entry to be taken out.
+#[test]
+fn the_entry_of_a_lint_that_starts_as_off_stands() -> Outcome {
+    let checkout = Checkout::open()?;
+    let build = checkout.0.path().join("build");
+    let (home, env) = (Home::at(checkout.1.path()), Env::current());
+    fs::write(build.join("lints.toml"), "")?;
+    fs::write(
+        build.join("unreleased.toml"),
+        "[[feature]]\nname = \"starts\"\ndoes = \"a\"\nwhy = \"b\"\nneeds = \"c\"\nby = \"d\"\n\
+         switch = { file = \"lints.toml\", key = \"lint.program-start.mode\", off = \"off\" }\n",
+    )?;
+    let found = Found::at(checkout.0.path(), &home, &env, &StaffRoll::Unread)?;
+    let wrong = found.wrong();
+    assert!(
+        !wrong.iter().any(|fault| fault.contains("starts is on")),
+        "{wrong:?}"
+    );
     Ok(())
 }

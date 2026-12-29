@@ -6,10 +6,7 @@ use std::{
     io,
     os::unix::process::CommandExt as _,
     path::PathBuf,
-    process::{
-        Command as Process,
-        Stdio,
-    },
+    process::Command as Process,
     sync::Arc,
 };
 
@@ -17,10 +14,15 @@ use co_core::{
     Build,
     Env,
     Home,
-    ORIGIN_MAIN,
     Refusal,
     Sha,
-    company::remote,
+    StartsAlone as _,
+    company::{
+        MAIN,
+        ORIGIN_MAIN,
+        main_fetched,
+        remote,
+    },
 };
 use co_github::FetchesMain as _;
 use co_watch::followmain::{
@@ -80,28 +82,32 @@ impl<C: Comes> Follows for MainCheckout<C> {
         };
         let git = |words: &[&str]| check.git(words, None).map_err(Refusal::new);
         let held = |why: String| Ok(Followed::Held(why));
-        let main = format!("+refs/heads/main:{ORIGIN_MAIN}");
+        let main = main_fetched();
         self.folder.fetches_main(|| {
             git(&["fetch", "--quiet", "--no-tags", "origin", &main]).map(drop)
         })?;
         let (here, main) = (
             git(&["rev-parse", "HEAD"])?,
-            git(&["rev-parse", ORIGIN_MAIN])?,
+            git(&["rev-parse", &ORIGIN_MAIN])?,
         );
         if here == main {
             return Ok(Followed::AtMain);
         }
         let branch = git(&["branch", "--show-current"])?;
-        if branch != "main" {
-            return held(format!("It is on {branch:?}, not on main."));
+        if branch != MAIN {
+            return held(format!("It is on {branch:?}, not on {MAIN}."));
         }
         let own = git(&["log", "--format=%h %s", &format!("{main}..{here}")])?;
         if !own.is_empty() {
-            return held(format!("It has commits that main has not:\n{own}"));
+            return held(format!("It has commits that {MAIN} has not:\n{own}"));
         }
         // Files that git does not know are none of its concern: git itself refuses to write over one.
-        let by_hand = git(&["diff", "--name-only", "HEAD"])?;
+        let by_hand = git(&["diff", "--name-only", "-z", "HEAD"])?;
         if !by_hand.is_empty() {
+            let by_hand = by_hand
+                .split_terminator('\0')
+                .collect::<Vec<_>>()
+                .join("\n");
             return held(format!("Files were changed there by hand:\n{by_hand}"));
         }
         let new = format!("{here}..{main}");
@@ -160,10 +166,9 @@ impl<C> MainCheckout<C> {
             .current_dir(&self.folder)
             .env_clear()
             .envs(&env.0)
-            .stdin(Stdio::null())
             // The hook leaves an update behind that may start the daemon anew: in a group of its own it outlives that.
             .process_group(0)
-            .output()
+            .output_alone()
             .map_err(|e| Refusal::new(format!("git merge: {e}")))?;
         if moved.status.success() {
             tracing::info!(%main, "the main checkout follows main");

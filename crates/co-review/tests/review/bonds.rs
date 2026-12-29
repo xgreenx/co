@@ -1,9 +1,26 @@
 //! The rows of two repositories that do one thing together: what a plan may say of them, and both ends of each.
 
-use co_core::TaskId;
+use std::fs;
+
+use co_core::{
+    TakeSaid,
+    Taken,
+    TaskId,
+};
 use co_fixtures::tasks::REPO;
-use co_review::plan::HandFile;
-use co_store::task::Tasks as _;
+use co_review::{
+    company::CompanyError,
+    plan::{
+        HandFile,
+        Planned,
+    },
+    plan_row::RowWrite,
+    split::SplitAnswer,
+};
+use co_store::{
+    NewCell,
+    task::Tasks as _,
+};
 
 use crate::fixture::{
     Desk,
@@ -197,6 +214,34 @@ fn a_bond_that_cannot_be_is_refused_and_nothing_is_written() -> Outcome {
     Ok(())
 }
 
+/// Break: read where a row works from its files cell, and a row whose cell was edited after its take is of the repository
+/// that nobody works in.
+#[test]
+fn a_taken_row_is_bound_where_its_take_says() -> Outcome {
+    let desk = Desk::open()?.with_second_repo()?;
+    let took = Taken {
+        role: "developer".to_owned(),
+        member: "local_developer".to_owned(),
+        name: "dry-developer".to_owned(),
+        row: "Stream".to_owned(),
+        repos: vec![SECOND_REPO.to_owned()],
+        word: None,
+        said: TakeSaid::default(),
+    };
+    desk.write_as("developer", took)?;
+    let stream = ("Stream", REPO, "–", "open");
+    let marks = ("Marks", REPO, "Stream: the marks", "open");
+    let owner = "dry-developer (took; was free (developer))";
+    let taken = |rows: &[Line<'_>]| plan(rows).replacen("free (developer)", owner, 1);
+    fs::write(desk.path("plan.md"), taken(&[stream]))?;
+    let text = taken(&[stream, marks]);
+    desk.co("team-lead")
+        .plan(&desk.rewrite(HandFile::Plan, &text, None))?;
+    let stream = format!("shares the marks with {}/Stream", desk.id());
+    assert_eq!(desk.bonds(desk.id(), "Marks")?, [stream]);
+    Ok(())
+}
+
 /// Break: ask the cells of changed rows alone.
 #[test]
 fn a_write_that_takes_the_other_row_away_is_refused() -> Outcome {
@@ -238,5 +283,155 @@ fn a_bond_whose_other_row_is_gone_says_so() -> Outcome {
         assert!(bond.starts_with(&begins), "{bond}");
         assert_eq!(bond.contains("no plan"), !told.is_empty(), "{bond}");
     }
+    Ok(())
+}
+
+const SPEC: &str = "| name | feature | state |\n|---|---|---|\n| Talk | A task has a chat. | |\n| Files | Pictures open in it. | |\n";
+
+/// A plan without a column `shares`, of rows by their id, repository and feature.
+fn unshared(rows: &[(&str, &str, &str)]) -> String {
+    let mut plan =
+        "| task | owner | files | feature | state |\n|---|---|---|---|---|\n".to_owned();
+    for (id, repo, feature) in rows {
+        plan += &format!(
+            "| {id}: it bakes | free (developer) | {repo} | {feature} | open |\n"
+        );
+    }
+    plan
+}
+
+impl Desk {
+    /// The lead writes the row `Marks` of `repo` for `feature` below the row `Stream`, with `shares` where some is given.
+    fn adds_marks(
+        &self,
+        (repo, feature): (&str, &str),
+        shares: Option<&str>,
+    ) -> Result<Planned, CompanyError> {
+        let cell = |heading: &str, text: &str| NewCell {
+            heading: heading.to_owned(),
+            text: text.to_owned(),
+        };
+        let mut cells = vec![
+            cell("owner", "free (developer)"),
+            cell("files", repo),
+            cell("feature", feature),
+        ];
+        cells.extend(shares.map(|text| cell("shares", text)));
+        let row = RowWrite {
+            row: "Marks",
+            below: Some("Stream"),
+            cells: &cells,
+            more: Some("it bakes"),
+            steps: None,
+        };
+        self.co("team-lead")
+            .plan_row(self.id(), row, SplitAnswer::Missing)
+    }
+}
+
+/// Breaks, each in turn: ask of no row; ask where both rows have a repository in common, or serve different features; take a
+/// silent cell for `none`; write the column where the row is refused; or tell
+/// each row of the table as changed by it.
+#[test]
+fn a_new_row_says_what_it_shares_with_a_row_of_its_feature_in_another_repository()
+-> Outcome {
+    let desk = Desk::open()?.with_second_repo()?;
+    fs::write(desk.path("spec.md"), SPEC)?;
+    let held = unshared(&[("Stream", REPO, "Talk")]);
+    let marks = |shares| desk.adds_marks((SECOND_REPO, "Talk"), shares);
+    let begins = || fs::write(desk.path("plan.md"), &held);
+
+    begins()?;
+    for silent in [None, Some("–")] {
+        let refusal = marks(silent).refused();
+        let id = desk.id();
+        for part in [
+            "- `Marks` says nothing in its cell `shares`".to_owned(),
+            format!("  - {id}/Stream in {REPO}: {id}/Talk\n"),
+        ] {
+            assert!(refusal.contains(&part), "{part}: {refusal}");
+        }
+        assert_eq!(desk.file("plan.md"), held);
+    }
+
+    let planned = marks(Some("Stream: the marks"))?;
+    assert_eq!(planned.added().len(), 1, "the new row alone");
+    assert_eq!(
+        desk.file("plan.md"),
+        format!(
+            "| task | owner | files | feature | state | shares |\n|---|---|---|---|---|---|\n\
+             | Stream: it bakes | free (developer) | {REPO} | Talk | open |  |\n\
+             | Marks: it bakes | free (developer) | {SECOND_REPO} | Talk | open | Stream: the marks |\n"
+        )
+    );
+    assert_eq!(desk.bonds(desk.id(), "Stream")?.len(), 1);
+
+    begins()?;
+    marks(Some("none"))?;
+    assert_eq!(desk.bonds(desk.id(), "Stream")?, [] as [&str; 0]);
+    for apart in [(REPO, "Talk"), (SECOND_REPO, "Files")] {
+        begins()?;
+        desk.adds_marks(apart, None)?;
+    }
+    Ok(())
+}
+
+/// Breaks: ask of a row that stood; pass over a row of another open task; or name what a task whose texts stay with its
+/// members has.
+#[test]
+fn a_row_of_another_task_is_the_other_side_too() -> Outcome {
+    let desk = Desk::open()?.with_second_repo()?;
+    let page: TaskId = desk.open_task("The page")?.parse()?;
+    fs::write(desk.path("spec.md"), SPEC)?;
+    let foreign = format!("{}/Talk", desk.id());
+    let text = unshared(&[("Stream", REPO, &foreign)]);
+    let mut other = desk.rewrite(HandFile::Plan, &text, None);
+    other.task_id = &page;
+    desk.co("manager").plan(&other)?;
+
+    let text = unshared(&[("Marks", SECOND_REPO, "Talk")]);
+    let writes = |desk: &Desk| {
+        desk.co("team-lead")
+            .plan(&desk.rewrite(HandFile::Plan, &text, None))
+    };
+    let refusal = writes(&desk).refused();
+    let stream = format!("  - {page}/Stream in {REPO}: {foreign}\n");
+    assert!(refusal.contains(&stream), "{refusal}");
+
+    // The same row once it stands, and then a new one where the other task's texts stay with its members.
+    fs::write(desk.path("plan.md"), &text)?;
+    let more = text.replace("it bakes", "it bakes more");
+    desk.co("team-lead")
+        .plan(&desk.rewrite(HandFile::Plan, &more, None))?;
+    fs::write(desk.path("plan.md"), "")?;
+    let at = tempfile::tempdir()?;
+    let kept = format!("task = \"\"\nclosed = [\"{page}\"]\n");
+    writes(&desk.with_settings(at.path(), "notes.toml", &kept)?)?;
+    Ok(())
+}
+
+/// Breaks: ask of both rows of a pair; ask though the other new one names this one; or though it says `none`.
+#[test]
+fn two_new_rows_say_once_what_they_share() -> Outcome {
+    let desk = Desk::open()?.with_second_repo()?;
+    fs::write(desk.path("spec.md"), SPEC)?;
+    let pair = |shares: &str| {
+        format!(
+            "| task | owner | files | feature | shares | state |\n|---|---|---|---|---|---|\n\
+             | Stream: it bakes | free (developer) | {REPO} | Talk |  | open |\n\
+             | Marks: it bakes | free (developer) | {SECOND_REPO} | Talk | {shares} | open |\n"
+        )
+    };
+    let writes = |shares: &str| {
+        let text = pair(shares);
+        desk.co("team-lead")
+            .plan(&desk.rewrite(HandFile::Plan, &text, None))
+    };
+    let refusal = writes("").refused();
+    assert_eq!(refusal.matches("says nothing in its cell").count(), 1);
+    assert!(refusal.contains("- `Stream` says nothing"), "{refusal}");
+    writes("Stream: the marks")?;
+    fs::write(desk.path("plan.md"), "")?;
+    writes("none")?;
     Ok(())
 }

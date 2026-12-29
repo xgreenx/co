@@ -59,7 +59,12 @@ impl Seats {
 
     /// The same, whose seats nobody took.
     fn called_for(at: &str) -> Seats {
-        let seats = Seats::of(DRAFT);
+        Seats::of(DRAFT).calling_at(at)
+    }
+
+    /// These, called for a design from `at` on.
+    fn calling_at(self, at: &str) -> Seats {
+        let seats = self;
         seats.desk.at(at);
         seats.desk.tasks.clock().set(at.parse().unwrap());
         seats.calls_designers();
@@ -120,6 +125,22 @@ const BEFORE_THE_END: &str = "2026-12-20T10:29:00Z";
 const AT_THE_END: &str = "2026-12-20T10:30:00Z";
 /// When a stop or a hold ends that began before the end.
 const LET_GO: &str = "2026-12-20T12:00:00Z";
+
+/// Break: go by today's half an hour where the settings say another time, in when the drafts go out or in what the call says.
+#[test]
+fn the_settings_say_when_the_drafts_go_out() {
+    let mut seats = Seats::waiting(DRAFT, "draft = \"50m\"").calling_at(CALLED);
+    seats.turn();
+    let mut said = String::new();
+    for member in [ARCHITECT, FIRST] {
+        said += &seats.take(member, Some(URL)).unwrap();
+    }
+    said.extend(seats.turn().into_iter().map(|(_, text)| text));
+    assert!(said.contains("50 minutes after the call"), "{said}");
+    seats.hand_in(ARCHITECT, draft(OURS)).unwrap();
+    assert_eq!(seats.sent("2026-12-20T10:49:00Z"), []);
+    assert_ne!(seats.sent("2026-12-20T10:50:00Z"), []);
+}
 
 /// Breaks: take a draft from a member who has no seat of the design; take a second one, or one after the others went out;
 /// or answer with more than how many are in.
@@ -220,7 +241,10 @@ fn a_role_hands_in_one_draft_whoever_has_its_seat() {
         }
     }
     let author = followed.author.clone();
-    board.show([(pull(URL), followed)].into(), [(pull(URL), author)].into());
+    board.show(
+        [(pull(URL).into(), followed)].into(),
+        [(pull(URL), author)].into(),
+    );
 
     let refused = seats.hand_in(SECOND, draft(THEIRS)).unwrap_err();
 
@@ -364,12 +388,20 @@ fn a_role_whose_draft_is_in_is_called_no_more() {
     assert_eq!(open(&seats), Vec::<String>::new());
 }
 
-/// Break: let a draft be as long as its writer likes, and nobody reads five of them.
+/// Breaks: let a draft be as long as its writer likes, and nobody reads five of them; or count the answers to the points of
+/// the owner.
 #[test]
 fn a_draft_has_at_most_25_lines() {
     let of = |lines: usize| DraftText::try_from("a line\n\n".repeat(lines));
     assert!(of(DraftText::LINES).is_ok());
     assert!(of(DraftText::LINES + 1).is_err());
+    let answers = "- P-0001.1=as asked\n".repeat(DraftText::LINES);
+    let long = "a line\n".repeat(DraftText::LINES) + &answers;
+    assert!(DraftText::try_from(long).is_ok(), "an answer is no line");
+    assert!(
+        DraftText::try_from(answers).is_err(),
+        "answers alone are no draft"
+    );
     assert!(DraftText::try_from(" \n ".to_owned()).is_err());
     assert!(DraftText::try_from("a".repeat(4_001)).is_err());
 }

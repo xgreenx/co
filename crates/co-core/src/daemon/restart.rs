@@ -30,7 +30,7 @@ pub struct Restart {
 }
 
 /// How long a call waits without a word for a daemon to bind: a restart takes about as long.
-const SILENT: Duration = Duration::from_secs(3);
+pub const SILENT: Duration = Duration::from_secs(3);
 
 impl Restart {
     /// Watches `folder` from now, for `within` at most.
@@ -77,8 +77,8 @@ impl Restart {
         );
         writeln!(
             io::stderr(),
-            "co: no co daemon answers in {}; this waits {waits} for one to start. launchd starts the company's \
-             daemon at each login, as the README's setup says",
+            "co: no co daemon answers in {}; this waits {waits} for one to start. If none runs, start it in a \
+             terminal of its own: `bin/co daemon`",
             self.path.display()
         )
         .ok();

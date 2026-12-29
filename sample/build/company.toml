@@ -5,23 +5,29 @@ sample = true
 [company]
 # The repository that holds this file and the company's records.
 repository = "your-login/your-company"
+# The main branch of the company's repository, where it is not called `main`.
+# main = "trunk"
 # The repository that holds co's own code.
 program = "xgreenx/co"
 # Your own repositories that strangers read. What is sent there with `gh`, and to `program`, passes `co names` first.
 public = []
+# Your company's other accounts on GitHub, a person's by its login, an app's as `its-name[bot]`. Their requests are looked
+# after as your own. Their code runs in the sandbox alone, and their approval is never yours.
+# logins = ["a-colleague", "another-app[bot]"]
 
 [owner]
-# What co calls you, and your GitHub login.
+# What co calls you.
 name = "Owner"
+# Your GitHub login. Without one nothing on GitHub is your word.
 login = "your-login"
 # The address your commits carry in the clones of `public`: GitHub's `<id>+<login>@users.noreply.github.com`.
 email = "your-login@users.noreply.github.com"
 
-# The members' own GitHub App, where they post as one: `login` is its name, and from `since` on an unsigned note of your
+# The members' own GitHub App, where they post as one: `login` is its name, and from `since` on a note of your
 # login is yours, not a member's. Without an App the table is left out: no comment is an App's, and every unsigned note
 # of your login is yours.
 # [app]
-# login = "your-company-agent"
+# login = "my-agent"
 # since = 2026-01-01T00:00:00Z
 
 # Under your home folder: where this repository stands, and where the members' clones go.
@@ -47,3 +53,9 @@ daily = "daily"
 
 [usage]
 history_task = "T-0001"
+
+# A project of yours whose changes are merged on this computer and not on GitHub, once for each: `co init --project <folder>` writes it.
+# [[repository]]
+# name = "this.computer/shop"
+# checkout = "code/shop"
+# main = "main"

@@ -30,9 +30,6 @@ use jiff::Timestamp;
 
 use crate::cmd::offer::LiveOffers;
 
-/// How the message to a lead begins; how long the rows were free follows.
-pub const NOBODY_TOOK: &str = "Nobody took these free rows ";
-
 /// The duty over the rows that members heard of and nobody took.
 pub struct LeftFree {
     /// Who hears of a free row.
@@ -87,6 +84,7 @@ impl Duty for LeftFree {
         let others = self.offers.to_others(&due)?;
         let key =
             |one: &Untaken| (one.task.id.clone(), one.row.id().to_owned(), one.since);
+        let gone = roster.gone(&self.offers.looks.settings().limits);
         let mut lists: BTreeMap<&str, Vec<String>> = BTreeMap::new();
         let mut heard: Self::Told = due.iter().chain(&waits).map(key).collect();
         heard.retain(|key| told.contains(key));
@@ -103,7 +101,7 @@ impl Duty for LeftFree {
             if !heard.insert(key(one)) {
                 continue;
             }
-            let lead = one.task.standing_lead(&roster).unwrap_or(MANAGER);
+            let lead = one.task.lead(&gone).unwrap_or(MANAGER);
             lists
                 .entry(lead)
                 .or_default()
@@ -111,7 +109,7 @@ impl Duty for LeftFree {
         }
         tells.extend(lists.into_iter().map(|(lead, rows)| {
             let text = format!(
-                "{NOBODY_TOOK}in the {} minutes after the last member at rest heard of them. Change what keeps members \
+                "Nobody took these free rows in the {} minutes after the last member at rest heard of them. Change what keeps members \
                  from them.\n{}",
                 OFFERED.as_mins(),
                 rows.join("\n")

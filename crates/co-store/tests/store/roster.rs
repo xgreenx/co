@@ -32,12 +32,12 @@ use co_core::{
     WATCHER,
     company::{
         OWNER,
-        OWNER_LOGIN,
         OWNER_WORD,
     },
 };
 use co_fixtures::{
     Suite,
+    github::OWNER_LOGIN,
     store::GitStore,
     tasks::{
         TaskFolder,
@@ -66,6 +66,7 @@ use co_store::{
         Session,
         SessionError,
         Standing,
+        StartedPrograms,
         Stops,
     },
     store::StoreError,
@@ -838,7 +839,10 @@ fn the_environment_names_the_host_session_else_the_conversation() {
 fn no_session_runs_a_process_with_no_claude_recorded_above_it() {
     let suite = Suite::open().expect("a folder");
     assert_eq!(
-        Session::of_process(&Home::at(suite.root())),
+        Session::of_process(
+            &Home::at(suite.root()),
+            Some(StartedPrograms::of(suite.root()))
+        ),
         Err(SessionError::NoClaude)
     );
 }
@@ -856,6 +860,7 @@ fn a_hire_takes_a_free_name_and_a_known_role() {
                 session,
                 name,
                 role,
+                harness: CLAUDE,
             },
             &build,
             now,
@@ -895,7 +900,7 @@ fn a_hire_takes_a_free_name_and_a_known_role() {
         "developer",
         "manager",
         OWNER_WORD,
-        &*OWNER_LOGIN,
+        OWNER_LOGIN,
         &*PANEL,
         WATCHER,
     ] {
@@ -931,6 +936,7 @@ fn a_hire_for_a_role_called_otherwise_is_logged_by_its_key() {
                 session,
                 name,
                 role,
+                harness: CLAUDE,
             },
             &build,
             moment("2026-12-17T10:33:00Z"),
@@ -1024,7 +1030,7 @@ impl HoursHeld for Roster {
         let held = self
             .ended_holds
             .iter()
-            .filter(|ended| ended.holds("T-0001", row));
+            .filter(|ended| !ended.except.lets("T-0001", row));
         held.map(|ended| (ended.began.into(), ended.ended.into()))
             .collect()
     }

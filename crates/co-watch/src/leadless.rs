@@ -91,17 +91,13 @@ impl Leadless {
             return Ok(lacks);
         }
         // A session the task names and the staff never hired, such as the first one of a new company, still leads it.
-        let left: BTreeSet<String> = roster
-            .former()
-            .filter(|left| task.members.contains_key(left.session))
-            .map(|left| left.session.to_owned())
-            .collect();
-        if task.lead(&left).is_none() {
+        let stays = task.heads().any(|member| roster.left(member).is_none());
+        if !stays {
             lacks.insert(Lack::Lead);
         }
         if task.step() == Step::Execution {
             let rows = self.store.plan(&task.id)?.rows();
-            if !rows.is_empty() && !rows.iter().any(|row| row.unfinished()) {
+            if !rows.is_empty() && !rows.iter().any(|row| row.open()) {
                 lacks.insert(Lack::Rows);
             }
         }

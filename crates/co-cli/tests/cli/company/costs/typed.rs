@@ -169,10 +169,36 @@ pub(super) const TYPED: &[Typed] = &[
     typed("developer", "task show $TASK").may(&[LOGS, STAMPS]),
     typed("developer", "task quiet").may(&[PLANS, STAMPS]),
     typed("developer", "pr link $TASK $PR").may(&[NAMED]),
+    typed("developer", "change open $TASK --body-file -")
+        .given("The brakes hold on a wet road.")
+        .may(&[
+            PLANS,
+            grows(
+                What::Looks,
+                2,
+                "the time of each task's log: for the number that is next, and for the row that it takes",
+            ),
+            VERDICTS,
+            GH_AND_GIT,
+        ])
+        .then(&[LOGS, STAMPS, VERDICTS, GH_AND_GIT]),
+    typed("developer", "look built $TASK Menu $TASK/Bar || [ $? = 1 ]").may(&[NAMED]),
+    typed("developer", "pr says $PR --waits main").may(&[ASKED_OF_GITHUB, GH_AND_GIT]),
     typed("team-lead", "pr tag $PR security").may(&[LOGS, STAMPS]),
     typed("team-lead", "pr helped $PR mended --took 10m").may(&[LOGS, STAMPS]),
+    // It ends with 1: no lint of the company runs.
+    typed("team-lead", "pr pass $PR --file a/b.rs --because no || [ $? = 1 ]")
+        .may(&[LOGS, STAMPS, ASKED_OF_GITHUB, GH_AND_GIT]),
     typed("developer", "run list"),
+    // It ends with 1: no run is kept there.
+    typed("developer", "run mend 1 || [ $? = 1 ]").may(&[grows(
+        What::Files,
+        0,
+        "the staff's log, which names who asks",
+    )]),
     typed("developer", "take $TASK Bar").may(&[PLANS, STAMPS]),
+    // It ends with 1: the row builds no point of the owner.
+    typed("developer", "point $TASK Bar 'P-0001.1=as asked' || [ $? = 1 ]").may(&[NAMED]),
     typed(
         "developer",
         "finish $TASK Bar --result https://example.org/left --seen 'the page there: it opens' --part 1=done",
@@ -258,19 +284,22 @@ pub(super) const TYPED: &[Typed] = &[
         0,
         "git tells the commits that go out and their texts",
     )]),
+    // The sample's settings turn no lint on, so nothing is asked about the change.
+    typed("developer", "callers lints --since HEAD~1"),
     typed("developer", "callers uses --since HEAD~1").may(&[grows(
         What::Programs,
         0,
         "git tells what the change does and who uses its names",
     )]),
     typed("developer", "commands"),
+    typed("developer", "unreleased"),
     typed("developer", "free-functions").given(r#"{"lints":[],"files":[]}"#),
     typed("developer", "settings acts ."),
     // It ends with 3: the sample's settings ask nothing about the ways to a change.
     typed("developer", "settings project || [ $? = 3 ]").then(&[grows(
         What::Programs,
         0,
-        "git tells whether the clone holds Rust, and its main branch",
+        "git tells whether the clone holds Rust",
     )]),
     typed("developer", "github"),
     typed("developer", "take T-0003 Bar").may(&[PLANS, STAMPS]),
@@ -330,11 +359,22 @@ pub(super) const ASKS: &[Asks] = &[
     asks(
         "developer",
         "pr state $PR",
-        &["pr.state", "pr.settings", "calls.read"],
+        &["pr.state", "pr.settings", "calls.read", "pr.place"],
     ),
     asks("developer", "prs --json", &["prs.read"])
         .given(r#"{"prs":["https://github.com/ada/company/pull/100"]}"#),
     asks("developer", "pr take", &["calls.take"]),
+    asks(
+        "developer",
+        "start developer -- /usr/bin/true",
+        &["staff.start"],
+    ),
+    asks("developer", "change take", &["calls.take"]),
+    asks(
+        "developer",
+        "change merge C-0001",
+        &["queue.open", "change.merge"],
+    ),
     asks(
         "developer",
         "pr propose $PR --none busy",
@@ -375,14 +415,16 @@ pub(super) const ASKS: &[Asks] = &[
 /// depends on the programs that run beside it. `staff card` and `task new` ask the repository that holds the program's
 /// tables for its main, so what they need is there in one checkout and not in another. `pr merge`, `pr join` and the
 /// others of `self-merge` refuse a copy of the store, `plan split` asks GitHub for a merge, `pr design` pushes a branch
-/// there, and `run add` starts a run that outlives it. `cargo`, `forge`, `playwright` and `run hand` start a program whose asks are its own.
+/// there, and `run add` starts a run that outlives it. `init` runs before a company has settings, and so says no counts.
+/// `git-ssh` and `run hand` start a program whose asks are its own. `yes` takes no run without a
+/// terminal.
 pub(super) const UNMEASURED: &[&str] = &[
     "agent",
     "callers keep",
     "callers make",
     "callers of",
+    "callers tests",
     "callers traces",
-    "cargo",
     "claude",
     "costs",
     "daemon",
@@ -394,18 +436,16 @@ pub(super) const UNMEASURED: &[&str] = &[
     "decision sort",
     "decision work",
     "disk",
-    "forge",
     "gh-app gh",
     "git",
+    "git-ssh",
     "handover",
     "harness run",
     "hook triggers",
+    "init",
     "lock",
     "look fails",
     "look later",
-    "look take",
-    "look waits",
-    "look works",
     "memory learned",
     "memory look",
     "memory propose",
@@ -419,7 +459,6 @@ pub(super) const UNMEASURED: &[&str] = &[
     "page live",
     "page secret",
     "plan split",
-    "playwright",
     "pr design",
     "pr join",
     "pr merge",
@@ -470,7 +509,9 @@ pub(super) const UNMEASURED: &[&str] = &[
     "timeout",
     "update duties",
     "update fetch",
+    "update samples",
     "update try",
     "version",
     "webhook",
+    "yes",
 ];

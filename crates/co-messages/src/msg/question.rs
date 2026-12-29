@@ -1,6 +1,6 @@
-//! `question.ask`, `question.answer`, `question.raised` and `question.mine`: the daemon's answers on the questions of a task. A question,
-//! what becomes of it and the messages that say so are one write. Who asks, who may answer and whom an answer goes to
-//! are read from the task and the staff at that moment, never taken from the caller.
+//! `question.ask`, `question.change`, `question.answer`, `question.raised` and `question.mine`: the daemon's answers on
+//! the questions of a task. A question, what becomes of it and the messages that say so are one write. Who asks, who may
+//! answer and whom an answer goes to are read from the task and the staff at that moment, never taken from the caller.
 
 use std::{
     collections::{
@@ -37,7 +37,6 @@ use co_core::{
         Say,
     },
 };
-use co_ledger::decisions::Settles as _;
 use co_store::{
     Plan,
     called::called,
@@ -65,6 +64,7 @@ use crate::{
     },
     members::Reach,
     messages::{
+        WatcherNotice,
         mailroom::Mailroom,
         questions::{
             Asked,
@@ -106,6 +106,7 @@ use crate::{
     },
 };
 
+mod change;
 mod heard;
 mod item;
 mod owner;
@@ -609,25 +610,27 @@ struct Closing {
 /// What an answer settles: its words, and what follows the choice they name.
 struct Settled<'q> {
     words: &'q str,
-    then: Option<&'q str>,
-    replaces: Option<DecisionId>,
+    choice: Option<&'q Choice>,
 }
 
 impl<'q> Settled<'q> {
     fn of(choices: &'q [Choice], words: &'q str) -> Settled<'q> {
-        let chosen = choices.iter().find(|choice| choice.say.is_given_by(words));
         Settled {
             words,
-            then: chosen.map(|choice| choice.then.as_str()),
-            replaces: chosen.and_then(|choice| choice.replaces),
+            choice: choices.iter().find(|choice| choice.say.is_given_by(words)),
         }
+    }
+
+    /// The decision that the choice replaces.
+    fn replaces(&self) -> Option<DecisionId> {
+        self.choice.and_then(|choice| choice.replaces)
     }
 }
 
 impl fmt::Display for Settled<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.then {
-            Some(then) => write!(f, "{}: {then}", self.words),
+        match self.choice {
+            Some(Choice { then, .. }) => write!(f, "{}: {then}", self.words),
             None => f.write_str(self.words),
         }
     }
@@ -672,11 +675,6 @@ impl Asking {
         let first = self.choices.first().map(|choice| &choice.say);
         if let Some(say) = self.recommend.as_ref().or(first) {
             Choice::offered(&self.choices, say)?;
-        }
-        for Choice { say, then, .. } in &self.choices {
-            then.as_str().decided().map_err(|error| {
-                Refusal::new(format!("what follows {say:?}: {error}", say = say.as_str()))
-            })?;
         }
         Ok(())
     }
@@ -808,6 +806,9 @@ impl Questioning {
             follows: None,
             offer: false,
             wake: None,
+            about: None,
+            teller: None,
+            acts: Vec::new(),
         }
     }
 
@@ -1162,17 +1163,17 @@ impl Questioning {
                 at,
             )
         };
-        let told = Sent {
+        let whose = scene.directory().label(me);
+        let told = WatcherNotice {
+            address: to.to_owned(),
             to: self.reachable(scene, told),
-            notice: true,
-            wake: Some(Wake::Ride),
-            ..self.message(
-                by.into(),
-                to,
-                format!("{id}, a question of {about}, is taken back: it needs no answer. {what}"),
-                at,
-            )
-        };
+            text: format!(
+                "{id}, a question of {about}, needs no answer: {whose} took it back. {what}"
+            ),
+            at,
+            wake: Wake::Ride,
+        }
+        .sent(MessageId::DAEMON);
         let ended = Ended {
             id: *id,
             by: by.member.to_string(),
@@ -1396,7 +1397,7 @@ impl Answer<AnswerRoute> for Questioning {
                 let words = words.trim().to_owned();
                 self.sending.check(&words)?;
                 let settled = Settled::of(&open.question.choices, &words);
-                if let Some(ends) = settled.replaces {
+                if let Some(ends) = settled.replaces() {
                     return Err(QuestionError::Ends { id, ends }.into());
                 }
                 let given = Given {

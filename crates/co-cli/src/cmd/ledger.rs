@@ -62,8 +62,13 @@ use co_ledger::{
         Ledger,
         Moment,
         Recall,
+        Relay,
         Unit,
     },
+};
+use co_memory::{
+    Model,
+    SearchFiles,
 };
 use co_messages::{
     answer::Identify,
@@ -71,6 +76,7 @@ use co_messages::{
     envelope::{
         InboxAsk,
         InboxRoute,
+        Outgoing,
         Received,
     },
     messages::room::Room,
@@ -82,6 +88,7 @@ use co_store::{
     called::called,
     order::Subtask,
     roster::{
+        Absent,
         Directory,
         Roster,
         Session,
@@ -303,6 +310,16 @@ impl Command for LedgerArgs {
                 }
                 Ok(printed)
             };
+        // Sends each notice, none from a copy of the store, and says how each went.
+        let told = |notices: Vec<Outgoing>| -> String {
+            let notices = notices.iter().filter(|_| company.copy_folder().is_none());
+            notices
+                .map(|notice| match company.deliver(notice) {
+                    Ok(sent) => format!("told: {sent}\n"),
+                    Err(error) => format!("not told: {}: {error}\n", notice.address),
+                })
+                .collect()
+        };
         let printed = match self {
             LedgerArgs::Decision(DecisionCommand::Add(add)) => {
                 let recorded =
@@ -315,16 +332,7 @@ impl Command for LedgerArgs {
                     };
                 let mut printed = recorded.to_string();
                 printed.push_str(&built(recorded.planned.as_ref())?);
-                let notices = match company.copy_folder() {
-                    Some(_) => Vec::new(),
-                    None => recorded.notices(),
-                };
-                for notice in notices {
-                    printed.push_str(&match company.deliver(&notice) {
-                        Ok(sent) => format!("told: {sent}\n"),
-                        Err(error) => format!("not told: {}: {error}\n", notice.address),
-                    });
-                }
+                printed.push_str(&told(recorded.notices()));
                 printed
             }
             LedgerArgs::Decision(DecisionCommand::Work(work)) => {
@@ -334,7 +342,10 @@ impl Command for LedgerArgs {
             LedgerArgs::Decision(DecisionCommand::Confirm(confirm)) => {
                 confirm.run(&writes()?)?
             }
-            LedgerArgs::Decision(DecisionCommand::None(none)) => none.run(&writes()?)?,
+            LedgerArgs::Decision(DecisionCommand::None(none)) => {
+                let called = none.run(&writes()?)?;
+                format!("{called}{}", told(called.notices()))
+            }
             LedgerArgs::Decision(DecisionCommand::Fix(fix)) => fix.run(&writes()?)?,
             LedgerArgs::Decision(DecisionCommand::Sort(sort)) => sort.run(&writes()?)?,
             LedgerArgs::Decision(DecisionCommand::End(end)) => end.run(&writes()?)?,
@@ -418,6 +429,14 @@ pub struct Office<'o> {
     pub decisions_md: PathBuf,
     /// Now.
     pub now: At,
+}
+
+impl Office<'_> {
+    /// Who of the staff runs no task and gets no notice, as the build's limits have it.
+    fn gone(&self) -> Result<Absent, Refusal> {
+        let limits = self.build.limits().map_err(Refusal::of)?;
+        Ok(Roster::of(self.store)?.gone(&limits))
+    }
 }
 
 /// The company's tasks and members, read once for a whole search, and the tasks that stay with their members.
@@ -522,8 +541,7 @@ impl Office<'_> {
     /// record.
     fn older(&self, staffed: &Staffed) -> Result<String, Refusal> {
         let repos = self.mine(staffed).flat_map(|task| &task.repos);
-        let older =
-            Projects::of(self.build)?.older(repos.map(String::as_str), self.build)?;
+        let older = Projects::of(self.build)?.older(repos, self.build)?;
         Ok(older.iter().map(|one| format!("{one}\n")).collect())
     }
 
@@ -619,13 +637,13 @@ impl Office<'_> {
                 mail.iter()
                     .flat_map(|received| {
                         let envelope = &received.message.envelope;
-                        let heading =
-                            format!("{} to {}", envelope.name, envelope.address);
-                        Unit::of_message(
-                            &envelope.id.to_string(),
-                            &heading,
-                            &received.message.text,
-                        )
+                        Unit::of_message(Relay {
+                            id: &envelope.id.to_string(),
+                            sender: &envelope.sender.to_string(),
+                            name: &envelope.name.to_string(),
+                            address: &envelope.address,
+                            text: &received.message.text,
+                        })
                     })
                     .filter(|unit| !held.contains(&unit.file)),
             );
@@ -681,7 +699,10 @@ impl RecallArgs {
         office: &Office<'_>,
         daemon: &dyn Daemon,
     ) -> Result<String, Refusal> {
-        let known = Known::of(office.store, office.session, office.home)?;
+        let vectors = office.home.cache(known::VECTORS);
+        let model = Model::of(office.build)?;
+        let files = SearchFiles::of(model, office.home, &vectors);
+        let known = Known::of(office.store, office.session, files)?;
         if self.topics {
             return Ok(known.topics());
         }

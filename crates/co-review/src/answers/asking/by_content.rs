@@ -17,6 +17,7 @@ use co_store::{
     Plan,
     order::Subtask,
     task::{
+        Of,
         TagNote,
         Task,
         Tasks as _,
@@ -89,7 +90,7 @@ impl Company<'_> {
         };
         let scope: ScopeName = PLANNED.parse().map_err(Refusal::of)?;
         let planned = self.planned_places(github, task, (pr, head), &scope)?;
-        found.asked |= task.designs.contains_key(pr);
+        found.asked |= task.is_design(pr);
         let left = |task: &Task| -> Vec<&ScopeRule> {
             let tags = task.tags.get(pr).map_or(&[][..], Vec::as_slice);
             let by_person = |rule: &&&ScopeRule| {
@@ -104,7 +105,7 @@ impl Company<'_> {
             true => None,
             false => Scopes::of(self.build)?.map(|scopes| scopes.only(&named)),
         };
-        if scopes.is_none() && !task.designs.contains_key(pr) {
+        if scopes.is_none() && !task.is_design(pr) {
             return Ok(found);
         }
         found.author = task
@@ -239,7 +240,7 @@ impl Company<'_> {
         let Ok(id) = task.id.parse::<TaskId>() else {
             return Ok(places);
         };
-        for row in task.designs.get(pr).into_iter().flatten() {
+        for row in task.rows_of(pr, Of::Design) {
             let of = Subtask {
                 task: id.clone(),
                 row: row.clone(),
@@ -278,14 +279,15 @@ impl Company<'_> {
         (named, path): (Option<String>, String),
     ) -> Vec<(String, String)> {
         let repos = task.repos.iter().filter(|repo| {
-            let name = repo.rsplit('/').next().unwrap_or(repo);
             named
                 .as_ref()
-                .is_none_or(|named| name.eq_ignore_ascii_case(named))
+                .is_none_or(|named| repo.name().eq_ignore_ascii_case(named))
         });
         let (rules, path) = (&self.config.routing.paths, path.as_str());
         let ruled = repos.flat_map(|repo| {
-            let own = rules.iter().filter(move |rule| rule.matches(repo, path));
+            let own = rules
+                .iter()
+                .filter(move |rule| rule.matches(repo.as_str(), path));
             own.map(move |rule| (rule.importance.clone(), format!("{repo}: {path}")))
         });
         ruled.collect()

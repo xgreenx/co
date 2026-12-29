@@ -1,12 +1,12 @@
 //! What a verdict judges: a PR, a release, a push, or the task's route.
 
 use std::{
+    borrow::Borrow,
     fmt,
     hash::{
         Hash,
         Hasher,
     },
-    iter,
     str::FromStr,
     sync::LazyLock,
     time::Duration,
@@ -20,6 +20,7 @@ use crate::{
         BOARD_ACCOUNTS,
         OWNER_LOGIN,
     },
+    default_branch::DefaultBranch,
     pattern,
     process::{
         Command,
@@ -51,8 +52,9 @@ static REMOTE: LazyLock<Regex> = pattern!(
     r"^(?i:(?:https?|git)://(?:[^/?#@]*@)?github\.com/|ssh://(?:[^/?#@]*@)?github\.com(?::22)?/|(?:[^/:@]*@)?github\.com:)([\w.-]+/[\w.-]+?)(?:\.git)?/?$"
 );
 
-/// Branches a reviewed push never lands on; the repository's own default branch is refused at the push.
-const UNPUSHED_BRANCHES: [&str; 3] = ["main", "master", "tasks"];
+/// Where a clone keeps the branches of origin as it last heard of them.
+const ORIGIN: &str = "refs/remotes/origin/";
+
 /// git push resolves a destination without refs/ against the remote's refs, so heads/main lands on refs/heads/main.
 const REF_PREFIXES: [&str; 4] = ["refs/", "heads/", "tags/", "remotes/"];
 /// How long git has to judge a branch name.
@@ -60,15 +62,7 @@ const GIT_DEADLINE: Duration = Duration::from_secs(10);
 
 /// A GitHub repository, `owner/name`. GitHub matches it without case, so the company keeps it lowercase.
 #[derive(
-    Clone,
-    Debug,
-    PartialEq,
-    Eq,
-    Hash,
-    PartialOrd,
-    Ord,
-    serde::Serialize,
-    serde::Deserialize,
+    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
 )]
 #[serde(try_from = "String", into = "String")]
 pub struct Repo {
@@ -102,9 +96,32 @@ impl Repo {
 
     /// Whether the company's owner or one of its accounts holds it.
     pub fn ours(&self) -> bool {
-        iter::once(&*OWNER_LOGIN)
+        OWNER_LOGIN
+            .get()
+            .into_iter()
             .chain(BOARD_ACCOUNTS.iter().copied())
-            .any(|account| self.owner().eq_ignore_ascii_case(account))
+            .any(|account| self.is_of(account))
+    }
+
+    /// Whether `account` holds it; GitHub matches an account without case too.
+    pub fn is_of(&self, account: &str) -> bool {
+        self.owner().eq_ignore_ascii_case(account)
+    }
+
+    /// Whose a clone is that no setting and no address at GitHub names.
+    const CLONE: &str = "this.clone";
+
+    /// That of one clone alone, which the letters and digits of `digest` tell.
+    pub(crate) fn of_clone(digest: &str) -> Repo {
+        Repo {
+            text: format!("{}/{digest}", Repo::CLONE),
+            slash: Repo::CLONE.len(),
+        }
+    }
+
+    /// Whether GitHub could hold it: no account there has a dot in its name.
+    pub fn is_on_github(&self) -> bool {
+        !self.owner().contains('.')
     }
 
     /// Its name, without the owner.
@@ -131,6 +148,19 @@ impl Repo {
 }
 
 crate::as_text!(Repo);
+
+impl Borrow<str> for Repo {
+    fn borrow(&self) -> &str {
+        &self.text
+    }
+}
+
+impl Hash for Repo {
+    /// As its text's, which [`Borrow`] asks.
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.text.hash(state);
+    }
+}
 
 impl FromStr for Repo {
     type Err = RepoError;
@@ -284,7 +314,7 @@ impl Equivalent<ChangeName> for PullRequestRef {
 }
 
 /// Whatever names a change: its name, or the pull request that shows it.
-pub trait NamesChange: Hash + Equivalent<ChangeName> {
+pub trait NamesChange: Hash + Equivalent<ChangeName> + fmt::Display {
     /// What a verdict on the change judges.
     fn subject(&self) -> Subject;
     /// The name as a record holds it.
@@ -454,12 +484,48 @@ pub struct PushRef {
 }
 
 impl PushRef {
-    /// Why no push may be judged for this branch: a name git refuses as a branch, or one no reviewed push lands on.
+    /// The branch of `repo` on origin that holds the commit a clone stands on: the one its branch follows, else the one of
+    /// the same name; none where neither is at that commit, and for a clone on no branch. Origin's default branch `main`,
+    /// which a new one follows before its first commit, holds no work of the clone. `git` answers a question about the clone,
+    /// none where it fails.
+    pub fn pushed<E>(
+        repo: Repo,
+        main: &DefaultBranch,
+        git: impl Fn(&[&str]) -> Result<Option<String>, E>,
+    ) -> Result<Option<PushRef>, E> {
+        let Some(own) = git(&["symbolic-ref", "-q", "HEAD"])? else {
+            return Ok(None);
+        };
+        let follows = git(&["for-each-ref", "--format=%(upstream)", &own])?;
+        let at_head = git(&[
+            "for-each-ref",
+            "--points-at=HEAD",
+            "--format=%(refname)",
+            ORIGIN,
+        ])?;
+        let at_head = at_head.unwrap_or_default();
+        let follows = follows
+            .as_deref()
+            .and_then(|name| name.strip_prefix(ORIGIN));
+        let named = [follows, own.strip_prefix("refs/heads/")];
+        let mut own_work = named
+            .into_iter()
+            .flatten()
+            .filter(|name| *name != main.name);
+        let branch = own_work.find(|branch| {
+            let mut there = at_head.lines().filter_map(|name| name.strip_prefix(ORIGIN));
+            there.any(|name| name == *branch)
+        });
+        Ok(branch.map(|branch| PushRef {
+            repo,
+            branch: branch.to_owned(),
+        }))
+    }
+
+    /// Why no push may be judged for this branch: a name that git refuses as one.
     pub fn refusal(&self, runner: &impl CommandRunner) -> Result<(), Refusal> {
         let folded = self.branch.fold();
-        if UNPUSHED_BRANCHES.contains(&folded.as_str())
-            || REF_PREFIXES.iter().any(|p| folded.starts_with(p))
-        {
+        if REF_PREFIXES.iter().any(|p| folded.starts_with(p)) {
             return Err(Refusal::new(format!(
                 "a reviewed push never lands on {}; name the PR's own branch.",
                 self.branch
@@ -535,6 +601,15 @@ impl Subject {
             | Subject::Release(_)
             | Subject::Push(_)
             | Subject::Route => None,
+        }
+    }
+
+    /// The name of the change it is; none for any other.
+    pub fn change(&self) -> Option<ChangeName> {
+        match self {
+            Subject::Change(number) => Some(ChangeName::Number(*number)),
+            Subject::PullRequest(pr) => Some(ChangeName::PullRequest(pr.clone())),
+            Subject::Release(_) | Subject::Push(_) | Subject::Route => None,
         }
     }
 }

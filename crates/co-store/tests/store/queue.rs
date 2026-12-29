@@ -3,7 +3,6 @@
 
 use std::{
     collections::BTreeMap,
-    convert::Infallible,
     fs,
     sync::{
         Arc,
@@ -23,15 +22,14 @@ use co_core::{
     PrLinked,
     PrSettled,
     PrState,
-    PullRequestRef,
     Routing,
-    Sha,
     StaffLimits,
     StepTaken,
     Verdict,
 };
 use co_fixtures::{
     Suite,
+    carry::MainMerge,
     clock::Hands,
     github::{
         Answer,
@@ -55,7 +53,6 @@ use co_github::{
     KeptCarry,
     Known,
     Part,
-    Tips,
     carry::FRESH,
 };
 use co_store::{
@@ -109,51 +106,13 @@ fn at(time: &str) -> At {
     At::from(moment)
 }
 
-/// The carry of a merge of main: [`MERGED`] of PR 9 carries [`OLD`], and no other head carries any.
-struct MainMerge;
-
-impl Carries for MainMerge {
-    type Error = Infallible;
-
-    fn heads(&mut self, pr: &PullRequestRef, sha: &Sha) -> Result<Vec<Sha>, Infallible> {
-        Ok(if *pr == pull(URL) && sha.as_str() == MERGED {
-            vec![commit_id(OLD)]
-        } else {
-            Vec::new()
-        })
+/// The carry of a merge of main: [`MERGED`] of PR 9 carries [`OLD`].
+fn main_merge() -> MainMerge {
+    MainMerge {
+        pr: pull(URL),
+        merged: commit_id(MERGED),
+        reviewed: commit_id(OLD),
     }
-
-    fn kept(
-        &mut self,
-        _url: &PullRequestRef,
-        _sha: &Sha,
-        _verdict: &Verdict,
-    ) -> Result<bool, Infallible> {
-        Ok(false)
-    }
-
-    fn on_base(
-        &mut self,
-        _url: &PullRequestRef,
-        _verdict: &Verdict,
-    ) -> Result<bool, Infallible> {
-        Ok(true)
-    }
-
-    fn reads_on(
-        &mut self,
-        _url: &PullRequestRef,
-        _before: &Verdict,
-        _after: &Verdict,
-    ) -> Result<bool, Infallible> {
-        Ok(true)
-    }
-
-    fn hold(&mut self, _held: bool) {}
-
-    fn expect(&mut self, _: &[&PullRequestRef]) {}
-
-    fn told(&mut self, _: &PullRequestRef, _: &Tips, _: Duration) {}
 }
 
 /// A task in a plain folder, written by the company's sessions at the times the test sets.
@@ -270,7 +229,7 @@ impl Case {
         let task = self.store.load(&self.task).expect("the task");
         let role = task.members.get(&id(who)).expect("a member of the task");
         let verdict = Verdict {
-            subject: subject(url),
+            subject: subject(url).into(),
             sha: Some(commit_id(sha)),
             role: role.as_str().into(),
             decision,
@@ -290,6 +249,8 @@ impl Case {
             unled: false,
             beside: None,
             lifts: BTreeMap::new(),
+            judged: Vec::new(),
+            answered: Vec::new(),
             back: Vec::new(),
             taken: None,
         };
@@ -326,7 +287,7 @@ impl Case {
 
     /// The queue now, with no standing member and the carry of a merge of main.
     fn now(&self) -> Queue {
-        self.queue(&Seating::default(), &mut MainMerge)
+        self.queue(&Seating::default(), &mut main_merge())
     }
 }
 
@@ -614,7 +575,7 @@ fn a_seat_type_no_member_holds_counts_as_unheld() {
         }],
         limits: StaffLimits::default(),
     };
-    let held = case.queue(&standing, &mut MainMerge);
+    let held = case.queue(&standing, &mut main_merge());
     assert_eq!(
         held.lines,
         [line("performance-engineer", &[(URL, "10:01")], 0)]

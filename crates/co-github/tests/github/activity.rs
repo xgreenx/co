@@ -4,16 +4,14 @@
 use co_fixtures::github::{
     APP_LOGIN,
     BOT_LOGIN,
+    OWNER_LOGIN,
 };
 use std::{
     collections::HashSet,
     time::Duration,
 };
 
-use co_core::{
-    At,
-    company::OWNER_LOGIN,
-};
+use co_core::At;
 use co_fixtures::github::{
     Answer,
     ScriptedGh,
@@ -212,14 +210,14 @@ fn the_oldest_unanswered_note_is_the_one_shown() {
 fn the_owners_unsigned_note_asks_since_the_app_posts_for_agents_and_was_an_agents_before()
 {
     // NOW is 2026-11-02 16:00: half a day ago is after the App took over, two days ago before it.
-    let own = asked(&OWNER_LOGIN, 0.5);
+    let own = asked(OWNER_LOGIN, 0.5);
     assert_eq!(activity(5.0, &[&own]).unanswered(), Some(&own));
     assert_eq!(
-        activity(5.0, &[&asked(&OWNER_LOGIN, 2.0)]).unanswered(),
+        activity(5.0, &[&asked(OWNER_LOGIN, 2.0)]).unanswered(),
         None
     );
     // Before the App, an agent's reply under the owner's login answered the review before it.
-    let (review, reply) = (asked("bo", 20.0), asked(&OWNER_LOGIN, 10.0));
+    let (review, reply) = (asked("bo", 20.0), asked(OWNER_LOGIN, 10.0));
     assert_eq!(activity(28.0, &[&review, &reply]).unanswered(), None);
 }
 
@@ -231,6 +229,15 @@ fn every_note_after_our_last_push_or_reply_waits() {
     assert_eq!(
         activity(28.0, &[&first, &reply, &second, &third]).waiting(),
         [&second, &third]
+    );
+    let edited = Note {
+        edited: Some(ago(3.0)),
+        ..first
+    };
+    assert_eq!(
+        activity(28.0, &[&edited, &reply]).waiting(),
+        [&edited],
+        "words from before our reply, changed after it"
     );
 }
 
@@ -253,7 +260,7 @@ fn a_bot_a_bare_approval_or_an_outsider_asks_for_nothing() {
         None
     );
     let read = ours(
-        &[commit(&stamp(28.0), 1, Some(&OWNER_LOGIN), "fix: a thing")],
+        &[commit(&stamp(28.0), 1, Some(OWNER_LOGIN), "fix: a thing")],
         &[
             Comment {
                 association: "NONE",
@@ -283,8 +290,8 @@ fn a_merge_of_main_after_a_comment_answers_nothing() {
     let question = [Comment::by("bo", &stamp(10.0), "Why this bound?").json()];
     let read = ours(
         &[
-            commit(&stamp(30.0), 1, Some(&OWNER_LOGIN), "fix: a thing"),
-            commit(&stamp(5.0), 2, Some(&OWNER_LOGIN), "merge"),
+            commit(&stamp(30.0), 1, Some(OWNER_LOGIN), "fix: a thing"),
+            commit(&stamp(5.0), 2, Some(OWNER_LOGIN), "merge"),
         ],
         &question,
     );
@@ -292,7 +299,7 @@ fn a_merge_of_main_after_a_comment_answers_nothing() {
     assert_eq!(read.unanswered().map(|n| n.url.as_str()), Some("c-bo"));
     // Only merges of main among the newest commits: no push of ours answers the comment.
     let merged_only = ours(
-        &[commit(&stamp(5.0), 2, Some(&OWNER_LOGIN), "merge")],
+        &[commit(&stamp(5.0), 2, Some(OWNER_LOGIN), "merge")],
         &question,
     );
     assert_eq!(merged_only.pushed, None);
@@ -307,7 +314,7 @@ fn a_merge_of_main_after_a_comment_answers_nothing() {
 fn a_persons_commit_is_a_note_and_no_push_of_ours() {
     let read = ours(
         &[
-            commit(&stamp(30.0), 1, Some(&OWNER_LOGIN), "fix: a thing"),
+            commit(&stamp(30.0), 1, Some(OWNER_LOGIN), "fix: a thing"),
             commit(&stamp(20.0), 1, Some(OPENER), "fix: a thing"),
             commit(&stamp(15.0), 1, None, "fix: a thing"),
             commit(
@@ -413,29 +420,30 @@ fn commits_on_a_pr_someone_else_opened_ask_as_much_as_its_opener() {
     assert_eq!(authors, ["drive-by", "drive-by"]);
 }
 
-/// Break: take a signature line from any author as an agent's.
+/// Breaks: take the company's line from any author as its own; or another wording under the owner's login, where an App posts
+/// for agents.
 #[test]
-fn only_the_owners_login_signs_for_an_agent() {
-    let line =
-        "Approved at dbebba1 by the team-lead, developer and security-auditor agents.";
+fn only_the_company_s_own_line_under_the_owner_s_login_is_the_company_s() {
+    let line = format!("Approved at {} by the company agent.", "5c".repeat(20));
     let read = ours(
-        &[commit(&stamp(5.0), 1, Some(&OWNER_LOGIN), "fix: a thing")],
+        &[commit(&stamp(5.0), 1, Some(OWNER_LOGIN), "fix: a thing")],
         &[
             Comment::by("bo", &stamp(3.0), "Why this bound?").json(),
-            Comment::by(&OWNER_LOGIN, &stamp(0.5), line).json(),
+            Comment::by(OWNER_LOGIN, &stamp(0.5), &line).json(),
+            Comment::by("mallory", &stamp(0.4), &line).json(),
             Comment::by(
-                "mallory",
-                &stamp(0.4),
-                "Approve at abcdef1: automatic review by the security agent",
+                OWNER_LOGIN,
+                &stamp(0.3),
+                "Answered by the developer agent: yes",
             )
             .json(),
         ],
     );
     assert_eq!(
         read.notes.iter().map(|n| n.agent).collect::<Vec<_>>(),
-        [false, true, false]
+        [false, true, false, false]
     );
-    // The owner's signed line is an agent's reply; mallory's copy of a signature hides nothing.
+    // The company's line answers the comment before it.
     let signed = Activity {
         notes: read.notes[..2].to_vec(),
         ..read.clone()
@@ -479,6 +487,26 @@ fn a_note_says_what_it_says_since_its_last_edit() {
     );
 }
 
+/// GitHub's two answers on one edited comment, the names in them exchanged: the list of a conversation has the time of an
+/// edit under a name of its own, and the page is the same in both. Break: read no edit from the activity, or find its
+/// note by another name than the page.
+#[test]
+fn a_recorded_comment_has_its_edit_in_the_conversation() {
+    let list = include_str!("fixtures/edited-comment.json");
+    let comment = include_str!("fixtures/edited-comment-in-activity.json");
+    let read = Opened::ours(&[], &[comment.to_owned()]).read();
+    let script = ScriptedGh::new(&[Answer::ok(list)]);
+    let conversation = script.gh().conversation(&URL.parse().expect("a link"));
+    let conversation = conversation.expect("the comments");
+    assert_eq!(conversation[0].edited, None, "the list names no edit");
+
+    let read = read.in_conversation(conversation);
+
+    let edited: Vec<Option<At>> = read.notes.iter().map(|note| note.edited).collect();
+    let at = "2026-12-26T14:20:28+00:00".parse().expect("a time");
+    assert_eq!(edited, [Some(at)]);
+}
+
 /// Break: count a review with no time, or a bare approval with inline comments as saying nothing.
 #[test]
 fn the_query_answer_reads_push_comments_and_reviews() {
@@ -492,7 +520,7 @@ fn the_query_answer_reads_push_comments_and_reviews() {
             &[commit(
                 "2026-10-05T13:38:35Z",
                 1,
-                Some(&OWNER_LOGIN),
+                Some(OWNER_LOGIN),
                 "fix: a thing",
             )],
             &[Comment {

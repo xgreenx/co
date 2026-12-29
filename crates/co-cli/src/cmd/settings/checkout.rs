@@ -121,6 +121,13 @@ impl Checkout {
         })
     }
 
+    /// The text of its file `file`, or why it does not read.
+    pub(crate) fn file(&self, file: &str) -> Result<String, String> {
+        self.root
+            .read_within(file)
+            .map_err(|e| format!("{file}: {e}"))
+    }
+
     /// `text` with each blank filled, `role` for `{role}`. A brace around anything but small letters, digits and `:/-` is
     /// no blank; a blank that nothing fills is refused.
     pub(crate) fn filled(&self, text: &str, role: &str) -> Result<String, String> {

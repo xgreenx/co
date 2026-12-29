@@ -2,11 +2,18 @@
 
 use std::{
     borrow::Borrow,
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fmt,
 };
 
-use co_core::checked_text;
+use co_core::{
+    NamesChange,
+    UnreadFiles,
+    checked_text,
+};
 use serde::{
     Deserialize,
     Serialize,
@@ -36,6 +43,11 @@ impl LintName {
     /// That of a lint the program itself holds.
     pub(crate) fn fixed(name: &'static str) -> LintName {
         LintName(name.to_owned())
+    }
+
+    /// Whether the lint called so reads the text of the file at `path`.
+    pub fn reads_text(&self, path: &str) -> bool {
+        Lint::called(&self.0).is_some_and(|lint| lint.reads_text(path))
     }
 
     /// Its text.
@@ -99,48 +111,255 @@ impl fmt::Display for Found {
     }
 }
 
+/// Why a lint says nothing of a file.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Gap {
+    /// Nothing hindered it so far: it waits for a build or a look.
+    NotYet(String),
+    /// The commit before the change does, as what does not compile there: no try and no push of the author ends it.
+    Base(String),
+    /// Something beside the change keeps it from being read.
+    Tool(String),
+    /// The change itself does, as what does not compile.
+    Author(String),
+}
+
+impl Gap {
+    /// Whether a team lead lets a file pass that it keeps: neither time nor the author ends it.
+    pub fn is_for_a_lead(&self) -> bool {
+        matches!(self, Gap::Base(_) | Gap::Tool(_))
+    }
+
+    /// Why, in one sentence.
+    pub fn why(&self) -> &str {
+        match self {
+            Gap::NotYet(why) | Gap::Base(why) | Gap::Author(why) | Gap::Tool(why) => why,
+        }
+    }
+
+    /// The same for `change`, with how it goes on where neither time nor its author helps.
+    pub fn told(&self, change: &impl NamesChange) -> String {
+        match self {
+            Gap::NotYet(why) | Gap::Author(why) => why.clone(),
+            Gap::Base(why) => format!(
+                "{why}\nOnly a commit without that fault ends it. A team lead of its task lets a file pass that can't wait for \
+                 one: `co pr pass {change} --file <file> --because \"<why>\"`."
+            ),
+            Gap::Tool(why) => format!(
+                "{why}\nIt is tried again by itself. A team lead of its task lets a file pass that can't wait for the mend: \
+                 `co pr pass {change} --file <file> --because \"<why>\"`."
+            ),
+        }
+    }
+}
+
+/// Whose a change is, by the list of the open requests that the daemon keeps.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Origin {
+    /// The company's.
+    #[default]
+    Ours,
+    /// Somebody else's, or of a request that nobody here knows.
+    Outside,
+    /// The list has not told yet.
+    NotKnown,
+}
+
+impl Origin {
+    /// That of an answer which does not name it.
+    fn untold() -> Origin {
+        Origin::NotKnown
+    }
+
+    /// Whether it is known to be the company's.
+    pub fn is_ours(self) -> bool {
+        self == Origin::Ours
+    }
+}
+
 /// What the lints say of a change.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Linted {
-    /// The lints that looked at it. What another one found before stands as it did.
-    pub read: BTreeSet<LintName>,
+    /// Each lint that was due, with the files that it did not read: with none it read them all. What another one found before
+    /// stands as it did.
+    pub looks: BTreeMap<LintName, BTreeMap<String, Gap>>,
     /// What they found.
     pub finds: Vec<Found>,
-    /// What did not read, a line each with why; nothing is said of that.
-    pub unread: Vec<String>,
-    /// Whether some have not looked yet and will, once the head is built.
+    /// What no lint can look at in such a change, a line each: somebody does it by hand.
     #[serde(default)]
-    pub waits: bool,
-    /// Whether they wait for the first build of the head, which nothing hindered so far.
-    #[serde(default)]
-    pub unbuilt: bool,
+    pub by_hand: Vec<String>,
+    /// Whose it is: nothing may run of one that is not known to be ours.
+    #[serde(default = "Origin::untold")]
+    pub origin: Origin,
 }
 
 impl Linted {
+    /// What the author does where a refusing lint is wrong.
+    const WRONG: &str = "Where a lint is wrong, write the code another way all the same, and name the place: \
+                         `co gripe \"<the lint>, <file>:<line>: <why>\"`.\n";
+    /// How many files of one gap are named.
+    const NAMED: usize = 5;
+
     /// It and what `other` lints say of the same change.
     pub fn join(mut self, other: Linted) -> Linted {
-        self.read.extend(other.read);
+        for (lint, gaps) in other.looks {
+            self.looks.entry(lint).or_default().extend(gaps);
+        }
         self.finds.extend(other.finds);
-        self.unread.extend(other.unread);
-        self.waits |= other.waits;
-        self.unbuilt |= other.unbuilt;
+        self.by_hand.extend(other.by_hand);
         self
     }
 
-    /// The finds that keep the request a draft by `rules`, a line each; none where there are none.
+    /// Adds that `lint` was due at `file` and did not read it.
+    pub fn miss(&mut self, lint: LintName, file: &str, gap: Gap) {
+        let gaps = self.looks.entry(lint).or_default();
+        gaps.insert(file.to_owned(), gap);
+    }
+
+    /// The lints that need no other look at the change: what one of them could not read is told, and holds no approve.
+    pub fn looked(&self) -> impl Iterator<Item = &LintName> {
+        let waits = |gap: &Gap| matches!(gap, Gap::NotYet(_));
+        let looks = self.looks.iter();
+        looks
+            .filter(move |(_, gaps)| !gaps.values().any(waits))
+            .map(|(lint, _)| lint)
+    }
+
+    /// Each file that a lint did not read, with that lint and why.
+    fn unread_files(&self) -> impl Iterator<Item = (&LintName, &str, &Gap)> {
+        let looks = self.looks.iter();
+        looks.flat_map(|(lint, gaps)| {
+            let gaps = gaps.iter();
+            gaps.map(move |(file, gap)| (lint, file.as_str(), gap))
+        })
+    }
+
+    /// What the lints did not read of what `counts`, by why, each with its files.
+    fn gaps(
+        &self,
+        counts: impl Fn(&LintName, &str, &Gap) -> bool,
+    ) -> BTreeMap<&Gap, BTreeSet<&str>> {
+        let mut gaps: BTreeMap<&Gap, BTreeSet<&str>> = BTreeMap::new();
+        for (lint, file, gap) in self.unread_files() {
+            if counts(lint, file, gap) {
+                gaps.entry(gap).or_default().insert(file);
+            }
+        }
+        gaps
+    }
+
+    /// The files that a lint which refuses by `rules` can't read, where that is for a team lead to let pass.
+    pub fn unread_by_tool(&self, rules: &LintRules) -> UnreadFiles {
+        let mut files = UnreadFiles::default();
+        for (lint, file, gap) in self.unread_files() {
+            if gap.is_for_a_lead() && rules.refuses(lint) {
+                let lints = files.0.entry(file.to_owned()).or_default();
+                lints.insert(lint.to_string());
+            }
+        }
+        files
+    }
+
+    /// Whether a lint did not read all that it was due at.
+    pub fn has_gaps(&self) -> bool {
+        self.looks.values().any(|gaps| !gaps.is_empty())
+    }
+
+    /// Whether a lint that refuses by `rules` still waits for a build or a look, so that it may find more in the change.
+    pub fn waits(&self, rules: &LintRules) -> bool {
+        let refusing = self.looks.iter();
+        let mut refusing =
+            refusing.filter(|(lint, _)| rules.mode(lint.as_str()) == LintMode::Refuse);
+        refusing.any(|(_, gaps)| gaps.values().any(|gap| matches!(gap, Gap::NotYet(_))))
+    }
+
+    /// Why the change stays a draft, or does not merge yet, by `rules`: it has a place that a lint refuses, or such a lint can't read it for a
+    /// fault of its own, of the commit before it or of the tool, or has not looked so far. A lint that refuses nothing keeps
+    /// nothing. A fault of the last two keeps nothing where `passed` has the file, and is told with all its causes and files.
+    pub fn stops(&self, rules: &LintRules, passed: &UnreadFiles) -> Option<Gap> {
+        if let Some(refused) = self.refused(rules) {
+            return Some(Gap::Author(format!("the lints refuse:\n{refused}")));
+        }
+        // What the author mends is told first.
+        let counts = |lint: &LintName, file: &str, gap: &Gap| {
+            let passes = gap.is_for_a_lead() && passed.has(file, lint.as_str());
+            rules.refuses(lint) && !passes
+        };
+        let gaps = self.gaps(counts);
+        let (last, files) = gaps.last_key_value()?;
+        let told = |why: &str| format!("the lints did not read {why}");
+        let one = || told(&Linted::told(last, files, Linted::NAMED));
+        Some(match last {
+            Gap::Author(_) => Gap::Author(one()),
+            Gap::NotYet(_) => Gap::NotYet(one()),
+            // A team lead lets each file pass by its name.
+            Gap::Tool(_) | Gap::Base(_) => {
+                let of_lead = gaps.iter().filter(|(gap, _)| gap.is_for_a_lead());
+                let all: Vec<String> = of_lead
+                    .map(|(gap, files)| Linted::told(gap, files, usize::MAX))
+                    .collect();
+                let all = told(&all.join("\nnor "));
+                match last {
+                    Gap::Base(_) => Gap::Base(all),
+                    _ => Gap::Tool(all),
+                }
+            }
+        })
+    }
+
+    /// `files`, of which `most` are named, with why none of them was read.
+    fn told(gap: &Gap, files: &BTreeSet<&str>, most: usize) -> String {
+        let named = files.iter().take(most);
+        let named: Vec<String> = named.map(|file| format!("`{file}`")).collect();
+        let more = match files.len().saturating_sub(most) {
+            0 => String::new(),
+            more => format!(" and {more} more"),
+        };
+        format!("{}{more}: {}", named.join(", "), gap.why())
+    }
+
+    /// The finds that keep the request a draft by `rules`, a line each with its lint, then what to do where a lint is wrong;
+    /// none where there are none.
     pub fn refused(&self, rules: &LintRules) -> Option<String> {
         let refused = self
             .finds
             .iter()
             .filter(|found| rules.mode(found.lint.as_str()) == LintMode::Refuse);
-        let lines: String = refused.map(|found| format!("- {found}\n")).collect();
-        (!lines.is_empty()).then_some(lines)
+        let lines: String = refused
+            .map(|found| format!("- {}, {found}\n", found.lint))
+            .collect();
+        (!lines.is_empty()).then(|| lines + Linted::WRONG)
     }
 
-    /// Whether a lint that may keep the request a draft by `rules` has not looked, since the head is not built yet.
-    pub fn is_unlooked(&self, rules: &LintRules) -> bool {
-        let refuses = |lint: &Lint| rules.mode(lint.name) == LintMode::Refuse;
-        self.unbuilt && rules.in_rust().any(refuses)
+    /// Whether each lint that was due has looked, so that none of them finds more by a later build or look.
+    pub fn is_whole(&self) -> bool {
+        self.looked().count() == self.looks.len()
+    }
+
+    /// The finds that keep nothing by `rules`: the question of each lint, then its places, a line each; none where there are
+    /// none.
+    pub fn asked(&self, rules: &LintRules) -> Option<String> {
+        let mut asked: BTreeMap<&str, String> = BTreeMap::new();
+        for found in &self.finds {
+            let lint = found.lint.as_str();
+            if let LintMode::Told | LintMode::Ask = rules.mode(lint)
+                && let Some(question) = rules.question(lint)
+            {
+                let lines = asked
+                    .entry(lint)
+                    .or_insert_with(|| format!("- {lint}: {question}\n"));
+                lines.push_str(&format!("  - {found}\n"));
+            }
+        }
+        (!asked.is_empty()).then(|| asked.into_values().collect())
+    }
+
+    /// Whether a find of it waits by `rules` for its author's answer.
+    pub fn asks(&self, rules: &LintRules) -> bool {
+        let mut finds = self.finds.iter();
+        finds.any(|found| rules.mode(found.lint.as_str()) == LintMode::Ask)
     }
 
     /// Adds that `lint` looked at the whole change, and what it `finds`: each with its file.
@@ -156,7 +375,7 @@ impl Linted {
                 file,
                 find,
             }));
-        self.read.insert(name);
+        self.looks.entry(name).or_default();
     }
 
     /// The same with the finds alone that hold a request by `rules`: those of a lint that asks or refuses.
@@ -172,7 +391,20 @@ impl Linted {
 
     /// What did not read, a line each; none where all did.
     pub fn unread(&self) -> Option<String> {
-        let lines: String = self.unread.iter().map(|one| format!("- {one}\n")).collect();
+        let gaps = self.gaps(|_, _, _| true);
+        let gaps = gaps
+            .iter()
+            .map(|(gap, files)| Linted::told(gap, files, Linted::NAMED));
+        Linted::lines(gaps)
+    }
+
+    /// What somebody looks at by hand, a line each; none where there is nothing.
+    pub fn by_hand(&self) -> Option<String> {
+        Linted::lines(self.by_hand.iter())
+    }
+
+    fn lines(all: impl Iterator<Item = impl fmt::Display>) -> Option<String> {
+        let lines: String = all.map(|one| format!("- {one}\n")).collect();
         (!lines.is_empty()).then_some(lines)
     }
 }

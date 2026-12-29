@@ -1,7 +1,6 @@
 //! The requests that lack their lead's verdict alone: who is asked, when, once for each turn, and what takes the ask
 //! back.
 
-use co_fixtures::github::APP_LOGIN;
 use std::{
     sync::Arc,
     time::Duration,
@@ -16,6 +15,7 @@ use co_core::{
     Group,
     PrSettled,
     PrState,
+    PullRequestRef,
     Sha,
     StaffLimits,
     Tags,
@@ -24,6 +24,7 @@ use co_core::{
 };
 use co_fixtures::{
     github::{
+        APP_LOGIN,
         Batch,
         FakeGitHub,
     },
@@ -136,7 +137,7 @@ impl Asks {
                 .into();
             let verdict = Verdict {
                 required: required.into(),
-                subject: url.parse().unwrap(),
+                subject: url.parse::<PullRequestRef>().unwrap().into(),
                 name: format!("dry-{by}"),
                 ..verdict_of("developer", Decision::Approve)
             };
@@ -170,6 +171,7 @@ impl Asks {
             name: format!("dry-{by}"),
             findings: vec![Tags {
                 place: "src/count.rs:12".into(),
+                severity: None,
                 trigger: Trigger::Realistic,
                 fix: Fix::Small,
                 rule: "RC-01".into(),
@@ -256,6 +258,7 @@ fn at(sha: &str, state: PrState) -> FakeGitHub {
         author: Login::from(APP_LOGIN),
         member: false,
         base: "main".into(),
+        branch: "feature".to_owned(),
         deleted_base: None,
         asked: Vec::new(),
     };

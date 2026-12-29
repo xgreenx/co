@@ -25,6 +25,7 @@ use std::{
 
 use co_core::{
     Exited,
+    StartsAlone as _,
     Whole as _,
 };
 
@@ -174,7 +175,7 @@ impl Relay for Command {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .spawn()?;
+            .start_alone()?;
         let (Some(mut input), Some(mut output), Some(mut errors)) =
             (child.stdin.take(), child.stdout.take(), child.stderr.take())
         else {

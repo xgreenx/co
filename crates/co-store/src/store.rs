@@ -78,8 +78,10 @@ use thiserror::Error;
 
 use crate::{
     index::Index,
+    order::Orders,
     plan::Plan,
     roster::Roster,
+    steps::RowSteps,
     task::Task,
 };
 
@@ -98,6 +100,7 @@ pub use live::LiveStore;
 pub use mark::MARK;
 pub use repository::Moved;
 pub use snapshot::Snapshot;
+use tasks::Followed;
 pub use tasks::Writer;
 pub use write::Write;
 pub use writing::Store;
@@ -503,6 +506,11 @@ pub struct ReadStore {
     writing: Mutex<HashMap<ThreadId, Option<File>>>,
     /// Every task, as the last ask for all of them found it.
     index: Mutex<Arc<Index>>,
+    /// Whether every write of the store goes through this program: another one holds the lock, whose number then moves.
+    /// Such a store hands no write over, so a read that the index answers alone notes nothing for a hand-over.
+    applied: bool,
+    /// How the store stood when the index last looked at each log, where `applied`.
+    followed: Mutex<Option<Followed>>,
     /// Whether this store laid its branch's guard, once at its first write.
     guarded: OnceLock<()>,
     /// Who its commits are by, from the user's own git settings.
@@ -514,7 +522,11 @@ pub struct ReadStore {
     /// The roster, as the last ask for it found it, with how its file stood just before.
     roster: Mutex<Option<Kept<Roster>>>,
     /// Each task's plan as its file held it at the last ask, by the task's id, with how the file stood just before.
-    read_plans: Mutex<HashMap<String, Kept<Plan>>>,
+    read_plans: Mutex<HashMap<String, Option<Kept<Plan>>>>,
+    /// The steps of each task's rows, kept the same way.
+    read_steps: Mutex<HashMap<String, Option<Kept<RowSteps>>>>,
+    /// The orders that work is offered in, kept the same way.
+    read_orders: Mutex<Option<Kept<Orders>>>,
     /// What each thread that decides a write to hand over read so far.
     seen: Mutex<HashMap<ThreadId, Seen>>,
     /// When the first commit of a line was made, by its file and the line: a later commit changes nothing of it.
@@ -546,12 +558,16 @@ impl ReadStore {
             clock: Arc::new(SystemClock),
             writing: Mutex::default(),
             index: Mutex::default(),
+            applied: false,
+            followed: Mutex::default(),
             guarded: OnceLock::new(),
             identity: OnceLock::new(),
             committer: OnceLock::new(),
             plans: Mutex::default(),
             roster: Mutex::default(),
             read_plans: Mutex::default(),
+            read_steps: Mutex::default(),
+            read_orders: Mutex::default(),
             seen: Mutex::default(),
             lines_added: Mutex::default(),
         }
@@ -757,6 +773,9 @@ impl ReadStore {
         if !remote() || !self.git || !self.present()? {
             return Ok(None);
         }
+        if self.is_published() {
+            return Ok(None);
+        }
         let mut args = vec!["log", "--format=%cI"];
         args.extend(UNSEEN);
         let times = self.run(&args, None)?;
@@ -772,6 +791,13 @@ impl ReadStore {
             count: times.len(),
             since,
         }))
+    }
+
+    /// Whether the files of both refs name one commit. A ref that no file tells of leaves it to git.
+    fn is_published(&self) -> bool {
+        let refs = GitDir::of(&self.root)
+            .and_then(|git| git.commit(HEADS).zip(git.commit(SEEN)));
+        refs.is_some_and(|(own, seen)| own == seen)
     }
 
     /// git in the store's work tree with `env` alone, however it ended, holding no store lock: the publisher's.

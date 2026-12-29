@@ -54,6 +54,7 @@ use co_fixtures::{
     },
     tasks::session,
 };
+use co_github::Carried;
 use co_store::{
     board::Table,
     origin::{
@@ -1071,7 +1072,7 @@ fn the_table_names_co_publish_and_its_log_once_commits_wait_too_long() {
     let table = |later: Duration| {
         let now = Timestamp::now() + later;
         let store = main.store().with_clock(StoppedAt(now));
-        let table = Table::of(&store, &logs, &BTreeMap::new());
+        let table = Table::of(&store, &logs, &BTreeMap::new(), &Carried::default());
         table.expect("the table").to_string()
     };
 

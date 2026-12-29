@@ -15,6 +15,7 @@ use std::{
 use co_core::{
     At,
     Build,
+    Live,
     MANAGER,
     Repo,
     company::OWNER,
@@ -52,11 +53,7 @@ use co_watch::{
         RunsTold,
         Watched,
     },
-    watched::{
-        LiveRows,
-        TookRows,
-        WatchedRows,
-    },
+    watched::WatchedRows,
 };
 use jiff::Timestamp;
 
@@ -247,8 +244,8 @@ struct Watch {
 
 impl Watch {
     /// Its rows, as the daemon goes by them.
-    fn live(&self) -> LiveRows {
-        LiveRows::from(WatchedRows {
+    fn live(&self) -> Live<WatchedRows> {
+        Live::from(WatchedRows {
             runs: self.rows.clone(),
             ..WatchedRows::default()
         })
@@ -428,13 +425,18 @@ mod live {
         let renamed = tried(&mut watch);
         assert!(gone.failed.is_some());
         assert_eq!((renamed.what, renamed.failed), (gone.what, None));
+        assert_eq!(renamed.key, gone.key);
+        assert_eq!(
+            gone.key.to_string(),
+            format!("runs {REPO} schedule * release-operator")
+        );
     }
 
     /// Breaks: go by the rows of the start; forget what was told where the file names no row.
     #[test]
     fn a_row_named_as_the_watch_runs_is_read_at_its_next_pass() {
         let mut watch = watch();
-        let rows = LiveRows::from(WatchedRows::default());
+        let rows = Live::from(WatchedRows::default());
         let mut runs = Runs::new(rows.clone(), watch.actions.clone());
         watch.pass();
         let told = watch.told.clone();
@@ -445,7 +447,7 @@ mod live {
             runs: watch.rows.clone(),
             ..WatchedRows::default()
         };
-        assert_eq!(rows.take(named), TookRows::New);
+        assert!(rows.take(named));
         let Ok(_) = runs.pass(&mut watch.told, Timestamp::UNIX_EPOCH);
         assert_eq!(runs.tried().len(), 1);
     }
@@ -826,6 +828,33 @@ mod held {
         let mut named = BTreeSet::from(tests.map(|test| Failure::Test(test.to_owned())));
         named.insert(Failure::Check("too_many_arguments".to_owned()));
         assert_eq!(JobLog(log).failures(), named);
+    }
+
+    /// Breaks: name the first error alone; take the place of the next error for one that has none; name a test again that its
+    /// panic names; or say nothing of a log without a place.
+    #[test]
+    fn a_log_names_each_place_that_failed_once() {
+        let clippy = "error: unused `lamp`\n  --> src/lamp.rs:3:7\n   |\n\nerror[E0308]: mismatched\n types\n  --> \
+                      src/bulb.rs:9:1\nerror: unused `lamp`\n  --> src/lamp.rs:3:7\nerror: could not compile `lamps`\n\nerror: \
+                      build failed\n";
+        assert_eq!(
+            JobLog(clippy).places(),
+            [
+                "src/lamp.rs:3:7 error: unused `lamp`",
+                "src/bulb.rs:9:1 error[E0308]: mismatched"
+            ]
+        );
+        let tests = "test links::name ... FAILED\ntest links::wait ... FAILED\n\nthread 'links::name' (71) panicked at \
+                     tests/links.rs:4:5:\nassertion failed: lit\nnote: run with `RUST_BACKTRACE=1`\n";
+        assert_eq!(
+            JobLog(tests).places(),
+            [
+                "tests/links.rs:4:5 links::name: assertion failed: lit",
+                "links::wait"
+            ]
+        );
+        let other = "one\n\ntwo\n";
+        assert_eq!(JobLog(other).places(), ["one", "two"]);
     }
 
     /// Break: count the words of a failed test that nextest rarely prints as no end, and one passed test beside it hides it.
@@ -1453,7 +1482,7 @@ mod record {
     /// Break: name the duty `run`.
     #[test]
     fn the_duty_reads_every_quarter_hour_under_its_name() {
-        let runs = Runs::new(LiveRows::default(), Actions::default());
+        let runs = Runs::new(Live::default(), Actions::default());
         assert_eq!(
             (
                 <Runs<Actions> as Duty>::NAME,

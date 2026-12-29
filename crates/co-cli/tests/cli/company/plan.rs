@@ -2,33 +2,35 @@
 
 use super::*;
 
-/// Break: write the plan before the rows it adds are read, and a typed `waiting` stands where `co` alone says it.
+/// Break: write the plan before the rows it adds are read, and a typed hold stands where `after` says what the row waits for.
 #[test]
 fn a_plan_that_types_a_row_s_state_is_refused_with_the_line_as_it_should_read() {
     let case = Case::new();
     let _post = case.daemon();
     let header = "| task | owner | after | points | state |\n|---|---|---|---|---|\n| A. the docs | dev-9 | | 1 | open |\n";
     case.plan(header);
-    let typed = format!("{header}| B. the page | dev-9 | A | 2 | waiting |\n");
+    let typed =
+        format!("{header}| B. the page | dev-9 | A | 2 | held (until run 128) |\n");
 
     let ran = case.plan_as("manager", &typed);
     assert_eq!(ran.code, Some(1), "{}", ran.out);
     assert!(
-        ran.err.contains("B: `waiting` is `co`'s to say")
+        ran.err.contains("B: what it is held for stands in `after`")
             && ran
                 .err
-                .contains("\n  | B. the page | dev-9 | A | 2 | open |"),
+                .contains("\n  | B. the page | dev-9 | A, run 128 | 2 | open |"),
         "{}",
         ran.err
     );
     assert!(!case.file("plan.md").contains("B. the page"));
 }
 
-/// Breaks: say it of a task without features, or read the open row a close leaves as one that builds.
+/// Breaks: say it of a task without features; let its lead not hear of it; or read the open row a close leaves as one that
+/// builds.
 #[test]
 fn a_feature_without_a_row_is_told_to_the_plans_writer_and_at_the_close() {
     let case = Case::new();
-    case.daemon();
+    let post = case.daemon();
     let plan = |feature: &str| {
         format!(
             "| task | owner | after | points | feature | state |\n|---|---|---|---|---|---|\n\
@@ -42,6 +44,11 @@ fn a_feature_without_a_row_is_told_to_the_plans_writer_and_at_the_close() {
     assert!(!case.plan(&plan("Talk")).contains(silent));
     let printed = case.plan(&plan(""));
     assert!(printed.contains(silent), "{printed}");
+    let mail = post.mail("team-lead");
+    let heard = mail
+        .iter()
+        .filter(|(kind, text)| *kind == Kind::Notice && text.contains(silent));
+    assert_eq!(heard.count(), 1, "{mail:?}");
     case.plan(&plan("Talk"));
 
     let closed = case.step_done("stopped: a trial");
@@ -51,6 +58,43 @@ fn a_feature_without_a_row_is_told_to_the_plans_writer_and_at_the_close() {
         case.task
     );
     assert!(closed.contains(&left), "{closed}");
+}
+
+/// Break: say it only of a task with features of its own, and nobody hears of a row that no member can take.
+#[test]
+fn a_silent_row_is_told_of_where_a_take_asks_for_its_feature() {
+    let desk = Desk::new();
+    let settings = desk.build.join("questions.toml");
+    fs::remove_file(&settings).expect("the shipped questions");
+    let asks = "author = \"Answer each.\"\nasked_at_once = { small = 5, large = 5, lines = 10 }\n[points]\n\
+                before = \"Do you build it as the owner asked?\"\n[points.question]\nname = \"as-asked\"\n\
+                text = \"Is it built as the owner asked?\"\ncard = \"cards/developer.md:4\"\n";
+    fs::write(&settings, asks).expect("questions before the code");
+    let task = desk.case.task.as_str();
+    let told = |feature: &str| {
+        let held = desk.case.home.path().join("held.md");
+        let next = desk.case.home.path().join("next.md");
+        fs::copy(desk.case.path("plan.md"), &held).expect("the plan as it stands");
+        let text = format!(
+            "| task | owner | points | feature | state |\n|---|---|---|---|---|\n\
+             | Room | free (developer) | 1 | {feature} | open |\n"
+        );
+        fs::write(&next, text).expect("the next plan");
+        let files = [&held, &next].map(|file| file.to_str().expect("a path"));
+        let line = [
+            "plan",
+            task,
+            "plan.md",
+            "--base-file",
+            files[0],
+            "--body-file",
+            files[1],
+        ];
+        let printed = desk.runs("team-lead", &line).expect("a plan");
+        printed.contains("rows Room say nothing of a feature")
+    };
+    assert!(told("–"));
+    assert!(!told("none"));
 }
 
 /// test_a_plan_edit_briefs_only_the_members_its_changed_rows_name. Breaks: drop the briefs from `co plan`, and the
@@ -67,7 +111,10 @@ fn a_plan_edit_briefs_only_the_members_its_changed_rows_name() {
     );
     assert_eq!(
         post.mail("developer"),
-        [(Kind::Ask, case.brief("developer", &format!("{ROW_A}\n")))]
+        [(
+            Kind::Ask(AnsweredBy::Words),
+            case.brief("developer", &format!("{ROW_A}\n"))
+        )]
     );
     case.hire("dev-ring", "developer");
     let row = "| C. watcher | dry-peer | `build/co/turnwatch.py` | open |";
@@ -79,7 +126,10 @@ fn a_plan_edit_briefs_only_the_members_its_changed_rows_name() {
     assert!(out.contains("to local_peer: dry-peer"), "{out}");
     assert_eq!(
         post.mail("peer"),
-        [(Kind::Ask, case.brief("developer", &format!("{row}\n")))]
+        [(
+            Kind::Ask(AnsweredBy::Words),
+            case.brief("developer", &format!("{row}\n"))
+        )]
     );
     assert_eq!(
         post.waiting(),
@@ -250,7 +300,7 @@ fn an_assigned_team_lead_hears_its_brief_and_writes_the_plan() {
     let mail = post.mail("lead2");
     let opening = format!("{} Gate dry run: you are its team-lead.", case.task);
     assert!(
-        matches!(&mail[..], [(Kind::Ask, brief)] if brief.starts_with(&opening)),
+        matches!(&mail[..], [(Kind::Ask(AnsweredBy::Words), brief)] if brief.starts_with(&opening)),
         "{mail:?}"
     );
     assert_eq!(

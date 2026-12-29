@@ -14,7 +14,10 @@ use co_core::{
 use co_github::{
     Activity,
     Answers,
+    AsTold,
+    Blocked,
     ByPr,
+    Carried,
     GitHubError,
     MergeState,
 };
@@ -22,7 +25,6 @@ use co_store::{
     roster::Roster,
     task::{
         Listing,
-        NoCarry,
         Said,
         Task,
         Who,
@@ -40,7 +42,6 @@ use super::{
     Reads,
     item::{
         Asked,
-        Blocked,
         Item,
         Owner,
     },
@@ -131,7 +132,7 @@ impl<'t> Company<'t> {
     }
 
     /// Its PRs at their merge turn.
-    pub(crate) fn at_merge(&self) -> AtMerge {
+    pub(crate) fn at_merge(&self, carried: &Carried) -> AtMerge {
         let mut said = BTreeMap::new();
         let prs = self
             .links
@@ -140,13 +141,13 @@ impl<'t> Company<'t> {
             .filter_map(|(pr, task)| Some((*pr, *task, self.ours.get(*pr)?)))
             .filter(|(_, _, item)| !item.parked())
             .filter(|(pr, task, _)| {
-                let (mut none, merge) = (NoCarry, Who::Merge);
-                let mut turns = task.turns(&mut none);
-                let Ok(turn) = turns.turn(pr);
+                let (mut carry, merge) = (AsTold(carried), Who::Merge);
+                let mut turns = task.turns(&mut carry);
+                let Ok(turn) = turns.turn(*pr);
                 let Some(turn) = turn.filter(|turn| turn.who == merge) else {
                     return false;
                 };
-                let Ok(checks) = turns.said(pr, turn.sha.as_ref(), self.every.iter());
+                let Ok(checks) = turns.said(*pr, turn.sha.as_ref(), self.every.iter());
                 said.insert((*pr).clone(), checks);
                 true
             })
@@ -191,14 +192,15 @@ impl<'t> Company<'t> {
         let roster = Roster::of(reads.store)?;
         // A PR of an account the board does not search is asked for by its link.
         let parked = |pr: &PullRequestRef| self.ours.get(pr).is_some_and(Item::parked);
-        let mut unmerged: Vec<Approved> = Approved::listed(&self.tasks(), &roster)
-            .into_iter()
-            .filter(|done| {
-                !waiting.contains(&done.pr)
-                    && !parked(&done.pr)
-                    && self.age(&done.since) >= LEAD
-            })
-            .collect();
+        let mut unmerged: Vec<Approved> =
+            Approved::listed(&self.tasks(), &roster, reads.carried)
+                .into_iter()
+                .filter(|done| {
+                    !waiting.contains(&done.pr)
+                        && !parked(&done.pr)
+                        && self.age(&done.since) >= LEAD
+                })
+                .collect();
         let listed: Vec<PullRequestRef> =
             unmerged.iter().map(|done| done.pr.clone()).collect();
         let (open, untold) =
@@ -294,7 +296,7 @@ impl AtMerge {
             .into_iter()
             .chain(approved)
             .map(|(pr, item)| {
-                let blocked = Blocked::of(states.get(pr));
+                let blocked = states.get(pr).and_then(MergeState::button);
                 (
                     pr.clone(),
                     Item {

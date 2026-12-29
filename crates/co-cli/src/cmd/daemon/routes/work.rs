@@ -3,12 +3,18 @@
 use std::sync::{
     Arc,
     Mutex,
+    atomic::AtomicUsize,
 };
 
 use co_core::company::REPOSITORY;
+use co_github::GitHub;
 use co_ledger::decisions::KeptLedger;
 use co_messages::answer::Served;
 use co_review::{
+    at_rest::{
+        EachMovesRoute,
+        MovesRoute,
+    },
     early::{
         EarlyRoute,
         EarlyWords,
@@ -18,9 +24,11 @@ use co_review::{
     settled::SettledStates,
     state::StateRoute,
 };
+use co_store::roster::StartedPrograms;
 use co_watch::{
     alsochanged::AlsoChangedRoute,
     callersindex::Reviewed,
+    clonetexts::TextsServed,
     conflicts::given::{
         GivenRoute,
         Givens,
@@ -29,14 +37,25 @@ use co_watch::{
         ApartRoute,
         CrowdRoute,
         FirstRoute,
+        FitsRoute,
+        PlaceRoute,
         ThroughRoute,
     },
     duty::Records,
-    lints::LintsServed,
+    lints::{
+        BelowServed,
+        LintsServed,
+    },
     next::{
         NextRoute,
         Nexts,
     },
+    pointed::PointServed,
+    pushed::{
+        ClippyServed,
+        PushBuilds,
+    },
+    turns::MergeTurnServed,
 };
 
 use super::Handlers;
@@ -48,14 +67,19 @@ use crate::cmd::{
         early::KeptEarly,
         free::{
             AlsoChanges,
+            EachDoing,
             Free,
         },
         fresh::Freshness,
-        moving::Moving,
+        moving::{
+            Moving,
+            OwnMoves,
+        },
         news::News,
         own_runs::OwnRuns,
         pieces::Pieces,
         rests::Rests,
+        starts::Starts,
         states::{
             FilesAtMerge,
             States,
@@ -90,9 +114,16 @@ impl Common<'_> {
             moving: moving.clone(),
             identify: identify.clone(),
             on_the_way: Mutex::default(),
-            ripe: Arc::clone(&self.ripe),
         };
-        let free = Free { looks: looks() };
+        let free = Free {
+            looks: looks(),
+            moving: moving.clone(),
+        };
+        let moves = OwnMoves {
+            store: Arc::clone(&self.daemon.store),
+            moving: moving.clone(),
+        };
+        let doing = EachDoing { looks: looks() };
         let also = AlsoChanges {
             looks: looks(),
             standings: Arc::clone(&self.standings),
@@ -135,11 +166,12 @@ impl Common<'_> {
             room: self.room.clone(),
             store: Arc::clone(&self.daemon.store),
             identify: identify.clone(),
-            work: self.daemon.home.work(),
+            home: self.daemon.home.clone(),
         };
         let nexts = Nexts {
             store: Arc::clone(store.reading()),
             staff: Arc::clone(&self.staff),
+            settings: self.daemon.settings.clone(),
             standings: Arc::clone(&self.standings),
             holds: Arc::new(sending),
             items: Arc::new(reading.clone()),
@@ -160,11 +192,22 @@ impl Common<'_> {
             Arc::new(Served::<GivenRoute, _>::of(givens, identify.clone())),
             Arc::new(Served::<NextRoute, _>::of(nexts, identify.clone())),
             Arc::new(Served::<FreeRoute, _>::of(free, identify.clone())),
+            Arc::new(Served::<MovesRoute, _>::of(moves.clone(), identify.clone())),
+            Arc::new(Served::<EachMovesRoute, _>::of(moves, identify.clone())),
             Arc::new(Served::<AlsoChangedRoute, _>::of(also, identify.clone())),
             Arc::new(Served::<EarlyRoute, _>::of(early, identify.clone())),
             Arc::new(Served::<StateRoute, _>::of(states, identify.clone())),
             Arc::new(Served::<FilesRoute, _>::of(files, identify.clone())),
             Arc::new(Served::<CrowdRoute, _>::of(
+                self.crowd.clone(),
+                identify.clone(),
+            )),
+            self.crowd.clone(),
+            Arc::new(Served::<PlaceRoute, _>::of(
+                self.crowd.clone(),
+                identify.clone(),
+            )),
+            Arc::new(Served::<FitsRoute, _>::of(
                 self.crowd.clone(),
                 identify.clone(),
             )),
@@ -174,8 +217,41 @@ impl Common<'_> {
             )),
             Arc::new(LintsServed {
                 linter: self.daemon.linter.clone(),
-                reviewed: Arc::clone(&self.standings) as Arc<dyn Reviewed>,
+                reviewed: Arc::clone(&self.open_changes) as Arc<dyn Reviewed>,
+                looks: self.daemon.head_looks.clone(),
             }),
+            Arc::new(BelowServed(
+                Arc::clone(&self.open_changes) as Arc<dyn Reviewed>
+            )),
+            Arc::new(self.daemon.head_looks.clone()),
+            Arc::new(PointServed {
+                state: self.daemon.linter.state.clone(),
+                waiting: AtomicUsize::default(),
+                members: self.daemon.home.members_dir(&self.daemon.id),
+                reviewed: Arc::clone(&self.open_changes) as Arc<dyn Reviewed>,
+                news: Arc::clone(&self.indexes),
+            }),
+            Arc::new(TextsServed::of(
+                self.daemon.linter.clone(),
+                self.daemon.home.members_dir(&self.daemon.id),
+            )),
+            Arc::new(ClippyServed {
+                build: self.daemon.build.clone(),
+                github: Arc::clone(&self.github) as Arc<dyn GitHub + Send + Sync>,
+                builds: Arc::new(PushBuilds::of(
+                    (
+                        self.daemon.linter.state.clone(),
+                        self.daemon.home.members_dir(&self.daemon.id),
+                    ),
+                    self.daemon.mirrors(CopyUse::Pushes),
+                    Arc::clone(&self.open_changes) as Arc<dyn Reviewed>,
+                    Arc::clone(&self.compiler),
+                    Arc::clone(&self.indexes),
+                )),
+                waiting: AtomicUsize::default(),
+            }),
+            self.turns.clone(),
+            Arc::new(MergeTurnServed(self.turns.clone())),
             Arc::new(Served::<ApartRoute, _>::of(
                 self.crowd.clone(),
                 identify.clone(),
@@ -184,11 +260,21 @@ impl Common<'_> {
                 self.crowd.clone(),
                 identify.clone(),
             )),
+            Arc::new(doing),
             Arc::new(rests),
             Arc::new(freshness),
             Arc::new(pieces),
             Arc::new(news),
             Arc::new(tokens),
+            Arc::new(Starts {
+                store: Arc::clone(store),
+                staff: Arc::clone(&self.staff),
+                build: self.daemon.build.clone(),
+                callers: self.callers.clone(),
+                started: StartedPrograms::of(&home.state_dir(id)),
+                clock: self.clock.clone(),
+                one: Mutex::default(),
+            }),
             Arc::new(sessions),
             Arc::new(reads),
             Arc::new(Writes::of(

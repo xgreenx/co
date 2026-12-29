@@ -2,11 +2,19 @@
 
 use crate::{
     lines::indent,
+    rules::Rules,
     texts::Texts,
 };
 use co_core::{
+    Globs,
+    SolidityPath as _,
+    TestPath as _,
     pattern,
     regex::Regex,
+};
+use serde::{
+    Deserialize,
+    Serialize,
 };
 use std::{
     collections::{
@@ -23,9 +31,39 @@ static ATTRIBUTE: LazyLock<Regex> =
 /// A module that stands in a file of its own.
 static MODULE: LazyLock<Regex> = pattern!(r"^\s*(?:pub(?:\([^)]*\))? )?mod (\w+);");
 
+/// Which files are tests by their place. Of what cargo compiled its own kinds of targets tell that.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct TestFiles {
+    /// What the project's settings name beside those that every project calls so.
+    more: Globs,
+}
+
+impl TestFiles {
+    /// Those of a project with the settings `rules`.
+    pub(crate) fn of(rules: &Rules) -> TestFiles {
+        TestFiles {
+            more: rules.tests.files.clone(),
+        }
+    }
+
+    /// Whether `file` is one, or stands beside them.
+    pub(crate) fn hold(&self, file: &str) -> bool {
+        // Cargo's own folders for them in a package.
+        let is_of_cargo = |part: &str| matches!(part, "benches" | "examples" | "tests");
+        self.more.holds(file)
+            || match file.rsplit_once('.') {
+                Some((_, "sol")) => file.is_beside_deployed(),
+                Some((_, "rs")) => file.split('/').any(is_of_cargo),
+                _ => file.is_test(),
+            }
+    }
+}
+
 /// The code of a commit that serves tests alone.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct TestCode<'t> {
+    /// The files that are tests by their place.
+    files: &'t TestFiles,
     /// The files of the modules that are compiled for tests alone, without their ending.
     pub(crate) modules: BTreeSet<String>,
     /// The lines of each other file that a test's attribute marks.
@@ -33,9 +71,13 @@ pub(crate) struct TestCode<'t> {
 }
 
 impl<'t> TestCode<'t> {
-    /// That of `texts`.
-    pub(crate) fn of(texts: &'t Texts) -> TestCode<'t> {
-        let mut code = TestCode::default();
+    /// That of `texts`, where `files` are tests by their place.
+    pub(crate) fn of(texts: &'t Texts, files: &'t TestFiles) -> TestCode<'t> {
+        let mut code = TestCode {
+            files,
+            modules: BTreeSet::new(),
+            lines: HashMap::new(),
+        };
         for (file, text) in texts {
             let lines: Vec<&str> = text.lines().collect();
             let marked = (0..)
@@ -84,16 +126,9 @@ impl<'t> TestCode<'t> {
                 .is_some_and(|marked| marked.iter().any(|lines| lines.contains(&line)))
     }
 
-    /// Whether `file` stands beside the program's own, in a folder of tests.
-    pub(crate) fn is_beside(file: &str) -> bool {
-        file.split('/')
-            .any(|part| matches!(part, "tests" | "benches" | "examples"))
-    }
-
     /// Whether all of `file` does.
     pub(crate) fn is_file(&self, file: &str) -> bool {
-        TestCode::is_beside(file)
-            || file.contains(".spec.")
+        self.files.hold(file)
             || self.modules.iter().any(|module| {
                 let rest = file.strip_prefix(module.as_str());
                 rest.is_some_and(|rest| rest == ".rs" || rest.starts_with('/'))

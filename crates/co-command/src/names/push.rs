@@ -5,6 +5,7 @@ use std::{
     collections::{
         BTreeMap,
         BTreeSet,
+        HashSet,
     },
     path::Path,
     sync::LazyLock,
@@ -18,16 +19,19 @@ use co_core::{
     Env,
     Repo,
     RunError,
+    SteadyGit,
     System,
     pattern,
 };
 use regex::Regex;
 
 use super::{
+    Counts,
     File,
     Finds,
     Names,
     NamesError,
+    readings,
 };
 
 /// How long one git has: a first push of a branch reads all it adds.
@@ -43,6 +47,8 @@ static MADE: LazyLock<Regex> =
 #[derive(Debug)]
 pub(crate) struct Git {
     env: Env,
+    /// Whether others may have written the clone's settings.
+    steady: bool,
 }
 
 /// An object as `git cat-file --batch` gives it.
@@ -54,7 +60,18 @@ struct Object<'o> {
 
 impl Git {
     pub(crate) fn new(env: Env) -> Git {
-        Git { env: env.real() }
+        Git {
+            env: env.real(),
+            steady: false,
+        }
+    }
+
+    /// The same over a clone whose settings others may have written: git fetches nothing that it lacks.
+    pub(crate) fn steady(self) -> Git {
+        Git {
+            steady: true,
+            ..self
+        }
     }
 
     fn run(
@@ -64,7 +81,11 @@ impl Git {
         input: impl Into<Vec<u8>>,
     ) -> Result<Done, RunError> {
         let command = Command::git(["--no-replace-objects"].iter().chain(args), TIMEOUT);
-        System::default().run(&command.cwd(clone).env(self.env.clone()).input(input))
+        let command = command.cwd(clone).env(self.env.clone()).input(input);
+        match self.steady {
+            true => SteadyGit::default().run(&command),
+            false => System::default().run(&command),
+        }
     }
 
     fn told(
@@ -121,6 +142,32 @@ impl Git {
         Ok(names)
     }
 
+    /// Each line and each path of the commit `base` in `clone` that holds one of `words`.
+    fn lines_with(
+        &self,
+        clone: &Path,
+        base: &str,
+        words: &BTreeSet<&str>,
+    ) -> Result<String, RunError> {
+        // `:/` is the whole commit, also from a folder of the clone.
+        let asks = "grep --no-color -h -I -F -f -";
+        let mut asks: Vec<&str> = asks.split(' ').collect();
+        asks.extend([base, "--", ":/"]);
+        let asked: String = words.iter().map(|word| format!("{word}\n")).collect();
+        let found = self.run(clone, &asks, asked)?;
+        // 1 says that no line holds one.
+        let mut told = match found.code {
+            Some(1) => Vec::new(),
+            _ => found.checked()?.stdout,
+        };
+        let paths = ["ls-tree", "-r", "-z", "--full-tree", "--name-only", base];
+        for path in self.told(clone, &paths, "")?.split(|&byte| byte == 0) {
+            told.push(b'\n');
+            told.extend_from_slice(path);
+        }
+        Ok(String::from_utf8_lossy(&told).into_owned())
+    }
+
     /// Whether `clone` holds the object `sha`.
     fn holds(&self, clone: &Path, sha: &str) -> Result<bool, RunError> {
         Ok(self.run(clone, &["cat-file", "-e", sha], "")?.succeeded())
@@ -173,6 +220,33 @@ impl Names {
         Ok(finds)
     }
 
+    /// Those of `finds` that tell more than the commit `base` of `clone` does. A name of the company's that `base` holds, letter
+    /// for letter, tells nothing more; an id, a session, a skill, a path of a home, an address and a credential always do.
+    pub fn news(
+        &self,
+        clone: &Path,
+        base: &str,
+        finds: Finds,
+    ) -> Result<Finds, NamesError> {
+        let names: BTreeSet<&str> = finds
+            .words()
+            .into_iter()
+            .filter(|word| self.is_name_alone(word))
+            .collect();
+        if names.is_empty() {
+            return Ok(finds);
+        }
+        let lines = self.git.lines_with(clone, base, &names)?;
+        let mut known = HashSet::new();
+        for line in lines.lines() {
+            for said in readings(line) {
+                let held = self.words(&said, Counts::NAMES).into_iter();
+                known.extend(held.filter(|word| names.contains(word)).map(str::to_owned));
+            }
+        }
+        Ok(finds.without(&known))
+    }
+
     /// Takes what the commits of `range` add: each object, at every path a commit gives it.
     fn read_range(
         &self,
@@ -184,15 +258,19 @@ impl Names {
         let listed =
             self.git
                 .told(clone, &[&["rev-list", "--objects"], range].concat(), "")?;
+        let mut commits = String::new();
         for entry in String::from_utf8_lossy(&listed).lines() {
-            let (sha, path) = entry.split_once(' ').unwrap_or((entry, ""));
+            // Behind each object but a commit stands a space, and its path where it has one.
+            let (sha, path) = entry.split_once(' ').unwrap_or_else(|| {
+                commits.extend([entry, "\n"]);
+                (entry, "")
+            });
             paths
                 .entry(sha.to_owned())
                 .or_default()
                 .insert(path.to_owned());
         }
-        let commits = self.git.told(clone, &[&["rev-list"], range].concat(), "")?;
-        for (path, sha) in self.placed(clone, commits)? {
+        for (path, sha) in self.placed(clone, commits.into_bytes())? {
             self.read_path(&path, finds);
             if let Some(sha) = sha {
                 paths.entry(sha).or_default().insert(path);

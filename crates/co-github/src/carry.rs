@@ -11,6 +11,7 @@ use std::{
     convert::Infallible,
     error::Error,
     fs,
+    hash::Hash,
     io,
     num::NonZeroUsize,
     path::{
@@ -31,6 +32,7 @@ use std::{
 };
 
 use co_core::{
+    Live,
     NotASha,
     PullRequestRef,
     Refuses,
@@ -50,13 +52,17 @@ mod copies;
 mod edits;
 mod lent;
 mod second_look;
+mod told;
 
 use announced::Announced;
 pub use announced::{
+    Hook,
+    Hooks,
     News,
     STANDS,
 };
 pub use carried::{
+    AsTold,
     Carried,
     Recorder,
     Untold,
@@ -73,7 +79,11 @@ pub use lent::{
     CarryRoute,
     Lent,
 };
-pub use second_look::SecondLook;
+pub use second_look::{
+    AlwaysReadBy,
+    ReadBy,
+    SecondLook,
+};
 
 use crate::github::{
     GitHub,
@@ -93,13 +103,13 @@ use crate::github::{
 pub const FRESH: Duration = Duration::from_secs(60);
 /// The compares of commit pairs a [`Known`] keeps: they never change, and each pass asks for the same few.
 pub const KEPT_COMPARES: NonZeroUsize = NonZeroUsize::new(256).expect("not zero");
-/// How many bytes of patches those hold at most where nobody says otherwise ([`Copies::holding`]): past it the ones asked
-/// for longest ago go.
-pub const KEPT_PATCHES: usize = 32 << 20;
+/// How many bytes of patches those hold at most: past it the ones asked for longest ago go, and are read from the copy's
+/// folder when asked for again.
+pub const KEPT_PATCHES: usize = 16 << 20;
 
 /// Each merge of a base commit already judged, by repository, base branch and merge commit: the earlier head it
-/// carries, or None. It holds for good, and stays in this process: the merge gate reads it, so no file any session can
-/// write decides it.
+/// carries, or None. It holds for good, and stays in this process: the merge gate reads it. What it rests on comes from
+/// GitHub and from the copies of the repositories with the comparisons kept in them ([`Copies`]), which are trusted.
 ///
 /// What a look judged by the copies counts for no merge.
 static JUDGED: LazyLock<Mutex<HashMap<Judged, Option<Sha>>>> =
@@ -126,7 +136,8 @@ pub type Clock<'a> = Box<dyn Fn() -> Duration + 'a>;
 pub type SharedClock = Box<dyn Fn() -> Duration + Send + Sync>;
 
 /// Each commit's parents, one file each under a folder that the daemon alone writes. A cache: a fact it cannot read or
-/// write is asked of GitHub instead, and a wrong entry carries nothing by itself, since every comparison is still made.
+/// write is asked of GitHub instead, and a wrong entry of parents carries nothing by itself, since every comparison is still
+/// made: by GitHub, or by the copies, which are trusted.
 /// Its clones share the compares this process read.
 #[derive(Debug, Clone)]
 pub struct Known {
@@ -432,12 +443,32 @@ struct Told {
 /// The answer about two commits, which stays as it is.
 type Compared = Result<Arc<Compare>, Arc<GitHubError>>;
 
-/// Each such answer by its repository, base and head, the least recently used one leaving first.
+/// Each such answer by its repository, base and head.
+type Compares = Weighed<(Repo, Sha, Sha), Compared>;
+
+/// What is kept under a key and takes room in memory.
+trait Weighs<K> {
+    /// How many bytes count of it and of its `key`.
+    fn weight(&self, key: &K) -> usize;
+}
+
+/// Those of the patches.
+impl Weighs<(Repo, Sha, Sha)> for Compared {
+    fn weight(&self, _: &(Repo, Sha, Sha)) -> usize {
+        let files = self.iter().flat_map(|compare| &compare.files);
+        files
+            .filter_map(|file| file.patch.as_ref())
+            .map(String::len)
+            .sum()
+    }
+}
+
+/// Answers of so many bytes at most, the least recently used one leaving first.
 #[derive(Debug)]
-struct Compares {
-    kept: LruCache<(Repo, Sha, Sha), Compared>,
-    /// How many bytes their patches hold.
-    patches: usize,
+struct Weighed<K: Hash + Eq, V> {
+    kept: LruCache<K, V>,
+    /// How many bytes they hold.
+    bytes: usize,
     /// How many they may.
     most: usize,
 }
@@ -448,40 +479,31 @@ impl Default for Compares {
     }
 }
 
-impl Compares {
-    /// Room for `pairs` compares whose patches hold `most` bytes.
-    fn of(pairs: NonZeroUsize, most: usize) -> Compares {
-        Compares {
-            kept: LruCache::new(pairs),
-            patches: 0,
+impl<K: Hash + Eq, V: Clone + Weighs<K>> Weighed<K, V> {
+    /// Room for `count` answers that hold `most` bytes.
+    fn of(count: NonZeroUsize, most: usize) -> Weighed<K, V> {
+        Weighed {
+            kept: LruCache::new(count),
+            bytes: 0,
             most,
         }
     }
 
-    /// The one kept for `pair`.
-    fn get(&mut self, pair: &(Repo, Sha, Sha)) -> Option<Compared> {
-        self.kept.get(pair).cloned()
+    /// The one kept for `key`.
+    fn get(&mut self, key: &K) -> Option<V> {
+        self.kept.get(key).cloned()
     }
 
-    /// How many bytes the patches of `compared` hold.
-    fn weight(compared: &Compared) -> usize {
-        let files = compared.iter().flat_map(|compare| &compare.files);
-        files
-            .filter_map(|file| file.patch.as_ref())
-            .map(String::len)
-            .sum()
-    }
-
-    /// Keeps `compared` for `pair`, and lets go of what goes past the most pairs or bytes.
-    fn put(&mut self, pair: (Repo, Sha, Sha), compared: Compared) {
-        self.patches += Compares::weight(&compared);
-        if let Some((_, left)) = self.kept.push(pair, compared) {
-            self.patches -= Compares::weight(&left);
+    /// Keeps `answer` for `key`, and lets go of what goes past the most answers or bytes.
+    fn put(&mut self, key: K, answer: V) {
+        self.bytes += answer.weight(&key);
+        if let Some((key, left)) = self.kept.push(key, answer) {
+            self.bytes -= left.weight(&key);
         }
-        while self.patches > self.most
-            && let Some((_, left)) = self.kept.pop_lru()
+        while self.bytes > self.most
+            && let Some((key, left)) = self.kept.pop_lru()
         {
-            self.patches -= Compares::weight(&left);
+            self.bytes -= left.weight(&key);
         }
     }
 }
@@ -524,7 +546,7 @@ pub struct KeptCarry {
     read: Arc<Read>,
     /// When the last read ahead began. Its lock is held through that read.
     ahead: Mutex<Option<Duration>>,
-    second_look: SecondLook,
+    second_look: Live<SecondLook>,
 }
 
 impl KeptCarry {
@@ -540,17 +562,23 @@ impl KeptCarry {
             clock,
             read: Arc::default(),
             ahead: Mutex::default(),
-            second_look: SecondLook::default(),
+            second_look: Live::default(),
         }
     }
 
     /// Who reads a request again after a push.
-    pub fn second_look(&self) -> &SecondLook {
-        &self.second_look
+    pub fn second_look(&self) -> Arc<SecondLook> {
+        self.second_look.now()
     }
 
-    /// The same, whose carries call a reviewer again as `second_look` says.
-    pub fn looking(self, second_look: SecondLook) -> KeptCarry {
+    /// The same, told of the repositories by `hooks`; no event came yet.
+    pub fn told_by(self, hooks: Hooks) -> KeptCarry {
+        *self.read.announced.enter() = Announced::by(hooks);
+        self
+    }
+
+    /// The same, whose carries call a reviewer again as `second_look` says when each begins.
+    pub fn looking(self, second_look: Live<SecondLook>) -> KeptCarry {
         KeptCarry {
             second_look,
             ..self
@@ -577,7 +605,7 @@ impl KeptCarry {
             held: false,
             begun: Duration::ZERO,
             since: Duration::ZERO,
-            second_look: self.second_look.clone(),
+            second_look: SecondLook::clone(&self.second_look.now()),
         }
     }
 
@@ -608,9 +636,29 @@ impl KeptCarry {
         self.read.announced.enter().hear(repo, news, at);
     }
 
+    /// Whether an answer about `repo` that was asked for `age` ago stands until an event moves it: each since then came
+    /// here, and it is no older than [`STANDS`].
+    pub fn follows(&self, repo: &Repo, age: Duration) -> bool {
+        let now = (self.clock)();
+        now.checked_sub(age)
+            .is_some_and(|asked| self.read.announced.enter().follows(repo, asked, now))
+    }
+
+    /// The time by which it hears events.
+    pub fn now(&self) -> Duration {
+        (self.clock)()
+    }
+
+    /// Whether `branch` of `repo` still stands where it was read at `asked`, by [`KeptCarry::now`]: each event since then came
+    /// here, none told of a push to it, and the answer is no older than [`STANDS`].
+    pub fn stands(&self, repo: &Repo, branch: &str, asked: Duration) -> bool {
+        let announced = self.read.announced.enter();
+        announced.stands(repo, branch, asked, self.now())
+    }
+
     /// Forgets what the events told: some may not have come.
     pub fn missed(&self) {
-        *self.read.announced.enter() = Announced::default();
+        self.read.announced.enter().forget();
     }
 
     /// `read`'s answer, which reads what a pass goes on to ask, once in [`FRESH`] and none in between: whoever comes
@@ -939,8 +987,7 @@ impl<'a> Carry<'a> {
 
     /// Whether no push has moved `branch` since `asked`, and an event would have told.
     fn stood(&self, repo: &Repo, branch: &str, asked: Duration, now: Duration) -> bool {
-        let announced = self.read.announced.enter();
-        announced.follows(repo, asked, now) && !announced.pushed(repo, branch, asked)
+        self.read.announced.enter().stands(repo, branch, asked, now)
     }
 
     /// The head `merge` carries on `pr`, or None.
@@ -1114,11 +1161,9 @@ impl<'a> Carry<'a> {
             match read {
                 Ok(read) => Ok(read.map(|[then, now, between]| {
                     let step = then.step_to(&now, Some(&between));
-                    let all_read = step.files().find(|file| carry.second_look.all_read.holds(file));
-                    Step {
-                        all_read: all_read.map(str::to_owned),
-                        ..step
-                    }
+                    carry
+                        .second_look
+                        .read_by(verdict.role.as_str(), &pr.repo, step)
                 })),
                 Err(error) if error.answered() => {
                     if carry.first("step", pr, &[sha, given, base]) {

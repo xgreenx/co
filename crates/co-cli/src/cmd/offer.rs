@@ -18,16 +18,18 @@ use std::{
 use co_core::{
     Body,
     Build,
+    ChangeName,
     CompanySession,
-    Found,
-    LookOpened,
+    Doing,
     Presence,
     Refusal,
     TaskId,
 };
-use co_messages::messages::record::Wake;
+use co_messages::messages::record::{
+    Matter,
+    Wake,
+};
 use co_review::{
-    allowance::InWork,
     at_work::{
         AtRest,
         SENT_BACK,
@@ -38,6 +40,7 @@ use co_review::{
         MembersNow,
         Turn,
     },
+    member_now::MemberNow,
     plan::Freed,
     untaken::{
         self,
@@ -50,17 +53,14 @@ use co_store::{
         self,
         called,
     },
-    roster::{
-        Member,
-        Roster,
-    },
+    order::Subtask,
+    roster::Member,
     store::Store,
-    task::Looker,
 };
 use co_watch::{
     calls::KnowsSizes as _,
     duty::Tell,
-    lastmerge::Looks,
+    lastmerge::RowEnds,
     resolved::{
         Offer,
         Offering,
@@ -77,9 +77,6 @@ use super::{
     msg::ring::Machine,
 };
 
-/// What stands between the row of an offer, by its task and its name, and the role it is free for.
-pub const FREE: &str = " is free for a ";
-
 /// So many rows one member hears of at once, as when the owner's hold ends: it hears of the others as its turns end.
 const AT_ONCE: usize = 5;
 
@@ -87,12 +84,12 @@ const AT_ONCE: usize = 5;
 /// as written, then the small rows for the same pull request, and who else hears of it.
 pub struct Offered<'a> {
     /// Why its reader is free, where that is known.
-    pub rest: Option<&'a AtRest>,
+    pub rest: Option<AtRest>,
     /// The row's task.
     pub task: &'a str,
     /// The row, and who takes it.
     pub freed: &'a Freed,
-    /// What a last look found that opened it again.
+    /// What a member found of it once it was done, which opened it again.
     pub reopened: Option<&'a str>,
     /// The small free rows that a take gives with it.
     pub beside: &'a [Row],
@@ -105,12 +102,12 @@ pub struct Offered<'a> {
 impl fmt::Display for Offered<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (task, row) = (self.task, &self.freed.row);
-        if let Some(rest) = self.rest {
+        if let Some(rest) = &self.rest {
             writeln!(f, "{rest}")?;
         }
         writeln!(
             f,
-            "{task} row {}{FREE}{}: run `{} take {task} {}{}`.",
+            "{task} row {} is free for a {}: run `{} take {task} {}{}`.",
             row.id(),
             called(&self.freed.free_for),
             self.co.display(),
@@ -154,28 +151,27 @@ impl fmt::Display for Offered<'_> {
 
 /// The members that no person stopped, that nobody put to rest and that have no row to work on now, or rest between two turns: what such a member
 /// has open waits for somebody else. One whose session is down with a row
-/// to work on hears nothing, nor does one that has a last look or has to begin an empty conversation first.
+/// to work on hears nothing, nor does one that has to begin an empty conversation first.
 pub struct Idle<'m> {
-    /// What those have in work who have some.
-    in_work: BTreeMap<String, InWork>,
+    /// How each stands, by its session.
+    now: BTreeMap<String, MemberNow>,
     /// The sessions of those at work, and of those that begin an empty conversation first.
     busy: BTreeSet<String>,
-    /// The staff, which tells who was put to rest.
-    staff: &'m Roster,
     cuts: Box<dyn Cuts + 'm>,
 }
 
 impl<'m> Idle<'m> {
-    /// The members but those that `machine` reads at work or stopped, of those with something `in_work`, and those that
-    /// begin an empty conversation first, whose sessions are `fresh`. Where the sessions do not read, each member with a
+    /// The members as they stand `now`, but for those with a row to work on that `machine` reads at work or stopped, and
+    /// those that begin an empty conversation first, whose sessions are `fresh`. Where the sessions do not read, each member with a
     /// row to work on counts as at work.
     fn of(
-        in_work: BTreeMap<String, InWork>,
+        now: BTreeMap<String, MemberNow>,
         fresh: impl Iterator<Item = String>,
         machine: &'m Machine,
-        staff: &'m Roster,
     ) -> Idle<'m> {
-        let mut busy: BTreeSet<String> = in_work.keys().cloned().collect();
+        let busy = now.iter().filter(|(_, now)| !now.rests());
+        let mut busy: BTreeSet<String> =
+            busy.map(|(session, _)| session.clone()).collect();
         if !busy.is_empty() {
             match machine.records() {
                 Ok(sessions) => busy.retain(|member| {
@@ -189,9 +185,8 @@ impl<'m> Idle<'m> {
         }
         busy.extend(fresh);
         Idle {
-            in_work,
+            now,
             busy,
-            staff,
             cuts: machine.cuts(),
         }
     }
@@ -199,13 +194,14 @@ impl<'m> Idle<'m> {
     /// Whether an offer reaches `member`.
     pub fn hears(&self, member: &Member) -> bool {
         let running = |session: CompanySession| !self.cuts.cut(&session);
-        let fits = self
-            .in_work
-            .get(&member.session)
-            .is_none_or(|in_work| in_work.is_empty());
-        let rests = self.staff.rest_of(&member.name).is_some();
-        fits && !rests
-            && !self.busy.contains(&member.session)
+        let fits = self.now.get(&member.session).is_some_and(|now| {
+            let free = match now.doing() {
+                Doing::Free => true,
+                Doing::Works => false,
+            };
+            free && now.put_to_rest.is_none()
+        });
+        fits && !self.busy.contains(&member.session)
             && member.session.parse().is_ok_and(running)
     }
 }
@@ -230,25 +226,18 @@ impl Offering for LiveOffers {
         let roster = store.roster()?;
         let set = self.looks.settings();
         let mut company = self.looks.company(&set);
-        let MembersNow {
-            busy,
-            turns,
-            rest,
-            small,
-        } = company.members_now(&roster)?;
+        let MembersNow { now, turns, small } = company.members_now(&roster)?;
         let mut round = Round {
             idle: Idle::of(
-                busy,
+                now,
                 company.awaiting_fresh(&roster, None)?.into_keys(),
                 &self.machine,
-                &roster,
             ),
             turns,
             first: BTreeSet::new(),
             sizes: HashMap::new(),
             heard: BTreeMap::new(),
             given: BTreeSet::new(),
-            rest,
             small,
             told: Vec::new(),
         };
@@ -275,46 +264,26 @@ impl Offering for LiveOffers {
     fn asks_steps(&self) -> bool {
         self.looks.settings().config.routing.asks_steps
     }
+
+    fn asks_feature(&self) -> Result<bool, Refusal> {
+        let set = self.looks.settings();
+        Ok(self.looks.company(&set).asks_before_code())
+    }
 }
 
-impl Looks for LiveOffers {
-    fn open(&self, task: &TaskId, opened: LookOpened) -> Result<Vec<Tell>, Refusal> {
+impl RowEnds for LiveOffers {
+    fn end(
+        &self,
+        task: &TaskId,
+        row: &str,
+        requests: &BTreeSet<ChangeName>,
+    ) -> Result<Vec<Tell>, Refusal> {
         let set = self.looks.settings();
-        let words = self.looks.company(&set).end_merged(task, opened)?;
+        let words = self.looks.company(&set).end_merged(task, row, requests)?;
         let tells = words
             .into_iter()
             .map(|word| Tell::notice(word.member, word.text, Wake::Ride));
         Ok(tells.collect())
-    }
-
-    fn close(&self, task: &TaskId, row: &str, seen: String) -> Result<(), Refusal> {
-        let set = self.looks.settings();
-        let mut company = self.looks.company(&set);
-        company.settle_look(task, row, Found::Works(seen))?;
-        Ok(())
-    }
-
-    fn give(
-        &self,
-        task: &TaskId,
-        row: &str,
-        member: &Member,
-        from: Option<&Looker>,
-    ) -> Result<(), Refusal> {
-        let set = self.looks.settings();
-        let mut company = self.looks.company(&set);
-        Ok(company.give_look(task, row, member, from)?)
-    }
-
-    fn at_rest(&self) -> Result<Vec<Member>, Refusal> {
-        let roster = self.store.reading().roster()?;
-        let set = self.looks.settings();
-        let company = self.looks.company(&set);
-        let busy = company.members_now(&roster)?.busy;
-        let fresh = company.awaiting_fresh(&roster, None)?.into_keys();
-        let idle = Idle::of(busy, fresh, &self.machine, &roster);
-        let members = roster.members().iter().filter(|one| idle.hears(one));
-        Ok(members.cloned().collect())
     }
 }
 
@@ -332,8 +301,6 @@ struct Round<'m> {
     heard: BTreeMap<String, usize>,
     /// The rows that went to a member beside another: its session, and the row behind the id of its task.
     given: BTreeSet<(String, (String, String))>,
-    /// Why each member is free, by session.
-    rest: BTreeMap<String, AtRest>,
     /// What goes beside a row.
     small: SmallRows<'m>,
     /// What each member hears of in this round.
@@ -414,9 +381,9 @@ impl LiveOffers {
         let left = one.task.row_lefts.get(one.row.id());
         let let_go = left
             .filter(|left| left.back.is_none())
-            .map(|left| &left.name);
-        let first = let_go.or_else(|| left?.handed_on.values().next());
-        let lost = one.had.filter(|had| let_go.is_none_or(|name| name != had));
+            .map(|left| left.name.as_str());
+        let first = let_go.or_else(|| Some(left?.handed_on.of(one.task).next()?.1));
+        let lost = one.had.filter(|had| let_go != Some(*had));
         // Whoever had it last and lost it comes after the others.
         let took = one
             .task
@@ -461,7 +428,7 @@ impl LiveOffers {
             let size = round.sizes.get(&member.session).copied().flatten();
             let turn = round.turns.get(&member.session);
             (
-                Some(&member.name) != first,
+                Some(member.name.as_str()) != first,
                 Some(&member.session) == took,
                 named,
                 heard.unwrap_or_default(),
@@ -493,6 +460,13 @@ impl LiveOffers {
         }
         let names: Vec<&str> =
             hearers.iter().map(|member| member.name.as_str()).collect();
+        let task = one.task.id.parse().ok();
+        let of = task.map(|task| {
+            Matter::Row(Subtask {
+                task,
+                row: one.row.id().to_owned(),
+            })
+        });
         let tells = hearers.iter().zip(&beside).map(|(member, beside)| {
             let given = beside
                 .iter()
@@ -502,7 +476,7 @@ impl LiveOffers {
                 .extend(given.map(|row| (member.session.clone(), row)));
             *round.heard.entry(member.session.clone()).or_default() += 1;
             let text = Offered {
-                rest: round.rest.get(&member.session),
+                rest: round.idle.now.get(&member.session).map(MemberNow::at_rest),
                 task: &one.task.id,
                 freed,
                 reopened: row.reopened.as_deref(),
@@ -511,7 +485,10 @@ impl LiveOffers {
                 co: &self.co,
             }
             .to_string();
-            Tell::notice(&member.session, text, Wake::Now)
+            Tell {
+                of: of.clone(),
+                ..Tell::notice(&member.session, text, Wake::Now)
+            }
         });
         Offer::Told(tells.collect())
     }

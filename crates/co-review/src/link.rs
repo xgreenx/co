@@ -1,14 +1,21 @@
 //! `co pr link` and `tag`: a PR joins its task under its author, or carries an importance whose review groups join its
 //! paths'.
 
+use std::fmt;
+
 use co_core::{
     Account,
+    ChangeId,
+    ChangeName,
+    ChangeShown,
     CompanyRoles,
     DEVELOPER,
     Designs,
     GateName,
     Group,
     MANAGER,
+    NamesChange,
+    PrHolds,
     PrLinked,
     PrRow,
     PrTagged,
@@ -16,10 +23,12 @@ use co_core::{
     PullRequestRef,
     PushCounts,
     Refusal,
+    Repo,
     ScopePlaces,
     Sha,
     ShortSha as _,
     TEAM_LEAD,
+    TaskId,
     company::OWNER,
 };
 use co_github::PullRequest;
@@ -33,6 +42,7 @@ use co_store::{
         Write,
     },
     task::{
+        Of,
         Task,
         TaskFile,
         Tasks,
@@ -44,6 +54,7 @@ use crate::{
         Company,
         CompanyError,
     },
+    opened::Opener,
     step::Seen,
 };
 
@@ -71,6 +82,8 @@ pub struct Linked {
     pub task: Task,
     /// The task had no route, and the link routed it with every triage answer no, which its manager never chose.
     pub routed: bool,
+    /// The change that the PR shows from now on, by its number; none for any other PR, and where it showed it before.
+    pub shows: Option<ChangeId>,
 }
 
 /// What a link of a PR to a task does.
@@ -131,21 +144,30 @@ impl Company<'_> {
     /// takes the place of a member who linked it wrongly; one only closed tasks hold links again, so a PR reviewed
     /// once is reviewed again at a later head. Where only the owner's account moves a base, a PR the repo's opener
     /// account opened is based on the default branch; the owner and outside authors move their own. The task then takes
-    /// each step the link decides, its `auto:` route among them where it had none.
+    /// each step the link decides, its `auto:` route among them where it had none. A PR of a branch that stands as a change
+    /// becomes that change's one link, with every verdict given under either name.
     pub fn link(&mut self, task_id: &str, link: &Link) -> Result<Linked, CompanyError> {
         let store = self.store;
         store.write(|write| {
             let task = write.load(task_id)?;
             let pr = &link.pr.reference;
             let linking = self.linkable(write, &task, pr)?;
-            if linking == Linking::Again {
+            // One that it links already becomes the link of no other task's change.
+            let stands = task.opened_on(&pr.repo, &link.pr.head_branch).is_some();
+            let shows = match linking == Linking::Again && !stands {
+                true => None,
+                false => self.shows(write, &task, &link.pr)?,
+            };
+            if linking == Linking::Again && shows.is_none() {
+                let task = self.reads_kind(write, task, pr, &link.files)?;
                 return Ok(Linked {
                     task,
                     routed: false,
+                    shows,
                 });
             }
             link.from.links(&link.pr)?;
-            self.designs_alone(&task, link)?;
+            self.designs_alone(&task, &link.pr.reference.repo, &link.files)?;
             self.unstacked(link)?;
             let writes_design = link.pr.draft && !task.design_seats(pr).is_empty();
             let outside = link.pr.outside();
@@ -160,7 +182,7 @@ impl Company<'_> {
                     self.config
                         .required(&pr.repo, &link.files, GateName::Merge, &tags);
                 // Whoever writes a design is one of the roles that it calls.
-                if linking != Linking::New && !writes_design {
+                if matches!(linking, Linking::Corrects(_)) && !writes_design {
                     self.seatless(&task, pr, &groups)?;
                 }
                 self.only_reviewer(write, pr, &groups, &self.session.id)?;
@@ -170,25 +192,54 @@ impl Company<'_> {
             } else {
                 String::new()
             };
-            self.append(
-                write,
-                task_id,
-                PrLinked {
+            let named = match shows {
+                Some(change) => ChangeShown {
+                    change,
+                    url: pr.clone(),
+                }
+                .into(),
+                None => PrLinked {
                     url: pr.clone().into(),
                     author,
                 }
                 .into(),
-                None,
-            )?;
+            };
+            let routed = task.route.is_some();
+            let task = self.append(write, task_id, named, None)?;
+            self.reads_kind(write, task, pr, &link.files)?;
             if let Some(pushed) = &link.pushed {
                 self.append(write, task_id, pushed.clone().into(), None)?;
             }
             let linked = self.advanced(write, task_id, &Seen::default())?;
             Ok(Linked {
-                routed: task.route.is_none() && linked.route.is_some(),
+                routed: !routed && linked.route.is_some(),
                 task: linked,
+                shows,
             })
         })
+    }
+
+    /// `task` with what the `files` of `pr` say it holds, the design of its rows or their work, where it took it for the
+    /// other. No file says nothing, nor does any where no repository of designs is named.
+    pub(crate) fn reads_kind(
+        &mut self,
+        write: &mut Write<'_>,
+        task: Task,
+        pr: &PullRequestRef,
+        files: &[String],
+    ) -> Result<Task, CompanyError> {
+        let Some(designs) = self.config.routing.designs() else {
+            return Ok(task);
+        };
+        let design = designs.hold(&pr.repo, files);
+        if files.is_empty() || design == task.is_design(pr) {
+            return Ok(task);
+        }
+        let holds = PrHolds {
+            url: pr.clone().into(),
+            design,
+        };
+        self.append(write, &task.id, holds.into(), None)
     }
 
     /// Links `pr`, a request that this session's program opened for `row`, with the program as its author: no member
@@ -217,7 +268,7 @@ impl Company<'_> {
             Linking::New => {
                 let plan = write.text(id, TaskFile::Plan)?;
                 if !Plan::from(plan.as_str())
-                    .unfinished()
+                    .open_rows()
                     .iter()
                     .any(|open| open.id() == row.row)
                 {
@@ -246,7 +297,7 @@ impl Company<'_> {
                 .into());
             }
         }
-        if !task.rows_of(pr).contains(&row.row) {
+        if !task.rows_of(pr, Of::Any).contains(&row.row) {
             let named = PrRow {
                 url: pr.clone().into(),
                 row: row.row.clone(),
@@ -273,6 +324,65 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         self.linkable(store, &task, pr)
     }
 
+    /// Whether a change of `repo` that no PR shows stands open in `task_id`: a PR linked there may be its link.
+    pub fn awaits_link(
+        &self,
+        task_id: &TaskId,
+        repo: &Repo,
+    ) -> Result<bool, CompanyError> {
+        let task = self.store.as_ref().load(task_id.as_str())?;
+        let mut changes = task.changes.values();
+        Ok(changes.any(|opened| {
+            let name = ChangeName::from(opened.change);
+            opened.repo == *repo
+                && !task.settled.contains_key(&name)
+                && task.unshown(&name.subject()).is_some()
+        }))
+    }
+
+    /// The number of the open change of `tasks` whose branch `pr` brings in and that `pr` does not show yet; none for a PR
+    /// of someone outside the company. Refused where another PR shows it, and where it is of another task than `task` or of
+    /// another member.
+    fn shows(
+        &self,
+        tasks: &impl Tasks,
+        task: &Task,
+        pr: &PullRequest,
+    ) -> Result<Option<ChangeId>, CompanyError> {
+        let link = &pr.reference;
+        if pr.outside() {
+            return Ok(None);
+        }
+        let listing = tasks.tasks()?;
+        let Some((holder, opened)) = listing.opened_on(&link.repo, &pr.head_branch)
+        else {
+            return Ok(None);
+        };
+        let name = ChangeName::from(opened.change);
+        if holder.link_of(&name.subject()).as_ref() == Some(link) {
+            return Ok(None);
+        }
+        if holder.id != task.id {
+            return Err(Refusal::new(format!(
+                "branch {} is {name} of {}, an open task.",
+                opened.branch, holder.id
+            ))
+            .into());
+        }
+        let staff = self.store.as_ref().roster()?;
+        let opener = Opener {
+            tasks: &listing,
+            task,
+            member: task.member_id(&self.session.id),
+            left: &|session| staff.left(session),
+        };
+        opener.may_show(&ChangeShown {
+            change: opened.change,
+            url: link.clone(),
+        })?;
+        Ok(Some(opened.change))
+    }
+
     /// Whether `pr` needs its repo's default branch read for `link`: a PR the repo's opener account opened, in a repo
     /// where only the owner's account moves a base.
     pub fn base_rule(&self, pr: &PullRequest) -> bool {
@@ -293,12 +403,47 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         task: &Task,
         pr: &PullRequestRef,
     ) -> Result<Linking, CompanyError> {
+        self.links_changes(task)?;
+        self.unlinked(tasks, task, pr)
+    }
+
+    /// Refused where this session's position in `task` brings no change in: links no PR and opens no branch. The only member
+    /// of a company does the work of each position.
+    pub(crate) fn links_changes(&self, task: &Task) -> Result<(), CompanyError> {
         let linkers = self.config.approvals.gate(GateName::Ready).ok_or_else(|| {
             Refusal::new("approvals.toml names no ready gate, so no position links a PR.")
         })?;
         let linkers: Vec<&str> = linkers.owners.iter().map(String::as_str).collect();
-        self.member(task, &linkers)?;
-        self.unlinked(tasks, task, pr)
+        let staff = self.staff()?;
+        let any = staff.is_of_one() && staff.by_session(&self.session.id).is_some();
+        self.member_in(task, &staff, if any { &[] } else { &linkers })?;
+        Ok(())
+    }
+
+    /// Refused where `task` is closed or holds no repository `repo`, that of the change `named`. A design lies in the
+    /// repository of designs for every task.
+    pub(crate) fn takes(
+        &self,
+        task: &Task,
+        repo: &Repo,
+        named: &impl fmt::Display,
+    ) -> Result<(), Refusal> {
+        let task_id = &task.id;
+        if !task.open() {
+            return Err(Refusal::new(format!(
+                "{task_id} is closed; link {named} to an open task; the {} opens one.",
+                called(MANAGER)
+            )));
+        }
+        let designs = self.config.routing.designs();
+        let is_theirs = designs.is_some_and(|designs| designs.repository == *repo);
+        if !is_theirs && !task.repos.contains(repo) {
+            return Err(Refusal::new(format!(
+                "{repo} is not a repo of {task_id} ({}).",
+                task.repos.join(", ")
+            )));
+        }
+        Ok(())
     }
 
     /// The same of `pr` alone, whoever this session is.
@@ -308,24 +453,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         task: &Task,
         pr: &PullRequestRef,
     ) -> Result<Linking, CompanyError> {
-        let task_id = &task.id;
-        if !task.open() {
-            return Err(Refusal::new(format!(
-                "{task_id} is closed; link {pr} to an open task; the {} opens one.",
-                called(MANAGER)
-            ))
-            .into());
-        }
-        let designs = self.config.routing.designs();
-        let is_theirs = designs.is_some_and(|designs| designs.repository == pr.repo);
-        if !is_theirs && !task.repos.iter().any(|repo| repo == pr.repo.as_str()) {
-            return Err(Refusal::new(format!(
-                "{} is not a repo of {task_id} ({}).",
-                pr.repo,
-                task.repos.join(", ")
-            ))
-            .into());
-        }
+        self.takes(task, &pr.repo, pr)?;
         if task.holds(&pr.into()) {
             let member = task.member_id(&self.session.id);
             if task.prs.get(pr).map(String::as_str) == Some(member) {
@@ -368,13 +496,13 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 
     /// `task` with this session as the author of `pr`, in `write`, where the PR's recorded author left the
-    /// staff and this session holds its name now; else `task` as it was. The session's verdict lands in that write, so
-    /// no reader counts it while the member that left is still the author.
+    /// staff and this session holds its name now; else `task` as it was. The PR stays for the rows it was for. The
+    /// session's verdict lands in that write, so no reader counts it while the member that left is still the author.
     pub(crate) fn inherited(
         &mut self,
         write: &mut Write<'_>,
         task: Task,
-        pr: &PullRequestRef,
+        pr: &impl NamesChange,
     ) -> Result<Task, CompanyError> {
         let staff = self.store.as_ref().roster()?;
         let left = task.self_reviewer(pr).and_then(|author| staff.left(author));
@@ -382,19 +510,33 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             return Ok(task);
         }
         let linked = PrLinked {
-            url: pr.clone().into(),
+            url: pr.name().into(),
             author: String::new(),
         };
-        self.append(write, &task.id, linked.into(), None)
+        let now = self.append(write, &task.id, linked.into(), None)?;
+        // A link by another author names no row.
+        let Some((row, beside)) = task.rows_of(pr, Of::Work).split_last() else {
+            return Ok(now)
+        };
+        let named = PrRow {
+            url: pr.name().into(),
+            row: row.clone(),
+            beside: beside.to_vec(),
+        };
+        self.append(write, &task.id, named.into(), None)
     }
 
-    /// Refused where `task` does not hold the repository of `link` and its request changes more than designs, which lie
-    /// there for every task.
-    fn designs_alone(&self, task: &Task, link: &Link) -> Result<(), Refusal> {
-        let repo = &link.pr.reference.repo;
+    /// Refused where `task` does not hold `repo` and `files`, the paths a change has there, are more than designs, which
+    /// lie there for every task.
+    pub(crate) fn designs_alone(
+        &self,
+        task: &Task,
+        repo: &Repo,
+        files: &[String],
+    ) -> Result<(), Refusal> {
         let designs = self.config.routing.designs();
-        if task.repos.iter().any(|one| one == repo.as_str())
-            || designs.is_some_and(|designs| designs.hold(repo, &link.files))
+        if task.repos.contains(repo)
+            || designs.is_some_and(|designs| designs.hold(repo, files))
         {
             return Ok(());
         }
@@ -537,32 +679,33 @@ impl Company<'_> {
 }
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
-    /// The open task an open PR belongs to, for its team lead.
-    fn taggable(
+    /// The open task an open PR or change belongs to, for its team lead.
+    pub(crate) fn taggable(
         &self,
         write: &Write<'_>,
-        pr: &PullRequestRef,
+        pr: &impl NamesChange,
     ) -> Result<Task, CompanyError> {
         let task = self.of_open_pr(write, pr)?;
         self.member(&task, &[self.config.roles.holder(TEAM_LEAD)])?;
         Ok(task)
     }
 
-    /// The open task an open PR belongs to.
+    /// The open task an open PR or change belongs to.
     fn of_open_pr(
         &self,
         write: &Write<'_>,
-        pr: &PullRequestRef,
+        pr: &impl NamesChange,
     ) -> Result<Task, CompanyError> {
         let listing = write.tasks()?;
         let open = |owner: &&Task| {
             owner.open() && owner.prs.contains_key(pr) && !owner.settled.contains_key(pr)
         };
-        let Some(owner) = listing.task_of(&pr.into()).filter(open) else {
-            return Err(Refusal::new(format!(
-                "{pr} is no open PR of an open task; link it first."
-            ))
-            .into());
+        let Some(owner) = listing.task_of(&pr.subject()).filter(open) else {
+            let not = match pr.name() {
+                ChangeName::PullRequest(_) => "PR of an open task; link it first",
+                ChangeName::Number(_) => "change of an open task",
+            };
+            return Err(Refusal::new(format!("{pr} is no open {not}.")).into());
         };
         Ok(write.load(&owner.id)?)
     }
@@ -590,15 +733,18 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
 
     /// Refused where a review group `pr` needs has staffed members and `author` is every one of them: the author's
     /// verdict is a self-review, so nobody would be left to give it. An outside author's PR has no self-review, so its
-    /// linker's verdict counts and neither link nor tag asks.
+    /// linker's verdict counts and neither link nor tag asks. Where one member is the whole staff, the owner gives it.
     pub(crate) fn only_reviewer(
         &self,
         write: &Write<'_>,
-        pr: &PullRequestRef,
+        pr: &impl NamesChange,
         groups: &[Group],
         author: &str,
     ) -> Result<(), CompanyError> {
         let roster = Roster::of(write)?;
+        if roster.is_of_one() {
+            return Ok(());
+        }
         for group in groups {
             let holds = |role: &str| {
                 group

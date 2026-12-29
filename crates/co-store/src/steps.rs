@@ -10,10 +10,7 @@ use std::{
     ops::RangeInclusive,
     slice,
     str::FromStr,
-    sync::{
-        Arc,
-        LazyLock,
-    },
+    sync::Arc,
 };
 
 use co_core::{
@@ -21,13 +18,10 @@ use co_core::{
     Body,
     ChangeName,
     Event,
-    NamesChange,
     PrState,
     PullRequestRef,
     checked_text,
-    pattern,
 };
-use regex::Regex;
 use serde::{
     Deserialize,
     Serialize,
@@ -41,6 +35,7 @@ use crate::{
     store::StoreError,
     task::{
         LoadError,
+        Of,
         Task,
         TaskFile,
         Tasks,
@@ -49,24 +44,6 @@ use crate::{
 
 /// How many characters a step has at most where it is written: one line of a list. A stored one reads at any length.
 const LONGEST: usize = 200;
-
-/// A length of time in the words of a step, such as `a full hour`, `the same ten minutes` or `the day's`.
-static SPAN: LazyLock<Regex> = pattern!(
-    r"(?ix)\b (?:
-        (?: half\ an | an? | one | two | three | four | five | six | seven | ten | twelve | \d+ )
-            (?: \s+ (?: same | first | full | busy | whole | half | live | next ) )* \s+ (?: hour | day | night | week )s?
-      | (?: (?: the | its | a ) \s+ )? (?: (?: same | first | full | busy | whole | half | live | next ) \s+ )+
-            (?: hour | day | night | week )s?
-      | the \s+ day's
-      | (?: (?: the | its ) \s+ )? (?: (?: same | first | next ) \s+ )*
-            (?: two | three | five | ten | fifteen | twenty | thirty | \d+ ) \s+ (?P<minutes> minutes )
-    ) \b"
-);
-/// The words before a length of time that make it a limit or a rate: `within an hour`, `under a second an hour`.
-const LIMIT_OR_RATE: [&str; 13] = [
-    "within", "under", "below", "against", "than", "by", "every", "second", "seconds",
-    "minute", "minutes", "once", "times",
-];
 
 /// What one step does, in a line.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -115,7 +92,7 @@ impl Sight {
             .collect();
         seen.sort_by_key(|seen| seen.mark.at);
         let mut told = BTreeSet::new();
-        seen.retain(|seen| seen.pr.is_none_or(|pr| told.insert(pr)));
+        seen.retain(|seen| seen.change.is_none_or(|change| told.insert(change)));
         seen
     }
 
@@ -127,7 +104,7 @@ impl Sight {
                     let settled = task.settled.get(*pr);
                     settled.is_none_or(|settled| settled.body.state != PrState::Closed)
                 };
-                let links = task.prs_of(row).iter().filter(stands);
+                let links = task.requests_of(row, Of::Work).filter(stands);
                 let mark = |pr: &'t ChangeName| {
                     let mark = match task.prs.get(pr) {
                         Some(author) => Mark {
@@ -137,7 +114,8 @@ impl Sight {
                         None => task.join_of(pr, row)?.clone(),
                     };
                     Some(Sighted {
-                        pr: Some(pr),
+                        change: Some(pr),
+                        pr: task.shown_by(pr),
                         mark,
                         over: task.settled.get(pr).map(|settled| settled.at),
                     })
@@ -145,7 +123,9 @@ impl Sight {
                 links.filter_map(mark).collect()
             }
             Sight::Merged => {
-                let merges = task.prs_of(row).iter().filter(|pr| task.merged(*pr));
+                let merges = task
+                    .requests_of(row, Of::Work)
+                    .filter(|pr| task.merged(*pr));
                 let mark = |pr: &'t ChangeName| {
                     let settled = task.settled.get(pr)?;
                     let mark = Mark {
@@ -153,7 +133,8 @@ impl Sight {
                         session: settled.session.clone(),
                     };
                     Some(Sighted {
-                        pr: Some(pr),
+                        change: Some(pr),
+                        pr: task.shown_by(pr),
                         mark,
                         over: Some(settled.at),
                     })
@@ -180,6 +161,7 @@ impl Sight {
                         session: event.session.clone(),
                     };
                     Sighted {
+                        change: None,
                         pr: None,
                         mark,
                         over: None,
@@ -193,8 +175,10 @@ impl Sight {
 
 /// One time that `co` saw a row's request, its merge or the row's live end.
 struct Sighted<'t> {
-    /// The request.
-    pr: Option<&'t ChangeName>,
+    /// The change.
+    change: Option<&'t ChangeName>,
+    /// The request that it is or that shows it.
+    pr: Option<&'t PullRequestRef>,
     /// Who did it, and when.
     mark: Mark,
     /// When the request merged or closed.
@@ -213,26 +197,6 @@ impl StepText {
         Sight::ALL
             .into_iter()
             .find(|sight| word.eq_ignore_ascii_case(sight.word()))
-    }
-
-    /// The length of time, in its own words, that has to pass while it is done: `an hour` in `live: the calls of an hour`.
-    /// Of a step that also builds something only the part behind `live:` counts.
-    pub fn lasts(&self) -> Option<&str> {
-        let look = self.0.to_ascii_lowercase().rfind("live:");
-        let look = &self.0[look.unwrap_or(0)..];
-        SPAN.captures_iter(look).find_map(|found| {
-            let span = found.get(0)?;
-            let before = look[..span.start()].split_whitespace().next_back();
-            let before = before.unwrap_or_default().to_ascii_lowercase();
-            // Minutes from one event to the next, or an answer's time, are read in one look.
-            let rest = &look[span.end()..];
-            let between = found.name("minutes").is_some()
-                && (before == "in"
-                    || rest.starts_with(" after")
-                    || rest.starts_with(" before"));
-            (!between && !LIMIT_OR_RATE.contains(&before.as_str()))
-                .then_some(span.as_str())
-        })
     }
 }
 
@@ -372,11 +336,6 @@ impl StepList {
     /// Each step.
     pub fn iter(&self) -> impl ExactSizeIterator<Item = &StepText> {
         self.0.iter()
-    }
-
-    /// The last step, which says how one sees that the row works.
-    pub fn look(&self) -> Option<&StepText> {
-        self.0.last()
     }
 }
 
@@ -733,10 +692,10 @@ impl Steps {
                 .iter()
                 .filter_map(|at| self.list[*at].text.request())
                 .collect();
-            let (of_named, others): (Vec<_>, Vec<_>) =
-                sight.seen(names).into_iter().partition(|seen| {
-                    seen.pr.is_some_and(|pr| named.iter().any(|one| one.is(pr)))
-                });
+            let (of_named, others): (Vec<_>, Vec<_>) = sight
+                .seen(names)
+                .into_iter()
+                .partition(|seen| seen.pr.is_some_and(|pr| named.contains(pr)));
             let (earlier, mut others): (Vec<_>, Vec<_>) =
                 others.into_iter().partition(|seen| self.begun_after(seen));
             others.reverse();
@@ -746,7 +705,7 @@ impl Steps {
                 let seen = match step.text.request() {
                     Some(pr) => of_named
                         .iter()
-                        .find(|seen| seen.pr.is_some_and(|seen| pr.is(seen)))
+                        .find(|seen| seen.pr == Some(&pr))
                         .map(|seen| &seen.mark)
                         .cloned(),
                     None if step.mark.is_some() => {
@@ -839,7 +798,7 @@ pub enum StepsError {
 
 /// Which rows have steps, where a company offers no row without them.
 #[derive(Clone, Debug, Default)]
-pub struct Listed(BTreeMap<String, RowSteps>);
+pub struct Listed(BTreeMap<String, Arc<RowSteps>>);
 
 impl Listed {
     /// Those of the open ones of `open`, tasks of `tasks`. A task whose steps do not read is left out.
@@ -848,7 +807,7 @@ impl Listed {
         open: impl IntoIterator<Item = &'t Task>,
     ) -> Listed {
         let read = open.into_iter().filter(|task| task.open()).filter_map(|task| {
-            let steps = RowSteps::written(tasks, &task.id);
+            let steps = tasks.steps(&task.id);
             let steps = steps.inspect_err(|error| {
                 tracing::warn!(task = task.id, %error, "its rows are offered whether they have steps or not");
             });
@@ -875,7 +834,7 @@ impl RowSteps {
         tasks: &(impl Tasks + ?Sized),
         task_id: &str,
     ) -> Result<RowSteps, StepsError> {
-        let rows = RowSteps::written(tasks, task_id)?;
+        let rows = Arc::unwrap_or_clone(tasks.steps(task_id)?);
         if rows.0.is_empty() {
             return Ok(rows);
         }
@@ -901,7 +860,7 @@ impl RowSteps {
         task: &Task,
         held: &[Arc<Task>],
     ) -> Result<RowSteps, StepsError> {
-        Ok(RowSteps::written(tasks, &task.id)?.seen(task, held))
+        Ok(Arc::unwrap_or_clone(tasks.steps(&task.id)?).seen(task, held))
     }
 
     /// These of `task` with what `co` sees by itself, in it and in the tasks of `held` that its rows came from.
@@ -919,8 +878,9 @@ impl RowSteps {
         self
     }
 
-    /// Those of the task `task_id` with the marks of its members alone, without a last line cut short.
-    pub fn written(
+    /// Those of the task `task_id` with the marks of its members alone, read from their file without a last line cut
+    /// short.
+    pub(crate) fn read(
         tasks: &(impl Tasks + ?Sized),
         task_id: &str,
     ) -> Result<RowSteps, StepsError> {

@@ -64,11 +64,14 @@ fn sent(n: u32, sender: &str, to: &[&str]) -> Sent {
         answer: false,
         reply: None,
         asks_back: false,
+        acts: Vec::new(),
         files: Vec::new(),
         moved_from: None,
         follows: None,
         offer: false,
         wake: None,
+        about: None,
+        teller: None,
     }
 }
 
@@ -368,7 +371,6 @@ fn a_settle_that_ends_a_parked_merge_line_names_only_what_is_back() {
         pr: pr.clone(),
         sha: "abc".to_owned(),
         tested_on: None,
-        joint: false,
         unnamed: None,
         by_itself: None,
         what: None,

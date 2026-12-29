@@ -7,9 +7,12 @@ use co_core::{
     Sha,
     ShortSha as _,
 };
-use co_store::task::{
-    Carries,
-    Task,
+use co_store::{
+    roster::Absent,
+    task::{
+        Carries,
+        Task,
+    },
 };
 use std::{
     collections::{
@@ -37,24 +40,26 @@ impl<'p> Pushed<'p> {
 
     /// The members that gave the PR a verdict and none at this head: neither its author, nor one of `gone`, nor one the
     /// task unassigned since. A standing reviewer gives its verdict with no role on the task.
-    pub(crate) fn reviewers(&self, gone: &BTreeSet<String>) -> BTreeSet<&'p str> {
+    pub(crate) fn reviewers(&self, gone: &Absent) -> BTreeSet<&'p str> {
         Pushed::reviewers_of(self.task, self.url, Some(self.head), gone)
     }
 
     /// The same for the PR `url` of `task` at `head`; with none, whoever gave it a verdict at any head. One beside the
-    /// seats asks for no other.
+    /// seats asks for no other, nor does one whose place another of the role took.
     pub(crate) fn reviewers_of(
         task: &'p Task,
         url: &PullRequestRef,
         head: Option<&Sha>,
-        gone: &BTreeSet<String>,
+        gone: &Absent,
     ) -> BTreeSet<&'p str> {
+        let subject = url.into();
+        let change = task.first_name(&subject);
         let mut given = BTreeMap::new();
         for event in &task.events {
             match &event.body {
                 Body::Verdict(verdict)
                     if verdict.beside.is_none()
-                        && verdict.subject.pull_request() == Some(url) =>
+                        && verdict.subject.of(task).first() == change =>
                 {
                     let here = head.is_some() && verdict.sha.as_ref() == head;
                     *given.entry(task.member_id(&event.session)).or_insert(false) |= here;
@@ -66,10 +71,20 @@ impl<'p> Pushed<'p> {
             }
         }
         let author = task.self_reviewer(url);
+        let thread = task.thread(&subject);
+        let last = thread
+            .iter()
+            .filter(|entry| entry.counted().is_some() && entry.successor().is_none());
+        let speak: BTreeSet<&str> = last
+            .map(|entry| task.member_id(&entry.event.session))
+            .collect();
         given
             .into_iter()
             .filter(|(member, answered)| {
-                !answered && Some(*member) != author && !gone.contains(*member)
+                speak.contains(member)
+                    && !answered
+                    && Some(*member) != author
+                    && !gone.has(member)
             })
             .map(|(member, _)| member)
             .collect()

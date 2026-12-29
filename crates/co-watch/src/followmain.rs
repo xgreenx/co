@@ -16,6 +16,7 @@ use co_core::{
     Repo,
     Sha,
     TEAM_LEAD,
+    company::MAIN,
 };
 use co_messages::messages::record::Wake;
 use jiff::Timestamp;
@@ -43,8 +44,6 @@ use crate::{
 const EVERY: Duration = Duration::from_secs(60 * 60);
 /// How soon it looks again while something holds the checkout back: nothing tells when a person has ended it.
 const AGAIN: Duration = Duration::from_secs(5 * 60);
-/// The branch that the checkout follows.
-pub(crate) const MAIN: &str = "main";
 
 /// Where the main checkout stands after a look.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -104,7 +103,7 @@ impl Hears for MainNews {
     fn hear(&self, event: &GitHubEvent) {
         if event.kind == Kind::Push
             && event.repo == self.company
-            && event.branch.as_deref() == Some(MAIN)
+            && event.branch.as_deref() == Some(&*MAIN)
         {
             self.bell.ring();
         }
@@ -164,7 +163,7 @@ impl<F: Follows> FollowMain<F> {
                  nothing:\n- {}\nHire the member, or take the name out of the settings.",
                 new.join("\n- ")
             );
-            Tell::ask(TEAM_LEAD, text, Wake::Now)
+            Tell::act(TEAM_LEAD, text, Wake::Now)
         });
         told.strangers = strangers;
         tells.into_iter().collect()
@@ -218,7 +217,7 @@ impl<F: Follows> Duty for FollowMain<F> {
                  within {} minutes once that is over.",
                 AGAIN.as_secs() / 60
             );
-            Tell::ask(TEAM_LEAD, text, Wake::Now)
+            Tell::act(TEAM_LEAD, text, Wake::Now)
         });
         let tells = tells.into_iter().collect();
         told.held = held;

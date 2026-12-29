@@ -202,12 +202,12 @@ fn without_a_binary_a_command_refuses_with_the_line_that_builds_one() {
         assert_eq!(ran.status.code(), Some(1), "{args:?}");
         String::from_utf8_lossy(&ran.stderr).into_owned()
     };
-    let setup = "put co's program there, as step 2 of https://github.com/xgreenx/co#set-up-a-company says\n";
+    let setup = "put co's program there, as https://github.com/ada/co#the-program says\n";
     assert_eq!(said(&["msg", "inbox"]), format!("{missing}{setup}"));
     fs::create_dir_all(main.join("build/co")).expect("build/co");
     fs::write(main.join("build/co/Cargo.toml"), "").expect("the pin");
     let build = format!("build it once with `{}/bin/co update`\n", main.display());
-    for args in [&["msg", "inbox"][..], &["update", "now"][..]] {
+    for args in [&["msg", "inbox"][..], &["update", "--to", "0.1.0"][..]] {
         assert_eq!(said(args), format!("{missing}{build}"), "{args:?}");
     }
 }

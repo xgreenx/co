@@ -1,5 +1,5 @@
-//! `pr.state` and `pr.settings`, answered from what the daemon keeps: of an open request they ask GitHub nothing;
-//! the state of a merged one is asked once.
+//! `pr.state` and `pr.settings`, answered from what the daemon keeps: of an open request they ask GitHub nothing, and
+//! leave one with a commit status at its head to whoever asks; the state of a merged one is asked once.
 
 use std::sync::Arc;
 
@@ -55,7 +55,7 @@ impl Answer<StateRoute> for States {
         if !told.of(&pr).and_then(Standing::told).is_some_and(open) {
             return Ok(company.once_merged(self.looks.github(), &self.settled, &pr)?);
         }
-        let kept = told.fresh(&pr, now).filter(|_| self.standings.hears());
+        let kept = told.answers(&pr, now).filter(|_| self.standings.hears());
         let Some((standing, since)) = kept else {
             return Ok(None);
         };

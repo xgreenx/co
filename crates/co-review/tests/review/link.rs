@@ -1,7 +1,6 @@
 //! `co pr link`, `hold` and `tag`: which checkout and member link a PR, the base where only the owner's
 //! account moves one, the review group only its author holds, a hold's order, and a tag's groups.
 
-use co_fixtures::github::APP_LOGIN;
 use std::{
     collections::BTreeSet,
     fs,
@@ -13,7 +12,9 @@ use co_core::{
     Config,
     Decision,
     GateName,
+    NamesChange as _,
     Paused,
+    PrJoined,
     PrLinked,
     PrRow,
     PrSettled,
@@ -23,20 +24,23 @@ use co_core::{
     ReposAdded,
     Scope,
     Subject,
+    TakeSaid,
+    Taken,
     TaskId,
     Verdict,
     WATCHER,
-    company::{
-        OWNER,
-        OWNER_LOGIN,
-    },
+    company::OWNER,
 };
 use co_fixtures::{
+    assert_alike,
     github::{
+        APP_LOGIN,
         FakeGitHub,
+        OWNER_LOGIN,
         opened,
     },
     pr,
+    settings::nobody,
     tasks::{
         BASE_TIP,
         HEAD,
@@ -62,6 +66,7 @@ use co_review::{
         Linking,
     },
     pr_row::{
+        JoinInto,
         JoinedRows,
         RowLine,
         RowOfPr,
@@ -75,6 +80,8 @@ use co_store::{
     },
     task::{
         NoCarry,
+        Of,
+        RequestKind,
         Step,
         Task,
         Tasks,
@@ -87,6 +94,7 @@ use crate::fixture::{
     Outcome,
     Refused,
     SECOND_REPO,
+    member,
 };
 
 /// The second PR the cases link.
@@ -139,7 +147,7 @@ impl Pr {
     /// `role`'s approve of `url` at `HEAD`, a review of typed fields when it says what it `read`.
     fn approve(url: &str, role: &str, read: Option<Scope>) -> Verdict {
         Verdict {
-            subject: subject(url),
+            subject: subject(url).into(),
             read,
             ..verdict_of(role, Decision::Approve)
         }
@@ -176,10 +184,11 @@ fn mislinked() -> Outcome<Desk> {
         author: String::new(),
     };
     desk.write_as("security-auditor", linked)?;
-    desk.write_as(
-        "security-auditor",
-        Pr::approve(OTHER, "security-auditor", Some(Scope::Whole)),
-    )?;
+    let review = Verdict {
+        required: vec![vec!["security-auditor".to_owned()]].into(),
+        ..Pr::approve(OTHER, "security-auditor", Some(Scope::Whole))
+    };
+    desk.write_as("security-auditor", review)?;
     Ok(desk)
 }
 
@@ -216,6 +225,36 @@ fn an_author_takes_its_pr_from_the_reviewer_who_linked_it() -> Outcome {
         .own(&pull(OTHER), Some(&commit_id(HEAD)));
     assert_eq!(own.map(|own| own.role.as_str()), Some("developer"));
     assert_eq!(task.reviewed(), Vec::<&str>::new());
+    Ok(())
+}
+
+/// The typed review that the author of a PR gives in a position whose review the PR does not need is its self-review:
+/// nobody else links the PR as its own. Break: count typed fields as the author's own of a developer alone.
+#[test]
+fn a_typed_self_review_of_any_position_keeps_the_pr_its_author_s() -> Outcome {
+    let desk = Desk::open()?;
+    let linked = PrLinked {
+        url: pull(OTHER).into(),
+        author: String::new(),
+    };
+    desk.write_as("architect", linked)?;
+    let review = Verdict {
+        required: vec![vec!["security-auditor".to_owned()]].into(),
+        ..Pr::approve(OTHER, "architect", Some(Scope::Whole))
+    };
+    desk.write_as("architect", review)?;
+    assert!(desk.store().load(&desk.task)?.self_reviewed(&pull(OTHER)));
+    let refused = desk
+        .co("developer")
+        .link(&desk.task, &Pr::at(OTHER)?)
+        .refused();
+    assert_eq!(
+        refused,
+        format!(
+            "{OTHER} is already linked to {} by dry-architect, who gave its self-review.",
+            desk.task
+        )
+    );
     Ok(())
 }
 
@@ -300,10 +339,11 @@ fn a_settled_pr_and_an_outside_author_s_keep_their_entry() -> Outcome {
 }
 
 /// Names: the member who linked a PR links it to the same task again: the store answers that it is linked, and the
-/// link writes nothing. Break: refuse it as already linked.
+/// link writes nothing and looks at that task's log alone. Break: refuse it as already linked, or look at every task.
 #[test]
 fn a_member_linking_its_own_pr_again_writes_nothing() -> Outcome {
     let desk = Desk::open()?;
+    desk.open_task("Another task")?;
     let before = desk.file("events.jsonl");
     let looks = Used::so_far().looks;
     assert_eq!(
@@ -311,7 +351,7 @@ fn a_member_linking_its_own_pr_again_writes_nothing() -> Outcome {
         Linking::Again
     );
     desk.co("developer").link(&desk.task, &Pr::at(URL)?)?;
-    assert_eq!(Used::so_far().looks, looks);
+    assert_eq!(Used::so_far().looks, looks + 1);
     assert_eq!(desk.file("events.jsonl"), before);
     Ok(())
 }
@@ -493,6 +533,7 @@ fn the_only_staffed_release_operator_cannot_link_its_own_release_pr() -> Outcome
     };
     desk.write_as("manager", assigned)?;
     desk.hire("rel", "release-operator", "claude")?;
+    desk.hire("team-lead", "team-lead", "claude")?;
     let url = format!("https://github.com/{RELEASED}/pull/82");
     let files = ["deploy/api.yaml", "Cargo.lock"];
     let release = Pr::on(&url, "release", &files)?;
@@ -510,30 +551,6 @@ fn the_only_staffed_release_operator_cannot_link_its_own_release_pr() -> Outcome
         required.contains(&vec!["release-operator".to_owned()]),
         "{required:?}"
     );
-    Ok(())
-}
-
-/// A design path needs an architect, and the
-/// only one is the author; a path without one links. Break: drop the only-reviewer check, and the design path links.
-#[test]
-fn the_only_staffed_architect_cannot_link_its_own_pr_on_a_design_path() -> Outcome {
-    let desk = Desk::open()?;
-    desk.hire("architect", "architect", "claude")?;
-    let refusal = desk
-        .co("architect")
-        .link(
-            &desk.task,
-            &Pr::on(OTHER, "feature", &["build/roles.toml"])?,
-        )
-        .refused();
-    assert!(
-        refusal.starts_with(&format!(
-            "{OTHER} needs architect review, and architect is the only architect"
-        )),
-        "{refusal}"
-    );
-    desk.co("architect")
-        .link(&desk.task, &Pr::on(OTHER, "feature", &["docs/flow.md"])?)?;
     Ok(())
 }
 
@@ -561,6 +578,7 @@ fn the_only_staffed_architect_links_an_outside_authors_pr_on_a_design_path() -> 
 fn a_second_staffed_holder_of_the_position_lets_the_link_through() -> Outcome {
     let desk = Desk::open()?;
     desk.hire("developer", "developer", "claude")?;
+    desk.hire("team-lead", "team-lead", "claude")?;
     let link = Pr::on(OTHER, "feature", &["docs/flow.md"])?;
     let refusal = desk.co("developer").link(&desk.task, &link).refused();
     assert!(
@@ -601,7 +619,7 @@ fn where_only_the_owners_account_moves_a_base_a_stacked_pr_does_not_link() -> Ou
 fn the_owners_and_an_outside_authors_stacked_prs_link_where_only_the_owners_account_moves_a_base()
 -> Outcome {
     let desk = Desk::open()?.with_second_repo()?;
-    for (number, author) in [(10, &*OWNER_LOGIN), (11, "someone")] {
+    for (number, author) in [(10, OWNER_LOGIN), (11, "someone")] {
         let url = format!("https://github.com/{SECOND_REPO}/pull/{number}");
         let task = desk
             .co("developer")
@@ -634,6 +652,7 @@ fn a_tag_only_its_authors_position_could_review_is_refused_and_an_untag_takes_it
 -> Outcome {
     let desk = Desk::open()?;
     desk.hire("architect", "architect", "claude")?;
+    desk.hire("team-lead", "team-lead", "claude")?;
     let link = Pr::on(OTHER, "feature", &["src/usage.rs"])?;
     desk.co("architect").link(&desk.task, &link)?;
     let other = Pr::of(OTHER)?;
@@ -655,7 +674,7 @@ fn a_tag_only_its_authors_position_could_review_is_refused_and_an_untag_takes_it
         "no write recorded the PR's groups: {required:?}"
     );
     let review = Verdict {
-        subject: subject(OTHER),
+        subject: subject(OTHER).into(),
         required: vec![vec!["developer".to_owned()]].into(),
         ..verdict_of("architect", Decision::Approve)
     };
@@ -789,13 +808,16 @@ fn the_daemons_own_request_has_no_member_as_its_author() -> Outcome {
     daemon.link_own(&row("A")?, &pull(OTHER))?;
     let task = desk.store().load(&desk.task)?;
     assert_eq!(task.events.len(), events, "linked once");
-    assert_eq!(task.prs[&pull(OTHER)], WATCHER);
+    assert_eq!(
+        task.prs.get(&pull(OTHER)).map(String::as_str),
+        Some(WATCHER)
+    );
     assert_eq!(task.self_reviewer(&pull(OTHER)), None);
-    assert_eq!(task.rows_of(&pull(OTHER)), ["A"]);
-    let lead = task.lead(&BTreeSet::new());
+    assert_eq!(task.rows_of(&pull(OTHER), Of::Any), ["A"]);
+    let lead = task.lead(&nobody());
     assert!(lead.is_some());
     assert_eq!(
-        task.developer(&pull(OTHER), &BTreeSet::new()),
+        task.developer(&pull(OTHER), &nobody()),
         lead,
         "who fixes it"
     );
@@ -841,37 +863,37 @@ fn a_request_names_the_only_open_row_of_its_author_or_the_one_given() -> Outcome
         };
     let row = |named: Option<&str>| beside(named, &[]);
     plan(&[("A", "done")])?;
-    assert_eq!(row(None)?, RowOfPr::NoRow);
+    assert_alike!(row(None)?, RowOfPr::NoRow);
     plan(&[("A", "open"), ("B", "open")])?;
-    assert_eq!(row(None)?, RowOfPr::OneOf(vec!["A".into(), "B".into()]));
+    assert_alike!(row(None)?, RowOfPr::OneOf(vec!["A".into(), "B".into()]));
     assert_eq!(
         row(Some("C")).refused(),
         format!("{task} has no open row C; its open rows: A, B.")
     );
     plan(&[("A", "open"), ("B", "done")])?;
-    assert_eq!(row(None)?, RowOfPr::Named(vec!["A".into()]));
+    assert_alike!(row(None)?, RowOfPr::Named(vec!["A".into()]));
     let events = desk.store().load(&desk.task)?.events.len();
-    assert_eq!(row(None)?, RowOfPr::Named(vec!["A".into()]));
+    assert_alike!(row(None)?, RowOfPr::Named(vec!["A".into()]));
     assert_eq!(
         desk.store().load(&desk.task)?.events.len(),
         events,
         "said once"
     );
     plan(&[("A", "open"), ("B", "open")])?;
-    assert_eq!(
+    assert_alike!(
         row(Some("B"))?,
         RowOfPr::Named(vec!["B".into()]),
         "in place of A"
     );
-    assert_eq!(row(Some("A"))?, RowOfPr::Named(vec!["A".into()]));
+    assert_alike!(row(Some("A"))?, RowOfPr::Named(vec!["A".into()]));
     let rows = ["A".to_owned(), "B".to_owned()];
     let both = RowOfPr::Named(rows.to_vec());
-    assert_eq!(beside(Some("B"), &rows)?, both);
-    assert_eq!(row(None)?, both);
+    assert_alike!(beside(Some("B"), &rows)?, both);
+    assert_alike!(row(None)?, both);
     let pr = pull(OTHER);
     let line = RowLine {
         task: &task,
-        pr: &pr,
+        change: &pr.name(),
         row: &both,
     };
     assert_eq!(line.to_string(), format!("{pr} is for rows A, B.\n"));
@@ -895,7 +917,7 @@ fn a_request_names_the_only_open_row_of_its_author_or_the_one_given() -> Outcome
     assert_eq!(taken.row.id(), "A");
     let line = RowLine {
         task: &task,
-        pr: &pr,
+        change: &pr.name(),
         row: &begun,
     };
     assert_eq!(
@@ -909,7 +931,7 @@ fn a_request_names_the_only_open_row_of_its_author_or_the_one_given() -> Outcome
         "{}",
         desk.file("plan.md")
     );
-    assert_eq!(beside(Some("A"), &rows)?, both, "taken once");
+    assert_alike!(beside(Some("A"), &rows)?, both, "taken once");
     let later = PrLinked {
         url: pull(URL).into(),
         author: String::new(),
@@ -935,10 +957,10 @@ fn a_request_names_the_only_open_row_of_its_author_or_the_one_given() -> Outcome
         row(Some("B")).refused(),
         format!("row B of {task} is dev-7's, who took it.")
     );
-    plan(&[("A", "parked (the owner's word)"), ("B", "done")])?;
+    plan(&[("A", "held (the owner's word)"), ("B", "done")])?;
     let held = row(Some("A"))?;
     assert!(
-        matches!(&held, RowOfPr::Untaken(row, why) if row == "A" && why.reason().contains("parked")),
+        matches!(&held, RowOfPr::Untaken(row, why) if row == "A" && why.reason().contains("held")),
         "{held:?}"
     );
     let auditors = "| row | owner | files | state |\n|---|---|---|---|\n| A. work | free (security-auditor) | a.rs | open |\n";
@@ -960,7 +982,12 @@ fn a_request_names_the_only_open_row_of_its_author_or_the_one_given() -> Outcome
         matches!(&paused, RowOfPr::Untaken(row, why) if row == "B" && why.reason().contains("paused")),
         "{paused:?}"
     );
-    assert_eq!(desk.store().load(&desk.task)?.rows_of(&pull(OTHER)), ["B"]);
+    assert_eq!(
+        desk.store()
+            .load(&desk.task)?
+            .rows_of(&pull(OTHER), Of::Any),
+        ["B"]
+    );
     let plan_now = desk.file("plan.md");
     assert!(!plan_now.contains("(took"), "{plan_now}");
     let other = desk
@@ -975,11 +1002,13 @@ fn a_request_names_the_only_open_row_of_its_author_or_the_one_given() -> Outcome
         author: String::new(),
     };
     desk.write_as("security-auditor", moved)?;
-    assert_eq!(
-        desk.store().load(&desk.task)?.pr_rows.get(&pull(OTHER)),
-        None,
+    let moved = desk.store().load(&desk.task)?;
+    assert!(
+        moved.rows_of(&pull(OTHER), Of::Any).is_empty(),
         "its new author's row is another"
     );
+    let request = moved.request(&pull(OTHER)).ok_or("no request")?;
+    assert_eq!(request.last_rows(), ["B"]);
     Ok(())
 }
 
@@ -1022,11 +1051,11 @@ fn a_link_drops_no_row_that_the_stop_holds() -> Outcome {
         pull(OTHER)
     );
     assert!(refused.starts_with(&says), "{refused}");
-    assert_eq!(
+    assert_alike!(
         linked("developer", "B", &["A"])?,
         RowOfPr::Named(vec!["A".into(), "B".into()])
     );
-    assert_eq!(
+    assert_alike!(
         linked("developer", "A", &[])?,
         RowOfPr::Named(vec!["A".into()]),
         "row B goes on"
@@ -1038,7 +1067,7 @@ fn a_link_drops_no_row_that_the_stop_holds() -> Outcome {
     desk.write_as("security-auditor", moved)?;
     let refused = linked("security-auditor", "B", &[]).refused();
     assert!(refused.starts_with(&says), "{refused}");
-    assert_eq!(
+    assert_alike!(
         linked("security-auditor", "B", &["A"])?,
         RowOfPr::Named(vec!["A".into(), "B".into()]),
         "row A stays, though only B is written yet"
@@ -1046,8 +1075,8 @@ fn a_link_drops_no_row_that_the_stop_holds() -> Outcome {
     Ok(())
 }
 
-/// Breaks: bring no row for a branch without a request; take one of several; take another member's; or let the author's next
-/// link drop what was joined.
+/// Breaks: bring no row for a branch without a request; take one of several; let a member who neither leads the task nor goes on
+/// with the request name another's row; refuse a team lead that; or let the author's next link drop what was joined.
 #[test]
 fn a_joined_change_brings_its_row_and_the_author_s_link_keeps_it() -> Outcome {
     let desk = Desk::open()?;
@@ -1064,11 +1093,23 @@ fn a_joined_change_brings_its_row_and_the_author_s_link_keeps_it() -> Outcome {
         rows: rows.iter().map(ToString::to_string).collect(),
     };
     let into = pull(URL);
-    let rows = desk.co("team-lead").rows_to_join(&into, &[])?;
+    let rows =
+        desk.co("team-lead")
+            .rows_to_join(&into, &[], JoinInto::Open { at: None })?;
     let rows: Vec<JoinedRows> = rows.into_iter().collect();
     assert_eq!(rows, [of_task(&["B"])]);
-    let why = desk.co("team-lead").rows_to_join(&into, &["A".to_owned()]);
+    let theirs = ["A".to_owned()];
+    let why = desk.co("security-auditor").rows_to_join(
+        &into,
+        &theirs,
+        JoinInto::Open { at: None },
+    );
     assert!(why.is_err_and(|why| why.to_string().contains("A is no open row of yours")));
+    assert_eq!(
+        desk.co("team-lead")
+            .rows_to_join(&into, &theirs, JoinInto::Open { at: None })?,
+        Some(of_task(&["A"]))
+    );
     assert_eq!(
         desk.co("team-lead")
             .rows_go_along(&rows, (&into, PrState::Open))?,
@@ -1079,18 +1120,75 @@ fn a_joined_change_brings_its_row_and_the_author_s_link_keeps_it() -> Outcome {
     let mut co = desk.co("developer");
     let named = co.open_row(&task, "A")?;
     co.row_of(&task, &into, Some(named))?;
-    let mut kept = desk.store().load(&desk.task)?.rows_of(&into).to_vec();
+    let mut kept = desk
+        .store()
+        .load(&desk.task)?
+        .rows_of(&into, Of::Any)
+        .to_vec();
     kept.sort();
     assert_eq!(kept, ["A", "B"]);
 
     desk.plan(&[a, b, c])?;
-    let why = desk.co("team-lead").rows_to_join(&into, &[]);
+    let why = desk
+        .co("team-lead")
+        .rows_to_join(&into, &[], JoinInto::Open { at: None });
     assert!(why.is_err_and(|why| why.to_string().ends_with("of B, C")));
     let both = ["B".to_owned(), "C".to_owned()];
     assert_eq!(
-        desk.co("team-lead").rows_to_join(&into, &both)?,
+        desk.co("team-lead")
+            .rows_to_join(&into, &both, JoinInto::Open { at: None })?,
         Some(of_task(&["B", "C"]))
     );
+    Ok(())
+}
+
+/// Breaks: drop the rows of the others, or that of whoever linked it before, once one more of a joint request links it; or
+/// keep the row of a wrong link that is replaced.
+#[test]
+fn a_joint_request_keeps_each_member_s_row_whoever_links_it() -> Outcome {
+    let desk = Desk::open()?;
+    let of = |id: &'static str, role: &str| {
+        (id, format!("dry-{role} (took; was free (developer))"))
+    };
+    let rows = [
+        of("A", "developer"),
+        of("B", "team-lead"),
+        of("C", "security-auditor"),
+    ];
+    let rows: Vec<(&str, &str, &str, &str)> = rows
+        .iter()
+        .map(|(id, owner)| (*id, owner.as_str(), "", "open"))
+        .collect();
+    desk.plan(&rows)?;
+    let task: TaskId = desk.task.parse()?;
+    let links = |role: &str, url: &str, row: &str| -> Outcome<Vec<String>> {
+        let link = PrLinked {
+            url: pull(url).into(),
+            author: String::new(),
+        };
+        desk.write_as(role, link)?;
+        let mut co = desk.co(role);
+        let named = co.open_row(&task, row)?;
+        co.row_of(&task, &pull(url), Some(named))?;
+        let task = desk.store().load(&desk.task)?;
+        let mut rows = task.rows_of(&pull(url), Of::Any).to_vec();
+        rows.sort();
+        Ok(rows)
+    };
+    assert_eq!(links("security-auditor", OTHER, "C")?, ["C"]);
+    assert_eq!(links("developer", OTHER, "A")?, ["A"], "C was a wrong link");
+
+    let joint = pull(URL);
+    let rows =
+        desk.co("team-lead")
+            .rows_to_join(&joint, &[], JoinInto::Open { at: None })?;
+    let rows: Vec<JoinedRows> = rows.into_iter().collect();
+    desk.co("team-lead")
+        .rows_go_along(&rows, (&joint, PrState::Open))?;
+    assert_eq!(links("developer", URL, "A")?, ["A", "B"]);
+    for (role, row) in [("security-auditor", "C"), ("developer", "A")] {
+        assert_eq!(links(role, URL, row)?, ["A", "B", "C"], "{role}");
+    }
     Ok(())
 }
 
@@ -1142,8 +1240,12 @@ fn a_repair_is_for_the_rows_of_the_merged_request_that_ended_too() -> Outcome {
     desk.write_as("developer", own)?;
     desk.co("developer").mends(&task, &pull(URL), &merged)?;
     let after = desk.store().load(&desk.task)?;
-    assert_eq!(after.rows_of(&pull(URL)), ["B", "A"]);
-    assert_eq!(after.mends.get(&pull(URL)), Some(&pull(OTHER).into()));
+    assert_eq!(after.rows_of(&pull(URL), Of::Any), ["B", "A"]);
+    let repair = RequestKind::Work {
+        mends: Some(pull(OTHER).into()),
+    };
+    let request = after.request(&pull(URL)).ok_or("no request")?;
+    assert_eq!(*request.kind(), repair);
     desk.co("developer").mends(&task, &pull(URL), &merged)?;
     assert_eq!(
         desk.store().load(&desk.task)?.events.len(),
@@ -1170,7 +1272,7 @@ fn let_go(given: &[(&str, Decision)]) -> Outcome<Desk> {
     let push = feature();
     for (role, decision) in [("developer", Decision::Approve)].iter().chain(given) {
         let verdict = Verdict {
-            subject: Subject::Push(push.clone()),
+            subject: Subject::Push(push.clone()).into(),
             base_sha: None,
             ..verdict_of(role, *decision)
         };
@@ -1244,6 +1346,73 @@ fn a_push_s_reviews_count_on_the_request_of_its_branch_at_that_commit() -> Outco
     Ok(())
 }
 
+/// Breaks: go by the groups that a verdict records, of which one on a push has none, and the request lacks an approve
+/// though all were given; or take the push's approves for all that its files need.
+#[test]
+fn a_request_lacks_the_reviews_alone_that_its_push_had_not() -> Outcome {
+    let mut github = github(LEFT, &[]);
+    github
+        .files
+        .insert(OTHER.to_owned(), vec![WORKFLOW.to_owned()]);
+    let lacks = |given: &[&str]| -> Outcome<Option<String>> {
+        let given: Vec<_> = given
+            .iter()
+            .map(|role| (*role, Decision::Approve))
+            .collect();
+        let desk = let_go(&given)?;
+        let peer = Verdict {
+            subject: Subject::Push(feature()).into(),
+            base_sha: None,
+            ..verdict_of("developer", Decision::Approve)
+        };
+        desk.write_as("peer", peer)?;
+        desk.linked_after(Pr::on(OTHER, "feature", &[WORKFLOW])?, &github)?;
+        let mut co = desk.co("team-lead");
+        Ok(co.lacks_at(&github, &pull(OTHER), &commit_id(HEAD))?)
+    };
+    assert_eq!(lacks(&["security-auditor", "team-lead"])?, None);
+    assert_eq!(
+        lacks(&["team-lead"])?.as_deref(),
+        Some("no approval of its newest version by security-auditor")
+    );
+    Ok(())
+}
+
+/// Break: ask the request's own task alone for who wrote a part, and a verdict on the push stands though its giver took a row
+/// of another task that went into the request.
+#[test]
+fn a_push_s_verdict_goes_once_its_member_s_row_of_another_task_went_in() -> Outcome {
+    let desk = let_go(&[("team-lead", Decision::Approve)])?;
+    let link = Pr::on(OTHER, "feature", &[WORKFLOW])?;
+    desk.linked_after(link, &github(LEFT, &[]))?;
+    let verdicts = || -> Outcome<usize> {
+        let listing = desk.store().tasks()?;
+        let task = listing.tasks.iter().find(|task| task.id == desk.task);
+        let task = task.ok_or("the request's task")?;
+        Ok(task.thread(&subject(OTHER)).len())
+    };
+    assert_eq!(verdicts()?, 1, "before the row went in");
+
+    let beside = desk.staffed_beside()?;
+    let taken = Taken {
+        role: "team-lead".to_owned(),
+        member: member("team-lead").id,
+        name: "dry-team-lead".to_owned(),
+        row: "Roof".to_owned(),
+        repos: vec![REPO.to_owned()],
+        word: None,
+        said: TakeSaid::default(),
+    };
+    let joined = PrJoined {
+        url: pull(OTHER).into(),
+        rows: vec!["Roof".to_owned()],
+    };
+    desk.write_to(&beside, "team-lead", taken)?;
+    desk.write_to(&beside, "team-lead", joined)?;
+    assert_eq!(verdicts()?, 0);
+    Ok(())
+}
+
 /// Break: add the push's verdicts anew with each link, and the thread holds one twice once the author takes the request
 /// from who linked it wrongly.
 #[test]
@@ -1275,7 +1444,7 @@ fn a_push_s_verdict_stands_before_a_later_one_on_the_request() -> Outcome {
     };
     desk.write_as("security-auditor", mislinked)?;
     let later = Verdict {
-        subject: subject(OTHER),
+        subject: subject(OTHER).into(),
         ..verdict_of("team-lead", Decision::Changes)
     };
     desk.write_as("team-lead", later)?;
@@ -1313,7 +1482,7 @@ fn a_push_with_an_open_changes_at_an_earlier_commit_counts_on_nothing() -> Outco
         Ok(pushed.is_some())
     };
     let on_push = |decision, sha: &str| Verdict {
-        subject: Subject::Push(feature()),
+        subject: Subject::Push(feature()).into(),
         sha: Some(commit_id(sha)),
         base_sha: None,
         ..verdict_of("security-auditor", decision)
@@ -1337,7 +1506,7 @@ fn a_verdict_on_an_earlier_push_does_not_count_at_a_later_one() -> Outcome {
     co.link(&desk.task, &Link { pushed, ..first })?;
     let next = "c".repeat(40);
     let verdict = Verdict {
-        subject: Subject::Push(feature()),
+        subject: Subject::Push(feature()).into(),
         sha: Some(commit_id(&next)),
         base_sha: None,
         ..verdict_of("team-lead", Decision::Approve)

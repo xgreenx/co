@@ -25,6 +25,21 @@ why = "a duty in the settings is a role's, not a member's"
 of = { tables-but = ["expected.toml", "limits.toml"] }
 lacks-like = ['"dev-\d+"']
 
+# How long texts may be, in bytes; the limit itself is allowed. `of` is `{ file = [paths] }`, or `"named-by-templates"`: each
+# `docs/….md` that `agent.md` and `contractor.md` of `build/templates` name, which every session reads at its start.
+# `together` holds for all of them, `each = { like = '<pattern>', most = 420 }` in its place for each part that the pattern
+# finds, named by its groups. A company may leave out this kind and the next one.
+[[size]]
+why = "every member reads it at its start"
+of = { file = ["docs/org.md"] }
+together = 4000
+
+# A short text has each part of a long one, in its order. What the groups of both patterns hold is compared.
+[[same]]
+why = "each position has a card, or is the owner"
+long = { file = "docs/org.md", like = '(?m)^\| \*\*(\w+)\*\* \|' }
+short = { file = "docs/org.md", like = '(?m)^\| \*\*(\w+)\*\* \| (?:—|`\w+`) \|' }
+
 # A call and the rules of `triggers.toml` it fires, in their order and no others. `tool` is `Bash` without a word; `given`
 # holds its commands, or another tool's files; `printed` what came out; `failed`, in place of these three,
 # what a failed call said; `role` asks that role's rules alone; `file` is how the path of the file ends that the first

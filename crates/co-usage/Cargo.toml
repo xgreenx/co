@@ -12,15 +12,16 @@ layer = 3
 
 [lib]
 test = false
+bench = false
 
 [dependencies]
 co-core.workspace = true
 # co-store: the ask's tasks are the board's own listed tasks; the list that holds a thing for each message.
 co-store.workspace = true
 co-sys.workspace = true
-# hex, sha2: a kept log's file names, a digest of its path.
+# hex, sha2: a kept log's file names, a digest of its path, and the name of the prices it was read at.
 hex.workspace = true
-# indexmap: the document's maps keep the order each task, member and kind was first counted in.
+# indexmap: the document's maps keep the order each task, member and kind was first counted in, and the prices that of their file.
 indexmap.workspace = true
 # jiff's serde: a kept turn's times and the counted history's days, as RFC 3339 text.
 jiff = { workspace = true, features = ["serde"] }
@@ -36,6 +37,8 @@ serde = { workspace = true, features = ["rc"] }
 serde_json = { workspace = true, features = ["raw_value"] }
 sha2.workspace = true
 thiserror.workspace = true
+# toml: the prices that everybody has, a file of this crate.
+toml.workspace = true
 tracing.workspace = true
 
 [features]

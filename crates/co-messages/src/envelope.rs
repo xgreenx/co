@@ -7,7 +7,6 @@ use std::{
         VecDeque,
     },
     fmt,
-    ops::Not,
     path::PathBuf,
     str::FromStr,
     sync::Mutex,
@@ -33,6 +32,7 @@ use co_core::{
 };
 use co_session::session::SessionId;
 use co_store::{
+    order::Subtask,
     publish::Stall,
     roster::Directory,
 };
@@ -53,6 +53,7 @@ use crate::{
         Sent,
     },
     msg::{
+        acted::AskedAct,
         decisions::LogEnd,
         shown::Shown,
     },
@@ -129,7 +130,10 @@ pub struct Envelope {
     /// The address the sender wrote: a name, a role or a session.
     pub address: String,
     /// What it asks of its recipients.
-    pub kind: Kind,
+    pub kind: Sort,
+    /// The acts that answer it; none where words or its merge do, and of an ask that says none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub acts: Vec<AskedAct>,
     /// `--no-deadline`: a review for `reviewer` may go to a free performance engineer when no reviewer is free.
     pub no_deadline: bool,
     /// The message it replies to.
@@ -140,23 +144,68 @@ pub struct Envelope {
     pub meeting: Option<MeetingId>,
 }
 
+/// What answers an ask.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AnsweredBy {
+    /// Its reader's words: no act does.
+    Words,
+    /// Each of these acts; at least one.
+    Acts(Vec<AskedAct>),
+    /// The merge of its pull request.
+    Merge(MergeAsk),
+}
+
 /// What a message asks of its recipients.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
-    /// It wakes each recipient and waits in its queue until answered, handed on or parked.
-    Ask,
+    /// It wakes each recipient and waits in its queue until answered so, handed on or parked.
+    Ask(AnsweredBy),
     /// It answers a message of its recipient's and asks nothing back: it wakes the recipient and enters no queue. One
     /// that names no such message is an ask.
     Answer,
-    /// It needs no answer and enters no queue. A member's notice rides with the recipient's next prompt, an answer
-    /// sent as one (an acknowledgement) included. The watcher's reaches its recipient as its producer says.
+    /// It needs no answer and enters no queue. A notice of a member or a person rides with the recipient's next
+    /// prompt, an answer sent as one (an acknowledgement) included. Unread for 30 minutes, it wakes a recipient whose
+    /// session is down. The watcher's reaches its recipient as its producer says.
     Notice,
     /// A notice that prompts each recipient, whose next step it is: the changes a round of reviews asks of a PR's
-    /// author. It is logged and read as a notice.
+    /// author, or the commits that another member put onto its branch. It is logged and read as a notice.
     Prompt,
     /// A free plan row offered to its recipient: it wakes the recipient, needs no answer and enters no queue, so
     /// the recipient's `co take` goes through.
+    Offer,
+}
+
+impl Kind {
+    /// Whether it waits in its recipient's queue.
+    pub fn asks(&self) -> bool {
+        matches!(self, Kind::Ask(_))
+    }
+
+    /// Each pull request whose verdict it asks for.
+    pub fn verdicts(&self) -> impl Iterator<Item = &PullRequestRef> {
+        let acts = match self {
+            Kind::Ask(AnsweredBy::Acts(acts)) => acts.as_slice(),
+            _ => &[],
+        };
+        acts.iter().filter_map(AskedAct::judged)
+    }
+}
+
+/// What a logged message is to who reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Sort {
+    /// An ask, which waits in its reader's queue.
+    Ask,
+    /// An ask that words alone answer.
+    Question,
+    /// An answer that asks nothing back.
+    Answer,
+    /// A notice.
+    Notice,
+    /// The offer of a free plan row.
     Offer,
 }
 
@@ -215,13 +264,15 @@ impl Received {
             })
             .unzip();
         let kind = if sent.notice {
-            Kind::Notice
+            Sort::Notice
         } else if sent.offer {
-            Kind::Offer
+            Sort::Offer
         } else if sent.closes() {
-            Kind::Answer
+            Sort::Answer
+        } else if sent.wants_words() {
+            Sort::Question
         } else {
-            Kind::Ask
+            Sort::Ask
         };
         Ok(Received {
             moved_from: sent
@@ -239,6 +290,7 @@ impl Received {
                     to,
                     address: sent.address.clone(),
                     kind,
+                    acts: sent.acts.clone(),
                     no_deadline: sent.no_deadline,
                     re: sent.reply.or(sent.follows),
                     answer: sent.answer,
@@ -261,13 +313,13 @@ pub struct Outgoing {
     pub address: String,
     /// What it says.
     pub text: String,
-    /// What it asks of its recipients: `--notice` sends a notice.
+    /// What it asks of its recipients.
     pub kind: Kind,
     /// `--no-deadline`: a review for `reviewer` may go to a free performance engineer when no reviewer is free.
     pub no_deadline: bool,
-    /// `--merge` with `--sha`: the ask is a merge line, which that pull request's merge answers.
+    /// The row of its sender's that waits for the answer to it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub merge: Option<MergeAsk>,
+    pub about: Option<Subtask>,
 }
 
 impl Outgoing {
@@ -278,7 +330,7 @@ impl Outgoing {
             text,
             kind: Kind::Notice,
             no_deadline: false,
-            merge: None,
+            about: None,
         }
     }
 }
@@ -295,9 +347,6 @@ pub struct MergeAsk {
     /// The main commit the head last merged in, where its author's checks ran: the merge base of the head and the
     /// repository's main when the line was sent.
     pub tested_on: String,
-    /// `--joint`: a joint request, which merges by a merge commit whatever the repository's method.
-    #[serde(default, skip_serializing_if = "Not::not")]
-    pub joint: bool,
     /// The test runs `build/approvals.toml` asks for the files it changes that its author's words leave out; none where
     /// the table asks none of the repository, or GitHub did not list the files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -384,6 +433,20 @@ pub struct Due {
     /// Its unread messages in the daemon's range that prompt: an ask, an offer, an answer to its own ask, the watcher's
     /// notice.
     pub ids: Vec<Prompting>,
+}
+
+/// So long a notice lies unread before it wakes a member whose session is down.
+pub const OVERDUE: Duration = Duration::from_secs(30 * 60);
+
+/// A member's notices that lay unread for [`OVERDUE`]: they wake it where no session of it runs, and ring nobody.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Overdue {
+    /// The member's name.
+    pub name: MemberName,
+    /// Its session.
+    pub session: CompanySession,
+    /// The notices, in the order logged.
+    pub ids: Vec<MessageId>,
 }
 
 /// An unread message that prompts its member.
@@ -638,8 +701,11 @@ pub struct DueSet {
     pub served: u64,
     /// Each member with messages due, all of them, not a change since `after`.
     pub due: Vec<Due>,
-    /// When the next member's quiet window ends with no append: the ringer asks again then. None while no member waits
-    /// on a window.
+    /// Each member with overdue notices, which prompt nobody.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub overdue: Vec<Overdue>,
+    /// When the next member's quiet window ends, or a notice gets overdue, with no append: the ringer asks
+    /// again then. None while nothing waits for a time.
     #[serde(default)]
     pub opens: Option<Timestamp>,
 }
@@ -810,8 +876,8 @@ impl Route for HeldRoute {
 /// What `msg.held` answers: the notice it posted, as `co msg send` answers a message, and the address it went to.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Told {
-    /// The address, as the log keeps it: the one member's session, `every live member`, or `each member whose rows it
-    /// changes`.
+    /// The address, as the log keeps it: the one member's session, or which members it went to in words, such as `every
+    /// live member`.
     pub address: String,
     /// The notice and who got it.
     pub sent: SentTo,

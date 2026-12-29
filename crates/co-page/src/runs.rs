@@ -8,6 +8,7 @@ use std::{
         HashMap,
         HashSet,
     },
+    ops::Not,
     slice,
     sync::{
         Arc,
@@ -19,7 +20,6 @@ use co_core::{
     At,
     Clock,
     MemberName,
-    PrState,
     PullRequestRef,
     Refusal,
     Repo,
@@ -48,6 +48,7 @@ use co_shown::{
     Line,
     Screens,
 };
+use co_store::task::Task;
 use jiff::{
     Span,
     Timestamp,
@@ -187,6 +188,9 @@ pub struct RunWork {
     pub repo: Option<Line>,
     /// Whether it runs no command and only holds the queue.
     pub holds: bool,
+    /// Whether it is a hint that its owner does not wait for; left out where the owner does.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub hint: bool,
     /// The command; none where it has none, or the page may not show it.
     pub command: Option<Line>,
     /// Why it goes before the others that wait.
@@ -392,11 +396,9 @@ impl Serves for RecentRuns {
         let told = self.checks.told(since);
         let known: HashSet<&PullRequestRef> = told.iter().map(|told| &told.pr).collect();
         let (settled, titles, mut links) = self.staff.read(|index, _| {
-            let settled = index.tasks().flat_map(|task| &task.settled);
-            let settled: HashSet<PullRequestRef> = settled
-                .filter(|(_, settled)| settled.body.state != PrState::Open)
-                .filter_map(|(name, _)| name.pull_request().cloned())
-                .collect();
+            let settled = index.tasks().flat_map(Task::settled_prs);
+            let settled: HashSet<PullRequestRef> =
+                settled.map(|(pr, _)| pr.clone()).collect();
             let titled = asked.iter().filter_map(|id| index.task(id));
             let titles: BTreeMap<String, String> = titled
                 .map(|task| (task.id.clone(), task.title.clone()))
@@ -407,7 +409,7 @@ impl Serves for RecentRuns {
             for task in index.open().chain(closed) {
                 let shown = task.prs.iter();
                 let shown =
-                    shown.filter_map(|(name, by)| Some((name.pull_request()?, by)));
+                    shown.filter_map(|(name, by)| Some((task.shown_by(name)?, by)));
                 for (pr, by) in shown.filter(|(pr, _)| known.contains(pr)) {
                     links.entry(pr.clone()).or_insert_with(|| Linked {
                         task: task.id.clone(),
@@ -459,11 +461,10 @@ impl RunEnd {
     /// nobody knows the time of.
     fn of(entry: &Entry, state: &State) -> Option<RunEnd> {
         let how = match state {
+            State::Ended(end) if end.failed() => How::Failed,
             State::Ended(End::Passed | End::Released) => How::Passed,
-            State::Ended(End::Failed(_) | End::Over(_) | End::Silent(_)) => How::Failed,
             State::Ended(End::Answered(_)) => How::Answered,
-            State::Ended(End::Moved | End::Unstarted(_) | End::Refused)
-            | State::Out { .. } => How::NotRun,
+            State::Ended(_) | State::Out { .. } => How::NotRun,
             State::Waiting | State::AtLock | State::Running | State::Died { .. } => {
                 return None
             }
@@ -554,7 +555,7 @@ impl Reader {
             ..
         } = entry;
         let repos = what.repo.as_slice();
-        let command = what.command.join(" ");
+        let command = what.said();
         let texts = [
             what.task.as_ref().map(TaskId::as_str),
             title,
@@ -562,12 +563,14 @@ impl Reader {
             what.front.as_deref(),
         ];
         let shown = !self.screen.names(texts.into_iter().flatten(), repos);
+        let hint = !what.is_awaited();
         let work = shown.then(|| RunWork {
             repo: what
                 .repo
                 .as_ref()
                 .and_then(|repo| self.line(repo.name(), repos)),
             holds: what.command.is_empty(),
+            hint,
             command: self.line(&command, repos),
             front: what.front.as_deref().and_then(|why| self.line(why, repos)),
             task: what.task,

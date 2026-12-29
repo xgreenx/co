@@ -16,10 +16,15 @@ use co_core::{
     Refusal,
     System,
     TaskId,
+    daemon,
 };
 use co_ledger::decisions::RowName;
 use co_messages::{
-    envelope::Kind,
+    envelope::{
+        AnsweredBy,
+        Kind,
+    },
+    msg::acted::AskedAct,
     question::{
         About,
         Whom,
@@ -27,6 +32,7 @@ use co_messages::{
     queue::QueueCheck,
 };
 use co_review::{
+    at_rest::MovesRoute,
     company::Company,
     leave::{
         HowFar,
@@ -34,6 +40,7 @@ use co_review::{
     },
 };
 use co_store::{
+    order::Subtask,
     raised::{
         RaisedId,
         Stands,
@@ -49,7 +56,10 @@ use crate::{
     Command,
     Context,
     cmd::{
-        msg::Print,
+        msg::{
+            ANSWER,
+            Print,
+        },
         question::AskArgs,
     },
 };
@@ -261,12 +271,16 @@ impl BackArgs {
         post.out
             .print(format_args!("{id} row {row} is given back, and {next}.\n"))?;
         if let Some(member) = request {
+            let taken = AskedAct::Take(Subtask {
+                task: id.clone(),
+                row: row.to_owned(),
+            });
             let text = format!(
                 "{id} row {row} was given back: {why}\nYou were named to go on with its open request: `co take {id} {row}` \
                  makes the row and that request yours."
             );
             Post::landed(
-                post.tell(&member, text, Kind::Ask),
+                post.tell(&member, text, Kind::Ask(AnsweredBy::Acts(vec![taken]))),
                 format!("the message to {member} that it goes on with {id} row {row}"),
             );
         }
@@ -323,7 +337,8 @@ impl WaitArgs {
         ))?;
         let roster = Roster::of(&**store)?;
         let member = co.standing(&roster)?;
-        out.print(format_args!("{}\n", co.free_rows(member)?))?;
+        let moves = daemon::ask::<MovesRoute>(place.daemon()?, &(), ANSWER)?;
+        out.print(format_args!("{}\n", co.free_rows(member, &moves)?))?;
         Post { place, out }.next_piece()?;
         Ok(ExitCode::SUCCESS)
     }

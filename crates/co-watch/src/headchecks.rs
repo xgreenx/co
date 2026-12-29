@@ -1,7 +1,8 @@
 //! How the checks at the head of each PR stand, read from GitHub once for all who ask. An answer stands until an event
-//! moves it, it is [`PERIOD`] old or the head's wait for its first workflow ends. While checks run, the first red one
-//! moves it, and after that the end of a suite; once all have ended, any event of a check does, as a rerun starts. A
-//! workflow's run moves nothing: its suite tells of its end, and its checks of its start.
+//! moves it, it is [`PERIOD`] old, or [`STANDS`] where GitHub announces its next change, or the head's wait for its first
+//! workflow ends. While checks run, the first red one moves it, and after that the end of a suite; once all have ended,
+//! any event of a check does, as a rerun starts. A request that ends, or is a draft no more, moves nothing at the same
+//! head. A workflow's run moves nothing: its suite tells of its end, and its checks of its start.
 
 use crate::{
     event::{
@@ -13,18 +14,25 @@ use crate::{
 };
 use co_core::{
     At,
+    Clock as _,
     PullRequestRef,
     Repo,
     Sha,
+    SystemClock,
     Whole as _,
 };
 use co_github::{
     Answers,
     ByPr,
     Ci,
+    Gh,
     GitHub,
     GitHubError,
+    Hook,
+    Hooks,
     Outcome,
+    STANDS,
+    TellsChecks,
     Unread,
 };
 use co_messages::messages::room::{
@@ -39,15 +47,17 @@ use std::{
     collections::{
         BTreeMap,
         HashMap,
+        HashSet,
     },
     sync::{
         Arc,
         Mutex,
+        OnceLock,
     },
     time::Duration,
 };
 
-/// How long an answer stands with no event: a commit status, and a repository no webhook covers, announce nothing.
+/// How long an answer stands while a check goes on, or where no webhook covers the repository.
 pub const PERIOD: Duration = Duration::from_secs(5 * 60);
 
 /// The checks of each PR asked about, and the GitHub they are read from.
@@ -55,8 +65,28 @@ pub struct HeadChecks<G> {
     github: Arc<G>,
     room: Arc<Room>,
     kept: Mutex<HashMap<PullRequestRef, Kept>>,
+    hooks: Hooks,
+    /// The webhooks by which events of checks came here.
+    heard: Mutex<HashSet<Hook>>,
     /// Held over a read of GitHub, so two who ask at once read it once.
     reading: Mutex<()>,
+}
+
+/// The checks that a program keeps, for each client of GitHub it opens; they tell of nothing until it keeps some.
+#[derive(Clone, Default)]
+pub struct LiveChecks(Arc<OnceLock<Arc<HeadChecks<Gh>>>>);
+
+impl LiveChecks {
+    /// Asks `checks` from now on, which read GitHub by a client that does not ask here.
+    pub fn follow(&self, checks: Arc<HeadChecks<Gh>>) {
+        self.0.get_or_init(|| checks);
+    }
+}
+
+impl TellsChecks for LiveChecks {
+    fn checks(&self, prs: &[PullRequestRef]) -> Option<Result<Answers<Ci>, GitHubError>> {
+        Some(self.0.get()?.announced(prs, SystemClock.now()))
+    }
 }
 
 /// How far the checks at the head of a PR are.
@@ -84,6 +114,8 @@ struct Kept {
     stands: Stands,
     /// What GitHub last answered, and when it was asked; it stays when an event moves the PR.
     told: Option<(Box<Ci>, Timestamp)>,
+    /// Whether the webhook that tells of its repository had brought an event of a check before that.
+    followed: bool,
 }
 
 /// Whether an answer stands.
@@ -101,8 +133,12 @@ enum Stands {
 impl Kept {
     /// The answer that stands at `now`.
     fn answer(&self, now: Timestamp) -> Option<&Ci> {
+        let long = |ci: &Ci| match self.followed && ci.ended() {
+            true => STANDS,
+            false => PERIOD,
+        };
         self.stood()
-            .filter(|(_, at)| now.duration_since(*at).unsigned_abs() < PERIOD)
+            .filter(|(ci, at)| now.duration_since(*at).unsigned_abs() < long(ci))
             .filter(|(ci, _)| ci.settles().is_none_or(|settles| At::from(now) < settles))
             .map(|(ci, _)| ci.as_ref())
     }
@@ -121,7 +157,14 @@ impl Kept {
             return true;
         };
         match event.kind {
-            Kind::PullRequest => event.change != Some(PrChange::Aside),
+            // Its end, or that it is a draft no more, changes no check. Closed, it may have got another head untold.
+            Kind::PullRequest => match event.change {
+                Some(PrChange::Aside) => false,
+                Some(PrChange::State | PrChange::Ready) => {
+                    event.head.as_ref() != Some(&ci.head)
+                }
+                Some(PrChange::Pushed | PrChange::Edited) | None => true,
+            },
             _ if event.head.as_ref().is_some_and(|head| *head != ci.head) => true,
             _ if ci.ended() => true,
             Kind::CheckRun => !event.going && !ci.red(),
@@ -137,8 +180,15 @@ impl<G> HeadChecks<G> {
             github,
             room,
             kept: Mutex::default(),
+            hooks: Hooks::default(),
+            heard: Mutex::default(),
             reading: Mutex::default(),
         }
+    }
+
+    /// The same, told of the repositories by `hooks`.
+    pub fn told_by(self, hooks: Hooks) -> HeadChecks<G> {
+        HeadChecks { hooks, ..self }
     }
 
     /// The GitHub they are read from.
@@ -166,6 +216,10 @@ impl<G> HeadChecks<G> {
         ) {
             return Vec::new();
         }
+        if event.kind != Kind::PullRequest {
+            let hook = self.hooks.telling_of(&event.repo);
+            self.heard.lock().whole().insert(hook);
+        }
         let head = event.head.as_ref();
         let mut kept = self.kept.lock().whole();
         if let Some(number) = event.number {
@@ -181,9 +235,22 @@ impl<G> HeadChecks<G> {
             if one.moved_by(event) {
                 one.stands = Stands::Moved;
                 moved.push(pr.clone());
+            } else if event.change == Some(PrChange::Ready)
+                && let Some((ci, _)) = &mut one.told
+            {
+                ci.draft = false;
             }
         }
         moved
+    }
+}
+
+impl<G> HeadChecks<G> {
+    /// Has no answer stand longer than [`PERIOD`] by the events that came: some may not have.
+    pub fn missed(&self) {
+        let mut kept = self.kept.lock().whole();
+        self.heard.lock().whole().clear();
+        kept.values_mut().for_each(|one| one.followed = false);
     }
 }
 
@@ -202,8 +269,27 @@ impl<G: GitHub> HeadChecks<G> {
         prs: &[PullRequestRef],
         now: Timestamp,
     ) -> Result<Answers<Ci>, GitHubError> {
+        self.read_by(prs, now, |_| true)
+    }
+
+    /// The same for who may act on it at once: no answer stands but one whose next change an event tells of.
+    pub fn announced(
+        &self,
+        prs: &[PullRequestRef],
+        now: Timestamp,
+    ) -> Result<Answers<Ci>, GitHubError> {
+        self.read_by(prs, now, |kept| kept.followed)
+    }
+
+    /// The same, GitHub read too for those whose answer does not `serve`.
+    fn read_by(
+        &self,
+        prs: &[PullRequestRef],
+        now: Timestamp,
+        serve: impl Fn(&Kept) -> bool,
+    ) -> Result<Answers<Ci>, GitHubError> {
         let reading = self.reading.lock().whole();
-        let (mut found, due) = self.standing(prs, now);
+        let (mut found, due) = self.standing(prs, now, serve);
         let mut unread = Unread::default();
         if !due.is_empty() {
             let read =
@@ -259,21 +345,24 @@ impl<G: GitHub> HeadChecks<G> {
         took.get(took.len() / 2).copied()
     }
 
-    /// The answers that stand for `prs` at `now`, and the PRs without one, each marked as being read.
+    /// The answers that stand for `prs` at `now` and `serve`, and the PRs without one, each marked as being read.
     fn standing(
         &self,
         prs: &[PullRequestRef],
         now: Timestamp,
+        serve: impl Fn(&Kept) -> bool,
     ) -> (ByPr<Ci>, Vec<PullRequestRef>) {
         let mut kept = self.kept.lock().whole();
+        let heard = self.heard.lock().whole();
         let mut found = ByPr::new();
         let mut due = Vec::new();
         for pr in prs {
             let one = kept.entry(pr.clone()).or_default();
-            if let Some(ci) = one.answer(now) {
+            if let Some(ci) = one.answer(now).filter(|_| serve(one)) {
                 found.insert(pr.clone(), ci.clone());
             } else {
                 one.stands = Stands::Reading;
+                one.followed = heard.contains(&self.hooks.telling_of(&pr.repo));
                 due.push(pr.clone());
             }
         }

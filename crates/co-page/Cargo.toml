@@ -12,6 +12,7 @@ layer = 5
 
 [lib]
 test = false
+bench = false
 
 [dependencies]
 co-core.workspace = true
@@ -27,6 +28,8 @@ co-messages.workspace = true
 # co-roles: the roles, their prompts and what changed them.
 co-roles.workspace = true
 co-run.workspace = true
+# co-session: what a reviewer does in its session.
+co-session.workspace = true
 co-shown.workspace = true
 co-store.workspace = true
 # co-sys: a disk's free space.

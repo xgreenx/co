@@ -1,6 +1,6 @@
-//! The runs that the owner's stop with excepted rows holds. A run is for the row it names; else for the open rows its
+//! The runs that the owner's stop with excepted rows holds. A run is for the row it names; else for the unfinished rows its
 //! member owns in the task it names, or for that task as a whole where the member owns none there, as a reviewer's
-//! run is; else for every open row its member owns. It goes on where one of those rows goes on, or is the member's
+//! run is; else for every unfinished row its member owns. It goes on where one of those rows goes on, or is the member's
 //! review of a request from outside the company.
 
 use co_core::{
@@ -22,7 +22,7 @@ use co_store::{
 /// The owner's stop as it stands for the runs of one member.
 pub(crate) struct Stopped {
     hold: Hold,
-    /// The open rows the member owns.
+    /// The unfinished rows the member owns.
     owned: Vec<Owned>,
 }
 
@@ -85,7 +85,24 @@ impl Stopped {
             .transpose()
     }
 
-    /// `hold` for `owner`, with the open rows it owns.
+    /// The task and the id of the open row that `owner` owns; none where it owns no row or several.
+    pub(crate) fn one_row(
+        store: &ReadStore,
+        owner: &str,
+    ) -> Result<Option<(TaskId, String)>, Refusal> {
+        let mut own = Vec::new();
+        for task in store.tasks()?.tasks.into_iter().filter(|task| task.open()) {
+            let rows = store.plan(&task.id)?.open_rows().into_iter();
+            let rows = rows.filter(|row| row.owned_by(owner));
+            own.extend(rows.map(|row| (task.id.clone(), row.id().to_owned())));
+        }
+        match own.as_slice() {
+            [(task, row)] => Ok(task.parse().ok().map(|task| (task, row.clone()))),
+            _ => Ok(None),
+        }
+    }
+
+    /// `hold` for `owner`, with the unfinished rows it owns.
     fn with(store: &ReadStore, owner: &str, hold: Hold) -> Result<Stopped, Refusal> {
         let mut owned = Vec::new();
         for task in store.tasks()?.tasks.into_iter().filter(|task| task.open()) {
@@ -155,9 +172,15 @@ impl Stopped {
         Some(format!("{}{again}", self.hold))
     }
 
-    /// The open rows of `task` that the member owns.
+    /// The unfinished rows of `task` that the member owns.
     fn of_task<'s>(&'s self, task: &'s str) -> impl Iterator<Item = &'s Owned> {
         self.owned.iter().filter(move |owned| owned.task == task)
+    }
+
+    /// Whether the member owns unfinished rows and it holds each of them. One without such a row goes on: its turns are for
+    /// others' work, which the stop lets go on in part.
+    pub(crate) fn holds_each_row(&self) -> bool {
+        !self.owned.is_empty() && self.owned.iter().all(|owned| owned.held)
     }
 
     /// The stop itself.

@@ -4,10 +4,11 @@
 use std::fmt;
 
 use co_core::{
+    ChangeName,
     Config,
     Globs,
     PathRule,
-    PullRequestRef,
+    Repo,
     RoleKey,
 };
 use co_store::task::{
@@ -69,11 +70,13 @@ impl Back {
     }
 }
 
-/// Whom a `back` is offered to, on a pull request that changes `files`.
+/// Whom a `back` is offered to, on a change of `files`.
 pub(crate) struct Approver<'a> {
     pub(crate) config: &'a Config,
     pub(crate) task: &'a Task,
-    pub(crate) pr: &'a PullRequestRef,
+    pub(crate) pr: &'a ChangeName,
+    /// Its repository.
+    pub(crate) repo: &'a Repo,
     pub(crate) member: &'a str,
     pub(crate) role: &'a RoleKey,
     pub(crate) files: &'a [String],
@@ -138,7 +141,7 @@ impl Approver<'_> {
             let one = Globs::new(vec![glob.to_owned()]);
             let mut files = self.files.iter();
             files.any(|file| {
-                rule.matches(self.pr.repo.as_str(), file)
+                rule.matches(self.repo.as_str(), file)
                     && one.as_ref().is_ok_and(|one| one.holds(file))
             })
         };

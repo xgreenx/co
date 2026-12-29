@@ -22,6 +22,7 @@ use std::{
 };
 
 use co_core::{
+    Build,
     Decision,
     Globs,
     Sha,
@@ -54,6 +55,7 @@ use co_fixtures::{
     },
 };
 use co_github::{
+    AlwaysReadBy,
     Base,
     COMPARE_FILES,
     Carries,
@@ -63,12 +65,14 @@ use co_github::{
     FileDiff,
     GitHub as _,
     GitHubError,
+    Hooks,
     KeptCarry,
     Known,
     Lent,
     Lines,
     Merged,
     News,
+    ReadBy,
     SecondLook,
     Step,
     Tips,
@@ -220,7 +224,7 @@ impl Case {
 
 fn verdict(sha: &str, base_sha: Option<&str>) -> Verdict {
     Verdict {
-        subject: subject(URL),
+        subject: subject(URL).into(),
         sha: Some(commit_id(sha)),
         role: "reviewer".into(),
         decision: Decision::Approve,
@@ -234,6 +238,8 @@ fn verdict(sha: &str, base_sha: Option<&str>) -> Verdict {
         unled: false,
         beside: None,
         lifts: BTreeMap::new(),
+        judged: Vec::new(),
+        answered: Vec::new(),
         back: Vec::new(),
         taken: None,
         since_base: None,
@@ -255,17 +261,8 @@ mod carries {
         (case, a)
     }
 
-    /// Break: `contains` false, or the chain carrying nothing.
-    #[test]
-    fn a_clean_merge_of_the_base_carries_every_verdict() {
-        let (mut case, a) = case("a_clean_merge_of_the_base_carries_every_verdict");
-        case.main_moves("main moved");
-        let b = case.merge_base(&[]);
-        case.head(&b);
-        assert_eq!(case.carried(&b), vec![a]);
-    }
-
-    /// Break: ask for the merge's lines once the branch has answered that it holds the commit merged in.
+    /// A clean merge of the base carries every verdict. Breaks: ask for the merge's lines once the branch has answered
+    /// that it holds the commit merged in; `contains` false; or the chain carrying nothing.
     #[test]
     fn a_merge_s_base_and_its_lines_are_asked_for_together() {
         let (mut case, a) = case("a_merge_s_base_and_its_lines_are_asked_for_together");
@@ -324,21 +321,9 @@ mod carries {
         assert_eq!(case.carried(&c), Vec::<String>::new());
     }
 
-    /// Two merges carry link by link, nearest first, so the latest verdict of a member reads first. Break: the chain
-    /// stopping after its first link.
-    #[test]
-    fn two_merges_carry_link_by_link() {
-        let (mut case, a) = case("two_merges_carry_link_by_link");
-        case.main_moves("main moved 1");
-        let b1 = case.merge_base(&[]);
-        case.main_moves("main moved 2");
-        let b2 = case.merge_base(&[]);
-        case.head(&b2);
-        assert_eq!(case.carried(&b2), vec![b1, a]);
-    }
-
-    /// The verdicts sit at the first merge, and a read for the second link fails. Break: the chain returning the heads
-    /// found before the failure.
+    /// The verdicts sit at the first merge, and a read for the second link fails. Without that failure two merges
+    /// carry link by link, nearest first, so the latest verdict of a member reads first. Breaks: the chain stopping after
+    /// its first link; or returning the heads found before the failure.
     #[test]
     fn a_read_that_fails_voids_the_whole_chain() {
         let (mut case, a) = case("a_read_that_fails_voids_the_whole_chain");
@@ -1125,6 +1110,7 @@ mod solved {
         let looking = |enforce_reviews| SecondLook {
             enforce_reviews,
             all_read: all_read.clone(),
+            ..SecondLook::default()
         };
         let mut carry = Carry::new(&case.github, case.known(), Carry::monotonic())
             .looking(looking(false));
@@ -1138,6 +1124,7 @@ mod solved {
             changed: names(&[GATE_PY, "gone.txt"]),
             new: names(&["new.toml"]),
             all_read: Some("new.toml".to_owned()),
+            others: names(&[]),
         };
         let (pr, b) = (pull(URL), commit_id(&b));
         assert_eq!(
@@ -1152,6 +1139,184 @@ mod solved {
         );
         let merged = carry.step(&pr, &commit_id(&merged), &given);
         assert_eq!(merged.expect("told"), Some(Step::default()));
+    }
+
+    /// The request edited `gate.py` and took `one` to `two` before the verdict; then it edits `gate.py` again, takes `two`
+    /// to `three`, and touches three files of main: one edited, one removed, one moved. Breaks: tell an old file that it
+    /// touches for the first time as one it changed before, or the old path of a move as none.
+    #[test]
+    fn a_file_of_main_that_a_step_touches_first_is_new_to_the_request() {
+        let mut case =
+            Case::new("a_file_of_main_that_a_step_touches_first_is_new_to_the_request");
+        case.on(TRUNK);
+        for file in ["one", "edited", "removed", "moved"] {
+            case.write(file, &with(ten(), 5, &[file]));
+        }
+        case.fork = case.path().commit_all("four files");
+        case.on("feature");
+        case.git(&["merge", "-q", "--ff-only", TRUNK]);
+        case.git(&["mv", "one", "two"]);
+        let a = case.change(GATE_PY, 9, OWN, "the PR's line and a move");
+        case.git(&["mv", "two", "three"]);
+        case.git(&["mv", "moved", "to"]);
+        case.git(&["rm", "-q", "removed"]);
+        case.write("edited", &ten());
+        let b = case.change(GATE_PY, 4, "x = 1", "one more line and three files");
+        let fork = case.fork.clone();
+        case.based(&b, &fork);
+        let mut carry = Carry::new(&case.github, case.known(), Carry::monotonic())
+            .looking(SecondLook {
+                enforce_reviews: false,
+                ..SecondLook::default()
+            });
+        let given = verdict(&a, Some(&fork));
+        let step = Carries::step(&mut carry, &pull(URL), &commit_id(&b), &given)
+            .expect("told")
+            .expect("shown");
+        assert_eq!(
+            Vec::from_iter(&step.changed),
+            [GATE_PY, "one", "two"],
+            "touched before"
+        );
+        assert_eq!(
+            Vec::from_iter(&step.new),
+            ["edited", "moved", "removed", "three", "to"],
+            "touched for the first time"
+        );
+    }
+
+    /// A step of a changed `gate.py`, a new `new.toml`, which all read, and a new `new.sol`, by who judged it before.
+    /// Breaks: leave a file of others among the new ones or find `all_read` in it, call a position that no entry of the
+    /// file names, or let `only_read_by` win over `always_read_by`.
+    #[test]
+    fn a_step_sets_the_files_of_others_apart() {
+        let mut case = Case::new("a_step_sets_the_files_of_others_apart");
+        let a = case.change(GATE_PY, 9, OWN, "the PR's line");
+        case.write("new.toml", &lines(&["more"]));
+        case.write("new.sol", &lines(&["contract"]));
+        case.change(GATE_PY, 4, "x = 1", "one more line and two files");
+        let b = case.path().head();
+        let fork = case.fork.clone();
+        case.based(&b, &fork);
+        let globs = |glob: &str| Globs::new(vec![glob.to_owned()]).expect("a glob");
+        let by = |glob: &str, roles: &[&str]| ReadBy {
+            files: globs(glob),
+            roles: roles.iter().map(|role| (*role).to_owned()).collect(),
+        };
+        let second_look = SecondLook {
+            enforce_reviews: false,
+            all_read: globs("*.toml"),
+            only_read_by: vec![
+                by("new.*", &["developer"]),
+                by("*.toml", &["architect"]),
+                by("build/**", &[]),
+            ],
+            always_read_by: vec![AlwaysReadBy {
+                files: globs("*.sol"),
+                paths: Vec::new(),
+                roles: vec!["security-auditor".to_owned()],
+            }],
+        };
+        let mut carry = Carry::new(&case.github, case.known(), Carry::monotonic())
+            .looking(second_look);
+        let names = |names: &[&str]| {
+            names
+                .iter()
+                .map(|name| (*name).to_owned())
+                .collect::<BTreeSet<_>>()
+        };
+        for (role, new, all_read, others) in [
+            (
+                "developer",
+                &["new.sol", "new.toml"][..],
+                Some("new.toml"),
+                &[GATE_PY][..],
+            ),
+            (
+                "architect",
+                &["new.toml"],
+                Some("new.toml"),
+                &[GATE_PY, "new.sol"],
+            ),
+            (
+                "security-auditor",
+                &["new.sol"],
+                Some("new.sol"),
+                &[GATE_PY, "new.toml"],
+            ),
+            ("team-lead", &[], None, &[GATE_PY, "new.sol", "new.toml"]),
+        ] {
+            let given = Verdict {
+                role: role.into(),
+                ..verdict(&a, Some(&case.fork))
+            };
+            let step = Carries::step(&mut carry, &pull(URL), &commit_id(&b), &given);
+            assert_eq!(
+                step.expect("told"),
+                Some(Step {
+                    changed: names(&[]),
+                    new: names(new),
+                    all_read: all_read.map(str::to_owned),
+                    others: names(others),
+                }),
+                "{role}"
+            );
+        }
+    }
+
+    /// The PR touched `bin/co` and `src/till/a`, which the path rules of its repository and of another one name, and
+    /// `notes` before the verdict, and changes each again. Breaks: call the auditor by its files alone, for a file that no rule
+    /// names, or by a rule of another repository or importance; or call another position.
+    #[test]
+    fn who_is_called_first_for_a_kind_of_file_is_called_again() {
+        let build = TempDir::new().expect("a folder");
+        let second_look = "enforce_reviews = false\n[[always_read_by]]\nimportance = [\"gate\"]\n\
+                           roles = [\"security-auditor\"]\n";
+        let routing = "[triage]\nquestion = []\n[review]\nalways = []\n\
+                       importance = { gate = [], design = [] }\n\
+                       [[review.path]]\nrepo = \"ada/company\"\nglobs = [\"bin/**\"]\nimportance = \"gate\"\n\
+                       [[review.path]]\nrepo = \"ada/company\"\nglobs = [\"docs/**\"]\nimportance = \"design\"\n\
+                       [[review.path]]\nrepo = \"acme/site\"\nglobs = [\"src/**\"]\nimportance = \"gate\"\n\
+                       [escalation]\nrounds = 3\nnext = {}\ntopic = {}\n";
+        let roles = Build::compiled().text(Build::ROLES).expect("the roles");
+        for (name, text) in [
+            (Build::ROLES, roles.as_str()),
+            ("routing.toml", routing),
+            (SecondLook::FILE, second_look),
+        ] {
+            fs::write(build.path().join(name), text).expect("written");
+        }
+        let second_look = SecondLook::of(&Build::at(build.path())).expect("read");
+
+        let mut case =
+            Case::new("who_is_called_first_for_a_kind_of_file_is_called_again");
+        let files = ["bin/co", "docs/a", "src/till/a", "notes"];
+        for file in files {
+            case.write(file, &ten());
+        }
+        let a = case.path().commit_all("four files");
+        let fork = case.fork.clone();
+        for (file, called) in files.into_iter().zip([true, false, false, false]) {
+            case.on("feature");
+            case.git(&["checkout", "-q", "--detach", &a]);
+            let b = case.change(file, 4, "x = 1", file);
+            case.based(&b, &fork);
+            for role in ["security-auditor", "developer"] {
+                let given = Verdict {
+                    role: role.into(),
+                    ..verdict(&a, Some(&fork))
+                };
+                let mut carry =
+                    Carry::new(&case.github, case.known(), Carry::monotonic())
+                        .looking(second_look.clone());
+                let step = Carries::step(&mut carry, &pull(URL), &commit_id(&b), &given)
+                    .expect("told")
+                    .expect("shown");
+                assert_eq!(Vec::from_iter(step.files()), [file]);
+                let called = called && role == "security-auditor";
+                assert_eq!(step.all_read.is_some(), called, "{role} for {file}");
+            }
+        }
     }
 
     /// Both add lines at one place. Those of the PR stand before main's or after them, never among them or around
@@ -1787,6 +1952,34 @@ mod announced {
         );
         kept.at(FRESH + STANDS);
         assert_eq!(kept.based_on("f"), (true, 3));
+    }
+
+    /// Breaks: ask for each repository's own event though the App tells of its account; take an event of the App for one
+    /// about an account that it is not on; or forget with the events which accounts it is on.
+    #[test]
+    fn an_event_of_the_app_tells_of_each_repository_of_its_accounts() {
+        let owner = repo(REPO).owner().to_uppercase();
+        let elsewhere = "elsewhere".to_owned();
+        for (accounts, reads) in [
+            (vec![owner, elsewhere.clone()], [1, 1, 2, 2]),
+            (vec![elsewhere], [1, 2, 3, 4]),
+        ] {
+            let cache = TempDir::new().expect("a folder");
+            let mut kept = Kept::of(one_pr(), &cache);
+            kept.carry = kept.carry.told_by(Hooks::of(&accounts));
+            let hears = || kept.carry.hear(&repo("elsewhere/shop"), News::Other);
+            let read = |minute| {
+                kept.at(minute * FRESH);
+                kept.based_on("f").1
+            };
+            hears();
+            let mut asked = vec![read(0), read(1)];
+            kept.carry.missed();
+            asked.push(read(2));
+            hears();
+            asked.push(read(3));
+            assert_eq!(asked, reads, "{accounts:?}");
+        }
     }
 
     /// Break: let `Announced::moved` or `Announced::contradicts` be false.

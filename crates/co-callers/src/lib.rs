@@ -11,12 +11,16 @@
     clippy::unwrap_used
 )]
 
+mod alone;
 mod arguments;
 mod build;
 mod cases;
 mod change;
+mod checkout;
 mod commands;
 mod compiled;
+mod contracts;
+mod copy;
 mod doors;
 mod facts;
 mod fence;
@@ -24,27 +28,44 @@ mod fenced;
 mod graph;
 mod index;
 mod known;
+mod libraries;
 mod lines;
+mod links;
 mod lints;
+mod loaded;
+mod making;
+mod manifests;
+mod missing;
 mod names;
+mod needs;
+mod opened;
+mod own_tests;
 mod page;
+mod parts;
+mod picks;
+mod ran;
 mod reaches;
+mod reader;
+mod remarks;
 mod rules;
 mod scip;
 mod script;
+mod sent;
 mod shelf;
+mod submodules;
+mod suites;
 mod symbol;
 mod testcode;
+mod tests;
 mod texts;
 mod toolchain;
 mod traces;
+mod typescript;
 mod uses;
 mod walk;
 mod workspaces;
 
-/// The branch that origin calls its main one, as the clone was told.
-pub const ORIGIN_HEAD: &str = "refs/remotes/origin/HEAD";
-
+pub use alone::Alone;
 pub use build::BuildError;
 pub use co_facts::Find;
 pub use compiled::{
@@ -53,14 +74,48 @@ pub use compiled::{
     Compiled,
     Whose,
 };
+pub use contracts::Switched;
 pub use fence::{
     Bounds,
     FenceError,
+    LeftIn,
     STOP,
 };
 pub use fenced::FencedError;
-pub use index::Index;
+pub use index::{
+    Cut,
+    Index,
+    MAKER,
+};
+pub use lints::{
+    IN_LOOP,
+    NOT_KNOWN,
+    SHOWN,
+    STORED,
+    UNPROVABLE,
+};
+pub use making::{
+    MakeError,
+    Making,
+};
+pub use missing::Language;
 pub use names::NameKind;
+pub use opened::{
+    Lent,
+    NoFolder,
+    Opened,
+    Started,
+};
+pub use own_tests::{
+    FoundTests,
+    OwnTests,
+    OwnTestsError,
+};
+pub use ran::{
+    RECORD,
+    RanFunction,
+    Record,
+};
 pub use reaches::{
     Answer,
     Asked,
@@ -78,22 +133,54 @@ pub use reaches::{
     WIDE,
     Way,
 };
+pub use reader::{
+    NoPart,
+    Reader,
+    Readers,
+};
+pub use remarks::Remarks;
 pub use scip::NotScip;
+pub use script::is_script;
+pub use sent::{
+    Sent,
+    SentError,
+};
 pub use shelf::{
     Brought,
-    MainBranch,
+    LastRecord,
+    Look,
+    NO_BASE,
     NoIndex,
     Note,
     Reading,
+    Recorded,
     Shelf,
     ShelfError,
+    TRIES,
     TraceShelf,
+    Unseen,
     Why,
+};
+pub use suites::{
+    Laid,
+    Outside,
+    Program,
+    Results,
+    Suite,
+    SuiteError,
+    Suites,
+};
+pub use tests::{
+    Affected,
+    NoList,
+    Picked,
+    Test,
 };
 pub use texts::Files;
 pub use toolchain::{
     CLIPPY,
     Compiler,
+    TESTED_CLIPPY,
     hand_over,
 };
 pub use traces::{
@@ -103,6 +190,7 @@ pub use traces::{
     Pick,
     Traces,
 };
+pub use typescript::ScriptPrograms;
 pub use uses::{
     Beside,
     FileNames,
@@ -113,7 +201,4 @@ pub use uses::{
     Used,
     Uses,
 };
-pub use workspaces::{
-    NoWorkspace,
-    Workspaces,
-};
+pub use workspaces::NoWorkspace;

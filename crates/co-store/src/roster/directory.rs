@@ -123,7 +123,7 @@ impl Directory {
         for task in tasks {
             if task.open() {
                 let own = |name: &ChangeName| {
-                    let pr = name.pull_request()?;
+                    let pr = task.shown_by(name)?;
                     Some((pr.clone(), task.self_reviewer(pr)?.to_owned()))
                 };
                 directory.authors.extend(task.prs.keys().filter_map(own));
@@ -349,6 +349,15 @@ impl Directory {
             .is_some_and(|managers| managers.contains(member))
     }
 
+    /// The company's manager: the standing one, else one of an open task.
+    pub fn manager(&self) -> Option<&str> {
+        let holders = self.holders(MANAGER);
+        let standing = holders
+            .iter()
+            .find(|member| self.staff.get(**member).is_some_and(|own| own == MANAGER));
+        standing.or(holders.first()).copied()
+    }
+
     /// The members a message to `role` is for: who has it on the staff or in an open task, but for a standing member
     /// of another role, who gets it only where nobody else does. Every manager is one, of a task too.
     pub fn holders(&self, role: &str) -> Vec<&str> {
@@ -457,5 +466,10 @@ impl Directory {
             .iter()
             .filter(move |(_, members)| members.contains(member))
             .map(|(role, _)| role.as_str())
+    }
+
+    /// Whether closed tasks alone name `member`: it has work no more, and it does not stand on the staff.
+    pub fn is_past(&self, member: &str) -> bool {
+        self.names.contains_key(member) && self.held_by(member).next().is_none()
     }
 }

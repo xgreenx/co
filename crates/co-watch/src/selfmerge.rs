@@ -69,6 +69,7 @@ use crate::{
         OfferNews,
         Subject,
     },
+    turns::TurnServed,
 };
 
 /// The shortest sleep, and how soon a merge whose end nobody knows is read again.
@@ -147,6 +148,8 @@ pub struct SelfMerging<G, J, A> {
     pub acts: Acts,
     /// How often GitHub is asked right after a merge that it does not show yet.
     pub again: AskAgain,
+    /// What has the index of a head built first.
+    pub turns: Arc<TurnServed>,
     /// What the routes heard.
     pub news: OfferNews,
     /// The last judgement of each line.
@@ -410,6 +413,11 @@ impl<G, J, A> SelfMerging<G, J, A> {
             }
             Ok(Standing::Until(until)) => {
                 read.again = until;
+                Vec::new()
+            }
+            Ok(Standing::Unread) => {
+                self.turns.line_waits(line, now);
+                read.again = now + AGAIN;
                 Vec::new()
             }
             Ok(Standing::Untold) => {

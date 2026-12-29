@@ -1,22 +1,27 @@
 //! `co callers`: who calls what a change changes, up to the commands, hooks, duties, routes and files that reach it.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     env,
     fmt::{
         self,
         Write as _,
     },
-    fs::{
-        self,
-        File,
-    },
-    iter,
+    fs,
+    io,
     path::{
         Path,
         PathBuf,
     },
-    process::ExitCode,
+    process::{
+        self,
+        ExitCode,
+    },
+    sync::mpsc,
+    thread,
     time::Duration,
 };
 
@@ -31,36 +36,50 @@ use co_callers::{
     Build as Compiling,
     Caller,
     Changed,
-    CompileError,
     Compiler,
     Found,
     Index,
-    ORIGIN_HEAD,
+    Lent,
+    NoPart,
+    Opened,
     Reaches,
+    Readers,
+    ScriptPrograms,
     Shelf,
     Source,
+    Started,
     Step,
     Trace,
     Way,
     Whose,
-    Why,
 };
 use co_core::{
+    Ancestry,
     Build,
     Command as Run,
     CommandRunner as _,
+    Done,
     Env,
+    Fork,
     GitDir,
     Globs,
-    ORIGIN_MAIN,
+    Home,
+    ORIGIN_HEAD,
     PullRequestRef,
     Refusal,
     Repo,
+    RunError,
     Sha,
     ShortSha as _,
+    SteadyGit,
     System,
+    company::places,
 };
-use co_github::PullRequest;
+use co_github::{
+    AS_GITHUB_DIFFS,
+    LineCounts,
+    PullRequest,
+};
 use co_messages::queue::QueueCheck;
 use co_review::{
     answers::Callers,
@@ -72,24 +91,32 @@ use crate::{
     Command,
     Company,
     Context,
-    NO,
-    NOT_NOW,
-    cmd::daemon::compiler::Carried,
+    cmd::daemon::compiler::{
+        BEFORE,
+        Carried,
+        beside::Came,
+    },
 };
 
+mod followed;
+mod lints;
+mod tests;
 mod traces;
 mod uses;
 
-use traces::TracesArgs;
+use followed::{
+    Answered,
+    Change,
+    Needs,
+};
+use lints::LintsArgs;
+use tests::TestsArgs;
+pub(crate) use traces::TracesArgs;
 use uses::{
     Neighbours,
     UsesArgs,
 };
 
-/// The file in the folder of a build that is held while it goes on.
-pub(crate) const LOCK: &str = "lock";
-/// Why a commit has no index that nobody tried to build.
-const NOT_YET: &str = "it is not built: the head of an open request of ours is, within minutes of its push, a draft's too";
 /// How long git may take to name a commit.
 const GIT: Duration = Duration::from_secs(10);
 
@@ -103,21 +130,27 @@ pub enum CallersArgs {
     /// Print each name that a change takes away or alters and that scripts, workflows or texts use, here and in the project's
     /// other repositories: a command, an option, a field or a word that is read.
     Uses(UsesArgs),
+    /// Print what the lints find in what a change adds, by its text and by its compiler.
+    Lints(LintsArgs),
+    /// Print the tests that a change can affect, how many of how many first, and why where that is all of them. What a test
+    /// has another machine or a container run is not known.
+    Tests(TestsArgs),
     /// Keep the index of a commit, made from what an indexer such as rust-analyzer wrote of it, for this session alone: it
     /// answers where the daemon has none.
     Keep(KeepArgs),
-    /// Compile a commit of the repository in this folder and write the index of who calls whom: the daemon starts it.
+    /// Read the code of a commit of the repository in this folder, by its compiler where it has one, and write the index of
+    /// who calls whom: the daemon starts it.
     #[command(hide = true)]
     Make(MakeArgs),
 }
 
-/// `co callers of [<head>] [--since <base>] [--most <n>]`
+/// `co callers of [<head or link>] [--since <base>] [--most <n>]`
 #[derive(Debug, Args)]
 pub struct OfArgs {
-    /// The change's last commit.
+    /// The change's last commit, or the link of a pull request, which is read in any folder.
     #[arg(default_value = "HEAD")]
-    head: String,
-    /// The commit it starts from, in place of where it left origin's main.
+    of: Change,
+    /// The commit it starts from, in place of where it left origin's main, or the base of the request.
     #[arg(long)]
     since: Option<String>,
     /// Tell each changed name with all its callers, in place of each entry point with its traces.
@@ -143,18 +176,30 @@ pub struct KeepArgs {
     commit: Sha,
 }
 
-/// `co callers make <folder> <commit> <index>`
+/// `co callers make <folder> <commit> <came>`
 #[derive(Debug, Args)]
 pub struct MakeArgs {
     /// The folder that keeps the build for the next commit, and holds nothing else.
     folder: PathBuf,
     /// The commit.
     commit: Sha,
-    /// The file the index goes into.
-    index: PathBuf,
+    /// The file that tells at the end what came of it, with the index beside it. No build may write there.
+    came: PathBuf,
     /// Other people wrote the commit: nothing that its build says is told in their words, and their names are cut.
     #[arg(long)]
     others: bool,
+    /// A folder whose programs it starts, by its path without links, and its place in the home folder on a second line.
+    #[arg(long)]
+    starts: Vec<Started>,
+    /// A folder that it reads, by its path without links, after the variable that names it and a `=`.
+    #[arg(long)]
+    reads: Vec<Lent>,
+    /// The folder of the compiler that reads the code, by its path without links; without it rustup says where that lies.
+    #[arg(long)]
+    toolchain: Option<PathBuf>,
+    /// How long it may take, in seconds.
+    #[arg(long, default_value_t = 90 * 60)]
+    longest: u64,
 }
 
 /// Follows the change of a pull request in the clone that the caller stands in, by the daemon's indexes alone: what a
@@ -178,12 +223,19 @@ impl InClone {
 
     /// The clone that holds `folder`; none where it is in no clone of a repository.
     pub fn at(company: &Company<'_>, folder: &Path) -> Option<InClone> {
-        let here = Here::of(folder).ok()?;
+        let here = Here::of(folder, &company.records_home().ok()?).ok()?;
+        InClone::of(company, &here.repo, &here.clone)
+    }
+
+    /// `folder`, which holds commits of `repo`; none without the daemon's folder.
+    pub fn of(company: &Company<'_>, repo: &Repo, folder: &Path) -> Option<InClone> {
         let state = company.state_dir().ok()?;
-        let shelf = Shelf::of(&state, &here.repo);
         Some(InClone {
-            here,
-            shelf,
+            shelf: Shelf::of(&state, repo),
+            here: Here {
+                clone: folder.to_owned(),
+                repo: repo.clone(),
+            },
             state,
             build: company.build().clone(),
             base: None,
@@ -205,9 +257,7 @@ impl InClone {
     /// Where the change that ends at `head` starts.
     fn start(&self, head: &Sha) -> Result<Sha, Refusal> {
         match &self.base {
-            Some(base) => self
-                .here
-                .commit(&["merge-base", base.as_str(), head.as_str()]),
+            Some(base) => self.here.shared(base, head),
             None => self.here.base(head),
         }
     }
@@ -243,7 +293,7 @@ impl Callers for InClone {
             let neighbours =
                 Neighbours::of(self.state.clone(), &self.build, &self.here.repo)?;
             let shelf = self.shelf.clone().telling(pr.number, head)?;
-            neighbours.uses(&shelf, &self.here.clone, (&base, head), past)
+            neighbours.uses((&shelf, None), &self.here.clone, (&base, head), past)
         });
         used.inspect_err(|error| tracing::warn!(%pr, %error, "co callers: who uses its names is not looked for"))
             .ok()
@@ -252,35 +302,31 @@ impl Callers for InClone {
 
 /// The clone that the caller stands in.
 #[derive(Debug)]
-struct Here {
-    clone: PathBuf,
-    repo: Repo,
+pub(crate) struct Here {
+    pub(crate) clone: PathBuf,
+    pub(crate) repo: Repo,
 }
 
 impl Here {
-    fn now() -> Result<Here, Refusal> {
-        Here::of(
-            &env::current_dir()
-                .map_err(|error| Refusal::new(format!("co callers: {error}")))?,
-        )
+    fn now(company: &Company<'_>) -> Result<Here, Refusal> {
+        let folder = env::current_dir()
+            .map_err(|error| Refusal::new(format!("co callers: {error}")))?;
+        Here::of(&folder, &company.records_home()?)
     }
 
-    fn of(folder: &Path) -> Result<Here, Refusal> {
-        let git = GitDir::of(folder)
-            .ok_or_else(|| Refusal::new("co callers: run it in a clone"))?;
-        let repo = git.origin().ok_or_else(|| {
-            Refusal::new("co callers: this clone's origin is no repository of GitHub")
+    fn of(folder: &Path, home: &Home) -> Result<Here, Refusal> {
+        let git = GitDir::of(folder).ok_or_else(|| {
+            Refusal::new(format!(
+                "co callers: {} is in no clone of a repository: run it in one, or name a pull request by its link, which is \
+                 read in any folder: `co callers of https://github.com/<owner>/<repository>/pull/<number>`",
+                folder.display()
+            ))
         })?;
+        let repo = git.repository(places(), home);
         Ok(Here {
             clone: git.checkout().to_owned(),
-            repo,
+            repo: repo.unwrap_or_else(|| git.own_name()),
         })
-    }
-
-    /// The daemon's indexes, then those that this session made; without a session the daemon's alone.
-    fn shelves(&self, ctx: &Context<'_>) -> Result<Vec<Shelf>, Refusal> {
-        let daemon = Shelf::of(&ctx.company.state_dir()?, &self.repo);
-        Ok(iter::once(daemon).chain(self.own(ctx).ok()).collect())
     }
 
     /// The indexes that this session made.
@@ -289,89 +335,231 @@ impl Here {
         Ok(Shelf::of(&ctx.company.members_dir()?.join(session), &self.repo).by_hand())
     }
 
-    /// Where the change that ends at `head` left origin's main branch: the one that the clone was told of, else `main`.
-    fn base(&self, head: &Sha) -> Result<Sha, Refusal> {
-        let told = self.commit(&["rev-parse", "--verify", "--quiet", ORIGIN_HEAD]);
-        let main =
-            told.or_else(|_| self.commit(&["rev-parse", "--verify", ORIGIN_MAIN]))?;
-        self.commit(&["merge-base", main.as_str(), head.as_str()])
+    /// Where the change that ends at `head` left origin's default branch, as the clone was told of it.
+    pub(crate) fn base(&self, head: &Sha) -> Result<Sha, Refusal> {
+        let told = self.commit(&["rev-parse", "--verify", "--quiet", ORIGIN_HEAD])?;
+        let main = told.ok_or_else(|| {
+            Refusal::new(format!(
+                "co callers: {} does not know origin's default branch, where the change would start: name the commit it starts \
+                 from with `--since <commit>`. Where it has an origin, `git remote set-head origin -a` asks for the branch's \
+                 name and `git fetch origin` brings it",
+                self.clone.display()
+            ))
+        })?;
+        self.shared(&main, head)
     }
 
-    /// The first and the last commit of the change that ends at `head`: from `since`, else from where it left origin's
-    /// main.
-    fn ends(&self, head: &str, since: Option<&str>) -> Result<(Sha, Sha), Refusal> {
-        let named = |name: &str| {
-            let commit = format!("{name}^{{commit}}");
-            self.commit(&["rev-parse", "--verify", "--end-of-options", &commit])
-        };
-        let head = named(head)?;
-        let base = match since {
-            Some(since) => named(since)?,
-            None => self.base(&head)?,
-        };
-        Ok((base, head))
+    /// Each commit of `head` that `base` lacks.
+    pub(crate) fn since(&self, base: &Sha, head: &Sha) -> Result<BTreeSet<Sha>, Refusal> {
+        let range = format!("{base}..{head}");
+        let listed = self.ran(&["rev-list", &range]).and_then(Done::checked);
+        let listed = listed.map_err(Refusal::of)?.stdout;
+        let listed = String::from_utf8_lossy(&listed);
+        listed
+            .lines()
+            .map(|commit| commit.parse().map_err(Refusal::of))
+            .collect()
     }
 
-    /// Why nobody can say who calls what changed at `head`: the daemon's reason, where it knows one.
-    fn no_index(&self, head: &Sha, ctx: &Context<'_>) -> Result<Refusal, Refusal> {
-        let daemon = Shelf::of(&ctx.company.state_dir()?, &self.repo);
-        let why = match daemon.why(head)? {
-            Some(Why::NoCode) => {
-                return Ok(Refusal::new(format!("co callers: {}", Why::NoCode)));
-            }
-            Some(why) => why.to_string(),
-            None => NOT_YET.to_owned(),
+    /// The last commit that `main` and `head` share.
+    fn shared(&self, main: &Sha, head: &Sha) -> Result<Sha, Refusal> {
+        match self.fork(main.as_str(), head.as_str())? {
+            Fork::At(base) => base.parse().map_err(Refusal::of),
+            Fork::Apart | Fork::NotHere => Err(Refusal::new(format!(
+                "co callers: {} finds no commit that {} and {} share: name the one that the change starts from with \
+                     `--since <commit>`",
+                self.clone.display(),
+                main.short_sha(),
+                head.short_sha()
+            ))),
+        }
+    }
+
+    /// The commit before the one that `pull` merged as, `landed`. Refused where that one is no merge and changes fewer files
+    /// than the request, or other lines: its other commits may stand on the branch below it, or what it lacks came there
+    /// another way.
+    fn before_merge(&self, pull: &PullRequest, landed: &Sha) -> Result<Sha, Refusal> {
+        let before = self.named(&format!("{landed}^"))?;
+        let second = format!("{landed}^2");
+        if self
+            .commit(&["rev-parse", "--verify", "--quiet", &second])?
+            .is_some()
+        {
+            return Ok(before);
+        }
+        let list = ["--no-replace-objects", "diff-tree", "-r", "--numstat"];
+        let ends = [before.as_str(), landed.as_str()];
+        let list = [&list[..], &AS_GITHUB_DIFFS, &ends].concat();
+        let changed = self.ran(&list)?.checked()?.stdout;
+        let changed = String::from_utf8_lossy(&changed);
+        // A line a file: how many lines it adds, how many it removes and its name, with `-` for each number of a binary file.
+        let sum = |column: usize| -> u64 {
+            let numbers = changed
+                .lines()
+                .filter_map(|line| line.split('\t').nth(column));
+            numbers
+                .filter_map(|number| number.parse::<u64>().ok())
+                .sum()
         };
-        Ok(Refusal::new(format!(
-            "co callers: no call paths at {}: {why}",
-            head.short_sha()
+        let (added, removed) = (sum(0), sum(1));
+        let files = changed.lines().count();
+        let lines = LineCounts { added, removed };
+        let is_short = u64::try_from(files).is_ok_and(|files| files < pull.changed_count);
+        if !is_short && pull.lines.is_none_or(|whole| whole == lines) {
+            return Ok(before);
+        }
+        let of = pull.lines.map(|whole| format!(" ({lines} of its {whole})"));
+        Err(Refusal::new(format!(
+            "co callers: {} merged as {}, which changes {files} of its {} files{}; its other commits may stand below that \
+             one. `--since {before}` reads that commit alone, and `--since` with the one before its first reads them all",
+            pull.reference,
+            landed.short_sha(),
+            pull.changed_count,
+            of.unwrap_or_default(),
         )))
     }
 
-    /// The commit that git answers `args` with.
-    fn commit(&self, args: &[&str]) -> Result<Sha, Refusal> {
-        let done = System::default()
-            .run(&Run::git(args, GIT).cwd(&self.clone))?
-            .checked()?;
+    /// The commit that `name` stands for here.
+    fn named(&self, name: &str) -> Result<Sha, Refusal> {
+        let commit = format!("{name}^{{commit}}");
+        self.commit(&[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            "--end-of-options",
+            &commit,
+        ])?
+        .ok_or_else(|| {
+            let request = match self.repo.is_on_github() {
+                true => format!(
+                    ", and a pull request is read by its link: `co callers of https://github.com/{}/pull/<number>`",
+                    self.repo
+                ),
+                false => String::new(),
+            };
+            Refusal::new(format!(
+                "co callers: {} has no commit `{name}`: `git fetch origin` brings what was pushed to a branch{request}",
+                self.clone.display()
+            ))
+        })
+    }
+
+    /// The commit that git answers `args` with; none where it finds none.
+    pub(crate) fn commit(&self, args: &[&str]) -> Result<Option<Sha>, Refusal> {
+        let done = self.ran(args)?;
+        if !done.succeeded() {
+            tracing::debug!(
+                stderr = %String::from_utf8_lossy(&done.stderr),
+                "co callers: git finds no commit"
+            );
+            return Ok(None);
+        }
         String::from_utf8_lossy(&done.stdout)
             .trim()
             .parse()
+            .map(Some)
             .map_err(|error| {
                 Refusal::new(format!("co callers: git {}: {error}", args.join(" ")))
             })
     }
 }
 
+impl Ancestry for Here {
+    fn ran(&self, args: &[&str]) -> Result<Done, RunError> {
+        SteadyGit::default().run(&Run::git(args, GIT).cwd(&self.clone))
+    }
+}
+
 impl OfArgs {
     fn text(&self, ctx: &Context<'_>) -> Result<String, Refusal> {
-        let here = Here::now()?;
-        let (base, head) = here.ends(&self.head, self.since.as_deref())?;
-        let asked = Asked {
-            clone: &here.clone,
-            base,
-            head,
-        };
-        for shelf in here.shelves(ctx)? {
-            let Answer::Reaches(reaches) = shelf.reaches(&asked, &System::default())?
-            else {
-                continue;
-            };
-            return Ok(Told {
-                reaches: &reaches,
-                names: self.names || !self.name.is_empty(),
-                only: &self.name,
-                stricter: &self.stricter,
-                most: self.most,
+        let followed = self.of.followed(self.since.as_deref(), ctx)?;
+        let reaches = followed.told(Needs::Calls, ctx, |shelf| {
+            Ok(
+                match shelf.reaches(&followed.asked(), &System::default())? {
+                    Answer::Reaches(reaches) => Some(reaches),
+                    Answer::NoIndex { .. } => None,
+                },
+            )
+        })?;
+        let reaches = match reaches {
+            Answered::Now(reaches) => reaches,
+            Answered::Waits(waits) => {
+                let again = format!("co callers of {}", self.of);
+                return Err(followed.no_index(&waits, &again)?);
             }
-            .to_string());
+        };
+        Named {
+            names: self
+                .name
+                .iter()
+                .chain(&self.stricter)
+                .map(String::as_str)
+                .collect(),
+            of: &self.of,
+            since: self.since.as_deref(),
         }
-        Err(here.no_index(&asked.head, ctx)?)
+        .among(&followed.head, || {
+            reaches.changed.iter().map(|changed| changed.name.as_str())
+        })?;
+        Ok(Told {
+            reaches: &reaches,
+            names: self.names || !self.name.is_empty(),
+            only: &self.name,
+            stricter: &self.stricter,
+            most: self.most,
+        }
+        .to_string())
+    }
+}
+
+/// The names that a reader asks about, one by one, of the change `of` from `since` on.
+struct Named<'a> {
+    names: Vec<&'a str>,
+    of: &'a Change,
+    since: Option<&'a str>,
+}
+
+impl Named<'_> {
+    /// Refused with each name that is none of those that the change to `head` has `changed`, and the ones that end with it.
+    fn among<'c, C: Iterator<Item = &'c str>>(
+        &self,
+        head: &Sha,
+        changed: impl Fn() -> C,
+    ) -> Result<(), Refusal> {
+        let missing = self
+            .names
+            .iter()
+            .filter(|name| !changed().any(|one| one == **name));
+        let why = missing.map(|name| {
+            let like: BTreeSet<&str> =
+                changed().filter(|one| one.ends_with(name)).collect();
+            let like: Vec<String> = like.iter().map(|one| format!("`{one}`")).collect();
+            let head = head.short_sha();
+            match &like[..] {
+                [] => format!("the change to {head} touches no `{name}`"),
+                like => format!(
+                    "the change to {head} touches no `{name}`, but {}: give the name in full",
+                    like.join(", ")
+                ),
+            }
+        });
+        let why: Vec<String> = why.collect();
+        if why.is_empty() {
+            return Ok(());
+        }
+        let since = self.since.map(|since| format!(" --since {since}"));
+        Err(Refusal::new(format!(
+            "co callers: {}. `co callers of {}{} --names` prints each name that it touches",
+            why.join("; "),
+            self.of,
+            since.unwrap_or_default()
+        )))
     }
 }
 
 impl KeepArgs {
     fn keep(&self, ctx: &Context<'_>) -> Result<String, Refusal> {
-        let here = Here::now()?;
+        let here = Here::now(&ctx.company)?;
         let scip = fs::read(&self.scip).map_err(|error| {
             Refusal::new(format!("co callers: {}: {error}", self.scip.display()))
         })?;
@@ -388,18 +576,27 @@ impl KeepArgs {
 }
 
 impl MakeArgs {
-    /// Ends with [`NO`] where the commit itself gives no index, and prints why. Other people's code gives none whatever ends
-    /// its build, but for a network that this machine has not either: with that it ends with [`NOT_NOW`].
+    /// Writes what came of it: the index, or why there is none, which may pass where this machine lacks the network or the
+    /// program that would read the code. A build that was stopped writes nothing.
     fn make(&self, ctx: &mut Context<'_>) -> Result<ExitCode, Refusal> {
+        self.made(ctx).inspect_err(|why| {
+            let came = Came::Failed(why.to_string());
+            if let Err(error) = came.write(&self.came, None) {
+                tracing::warn!(%error, "why a build failed is not written");
+            }
+        })
+    }
+
+    fn made(&self, ctx: &mut Context<'_>) -> Result<ExitCode, Refusal> {
         let refused = |path: &Path| {
             let path = path.display().to_string();
             move |error| Refusal::new(format!("co callers: {path}: {error}"))
         };
-        // One that a daemon started before its end may still compile here.
-        let lock = self.folder.join(LOCK);
-        let held = File::create(&lock).and_then(|file| file.lock().map(|()| file));
-        let held = held.map_err(refused(&lock))?;
-        let program = env::current_exe().map_err(refused(Path::new("this program")))?;
+        self.ends_in_time().map_err(refused(&self.folder))?;
+        let program = match env::var_os(BEFORE) {
+            Some(before) => before.into(),
+            None => env::current_exe().map_err(refused(Path::new("this program")))?,
+        };
         let laid = tempfile::tempdir().map_err(refused(&env::temp_dir()))?;
         let beside = laid.path().canonicalize().map_err(refused(laid.path()))?;
         let clippy = Carried::OURS.serves(&Env::current(), &program, &beside)?;
@@ -409,30 +606,55 @@ impl MakeArgs {
             program: &program,
             clippy: &clippy,
             compiler: Compiler::SERVES,
+            toolchain: self.toolchain.as_deref(),
+            typescript: &ScriptPrograms::place(ctx.company.home()?.path()),
             whose: match self.others {
                 true => Whose::Others(Bounds::default()),
                 false => Whose::Fenced(Bounds::default()),
             },
+            opened: Opened {
+                starts: &self.starts,
+                reads: &self.reads,
+            },
         };
-        let index = match build.index(&self.commit, &System::default()) {
+        let home = Home::of_user().map_err(refused(Path::new("the home folder")))?;
+        let readers = Readers::of(build, home.path());
+        let index = match readers.index(&self.commit, &System::default()) {
             Ok(index) => index,
-            Err(error) if self.others || error.lies_in_commit() => {
-                writeln!(ctx.out, "{}", error.sentence())
-                    .map_err(|error| Refusal::new(format!("co callers: {error}")))?;
-                let code = match error {
-                    CompileError::NoNetwork => NOT_NOW,
-                    _ => NO,
+            Err(why) => {
+                let came = match why {
+                    NoPart::InCommit(why) => Came::Never(why),
+                    NoPart::NotInstalled { why, .. } | NoPart::NoNetwork(why) => {
+                        Came::NotNow(why)
+                    }
+                    why @ NoPart::ForNow(_) => return Err(why.into()),
                 };
-                return Ok(ExitCode::from(code));
+                came.write(&self.came, None).map_err(refused(&self.came))?;
+                return Ok(ExitCode::SUCCESS);
             }
-            Err(error) => return Err(Refusal::new(error.sentence())),
         };
         let index = index
             .written()
             .map_err(|error| Refusal::new(format!("co callers: the index: {error}")))?;
-        fs::write(&self.index, index).map_err(refused(&self.index))?;
-        drop((held, laid));
+        let came = Came::Index.write(&self.came, Some(&index));
+        came.map_err(refused(&self.came))?;
+        drop(laid);
         Ok(ExitCode::SUCCESS)
+    }
+
+    /// Has this program end once it took too long, whoever waits for it. What it left running in the sandbox is ended before
+    /// the next build there.
+    fn ends_in_time(&self) -> io::Result<()> {
+        let longest = Duration::from_secs(self.longest);
+        let wait = move || {
+            let (never, ended) = mpsc::channel::<()>();
+            ended.recv_timeout(longest).ok();
+            drop(never);
+            tracing::error!(?longest, "the build of an index took too long");
+            process::exit(1);
+        };
+        let named = thread::Builder::new().name("co build's end".to_owned());
+        named.spawn(wait).map(drop)
     }
 }
 
@@ -452,6 +674,8 @@ impl Command for CallersArgs {
                 return traces.tell(ctx).map(|()| ExitCode::SUCCESS)
             }
             CallersArgs::Uses(uses) => uses.text(ctx)?,
+            CallersArgs::Lints(lints) => lints.text(ctx)?,
+            CallersArgs::Tests(tests) => tests.text(ctx)?,
             CallersArgs::Keep(keep) => keep.keep(ctx)?,
             CallersArgs::Make(make) => return make.make(ctx),
         };

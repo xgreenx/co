@@ -182,11 +182,14 @@ impl Message {
             answer: false,
             reply: None,
             asks_back: false,
+            acts: Vec::new(),
             files: Vec::new(),
             moved_from: None,
             follows: None,
             offer: false,
             wake: None,
+            about: None,
+            teller: None,
         }
     }
 }

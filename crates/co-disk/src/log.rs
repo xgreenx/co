@@ -43,6 +43,12 @@ pub(crate) enum Record {
         at: At,
         /// The disk's free bytes then.
         free: u64,
+        /// Whether no press asked for it; an older line is of a press.
+        #[serde(default)]
+        by_itself: bool,
+        /// Missing folders named in keep when the run began.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        lost: Vec<PathBuf>,
     },
     /// What is about to be moved aside.
     Takes(Take),
@@ -105,6 +111,12 @@ pub(crate) struct Take {
 pub struct Ran {
     /// When it began.
     pub began: At,
+    /// Whether no press asked for it. The page does not say so.
+    #[serde(skip)]
+    pub by_itself: bool,
+    /// Missing folders named in keep when the run began.
+    #[serde(skip)]
+    pub lost: Vec<PathBuf>,
     /// When it ended; none while it goes on, or for one that died.
     pub ended: Option<At>,
     /// The disk's free bytes before.
@@ -195,14 +207,32 @@ impl RunLog {
         Ok(takes.into_values().collect())
     }
 
+    /// Whether an earlier run moved something aside that is not deleted yet.
+    pub fn is_unfinished(&self) -> io::Result<bool> {
+        Ok(!self.unfinished()?.is_empty())
+    }
+
     /// The last run; none before the first.
     pub fn last(&self) -> io::Result<Option<Ran>> {
-        let mut last: Option<Ran> = None;
+        Ok(self.runs()?.pop())
+    }
+
+    /// The runs, the oldest first.
+    pub fn runs(&self) -> io::Result<Vec<Ran>> {
+        let mut runs: Vec<Ran> = Vec::new();
         let mut takes = BTreeMap::new();
         for record in self.records()? {
-            if let Record::Began { at, free } = record {
-                last = Some(Ran {
+            if let Record::Began {
+                at,
+                free,
+                by_itself,
+                lost,
+            } = record
+            {
+                runs.push(Ran {
                     began: at,
+                    by_itself,
+                    lost,
                     ended: None,
                     free_before: free,
                     free_after: None,
@@ -212,7 +242,9 @@ impl RunLog {
                 });
                 continue;
             }
-            let Some(ran) = &mut last else { continue };
+            let Some(ran) = runs.last_mut() else {
+                continue;
+            };
             match record {
                 Record::Began { .. } | Record::Removes { .. } => {}
                 Record::Removed { bytes, .. } => ran.count(KindName::Images, bytes),
@@ -231,7 +263,7 @@ impl RunLog {
                 }
             }
         }
-        Ok(last)
+        Ok(runs)
     }
 }
 

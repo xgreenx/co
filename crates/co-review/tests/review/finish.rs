@@ -16,6 +16,7 @@ use co_core::{
     Decision,
     Finished,
     MetSaid,
+    NamesChange as _,
     PartEnd,
     PrLinked,
     PrRow,
@@ -31,11 +32,15 @@ use co_fixtures::{
         FakeGitHub,
     },
     pr,
-    tasks::pull,
+    tasks::{
+        numbered,
+        pull,
+    },
 };
 use co_ledger::{
     Signature,
     gripes::{
+        Counts,
         End,
         Gripe,
         Gripes,
@@ -65,6 +70,7 @@ use co_review::{
         RunsOf,
         TellsRuns,
     },
+    pr_row::JoinInto,
 };
 use co_store::{
     order::Subtask,
@@ -189,7 +195,7 @@ impl OtherRows for Closed {
 fn a_merged_request_of_the_owner_ends_the_row_and_the_log_says_so() -> Outcome {
     let desk = desk(&[
         "| A. one | free (developer) | | open |",
-        "| B. two | dev-two | A | waiting |",
+        "| B. two | dev-two | A | open |",
     ])?;
     desk.co("dev-row").take(desk.id(), "A")?;
     desk.settled("dev-row", ONE, PrState::Merged)?;
@@ -201,10 +207,7 @@ fn a_merged_request_of_the_owner_ends_the_row_and_the_log_says_so() -> Outcome {
         plan.contains("| A. one | dev-row (took; was free (developer)) | | done |"),
         "{plan}"
     );
-    assert!(
-        plan.contains("| B. two | dev-two | A | waiting |"),
-        "{plan}"
-    );
+    assert!(plan.contains("| B. two | dev-two | A | open |"), "{plan}");
     let finished = Finished {
         row: "A".into(),
         results: vec![ONE.into()],
@@ -215,20 +218,39 @@ fn a_merged_request_of_the_owner_ends_the_row_and_the_log_says_so() -> Outcome {
             row: None,
         }],
         met: Vec::new(),
+        beside: None,
     };
     let task = desk.task()?;
-    let said = task
-        .events
-        .iter()
-        .filter(|event| event.body == Body::from(finished.clone()));
+    let said = task.events.iter().filter(
+        |event| matches!(&event.body, Body::Finished(kept) if **kept == finished),
+    );
     assert_eq!(said.count(), 1);
     Ok(())
 }
 
-/// Breaks: hold the end of a row for its open design; or leave the design as what the row made.
+/// A change that was opened before a request showed it leaves that request, as one that was linked alone does. Break: look
+/// for the requests of a row among its links.
+#[test]
+fn a_merged_request_that_shows_a_change_ends_the_row() -> Outcome {
+    let desk = desk(&["| A. one | free (developer) | | open |"])?;
+    desk.co("dev-row").take(desk.id(), "A")?;
+    for body in numbered(ONE) {
+        desk.write_as("dev-row", body)?;
+    }
+    let row = desk.co("dev-row").open_row(desk.id(), "A")?;
+    desk.co("dev-row")
+        .row_of(desk.id(), &pull(ONE).name(), Some(row))?;
+    desk.reported(ONE, PrState::Merged)?;
+    let closed = desk.ended("dev-row", "A", done(&[]))?;
+    assert_eq!(closed.results, [ONE]);
+    Ok(())
+}
+
+/// Breaks: hold the end of a row for its open design; or leave the design as what the row made, also where its link names
+/// no row.
 #[test]
 fn a_design_neither_holds_a_row_s_end_nor_is_what_it_leaves() -> Outcome {
-    for merged in [false, true] {
+    for (merged, named) in [(false, true), (true, true), (false, false), (true, false)] {
         let desk = desk(&["| A. one | free (developer) | | open |"])?;
         desk.co("dev-row").take(desk.id(), "A")?;
         desk.linked_by("dev-row", TWO)?;
@@ -238,21 +260,21 @@ fn a_design_neither_holds_a_row_s_end_nor_is_what_it_leaves() -> Outcome {
             groups: vec![vec!["developer".to_owned()]],
             holds: ScopePlaces::default(),
         };
-        desk.write_as(
-            "dev-row",
-            PrRow {
-                url: pull(TWO).into(),
-                row: "A".to_owned(),
-                beside: Vec::new(),
-            },
-        )?;
+        let of_row = PrRow {
+            url: pull(TWO).into(),
+            row: "A".to_owned(),
+            beside: Vec::new(),
+        };
+        if named {
+            desk.write_as("dev-row", of_row)?;
+        }
         desk.write_as("manager", seat)?;
         if merged {
             desk.reported(TWO, PrState::Merged)?;
         }
         desk.settled("dev-row", ONE, PrState::Merged)?;
         let closed = desk.ended("dev-row", "A", done(&[]))?;
-        assert_eq!(closed.results, [ONE], "merged: {merged}");
+        assert_eq!(closed.results, [ONE], "merged: {merged}, named: {named}");
     }
     Ok(())
 }
@@ -280,7 +302,11 @@ fn a_row_waits_for_the_request_of_another_task_that_its_change_went_into() -> Ou
     let joins = |row: &str, url: &str, state: PrState| {
         desk.co("dev-row").take(desk.id(), row)?;
         let named = [row.to_owned()];
-        let joined = desk.co("dev-row").rows_to_join(&pull(url), &named)?;
+        let joined = desk.co("dev-row").rows_to_join(
+            &pull(url),
+            &named,
+            JoinInto::Open { at: None },
+        )?;
         let joined = Vec::from_iter(joined);
         desk.co("dev-row")
             .rows_go_along(&joined, (&pull(url), state))
@@ -537,12 +563,12 @@ fn only_a_row_that_waited_for_this_one_alone_starts() -> Outcome {
     let desk = desk(&[
         "| A. one | dev-row | | open |",
         "| B. two | dev-two | | open |",
-        "| C. three | dev-two | A, B | waiting |",
-        "| D. four | dev-two | A | parked (a yes) |",
+        "| C. three | dev-two | A, B | open |",
+        "| D. four | dev-two | A | held (a yes) |",
     ])?;
     let other = desk.open_task("Another")?;
     let plan = format!(
-        "| task | owner | after | state |\n|---|---|---|---|\n| E. five | dev-two | {} A | waiting |\n",
+        "| task | owner | after | state |\n|---|---|---|---|\n| E. five | dev-two | {} A | open |\n",
         desk.task
     );
     fs::write(desk.store().root().join(&other).join("plan.md"), plan)?;
@@ -936,12 +962,17 @@ impl Desk {
 
     /// `text` named by `by` as a gripe of its own.
     fn griped(&self, by: &str, text: &str) -> Outcome {
+        self.griped_as(by, text, None)
+    }
+
+    fn griped_as(&self, by: &str, text: &str, counts: Option<Counts>) -> Outcome {
         let naming = Naming {
             at: self.store().now().into(),
             by: by.into(),
             row: None,
             text: text.into(),
             minutes: None,
+            counts,
         };
         let gripes = Gripes::of(self.store())?;
         let named = gripes.name(Which::New, naming, &self.config().approvals, |_| {
@@ -1086,6 +1117,29 @@ fn co_counts_what_the_runs_of_every_row_waited_on_one_gripe() -> Outcome {
     Ok(())
 }
 
+/// Breaks: know the gripe of the waits by its text alone; or no longer know one that a line without its kind began.
+#[test]
+fn the_gripe_of_the_waits_is_known_by_its_kind() -> Outcome {
+    let ends = |text: &str, counts: Option<Counts>| -> Outcome<Vec<usize>> {
+        let desk = desk(&["| A. one | dev-row | | open |"])?;
+        desk.co("dev-row").take(desk.id(), also("A"))?;
+        desk.griped_as("co", text, counts)?;
+        let done = Done {
+            results: &[Proof::Link("https://example.org/run/7".into())],
+            seen: Some(&LOOK.parse().expect("a look")),
+            parts: &["1=done".parse().expect("a part")],
+            runs: Some(&Red(0)),
+            ..Done::default()
+        };
+        desk.ends("dev-row", "A", How::Done(done))?;
+        Ok(desk.gripes()?.iter().map(|one| one.named.len()).collect())
+    };
+    assert_eq!(ends("the runs stood in line", Some(Counts::Queue))?, [2]);
+    assert_eq!(ends("waits in the queue of runs", None)?, [2]);
+    assert_eq!(ends("the runs stood in line", None)?, [1, 1]);
+    Ok(())
+}
+
 /// The queue as [`Red`] has it, with the command and what it was asked for.
 #[derive(Debug, Default)]
 struct Asked {
@@ -1167,6 +1221,7 @@ fn a_row_counts_no_run_from_before_an_end_that_somebody_else_wrote() -> Outcome 
         seen: None,
         parts: Vec::new(),
         met: Vec::new(),
+        beside: None,
     };
     desk.write_as("manager", end)?;
     let ended = desk.task()?.events.last().ok_or("the end")?.at;

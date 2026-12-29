@@ -7,6 +7,8 @@ use std::{
 };
 
 use co_core::{
+    ChangeName,
+    ChangeOpened,
     Config,
     Decision,
     GateName,
@@ -18,6 +20,7 @@ use co_core::{
     Refuses,
     Sha,
     ShortSha as _,
+    Subject,
 };
 use co_github::{
     GitHub,
@@ -30,13 +33,18 @@ use co_store::task::{
     Task,
 };
 
-use crate::company::CompanyError;
+use crate::{
+    change::Checkout,
+    company::CompanyError,
+};
 
 /// A PR as GitHub has it while a record on it is written.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Live {
     /// Its head.
     pub head: Sha,
+    /// The branch it goes into; none for a change that no pull request shows.
+    pub base: Option<String>,
     /// Open, merged or closed, read with the head.
     pub state: PrState,
     /// Whether its author has yet to mark it ready.
@@ -124,6 +132,7 @@ impl Live {
             };
             Ok(Live {
                 head: got.head_sha,
+                base: Some(got.base),
                 state: got.state,
                 draft,
                 read,
@@ -172,11 +181,48 @@ impl<G: GitHub> Reads<'_, G> {
 impl Live {
     /// Its head, and its base where that is known.
     pub fn commits(&self) -> Vec<&Sha> {
-        let base = match &self.read {
+        [&self.head].into_iter().chain(self.base_sha()).collect()
+    }
+
+    /// The commit of its base branch GitHub last compared it with, where that is known.
+    pub fn base_sha(&self) -> Option<&Sha> {
+        match &self.read {
             Read::Head(head) => head.base_sha.as_ref(),
             Read::Commits(_) | Read::Unlisted(_) => None,
+        }
+    }
+
+    /// The change `opened` of `task`, which no pull request shows, for a record at `sha`: its head and groups by its own
+    /// record, its files by `clone`.
+    pub fn opened(
+        task: &Task,
+        opened: &ChangeOpened,
+        sha: &Sha,
+        clone: &Checkout,
+    ) -> Live {
+        let subject = Subject::Change(opened.change);
+        let read = match *sha == opened.head {
+            false => Read::Commits(BTreeSet::new()),
+            true => match clone.files(opened.base.as_str(), opened.head.as_str()) {
+                Ok(files) => Read::Head(AtHead {
+                    required: task.required_at(
+                        &subject,
+                        &task.thread(&subject),
+                        Some(&opened.head),
+                    ),
+                    base_sha: Some(opened.base.clone()),
+                    files,
+                }),
+                Err(error) => Read::Unlisted(error.to_string()),
+            },
         };
-        [&self.head].into_iter().chain(base).collect()
+        Live {
+            head: opened.head.clone(),
+            base: None,
+            state: PrState::Open,
+            draft: false,
+            read,
+        }
     }
 
     /// The PR at its head, for a record at `sha`; none when that is another commit, or when its files do not read.
@@ -202,20 +248,21 @@ impl Live {
         task: &Task,
         pr: &PullRequestRef,
     ) -> Option<PrSettled> {
-        let recorded = task.settled.get(pr).map(|settled| settled.body.state);
-        (self.state != PrState::Open && recorded != Some(self.state)).then(|| PrSettled {
+        let lacks = self.state != PrState::Open && self.state != task.recorded_state(pr);
+        lacks.then(|| PrSettled {
             url: pr.clone().into(),
             state: self.state,
         })
     }
 }
 
-/// A record about to be written on a PR, with GitHub's answer for it: none where it did not answer.
+/// A record about to be written on a change, with what GitHub answers for its pull request, none where it did not
+/// answer, or for one without a pull request what the store and git do.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct OnPr<'a> {
-    /// The PR.
-    pub url: &'a PullRequestRef,
-    /// GitHub's answer.
+    /// The change.
+    pub change: &'a ChangeName,
+    /// The answer.
     pub live: Option<&'a Live>,
 }
 
@@ -231,14 +278,14 @@ impl<'a> OnPr<'a> {
             return Err(Refusal::new(format!(
                 "GitHub did not answer, so the live head of {} is unknown: the {decision} is not recorded. Run it \
                  again once GitHub answers.",
-                self.url
+                self.change
             ))
             .into());
         };
         if let Some(why) = live.unlisted(sha) {
             return Err(Refusal::new(format!(
                 "the {decision} is not recorded: {} is at {sha}, but the files it changes do not read: {why}",
-                self.url
+                self.change
             ))
             .into());
         }
@@ -249,7 +296,7 @@ impl<'a> OnPr<'a> {
             };
             let why = Refusal::new(format!(
                 "{} is at {}, so {noun} at {sha} is not recorded: read {}..{} first, then {decision} with --sha {}",
-                self.url,
+                self.change,
                 live.head,
                 sha.short_sha(),
                 live.head.short_sha(),
@@ -279,11 +326,11 @@ impl<'a> OnPr<'a> {
             Some(live) => match live.unlisted(sha) {
                 Some(why) => format!(
                     "the files that {} changes do not read: {why}; and",
-                    self.url
+                    self.change
                 ),
                 None => format!(
                     "it is no commit of {}, which is at {}, and",
-                    self.url, live.head
+                    self.change, live.head
                 ),
             },
         };

@@ -12,15 +12,22 @@ use std::{
 
 use clap::Args;
 use co_core::{
+    Ancestry as _,
+    Build,
     DecisionId,
     Env,
+    Fork,
+    Holds,
     PushRef,
     Refusal,
     Sha,
     Subject,
     System,
 };
-use co_github::GitHub;
+use co_github::{
+    FetchLogin,
+    GitHub,
+};
 use co_messages::queue::QueueCheck;
 use co_review::{
     company::Company as Reviewing,
@@ -29,6 +36,7 @@ use co_review::{
         Shown,
     },
 };
+use co_store::store::ReadStore;
 use tempfile::TempDir;
 
 use crate::{
@@ -36,7 +44,13 @@ use crate::{
     Command,
     Company,
     Context,
-    cmd::msg::Print,
+    cmd::{
+        doers::{
+            FetchesAs as _,
+            GH_HELPER,
+        },
+        msg::Print,
+    },
     git_in::GitIn,
 };
 
@@ -89,6 +103,7 @@ impl Command for PushArgs {
     ) -> Result<ExitCode, Refusal> {
         let place = &ctx.company;
         let github = place.github()?;
+        let login = self.signs_in(place.build());
         let PushArgs {
             push,
             sha,
@@ -97,7 +112,7 @@ impl Command for PushArgs {
             decision,
         } = self;
         let trunk = PushArgs::trunk(place, &push, &github)?;
-        let git = Pushing::new(format!("https://github.com/{}.git", push.repo))?;
+        let git = Pushing::new(format!("https://github.com/{}.git", push.repo), &login)?;
         let landing = Landing {
             from: &from,
             branch: &push.branch,
@@ -149,6 +164,15 @@ impl Command for PushArgs {
 }
 
 impl PushArgs {
+    /// Who signs in for git: as for any other fetch of a member's command while the change is only shown, and gh's own
+    /// login, which the push's owner alone reaches, once `--seen` asks for the push.
+    pub fn signs_in(&self, build: &Build) -> FetchLogin {
+        match self.seen {
+            None => build.fetches_as(),
+            Some(_) => FetchLogin::Helper(GH_HELPER.to_owned()),
+        }
+    }
+
     /// The default branch of the push's repository, before anything is fetched. Refused on a copy of the store, and
     /// where the push would land on that branch, on one a ruleset or protection guards, or on one git keeps for itself.
     pub fn trunk(
@@ -162,6 +186,7 @@ impl PushArgs {
             ));
         }
         push.refusal(&System::default())?;
+        ReadStore::is_not_on(&push.repo, &push.branch)?;
         let trunk = github.repo_default_branch(&push.repo)?;
         if push.branch == trunk || github.guarded(&push.repo, &push.branch)? {
             return Err(Refusal::new(format!(
@@ -195,7 +220,7 @@ pub struct Landing<'a> {
 }
 
 /// An empty repository of its own where the commit is fetched, read and pushed: none of the author's settings or hooks
-/// run there, and git asks gh alone for the password.
+/// run there, and git asks one helper alone for the password.
 pub struct Pushing {
     folder: TempDir,
     env: Env,
@@ -204,8 +229,8 @@ pub struct Pushing {
 }
 
 impl Pushing {
-    /// A new one for the repository at `address`.
-    pub fn new(address: String) -> Result<Pushing, Refusal> {
+    /// A new one for the repository at `address`, where `login` signs in.
+    pub fn new(address: String, login: &FetchLogin) -> Result<Pushing, Refusal> {
         let folder = TempDir::new()
             .map_err(|e| Refusal::new(format!("no folder for the push: {e}")))?;
         let pushing = Pushing {
@@ -214,7 +239,11 @@ impl Pushing {
             address,
         };
         pushing.git(&["init", "--quiet", "--bare"])?;
-        pushing.git(&["config", "credential.helper", "!gh auth git-credential"])?;
+        if let FetchLogin::Helper(helper) = login {
+            pushing.git(&["config", "credential.helper", helper])?;
+            // The App's helper gives a token for one repository, which git names only with this.
+            pushing.git(&["config", "credential.useHttpPath", "true"])?;
+        }
         Ok(pushing)
     }
 
@@ -374,32 +403,18 @@ impl Pushing {
     /// leaves `trunk` for a new branch.
     fn base(&self, branch: &str, trunk: &str, sha: &Sha) -> Result<Sha, Refusal> {
         if let Some(tip) = self.here().tip(&self.address, branch)? {
-            let ancestor = self.here().ended(
-                &[
-                    "merge-base",
-                    "--is-ancestor",
-                    &tip.to_string(),
-                    &sha.to_string(),
-                ],
-                "",
-            )?;
-            return match ancestor.succeeded() {
-                true => Ok(tip),
-                false => Err(Refusal::new(format!(
+            return match self.here().holds(sha.as_str(), tip.as_str())? {
+                Holds::Yes => Ok(tip),
+                Holds::No | Holds::NotHere => Err(Refusal::new(format!(
                     "{sha} does not hold {tip}, where {branch} stands: it lands only as a fast-forward."
                 ))),
             };
         }
         // The author's branch holds the trunk only as it stood where the branch was made.
         let main = self.fetch_from(&self.address, trunk)?;
-        let base = self
-            .here()
-            .ended(&["merge-base", &main.to_string(), &sha.to_string()], "")?;
-        match base.succeeded() {
-            true => self
-                .here()
-                .commit(String::from_utf8_lossy(&base.stdout).trim()),
-            false => Err(Refusal::new(format!(
+        match self.here().fork(main.as_str(), sha.as_str())? {
+            Fork::At(base) => self.here().commit(&base),
+            Fork::Apart | Fork::NotHere => Err(Refusal::new(format!(
                 "{sha} shares no commit with {trunk} of {}.",
                 self.address
             ))),

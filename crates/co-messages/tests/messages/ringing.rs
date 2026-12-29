@@ -36,11 +36,14 @@ use co_messages::{
         DueAsk,
         DueRoute,
         DueSet,
+        OVERDUE,
+        Overdue,
         Prompting,
         Seq,
     },
     members::Reach,
     messages::{
+        WATCHER,
         mailroom::{
             History,
             Mailroom,
@@ -48,6 +51,7 @@ use co_messages::{
         record::{
             Record,
             Sent,
+            Wake,
         },
         room::Room,
     },
@@ -71,6 +75,8 @@ const LEAD: &str = "local_lead";
 /// Whose first unread line opens a quiet window.
 const MANAGER: &str = "local_manager";
 const GONE: &str = "local_gone";
+/// Whom a closed task alone names.
+const PAST: &str = "local_past";
 /// A recipient key from before members had ids.
 const LEGACY: &str = "dev-1";
 const CALLER: Caller = Caller {
@@ -82,15 +88,20 @@ const LONG: Duration = Duration::from_secs(10);
 /// Within this an ask has answered on a loaded machine too, and one that waits out [`LONG`] has not.
 const WOKEN: Duration = Duration::from_secs(5);
 
-/// A developer, its lead and the manager, standing; `local_gone` left the staff.
+/// A developer, its lead and the manager, standing; `local_gone` left the staff, and `local_past` never was on it.
 fn directory() -> Directory {
-    let names = [(ME, "me"), (LEAD, "lead-1"), (MANAGER, "manager-1")];
+    let names = [
+        (ME, "me"),
+        (LEAD, "lead-1"),
+        (MANAGER, "manager-1"),
+        (PAST, "me"),
+    ];
     Directory {
         names: names
             .iter()
             .map(|(id, name)| (id.to_string(), name.to_string()))
             .collect(),
-        roles: [("developer", ME), ("manager", MANAGER)]
+        roles: [("developer", ME), ("team-lead", LEAD), ("manager", MANAGER)]
             .map(|(role, member)| (role.to_owned(), [member.to_owned()].into()))
             .into(),
         aliases: Default::default(),
@@ -135,11 +146,14 @@ fn sent(n: u32, sender: &str, to: &str) -> Sent {
         answer: false,
         reply: None,
         asks_back: false,
+        acts: Vec::new(),
         files: Vec::new(),
         moved_from: None,
         follows: None,
         offer: false,
         wake: None,
+        about: None,
+        teller: None,
     }
 }
 
@@ -258,6 +272,15 @@ fn due(session: &str, name: &str, ids: Vec<Prompting>) -> Due {
     }
 }
 
+/// The notices kept under `session` that lay unread too long, the session labelled `name`.
+fn overdue(session: &str, name: &str, ids: &[u32]) -> Overdue {
+    Overdue {
+        name: member_name(name),
+        session: session.parse().unwrap_or_else(|e| panic!("{e}")),
+        ids: ids.iter().copied().map(id).collect(),
+    }
+}
+
 #[test]
 fn an_ask_behind_the_log_answers_every_member_s_due_set_by_name_at_once() {
     let desk = Desk::new();
@@ -277,9 +300,27 @@ fn an_ask_behind_the_log_answers_every_member_s_due_set_by_name_at_once() {
                 due(GONE, GONE, vec![prompting(4, true)]),
                 due(ME, "me", vec![prompting(1, true), prompting(3, false)]),
             ],
+            overdue: vec![overdue(LEAD, "lead-1", &[2])],
             opens: None,
         }
     );
+}
+
+/// Breaks: give the ringer a member that only a closed task names, with its asks or its old notices.
+#[test]
+fn a_member_that_only_a_closed_task_names_is_due_nothing() {
+    let notice = Sent {
+        notice: true,
+        ..sent(2, LEAD, PAST)
+    };
+    let desk = Desk::of(vec![sent(1, LEAD, PAST), notice, sent(3, LEAD, ME)]);
+    let answer = desk.ringing.served(&DueAsk {
+        after: Seq::default(),
+        served: 0,
+        until: SystemClock.now() + LONG,
+    });
+    assert_eq!(answer.due, [due(ME, "me", vec![prompting(3, true)])]);
+    assert_eq!(answer.overdue, []);
 }
 
 #[test]
@@ -436,6 +477,47 @@ fn a_manager_is_due_only_once_its_window_ends_and_a_developer_at_once() {
     let answer = ask(&developer);
     assert_eq!(answer.due, [due(ME, "me", vec![prompting(1, true)])]);
     assert_eq!(answer.opens, None);
+}
+
+/// A notice is overdue once it lay unread for [`OVERDUE`], and the ringer asks again at that moment; a read one never is.
+/// What the watcher sends by itself never is either.
+/// Breaks: name it at once; tell no moment; go by what was sent; or take the watcher's.
+#[test]
+fn a_notice_is_overdue_after_its_time_unread() {
+    let second = SystemClock.now().as_second();
+    let now = At::exact(Timestamp::from_second(second).unwrap_or_else(|e| panic!("{e}")));
+    let notice = |n: u32, at: At| Sent {
+        at,
+        notice: true,
+        ..sent(n, ME, LEAD)
+    };
+    let (old, new) = (
+        now - OVERDUE - Duration::from_secs(1),
+        now - Duration::from_secs(20),
+    );
+    let watchers = Sent {
+        sender: WATCHER.to_owned(),
+        wake: Some(Wake::Ride),
+        ..notice(3, old)
+    };
+    let desk = Desk::of(vec![notice(1, old), notice(2, new), watchers]);
+    let ask = || {
+        desk.ringing.served(&DueAsk {
+            after: desk.seq(),
+            served: 0,
+            until: SystemClock.now(),
+        })
+    };
+    let answer = ask();
+    assert_eq!(
+        (answer.due, answer.overdue),
+        (vec![], vec![overdue(LEAD, "lead-1", &[1])])
+    );
+    assert_eq!(answer.opens, Some(Timestamp::from(new + OVERDUE)));
+    desk.room
+        .mark_read(LEAD, &[id(1)], now)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(ask().overdue, []);
 }
 
 #[test]

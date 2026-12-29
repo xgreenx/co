@@ -1,5 +1,5 @@
 # What `co run` may start.
-programs = ["cargo test", "cargo check"]
+programs = ["cargo test", "cargo check", "cargo clippy"]
 # How many long runs go side by side. More than one only with `copy = true` for a repository, or with a script that gives
 # each `CO_RUN_PLACE`, 1 for the first, a folder and a build output of its own.
 main = 1
@@ -18,7 +18,8 @@ part = "20m"
 reasons = ["macos"]
 
 # What may leave this machine, for a repository that `repositories` names or with an `away` script: the files of a commit that GitHub shows to a stranger,
-# with changes that the search before a push passes. Without this table that script alone says no, at the run's turn.
+# with changes that the search before a push passes. A word of the company's that this commit holds already stops no change on its
+# way to `machine`; one that GitHub would show it stops. Without this table that script alone says no, at the run's turn.
 # [leaves]
 #   The other machine, as a folder below the home folder: its IP address in `address`, its host key in `known_hosts`, and in
 #   `job-key` the key that may hand in a job and do nothing else.
@@ -30,6 +31,9 @@ reasons = ["macos"]
 # programs = ["cargo test", "cargo check"]
 #   The repositories whose changes may go before they are pushed.
 # unpushed = ["ada/engine"]
+#   Whose changes of which of them stay here all the same until they are pushed, by the role on the staff; so do those of
+#   whoever has no role. `co run add --server "<why>"` lets one run go.
+# guarded = { roles = ["reviewer"], repositories = ["ada/engine"] }
 #   How a part of a branch's name begins whose work nobody outside may see before it is merged.
 # unseen = ["private-"]
 #   The reasons of `[front.*]` whose runs any machine answers.
@@ -42,5 +46,15 @@ reasons = ["macos"]
 # A whole run of a command that `covers` names stays out of the queue until GitHub answered it.
 [repo."ada/engine"]
 ci = { check = "ci", covers = ["cargo test"] }
-# A run that is added beside each one that begins with the words of `with`, on the same files.
-# beside = [{ with = "cargo clippy", run = "cargo test --test layers" }]
+# What a `git push` has its commit pass before it sends it, where `away` or `[leaves]` takes the runs of the repository: the
+# commands of one step side by side, then those of the next. Without the line `Cargo.toml` asks for Clippy and the tests, and
+# `foundry.toml` for `forge test`.
+# push = [["cargo clippy --all-targets"], ["cargo test"]]
+# Where that push runs Clippy, the manager alone starts it by hand. With this line a member starts by hand only tests by
+# their names: the tests of a whole file, crate or repository are refused, and any command that the push has word for word.
+# The manager starts any, and so does a run with a reason that goes `alone`; tests with `--mac` start too.
+# by_hand = "named"
+# With this line the daemon says what Clippy finds in the commit of a push, by the build of its index on this machine: that
+# check waits for no other run. It stands in the step before the tests, which are picked by the list that this build makes.
+# What `lints.toml` refuses holds the push too, in the same answer.
+# clippy = "here"

@@ -52,6 +52,7 @@ use co_core::{
 };
 use co_fixtures::{
     Program,
+    clock::Hands,
     github::Repo as _,
     logs::Warnings,
     store::{
@@ -147,6 +148,21 @@ impl<'c> Call<'c> {
 
 /// The store's git, each call first shown to `act`, which runs it or answers in its place.
 struct Watched<F>(F);
+
+impl Watched<()> {
+    /// What runs each call and counts in `asked` those that ask git what waits.
+    fn counting(
+        asked: Arc<AtomicUsize>,
+    ) -> Watched<impl Fn(&Call<'_>) -> Result<Done, RunError> + Send + Sync + 'static>
+    {
+        Watched::new(move |call: &Call<'_>| {
+            if call.sub == "log" && call.names("--not") {
+                asked.fetch_add(1, Ordering::Relaxed);
+            }
+            call.run()
+        })
+    }
+}
 
 impl<F: Fn(&Call<'_>) -> Result<Done, RunError> + Send + Sync> Watched<F> {
     fn new(act: F) -> Watched<F> {
@@ -1780,9 +1796,8 @@ fn a_write_starts_one_git_under_the_lock() {
             ("ls-files", false),
             ("status", false),
             ("fast-import", true),
-            // The index follows, and what is unpublished is told.
+            // The index follows. What is unpublished was told after the first write.
             ("update-index", false),
-            ("log", false),
         ]
     );
 }
@@ -2704,6 +2719,76 @@ fn what_waits_is_counted_from_the_branch() {
     );
 }
 
+/// Breaks: ask git where both refs name one commit; or take two refs that no file tells of for one commit.
+#[test]
+fn git_is_asked_what_waits_unless_both_refs_name_one_commit() {
+    let clones = Clones::open();
+    let main = clones.clone("main");
+    let asked = Arc::new(AtomicUsize::new(0));
+    let counting = Watched::counting(Arc::clone(&asked));
+    clones
+        .store(&main, Writers::Any)
+        .log("reminders", "reminder", |_| {
+            Ok::<_, StoreError>(vec!["real".to_owned()])
+        })
+        .expect("the write");
+    let store = Store::branch(main.join(".tasks"), Writers::Any, counting);
+    let waiting = || {
+        let waiting = store.unpublished().expect("the count");
+        waiting.map(|waiting| waiting.count)
+    };
+    assert!(waiting().is_some(), "origin has no such branch");
+    assert_eq!(asked.load(Ordering::Relaxed), 1);
+    git(
+        &main.join(".tasks"),
+        &["push", "-q", "origin", "HEAD:refs/heads/tasks"],
+    );
+    git(&main, &["fetch", "-q", "origin"]);
+    assert_eq!(waiting(), None);
+    assert_eq!(asked.load(Ordering::Relaxed), 1);
+    fs::remove_file(main.join(".git/refs/heads/tasks")).expect("a loose ref");
+    fs::remove_file(main.join(".git/refs/remotes/origin/tasks")).expect("a loose ref");
+    assert!(store.unpublished().is_err(), "nothing tells of either");
+}
+
+/// Breaks, each in turn: ask git after each write; go by what was told before a push; or by the oldest commit however long it
+/// waits.
+#[test]
+fn a_write_asks_git_what_waits_once_after_each_push() {
+    let clones = Clones::open();
+    let main = clones.clone("main");
+    let asked = Arc::new(AtomicUsize::new(0));
+    let counting = Watched::counting(Arc::clone(&asked));
+    let clock = Hands::at(jiff::Timestamp::now());
+    let store = Store::branch(main.join(".tasks"), Writers::Any, counting);
+    let store = store.with_clock(clock.clone());
+    let write = || {
+        let written = store.log("reminders", "reminder", |_| {
+            Ok::<_, StoreError>(vec!["real".to_owned()])
+        });
+        written.expect("the write");
+    };
+    let push = || {
+        let branch = "HEAD:refs/heads/tasks";
+        git(&main.join(".tasks"), &["push", "-q", "origin", branch]);
+        git(&main, &["fetch", "-q", "origin"]);
+    };
+    write();
+    for pushes in 1..=2 {
+        push();
+        asked.store(0, Ordering::Relaxed);
+        for _ in 0..3 {
+            write();
+        }
+        assert_eq!(asked.load(Ordering::Relaxed), 1, "after push {pushes}");
+    }
+
+    clock.pass(jiff::SignedDuration::from_secs(90));
+    let ((), said) = Warnings::during(write);
+    assert!(said.contains("commits wait for co publish"), "{said}");
+    assert!(said.contains("commits=4"), "each of them counts: {said}");
+}
+
 /// A commit time git prints as no time is an error, never a commit unpublished since 1970.
 #[test]
 fn an_unpublished_commit_whose_time_reads_as_none_is_an_error() {
@@ -2933,6 +3018,23 @@ fn the_companys_store_takes_the_writer_of_the_approvals() {
             .contains(&format!("written from {} alone", elsewhere.display())),
         "{error}"
     );
+}
+
+/// Break: leave a store without a named writer with none, and nothing writes it.
+#[test]
+fn the_companys_store_is_written_from_its_own_checkout_where_the_approvals_name_none() {
+    let clones = Clones::open();
+    let main = clones.clone("main");
+    let mut approvals = Config::load(&Build::compiled())
+        .expect("this checkout's build files load")
+        .approvals;
+    approvals.writer = None;
+    let store = Store::company(&main, &approvals, System::default());
+    store
+        .log("reminders", "reminder", |_| {
+            Ok::<_, StoreError>(vec!["{}".to_owned()])
+        })
+        .expect("its own checkout writes");
 }
 
 /// What a log's lines or a file's change refuse with in these tests: the store's error, or their own.

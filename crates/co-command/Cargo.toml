@@ -12,6 +12,7 @@ layer = 3
 
 [lib]
 test = false
+bench = false
 
 [dependencies]
 # base64: the GitHub App JWT's URL-safe base64.
@@ -20,6 +21,8 @@ co-core.workspace = true
 co-github.workspace = true
 co-shlex.workspace = true
 co-store.workspace = true
+# co-sys: cargo's own lock on its package cache, held while a half unpacked package goes aside.
+co-sys.workspace = true
 # indexmap: a token's permissions in the order written.
 indexmap.workspace = true
 # jiff's serde: an App token's `expires_at`, as RFC 3339 text.

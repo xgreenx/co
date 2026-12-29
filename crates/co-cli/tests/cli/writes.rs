@@ -1,11 +1,13 @@
 //! What the daemon does with a write that a command hands over.
 
 use std::{
-    slice,
     sync::{
         Arc,
         Mutex,
-        mpsc::channel,
+        mpsc::{
+            Sender,
+            channel,
+        },
     },
     thread,
     time::Duration,
@@ -19,6 +21,7 @@ use co_cli::{
     },
 };
 use co_core::{
+    At,
     Env,
     Refusal,
     daemon::{
@@ -28,10 +31,13 @@ use co_core::{
         Route as _,
     },
 };
-use co_fixtures::tasks::{
-    AT,
-    TaskFolder,
-    session,
+use co_fixtures::{
+    staff::hired,
+    tasks::{
+        AT,
+        TaskFolder,
+        session,
+    },
 };
 use co_messages::{
     answer::{
@@ -46,6 +52,11 @@ use co_review::hands::{
 };
 use co_store::{
     log::LogRow,
+    roster::{
+        Change,
+        RestEnd,
+        Roster,
+    },
     store::{
         Hand,
         Handed,
@@ -128,8 +139,8 @@ impl LogRow for Gripe {
 }
 
 impl Seat {
-    /// What the daemon answers this caller for a gripe of `by`.
-    fn gripes(self, folder: &TaskFolder, by: &'static str) -> Applied {
+    /// What the daemon answers this caller for `rows`.
+    fn hands<R: LogRow>(self, folder: &TaskFolder, rows: &[R]) -> Applied {
         let store = Arc::clone(folder.shared());
         let answered = Arc::default();
         let applier = Applier {
@@ -140,13 +151,17 @@ impl Seat {
             ),
             answered: Arc::clone(&answered),
         };
-        let gripe = Gripe::by(by);
         Store::folder(folder.root())
             .handing(applier)
-            .write(|write| write.add_rows(slice::from_ref(&gripe), "gripe"))
+            .write(|write| write.add_rows(rows, "rows"))
             .expect("a write");
         let answered = answered.lock().expect("the answer").take();
         answered.expect("a write that was handed over")
+    }
+
+    /// What the daemon answers this caller for a gripe of `by`.
+    fn gripes(self, folder: &TaskFolder, by: &'static str) -> Applied {
+        self.hands(folder, &[Gripe::by(by)])
     }
 }
 
@@ -166,6 +181,44 @@ fn a_write_is_applied_for_the_member_that_the_kernel_names() {
     assert!(matches!(nobody, Applied::Refused(_)), "{nobody:?}");
     let lines = folder.store().read_log("gripes").expect("the log");
     assert_eq!(lines.lines().count(), 1);
+}
+
+/// The lines are those that `co staff rest` writes. Breaks: take a rest or its end from a manager alone; or from every
+/// member.
+#[test]
+fn a_rest_and_its_end_are_taken_from_a_team_lead_and_a_manager() {
+    let folder = TaskFolder::open();
+    folder.create("a task", &session("local_a"));
+    let hire = |session: &str, name: &str, role: &str| {
+        serde_json::from_str::<Change>(&hired(AT, session, name, role)).expect("a hire")
+    };
+    let staff = [
+        hire("local_manager", "boss", "manager"),
+        hire("local_lead", "lead-1", "team-lead"),
+        hire("local_dev", "dev-9", "developer"),
+    ];
+    let store = folder.store();
+    store
+        .write(|write| write.add_rows(&staff, "staff"))
+        .expect("the staff");
+    let now = AT.parse().expect("a moment");
+    for (by, may) in [
+        ("local_manager", true),
+        ("local_lead", true),
+        ("local_dev", false),
+    ] {
+        let roster = Roster::of(store.reading().as_ref()).expect("a roster");
+        let rest = roster.put_to_rest("dev-9", by, "its plan is used up", now);
+        let taken = Seat(Some(by)).hands(&folder, &[rest.expect("a rest")]);
+        assert_eq!(taken == Applied::Took(Hand::Kept), may, "{by}: {taken:?}");
+        let end = Change::RestEnd(RestEnd {
+            at: At::exact(now),
+            name: "dev-9".to_owned(),
+            by: by.to_owned(),
+        });
+        let taken = Seat(Some(by)).hands(&folder, &[end]);
+        assert_eq!(taken == Applied::Took(Hand::Kept), may, "{by}: {taken:?}");
+    }
 }
 
 /// Breaks: let a command write by itself in a store that holds something; ask the daemon for a new store's first write;
@@ -271,8 +324,15 @@ fn who_has_an_answer_waits_for_no_later_round() {
             let left = leaves.recv_timeout(Duration::from_secs(20));
             left.expect("whoever has an answer leaves");
         };
+        let joins = |job: u8, began: Sender<usize>| {
+            let answer = line.done(job, |jobs| {
+                began.send(jobs.len()).expect("a listener");
+                answers(jobs)
+            });
+            assert_eq!(answer, Some(job + 10));
+        };
         thread::scope(|scope| {
-            let (line, answers) = (&line, &answers);
+            let (line, answers, joins) = (&line, &answers, &joins);
             let (first, gone) = (began.clone(), left.clone());
             scope.spawn(move || {
                 let answer = line.done(1, |jobs| {
@@ -288,11 +348,7 @@ fn who_has_an_answer_waits_for_no_later_round() {
                 let (began, left, sent) = (began.clone(), left.clone(), sent.clone());
                 scope.spawn(move || {
                     sent.send(()).expect("a listener");
-                    let answer = line.done(job, |jobs| {
-                        began.send(jobs.len()).expect("a listener");
-                        answers(jobs)
-                    });
-                    assert_eq!(answer, Some(job + 10));
+                    joins(job, began);
                     left.send(()).expect("a listener");
                 });
             }

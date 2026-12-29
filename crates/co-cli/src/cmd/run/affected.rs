@@ -1,0 +1,245 @@
+//! Which tests `co run add` of every test, or of whole test files or crates, keeps to: those that the change in its folder can affect.
+
+use co_callers::{
+    NoList,
+    Picked,
+    Shelf,
+    Test,
+};
+use co_core::{
+    Refusal,
+    Repo,
+    Sha,
+    ShortSha as _,
+    System,
+};
+use co_run::{
+    Files,
+    NamedTests,
+    PickedTests,
+};
+use co_watch::pointed::{
+    Pointed,
+    Pointing,
+};
+
+use crate::{
+    Company,
+    cmd::callers::Here,
+};
+
+/// What a run is asked to keep to.
+pub(crate) struct Asks<'a> {
+    pub(crate) command: &'a [String],
+    /// Why its caller wants every test.
+    pub(crate) all: Option<&'a str>,
+    /// Whether it is over a commit of a clone that somebody else may have written.
+    pub(crate) of_commit: bool,
+}
+
+/// What it runs of them, each kind with what its caller is told.
+pub(crate) enum Choice {
+    /// It says itself which tests it runs.
+    Unasked,
+    /// Every one that it names.
+    All(String),
+    /// These.
+    Some { picked: PickedTests, said: String },
+    /// None, since none can notice the change.
+    Nothing(String),
+    /// None, since only the list of its files would tell which, and there is no whole one.
+    Unlisted(NoList),
+}
+
+impl Choice {
+    /// That of what `asks` over `files`.
+    pub(crate) fn of(
+        asks: &Asks<'_>,
+        files: &Files,
+        company: &Company<'_>,
+    ) -> Result<Choice, Refusal> {
+        let command = asks.command;
+        let Some(named) = NamedTests::by_files(command) else {
+            return match asks.all {
+                None => Ok(Choice::Unasked),
+                Some(_) => Err(Refusal::new(
+                    "`--all` is for a run of every test, `cargo test --workspace`, or of whole test files and crates, `--test <file>` and `-p <crate>`: this command says \
+                     itself which it runs",
+                )),
+            };
+        };
+        if let Some(why) = asks.all {
+            return Ok(Choice::All(format!("all tests run: {why}\n")));
+        }
+        // Without what the clone lacks a list would leave out tests, and git would fetch it by the clone's settings.
+        if asks.of_commit {
+            return Ok(Choice::All(
+                "all tests run: which of them a commit that you read can affect is not looked up\n"
+                    .to_owned(),
+            ));
+        }
+        Choice::made(asks, &named, files, company).or_else(|why| {
+            tracing::debug!(%why, "co run: no tests are picked");
+            let is_every = named.whole_crates() && named.packages.is_empty();
+            let of = if is_every { "" } else { " that it names" };
+            Ok(Choice::All(format!("all tests{of} run: {why}\n")))
+        })
+    }
+
+    /// The repository and the commit of `files`.
+    fn place(files: &Files) -> Result<(&Repo, &Sha), Refusal> {
+        files
+            .repo
+            .as_ref()
+            .zip(files.commit.as_ref())
+            .ok_or_else(|| {
+                Refusal::new(
+                    "its folder is in no clone of a repository of GitHub with a commit",
+                )
+            })
+    }
+
+    /// The lists of the repository of `files`, and the commit of main where theirs left it.
+    fn lists(files: &Files, company: &Company<'_>) -> Result<(Shelf, Sha), Refusal> {
+        let (repo, commit) = Choice::place(files)?;
+        let here = Here {
+            clone: files.clone.clone(),
+            repo: repo.clone(),
+        };
+        Ok((Shelf::of(&company.state_dir()?, repo), here.base(commit)?))
+    }
+
+    /// That no list tells the tests of `files`, once the daemon is asked for that of `base`.
+    fn no_list(files: &Files, company: &Company<'_>, base: &Sha) -> Refusal {
+        let none = format!(
+            "no commit of main at or before {} has a list of its tests",
+            base.short_sha()
+        );
+        let stands = Choice::place(files).and_then(|(repo, _)| {
+            let pointed = Pointed {
+                repo: repo.clone(),
+                base: base.clone(),
+                head: base.clone(),
+            };
+            company.point(pointed, &files.clone, false)
+        });
+        match stands {
+            Err(why) => why,
+            Ok(Some(Pointing::UnderWay)) => {
+                Refusal::new(format!("{none}, and the daemon makes one now"))
+            }
+            Ok(Some(Pointing::Behind(before))) => {
+                Refusal::new(format!("{none}, and the daemon makes one {before}"))
+            }
+            Ok(Some(Pointing::Soon | Pointing::Rests) | None) => Refusal::new(none),
+        }
+    }
+
+    /// Those of `named` that what differs in `files` can affect; the reason where no list tells them.
+    pub(crate) fn made(
+        asks: &Asks<'_>,
+        named: &NamedTests,
+        files: &Files,
+        company: &Company<'_>,
+    ) -> Result<Choice, Refusal> {
+        if asks.command.iter().any(|word| word == "--") {
+            return Err(Refusal::new(
+                "the names of some would stand behind the `--`, which this command has for itself",
+            ));
+        }
+        let (_, commit) = Choice::place(files)?;
+        let system = System::default();
+        let (shelf, base) = Choice::lists(files, company)?;
+        // The commit may have a list, which a tree has not.
+        let head = match files.is_committed()? {
+            true => commit,
+            false => &files.tree,
+        };
+        let picked =
+            |shelf: &Shelf| shelf.picked(&files.clone, (&base, commit), head, &system);
+        let told = match picked(&shelf)? {
+            None => picked(&shelf.pointed())?,
+            told => told,
+        };
+        let mut affected = told.ok_or_else(|| Choice::no_list(files, company, &base))?;
+        let others = affected.keep_to(&files.folder);
+        // Ahead of a file that no list has: whether the change reaches that one is not known either.
+        let (mut tests, whole) = match affected.picked {
+            Picked::All(why) => return Err(Refusal::new(why)),
+            Picked::Unlisted(no_list) => return Ok(Choice::Unlisted(no_list)),
+            Picked::Some { tests, whole } => (tests, whole),
+        };
+        let all = affected.known.len();
+        let programs = affected.known.iter().map(|test| test.program.as_str());
+        if let Some(lacking) = named.lacking(programs) {
+            return Err(Refusal::new(format!(
+                "the list has no test in `{lacking}`: it has none at this commit, or did not compile where the list was made"
+            )));
+        }
+        let since = format!("main at {}", affected.since.short_sha());
+        tests.retain(|test| named.picks(&test.program, &test.name));
+        let beyond: Vec<&(String, String)> = affected
+            .left_out
+            .iter()
+            .filter(|(_, test)| {
+                let picks = |test: &Test| named.picks(&test.program, &test.name);
+                test.as_ref().is_none_or(picks)
+            })
+            .map(|(place, _)| place)
+            .collect();
+        let others: String = others
+            .iter()
+            .map(|(root, many)| {
+                let at = match root.as_str() {
+                    "" => "at the top of the clone".to_owned(),
+                    root => format!("in `{root}/`"),
+                };
+                let (lie, them) = if *many == 1 { ("lies", "it") } else { ("lie", "them") };
+                format!("{many} that it can affect {lie} in the workspace {at}: run {them} from there\n")
+            })
+            .collect();
+        let unread = match affected.unread.len() {
+            0 => String::new(),
+            many => format!(
+                "no code names {many} of the changed files, and a test that puts the path of one together as it runs does not \
+                 run for it: `co callers tests` names them\n"
+            ),
+        };
+        let unknown = match beyond.len() {
+            0 => format!("{unread}{others}"),
+            many => format!(
+                "not known of {many} more, which are not compiled where the index was made, and they do not run: \
+                 `co callers tests` names them\n{unread}{others}"
+            ),
+        };
+        let of = match named.whole_crates() && named.packages.is_empty() {
+            true => "the",
+            false => "those that this command names of the",
+        };
+        if tests.is_empty() {
+            return Ok(Choice::Nothing(format!(
+                "nothing runs: what differs from {since} can affect none of {of} {all} tests. {EVERY}\n{unknown}"
+            )));
+        }
+        let count = tests.len();
+        let names = tests.into_iter().map(|test| test.name).collect();
+        let Some(picked) = PickedTests::of(names, all) else {
+            return Err(Refusal::new(format!(
+                "what differs from {since} can affect {count} of the {all}, more than a run is told of"
+            )));
+        };
+        let first = format!(
+            "{count} of {all} tests run, those that what differs from {since} can affect. {EVERY}"
+        );
+        let said = [first].into_iter().chain(whole);
+        let said: String = said.map(|line| format!("{line}\n")).collect();
+        Ok(Choice::Some {
+            picked,
+            said: said + &unknown,
+        })
+    }
+}
+
+/// How the caller gets every test all the same.
+const EVERY: &str =
+    "`--all \"<why>\"` runs every one, with those in the comments of the code";

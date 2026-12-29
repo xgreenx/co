@@ -185,11 +185,14 @@ fn sent(n: u32, sender: &str, to: &str, at: At) -> Sent {
         answer: false,
         reply: None,
         asks_back: false,
+        acts: Vec::new(),
         files: Vec::new(),
         moved_from: None,
         follows: None,
         offer: false,
         wake: None,
+        about: None,
+        teller: None,
     }
 }
 
@@ -616,11 +619,11 @@ fn limited_tells_the_member_to_go_on() {
          unfinished."
     );
     assert_eq!((notice.sender.as_str(), notice.notice), (WATCHER, true));
-    let due = desk.room.read(|mailroom| mailroom.due());
-    assert!(
-        due.iter()
-            .any(|(member, ids)| member == ME && ids.iter().any(|p| p.id == told.id))
-    );
+    let prompts = |mailroom: &Mailroom| {
+        let mut prompting = mailroom.inbox(ME).prompting();
+        prompting.any(|p| p.id == told.id)
+    };
+    assert!(desk.room.read(prompts));
     assert!(matches!(
         desk.notices.limited(LimitedAsk {
             member: session(STRANGER)
@@ -843,7 +846,6 @@ fn the_watchers_own_merge_line_stands_once_for_each_head() {
         pr: pull(URL),
         sha: sha.to_owned(),
         tested_on: HEAD.to_owned(),
-        joint: false,
         unnamed: None,
         by_itself: Some(ByItself { after: Vec::new() }),
     };

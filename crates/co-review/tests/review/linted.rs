@@ -11,6 +11,7 @@ use co_github::github::pull_request::PullRequest;
 use co_lints::{
     Find,
     Found,
+    Gap,
     LintName,
     Linted,
 };
@@ -19,6 +20,7 @@ use co_review::{
         AskedAt,
         CountsLints as _,
         LintCount,
+        NoCallers,
     },
     merge::{
         MergeRequest,
@@ -26,6 +28,7 @@ use co_review::{
     },
 };
 use jiff::Timestamp;
+use std::collections::BTreeMap;
 
 use crate::{
     answers::{
@@ -78,11 +81,9 @@ fn linted(functions: &[&str], from: usize) -> Outcome<Linted> {
         },
     });
     Ok(Linted {
-        read: [lint.clone()].into(),
+        looks: [(lint.clone(), BTreeMap::new())].into(),
         finds: finds.collect(),
-        unread: Vec::new(),
-        waits: false,
-        unbuilt: false,
+        ..Linted::default()
     })
 }
 
@@ -186,11 +187,12 @@ fn an_approve_waits_for_the_answers_of_a_lint_that_asks() -> Outcome {
     assert_eq!(case.stays()?, None);
     case.link("developer", Some(&[WHY_NOT]))?;
     let linted = case.linted.as_mut().ok_or("the lints looked")?;
-    linted.unread.push("b.rs does not read".to_owned());
+    let why = Gap::Tool("it does not read".to_owned());
+    linted.miss(NAME.parse()?, "b.rs", why);
     let weighed = case.weigh("peer", &[], &[])?;
     assert!(weighed.refused.is_none(), "{:?}", weighed.refused);
     assert!(
-        weighed.said.contains("b.rs does not read"),
+        weighed.said.contains("`b.rs`: it does not read"),
         "{}",
         weighed.said
     );
@@ -253,7 +255,14 @@ fn a_find_keeps_its_number_once_the_change_is_followed() -> Outcome {
         linted: case.linted.as_ref(),
     };
     let co = case.desk.co("developer");
-    let after = co.ask_author(&case.github, at, Some(&answer.parse()?), false)?;
+    let after = co
+        .ask_author(
+            &case.github,
+            at,
+            case.desk.answering(Some(&answer.parse()?)),
+            false,
+        )?
+        .text;
     let finds = places(&before);
     assert_eq!(finds.len(), 2, "{before}");
     let left = places(&after);
@@ -305,13 +314,31 @@ fn a_lint_that_did_not_look_changes_nothing() -> Outcome {
     Ok(())
 }
 
+/// Breaks: leave out what a lint finds at the same head once it can read a file; or ask about a place twice.
+#[test]
+fn a_find_of_a_later_look_is_asked_once() -> Outcome {
+    let mut case = found("told")?;
+    let read = case.linted.take().ok_or("the lints looked")?;
+    let mut first = linted(&["next"], 1)?;
+    let why = Gap::Tool("it does not read".to_owned());
+    first.miss(NAME.parse()?, "src/net.rs", why);
+    case.linted = Some(first);
+    assert_eq!(places(&case.link("developer", None)?).len(), 1);
+    case.linted = Some(read);
+    for _ in 0..2 {
+        assert_eq!(places(&case.link("developer", None)?).len(), 2);
+    }
+    case.link("developer", Some(&[WHY_NOT]))?;
+    assert_eq!(places(&case.link("developer", None)?).len(), 1);
+    Ok(())
+}
+
 impl Case {
     /// What keeps it from merging, once its reviews are read.
     pub(crate) fn stops(&self) -> Outcome<Vec<Stop>> {
         let request = MergeRequest {
             pr: pull(URL),
             sha: self.head.clone(),
-            joint: false,
             unnamed: None,
             read: Some(LATER.parse()?),
             decision: None,
@@ -331,12 +358,13 @@ impl Case {
             author: "ada".into(),
             bot: false,
             changed_count: 1,
+            lines: None,
             state: PrState::Open,
             head_branch: "topic".to_owned(),
             base_sha: Some(commit_id("b")),
             draft: true,
         };
         let co = self.desk.co("developer");
-        Ok(co.stays_draft(&self.github, &request, self.linted.as_ref())?)
+        Ok(co.stays_draft(&self.github, &request, &NoCallers, self.linted.as_ref())?)
     }
 }

@@ -1,6 +1,10 @@
 //! `co staff list`: each standing member's state and queue, whose JSON the board reads.
 
-use std::ops::Not;
+use std::{
+    collections::BTreeMap,
+    fmt,
+    ops::Not,
+};
 
 use serde::{
     Deserialize,
@@ -23,6 +27,35 @@ impl Route for StaffRoute {
     type Ask = ();
     type Answer = StaffList;
     const WRITES: bool = false;
+}
+
+/// `staff.doing`: what each member of the staff has to do now, by its session.
+pub struct DoingRoute;
+
+impl Route for DoingRoute {
+    const NAME: &'static str = "staff.doing";
+    type Ask = ();
+    type Answer = BTreeMap<String, Doing>;
+    const WRITES: bool = false;
+}
+
+/// What a member has to do now, as an offer of new work reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Doing {
+    /// It has a row to work on, of no paused task.
+    Works,
+    /// It has none: what it has open waits for somebody else.
+    Free,
+}
+
+impl fmt::Display for Doing {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Doing::Works => "has a row to work on",
+            Doing::Free => "free",
+        })
+    }
 }
 
 /// The staff list: each standing member, by role then name.
@@ -67,11 +100,11 @@ impl StaffList {
     /// The version of the staff list's JSON.
     pub const VERSION: u32 = 1;
 
-    /// The list as `co staff list` prints it: a member a line, with its name, role, state and unread count, when
+    /// The list as `co staff list` prints it: a member a line, with its name, role, state and unread count, what it has to do where `doing` tells it, when
     /// its last wake ended while the watcher's wakes run it, since when a question holds it up, what it never takes,
     /// whether its session has older settings, and the role that `names` calls as it is named, so that no message
     /// reaches either by that name.
-    pub fn table(&self, names: &RoleNames) -> String {
+    pub fn table(&self, names: &RoleNames, doing: &BTreeMap<String, Doing>) -> String {
         self.staff
             .iter()
             .map(|m| {
@@ -83,6 +116,7 @@ impl StaffList {
                     }
                     _ => String::new(),
                 };
+                let doing = doing.get(&m.session).map(|doing| format!(", {doing}")).unwrap_or_default();
                 let limits: String = m.limits.iter().map(|limit| format!(", {limit}")).collect();
                 let older = if m.older_settings { ", older settings at its last call" } else { "" };
                 let role = names.key(&m.name).filter(|key| *key != m.name).map(|key| {
@@ -90,7 +124,7 @@ impl StaffList {
                 });
                 let clash = role.unwrap_or_default();
                 format!(
-                    "{:<20} {:<22} {:<8} {} unread{woke}{limits}{older}{clash}\n",
+                    "{:<20} {:<22} {:<8} {} unread{doing}{woke}{limits}{older}{clash}\n",
                     m.name, m.role, m.state, m.unread
                 )
             })

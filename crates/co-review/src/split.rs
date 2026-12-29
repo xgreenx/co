@@ -39,6 +39,7 @@ use co_store::{
 
 use crate::{
     allowance::InWork,
+    at_rest::EachMoves,
     company::{
         Company,
         CompanyError,
@@ -91,12 +92,14 @@ pub struct Ready {
 }
 
 impl Split {
-    /// The split of `task`, whose plan `board` holds, among `members` by what `limits` lets each take.
+    /// The split of `task`, whose plan `board` holds, among `members` by what `limits` lets each take
+    /// and what `moves` goes on with beside them.
     pub(crate) fn of(
         board: &Board<'_>,
         task: &TaskId,
         members: &[Member],
         limits: &StaffLimits,
+        moves: &EachMoves,
     ) -> Split {
         let Some((task, rows)) = board.planned(task.as_str()) else {
             return Split::default();
@@ -116,7 +119,7 @@ impl Split {
                 .filter(|(_, points)| *points > u32::from(board.allowance))
                 .collect(),
             shared: order.shared(task),
-            ready: Ready::of(board, task, members, limits),
+            ready: Ready::of(board, task, members, limits, moves),
             ring: ids(order.ring()),
         }
     }
@@ -124,12 +127,13 @@ impl Split {
 
 impl Ready {
     /// Those of `task` by the role each row is free for: the rows that [`Board::vacant`] has offered, and those of
-    /// `members` that can take one of them and have nothing in work.
+    /// `members` that can take one of them and have nothing in work beside what `moves` goes on with.
     fn of(
         board: &Board<'_>,
         task: &Task,
         members: &[Member],
         limits: &StaffLimits,
+        moves: &EachMoves,
     ) -> BTreeMap<String, Ready> {
         let mut free: BTreeMap<&str, Vec<Row>> = BTreeMap::new();
         for (_, row) in board.vacant().filter(|(of, _)| of.id == task.id) {
@@ -142,7 +146,7 @@ impl Ready {
                 let takes = FreeRow::among(member, &rows, task, limits, None)
                     .next()
                     .is_some();
-                takes && board.in_work(member).rows.is_empty()
+                takes && board.in_hand(member, &moves.of(member)).rows.is_empty()
             });
             let members = able.map(|member| member.name.clone()).collect();
             let rows = rows.iter().map(|row| row.id().to_owned()).collect();
@@ -358,14 +362,9 @@ pub enum SplitAnswer<'a> {
     Owed,
 }
 
-/// What each row that a plan opens needs from the open rows it waits for, or says it comes after, a question a row.
+/// What each row that a plan opens needs from the open rows that its `after` cell names, a question a row.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Needs {
-    /// Those that its `after` cell names.
-    waits: Vec<(String, String)>,
-    /// Those that its text alone names.
-    said: Vec<(String, String)>,
-}
+pub struct Needs(Vec<(String, String)>);
 
 impl Needs {
     /// Those of the rows that `after` opens over `before`.
@@ -375,36 +374,23 @@ impl Needs {
             let first: Vec<String> = first.into_iter().collect();
             (row.id().to_owned(), first.join("`, `"))
         };
-        Needs {
-            waits: after
+        Needs(
+            after
                 .waiting_since(&before)
                 .into_iter()
                 .map(named)
                 .collect(),
-            said: after
-                .said_to_wait_since(&before)
-                .into_iter()
-                .map(named)
-                .collect(),
-        }
+        )
     }
 }
 
 impl fmt::Display for Needs {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.waits.iter().try_for_each(|(row, first)| {
+        self.0.iter().try_for_each(|(row, first)| {
             writeln!(
                 f,
                 "- `{row}` waits for `{first}`. What does it need from it: a type, a trait, an endpoint? Make that a small \
                  first row with the simplest working body, and start both now. If it must wait, write why."
-            )
-        })?;
-        self.said.iter().try_for_each(|(row, first)| {
-            writeln!(
-                f,
-                "- The text of `{row}` says that it comes after `{first}`, which is open, and its `after` cell does not. Does it \
-                 wait? Then write it there with `co plan row <task>/{row} --set \"after={first}\"`, so that nobody is offered it \
-                 too early."
             )
         })
     }
@@ -461,10 +447,6 @@ pub trait Splits {
     fn last_split(&self) -> Option<&PlanSplit> {
         self.splits().next()
     }
-
-    /// Whether `row` first came into the plan after the last take of the row `of`; false where the plan's splits are not in
-    /// the log.
-    fn came_since(&self, row: &str, of: &str) -> bool;
 }
 
 impl Splits for Task {
@@ -476,18 +458,6 @@ impl Splits for Task {
                 Body::PlanSplit(split) => Some(&**split),
                 _ => None,
             })
-    }
-
-    fn came_since(&self, row: &str, of: &str) -> bool {
-        let came = self.events.iter().position(|event| match &event.body {
-            Body::PlanSplit(split) => split.rows.iter().any(|id| id == row),
-            _ => false,
-        });
-        let taken = self.events.iter().rposition(|event| match &event.body {
-            Body::Taken(taken) => taken.row == of,
-            _ => false,
-        });
-        came.zip(taken).is_some_and(|(came, taken)| came > taken)
     }
 }
 
@@ -608,7 +578,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             &board,
             task,
             roster.members(),
-            &self.build.limits()?,
+            &self.build.limits_by(&self.config.routing)?,
+            &self.moves.moves(),
         ))
     }
 

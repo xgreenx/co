@@ -1,11 +1,14 @@
 //! What the roster and the tasks say of the members together: who a name, a session or a role addresses, who owes
 //! a task no answer on what they learned, and who a task's moves skip or add.
 
-use co_fixtures::tasks::{
-    TaskFolder,
-    commit_id,
-    pull,
-    subject,
+use co_fixtures::{
+    settings::off,
+    tasks::{
+        TaskFolder,
+        commit_id,
+        pull,
+        subject,
+    },
 };
 use std::{
     collections::{
@@ -119,7 +122,7 @@ fn roster(changes: &[Change]) -> Roster {
 
 fn verdict(on: &str, sha: Option<&str>, role: &str, decision: Decision) -> Body {
     Verdict {
-        subject: subject(on),
+        subject: subject(on).into(),
         sha: sha.map(commit_id),
         role: role.into(),
         decision,
@@ -136,6 +139,8 @@ fn verdict(on: &str, sha: Option<&str>, role: &str, decision: Decision) -> Body 
         unled: false,
         beside: None,
         lifts: BTreeMap::new(),
+        judged: Vec::new(),
+        answered: Vec::new(),
         back: Vec::new(),
         taken: None,
     }
@@ -286,7 +291,7 @@ fn the_members_owing_no_answer_are_the_quiet_tasks_and_the_standing_leads_the_br
 }
 
 #[test]
-fn the_staffing_names_the_fired() {
+fn who_was_fired_or_is_off_is_gone_and_nobody_else() {
     let staff = roster(&[
         Hand::of("arch-1", "local_a1", "architect").hired(CLAUDE),
         Hand::of("dev-9", "local_d9", "developer").hired("codex"),
@@ -294,8 +299,16 @@ fn the_staffing_names_the_fired() {
         Hand::of("dev-8", "local_d8", "developer").hired(CLAUDE),
         fired("dev-8"),
     ]);
-    let staffing = staff.staffing();
-    assert_eq!(*staffing.gone, BTreeSet::from(["local_d8".to_owned()]));
+    let gone = staff.gone(&off("dev-9"));
+    let all = [
+        "local_a1",
+        "local_d9",
+        "local_a2",
+        "local_d8",
+        "local_unhired",
+    ];
+    let gone: Vec<&str> = all.into_iter().filter(|one| gone.has(one)).collect();
+    assert_eq!(gone, ["local_d9", "local_d8"]);
 }
 
 fn session(id: &str, claude: Option<&str>) -> Session {
@@ -372,6 +385,33 @@ fn a_member_holds_the_roles_of_its_open_tasks_and_its_standing_role() {
     assert_eq!(held("local_standing"), ["team-lead"]);
     assert_eq!(held("local_aud"), Vec::<&str>::new());
     assert_eq!(held("local_unknown"), Vec::<&str>::new());
+}
+
+/// Breaks: take a standing member, or one with an open task, for past since it sits on a closed one too; or a session that
+/// nothing names.
+#[test]
+fn a_member_that_closed_tasks_alone_name_is_past() {
+    let later = [
+        (MGR, Hand::of("dev-3", DEV, "developer").assigned()),
+        (
+            MGR,
+            Hand::of("lead-1", "local_standing", "team-lead").assigned(),
+        ),
+        (
+            MGR,
+            Hand::of("dev-2", "local_never", "developer").assigned(),
+        ),
+        done(),
+    ];
+    let closed = task("T-0002", later);
+    let staff =
+        roster(&[Hand::of("lead-1", "local_standing", "team-lead").hired(CLAUDE)]);
+    let directory = Directory::of([&task("T-0001", []), &closed], &staff);
+
+    assert!(directory.is_past("local_never"));
+    for member in [DEV, "local_standing", "local_unknown"] {
+        assert!(!directory.is_past(member), "{member}");
+    }
 }
 
 #[test]
@@ -475,8 +515,8 @@ fn an_address_resolves_to_the_staff_then_an_id_a_name_and_a_role() {
 }
 
 /// A role leaves out the standing member of another role that has it in a task alone, and names it where nobody else
-/// has it. A manager of a task is one beside the standing one. Break: leave nobody out, and the standing release
-/// operator gets the developers' messages.
+/// has it. A manager of a task is one beside the standing one, who is the company's. Breaks: leave nobody out, and the
+/// standing release operator gets the developers' messages; or take a task's manager for the company's.
 #[test]
 fn a_role_leaves_out_a_standing_member_of_another_role() {
     let developing = task(
@@ -506,6 +546,7 @@ fn a_role_leaves_out_a_standing_member_of_another_role() {
     assert_eq!(named("release-operator"), ["local_rel"]);
     assert_eq!(named("code-owner"), ["local_rel"], "nobody else has it");
     assert_eq!(managers, ["local_m1", "local_m2", "local_standing"]);
+    assert_eq!(directory.manager(), Some("local_m1"), "the standing one");
 }
 
 #[test]

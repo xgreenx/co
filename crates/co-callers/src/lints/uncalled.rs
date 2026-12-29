@@ -1,9 +1,14 @@
 //! The functions and constants that nothing outside tests names.
 
 use crate::{
+    Compiled,
+    Files,
     Place,
     index::Item,
+    testcode::TestFiles,
+    texts::MOST_TEXT,
 };
+use co_core::RunError;
 use co_facts::Find;
 use serde::{
     Deserialize,
@@ -17,6 +22,48 @@ use std::collections::{
 /// The lint's name.
 const LINT: &str = "no-caller";
 
+/// The words of the code outside tests that was not read, where a crate is missing: what a function there calls is not known.
+pub(crate) enum Elsewhere {
+    /// They.
+    Words(HashSet<String>),
+    /// The code takes more than is read.
+    TooMuch,
+}
+
+impl Elsewhere {
+    /// Those of the commit of `files`, of which `compiled` was read.
+    pub(crate) fn of(
+        compiled: &Compiled,
+        files: &Files<'_>,
+        tests: &TestFiles,
+    ) -> Result<Elsewhere, RunError> {
+        if compiled.unread.is_empty() && compiled.apart.is_empty() {
+            return Ok(Elsewhere::Words(HashSet::new()));
+        }
+        let facts = compiled.facts.values().flatten();
+        let read: HashSet<&str> = facts
+            .flat_map(|facts| facts.files.iter().map(String::as_str))
+            .collect();
+        let paths = files.paths()?;
+        let unread = paths.iter().map(String::as_str).filter(|path| {
+            path.ends_with(".rs") && !read.contains(path) && !tests.hold(path)
+        });
+        let Some(texts) = files.texts_within(unread, MOST_TEXT)? else {
+            return Ok(Elsewhere::TooMuch);
+        };
+        let is_none = |letter: char| !letter.is_alphanumeric() && letter != '_';
+        let words = texts.values().flat_map(|text| text.split(is_none));
+        Ok(Elsewhere::Words(words.map(str::to_owned).collect()))
+    }
+
+    fn holds(&self, name: &str) -> bool {
+        match self {
+            Elsewhere::Words(words) => words.contains(name),
+            Elsewhere::TooMuch => true,
+        }
+    }
+}
+
 /// A function or constant that nothing outside tests names.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub(crate) struct Uncalled {
@@ -27,11 +74,12 @@ pub(crate) struct Uncalled {
 impl Uncalled {
     /// Those among `items` that somebody has to name for them to run: none is a type, an entry point or a test's, and none
     /// stands at one of the places `handed`, which others call. None is told of a package that no program uses, by what
-    /// `served` says of each item: tests use it, or other projects.
+    /// `served` says of each item: tests use it, or other projects. None is told either of one that is `named` in code that was
+    /// not read.
     pub(crate) fn among(
-        items: &[Item],
-        served: &[bool],
+        (items, served): (&[Item], &[bool]),
         handed: &HashSet<(&str, u32)>,
+        named: &Elsewhere,
     ) -> Vec<Uncalled> {
         let uncalled = (0..).zip(items).filter(|(number, own)| {
             let name = own.name.rsplit("::").next().unwrap_or_default();
@@ -41,6 +89,7 @@ impl Uncalled {
                 && own.entry.is_none()
                 && !["main", "_"].contains(&name)
                 && !own.is_called(*number, items)
+                && !named.holds(name)
                 && !handed.contains(&(own.at.file.as_str(), own.at.line))
                 && served.get(*number as usize).is_some_and(|served| *served)
         });

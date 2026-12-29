@@ -8,9 +8,6 @@ roles = [
 ]
 peer_review = "reviewer"
 
-[store]
-writer = "~/company"
-
 [threads]
 refuse = ["made-up-key-[A-Za-z0-9]{36,}", "ghp_[A-Za-z0-9]{36,}", "AKIA[0-9A-Z]{16}", "sk-[A-Za-z0-9]{32,}"]
 
@@ -47,9 +44,6 @@ retargeter = { "*" = "app", "acme/infra" = "owner" }
 repo = "ada/company"
 globs = ["build/**", "docs/roles/**"]
 run = "cargo test -p company"
-
-[gate.merge.admin_code]
-"acme-labs/Engine" = ["src/**/*.ts", "!**/*.config.*"]
 
 # In these tasks the author's own approve stands for the reviews every request of the repository needs; what its paths
 # and its tags ask for stays.
@@ -90,7 +84,7 @@ check = "not-critical"
 repos = ["acme/infra"]
 globs = ["overlays/live/shop-*.yaml"]
 role = "release-operator"
-check = "on-testnet"
+check = "on-staging"
 lines = ' *image: registry\.example/acme/shop:[0-9.]+'
 
 # What a refused merge says beside the path.

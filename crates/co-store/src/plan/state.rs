@@ -71,11 +71,10 @@ impl<'r> RowState<'r> {
 
     /// How `row` ended, by its own cells alone; none where it has not.
     pub fn ended(row: &Row) -> Option<RowState<'static>> {
-        // Behind `done` the plan often writes how it went, which leaves nothing to do.
-        if row.done() || row.half_done() {
-            return Some(RowState::Done);
+        match row.done() {
+            true => Some(RowState::Done),
+            false => row.ended().then_some(RowState::Dropped),
         }
-        (row.closed() || row.half_closed()).then_some(RowState::Dropped)
     }
 
     /// Why nobody can start the row now: it is held or waits. None where it can be begun or has been.

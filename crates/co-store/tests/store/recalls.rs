@@ -44,8 +44,11 @@ const SEATS: &[&[&str]] = &[
 ];
 
 /// A push that changed `files` since each earlier commit; those in `new` are new, and every reviewer reads `all_read`.
+/// Of `files` the security auditor reads none that `not_auditor` names, and nobody one of `nobody`.
 #[derive(Clone, Copy, Default)]
 struct Pushed {
+    not_auditor: &'static [&'static str],
+    nobody: &'static [&'static str],
     files: &'static [&'static str],
     new: &'static [&'static str],
     all_read: Option<&'static str>,
@@ -71,7 +74,7 @@ impl Carries for Pushed {
         &mut self,
         _: &PullRequestRef,
         _: &Sha,
-        _: &Verdict,
+        verdict: &Verdict,
     ) -> Result<Option<Step>, Infallible> {
         let names = |names: &[&str]| {
             names
@@ -79,10 +82,15 @@ impl Carries for Pushed {
                 .map(|name| (*name).to_owned())
                 .collect::<BTreeSet<_>>()
         };
+        let mut others = names(self.nobody);
+        if verdict.role == *"security-auditor" {
+            others.extend(names(self.not_auditor));
+        }
         Ok(Some(Step {
-            changed: names(self.files),
+            changed: names(self.files).difference(&others).cloned().collect(),
             new: names(self.new),
             all_read: self.all_read.map(str::to_owned),
+            others,
         }))
     }
 
@@ -230,6 +238,46 @@ fn a_file_that_nobody_named_is_read_by_one() {
     assert_eq!(case.called(pushed), whys(&[]));
 }
 
+/// Breaks: call an approve without a list for a file that nobody reads, or not at all the one that names the file.
+#[test]
+fn a_file_that_nobody_reads_calls_only_who_named_it() {
+    let mut case = approved();
+    let pushed = Pushed {
+        files: &["changes/a.md"],
+        nobody: &["changes/a.md"],
+        ..Pushed::default()
+    };
+    case.approves("peer", FIRST, &[]);
+    assert_eq!(case.called(pushed), whys(&[]));
+    assert_eq!(case.counted(pushed).len(), 4);
+    case.approves("architect", FIRST, &["changes/**"]);
+    assert_eq!(
+        case.called(pushed),
+        whys(&[("architect", "named changes/a.md")])
+    );
+}
+
+/// Break: let the auditor, who last asked for a change, be the one that reads for all a file that its position leaves
+/// to others: then nobody reads it.
+#[test]
+fn a_file_that_nobody_named_goes_to_a_position_that_reads_it() {
+    let mut case = approved();
+    case.refuses("security-auditor", FIRST);
+    case.approves("security-auditor", FIRST, &["src/keys.rs"]);
+    let pushed = Pushed {
+        files: &["web/tests/page.log", "web/page.ts"],
+        not_auditor: &["web/tests/page.log"],
+        ..Pushed::default()
+    };
+    assert_eq!(
+        case.called(pushed),
+        whys(&[
+            ("security-auditor", "nobody named web/page.ts"),
+            ("team-lead", "nobody named web/tests/page.log"),
+        ])
+    );
+}
+
 /// Breaks: call who asked for a change though another's review lifted that; or call it for the approve it gave before.
 #[test]
 fn whose_changes_another_lifted_reads_nothing_again() {
@@ -289,10 +337,9 @@ fn an_approve_without_a_list_and_one_beside_a_refusal_do_not_stand() {
         Decision::Changes,
         On::pr(FIRST, SEATS),
     );
-    let refused = ("peer", "its position asks for a change");
     assert_eq!(
         case.called(pushed),
-        whys(&[("other", "asked for a change"), refused, lead])
+        whys(&[("other", "asked for a change"), lead])
     );
     assert!(!case.counted(pushed).contains("peer"));
 }
@@ -318,4 +365,72 @@ fn an_approve_that_stands_says_none_of_its_checks() {
         task.turns(&mut pushed)
             .said(&pull(URL), Some(&commit_id(HEAD)), [&task]);
     assert!(!said.holds("security-auditor", "not-critical"));
+}
+
+/// The later reader of a role speaks for it alone. Breaks: let the earlier approve fill the role although the later reader
+/// has to read again; or ask the earlier one again.
+#[test]
+fn the_last_reader_of_a_role_speaks_for_it_alone() {
+    let mut case = approved();
+    let approve = Verdict {
+        back: vec!["web/**".to_owned()],
+        ..On::pr(SECOND, SEATS).ballot("developer", Decision::Approve)
+    };
+    case.by("other", approve);
+    let of_the_last = Pushed {
+        files: &["web/page.ts"],
+        ..Pushed::default()
+    };
+    assert_eq!(
+        case.called(of_the_last),
+        whys(&[("other", "named web/page.ts")])
+    );
+    let counted = case.counted(of_the_last);
+    assert!(!counted.contains("peer") && !counted.contains("other"));
+    let of_the_first = Pushed {
+        files: &["src/main.rs"],
+        ..Pushed::default()
+    };
+    assert!(!case.called(of_the_first).contains_key("peer"));
+    let counted = case.counted(of_the_first);
+    assert!(counted.contains("other") && !counted.contains("peer"));
+}
+
+/// Breaks: let the `changes` of an earlier reader hold the request once another of the role approved; or let an approve that
+/// came before a `changes` fill the role.
+#[test]
+fn a_changes_ends_with_the_next_reader_and_so_does_an_approve() {
+    let mut case = approved();
+    case.refuses("peer", FIRST);
+    case.verdict_as("other", "developer", Decision::Approve, On::pr(HEAD, SEATS));
+    let pushed = Pushed::default();
+    let counted = case.counted(pushed);
+    assert!(counted.contains("other") && !counted.contains("peer"));
+    let task = case.task();
+    assert!(task.asking(&pull(URL), &"developer".into()).is_empty());
+    case.refuses("peer", HEAD);
+    let counted = case.counted(pushed);
+    assert!(counted.contains("peer") && !counted.contains("other"));
+}
+
+/// Break: let the author's own approve, given in the role of developer, end the review of that role.
+#[test]
+fn the_author_s_own_approve_takes_nobody_s_place() {
+    let mut case = approved();
+    case.approves("developer", HEAD, &["src/**"]);
+    let counted = case.counted(Pushed::default());
+    assert!(counted.contains("peer") && counted.contains("developer"));
+}
+
+/// Break: let another manager's verdict end a manager's `changes`, which holds the merge until its giver ends it.
+#[test]
+fn no_manager_takes_the_place_of_another() {
+    let mut case = approved();
+    for (who, decision) in [("boss", Decision::Changes), ("deputy", Decision::Approve)] {
+        case.verdict_as(who, "manager", decision, On::pr(HEAD, SEATS));
+    }
+    let task = case.task();
+    let asking = task.asking(&pull(URL), &"manager".into());
+    let asking: Vec<&str> = asking.iter().map(|one| one.member).collect();
+    assert_eq!(asking, ["local_boss"]);
 }

@@ -17,12 +17,16 @@ use std::{
 
 use co_core::{
     OneLine as _,
+    Positions,
     Repo,
     SlackPerson,
     SlackWorkspace,
+    SwitchPosition,
+    Switches,
 };
 use co_reader::{
     SlackLevel,
+    SlackRevision,
     SlackSource,
 };
 use jiff::fmt::serde::unsigned_duration;
@@ -112,6 +116,22 @@ pub struct SlackSettings {
     pub limits: SlackLimits,
     /// Who answers.
     pub answers: SlackAnswers,
+}
+
+impl Switches for SlackSettings {
+    /// Whoever has the file lets somebody ask.
+    fn switches(&self) -> Positions {
+        let SlackSettings {
+            default: _,
+            workspaces: _,
+            people: _,
+            channels: _,
+            sources: _,
+            limits: _,
+            answers: _,
+        } = self;
+        vec![("default".to_owned(), SwitchPosition::On)]
+    }
 }
 
 /// What a line says of a person.
@@ -234,6 +254,12 @@ enum Unusable {
     Closed(Repo),
     #[error("{path:?} of the source {repository} is no path in it")]
     Path { repository: Repo, path: PathBuf },
+    #[error(
+        "the source {0} is read as it is live, so it can't tell of its pull requests: a merged one may not be live"
+    )]
+    Requests(Repo),
+    #[error("the source {0} has two lines that differ in `at` or `private`")]
+    Versions(Repo),
     #[error("limits: kept_for_writers is more than day")]
     Kept,
     #[error("limits: dollars_an_answer is no price")]
@@ -303,15 +329,34 @@ impl TryFrom<SlackFile> for SlackSettings {
                 return Err(Unusable::Twice(id.to_string()));
             }
         }
-        for source in &file.source {
-            if source.paths.is_empty() {
-                return Err(Unusable::Closed(source.repository.clone()));
+        let mut sources: Vec<SlackSource> = Vec::new();
+        for source in file.source {
+            let repository = &source.repository;
+            if source.open.is_empty() {
+                return Err(Unusable::Closed(repository.clone()));
             }
-            if let Some(path) = source.stray() {
-                return Err(Unusable::Path {
-                    repository: source.repository.clone(),
-                    path: path.to_owned(),
-                });
+            // Without a site the whole source stays out, its pull requests too.
+            let told = matches!(source.at, SlackRevision::Live { site: Some(_) });
+            for open in &source.open {
+                if open.requests && told {
+                    return Err(Unusable::Requests(repository.clone()));
+                }
+                if open.paths.is_empty() {
+                    return Err(Unusable::Closed(repository.clone()));
+                }
+                if let Some(path) = open.stray() {
+                    return Err(Unusable::Path {
+                        repository: repository.clone(),
+                        path: path.to_owned(),
+                    });
+                }
+            }
+            match sources.iter_mut().find(|one| one.repository == *repository) {
+                Some(one) if one.at == source.at && one.private == source.private => {
+                    one.open.extend(source.open);
+                }
+                Some(_) => return Err(Unusable::Versions(repository.clone())),
+                None => sources.push(source),
             }
         }
         let limits = file.limits;
@@ -332,7 +377,7 @@ impl TryFrom<SlackFile> for SlackSettings {
             workspaces,
             people,
             channels,
-            sources: file.source,
+            sources,
             limits,
             answers: file.answers,
         })

@@ -5,6 +5,7 @@ use co_core::{
     Repo,
     RunError,
     Sha,
+    Wording,
 };
 use jiff::Timestamp;
 use serde::{
@@ -12,16 +13,19 @@ use serde::{
     Serialize,
 };
 use std::{
-    io::{
-        self,
-        ErrorKind,
-    },
+    io::ErrorKind,
     sync::Arc,
     time::Duration,
 };
 use thiserror::Error;
 
 use crate::github::connection::ConnectionError;
+
+/// What GitHub says where a rate limit is used up.
+pub(crate) const RATE_LIMIT: Wording = Wording::new(
+    "rate limit",
+    "`gh` ends with 1 whatever GitHub refused, and a 403 is no limit alone",
+);
 
 /// A read that failed. A caller retries a call that failed or timed out; any other variant is an answer the gate
 /// never judges on.
@@ -34,6 +38,12 @@ pub enum GitHubError {
         command: String,
         /// What it printed on stderr, trimmed.
         stderr: String,
+    },
+    /// Nobody is signed in to `gh`, so it asked nothing.
+    #[error("`{command}` asked nothing: nobody is signed in to `gh` here")]
+    SignedOut {
+        /// The command line, as typed.
+        command: String,
     },
     /// The command gave no answer: it did not start, or ran past its deadline and was ended.
     #[error("`{command}` failed: {source}")]
@@ -200,25 +210,6 @@ pub enum GitHubError {
         /// Up to five of the files, comma separated.
         files: String,
     },
-    /// A run's file larger than its reader takes.
-    #[error("{what} holds {bytes} bytes, and at most {most} are read")]
-    TooLarge {
-        /// The artifact.
-        what: String,
-        /// The file's size.
-        bytes: u64,
-        /// The most its reader takes.
-        most: u64,
-    },
-    /// An artifact whose file could not be kept here or read.
-    #[error("{what}: {source}")]
-    Unpacked {
-        /// The artifact.
-        what: String,
-        /// Why.
-        #[source]
-        source: io::Error,
-    },
     /// The failure of an earlier read that this one would repeat.
     #[error(transparent)]
     Kept(Arc<GitHubError>),
@@ -254,6 +245,7 @@ impl GitHubError {
             | Self::Untold(_)
             | Self::Late(_)
             | Self::OwnersLogin
+            | Self::SignedOut { .. }
             | Self::Unasked => false,
             _ => true,
         }
@@ -261,6 +253,18 @@ impl GitHubError {
 }
 
 impl GitHubError {
+    /// Whether this machine has nobody to ask GitHub as: no `gh`, or nobody who is signed in to it.
+    pub fn nobody_signed_in(&self) -> bool {
+        match self {
+            Self::SignedOut { .. } => true,
+            Self::Run {
+                source: RunError::Spawn { source, .. },
+                ..
+            } => source.kind() == ErrorKind::NotFound,
+            _ => false,
+        }
+    }
+
     /// Whether GitHub does not show what was asked, or does not know the login that asked: it says neither which of
     /// the two, nor whether another login would see it.
     pub(crate) fn hidden(&self) -> bool {
@@ -293,7 +297,7 @@ impl GitHubError {
     /// Whether a rate limit is used up, as GitHub said just now or a moment ago.
     pub fn limited(&self) -> bool {
         match self {
-            Self::Failed { stderr, .. } => stderr.contains("rate limit"),
+            Self::Failed { stderr, .. } => RATE_LIMIT.is_in(stderr),
             Self::Limited { .. } | Self::Paused { .. } => true,
             Self::Kept(error) => error.limited(),
             Self::Told(cause) => cause.limited,

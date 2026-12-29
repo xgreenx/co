@@ -1,19 +1,29 @@
 //! `page.table`: two tasks, one row at each of several stages.
 
 use std::{
+    collections::BTreeMap,
     fs,
     sync::Arc,
 };
 
 use co_core::{
+    Decision,
+    PullRequestRef,
     RowCancelled,
     daemon::Serves as _,
 };
-use co_ledger::stages::{
-    Stages,
-    StagesRoute,
-    Standing,
-    StepsDone,
+use co_ledger::{
+    reviews::{
+        NeededReview,
+        ReviewStands,
+        TellsReviews,
+    },
+    stages::{
+        Stages,
+        StagesRoute,
+        Standing,
+        StepsDone,
+    },
 };
 use co_page::table::{
     Table,
@@ -117,6 +127,38 @@ const ROWS: [Row; 7] = [
     ),
 ];
 
+/// The reviews of the request of the days without delivery: a developer reads, and no architect yet.
+struct Called;
+
+impl TellsReviews for Called {
+    fn reviews(&self) -> BTreeMap<PullRequestRef, Vec<NeededReview>> {
+        let pr = "https://github.com/acme/site/pull/12".parse();
+        let at = |at: &str| at.parse().expect("a moment");
+        let review = |role: &str, stands| NeededReview {
+            group: vec![role.to_owned()],
+            stands,
+        };
+        let read = ReviewStands::Read {
+            by: MEMBERS[2].1.to_owned(),
+            since: at("2026-05-04T09:41:00+00:00"),
+        };
+        let free = ReviewStands::Free {
+            since: at("2026-05-04T09:40:00+00:00"),
+        };
+        let given = ReviewStands::Given {
+            by: talk::MEMBERS[1].1.to_owned(),
+            decision: Decision::Approve,
+            at: at("2026-05-04T09:38:00+00:00"),
+        };
+        let reviews = vec![
+            review("developer", read),
+            review("architect", free),
+            review("team-lead", given),
+        ];
+        [(pr.expect("a request"), reviews)].into()
+    }
+}
+
 pub(crate) fn sample() -> Outcome<Table> {
     let members = [&talk::MEMBERS[..], &MEMBERS[1..]].concat();
     let company = Company::of(&members)?;
@@ -154,7 +196,6 @@ pub(crate) fn sample() -> Outcome<Table> {
             steps: (stage == Stage::InReview).then_some(StepsDone { done: 3, all: 5 }),
             time: None,
             next: next.to_owned(),
-            looker: None,
             helps: Vec::new(),
             for_owner: (stage == Stage::Waiting).then(|| OwnerWords {
                 says: "waits for".to_owned(),
@@ -196,6 +237,7 @@ pub(crate) fn sample() -> Outcome<Table> {
         talk: Arc::new(said.talk()),
         seen: Arc::clone(&said.seen),
         stages: Arc::new(Told::<StagesRoute>(stages)),
+        reviews: Arc::new(Called),
     };
     Ok(route.serve(())?)
 }

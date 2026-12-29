@@ -198,7 +198,9 @@ impl Case {
             linted: None,
         };
         let co = self.desk.co("developer");
-        Ok(co.ask_author(&self.github, at, given.as_ref(), false)?)
+        Ok(co
+            .ask_author(&self.github, at, self.desk.answering(given.as_ref()), false)?
+            .text)
     }
 }
 
@@ -269,7 +271,7 @@ fn an_answered_way_stays_answered_while_the_code_on_it_moves() -> Outcome {
     Ok(())
 }
 
-/// Breaks: say nothing where the code has no index; say it of a repository that holds none of the code there are indexes of; or keep the head as asked, and the ways are never asked about.
+/// Breaks: say nothing where the code has no index; say it of a repository that holds none of the code there are indexes of, or of a change that touches none; or keep the head as asked, and the ways are never asked about.
 #[test]
 fn a_change_without_an_index_is_followed_once_there_is_one() -> Outcome {
     let case = Case::of_ways()?;
@@ -282,11 +284,13 @@ fn a_change_without_an_index_is_followed_once_there_is_one() -> Outcome {
     };
     let said = case.follow(&none(None), None)?;
     assert!(said.contains(&format!("no index at {head} yet")), "{said}");
-    let said = case.follow(&none(Some(Why::NoCode)), None)?;
-    assert!(
-        !said.contains("index") && !said.contains("call paths"),
-        "{said}"
-    );
+    for nothing in [Why::NoCode, Why::Untouched] {
+        let said = case.follow(&none(Some(nothing)), None)?;
+        assert!(
+            !said.contains("index") && !said.contains("call paths"),
+            "{said}"
+        );
+    }
     let broken = Why::Hindered("the code does not compile".to_owned());
     let said = case.follow(&none(Some(broken)), None)?;
     assert!(
@@ -298,6 +302,38 @@ fn a_change_without_an_index_is_followed_once_there_is_one() -> Outcome {
         places(&said),
         ["1. `net::go` → command `co near` at src/cmd.rs:10: tested"]
     );
+    Ok(())
+}
+
+/// Breaks: let a draft go whose author was not asked about its ways, since it had no index at the link; or hold one that has
+/// none yet.
+#[test]
+fn a_draft_is_asked_about_its_ways_once_it_has_an_index() -> Outcome {
+    let case = Case::of_ways()?;
+    let pr = case.github.prs.get(URL).ok_or("the request")?;
+    let stays = |index: &dyn Callers| {
+        let co = case.desk.co("developer");
+        co.stays_draft(&case.github, pr, index, None)
+    };
+    let none = Index(Answer::NoIndex {
+        head: commit_id(HEAD),
+        why: None,
+    });
+    let said = case.follow(&none, None)?;
+    assert!(
+        said.contains("`gh pr ready` asks it once it has one"),
+        "{said}"
+    );
+    assert_eq!(stays(&none)?, None);
+    let near = index(vec![way("co near", 10, &[])]);
+    let why = stays(&near)?.ok_or("nobody asked about the way")?;
+    assert_eq!(
+        places(&why),
+        ["1. `net::go` → command `co near` at src/cmd.rs:10: tested"]
+    );
+    let answer = r#"{"answers": [{"set": "ways", "place": 1, "question": "tested", "shown": "src/net.rs:2"}]}"#;
+    case.follow(&near, Some(answer))?;
+    assert_eq!(stays(&near)?, None);
     Ok(())
 }
 

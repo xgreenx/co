@@ -75,13 +75,13 @@ use co_fixtures::{
 use co_messages::{
     envelope::{
         Envelope,
-        Kind,
         Message,
         MessageId,
         ReadRoute,
         Received,
         Sender,
         ShowRoute,
+        Sort,
     },
     messages::{
         HoldWords as _,
@@ -351,7 +351,8 @@ fn message(id: MessageId, text: &str) -> Message {
             name: member_name("dev-2"),
             to: vec!["local_developer".parse().expect("a session")],
             address: "dev-1".to_owned(),
-            kind: Kind::Ask,
+            kind: Sort::Ask,
+            acts: Vec::new(),
             no_deadline: false,
             re: None,
             answer: false,
@@ -596,7 +597,7 @@ fn a_row_that_the_owners_stop_lets_go_on_goes_on_over_its_word() {
     let theirs = "https://github.com/ada/engine/pull/7";
     let plan = format!(
         "| task | owner | files | state |\n|---|---|---|---|\n| Oven: its part | ada | a.rs | open |\n\
-         | Theirs: the review of {theirs} | ada | none, a review | open |\n\
+         | Theirs: the review of {theirs} | ada | review {theirs} | open |\n\
          | Mends: what {theirs} lacks | ada | b.rs | open |\n"
     );
     let peer = Sender::Member("local_peer".parse().expect("a session"));
@@ -738,6 +739,7 @@ fn read_ask() -> Item {
         from: member_name("dev-2"),
         at: "2026-12-17T18:00:00+00:00".parse::<At>().expect("a moment"),
         review: None,
+        left: Vec::new(),
     }
 }
 
@@ -830,6 +832,9 @@ fn a_command_says_which_request_and_row_it_is_about() {
         Some(one.clone())
     );
     assert_eq!(about("verdict T-0001 route approve"), None);
+    let pass = |change: &str| about(&format!("pr pass {change} --file a.rs --because b"));
+    assert_eq!(pass(URL), Some(one.clone()));
+    assert_eq!(pass("C-0001"), None);
     let leads = [MANAGER, TEAM_LEAD, SECURITY_AUDITOR];
     let merge = one.clone().heeding(leads);
     assert_eq!(about(&format!("pr merge {URL} --at {sha}")), Some(merge));
@@ -1216,6 +1221,9 @@ fn each_command_meets_the_queue_as_it_says() {
                 "pr diff https://github.com/ada/company/pull/9",
                 "pr first oven --because w",
                 "pr apart oven --because w",
+                "pr says https://github.com/ada/company/pull/9 --waits w",
+                "change take",
+                "change take C-0001",
                 "pr take",
                 "pr take https://github.com/ada/company/pull/9",
                 "pr propose https://github.com/ada/company/pull/9 --none busy",
@@ -1244,7 +1252,9 @@ fn each_command_meets_the_queue_as_it_says() {
                 "wait list",
                 "wait show 1",
                 "word show W-0001",
+                "callers lints",
                 "callers of",
+                "callers tests",
                 "callers traces",
                 "callers uses",
                 "callers keep /tmp/index.scip 0123456789abcdef0123456789abcdef01234567",
@@ -1273,6 +1283,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "gh-app git-credential get",
                 "gh-app gh pr comment 1 --body b",
                 "git -- -C clone push origin main",
+                "git-ssh -- git@host git-upload-pack",
                 "timeout 30 gh pr merge 1",
                 "claude -p hi",
                 "shims",
@@ -1280,6 +1291,8 @@ fn each_command_meets_the_queue_as_it_says() {
                 "names text",
                 "names tree .",
                 "cut",
+                "init",
+                "start developer --name dev-1 -- /usr/bin/true",
                 "daemon",
                 "page",
                 "page list",
@@ -1291,6 +1304,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "update fetch 0.2.0 0123456789abcdef0123456789abcdef01234567 co",
                 "update duties co",
                 "update try co",
+                "update samples folder",
                 "commands",
                 "free-functions",
                 "settings",
@@ -1319,6 +1333,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "queue",
                 "recall release",
                 "needs",
+                "unreleased",
                 "decision list T-0001",
                 "gripes",
                 "gripes --all",
@@ -1342,15 +1357,12 @@ fn each_command_meets_the_queue_as_it_says() {
                 "usage --json",
                 "prs --json",
                 "run add -- cargo test",
-                "cargo +nightly fmt --check",
-                "cargo --task T-0001 --row Docs test --workspace",
-                "forge test",
-                "playwright test",
                 "run hand ./vendor.sh",
                 "run list",
                 "run out 1 --because answered",
+                "run mend 1",
                 "run hold --front measurement --because quiet",
-                "run turn {}",
+                "run turn 1",
                 "run again https://github.com/ada/company/actions/runs/7",
                 "run stop --re M-0002",
                 "run call",
@@ -1360,12 +1372,14 @@ fn each_command_meets_the_queue_as_it_says() {
                 "research show wallet",
                 "memory look",
                 "slack look --git git shelf.json",
+                "yes https://github.com/ada/company/pull/9 --sha 0123456789abcdef0123456789abcdef01234567",
             ][..],
         ),
         (
             QueueCheck::Forward,
             &[
                 "page live",
+                "pr pass https://github.com/ada/company/pull/9 --file a/b.rs --because r",
                 "version 0.3.0",
                 "tell T-0001 --body-file -",
                 "task move T-0001 now",
@@ -1379,12 +1393,11 @@ fn each_command_meets_the_queue_as_it_says() {
                 "task new Postcards --repo a/b --slack S-0007",
                 "assign T-0001 team-lead local_x --name x",
                 "take T-0001 Core",
+                "point T-0001 Core 'P-0001.1=as asked'",
                 "finish T-0001 Core",
-                "look take T-0001 Core",
-                "look works T-0001 Core w",
                 "look fails T-0001 Core w",
-                "look waits T-0001 Core w",
                 "look later T-0001 Core w",
+                "look built T-0001 Core T-0001/Menu",
                 "shape ask T-0001 Core --body-file s.md",
                 "shape taken T-0001 Core",
                 "shape not T-0001 Core w",
@@ -1404,6 +1417,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "decision end P-0001 --why w",
                 "decision work P-0001 --feature none",
                 "decision confirm P-0001",
+                "decision confirm .tasks/T-0001/intake.md:1",
                 "decision none .tasks/T-0001/intake.md:1 --because question",
                 "remind add 2026-12-19 ask",
                 "remind move R-0001 2026-12-20",
@@ -1420,6 +1434,8 @@ fn each_command_meets_the_queue_as_it_says() {
                 "staff quiet on",
                 "staff rest dev-1 --because w",
                 "pr design T-0001/Menu --role security-auditor",
+                "change open T-0001 --body-file -",
+                "change merge C-0001",
                 "pr link T-0001 https://github.com/ada/company/pull/9",
                 "pr join https://github.com/ada/company/pull/9",
                 "pr merge https://github.com/ada/company/pull/9 --at 0123456789abcdef0123456789abcdef01234567",
@@ -1459,7 +1475,11 @@ fn each_command_meets_the_queue_as_it_says() {
     ];
     for (check, lines) in table {
         for line in lines {
-            let words: Vec<&str> = ["co"].into_iter().chain(line.split(' ')).collect();
+            let typed = shlex::split(line).expect("its quotes are closed");
+            let words: Vec<&str> = ["co"]
+                .into_iter()
+                .chain(typed.iter().map(String::as_str))
+                .collect();
             let parsed =
                 Words::try_parse_from(&words).unwrap_or_else(|e| panic!("{line}: {e}"));
             assert_eq!(parsed.area.queue(), check, "{line}");
@@ -1489,7 +1509,10 @@ fn a_session_starts_no_daemon_of_the_company() {
         .expect("co runs");
     let said = String::from_utf8_lossy(&ran.stderr);
     assert!(
-        !ran.status.success() && said.contains("launchd starts the company's daemon"),
+        !ran.status.success()
+            && said.contains(
+                "launchd or a terminal of your own starts the company's daemon"
+            ),
         "{said}"
     );
 }
@@ -1499,7 +1522,9 @@ fn a_session_starts_no_daemon_of_the_company() {
 fn a_command_that_waits_is_not_timed() {
     let waits = |line: &str| {
         let words = ["co"].into_iter().chain(line.split(' '));
-        Cli::try_parse_from(words).expect("a command").waits()
+        let words = words.map(OsString::from).collect();
+        let (cli, _) = Cli::of(words, Some(&Build::at("/nowhere"))).expect("a command");
+        cli.waits()
     };
     for line in [
         "timeout 30 gh pr merge 1",
@@ -1509,7 +1534,7 @@ fn a_command_that_waits_is_not_timed() {
         "update",
         "version 0.3.0",
         "cargo +nightly fmt --check",
-        "run turn {}",
+        "run turn 1",
         "run call",
         "agent",
         "webhook",
@@ -1544,7 +1569,6 @@ fn the_merges_a_person_is_handed_are_commands_that_parse()
             pr: format!("https://github.com/ada/company/pull/{n}").parse()?,
             sha: "0123456789abcdef0123456789abcdef01234567".to_owned(),
             tested_on: None,
-            joint: false,
             unnamed: None,
             by_itself: None,
             what: None,
@@ -1556,6 +1580,7 @@ fn the_merges_a_person_is_handed_are_commands_that_parse()
             (line("M-0002", 2)?, "w".to_owned()),
         ],
         read: vec![(line("M-0003", 3)?, "w".to_owned())],
+        decided: vec![(line("M-0005", 5)?, "w".to_owned(), "P-0007".parse()?)],
         missing: vec![(line("M-0004", 4)?, "w".to_owned())],
     };
     let printed = hands.to_string();
@@ -1572,7 +1597,9 @@ fn the_merges_a_person_is_handed_are_commands_that_parse()
                 .map(str::to_owned),
         );
     }
-    assert_eq!(named, ["M-0001", "M-0002", "M-0003"], "{printed}");
+    assert_eq!(named, ["M-0001", "M-0002", "M-0003", "M-0005"], "{printed}");
+    let decided = "co pr merge --re M-0005 --decision P-0007";
+    assert!(printed.lines().any(|line| line == decided), "{printed}");
     Ok(())
 }
 

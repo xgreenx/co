@@ -24,6 +24,7 @@ use co_command::{
     ghapp::{
         AppConfig,
         Operation,
+        handed,
     },
     git::{
         GitSettings,
@@ -39,6 +40,7 @@ use co_command::{
     },
     shim::{
         Advice,
+        Approving,
         Opening,
         OpeningKind,
         Public,
@@ -52,28 +54,39 @@ use co_core::{
     Command as Run,
     CommandRunner as _,
     Env,
+    GitDir,
     Home,
     Pid,
     Proc,
     Refusal,
+    Repo,
     System,
     SystemClock,
     daemon::ask,
 };
 use co_github::{
+    FoundRepo,
     GitHub,
     LoginFile as _,
     MainRow,
     PLACE,
     PullRequest,
-    crowd::Few,
 };
-use co_lints::Linted;
+use co_lints::{
+    Gap,
+    Linted,
+};
 use co_messages::queue::QueueCheck;
+use co_review::answers::{
+    Callers,
+    NoCallers,
+};
 use co_watch::{
     crowded::{
         CrowdAsk,
         CrowdRoute,
+        NewDraft,
+        NoDraftRoute,
     },
     placeline::Tip,
 };
@@ -83,16 +96,29 @@ use crate::{
     Command,
     Company,
     Context,
-    cmd::env_file::{
-        EnvFile,
-        StartLine,
+    cmd::{
+        callers::InClone,
+        changed::Changed,
+        env_file::{
+            EnvFile,
+            StartLine,
+        },
     },
 };
 
-mod git;
-mod push_stop;
+mod format;
+mod formatters;
+pub(crate) mod git;
+pub(crate) mod push_stop;
+mod tools;
+mod workflow;
 
-use git::GitArgs;
+pub use tools::Tools;
+
+use git::{
+    GitArgs,
+    GitSshArgs,
+};
 
 /// `shims` and `gh-app`: the gh and git shims and the GitHub App token.
 #[derive(Debug, Subcommand)]
@@ -105,10 +131,14 @@ pub enum ShimsArgs {
     /// The GitHub App's logins: gh's, and git's credential helper.
     #[command(subcommand)]
     GhApp(GhAppArgs),
-    /// Runs the real git, as `bin/shims/git` hands it over: with the https and file transports alone and traces that hide
-    /// credentials. Refused: a push that skips its search or that the owner's stop holds, and, in the company's checkout,
+    /// Runs the real git, as `bin/shims/git` hands it over: with the https and file transports, ssh to the hosts of the
+    /// company's projects, and traces that hide credentials. Refused: a push that skips its search or that the owner's stop holds, and, in the company's checkout,
     /// what would change its settings or push past the check of its address.
     Git(GitArgs),
+    /// Starts ssh for git, which runs it in ssh's place: for a fetch from a host that a project of the company has as its
+    /// origin, and for a push to where that project pushes. Any other call is refused.
+    #[command(hide = true)]
+    GitSsh(GitSshArgs),
 }
 
 impl Command for ShimsArgs {
@@ -116,9 +146,10 @@ impl Command for ShimsArgs {
         match self {
             // git and gh run it on every call, and they run with no gate or refusal; a session's start runs
             // `shims` before it reads anything.
-            ShimsArgs::Shims | ShimsArgs::GhApp(_) | ShimsArgs::Git(_) => {
-                QueueCheck::Read
-            }
+            ShimsArgs::Shims
+            | ShimsArgs::GhApp(_)
+            | ShimsArgs::Git(_)
+            | ShimsArgs::GitSsh(_) => QueueCheck::Read,
         }
     }
 
@@ -178,6 +209,7 @@ impl Command for ShimsArgs {
             }
             ShimsArgs::GhApp(call) => Ok(call.run(&ctx.company)),
             ShimsArgs::Git(call) => call.run(&ctx.company),
+            ShimsArgs::GitSsh(call) => call.run(&ctx.company),
         }
     }
 }
@@ -211,23 +243,56 @@ impl Checkout {
         self.0.join("bin").join("builds")
     }
 
-    /// The line that puts this checkout's `bin/shims`, and its `bin/builds` where it has one, first on PATH, each
-    /// single-quoted for the shell.
-    pub fn export(&self) -> Vec<u8> {
+    /// The line that puts this checkout's `bin/shims`, its `bin/builds` where it has one, and the folder of links of
+    /// `tools` first on PATH, and takes the folders `tools` hides off it; each path single-quoted for the shell. Claude
+    /// Code sources it before each Bash command, and again from each later start's file, so it leaves a PATH that
+    /// already begins with them as it is.
+    pub fn export(&self, tools: &Tools) -> Vec<u8> {
         let builds = Some(self.builds()).filter(|builds| builds.is_dir());
-        let mut line = b"export PATH=".to_vec();
-        for folder in iter::once(self.shims()).chain(builds) {
-            line.push(b'\'');
-            for &byte in folder.as_os_str().as_bytes() {
-                match byte {
-                    b'\'' => line.extend_from_slice(b"'\\''"),
-                    byte => line.push(byte),
-                }
-            }
-            line.extend_from_slice(b"':");
+        let mut first = Vec::new();
+        for folder in iter::once(self.shims())
+            .chain(builds)
+            .chain(iter::once(tools.folder.clone()))
+        {
+            first.extend_from_slice(&folder.quoted());
+            first.push(b':');
         }
-        line.extend_from_slice(b"\"$PATH\"\n");
+        let mut line = b"case \":$PATH:\" in :".to_vec();
+        line.extend_from_slice(&first);
+        line.extend_from_slice(
+            b"*) ;; *) PATH=$(printf %s \"$PATH\" | awk -v RS=: -v ORS=:",
+        );
+        let mut stays = vec!["1".to_owned()];
+        for (at, hidden) in tools.hidden.iter().enumerate() {
+            line.extend_from_slice(format!(" -v f{at}=").as_bytes());
+            line.extend_from_slice(&hidden.quoted());
+            stays.push(format!("$0 != f{at}"));
+        }
+        let stays = format!(" '{}'); export PATH=", stays.join(" && "));
+        line.extend_from_slice(stays.as_bytes());
+        line.extend_from_slice(&first);
+        line.extend_from_slice(b"\"${PATH%:}\" ;; esac\n");
         line
+    }
+}
+
+/// A path as the shell reads it.
+trait Quoted {
+    /// It single-quoted.
+    fn quoted(&self) -> Vec<u8>;
+}
+
+impl Quoted for Path {
+    fn quoted(&self) -> Vec<u8> {
+        let mut quoted = vec![b'\''];
+        for &byte in self.as_os_str().as_bytes() {
+            match byte {
+                b'\'' => quoted.extend_from_slice(b"'\\''"),
+                byte => quoted.push(byte),
+            }
+        }
+        quoted.push(b'\'');
+        quoted
     }
 }
 
@@ -303,7 +368,8 @@ impl GhAppArgs {
     }
 }
 
-/// The program of `co` that opens a pull request itself, which has no author to ask.
+/// The program of `co` that opens a pull request itself, which has no author to ask. It is counted among the open ones all
+/// the same.
 pub const OPENS: CoCommand = CoCommand(&["page", "live"]);
 
 /// A command of `co`, by its words.
@@ -421,19 +487,24 @@ impl RealGh<'_> {
             Ok(advice) => advice,
             Err(e) => return Err(format!("standard input could not be kept for gh: {e}")),
         };
-        if self.is_a_members() {
-            let (opening, kept) = match shim.opening(&self.args, input, &mut io::stdin())
-            {
+        if self.company.session().is_ok() {
+            let has_author = !OPENS.started(&Pid::own().ancestors());
+            let (approving, kept) = shim
+                .approving(&self.args, input, &mut io::stdin())
+                .map_err(|e| e.to_string())?;
+            if let Some(approving) = approving.filter(|_| has_author) {
+                self.may_approve(&approving)
+                    .map_err(|why| why.to_string())?;
+            }
+            let (opening, kept) = match shim.opening(&self.args, kept, &mut io::stdin()) {
                 Ok(opening) => opening,
                 Err(e) => return Err(e.to_string()),
             };
             input = kept;
             if let Some(opening) = opening {
                 let text = text.unwrap_or_default();
-                if let Some(why) = self
-                    .stays_draft(&opening)
-                    .or_else(|| self.goes_into(&opening, &text))
-                {
+                let unasked = has_author.then(|| self.stays_draft(&opening)).flatten();
+                if let Some(why) = unasked.or_else(|| self.goes_into(&opening, &text)) {
                     return Err(why);
                 }
             }
@@ -451,7 +522,10 @@ impl RealGh<'_> {
             }
             ByDaemon::Not(why) => Err(why),
             ByDaemon::Own => {
-                let app = self.company.app();
+                let app = handed::ByDaemon {
+                    call: shim.asked(&self.args),
+                    ..self.company.app()
+                };
                 Err(shim
                     .exec_gh(&self.args, input, &mut io::stdin(), &app)
                     .to_string())
@@ -497,9 +571,17 @@ impl RealGh<'_> {
         ask::<ReadRoute>(daemon, read, ANSWER).map_err(|why| why.to_string())
     }
 
-    /// Whether a member's session makes the call: no person does, and not [`OPENS`].
-    fn is_a_members(&self) -> bool {
-        self.company.session().is_ok() && !OPENS.started(&Pid::own().ancestors())
+    /// Refuses a member's call that approves a pull request where it is not theirs to approve, and where the call does not
+    /// tell which one it is.
+    fn may_approve(&self, approving: &Approving) -> Result<(), Refusal> {
+        let Approving::Of(pr) = approving else {
+            return Err(Refusal::new(
+                "nothing is approved: this call does not tell which pull request it approves. `gh pr review <link> \
+                 --approve` does",
+            ));
+        };
+        let github = self.company.github()?;
+        Ok(self.company.reviewing()?.may_approve(&github, pr)?)
     }
 
     /// Why a member's call that opens a pull request to its reviewers does not run: its author has questions to answer
@@ -518,10 +600,16 @@ impl RealGh<'_> {
     }
 
     /// Why a member's call that opens a pull request with `text` does not run: it has a place that a lint
-    /// refuses, or its repository has as many ready or finished as it may have, and it goes into the nearest one. It runs
-    /// where that does not read, which standard error says.
+    /// refuses, or its repository has as many ready as it may have, and it goes into the nearest one. Where that does not
+    /// read, one that may bring a draft more waits, and any other runs, which standard error says.
     fn goes_into(&self, opening: &Opening, text: &str) -> Option<String> {
         self.crowded(opening, text).unwrap_or_else(|why| {
+            if opening.kind.may_draft() {
+                return Some(format!(
+                    "no draft is opened: how many there are was not read: {why}. Send the command again once they can be \
+                     counted"
+                ));
+            }
             // Standard error may be closed; gh still runs.
             writeln!(
                 io::stderr(),
@@ -532,22 +620,31 @@ impl RealGh<'_> {
         })
     }
 
-    /// The same for `opening`, in a repository whose main branch is watched or in which the caller works on a task.
+    /// The same for `opening`: drafts are counted in every repository, ready ones where the main branch is watched or the
+    /// caller works on a task.
     fn crowded(&self, opening: &Opening, text: &str) -> Result<Option<String>, Refusal> {
-        let Some(repo) = &opening.repo else {
-            return Ok(None);
+        let named = opening.repo.as_deref().map(str::parse::<Repo>);
+        let repo = match named {
+            Some(Ok(repo)) => repo,
+            _ if opening.kind.may_draft() => {
+                return Err(Refusal::new("the call names no repository of GitHub"));
+            }
+            _ => return Ok(None),
         };
         let co = self.company.looking()?;
-        let rows = MainRow::all(self.build)?;
-        let watched = rows
-            .iter()
-            .any(|row| row.repo.as_str().eq_ignore_ascii_case(repo));
-        if !watched && !co.works_in(repo)? {
-            return Ok(None);
+        if !opening.kind.may_draft() {
+            let rows = MainRow::all(self.build)?;
+            let watched = rows.iter().any(|row| row.repo == repo);
+            if !watched && !co.works_in(&repo)? {
+                return Ok(None);
+            }
         }
         let cwd = env::current_dir()
             .map_err(|e| Refusal::new(format!("this process's folder: {e}")))?;
-        let (own, tip) = match &opening.kind {
+        let mut unbuilt = None;
+        let mut text = text.to_owned();
+        let mut draft = opening.kind == OpeningKind::Drafted;
+        let (own, tip, changed) = match &opening.kind {
             OpeningKind::Ready(named) => {
                 let own = self.opened(
                     &self.company.github()?,
@@ -557,45 +654,94 @@ impl RealGh<'_> {
                 )?;
                 let rules = self.company.lint_rules()?;
                 let linted = self.linted(&own);
-                if let Some(refused) = linted.and_then(|linted| linted.refused(&rules)) {
-                    return Ok(Some(format!(
-                        "{} stays a draft until each of these is mended:\n{refused}",
-                        own.reference
-                    )));
-                }
-                if linted.is_some_and(|linted| linted.is_unlooked(&rules)) {
-                    return Ok(Some(format!(
-                        "{} stays a draft: the lints of Rust have not looked at its last commit yet, whose build is on \
-                         its way. Send the command again in a minute or two; it goes through once they have looked, or \
-                         once the build gives them nothing to look at",
-                        own.reference
-                    )));
+                let passed = co.lints_passed(&own.reference, &own.head_sha)?;
+                let stop = linted.and_then(|linted| linted.stops(&rules, &passed));
+                let pr = &own.reference;
+                match &stop {
+                    None => {}
+                    Some(Gap::NotYet(why)) => {
+                        // From this ask on, its build goes before those that nobody asked for.
+                        let wait = self.company.turn(&own);
+                        unbuilt = Some(format!("{pr} stays a draft: {why}; {wait}"));
+                    }
+                    Some(gap @ Gap::Author(_)) => {
+                        return Ok(Some(format!("{pr} stays a draft: {}", gap.told(pr))));
+                    }
+                    Some(gap @ (Gap::Base(_) | Gap::Tool(_))) => {
+                        return Ok(Some(format!(
+                            "{pr} stays a draft: {}\nThen run `gh pr ready {pr}` again.",
+                            gap.told(pr)
+                        )));
+                    }
                 }
                 let tip = Tip {
                     branch: own.head_branch,
                     head: own.head_sha,
                 };
-                (Some(own.reference), Some(tip))
+                (Some(own.reference), Some(tip), Changed::default())
+            }
+            OpeningKind::BackToDraft(named) => {
+                let github = self.company.github()?;
+                let own = self.opened(&github, opening, named.as_deref(), &cwd)?;
+                let back = NewDraft::Back(own.reference);
+                return Ok(ask::<NoDraftRoute>(self.company.daemon()?, &back, JUDGED)?);
+            }
+            // It is not among the open ones, so it counts as one more.
+            OpeningKind::Reopened(named) => {
+                let github = self.company.github()?;
+                let closed = self.opened(&github, opening, Some(named), &cwd)?;
+                let told = github.issue_text(&closed.reference)?;
+                text = told.body.unwrap_or_default();
+                draft = closed.draft;
+                let tip = Tip {
+                    branch: closed.head_branch,
+                    head: closed.head_sha,
+                };
+                (None, Some(tip), Changed::default())
+            }
+            // It stands on a branch that GitHub makes, so the folder tells nothing of it.
+            OpeningKind::Reverted { draft: as_draft } => {
+                draft = *as_draft;
+                (None, None, Changed::default())
             }
             OpeningKind::Created | OpeningKind::Drafted | OpeningKind::Api => {
-                (None, self.tip(&cwd)?)
+                let of_folder = self
+                    .tip(&cwd)
+                    .and_then(|tip| Ok((tip, self.changed(&cwd, &repo)?)));
+                let (tip, changed) = of_folder.unwrap_or_else(|why| {
+                    // Standard error may be closed; the open requests are counted all the same.
+                    writeln!(
+                        io::stderr(),
+                        "gh-app: the branch of this folder was not looked at: {why}"
+                    )
+                    .ok();
+                    (None, Changed::default())
+                });
+                (None, tip, changed)
             }
         };
-        let (files, lines) = match own {
-            Some(_) => (Vec::new(), None),
-            None => self.changed(&cwd, &Few::of(&rows, repo).base)?,
-        };
+        let Changed { files, lines } = changed;
         let change = CrowdAsk {
-            repo: repo.parse()?,
+            repo,
             own,
             files,
             lines,
-            text: text.to_owned(),
+            text,
             tip,
-            draft: opening.kind == OpeningKind::Drafted,
+            draft,
+            unbuilt: unbuilt.is_some(),
         };
-        let crowded = ask::<CrowdRoute>(self.company.daemon()?, &change, JUDGED)?;
-        Ok(crowded)
+        let crowded = ask::<CrowdRoute>(self.company.daemon()?, &change, JUDGED);
+        // What is not built stays a draft, also by a daemon that knows no such change or does not answer.
+        match unbuilt {
+            Some(unbuilt) => Ok(Some(match crowded {
+                Ok(Some(line)) => format!("{unbuilt}. {line}"),
+                Ok(None) | Err(_) => {
+                    format!("{unbuilt}. Send the command again once it is built")
+                }
+            })),
+            None => Ok(crowded?),
+        }
     }
 
     /// The pull request that `opening` puts before its reviewers: the one `named`, else that of the branch the folder
@@ -619,26 +765,16 @@ impl RealGh<'_> {
         Ok(github.pull_request(Some(&named), repo.as_ref(), cwd)?)
     }
 
-    /// The paths that the commits of the folder `cwd` change since they left origin's `base`, and how many lines.
-    fn changed(
-        &self,
-        cwd: &Path,
-        base: &str,
-    ) -> Result<(Vec<String>, Option<u64>), Refusal> {
-        let since = format!("origin/{base}...HEAD");
-        let args = ["diff", "--raw", "--shortstat", "--no-ext-diff", &since];
-        let told = self.git_lines(cwd, &args)?;
-        // `:100644 100644 1f2e3d4 5c6b7a8 M<tab>src/a.rs`, a renamed one with its new path last.
-        let files = told.iter().filter(|line| line.starts_with(':'));
-        let files = files.filter_map(|line| Some(line.rsplit_once('\t')?.1.to_owned()));
-        // ` 2 files changed, 10 insertions(+), 3 deletions(-)` stands below them.
-        let sum = told.last().filter(|line| line.starts_with(' '));
-        let lines = sum.map(|sum| {
-            let parts = sum.split(',').skip(1);
-            let counts = parts.filter_map(|part| part.split_whitespace().next());
-            counts.filter_map(|count| count.parse::<u64>().ok()).sum()
-        });
-        Ok((files.collect(), lines))
+    /// What the commits of the folder `cwd` change since they left the default branch of `repo`, its origin.
+    fn changed(&self, cwd: &Path, repo: &Repo) -> Result<Changed, Refusal> {
+        let clone = GitDir::of(cwd).ok_or_else(|| {
+            Refusal::new(format!("{} is no checkout of git", cwd.display()))
+        })?;
+        let github = self.company.github()?;
+        let found = FoundRepo::asked(repo, &clone, &github);
+        let since = Changed::since(&found.map_err(Refusal::of)?.main.name);
+        let args = [&Changed::ARGS[..], &[&since]].concat();
+        Ok(Changed::from(self.git(cwd, &args)?.as_str()))
     }
 
     /// The branch that the folder `cwd` stands on, with its commit; none where it stands on none.
@@ -657,6 +793,11 @@ impl RealGh<'_> {
 
     /// The lines that git answers `args` with in the folder `cwd`.
     fn git_lines(&self, cwd: &Path, args: &[&str]) -> Result<Vec<String>, Refusal> {
+        let told = self.git(cwd, args)?;
+        Ok(told.lines().map(str::to_owned).collect())
+    }
+
+    fn git(&self, cwd: &Path, args: &[&str]) -> Result<String, Refusal> {
         let git = self
             .env
             .which_real("git", cwd)
@@ -666,10 +807,7 @@ impl RealGh<'_> {
         let done = System::default()
             .run(&Run::new(argv, CHANGED).cwd(cwd))?
             .checked()?;
-        Ok(String::from_utf8_lossy(&done.stdout)
-            .lines()
-            .map(str::to_owned)
-            .collect())
+        Ok(String::from_utf8_lossy(&done.stdout).into_owned())
     }
 
     /// What the lints say of `pr`; none where they don't read it, or the daemon does not tell, which standard error says.
@@ -685,33 +823,51 @@ impl RealGh<'_> {
         linted.as_ref()
     }
 
-    /// The same for `opening`, of a member's call.
+    /// The same for `opening`, of a member's call. One through the API runs for no member: it tells neither whether it
+    /// brings a draft nor, by GraphQL, in which repository.
     fn unasked(&self, opening: &Opening) -> Result<Option<String>, Refusal> {
+        if opening.kind == OpeningKind::Api {
+            return Ok(Some(
+                "nothing is sent: a pull request is opened by `gh pr create --draft` and `gh pr ready <link>`, which ask \
+                 its author the questions on it first, and opened again by `gh pr reopen <link>`. `gh pr ready --undo <link>` \
+                 makes it a draft again, and `gh pr revert --draft <link>` opens one that takes it back. Each counts the open \
+                 ones"
+                    .to_owned(),
+            ));
+        }
         let co = self.company.looking()?;
-        let Some(task) = co.asked_in(opening.repo.as_deref())? else {
+        let Ok(repo) = opening.repo.as_deref().map(str::parse::<Repo>).transpose() else {
+            return Ok(None);
+        };
+        let Some(task) = co.asked_in(repo.as_ref())? else {
             return Ok(None);
         };
         match &opening.kind {
-            OpeningKind::Created => Ok(Some(format!(
-                "nothing is opened: a pull request starts as a draft, and its author answers the questions on it before \
+            OpeningKind::Created | OpeningKind::Reverted { draft: false } => {
+                Ok(Some(format!(
+                    "nothing is opened: a pull request starts as a draft, and its author answers the questions on it before \
                  anybody reviews it. Add `--draft`; then `co pr link {task} <link> --row <row>` asks them, and `gh pr \
                  ready <link>` opens it once they are answered"
-            ))),
-            OpeningKind::Api => Ok(Some(
-                "nothing is sent: a pull request of a task is opened by `gh pr create --draft` and `gh pr ready <link>`, \
-                 which ask its author the questions on it first"
-                    .to_owned(),
-            )),
-            OpeningKind::Drafted => Ok(None),
+                )))
+            }
+            OpeningKind::Api
+            | OpeningKind::Drafted
+            | OpeningKind::Reverted { draft: true }
+            | OpeningKind::BackToDraft(_)
+            | OpeningKind::Reopened(_) => Ok(None),
             OpeningKind::Ready(named) => {
-                let cwd = env::current_dir().map_err(|e| Refusal::new(format!("this process's folder: {e}")))?;
+                let cwd = env::current_dir()
+                    .map_err(|e| Refusal::new(format!("this process's folder: {e}")))?;
                 let github = self.company.github()?;
                 let pr = self.opened(&github, opening, named.as_deref(), &cwd)?;
                 let linted = match self.company.lint_rules()?.ask() {
                     true => self.linted(&pr),
                     false => None,
                 };
-                let why = co.stays_draft(&github, &pr, linted)?;
+                let followed = InClone::at(self.company, &cwd);
+                let callers: &dyn Callers =
+                    followed.as_ref().map_or(&NoCallers, |clone| clone);
+                let why = co.stays_draft(&github, &pr, callers, linted)?;
                 Ok(why.map(|why| format!("{} stays a draft: {why}", pr.reference)))
             }
         }

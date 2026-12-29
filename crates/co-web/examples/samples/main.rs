@@ -12,13 +12,13 @@ mod gripes;
 mod history;
 mod look;
 mod merges;
+mod review;
 mod roles;
 mod runs;
 mod stream;
 mod table;
 mod talk;
 mod traffic;
-mod versions;
 mod waits;
 mod wishes;
 
@@ -138,6 +138,7 @@ use co_page::{
         Learned,
         LiveNotes,
     },
+    review::ReviewRoute,
     rows::{
         Rows,
         RowsRoute,
@@ -172,7 +173,6 @@ use co_store::{
         Store,
     },
 };
-use co_watch::versions::VersionsRoute;
 use co_web::sample::samples;
 use jiff::Timestamp;
 use serde::Serialize;
@@ -226,9 +226,9 @@ fn main() -> Outcome<ExitCode> {
         (TalkRoute::NAME, json(&talk::sample()?)?),
         (DeploysRoute::NAME, json(&deploys::sample()?)?),
         (DiskRoute::NAME, json(&disk)?),
-        (VersionsRoute::NAME, json(&versions::sample()?)?),
         (DecisionsRoute::NAME, json(&decisions::sample()?)?),
         (LookRoute::NAME, json(&look::sample()?)?),
+        (ReviewRoute::NAME, json(&review::sample()?)?),
         (FollowRoute::NAME, json(&follow::sample()?)?),
         (StreamRoute::NAME, json(&changes)?),
         ("page.stream.by_topic", json(&changes)?),
@@ -647,6 +647,7 @@ impl Company {
                 name: "dev-1".into(),
                 row: row.split(' ').next().unwrap_or_default().into(),
                 repos: Vec::new(),
+                word: None,
                 said: TakeSaid::default(),
             };
             self.log(
@@ -684,7 +685,7 @@ impl Company {
         };
         self.log(task, "2026-05-03T09:00:00+00:00", author, link.into())?;
         let verdict = |role: &str| Verdict {
-            subject: subject(url),
+            subject: subject(url).into(),
             sha: Some(commit_id(HEAD)),
             role: role.into(),
             decision: Decision::Approve,
@@ -701,6 +702,8 @@ impl Company {
             unled: false,
             beside: None,
             lifts: BTreeMap::new(),
+            judged: Vec::new(),
+            answered: Vec::new(),
             back: Vec::new(),
             taken: None,
         };
@@ -991,10 +994,13 @@ impl Mail<'_> {
             reply: None,
             moved_from: None,
             asks_back: false,
+            acts: Vec::new(),
             files: Vec::new(),
             follows: None,
             offer: false,
             wake: None,
+            about: None,
+            teller: None,
         })
     }
 }

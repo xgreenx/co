@@ -14,15 +14,18 @@ use co_cli::cmd::slack::news::Happened;
 use co_core::{
     Body,
     Clock as _,
+    Event,
     KeptBack,
     PrLinked,
     PrSettled,
     PrState,
+    PullRequestRef,
     Released,
     TaskId,
 };
 use co_fixtures::tasks::{
     URL,
+    numbered,
     step,
 };
 use co_messages::messages::room::Part;
@@ -95,7 +98,10 @@ impl Given {
 
 fn linked() -> PrLinked {
     PrLinked {
-        url: URL.parse().expect("a pull request link"),
+        url: URL
+            .parse::<PullRequestRef>()
+            .expect("a pull request link")
+            .into(),
         author: String::new(),
     }
 }
@@ -111,7 +117,7 @@ fn a_thread_hears_of_its_task_from_the_opening_to_the_end() -> Outcome {
     assert_eq!(given.kinds(None)?, slice::from_ref(&opened));
     given.writes(linked())?;
     given.writes(PrSettled {
-        url: URL.parse()?,
+        url: URL.parse::<PullRequestRef>()?.into(),
         state: PrState::Merged,
     })?;
     given.writes(step(Step::Done, "painted"))?;
@@ -138,6 +144,19 @@ fn a_thread_hears_of_its_task_from_the_opening_to_the_end() -> Outcome {
     Ok(())
 }
 
+/// Break: tell the requests that were linked alone, and none that shows a change opened before it.
+#[test]
+fn a_thread_hears_of_a_request_that_shows_a_change() -> Outcome {
+    let given = Given::open()?;
+    for body in numbered(URL) {
+        given.writes(body)?;
+    }
+    let kinds = given.kinds(None)?;
+    let request = URL.parse()?;
+    assert_eq!(kinds[1..], [TaskNewsKind::RequestOpened { request }]);
+    Ok(())
+}
+
 /// Break: tell a request linked twice as two.
 #[test]
 fn a_request_linked_anew_later_is_no_news() -> Outcome {
@@ -145,9 +164,9 @@ fn a_request_linked_anew_later_is_no_news() -> Outcome {
     given.writes(linked())?;
     let mut task = given.office.company.store().load(given.id.as_str())?;
     let told = Happened::all(&task);
-    let mut anew = task.events.last().ok_or("no event")?.clone();
+    let mut anew = Event::clone(task.events.last().ok_or("no event")?);
     anew.at = (given.office.clock.now() + SignedDuration::from_hours(1)).into();
-    task.events.push(anew);
+    task.events.push(anew.into());
     assert_eq!(told.len(), 2, "{told:?}");
     assert_eq!(Happened::all(&task), told);
     Ok(())

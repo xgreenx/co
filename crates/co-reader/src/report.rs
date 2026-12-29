@@ -17,12 +17,18 @@ use co_core::{
     Command,
     CommandRunner,
     Env,
+    Live,
     RunError,
     pattern,
 };
 use co_usage::{
     Headless,
     SignedIn as _,
+    prices::{
+        Most,
+        Prices,
+        Unpriced,
+    },
 };
 use regex::Regex;
 use serde::{
@@ -43,8 +49,11 @@ use crate::session::{
 const PROMPT: &str = include_str!("report.md");
 /// How long one reading may take: the daemon's other GitHub news waits for it.
 const DEADLINE: Duration = Duration::from_secs(90);
-/// The most one reading may cost, in dollars at list price.
-const DOLLARS: &str = "0.15";
+/// The most tokens one reading may use.
+const MOST: Most = Most {
+    input: 25_000,
+    output: 2_500,
+};
 /// The most characters of a free text.
 const TEXT: usize = 200;
 /// The longest word of a free text; an address, a key or a hash is longer.
@@ -267,6 +276,9 @@ pub enum ReportError {
     /// The question or the answer's shape did not write.
     #[error("the report's question: {0}")]
     Json(#[from] serde_json::Error),
+    /// The model has no price.
+    #[error("the report's reader: {0}")]
+    Unpriced(#[from] Unpriced),
     /// claude did not run to its end.
     #[error("the report's reader: {0}")]
     Run(#[from] RunError),
@@ -335,18 +347,23 @@ pub struct ReportReader {
     pub runner: Arc<dyn CommandRunner + Send + Sync>,
     /// The program to run, `Home::claude`.
     pub program: PathBuf,
-    /// The model, by its id in a model call.
-    pub model: String,
     /// The caller's environment, of which the session keeps its PATH, its home and its user.
     pub env: Env,
     /// The folder it runs in, which it has no tool to read.
     pub folder: PathBuf,
+    /// What a model's tokens cost.
+    pub prices: Live<Prices>,
 }
 
 impl ReportReader {
-    /// The fields of `told`, each listed one from `lists`.
-    pub fn read(&self, told: &Told, lists: &[FieldList]) -> Result<Summary, ReportError> {
-        let command = Command::new(self.argv(lists)?, DEADLINE)
+    /// The fields of `told`, each listed one from `lists`, by `model`, its id in a model call.
+    pub fn read(
+        &self,
+        told: &Told,
+        lists: &[FieldList],
+        model: &str,
+    ) -> Result<Summary, ReportError> {
+        let command = Command::new(self.argv(lists, model)?, DEADLINE)
             .env(self.env.bare().signed_in())
             .cwd(&self.folder)
             .input(input(&told.given())?);
@@ -354,16 +371,21 @@ impl ReportReader {
         Summary::of(answer.map_err(ReportError::Unanswered)?, lists, told)
     }
 
-    fn argv(&self, lists: &[FieldList]) -> Result<Vec<String>, ReportError> {
+    fn argv(&self, lists: &[FieldList], model: &str) -> Result<Vec<String>, ReportError> {
         let schema = serde_json::to_string(&Schema::of(lists))?;
+        let dollars = self
+            .prices
+            .now()
+            .most(model, MOST)?
+            .map(|usd| usd.to_string());
         let bounds = Bounds {
             schema: &schema,
-            dollars: DOLLARS,
+            dollars: dollars.as_deref(),
             looks: None,
         };
         let session = Headless {
             program: &self.program,
-            model: &self.model,
+            model,
             prompt: PROMPT,
             tools: "",
         };

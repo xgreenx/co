@@ -32,6 +32,11 @@ const TALLY: Grows = Grows {
 /// What each measured piece may ask for.
 const LINES: &[Line] = &[
     Line {
+        of: "acted",
+        first: &[],
+        again: &[],
+    },
+    Line {
         of: "start",
         first: &[
             Grows {
@@ -41,8 +46,8 @@ const LINES: &[Line] = &[
             },
             Grows {
                 what: What::Looks,
-                each: 10,
-                why: "ten duties ask for the time of each task's log once each",
+                each: 1,
+                why: "the duties share one look at the time of each task's log",
             },
         ],
         again: &[],
@@ -61,7 +66,34 @@ const LINES: &[Line] = &[
         }],
     },
     Line {
+        of: "app-approvals",
+        first: &[
+            LOG,
+            STAMP,
+            Grows {
+                what: What::Asked,
+                each: 1,
+                why: "who opened each request, all in one call",
+            },
+        ],
+        again: &[],
+    },
+    Line {
         of: "lead-last",
+        first: &[
+            LOG,
+            STAMP,
+            Grows {
+                what: What::Asked,
+                each: 1,
+                why: "the ends of each request, all in one call",
+            },
+            TALLY,
+        ],
+        again: &[],
+    },
+    Line {
+        of: "rounds",
         first: &[
             LOG,
             STAMP,
@@ -102,6 +134,11 @@ const LINES: &[Line] = &[
     },
     Line {
         of: "left-rows",
+        first: &[LOG, STAMP],
+        again: &[],
+    },
+    Line {
+        of: "look-tells",
         first: &[LOG, STAMP],
         again: &[],
     },
@@ -188,6 +225,11 @@ const LINES: &[Line] = &[
                 why: "a start reads each task's log and plan once",
             },
         ],
+        again: &[],
+    },
+    Line {
+        of: "leftover",
+        first: &[LOG, STAMP],
         again: &[],
     },
     Line {
@@ -441,6 +483,19 @@ const UNMEASURED: &[(&str, &str)] = &[
         "it asks for the runs of a workflow, which the tests' company has none of",
     ),
     (
+        "design-asks",
+        "it starts a claude for each request that waits for an answer",
+    ),
+    (
+        "disk-clean",
+        "it reads the disk's folders, whatever tasks there are",
+    ),
+    ("fence-tests", "it reads one file and starts a program"),
+    (
+        "first-looks",
+        "its judge stands in `co-cli`, out of reach of the tests that count; it judges each request once",
+    ),
+    (
         "follow-main",
         "it asks git in the main checkout, and GitHub once for all new commits",
     ),
@@ -453,9 +508,14 @@ const UNMEASURED: &[(&str, &str)] = &[
         "it asks GitHub for the runs that wait for its Mac, whatever tasks there are",
     ),
     (
+        "guard-runs",
+        "it stands in `co-cli`, out of reach of the tests that count; git reads each request once",
+    ),
+    (
         "idle-lints",
         "it stands in `co-cli`, out of reach of the tests that count",
     ),
+    ("lint-gaps", "it reads what the lints said, in memory"),
     ("lints", "git reads each change in a copy"),
     (
         "left-branches",
@@ -480,6 +540,14 @@ const UNMEASURED: &[(&str, &str)] = &[
         "it reads one file, and what the hooks told the daemon",
     ),
     ("power", "it asks the machine for its battery"),
+    (
+        "recordings",
+        "it reads the queue and two folders for each repository in work, and asks git where one of these or main moved, whatever tasks there are",
+    ),
+    (
+        "request-reads",
+        "it reads what the last look at GitHub left in memory",
+    ),
     ("safeguards", "it reads transcripts"),
     (
         "slow-builds",
@@ -491,6 +559,7 @@ const UNMEASURED: &[(&str, &str)] = &[
     ),
     ("toolless", "it reads transcripts"),
     ("train", "it reads one file and starts a program"),
+    ("trials", "it reads the settings, whatever tasks there are"),
     (
         "unbuilt",
         "it reads one small file for each open request, whatever tasks there are",

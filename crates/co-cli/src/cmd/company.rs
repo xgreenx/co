@@ -15,17 +15,22 @@ mod helped;
 mod hold;
 mod join;
 mod judged_by;
+pub(crate) mod land;
 mod leave;
 mod link;
 mod look;
 mod merge;
+mod open;
+mod pass;
 mod plan;
+mod point;
 mod propose;
 mod push;
 mod resolve;
 mod route;
+mod says;
 mod seat;
-mod shape;
+pub(crate) mod shape;
 mod state;
 mod step;
 mod tag;
@@ -53,6 +58,7 @@ use clap::Subcommand;
 use co_core::{
     Decision,
     MANAGER,
+    NamesChange,
     PullRequestRef,
     Refusal,
     TEAM_LEAD,
@@ -66,6 +72,7 @@ use co_ledger::ConsentError;
 use co_lints::Linted;
 use co_messages::{
     envelope::{
+        AnsweredBy,
         Kind,
         Outgoing,
         SendRoute,
@@ -81,6 +88,14 @@ use co_messages::{
     },
 };
 use co_review::{
+    answers::{
+        AskedAt,
+        ToldAuthor,
+    },
+    at_rest::{
+        Moves,
+        MovesRoute,
+    },
     company::{
         Assignment,
         Company,
@@ -114,7 +129,10 @@ use co_store::{
         Roster,
         Session,
     },
-    spec::Spec,
+    spec::{
+        SERVES_NONE,
+        Spec,
+    },
     store::Store,
     task::{
         Task,
@@ -133,12 +151,19 @@ pub use first::FirstArgs;
 pub use handover::HandoverArgs;
 pub use helped::HelpedArgs;
 pub use hold::HoldArgs;
-pub use join::JoinArgs;
+pub use join::{
+    JoinArgs,
+    Reached,
+};
+pub use land::LandArgs;
 pub use leave::LeaveArgs;
 pub use link::LinkArgs;
 pub use look::LookArgs;
 pub use merge::MergeArgs;
+pub use open::OpenArgs;
+pub use pass::PassArgs;
 pub use plan::PlanArgs;
+pub use point::PointArgs;
 pub use propose::ProposeArgs;
 pub use push::{
     Landing,
@@ -147,6 +172,7 @@ pub use push::{
 };
 pub use resolve::ResolveArgs;
 pub use route::RouteArgs;
+pub use says::SaysArgs;
 pub use seat::SeatArgs;
 pub use shape::ShapeArgs;
 pub use state::StateArgs;
@@ -176,12 +202,14 @@ use crate::{
 };
 
 handed! {
-    /// `assign`, `take`, `finish`, `unassign`, `handover`, `plan`, `route`, `step`, `verdict`, `pr`, `block` and `resolve`:
-    /// task actions, each variant a command of its own level.
+    /// `assign`, `take`, `finish`, `unassign`, `handover`, `plan`, `route`, `step`, `verdict`, `change`, `pr`, `block` and
+    /// `resolve`: task actions, each variant a command of its own level.
     pub enum CompanyArgs {
         #[command(flatten)]
         Forward(ForwardArgs),
         Verdict(VerdictArgs),
+        #[command(subcommand)]
+        Change(ChangeArgs),
         #[command(subcommand)]
         Pr(PrArgs),
         Block(BlockArgs),
@@ -222,7 +250,17 @@ handed! {
         Handover(HandoverArgs),
         Plan(PlanArgs),
         Route(RouteArgs),
+        Point(PointArgs),
         Step(StepArgs),
+    }
+}
+
+handed! {
+    /// A change of a task: a branch that its reviewers read, by its number.
+    pub enum ChangeArgs {
+        Open(OpenArgs),
+        Take(SeatArgs),
+        Merge(LandArgs),
     }
 }
 
@@ -238,11 +276,13 @@ handed! {
         Link(LinkArgs),
         Join(JoinArgs),
         Tag(TagArgs),
+        Pass(PassArgs),
         Helped(HelpedArgs),
         Take(SeatArgs),
         Propose(ProposeArgs),
         First(FirstArgs),
         Apart(ApartArgs),
+        Says(SaysArgs),
         Hold(HoldArgs),
         Unhold(UnholdArgs),
     }
@@ -321,7 +361,7 @@ impl crate::Company<'_> {
             text,
             kind,
             no_deadline: false,
-            merge: None,
+            about: None,
         })
     }
 
@@ -388,7 +428,7 @@ impl Post<'_, '_> {
         reviewer: &str,
         verdict: &Verdict,
     ) -> Result<(), Refusal> {
-        let mut text = format!("{}: {}", asked.task.id, Recorded(verdict));
+        let mut text = format!("{}: {}", asked.task.id, Recorded(asked.task, verdict));
         let corrected = asked.task.corrected(asked.pr, reviewer, &verdict.role);
         if corrected {
             text.push_str("Would one line have saved this round? `co memory propose`");
@@ -416,8 +456,9 @@ impl Post<'_, '_> {
                     to: review.sender,
                     text: text.trim_end().to_owned(),
                     notice: true,
-                    ask: false,
+                    ask: None,
                     files: Vec::new(),
+                    about: None,
                 };
                 ask::<ResolveRoute>(self.place.daemon()?, &answer, ANSWER)?;
             }
@@ -440,14 +481,10 @@ impl Post<'_, '_> {
         let briefed = co
             .brief(task_id, member, None)
             .map_err(Refusal::from)
-            .and_then(|text| self.tell(member, text, Kind::Ask));
+            .and_then(|text| self.tell(member, text, Kind::Ask(AnsweredBy::Words)));
         Post::landed(briefed, format!("the brief to {member} on {}", task.id));
         let role = task.members.get(member).map_or("", String::as_str);
-        let leads = task
-            .members
-            .iter()
-            .filter(|(lead, held)| *held == TEAM_LEAD && *lead != member);
-        for (lead, _) in leads {
+        for lead in task.team_leads().filter(|lead| *lead != member) {
             let text = format!("{name} joined {} as {}.", task.id, called(role));
             Post::landed(
                 self.tell(lead, text, Kind::Notice),
@@ -456,8 +493,8 @@ impl Post<'_, '_> {
         }
     }
 
-    /// Tells the task's team leads but `taker`, else its managers, as `co`'s staff names them, that `taker` took
-    /// `row`, and the member it named, where that is another.
+    /// Tells the member that `row` named, where that is another, that `taker` took it, by the staff's name. The task's
+    /// lead reads it in `co next`.
     fn taken(
         &mut self,
         co: &Company<'_>,
@@ -466,6 +503,13 @@ impl Post<'_, '_> {
     ) -> Result<(), Refusal> {
         let Took { task, row, .. } = took;
         let staff = co.store.roster()?;
+        let was = row.taken_from().and_then(|name| staff.member(name));
+        let Some(named) = was
+            .map(|member| member.session.as_str())
+            .filter(|member| *member != taker)
+        else {
+            return Ok(());
+        };
         let label = staff
             .by_session(taker)
             .map(|member| member.name.as_str())
@@ -476,18 +520,12 @@ impl Post<'_, '_> {
             .with()
             .map(|with| format!(", and with it {with}"))
             .unwrap_or_default();
-        let text = format!("{}: {label} took row {}{with}.", task.id, row.id());
-        let above = task.above(&staff, taker);
-        for member in &above {
-            self.tell(member, text.clone(), Kind::Notice)?;
-        }
-        let was = row.taken_from().and_then(|name| staff.member(name));
-        let named = was.map(|member| member.session.as_str());
-        if let Some(member) =
-            named.filter(|member| *member != taker && !above.contains(member))
-        {
-            self.tell(member, format!("{text} It named you."), Kind::Notice)?;
-        }
+        let text = format!(
+            "{}: {label} took row {}{with}. It named you.",
+            task.id,
+            row.id()
+        );
+        self.tell(named, text, Kind::Notice)?;
         Ok(())
     }
 
@@ -553,9 +591,8 @@ impl Post<'_, '_> {
         Ok(())
     }
 
-    /// Tells `member` `first` and the free rows it can take now, or with none the merged pull requests to read, which
-    /// wakes it; the writer reads it as a line of this
-    /// command's output.
+    /// Tells `member` `first` and the free rows it can take now, which wakes it; one put to rest hears `first` alone.
+    /// The writer reads it as a line of this command's output.
     fn tell_free(
         &mut self,
         co: &Company<'_>,
@@ -566,14 +603,19 @@ impl Post<'_, '_> {
         let Some(standing) = roster.by_session(member) else {
             return Ok(());
         };
-        let free = co.free_rows(standing)?;
-        let mut text = format!("{first} {free}");
-        if free.0.is_empty() {
-            let unread = co.unread_merges(standing)?;
-            if !unread.0.is_empty() {
-                text += &format!("\n{unread}");
-            }
+        if roster.rest_of(&standing.name).is_some() {
+            return match member == co.session.id {
+                true => self.out.print(format_args!("{first}\n")),
+                false => self.tell(member, first, Kind::Notice),
+            };
         }
+        // Nobody but the daemon knows what another member waits for, and it names that member its next piece itself.
+        let moves = match member == co.session.id {
+            true => ask::<MovesRoute>(self.place.daemon()?, &(), ANSWER)?,
+            false => Moves::default(),
+        };
+        let free = co.free_rows(standing, &moves)?;
+        let text = format!("{first} {free}");
         match (member == co.session.id, free.0.is_empty()) {
             (true, _) => self.out.print(format_args!("{text}\n")),
             (false, true) => self.tell(member, text, Kind::Notice),
@@ -586,7 +628,7 @@ impl Post<'_, '_> {
         &mut self,
         co: &mut Company<'_>,
         task: &TaskId,
-        pr: &PullRequestRef,
+        pr: &impl NamesChange,
         named: Vec<OpenRow>,
     ) -> Result<(), Refusal> {
         if named.is_empty() {
@@ -626,16 +668,37 @@ impl Post<'_, '_> {
         &mut self,
         co: &mut Company<'_>,
         task: &TaskId,
-        pr: &PullRequestRef,
+        pr: &impl NamesChange,
         named: Option<OpenRow>,
     ) -> Result<(), Refusal> {
         let row = &co.row_of(task, pr, named)?;
-        self.out
-            .print(format_args!("{}", RowLine { task, pr, row }))?;
+        self.out.print(RowLine {
+            task,
+            change: &pr.name(),
+            row,
+        })?;
         if let RowOfPr::Taken(taken) = row {
+            self.puts_points(co, task, taken.row.id())?;
             self.taken(co, taken, taken.task.member_id(&co.session.id))?;
         }
         Ok(())
+    }
+
+    /// Asks the owner about each point that `row` of `task`, taken just now, builds otherwise than he said, and says so. The
+    /// row is taken whether or not he could be asked.
+    fn puts_points(
+        &mut self,
+        co: &mut Company<'_>,
+        task: &TaskId,
+        row: &str,
+    ) -> Result<(), Refusal> {
+        match co.put_points(task, row, self.place) {
+            Ok(put) => self.out.print(put),
+            Err(why) => self.out.print(format_args!(
+                "{task}/{row}: the owner was not asked about what it changes ({why}). It rests until `co point {task} {row} \
+                 \"<point>=<answer>\"` asks him.\n"
+            )),
+        }
     }
 
     /// Prints each question of `read` about entries that need a yes before the merge. The link has landed, so what was
@@ -679,6 +742,11 @@ impl Post<'_, '_> {
                 "the lints did not read all of {request}:\n{unread}"
             ))?;
         }
+        if let Some(by_hand) = linted.by_hand() {
+            self.out.print(format_args!(
+                "look at these by hand in {request}, which no lint tries:\n{by_hand}"
+            ))?;
+        }
         Ok(Some(linted))
     }
 
@@ -687,7 +755,7 @@ impl Post<'_, '_> {
     fn routed(
         &mut self,
         task: &Task,
-        url: &PullRequestRef,
+        url: &impl NamesChange,
         linker: &str,
     ) -> Result<(), Refusal> {
         let Some(route) = &task.route else {
@@ -707,22 +775,48 @@ impl Post<'_, '_> {
             manager = called(MANAGER)
         );
         self.out.print(format_args!("{text}\n"))?;
-        let holding = |role: &str| -> Vec<&str> {
-            let members = task
-                .members
-                .iter()
-                .filter(|(member, held)| *held == role && *member != linker);
-            members.map(|(member, _)| member.as_str()).collect()
-        };
-        let leads = holding(TEAM_LEAD);
-        let to = match leads.is_empty() {
-            true => holding(MANAGER),
-            false => leads,
-        };
-        for member in to {
+        for member in task.leading(|member| member != linker) {
             Post::landed(
                 self.tell(member, text.clone(), Kind::Notice),
                 format!("the notice to {member} that {url} routed {id}"),
+            );
+        }
+        Ok(())
+    }
+
+    /// Prints what the author of the request at `at` is asked, and tells the task's leads, but the author, of the points of
+    /// the owner that wait for his yes now. The managers hear of each question from the daemon.
+    fn asked(
+        &mut self,
+        co: &Company<'_>,
+        at: AskedAt<'_>,
+        told: &ToldAuthor,
+    ) -> Result<(), Refusal> {
+        self.out.print(&told.text)?;
+        for left in &told.left {
+            self.out.print(format_args!("{left}\n"))?;
+        }
+        if told.changed.is_empty() {
+            return Ok(());
+        }
+        let changed: String = told
+            .changed
+            .iter()
+            .map(|point| format!("\n- {point}"))
+            .collect();
+        let pr = at.pr;
+        let text = format!(
+            "**{pr} would build a part of what the owner asked for otherwise. It is not approved before he says yes:**\
+             {changed}"
+        );
+        self.out.print(format_args!("{text}\n"))?;
+        let task = co.store.load(at.task_id)?;
+        let author = task.member_id(&co.session.id);
+        let leads = task.holding(&[TEAM_LEAD], &co.gone()?).into_iter();
+        for lead in leads.filter(|lead| *lead != author) {
+            Post::landed(
+                self.tell(lead, text.clone(), Kind::Notice),
+                format!("the notice to {lead} of what {pr} changes"),
             );
         }
         Ok(())
@@ -777,12 +871,24 @@ impl Post<'_, '_> {
             .text(id.as_str(), TaskFile::Spec)?
             .parse()
             .unwrap_or_default();
-        if !featureless.is_empty() && !spec.features().is_empty() {
-            self.out.print(format_args!(
-                "{id}: rows {} say nothing of a feature: name in the column `feature` the one each builds, or `–` \
-                 for none.\n",
+        if !featureless.is_empty()
+            && (!spec.features().is_empty() || co.asks_before_code())
+        {
+            let text = format!(
+                "{id}: rows {} say nothing of a feature: name in the column `feature` the one each builds, or \
+                 `{SERVES_NONE}` where it builds nothing of the owner's. What the owner asked for reaches a pull request by the feature of its row alone.",
                 featureless.join(", ")
-            ))?;
+            );
+            self.out.print(format_args!("{text}\n"))?;
+            // A lead that writes the plan has read it here.
+            if task.role_of(&co.session) != Some(TEAM_LEAD) {
+                for lead in task.holding(&[TEAM_LEAD], &co.gone()?) {
+                    Post::landed(
+                        self.tell(lead, text.clone(), Kind::Notice),
+                        format!("the notice to {lead} of rows without a feature"),
+                    );
+                }
+            }
         }
         let undone = planned.undone(&task, &Roster::of(co.store)?);
         self.out.print(
@@ -806,6 +912,10 @@ impl Post<'_, '_> {
                 .map(|line| format!("{line}\n"))
                 .collect::<String>(),
         )?;
+        // The rows of a merged design stand as it has them, so their lead says it afterwards.
+        if let Some(rows) = co.unshared(id, (&planned.before, &planned.after))? {
+            self.out.print(format_args!("{rows}\n"))?;
+        }
         self.brief_changed(co, id, planned)?;
         if !planned.owes.is_empty() {
             let asks =
@@ -853,7 +963,9 @@ impl Post<'_, '_> {
                 true => co
                     .brief(id, &changed.member, Some(&changed.whole()))
                     .map_err(Refusal::from)
-                    .and_then(|text| self.tell(&changed.member, text, Kind::Ask)),
+                    .and_then(|text| {
+                        self.tell(&changed.member, text, Kind::Ask(AnsweredBy::Words))
+                    }),
                 false => self.tell(
                     &changed.member,
                     co.rows_changed(&task, &changed.rows),
@@ -889,16 +1001,16 @@ impl Post<'_, '_> {
                     "the word to the leads of {id} that a member has no row left"
                 );
                 Post::landed(Err(error.into()), what);
-                let busy = co.busy(&roster)?;
+                let now = co.each_now(&roster)?;
                 Ok::<_, CompanyError>(AfterEnded {
-                    busy,
+                    now,
                     last: BTreeMap::new(),
                 })
             })?;
         for ended in ended {
             let text = format!("{id} {ended}");
             match (
-                after.busy.contains_key(&ended.member),
+                after.now.get(&ended.member).is_some_and(|now| !now.rests()),
                 ended.member == co.session.id,
             ) {
                 (false, _) => self.tell_free(co, &ended.member, text)?,
@@ -931,25 +1043,29 @@ struct Writer {
 impl Writer {
     fn of(task: &Task, session: &Session) -> Writer {
         let session = task.member_of(session).unwrap_or(&session.id);
-        let role = task.members.get(session).map(String::as_str);
         Writer {
             session: session.to_owned(),
-            leads: matches!(role, Some(TEAM_LEAD | MANAGER)),
+            leads: task.heads().any(|head| head == session),
         }
     }
 }
 
 /// The line `co verdict` prints for what it recorded.
-struct Recorded<'a>(&'a Verdict);
+struct Recorded<'a>(&'a Task, &'a Verdict);
 
 impl fmt::Display for Recorded<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let verdict = self.0;
+        let Recorded(task, verdict) = self;
         write!(f, "recorded: {}", called(verdict.role.as_str()))?;
         if !verdict.name.is_empty() {
             write!(f, " ({})", verdict.name)?;
         }
-        write!(f, " {} on {}", verdict.decision, verdict.subject)?;
+        write!(
+            f,
+            " {} on {}",
+            verdict.decision,
+            verdict.subject.of(*task).first()
+        )?;
         if let Some(sha) = &verdict.sha {
             write!(f, " at {sha}")?;
         }

@@ -6,6 +6,7 @@
 use std::collections::BTreeSet;
 
 use co_core::{
+    Became,
     Body,
     ChangeId,
     Decision,
@@ -13,13 +14,17 @@ use co_core::{
     EventError,
     Fix,
     Scope,
+    Severity,
     ShapeAsked,
     Tags,
     Trigger,
     Verdict,
     json_lines,
 };
-use co_fixtures::tasks::commit_id;
+use co_fixtures::{
+    assert_alike,
+    tasks::commit_id,
+};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -55,7 +60,9 @@ fn a_shape_s_answer_proposes_what_its_last_line_names() {
         let asked = ShapeAsked {
             row: "Core".into(),
             pr: None,
+            head: None,
             answer: answer.map(str::to_owned),
+            failed: None,
             seconds: 90,
         };
         asked.proposes().map(str::to_owned)
@@ -80,7 +87,7 @@ fn a_shape_s_answer_proposes_what_its_last_line_names() {
 fn each_kind_comes_back_as_written() {
     let text = include_str!("../fixtures/event/every-kind.jsonl");
     let lines = json_lines(text);
-    assert_eq!(lines.len(), 80);
+    assert_eq!(lines.len(), 87);
     for line in lines {
         let event = Event::from_json(line)
             .expect("reads")
@@ -156,7 +163,7 @@ fn a_verdict_in_a_role_no_settings_name_comes_back_as_written() {
 #[test]
 fn a_line_whose_link_or_commit_names_nothing_is_passed_over() {
     for line in json_lines(include_str!("../fixtures/event/misnamed.jsonl")) {
-        assert_eq!(Event::from_json(line).expect(line), None);
+        assert_alike!(Event::from_json(line).expect(line), None);
     }
 }
 
@@ -184,7 +191,7 @@ fn a_line_without_a_version_is_refused() {
 /// A kind this version does not know is skipped: writers at newer commits share the log.
 #[test]
 fn an_unknown_kind_reads_as_none() {
-    assert_eq!(
+    assert_alike!(
         Event::from_json(&edge().unknown_kind).expect("a line"),
         None
     );
@@ -247,21 +254,22 @@ fn a_verdict_with_fields_nothing_reads_reads_without_them() {
     );
 }
 
-/// Break: take the first of two decisions, or a text that is no id.
+/// Breaks: read the first of several decisions alone; read none of several; or take a no for a yes.
 #[test]
-fn checks_name_the_one_decision_that_covers_a_change() {
-    let covers = |checks: &[&str]| {
+fn checks_say_of_each_decision_whether_it_covers_a_change() {
+    let says = |checks: &[&str], id: &str| {
         let checks: Vec<String> =
             checks.iter().map(|check| (*check).to_owned()).collect();
-        Verdict::covers(&checks)
+        let id = id.parse().expect("an id");
+        (Verdict::covers(&checks, id), Verdict::denies(&checks, id))
     };
-    assert_eq!(
-        covers(&["build", "covers:P-0002", "covers:P-0002"]),
-        "P-0002".parse().ok()
-    );
-    assert_eq!(covers(&["covers:P-0002", "covers:P-0003"]), None);
-    assert_eq!(covers(&["covers:the drop"]), None);
-    assert_eq!(covers(&["build"]), None);
+    let two = ["build", "covers:P-0002", "covers:P-0003"];
+    assert_eq!(says(&two, "P-0002"), (true, false));
+    assert_eq!(says(&two, "P-0003"), (true, false));
+    assert_eq!(says(&two, "P-0001"), (false, false));
+    let noes = ["covers:P-0001", "not-covered:P-0002", "not-covered:P-0003"];
+    assert_eq!(says(&noes, "P-0003"), (false, true));
+    assert_eq!(says(&noes, "P-0001"), (true, false));
 }
 
 /// A `covers:` check names one decision id in the form the ledger writes it; a check of another kind is not read.
@@ -281,18 +289,18 @@ fn a_covers_check_names_one_decision_id() {
         "covers:P-0002,P-0003",
         "covers:P-0002\n",
     ];
-    let covers = |check: &str| {
-        Verdict::covers(&["build".to_owned(), check.to_owned()]).map(|id| id.to_string())
+    let covers = |check: &str, id: &str| {
+        let id = id.parse().expect("an id");
+        Verdict::covers(&["build".to_owned(), check.to_owned()], id)
     };
     for check in named {
-        assert_eq!(
-            covers(check).as_deref(),
-            check.strip_prefix(Verdict::COVERS),
-            "{check}"
-        );
+        let id = check.strip_prefix(Verdict::COVERS).expect("the word");
+        assert!(covers(check, id), "{check}");
     }
     for check in misnamed.into_iter().chain(["P-0002", "cover:P-0001"]) {
-        assert_eq!(covers(check), None, "{check:?}");
+        for id in ["P-0001", "P-0002", "P-0042", "P-0427", "P-12345"] {
+            assert!(!covers(check, id), "{check:?}: {id}");
+        }
     }
 }
 
@@ -307,6 +315,7 @@ fn a_typed_verdict_reads_its_findings_and_what_it_read() {
         [
             Tags {
                 place: "src/a.rs:12".into(),
+                severity: None,
                 trigger: Trigger::Realistic,
                 fix: Fix::Small,
                 rule: "D-122".into(),
@@ -314,6 +323,7 @@ fn a_typed_verdict_reads_its_findings_and_what_it_read() {
             },
             Tags {
                 place: "src/b.rs:3".into(),
+                severity: None,
                 trigger: Trigger::Crafted,
                 fix: Fix::Costly,
                 rule: "none".into(),
@@ -344,36 +354,58 @@ fn a_typed_verdict_writes_its_findings_and_reads_back_equal() {
     assert_eq!(event.to_json().expect("writes"), line);
 }
 
-/// A finding is dropped only when only a crafted setup reaches it and its fix is costly.
+/// `fixtures/event/judged.jsonl`: a verdict that names a finding of each severity and says what ended each of four earlier
+/// ones.
+///
+/// Break: rename a severity or an end, and the lines of the store read no more.
 #[test]
-fn only_a_crafted_finding_with_a_costly_fix_is_dropped() {
-    let kept = |trigger, fix| {
-        Tags {
-            place: String::new(),
-            trigger,
-            fix,
-            rule: String::new(),
-            text: String::new(),
-        }
-        .kept()
-    };
+fn a_verdict_says_how_severe_its_findings_are_and_what_ended_earlier_ones() {
+    let line = json_lines(include_str!("../fixtures/event/judged.jsonl"))[0];
+    let given = verdict(line);
+    let severities: Vec<Option<Severity>> =
+        given.findings.iter().map(|one| one.severity).collect();
     assert_eq!(
-        [
-            kept(Trigger::Realistic, Fix::Small),
-            kept(Trigger::Realistic, Fix::Costly),
-            kept(Trigger::Crafted, Fix::Small),
-            kept(Trigger::Crafted, Fix::Costly),
-        ],
-        [true, true, true, false]
+        severities,
+        [Severity::High, Severity::Medium, Severity::Low].map(Some)
     );
+    let became: Vec<Became> = given.judged.iter().map(|one| one.became.clone()).collect();
+    assert_eq!(
+        became,
+        [
+            Became::Fixed,
+            Became::Withdrawn("I misread the line.".to_owned()),
+            Became::Wrong("M-0007".to_owned()),
+            Became::Decided("P-0001".parse().expect("an id")),
+        ]
+    );
+    let event = Event::from_json(line)
+        .expect("reads")
+        .expect("a known kind");
+    assert_eq!(event.to_json().expect("writes"), line);
+}
+
+/// Break: print a tag in another word than the findings file writes it.
+#[test]
+fn each_tag_of_a_finding_prints_as_the_file_writes_it() {
     assert_eq!(
         [
             Trigger::Realistic.to_string(),
             Trigger::Crafted.to_string(),
             Fix::Small.to_string(),
-            Fix::Costly.to_string()
+            Fix::Costly.to_string(),
+            Severity::High.to_string(),
+            Severity::Medium.to_string(),
+            Severity::Low.to_string(),
         ],
-        ["realistic", "crafted", "small", "costly"]
+        [
+            "realistic",
+            "crafted",
+            "small",
+            "costly",
+            "high",
+            "medium",
+            "low"
+        ]
     );
 }
 

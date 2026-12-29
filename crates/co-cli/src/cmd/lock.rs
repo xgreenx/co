@@ -24,6 +24,7 @@ use co_messages::queue::QueueCheck;
 use crate::{
     Checked,
     Command,
+    Company,
     Context,
     NO,
     cmd::{
@@ -61,8 +62,8 @@ impl LockArgs {
     }
 
     /// The lock of the main checkout's table; none where it has none.
-    fn table(ctx: &Context<'_>) -> Result<Option<Lock>, Refusal> {
-        let build = Build::at(ctx.company.main_checkout()?.join("build"));
+    pub(crate) fn table(company: &Company<'_>) -> Result<Option<Lock>, Refusal> {
+        let build = Build::at(company.main_checkout()?.join("build"));
         let shell = ShellToml::of(&build).map_err(|e| LockArgs::refused(&e))?;
         Ok(shell.lock)
     }
@@ -278,7 +279,7 @@ impl Command for LockArgs {
             }
             Act::Check => {}
         }
-        let table = LockArgs::table(ctx)?;
+        let table = LockArgs::table(&ctx.company)?;
         let gaps = match self.act {
             Act::Check => Gaps::told(ctx, table.as_ref(), &folder, self.paths)?,
             Act::On | Act::Off => Gaps::of(ctx, table.as_ref(), &folder)?,

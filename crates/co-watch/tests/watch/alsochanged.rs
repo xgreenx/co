@@ -1,8 +1,11 @@
 //! The requests under review that change functions of the files a row names.
 
-use std::collections::{
-    BTreeMap,
-    BTreeSet,
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fs,
 };
 
 use co_callers::{
@@ -10,10 +13,20 @@ use co_callers::{
     Traces,
 };
 use co_core::{
+    Build,
+    Config,
     PullRequestRef,
     Repo,
+    ReposAdded,
     Sha,
+    TakeSaid,
+    Taken,
 };
+use co_fixtures::tasks::{
+    TaskFolder,
+    session,
+};
+use co_store::task::Tasks as _;
 use co_watch::{
     alsochanged::{
         AlsoChanged,
@@ -22,6 +35,7 @@ use co_watch::{
         NamedFiles,
     },
     callersindex::{
+        ReviewBase,
         Reviewed,
         UnderReview,
     },
@@ -67,11 +81,14 @@ impl Bakery {
     /// Puts the request `number` under review.
     fn reviews(&mut self, number: u32) {
         self.open.push(UnderReview {
-            pr: Bakery::request(number),
+            name: Bakery::request(number).into(),
             head: "a".repeat(40).parse::<Sha>().expect("a commit"),
-            base: "main".to_owned(),
+            base: ReviewBase::Branch("main".to_owned()),
+            below: Some(format!("ada/{number}")),
             ours: true,
+            branch: None,
             draft: false,
+            pushed: None,
         });
     }
 
@@ -121,6 +138,7 @@ fn changing(number: u32, functions: &[&str]) -> Changing {
         request: Bakery::request(number),
         author: None,
         functions: BTreeMap::from([(OVEN.to_owned(), names)]),
+        below: None,
     }
 }
 
@@ -136,7 +154,10 @@ fn a_request_is_named_by_the_functions_it_changes_in_the_files_of_the_row() {
 
     assert_eq!(
         bakery.also_changed(&[OVEN], &[9]),
-        AlsoChanged(vec![changing(7, &["Oven::warm"])])
+        AlsoChanged(vec![Changing {
+            below: Some("ada/7".to_owned()),
+            ..changing(7, &["Oven::warm"])
+        }])
     );
     assert_eq!(
         bakery.also_changed(&[OVEN], &[]).0.len(),
@@ -148,6 +169,44 @@ fn a_request_is_named_by_the_functions_it_changes_in_the_files_of_the_row() {
         AlsoChanged::default()
     );
     assert_eq!(bakery.also_changed(&[], &[]), AlsoChanged::default());
+}
+
+/// Break: read where a row works from its files cell, and the requests of a repository that the member never took are
+/// searched once that cell is edited.
+#[test]
+fn the_requests_of_a_taken_row_are_those_of_the_repository_it_was_taken_for() {
+    let folder = TaskFolder::open();
+    let id = folder.staffed().id;
+    let added = ReposAdded {
+        repos: vec!["ada/bakery".to_owned()],
+    };
+    let taken = Taken {
+        role: "developer".to_owned(),
+        member: "local_developer".to_owned(),
+        name: "dry-developer".to_owned(),
+        row: "Oven".to_owned(),
+        repos: added.repos.clone(),
+        word: None,
+        said: TakeSaid::default(),
+    };
+    for (by, body) in [
+        ("local_manager", added.into()),
+        ("local_developer", taken.into()),
+    ] {
+        folder
+            .append(&id, &session(by), body, None)
+            .expect("an event");
+    }
+    let task = folder.store().load(&id).expect("the task");
+    let first = &task.repos[0];
+    let text = format!(
+        "| task | owner | files | state |\n|---|---|---|---|\n\
+         | Oven: it bakes | dry-developer (took; was free (developer)) | {first}: {OVEN} | open |\n"
+    );
+    fs::write(folder.root().join(&id).join("plan.md"), text).expect("a plan");
+    let plan = folder.store().plan(&id).expect("the plan");
+    let named = NamedFiles::of(&task, plan.every().iter(), "local_developer");
+    assert_eq!(named.repos, [Bakery::repo()].into());
 }
 
 /// Breaks: name the member's own request of another task; or leave out one whose author nobody knows.
@@ -194,4 +253,54 @@ fn a_request_reads_as_its_link_its_author_and_three_functions_of_each_file() {
     );
     assert!(said.contains("co pr diff"), "{said}");
     assert_eq!(AlsoChanged::default().to_string(), "");
+}
+
+/// The sample company squashes ada/company and rebases the others. Breaks: suggest one of a repository that asks for none, or
+/// that rebases, or one that no open task links, or that another can't stand on, though each changes the most; the first in
+/// place of the one that changes the most; or none.
+#[test]
+fn the_ready_request_that_changes_the_most_is_the_one_to_begin_on() {
+    let squashed = |number: u32, functions: &[&str]| Changing {
+        request: format!("https://github.com/ada/company/pull/{number}")
+            .parse()
+            .expect("a request"),
+        author: Some("ben".to_owned()),
+        below: Some(format!("ben/{number}")),
+        ..changing(number, functions)
+    };
+    let most = ["a", "b", "c", "d"];
+    let mut unlinked = squashed(10, &most);
+    unlinked.author = None;
+    let mut outside = squashed(11, &most);
+    outside.below = None;
+    let mut rebased = changing(9, &["a", "b", "c"]);
+    rebased.author = Some("ben".to_owned());
+    rebased.below = Some("ben/9".to_owned());
+    let found = AlsoChanged(vec![
+        squashed(7, &["a"]),
+        squashed(8, &["a", "b"]),
+        rebased,
+        unlinked,
+        outside,
+    ]);
+    let merge = Config::load(&Build::compiled())
+        .expect("the build's tables")
+        .approvals
+        .merge;
+    let last = |ahead: &[&str]| {
+        let ahead = ahead.iter().map(|repo| repo.parse().expect("a repository"));
+        let said = found
+            .clone()
+            .suggested(&ahead.collect(), &merge)
+            .to_string();
+        said.lines().last().expect("a line").to_owned()
+    };
+    assert!(last(&[]).starts_with("- "));
+    assert!(last(&["ada/bakery"]).starts_with("- "));
+    let said = last(&["ada/bakery", "ada/company"]);
+    let base = "on top of https://github.com/ada/company/pull/8, which is ready";
+    assert!(said.contains(base), "{said}");
+    let begins = "`git fetch origin ben/8 && git switch -c <your branch> FETCH_HEAD`";
+    assert!(said.contains(begins), "{said}");
+    assert!(said.contains("`gh pr create --base ben/8`"), "{said}");
 }

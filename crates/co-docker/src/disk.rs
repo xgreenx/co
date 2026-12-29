@@ -47,6 +47,25 @@ const TRIM: [&str; 17] = [
     "/disk",
 ];
 
+/// A look at the root of a container that may do nothing: it lies on Docker's disk.
+const SPACE: [&str; 15] = [
+    "run",
+    "--rm",
+    "--pull=never",
+    "--network=none",
+    "--read-only",
+    "--user",
+    "65534",
+    "--cap-drop=ALL",
+    "--security-opt=no-new-privileges",
+    "--entrypoint",
+    "/bin/df",
+    TRIMMER,
+    "--block-size=1",
+    "--output=size,avail",
+    "/",
+];
+
 /// What came back from Docker to the machine.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -63,9 +82,48 @@ pub enum TrimError {
     /// The call failed.
     #[error(transparent)]
     Run(#[from] RunError),
+    /// The image it runs from is not here.
+    #[error(transparent)]
+    NoImage(#[from] NoImage),
     /// It ended without the number of bytes.
     #[error("fstrim named no bytes: {0:?}")]
     Unread(String),
+}
+
+/// [`TRIMMER`] is not on this machine, and nothing fetches it by itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "the image that Docker's disk is looked at and trimmed from is not here: `docker pull {TRIMMER}` fetches it"
+)]
+pub struct NoImage;
+
+/// The disk within Docker's machine, as its own system counts it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Space {
+    /// What it holds in all.
+    pub disk: Size,
+    /// What a program may still write to it.
+    pub free: Size,
+}
+
+/// What `df` prints of it: a line of names, then the bytes of the disk and those that are free.
+impl FromStr for Space {
+    type Err = NoSize;
+
+    fn from_str(printed: &str) -> Result<Space, NoSize> {
+        let no_size = || NoSize(printed.to_owned());
+        let mut bytes = printed
+            .lines()
+            .nth(1)
+            .ok_or_else(no_size)?
+            .split_whitespace()
+            .map(|bytes| bytes.parse().map(Size::of_bytes).map_err(|_| no_size()));
+        let mut next = || bytes.next().ok_or_else(no_size)?;
+        Ok(Space {
+            disk: next()?,
+            free: next()?,
+        })
+    }
 }
 
 /// What Docker keeps of one type.
@@ -114,6 +172,13 @@ impl FromStr for Size {
     }
 }
 
+impl Size {
+    /// The size of so many bytes.
+    fn of_bytes(bytes: u64) -> Size {
+        Size(bytes as f64 / 1e9)
+    }
+}
+
 impl TryFrom<String> for Size {
     type Error = NoSize;
 
@@ -129,23 +194,42 @@ impl fmt::Display for Size {
 }
 
 impl Docker<'_> {
-    /// What it keeps, by type; none while Docker is off. A layer that an image and the build cache share counts in both,
-    /// and the containers' logs in neither.
-    pub fn kept(&self) -> Result<Option<Vec<Kept>>, DockerError> {
-        let printed = match self.call(["system", "df", "--format", "{{json .}}"], LOOK) {
+    /// The space on its disk; none while Docker is off.
+    pub fn space(&self) -> Result<Option<Space>, DockerError> {
+        let printed = match self.call(SPACE, LOOK) {
             Ok(done) => done.stdout,
             // A Docker that answers nothing else is off; one that does has a fault to tell.
             Err(_) if self.kernel().is_err() => return Ok(None),
+            Err(_) if self.lacks_trimmer() => return Err(NoImage.into()),
             Err(error) => return Err(error.into()),
         };
+        Ok(Some(String::from_utf8_lossy(&printed).parse()?))
+    }
+
+    /// What it keeps, by type. What images share counts for each of them, a layer that an image and the build cache share in
+    /// both, and the containers' logs in neither: the types add up to more than the disk has.
+    pub fn kept(&self) -> Result<Vec<Kept>, DockerError> {
+        let argv = ["system", "df", "--format", "{{json .}}"];
+        let printed = self.call(argv, LOOK)?.stdout;
         let kept = serde_json::Deserializer::from_slice(&printed).into_iter();
-        Ok(Some(kept.collect::<Result<_, _>>()?))
+        Ok(kept.collect::<Result<_, _>>()?)
+    }
+
+    /// Whether Docker answers that it has no [`TRIMMER`]: it lists none, and fails where it answers nothing.
+    fn lacks_trimmer(&self) -> bool {
+        let argv = ["image", "ls", "--quiet", "--no-trunc", TRIMMER];
+        self.call(argv, LOOK)
+            .is_ok_and(|done| done.stdout.trim_ascii().is_empty())
     }
 
     /// Gives the machine the space that Docker no longer uses, given up on after `within`, and answers how many bytes
     /// that was.
     pub fn give_back(&self, within: Duration) -> Result<u64, TrimError> {
-        let printed = self.call(TRIM.map(str::to_owned), within)?.stdout;
+        let printed = match self.call(TRIM.map(str::to_owned), within) {
+            Ok(done) => done.stdout,
+            Err(_) if self.lacks_trimmer() => return Err(NoImage.into()),
+            Err(error) => return Err(error.into()),
+        };
         let printed = String::from_utf8_lossy(&printed);
         // `/disk: 46.9 GiB (50320146432 bytes) trimmed`
         let bytes = printed

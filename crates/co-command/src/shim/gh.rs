@@ -11,6 +11,7 @@ use co_core::{
     Repo,
     pattern,
 };
+use co_github::CountedCall;
 use regex::Regex;
 
 use super::{
@@ -100,6 +101,10 @@ static REPO_ROUTE: LazyLock<Regex> =
 /// The route a pull request is opened at, whatever names the repository.
 static PULLS_ROUTE: LazyLock<Regex> =
     pattern!(r"(?i)^(?:repos/[^/]+/[^/]+|repositories/[^/]+)/pulls$");
+
+/// The route a pull request is edited at, whatever names the repository.
+static PULL_ROUTE: LazyLock<Regex> =
+    pattern!(r"(?i)^(?:repos/[^/]+/[^/]+|repositories/[^/]+)/pulls/[^/]+$");
 
 /// The routes that merge a pull request, or a branch without one, whatever names the repository.
 static MERGE_ROUTE: LazyLock<Regex> = pattern!(
@@ -300,6 +305,13 @@ impl<'a> GhCall<'a> {
         self.verb.map(|at| self.args[at].as_str())
     }
 
+    /// The arguments before the verb and those after it; all of them stand before one that the call lacks.
+    pub(crate) fn around_verb(self) -> (&'a [String], &'a [String]) {
+        let at = self.verb.unwrap_or(self.args.len());
+        let after = self.args.get(at + 1..).unwrap_or_default();
+        (&self.args[..at], after)
+    }
+
     /// The arguments after the command.
     fn after_command(self) -> &'a [String] {
         self.command.map_or(&[], |at| &self.args[at + 1..])
@@ -319,6 +331,19 @@ impl<'a> GhCall<'a> {
             Some((_, None)) => true,
             Some((_, Some(reads))) => {
                 self.verb().is_some_and(|verb| reads.contains(&verb))
+            }
+        }
+    }
+
+    /// What it asks of GitHub, as it is counted: an `api` call's route, else the command and its verb.
+    fn asked(self) -> Option<CountedCall> {
+        match self.command()? {
+            "api" => ApiArgs(self.after_command()).asked(),
+            command => {
+                let words = [Some(command), self.verb()];
+                Some(CountedCall::by(
+                    &words.into_iter().flatten().collect::<Vec<_>>(),
+                ))
             }
         }
     }
@@ -571,17 +596,28 @@ impl<'a> GhCall<'a> {
     /// The repository in the route of a `gh api` call that merges, as it is written there: gh fills in `{owner}/{repo}`,
     /// and a route that gives the repository's number names none.
     pub(crate) fn merge_route(self) -> Option<String> {
-        let route = self
-            .api_route()
-            .filter(|_| ApiArgs(self.after_command()).writes())?;
+        let route = self.write_route()?;
         let found = MERGE_ROUTE.captures(&route)?;
         Some(found.get(1).map_or("", |name| name.as_str()).to_owned())
+    }
+
+    /// The route of a `gh api` call that writes.
+    pub(crate) fn write_route(self) -> Option<String> {
+        self.api_route()
+            .filter(|_| ApiArgs(self.after_command()).writes())
     }
 
     /// Whether the call opens a pull request over `gh api repos/<owner>/<repo>/pulls`.
     pub(crate) fn posts_pull(self) -> bool {
         let route = self.api_route();
         route.is_some_and(|route| PULLS_ROUTE.is_match(&route))
+            && ApiArgs(self.after_command()).writes()
+    }
+
+    /// Whether the call edits a pull request over `gh api repos/<owner>/<repo>/pulls/<number>`.
+    pub(crate) fn edits_pull(self) -> bool {
+        let route = self.api_route();
+        route.is_some_and(|route| PULL_ROUTE.is_match(&route))
             && ApiArgs(self.after_command()).writes()
     }
 
@@ -689,6 +725,16 @@ impl Shim<'_> {
                 .collect();
             args = GhAlias(expansion).expand(&given)?;
             aliases = Some(unused);
+        }
+    }
+
+    /// What `gh <args>` asks of GitHub, an alias read as what it runs; None for a shell alias, whose own gh calls meet the
+    /// shim, and for one that asks nothing.
+    pub fn asked(&self, args: &[String]) -> Option<CountedCall> {
+        match self.expand_gh(args).ok()? {
+            Expanded::Args(expanded) => GhCall::of(&expanded).ok()?.asked(),
+            Expanded::Extension(_) => GhCall::of(args).ok()?.asked(),
+            Expanded::Shell => None,
         }
     }
 

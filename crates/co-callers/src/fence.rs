@@ -38,6 +38,7 @@ use std::{
         Hasher as _,
     },
     io,
+    num::NonZero,
     path::{
         Path,
         PathBuf,
@@ -69,8 +70,11 @@ const AGAIN: Duration = Duration::from_millis(20);
 const ASK: Duration = Duration::from_secs(60);
 /// The most that is kept of what a fenced program writes to each of its outputs.
 const OUTPUT: u64 = 256 * 1024 * 1024;
-/// Limits itself, then becomes the program: `$0` is the most processes of this user, `$1` the seconds that a processor may
-/// work for one of them. So one that lost its watch ends too.
+/// How much longer than the build each processor may work for one of its programs: the watch ends one that computes on all
+/// of them first, and says why.
+const SPARE: Duration = Duration::from_secs(60);
+/// Limits itself, then becomes the program: `$0` is the most processes of this user, `$1` the seconds that the
+/// processors may work for one of them, all its threads together. So one that lost its watch ends too.
 const LIMITED: &str = r#"ulimit -u "$0" && ulimit -t "$1" && shift && exec "$@""#;
 /// The folders of the system and of Apple's compiler: they hold programs, and nothing of a user's.
 const SYSTEM: [&str; 9] = [
@@ -174,6 +178,8 @@ impl Refuses for FenceError {}
 pub(crate) struct May {
     /// The folders and files whose programs start, and which are read.
     pub(crate) starts: Vec<PathBuf>,
+    /// The folders that are read beside what every program of the fence reads.
+    pub(crate) reads: Vec<PathBuf>,
     /// Whether those of the system and Apple's compiler start too.
     pub(crate) system: bool,
     /// The folders below which they write.
@@ -227,6 +233,11 @@ impl Fence {
         }
     }
 
+    /// Whether the time of the build is up, for the work between its programs.
+    pub(crate) fn is_over(&self) -> bool {
+        Instant::now() >= self.inside.until
+    }
+
     /// Where the programs write for a moment.
     pub(crate) fn moment(&self) -> &Path {
         &self.moment
@@ -273,12 +284,14 @@ impl Fence {
     ) -> Result<Command<'l>, FenceError> {
         let running = Process::of_user().map_or(0, |all| all.len());
         let most = running + self.inside.bounds.processes as usize;
+        let processors = thread::available_parallelism().map_or(1, NonZero::get);
+        let seconds = (self.inside.bounds.time + SPARE).as_secs() * processors as u64;
         let lead = [
             "/bin/bash",
             "-c",
             LIMITED,
             &most.to_string(),
-            &self.inside.bounds.time.as_secs().max(1).to_string(),
+            &seconds.to_string(),
             SANDBOX,
             "-p",
             &self.profile(may)?,
@@ -306,7 +319,7 @@ impl Fence {
             .collect();
         let reads: Vec<&Path> = system
             .chain(CHOSEN.iter().map(Path::new))
-            .chain(self.reads.iter().map(PathBuf::as_path))
+            .chain(self.reads.iter().chain(&may.reads).map(PathBuf::as_path))
             .chain(starts.iter().copied())
             .chain(writes.iter().copied())
             .collect();
@@ -325,6 +338,8 @@ impl Fence {
         rules.allow("file-write*", "subpath", &writes)?;
         // Else a link could take the place of the folder itself, and lead who reads it later elsewhere.
         rules.deny("file-write*", "literal", &writes)?;
+        // Else a script could lock a file so that nobody removes it.
+        rules.push_str("(deny file-write-flags file-write-acl)\n");
         if may.outside {
             rules.push_str(OUTSIDE);
         }
@@ -374,20 +389,42 @@ impl CommandRunner for Runs<'_> {
         };
         let step = command.argv().get(1);
         tracing::info!(%program, step, took = ?began.elapsed(), memory = %most, "a fenced step ended");
-        if let Some(bound) = passed {
-            return Err(ended(bound));
+        match passed {
+            Some(Passed::Always(why)) => Err(RunError::PastBound(why)),
+            Some(Passed::Now(why)) => Err(ended(why)),
+            None => Ok(Done { program, ..done? }),
         }
-        Ok(Done { program, ..done? })
     }
+}
+
+/// Why the watch ended the programs of a command.
+#[derive(Clone, Debug)]
+enum Passed {
+    /// They took more than they may, and would the next time.
+    Always(String),
+    /// The next time may go otherwise: a busy machine is enough for a time that is over.
+    Now(String),
 }
 
 /// What the watch over one command saw.
 #[derive(Clone, Debug)]
 struct Watched {
-    /// The bound that its programs passed.
-    passed: Option<String>,
+    /// Why it ended the programs.
+    passed: Option<Passed>,
     /// The most memory that they held at one look.
     most: Bytes,
+}
+
+/// What a build in this folder, by its path without links, left running when its watch was itself ended.
+#[derive(Clone, Copy, Debug)]
+pub struct LeftIn<'f>(pub &'f Path);
+
+impl LeftIn<'_> {
+    /// Ends it, and waits until it is gone.
+    pub fn end(self) -> Result<(), FenceError> {
+        let inside = Inside::of(self.0, Bounds::default(), Instant::now());
+        inside.end().map_err(FenceError::Remain)
+    }
 }
 
 /// The processes inside one build's fences.
@@ -450,8 +487,8 @@ impl Inside {
         Watched { passed: None, most }
     }
 
-    /// The bound that they pass; one that cannot be read is passed. `most` grows to the memory that they hold.
-    fn passed(&self, look: u32, most: &mut Bytes) -> Option<String> {
+    /// Why they are to end: they pass a bound, or one cannot be read. `most` grows to the memory that they hold.
+    fn passed(&self, look: u32, most: &mut Bytes) -> Option<Passed> {
         let Bounds {
             time,
             memory,
@@ -459,29 +496,32 @@ impl Inside {
             folder,
         } = self.bounds;
         if self.stop.exists() {
-            return Some("it was stopped".to_owned());
+            return Some(Passed::Now("it was stopped".to_owned()));
         }
         if Instant::now() >= self.until {
-            return Some(format!("it took longer than {time:?}"));
+            return Some(Passed::Now(format!("it took longer than {time:?}")));
         }
         let Ok(running) = self.running() else {
-            return Some("its processes could not be counted".to_owned());
+            let why = "its processes could not be counted";
+            return Some(Passed::Now(why.to_owned()));
         };
         if running.len() > processes as usize {
-            return Some(format!("it ran more than {processes} processes at once"));
+            let why = format!("it ran more than {processes} processes at once");
+            return Some(Passed::Always(why));
         }
         let held: u64 = running.iter().filter_map(|process| process.memory()).sum();
         *most = (*most).max(Bytes(held));
         if held > memory.0 {
-            return Some(format!("it took more than {memory} of memory"));
+            let why = format!("it took more than {memory} of memory");
+            return Some(Passed::Always(why));
         }
         if !look.is_multiple_of(LOOKS_A_COUNT) {
             return None;
         }
         match Size::of(slice::from_ref(&self.folder)) {
             Ok(bytes) if bytes <= folder.0 => None,
-            Ok(_) => Some(format!("it wrote more than {folder}")),
-            Err(_) => Some("what it wrote could not be counted".to_owned()),
+            Ok(_) => Some(Passed::Always(format!("it wrote more than {folder}"))),
+            Err(_) => Some(Passed::Now("what it wrote could not be counted".to_owned())),
         }
     }
 

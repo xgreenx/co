@@ -1,5 +1,6 @@
-//! What the daemon asked of GitHub, minute by minute: a log on the disk, its sums for `co github` beside what GitHub
-//! counted, and a word to a developer when a limit runs out.
+//! What the daemon asked of GitHub, and members' gh with a token of the App, minute by minute: a log on the disk, its sums
+//! for `co github` beside what GitHub counted, and a word to a developer and to the member who asks most when a limit runs
+//! out.
 
 use std::{
     cmp::Reverse,
@@ -25,6 +26,7 @@ use co_core::{
     At,
     DEVELOPER,
     IfThere as _,
+    MemberName,
 };
 use co_github::{
     Counted,
@@ -114,7 +116,7 @@ impl Counter {
     }
 }
 
-/// The calls of one part of the daemon at one route.
+/// The calls of one part of the daemon, or of one member, at one route.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Call {
     /// The limit they took from.
@@ -363,7 +365,7 @@ struct RunsOut {
     limit: Limit,
     lasts: SignedDuration,
     again: Timestamp,
-    /// The daemon's own calls in `span`.
+    /// The calls that were counted in `span`.
     calls: Sums,
     span: SignedDuration,
     /// What was used of the limit in `span`, by the daemon and everybody else.
@@ -404,7 +406,7 @@ impl Duty for GitHubCalls {
                     continue;
                 };
                 if told.0.insert(key.clone(), out.limit.reset).is_none() {
-                    tells.push(Tell::ask(DEVELOPER, out.said(&key), Wake::Now));
+                    tells.extend(out.tells(&key));
                 }
             }
         }
@@ -413,29 +415,60 @@ impl Duty for GitHubCalls {
 }
 
 impl RunsOut {
-    /// What the developer hears of the limit `key`.
+    /// The part that asked most, with its routes, and whether its calls are at least as many as what no counted call accounts for.
+    fn largest(&self) -> Option<(&Part, Routes<'_>, bool)> {
+        let (part, routes) = self.calls.parts().into_iter().next()?;
+        let is_most = routes.calls() >= self.uncounted();
+        Some((part, routes, is_most))
+    }
+
+    /// How much of what was used no counted call accounts for.
+    fn uncounted(&self) -> u64 {
+        self.used.saturating_sub(self.calls.calls())
+    }
+
+    /// Who hears of the limit `key`: the member whose gh used most of it, and a developer then for their knowledge alone, else
+    /// that developer.
+    fn tells(&self, key: &str) -> Vec<Tell> {
+        let said = self.said(key);
+        let most = self.largest().filter(|(.., is_most)| *is_most);
+        let member = most.and_then(|(part, ..)| {
+            let name = part.of_member()?.parse::<MemberName>().ok()?;
+            Some(name.to_string())
+        });
+        match member {
+            Some(member) => vec![
+                Tell::act(member, said.clone(), Wake::Now),
+                Tell::notice(DEVELOPER, said, Wake::Now),
+            ],
+            None => vec![Tell::act(DEVELOPER, said, Wake::Now)],
+        }
+    }
+
+    /// What they hear of the limit `key`.
     fn said(&self, key: &str) -> String {
         let Limit { limit, used, .. } = self.limit;
         let lasts = match self.lasts.as_mins() {
             0 if used >= limit => "is used up".to_owned(),
             minutes => format!("runs out in {} minutes", minutes.max(1)),
         };
-        let largest = self.calls.parts().into_iter().next();
-        let cause = largest.map_or_else(
-            || {
-                "The daemon asked nothing of it: others on this login did, and `co github` does not show their calls. \
-                 Find who asks so often and mend that."
-                    .to_owned()
-            },
-            |(part, routes)| {
-                format!(
-                    "Of the daemon's {} calls the largest caller is {part}: {routes}. What these do not account for went \
-                     to others on this login, whose calls `co github` does not show. Find why the largest asks so often \
-                     and mend that; `co github` shows the daemon's hour.",
-                    self.calls.calls()
-                )
-            },
-        );
+        let counted = self.calls.calls();
+        let cause = match self.largest() {
+            None => "No counted call took from it: others on this login did, and `co github` does not show their calls. \
+                     Find who asks so often and mend that."
+                .to_owned(),
+            Some((part, routes, true)) => format!(
+                "Of the {counted} counted calls the largest caller is {part}: {routes}. What these do not account for went to \
+                 queries that cost more than one, and to others on this login, whose calls `co github` does not show. \
+                 Find why the largest asks so often and mend that; `co github` shows the last hour."
+            ),
+            Some((part, routes, false)) => format!(
+                "No counted call accounts for {} of them: they went to queries that cost more than one, or to others on this \
+                 login, whose calls `co github` does not show. Find who that is and mend it. Of the {counted} counted calls \
+                 the largest caller is {part}: {routes}.",
+                self.uncounted()
+            ),
+        };
         format!(
             "**GitHub's limit of {key} {lasts}:** {used} of {limit} are used, and it begins anew at {}. In the last {} \
              minutes {} went. {cause}",
@@ -608,7 +641,8 @@ impl fmt::Display for Report {
             if !unnamed.is_empty() {
                 writeln!(
                     f,
-                    "  not in the daemon's calls: {}; members' own commands, and queries that cost more than one",
+                    "  not in these calls: {}; queries that cost more than one, pages after a member's first, and others on \
+                     this login",
                     unnamed.join(", ")
                 )?;
             }

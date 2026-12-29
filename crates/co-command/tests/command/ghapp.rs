@@ -22,6 +22,7 @@ use std::{
         Write,
     },
     net::TcpListener,
+    num::NonZeroU16,
     os::unix::{
         fs::{
             DirBuilderExt,
@@ -80,6 +81,7 @@ use co_command::{
         Scoped,
         Signals,
         TokenAsk,
+        TokenCache,
         Waits,
     },
     git::GitSettings,
@@ -609,6 +611,36 @@ fn this_checkout_s_app_toml_loads() {
     assert!(!config.installations.is_empty());
 }
 
+/// Break: drop a misspelt key in silence, so that a line of the file does nothing.
+#[test]
+fn a_key_of_the_app_s_settings_that_nobody_knows_is_named() {
+    let build = tempfile::tempdir().expect("a build folder");
+    let app = "id = 7\nkey = \"/none/app.pem\"\nprot = 1\n[installations]\nada = 11\n";
+    fs::write(build.path().join("app.toml"), app).expect("the App's settings");
+    let refused = AppConfig::load(&Build::at(build.path())).expect_err("a typo");
+    let why = refused.to_string();
+    assert!(why.contains("unknown field `prot`"), "{why}");
+}
+
+/// Breaks: take the port of today for the one the file says; ask an `app.toml` of a company without an App; or let the system
+/// choose the port, which no tunnel would find.
+#[test]
+fn the_webhook_s_port_is_the_one_of_the_settings() {
+    let build = tempfile::tempdir().expect("a build folder");
+    let port = || AppConfig::port(&Build::at(build.path()));
+    assert_eq!(port().expect("no file").get(), 18795);
+    let app = "id = 7\nkey = \"/none/app.pem\"\n";
+    for (line, says) in [
+        ("", Some(18795)),
+        ("port = 18801\n", Some(18801)),
+        ("port = 0\n", None),
+    ] {
+        let text = format!("{app}{line}[installations]\n");
+        fs::write(build.path().join("app.toml"), text).expect("the App's settings");
+        assert_eq!(port().ok().map(NonZeroU16::get), says, "{line}");
+    }
+}
+
 /// TestToken.test_a_repository_is_owner_slash_name_of_an_account_the_app_is_installed_on
 #[test]
 fn a_repository_is_owner_slash_name_of_an_account_the_app_is_installed_on() {
@@ -843,6 +875,33 @@ fn a_kept_token_is_read_and_dropped_without_a_program() {
     app.cache.forget(REPO, &minted);
     assert_eq!(app.cache.get(REPO), None);
     assert_eq!(ENDED.get(), programs);
+}
+
+/// The stand-in answers a question for a token and closes on one that drops it, each once its empty line came. Break: end a
+/// question by the connection's end alone, which macOS does not always tell a reader of, and the kept token is minted anew.
+#[test]
+fn a_question_to_the_cache_ends_with_an_empty_line() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let socket = folder.path().join("socket");
+    let listener = UnixListener::bind(&socket).expect("a socket");
+    let (ends, ended) = mpsc::channel();
+    // Nobody waits for it, so a question that never comes holds up no failure.
+    thread::spawn(move || {
+        for action in ["get", "get", "erase"] {
+            let (mut asked, _) = listener.accept().expect("a question");
+            let mut lines = BufReader::new(&asked).lines().map_while(Result::ok);
+            assert_eq!(lines.next(), Some(format!("action={action}")));
+            let by_itself = lines.any(|line| line.is_empty());
+            if by_itself && action == "get" {
+                asked.write_all(b"password=kept\n").expect("an answer");
+            }
+            ends.send(by_itself).expect("the test");
+        }
+    });
+    let cache = TokenCache::at(socket);
+    assert_eq!(cache.get(REPO).as_deref(), Some("kept"));
+    cache.forget(REPO, "kept");
+    assert_eq!(ended.try_iter().collect::<Vec<_>>(), [true; 3]);
 }
 
 /// TestKept.test_a_token_github_refused_is_kept_no_longer_and_a_newer_one_stays

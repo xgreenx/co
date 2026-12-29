@@ -66,18 +66,27 @@ impl Run<'_> {
     /// Deletes what `chosen` names and may still go, one thing after the other, until the owner stops all work, and has
     /// Docker give back what it no longer uses. What `chosen` doesn't name stays.
     pub fn free(&self, chosen: &[Kind]) -> io::Result<()> {
-        if let Some(keep) = self.disk.lost_keep() {
-            let why = format!(
-                "the settings keep {}, which is not there: nothing goes",
-                keep.display()
-            );
-            return Err(io::Error::other(why));
+        let lost = self
+            .disk
+            .rules
+            .lost(self.disk.home)
+            .map_err(io::Error::other)?;
+        let by_itself = self.disk.unpressed.is_some();
+        let idle = by_itself
+            && chosen.iter().all(|kind| kind.goes.is_empty())
+            && !self.log.is_unfinished()?;
+        if idle && lost.is_empty() {
+            return Ok(());
         }
         self.log.add(&Record::Began {
             at: self.clock.now().into(),
             free: self.disk.home.free_space()?,
+            by_itself,
+            lost: lost.into_iter().map(Path::to_owned).collect(),
         })?;
-        self.finish()?;
+        if !idle {
+            self.finish()?;
+        }
         let things = chosen
             .iter()
             .flat_map(|kind| kind.goes.iter().map(|thing| (kind.kind, &thing.name)));
@@ -99,7 +108,7 @@ impl Run<'_> {
                 })?;
             }
         }
-        if !(self.stopped)() {
+        if !idle && !(self.stopped)() {
             let gave = Docker::of_account(self.disk.runner).give_back(UNHURRIED);
             self.log.add(&Record::Docker(gave.into()))?;
         }

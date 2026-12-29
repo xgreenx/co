@@ -23,6 +23,7 @@ use co_core::{
     Hex as _,
     Home,
     IfThere as _,
+    Random as _,
     checked_text,
     daemon::StoreId,
 };
@@ -44,7 +45,6 @@ use super::{
     Part,
     Stored,
 };
-use crate::door::Random as _;
 
 /// What names a file that was laid: chance alone, so it leads to no other file.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

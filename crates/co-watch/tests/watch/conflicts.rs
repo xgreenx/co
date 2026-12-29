@@ -1,6 +1,9 @@
 //! The conflicts of the open requests: who hears of one, when, and what it says, over a repository git fetches from.
 
-use co_fixtures::github::APP_LOGIN;
+use co_fixtures::{
+    github::APP_LOGIN,
+    settings::settings,
+};
 use std::{
     fs,
     path::{
@@ -18,6 +21,7 @@ use co_core::{
     PullRequestRef,
     Repo,
     Sha,
+    StaffLimits,
     company::OWNER,
 };
 use co_fixtures::{
@@ -41,6 +45,7 @@ use co_github::{
     Act,
     FetchLogin,
     Head,
+    Landed as Brought,
     Login,
     MergeMethod,
     Mirrors,
@@ -57,7 +62,10 @@ use co_messages::{
         room::Room,
     },
 };
-use co_store::called::called;
+use co_store::{
+    called::called,
+    settings::Settings,
+};
 use co_watch::{
     conflicts::{
         ConflictNews,
@@ -72,11 +80,14 @@ use co_watch::{
     },
     event::GitHubEvent,
     hook::Kind,
+    onduty::OnDuty,
     prs::Hears as _,
 };
 use jiff::Timestamp;
 
 use crate::moves::room;
+
+mod ahead;
 
 const NOW: &str = "2026-12-20T10:00:00Z";
 /// The developer who linked [`URL`].
@@ -96,6 +107,11 @@ struct Desk {
 impl Desk {
     /// The desk after a first look, which finds no conflict.
     fn open() -> Desk {
+        Desk::of(|_| settings(StaffLimits::default()))
+    }
+
+    /// The desk after a first look, in a company with the settings that `settings` lays in a folder.
+    fn of<S: Into<Settings>>(settings: impl FnOnce(&Path) -> S) -> Desk {
         let tasks = TaskFolder::open();
         tasks.staffed();
         let root = tasks.suite().root().to_owned();
@@ -119,6 +135,7 @@ impl Desk {
                 author: Login::from(APP_LOGIN),
                 member: false,
                 base: "main".to_owned(),
+                branch: "feature".to_owned(),
                 deleted_base: None,
                 asked: Vec::new(),
             },
@@ -131,7 +148,9 @@ impl Desk {
                 address: format!("file://{}/", root.join("origin").display()),
                 protocol: "file",
                 login: FetchLogin::Nobody,
+                checkouts: Default::default(),
             },
+            forks: Arc::default(),
         };
         let staff = Arc::new(KeptStaff::of(Arc::clone(tasks.shared().reading())));
         let room = room(&root.join("messages"));
@@ -140,7 +159,10 @@ impl Desk {
             news,
             duty: Conflicts::of(
                 Arc::new(github),
-                staff,
+                OnDuty {
+                    staff,
+                    settings: settings(&root.join("build")).into(),
+                },
                 mirrors.clone(),
                 heard,
                 Arc::clone(&room),
@@ -170,9 +192,32 @@ impl Desk {
         fs::write(self.work().join(file), text).expect("a file");
     }
 
-    /// Commits the work tree to `main` with the first line `subject`, and GitHub tells of the push.
-    fn lands(&self, subject: &str) {
+    /// Commits the work tree to `main`, and GitHub tells of the push. Of `what`, `The first line (#11)`, the commit holds the
+    /// words alone, and GitHub tells the number of the request that brought it.
+    fn lands(&mut self, what: &str) {
+        let (subject, number) = match what.rsplit_once(" (#") {
+            Some((subject, number)) => {
+                (subject, number.trim_end_matches(')').parse().ok())
+            }
+            None => (what, None),
+        };
         self.work().commit_paths(&["."], subject);
+        let commit = commit_id(&self.work().head());
+        let landed = Brought {
+            tree: commit.clone(),
+            parent: None,
+            commit,
+            pr: number.map(|number| PullRequestRef {
+                repo: REPO.parse().expect("a repository"),
+                number,
+            }),
+        };
+        let github = Arc::get_mut(&mut self.duty.github).expect("no pass runs");
+        github
+            .merged_in
+            .entry(REPO.to_owned())
+            .or_default()
+            .insert(0, landed);
         self.work()
             .run(&["push", "-q", "origin", "HEAD:refs/heads/main"]);
         self.news.hear(&event(Kind::Push, None, Some("main")));
@@ -196,12 +241,17 @@ impl Desk {
 
     /// Links request `n` to the task, at `head`.
     fn links(&mut self, n: u64, head: Head) {
+        self.links_as(AUTHOR, n, head);
+    }
+
+    /// Has the member `author` link request `n` to the task, at `head`.
+    fn links_as(&mut self, author: &str, n: u64, head: Head) {
         let linked = PrLinked {
             url: pull(n).into(),
             author: String::new(),
         };
         self.tasks
-            .append("T-0001", &session(AUTHOR), linked.into(), None)
+            .append("T-0001", &session(author), linked.into(), None)
             .expect("another request");
         self.stands(pull(n).to_string(), head);
         self.news.hear(&event(Kind::PullRequest, Some(n), None));
@@ -272,7 +322,7 @@ fn conflict(since: &str) -> Tell {
     let text = format!(
         "T-0001: {URL} conflicts with `main` since {since}. Take `main` in and solve:\n- {FILE}"
     );
-    Tell::ask(AUTHOR, text, Wake::Now)
+    Tell::act(AUTHOR, text, Wake::Now)
 }
 
 /// Break: tell at each push to the base, name the newest commit, or keep the mark once the two merge again.
@@ -733,7 +783,10 @@ fn a_paused_accounts_request_is_looked_at_once_its_limit_is_back() {
     let mut desk = Desk::open();
     let elsewhere = "https://github.com/elsewhere/shop/pull/3";
     let linked = PrLinked {
-        url: elsewhere.parse().expect("a pull request"),
+        url: elsewhere
+            .parse::<PullRequestRef>()
+            .expect("a pull request")
+            .into(),
         author: String::new(),
     };
     desk.tasks

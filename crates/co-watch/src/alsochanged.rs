@@ -14,13 +14,17 @@ use co_callers::{
     TraceShelf,
 };
 use co_core::{
+    MergeTable,
     PullRequestRef,
     Repo,
     daemon::Route,
 };
 use co_store::{
     Row,
-    task::Task,
+    task::{
+        Of,
+        Task,
+    },
 };
 use serde::{
     Deserialize,
@@ -69,6 +73,9 @@ pub struct Changing {
     pub author: Option<String>,
     /// The functions it changes, by their file.
     pub functions: BTreeMap<String, BTreeSet<String>>,
+    /// Its own branch where another may begin on top of it.
+    #[serde(default)]
+    pub below: Option<String>,
 }
 
 impl NamedFiles {
@@ -84,17 +91,16 @@ impl NamedFiles {
         };
         let mut taken = BTreeSet::new();
         for row in rows {
-            let repos = row.repos_in(&task.repos);
-            named
-                .repos
-                .extend(repos.iter().filter_map(|repo| repo.parse().ok()));
+            named.repos.extend(task.works_in(row));
             named.files.extend(row.paths());
             taken.insert(row.id());
         }
         // The name of a repository reads as a path too.
-        named.files.retain(|path| !task.repos.contains(path));
+        named
+            .files
+            .retain(|path| !path.parse().is_ok_and(|repo| task.repos.contains(&repo)));
         let known = task.unsettled_pr_links().filter(|(request, author)| {
-            let mut rows = task.rows_of(*request).iter();
+            let mut rows = task.rows_of(*request, Of::Any).iter();
             *author == taker || rows.any(|row| taken.contains(row.as_str()))
         });
         named.known = known.map(|(request, _)| request.clone()).collect();
@@ -117,8 +123,11 @@ impl NamedFiles {
             .iter()
             .filter_map(|repo| reviewed.under_review(repo));
         let ready = requests.flatten().filter(|request| !request.draft);
-        let unknown = ready.map(|request| request.pr);
-        for request in unknown.filter(|request| !self.known.contains(request)) {
+        let named = ready.filter_map(|one| {
+            let request = one.name.pull_request()?.clone();
+            Some((request, one.below))
+        });
+        for (request, below) in named.filter(|(one, _)| !self.known.contains(one)) {
             let Some(traces) = TraceShelf::of(state, &request).newest()? else {
                 continue;
             };
@@ -136,6 +145,7 @@ impl NamedFiles {
                     request,
                     author: None,
                     functions,
+                    below,
                 });
             }
         }
@@ -168,6 +178,32 @@ impl AlsoChanged {
         };
         AlsoChanged(self.0.into_iter().filter_map(authored).collect())
     }
+
+    /// The same, where a branch begins on top of none but those whose repository is one of `ahead` and stacks, as `merge`
+    /// tells.
+    pub fn suggested(
+        mut self,
+        ahead: &BTreeSet<Repo>,
+        merge: &MergeTable,
+    ) -> AlsoChanged {
+        for one in &mut self.0 {
+            let repo = &one.request.repo;
+            if !ahead.contains(repo) || !merge.stacks(repo) {
+                one.below = None;
+            }
+        }
+        self
+    }
+
+    /// The one to begin on top of, with its branch: which changes the most functions of those files. One that no open task
+    /// links has nobody who brings it to its merge.
+    fn base(&self) -> Option<(&Changing, &str)> {
+        let linked = self.0.iter().filter(|one| one.author.is_some());
+        let bases = linked.filter_map(|one| Some((one, one.below.as_deref()?)));
+        bases.max_by_key(|(one, _)| {
+            one.functions.values().map(BTreeSet::len).sum::<usize>()
+        })
+    }
 }
 
 impl fmt::Display for AlsoChanged {
@@ -180,7 +216,17 @@ impl fmt::Display for AlsoChanged {
             "Under review now, with changes to functions of the files that you begin on. Read them first, so that nothing \
              is built twice: `co pr diff <link>`"
         )?;
-        self.0.iter().try_for_each(|one| writeln!(f, "- {one}"))
+        self.0.iter().try_for_each(|one| writeln!(f, "- {one}"))?;
+        let Some((base, branch)) = self.base() else {
+            return Ok(());
+        };
+        writeln!(
+            f,
+            "Do you change the same lines? Then begin your branch on top of {}, which is ready, and you solve them once: `git \
+             fetch origin {branch} && git switch -c <your branch> FETCH_HEAD`. Open your request onto it, `gh pr create --base \
+             {branch}`: it then shows your own lines alone, and merges after that one.",
+            base.request
+        )
     }
 }
 
@@ -190,6 +236,7 @@ impl fmt::Display for Changing {
             request,
             author,
             functions,
+            below: _,
         } = self;
         write!(f, "{request}")?;
         if let Some(author) = author {

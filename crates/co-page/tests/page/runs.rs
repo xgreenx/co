@@ -43,18 +43,21 @@ use co_page::runs::{
 use co_run::{
     End,
     Entry,
-    Lane,
+    InTurn,
     Out,
     State,
     What,
 };
 use jiff::SignedDuration;
 
-use crate::day::{
-    HIDDEN,
-    OPEN,
-    Page,
-    settled,
+use crate::{
+    day::{
+        HIDDEN,
+        OPEN,
+        Page,
+        settled,
+    },
+    members::Now,
 };
 
 /// The moment `minutes` before the stopped clock's.
@@ -140,36 +143,27 @@ fn run(
         _ => None,
     };
     let what = What {
-        owner: "dev-1".into(),
         task: Some(task.parse().expect("a task")),
-        row: None,
         repo: Some("acme/shop".parse().expect("a repository")),
-        clone: "/work/shop".into(),
-        folder: "".into(),
-        commit: None,
-        tree: None,
-        command: vec!["cargo".into(), "test".into()],
-        lane: Lane::Main,
-        front: None,
-        alone: false,
-        mac: None,
-        server: None,
-        public: false,
-        part: None,
-        in_turn: None,
-        github: None,
+        ..What::of("dev-1", "/work/shop", ["cargo", "test"])
     };
     let entry = Entry {
         v: 1,
         id,
         what,
         added: ago(60),
+        passes: None,
         process: None,
         started,
         place: None,
         quiet: false,
         slow_server: None,
+        cleared: None,
+        tested: None,
+        tells: None,
+        finds: None,
         shut: None,
+        losses: 0,
         ended,
         end,
     };
@@ -340,6 +334,33 @@ fn a_run_of_a_hidden_task_says_only_that_it_goes() {
     assert_eq!(*hidden, bare);
     let kept = keyed.what.as_ref().expect("what it is for");
     assert_eq!((&kept.command, kept.holds), (&None, false));
+}
+
+/// Breaks: read a run that gets its words in turn as one that its owner waits for, and a free member stands as waiting for it; or
+/// read any other run as a hint.
+#[test]
+fn a_run_that_nobody_waits_for_is_read_as_a_hint() {
+    let page = Page::open();
+    let mut hint = run(4, "T-0001", State::Waiting, None, None);
+    hint.0.what.in_turn = Some(InTurn {
+        tree: HEAD.parse().expect("a tree"),
+        option: "--word".into(),
+        first: "0".into(),
+        words: vec!["1".into()],
+        names: Vec::new(),
+        sets: Vec::new(),
+    });
+    let awaited = run(5, "T-0001", State::Waiting, None, None);
+    for (queued, is_hint) in [(hint, true), (awaited, false)] {
+        let runs = page.tests(Vec::new(), vec![queued]).here();
+        let work = runs.first().and_then(|run| run.what.as_ref());
+        assert_eq!(work.map(|work| work.hint), Some(is_hint));
+        let now = Now {
+            runs,
+            ..Now::default()
+        };
+        assert_eq!(page.why(now).is_none(), is_hint);
+    }
 }
 
 /// Each end comes in the owner's words for it, and one from before the time shown is left out. Break: call a run taken

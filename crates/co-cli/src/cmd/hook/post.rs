@@ -6,6 +6,7 @@
 //! with the main checkout's too, and asks where they differ.
 
 use std::{
+    cell::LazyCell,
     fs,
     io::{
         self,
@@ -480,9 +481,6 @@ impl PostHook {
         // The tool part reads apart from the input's routing fields, so a tool's own shape never holds the messages; a
         // call it does not fit fires no rule.
         let call = serde_json::from_str::<ToolCall>(text).ok();
-        if let Some(call) = &call {
-            added.extend(call.messages_in_file());
-        }
         let placed = serde_json::from_str::<PostInput>(text)
             .map_err(Skipped::Garbled)
             .and_then(|input| {
@@ -497,6 +495,15 @@ impl PostHook {
             Ok(None) => {}
             Ok(Some((conversation, input, home))) => {
                 let lines = Lines::of(&home);
+                if let Some(call) = &call {
+                    // A file that does not read is named with all.
+                    let printed = LazyCell::new(|| call.printed());
+                    let read = lines.take_read(&conversation, |id| {
+                        let id = id.to_string();
+                        printed.as_ref().is_none_or(|text| text.contains(&id))
+                    });
+                    added.extend(call.messages_in_file(&read));
+                }
                 let Gained { refused, ended } = lines.gained(&conversation, text);
                 let runs = LongRuns::of(&home, &conversation);
                 if let (Some(id), Some(call), Some(folder)) =
@@ -537,7 +544,7 @@ impl PostHook {
                                 .map(|received| Brought::message(&received.message.text)),
                         );
                         if !shown.is_empty() {
-                            let messages = shown.to_string();
+                            let messages = lines.messages(&conversation, &shown);
                             room.take(&format!("{messages}{GAP}"));
                             let heard = lines.heard(
                                 ctx.company.build(),

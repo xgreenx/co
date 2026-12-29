@@ -20,6 +20,7 @@ use std::{
 };
 
 mod build;
+mod held;
 mod restart;
 mod socket;
 mod store_id;
@@ -30,7 +31,14 @@ pub use build::{
     Stamped,
     build,
 };
-pub use restart::Restart;
+pub use held::{
+    AllWait,
+    HeldAsk,
+};
+pub use restart::{
+    Restart,
+    SILENT,
+};
 pub use socket::{
     NoSocket,
     SOCKET_PATH_MAX,

@@ -22,6 +22,11 @@ use co_core::{
     Refusal,
     TEAM_LEAD,
 };
+use co_lints::{
+    Lint,
+    LintMode,
+    LintRules,
+};
 use co_messages::{
     members::KeptStaff,
     messages::{
@@ -36,10 +41,15 @@ use co_run::{
     End,
     Entry,
     Heard,
+    Joins,
     Lane,
+    Reading,
+    Runners,
     Runs,
+    RunsError,
     Seen,
     State,
+    Tested,
 };
 use co_sys::Load;
 use jiff::{
@@ -57,8 +67,8 @@ use crate::{
         STORE_REST,
         Tell,
     },
+    lints::TriedGuards,
     listed::FirstFew,
-    runners::Runners,
     runwatch::JobLog,
 };
 
@@ -75,6 +85,8 @@ const SLOW_FROM: SignedDuration = SignedDuration::from_mins(10);
 const SLOW_TIMES: i32 = 3;
 /// How many failures a message names.
 const NAMED: usize = 5;
+/// How many guards a message names.
+const GUARDS: usize = 20;
 
 /// The run ends duty over the machine's queue.
 pub struct RunEnds {
@@ -138,33 +150,42 @@ impl RunEnds {
                 return Said::default();
             }
         };
+        let main = Joins::main_of(&log);
         let log = JobLog(&log);
         Said {
             ran: self.ran(&seen.entry, end, &log),
             failed: match end {
-                End::Failed(_) => RunEnds::failed(&seen.entry, &log),
+                End::Failed(_) => {
+                    let main =
+                        main.map(|main| format!("tested as merged with main at {main}"));
+                    let said = RunEnds::failed(&seen.entry, &log).into_iter().chain(main);
+                    Some(said.collect::<Vec<_>>().join("; "))
+                        .filter(|said| !said.is_empty())
+                }
                 End::Silent(_) => RunEnds::last(&seen.entry, &log),
                 _ => None,
             },
         }
     }
 
-    /// How many tests the run tells of in its `log`. One that passed and should have told it says that it did not, since it
-    /// may have run none.
+    /// How many tests ran, as its file says; for one that lacks it, as its `log` does. One that passed and should have told it
+    /// says that it did not, since it may have run none.
     fn ran(&self, entry: &Entry, end: &End, log: &JobLog<'_>) -> String {
-        let runners = Runners::of(&self.build).unwrap_or_else(|error| {
-            tracing::warn!(%error, "co_watch::runends::RunEnds::ran: the runners of tests do not read");
-            Runners::default()
-        });
-        match log.tests_run(&runners) {
-            Some(0) => ", no test ran".to_owned(),
-            Some(1) => ", 1 test ran".to_owned(),
-            Some(tests) => format!(", {tests} tests ran"),
-            None if *end == End::Passed && runners.run_by(&entry.what.command) => {
-                ", its output does not tell how many tests ran".to_owned()
+        let passed = *end == End::Passed;
+        let tested = match entry.tested {
+            Some(Tested::Unknown) if !passed => None,
+            Some(tested) => Some(tested),
+            None => {
+                let runners = Runners::readable(&self.build);
+                let ran = runners.ran(log.0);
+                if ran.is_none() && passed && runners.run_by(&entry.what.command) {
+                    return ", its output does not tell how many tests ran".to_owned();
+                }
+                ran.map(Tested::Ran)
             }
-            None => String::new(),
-        }
+        };
+        let told = tested.and_then(Tested::told);
+        told.map_or(String::new(), |told| format!(", {told}"))
     }
 
     /// The last line of a run that fell silent, under the same rule as [`RunEnds::failed`].
@@ -176,6 +197,25 @@ impl RunEnds {
     /// Whether the output may hold what is private: the run has a reason to go ahead or to stay here.
     fn private(entry: &Entry) -> bool {
         entry.what.front.is_some() || entry.what.mac.is_some()
+    }
+
+    /// Of the ended `pushes`, those whose end a command waits to print, and those that a message has to tell.
+    fn read_there<'s>(
+        &self,
+        pushes: Vec<&'s Seen>,
+    ) -> Result<(Vec<&'s Seen>, Vec<&'s Seen>), RunsError> {
+        let (mut reads, mut tells) = (Vec::new(), Vec::new());
+        for seen in pushes {
+            if seen.entry.check_of().is_some() {
+                continue;
+            }
+            match self.runs.reading(seen.entry.id)? {
+                Reading::Waits => reads.push(seen),
+                Reading::Nobody => tells.push(seen),
+                Reading::Printed => {}
+            }
+        }
+        Ok((reads, tells))
     }
 
     /// Whose run it is, and in which clone: a member goes on there once the last of them ended.
@@ -240,9 +280,8 @@ impl RunEnds {
     /// How long `seen` has gone here by `now` at the class and with the jobs it was meant for; none before that is long.
     fn goes_on(seen: &Seen, now: Timestamp) -> Option<SignedDuration> {
         let entry = &seen.entry;
-        let here = entry.what.lane != Lane::Away
-            && !entry.quiet
-            && !entry.what.command.is_empty();
+        let here =
+            entry.what.lane.is_here() && !entry.quiet && !entry.what.command.is_empty();
         let started = entry
             .started
             .filter(|_| here && matches!(seen.state, State::Running))?;
@@ -349,27 +388,64 @@ impl RunEnds {
     /// What a run that switched the guards of contracts off in turn found, as the message says it.
     fn tried(&self, seen: &Seen) -> String {
         let id = seen.entry.id;
-        let turn = seen.entry.what.in_turn.as_ref();
-        let Some(turn) = turn.filter(|_| seen.state == State::Ended(End::Passed)) else {
+        let what = &seen.entry.what;
+        if what.in_turn.is_none() || seen.state != State::Ended(End::Passed) {
             return String::new();
-        };
+        }
         let log = self.runs.output(id).unwrap_or_else(|error| {
             tracing::warn!(id, %error, "co_watch::runends::RunEnds::tried: a run's output does not read");
             String::new()
         });
-        let heard = turn.heard(&log).unwrap_or_default();
-        let count = |of: Heard| heard.iter().filter(|one| **one == of).count();
-        let (missed, all) = (count(Heard::Missed), turn.words.len());
-        match all.saturating_sub(count(Heard::Noticed)) {
-            0 => format!(
-                "a test misses each of the {all} guards that it switched off: run `co pr link` again, which records it; "
-            ),
-            left => format!(
-                "no test misses {missed} of the {all} guards that it switched off, and {} were not tried to the end: run `co \
-                 pr link` again, which asks about them; ",
-                left - missed
-            ),
+        let Some(tried) = TriedGuards::of(what, &log) else {
+            return "it told nothing of the guards that it switched off; ".to_owned();
+        };
+        let all = tried.heard.len();
+        let missed = tried
+            .heard
+            .iter()
+            .filter(|one| **one == Heard::Missed)
+            .count();
+        let untried = tried.untried();
+        let mut says = Vec::new();
+        if missed + untried == 0 {
+            says.push(format!(
+                "a test misses each of the {all} guards that it switched off"
+            ));
         }
+        if missed > 0 {
+            let names = tried.missed().map(|name| format!("`{name}`"));
+            let names = FirstFew::<GUARDS>::of(names);
+            let each = match missed {
+                1 => "this guard".to_owned(),
+                missed => format!("each of these {missed} guards"),
+            };
+            says.push(match tried.unheard.as_slice() {
+                [] => format!(
+                    "**with {each} off, every test still passes:** {names}. A test for it, or the \
+                     code as it is: that is yours to decide"
+                ),
+                unheard => format!(
+                    "no test misses {missed} of the {all} guards that it switched off, but {}: {names}",
+                    unheard.join(", and ")
+                ),
+            });
+        }
+        if untried > 0 {
+            says.push(format!(
+                "{untried} of the {all} guards were not tried to the end"
+            ));
+        }
+        if self.waits_for_answers() {
+            says.push("run `co pr link` again, which records it".to_owned());
+        }
+        format!("{}; ", says.join("; "))
+    }
+
+    /// Whether an approve or a draft waits until the author was asked about the guards.
+    fn waits_for_answers(&self) -> bool {
+        let mode =
+            LintRules::of(&self.build).map(|rules| rules.mode(Lint::UNTESTED_GUARD.name));
+        !matches!(mode, Ok(LintMode::Told | LintMode::Off))
     }
 
     /// What the owner of a run that is over reads; none where it knows, having ended the run itself.
@@ -378,6 +454,15 @@ impl RunEnds {
         match &seen.state {
             State::Out { out, .. } if out.by == entry.what.owner => return None,
             State::Ended(End::Released) => return None,
+            _ => {}
+        }
+        if let Some(message) = entry.message() {
+            return Some(message);
+        }
+        match (entry.target(), &seen.state) {
+            // One that its member let go unchecked: they read that where they pushed.
+            (Some(_), State::Ended(End::Answered(_))) => return None,
+            (Some(_), State::Died { .. }) => return Some(self.runs.unsaid(seen)),
             _ => {}
         }
         let Said { ran, failed } = self.said(seen);
@@ -391,7 +476,7 @@ impl RunEnds {
             self.tried(seen),
             self.runs.log(entry.id).display()
         );
-        let command = entry.what.command.join(" ");
+        let command = entry.what.said();
         Some(match command.split_once('\n') {
             _ if command.is_empty() => {
                 format!("{ended}.** It was your hold of the queue.")
@@ -434,6 +519,8 @@ impl Duty for RunEnds {
             .only(from, news)?
             .into_iter()
             .partition(|seen| seen.state.open());
+        // Nobody waits for a push or for its checks to hear of another run, and the push tells of its checks.
+        let is_own = |seen: &&Seen| seen.entry.what.push.is_none();
         // The first pass tells of nothing: what is over then ended before anybody asked.
         let ended = if told.last.is_some() {
             over.as_slice()
@@ -448,20 +535,24 @@ impl Duty for RunEnds {
             .filter_map(|seen| Some((seen.entry.id, (&seen.entry, seen.entry.started?))))
             .collect();
         // A hold of the queue ends when its owner says so: nobody waits for its end.
-        let awaited = open
-            .iter()
-            .filter(|seen| !seen.entry.what.command.is_empty());
+        let awaited = open.iter().filter(|seen| {
+            let what = &seen.entry.what;
+            !what.command.is_empty() && what.is_awaited() && is_own(seen)
+        });
         let awaited: BTreeSet<_> = awaited.map(RunEnds::place).collect();
         let awaiting: BTreeSet<&String> =
             awaited.iter().map(|(owner, _)| *owner).collect();
         let passed = |seen: &Seen| matches!(seen.state, State::Ended(End::Passed));
+        let (pushes, ended): (Vec<&Seen>, Vec<&Seen>) =
+            ended.iter().partition(|seen| !is_own(seen));
         let stopped: BTreeSet<_> = ended
             .iter()
+            .copied()
             .filter(|seen| !passed(seen))
             .map(RunEnds::place)
             .collect();
         let (mut later, ended): (Vec<&Seen>, Vec<&Seen>) =
-            ended.iter().partition(|seen| {
+            ended.into_iter().partition(|seen| {
                 let place = RunEnds::place(seen);
                 passed(seen) && awaited.contains(&place) && !stopped.contains(&place)
             });
@@ -484,6 +575,8 @@ impl Duty for RunEnds {
             .partition(|seen| due.contains_key(&seen.entry.what.owner));
         later.extend(joined);
         self.due = due.into_values().min();
+        let (reads, pushes) = self.read_there(pushes)?;
+        later.extend(reads);
         let long: BTreeMap<u64, (&Entry, i64)> = open
             .iter()
             .filter_map(|seen| {
@@ -523,9 +616,11 @@ impl Duty for RunEnds {
             let slow = slow
                 .into_iter()
                 .map(|(owner, text)| (owner, text, Wake::Now));
-            let over = ended.iter().filter_map(|seen| {
+            let over = ended.iter().chain(&pushes).copied();
+            let over = over.filter_map(|seen| {
                 let owner = &seen.entry.what.owner;
-                let wake = match passed(seen) && awaiting.contains(owner) {
+                let own = is_own(&seen);
+                let wake = match own && passed(seen) && awaiting.contains(owner) {
                     true => Wake::Ride,
                     false => Wake::Now,
                 };

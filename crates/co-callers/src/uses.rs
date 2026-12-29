@@ -8,6 +8,7 @@ use std::{
     },
     ffi::OsStr,
     fmt,
+    iter,
     path::{
         Path,
         PathBuf,
@@ -38,7 +39,13 @@ use crate::{
         Name,
         NameKind,
         Names,
+        Programs,
         TooMany,
+    },
+    testcode::TestFiles,
+    texts::{
+        Files,
+        MOST_TEXT,
     },
 };
 
@@ -89,6 +96,8 @@ pub struct Uses<'u> {
     pub beside: &'u [Beside],
     /// The files that tell what was, such as a list of changes: a name stands there rightly.
     pub past: &'u Globs,
+    /// Why its last commit has no index, by whoever looked already; the shelf looks where nobody did.
+    pub why_none: Option<&'u str>,
 }
 
 /// The Rust code before a change and after it.
@@ -116,7 +125,7 @@ pub struct Found {
     pub read: Vec<String>,
     /// Why the names in those are not known, in a clause; none where they are.
     pub not_known: Option<String>,
-    /// The others of those, which the compiler saw neither before the change nor after it.
+    /// The others of those, which stand before the change or after it and which the compiler did not read there.
     pub unseen: Vec<String>,
     /// The files of code in another language that the change touches, tests aside: what uses their names nobody can
     /// tell.
@@ -232,11 +241,12 @@ struct Repository<'r> {
 }
 
 impl Repository<'_> {
-    /// What git's `args` print; nothing where a search finds nothing.
-    fn git(&self, args: &[&str]) -> Result<String, RunError> {
+    /// `what` git's `args` print; nothing where a search finds nothing.
+    fn git(&self, what: &'static str, args: &[&str]) -> Result<String, RunError> {
         let command = Command::git(args, GIT)
             .cwd(self.folder)
-            .env(Env::current().real().for_repo());
+            .env(Env::current().real().for_repo())
+            .at_most(what, MOST_TEXT);
         let done = self.runner.run(&command)?;
         if done.code == Some(1) && done.stderr.is_empty() {
             return Ok(String::new());
@@ -256,6 +266,15 @@ struct Sought<'n> {
     with: BTreeSet<String>,
 }
 
+/// A file of Rust code that a change touches.
+struct Touched {
+    file: String,
+    /// Whether it is there before the change.
+    stood: bool,
+    /// Whether it is there after it.
+    stands: bool,
+}
+
 impl Uses<'_> {
     /// Each name that the change takes away or alters and that is used.
     /// The Rust code is `read`.
@@ -268,13 +287,23 @@ impl Uses<'_> {
             folder: self.clone,
             runner,
         };
-        let (changed, unread) = self.changed(own)?;
-        let (unseen, changed): (Vec<_>, Vec<_>) = match read {
-            Read::Compiled { before, after } => changed
-                .into_iter()
-                .partition(|file| before.lacks(file) && after.lacks(file)),
-            Read::Not(_) => (Vec::new(), changed),
+        let usual = TestFiles::default();
+        let tests = match read {
+            Read::Compiled { after, .. } => &after.test_files,
+            Read::Not(_) => &usual,
         };
+        let (changed, unread) = self.changed(own, tests)?;
+        let is_unseen = |one: &Touched| match read {
+            Read::Compiled { before, after } => {
+                one.stood && before.lacks(&one.file)
+                    || one.stands && after.lacks(&one.file)
+            }
+            Read::Not(_) => false,
+        };
+        let (unseen, changed): (Vec<_>, Vec<_>) =
+            changed.into_iter().partition(is_unseen);
+        let [unseen, changed]: [Vec<String>; 2] =
+            [unseen, changed].map(|all| all.into_iter().map(|one| one.file).collect());
         let files = |found: Found| Found {
             read: changed.clone(),
             unseen,
@@ -286,11 +315,12 @@ impl Uses<'_> {
         }
         let known = match read {
             Read::Compiled { before, after } => {
-                before.shapes.as_ref().zip(after.shapes.as_ref())
+                let shapes = before.shapes.as_ref().zip(after.shapes.as_ref());
+                shapes.zip(Some((&before.commit, &after.commit)))
             }
             Read::Not(_) => None,
         };
-        let Some((before, after)) = known else {
+        let Some(((before, after), (base, head))) = known else {
             let why = match read {
                 Read::Not(why) => why,
                 Read::Compiled { .. } => READ_BY_HAND,
@@ -303,7 +333,8 @@ impl Uses<'_> {
         let touched: BTreeSet<&str> = changed.iter().map(String::as_str).collect();
         let of_change = |shapes: &[Shape]| {
             let shapes = shapes.iter();
-            Names::of(shapes.filter(|shape| touched.contains(shape.file.as_str())))
+            let shapes = shapes.filter(|shape| touched.contains(shape.file.as_str()));
+            Names::of(shapes, &Programs::default())
         };
         let (old, new) = (of_change(before), of_change(after));
         let newcomers = new.newcomers(&old);
@@ -319,9 +350,17 @@ impl Uses<'_> {
         });
         let altered: Vec<_> = altered.collect();
         let of_commands = |kind| matches!(kind, NameKind::Command | NameKind::Option);
+        let all = |shapes: &[Shape], commit: &Sha| {
+            let programs = Programs::of(&Files {
+                clone: self.clone,
+                commit,
+                runner,
+            })?;
+            Ok::<_, RunError>(Names::of(shapes, &programs))
+        };
         let (before, after) =
             match altered.iter().any(|(name, ..)| of_commands(name.kind)) {
-                true => (Names::of(before), Names::of(after)),
+                true => (all(before, base)?, all(after, head)?),
                 false => Default::default(),
             };
         let (commands, plain): (Vec<_>, Vec<_>) = altered
@@ -355,19 +394,18 @@ impl Uses<'_> {
         })))
     }
 
-    /// The files of code that the change touches, tests aside: those in Rust, then those in another language.
+    /// The files of code that the change touches, `tests` aside: those in Rust, then those in another language.
     fn changed(
         &self,
         own: Repository<'_>,
-    ) -> Result<(Vec<String>, Vec<String>), RunError> {
+        tests: &TestFiles,
+    ) -> Result<(Vec<Touched>, Vec<String>), RunError> {
         let (base, head) = (self.base.as_str(), self.head.as_str());
-        let args = ["diff", "--name-only", "--no-renames", "-z", base, head];
-        let told = own.git(&args)?;
-        let files = told.split('\0').filter(|file| !file.is_empty());
-        let of_tests = |file: &str| {
-            file.split('/')
-                .any(|part| matches!(part, "tests" | "benches" | "examples"))
-        };
+        let args = ["diff", "--name-status", "--no-renames", "-z", base, head];
+        let told = own.git("the changed files", &args)?;
+        // A letter for what became of a file, then its name.
+        let mut parts = told.split_terminator('\0');
+        let files = iter::from_fn(|| parts.next().zip(parts.next()));
         let ending = |file: &str| {
             Path::new(file)
                 .extension()
@@ -375,9 +413,13 @@ impl Uses<'_> {
                 .map(str::to_owned)
         };
         let (mut rust, mut other) = (Vec::new(), Vec::new());
-        for file in files.filter(|file| !of_tests(file)) {
+        for (became, file) in files.filter(|(_, file)| !tests.hold(file)) {
             match ending(file).as_deref() {
-                Some("rs") => rust.push(file.to_owned()),
+                Some("rs") => rust.push(Touched {
+                    file: file.to_owned(),
+                    stood: became != "A",
+                    stands: became != "D",
+                }),
                 Some(ending) if OTHER_CODE.contains(&ending) => {
                     other.push(file.to_owned())
                 }
@@ -422,7 +464,12 @@ impl Uses<'_> {
             args.extend([commit, "--", "."]);
             let passed_over = PASSED_OVER.map(|glob| format!(":(exclude){glob}"));
             args.extend(passed_over.iter().map(String::as_str));
-            let printed = (Repository { folder, runner }).git(&args)?;
+            let printed = match (Repository { folder, runner })
+                .git("the lines that hold a changed name", &args)
+            {
+                Err(RunError::TooMuch { .. }) => return Ok(None),
+                printed => printed?,
+            };
             // The lines that the next one goes on from, with its file and its number.
             let (mut above, mut next) = (VecDeque::new(), None);
             for line in printed.lines() {

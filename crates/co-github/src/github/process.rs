@@ -21,10 +21,9 @@ use crate::github::{
 /// How long one `gh` or `git` call may take.
 pub(crate) const DEADLINE: Duration = Duration::from_secs(20);
 
-/// git's settings that name a program which a read, a fetch or a moved ref starts, each at a value that starts none.
-const NO_PROGRAM: [(&str, &str); 5] = [
-    ("core.hooksPath", "/dev/null"),
-    ("core.fsmonitor", "false"),
+/// git's settings beside [`Command::STEADY`] that name a program which a read or a fetch starts, each at a value that starts
+/// none.
+const NO_PROGRAM: [(&str, &str); 3] = [
     ("core.askPass", ""),
     // `true` ends well and names no commit.
     ("core.alternateRefsCommand", "true"),
@@ -34,6 +33,8 @@ const NO_PROGRAM: [(&str, &str); 5] = [
 /// A program `co` reads through, each call bounded by its deadline.
 pub(crate) struct Tool {
     program: PathBuf,
+    /// What stands before the words of each call.
+    lead: &'static [&'static str],
     pub(crate) env: Env,
     pub(crate) process: System,
     deadline: Duration,
@@ -44,6 +45,7 @@ impl Tool {
     pub(crate) fn new(program: impl Into<PathBuf>) -> Tool {
         Tool {
             program: program.into(),
+            lead: &[],
             env: Env::current().real(),
             process: System::default(),
             deadline: DEADLINE,
@@ -59,8 +61,9 @@ impl Tool {
         }
     }
 
-    /// git under the settings of the repository it runs in alone ([`Env::own_git`]), and none that starts a program or
-    /// fetches what the repository lacks: whoever can write in its folder could else have a program of theirs run here.
+    /// git under the settings of the repository it runs in alone ([`Env::own_git`]), but for those that [`Command::STEADY`]
+    /// switches off, and none that starts a program or fetches what the repository lacks: whoever can write in its folder
+    /// could else have a program of theirs run here.
     pub(crate) fn own_git() -> Tool {
         let git = Tool::new("git");
         let mut env = git.env.own_git();
@@ -75,7 +78,11 @@ impl Tool {
             set("GIT_CONFIG_COUNT".to_owned(), &NO_PROGRAM.len().to_string()),
             set("GIT_NO_LAZY_FETCH".to_owned(), "1"),
         ]);
-        Tool { env, ..git }
+        Tool {
+            lead: &Command::STEADY,
+            env,
+            ..git
+        }
     }
 
     /// The same, with each call bounded by `deadline` instead.
@@ -86,10 +93,14 @@ impl Tool {
     /// `program <args>` on the PATH without the company's shims, which would judge co's own calls again.
     pub(crate) fn command(&self, args: &[&str]) -> Command<'_> {
         let program = self.program.to_string_lossy().into_owned();
-        let argv = iter::once(program).chain(args.iter().map(|a| (*a).to_owned()));
+        let argv = iter::once(program)
+            .chain(self.lead.iter().chain(args).map(|a| (*a).to_owned()));
         Command::new(argv, self.deadline).env(self.env.clone())
     }
 }
+
+/// What `gh` ends with where a command needs a login and it holds none.
+const SIGNED_OUT: i32 = 4;
 
 /// How a command ended: its exit code (None when a signal ended it) and what it printed.
 #[derive(Debug)]
@@ -107,6 +118,9 @@ impl Done {
 
     /// The failure of `command`, which ended so.
     pub(crate) fn failed(&self, command: String) -> GitHubError {
+        if self.code == Some(SIGNED_OUT) {
+            return GitHubError::SignedOut { command };
+        }
         GitHubError::Failed {
             command,
             stderr: self.stderr.trim().to_owned(),

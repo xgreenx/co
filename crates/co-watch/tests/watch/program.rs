@@ -3,14 +3,10 @@
 use std::{
     fs,
     path::PathBuf,
-    sync::{
-        Arc,
-        Mutex,
-    },
+    sync::Arc,
 };
 
 use co_core::{
-    Refusal,
     Repo,
     Sha,
     company::PROGRAM_REPOSITORY,
@@ -23,7 +19,7 @@ use co_fixtures::{
     tasks::commit_id,
 };
 use co_github::{
-    Brought,
+    Arrived,
     FetchLogin,
     GitHub as _,
     GitHubError,
@@ -33,8 +29,6 @@ use co_github::{
 use co_watch::program::{
     Built,
     Program,
-    Served,
-    Serving,
 };
 use tempfile::TempDir;
 
@@ -61,32 +55,8 @@ impl Program for Holding {
         self.github.contains(&self.repo, commit, &self.commit)
     }
 
-    fn brought(&self, _: &str) -> Result<Vec<Brought>, GitHubError> {
+    fn brought(&self, _: &str) -> Result<Vec<Arrived>, GitHubError> {
         Ok(Vec::new())
-    }
-}
-
-/// What serves, as a test last put it.
-#[derive(Default)]
-pub(crate) struct Programs(Mutex<Served>);
-
-impl Programs {
-    /// The one of `repo` is now the one built at `commit`, of which `github` tells.
-    pub(crate) fn puts(&self, github: &Arc<FakeGitHub>, repo: &Repo, commit: &str) {
-        let program = Arc::new(Holding::of(github, repo, commit));
-        let mut served = self.0.lock().unwrap();
-        served.programs.insert(repo.clone(), program);
-    }
-
-    /// Nobody can tell what else serves.
-    pub(crate) fn unread(&self) {
-        self.0.lock().unwrap().unread = Some(Refusal::new("no settings"));
-    }
-}
-
-impl Serving for Programs {
-    fn now(&self) -> Served {
-        self.0.lock().unwrap().clone()
     }
 }
 
@@ -126,7 +96,9 @@ impl Shelf {
                 address: format!("file://{}/", self.root.path().join("origin").display()),
                 protocol: "file",
                 login: FetchLogin::Nobody,
+                checkouts: Default::default(),
             },
+            forks: Arc::default(),
         };
         let short = &commit.as_str()[..8];
         Built::at(
@@ -163,21 +135,23 @@ fn a_program_tells_its_merges_from_one_fetch() {
     assert!(held(&newer, &later) && held(&newer, &latest));
 }
 
-/// Breaks: name the commits of a request's own branch; ask the copy before its first fetch.
+/// Breaks: name the commits of a request's own branch; ask the copy before its first fetch; or name a file as git quotes it.
 #[test]
-fn a_program_names_the_requests_it_brought_and_their_files() {
+fn a_program_names_the_commits_it_brought_and_their_files() {
     let shelf = Shelf::open();
-    let [before, _, served] =
-        ["one", "two (#5)", "three (#6)"].map(|text| shelf.merges(text));
+    let before = shelf.merges("one");
+    let odd = ["a \"kit\".txt", "a.txt", "gr\u{fc}n.txt"];
+    for file in odd {
+        fs::write(shelf.origin().join(file), "").expect("a file");
+    }
+    let [middle, served] = ["two", "three"].map(|text| shelf.merges(text));
     let program = shelf.built(&served);
     let brought = program
         .brought(before.as_str())
         .expect("one fetch brings the copy");
-    let of = |n: u64| Brought {
-        pr: format!("https://github.com/{PROGRAM_REPOSITORY}/pull/{n}")
-            .parse()
-            .expect("a request"),
-        files: vec!["a.txt".to_owned()],
+    let of = |commit: &Sha, files: &[&str]| Arrived {
+        commit: commit.clone(),
+        files: files.iter().map(|&file| file.to_owned()).collect(),
     };
-    assert_eq!(brought, [of(5), of(6)]);
+    assert_eq!(brought, [of(&middle, &odd), of(&served, &["a.txt"])]);
 }

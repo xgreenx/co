@@ -57,12 +57,17 @@ use rustix::{
 
 use super::{
     Env,
+    GitVersion,
+    alone::StartsAlone as _,
     said::{
         Said,
         Say,
     },
 };
-use crate::refusal::Refuses;
+use crate::{
+    Sha,
+    refusal::Refuses,
+};
 
 /// How long a command given up on has to end once told.
 const GRACE: Duration = Duration::from_secs(5);
@@ -78,6 +83,8 @@ pub struct Command<'lock> {
     held: Option<Held<'lock>>,
     /// How much of each output is read, for a guest.
     guest: Option<u64>,
+    /// What its standard output is, and the most bytes that may take.
+    most: Option<(&'static str, u64)>,
     deadline: Duration,
 }
 
@@ -107,13 +114,14 @@ impl<'lock> Command<'lock> {
             said: None,
             held: None,
             guest: None,
+            most: None,
             deadline,
         }
     }
 
     /// The switches of a git that runs none of the repository's hooks and takes neither its attributes nor its settings on
-    /// changed files, line ends, signatures and upkeep. A path is a path.
-    pub const STEADY: [&'static str; 18] = [
+    /// changed files, line ends, signatures and upkeep. A pattern among the paths stays one.
+    pub const STEADY: [&'static str; 17] = [
         // The repository's own settings by which git takes a changed file for an unchanged one.
         "-c",
         "core.fsmonitor=false",
@@ -133,8 +141,6 @@ impl<'lock> Command<'lock> {
         // A signature asks a person for their key, and the write would hold the store until they answer.
         "-c",
         "commit.gpgsign=false",
-        // A path is that path, not a pattern.
-        "--literal-pathspecs",
         // Upkeep is the publisher's: one that git starts by itself runs on in the background with the store lock.
         "-c",
         "maintenance.auto=false",
@@ -143,6 +149,43 @@ impl<'lock> Command<'lock> {
     /// git with `args` and the switches of [`Command::STEADY`], given up on past `deadline`.
     pub fn steady_git(args: &[&str], deadline: Duration) -> Command<'lock> {
         Command::git(Command::STEADY.iter().chain(args), deadline)
+    }
+
+    /// [`Command::steady_git`] that lays the files of a checkout as its project has them: by the attributes of the commit
+    /// `attributes`, and with `line_ends` as `core.autocrlf`. Neither starts a program; a filter that they name does.
+    pub fn laying_git(
+        attributes: &str,
+        line_ends: &str,
+        args: &[&str],
+        deadline: Duration,
+    ) -> Command<'lock> {
+        let attributes = format!("--attr-source={attributes}");
+        let line_ends = format!("core.autocrlf={line_ends}");
+        let own = [attributes.as_str(), "-c", &line_ends];
+        Command::git(Command::STEADY.iter().chain(&own).chain(args), deadline)
+    }
+
+    /// The same; a git with the switches of [`Command::STEADY`], which fetches nothing that its repository lacks and takes
+    /// no object that it names in the place of another.
+    pub(crate) fn steadied(&self) -> Command<'lock> {
+        let mut steady = self.clone();
+        if steady.argv.first().is_some_and(|program| program == "git") {
+            let switches = Command::STEADY.map(str::to_owned);
+            steady.argv.splice(1..1, switches);
+            let env = steady.env.get_or_insert_with(Env::current);
+            for name in ["GIT_NO_LAZY_FETCH", "GIT_NO_REPLACE_OBJECTS"] {
+                env.0.insert(name.into(), "1".into());
+            }
+        }
+        steady
+    }
+
+    /// The same git, asked for its version alone.
+    pub(crate) fn asks_version(&self) -> Command<'lock> {
+        let mut asks = self.clone();
+        asks.argv = ["git", "version"].map(str::to_owned).into();
+        asks.said = None;
+        asks
     }
 
     /// git with `args`, given up on past `deadline`.
@@ -195,6 +238,13 @@ impl<'lock> Command<'lock> {
     /// as many of its standard error.
     pub fn guest(mut self, longest: u64) -> Command<'lock> {
         self.guest = Some(longest);
+        self
+    }
+
+    /// Refuse its standard output, which holds `what`, past `most` bytes: the run ends as [`RunError::TooMuch`], and no more
+    /// than that is held of it.
+    pub fn at_most(mut self, what: &'static str, most: u64) -> Command<'lock> {
+        self.most = Some((what, most));
         self
     }
 
@@ -287,6 +337,23 @@ pub enum RunError {
         /// What it wrote to standard error.
         stderr: String,
     },
+    /// The git that was started is older than [`GitVersion::OLDEST`], and can't read what `co` asks of it.
+    #[error(
+        "git {0} is too old, co needs {oldest} or later: where it is Apple's, update Xcode or its command line tools",
+        oldest = GitVersion::OLDEST
+    )]
+    OldGit(GitVersion),
+    /// It was ended because it took more than it may, and would the next time.
+    #[error("error: {0}")]
+    PastBound(String),
+    /// What it tells takes more than its reader holds, and would the next time.
+    #[error("{what} take more than {} MB", .most >> 20)]
+    TooMuch {
+        /// What it tells.
+        what: &'static str,
+        /// The most bytes of it.
+        most: u64,
+    },
     /// Git read nothing of a clone that others write, for it starts in a sandbox alone.
     #[error("{} is not read, for git starts there in a sandbox alone: {why}", .clone.display())]
     Unread {
@@ -294,6 +361,14 @@ pub enum RunError {
         clone: PathBuf,
         /// Why the sandbox did not start.
         why: String,
+    },
+    /// Git lists a file of a commit whose content the clone does not hold.
+    #[error("the clone holds no content of {file}, which {commit} lists")]
+    Lacks {
+        /// The file.
+        file: String,
+        /// The commit, or its tree.
+        commit: Sha,
     },
     /// Waiting on it failed.
     #[error("waiting on {program} failed: {source}")]
@@ -337,8 +412,11 @@ impl CommandRunner for System {
         let said =
             Background::start(command.said.clone().map(|said| said.to(&mut child)));
         let longest = command.guest.unwrap_or(u64::MAX);
-        let stdout =
-            Background::start(child.stdout.take().map(|pipe| pipe.drain(longest)));
+        // One byte past the limit tells that there is more.
+        let told = command
+            .most
+            .map_or(longest, |(_, most)| longest.min(most + 1));
+        let stdout = Background::start(child.stdout.take().map(|pipe| pipe.drain(told)));
         let stderr =
             Background::start(child.stderr.take().map(|pipe| pipe.drain(longest)));
         let exited = Exited::watch(&child);
@@ -375,6 +453,11 @@ impl CommandRunner for System {
         let talked = said.within(until).ok_or_else(timeout)?.flatten();
         let stdout = stdout.within(until).ok_or_else(timeout)?;
         let stderr = stderr.within(until).ok_or_else(timeout)?;
+        if let Some((what, most)) = command.most
+            && stdout.as_ref().is_some_and(|told| told.len() as u64 > most)
+        {
+            return Err(RunError::TooMuch { what, most });
+        }
         Ok(Done {
             program,
             code: status.code(),
@@ -461,7 +544,7 @@ impl System {
             };
             child.fd_mappings(vec![mapping]).map_err(io::Error::other)?;
         }
-        child.spawn()
+        child.start_alone()
     }
 
     /// Tells the child to end, with its `group` where it leads one, and kills it once the grace passed.

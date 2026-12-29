@@ -2,53 +2,33 @@
 
 use std::{
     collections::{
-        BTreeMap,
         BTreeSet,
         HashSet,
     },
-    sync::{
-        Arc,
-        Mutex,
-    },
+    sync::Mutex,
 };
 
 use co_core::{
-    Refusal,
     Repo,
     Sha,
     Whole as _,
 };
 use co_github::{
-    Brought,
+    Arrived,
     GitHubError,
     Mirrors,
 };
 
 /// The branch that a program is built from.
-const MAIN: &str = "main";
+pub(crate) const MAIN: &str = "main";
 
 /// Tells whether a program that serves holds a commit of its repository.
 pub trait Program: Send + Sync {
     /// Whether it was built from `commit` or a later one.
     fn holds(&self, commit: &Sha) -> Result<bool, GitHubError>;
 
-    /// The requests it holds that the program built at `before` doesn't, the oldest first.
-    fn brought(&self, before: &str) -> Result<Vec<Brought>, GitHubError>;
-}
-
-/// Tells what serves now.
-pub trait Serving: Send + Sync {
-    /// What is known of it now.
-    fn now(&self) -> Served;
-}
-
-/// What serves at one moment.
-#[derive(Clone, Default)]
-pub struct Served {
-    /// The programs whose commits are known, each by its repository.
-    pub programs: BTreeMap<Repo, Arc<dyn Program>>,
-    /// Why it is not known what else serves. A merge of any other repository waits then; without it, it is live at once.
-    pub unread: Option<Refusal>,
+    /// The commits on its branch that it holds and the program built at `before` doesn't, the oldest first.
+    fn brought(&self, before: &str) -> Result<Vec<Arrived>, GitHubError>;
 }
 
 /// A program built at a commit of main, whose history git tells from a copy of the repository: one read answers for every
@@ -103,7 +83,7 @@ impl Program for Built {
         self.known(|held| Ok(held.contains(commit)))
     }
 
-    fn brought(&self, before: &str) -> Result<Vec<Brought>, GitHubError> {
+    fn brought(&self, before: &str) -> Result<Vec<Arrived>, GitHubError> {
         self.known(|_| self.copies.of(&self.repo).brought(before, &self.commit))
     }
 }

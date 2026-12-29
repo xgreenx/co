@@ -7,10 +7,6 @@ use std::{
     },
     path::Path,
     sync::Arc,
-    thread::{
-        self,
-        JoinHandle,
-    },
     time::Duration,
 };
 
@@ -27,6 +23,7 @@ use super::{
     Stays,
     git::Git,
 };
+use crate::begun::Begun;
 
 /// How long GitHub has to name its branches, and to hand out a commit.
 const NAMES: Duration = Duration::from_secs(20);
@@ -42,6 +39,7 @@ pub(crate) struct GitHub<'a> {
 }
 
 /// What it shows of a repository now.
+#[derive(Clone)]
 pub(crate) struct Shown {
     /// The head of `main`, or of the default branch where there is no `main`. The clone holds it then.
     pub(crate) main: Sha,
@@ -50,10 +48,11 @@ pub(crate) struct Shown {
 }
 
 /// What GitHub shows of a repository, asked for on a thread of its own while the files of a run are read.
-pub struct Look(JoinHandle<Result<Shown, Stays>>);
+#[derive(Clone)]
+pub struct Look(Begun<Result<Shown, Stays>>);
 
 impl Look {
-    /// Asks `address` for `repo` with `runner`; the clone gets the head of `main`.
+    /// Asks `address` for `repo` with `runner`; the clone gets the head of its default branch.
     pub(crate) fn begin(
         address: &str,
         runner: Arc<dyn CommandRunner + Send + Sync>,
@@ -61,16 +60,16 @@ impl Look {
         repo: &Repo,
     ) -> Look {
         let (address, clone, repo) = (address.to_owned(), clone.to_owned(), repo.clone());
-        Look(thread::spawn(move || {
+        Look(Begun::by(move || {
             let (address, clone, runner) = (address.as_str(), clone.as_path(), &*runner);
-            GitHub { address, runner }.shown(&Git { clone, runner }, &repo)
+            GitHub { address, runner }.shown(&Git::of(clone, runner), &repo)
         }))
     }
 
     /// What it shows, once it said so.
-    pub(crate) fn came(self) -> Result<Shown, Stays> {
-        let came = self.0.join();
-        came.unwrap_or_else(|_| Err(Stays::Shut("GitHub does not answer".to_owned())))
+    pub(crate) fn came(&self) -> Result<Shown, Stays> {
+        let came = self.0.came().cloned();
+        came.unwrap_or_else(|| Err(Stays::Shut("GitHub does not answer".to_owned())))
     }
 }
 
@@ -108,8 +107,8 @@ impl GitHub<'_> {
         })
     }
 
-    /// What it shows of `repo`. The head of `main` is in the clone then: without it, what the clone has of `main` would
-    /// count as shown to nobody.
+    /// What it shows of `repo`. The head of its default branch is in the clone then: without it, what the clone has of that
+    /// branch would count as shown to nobody.
     pub(crate) fn shown(&self, git: &Git<'_>, repo: &Repo) -> Result<Shown, Stays> {
         let from = format!("{}/{repo}", self.address);
         let asked = self.ask(Path::new("/"), &["ls-remote", &from], NAMES)?;
@@ -125,9 +124,8 @@ impl GitHub<'_> {
             .filter_map(|line| line.split_once('\t'))
             .filter_map(|(commit, name)| Some((name, commit.parse().ok()?)))
             .collect();
-        let main = heads.get("refs/heads/main").or_else(|| heads.get("HEAD"));
-        let Some(main) = main.cloned() else {
-            return Err(Stays::here("its repository has no main or default branch"));
+        let Some(main) = heads.get("HEAD").cloned() else {
+            return Err(Stays::here("its repository has no default branch"));
         };
         if !git.holds(&main)? {
             // It writes no ref and no FETCH_HEAD, so the member's clone looks as before.

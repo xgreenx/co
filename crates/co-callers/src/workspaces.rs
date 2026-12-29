@@ -1,6 +1,9 @@
 //! The workspaces of cargo that a commit holds, read from the names of its files: nothing is checked out for it.
 
-use crate::texts::Files;
+use crate::{
+    libraries::MODULES,
+    texts::Files,
+};
 use co_core::{
     CommandRunner,
     RunError,
@@ -17,24 +20,33 @@ pub enum NoWorkspace {
     /// None of its files is a `Cargo.toml`.
     #[error("this repository holds no Rust code")]
     NoRust,
-    /// Its packages are pinned to no versions.
-    #[error(
-        "this repository holds a `Cargo.toml` and no `Cargo.lock` beside one: commit it"
-    )]
-    NoLock,
     /// Git gave no answer.
     #[error(transparent)]
     Run(#[from] RunError),
 }
 
-/// The folder of each workspace in a commit, the outermost first: `""` or one that ends with `/`.
+/// Where a workspace stands in a commit.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Workspaces(pub(crate) Vec<String>);
+pub(crate) struct Root {
+    /// Its folder: `""` or one that ends with `/`.
+    pub(crate) folder: String,
+    /// Whether the commit holds its `Cargo.lock`; else cargo chooses the versions.
+    pub(crate) locked: bool,
+}
+
+/// The workspaces in a commit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Workspaces {
+    /// Each, the outermost first.
+    pub(crate) each: Vec<Root>,
+    /// Whether the commit names submodules, whose files a workspace may ask for.
+    pub(crate) linked: bool,
+}
 
 impl Workspaces {
-    /// Those of `commit`, which the repository at `clone` holds: cargo keeps a `Cargo.lock` beside its `Cargo.toml`, and
-    /// builds none without.
-    pub fn of(
+    /// Those of `commit`, which the repository at `clone` holds: each folder with a `Cargo.toml` that has a `Cargo.lock` beside
+    /// it or stands below no other.
+    pub(crate) fn of(
         clone: &Path,
         commit: &Sha,
         runner: &dyn CommandRunner,
@@ -44,7 +56,11 @@ impl Workspaces {
             commit,
             runner,
         };
-        let paths = files.paths()?;
+        Workspaces::among(&files.paths()?)
+    }
+
+    /// Those of a commit whose files are at `paths`.
+    pub(crate) fn among(paths: &[String]) -> Result<Workspaces, NoWorkspace> {
         let of_name = |name: &str| -> BTreeSet<&str> {
             let folders = paths.iter().filter_map(|path| path.strip_suffix(name));
             folders
@@ -55,14 +71,27 @@ impl Workspaces {
         if packages.is_empty() {
             return Err(NoWorkspace::NoRust);
         }
-        let mut folders: Vec<String> = locks
-            .intersection(&packages)
-            .map(|folder| (*folder).to_owned())
-            .collect();
-        if folders.is_empty() {
-            return Err(NoWorkspace::NoLock);
+        let mut each: Vec<Root> = Vec::new();
+        let mut outermost: Option<&str> = None;
+        // Sorted, what lies below a folder stands right behind it.
+        for folder in packages {
+            let locked = locks.contains(folder);
+            let is_below = outermost.is_some_and(|above| folder.starts_with(above));
+            if !is_below {
+                outermost = Some(folder);
+            }
+            if locked || !is_below {
+                each.push(Root {
+                    folder: folder.to_owned(),
+                    locked,
+                });
+            }
         }
-        folders.sort_by_key(|folder| folder.matches('/').count());
-        Ok(Workspaces(folders))
+        // The first has to compile: of two as deep, that is one whose versions are fixed.
+        each.sort_by_key(|one| (one.folder.matches('/').count(), !one.locked));
+        Ok(Workspaces {
+            each,
+            linked: paths.iter().any(|path| path == MODULES),
+        })
     }
 }

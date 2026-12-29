@@ -3,12 +3,16 @@
 use std::fmt;
 
 use co_core::{
+    ChangeName,
     MANAGER,
     PullRequestRef,
     Refusal,
+    Sha,
     TaskId,
+    UnreadFiles,
 };
 use co_ledger::stages::Stages;
+use co_lints::Gap;
 use co_messages::queue::HeldPr;
 use co_store::{
     called::called,
@@ -17,6 +21,8 @@ use co_store::{
         TellsQuestions,
     },
 };
+
+use crate::at_rest::EachMoves;
 
 /// Who tells the holds that stand.
 pub trait Holds {
@@ -29,13 +35,32 @@ pub trait Holds {
     }
 }
 
+/// Who tells what the lints keep from its merge.
+pub trait HeadLints {
+    /// Why `change` does not merge at `head` by what they say of it, where `passed` are the files let pass; none where they keep
+    /// nothing. An error where nobody tells.
+    fn stops(
+        &self,
+        change: &ChangeName,
+        head: &Sha,
+        passed: &UnreadFiles,
+    ) -> Result<Option<Gap>, Refusal>;
+}
+
 /// Who tells how far the open rows are, which says whether their members have something to write.
 pub trait TellsStages {
     /// Those of every open task; none where nobody tells them, and then the tasks' logs alone say who is at work.
     fn stages(&self) -> Option<Stages>;
 }
 
-/// The holds, the questions and the stages of a company that judges no merge and closes no task: it tells none, so nothing
+/// Who tells what moves the members' rows on beside their own work, which says who is free for another one.
+pub trait TellsMoves {
+    /// That of every standing member; empty where nobody tells it, and then a row that waits for an answer or a run keeps its
+    /// member at work.
+    fn moves(&self) -> EachMoves;
+}
+
+/// The holds, the lints, the questions, the stages and the moves of a company that judges no merge and closes no task: it tells none, so nothing
 /// merges through it and each task stays open.
 #[derive(Clone, Copy, Debug)]
 pub struct Untold;
@@ -44,6 +69,19 @@ impl Holds for Untold {
     fn on(&self, pr: &PullRequestRef) -> Result<Vec<HeldPr>, Refusal> {
         Err(Refusal::new(format!(
             "whether {pr} is held is not known here."
+        )))
+    }
+}
+
+impl HeadLints for Untold {
+    fn stops(
+        &self,
+        change: &ChangeName,
+        _: &Sha,
+        _: &UnreadFiles,
+    ) -> Result<Option<Gap>, Refusal> {
+        Err(Refusal::new(format!(
+            "whether the lints read {change} is not known here."
         )))
     }
 }
@@ -59,6 +97,12 @@ impl TellsQuestions for Untold {
 impl TellsStages for Untold {
     fn stages(&self) -> Option<Stages> {
         None
+    }
+}
+
+impl TellsMoves for Untold {
+    fn moves(&self) -> EachMoves {
+        EachMoves::default()
     }
 }
 

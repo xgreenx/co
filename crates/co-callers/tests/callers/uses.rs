@@ -234,6 +234,7 @@ impl Shop {
             head,
             beside: &[beside],
             past: &Globs::new(vec!["past/**".to_owned()]).expect("a pattern"),
+            why_none: None,
         };
         let [before, after] = [&self.base, head].map(|commit| self.index(commit));
         let read = Read::Compiled {
@@ -249,12 +250,16 @@ impl Shop {
 
     /// The same with the file `more.rs`, whose text the change puts from `old` to `new`, where `run.sh` holds `script`.
     fn told_of_more(old: &str, new: &str, script: &str) -> Vec<String> {
-        let shop = Shop::new();
-        write(shop.own.path(), "run.sh", script);
-        write(shop.own.path(), "crates/shop/src/more.rs", old);
-        let base = commit(shop.own.path());
-        let shop = Shop { base, ..shop };
-        write(shop.own.path(), "crates/shop/src/more.rs", new);
+        Shop::new().told_of("crates/shop/src/more.rs", [old, new], script)
+    }
+
+    /// The same with any `file`.
+    fn told_of(self, file: &str, [old, new]: [&str; 2], script: &str) -> Vec<String> {
+        write(self.own.path(), "run.sh", script);
+        write(self.own.path(), file, old);
+        let base = commit(self.own.path());
+        let shop = Shop { base, ..self };
+        write(shop.own.path(), file, new);
         shop.found(&commit(shop.own.path()))
             .iter()
             .map(Shop::line)
@@ -663,18 +668,20 @@ fn options_of_too_many_commands_are_told_as_not_looked_for() {
     assert_eq!(found.used, []);
 }
 
-/// Breaks, each in turn: hand git the fields however many they are; compare every line with every one; or keep every line
-/// that uses one.
+/// Breaks, each in turn: hand git the fields however many they are; compare every line with every one; keep every line
+/// that uses one; or hold all lines however long they are.
 #[test]
 fn fields_that_are_too_many_are_told_as_not_looked_for() {
     let named = |count: usize| (0..count).map(|one| format!("row_{one}"));
     let every = named(150).collect::<Vec<_>>().join(" ") + "\n";
     let long = format!("row_0 {}\n", " ".repeat(300_000));
     let many = every.repeat(150);
+    let longest = format!("row_0 {}\n", " ".repeat(64 << 20));
     for (count, script) in [
         (8_000, SCRIPT),
         (5_000, long.as_str()),
         (150, many.as_str()),
+        (1, longest.as_str()),
     ] {
         let shop = Shop::new();
         let fields: String = named(count)
@@ -731,6 +738,52 @@ fn commands_and_options_are_written_as_their_type_says() {
             "--dry_run gone: run.sh:1"
         ]
     );
+}
+
+/// Breaks: name a program whose code says no name by the folder of its package; or by its package, where the manifest names one
+/// for this file, where it names one alone, or where the file stands among the programs that cargo finds by itself.
+#[test]
+fn a_program_that_says_no_name_goes_by_its_manifest() {
+    let code = "#[derive(Parser)]\nstruct Cli {\n    #[command(subcommand)]\n    area: \
+                Area,\n}\n#[derive(Subcommand)]\nenum Area {\n    LookUp,\n}\n";
+    let main = format!("#[macro_use]\nextern crate derives;\n\nfn main() {{}}\n\n{code}");
+    let library = "crates/shop/src/more.rs";
+    let one = "[[bin]]\nname = \"sell\"\npath = \"programs/sell.rs\"\n";
+    let two = format!("{one}[[bin]]\nname = \"count\"\npath = \"programs/count.rs\"\n");
+    for (package, told, file, program) in [
+        ("shop", "", library, "shop"),
+        ("store", "", library, "store"),
+        ("store", one, library, "sell"),
+        ("store", &two, library, "store"),
+        ("store", &two, "crates/shop/programs/count.rs", "count"),
+        ("store", one, "crates/shop/src/bin/wash.rs", "wash"),
+    ] {
+        let shop = Shop::new();
+        let root = shop.own.path();
+        for name in ["sell", "count"] {
+            write(
+                root,
+                &format!("crates/shop/programs/{name}.rs"),
+                "fn main() {}\n",
+            );
+        }
+        let manifest = PACKAGE.replacen("\"shop\"", &format!("{package:?}"), 1);
+        write(root, "crates/shop/Cargo.toml", &format!("{manifest}{told}"));
+        shop.own.lock_in("").expect("a lock");
+        let old = if file == library { code } else { &main };
+        let new = old.replace("LookUp", "Find");
+        let names = ["shop", "store", "sell", "count", "wash"];
+        let script = names.map(|name| format!("{name} look-up\n")).concat();
+        let line = names.iter().position(|name| *name == program);
+        assert_eq!(
+            shop.told_of(file, [old, &new], &script),
+            [format!(
+                "look-up gone: run.sh:{}",
+                line.expect("a name") + 1
+            )],
+            "{package} {told} {file}"
+        );
+    }
 }
 
 /// Breaks, each in turn: know a command by its first word alone; look for the command on the option's own line alone; or
@@ -857,4 +910,44 @@ fn a_change_in_another_language_is_named_as_not_read() {
     write(shop.own.path(), ARGS, &text);
     let found = shop.all(&commit(shop.own.path()));
     assert_eq!(found.read, [ARGS]);
+}
+
+/// Break: go by the usual places of tests alone, and a script that the project's settings name for one is told as not read.
+#[test]
+fn a_script_that_the_settings_name_for_a_test_is_none_of_the_unread() {
+    let shop = Shop::new();
+    let own = shop.own.path();
+    write(own, "callers.toml", "[tests]\nfiles = [\"checks/**\"]\n");
+    write(own, "checks/shelf.py", "top = 1\n");
+    write(own, "tools/shelf.py", "top = 1\n");
+    let shop = Shop {
+        base: commit(own),
+        ..shop
+    };
+    let own = shop.own.path();
+    write(own, "checks/shelf.py", "top = 2\n");
+    write(own, "tools/shelf.py", "top = 2\n");
+    let found = shop.all(&commit(own));
+    assert_eq!(found.unread, ["tools/shelf.py"]);
+}
+
+/// Break: take a name for gone, or for one that nothing takes away, where its file stands and no compiler read it.
+#[test]
+fn a_file_of_a_commit_that_does_not_compile_is_unseen() {
+    let shop = Shop::new();
+    let broken = CODE.replace("parcel_size: u32", "parcel_size: Gone");
+    write(shop.own.path(), ARGS, &broken);
+    let broken = commit(shop.own.path());
+    let found = shop.all(&broken);
+    assert_eq!(found.unseen, [ARGS]);
+    assert_eq!(found.used, []);
+    let shop = Shop {
+        base: broken,
+        ..shop
+    };
+    let text = CODE.replace("parcel_size", "crate_size");
+    write(shop.own.path(), ARGS, &text);
+    let found = shop.all(&commit(shop.own.path()));
+    assert_eq!(found.unseen, [ARGS]);
+    assert_eq!(found.used, []);
 }

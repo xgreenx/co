@@ -25,13 +25,10 @@ use jiff::{
     SignedDuration,
     Timestamp,
 };
-#[cfg(target_os = "macos")]
-use rustix::fs::{
-    CWD,
-    CloneFlags,
-    fclonefileat,
-};
 use tempfile::TempDir;
+
+#[cfg(target_os = "macos")]
+mod macos;
 
 type Outcome = Result<(), Box<dyn Error>>;
 
@@ -185,31 +182,6 @@ fn a_walk_finds_what_came_below_a_folder_that_did_not_change() -> Outcome {
 
     fs::remove_dir(depth("new").join(".box"))?;
     assert_eq!(found(calm(50))?, (all.get(..2).ok_or("fewer")?.to_vec(), 1));
-    Ok(())
-}
-
-/// A folder cloned in whole leaves the time of the one it comes into as it was. Break: go by the time alone.
-#[cfg(target_os = "macos")]
-#[test]
-fn a_walk_finds_what_lies_in_a_folder_that_was_cloned_in() -> Outcome {
-    let desk = Desk::open(BOX)?;
-    let (work, from) = (desk.work(), desk.home.path().join("from"));
-    fs::create_dir_all(work.join("a"))?;
-    fs::create_dir_all(from.join(".box"))?;
-    desk.walked(BOX, calm(10))?;
-    let changed = |folder: PathBuf| {
-        fs::metadata(folder).map(|stands| (stands.ctime(), stands.ctime_nsec()))
-    };
-    let before = changed(work.join("a"))?;
-    fclonefileat(
-        File::open(from)?,
-        CWD,
-        work.join("a/in"),
-        CloneFlags::empty(),
-    )?;
-    assert_eq!(changed(work.join("a"))?, before);
-
-    assert_eq!(desk.walked(BOX, calm(20))?.0, [work.join("a/in/.box")]);
     Ok(())
 }
 

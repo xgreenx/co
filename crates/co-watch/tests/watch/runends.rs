@@ -27,10 +27,15 @@ use co_run::{
     GRACE,
     InTurn,
     Lane,
+    OfPush,
     Out,
+    PickedTests,
     Place,
+    Runners,
     Runs,
     SlowServer,
+    Target,
+    Tested,
     USUAL_BACK,
     What,
 };
@@ -40,7 +45,6 @@ use co_watch::{
         Passed,
     },
     runends::RunEnds,
-    runners::Runners,
 };
 use jiff::{
     SignedDuration,
@@ -61,6 +65,21 @@ struct Case {
     desk: Desk,
     folder: TempDir,
     runs: Runs,
+    build: Build,
+}
+
+/// The words of a run that switches guards off, which nobody waits for.
+pub(crate) fn hint() -> InTurn {
+    InTurn {
+        tree: "a".repeat(40).parse().expect("a tree"),
+        option: "--word".to_owned(),
+        first: "0".to_owned(),
+        words: ["1", "2", "3"].map(str::to_owned).into(),
+        names: ["A.sol:1 a", "A.sol:2 b", "A.sol:3 c"]
+            .map(str::to_owned)
+            .into(),
+        sets: vec!["test/Block.t.sol".to_owned()],
+    }
 }
 
 impl Case {
@@ -70,7 +89,12 @@ impl Case {
         desk.at(NOW);
         let folder = tempfile::tempdir().expect("a folder");
         let runs = Runs::at(folder.path()).expect("a queue");
-        Case { desk, folder, runs }
+        Case {
+            desk,
+            folder,
+            runs,
+            build: Build::compiled(),
+        }
     }
 
     fn add(&self, owner: &str) -> Place {
@@ -84,26 +108,7 @@ impl Case {
     }
 
     fn what(owner: &str, command: &[&str]) -> What {
-        What {
-            owner: owner.to_owned(),
-            task: None,
-            row: None,
-            repo: None,
-            clone: PathBuf::from("/work/engine"),
-            folder: PathBuf::new(),
-            commit: None,
-            tree: None,
-            command: command.iter().map(|word| (*word).to_owned()).collect(),
-            lane: Lane::Main,
-            front: None,
-            alone: false,
-            mac: None,
-            server: None,
-            public: false,
-            part: None,
-            in_turn: None,
-            github: None,
-        }
+        What::of(owner, "/work/engine", command.iter().copied())
     }
 
     /// Ends a run a minute ago, which nothing else joins any more.
@@ -113,7 +118,17 @@ impl Case {
 
     /// Ends a run at `when` as its process does: its file says how, then its lock goes.
     fn end_at(&self, when: &str, place: Place, end: End) {
+        self.end_told((when, None), place, end);
+    }
+
+    /// The same, a minute ago, of a run whose tests another machine told.
+    fn end_as(&self, place: Place, end: End, tested: Option<Tested>) {
+        self.end_told(("2026-12-17T23:59:00+00:00", tested), place, end);
+    }
+
+    fn end_told(&self, (when, tested): (&str, Option<Tested>), place: Place, end: End) {
         let mut entry: Entry = place.entry().clone();
+        entry.tested = tested;
         entry.ended = Some(when.parse().expect("a moment"));
         entry.end = Some(end);
         let file = self.folder.path().join(format!("{}.json", entry.id));
@@ -141,7 +156,7 @@ impl Case {
         let due = None;
         let mut duty = RunEnds {
             runs,
-            build: Build::compiled(),
+            build: self.build.clone(),
             staff,
             room,
             due,
@@ -252,6 +267,91 @@ fn passed_runs_of_a_clone_are_told_with_the_last_end_or_the_first_that_failed() 
     assert_eq!(case.told(), texts(&[(3, UNCOUNTED), (4, UNCOUNTED)]));
     assert_eq!(case.told(), []);
     drop(other);
+}
+
+/// Breaks: tell of each check beside the push that waits for it; keep the end of a push, or of another run, until the last of
+/// them; or stay silent where the process of a push dies.
+#[test]
+fn a_push_tells_its_own_end_and_none_of_its_checks() {
+    let case = Case::new();
+    let sends = || {
+        OfPush::Sends(Target {
+            remote: "https://github.com/ada/engine.git".to_owned(),
+            refs: ["refs/heads/lights".to_owned()].into(),
+        })
+    };
+    let add = |push: OfPush| {
+        let what = What {
+            push: Some(push),
+            ..Case::what(ADA, &["cargo", "test"])
+        };
+        case.runs.add(what, now()).expect("a place")
+    };
+    let push = add(sends());
+    let [failed, passed] = [(); 2].map(|()| add(OfPush::Checks(push.id())));
+    let own = case.add(ADA);
+    assert_eq!(case.told(), []);
+    let id = own.id();
+    case.end(own, End::Passed);
+    assert_eq!(case.told(), case.notice(id, UNCOUNTED));
+    case.end(failed, End::Failed(Some(101)));
+    case.end(passed, End::Passed);
+    assert_eq!(case.told(), []);
+    let entry = push.entry().clone();
+    let file = case.folder.path().join(format!("{}.json", entry.id));
+    let said = Entry {
+        ended: Some("2026-12-17T23:59:00+00:00".parse().expect("a moment")),
+        end: Some(End::Failed(None)),
+        tells: Some("**Not pushed.**".to_owned()),
+        ..entry
+    };
+    let own = case.add(ADA);
+    fs::write(file, serde_json::to_string(&said).expect("a document")).expect("its file");
+    case.runs.leaves(push);
+    let to = "local_ada".to_owned();
+    assert_eq!(case.told(), [(to, "**Not pushed.**".to_owned())]);
+    drop(own);
+    let dies = add(sends());
+    case.told();
+    case.runs.leaves(dies);
+    let told = case.told();
+    let lost = told
+        .iter()
+        .any(|(_, text)| text.contains("**Nothing was pushed:** its run 6 died"));
+    assert!(lost, "{told:?}");
+}
+
+/// Breaks: tell the end of a push that a command waits to print, or that it printed; or keep it once that command is gone
+/// without a word.
+#[test]
+fn a_push_whose_end_was_printed_is_told_by_no_message() {
+    let case = Case::new();
+    let push = || {
+        let target = Target {
+            remote: "https://github.com/ada/engine.git".to_owned(),
+            refs: ["refs/heads/lights".to_owned()].into(),
+        };
+        let what = What {
+            push: Some(OfPush::Sends(target)),
+            ..Case::what(ADA, &["git", "push"])
+        };
+        case.runs.add(what, now()).expect("a place")
+    };
+    let [read, cut] = [(); 2].map(|()| push());
+    let [reads, is_cut] = [&read, &cut]
+        .map(|place| case.runs.reader(place.id()).expect("a command that waits"));
+    assert_eq!(case.told(), []);
+    let [printed, id] = [read.id(), cut.id()];
+    case.end(read, End::Failed(None));
+    case.end(cut, End::Failed(None));
+    assert_eq!(case.told(), [], "both are to be printed");
+    reads.printed().expect("it is printed");
+    drop(is_cut);
+    let told = case.told();
+    assert_eq!(told.len(), 1, "{told:?}");
+    let names = |id: u64| told[0].1.contains(&format!("**Run {id} "));
+    assert!(names(id) && !names(printed), "{told:?}");
+    assert_eq!(case.told(), []);
 }
 
 /// Breaks: wake a member at each passed run while it waits for one in another clone; or let a failed one, the last one or
@@ -415,7 +515,7 @@ fn a_member_hears_once_that_its_run_keeps_the_short_lane() {
     }
 }
 
-/// Breaks: tell a run under ten minutes; take another command's time for its own; count a quiet run; look back at every
+/// Breaks: tell a run under ten minutes; take the time of another command, or of other tests, for its own; count a quiet run; look back at every
 /// run that is kept; or tell it at each pass.
 #[test]
 fn a_member_hears_once_that_its_run_takes_far_longer_than_usual() {
@@ -441,15 +541,23 @@ fn a_member_hears_once_that_its_run_takes_far_longer_than_usual() {
             fs::write(file, serde_json::to_string(entry).expect("a document"))
                 .expect("its file");
         };
-        for (command, minutes) in [("test", usual), ("bench", 60)]
-            .into_iter()
-            .flat_map(|one| vec![one; before])
+        let picks = |name: &str| PickedTests::of([name.to_owned()].into(), 2);
+        for (command, picked, minutes) in [
+            ("test", picks("one"), usual),
+            ("bench", picks("one"), 60),
+            ("test", picks("other"), 60),
+            ("test", None, 60),
+        ]
+        .into_iter()
+        .flat_map(|one| vec![one; before])
         {
             let place = case.add_command(ADA, &["cargo", command]);
+            let mut entry = went(&place, minutes);
+            entry.what.picked = picked;
             write(&Entry {
                 ended: Some(now()),
                 end: Some(End::Passed),
-                ..went(&place, minutes)
+                ..entry
             });
             case.runs.leaves(place);
         }
@@ -459,7 +567,9 @@ fn a_member_hears_once_that_its_run_takes_far_longer_than_usual() {
                 .expect("the last number");
         }
         let run = case.add(ADA);
-        write(&went(&run, minutes));
+        let mut entry = went(&run, minutes);
+        entry.what.picked = picks("one");
+        write(&entry);
         let texts: Vec<String> = case.told().into_iter().map(|(_, text)| text).collect();
         let slow = format!(
             "**Run {} is slow:** it has gone for {minutes} minutes, and the same command usually takes {usual} minutes here.",
@@ -630,7 +740,7 @@ fn a_run_that_fell_silent_is_told_with_its_last_line() {
     );
 }
 
-/// Break: leave out a count of nothing, and a name that no test has reads as a pass.
+/// Breaks: leave out a count of nothing, and a name that no test has reads as a pass.
 #[test]
 fn a_passed_run_says_how_many_tests_ran() {
     let case = Case::new();
@@ -646,6 +756,12 @@ fn a_passed_run_says_how_many_tests_ran() {
         (
             "     Summary [   0.018s] 5 tests run: 5 passed, 0 skipped\n".to_owned(),
             ", 5 tests ran",
+        ),
+        (
+            "     Summary [   0.018s] 2/9 tests run: 1 passed, 1 failed, 0 skipped\n    \
+             test result: FAILED. 0 passed; 1 failed; 0 ignored\n"
+                .to_owned(),
+            ", 2 tests ran",
         ),
         (
             "  1 flaky\n  49 passed (52.9s)\n".to_owned(),
@@ -666,8 +782,40 @@ fn a_passed_run_says_how_many_tests_ran() {
     }
 }
 
+/// Breaks: count again from the output what the other machine told, where a test may have printed a runner's words; take a
+/// number that is not known for none; or ask for one where no test program started.
+#[test]
+fn a_run_says_the_number_of_tests_that_the_other_machine_told() {
+    let case = Case::new();
+    let output = "test result: ok. 25 passed; 0 failed\n";
+    let failed = || End::Failed(Some(1));
+    for (tested, end, ran) in [
+        (Tested::Ran(1), End::Passed, "passed, 1 test ran:**"),
+        (
+            Tested::Ran(1),
+            failed(),
+            "failed, exit code 1, 1 test ran:**",
+        ),
+        (
+            Tested::Unknown,
+            End::Passed,
+            "passed, how many tests ran is not known:**",
+        ),
+        (Tested::Unknown, failed(), "failed, exit code 1:**"),
+        (Tested::Nothing, End::Passed, "passed:**"),
+    ] {
+        let place = case.add(ADA);
+        case.told();
+        fs::write(case.runs.log(place.id()), output).expect("its output");
+        case.end_as(place, end, Some(tested));
+        let [(_, text)] = case.told().try_into().expect("one notice");
+        assert!(text.contains(ran), "{tested:?}: {text}");
+    }
+}
+
 /// The logs are what each program printed over a few small tests, or over none. Breaks: count a skipped test or a test's own
-/// parts; read a run of none as one that tells nothing; or let a run pass without a word that its tests are not counted.
+/// parts; read a run of none as one that tells nothing; count cargo's tests alone where another runner
+/// ran beside it; or let a run pass without a word that its tests are not counted.
 #[test]
 fn the_settings_tell_how_other_runners_count() {
     let case = Case::new();
@@ -727,6 +875,16 @@ fn the_settings_tell_how_other_runners_count() {
             ", 42 tests ran",
         ),
         (
+            "npm test",
+            "door:       Tests  no tests\noven:       Tests  2 passed (2)\n",
+            ", 2 tests ran",
+        ),
+        (
+            "forge test",
+            "No tests found in project! Forge looks for functions\n",
+            ", no test ran",
+        ),
+        (
             "forge test",
             include_str!("logs/forge.log"),
             ", 3 tests ran",
@@ -735,6 +893,13 @@ fn the_settings_tell_how_other_runners_count() {
             "forge test --match-contract Lid",
             include_str!("logs/forge-none.log"),
             ", no test ran",
+        ),
+        (
+            "make test",
+            "test result: ok. 3 passed; 0 failed; 0 ignored\n\
+             packages/door test:       Tests  26 passed (26)\n\
+             packages/oven test:       Tests  1 failed | 15 passed (16)\n",
+            ", 45 tests ran",
         ),
         ("go test ./...", "ok  \texample.com/oven\t0.671s\n", untold),
         ("node_modules/.bin/jest", "", untold),
@@ -754,7 +919,7 @@ fn the_settings_tell_how_other_runners_count() {
     assert!(text.contains("failed, exit code 1:**"), "{text}");
 }
 
-/// Break: take a row that says both ways or neither, or a `number` that holds none.
+/// Break: take a row that says both ways or neither, a `number` that holds none, or a `report` without a place for its file.
 #[test]
 fn a_runner_says_one_way_in_which_it_counts() {
     let folder = tempfile::tempdir().expect("a folder");
@@ -766,6 +931,14 @@ fn a_runner_says_one_way_in_which_it_counts() {
         ("summary = 'a'\nnumber = '(b)'\neach = 'c'", "needs either"),
         ("summary = 'a'\nnumber = 'b'", "has no group"),
         ("each = '('", "regex parse error"),
+        (
+            "report = { form = 'junit', words = ['{report}'] }",
+            "needs either",
+        ),
+        (
+            "each = 'c'\nreport = { form = 'junit', words = ['--xml'] }",
+            "holds `{report}`",
+        ),
     ] {
         let text = format!("[[runner]]\nname = \"oven\"\n{row}\n");
         fs::write(folder.path().join("tests.toml"), text).expect("the settings");
@@ -799,34 +972,63 @@ fn a_build_s_owner_hears_where_its_program_is() {
     assert!(!text.contains("it built"), "{text}");
 }
 
-/// Break: say nothing of what the run found, or count the guards that a test noticed.
+/// Breaks: say nothing of what the run found, or name a guard that a test noticed; name one as untested though a test that
+/// told nothing may hold it; or send the author back for an answer that nobody waits for, or not where somebody does.
 #[test]
-fn a_run_that_switched_guards_off_tells_how_many_no_test_missed() {
-    let case = Case::new();
+fn a_run_that_switched_guards_off_names_those_that_no_test_missed() {
+    let mut case = Case::new();
     let what = What {
-        in_turn: Some(InTurn {
-            tree: "a".repeat(40).parse().expect("a tree"),
-            option: "--word".to_owned(),
-            first: "0".to_owned(),
-            words: ["1", "2", "3"].map(str::to_owned).into(),
-        }),
+        in_turn: Some(hint()),
         ..Case::what(ADA, &["forge", "test"])
     };
-    let log = "9 tests passed, 0 failed\nin turn: 4\n1 noticed\n2 missed\n3 unsure\n";
-    let text = case.told_of(what.clone(), log, End::Passed);
-    let says =
-        "no test misses 1 of the 3 guards that it switched off, and 1 were not tried";
+    let own = "Ran 9 tests for test/A.t.sol:ATest\n[PASS] test_a()\n\
+               Ran 1 test for test/Block.t.sol:BlockTest\n[SKIP] test_b()\n";
+    let turn = "in turn: 4\nran test/A.t.sol\n1 noticed\n2 missed\n3 unsure\n";
+    let text = case.told_of(what.clone(), &format!("{own}{turn}"), End::Passed);
+    let says = "with this guard off, every test still passes:** `A.sol:2 b`.";
     assert!(text.contains(says), "{text}");
+    assert!(text.contains("1 of the 3 guards were not tried"), "{text}");
+    assert!(!text.contains("co pr link"), "{text}");
+    let ran = turn.replace("A.t.sol", "Block.t.sol");
+    let text = case.told_of(what.clone(), &format!("{own}{ran}"), End::Passed);
+    let says = "no test misses 1 of the 3 guards that it switched off, but test/Block.t.sol set the block";
+    assert!(text.contains(says), "{text}");
+    assert!(!text.contains("every test still passes"), "{text}");
     let log = "9 tests passed, 0 failed\nin turn: 4\n1 noticed\n2 noticed\n3 noticed\n";
-    let text = case.told_of(what, log, End::Passed);
+    let text = case.told_of(what.clone(), log, End::Passed);
     assert!(
         text.contains("a test misses each of the 3 guards"),
         "{text}"
     );
+    let build = tempfile::tempdir().expect("a folder");
+    let settings = "[lint.untested-guard]\nmode = \"ask\"\n";
+    fs::write(build.path().join("lints.toml"), settings).expect("the settings");
+    case.build = Build::at(build.path());
+    let text = case.told_of(what, log, End::Passed);
+    assert!(text.contains("run `co pr link` again"), "{text}");
 }
 
-/// What an output holds is anybody's. Breaks: take the line whole, or with its control characters; or tell it of a run
-/// over what is private.
+/// Break: let the end of a member's run ride along until a run is over that the member does not wait for.
+#[test]
+fn a_run_that_nobody_waits_for_keeps_no_end_of_its_owner_back() {
+    let case = Case::new();
+    let what = What {
+        in_turn: Some(hint()),
+        clone: PathBuf::from("/state/copies/engine.git"),
+        lane: Lane::Away,
+        ..Case::what(ADA, &["forge", "test"])
+    };
+    let guards = case.runs.add(what, now()).expect("a place");
+    let own = case.add(ADA);
+    case.sent();
+    case.end(own, End::Passed);
+    let wakes: Vec<Wake> = case.sent().iter().map(Sent::wakes).collect();
+    drop(guards);
+    assert_eq!(wakes, [Wake::Now]);
+}
+
+/// What an output holds is anybody's. Breaks: take the line whole, or with its control characters; tell it of a run
+/// over what is private; leave out the `main` that the run was tested as merged with; or name one that it was not.
 #[test]
 fn a_run_that_does_not_compile_tells_its_first_error_unless_it_may_read_what_is_private()
 {
@@ -846,6 +1048,18 @@ fn a_run_that_does_not_compile_tells_its_first_error_unless_it_may_read_what_is_
         told(what(), output),
         "its first error: crates/box/src/lib.rs:64:5 error[E0063]: missing field `lid`"
     );
+    let main = "b0b1b2b3b4b5b6b7b8b9b0b1b2b3b4b5b6b7b8b9";
+    let begun = |joins: &str| {
+        let commit = "0".repeat(40);
+        format!(
+            "away: on the other machine, commit {commit}{joins} main at {main}\n{output}"
+        )
+    };
+    let merged = told(what(), &begun(", merged with"));
+    let names = format!("; tested as merged with main at {main}");
+    assert!(merged.ends_with(&names), "{merged}");
+    let apart = told(what(), &begun(", not merged with"));
+    assert_eq!(apart, told(what(), output));
     let long = format!("error: {}\n", "é".repeat(300));
     assert!(told(what(), &long).len() <= "its first error: ".len() + 200);
     let reason = || Some("logs".to_owned());

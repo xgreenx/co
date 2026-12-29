@@ -44,15 +44,14 @@ impl Happened {
                         false => TaskNewsKind::Done,
                     }
                 }
-                Body::PrLinked(linked) => TaskNewsKind::RequestOpened {
-                    request: linked.url.pull_request()?.clone(),
-                },
                 Body::PrSettled(settled) if settled.state == PrState::Merged => {
                     TaskNewsKind::RequestMerged {
-                        request: settled.url.pull_request()?.clone(),
+                        request: settled.url.of(task).link()?.clone(),
                     }
                 }
-                _ => return None,
+                body => TaskNewsKind::RequestOpened {
+                    request: task.links(body)?.clone(),
+                },
             };
             // A request linked anew is no news, nor one that GitHub tells of twice.
             if kind.waits_for_release()

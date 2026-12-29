@@ -124,7 +124,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 else {
                     return Ok(None);
                 };
-                let (standing, _) = Standing::read(github, pr)?;
+                let (standing, ..) = Standing::read(github, pr)?;
                 let settled = Settled::of(&standing, now.into());
                 let calm = settlement
                     .at

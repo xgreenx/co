@@ -19,6 +19,7 @@ use co_watch::{
     rowfree::Limits,
     unbegun::Attendance,
 };
+use jiff::Timestamp;
 
 use crate::cmd::msg::ring::Machine;
 
@@ -31,7 +32,8 @@ impl Attendance for Present {
     }
 }
 
-/// The staff list's rows, and by their transcripts whom a plan's usage limit stopped.
+/// The staff list's rows, and whom a plan's usage limit stopped: by its launcher in another harness, by its transcript in
+/// Claude Code.
 pub struct AtLimits {
     /// The rows.
     pub present: Present,
@@ -46,8 +48,12 @@ impl Attendance for AtLimits {
 }
 
 impl Limits for AtLimits {
-    /// None is where Claude Code's session records do not read.
+    /// None of Claude Code is where its session records do not read.
     fn limited(&self, member: &StaffRow) -> bool {
+        let launchers = &self.present.0.launchers;
+        if launchers.limited(&member.name, Timestamp::now()) {
+            return true;
+        }
         let unread = |error: &SessionsError| tracing::warn!(%error, "rowfree: no member counts as at its limit");
         let records = self
             .present

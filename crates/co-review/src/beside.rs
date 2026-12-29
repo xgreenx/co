@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use co_core::{
+    Repo,
     Routing,
     StaffLimits,
 };
@@ -11,6 +12,7 @@ use co_store::{
     roster::Member,
     store::ReadStore,
     task::{
+        Of,
         Task,
         Tasks as _,
     },
@@ -21,6 +23,7 @@ use crate::{
         ABOUT,
         InWork,
     },
+    at_rest::Moves,
     company::CompanyError,
     free::FreeRow,
     last_row::Board,
@@ -43,9 +46,9 @@ pub(crate) struct Area(Vec<String>);
 
 impl Area {
     /// That of `row`, of a task in `repos`.
-    pub(crate) fn of(row: &Row, repos: &[String]) -> Area {
+    pub(crate) fn of(row: &Row, repos: &[Repo]) -> Area {
         let mut paths = row.paths();
-        paths.retain(|path| !repos.contains(path));
+        paths.retain(|path| !path.parse().is_ok_and(|repo| repos.contains(&repo)));
         Area(paths)
     }
 
@@ -102,18 +105,23 @@ impl Group<'_> {
         let (Some(left), [repo]) = (left, &first.repos_in(&task.repos)[..]) else {
             return Vec::new();
         };
-        let requested = |row: &Row| task.open_requests_of(row.id()).next().is_some();
+        let requested =
+            |row: &Row| task.open_requests_of(row.id(), Of::Work).next().is_some();
         if requested(first) {
             return Vec::new();
         }
-        let usual = routing.review_groups(repo, &[]).len();
+        let usual = routing.review_groups(repo.as_str(), &[]);
+        let asks_no_more = |paths: &[String]| {
+            let groups = routing.review_groups(repo.as_str(), paths);
+            groups.iter().all(|group| usual.contains(group))
+        };
         free.retain(|row| {
             let Area(paths) = Area::of(row, &task.repos);
             row.id() != first.id()
                 && row.points.is_some()
                 && !paths.is_empty()
-                && row.repos_in(&task.repos) == [repo.as_str()]
-                && routing.review_groups(repo, &paths).len() == usual
+                && row.repos_in(&task.repos) == [repo.clone()]
+                && asks_no_more(&paths)
                 && !requested(row)
         });
         let area = Area::of(first, &task.repos);
@@ -178,7 +186,10 @@ impl SmallRows<'_> {
             self.store.now(),
             told,
         );
-        let free = self.board.free(member, &self.limits, None).into_iter();
+        let free = self
+            .board
+            .free(member, &self.limits, None, &Moves::default())
+            .into_iter();
         // A command names a row by its id, which no other open row may share.
         let plan = self.store.plan(&first.task)?;
         let alone = |free: &FreeRow| plan.named(&[free.row.id()]).len() == 1;
@@ -188,7 +199,7 @@ impl SmallRows<'_> {
         let group = Group {
             task,
             first: &first.row,
-            left: self.board.in_work(member).left(),
+            left: self.board.now(member).in_work().left(),
             routing: self.routing,
         };
         Ok(group.beside(free.map(|free| free.row).collect()))

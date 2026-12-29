@@ -599,3 +599,123 @@ fn a_public_repository_s_own_name_is_no_name() -> Outcome {
     );
     Ok(())
 }
+
+/// The search of what goes to nobody but the company's own machine. Breaks: ask for a part of a word; let the pattern that
+/// finds a word speak for it; let out an id, a session, a skill or a home by the word beside it; ask another commit than the
+/// base.
+#[test]
+fn a_name_that_the_base_holds_is_no_news() -> Outcome {
+    let (id, session) = (format!("P-{}", 1234), format!("local_{}", "0a1b2c3d"));
+    let home = format!("/Users/{}", "somebody");
+    let strict = [
+        id.as_str(),
+        &session,
+        &home,
+        "tidy-prose",
+        &token(),
+        &format!("{OWNER}New"),
+        &format!("{OWNER}Pa"),
+    ]
+    .map(str::to_owned);
+    let company = Company::new()?;
+    // A line of the settings that matches an id and a skill makes no name of them.
+    company.setting(
+        "company.words",
+        &format!("{OWNER}\\w*\n(?i:{})\\w*\nP-\\d+\ntidy-prose\n", login()),
+    )?;
+    let held = format!(
+        "{OWNER} and {OWNER}Old\nsee \\n{}\n{}",
+        login(),
+        strict[..5].join("\n")
+    );
+    company.commit("held.md", &held, "co: a file")?;
+    company.commit(&format!("{OWNER}Path.md"), "x", "co: a file")?;
+    let base = company.git(&["rev-parse", "HEAD"])?;
+    company.git(&["push", "-q", "origin", "HEAD:refs/heads/main"])?;
+    let news = |path: &str, line: &str| -> Outcome<(String, String)> {
+        company.git(&["reset", "-q", "--hard", &base])?;
+        company.commit(path, line, "co: a change")?;
+        let all = company.finds("main")?;
+        let before = all.to_string();
+        let news = company.names()?.news(&company.clone(), &base, all)?;
+        Ok((before, news.to_string()))
+    };
+    for word in [
+        OWNER,
+        &format!("{OWNER}Old"),
+        login(),
+        &format!("{OWNER}Path"),
+    ] {
+        let (before, after) = news("new.md", &format!("a line with {word}"))?;
+        assert!(before.contains(&format!("new.md:1: {word}\n")), "{before}");
+        assert_eq!(after, "", "{word}");
+        for kept in &strict {
+            let told = match *kept == token() {
+                true => "a credential",
+                false => kept,
+            };
+            let (_, after) = news("new.md", &format!("a line with {word} {kept}"))?;
+            assert_eq!(after.lines().count(), 1, "{after}");
+            assert!(after.ends_with(&format!("new.md:1: {told}\n")), "{after}");
+        }
+    }
+    assert_eq!(news(&format!("{OWNER}/new.md"), "x")?.1, "");
+    let (_, after) = news(&format!("{OWNER}New.md"), "x")?;
+    assert_eq!(after, format!("{OWNER}New.md: {OWNER}New, in its name\n"));
+    company.git(&["reset", "-q", "--hard", &base])?;
+    let other = format!("Ada <ada@{}>", "example.com");
+    company.git(&[
+        "commit",
+        "-q",
+        "--allow-empty",
+        "--author",
+        &other,
+        "-m",
+        "x",
+    ])?;
+    let finds = company.finds("main")?;
+    let news = company.names()?.news(&company.clone(), &base, finds)?;
+    assert!(news.to_string().contains("a mail address"), "{news}");
+    // The clone's own commits speak for nothing.
+    company.commit("own.md", &format!("{OWNER}New"), "co: a file")?;
+    let finds = company.finds("main")?;
+    let news = company.names()?.news(&company.clone(), &base, finds)?;
+    assert!(
+        news.to_string().contains(&format!("own.md:1: {OWNER}New")),
+        "{news}"
+    );
+    Ok(())
+}
+
+/// Breaks: have git fetch nothing for a push of the member's own, which is then refused; or fetch for a clone whose settings
+/// others may have written.
+#[test]
+fn a_clone_that_fetches_on_demand_is_searched_whole_but_where_others_wrote_it() -> Outcome
+{
+    let company = Company::new()?;
+    company.commit("held.md", OWNER, "co: a file")?;
+    let base = company.git(&["rev-parse", "HEAD"])?;
+    company.git(&["push", "-q", "origin", "HEAD:refs/heads/main"])?;
+    let remote = company.home.path().join("remote.git").display().to_string();
+    for key in ["uploadpack.allowFilter", "uploadpack.allowAnySHA1InWant"] {
+        company.git(&["-C", &remote, "config", key, "true"])?;
+    }
+    let partial = company.home.path().join("partial");
+    let (from, to) = (format!("file://{remote}"), partial.display().to_string());
+    let only = ["--no-checkout", "--filter=blob:none", "--branch=main"];
+    company.git(&[&["clone", "-q"], &only[..], &[&from, &to]].concat())?;
+
+    company.commit("new.md", OWNER, "co: a change")?;
+    let finds = company.finds("main")?;
+    assert!(!finds.is_empty());
+    // Some versions of git end with an error where they may not fetch, and others go on.
+    let _ = company.names()?.steady().news(&partial, &base, finds);
+    let held = company.git(&["rev-parse", &format!("{base}:held.md")])?;
+    let objects = ["rev-list", "--objects", "--missing=print", &base];
+    let objects = company.git(&[&["-C", &to], &objects[..]].concat())?;
+    assert!(objects.contains(&format!("?{held}")), "git fetched it");
+    let finds = company.finds("main")?;
+    let news = company.names()?.news(&partial, &base, finds)?;
+    assert_eq!(news.to_string(), "");
+    Ok(())
+}

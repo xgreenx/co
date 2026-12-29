@@ -1,7 +1,10 @@
 //! `github.read`: what a command reads of GitHub on the owner's login, asked of the daemon, which alone holds it.
 
 use std::{
-    collections::HashMap,
+    collections::{
+        BTreeSet,
+        HashMap,
+    },
     fmt::Display,
     path::Path,
     time::Duration,
@@ -57,6 +60,7 @@ use crate::github::{
     held::in_parts,
     pull_request::{
         Activity,
+        BranchChecks,
         Ci,
         Compare,
         FileDiff,
@@ -305,6 +309,10 @@ pub enum Read {
     RepoDefaultBranch {
         repo: Repo,
     },
+    BranchChecks {
+        repo: Repo,
+        branch: RefName,
+    },
     Guarded {
         repo: Repo,
         branch: RefName,
@@ -339,6 +347,7 @@ impl Read {
             | Read::Copied { repo, .. }
             | Read::CopiedTexts { repo, .. }
             | Read::RepoDefaultBranch { repo }
+            | Read::BranchChecks { repo, .. }
             | Read::Guarded { repo, .. }
             | Read::OpenPr { repo, .. }
             | Read::OpenPulls { repo }
@@ -400,6 +409,9 @@ impl Read {
             Read::PrText { pr } => Told::whole(&github.pr_text(pr)?),
             Read::RepoDefaultBranch { repo } => {
                 Told::whole(&github.repo_default_branch(repo)?)
+            }
+            Read::BranchChecks { repo, branch } => {
+                Told::whole(&github.branch_checks(repo, branch.as_str())?)
             }
             Read::Guarded { repo, branch } => {
                 Told::whole(&github.guarded(repo, branch.as_str())?)
@@ -823,6 +835,10 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
         self.copied(&ask, || self.compare(repo, base.as_str(), head.as_str()))
     }
 
+    fn known(&self, repo: &Repo, commits: &BTreeSet<Sha>) -> Result<BTreeSet<Sha>> {
+        self.alone(|github| github.known(repo, commits))
+    }
+
     fn contains(&self, repo: &Repo, ancestor: &Sha, head: &str) -> Result<bool> {
         self.alone(|github| github.contains(repo, ancestor, head))
     }
@@ -884,6 +900,18 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
         self.read(
             |github| github.repo_default_branch(repo),
             || Ok(Read::RepoDefaultBranch { repo: repo.clone() }),
+        )
+    }
+
+    fn branch_checks(&self, repo: &Repo, branch: &str) -> Result<BranchChecks> {
+        self.read(
+            |github| github.branch_checks(repo, branch),
+            || {
+                Ok(Read::BranchChecks {
+                    repo: repo.clone(),
+                    branch: branch.try_into()?,
+                })
+            },
         )
     }
 
@@ -962,15 +990,15 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
         self.alone(|github| github.newest(repo))
     }
 
+    fn repositories(&self, owner: &str) -> Result<Vec<Repo>> {
+        self.alone(|github| github.repositories(owner))
+    }
+
     fn open_pulls(&self, repo: &Repo) -> Result<Vec<OpenPull>> {
         self.read(
             |github| github.open_pulls(repo),
             || Ok(Read::OpenPulls { repo: repo.clone() }),
         )
-    }
-
-    fn run_file(&self, run: &RunRef, name: &str, most: u64) -> Result<String> {
-        self.alone(|github| github.run_file(run, name, most))
     }
 
     fn annotations(&self, repo: &Repo, check_run: u64) -> Result<Vec<Annotation>> {

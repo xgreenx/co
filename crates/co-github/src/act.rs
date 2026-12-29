@@ -3,7 +3,10 @@
 //! read from GitHub, whatever the doer said.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     error::Error,
     path::PathBuf,
 };
@@ -38,6 +41,7 @@ use crate::{
     github::gh::Sign,
 };
 
+pub(crate) mod action_file;
 pub(crate) mod doers;
 pub(crate) mod form;
 pub(crate) mod program;
@@ -310,15 +314,20 @@ pub struct Before {
 }
 
 impl Before {
+    /// Whether the owner's account does it; never where the company names none.
+    fn by_owner(&self) -> bool {
+        self.by.as_deref().is_some_and(|by| by == OWNER_LOGIN)
+    }
+
     /// Whether it is done from the owner's account, and they pressed nothing for it.
     fn by_agent(&self) -> bool {
-        !self.pressed && self.by.as_deref() == Some(&*OWNER_LOGIN)
+        !self.pressed && self.by_owner()
     }
 
     /// Whether a rule of the branch is GitHub's to judge: the owner decided the merge, and it runs on their account.
     /// Any other merge stops at the rule here, since GitHub's call lets an account pass that the rule doesn't bind.
     fn passes_rules(&self) -> bool {
-        self.pressed && !self.program && self.by.as_deref() == Some(&*OWNER_LOGIN)
+        self.pressed && !self.program && self.by_owner()
     }
 
     /// Whether `login` is the doer's, as far as the company names it.
@@ -565,6 +574,12 @@ pub enum ActError {
     /// The account that does it can't sign in.
     #[error("no sign-in for it: {0}")]
     SignIn(#[source] Box<dyn Error + Send + Sync>),
+    /// It is done from the owner's account, and the settings name none.
+    #[error(
+        "it is done from the owner's GitHub account, and the settings name none: write `login = \"<it>\"` under `[owner]` in \
+         build/company.toml"
+    )]
+    NoOwnerLogin,
     /// GitHub did not answer as the account signed in.
     #[error("GitHub did not answer the sign-in: {0}")]
     Unanswered(#[source] Box<dyn Error + Send + Sync>),
@@ -582,6 +597,35 @@ pub enum ActError {
     /// GitHub did not say what stands there.
     #[error(transparent)]
     GitHub(#[from] GitHubError),
+}
+
+impl ActError {
+    /// Whether GitHub said no to the call itself, so that the same call gets the same answer.
+    pub fn refused(&self) -> bool {
+        let ActError::GitHub(error) = self else {
+            return false;
+        };
+        !error.limited() && error.refused(|status| (400..500).contains(&status))
+    }
+}
+
+/// What the company's approval of a pull request comes to at its head, by its review round.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Approval {
+    /// Every review that the change needs approves it.
+    Due {
+        /// The head.
+        head: Sha,
+        /// When the newest of the reviews was given.
+        since: At,
+    },
+    /// Somebody asks for changes there or holds it, so none may stand.
+    Undue {
+        /// The head.
+        head: Sha,
+    },
+    /// Something is still to come: none is given, and one that stands stays.
+    Open,
 }
 
 /// The taking back of a merged pull request by the owner's recorded word.
@@ -633,6 +677,27 @@ pub trait Acting {
         Err(ActError::Stands(format!(
             "no approval of {} can be taken back here",
             act.page()
+        )))
+    }
+
+    /// Has the App approve `head` of the open `pr`. GitHub's own no is an [`ActError::refused`]; any other error may pass,
+    /// and after one that is no answer the approval may stand all the same.
+    fn approve(&self, pr: &PullRequestRef, _head: &Sha) -> Result<(), ActError> {
+        Err(ActError::Stands(format!(
+            "the App can't approve {pr} from here"
+        )))
+    }
+
+    /// Takes back those of the App's `approvals`, by GitHub's numbers, that still stand on the open `pr`, whatever commit
+    /// each was given for, while `head` is its newest commit; whether it is. One that anybody else gave stays.
+    fn retract(
+        &self,
+        pr: &PullRequestRef,
+        _head: &Sha,
+        _approvals: &BTreeSet<u64>,
+    ) -> Result<bool, ActError> {
+        Err(ActError::Stands(format!(
+            "no approval of {pr} can be taken back here"
         )))
     }
 

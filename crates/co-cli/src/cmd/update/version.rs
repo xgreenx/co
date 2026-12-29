@@ -4,7 +4,6 @@
 //! `co version next` finds by itself which version that is.
 
 use std::{
-    collections::BTreeMap,
     ffi::OsString,
     fmt,
     fs,
@@ -25,6 +24,7 @@ use std::{
 };
 
 use clap::Args;
+use co_callers::ScriptPrograms;
 use co_core::{
     Build,
     Clock as _,
@@ -32,15 +32,19 @@ use co_core::{
     CommandRunner as _,
     Done,
     IfThere as _,
-    ORIGIN_MAIN,
+    Positions,
     PullRequestRef,
     Refusal,
     Replace as _,
+    Repo,
     Sha,
     ShortSha as _,
+    Switches,
     System,
     SystemClock,
     company::{
+        MAIN,
+        ORIGIN_MAIN,
         PROGRAM_REPOSITORY,
         Settings,
     },
@@ -53,6 +57,11 @@ use co_store::{
 };
 use co_watch::{
     diskspace::Room,
+    duty::{
+        Fails,
+        RETRY,
+        Records,
+    },
     train::{
         End,
         Opened,
@@ -75,19 +84,25 @@ use super::{
     SETTINGS,
     Tree,
     Update,
+    Waits,
     beside::ACTS,
-    cargo::FindsCargo as _,
-    faults::Faults,
+    faults::{
+        Fault,
+        Faults,
+    },
     fetch::{
         Release,
         Version,
     },
     live::{
         CompanyRequests,
-        GOES_LIVE,
         Offer,
         Offered,
         Requests,
+    },
+    own::{
+        Builds,
+        InQueue,
     },
     pin::{
         FOLDER,
@@ -99,19 +114,32 @@ use super::{
         CHECKOUT,
         Proofs,
         Tried,
+        Versions,
     },
     trial::{
         Trial,
         Tries,
     },
     turn::Turn,
+    unpinned::Takes,
 };
 use crate::{
     Checked,
     Command as CliCommand,
     Context,
-    cmd::msg::Print as _,
-    git_in::GitIn,
+    cmd::{
+        msg::Print as _,
+        run::Queue,
+        toolchain::OwnToolchains,
+    },
+    git_in::{
+        CHECKED,
+        GitIn,
+    },
+    happened::{
+        Happened,
+        What,
+    },
 };
 
 /// The settings of a version's trial and of the look at it, in the build folder.
@@ -119,7 +147,7 @@ const FILE: &str = "version.toml";
 /// The link of its request, in the folder of its trial.
 pub(crate) const REQUEST: &str = "request.json";
 /// The new faults that its looks named, beside it.
-const FAULTS: &str = "faults.json";
+const FAULTS: &str = "new-faults.json";
 /// Where a way that is under way is to.
 pub(crate) const UNDER_WAY: &str = "under-way";
 /// When it passed its look, beside it.
@@ -135,8 +163,10 @@ pub(crate) const BRANCH: &str = "co-";
 const BACK: &str = "back-";
 /// The variable that names a trial's command the program under trial.
 const PROGRAM: &str = "CO_TRIED";
-/// The variable that names the number of the version that passed to a command.
+/// The variable that names the number of the version that passed to a command; unset where GitHub has no release of it.
 const NUMBER: &str = "CO_VERSION";
+/// The variable that names its commit.
+const COMMIT: &str = "CO_COMMIT";
 
 /// `co version`.
 #[derive(Debug, Args)]
@@ -161,6 +191,14 @@ pub struct VersionArgs {
     /// came is written down for it.
     #[arg(long, hide = true, conflicts_with_all = ["seen", "done", "again", "row"])]
     pub by_itself: bool,
+    /// With `next --by-itself`, as that call starts it: builds the next version on this machine, beside whatever way is under
+    /// way.
+    #[arg(long, hide = true, requires = "by_itself")]
+    pub builds: bool,
+    /// With `next --by-itself`, as the daemon calls it: runs the tests for macOS alone, of the newest commit whose checks
+    /// passed, and brings no version.
+    #[arg(long, hide = true, requires = "by_itself", conflicts_with = "builds")]
+    pub fence_tests: bool,
     /// The row of a task that its request is for, such as T-0001/Menu: the call that opens the request links it there, with
     /// its caller as the author, and prints the questions on it.
     #[arg(long)]
@@ -222,8 +260,12 @@ pub(crate) enum Stage {
     Answer,
     Fetch,
     Pin,
+    /// This machine gives no program of it.
+    Build,
     Trial,
     Request,
+    /// As many drafts are open as may be.
+    Drafts,
     Merge,
     Install,
     Look,
@@ -236,8 +278,10 @@ impl fmt::Display for Stage {
             Stage::Answer => "answer",
             Stage::Fetch => "fetch",
             Stage::Pin => "pin",
+            Stage::Build => "build",
             Stage::Trial => "trial",
             Stage::Request => "request",
+            Stage::Drafts => "drafts",
             Stage::Merge => "merge",
             Stage::Install => "install",
             Stage::Look => "look",
@@ -250,9 +294,13 @@ impl Stage {
     pub(crate) fn may_pass(self) -> bool {
         match self {
             Stage::Checks | Stage::Fetch | Stage::Request | Stage::Merge => true,
-            Stage::Answer | Stage::Pin | Stage::Trial | Stage::Install | Stage::Look => {
-                false
-            }
+            Stage::Answer
+            | Stage::Pin
+            | Stage::Build
+            | Stage::Trial
+            | Stage::Drafts
+            | Stage::Install
+            | Stage::Look => false,
         }
     }
 }
@@ -301,7 +349,7 @@ pub struct Trials {
     /// The commands that look at the version once it serves, in the main checkout.
     #[serde(default)]
     look: Vec<Vec<String>>,
-    /// The commands that run once a version passed its look, with its number in [`NUMBER`]. One that fails is told of, and
+    /// The commands that run once a version passed its look, with [`NUMBER`] and [`COMMIT`]. One that fails is told of, and
     /// the version stays live.
     #[serde(default)]
     passed: Vec<Vec<String>>,
@@ -320,6 +368,9 @@ pub struct Trials {
 pub struct ByDaemon {
     /// The row of a task that each request is for.
     pub row: Subtask,
+    /// Whether this machine builds the newest commit whose checks passed, where GitHub has no program of it.
+    #[serde(default)]
+    pub here: bool,
 }
 
 /// The log that a look reads.
@@ -332,9 +383,26 @@ struct Log {
     after: SignedDuration,
     /// How long before the install a fault has to be missing to count as new.
     before: SignedDuration,
-    /// Parts of the faults that every start brings: they are named and stop nothing.
+    /// Without effect: a fault is known by where it is, not by its words.
     #[serde(default)]
     starts: Vec<String>,
+}
+
+impl Switches for Trials {
+    fn switches(&self) -> Positions {
+        let Trials {
+            next,
+            follow,
+            trial: _,
+            look: _,
+            passed: _,
+            log: _,
+        } = self;
+        // `here` says how `next` gets a program, and is no feature of its own.
+        [("next", next.is_some()), ("follow", *follow)]
+            .map(|(key, is_on)| (key.to_owned(), is_on.into()))
+            .into()
+    }
 }
 
 impl Trials {
@@ -374,9 +442,37 @@ pub(crate) struct Stands {
     pub(crate) serves: bool,
 }
 
-/// The new faults that the looks at a version named, each with why it is no reason to go back once somebody said so.
+/// The new faults that the looks at a version named.
 #[derive(Default, Serialize, Deserialize)]
-struct Named(BTreeMap<String, Option<String>>);
+struct Named(Vec<Seen>);
+
+/// One of them, with why it is no reason to go back once somebody said so.
+#[derive(Serialize, Deserialize)]
+struct Seen {
+    fault: Fault,
+    why: Option<String>,
+}
+
+impl Named {
+    /// Why `fault` is no reason to go back; none where nobody said so.
+    fn why(&self, fault: &Fault) -> Option<&str> {
+        self.0
+            .iter()
+            .find(|seen| seen.fault == *fault)?
+            .why
+            .as_deref()
+    }
+
+    /// Names `fault`, which waits for a word.
+    fn name(&mut self, fault: &Fault) {
+        if self.0.iter().all(|seen| seen.fault != *fault) {
+            self.0.push(Seen {
+                fault: fault.clone(),
+                why: None,
+            });
+        }
+    }
+}
 
 /// The way of a version into the main checkout and onto its services.
 pub struct Way<'a> {
@@ -386,8 +482,14 @@ pub struct Way<'a> {
     pub requests: &'a dyn Requests,
     /// Who tries its program.
     pub trial: &'a dyn Tries,
+    /// Who builds a program that GitHub does not have.
+    pub builds: &'a dyn Builds,
     /// The members' work folder, which holds the log.
     pub work: &'a Path,
+    /// The state of the company's daemon.
+    pub state: &'a Path,
+    /// How long a look waits for a duty that fails to work again.
+    pub works_within: Duration,
     /// How long the restarted services may take to pass a look.
     pub up_within: Duration,
 }
@@ -416,24 +518,45 @@ impl CliCommand for VersionArgs {
         let env = ctx.company.env();
         let home = ctx.company.home()?.clone();
         let work = home.work();
+        let place = home.path().to_owned();
         let trial = Trial::at(home, &main);
+        let toolchains = OwnToolchains::of(&work.join(BUILDS));
+        let queue = Queue::of(&ctx.company)?;
+        let builds = InQueue {
+            queue: &queue,
+            toolchains: toolchains.clone(),
+            env,
+            main: &main,
+            versions: Proofs::folder_in(&work.join(BUILDS)),
+            scripts: ScriptPrograms::place(&place),
+        };
         let way = Way {
             update: Update {
                 checkout: main.clone(),
                 builds: work.join(BUILDS),
+                toolchains,
                 github: &github,
                 env,
                 tell: &tell,
                 page: &tell,
                 min_free: Room::for_update(ctx.company.build(), &mut io::stderr())
                     .update(),
+                takes: Takes::Served,
+                waits: Waits::default(),
             },
             requests: &CompanyRequests { main: &main, env },
             trial: &trial,
+            builds: &builds,
             work: &work,
+            state: &ctx.company.state_dir()?,
+            works_within: RETRY,
             up_within: UP_WITHIN,
         };
-        if self.by_itself {
+        if self.builds {
+            way.builds_own(ctx.out)?;
+        } else if self.fence_tests {
+            way.tests_fence(ctx.out)?;
+        } else if self.by_itself {
             way.reports(&self, ctx.out)?;
         } else {
             way.go(&self, ctx.out)?;
@@ -443,7 +566,8 @@ impl CliCommand for VersionArgs {
 }
 
 impl Way<'_> {
-    /// Goes as far as it can, saying each step on `out`. Refused while another one is under way.
+    /// Goes as far as it can, saying each step on `out`. Refused while another one is under way, but for an answer that the
+    /// daemon goes on after.
     pub fn go(&self, args: &VersionArgs, out: &mut dyn Write) -> Result<(), Refusal> {
         if let Some(end) = self.goes(args, out)? {
             // The daemon goes on from here: it offers a request that nobody linked, and looks for the next version.
@@ -451,6 +575,9 @@ impl Way<'_> {
                 self.ended(end)?;
             }
             return Ok(());
+        }
+        if args.to == To::Next && self.leaves_to_daemon(args)? {
+            return Ok(self.answers_beside(args, out)?);
         }
         let other = fs::read_to_string(self.folder().join(UNDER_WAY)).unwrap_or_default();
         Err(Refusal::new(format!(
@@ -521,7 +648,8 @@ impl Way<'_> {
         // Once main is back at a version, the one before main's last move is the one it left.
         let went_back = *to == To::Back && self.went_back(named).at(Stage::Checks)?;
         if !went_back {
-            let next = Next::of(to, &main, (head, named)).at(Stage::Checks)?;
+            let next = Next::of(to, &main, self.proofs().versions(), (head, named))
+                .at(Stage::Checks)?;
             if next.commit != *named {
                 if args.seen.is_some() {
                     return Err(format!(
@@ -553,8 +681,13 @@ impl Way<'_> {
 
     /// Whether the settings have the daemon bring the versions.
     pub(crate) fn by_daemon(&self) -> Result<bool, Refusal> {
+        Ok(self.daemon()?.is_some())
+    }
+
+    /// How the daemon brings the versions; none where a member does.
+    pub(crate) fn daemon(&self) -> Result<Option<ByDaemon>, Refusal> {
         let trials = Trials::of(&Build::at(self.update.checkout.join(BUILT)))?;
-        Ok(trials.next.is_some())
+        Ok(trials.next)
     }
 
     /// Opens the request of `next`, or merges the open one and installs what it names.
@@ -676,15 +809,15 @@ impl Way<'_> {
         let mut named: Named = self.proofs().kept(version, FAULTS)?.unwrap_or_default();
         let mut open = named
             .0
-            .values_mut()
-            .filter(|seen| seen.is_none())
+            .iter_mut()
+            .filter(|seen| seen.why.is_none())
             .peekable();
         if open.peek().is_none() {
             return Err(Refusal::new(format!(
                 "no look at {version} named a fault that waits for --seen"
             )));
         }
-        open.for_each(|seen| *seen = Some(why.to_owned()));
+        open.for_each(|seen| seen.why = Some(why.to_owned()));
         self.proofs().keep(version, FAULTS, &named)
     }
 
@@ -723,8 +856,12 @@ impl Way<'_> {
         again: Option<PullRequestRef>,
         out: &mut dyn Write,
     ) -> Result<Opened, Halt> {
-        let own = self.proofs().own(&next.commit);
         let main = self.main();
+        if again.is_none() {
+            // Before the trial, which every call would run in vain.
+            self.has_place(&main.repository()?, out)?;
+        }
+        let own = self.proofs().own(&next.commit);
         let checkout = own.join(CHECKOUT);
         let bin = checkout.join("bin");
         fs::create_dir_all(&own).at(Stage::Pin)?;
@@ -750,29 +887,50 @@ impl Way<'_> {
             .at(Stage::Pin)?;
         // The clone took the main checkout's own branch for origin's main, and that one may be behind.
         there
-            .git(&["update-ref", ORIGIN_MAIN, next.on.as_str()])
+            .git(&["update-ref", &ORIGIN_MAIN, next.on.as_str()])
             .at(Stage::Pin)?;
         fs::create_dir_all(&bin).at(Stage::Pin)?;
         let laid = bin.join(CURRENT);
+        let ours = self.ours(&next.commit).at(Stage::Fetch)?;
         match &next.made {
             Made::Release(version) => {
-                let release = Release::unpinned(
-                    version.clone(),
-                    &next.commit,
-                    self.update.github,
-                    self.update.env,
-                    &laid,
-                );
-                let release = release.at(Stage::Fetch)?;
-                out.print(format_args!("fetched {version} with its signed record\n"))?;
+                let release = match &ours {
+                    Some(ours) => {
+                        let origins = self.update.origins();
+                        ours.lay(&next.commit, &origins, &laid).at(Stage::Fetch)?;
+                        out.print(format_args!(
+                            "took {version}, which this machine built\n"
+                        ))?;
+                        ours.clone()
+                    }
+                    None => {
+                        let release = Release::unpinned(
+                            version.clone(),
+                            &next.commit,
+                            self.update.github,
+                            self.update.env,
+                            &laid,
+                        );
+                        let release = release.at(Stage::Fetch)?;
+                        out.print(format_args!(
+                            "fetched {version} with its signed record\n"
+                        ))?;
+                        self.proofs()
+                            .released(&next.commit, &release)
+                            .at(Stage::Fetch)?;
+                        release
+                    }
+                };
                 let manifest = checkout.join(PIN);
                 let text = fs::read_to_string(&manifest).at(Stage::Pin)?;
                 let text = release.pinned_in(&text, &next.named).at(Stage::Pin)?;
                 fs::write(&manifest, text).at(Stage::Pin)?;
-                let cargo =
-                    ["cargo", "update", "--quiet", "--workspace"].map(str::to_owned);
-                self.ran(&cargo, &checkout.join(FOLDER), &[])
+                let words = ["update", "--quiet", "--workspace"];
+                let (cargo, folder) = self
+                    .update
+                    .cargo(&words, &checkout.join(FOLDER))
                     .at(Stage::Pin)?;
+                self.ran(&cargo, &folder, &[]).at(Stage::Pin)?;
             }
             Made::Merge(merge) => {
                 // A merge is undone against its first parent; git takes no `-m` for a squash, which has one.
@@ -797,7 +955,7 @@ impl Way<'_> {
                 } else {
                     let text = fs::read_to_string(checkout.join(PIN)).at(Stage::Pin)?;
                     let pin = Pin::of(&text).at(Stage::Pin)?;
-                    pin.and_then(|pin| pin.lay(self.update.github, self.update.env, &laid))
+                    pin.and_then(|pin| pin.lay(&self.update.origins(), &laid))
                         .ok_or_else(|| {
                             format!(
                                 "bin holds {} no longer and its pin names no release: open a request that puts the pin \
@@ -830,9 +988,11 @@ impl Way<'_> {
             // Its commit undoes them with the pin, and git has them ready for it.
             Made::Merge(_) => {
                 let undone = there
-                    .git(&["diff", "--cached", "--name-only"])
+                    .git(&["diff", "--cached", "--name-only", "-z"])
                     .at(Stage::Pin)?;
-                let beside = undone.lines().filter(|path| ![PIN, LOCKED].contains(path));
+                let beside = undone
+                    .split_terminator('\0')
+                    .filter(|path| ![PIN, LOCKED].contains(path));
                 beside.map(str::to_owned).collect()
             }
         };
@@ -874,18 +1034,23 @@ impl Way<'_> {
         self.proofs()
             .passed(&next.commit, &record)
             .at(Stage::Trial)?;
+        if again.is_none() {
+            // Others opened theirs during the trial.
+            self.has_place(&main.repository()?, out)?;
+        }
         main.git(&["fetch", "--quiet", "--no-write-fetch-head", &shown, "HEAD"])
             .at(Stage::Request)?;
         let to = format!("+{tried}:refs/heads/{}", next.branch);
-        main.git(&["push", "--quiet", &main.address()?, &to])
+        self.main()
+            .within(CHECKED)
+            .git(&["push", "--quiet", &main.address()?, &to])
             .at(Stage::Request)?;
-        let body = next.body(&trials, &laid, took);
+        let body = next.body(&trials, &laid, took, ours.is_some());
         let offer = Offer {
             repo: &main.repository()?,
             branch: &next.branch,
             title: &next.title(),
             body: &body,
-            alone: GOES_LIVE,
         };
         // One that is open got its new commit by the push.
         let request = again.map_or_else(|| self.requests.open(&offer), Ok);
@@ -899,6 +1064,24 @@ impl Way<'_> {
             passed: trials.commands(),
             laid,
         })
+    }
+
+    /// Stops where `repo` has as many drafts as may be. Without the daemon's answer it goes on: the way back from a version
+    /// whose daemon does not answer needs a request too.
+    fn has_place(&self, repo: &Repo, out: &mut dyn Write) -> Result<(), Halt> {
+        match self.update.tell.no_draft(repo) {
+            Ok(None) => Ok(()),
+            Ok(Some(why)) => Err(why).at(Stage::Drafts),
+            Err(why) => Ok(out.print(format_args!(
+                "the open drafts of {repo} were not looked at: {why}\n"
+            ))?),
+        }
+    }
+
+    /// The version of `commit` that this machine built; none where it built none.
+    pub(crate) fn ours(&self, commit: &Commit) -> Result<Option<Release>, Refusal> {
+        let kept = self.proofs().versions().release(&commit.rev)?;
+        Ok(kept.filter(Release::is_ours))
     }
 
     /// Has `program` lay its own texts in `checkout`: the files that it wrote.
@@ -949,9 +1132,9 @@ impl Way<'_> {
     ) -> Result<(), Halt> {
         let main = self.main();
         let branch = main.git(&["branch", "--show-current"]).at(Stage::Install)?;
-        if branch.trim() != "main" {
+        if branch.trim() != MAIN {
             return Err(format!(
-                "the main checkout is on {:?}, not main",
+                "the main checkout is on {:?}, not {MAIN}",
                 branch.trim()
             ))
             .at(Stage::Install);
@@ -969,8 +1152,8 @@ impl Way<'_> {
         self.look(version, to, out)
     }
 
-    /// Looks at `version`, which serves: its own word on the settings, the company's looks, and the faults in the log
-    /// since it serves that the time before has not. A later call finds the same faults.
+    /// Looks at `version`, which serves: its own word on the settings, the company's looks, what its duties can't do, and the
+    /// faults since it serves that the time before has not. A later call finds the same faults.
     fn look(&self, version: &Commit, to: &To, out: &mut dyn Write) -> Result<(), Halt> {
         let checkout = &self.update.checkout;
         let program = checkout.join("bin").join(CURRENT);
@@ -998,23 +1181,37 @@ impl Way<'_> {
                 .at(Stage::Look)?
                 .unwrap_or_default();
             let mut stops = Vec::new();
-            let (before, since) = log.around(self.work, began).at(Stage::Look)?;
+            for fails in self.fails(version, (began, log.after), &named, out)? {
+                let since = fails.since;
+                let line = format!("fails since {since}: {fails}");
+                let fault = Fault::Duty {
+                    duty: fails.duty,
+                    key: fails.key,
+                };
+                match named.why(&fault) {
+                    _ if since < began => {
+                        out.print(format_args!("as before, {line}\n"))?
+                    }
+                    Some(why) => out.print(format_args!("seen, {why}, {line}\n"))?,
+                    None => {
+                        named.name(&fault);
+                        stops.push(line);
+                    }
+                }
+            }
+            let (before, since) =
+                log.around((self.work, self.state), began).at(Stage::Look)?;
             for grown in since.grown_since(&before, log.after) {
                 out.print(format_args!("{grown}\n"))?;
             }
-            for (fault, count) in since.new_since(&before) {
-                if log
-                    .starts
-                    .iter()
-                    .any(|known| fault.contains(known.as_str()))
-                {
-                    out.print(format_args!(
-                        "as each start brings, {count} times: {fault}\n"
-                    ))?;
-                } else if let Some(why) = named.0.entry(fault.to_owned()).or_default() {
-                    out.print(format_args!("seen, {why}, {count} times: {fault}\n"))?;
-                } else {
-                    stops.push(format!("{count} times: {fault}"));
+            for new in since.new_since(&before) {
+                match named.why(new.fault) {
+                    _ if !new.fault.stops() => out.print(format_args!("new, {new}\n"))?,
+                    Some(why) => out.print(format_args!("seen, {why}, {new}\n"))?,
+                    None => {
+                        named.name(new.fault);
+                        stops.push(new.to_string());
+                    }
                 }
             }
             if !stops.is_empty() {
@@ -1022,7 +1219,7 @@ impl Way<'_> {
                     .keep(version, FAULTS, &named)
                     .at(Stage::Look)?;
                 let why = format!(
-                    "the log has faults that it had not before:\n{}\n`co version back` takes a version back; \
+                    "it has faults that the time before had not:\n{}\n`co version back` takes a version back; \
                      `co version {to} --seen \"<why>\"` goes on once you looked at them",
                     stops.join("\n")
                 );
@@ -1030,10 +1227,12 @@ impl Way<'_> {
             }
         }
         if let To::Version(number) = to {
+            let is_ours = self.ours(version).at(Stage::Look)?.is_some();
+            let number = (!is_ours).then(|| (NUMBER, number.to_string().into()));
+            let mut told = vec![(COMMIT, OsString::from(version.rev.as_str()))];
+            told.extend(number);
             for command in &trials.passed {
-                if let Err(why) =
-                    self.ran(command, checkout, &[(NUMBER, number.to_string().into())])
-                {
+                if let Err(why) = self.ran(command, checkout, &told) {
                     out.print(format_args!(
                         "live, but `{}` failed: {why}\n",
                         command.join(" ")
@@ -1052,8 +1251,47 @@ impl Way<'_> {
             at: Timestamp::now(),
         };
         self.proofs().keep(version, LIVE, &passed).at(Stage::Look)?;
+        if let Err(why) = self.drops_built(version) {
+            out.print(format_args!("each program built here stays: {why}\n"))?;
+        }
         out.print(format_args!("live: {version}\n"))?;
         Ok(())
+    }
+
+    /// What the duties can't do at the end of the look at `version`, which `began` and is `after` long: all but what began to fail
+    /// later. Where one began to fail in the look and nobody has `named` why that is no reason to go back, it waits for what
+    /// works again. That is long enough for a duty whose whole turn failed. One thing that failed in a turn is tried again at
+    /// the duty's own pace, which may be later, and one that is gone by then is not tried any more: `--seen` answers both.
+    fn fails(
+        &self,
+        version: &Commit,
+        (began, after): (Timestamp, SignedDuration),
+        named: &Named,
+        out: &mut dyn Write,
+    ) -> Result<Vec<Fails>, Halt> {
+        let end = began + after;
+        let read = || {
+            let mut fails = Records::in_state(self.state).fails().map_err(Refusal::of)?;
+            fails.retain(|fails| fails.since < end);
+            Ok::<_, Refusal>(fails)
+        };
+        let fails = read().at(Stage::Look)?;
+        let waits = |fails: &Fails| {
+            let fault = Fault::Duty {
+                duty: fails.duty.clone(),
+                key: fails.key.clone(),
+            };
+            fails.since >= began && named.why(&fault).is_none()
+        };
+        let again = end + self.works_within;
+        if !fails.iter().any(waits) || again <= Timestamp::now() {
+            return Ok(fails);
+        }
+        out.print(format_args!(
+            "a duty fails; the look waits until {again:.0} for what works again\n"
+        ))?;
+        self.waits(version, again, out).at(Stage::Look)?;
+        read().at(Stage::Look)
     }
 
     /// When the program that serves took its place: the time of its link.
@@ -1090,7 +1328,7 @@ impl Way<'_> {
         folder: &Path,
         vars: &[(&str, OsString)],
     ) -> Result<Done, Refusal> {
-        let mut env = self.update.env.clone().real().with_cargo();
+        let mut env = self.update.env_of_builds()?;
         for (name, value) in vars {
             env.0.insert(name.into(), value.clone());
         }
@@ -1133,20 +1371,37 @@ impl fmt::Display for Tail<'_> {
 }
 
 impl Log {
-    /// The faults in the time before `began` and in the time after it.
-    fn around(&self, work: &Path, began: Timestamp) -> Result<(Faults, Faults), Refusal> {
+    /// The faults in the time before `began` and in the time after it, of the daemon whose state is `state` and whose log lies in
+    /// `work`. The log tells of the time that the daemon's file does not cover: of a version that wrote none. In the file the
+    /// time after begins with the new daemon, since the one before writes there until it ends.
+    fn around(
+        &self,
+        (work, state): (&Path, &Path),
+        began: Timestamp,
+    ) -> Result<(Faults, Faults), Refusal> {
         let file = work.join(&self.file);
-        let log = fs::read(&file)
-            .map_err(|e| Refusal::new(format!("{}: {e}", file.display())))?;
-        let log = String::from_utf8_lossy(&log);
-        let before = Faults::between(&log, began - self.before, began);
-        Ok((before, Faults::between(&log, began, began + self.after)))
+        let unread =
+            |file: &Path, e: io::Error| Refusal::new(format!("{}: {e}", file.display()));
+        let log = fs::read(&file).map_err(|e| unread(&file, e))?;
+        let logged = Happened::of_log(&String::from_utf8_lossy(&log));
+        let told = Happened::all(state).map_err(|e| unread(state, e))?;
+        let begins = |one: &&Happened| one.what == What::Begins;
+        let covered = told.first().map(|one| one.at);
+        let uncovered = |one: &&Happened| covered.is_none_or(|from| one.at < from);
+        let earlier = logged.iter().filter(uncovered).chain(&told);
+        let before = Faults::between(earlier, began - self.before, began);
+        let mut begun = told.iter().filter(begins).map(|one| one.at);
+        let (later, from) = match begun.find(|at| *at >= began) {
+            Some(at) => (&told, at),
+            None => (&logged, began),
+        };
+        Ok((before, Faults::between(later, from, began + self.after)))
     }
 }
 
 /// What the request of a version is made from.
 enum Made {
-    /// GitHub's release.
+    /// The version's program, GitHub's or the one that this machine built.
     Release(Version),
     /// The merge that moved the pin away from it.
     Merge(Sha),
@@ -1165,10 +1420,12 @@ pub(crate) struct Next {
 }
 
 impl Next {
-    /// That of `to`, where origin's main stands at `head`.
+    /// That of `to`, where origin's main stands at `head`: the commit of a version is the one that `versions` keep, else the
+    /// one of its tag.
     pub(crate) fn of(
         to: &To,
         main: &GitIn<'_>,
+        versions: &Versions,
         (head, named): (&Sha, &Commit),
     ) -> Result<Next, Refusal> {
         match to {
@@ -1178,6 +1435,17 @@ impl Next {
                     repo,
                     rev: head.clone(),
                 };
+                let next = |commit| Next {
+                    on: head.clone(),
+                    named: named.clone(),
+                    commit,
+                    made: Made::Release(version.clone()),
+                    branch: format!("{BRANCH}{version}"),
+                };
+                if let Some(rev) = versions.commit(version)? {
+                    commit.rev = rev;
+                    return Ok(next(commit));
+                }
                 let tag = format!("refs/tags/{version}");
                 let told = main.git(&[
                     "ls-remote",
@@ -1196,13 +1464,7 @@ impl Next {
                 commit.rev = rev
                     .parse()
                     .map_err(|e| Refusal::new(format!("{tag}: {e}")))?;
-                Ok(Next {
-                    on: head.clone(),
-                    named: named.clone(),
-                    commit,
-                    made: Made::Release(version.clone()),
-                    branch: format!("{BRANCH}{version}"),
-                })
+                Ok(next(commit))
             }
             To::Next => Err(Refusal::new("`next` is no version")),
             To::Back => {
@@ -1246,8 +1508,15 @@ impl Next {
         }
     }
 
-    /// The text of its request, which brings the texts `laid` too; `took` is how long the program's own trial ran.
-    fn body(&self, trials: &Trials, laid: &[String], took: Option<Duration>) -> String {
+    /// The text of its request, which brings the texts `laid` too; `took` is how long the program's own trial
+    /// ran, and `ours` whether this machine built it.
+    fn body(
+        &self,
+        trials: &Trials,
+        laid: &[String],
+        took: Option<Duration>,
+        ours: bool,
+    ) -> String {
         let (why, changes) = match &self.made {
             Made::Release(version) => (
                 format!("The company's `co` moves to version {version}."),
@@ -1271,6 +1540,12 @@ impl Next {
             let took = took.as_secs();
             format!("- The program served a manager and two members on a store of its own, in {took} s.\n")
         });
+        let unsigned = match (&self.made, ours) {
+            (Made::Release(_), true) => {
+                "- What built the program: this company's own machine did, and GitHub has no signed record of it.\n"
+            }
+            _ => "",
+        };
         let passed: String = trials
             .trial
             .iter()
@@ -1279,7 +1554,7 @@ impl Next {
         format!(
             "{why}\n\n**Changes**\n- `{PIN}` names {}/commit/{} in place of `{}`. {changes}{laid}\n\n\
              **Verified**\n- The commit is on `main` of its repository, and its checks passed there.\n- The program reads \
-             the settings of this request.\n{served}{passed}\n**Not verified**\n- The program on the live store: `co version` \
+             the settings of this request.\n{served}{passed}\n**Not verified**\n{unsigned}- The program on the live store: `co version` \
              looks at it once it serves.\n",
             self.commit.url(),
             self.commit.rev,

@@ -28,6 +28,7 @@ use co_core::{
     Clock,
     CommandRunner,
     Home,
+    Live,
     MANAGER,
     MemberName,
     Refusal,
@@ -161,7 +162,7 @@ impl DockerHeard {
 /// What the keeper works with.
 pub struct Keeping {
     /// What the machine takes, and how long one may hold it.
-    pub rules: DockerRules,
+    pub rules: Live<DockerRules>,
     /// What runs `colima` and `docker`.
     pub runner: Arc<dyn CommandRunner + Send + Sync>,
     /// The account's home.
@@ -329,7 +330,7 @@ impl DockerKeep {
         let desk = DockerDesk {
             desk: Arc::new(Desk {
                 asked: Mutex::default(),
-                stands: Mutex::new(Given::from(&keeping.rules).into()),
+                stands: Mutex::new(Given::from(&*keeping.rules.now()).into()),
             }),
             bell: bell.clone(),
             store: Arc::clone(&keeping.store),
@@ -407,7 +408,7 @@ impl Keeper {
     fn open(&mut self) {
         let path = self.keeping.file.clone();
         let opened = StateFile::<Kept>::open_or_set_aside(path, |error| {
-            tracing::error!(%error, "docker: the holds do not read, so nobody holds the machine");
+            tracing::error!(%error, holds = "unread", "docker: the holds do not read, so nobody holds the machine");
             self.tell(
                 MANAGER,
                 &format!("The holds of Docker's machine do not read, so it counts as held by nobody: {error}"),
@@ -419,7 +420,7 @@ impl Keeper {
                 self.file = Some(file);
             }
             Err(error) => {
-                tracing::error!(%error, "docker: the holds are kept in memory alone")
+                tracing::error!(%error, holds_file = "closed", "docker: the holds are kept in memory alone")
             }
         }
     }
@@ -435,7 +436,7 @@ impl Keeper {
             self.serve(true);
             let due = self.due();
             if let Err(error) = self.kernel.wake_at(due) {
-                tracing::error!(%error, "docker: no end of a hold is heard any more");
+                tracing::error!(%error, holds_end = "unheard", "docker: no end of a hold is heard any more");
             }
             let Ok(first) = heard.recv() else { return };
             let mut changed = false;
@@ -487,7 +488,7 @@ impl Keeper {
             Ok(on) if on.is_empty() => Power::Off,
             Ok(_) => Power::On,
             Err(error) => {
-                tracing::error!(%error, "docker: whether the machine runs is not known");
+                tracing::error!(%error, power = "unknown", "docker: whether the machine runs is not known");
                 Power::Unknown
             }
         };
@@ -506,7 +507,7 @@ impl Keeper {
         loop {
             let now = self.now();
             let on = self.power != Power::Off;
-            let due = self.kept.holds.due(on, now, &self.keeping.rules);
+            let due = self.kept.holds.due(on, now, &self.keeping.rules.now());
             self.publish(due.off_at);
             self.remind(&due);
             if !due.off {
@@ -524,7 +525,7 @@ impl Keeper {
         if let Some(file) = &mut self.file
             && let Err(error) = file.save(&self.kept)
         {
-            tracing::error!(%error, "docker: the holds did not save");
+            tracing::error!(%error, holds_save = "failed", "docker: the holds did not save");
         }
         let stands = Stands {
             power: self.power,
@@ -532,7 +533,7 @@ impl Keeper {
             holds: self.kept.holds.all().to_vec(),
             off_at,
             refused: self.refused.clone(),
-            given: Given::from(&self.keeping.rules),
+            given: Given::from(&*self.keeping.rules.now()),
             kernel: self.kept.kernel.clone(),
         };
         let before = std::mem::replace(&mut *self.desk.stands(), stands.clone());
@@ -686,7 +687,7 @@ impl Keeper {
         span: Option<SignedDuration>,
     ) -> Result<Timestamp, NotHeld> {
         self.may_run()?;
-        let rules = &self.keeping.rules;
+        let rules = &*self.keeping.rules.now();
         let now = self.now();
         let span = span.unwrap_or(rules.longest);
         Ok(self.kept.holds.extend(holder, span, (now, rules))?)
@@ -716,7 +717,7 @@ impl Keeper {
         ready: bool,
     ) -> Result<Held, NotHeld> {
         let now = self.now();
-        let rules = &self.keeping.rules;
+        let rules = &*self.keeping.rules.now();
         let span = span.unwrap_or(rules.longest);
         let had = self
             .kept
@@ -734,7 +735,7 @@ impl Keeper {
             // Written before the start: a daemon that ends amid it still ends the hold at its time.
             self.power = Power::Starting;
             self.publish(None);
-            if let Err(error) = self.machine().start(&self.keeping.rules) {
+            if let Err(error) = self.machine().start(rules) {
                 self.kept.holds.done(&holder);
                 self.stop_all();
                 return Err(NotHeld::Start(error.to_string()));
@@ -822,7 +823,7 @@ impl Keeper {
                     }
                 }
                 Err(error) => {
-                    tracing::error!(%error, "docker: which machines run is not known")
+                    tracing::error!(%error, running = "unknown", "docker: which machines run is not known")
                 }
             }
             self.look();

@@ -55,12 +55,11 @@ fn the_cells_of_one_row_change_and_every_other_line_stays() {
         desk.row(
             "team-lead",
             "Page",
-            &["--set", "after=", "--set", "state=held (until run 128)"]
+            &["--set", "after=run 128", "--set", "state=open"]
         ),
         None
     );
-    let page =
-        "| Page: its part | dry-developer | `page.rs` |  | 2 | held (until run 128) |\n";
+    let page = "| Page: its part | dry-developer | `page.rs` | run 128 | 2 | open |\n";
     assert_eq!(desk.0.plan(), [HEAD, fee, page, TAIL].concat());
 }
 
@@ -171,6 +170,9 @@ fn a_large_row_names_who_designs_it() {
     for large in [large, ["--set", "Points=13"]] {
         let why = desk.row("team-lead", "Page", &large).expect("a refusal");
         assert!(why.contains("--role architect"), "{why}");
+        let listed = "`--role <role>`, once for each, of code-owner, on-call, performance-engineer, release-operator, \
+                      security-auditor, team-lead, or";
+        assert!(why.contains(listed), "{why}");
         assert_eq!(desk.0.plan(), before);
     }
     let small = ["--set", "points=8"];

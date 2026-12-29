@@ -7,12 +7,12 @@ use std::{
 
 use co_core::{
     Done,
-    Globs,
     RunError,
 };
 use co_lints::{
     Answers,
     Edited,
+    Found,
     OverTree,
     Reader,
     Sides,
@@ -40,12 +40,19 @@ type File<'c> = (&'c str, Option<&'c str>, Option<&'c str>);
 
 /// What the lint `named` finds where the change edits `changed` beside the files `rest`: `file:line: what` of each.
 fn found(named: &str, changed: &[File<'_>], rest: &[(&str, &str)]) -> Vec<String> {
+    let finds = finds(named, changed, rest);
+    finds.iter().map(ToString::to_string).collect()
+}
+
+/// The same finds, each with what it is known by.
+fn finds(named: &str, changed: &[File<'_>], rest: &[(&str, &str)]) -> Vec<Found> {
     let edited: Vec<Edited<'_>> = changed
         .iter()
         .map(|&(path, before, after)| Edited {
             path,
             before,
             after,
+            below: &[],
         })
         .collect();
     let after = changed
@@ -57,12 +64,9 @@ fn found(named: &str, changed: &[File<'_>], rest: &[(&str, &str)]) -> Vec<String
         .collect();
     let over = OverTree {
         lints: [named.to_owned().try_into().expect("a lint's name")].into(),
-        entries: Globs::new(vec!["main.ts".to_owned()]).ok(),
-        lacks: BTreeMap::new(),
     };
     let reader = Reader(Arc::new(Here));
-    let finds = reader.over_tree(&over, &edited, files).expect("it is read");
-    finds.iter().map(ToString::to_string).collect()
+    reader.over_tree(&over, &edited, files).expect("it is read")
 }
 
 const COPIED: &str = "copied-block";
@@ -127,7 +131,24 @@ fn a_block_that_is_formatted_anew_is_no_find() {
     assert_eq!(found(COPIED, &changed, &[]).len(), 1, "a second one is new");
 }
 
-/// Break: ask once for each block that two files share.
+/// Breaks: name one of the places alone, a place inside the block itself, or the block's own; or name those in its own file
+/// first.
+#[test]
+fn a_block_is_named_with_each_place_where_it_stands() {
+    let block = block("same {");
+    let here = format!("{block}first +\n{block}");
+    let later = format!("later -\n{block}");
+    assert_eq!(
+        found(
+            COPIED,
+            &[("b.ts", Some(&*format!("{block}first +\n")), Some(&*here))],
+            &[("a.ts", &block), ("c.ts", &later)]
+        ),
+        ["b.ts:12: 10 lines stand at a.ts:1, c.ts:2 and b.ts:1 too"]
+    );
+}
+
+/// Breaks: ask once for each block that two files share, or for one that lies in another; or leave out where one of them stands.
 #[test]
 fn two_files_that_share_several_blocks_are_one_question() {
     let blocks = |between: &str| {
@@ -136,13 +157,42 @@ fn two_files_that_share_several_blocks_are_one_question() {
     };
     let (here, there) = (blocks("here()"), blocks("there()"));
     let finds = found(COPIED, &[("a.ts", None, Some(&here))], &[("b.ts", &there)]);
-    let of_the_other: Vec<&String> =
-        finds.iter().filter(|find| find.contains("b.ts:")).collect();
-    assert_eq!(of_the_other.len(), 1, "{finds:?}");
-    assert!(
-        of_the_other.iter().all(|find| find.contains("more blocks")),
-        "{finds:?}"
+    assert_eq!(
+        finds,
+        [
+            "a.ts:11: 22 lines stand at b.ts:11 too; 10 from line 1 at b.ts:1; 10 from line 23 at b.ts:12, b.ts:23 and \
+             a.ts:12"
+        ]
     );
+    let inner = block("two {").replace("share", "part");
+    let stood = [("b.ts", &*there), ("c.ts", &*inner)];
+    assert_eq!(
+        found(COPIED, &[("a.ts", None, Some(&here))], &stood),
+        [
+            "a.ts:11: 22 lines stand at b.ts:11 too; 10 from line 1 at b.ts:1; 10 from line 12 at b.ts:12, b.ts:23, \
+             c.ts:1 and a.ts:23; 10 from line 23 at b.ts:12, b.ts:23, c.ts:1 and a.ts:12"
+        ],
+        "one that stands in a third file too"
+    );
+}
+
+/// Breaks: know a copy by its words, so that an edit of them in both places asks anew; or leave out one of the files, so that
+/// another one with the same block goes unasked.
+#[test]
+fn an_answer_to_a_copy_holds_while_the_same_files_have_it() {
+    let (block, edited) = (block("same {"), block("other {"));
+    let key = |text: &str, rest: &[&str]| {
+        let rest: Vec<(&str, &str)> = rest.iter().map(|file| (*file, text)).collect();
+        let found = finds(COPIED, &[("here.ts", None, Some(text))], &rest);
+        let keys: Vec<String> = found.into_iter().map(|one| one.find.key).collect();
+        keys.join(", ")
+    };
+    assert_eq!(key(&block, &["a.ts"]), "copy of a.ts");
+    assert_eq!(key(&edited, &["a.ts"]), key(&block, &["a.ts"]));
+    let both = key(&block, &["a.ts", "b.ts"]);
+    assert_eq!(key(&edited, &["a.ts", "b.ts"]), both);
+    assert_ne!(both, key(&block, &["a.ts"]));
+    assert_ne!(both, key(&block, &["a.ts", "c.ts"]));
 }
 
 /// Breaks: compare languages with each other; count the lines that name what a file uses; or read a generated file.
@@ -217,7 +267,8 @@ fn an_error_and_a_contract_that_no_test_names_are_found() {
     );
 }
 
-/// Breaks: ask of what stood before the change, was moved by it, or is no contract that a test makes.
+/// Breaks: ask of what stood before the change, was moved by it, stands in for another, is a library's, or is no
+/// contract that a test makes.
 #[test]
 fn what_stood_before_and_what_others_test_is_not_asked_about() {
     let closed = "error Closed();\n";
@@ -243,6 +294,8 @@ fn what_stood_before_and_what_others_test_is_not_asked_about() {
             None,
             Some("contract Deploy is Script {}\n"),
         )],
+        vec![("contracts/mocks/Coin.sol", None, Some("contract Coin {}\n"))],
+        vec![("lib/sums/Sums.sol", None, Some("contract Sums {}\n"))],
     ] {
         assert_eq!(found(UNTESTED, &changed, &[]), [""; 0], "{changed:?}");
     }
@@ -264,22 +317,11 @@ fn a_test_in_another_language_names_a_contract_and_a_script_does_not() {
     );
 }
 
-/// Breaks: hand the lints of a project's scripts no word of where its programs start, or not what stood before the change.
+/// Break: hand the lint of a project's scripts not what stood before the change.
 #[test]
-fn a_change_is_asked_what_it_leaves_unused_and_what_it_writes_twice() {
-    let main = ("import { a } from './a';", "import './a';");
-    let changed = [
-        ("main.ts", Some(main.0), Some(main.1)),
-        ("b.ts", None, Some("const ink = '#123ABC';")),
-    ];
+fn a_change_is_asked_what_it_writes_twice() {
+    let changed = [("b.ts", None, Some("const ink = '#123ABC';"))];
     let rest = [("a.ts", "export const a = '#123ABC';")];
-    assert_eq!(
-        found("unused-code", &changed, &rest),
-        [
-            "a.ts:1: nobody uses `a`",
-            "b.ts:1: no entry file leads to this file"
-        ]
-    );
     assert_eq!(
         found("value-written-twice", &changed, &rest),
         ["b.ts:1: `ink` is '#123ABC', and so is `a` at a.ts:1"]

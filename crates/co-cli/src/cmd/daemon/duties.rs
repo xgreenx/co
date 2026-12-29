@@ -1,6 +1,8 @@
 //! The watcher's timed duties, each on its thread: a file for each, which says itself where it does not start.
 
+mod acted;
 mod alerts;
+mod app_approvals;
 mod approved;
 mod authorless;
 mod callers_index;
@@ -13,11 +15,16 @@ mod costs;
 mod crowded;
 mod days;
 mod deploys;
+mod design_asks;
 mod design_drafts;
+mod disk_clean;
 mod disk_space;
+mod fence_tests;
+mod first_looks;
 mod follow_main;
 mod github_calls;
 mod gripes;
+mod guard_runs;
 mod idle_lints;
 mod last_merge;
 mod lead_last;
@@ -25,9 +32,12 @@ mod leadless;
 mod left_approvals;
 mod left_free;
 mod left_rows;
+mod leftover;
+mod lint_gaps;
 mod lints;
 mod lock_gaps;
 mod locked;
+mod look_tells;
 mod lost_entries;
 mod note_sources;
 mod offers;
@@ -39,9 +49,12 @@ mod own_login;
 mod pace;
 mod passed_keys;
 mod power;
+mod recordings;
 mod releases;
 mod reminders;
+mod request_reads;
 mod resolved;
+mod rounds;
 mod row_free;
 mod run_ends;
 mod runs;
@@ -53,6 +66,7 @@ mod store_link;
 mod stuck;
 mod toolless;
 mod train;
+mod trials;
 mod unbegun;
 mod unbuilt;
 mod unjudged;
@@ -61,6 +75,7 @@ mod weekly;
 use std::sync::Arc;
 
 use co_core::{
+    Live,
     Refusal,
     SystemClock,
 };
@@ -89,6 +104,10 @@ struct Timed {
 
 /// Every duty but [`Starts`], which tells of those that did not start.
 const TIMED: &[Timed] = &[
+    Timed {
+        names: &["acted"],
+        start: |starting| starting.acted(),
+    },
     Timed {
         names: &["alerts", "daily"],
         start: |starting| starting.alerts(),
@@ -142,8 +161,20 @@ const TIMED: &[Timed] = &[
         start: |starting| starting.deploys(),
     },
     Timed {
+        names: &["disk-clean"],
+        start: |starting| starting.disk_clean(),
+    },
+    Timed {
         names: &["disk-space"],
         start: |starting| starting.disk_space(),
+    },
+    Timed {
+        names: &["fence-tests"],
+        start: |starting| starting.fence_tests(),
+    },
+    Timed {
+        names: &["first-looks"],
+        start: |starting| starting.first_looks(),
     },
     Timed {
         names: &["follow-main"],
@@ -156,6 +187,10 @@ const TIMED: &[Timed] = &[
     Timed {
         names: &["gripes"],
         start: |starting| starting.gripes(),
+    },
+    Timed {
+        names: &["design-asks"],
+        start: |starting| starting.design_asks(),
     },
     Timed {
         names: &["design-drafts"],
@@ -174,6 +209,10 @@ const TIMED: &[Timed] = &[
         start: |starting| starting.leadless(),
     },
     Timed {
+        names: &["app-approvals"],
+        start: |starting| starting.app_approvals(),
+    },
+    Timed {
         names: &["left-approvals"],
         start: |starting| starting.left_approvals(),
     },
@@ -186,12 +225,28 @@ const TIMED: &[Timed] = &[
         start: |starting| starting.left_rows(),
     },
     Timed {
+        names: &["leftover"],
+        start: |starting| starting.leftover(),
+    },
+    Timed {
+        names: &["look-tells"],
+        start: |starting| starting.look_tells(),
+    },
+    Timed {
+        names: &["guard-runs"],
+        start: |starting| starting.guard_runs(),
+    },
+    Timed {
         names: &["idle-lints"],
         start: |starting| starting.idle_lints(),
     },
     Timed {
         names: &["lints"],
         start: |starting| starting.lints(),
+    },
+    Timed {
+        names: &["lint-gaps"],
+        start: |starting| starting.lint_gaps(),
     },
     Timed {
         names: &["unbuilt"],
@@ -254,12 +309,20 @@ const TIMED: &[Timed] = &[
         start: |starting| starting.reminders(),
     },
     Timed {
+        names: &["request-reads"],
+        start: |starting| starting.request_reads(),
+    },
+    Timed {
         names: &["resolved"],
         start: |starting| starting.resolved(),
     },
     Timed {
         names: &["rowfree"],
         start: |starting| starting.row_free(),
+    },
+    Timed {
+        names: &["rounds"],
+        start: |starting| starting.rounds(),
     },
     Timed {
         names: &["hosted-ends", "left-branches", "run-ends", "runs-over"],
@@ -276,6 +339,10 @@ const TIMED: &[Timed] = &[
     Timed {
         names: &["selfmerge", "unmerged"],
         start: |starting| starting.self_merge(),
+    },
+    Timed {
+        names: &["recordings"],
+        start: |starting| starting.recordings(),
     },
     Timed {
         names: &["slow-builds"],
@@ -306,6 +373,10 @@ const TIMED: &[Timed] = &[
         start: |starting| starting.train(),
     },
     Timed {
+        names: &["trials"],
+        start: |starting| starting.trials(),
+    },
+    Timed {
         names: &["unbegun"],
         start: |starting| starting.unbegun(),
     },
@@ -332,7 +403,7 @@ pub(crate) struct Starting<'c> {
     /// What each turn reads and writes.
     duties: Arc<Duties>,
     running: Running,
-    /// The parts that did not start.
+    /// The parts that did not start, but for those whose settings did not read.
     starts: Starts,
 }
 
@@ -361,13 +432,14 @@ impl<'c> Starting<'c> {
             common,
             duties: Arc::new(duties),
             running: Running::default(),
-            starts: daemon.parts.starts.clone(),
+            starts: Starts::default(),
         };
         for timed in TIMED {
             (timed.start)(&mut starting)?;
         }
         let starts = starting.starts.clone();
-        starting.start(starts)?;
+        starting
+            .start_live(&daemon.parts.starts, move |parts| Some(starts.with(parts)))?;
         Ok(Some(starting.running))
     }
 
@@ -385,13 +457,34 @@ impl<'c> Starting<'c> {
 
     /// Starts `duty` on its thread; one that [`names`] does not name is refused.
     fn start<D: Duty>(&mut self, duty: D) -> Result<(), Refusal> {
-        if !names().any(|name| name == D::NAME) {
-            return Err(Refusal::new(format!(
-                "co daemon: no list names the duty `{}`",
-                D::NAME
-            )));
-        }
+        Self::named::<D>()?;
         let started = self.running.start(&self.duties, duty);
         started.map_err(|e| Refusal::new(format!("co daemon: a duty's thread: {e}")))
+    }
+
+    /// The same for the duty that `make` makes of `part`, anew at each change of it.
+    fn start_live<T, D>(
+        &mut self,
+        part: &Live<T>,
+        make: impl Fn(&T) -> Option<D> + Send + 'static,
+    ) -> Result<(), Refusal>
+    where
+        T: Send + Sync + 'static,
+        D: Duty,
+    {
+        Self::named::<D>()?;
+        let started = self.running.start_live(&self.duties, part, make);
+        started.map_err(|e| Refusal::new(format!("co daemon: a duty's thread: {e}")))
+    }
+
+    /// Refused where [`names`] does not name the duty.
+    fn named<D: Duty>() -> Result<(), Refusal> {
+        match names().any(|name| name == D::NAME) {
+            true => Ok(()),
+            false => Err(Refusal::new(format!(
+                "co daemon: no list names the duty `{}`",
+                D::NAME
+            ))),
+        }
     }
 }

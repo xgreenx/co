@@ -7,17 +7,16 @@
     co pr link <task> <its link>        links it to the task that it is for, from its branch
     gh pr ready <its link>              has it tested and reviewed
 
-A number is due where the newest state of `main` whose release is no pre-release has a note, for a state loses that mark
-once it served and passed its look. The number begins at the tip of `main` and tells every note there, since the release
-is built from the merged commit; the request says which commit served. A note that ends with `.do.md` grows the middle
-number, any other the last one. It opens nothing and says why while the last number is on its way or a number's request
-is open. It needs `gh`, and git with a name to sign off with. Where the request is refused, call it again: the branch
-waits for it. Where the request conflicts with `main`, or a `.do.md` came to `main` after the cut, close it, delete its
-branch and call this again.
+A number is due where the newest commit of `main` that served and passed its look has a note. The ref
+`refs/served/main` names that commit, wherever its program was built. The number begins at the tip of `main` and tells
+every note there, since the release is built from the merged commit; the request says which commit served. A note that
+ends with `.do.md` grows the middle number, any other the last one. It opens nothing and says why while the last number
+is on its way or a number's request is open. It needs `gh`, and git with a name to sign off with. Where the request is
+refused, call it again: the branch waits for it. Where the request conflicts with `main`, or after the cut a `.do.md`
+came to `main` or a note there changed or went, close it, delete its branch and call this again.
 """
 
 import json
-import re
 import subprocess
 import sys
 import tempfile
@@ -32,7 +31,8 @@ LOCKED = "Cargo.lock"
 BRANCH = "version-"
 # How the line of a number's commit begins that names the newest state that had served.
 SERVED = "Served: "
-STATE = re.compile(r"main-([0-9a-f]{8})")
+# The ref of `origin` that names the newest commit of `main` that served.
+SERVES = "refs/served/main"
 
 
 class NotDue(Exception):
@@ -91,8 +91,9 @@ Whoever takes `co` from its releases gets what `main` has got since {self.last}.
 
 **Not verified**
 - What `main` got after {self.served[:8]}. The release holds that too, and `CHANGELOG.md` tells it up to \
-{self.commit[:8]}. Did a `.do.md` come to `main` since? Then close this and cut the number again, or no \
-version tells that step before the update.
+{self.commit[:8]}. Before the merge, `git diff --name-status {self.commit[:8]} origin/main -- 'changes/*.md'` may \
+print only new notes, and no `.do.md`. Anything else: close this and cut the number again, or `CHANGELOG.md` lacks a \
+step to take, or tells what `main` has changed or dropped since.
 """
 
     def moved(self, text: str, before: str) -> str:
@@ -110,12 +111,10 @@ def number_at(rev: str) -> str:
 
 def served() -> str:
     """The commit of the newest state of `main` that served."""
-    releases = json.loads(ran("gh", "release", "list", "--limit", "100", "--json", "tagName,isPrerelease,isDraft"))
-    for release in releases:
-        named = STATE.fullmatch(release["tagName"])
-        if named and not release["isPrerelease"] and not release["isDraft"]:
-            return ran("git", "rev-parse", "--verify", f"{named[1]}^{{commit}}").strip()
-    raise NotDue("no state of main has served")
+    named = ran("git", "ls-remote", "origin", SERVES).split()
+    if not named:
+        raise NotDue("no state of main has served")
+    return named[0]
 
 
 def notes(rev: str) -> list[str]:

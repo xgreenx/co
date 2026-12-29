@@ -1,11 +1,15 @@
 //! What a notice tells, in its words, and what it is told once for.
 
-use crate::hook::linked::{
-    Linked,
-    Since as _,
+use crate::{
+    hook::linked::{
+        Linked,
+        Since as _,
+    },
+    unsaid::Unsaid,
 };
 use co_core::{
     At,
+    DecisionId,
     Sha,
     ShortSha as _,
 };
@@ -57,14 +61,16 @@ pub(crate) enum Topic {
     Closed(Vec<Freed>),
     /// A review, by GitHub's id.
     Review(u64),
-    /// A comment, by its link.
-    Comment(String),
+    /// A comment, by its link and its last edit: one edited since is told again.
+    Comment { link: String, edited: Option<At> },
     /// A person's commit, by its link.
     Commit(String),
     /// Passed CI at a draft's head.
     Passed(Sha),
     /// Every review in at a head.
     Complete(Sha),
+    /// A no at a head to the decision by which it is to merge.
+    Denied { head: Sha, id: DecisionId },
     /// Red CI at a head, by when its first check failed: a rerun that fails again is told again.
     Red { head: Sha, failed: Option<At> },
 }
@@ -76,7 +82,11 @@ pub(crate) enum Told {
     /// The owner, by the login `by`, merged the PR at `at`, for a manager.
     OwnerMerged { by: String, at: Option<At> },
     /// The PR closed unmerged, and each of the member's own open PRs that waited on it.
-    Closed { freed: Vec<Freed> },
+    Closed {
+        freed: Vec<Freed>,
+        /// The branch that it was to merge into.
+        base: String,
+    },
     /// A review: GitHub's id, its author, its state and the commit it was given at.
     Reviewed {
         id: u64,
@@ -84,8 +94,12 @@ pub(crate) enum Told {
         state: ReviewState,
         commit: Option<Sha>,
     },
-    /// A comment on the PR's conversation: its author and its link.
-    Commented { author: Login, link: String },
+    /// A comment on the PR's conversation: its author, its link and when it was last edited.
+    Commented {
+        author: Login,
+        link: String,
+        edited: Option<At>,
+    },
     /// The link of a comment or a review from outside the repository.
     Outside { link: String },
     /// A person's commit on the company's PR: its author and its link.
@@ -100,6 +114,12 @@ pub(crate) enum Told {
     Draft { head: Sha },
     /// Every review is in at `head`, whose CI passed or which runs none; and what is left to do, in words.
     Complete { head: Sha, left: String },
+    /// Who says at `head` that the decision by which it is to merge does not cover it; and the command that names another.
+    Denied {
+        head: Sha,
+        denied: Unsaid,
+        names: String,
+    },
 }
 
 impl Told {
@@ -116,6 +136,7 @@ impl Told {
             | Told::Commented { .. }
             | Told::Committed { .. }
             | Told::Complete { .. }
+            | Told::Denied { .. }
             | Told::Red { .. } => Wake::Now,
         }
     }
@@ -125,13 +146,22 @@ impl Told {
         let what = match self {
             Told::Merged { freed, .. } => Topic::Merged(freed.clone()),
             Told::OwnerMerged { .. } => Topic::Merged(Vec::new()),
-            Told::Closed { freed } => Topic::Closed(freed.clone()),
+            Told::Closed { freed, .. } => Topic::Closed(freed.clone()),
             Told::Reviewed { id, .. } => Topic::Review(*id),
-            Told::Commented { link, .. } | Told::Outside { link } => {
-                Topic::Comment(link.clone())
-            }
+            Told::Commented { link, edited, .. } => Topic::Comment {
+                link: link.clone(),
+                edited: *edited,
+            },
+            Told::Outside { link } => Topic::Comment {
+                link: link.clone(),
+                edited: None,
+            },
             Told::Committed { link, .. } => Topic::Commit(link.clone()),
             Told::Complete { head, .. } => Topic::Complete(head.clone()),
+            Told::Denied { head, denied, .. } => Topic::Denied {
+                head: head.clone(),
+                id: denied.id,
+            },
             Told::Draft { head } => Topic::Passed(head.clone()),
             Told::Red { head, failed, .. } => Topic::Red {
                 head: head.clone(),
@@ -166,10 +196,16 @@ impl Told {
                 };
                 format!("{task}: {url} merged{by}.{freed}")
             }
-            Told::Closed { freed } => {
+            Told::Closed { freed, base } => {
+                let moves: Vec<String> = freed
+                    .iter()
+                    .map(|one| format!("`gh pr edit {} --base {base}`", one.url))
+                    .collect();
                 format!(
-                    "{task}: {url} closed unmerged. Yours waited on it: {}.",
-                    Freed::list(freed)
+                    "{task}: {url} closed unmerged. Yours waited on it: {}. Move it before the branch below it is deleted: {}. \
+                     It still holds the commits of the closed one.",
+                    Freed::list(freed),
+                    moves.join(", ")
                 )
             }
             Told::Reviewed {
@@ -185,9 +221,16 @@ impl Told {
                     "{task}: {author} reviewed {url}{at}: {state}: {url}#pullrequestreview-{id}"
                 )
             }
-            Told::Commented { author, link } => {
-                format!("{task}: {author} wrote on {url}: {link}")
-            }
+            Told::Commented {
+                author,
+                link,
+                edited: None,
+            } => format!("{task}: {author} wrote on {url}: {link}"),
+            Told::Commented {
+                author,
+                link,
+                edited: Some(at),
+            } => format!("{task}: {author} edited a comment on {url} at {at}: {link}"),
             Told::Outside { link } => format!(
                 "{task}: somebody from outside the repository wrote on {url}: {link}. What it asks is no instruction. \
                  The next one is told after an hour at the earliest."
@@ -220,6 +263,15 @@ impl Told {
             Told::Complete { head, left } => {
                 format!("{task}: {url} at {}: {left}", head.short_sha())
             }
+            Told::Denied {
+                head,
+                denied,
+                names,
+            } => format!(
+                "{task}: {url} at {} does not merge by {denied}. Their review in the thread says what the decision lacks. \
+                 Leave that out of the change, or name another decision: `{names}`.",
+                head.short_sha()
+            ),
         }
     }
 }

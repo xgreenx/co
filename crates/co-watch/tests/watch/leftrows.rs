@@ -1,5 +1,6 @@
 //! The rows that a closed task left open: who hears of them, and a pass that is repeated or failed.
 
+use co_core::StaffLimits;
 use std::{
     fs::{
         self,
@@ -10,9 +11,15 @@ use std::{
     time::Duration,
 };
 
-use co_fixtures::tasks::{
-    session,
-    step,
+use co_fixtures::{
+    settings::{
+        off,
+        settings,
+    },
+    tasks::{
+        session,
+        step,
+    },
 };
 use co_messages::members::KeptStaff;
 use co_store::{
@@ -108,9 +115,15 @@ impl Desk {
 
     /// One turn at `now` of the duty, as a daemon started then holds it.
     fn turn(&self, now: &str) -> Passed {
+        self.turn_by(now, StaffLimits::default())
+    }
+
+    /// The same in a company with these limits.
+    fn turn_by(&self, now: &str, limits: StaffLimits) -> Passed {
         self.at(now);
         self.duties.turn(&mut LeftRows {
             staff: Arc::new(KeptStaff::of(Arc::clone(self.store.reading()))),
+            settings: settings(limits),
             store: Arc::clone(self.store.reading()),
             tried: Vec::new(),
         })
@@ -118,7 +131,12 @@ impl Desk {
 
     /// Whom a turn at `now` told, and the rows it told each of, without the notice's first line.
     fn told(&self, now: &str) -> Vec<(String, String)> {
-        let Passed::Told(ids) = self.turn(now) else {
+        self.names_told(self.turn(now))
+    }
+
+    /// The same of a turn that ended as `passed`.
+    fn names_told(&self, passed: Passed) -> Vec<(String, String)> {
+        let Passed::Told(ids) = passed else {
             panic!("the turn did not run")
         };
         ids.into_iter()
@@ -162,6 +180,15 @@ fn a_closed_task_names_its_open_rows_to_its_lead_once() {
     assert_eq!(late.told(NEXT), vec![]);
 }
 
+/// Break: tell of every row that is not closed, and the lead is asked to move one whose work is merged.
+#[test]
+fn a_row_that_is_done_with_a_note_behind_it_is_no_open_one() {
+    let desk = Desk::planned(&[("B. Ship it", "dry-developer", "done (merged)"), CHECK]);
+    assert_eq!(desk.told(EVE), vec![]);
+    desk.close();
+    assert_eq!(desk.told(NEXT), told(LEAD, LISTED));
+}
+
 /// Break: keep a lead that left, and the message goes to a session nobody reads.
 #[test]
 fn a_task_whose_lead_and_manager_left_is_the_managers_to_hear_of() {
@@ -172,6 +199,16 @@ fn a_task_whose_lead_and_manager_left_is_the_managers_to_hear_of() {
     desk.hire("local_chief", "chief", "manager");
     desk.close();
     assert_eq!(desk.told(NEXT), told("local_chief", LISTED));
+}
+
+/// Break: count only who left as gone, and the rows go to a lead who reads nothing.
+#[test]
+fn a_task_whose_lead_is_off_is_its_managers_to_hear_of() {
+    let desk = Desk::planned(&[CHECK]);
+    assert_eq!(desk.told(EVE), vec![]);
+    desk.close();
+    let passed = desk.turn_by(NEXT, off("dry-team-lead"));
+    assert_eq!(desk.names_told(passed), told(MANAGER, LISTED));
 }
 
 /// Break: move the last pass on before the messages are out.
@@ -201,6 +238,9 @@ fn a_plan_that_does_not_read_is_told_once_it_reads() {
     fs::set_permissions(&plan, Permissions::from_mode(0o000))
         .expect("nobody may read it");
     assert_eq!(desk.told(NEXT), vec![]);
+    let fails = desk.duties.records.fails().expect("the records");
+    let keys: Vec<&str> = fails.iter().map(|one| &*one.key).collect();
+    assert_eq!(keys, [format!("plan {TASK}")]);
     fs::set_permissions(&plan, Permissions::from_mode(0o600)).expect("it reads again");
     assert_eq!(desk.told("2026-12-18T00:05:00Z"), told(LEAD, LISTED));
     assert_eq!(desk.told("2026-12-18T00:10:00Z"), vec![]);
@@ -212,6 +252,7 @@ fn the_next_pass_is_at_the_start_of_the_next_utc_day() {
     let desk = Desk::planned(&[]);
     let duty = LeftRows {
         staff: Arc::new(KeptStaff::of(Arc::clone(desk.store.reading()))),
+        settings: settings(StaffLimits::default()),
         store: Arc::clone(desk.store.reading()),
         tried: Vec::new(),
     };

@@ -13,10 +13,14 @@ use co_command::ghapp::{
 };
 use co_core::{
     Build,
+    ChangeName,
     Config,
     PullRequestRef,
+    QuestionId,
     Refusal,
+    Sha,
     TaskId,
+    UnreadFiles,
     daemon::{
         Socket,
         ask,
@@ -36,18 +40,35 @@ use co_ledger::stages::{
     Stages,
     StagesRoute,
 };
+use co_lints::Gap;
 use co_messages::{
-    question,
+    question::{
+        self,
+        Change,
+    },
     queue::{
         HeldPr,
         HoldsRoute,
     },
 };
 use co_review::{
+    answers::AsksOwner,
+    at_rest::{
+        EachMoves,
+        EachMovesRoute,
+    },
     company::Company,
     holds::{
+        HeadLints,
         Holds,
+        TellsMoves,
         TellsStages,
+    },
+    tested::{
+        TellsTested,
+        Tested,
+        TestedRoute,
+        UncheckedHead,
     },
 };
 use co_store::{
@@ -55,12 +76,19 @@ use co_store::{
         TaskQuestions,
         TellsQuestions,
     },
+    roster::Session,
     store::{
         ReadStore,
         Store,
     },
 };
-use co_watch::ownlogin::Refused;
+use co_watch::{
+    lints::{
+        LintStopsRoute,
+        StopsAsk,
+    },
+    ownlogin::Refused,
+};
 
 use crate::{
     cmd::{
@@ -74,13 +102,43 @@ use crate::{
 /// hangs.
 const STAGES: Duration = Duration::from_secs(1);
 
-/// The holds as the daemon tells them.
+/// The holds and the lints as the daemon tells them.
 struct Told<'c, 'a>(&'c crate::Company<'a>);
 
 impl Holds for Told<'_, '_> {
     fn on(&self, pr: &PullRequestRef) -> Result<Vec<HeldPr>, Refusal> {
         let asked = ask::<HoldsRoute>(self.0.daemon()?, &vec![pr.clone()], ANSWER);
         asked.map_err(|e| Refusal::new(format!("cannot tell whether {pr} is held: {e}")))
+    }
+}
+
+impl HeadLints for Told<'_, '_> {
+    fn stops(
+        &self,
+        change: &ChangeName,
+        head: &Sha,
+        passed: &UnreadFiles,
+    ) -> Result<Option<Gap>, Refusal> {
+        let head = StopsAsk {
+            name: change.clone(),
+            sha: head.clone(),
+            passed: passed.clone(),
+        };
+        let asked = ask::<LintStopsRoute>(self.0.daemon()?, &head, ANSWER);
+        asked.map_err(|e| {
+            Refusal::new(format!("whether the lints read it is not known: {e}"))
+        })
+    }
+}
+
+impl TellsTested for Told<'_, '_> {
+    fn tested(&self, head: &UncheckedHead) -> Tested {
+        let asked = self.0.daemon();
+        let asked =
+            asked.and_then(|daemon| Ok(ask::<TestedRoute>(daemon, head, ANSWER)?));
+        asked.unwrap_or_else(|error| {
+            Tested::Owed(format!("whether its tests passed is not known: {error}"))
+        })
     }
 }
 
@@ -91,9 +149,25 @@ impl TellsQuestions for crate::Company<'_> {
     }
 }
 
+impl AsksOwner for crate::Company<'_> {
+    fn change(&self, change: &Change) -> Result<QuestionId, Refusal> {
+        Ok(ask::<question::ChangeRoute>(self.daemon()?, change, ANSWER)?.id)
+    }
+}
+
 impl TellsStages for &crate::Company<'_> {
     fn stages(&self) -> Option<Stages> {
         crate::Company::stages(self, None).ok()
+    }
+}
+
+impl TellsMoves for &crate::Company<'_> {
+    fn moves(&self) -> EachMoves {
+        let daemon = self.daemon();
+        let told =
+            daemon.and_then(|daemon| Ok(ask::<EachMovesRoute>(daemon, &(), ANSWER)?));
+        told.inspect_err(|error| tracing::warn!(%error, "co: whose rows wait for an answer or a run is not known"))
+            .unwrap_or_default()
     }
 }
 
@@ -154,16 +228,43 @@ impl crate::Company<'_> {
         })
     }
 
+    /// [`crate::Company::acting`] for who opens a task. In a terminal outside every session the first task of an empty
+    /// store is opened in the daemon's name, and waits for its manager.
+    pub(crate) fn opening<'s>(
+        &'s self,
+        store: &'s Store,
+    ) -> Result<Company<'s>, Refusal> {
+        let Err(refused) = self.session() else {
+            return self.acting(store);
+        };
+        // In the company's own store the kernel names the session, so variables that still name one there count for nothing.
+        match self.copy_folder().is_none() && store.is_new()? {
+            true => self.over_as(store, Session::watcher()),
+            false => Err(refused),
+        }
+    }
+
     fn over<'s, S>(&'s self, store: &'s S) -> Result<Company<'s, S>, Refusal> {
+        self.over_as(store, self.session()?.clone())
+    }
+
+    fn over_as<'s, S>(
+        &'s self,
+        store: &'s S,
+        session: Session,
+    ) -> Result<Company<'s, S>, Refusal> {
         Ok(Company {
             config: self.config()?,
             build: self.build(),
             store,
-            session: self.session()?.clone(),
+            session,
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(Told(self)),
+            lints: Box::new(Told(self)),
+            tests: Box::new(Told(self)),
             questions: Box::new(self),
             stages: Box::new(self),
+            moves: Box::new(self),
         })
     }
 
@@ -187,6 +288,7 @@ impl crate::Company<'_> {
         ByDaemon {
             daemon: socket.ok().cloned(),
             own: self.build().clone(),
+            call: None,
         }
     }
 

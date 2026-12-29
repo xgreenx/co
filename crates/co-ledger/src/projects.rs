@@ -100,7 +100,18 @@ co_core::checked_text!(
 impl Projects {
     /// The projects in `build`, whose globs are held in lowercase, as [`Repo`] holds a repository.
     pub fn of(build: &Build) -> Result<Projects, ConfigError> {
-        let file: BTreeMap<ProjectName, Written> = build.read(FILE)?;
+        Projects::written(build.read(FILE)?)
+    }
+
+    /// The same; none for a company without the file.
+    pub fn if_there(build: &Build) -> Result<Option<Projects>, ConfigError> {
+        build
+            .read_if_there(FILE)?
+            .map(Projects::written)
+            .transpose()
+    }
+
+    fn written(file: BTreeMap<ProjectName, Written>) -> Result<Projects, ConfigError> {
         let held = file.into_iter().map(|(name, written)| {
             let (globs, earlier) = match written {
                 Written::Repositories(globs) => (globs, None),
@@ -151,6 +162,28 @@ impl Projects {
         named.filter(|other| other != repo).collect()
     }
 
+    /// Each repository that a project names in full.
+    pub fn named(&self) -> BTreeSet<Repo> {
+        self.globs().filter_map(|glob| glob.parse().ok()).collect()
+    }
+
+    /// The accounts of which a project names repositories by a glob, as `acme-labs` in `acme-labs/*`. A glob over accounts
+    /// names none.
+    pub fn owners(&self) -> BTreeSet<&str> {
+        let parts = self.globs().filter_map(|glob| glob.split_once('/'));
+        let is_glob = |part: &str| part.contains(['*', '?', '[', '{', '!']);
+        parts
+            .filter(|(owner, name)| !is_glob(owner) && is_glob(name))
+            .map(|(owner, _)| owner)
+            .collect()
+    }
+
+    /// The globs of all projects.
+    fn globs(&self) -> impl Iterator<Item = &str> {
+        let projects = self.0.values();
+        projects.flat_map(|project| project.repositories.globs.iter().map(String::as_str))
+    }
+
     /// The projects `repo` is part of.
     pub fn of_repo(&self, repo: &Repo) -> impl Iterator<Item = &ProjectName> {
         self.0
@@ -163,20 +196,17 @@ impl Projects {
     /// files looked for from `build`.
     pub fn older<'r>(
         &self,
-        repos: impl IntoIterator<Item = &'r str>,
+        repos: impl IntoIterator<Item = &'r Repo>,
         build: &Build,
     ) -> Result<Vec<Older>, ConfigError> {
-        let repos: Vec<Repo> = repos
-            .into_iter()
-            .filter_map(|repo| repo.parse().ok())
-            .collect();
+        let repos: Vec<&Repo> = repos.into_iter().collect();
         let checkout = build.checkout();
         let mut older = Vec::new();
         for (name, project) in &self.0 {
             let Some(earlier) = &project.earlier else {
                 continue;
             };
-            let holds = |repo: &Repo| project.repositories.holds(repo.as_str());
+            let holds = |repo: &&Repo| project.repositories.holds(repo.as_str());
             if !repos.iter().any(holds) {
                 continue;
             }

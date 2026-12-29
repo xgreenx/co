@@ -13,9 +13,11 @@ use co_core::{
     ConfigError,
     Globs,
     InScope,
+    Positions,
     Refuses,
     RoleKey,
     ScopeName,
+    Switches,
     checked_text,
 };
 use co_lints::{
@@ -34,7 +36,6 @@ use crate::{
         SetName,
         TouchedLine,
     },
-    design::DESIGNED,
     outside::{
         ChangedFile,
         Mode,
@@ -63,9 +64,6 @@ pub struct QuestionSets {
     reviewer: String,
     /// How many questions stand before an author at one time, those about calls among them.
     asked_at_once: AtOnce,
-    /// The question that ends every review, whatever its role; none for no such question.
-    #[serde(default)]
-    closing: Option<SetQuestion>,
     /// What is asked about each way up from the change to an entry point; none for nothing.
     #[serde(default)]
     ways: Option<WaysAsked>,
@@ -75,12 +73,43 @@ pub struct QuestionSets {
     /// What an author and each reviewer is asked about the other side of each bond of its rows; none for nothing.
     #[serde(default)]
     bonds: Option<BondsAsked>,
+    /// What an author is asked about each point of the owner that a row of the change builds, which one reviewer judges;
+    /// none for nothing.
+    #[serde(default)]
+    points: Option<PointsAsked>,
     /// What is told of the names that the change takes away or alters and that are used outside the code; none for nothing.
     #[serde(default)]
     uses: Option<UsesTold>,
     /// The sets.
     #[serde(default)]
     set: Vec<QuestionSet>,
+}
+
+impl Switches for QuestionSets {
+    fn switches(&self) -> Positions {
+        let QuestionSets {
+            ways,
+            traces,
+            bonds,
+            points,
+            uses,
+            author: _,
+            reviewer: _,
+            asked_at_once: _,
+            set: _,
+        } = self;
+        let before = points.as_ref().and_then(|points| points.before.as_ref());
+        [
+            ("ways", ways.is_some()),
+            ("traces", traces.is_some()),
+            ("bonds", bonds.is_some()),
+            ("points", points.is_some()),
+            ("points.before", before.is_some()),
+            ("uses", uses.is_some()),
+        ]
+        .map(|(key, is_on)| (key.to_owned(), is_on.into()))
+        .into()
+    }
 }
 
 /// What is asked about the ways from a change up to where a person or a program comes in.
@@ -93,12 +122,23 @@ pub(crate) struct WaysAsked {
     pub(crate) question: SetQuestion,
 }
 
-/// What is asked about the rows of other repositories with which the rows of a change do one thing.
+/// One question put once for each other side of a bond.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BondsAsked {
     /// The question, put once for each of them.
     question: SetQuestion,
+}
+
+/// What is asked about each point of the owner.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PointsAsked {
+    /// The question to the author of the change that builds it.
+    question: SetQuestion,
+    /// The question to whoever takes the row that builds it, before its code; none asks nothing there.
+    #[serde(default)]
+    before: Option<String>,
 }
 
 /// What is told of the names of a change that are used outside the code.
@@ -122,7 +162,7 @@ struct AtOnce {
     large: usize,
     /// The added and removed lines from which a change is no small one.
     lines: u64,
-    /// Of a reviewer, beside the closing one; none for no limit.
+    /// Of a reviewer; none for no limit.
     #[serde(default)]
     review: Option<OfReview>,
     /// How many of them are the first of the role, in its first review of a row of the plan.
@@ -154,7 +194,7 @@ enum Part {
 struct QuestionSet {
     /// Its name.
     name: SetName,
-    /// The role whose reviewers it is put to; none for the author, or with `each_review` for every reviewer.
+    /// The role whose reviewers it is put to; none for the author, or with `each_review` or `approve` for every reviewer.
     #[serde(default)]
     role: Option<RoleKey>,
     /// It is asked of a change in one of these.
@@ -167,6 +207,9 @@ struct QuestionSet {
     /// alone it is asked beside the half of the list, and of no change that it does not fit.
     #[serde(default)]
     each_review: bool,
+    /// Each review that it fits is asked it too, and an approve alone waits for its answer, given at the approved head.
+    #[serde(default)]
+    approve: bool,
     /// Its questions.
     question: Vec<SetQuestion>,
 }
@@ -188,11 +231,9 @@ pub struct SetQuestion {
 pub(crate) struct OfRole<'a> {
     /// The role's questions, in the file's order.
     pub(crate) all: Vec<RoleQuestion<'a>>,
-    /// The one that ends every review.
-    pub(crate) closing: Option<RoleQuestion<'a>>,
     /// How many of the first the role's first review of a row is asked.
     pub(crate) first: usize,
-    /// How many one review is asked beside the closing one.
+    /// How many one review is asked.
     pub(crate) places: usize,
     /// Whether questions that do not fit the change take the places that are left.
     pub(crate) filled: bool,
@@ -211,6 +252,8 @@ pub(crate) struct RoleQuestion<'a> {
     pub(crate) fits: bool,
     /// Whether each review that it fits is asked it.
     pub(crate) each_review: bool,
+    /// Whether an approve alone waits for its answer, and for one given at the approved head.
+    pub(crate) approve: bool,
 }
 
 /// A line of a file that holds a rule.
@@ -252,7 +295,8 @@ pub enum QuestionsError {
         /// The second.
         question: QuestionName,
     },
-    /// Two sets have one name, or a set has that of the calls, of the lints, of the ways, of the traces, of the bonds or of the closing question.
+    /// Two sets have one name, or a set has that of the calls, of the lints, of the ways, of the traces, of the bonds or
+    /// of the points.
     #[error("{QUESTIONS}: two sets are called {0}")]
     SameSet(SetName),
     /// It isn't said, or said twice, which changes a set is asked of.
@@ -317,6 +361,7 @@ impl Questions {
             sets.ways.is_some()
                 || sets.traces.is_some()
                 || sets.bonds.is_some()
+                || sets.points.is_some()
                 || sets.uses.is_some()
         };
         let sets = sets.filter(|sets| !sets.set.is_empty() || of_reach(sets));
@@ -330,7 +375,7 @@ impl Questions {
 
     /// Whether an approve may have to wait for answers.
     pub(crate) fn held(&self) -> bool {
-        self.holds_calls() || self.lints.hold()
+        self.holds_calls() || self.lints.hold() || self.owner_points().is_some()
     }
 
     fn holds_calls(&self) -> bool {
@@ -346,6 +391,7 @@ impl Questions {
             set if *set == SetName::lints() => {
                 self.lints.mode(name.as_str()) == LintMode::Ask
             }
+            set if *set == SetName::points() => self.owner_points().is_some(),
             _ => false,
         }
     }
@@ -379,6 +425,11 @@ impl Questions {
         Some(&self.sets.as_ref()?.bonds.as_ref()?.question)
     }
 
+    /// What is asked about each point of the owner that the change builds.
+    pub(crate) fn owner_points(&self) -> Option<&SetQuestion> {
+        Some(&self.sets.as_ref()?.points.as_ref()?.question)
+    }
+
     /// What is told of the names of a change that are used outside the code.
     pub(crate) fn uses(&self) -> Option<&UsesTold> {
         self.sets.as_ref()?.uses.as_ref()
@@ -402,9 +453,9 @@ impl Questions {
             .iter()
             .flat_map(|sets| &sets.set)
             .flat_map(|set| &set.question)
-            .chain(self.sets.iter().filter_map(|sets| sets.closing.as_ref()))
             .chain(self.ways().map(|ways| &ways.question))
-            .chain(self.bonds());
+            .chain(self.bonds())
+            .chain(self.owner_points());
         of_calls
             .or_else(|| {
                 of_sets
@@ -434,8 +485,7 @@ impl Questions {
     /// Whether reviewers are asked anything.
     pub(crate) fn asks_reviewers(&self) -> bool {
         self.sets.as_ref().is_some_and(|sets| {
-            sets.closing.is_some()
-                || sets.traces.is_some()
+            sets.traces.is_some()
                 || sets.bonds.is_some()
                 || sets.set.iter().any(QuestionSet::asks_reviewers)
         })
@@ -460,7 +510,7 @@ impl Questions {
             let of_set = |one: &&InScope| set.scopes.contains(&one.scope);
             let scopes: Vec<&InScope> = scopes.iter().filter(of_set).collect();
             let fits = set.any || !scopes.is_empty();
-            if set.each_review && !set.any {
+            if set.is_always() && !set.any {
                 if !fits {
                     continue;
                 }
@@ -470,7 +520,8 @@ impl Questions {
                 name: &question.name,
                 text: &question.text,
                 fits,
-                each_review: set.each_review,
+                each_review: set.is_always(),
+                approve: set.approve,
                 scopes: scopes.clone(),
             }));
         }
@@ -483,13 +534,6 @@ impl Questions {
         };
         Some(OfRole {
             all,
-            closing: sets.closing.as_ref().map(|question| RoleQuestion {
-                name: &question.name,
-                text: &question.text,
-                scopes: Vec::new(),
-                fits: true,
-                each_review: true,
-            }),
             first: sets.asked_at_once.first,
             places,
             filled,
@@ -556,12 +600,23 @@ impl Questions {
 }
 
 impl QuestionSets {
+    /// The file in `build` as it stands, not yet held against the others; none where the company has none.
+    pub fn written(build: &Build) -> Result<Option<QuestionSets>, ConfigError> {
+        build.read_if_there(QUESTIONS)
+    }
+
+    /// What whoever takes a row is asked about each point of the owner that it builds; none where the file does not read
+    /// either. Each offer of a row asks for it, so it reads this file alone: the scopes hold expressions, slow to compile.
+    pub(crate) fn before_code(build: &Build) -> Option<String> {
+        QuestionSets::written(build).ok()??.points?.before
+    }
+
     /// The sets of the build folder and the scopes they name, checked against each other and `calls`.
     fn of(
         build: &Build,
         calls: Option<&OutsideCalls>,
     ) -> Result<(Option<QuestionSets>, Option<Scopes>), QuestionsError> {
-        let Some(sets) = build.read_if_there::<QuestionSets>(QUESTIONS)? else {
+        let Some(sets) = QuestionSets::written(build)? else {
             return Ok((None, None));
         };
         let scopes = Scopes::of(build)?;
@@ -578,14 +633,6 @@ impl QuestionSets {
         let of_calls = calls.iter().flat_map(|calls| &calls.question);
         let (mut names, mut texts): (HashSet<&QuestionName>, HashSet<&str>) =
             of_calls.map(|(name, text)| (name, text.trim())).unzip();
-        if let Some(closing) = &self.closing
-            && (!names.insert(&closing.name) || !texts.insert(closing.text.trim()))
-        {
-            return Err(QuestionsError::Twice {
-                set: SetName::closing(),
-                question: closing.name.clone(),
-            });
-        }
         for (set, asked) in [
             (SetName::ways(), self.ways.as_ref().map(|of| &of.question)),
             (
@@ -593,6 +640,10 @@ impl QuestionSets {
                 self.traces.as_ref().map(|of| &of.question),
             ),
             (SetName::bonds(), self.bonds.as_ref().map(|of| &of.question)),
+            (
+                SetName::points(),
+                self.points.as_ref().map(|of| &of.question),
+            ),
         ] {
             if let Some(question) = asked
                 && (!names.insert(&question.name) || !texts.insert(question.text.trim()))
@@ -606,10 +657,10 @@ impl QuestionSets {
         let mut sets = HashSet::from([
             SetName::calls(),
             SetName::lints(),
-            SetName::closing(),
             SetName::ways(),
             SetName::traces(),
             SetName::bonds(),
+            SetName::points(),
         ]);
         for set in &self.set {
             if !sets.insert(set.name.clone()) {
@@ -618,10 +669,8 @@ impl QuestionSets {
             if set.any != set.scopes.is_empty() {
                 return Err(QuestionsError::When(set.name.clone()));
             }
-            let held = |scope: &&ScopeName| {
-                scope.to_string() == DESIGNED
-                    || scopes.is_some_and(|scopes| scopes.holds(scope))
-            };
+            let held =
+                |scope: &&ScopeName| scopes.is_some_and(|scopes| scopes.holds(scope));
             if let Some(scope) = set.scopes.iter().find(|scope| !held(scope)) {
                 return Err(QuestionsError::NoScope {
                     set: set.name.clone(),
@@ -644,14 +693,19 @@ impl QuestionSets {
 impl QuestionSet {
     /// Whether it is put to reviewers, and not to the author.
     fn asks_reviewers(&self) -> bool {
-        self.role.is_some() || self.each_review
+        self.role.is_some() || self.is_always()
+    }
+
+    /// Whether each review that it fits is asked it.
+    fn is_always(&self) -> bool {
+        self.each_review || self.approve
     }
 
     /// Whether it is put to the reviewers in `role`.
     fn asks(&self, role: &RoleKey) -> bool {
         self.role
             .as_ref()
-            .map_or(self.each_review, |own| own == role)
+            .map_or(self.is_always(), |own| own == role)
     }
 
     /// The change as this set asks about it, by the lines of `touched` in its scopes; none where it doesn't fit.

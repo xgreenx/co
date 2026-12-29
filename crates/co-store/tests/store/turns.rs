@@ -12,32 +12,42 @@ use std::{
 };
 
 use co_core::{
+    Answer,
+    Answered,
     Assigned,
     At,
+    Became,
     Body,
+    ChangeName,
     Created,
     Decision,
     Event,
     Fix,
     Joined,
+    Judged,
+    Leftover,
     Message,
     PrLinked,
     PrOutside,
     PrSettled,
     PrState,
     PullRequestRef,
+    Raised,
     RouteName,
     Routed,
     Scope,
+    Severity,
     Sha,
     StepTaken,
     Tags,
     Trigger,
     Unassigned,
     Verdict,
+    company::OWNER_WORD,
 };
 use co_fixtures::{
     Suite,
+    assert_alike,
     github::{
         Batch,
         FakeGitHub,
@@ -63,6 +73,7 @@ use co_store::{
     task::{
         Carries,
         NoCarry,
+        Seated,
         SinceSize,
         Task,
         Turn,
@@ -134,7 +145,7 @@ impl On<'_> {
     /// A verdict in `role` on this, in a company with a team lead.
     pub(crate) fn ballot(self, role: &str, decision: Decision) -> Verdict {
         Verdict {
-            subject: subject(self.subject),
+            subject: subject(self.subject).into(),
             sha: self.sha.map(commit_id),
             role: role.into(),
             decision,
@@ -151,6 +162,8 @@ impl On<'_> {
             unled: false,
             beside: None,
             lifts: BTreeMap::new(),
+            judged: Vec::new(),
+            answered: Vec::new(),
             back: Vec::new(),
             taken: None,
         }
@@ -331,7 +344,7 @@ impl Case {
         since: Option<(&str, u64)>,
     ) -> Verdict {
         Verdict {
-            subject: subject(URL),
+            subject: subject(URL).into(),
             sha: Some(commit_id(sha)),
             role: self.role(who).as_str().into(),
             decision,
@@ -352,6 +365,8 @@ impl Case {
             unled: false,
             beside: None,
             lifts: BTreeMap::new(),
+            judged: Vec::new(),
+            answered: Vec::new(),
             back: Vec::new(),
             taken: None,
         }
@@ -399,7 +414,7 @@ impl Case {
     /// read of the whole change.
     fn since_refusal(&self, diff_bytes: u64) -> Option<String> {
         let read = SinceSize {
-            pr: &pull(URL),
+            pr: &pull(URL).into(),
             member: "local_peer",
             role: &"developer".into(),
             diff_bytes,
@@ -429,7 +444,7 @@ impl Case {
     /// A message in PR 9's thread at `sha`.
     fn thread(&mut self, who: &str, sha: &str, required: &[&[&str]]) -> &mut Case {
         let message = Message {
-            subject: subject(URL),
+            subject: subject(URL).into(),
             sha: commit_id(sha),
             role: self.role(who).as_str().into(),
             required: groups(required).into(),
@@ -456,6 +471,30 @@ impl Case {
 
 fn ids(keys: &[&str]) -> Vec<String> {
     keys.iter().map(|key| id(key)).collect()
+}
+
+/// Break: leave it with the author whose own review answers each finding and changes nothing, and nobody moves.
+#[test]
+fn an_answer_at_the_same_commit_makes_it_the_leads_turn() {
+    let mut case = Case::new();
+    let on = On::pr(HEAD, DEVELOPER_AND_AUDITOR);
+    for who in ["developer", "security-auditor", "peer"] {
+        case.verdict(who, Decision::Approve, on);
+    }
+    case.verdict("team-lead", Decision::Changes, on);
+    let raised = Raised {
+        by: id("team-lead"),
+        at: case.at,
+        finding: 1,
+    };
+    let answer = Answer::Stays("nobody calls it".to_owned());
+    let answers = Verdict {
+        answered: vec![Answered { raised, answer }],
+        ..on.ballot("developer", Decision::Approve)
+    };
+    assert_eq!(case.who(), (Who::Author, ids(&["developer"])));
+    case.by("developer", answers);
+    assert_eq!(case.who(), (Who::Reviewers, ids(&["team-lead"])));
 }
 
 #[test]
@@ -577,8 +616,37 @@ fn a_manager_alone_merges_its_pr_once_it_reviewed_it() {
     assert_eq!(case.who(), (Who::Merge, ids(&["manager"])));
 }
 
+/// The owner's approve stands for each review that a PR needs, and not for its author's own look. Breaks: hand it to the merge
+/// before the author reviewed it; wait for a review group after both; or leave the seat of one open.
+#[test]
+fn the_owners_approve_waits_for_the_self_review() {
+    let alone = [("developer", "developer", "")];
+    let mut case = Case::direct("A company of one", &alone);
+    case.link("developer", URL);
+    let on = On::pr(HEAD, DEVELOPER_AND_AUDITOR);
+    case.events.push(Event {
+        at: case.at,
+        session: OWNER_WORD.to_owned(),
+        body: Verdict {
+            unled: true,
+            ..on.ballot(OWNER_WORD, Decision::Approve)
+        }
+        .into(),
+    });
+    assert_eq!(case.who(), (Who::Author, ids(&["developer"])));
+    case.unled = true;
+    case.verdict("developer", Decision::Approve, on);
+    assert_eq!(case.who().0, Who::Merge);
+    let Ok(seats) = case
+        .task()
+        .turns(&mut NoCarry)
+        .seats(&pull(URL), &Seating::default());
+    let states: Vec<Seated> = seats.iter().map(|seat| seat.state).collect();
+    assert_eq!(states, [Seated::Approved, Seated::Approved]);
+}
+
 /// The manager's verdict on a member's PR decides a round there as a team lead's does. Break: read the team lead's in
-/// `Turns::overruled`, and the reviewer's `changes` stands undecided.
+/// `Turns::turn`, and the reviewer's `changes` stands undecided.
 #[test]
 fn the_manager_decides_over_a_changes_where_the_company_has_no_team_lead() {
     let mut case = Case::direct(
@@ -603,14 +671,6 @@ fn the_manager_decides_over_a_changes_where_the_company_has_no_team_lead() {
         (Who::Reviewers, ids(&["peer"])),
         "it approves or escalates"
     );
-    let task = case.task();
-    let Ok(overruled) = task.turns(&mut NoCarry).overruled(
-        &pull(URL),
-        &commit_id(HEAD),
-        "local_peer",
-        &"developer".into(),
-    );
-    assert!(overruled.is_some());
     case.verdict("peer", Decision::Approve, on);
     assert_eq!(case.who(), (Who::Merge, ids(&["manager"])));
     case.verdict("manager", Decision::Changes, on);
@@ -802,7 +862,7 @@ fn a_standing_team_lead_on_no_task_is_woken_for_ready_and_merge() {
 }
 
 #[test]
-fn a_second_members_approval_does_not_lift_an_objection_of_the_same_position() {
+fn a_later_review_takes_the_place_of_an_objection_of_the_same_position() {
     let mut case = Case::new();
     case.assign("security-auditor", "aud2", "");
     case.review("security-auditor", HEAD, Decision::Changes);
@@ -811,10 +871,7 @@ fn a_second_members_approval_does_not_lift_an_objection_of_the_same_position() {
     let mut carry = NoCarry;
     let mut turns = task.turns(&mut carry);
     let Ok(objectors) = turns.objectors(&pull(URL), Some(&commit_id(HEAD)), None);
-    assert_eq!(
-        objectors,
-        IndexSet::from([("local_security-auditor", "security-auditor")])
-    );
+    assert_eq!(objectors, IndexSet::new());
     let Ok(reviews) = turns.reviews(&pull(URL), Some(&commit_id(HEAD)));
     assert_eq!(reviews["security-auditor"].decision, Decision::Approve);
 }
@@ -1188,6 +1245,7 @@ fn the_turn_stays_at_the_head_while_older_commits_are_spoken_of() {
 fn found() -> Tags {
     Tags {
         place: "a.txt:3".into(),
+        severity: None,
         trigger: Trigger::Realistic,
         fix: Fix::Small,
         rule: "none".into(),
@@ -1218,44 +1276,87 @@ fn a_members_own_verdicts_in_its_role_come_oldest_first() {
     );
 }
 
-/// Break: drop the decision check in `Task::prior`, and an approve's findings are judged again; read any member's last
-/// verdict, and another member's findings are.
+/// Break: drop the decision check in `Task::prior`, and the findings of an approve from before a finding said its severity
+/// are judged again; read any member's last verdict, and another member's findings are.
 #[test]
 fn the_prior_findings_are_those_of_the_members_own_last_changes() {
     let mut case = Case::since();
-    let changes = Verdict {
-        findings: vec![found()],
-        ..case.typed_verdict("peer", SECOND, Decision::Changes, None)
+    let prior = |case: &mut Case| {
+        let task = case.task();
+        let prior = task.prior(&pull(URL), "local_peer", &"developer".into());
+        prior
+            .iter()
+            .map(|one| (one.verdict.findings.clone(), one.open.clone()))
+            .collect::<Vec<_>>()
     };
+    let gave = |case: &Case, who: &str, decision, findings: Vec<Tags>| Verdict {
+        findings,
+        ..case.typed_verdict(who, SECOND, decision, None)
+    };
+    let changes = gave(&case, "peer", Decision::Changes, vec![found()]);
     case.by("peer", changes);
-    assert_eq!(
-        case.task()
-            .prior(&pull(URL), "local_peer", &"developer".into()),
-        [found()]
-    );
-    let theirs = Verdict {
-        findings: vec![Tags {
-            place: "b.txt:1".into(),
-            ..found()
-        }],
-        ..case.typed_verdict("developer", SECOND, Decision::Changes, None)
+    assert_eq!(prior(&mut case), [(vec![found()], vec![1])]);
+    let other = Tags {
+        place: "b.txt:1".into(),
+        ..found()
     };
+    let theirs = gave(&case, "developer", Decision::Changes, vec![other]);
     case.by("developer", theirs);
-    assert_eq!(
-        case.task()
-            .prior(&pull(URL), "local_peer", &"developer".into()),
-        [found()]
-    );
-    let approve = Verdict {
-        findings: vec![found()],
-        ..case.typed_verdict("peer", SECOND, Decision::Approve, None)
-    };
+    assert_eq!(prior(&mut case), [(vec![found()], vec![1])]);
+    let approve = gave(&case, "peer", Decision::Approve, vec![found()]);
     case.by("peer", approve);
-    assert_eq!(
-        case.task()
-            .prior(&pull(URL), "local_peer", &"developer".into()),
-        []
-    );
+    assert_eq!(prior(&mut case), []);
+}
+
+/// A finding that says its severity is open until a later verdict or a row names it: by whoever judges it, in whichever
+/// verdict it was raised. Breaks: count those of the last verdict alone; let a later verdict of its giver end what it does
+/// not name; or read no row.
+#[test]
+fn a_finding_is_open_until_a_verdict_or_a_row_names_it() {
+    let mut case = Case::since();
+    let small = Tags {
+        severity: Some(Severity::Low),
+        ..found()
+    };
+    let first = Verdict {
+        findings: vec![small.clone(), small.clone(), small],
+        ..case.typed_verdict("peer", FIRST, Decision::Approve, None)
+    };
+    case.by("peer", first);
+    let raised: Vec<Raised> = {
+        let task = case.task();
+        let open = task.open_findings(&pull(URL));
+        open.into_iter().map(|one| one.raised).collect()
+    };
+    let open = |case: &mut Case| {
+        let task = case.task();
+        let open = task.open_findings(&pull(URL));
+        let prior = task.prior(&pull(URL), "local_peer", &"developer".into());
+        let own: Vec<usize> = prior.into_iter().flat_map(|one| one.open).collect();
+        let open: Vec<usize> = open.iter().map(|one| one.raised.finding).collect();
+        assert_eq!(open, own);
+        open
+    };
+    assert_eq!(open(&mut case), [1, 2, 3]);
+    let nothing = case.typed_verdict("peer", SECOND, Decision::Approve, None);
+    case.by("peer", nothing);
+    assert_eq!(open(&mut case), [1, 2, 3]);
+    let ended = Verdict {
+        judged: vec![Judged {
+            raised: raised[1].clone(),
+            became: Became::Fixed,
+        }],
+        ..case.typed_verdict("developer", SECOND, Decision::Approve, None)
+    };
+    case.by("developer", ended);
+    assert_eq!(open(&mut case), [1, 3]);
+    let row = Leftover {
+        url: ChangeName::from(pull(URL)).into(),
+        row: "Small9".to_owned(),
+        findings: vec![raised[0].clone()],
+    };
+    case.by("team-lead", row);
+    assert_eq!(open(&mut case), [3]);
 }
 
 /// A member that read the whole change as the PR's author reads on from there once another is its author: what it read
@@ -1291,7 +1392,7 @@ fn a_since_read_outside_its_chain_counts_for_nothing() {
         Decision::Approve,
         Some((&"f".repeat(40), 1)),
     );
-    assert_eq!(case.peers_ballot(), None, "since a commit it never read");
+    assert_alike!(case.peers_ballot(), None, "since a commit it never read");
     case.typed("peer", FIRST, Decision::Changes, None);
     case.typed("peer", SECOND, Decision::Approve, Some((FIRST, 1)));
     let ballot = case.peers_ballot().map(|v| (v.decision, v.since_base));
@@ -1328,7 +1429,7 @@ fn a_since_read_on_a_skipped_one_counts_for_nothing() {
     let mut case = Case::since();
     case.typed("peer", &mid, Decision::Approve, Some((&"f".repeat(40), 1)));
     case.typed("peer", SECOND, Decision::Approve, Some((&mid, 1)));
-    assert_eq!(case.peers_ballot(), None);
+    assert_alike!(case.peers_ballot(), None);
 }
 
 /// lead-1: never 30% per step. Break: compare only this read's diff with the patch, and small steps pass any share.
@@ -1348,16 +1449,6 @@ fn two_since_reads_in_a_row_leave_room_for_a_third() {
     assert_eq!(case.since_refusal(1), None);
 }
 
-/// Counted from verdict events. Break: drop the count, and the fourth since-read stands.
-#[test]
-fn three_since_reads_in_a_row_need_the_whole_change() {
-    let mut case = Case::since();
-    case.chain(3, 1);
-    let refused =
-        "3 since-reads since your last read of the whole change: read the whole change";
-    assert_eq!(case.since_refusal(1).as_deref(), Some(refused));
-}
-
 #[test]
 fn a_read_of_the_whole_change_resets_the_count() {
     let mut case = Case::since();
@@ -1366,8 +1457,9 @@ fn a_read_of_the_whole_change_resets_the_count() {
     assert_eq!(case.since_refusal(1), None);
 }
 
-/// An approve agreeing with the lead read nothing. Break: count every verdict in
-/// `Task::since_refusal`, and the agreement breaks the run, so a fourth since-read in a row stands.
+/// Three since-reads in a row need the whole change, and an approve agreeing with the lead read nothing. Breaks: drop the
+/// count; or count every verdict in `Task::since_refusal`, and the agreement breaks the run, so a fourth since-read in a
+/// row stands.
 #[test]
 fn a_verdict_that_read_nothing_neither_breaks_nor_starts_a_run_of_since_reads() {
     let mut case = Case::since();
@@ -1379,7 +1471,7 @@ fn a_verdict_that_read_nothing_neither_breaks_nor_starts_a_run_of_since_reads() 
     assert_eq!(case.since_refusal(1).as_deref(), Some(refused));
 }
 
-/// A since-read approve never clears another member's changes. Break: let `overruled` and `fresh` count
+/// A since-read approve never clears another member's changes. Break: let `fresh` count
 /// the lead's since-read approve, and the auditor's changes reads as decided.
 #[test]
 fn a_leads_since_read_approve_decides_no_other_members_changes() {
@@ -1390,13 +1482,6 @@ fn a_leads_since_read_approve_decides_no_other_members_changes() {
     let task = case.task();
     let mut carry = NoCarry;
     let mut turns = task.turns(&mut carry);
-    let Ok(overruled) = turns.overruled(
-        &pull(URL),
-        &commit_id(SECOND),
-        "local_security-auditor",
-        &"security-auditor".into(),
-    );
-    assert_eq!(overruled, None);
     let Ok(objectors) = turns.objectors(&pull(URL), Some(&commit_id(SECOND)), None);
     let Ok(reviews) = turns.reviews(&pull(URL), Some(&commit_id(SECOND)));
     let lead = reviews["team-lead"];
@@ -1425,13 +1510,6 @@ fn a_since_run_an_older_co_recorded_decides_no_other_members_changes_and_still_c
     let Ok(reviews) = turns.reviews(&pull(URL), Some(&commit_id(SECOND)));
     let lead = reviews["team-lead"];
     assert_eq!(lead.since.as_ref().map(Sha::as_str), Some(FIRST));
-    let Ok(overruled) = turns.overruled(
-        &pull(URL),
-        &commit_id(SECOND),
-        "local_security-auditor",
-        &"security-auditor".into(),
-    );
-    assert_eq!(overruled, None);
     let Ok(objectors) = turns.objectors(&pull(URL), Some(&commit_id(SECOND)), None);
     let Ok(fresh) = turns.fresh(&pull(URL), Some(&commit_id(SECOND)), lead, &objectors);
     assert_eq!(fresh, objectors);

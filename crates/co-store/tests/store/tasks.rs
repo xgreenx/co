@@ -33,17 +33,22 @@ use co_core::{
     Verdict,
 };
 use co_fixtures::{
+    assert_alike,
     github::FakeGitHub,
+    orders::Orders as _,
     store::GitStore,
     tasks::{
         AT,
         HEAD,
+        OpensTasks as _,
         REPO,
         Stopped,
         TaskFolder,
         URL,
         commit_id,
+        numbered,
         pull,
+        repositories,
         session,
         step,
         subject,
@@ -56,6 +61,17 @@ use co_github::{
     Tips,
 };
 use co_store::{
+    order::{
+        Base,
+        Change as Ordered,
+        OrderError,
+        Stamp,
+        Subtask,
+    },
+    steps::{
+        StepRow,
+        StepsError,
+    },
     store::{
         CURRENT,
         StoreError,
@@ -145,23 +161,10 @@ fn past_the_last_number_no_task_is_opened() {
     let manager = session("local_m");
     let first = folder.create("One", &manager);
     folder.copy_as(&first, &format!("T-{}", u64::MAX));
-    let mut writer = Writer {
-        session: &manager,
-        routing: folder.routing(),
-        carry: &mut NoCarry,
-    };
-    let refused = folder.store().write(|write| {
-        write.create(
-            Created {
-                title: "Two".into(),
-                repos: vec![REPO.into()],
-                differs: None,
-            },
-            "",
-            writer.again(),
-            &Build::compiled(),
-        )
-    });
+    let refused =
+        folder
+            .store()
+            .open_task("Two", &manager, (folder.routing(), &Build::compiled()));
     assert!(
         matches!(refused, Err(LoadError::Store(StoreError::NoNumber { .. }))),
         "{refused:?}"
@@ -178,25 +181,9 @@ fn a_store_that_cannot_be_listed_opens_no_task_over_one_on_disk() {
     folder.create("One", &manager);
     let log = folder.file("T-0001", CURRENT);
     fs::set_permissions(folder.root(), Permissions::from_mode(0o300)).expect("unlisted");
-    let mut writer = Writer {
-        session: &manager,
-        routing: folder.routing(),
-        carry: &mut NoCarry,
-    };
     let opened = folder
         .store()
-        .write(|write| {
-            write.create(
-                Created {
-                    title: "Two".into(),
-                    repos: vec![REPO.into()],
-                    differs: None,
-                },
-                "",
-                writer.again(),
-                &Build::compiled(),
-            )
-        })
+        .open_task("Two", &manager, (folder.routing(), &Build::compiled()))
         .map(|task| task.id);
     let listed = folder.store().tasks().map(|listing| listing.tasks.len());
     fs::set_permissions(folder.root(), Permissions::from_mode(0o755))
@@ -216,7 +203,7 @@ fn its_creator_manages_it_at_intake() {
     let task = folder.create("One", &manager);
     assert_eq!(task.role_of(&manager), Some("manager"));
     assert_eq!(task.step(), Step::Intake);
-    assert_eq!(folder.store().load("T-0001").expect("the task"), task);
+    assert_alike!(folder.store().load("T-0001").expect("the task"), task);
 }
 
 /// A template's `$id`, `$title` and `$repos` are filled in, `$$` is a `$`, and a name with no value stays as written.
@@ -533,7 +520,7 @@ fn a_verdict_on_a_linked_pr_appends_its_thread() {
         .append(&task.id, &developer, checked.into(), None)
         .expect("a verdict with checks");
     let message = Message {
-        subject: subject(URL),
+        subject: subject(URL).into(),
         sha: commit_id(HEAD),
         role: "team-lead".into(),
         required: Default::default(),
@@ -613,7 +600,7 @@ fn advance_writes_until_the_decision_takes_none() {
     let steps: Vec<Step> = task.steps.iter().map(|s| s.step).collect();
     assert_eq!(steps, [Step::Intake, Step::Triage, Step::Execution]);
     let log = folder.file(&task.id, CURRENT);
-    assert_eq!(advance(), task);
+    assert_alike!(advance(), task);
     assert_eq!(folder.file(&task.id, CURRENT), log);
 }
 
@@ -798,7 +785,7 @@ fn a_write_asks_the_carry_only_about_the_pr_it_judges() {
             .append(&task.id, &developer, link.into(), None)
             .expect("a link");
         let review = Verdict {
-            subject: subject(&url),
+            subject: subject(&url).into(),
             ..verdict_of("developer", Decision::Approve)
         };
         folder
@@ -980,7 +967,7 @@ fn a_change_keeps_its_history_under_its_number_once_a_link_shows_it() {
         assert!(unjudged.holds(&subject(on)), "{on}");
     }
     let given = |on: &str| Verdict {
-        subject: subject(on),
+        subject: subject(on).into(),
         ..verdict_of("developer", Decision::Approve)
     };
     for on in ["C-0001", link, URL] {
@@ -991,7 +978,7 @@ fn a_change_keeps_its_history_under_its_number_once_a_link_shows_it() {
     let task = folder.store().load(&task.id).expect("a task");
     let judged: Vec<String> = task
         .verdicts()
-        .map(|given| given.body.subject.to_string())
+        .map(|given| given.body.subject.of(&task).first().to_string())
         .collect();
     assert_eq!(judged, ["route", "C-0001", "C-0001", URL]);
     for on in ["C-0001", link] {
@@ -1008,7 +995,7 @@ fn the_status_links_the_thread_and_says_whose_turn() {
     let folder = TaskFolder::open();
     let task = folder.staffed();
     let message = Message {
-        subject: subject(URL),
+        subject: subject(URL).into(),
         sha: commit_id(HEAD),
         role: "security-auditor".into(),
         required: Default::default(),
@@ -1024,6 +1011,41 @@ fn the_status_links_the_thread_and_says_whose_turn() {
         thread_name()
     )));
     assert!(status.contains("- **Waiting on**: author since"));
+}
+
+/// A change with a number stands once in the status: its author, whose turn it is and its verdicts, whichever name each was
+/// given by. Breaks: look for the turn of what was linked alone; or for the verdicts by the name that they were given.
+#[test]
+fn the_status_shows_a_numbered_change_with_its_turn_and_verdicts() {
+    let folder = TaskFolder::open();
+    let task = folder.staffed();
+    let link = "https://github.com/acme/site/pull/77";
+    let author = session("local_developer");
+    for body in numbered(link) {
+        folder
+            .append(&task.id, &author, body, None)
+            .expect("a write");
+    }
+    let title = "### C-0001 (author dry-developer)";
+    let status = || folder.file(&task.id, TaskFile::Status.name());
+    let unread = status();
+    let (_, unread) = unread.split_once(title).expect("the change");
+    assert!(
+        unread.contains("- **Waiting on**: author since"),
+        "{unread}"
+    );
+
+    let approve = Verdict {
+        subject: subject(link).into(),
+        ..verdict_of("developer", Decision::Approve)
+    };
+    folder
+        .append(&task.id, &author, approve.into(), None)
+        .expect("a write");
+    let status = status();
+    let (_, read) = status.split_once(title).expect("the change");
+    assert!(read.contains("| developer | approve |"), "{status}");
+    assert!(!status.contains(&format!("### {link}")), "{status}");
 }
 
 #[test]
@@ -1082,7 +1104,7 @@ fn the_first_pin_counts_for_the_tasks_life_and_its_status_names_it() {
 fn a_repo_added_to_a_running_task_reaches_its_status_and_leaves_it_when_removed() {
     let folder = TaskFolder::open();
     let task = folder.staffed();
-    assert_eq!(task.repos, [REPO]);
+    assert_eq!(task.repos, repositories(&[REPO]));
     let manager = session("local_manager");
     let added = ReposAdded {
         repos: vec![ADDED.into()],
@@ -1090,7 +1112,7 @@ fn a_repo_added_to_a_running_task_reaches_its_status_and_leaves_it_when_removed(
     let task = folder
         .append(&task.id, &manager, added.into(), None)
         .expect("a write");
-    assert_eq!(task.repos, [REPO, ADDED]);
+    assert_eq!(task.repos, repositories(&[REPO, ADDED]));
     assert!(
         folder
             .file(&task.id, TaskFile::Status.name())
@@ -1102,7 +1124,34 @@ fn a_repo_added_to_a_running_task_reaches_its_status_and_leaves_it_when_removed(
     let task = folder
         .append(&task.id, &manager, removed.into(), None)
         .expect("a write");
-    assert_eq!(task.repos, [REPO]);
+    assert_eq!(task.repos, repositories(&[REPO]));
+}
+
+/// Breaks: give the task up for a name that is no repository; keep the name; or let whoever is bound to such a one work in
+/// every repository.
+#[test]
+fn a_name_that_is_no_repository_costs_the_log_nothing_else() {
+    let folder = TaskFolder::open();
+    let task = folder.staffed();
+    let manager = session("local_manager");
+    let added = ReposAdded {
+        repos: vec!["no repository".into(), "Acme/Tools".into()],
+    };
+    folder
+        .append(&task.id, &manager, added.into(), None)
+        .expect("a write");
+    let owner = Assigned {
+        role: "code-owner".to_owned(),
+        member: "local_owner".to_owned(),
+        name: "own-1".to_owned(),
+        repo: Some("no repository".to_owned()),
+        reviews: String::new(),
+    };
+    let task = folder
+        .append(&task.id, &manager, owner.into(), None)
+        .expect("a write");
+    assert_eq!(task.repos, repositories(&[REPO, "acme/tools"]));
+    assert_eq!(task.repos_of(&session("local_owner")), []);
 }
 
 #[test]
@@ -1237,6 +1286,74 @@ fn a_write_lists_and_reads_the_text_it_added() {
     assert_eq!(
         seen.expect("the write"),
         ((false, String::new()), (true, "{}\n".to_owned()))
+    );
+}
+
+/// The steps and the orders are read once for each change of their files, and a write that changes them reads its own.
+///
+/// Breaks: read them at each ask; keep them past a change; or give a write what stood before it.
+#[test]
+fn steps_and_orders_are_read_once_for_each_change() {
+    let folder = TaskFolder::open();
+    let task = folder.create("Page", &session("local_manager")).id;
+    let store = folder.store();
+    let at = AT.parse().expect("a moment");
+    let written = |row: &str| {
+        let list = Vec::from(["draw it".parse().expect("a step")]);
+        StepRow::written(at, "local_a", row, list.try_into().expect("steps"))
+    };
+    let add = |row: &str| {
+        let line = [written(row)];
+        store
+            .write(|write| write.add_task_rows(&task, &line, "steps"))
+            .expect("a write");
+    };
+    let read = || {
+        let before = Used::so_far().files;
+        let steps = store.steps(&task).expect("the steps");
+        let orders = store.orders().expect("the orders");
+        (steps, orders, Used::so_far().files - before)
+    };
+    add("Menu");
+    store.order_rows(&task, &["Menu"]);
+    let (steps, orders, _) = read();
+    let (again, ordered, files) = read();
+    assert_eq!(files, 0);
+    assert!(Arc::ptr_eq(&steps, &again) && Arc::ptr_eq(&orders, &ordered));
+
+    add("Till");
+    store.order_rows(&task, &["Till", "Menu"]);
+    let (steps, orders, files) = read();
+    assert_eq!(files, 2);
+    assert!(steps.of_row("Till").is_some());
+    assert_ne!(format!("{orders:?}"), format!("{ordered:?}"));
+
+    let line = [written("Door")];
+    let seen = store.write(|write| {
+        write.add_task_rows(&task, &line, "steps")?;
+        Ok::<_, StepsError>(write.steps(&task)?.of_row("Door").is_some())
+    });
+    assert!(seen.expect("a write"), "a write reads the steps it added");
+
+    let before = format!("{:?}", store.orders().expect("the orders"));
+    let seen = store.write(|write| {
+        let order = Ordered::Subtasks {
+            written: Stamp {
+                at,
+                by: "local_manager".to_owned(),
+                base: Base::default(),
+                word: None,
+            },
+            of: task.parse().expect("a task's id"),
+            keys: vec![format!("{task}/Door").parse::<Subtask>().expect("a row")],
+        };
+        write.add_rows(&[order], "order")?;
+        Ok::<_, OrderError>(format!("{:?}", write.orders()?))
+    });
+    assert_ne!(
+        seen.expect("a write"),
+        before,
+        "a write reads the order it gave"
     );
 }
 

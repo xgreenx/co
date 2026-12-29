@@ -14,6 +14,7 @@ use co_core::{
     Finished,
     Orbit,
     PrRow,
+    PullRequestRef,
     RowMoved,
     daemon::Serves as _,
 };
@@ -156,18 +157,18 @@ fn each_row_says_how_much_work_it_is_where_its_plan_does() {
     assert_eq!(points, [Some(0), Some(13), None, None]);
 }
 
-/// A piece waits for no piece that is done with a note behind it, and a plan's word for work holds none back. Breaks: take
-/// every row that is not closed for one others wait for; or take `working` for a hold.
+/// A piece waits for no piece that is done with a note behind it, and an open one is held by none but what it names. Break: take
+/// every row that is not closed for one others wait for.
 #[test]
 fn a_row_waits_for_none_that_is_done_with_a_note() {
     let page = Page::open();
     page.hire("local_dev", "dev-1");
     let rows = [
         "Core | dev-1 | any | done (live since noon)",
-        "Cart | dev-1 (took; was free (developer)) | after Core | open",
-        "Till | dev-1 (took; was free (developer)) | any | working",
-        "Sign | dev-1 (took; was free (developer)) | after Till | in review",
-        "Lamp | dev-1 (took; was free (developer)) | any | in progress",
+        "Cart | dev-1 (took; was free (developer)) | Core | open",
+        "Till | dev-1 (took; was free (developer)) | any | open",
+        "Sign | dev-1 (took; was free (developer)) | Till | open",
+        "Lamp | dev-1 (took; was free (developer)) | any | open",
     ];
     page.write("T-0001", "plan.md", &ordered(&rows));
 
@@ -250,14 +251,14 @@ fn a_row_of_another_task_comes_first_where_the_after_cell_names_it() {
         "Prices | dev-1 | any | open",
         "Quill | dev-1 | any | open",
         "Nib | dev-1 | any | open",
-        "Brush | dev-1 (took; was free (developer)) | after Nib | open",
+        "Brush | dev-1 (took; was free (developer)) | Nib | open",
     ];
     page.write("T-0004", "plan.md", &ordered(&theirs));
     let rows = [
         "Nib | dev-1 | any | done",
-        "Shelf | dev-1 | after T-0004 Brush | open",
+        "Shelf | dev-1 | T-0004 Brush | open",
         "Cart | dev-1 | T-0004 Pen | open",
-        "Till | dev-1 | after T-0004 Ink, T-0004 Pen, T-0004 Ink | open",
+        "Till | dev-1 | T-0004 Ink, T-0004 Pen, T-0004 Ink | open",
         "Sign | dev-1 | `T-0004 Quill` | open",
         "Door | dev-1 | T-0004 Paint | open",
     ];
@@ -321,7 +322,7 @@ fn a_row_is_begun_once_all_it_waits_for_has_come() {
     }
     let url = "https://github.com/acme/shop/pull/71";
     let row = PrRow {
-        url: url.parse().expect("a link"),
+        url: url.parse::<PullRequestRef>().expect("a link").into(),
         row: "Shelf".into(),
         beside: Vec::new(),
     };
@@ -460,6 +461,7 @@ fn each_feature_says_how_far_it_is_and_the_counts_agree() {
         seen: None,
         parts: Vec::new(),
         met: Vec::new(),
+        beside: None,
     };
     page.log("T-0001", 1, "local_manager", cart.into());
     let said = FeatureSaid {

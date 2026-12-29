@@ -19,6 +19,7 @@ use std::{
         Condvar,
         Mutex,
         atomic::{
+            AtomicBool,
             AtomicUsize,
             Ordering,
         },
@@ -47,6 +48,7 @@ use co_github::{
     Answers,
     Base,
     Before,
+    BranchChecks,
     ByPr,
     COMPARE_FILES,
     Ci,
@@ -121,6 +123,8 @@ pub const ALL_METHODS: MergeMethods = MergeMethods {
     squash: true,
 };
 
+/// The sample's owner, `[owner] login` of its settings.
+pub const OWNER_LOGIN: &str = "ada";
 /// The sample's App, `[app] login` of its settings, as `gh` gives it.
 pub const APP_LOGIN: &str = "app/ada-s-agent";
 /// The same as the REST API gives it.
@@ -140,10 +144,29 @@ pub fn opened(reference: PullRequestRef, head: impl AsRef<str>) -> PullRequest {
         author: app(),
         bot: true,
         changed_count: 0,
+        lines: None,
         state: PrState::Open,
         head_branch: String::new(),
         base_sha: None,
         draft: false,
+    }
+}
+
+/// How GitHub merges an open request into its repository's default branch, `status` as its `mergeStateStatus`, with nothing
+/// against it.
+pub fn open_state(status: MergeStatus) -> MergeState {
+    MergeState {
+        status,
+        decision: None,
+        rebaseable: true,
+        state: PrState::Open,
+        stacked_on: None,
+        base: "main".to_owned(),
+        default_branch: "main".to_owned(),
+        by_itself: false,
+        landed: None,
+        vetoers: Vec::new(),
+        methods: ALL_METHODS,
     }
 }
 
@@ -160,15 +183,18 @@ pub fn ci_at(
         state,
         failing: Vec::new(),
         refused: Vec::new(),
+        unstarted: Vec::new(),
         failed: None,
         last_owed: None,
         cancelled: Vec::new(),
         running: Vec::new(),
+        awaits_first: false,
         required: Vec::new(),
         tests: Vec::new(),
         opener: app(),
         branch: branch.into(),
         base: base.into(),
+        into_default: base == TRUNK,
         title: String::new(),
         cross: false,
         passed: Vec::new(),
@@ -184,13 +210,21 @@ pub type Meanwhile = Box<dyn FnOnce() + Send>;
 /// computes them.
 #[derive(Default)]
 pub struct FakeGitHub {
+    /// The commits that it holds, as [`GitHub::known`] tells them.
+    pub known: BTreeSet<Sha>,
+    /// Whether it does not tell which commits it holds.
+    pub untold: bool,
     /// Each PR by its link.
     pub prs: BTreeMap<String, PullRequest>,
     /// Whether the look at a merge's start, with the login that merges, shows no block where
     /// [`FakeGitHub::merge_state`] tells one.
     pub unblocked: bool,
+    /// Whether GitHub does not answer which branch is the default one.
+    pub unnamed: AtomicBool,
     /// The branches a ruleset or a protection guards.
     pub guarded: BTreeSet<String>,
+    /// How the checks of each branch last ended, by its repository and its name.
+    pub branch_checks: BTreeMap<[String; 2], BranchChecks>,
     /// Each PR's changed paths by its link.
     pub files: BTreeMap<String, Vec<String>>,
     /// The old path of each renamed path, as a PR's own file list gives it.
@@ -258,10 +292,10 @@ pub struct FakeGitHub {
     pub workflow_runs: Mutex<BTreeMap<[String; 4], Vec<WorkflowRun>>>,
     /// The runs read alone, by their link.
     pub followed_runs: Mutex<BTreeMap<String, WorkflowRun>>,
-    /// The file each run kept, by the run's id and the artifact's name.
-    pub run_files: BTreeMap<(u64, String), String>,
     /// The commit and the workflow file that each program was built of, by its content.
     pub built_of: BTreeMap<Vec<u8>, (Commit, String)>,
+    /// Whether nobody is signed in who could ask for such a record.
+    pub signed_out: bool,
     /// The workflow runs Actions lists at each repository and commit, newest first.
     pub head_runs_at: BTreeMap<(String, String), Vec<ActionsRun>>,
     /// How each run stands, by its link; one not here is not found.
@@ -280,6 +314,8 @@ pub struct FakeGitHub {
     pub opened: BTreeMap<(String, String), Vec<Opened>>,
     /// The open and merged pull requests of each repository, the newest first.
     pub newest_in: BTreeMap<String, Vec<Headline>>,
+    /// The repositories of each account; one not here does not answer.
+    pub repositories_of: BTreeMap<String, Vec<RepoName>>,
     /// The open pull requests of each repository.
     pub open_in: BTreeMap<String, Vec<OpenPull>>,
     /// The same as a test shows them while the program runs, in place of the first ones.
@@ -298,7 +334,7 @@ pub struct FakeGitHub {
     pub lacks: BTreeSet<(String, String, String)>,
     /// The workflow files that are not there.
     pub gone_workflows: Mutex<BTreeSet<String>>,
-    /// The accounts whose limit is used up: the batched reads tell nothing of their PRs.
+    /// The accounts whose limit is used up: the batched reads tell nothing of their PRs, and no list is given.
     pub paused: BTreeSet<String>,
     /// The batched reads that fail, as GitHub's answer to a query it refused.
     pub failing: BTreeSet<Batch>,
@@ -449,14 +485,19 @@ pub enum Asked {
     FileTexts(String, Vec<String>, String),
     /// Whether a release is out.
     Published(ReleaseRef),
-    /// The file a run kept, by the run's id and the artifact's name.
-    RunFile(u64, String),
 }
 
 /// A local repository as the fake and the suites drive it.
 pub trait Repo {
     /// `git <args>` here, past the company's shims, as author and committer `t`; its output, a failure as GitHub's.
     fn git(&self, args: &[&str]) -> Result<String>;
+
+    /// The clone here holds origin's default branch, called `branch`, at `commit`, as after `git clone`.
+    fn holds_origins(&self, branch: &str, commit: &str) {
+        let named = format!("refs/remotes/origin/{branch}");
+        self.run(&["update-ref", &named, commit]);
+        self.run(&["symbolic-ref", "refs/remotes/origin/HEAD", &named]);
+    }
 
     /// `git <args>` here for a suite's setup: its output trimmed; a failure fails the suite.
     fn run(&self, args: &[&str]) -> String {
@@ -766,10 +807,14 @@ impl FakeGitHub {
         }
     }
 
-    /// Comments `note` on the conversation of the PR at `url`.
+    /// Comments `note` on the conversation of the PR at `url`, in place of the comment whose page it has.
     pub fn say(&self, url: &str, note: Note) {
         let mut conversations = self.conversations.lock().whole();
-        conversations.entry(url.to_owned()).or_default().push(note);
+        let said = conversations.entry(url.to_owned()).or_default();
+        match said.iter_mut().find(|old| old.url == note.url) {
+            Some(old) => *old = note,
+            None => said.push(note),
+        }
     }
 
     /// The comments on `pr`, oldest first.
@@ -1027,9 +1072,11 @@ impl FakeGitHub {
             head,
             parents,
         };
+        let issue = self.issue_texts.get(&url).cloned();
         Ok(Some(Look {
             merge,
             activity,
+            text: Some(issue.and_then(|issue| issue.body).unwrap_or_default()),
             tips,
         }))
     }
@@ -1275,6 +1322,14 @@ impl GitHub for FakeGitHub {
         }
     }
 
+    fn known(&self, _: &RepoName, commits: &BTreeSet<Sha>) -> Result<BTreeSet<Sha>> {
+        self.called("known", commits.len());
+        if self.untold {
+            return Err(Self::none("the commits".to_owned()));
+        }
+        Ok(self.known.intersection(commits).cloned().collect())
+    }
+
     fn contains(&self, repo: &RepoName, ancestor: &Sha, head: &str) -> Result<bool> {
         self.called("contains", 1);
         self.arrive(Read::Contains)?;
@@ -1406,7 +1461,18 @@ impl GitHub for FakeGitHub {
 
     fn repo_default_branch(&self, _repo: &RepoName) -> Result<String> {
         self.called("repo_default_branch", 1);
-        Ok(TRUNK.into())
+        match self.unnamed.load(Ordering::Relaxed) {
+            true => Err(FakeGitHub::none("the default branch".to_owned())),
+            false => Ok(TRUNK.into()),
+        }
+    }
+
+    fn branch_checks(&self, repo: &RepoName, branch: &str) -> Result<BranchChecks> {
+        self.called("branch_checks", 1);
+        let last = self
+            .branch_checks
+            .get(&[repo.to_string(), branch.to_owned()]);
+        Ok(last.cloned().unwrap_or_default())
     }
 
     fn guarded(&self, _repo: &RepoName, branch: &str) -> Result<bool> {
@@ -1505,17 +1571,13 @@ impl GitHub for FakeGitHub {
             .ok_or_else(|| Self::none(format!("no {run}")))
     }
 
-    fn run_file(&self, run: &RunRef, name: &str, _most: u64) -> Result<String> {
-        self.called("run_file", 1);
-        self.read(Asked::RunFile(run.id, name.to_owned()))?;
-        self.run_files
-            .get(&(run.id, name.to_owned()))
-            .cloned()
-            .ok_or_else(|| Self::none(format!("no artifact {name} of run {}", run.id)))
-    }
-
     fn built(&self, file: &Path, commit: &Commit, workflow: &str) -> Result<()> {
         self.called("built", 1);
+        if self.signed_out {
+            return Err(GitHubError::SignedOut {
+                command: "gh attestation verify".to_owned(),
+            });
+        }
         let content =
             fs::read(file).map_err(|e| Self::none(format!("{}: {e}", file.display())))?;
         match self.built_of.get(&content) {
@@ -1533,8 +1595,20 @@ impl GitHub for FakeGitHub {
             .ok_or_else(|| Self::none(format!("no pull requests of {author} in {repo}")))
     }
 
+    fn repositories(&self, owner: &str) -> Result<Vec<RepoName>> {
+        self.called("repositories", 1);
+        if self.paused.contains(owner) {
+            return Err(Self::used_up());
+        }
+        let named = self.repositories_of.get(owner).cloned();
+        named.ok_or_else(|| Self::none(format!("no account {owner}")))
+    }
+
     fn open_pulls(&self, repo: &RepoName) -> Result<Vec<OpenPull>> {
         self.called("open_pulls", 1);
+        if self.paused.contains(repo.owner()) {
+            return Err(Self::used_up());
+        }
         if self.hidden.contains(repo) {
             return Err(Self::none(format!("no repository {repo}")));
         }
@@ -1679,11 +1753,15 @@ pub struct ScriptedGh {
     dir: TempDir,
 }
 
-/// The script: numbers the call, keeps its arguments NUL-separated and its body, then answers.
+/// The script: takes the first number whose file no other call has made, so that calls at the same moment get one each;
+/// keeps its arguments NUL-separated and its body, then answers.
 const SCRIPT: &str = r#"#!/bin/sh
 d=$(dirname "$0")
-n=$(($(cat "$d/count") + 1))
-echo "$n" > "$d/count"
+n=1
+until (set -C; : > "$d/call.$n") 2> /dev/null; do
+    [ -e "$d/call.$n" ] || exit 1
+    n=$((n + 1))
+done
 for a in "$@"; do printf '%s\0' "$a"; done > "$d/call.$n"
 printf '%s' "$GH_TOKEN" > "$d/token.$n"
 case "$*" in *"--input -") cat > "$d/body.$n" ;; esac
@@ -1702,7 +1780,6 @@ impl ScriptedGh {
         let write = |name: String, text: &str| {
             fs::write(at(name), text).expect("a writable temporary folder")
         };
-        write("count".into(), "0");
         write("last".into(), &answers.len().to_string());
         for (n, answer) in answers.iter().enumerate().map(|(i, a)| (i + 1, a)) {
             write(format!("out.{n}"), &answer.stdout);
@@ -1713,7 +1790,7 @@ impl ScriptedGh {
             }
         }
         at("gh".into())
-            .script(SCRIPT)
+            .stand_in(SCRIPT)
             .expect("an executable script");
         Self { dir }
     }
@@ -1746,10 +1823,8 @@ impl ScriptedGh {
 
     /// How many calls it answered.
     fn count(&self) -> usize {
-        fs::read_to_string(self.dir.path().join("count"))
-            .ok()
-            .and_then(|c| c.trim().parse().ok())
-            .unwrap_or(0)
+        let made = |n: &usize| self.dir.path().join(format!("call.{n}")).exists();
+        (1..).take_while(made).count()
     }
 
     /// The query of call `n`, counted from 0: its last argument.

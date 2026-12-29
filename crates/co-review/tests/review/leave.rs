@@ -26,16 +26,16 @@ use co_core::{
     Verdict,
 };
 use co_fixtures::{
+    assert_alike,
     pr,
     store::git,
     tasks::{
-        HEAD,
-        commit_id,
         pull,
         verdict_of,
     },
 };
 use co_review::{
+    at_rest::Moves,
     company::{
         CompanyError,
         Took,
@@ -45,7 +45,6 @@ use co_review::{
         Leaving,
     },
     pr_row::RowOfPr,
-    verdict::Judgment,
     wanted::Wanted,
 };
 use co_store::{
@@ -59,6 +58,7 @@ use co_store::{
         Roster,
     },
     task::{
+        Of,
         Task,
         Tasks as _,
     },
@@ -134,11 +134,11 @@ fn a_row_let_go_reads_free_again_and_keeps_its_summary() -> Outcome {
         changes: "yes: one file; no: a file a task".to_owned(),
         because: None,
         back: None,
-        handed_on: BTreeMap::new(),
+        handed_on: BTreeMap::new().into(),
     };
-    assert_eq!(task.row_lefts.get("A"), Some(&left));
+    assert_alike!(task.row_lefts.get("A"), Some(&left));
     let last = task.events.last().map(|event| &event.body);
-    assert_eq!(last, Some(&Body::from(left)));
+    assert_alike!(last, Some(&Body::from(left)));
     assert!(!task.row_takes.contains_key("A"), "the take ended");
     Ok(())
 }
@@ -181,7 +181,7 @@ fn a_row_is_given_back_only_from_the_take_that_was_read() -> Outcome {
         changes: String::new(),
         because: Some("is off".to_owned()),
         back: None,
-        handed_on: BTreeMap::new(),
+        handed_on: BTreeMap::new().into(),
     };
     let refused = desk
         .co("watcher")
@@ -198,7 +198,7 @@ fn a_row_is_given_back_only_from_the_take_that_was_read() -> Outcome {
         .co("watcher")
         .take_back(desk.id(), taken, left.clone())?;
     assert_eq!(row.owner, "free (developer)");
-    assert_eq!(task.row_lefts.get("A"), Some(&left));
+    assert_alike!(task.row_lefts.get("A"), Some(&left));
     Ok(())
 }
 
@@ -275,14 +275,11 @@ fn a_take_waits_for_the_question_a_row_was_let_go_with() -> Outcome {
     )]);
     let roster = Roster::of(desk.store())?;
     let co = desk.co("dev-9");
-    let free = co.free_rows(co.standing(&roster)?)?.to_string();
+    let free = co
+        .free_rows(co.standing(&roster)?, &Moves::default())?
+        .to_string();
     assert!(free.contains("`co take T-0001 A`"), "{free}");
-    let busy = || -> Outcome<bool> {
-        Ok(desk
-            .co("manager")
-            .busy(&Roster::of(desk.store())?)?
-            .contains_key("local_dev-9"))
-    };
+    let busy = || -> Outcome<bool> { Ok(desk.busy()?.contains("local_dev-9")) };
     assert!(!busy()?, "dev-9 holds no row");
     let Took { row, .. } = desk.co("dev-9").take(desk.id(), "A")?;
     assert_eq!(row.owner, "dev-9 (took; was free (developer))");
@@ -340,7 +337,9 @@ fn a_row_let_go_with_an_open_request_is_taken_once_answered() -> Outcome {
     desk.hire("dev-11", "developer", "claude")?;
     let roster = Roster::of(desk.store())?;
     let co = desk.co("dev-11");
-    let free = co.free_rows(co.standing(&roster)?)?.to_string();
+    let free = co
+        .free_rows(co.standing(&roster)?, &Moves::default())?
+        .to_string();
     assert!(
         free.contains(&format!("`co take {} A`", desk.task)),
         "{free}"
@@ -421,7 +420,10 @@ fn a_row_let_go_leaves_the_open_request_that_is_for_others_too() -> Outcome {
     };
     let task = let_go()?;
     assert_eq!(
-        (task.rows_of(&shared), task.rows_of(&merged)),
+        (
+            task.rows_of(&shared, Of::Any),
+            task.rows_of(&merged, Of::Any)
+        ),
         (
             ["B".to_owned()].as_slice(),
             ["A".to_owned(), "B".to_owned()].as_slice()
@@ -440,7 +442,7 @@ fn a_row_let_go_leaves_the_open_request_that_is_for_others_too() -> Outcome {
     desk.write_to(&desk.task, "dev-9", gone)?;
     desk.co("dev-9").take(desk.id(), "A")?;
     assert_eq!(
-        let_go()?.rows_of(&shared),
+        let_go()?.rows_of(&shared, Of::Any),
         ["A"],
         "it stays the row's request for the next taker"
     );
@@ -491,7 +493,8 @@ fn a_row_the_stop_holds_stays_in_the_request_it_shares() -> Outcome {
 
 /// A clone with a change or a commit no remote has is no place to let a row go from, nor one on no branch of origin at its
 /// commit, nor a folder in no clone; a pushed one names its branch as origin names it. Breaks: skip the status, the log
-/// against the remotes, the branch, or whether origin's branch is at the commit, and the let-go goes on.
+/// against the remotes, the branch, or whether origin's branch is at the commit, and the let-go goes on; or take the default
+/// branch, or one of a clone that does not know it, for the work.
 #[test]
 fn a_let_go_names_the_pushed_branch_and_refuses_unpushed_work() -> Outcome {
     let folder = tempfile::tempdir()?;
@@ -524,8 +527,13 @@ fn a_let_go_names_the_pushed_branch_and_refuses_unpushed_work() -> Outcome {
         &clone,
         &["remote", "add", "kept", &remote.to_string_lossy()],
     );
+    let origins = ["symbolic-ref", "refs/remotes/origin/HEAD"];
+    git(
+        &clone,
+        &[&origins[..], &["refs/remotes/origin/main"]].concat(),
+    );
     git(&clone, &["checkout", "-q", "-b", "reader"]);
-    fs::write(clone.join("reader.rs"), "fn read() {}\n")?;
+    fs::write(clone.join("a reader.rs"), "fn read() {}\n")?;
     let changed = Leaving::of(summary())?
         .from_clone(&clone, &System::default())
         .map(|_| ());
@@ -533,11 +541,11 @@ fn a_let_go_names_the_pushed_branch_and_refuses_unpushed_work() -> Outcome {
     assert_eq!(
         changed,
         Err(format!(
-            "{} holds changes nobody else can read (?? reader.rs); commit and push them, then let the row go.",
+            "{} holds changes nobody else can read (?? a reader.rs); commit and push them, then let the row go.",
             clone.display()
         ))
     );
-    git(&clone, &["add", "reader.rs"]);
+    git(&clone, &["add", "a reader.rs"]);
     git(
         &clone,
         &[
@@ -612,20 +620,51 @@ fn a_let_go_names_the_pushed_branch_and_refuses_unpushed_work() -> Outcome {
     );
     git(&clone, &["push", "-q", "kept", "reader"]);
     assert_eq!(not_origins(&clone)?, refused, "origin's branch is behind");
+    // A new branch that follows the default one, whatever that is called.
+    git(&clone, &["update-ref", "refs/remotes/origin/trunk", "HEAD"]);
+    git(
+        &clone,
+        &["branch", "-q", "--set-upstream-to", "origin/trunk"],
+    );
+    git(&clone, &["symbolic-ref", "-d", "refs/remotes/origin/HEAD"]);
+    assert_eq!(
+        not_origins(&clone)?,
+        Err("this clone of o/r does not know the default branch of its origin: `git remote set-head origin -a` asks for it".to_owned())
+    );
+    git(
+        &clone,
+        &[&origins[..], &["refs/remotes/origin/trunk"]].concat(),
+    );
+    assert_eq!(
+        not_origins(&clone)?,
+        refused,
+        "the default branch is no work"
+    );
+    git(
+        &clone,
+        &["update-ref", "refs/remotes/origin/reader", "HEAD"],
+    );
+    git(&clone, &["branch", "-q", "--unset-upstream"]);
+    let by_name = Leaving::of(summary())?.from_clone(&clone, &System::default())?;
+    let first = desk()?;
+    let (task, _) = first.co("dev-9").leave(first.id(), "A", by_name)?;
+    let named = |branch: &str| -> Outcome<PushRef> {
+        Ok(PushRef {
+            repo: "o/r".parse()?,
+            branch: branch.to_owned(),
+        })
+    };
+    let left = |task: &Task| task.row_lefts.get("A").and_then(|left| left.branch.clone());
+    assert_eq!(left(&task), Some(named("reader")?), "it follows none");
     git(&clone, &["update-ref", "refs/remotes/origin/work", "HEAD"]);
+    git(
+        &clone,
+        &["branch", "-q", "--set-upstream-to", "origin/work"],
+    );
     let pushed = Leaving::of(summary())?.from_clone(&clone, &System::default())?;
     let desk = desk()?;
     let (task, _) = desk.co("dev-9").leave(desk.id(), "A", pushed)?;
-    let branch = PushRef {
-        repo: "o/r".parse()?,
-        branch: "work".to_owned(),
-    };
-    assert_eq!(
-        task.row_lefts
-            .get("A")
-            .and_then(|left| left.branch.as_ref()),
-        Some(&branch)
-    );
+    assert_eq!(left(&task), Some(named("work")?));
     let nowhere = tempfile::tempdir()?;
     let none = Leaving::of(summary())?
         .from_clone(nowhere.path(), &System::default())
@@ -689,7 +728,11 @@ fn a_row_given_back_keeps_why_and_who_goes_on_with_its_request() -> Outcome {
     assert_eq!(row.owner, "free (developer)");
     let kept = |task: &Task| -> Outcome<(Option<String>, BTreeMap<ChangeName, String>)> {
         let left = task.row_lefts.get("A").ok_or("no let-go")?;
-        Ok((left.back.clone(), left.handed_on.clone()))
+        let handed_on = left
+            .handed_on
+            .of(task)
+            .map(|(request, name)| (request.first().into_owned(), name.to_owned()));
+        Ok((left.back.clone(), handed_on.collect()))
     };
     let why = Some("The door comes first.".to_owned());
     assert_eq!(kept(&task)?, (why.clone(), BTreeMap::new()));
@@ -714,7 +757,11 @@ fn a_row_given_back_keeps_why_and_who_goes_on_with_its_request() -> Outcome {
     );
     let (task, _) = give(None)??;
     assert_eq!(kept(&task)?, (why.clone(), BTreeMap::new()));
-    assert_eq!(task.rows_of(&url), ["B"], "it goes on for the other row");
+    assert_eq!(
+        task.rows_of(&url, Of::Any),
+        ["B"],
+        "it goes on for the other row"
+    );
 
     desk.co("dev-9").take(desk.id(), "A")?;
     let named = PrRow {
@@ -742,7 +789,7 @@ fn a_row_given_back_keeps_why_and_who_goes_on_with_its_request() -> Outcome {
         "{other}"
     );
     let verdict = || Verdict {
-        subject: Subject::from(&url),
+        subject: Subject::from(&url).into(),
         ..verdict_of("developer", Decision::Approve)
     };
     for member in ["dev-11", "dev-12"] {
@@ -768,32 +815,13 @@ fn a_row_given_back_keeps_why_and_who_goes_on_with_its_request() -> Outcome {
 
     let task = desk.co("dev-12").take(desk.id(), "A")?.task;
     assert_eq!(task.self_reviewer(&url), Some("local_dev-12"));
-    assert_eq!(task.rows_of(&url), ["A"]);
+    assert_eq!(task.rows_of(&url, Of::Any), ["A"]);
     assert!(!task.self_reviewed(&url), "the new author has not read it");
-    let head = commit_id(HEAD);
-    let subject = Subject::from(&url);
-    let judgment = Judgment {
-        task_id: &desk.task,
-        subject: &subject,
-        decision: Some(Decision::Approve),
-        sha: Some(&head),
-        checks: &[],
-        note: "It holds.",
-        on_behalf: None,
-        name: "",
-        text: None,
-        live: None,
-        typed: None,
-        words: &[],
-        judged: &[],
-        clone: None,
-        taken: None,
-    };
-    let part = desk.co("dev-9").verdict(&judgment).refused();
     assert!(
-        part.contains(&format!("you wrote a part of {url}")),
-        "{part}"
+        task.has_written(&url, "local_dev-9"),
+        "it let another go on"
     );
+    assert!(!task.has_written(&url, "local_dev-11"), "it only read");
     Ok(())
 }
 
@@ -818,7 +846,7 @@ fn a_request_goes_to_whoever_takes_its_row() -> Outcome {
         desk.hire(member, "developer", "claude")?;
     }
     let verdict = || Verdict {
-        subject: Subject::from(&url),
+        subject: Subject::from(&url).into(),
         ..verdict_of("developer", Decision::Approve)
     };
     for member in ["dev-9", "dev-11"] {
@@ -832,7 +860,7 @@ fn a_request_goes_to_whoever_takes_its_row() -> Outcome {
     assert!(reviewer.contains(&why), "{reviewer}");
     let task = desk.co("dev-12").take(desk.id(), "A")?.task;
     assert_eq!(task.self_reviewer(&url), Some("local_dev-12"));
-    assert_eq!(task.rows_of(&url), ["A"]);
+    assert_eq!(task.rows_of(&url, Of::Any), ["A"]);
     desk.co("dev-12").leave(desk.id(), "A", back("dev-10")?)?;
     let task = desk.co("dev-9").take(desk.id(), "A")?.task;
     assert_eq!(

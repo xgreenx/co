@@ -23,6 +23,7 @@ use clap::{
 };
 use co_core::{
     DecisionId,
+    MANAGER,
     NoteId,
     OneLine as _,
     Refusal,
@@ -47,7 +48,6 @@ use co_ledger::{
         OwnRows,
         Part,
         Said,
-        Settles as _,
         Spoken,
         Wanted,
         Work,
@@ -83,13 +83,20 @@ use co_review::{
 };
 use co_store::{
     log::LogRow as _,
-    roster::Roster,
+    roster::{
+        Directory,
+        Roster,
+    },
     store::Write,
     task::Tasks as _,
 };
 
 pub use asked::Asked;
-pub use confirm::DecisionConfirm;
+pub use confirm::{
+    DecisionConfirm,
+    ToConfirm,
+    ToConfirmError,
+};
 pub use flags::{
     FlagError,
     ForRows,
@@ -99,7 +106,10 @@ pub use flags::{
     Whom,
 };
 pub use listed::DecisionList;
-pub use none::DecisionNone;
+pub use none::{
+    Called,
+    DecisionNone,
+};
 pub use show::DecisionShow;
 pub use sort::DecisionSort;
 
@@ -126,10 +136,10 @@ pub enum DecisionCommand {
     /// Manager or the task's lead: say what a recorded decision asks to be built; the last word counts.
     Work(DecisionWork),
     /// The second person, the task's lead for a manager's word or a manager for the lead's: confirm that a decision
-    /// asks for nothing to be built.
+    /// asks for nothing to be built, or that a line of the owner's words holds no decision.
     Confirm(DecisionConfirm),
     /// Manager: say why a line of the owner's words in a task's intake holds no decision: `question`, `confirms P-…` or
-    /// `rule <where>`. `co next` lists every other line that no decision holds.
+    /// `rule <where>`. The line leaves `co next` once a second person confirms it.
     None(DecisionNone),
     /// Manager: say for whom recorded decisions hold and what ends them; the last word counts.
     Sort(DecisionSort),
@@ -152,9 +162,9 @@ pub struct DecisionAdd {
     /// file:line; a .tasks/ line must quote the words. A --word is its own source.
     #[arg(long, required_unless_present = "word", conflicts_with = "word")]
     pub source: Option<decisions::Source>,
-    /// What was decided, in one line, in the words a re-ask would use.
+    /// What was decided, in one line, in the words a re-ask would use. Who gives it says that the words settle something.
     #[arg(long)]
-    pub settles: String,
+    pub settles: Option<String>,
     /// The task that records it; without it, the one its --features open.
     #[arg(long)]
     pub task: Option<TaskId>,
@@ -164,7 +174,7 @@ pub struct DecisionAdd {
     /// The decision it replaces, P-…, or none.
     #[arg(long, alias = "supersedes")]
     pub replaces: Option<Replaces>,
-    /// What stays the owner's to decide where it holds, such as `each deploy to mainnet`: `co ask --kept-by P-…` then
+    /// What stays the owner's to decide where it holds, such as `each deploy to production`: `co ask --kept-by P-…` then
     /// puts a question about it straight on the owner's list.
     #[arg(long)]
     pub keeps: Option<String>,
@@ -453,7 +463,6 @@ impl DecisionAdd {
         pin: impl FnOnce() -> Result<Pin, Refusal>,
     ) -> Result<Added, Refusal> {
         let given = self.given(daemon)?;
-        self.settles.as_str().decided()?;
         let new = self
             .features
             .as_deref()
@@ -475,9 +484,10 @@ impl DecisionAdd {
         office.store.write(|write| {
             office.managers("the decision ledger belongs")?;
             let built = self.feature.is_some() || new.is_some();
-            if self.reach.lacks() || self.replaces.is_none() || !built {
+            let answered = !self.reach.lacks() && self.replaces.is_some() && built;
+            let Some(settles) = self.settles.as_ref().filter(|_| answered) else {
                 return Ok(Added::Asked(self.asks(&given.words, &Ledger::of(write)?, office)?));
-            }
+            };
             let stays = self.feature.as_ref().map_or(&[][..], |Touches(stays)| stays);
             let added = new.as_ref().map(|new| (new, pin.as_ref()));
             let Named { features, task, idle } = company.name_features(write, self.task.as_ref(), stays, added)?;
@@ -489,7 +499,7 @@ impl DecisionAdd {
             let draft = Draft {
                 said: given.said,
                 words: given.words.clone(),
-                settles: self.settles.clone(),
+                settles: settles.clone(),
                 task: own.map(ToString::to_string),
                 source: given.source.clone(),
                 supersedes: self.replaces.and_then(Replaces::decision),
@@ -702,8 +712,11 @@ impl Pen<'_> {
             session: self.session.clone(),
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(Untold),
+            lints: Box::new(Untold),
+            tests: Box::new(Untold),
             questions: Box::new(Untold),
             stages: Box::new(Untold),
+            moves: Box::new(Untold),
         }
     }
 
@@ -712,8 +725,9 @@ impl Pen<'_> {
         if let Some(task) = task {
             let task = self.store.load(task.as_str())?;
             let roster = Roster::of(&**self.store)?;
-            if task.lead(&roster.fired).is_some()
-                && task.lead(&roster.fired) == task.member_of(self.session)
+            if task
+                .member_of(self.session)
+                .is_some_and(|member| task.decided_by(member, &roster))
             {
                 return Ok(());
             }
@@ -751,11 +765,21 @@ impl Office<'_> {
             return Ok(None);
         };
         let task = self.store.load(task)?;
-        let roster = Roster::of(self.store)?;
         let lead = task
-            .lead(&roster.fired)
+            .lead(&self.gone()?)
             .filter(|lead| Some(*lead) != task.member_of(self.session));
         Ok(lead.map(str::to_owned))
+    }
+
+    /// The sessions of the managers but the caller, those of an open task among them.
+    fn other_managers(&self) -> Result<Vec<String>, Refusal> {
+        let directory = Directory::load(self.store)?;
+        let me = directory.member(self.session);
+        let managers = directory.holders(MANAGER).into_iter();
+        Ok(managers
+            .filter(|manager| Some(*manager) != me)
+            .map(str::to_owned)
+            .collect())
     }
 
     /// The members with an open row under `old` for whom `new` does not hold, by all their open tasks, but the caller.

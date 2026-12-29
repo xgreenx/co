@@ -7,7 +7,6 @@ use std::io::{
 
 use clap::Args;
 use co_callers::{
-    Asked,
     Count,
     Step,
     TraceShelf,
@@ -15,15 +14,20 @@ use co_callers::{
     Way,
 };
 use co_core::{
-    PullRequestRef,
     Refusal,
+    Sha,
     ShortSha as _,
     System,
 };
 
 use super::{
     By,
-    Here,
+    Named,
+    followed::{
+        Answered,
+        Change,
+        Needs,
+    },
 };
 use crate::Context;
 
@@ -32,13 +36,18 @@ const ALL: usize = 10_000;
 /// How many bytes they may be: one trace there can have a hundred steps.
 const BYTES: usize = 16 << 20;
 
+/// How many ways to one name a push tells, and how many bytes in all.
+const BRIEF: usize = 3;
+const BRIEF_BYTES: usize = 8 * 1024;
+
 /// `co callers traces [<head or link>] [--since <base>] [--name <name>] [--all]`
 #[derive(Debug, Args)]
 pub struct TracesArgs {
-    /// The change's last commit, or the link of a pull request whose traces the daemon kept.
+    /// The change's last commit, or the link of a pull request, which is read in any folder: by the traces that the daemon
+    /// kept of it last, where there are some.
     #[arg(default_value = "HEAD")]
-    of: String,
-    /// The commit it starts from, in place of where it left origin's main.
+    of: Change,
+    /// The commit it starts from, in place of where it left origin's main, or the base of the request.
     #[arg(long)]
     since: Option<String>,
     /// Tell this changed name alone, once for each of several.
@@ -53,17 +62,47 @@ pub struct TracesArgs {
 }
 
 impl TracesArgs {
+    /// `traces` of a change since `since` for whoever pushed it: the shortest of each name, and how to print the rest.
+    pub(crate) fn brief(traces: &Traces, since: &Sha) -> Result<String, Refusal> {
+        let all = TracesArgs {
+            of: Change::Commit(traces.head.to_string()),
+            since: Some(since.to_string()),
+            name: Vec::new(),
+            all: false,
+            most: BRIEF,
+        };
+        let mut text = Vec::new();
+        all.write(traces, false, &mut text)
+            .map_err(|error| Refusal::new(format!("co callers: {error}")))?;
+        let mut text = String::from_utf8_lossy(&text).into_owned();
+        if text.len() > BRIEF_BYTES {
+            let end = text.floor_char_boundary(BRIEF_BYTES);
+            let end = text[..end].rfind('\n').map_or(0, |end| end + 1);
+            let left = text[end..].lines().count();
+            text.truncate(end);
+            text.push_str(&format!(
+                "{left} more lines: `co callers traces {} --since {since}`\n",
+                traces.head
+            ));
+        }
+        Ok(text)
+    }
+
     /// Writes them to the command's output, one by one.
     pub fn tell(&self, ctx: &mut Context<'_>) -> Result<(), Refusal> {
-        let traces = match self.of.parse::<PullRequestRef>() {
-            Ok(pr) => TraceShelf::of(&ctx.company.state_dir()?, &pr)
-                .newest()?
-                .ok_or_else(|| {
-                    Refusal::new(format!("co callers: no traces of {pr} are kept"))
-                })?,
-            Err(_) => self.made(ctx)?,
+        let (traces, kept) = match self.kept(ctx)? {
+            Some(kept) => (kept, true),
+            None => (self.made(ctx)?, false),
         };
-        match self.write(&traces, ctx.out) {
+        Named {
+            names: self.name.iter().map(String::as_str).collect(),
+            of: &self.of,
+            since: self.since.as_deref(),
+        }
+        .among(&traces.head, || {
+            traces.changed().map(|(changed, _)| changed)
+        })?;
+        match self.write(&traces, kept, ctx.out) {
             // Whoever read them has read enough.
             Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
             written => {
@@ -72,26 +111,34 @@ impl TracesArgs {
         }
     }
 
-    fn made(&self, ctx: &Context<'_>) -> Result<Traces, Refusal> {
-        let here = Here::now()?;
-        let (base, head) = here.ends(&self.of, self.since.as_deref())?;
-        let asked = Asked {
-            clone: &here.clone,
-            base,
-            head,
-        };
-        for shelf in here.shelves(ctx)? {
-            if let Some(traces) = shelf.traces(&asked, &System::default())? {
-                return Ok(traces);
+    /// Those that the daemon kept of the request last; none for a commit, nor from another start than the request's own.
+    fn kept(&self, ctx: &Context<'_>) -> Result<Option<Traces>, Refusal> {
+        match &self.of {
+            Change::Request(pr) if self.since.is_none() => {
+                Ok(TraceShelf::of(&ctx.company.state_dir()?, pr).newest()?)
             }
+            Change::Request(_) | Change::Commit(_) => Ok(None),
         }
-        Err(here.no_index(&asked.head, ctx)?)
     }
 
-    fn write(&self, traces: &Traces, out: &mut dyn Write) -> io::Result<()> {
+    fn made(&self, ctx: &Context<'_>) -> Result<Traces, Refusal> {
+        let followed = self.of.followed(self.since.as_deref(), ctx)?;
+        let traces = followed.told(Needs::Calls, ctx, |shelf| {
+            Ok(shelf.traces(&followed.asked(), &System::default())?)
+        })?;
+        match traces {
+            Answered::Now(traces) => Ok(traces),
+            Answered::Waits(waits) => {
+                let again = format!("co callers traces {}", self.of);
+                Err(followed.no_index(&waits, &again)?)
+            }
+        }
+    }
+
+    fn write(&self, traces: &Traces, kept: bool, out: &mut dyn Write) -> io::Result<()> {
         let since = self.since.as_ref().map(|since| format!(" --since {since}"));
         let since = since.unwrap_or_default();
-        if self.of.parse::<PullRequestRef>().is_ok() {
+        if kept {
             writeln!(
                 out,
                 "The traces of its commit {}, the last one that has them.",

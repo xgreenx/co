@@ -3,14 +3,18 @@
 use std::{
     collections::BTreeMap,
     fmt,
+    sync::Arc,
+    thread,
 };
 
 use co_core::{
     Repo,
     RunRef,
+    ScopedAnswer,
     Sha,
 };
 use co_github::{
+    Beside as _,
     Conclusion,
     GitHub,
     GitHubError,
@@ -20,9 +24,10 @@ use co_github::{
 use co_run::{
     Ci,
     Host,
-    Hosted,
     HostedEnd,
     NamedTests,
+    Runs,
+    RunsError,
     Whole,
 };
 
@@ -44,10 +49,117 @@ pub struct Asked<'a> {
     pub ci: &'a Ci,
     /// The repository.
     pub repo: &'a Repo,
-    /// The commit its files are.
-    pub commit: &'a Sha,
     /// The command's words.
     pub command: &'a [String],
+    /// Where the logs of the jobs are kept.
+    pub runs: &'a Runs,
+}
+
+/// The logs of jobs that ended.
+#[derive(Clone, Copy)]
+struct Logs<'a> {
+    /// Who tells one that is not kept.
+    github: &'a dyn GitHub,
+    /// Where they are kept; none for those that are read once.
+    kept: Option<&'a Runs>,
+}
+
+impl Logs<'_> {
+    /// The log of `job` of `repo`: the kept one, else GitHub's, which is kept once it is whole. A folder that fails costs an
+    /// ask, no answer.
+    fn read(
+        &self,
+        github: &dyn GitHub,
+        repo: &Repo,
+        job: u64,
+    ) -> Result<String, GitHubError> {
+        let warned = |error: &RunsError| tracing::warn!(%error, job, "co_watch::runqueue: a job's log is not kept");
+        let kept = self.kept.map(|runs| runs.job_log(job).inspect_err(warned));
+        if let Some(Ok(Some(log))) = kept {
+            return Ok(log);
+        }
+        let log = github.job_log(repo, job)?;
+        // GitHub may tell less of a job that ended this moment.
+        if let Some(runs) = self.kept.filter(|_| JobLog(&log).is_whole()) {
+            runs.keep_job_log(job, &log).inspect_err(warned).ok();
+        }
+        Ok(log)
+    }
+
+    /// Those of `jobs` in one text, each read beside the others.
+    fn all(&self, repo: &Repo, jobs: &[&JobAttempt]) -> Result<String, GitHubError> {
+        let read =
+            |github: &dyn GitHub, job: &&JobAttempt| self.read(github, repo, job.id);
+        let logs = self.github.each_at_once(jobs, read).into_iter();
+        Ok(logs.collect::<Result<Vec<_>, _>>()?.join("\n"))
+    }
+}
+
+/// The jobs of a commit's runs for a pull request, the newest run first.
+pub struct HeadJobs(Vec<(u64, Result<Jobs, Arc<GitHubError>>)>);
+
+impl HeadJobs {
+    /// Those of `commit`, each run asked beside the others.
+    pub fn of(
+        github: &dyn GitHub,
+        repo: &Repo,
+        commit: &Sha,
+    ) -> Result<HeadJobs, GitHubError> {
+        let runs = github.head_runs(repo, commit)?;
+        let mut runs: Vec<_> = runs
+            .iter()
+            .filter(|run| run.event == RunEvent::PullRequest)
+            .map(|run| run.id)
+            .collect();
+        runs.sort_unstable_by(|a, b| b.cmp(a));
+        let jobs = github.each_at_once(&runs, |github, id| {
+            github.job_attempts(repo, *id).map(Jobs::of)
+        });
+        let jobs = jobs.into_iter().map(|jobs| jobs.map_err(Arc::new));
+        Ok(HeadJobs(runs.into_iter().zip(jobs).collect()))
+    }
+}
+
+/// Asks GitHub for many at once.
+trait AtOnce {
+    /// What `ask` gives for each of `of`, in their order, each on a thread of its own.
+    fn each_at_once<A: Sync, T: Send>(
+        &self,
+        of: &[A],
+        ask: impl Fn(&dyn GitHub, &A) -> T + Sync,
+    ) -> Vec<T>;
+}
+
+impl AtOnce for dyn GitHub + '_ {
+    fn each_at_once<A: Sync, T: Send>(
+        &self,
+        of: &[A],
+        ask: impl Fn(&dyn GitHub, &A) -> T + Sync,
+    ) -> Vec<T> {
+        let ask = &ask;
+        thread::scope(|threads| {
+            let asked: Vec<_> = of
+                .iter()
+                .map(|one| threads.beside(move || ask(self, one)))
+                .collect();
+            asked.into_iter().map(ScopedAnswer::joined).collect()
+        })
+    }
+}
+
+/// How a job ended for the files it ran on.
+trait Broke {
+    /// Whether it failed or ran out of its time. One that somebody stopped says nothing of its files.
+    fn broke(&self) -> bool;
+}
+
+impl Broke for JobAttempt {
+    fn broke(&self) -> bool {
+        matches!(
+            self.conclusion,
+            Some(Conclusion::Failure | Conclusion::TimedOut)
+        )
+    }
 }
 
 /// What the jobs say of a command.
@@ -134,14 +246,20 @@ impl Said {
         run: RunRef,
         tests: &[&JobAttempt],
         named: &NamedTests,
-        github: &dyn GitHub,
+        logs: Logs<'_>,
     ) -> Result<Said, GitHubError> {
         if tests.iter().any(|job| job.conclusion.is_none()) {
             return Ok(Said::Going(run));
         }
+        // The log of a job that its time limit cut off lacks what had not run, which only a command for whole crates does
+        // not ask about by name.
+        let failed = |job: &&&JobAttempt| {
+            let cut_off = job.conclusion == Some(Conclusion::TimedOut);
+            job.broke() && (named.whole_crates() || !cut_off)
+        };
         let failed: Vec<String> = tests
             .iter()
-            .filter(|job| job.conclusion == Some(Conclusion::Failure))
+            .filter(failed)
             .map(|job| job.name.clone())
             .collect();
         let passed = |job: &&&JobAttempt| job.conclusion == Some(Conclusion::Success);
@@ -149,12 +267,8 @@ impl Said {
             return Ok(Said::Silent(run));
         }
         // A test that `named` picks may stand in the log of any of them.
-        let mut logs = String::new();
-        for job in tests {
-            logs.push_str(&github.job_log(&run.repo, job.id)?);
-            logs.push('\n');
-        }
-        let Some(results) = JobLog(&logs).results(named) else {
+        let log = logs.all(&run.repo, tests)?;
+        let Some(results) = JobLog(&log).results(named) else {
             return Ok(Said::Silent(run));
         };
         // What failed may be a part of the crates that the log does not list, such as the tests in their texts.
@@ -165,41 +279,6 @@ impl Said {
             run,
             tests: Some(results),
         }))
-    }
-
-    /// What the jobs of `hosted` say of the tests that `command` picks, whose `commit` a branch of its own holds in `repo`.
-    pub fn of_pushed(
-        hosted: &Hosted,
-        (repo, commit): (&Repo, &Sha),
-        command: &[String],
-        github: &dyn GitHub,
-    ) -> Result<Said, GitHubError> {
-        let Some(named) = NamedTests::of(command) else {
-            return Ok(Said::Unseen);
-        };
-        for run in github.head_runs(repo, commit)? {
-            let attempts = github.job_attempts(repo, run.id)?;
-            // Of the jobs that stand in for one another the last that had a machine ran the tests.
-            let listing = hosted.jobs.iter().filter_map(|name| {
-                let tries = attempts.iter().filter(|job| job.name == *name);
-                tries.max_by_key(|job| job.attempt)
-            });
-            let run = RunRef {
-                repo: repo.clone(),
-                id: run.id,
-            };
-            let listing: Vec<_> = listing.collect();
-            if let Some(tests) = listing.iter().rfind(|job| job.machine) {
-                return Said::listed(run, &[tests], &named, github);
-            }
-            if listing.iter().any(|job| job.conclusion.is_none()) {
-                return Ok(Said::Going(run));
-            }
-            if !listing.is_empty() {
-                return Ok(Said::Silent(run));
-            }
-        }
-        Ok(Said::Unseen)
     }
 
     /// What the jobs of `whole` say of every test, whose `commit` a branch of its own holds in `repo`.
@@ -219,7 +298,8 @@ impl Said {
                     repo: repo.clone(),
                     id: run.id,
                 };
-                return Said::listed(run, &tests, &every, github);
+                let logs = Logs { github, kept: None };
+                return Said::listed(run, &tests, &every, logs);
             }
         }
         Ok(Said::Unseen)
@@ -288,24 +368,21 @@ impl Jobs {
 }
 
 impl Asked<'_> {
-    /// What the jobs of the commit's newest run for a pull request say.
-    pub fn said(&self, github: &dyn GitHub) -> Result<Said, GitHubError> {
-        let runs = github.head_runs(self.repo, self.commit)?;
-        let mut runs: Vec<_> = runs
-            .iter()
-            .filter(|run| run.event == RunEvent::PullRequest)
-            .map(|run| run.id)
-            .collect();
-        runs.sort_unstable_by(|a, b| b.cmp(a));
-        for id in runs {
-            let jobs = Jobs::of(github.job_attempts(self.repo, id)?);
+    /// What `jobs`, those of the commit that its files are, say by its newest run.
+    pub fn said(
+        &self,
+        jobs: &HeadJobs,
+        github: &dyn GitHub,
+    ) -> Result<Said, Arc<GitHubError>> {
+        for (id, jobs) in &jobs.0 {
+            let jobs = jobs.as_ref().map_err(Arc::clone)?;
             // A repository has other workflows, whose runs say nothing of its tests.
-            if jobs.0.contains_key(&self.ci.check) || self.tests(&jobs).is_some() {
+            if jobs.0.contains_key(&self.ci.check) || self.tests(jobs).is_some() {
                 let run = RunRef {
                     repo: self.repo.clone(),
-                    id,
+                    id: *id,
                 };
-                return self.of(run, &jobs, github);
+                return self.of(run, jobs, github).map_err(Arc::new);
             }
         }
         Ok(Said::Unseen)
@@ -334,7 +411,8 @@ impl Asked<'_> {
             let Some(tests) = self.tests(jobs) else {
                 return Ok(Said::Silent(run));
             };
-            return Said::listed(run, &tests, &named, github);
+            let kept = Some(self.runs);
+            return Said::listed(run, &tests, &named, Logs { github, kept });
         }
         if check == Some(&Conclusion::Success) {
             return Ok(Said::Answered(Answer { run, tests: None }));
@@ -345,9 +423,7 @@ impl Asked<'_> {
         let red = jobs
             .0
             .values()
-            .filter(|job| {
-                job.name != self.ci.check && job.conclusion == Some(Conclusion::Failure)
-            })
+            .filter(|job| job.name != self.ci.check && job.broke())
             .map(|job| job.name.clone())
             .collect::<Vec<_>>();
         Ok(if red.is_empty() {

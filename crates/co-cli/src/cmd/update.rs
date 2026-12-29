@@ -35,28 +35,34 @@ use clap::{
 };
 use co_core::{
     Acts,
+    Ancestry,
     Command,
     CommandRunner,
+    DefaultBranch,
     Done,
     Env,
+    GitDir,
     Hex as _,
-    ORIGIN_MAIN,
+    Holds,
+    NamedBy,
+    ORIGIN_UNTOLD,
     Refusal,
     Replace,
     RunError,
     Sha,
     System,
     company::{
+        MAIN,
         PROGRAM_REPOSITORY,
         Settings,
         SettingsError,
+        USUAL_MAIN,
+        main_ref,
     },
 };
 use co_github::{
-    Ancestry,
     Commit,
     GitHub,
-    Holds,
 };
 use co_messages::queue::QueueCheck;
 use co_store::store::Store;
@@ -76,7 +82,14 @@ use crate::{
     Cli,
     Command as CliCommand,
     Context,
-    cmd::settings::Read,
+    cmd::{
+        settings::Read,
+        toolchain::{
+            OwnToolchain,
+            OwnToolchains,
+        },
+    },
+    provenance::Provenance,
 };
 use beside::{
     ACTS,
@@ -117,27 +130,36 @@ pub use stopped::{
 };
 pub use swapped::Job;
 use trial::{
+    Samples,
     Trial,
     Tries as _,
+};
+use unpinned::{
+    Own,
+    Takes,
 };
 pub use web::Page;
 
 pub(crate) mod beside;
-mod cargo;
 mod checked;
 pub mod duties;
 pub mod faults;
-pub(crate) mod fetch;
+mod fencetests;
+pub mod fetch;
+pub mod here;
 pub mod live;
 mod made;
 mod next;
 mod noted;
+pub mod own;
 pub(crate) mod pin;
 pub mod proofs;
+mod stepsback;
 mod stopped;
-mod swapped;
+pub(crate) mod swapped;
 pub mod trial;
 pub mod turn;
+pub mod unpinned;
 pub mod version;
 pub mod waited;
 pub(crate) mod web;
@@ -161,17 +183,28 @@ const BUILD: Duration = Duration::from_secs(60 * 60);
 
 /// The checkout's folder of the company's settings, which the jobs read.
 const BUILT: &str = "build";
-/// How long each of the new binary's `--help` and its `commands`, and each `launchctl`, may take.
+/// How long each answer of the new binary but its first one, and each `launchctl`, may take.
 const START: Duration = Duration::from_secs(30);
-/// How long the daemon has to answer `update.failed`.
+/// How long a program may take from its first start on: on a busy machine a new one starts slowly.
+const FIRST: Duration = Duration::from_secs(120);
+/// How long the daemon has to answer a question of an update.
 const ANSWER: Duration = Duration::from_secs(30);
 
 /// `co update`: installs the co that main names as `bin/co-current`.
 #[derive(Debug, Default, Args)]
+#[command(args_conflicts_with_subcommands = true)]
 pub struct UpdateArgs {
     /// What it does in place of an update.
     #[command(subcommand)]
     pub only: Option<Only>,
+    /// Install this version, such as 0.3.0, be it an older one. Where the company pins its version in `build/co/Cargo.toml`,
+    /// change it there.
+    #[arg(long, value_name = "VERSION", conflicts_with = "keep")]
+    pub to: Option<Version>,
+    /// Keep the version that serves, and take the company's settings of now, as git's hook does after a merge. Without it a
+    /// company that pins no version takes the newest.
+    #[arg(long)]
+    pub keep: bool,
 }
 
 /// What `co update` does without a change to what is installed.
@@ -199,17 +232,26 @@ pub enum Only {
     Try {
         /// The program, such as bin/co of a checkout.
         program: PathBuf,
-        /// What answers it for GitHub: `crates/co-cli/src/cmd/update/trial/gh.sh` of another version, by which that version
-        /// tries the program. This version's own without it.
+        /// What answers it for GitHub: `crates/co-cli/src/cmd/update/trial/gh.sh` of another version, in place of the
+        /// program's own.
         #[arg(long, value_name = "FILE")]
         github: Option<PathBuf>,
+    },
+    /// Write what `co version` gives this program while it tries it, such as the plan of the trial's task, into a folder. The
+    /// version that serves asks it of the one it tries.
+    #[command(hide = true)]
+    Samples {
+        /// The folder, made where it is not there.
+        folder: PathBuf,
     },
 }
 
 impl UpdateArgs {
     /// Starts this command again, with the words it was called with and the company's settings, once it wrote them to
-    /// `missing`, the file the program lacks beside it: they are those of origin's main, as the checkout around the
-    /// program last saw it. Answers only why it did not.
+    /// `missing`, the file the program lacks beside it: they are those of the company's main in the checkout around
+    /// the program: origin's as last fetched, or the checkout's own where that names no repository and no `origin` is
+    /// set. Where the checkout's own names none beside an `origin` that does, or whose main does not read, it takes
+    /// neither. Answers only why it did not.
     pub fn restored(missing: PathBuf) -> Refusal {
         let refused = |why: &dyn fmt::Display| {
             let e = SettingsError::Missing(missing.clone());
@@ -218,13 +260,60 @@ impl UpdateArgs {
         let Some(checkout) = missing.parent().and_then(Path::parent) else {
             return refused(&"it has no folder");
         };
-        let show = ["show", &format!("{ORIGIN_MAIN}:{SETTINGS}")];
-        let written = System::default()
-            .run(&Command::git(show, START).cwd(checkout))
-            .and_then(Done::checked);
-        let written = match written {
-            Ok(shown) => missing.replace_with(&shown.stdout),
-            Err(e) => return refused(&e),
+        let held = |main: &str| {
+            let show = ["show", &format!("{main}:{SETTINGS}")];
+            System::default()
+                .run(&Command::git(show, START).cwd(checkout))
+                .and_then(Done::checked)
+                .map(|shown| shown.stdout)
+        };
+        let read =
+            |text: &[u8]| Settings::read(&missing, &String::from_utf8_lossy(text)).ok();
+        let address = ["config", "--get", "remote.origin.url"];
+        let address = System::default().run(&Command::git(address, START).cwd(checkout));
+        // git exits with 1 where nothing sets it; where git did not say, there may be one.
+        let has_origin = !address.is_ok_and(|asked| asked.code == Some(1));
+        // The settings that name the branch are what is looked for: the clone was told origin's, and settings without a
+        // repository count on the branch that they themselves name.
+        let origins_main = GitDir::of(checkout).and_then(|clone| clone.origin_main());
+        let is_told = origins_main.is_some();
+        let origins_main = origins_main.map_or_else(
+            || {
+                let (name, by) = (USUAL_MAIN.to_owned(), NamedBy::Clone);
+                DefaultBranch { name, by }.in_clone()
+            },
+            |main| main.in_clone(),
+        );
+        let origins = held(&origins_main);
+        let on = ["symbolic-ref", "-q", "--short", "HEAD"];
+        let on = System::default().run(&Command::git(on, START).cwd(checkout));
+        let on = on.map(|asked| String::from_utf8_lossy(&asked.stdout).trim().to_owned());
+        let own = [Some(USUAL_MAIN.to_owned()), on.ok()];
+        let own = own.into_iter().flatten().find_map(|name| {
+            let by = NamedBy::Settings;
+            let main = DefaultBranch { name, by };
+            let text = held(&main.in_clone()).ok()?;
+            let settings = read(&text)?;
+            (!settings.remote && settings.main == main.name).then_some((main.name, text))
+        });
+        // An `origin` left over from before and a commit that nobody reviewed look the same here.
+        let origin_names_one = match &origins {
+            Ok(text) => read(text).is_none_or(|settings| settings.remote),
+            Err(_) => has_origin,
+        };
+        if let Some((main, _)) = &own
+            && origin_names_one
+        {
+            return refused(&format!(
+                "{main} names no repository, and {origins_main} does, or does not read. If the company left GitHub, run \
+                 `git remote remove origin`; else run `git fetch origin`, or take the change out of {main}"
+            ));
+        }
+        let own = own.filter(|_| !has_origin).map(|(_, text)| text);
+        let written = match own.map_or(origins, Ok) {
+            Ok(text) => missing.replace_with(&text),
+            Err(e) if is_told => return refused(&e),
+            Err(e) => return refused(&format!("{e}; {ORIGIN_UNTOLD}")),
         };
         if let Err(e) = written {
             return refused(&e);
@@ -260,6 +349,16 @@ impl CliCommand for UpdateArgs {
                 Err(e) => Err(Refusal::new(format!("co update: {e}"))),
             };
         }
+        let takes = match (self.to, self.keep) {
+            (Some(version), _) => Takes::Version(version),
+            (None, true) => Takes::Served,
+            (None, false) => Takes::Newest {
+                than: match Provenance::here() {
+                    Provenance::Version { number, .. } => number.parse().ok(),
+                    Provenance::Development { .. } | Provenance::Main { .. } => None,
+                },
+            },
+        };
         let main = ctx.company.main_checkout()?;
         let tell = CompanyDaemon {
             tasks: Store::company_folder(&main),
@@ -268,12 +367,15 @@ impl CliCommand for UpdateArgs {
         let builds = ctx.company.home()?.work().join(BUILDS);
         let update = Update {
             checkout: main,
+            toolchains: OwnToolchains::of(&builds),
             builds,
             github: &github,
             env: ctx.company.env(),
             tell: &tell,
             page: &tell,
             min_free: Room::for_update(ctx.company.build(), &mut io::stderr()).update(),
+            takes,
+            waits: Waits::default(),
         };
         Ok(match update.run(ctx.out, &mut io::stderr()) {
             Ok(()) => ExitCode::SUCCESS,
@@ -331,14 +433,19 @@ impl Only {
                 let mut trial =
                     Trial::at(ctx.company.home()?.clone(), &ctx.company.main_checkout()?);
                 if let Some(github) = github {
-                    trial.github =
-                        fs::read_to_string(&github).map_err(|e| at(&github, &e))?;
+                    let answers = fs::read_to_string(&github);
+                    trial.github = Some(answers.map_err(|e| at(&github, &e))?);
                 }
                 let passed = trial.run(&program)?;
                 Ok(format!(
                     "{} passed its trial and {passed}\n",
                     program.display()
                 ))
+            }
+            Only::Samples { folder } => {
+                let laid = Samples::lay(&folder);
+                laid.map_err(|e| Refusal::new(format!("{}: {e}", folder.display())))?;
+                Ok(String::new())
             }
         }
     }
@@ -476,14 +583,34 @@ pub(crate) struct Sources {
     commit: Sha,
     /// The name of its binary.
     tree: Tree,
-    /// The commit of co's own repository; none builds the checkout's [`WORKSPACE`].
-    pin: Option<Pin>,
+    /// Where its program comes from.
+    origin: Origin,
     /// The git id of the [`SETTINGS`] that `tree` names.
     settings: String,
     /// What stands beside its binary for the acts on GitHub.
     acts: Listed,
     /// The page that its binary serves; without one it serves none.
     page: Option<Commit>,
+}
+
+/// Where the program of a main checkout comes from.
+pub(crate) enum Origin {
+    /// The commit of co's own repository that its [`PIN`] names.
+    Pinned(Pin),
+    /// Its [`WORKSPACE`].
+    Workspace,
+    /// No file of the company names it.
+    Own(Own),
+}
+
+impl Sources {
+    /// The commit of co's own repository; none where no file pins one.
+    fn pin(&self) -> Option<&Pin> {
+        match &self.origin {
+            Origin::Pinned(pin) => Some(pin),
+            Origin::Workspace | Origin::Own(_) => None,
+        }
+    }
 }
 
 /// An update of a main checkout's binary.
@@ -498,10 +625,34 @@ pub struct Update<'a> {
     pub env: &'a Env,
     /// Where it tells the managers what stopped it.
     pub tell: &'a dyn Tell,
+    /// Where the compiler lies that it starts; without it cargo is the one on PATH.
+    pub toolchains: Option<OwnToolchains>,
     /// The server of the owner's page.
     pub page: &'a dyn Page,
     /// The free space, in bytes, a build needs on the checkout's disk: 43 GB for `co update`.
     pub min_free: u64,
+    /// Which program it installs in a company whose files pin none.
+    pub takes: Takes,
+    /// How long a new program may take to answer.
+    pub waits: Waits,
+}
+
+/// How long a program may take to answer an update.
+#[derive(Clone, Copy, Debug)]
+pub struct Waits {
+    /// Its first answer: macOS checks a program as it first starts, one after another, and a busy machine takes long.
+    pub first: Duration,
+    /// Each one after that.
+    pub later: Duration,
+}
+
+impl Default for Waits {
+    fn default() -> Waits {
+        Waits {
+            first: FIRST,
+            later: START,
+        }
+    }
 }
 
 impl Update<'_> {
@@ -532,12 +683,17 @@ impl Update<'_> {
                 FileLock::open(&path).map_err(unlocked)?
             }
         };
-        let mut sources = self.sources()?;
+        let own = self.own(&bin)?;
+        if let Some((_, said)) = &own {
+            writeln!(out, "co update: {said}").ok();
+        }
+        let own = own.map(|(own, _)| own);
+        let mut sources = self.sources(own.as_ref())?;
         let mut tree = sources.tree.clone();
         let mut binary = bin.join(tree.binary());
         let mut fresh = !binary.exists();
         while !binary.exists() {
-            if let Some(pin) = &sources.pin {
+            if let Some(pin) = sources.pin() {
                 pin.prove(self.github).map_err(|e| {
                     Stop::new(
                         Some(&tree),
@@ -549,7 +705,7 @@ impl Update<'_> {
             let staged = bin.join(tree.staged());
             self.make(&sources, &staged, out, err)?;
             let unwritten = Stop::file(Some(&tree), &staged);
-            sources = self.sources()?;
+            sources = self.sources(own.as_ref())?;
             if sources.tree != tree {
                 fs::remove_file(&staged).map_err(unwritten)?;
                 tree = sources.tree.clone();
@@ -560,8 +716,14 @@ impl Update<'_> {
             fs::rename(&staged, &binary).map_err(unwritten)?;
         }
         self.settle(&sources, &binary)?;
-        let previous = fs::read_link(bin.join(CURRENT)).ok();
-        let moved = previous.as_deref() != Some(Path::new(&tree.binary()));
+        let previous = match &sources.origin {
+            Origin::Own(_) => self.before(&bin)?,
+            Origin::Pinned(_) | Origin::Workspace => {
+                fs::read_link(bin.join(CURRENT)).ok()
+            }
+        };
+        let current = fs::read_link(bin.join(CURRENT)).ok();
+        let moved = current.as_deref() != Some(Path::new(&tree.binary()));
         if moved {
             self.serves(&binary, &tree, fresh, err)?;
         }
@@ -571,6 +733,18 @@ impl Update<'_> {
         if moved {
             Update::swap(&bin, &tree)?;
             writeln!(out, "co update: {CURRENT} -> {}", tree.binary()).ok();
+            if let (Origin::Own(own), Some(before)) = (&sources.origin, &previous)
+                && own.is_new()
+            {
+                // Its own path: a new program that does not start can't lead back.
+                let before = bin.join(before);
+                writeln!(
+                    out,
+                    "co update: back again: `{0} update --to <version>`, with the version that `{0} --version` prints",
+                    before.display()
+                )
+                .ok();
+            }
         } else {
             let now = |source, path: &Path, found: &Found| {
                 self.now(&sources.commit, source, path, found)
@@ -657,7 +831,7 @@ impl Update<'_> {
     }
 
     /// What a job that read `path` from `source` would find there now, in the kind of `found`: a file of the checkout's
-    /// `build` as `commit` or origin's main holds it, so a change nobody committed starts nothing, and any other file,
+    /// `build` as `commit` or the company's main holds it, so a change nobody committed starts nothing, and any other file,
     /// such as the acts beside a binary, as it stands. None where git or the disk cannot tell.
     fn now(
         &self,
@@ -668,18 +842,16 @@ impl Update<'_> {
     ) -> Option<Found> {
         let held = |rev: &str, path: &Path| {
             let path = path.strip_prefix(&self.checkout).ok()?.to_str()?;
-            let done = self
-                .git(&["cat-file", "-e", &format!("{rev}:{path}")])
-                .ok()?;
+            // A path that begins with `./` may go up again, as that of docs/org.md beside the settings does.
+            let held = format!("{rev}:./{path}");
+            let done = self.git(&["cat-file", "-e", &held]).ok()?;
             if !done.succeeded() {
                 return Some(None);
             }
-            self.printed(&["show", &format!("{rev}:{path}")])
-                .ok()
-                .map(Some)
+            self.printed(&["show", &held]).ok().map(Some)
         };
         match source {
-            Source::Main => held(ORIGIN_MAIN, path).map(|text| found.of(text)),
+            Source::Main => held(main_ref(), path).map(|text| found.of(text)),
             Source::Disk if path.starts_with(self.checkout.join(BUILT)) => {
                 held(commit.as_str(), path).map(|text| found.of(text))
             }
@@ -717,20 +889,29 @@ impl Update<'_> {
         })
     }
 
-    /// What the main checkout's HEAD builds: the commit it pins or its `build/rust`, with its [`SETTINGS`]; refused on
-    /// another branch, at a commit origin's main does not hold, or with uncommitted changes to either. `git status`
+    /// What the main checkout's HEAD builds: the commit it pins, its `build/rust`, or `own` where it has neither, with
+    /// its [`SETTINGS`]; refused on
+    /// another branch, at a commit the company's main does not hold, or with uncommitted changes to either. `git status`
     /// takes no optional lock, so a member's git in the main checkout never meets this one's index lock. HEAD is asked
     /// for its commit once, so a pull in between mixes no two commits.
-    fn sources(&self) -> Result<Sources, Stop> {
+    pub(crate) fn sources(&self, own: Option<&Own>) -> Result<Sources, Stop> {
         let commit = self.head()?;
-        let pin = self.pin(&commit)?;
-        let settings = format!("{commit}:{SETTINGS}");
-        let (folder, named) = match &pin {
-            Some(pin) => {
-                let settings = self.printed(&["rev-parse", &settings])?;
-                (FOLDER, pin.names() + &String::from_utf8_lossy(&settings))
+        let origin = match (self.pin(&commit)?, own) {
+            (Some(pin), _) => Origin::Pinned(pin),
+            (None, Some(own)) if !self.has(&commit, WORKSPACE)? => {
+                Origin::Own(own.clone())
             }
-            None => {
+            (None, _) => Origin::Workspace,
+        };
+        let settings = format!("{commit}:{SETTINGS}");
+        let settled = |names: String| {
+            let settings = self.printed(&["rev-parse", &settings])?;
+            Ok(names + &String::from_utf8_lossy(&settings))
+        };
+        let (folder, named) = match &origin {
+            Origin::Pinned(pin) => (FOLDER, settled(pin.names())?),
+            Origin::Own(own) => (SETTINGS, settled(own.names())?),
+            Origin::Workspace => {
                 let ids = self.printed(&[
                     "rev-parse",
                     &format!("{commit}:{WORKSPACE}"),
@@ -745,19 +926,19 @@ impl Update<'_> {
         let branch = self.git(&["symbolic-ref", "-q", "--short", "HEAD"])?;
         let branch = String::from_utf8_lossy(&branch.stdout);
         match branch.trim() {
-            "main" => {}
+            on if on == MAIN => {}
             "" => {
                 return Err(Stop::new(
                     Some(&tree),
                     Step::OffMain,
-                    "the main checkout is on a detached HEAD, not main",
+                    format!("the main checkout is on a detached HEAD, not {MAIN}"),
                 ));
             }
             other => {
                 return Err(Stop::new(
                     Some(&tree),
                     Step::OffMain,
-                    format!("the main checkout is on {other}, not main"),
+                    format!("the main checkout is on {other}, not {MAIN}"),
                 ));
             }
         }
@@ -776,20 +957,25 @@ impl Update<'_> {
                 Some(&tree),
                 Step::Uncommitted,
                 format!(
-                    "{folder} or {SETTINGS} has uncommitted changes, so no binary names them"
+                    "{} has uncommitted changes, so no binary names them",
+                    match folder {
+                        SETTINGS => SETTINGS.to_owned(),
+                        folder => format!("{folder} or {SETTINGS}"),
+                    }
                 ),
             ));
         }
-        // Merged: what a member committed to main here alone is no reviewed code, nor are its settings.
-        let held = self.holds(ORIGIN_MAIN, commit.as_str()).map_err(|e| {
-            let reason = format!("git cannot tell whether HEAD is in origin/main: {e}");
+        // Merged: beside a remote, what a member committed to main here alone is no reviewed code, nor are its settings.
+        let main = main_ref();
+        let held = self.holds(main, commit.as_str()).map_err(|e| {
+            let reason = format!("git cannot tell whether HEAD is in {main}: {e}");
             Stop::new(Some(&tree), Step::Other, reason)
         })?;
         if held != Holds::Yes {
             return Err(Stop::new(
                 Some(&tree),
                 Step::OffMain,
-                "the main checkout's HEAD is not in origin/main",
+                format!("the main checkout's HEAD is not in {main}"),
             ));
         }
         let page = self.page(&commit)?;
@@ -805,7 +991,7 @@ impl Update<'_> {
         Ok(Sources {
             commit,
             tree,
-            pin,
+            origin,
             settings,
             acts,
             page,

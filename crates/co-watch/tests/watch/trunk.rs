@@ -2,18 +2,25 @@
 
 use std::{
     collections::BTreeMap,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::Ordering,
+    },
     time::Duration,
 };
 
 use co_core::{
+    Live,
     PrLinked,
     PullRequestRef,
     Sha,
     daemon::Reply,
 };
 use co_fixtures::{
-    github::FakeGitHub,
+    github::{
+        FakeGitHub,
+        TRUNK,
+    },
     tasks::{
         REPO,
         TaskFolder,
@@ -30,11 +37,7 @@ use co_github::{
 };
 use co_messages::messages::record::Wake;
 use co_store::called::called;
-use co_watch::watched::{
-    LiveRows,
-    TookRows,
-    WatchedRows,
-};
+use co_watch::watched::WatchedRows;
 use jiff::SignedDuration;
 use serde_json::value::RawValue;
 
@@ -181,6 +184,8 @@ impl Branch {
         };
         let landed = |(n, _): &(u64, Jobs)| Landed {
             commit: commit(*n),
+            tree: commit(*n),
+            parent: None,
             pr: Some(pr(*n)),
         };
         let github = FakeGitHub {
@@ -192,20 +197,8 @@ impl Branch {
             )]),
             ..FakeGitHub::default()
         };
-        let row = MainRow {
-            repo: REPO.parse().expect("a repo"),
-            branch: "main".into(),
-            workflows: BTreeMap::from([("ci.yml".to_owned(), "ci".to_owned())]),
-            repair,
-            stops_merges: false,
-            most_ready: MainRow::most_ready(),
-            most_points: MainRow::most_points(),
-        };
         let mut ground = Ground::of(&folder, github);
-        ground.mains = LiveRows::from(WatchedRows {
-            mains: vec![row],
-            ..WatchedRows::default()
-        });
+        ground.mains = Branch::watched(repair, "");
         let branch = Branch {
             folder,
             task,
@@ -215,10 +208,28 @@ impl Branch {
         branch
     }
 
+    /// The row of the branch in `runs.toml`, with the lines `more`.
+    fn watched(repair: SignedDuration, more: &str) -> Live<WatchedRows> {
+        let rows = format!(
+            "[[main]]\nrepo = {REPO:?}\nworkflows = {{ \"ci.yml\" = \"ci\" }}\nrepair = \"{repair:#}\"\n{more}"
+        );
+        Live::from(WatchedRows {
+            mains: MainRow::read(&rows).expect("the row"),
+            ..WatchedRows::default()
+        })
+    }
+
+    /// Has the row of the branch name the way `back`.
+    fn goes_back(&mut self, back: &str) {
+        self.ground.mains = Branch::watched(REPAIR, &format!("back = {back:?}\n"));
+    }
+
     /// Has the branch hold `commits`, newest first, each of the pull request of its number.
     fn holds(&mut self, commits: &[(Sha, u64)]) {
         let landed = |(commit, n): &(Sha, u64)| Landed {
             commit: commit.clone(),
+            tree: commit.clone(),
+            parent: None,
             pr: Some(pr(*n)),
         };
         let github =
@@ -253,7 +264,7 @@ impl Branch {
             .workflow_runs
             .lock()
             .expect("unpoisoned runs");
-        listing.insert([REPO, "ci.yml", "push", "main"].map(str::to_owned), listed);
+        listing.insert([REPO, "ci.yml", "push", TRUNK].map(str::to_owned), listed);
     }
 
     /// A daemon over it.
@@ -276,6 +287,20 @@ impl Worker {
         );
     }
 
+    /// Hands the route the end of a run in a repository that nobody watches, at which the developer and the lead hear of red.
+    fn tells_red_at_other_news(&self) {
+        let elsewhere = run_ended(&commit(1).to_string())
+            .get()
+            .replace(REPO, "acme/elsewhere");
+        let elsewhere = RawValue::from_string(elsewhere).expect("an event");
+        assert_eq!(self.notices.asked(&elsewhere), Reply::Answer(()));
+        let red = self.next_to(2);
+        assert_eq!(
+            red.keys().collect::<Vec<_>>(),
+            ["local_developer", "local_team-lead"]
+        );
+    }
+
     /// Nothing is told for a while, which nothing announces.
     fn quiet(&self) {
         let told = self.told.recv_timeout(Duration::from_millis(500));
@@ -295,6 +320,30 @@ impl Worker {
 fn told(members: &[&str], text: &str, wake: Wake) -> BTreeMap<String, (String, Wake)> {
     let member = |key: &&str| (format!("local_{key}"), (text.to_owned(), wake));
     members.iter().map(member).collect()
+}
+
+/// Break: leave the way back out; or tell it of a test that is likely flaky, for which nothing goes back.
+#[test]
+fn who_brought_a_failure_reads_the_way_back() {
+    const BACK: &str = "Where it serves already, revert the request that named it.";
+    let heard = |last: &'static [&'static str], told: usize| {
+        let runs = [
+            (6, Jobs::Red(&["flaky"])),
+            (8, Jobs::Passed),
+            (9, Jobs::Red(last)),
+        ];
+        let mut branch = Branch::of(&runs, REPAIR);
+        branch.goes_back(BACK);
+        branch.daemon().next_to(told)
+    };
+    let brought = heard(&["second"], 2);
+    for member in ["local_developer", "local_team-lead"] {
+        let text = &brought[member].0;
+        assert!(text.ends_with(&format!(" whose it is. {BACK}")), "{text}");
+    }
+    let flaky = heard(&["flaky"], 1);
+    let text = &flaky["local_team-lead"].0;
+    assert!(text.ends_with(" is not blamed."), "{text}");
 }
 
 /// Break: read the run's own conclusion and not its gate, and run 7 is blamed; count a cancelled run, and run 8 is;
@@ -321,7 +370,7 @@ fn a_red_main_is_told_once_to_who_broke_it_and_the_lead_and_so_is_its_repair() {
     let daemon = branch.daemon();
 
     let red = format!(
-        "`ci` is red on main of {REPO}, {}: co-web::web every_file_is_served. {} brought it. Also merged since the last \
+        "`ci` is red on {TRUNK} of {REPO}, {}: co-web::web every_file_is_served. {} brought it. Also merged since the last \
          pass: {}. Repair it, or tell your {:#} whose it is.",
         link(9),
         pr(9),
@@ -341,7 +390,7 @@ fn a_red_main_is_told_once_to_who_broke_it_and_the_lead_and_so_is_its_repair() {
     branch.list(&runs);
     daemon.run_ends();
     let passes = format!(
-        "`ci` passes again on main of {REPO} after {}: {}",
+        "`ci` passes again on {TRUNK} of {REPO} after {}: {}",
         link(9),
         link(11)
     );
@@ -372,23 +421,41 @@ fn a_check_named_as_the_daemon_runs_is_read_at_the_next_news() {
     let named = WatchedRows::clone(&branch.ground.mains.now());
     let mut other = named.clone();
     other.mains[0].workflows = [("pages.yml".to_owned(), "pages".to_owned())].into();
-    let rows = LiveRows::from(other);
+    let rows = Live::from(other);
     branch.ground.mains = rows.clone();
     let daemon = branch.daemon();
     daemon.quiet();
 
-    assert_eq!(rows.take(named), TookRows::New);
-    let elsewhere = run_ended(&commit(1).to_string())
-        .get()
-        .replace(REPO, "acme/elsewhere");
-    let elsewhere = RawValue::from_string(elsewhere).expect("an event");
-    assert_eq!(daemon.notices.asked(&elsewhere), Reply::Answer(()));
+    assert!(rows.take(named));
+    daemon.tells_red_at_other_news();
+}
 
-    let red = daemon.next_to(2);
-    assert_eq!(
-        red.keys().collect::<Vec<_>>(),
-        ["local_developer", "local_team-lead"]
-    );
+/// The default branch that GitHub does not name at the start is asked for again at the next news, of whatever repository.
+/// Break: take a branch that was not named for one that was read, or take `main` for it.
+#[test]
+fn a_main_branch_that_github_does_not_name_is_read_at_the_next_news() {
+    let branch = Branch::of(&[(8, Jobs::Passed), (9, Jobs::Red(&["first"]))], REPAIR);
+    let github = Arc::clone(&branch.ground.github);
+    github.unnamed.store(true, Ordering::Relaxed);
+    let daemon = branch.daemon();
+    daemon.quiet();
+
+    github.unnamed.store(false, Ordering::Relaxed);
+    daemon.tells_red_at_other_news();
+}
+
+/// Break: ask for the name at each piece of news.
+#[test]
+fn github_is_asked_once_an_hour_for_the_name_of_the_main_branch() {
+    let branch = Branch::of(&[(9, Jobs::Passed)], REPAIR);
+    let daemon = branch.daemon();
+    daemon.quiet();
+    daemon.run_ends();
+    daemon.run_ends();
+    daemon.quiet();
+    let calls = branch.ground.github.take_calls();
+    let asked = |read: &str| calls.get(read).map_or(0, |called| called.calls);
+    assert_eq!(asked("repo_default_branch"), 1, "{calls:?}");
 }
 
 /// Break: tell the first red run's author alone, and what a later merge breaks beside it is told to nobody; tell each
@@ -461,7 +528,7 @@ fn a_test_that_failed_before_and_passed_since_is_told_to_the_lead_alone() {
             "{passes:?}"
         );
         let flaky = format!(
-            "`ci` is red on main of {REPO}, {}: tests/map.spec.ts in android (red in {} too). main passed between, so \
+            "`ci` is red on {TRUNK} of {REPO}, {}: tests/map.spec.ts in android (red in {} too). {TRUNK} passed between, so \
              likely flaky. {} is not blamed.",
             link(n),
             link(before),
@@ -487,7 +554,7 @@ fn a_red_run_with_a_flaky_test_asks_its_author_for_the_other_alone() {
     ];
     let branch = Branch::of(&runs, REPAIR);
     let red = format!(
-        "`ci` is red on main of {REPO}, {}: co-web::web second. {} brought it. Likely flaky, for main passed between: \
+        "`ci` is red on {TRUNK} of {REPO}, {}: co-web::web second. {} brought it. Likely flaky, for {TRUNK} passed between: \
          co-web::web flaky (red in {} too). Repair it, or tell your {:#} whose it is.",
         link(9),
         pr(9),
@@ -525,7 +592,7 @@ fn a_run_without_a_machine_is_told_to_the_lead_as_that() {
     let branch = Branch::of(&runs, REPAIR);
     let daemon = branch.daemon();
     let none = format!(
-        "`ci` on main of {REPO} got no machine from GitHub: {}. No test failed.",
+        "`ci` on {TRUNK} of {REPO} got no machine from GitHub: {}. No test failed.",
         link(9)
     );
     assert_eq!(
@@ -554,7 +621,7 @@ fn a_red_main_nobody_repairs_is_told_to_the_lead_without_news() {
     daemon.quiet();
     branch.ground.clock.pass(repair);
     let still = format!(
-        "`ci` is still red on main of {REPO}, {}: nobody repaired it in 200ms. dry-developer was told.",
+        "`ci` is still red on {TRUNK} of {REPO}, {}: nobody repaired it in 200ms. dry-developer was told.",
         link(9)
     );
     assert_eq!(
@@ -569,10 +636,7 @@ fn a_red_main_that_nobody_watches_any_more_is_not_told_as_standing() {
     let branch = Branch::of(&[(9, Jobs::Red(&["first"]))], REPAIR);
     let daemon = branch.daemon();
     daemon.next_to(2);
-    assert_eq!(
-        branch.ground.mains.take(WatchedRows::default()),
-        TookRows::New
-    );
+    assert!(branch.ground.mains.take(WatchedRows::default()));
     branch.ground.clock.pass(REPAIR);
     daemon.run_ends();
     daemon.quiet();
@@ -611,7 +675,7 @@ fn a_red_run_whose_second_attempt_passes_is_told_as_passing_and_never_as_standin
     branch.list_at(2, &[(9, Jobs::Passed)]);
     daemon.run_ends();
     let passes = format!(
-        "`ci` passes again on main of {REPO} after {0}: {0}",
+        "`ci` passes again on {TRUNK} of {REPO} after {0}: {0}",
         link(9)
     );
     assert_eq!(

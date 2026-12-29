@@ -21,6 +21,7 @@ use co_ledger::stages::{
     Standing,
 };
 use co_review::{
+    at_rest::Moves,
     company::Took,
     untaken::OfferedRow,
     wanted::Wanted,
@@ -67,7 +68,7 @@ impl Desk {
     fn fitting(&self) -> Outcome<Vec<String>> {
         let roster = Roster::of(self.store())?;
         let member = roster.by_session("local_dev-a").ok_or("no member")?;
-        let free = self.co("dev-a").free_rows(member)?;
+        let free = self.co("dev-a").free_rows(member, &Moves::default())?;
         Ok(free.0.iter().map(|free| free.row.id().to_owned()).collect())
     }
 }
@@ -177,6 +178,7 @@ fn wanted(rows: &[&str], alone: Option<&str>, because: Option<&str>) -> Wanted {
             because: because.map(str::to_owned),
             ..TakeSaid::default()
         },
+        ..Wanted::default()
     }
 }
 
@@ -436,7 +438,7 @@ fn a_row_whose_id_another_shares_goes_beside_none() -> Outcome {
     let roster = Roster::of(desk.store())?;
     let co = desk.co("dev-a");
     let member = roster.by_session("local_dev-a").ok_or("no member")?;
-    let first = co.free_rows(member)?.0.remove(0);
+    let first = co.free_rows(member, &Moves::default())?.0.remove(0);
     let beside = co.members_now(&roster)?.small.with(member, &first, &[])?;
     let beside: Vec<&str> = beside.iter().map(|row| row.id()).collect();
     assert_eq!((first.row.id(), beside), ("A", vec!["C"]));
@@ -595,7 +597,7 @@ fn a_row_on_offer_to_one_member_joins_no_row_of_another() -> Outcome {
             .by_session(&format!("local_{name}"))
             .expect("on the staff")
     });
-    let free = co.free_rows(a)?.0;
+    let free = co.free_rows(a, &Moves::default())?.0;
     let beside = |member| -> Outcome<String> {
         let rows =
             desk.co("dev-a")
@@ -632,13 +634,14 @@ fn a_row_on_offer_to_one_member_joins_no_row_of_another() -> Outcome {
 
 impl Desk {
     /// How far the daemon tells the member's row `A` to be.
-    fn told(&self, writes: bool) -> Outcome<Stages> {
+    pub(crate) fn told(&self, writes: bool) -> Outcome<Stages> {
         let next = if writes { Next::Answer } else { Next::Finish };
         let stood = Stood {
             next,
             merged: 0,
             requests: 1,
             moved: None,
+            waits: false,
         };
         let subtask = Subtask {
             task: self.id().clone(),
@@ -671,6 +674,7 @@ fn a_member_at_work_takes_nothing_but_a_mend() -> Outcome {
                 mend: mend.map(str::to_owned),
                 ..TakeSaid::default()
             },
+            ..Wanted::default()
         };
         desk.co("dev-a")
             .take(desk.id(), wanted)

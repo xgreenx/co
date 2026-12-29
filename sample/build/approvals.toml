@@ -34,7 +34,7 @@ owners = ["developer"]
 requires = []
 
 [gate.merge]
-owners = ["manager"]
+owners = ["manager", "developer"]
 requires = []
 opener = { "*" = "owner" }
 retargeter = { "*" = "owner" }
@@ -44,6 +44,16 @@ retargeter = { "*" = "owner" }
 
 [gate.merge.merger]
 "*" = "company"
+
+# `co change merge` asks for a passed run of every test of the project, over exactly the files of the change, and so does
+# `co pr merge` of a pull request at whose last commit GitHub runs no check and requires none. `co` finds the
+# command itself: `cargo test --workspace`, `forge test`, or the script `test` of `package.json`. A project with other tests
+# gets a row of its own with `repo`, `folder` and `run`. It stands in place of what `co` finds in that folder; the top is
+# `folder = "."`, and `run = ""` says that there are no tests. `globs` names the paths that ask for it, else each change
+# does. A row with `repo`, `globs` and `run` and no `folder` stands in place of every command there. Without this row a
+# change merges untested.
+[[gate.merge.tested]]
+repo = "*"
 
 [gate.release]
 owners = ["manager"]

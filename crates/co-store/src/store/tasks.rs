@@ -15,34 +15,45 @@ use co_core::{
     At,
     Body,
     Build,
-    ChangeName,
     Created,
     Event,
     FileStamp,
     IfThere as _,
-    NamesChange,
     Routing,
-    Subject,
     Whole as _,
 };
 use co_github::NoCarry;
 use co_sys::Used;
+use jiff::Timestamp;
 
 use super::{
     CURRENT,
     HEADS,
+    Kept,
     ROTATE_AT,
     ReadStore,
     Store,
     StoreError,
     UNSEEN,
     Write,
+    hold::LOOK,
+    turn::{
+        LOCK,
+        Turn,
+    },
 };
 use crate::{
     Template,
     index::{
         Closed,
         Index,
+        Lines,
+    },
+    log::LogRow as _,
+    order::{
+        Change,
+        OrderError,
+        Orders,
     },
     plan::Plan,
     roster::{
@@ -50,6 +61,10 @@ use crate::{
         Roster,
         RosterError,
         Session,
+    },
+    steps::{
+        RowSteps,
+        StepsError,
     },
     task::{
         Carries,
@@ -62,6 +77,14 @@ use crate::{
         Tasks,
     },
 };
+
+/// A look of the index at each log.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Followed {
+    /// The number of the store's lock before it: no write was at work.
+    turn: Turn,
+    at: Timestamp,
+}
 
 /// The folder of the templates a new task's hand-written files start from, in the build folder.
 const TEMPLATES: &str = "templates/task";
@@ -152,23 +175,28 @@ impl Tasks for ReadStore {
         kept.map_or_else(|| self.load(task_id).map(Arc::new), Ok)
     }
 
-    /// The plan as the store keeps it, read again once its file changed. The lock holds through the read, so two that ask
-    /// at once read it once.
+    /// The plan as the store keeps it, read again once its file changed.
     fn plan(&self, task_id: &str) -> Result<Arc<Plan>, StoreError> {
-        let path = self.root.join(task_id).join(TaskFile::Plan.to_string());
+        let path = format!("{task_id}/{}", TaskFile::Plan);
         let mut kept = self.read_plans.lock().whole();
-        self.see(&format!("{task_id}/{}", TaskFile::Plan))?;
-        // Looked at before the read: a write between the two makes the next ask read again.
-        let stamp =
-            FileStamp::of(&path).map_err(|source| StoreError::Io { path, source })?;
-        if let Some((at, plan)) = kept.get(task_id)
-            && *at == stamp
-        {
-            return Ok(Arc::clone(plan));
-        }
-        let plan = Arc::new(Plan::from(self.text(task_id, TaskFile::Plan)?.as_str()));
-        kept.insert(task_id.to_owned(), (stamp, Arc::clone(&plan)));
-        Ok(plan)
+        let kept = kept.entry(task_id.to_owned()).or_default();
+        self.unchanged(kept, &path, || {
+            Ok(Plan::from(self.text_at(&path)?.as_str()))
+        })
+    }
+
+    /// The steps as the store keeps them, read again once their file changed.
+    fn steps(&self, task_id: &str) -> Result<Arc<RowSteps>, StepsError> {
+        let path = format!("{task_id}/{}", TaskFile::Steps);
+        let mut kept = self.read_steps.lock().whole();
+        let kept = kept.entry(task_id.to_owned()).or_default();
+        self.unchanged(kept, &path, || RowSteps::read(self, task_id))
+    }
+
+    /// The orders as the store keeps them, read again once their log changed.
+    fn orders(&self) -> Result<Arc<Orders>, OrderError> {
+        let mut kept = self.read_orders.lock().whole();
+        self.unchanged(&mut kept, &Change::path(), || Orders::read(self))
     }
 
     /// Whether the disk holds a file spelt `path`, each part as its folder lists it and none a link: a disk that
@@ -236,6 +264,14 @@ impl Tasks for Store {
         self.reading().plan(task_id)
     }
 
+    fn steps(&self, task_id: &str) -> Result<Arc<RowSteps>, StepsError> {
+        self.reading().steps(task_id)
+    }
+
+    fn orders(&self) -> Result<Arc<Orders>, OrderError> {
+        self.reading().orders()
+    }
+
     fn listed(&self, path: &str) -> Result<bool, StoreError> {
         self.reading().listed(path)
     }
@@ -244,6 +280,33 @@ impl Tasks for Store {
 impl Tasks for Write<'_> {
     fn place(&self) -> String {
         self.store.place()
+    }
+
+    /// The task as the store's index has it, with the lines that this write adds: nobody else writes while the lock holds,
+    /// so one that this write looked up stands. One whose last line has no end is read whole, and refused.
+    fn load(&self, task_id: &str) -> Result<Task, LoadError> {
+        let id = self.spelt(task_id)?;
+        let kept = match self.index.get() {
+            Some(index) => index.whole(id),
+            None => {
+                let mut index = self.store.index.lock().whole();
+                match index.follows(id) {
+                    true => {
+                        Index::follow_one(&mut index, self.store, id)?;
+                        index.whole(id)
+                    }
+                    // Nobody read it here before, so a look at its log tells nothing of what it has to read.
+                    false => None,
+                }
+            }
+        };
+        let Some(task) = kept else {
+            return self.load_log(id);
+        };
+        let path = format!("{id}/{CURRENT}");
+        let added = self.added(&path).unwrap_or_default();
+        let events = self.events_in(path, added)?;
+        self.grown(Arc::unwrap_or_clone(task), events)
     }
 
     fn read(&self, path: &str) -> Result<Option<Vec<u8>>, StoreError> {
@@ -267,12 +330,27 @@ impl Tasks for Write<'_> {
 
     /// The plan as the store keeps it; read through this write where it changed it.
     fn plan(&self, task_id: &str) -> Result<Arc<Plan>, StoreError> {
-        let path = format!("{task_id}/{}", TaskFile::Plan);
-        match self.changed_paths().any(|changed| changed == path) {
+        match self.changes(&format!("{task_id}/{}", TaskFile::Plan)) {
             true => Ok(Arc::new(Plan::from(
                 self.text(task_id, TaskFile::Plan)?.as_str(),
             ))),
             false => self.store.plan(task_id),
+        }
+    }
+
+    /// The steps as the store keeps them; read through this write where it changed them.
+    fn steps(&self, task_id: &str) -> Result<Arc<RowSteps>, StepsError> {
+        match self.changes(&format!("{task_id}/{}", TaskFile::Steps)) {
+            true => RowSteps::read(self, task_id).map(Arc::new),
+            false => self.store.steps(task_id),
+        }
+    }
+
+    /// The orders as the store keeps them; read through this write where it changed them.
+    fn orders(&self) -> Result<Arc<Orders>, OrderError> {
+        match self.changes(&Change::path()) {
+            true => Orders::read(self).map(Arc::new),
+            false => self.store.orders(),
         }
     }
 
@@ -319,15 +397,56 @@ impl Tasks for Write<'_> {
                 }
             }
         }
+        Task::tell_writers(&mut listing.tasks);
         Ok(listing)
     }
 }
 
 impl ReadStore {
-    /// The index of every task as the store holds it now.
+    /// What `read` makes of the file at `path`: as `kept` holds it, and read again once that file changed. Whoever asks
+    /// holds the lock of `kept` through the read, so two that ask at once read it once.
+    fn unchanged<T, E: From<StoreError>>(
+        &self,
+        kept: &mut Option<Kept<T>>,
+        path: &str,
+        read: impl FnOnce() -> Result<T, E>,
+    ) -> Result<Arc<T>, E> {
+        self.see(path)?;
+        // Looked at before the read: a write between the two makes the next ask read again.
+        let file = self.root.join(path);
+        let stamp = FileStamp::of(&file)
+            .map_err(|source| StoreError::Io { path: file, source })?;
+        if let Some((at, held)) = kept
+            && *at == stamp
+        {
+            return Ok(Arc::clone(held));
+        }
+        let new = Arc::new(read()?);
+        *kept = Some((stamp, Arc::clone(&new)));
+        Ok(new)
+    }
+
+    /// The index of every task as the store holds it now. Where each write goes through this program, the logs are looked at
+    /// again once the lock's number moved; an edit by hand, which moves none, shows within [`LOOK`].
     pub fn index(&self) -> Result<Arc<Index>, StoreError> {
         let mut index = self.index.lock().whole();
-        Index::follow(&mut index, self)?;
+        if !self.applied {
+            Index::follow(&mut index, self)?;
+            return Ok(Arc::clone(&index));
+        }
+        // Read before the logs: a write that lands meanwhile moves it.
+        let turn = Turn::at(&self.root.join(LOCK)).map_err(|e| self.io(LOCK, e))?;
+        let now = self.now();
+        let mut followed = self.followed.lock().whole();
+        let stands = followed.as_ref().is_some_and(|followed| {
+            turn == Some(followed.turn) && now.duration_since(followed.at) < LOOK
+        });
+        if !stands {
+            *followed = None;
+            Index::follow(&mut index, self)?;
+            let whole = turn.filter(|turn| turn.is_whole());
+            *followed = whole.map(|turn| Followed { turn, at: now });
+        }
         Ok(Arc::clone(&index))
     }
 
@@ -336,19 +455,10 @@ impl ReadStore {
         if self.git {
             self.check_out()?;
         }
-        self.see(&format!("{FOLDER}/{CURRENT}"))?;
-        let path = self.root.join(FOLDER).join(CURRENT);
         let mut kept = self.roster.lock().whole();
-        let stamp =
-            FileStamp::of(&path).map_err(|source| StoreError::Io { path, source })?;
-        if let Some((at, roster)) = kept.as_ref()
-            && *at == stamp
-        {
-            return Ok(Arc::clone(roster));
-        }
-        let roster = Arc::new(Roster::of(self)?);
-        *kept = Some((stamp, Arc::clone(&roster)));
-        Ok(roster)
+        self.unchanged(&mut kept, &format!("{FOLDER}/{CURRENT}"), || {
+            Roster::of(self)
+        })
     }
 
     /// How each task's log stands, by the task's id.
@@ -395,12 +505,12 @@ impl ReadStore {
     }
 
     /// The task `task_id` as the index keeps it, and what of its log is closed: a last line without its end counts once it
-    /// reads as an event, since a write still under way leaves half of one. The closed parts are not read again where
-    /// `before`, the task as the index had it, holds their events.
+    /// reads as an event, since a write still under way leaves half of one. `before`, the task as the index had it, takes the
+    /// new lines alone where the log begins as it was read; where it does not, the closed parts are not read again.
     pub(crate) fn kept(
         &self,
         task_id: &str,
-        before: Option<(&Task, &Closed)>,
+        before: Option<(Arc<Task>, Closed)>,
     ) -> Result<(Task, Closed), LoadError> {
         let path = format!("{task_id}/{CURRENT}");
         let own = |mut data: Vec<u8>| {
@@ -413,14 +523,22 @@ impl ReadStore {
             }
             self.events_in(path.clone(), &data)
         };
-        if let Some((task, closed)) =
-            before.filter(|(_, closed)| !closed.parts.is_empty())
-        {
+        if let Some((task, closed)) = before {
             let data = self.disk(&path)?.ok_or_else(|| self.no_task(task_id))?;
             if self.parts(task_id)? == closed.parts {
-                let mut events = task.events[..closed.events].to_vec();
-                events.extend(own(data)?);
-                return Ok((self.fold(task_id, events)?, closed.clone()));
+                let open = Lines::of(&data);
+                let rest = closed.open.as_ref().and_then(|lines| lines.rest(&data));
+                // A line that is no event is told by its number in the whole log.
+                let next = rest.and_then(|rest| own(rest.to_vec()).ok());
+                let task = match next {
+                    Some(next) => self.grown(Arc::unwrap_or_clone(task), next)?,
+                    None => {
+                        let mut events = task.events[..closed.events].to_vec();
+                        events.extend(own(data)?);
+                        self.fold(task_id, events)?
+                    }
+                };
+                return Ok((task, Closed { open, ..closed }));
             }
         }
         let mut files = self.log(task_id)?;
@@ -432,6 +550,7 @@ impl ReadStore {
         let closed = Closed {
             parts,
             events: events.len(),
+            open: Lines::of(&last.data),
         };
         events.extend(own(last.data)?);
         Ok((self.fold(task_id, events)?, closed))
@@ -573,6 +692,11 @@ impl Store {
 }
 
 impl Write<'_> {
+    /// Whether it changes the file at `path`.
+    fn changes(&self, path: &str) -> bool {
+        self.changed_paths().any(|changed| changed == path)
+    }
+
     /// Opens the task `created` under the next free id: its hand-written files from the build's templates, `$id`,
     /// `$title`, `$goal` and `$repos` filled in, and its creation as the first event.
     pub fn create(
@@ -668,20 +792,18 @@ impl Write<'_> {
             body,
         };
         if let Body::PrHelped(help) = &event.body {
-            let path = format!("{task_id}/{}", Task::thread_path(&help.url));
+            let task = self.store.aside(|| self.shared(&task_id))?;
+            let change = help.url.of(&*task).first().into_owned();
+            let path = format!("{task_id}/{}", Task::thread_path(&change));
             let new = Write::read(self, &path)?.is_none();
-            self.add(&path, &Task::help_entry(event.at, help, new))?;
+            self.add(&path, &Task::help_entry(event.at, (&change, help), new))?;
         }
         if let Some(entry) = Entry::of(&event) {
-            let name = match entry.subject() {
-                Subject::Change(number) => Some(ChangeName::from(*number)),
-                on => on.pull_request().map(NamesChange::name),
+            let before = match before {
+                Some(before) => before,
+                None => self.store.aside(|| self.shared(&task_id))?,
             };
-            let before = match (&name, before) {
-                (Some(_), None) => Some(self.store.aside(|| self.shared(&task_id))?),
-                (_, before) => before,
-            };
-            if let Some((name, before)) = name.zip(before)
+            if let Some(name) = entry.subject().of(&*before).first().change()
                 && before.prs.contains_key(&name)
             {
                 let path = format!("{task_id}/{}", Task::thread_path(&name));
@@ -696,8 +818,10 @@ impl Write<'_> {
         self.add(&format!("{task_id}/{CURRENT}"), &format!("{line}\n"))?;
         let task = self.store.aside(|| self.load(&task_id))?;
         if !self.store.publishes() {
-            let status =
-                task.status(writer.routing, &mut Judged::of(&event.body, writer.carry));
+            let status = task.status(
+                writer.routing,
+                &mut Judged::of(&task, &event.body, writer.carry),
+            );
             self.status.insert(task_id.clone(), status.into_bytes());
         }
         self.kinds.push(format!("{task_id}: {}", event.body.kind()));

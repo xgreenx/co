@@ -1,6 +1,5 @@
 //! `msg`: the company's messages, and the ringer that wakes their readers.
 
-pub(crate) mod asking;
 mod asks;
 mod changed;
 mod filtered;
@@ -69,12 +68,22 @@ use co_core::{
     },
 };
 use co_github::GitHub;
-use co_messages::queue::QueueCheck;
+use co_messages::{
+    envelope::MessageId,
+    msg::acted::AskedAct,
+    queue::QueueCheck,
+};
+use co_review::{
+    asked_row::AskedRow,
+    merge::MergeWay,
+};
 use co_roles::knowledge::Checkout;
 use co_store::{
+    order::Subtask,
     roster::{
         Roster,
         Session,
+        StartedPrograms,
     },
     store::Store,
 };
@@ -99,6 +108,10 @@ use crate::{
     Checked,
     Command,
     Context,
+    cmd::hook::{
+        lines::Lines,
+        post::Conversation,
+    },
 };
 pub(crate) use filtered::Reads;
 use outbox::Outbox;
@@ -125,7 +138,7 @@ pub enum MsgArgs {
 pub enum MsgCommand {
     /// The caller's own mail, asked of the store's daemon.
     #[command(flatten)]
-    Mail(Msg),
+    Mail(Box<Msg>),
     /// Ring and wake members for the co daemon's messages until stopped; launchd runs it, as no member's session.
     Ring(ring::Ring),
 }
@@ -160,24 +173,37 @@ impl Command for MsgArgs {
                     let mut co = company.reviewing()?;
                     Ok(co.empty_places(&github, pr, head)?)
                 };
+                let way = |pr: &PullRequestRef, sha: &Sha| {
+                    let github = company.github()?;
+                    Ok(company.reviewing()?.way(&github, pr, sha)?)
+                };
+                let rows = |said: Option<Subtask>, acts: &[AskedAct], text: &str| {
+                    Ok(company.reviewing()?.asked_row(said, acts, text)?)
+                };
                 let daemon = desk.daemon()?;
                 let from = MergeFolder {
                     folder: Checkout::on_disk("."),
                     company: Checkout::on_disk(company.build().checkout()),
                 };
-                let to = match &msg {
+                let to = match msg.as_ref() {
                     Msg::Send(send) if send.asks_anew() => Some(send.to.clone()),
                     _ => None,
                 };
+                let conversation = Session::from_env(company.env(), None)
+                    .ok()
+                    .and_then(|session| session.claude?.parse().ok());
                 let code = msg.run(&mut Mail {
                     daemon: &daemon,
                     github: &github,
                     merges: &merges,
+                    way: &way,
                     from: &from,
                     places: &places,
+                    rows: &rows,
                     outbox: &|| company.outbox(),
                     home: &desk.home,
                     session: &desk.session,
+                    conversation,
                     filtered: company.reads() != Reads::Out,
                     out: &mut *ctx.out,
                 })?;
@@ -244,7 +270,8 @@ impl Desk {
             Some(_) => Session::from_env(env, None)?,
             None => {
                 let user = Company::user_home()?;
-                Session::of_process(&user)?
+                let state = user.state_dir(&StoreId::of(&tasks)?);
+                Session::of_process(&user, Some(StartedPrograms::of(&state)))?
             }
         };
         let session = session.id.parse::<CompanySession>()?;
@@ -342,13 +369,20 @@ pub enum Msg {
 /// Opens GitHub for a command that reads it.
 pub type Opener<'a> = dyn Fn() -> Result<Box<dyn GitHub>, Refusal> + 'a;
 
-/// Reads how each repository merges from approvals.toml, only where a subcommand needs it.
+/// Reads the merge table of approvals.toml, only where a subcommand needs it.
 pub type Merges<'a> = dyn Fn() -> Result<MergeTable, Refusal> + 'a;
+
+/// Reads how a pull request merges at the commit that its merge line names.
+pub type Ways<'a> = dyn Fn(&PullRequestRef, &Sha) -> Result<MergeWay, Refusal> + 'a;
 
 /// Reads the review groups a pull request still needs at a commit, its author's own approve left out; none while no
 /// approve counts there.
 pub type EmptyPlaces<'a> =
     dyn Fn(&PullRequestRef, &Sha) -> Result<Option<Vec<Group>>, Refusal> + 'a;
+
+/// Reads which row of the sender's an ask is about: the one it names, else what the text tells.
+pub type AskedRows<'a> =
+    dyn Fn(Option<Subtask>, &[AskedAct], &str) -> Result<AskedRow, Refusal> + 'a;
 
 /// What a msg command asks and where it prints.
 pub struct Mail<'a> {
@@ -356,22 +390,41 @@ pub struct Mail<'a> {
     pub daemon: &'a dyn Daemon,
     /// Opens GitHub, which a merge line reads for the main commit its head was tested on and the files it changes.
     pub github: &'a Opener<'a>,
-    /// Reads the merge method a merge line quotes and the test runs it should name.
+    /// Reads the test runs a merge line should name.
     pub merges: &'a Merges<'a>,
+    /// Reads how a merge line's pull request merges, which the line quotes.
+    pub way: &'a Ways<'a>,
     /// Reads the settings files a merge line's pull request changes.
     pub from: &'a MergeFolder,
     /// Reads the reviews a merge line's pull request lacks.
     pub places: &'a EmptyPlaces<'a>,
+    /// Reads which row of the sender's an ask is about.
+    pub rows: &'a AskedRows<'a>,
     /// Opens what a member's files go out from.
     pub outbox: &'a dyn Fn() -> Result<Outbox, Refusal>,
     /// The member's home: its co command and its wait's record.
     pub home: &'a Home,
     /// The caller's session.
     pub session: &'a CompanySession,
+    /// The conversation whose call this is; none in a terminal.
+    pub conversation: Option<Conversation>,
     /// Whether a filter may drop some of what is printed before the caller sees it.
     pub filtered: bool,
     /// Standard output, or the buffer of a caller that runs the command in-process.
     pub out: &'a mut dyn Output,
+}
+
+impl Mail<'_> {
+    /// Notes that this call marked `ids` read, so that the hook that hears of its end names those the conversation did not
+    /// see. They are read already: a note that fails is logged.
+    fn note_read(&self, ids: &[MessageId]) {
+        if let Some(conversation) = &self.conversation
+            && !ids.is_empty()
+            && let Err(error) = Lines::of(self.home).note_read(conversation, ids)
+        {
+            tracing::warn!(%error, "co msg: which messages this call read is not noted");
+        }
+    }
 }
 
 impl Msg {

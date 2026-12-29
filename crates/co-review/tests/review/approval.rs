@@ -16,6 +16,7 @@ use co_core::{
     At,
     Conclusion,
     Decision,
+    DecisionId,
     Doer,
     PrLinked,
     PrState,
@@ -23,11 +24,11 @@ use co_core::{
     Refusal,
     Sha,
     Verdict,
-    company::OWNER_LOGIN,
 };
 use co_fixtures::{
     github::{
         FakeGitHub,
+        OWNER_LOGIN,
         Since,
         TRUNK,
         app,
@@ -93,6 +94,7 @@ use crate::{
     },
     merge::{
         AT_ONCE,
+        Joining as _,
         Merges,
         OLD,
         github,
@@ -163,6 +165,8 @@ impl Shop<'_> {
             decision: Some(ReviewDecision::ReviewRequired),
             ..clean.clone()
         };
+        let text = github.issue_texts.remove(URL).ok_or("PR 9's text")?;
+        github.issue_texts.insert(url.clone(), text);
         github.ci.insert(url.clone(), ci);
         github.merge_state.insert(url.clone(), waits);
         github.activities.insert(url.clone(), activity);
@@ -182,7 +186,7 @@ impl Shop<'_> {
             checks: Vec::new(),
             clean,
             pushed: None,
-            approval: done(&OWNER_LOGIN),
+            approval: done(OWNER_LOGIN),
             merge: done("acme[bot]"),
             lands: false,
             keeps: false,
@@ -209,7 +213,7 @@ impl Shop<'_> {
             own: true,
             by_itself: false,
             pushes: vec![
-                push(PushKind::Moved, Login::from(&*OWNER_LOGIN), OLD, HEAD),
+                push(PushKind::Moved, Login::from(OWNER_LOGIN), OLD, HEAD),
                 push(PushKind::BranchCreation, app(), &"0".repeat(40), OLD),
             ],
             required: vec![RequiredRun {
@@ -253,7 +257,6 @@ impl Shop<'_> {
         Ok(MergeRequest {
             pr: self.pr.clone(),
             sha: HEAD.parse()?,
-            joint: false,
             unnamed: None,
             read: Some(Reading::from(LATER.parse::<At>()?)),
             decision: None,
@@ -473,7 +476,7 @@ fn only_a_repository_the_company_names_is_approved_there() -> Outcome {
 fn nothing_is_approved_onto_a_red_main() -> Outcome {
     let mut shop = Shop::open()?;
     shop.mains = MainRow::read(&format!(
-        "[[main]]\nrepo = {SECOND_REPO:?}\nbranch = {TRUNK:?}\nrepair = \"30m\"\nstops_merges = true\n\
+        "[[main]]\nrepo = {SECOND_REPO:?}\nrepair = \"30m\"\nstops_merges = true\n\
          workflows = {{ \"ci.yml\" = \"ci\" }}\n"
     ))?;
     let asked = [SECOND_REPO, "ci.yml", "push", TRUNK].map(str::to_owned);
@@ -510,26 +513,23 @@ fn no_other_member_s_merge_is_approved() -> Outcome {
     Ok(())
 }
 
-/// Break: let `--joint` or `--reverts` through.
+/// Break: let a joint request or `--reverts` through.
 #[test]
 fn a_joint_request_and_a_revert_are_not_approved() -> Outcome {
+    let other = format!("https://github.com/{SECOND_REPO}/pull/3");
+    let mut joint = Shop::open()?;
+    let url = joint.pr.to_string();
+    joint.github.joins(&url, &[&other])?;
+    let why = joint.refused(&joint.desk()?)?;
+    assert!(why.contains("it is a joint request"), "{why}");
+
     let shop = Shop::open()?;
-    let desk = shop.desk()?;
-    let asked = shop.request()?;
-    let joint = MergeRequest {
-        joint: true,
-        ..asked.clone()
-    };
     let reverts = MergeRequest {
-        reverts: Some(format!("https://github.com/{SECOND_REPO}/pull/3").parse()?),
-        ..asked
+        reverts: Some(other.parse()?),
+        ..shop.request()?
     };
-    for request in [joint, reverts] {
-        assert!(
-            shop.merged(&desk, "manager", &request)?.is_err(),
-            "{request:?}"
-        );
-    }
+    let refused = shop.merged(&shop.desk()?, "manager", &reverts)?;
+    assert!(refused.is_err(), "{refused:?}");
     assert_eq!(*shop.approvals.borrow(), []);
     Ok(())
 }
@@ -541,7 +541,7 @@ fn every_reviewer_has_approved_this_very_commit() -> Outcome {
         let shop = Shop::open()?;
         let desk = shop.desk()?;
         let last = Verdict {
-            subject: subject(&shop.pr.to_string()),
+            subject: subject(&shop.pr.to_string()).into(),
             sha: Some(commit_id(sha)),
             ..verdict_of("team-lead", decision)
         };
@@ -580,6 +580,29 @@ fn any_other_stop_refuses_first() -> Outcome {
     Ok(())
 }
 
+impl Shop<'_> {
+    /// One whose request changes a path of the owner's, and its desk.
+    fn of_the_owner() -> Outcome<(Self, Desk)> {
+        let mut shop = Shop::open()?;
+        shop.github
+            .files
+            .insert(shop.pr.to_string(), vec!["alerts/a.yaml".to_owned()]);
+        let desk = shop.desk()?;
+        Ok((shop, desk))
+    }
+}
+
+impl Desk {
+    /// The owner's decision for its task, which `settles` says.
+    pub(crate) fn decides(&self, settles: &str) -> Outcome<DecisionId> {
+        let level = Level::Task {
+            task: self.id().clone(),
+            rows: Vec::new(),
+        };
+        self.decision_on("2026-12-17", level, Ends::Task, settles)
+    }
+}
+
 /// Breaks: take a path of the owner's without a decision, or a decision that doesn't link the request.
 #[test]
 fn a_path_of_the_owner_s_needs_a_decision_that_links_it() -> Outcome {
@@ -588,23 +611,13 @@ fn a_path_of_the_owner_s_needs_a_decision_that_links_it() -> Outcome {
         (Some("who merges"), false),
         (Some("may merge"), true),
     ] {
-        let mut shop = Shop::open()?;
+        let (shop, desk) = Shop::of_the_owner()?;
         let url = shop.pr.to_string();
-        shop.github
-            .files
-            .insert(url.clone(), vec!["alerts/a.yaml".to_owned()]);
-        let desk = shop.desk()?;
-        let level = Level::Task {
-            task: desk.id().clone(),
-            rows: Vec::new(),
-        };
         let settles = settles.map(|settles| match approved {
             true => format!("{url} {settles}"),
             false => settles.to_owned(),
         });
-        let decision = settles
-            .map(|settles| desk.decision_on("2026-12-17", level, Ends::Task, &settles))
-            .transpose()?;
+        let decision = settles.map(|settles| desk.decides(&settles)).transpose()?;
         let request = MergeRequest {
             read: Some(Reading {
                 at: LATER.parse()?,
@@ -620,10 +633,44 @@ fn a_path_of_the_owner_s_needs_a_decision_that_links_it() -> Outcome {
     Ok(())
 }
 
+/// A decision that does not link the request counts once an architect and a security auditor said that it covers the change
+/// and its merger read it. Breaks: approve before it is read; refuse it once it was; or print less than the whole command.
+#[test]
+fn a_decision_that_does_not_link_it_counts_once_it_is_read() -> Outcome {
+    let (shop, desk) = Shop::of_the_owner()?;
+    let url = shop.pr.to_string();
+    let yes = desk.decides("alerts may change")?;
+    for role in ["architect", "security-auditor"] {
+        let covers = Verdict {
+            subject: subject(&url).into(),
+            checks: vec![format!("covers:{yes}")],
+            ..verdict_of(role, Decision::Approve)
+        };
+        desk.write_as(role, covers)?;
+    }
+    let mut request = MergeRequest {
+        decision: Some(yes),
+        ..shop.request()?
+    };
+    let why = shop
+        .merged(&desk, "manager", &request)?
+        .err()
+        .ok_or("merged")?;
+    assert_eq!(*shop.approvals.borrow(), [], "{why}");
+    assert!(why.contains("It settles: alerts may change"), "{why}");
+    let command = format!("`co pr merge {url} --at {HEAD} --decision {yes} --read ");
+    let (_, read) = why.split_once(&command).ok_or(why.clone())?;
+    let read = read.trim_end().strip_suffix('`').ok_or("the end")?;
+    request.read = Some(read.parse()?);
+    assert_eq!(shop.merged(&desk, "manager", &request)?, Ok(true));
+    assert_eq!(shop.approvals.borrow().len(), 1);
+    Ok(())
+}
+
 /// Break: approve what somebody outside opened.
 #[test]
 fn a_request_the_app_did_not_open_is_not_approved() -> Outcome {
-    for opener in [Login::from("bo"), Login::from(&*OWNER_LOGIN)] {
+    for opener in [Login::from("bo"), Login::from(OWNER_LOGIN)] {
         let mut shop = Shop::open()?;
         shop.github
             .ci

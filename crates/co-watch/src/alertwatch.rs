@@ -56,7 +56,10 @@ use crate::{
         Tell,
     },
     quote::Quote,
-    tried::Tried,
+    tried::{
+        Tried,
+        TryKey,
+    },
 };
 use co_messages::messages::record::Wake;
 
@@ -65,10 +68,6 @@ const FILE: &str = "alerts.toml";
 /// How often the alerts are read: nothing announces a firing alert to this Mac, so a timer reads it, seldom enough to
 /// cost each cluster's API server nothing.
 pub const ALERT_WATCH: Duration = Duration::from_secs(300);
-/// The API server's path to a monitoring Service's proxy.
-const PROXY: &str = "/api/v1/namespaces/monitoring/services";
-const ALERTMANAGER: &str = "kube-prometheus-stack-alertmanager:9093";
-const PROMETHEUS: &str = "kube-prometheus-stack-prometheus:9090";
 /// Labels every alert of a cluster carries alike, left out of the told text.
 const SHARED_LABELS: [&str; 4] = ["alertname", "cluster", "env", "prometheus"];
 /// The series counts the runs started in the 6 h before each scrape: four reads 6 h apart cover the day.
@@ -132,17 +131,102 @@ pub enum AlertsError {
     Deployment(String),
 }
 
-/// A cluster by its kubectl context, and the deployment it runs, as messages name it.
+/// A name that is none of Kubernetes', and would be read as another part of the API server's path.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum KubeNameError {
+    /// A namespace that is no label.
+    #[error("the namespace '{0}' is not lowercase letters, digits and inner dashes")]
+    Namespace(String),
+    /// A Service that is no label with a port.
+    #[error("the Service '{0}' is not its name and port, such as alertmanager:9093")]
+    Service(String),
+}
+
+/// Whether `text` is a label of Kubernetes: up to 63 lowercase letters, digits and inner dashes.
+fn is_label(text: &str) -> bool {
+    (1..=63).contains(&text.len())
+        && !text.starts_with('-')
+        && !text.ends_with('-')
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+/// A namespace of a cluster.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
+pub struct Namespace(String);
+
+impl TryFrom<String> for Namespace {
+    type Error = KubeNameError;
+
+    fn try_from(name: String) -> Result<Namespace, KubeNameError> {
+        match is_label(&name) {
+            true => Ok(Namespace(name)),
+            false => Err(KubeNameError::Namespace(name)),
+        }
+    }
+}
+
+/// A Service of a cluster and its port, as `alertmanager:9093`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
+pub struct Service(String);
+
+impl TryFrom<String> for Service {
+    type Error = KubeNameError;
+
+    fn try_from(text: String) -> Result<Service, KubeNameError> {
+        match text.split_once(':') {
+            Some((name, port)) if is_label(name) && is_label(port) => Ok(Service(text)),
+            _ => Err(KubeNameError::Service(text)),
+        }
+    }
+}
+
+/// A cluster by its kubectl context, and the deployment it runs, as messages name it. Its monitoring is found by the
+/// names that the kube-prometheus-stack chart gives, but where the file says others.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Cluster {
     /// The kubectl context.
     pub context: String,
     /// The deployment, as messages name it.
     pub deployment: String,
+    /// The namespace of its monitoring.
+    #[serde(default = "Cluster::namespace")]
+    pub namespace: Namespace,
+    /// Its Alertmanager.
+    #[serde(default = "Cluster::alertmanager")]
+    pub alertmanager: Service,
+    /// Its Prometheus.
+    #[serde(default = "Cluster::prometheus")]
+    pub prometheus: Service,
+}
+
+impl Cluster {
+    fn namespace() -> Namespace {
+        Namespace("monitoring".to_owned())
+    }
+
+    fn alertmanager() -> Service {
+        Service("kube-prometheus-stack-alertmanager:9093".to_owned())
+    }
+
+    fn prometheus() -> Service {
+        Service("kube-prometheus-stack-prometheus:9090".to_owned())
+    }
+
+    /// The API server's path to `route` of `service`, one of its monitoring.
+    fn path(&self, service: &Service, route: &str) -> String {
+        let (Namespace(namespace), Service(service)) = (&self.namespace, service);
+        format!("/api/v1/namespaces/{namespace}/services/{service}/proxy/{route}")
+    }
 }
 
 /// `build/alerts.toml` as written.
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct AlertsFile {
     cluster: Vec<Cluster>,
     names: Vec<String>,
@@ -152,7 +236,7 @@ struct AlertsFile {
 }
 
 /// The alerts read from each cluster, the address told of them, and when the daily line goes to the managers.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AlertSource {
     clusters: Vec<Cluster>,
     names: Vec<String>,
@@ -226,6 +310,7 @@ impl AlertSource {
         for cluster in &self.clusters {
             let read = self.firing(kube, cluster);
             tried.push(Tried {
+                key: TryKey::of("alerts", &cluster.deployment),
                 what: format!("the alerts of {}", cluster.deployment),
                 to: self.to.clone(),
                 failed: read.as_ref().err().map(ToString::to_string),
@@ -309,8 +394,8 @@ impl AlertSource {
         format!("{DAILY_ALERT}, {} UTC:\n{}", Minute(now), lines.join("\n"))
     }
 
-    /// The path that lists the named alerts firing, unsilenced and uninhibited.
-    fn alerts_path(&self) -> String {
+    /// The path that lists the named alerts firing in `cluster`, unsilenced and uninhibited.
+    fn alerts_path(&self, cluster: &Cluster) -> String {
         let filter = format!("alertname=~\"^({})$\"", self.names.join("|"));
         let query = Form(&[
             ("active", "true"),
@@ -318,7 +403,7 @@ impl AlertSource {
             ("inhibited", "false"),
             ("filter", &filter),
         ]);
-        format!("{PROXY}/{ALERTMANAGER}/proxy/api/v2/alerts?{query}")
+        cluster.path(&cluster.alertmanager, &format!("api/v2/alerts?{query}"))
     }
 
     /// The alerts firing in `cluster`, in Alertmanager's order, one per fingerprint: an alert listed twice keeps its
@@ -328,7 +413,7 @@ impl AlertSource {
         kube: &impl Kube,
         cluster: &Cluster,
     ) -> Result<Vec<Firing>, ClusterError> {
-        let answer = kube.get(&cluster.context, &self.alerts_path())?;
+        let answer = kube.get(&cluster.context, &self.alerts_path(cluster))?;
         let raw: Vec<RawAlert> = serde_json::from_str(&answer).map_err(|_| {
             ClusterError::new(format!(
                 "{}: Alertmanager's answer is not the alert list expected",
@@ -590,10 +675,8 @@ impl Runs {
         at: Timestamp,
     ) -> Result<Runs, ClusterError> {
         let second = at.as_second().to_string();
-        let path = format!(
-            "{PROXY}/{PROMETHEUS}/proxy/api/v1/query?{}",
-            Form(&[("query", query), ("time", &second)])
-        );
+        let query = Form(&[("query", query), ("time", &second)]);
+        let path = cluster.path(&cluster.prometheus, &format!("api/v1/query?{query}"));
         let answer = kube.get(&cluster.context, &path)?;
         let shape = || {
             ClusterError::new(format!(

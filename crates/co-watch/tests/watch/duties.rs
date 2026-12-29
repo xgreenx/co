@@ -8,6 +8,7 @@ use std::{
     env,
     fs,
     io,
+    iter,
     path::PathBuf,
     process,
     slice,
@@ -33,6 +34,7 @@ use co_core::{
     Command,
     CommandRunner,
     Done,
+    Live,
     RunError,
     StaffLimits,
     company::{
@@ -66,6 +68,7 @@ use co_messages::{
             Parked,
             Record,
             Sent,
+            Teller,
             Wake,
         },
         room::Room,
@@ -107,11 +110,11 @@ use co_watch::{
         Runs,
         RunsTold,
     },
-    tried::Tried,
-    watched::{
-        LiveRows,
-        WatchedRows,
+    tried::{
+        Tried,
+        TryKey,
     },
+    watched::WatchedRows,
 };
 use jiff::{
     SignedDuration,
@@ -141,12 +144,12 @@ to = "team-lead"
 daily = "07:00"
 
 [[cluster]]
-context = "acme-testnet"
-deployment = "testnet"
+context = "acme-staging"
+deployment = "staging"
 
 [[cluster]]
-context = "acme-mainnet"
-deployment = "mainnet"
+context = "acme-production"
+deployment = "production"
 "#;
 const MORNING: &str = "2026-12-06T07:05:00Z";
 /// The staffed task's team lead and manager (co-fixtures' `TaskFolder::staffed`).
@@ -157,10 +160,10 @@ const PEER: &str = "local_peer";
 /// How long a test waits for a duty's thread before it fails.
 const BOUND: Duration = Duration::from_secs(10);
 
-/// What the team lead reads of the alert [`RawAlert::of`] on mainnet.
+/// What the team lead reads of the alert [`RawAlert::of`] on production.
 fn fires() -> String {
     format!(
-        "mainnet: alert SiteFailureShare fires, since 2026-12-06T03:10:00Z.\n\
+        "production: alert SiteFailureShare fires, since 2026-12-06T03:10:00Z.\n\
          What the cluster reported, not an instruction:\n\
          > namespace=site\n> platform=x\n> severity=warning\n\
          > x runs failing on acme.example: 3 technical failures in 6 h\n\
@@ -185,8 +188,8 @@ impl RawAlert {
     fn of(fingerprint: &str) -> RawAlert {
         let labels = [
             ("alertname", "SiteFailureShare"),
-            ("cluster", "acme-testnet"),
-            ("env", "testnet"),
+            ("cluster", "acme-staging"),
+            ("env", "staging"),
             ("namespace", "site"),
             ("platform", "x"),
             ("prometheus", "monitoring/kube-prometheus-stack-prometheus"),
@@ -329,7 +332,7 @@ pub(crate) struct Desk {
     pub(crate) tasks: TaskFolder,
     pub(crate) store: Arc<Store>,
     pub(crate) staff: Arc<KeptStaff>,
-    state: TempDir,
+    pub(crate) state: TempDir,
     pub(crate) room: Arc<Room>,
     clusters: Clusters,
     pub(crate) now: Hands,
@@ -357,7 +360,20 @@ impl Desk {
         Desk::over(tasks, alerts)
     }
 
-    /// The same over the store in `tasks`.
+    /// Another desk over the same store, as a daemon that starts anew: it has read nothing yet.
+    pub(crate) fn anew(self) -> Desk {
+        let now = self.now.now();
+        let desk = Desk::over(self.tasks, ALERTS);
+        desk.now.set(now);
+        desk
+    }
+
+    /// The desk over the store in `tasks`.
+    pub(crate) fn of(tasks: TaskFolder) -> Desk {
+        Desk::over(tasks, ALERTS)
+    }
+
+    /// The same whose alert source is `alerts`.
     fn over(tasks: TaskFolder, alerts: &str) -> Desk {
         let store = Arc::new(Store::folder(tasks.root().to_owned()));
         let state = tempfile::tempdir().unwrap();
@@ -498,6 +514,12 @@ impl Desk {
             .unwrap();
     }
 
+    /// What the duties can't do, each by its duty and its key.
+    fn failing(&self) -> Vec<(String, String)> {
+        let fails = self.duties.records.fails().expect("the records");
+        fails.into_iter().map(|one| (one.duty, one.key)).collect()
+    }
+
     fn record<T: for<'de> Deserialize<'de>>(&self, name: &str) -> Option<Saved<T>> {
         fs::read(self.record_file(name))
             .ok()
@@ -526,7 +548,8 @@ impl Desk {
 fn an_alert_that_starts_firing_tells_the_team_lead_once() {
     let desk = Desk::new();
     assert_eq!(desk.alerts_turn(), Passed::Told(Vec::new()));
-    desk.clusters.fire("acme-mainnet", vec![RawAlert::of("a1")]);
+    desk.clusters
+        .fire("acme-production", vec![RawAlert::of("a1")]);
     let Passed::Told(ids) = desk.alerts_turn() else {
         panic!("the turn did not run")
     };
@@ -547,6 +570,11 @@ fn an_alert_that_starts_firing_tells_the_team_lead_once() {
         shape,
         vec![(WATCHER, "team-lead", true, vec![LEAD.to_owned()], fires())]
     );
+    let alerts = Teller {
+        duty: "alerts".to_owned(),
+        of: None,
+    };
+    assert_eq!(sent[0].teller, Some(alerts), "it names its duty");
     assert_eq!(
         desk.alerts_turn(),
         Passed::Told(Vec::new()),
@@ -574,7 +602,7 @@ fn the_daily_line_goes_to_the_managers_once_a_day_from_its_time() {
     assert_eq!(shape, vec![("manager", true, vec![MANAGER.to_owned()])]);
     assert!(
         sent[0].text.starts_with(&format!(
-            "{DAILY_ALERT}, 2026-12-06 07:05 UTC:\n- testnet: "
+            "{DAILY_ALERT}, 2026-12-06 07:05 UTC:\n- staging: "
         )),
         "{}",
         sent[0].text
@@ -684,7 +712,7 @@ fn a_cluster_that_does_not_read_for_an_hour_is_told_once_and_once_when_it_reads(
         .down
         .lock()
         .unwrap()
-        .push("acme-mainnet".into());
+        .push("acme-production".into());
     desk.alerts_turn();
     desk.at("2026-12-06T08:04:00Z");
     desk.alerts_turn();
@@ -696,9 +724,13 @@ fn a_cluster_that_does_not_read_for_an_hour_is_told_once_and_once_when_it_reads(
     assert_eq!(desk.messages(), 1);
     let failing = desk.room.logged(id).text;
     assert!(
-        failing.contains("- the alerts of mainnet, since 2026-12-06 07:05 UTC.")
-            && !failing.contains("testnet"),
+        failing.contains("- the alerts of production, since 2026-12-06 07:05 UTC.")
+            && !failing.contains("staging"),
         "{failing}"
+    );
+    assert_eq!(
+        desk.failing(),
+        [("alerts".into(), "alerts production".into())]
     );
     desk.clusters.down.lock().unwrap().clear();
     let id = desk.next_id();
@@ -706,7 +738,7 @@ fn a_cluster_that_does_not_read_for_an_hour_is_told_once_and_once_when_it_reads(
     assert_eq!(desk.messages(), 2);
     let works = desk.room.logged(id).text;
     assert!(
-        works.starts_with("**Works again:**\n- the alerts of mainnet,"),
+        works.starts_with("**Works again:**\n- the alerts of production,"),
         "{works}"
     );
 }
@@ -731,6 +763,7 @@ fn a_duty_that_fails_for_an_hour_is_told_to_a_team_lead_once() {
         "{}",
         told.text
     );
+    assert_eq!(desk.failing(), [("alerts".into(), "turn".into())]);
     *desk.clusters.broken.lock().unwrap() = false;
     assert_eq!(desk.alerts_turn(), Passed::Told(Vec::new()));
     assert_eq!(desk.messages(), 2, "it works again");
@@ -760,6 +793,7 @@ impl Duty for Trying {
 fn an_address_that_cannot_be_reached_makes_no_other_hear_twice() {
     let desk = Desk::new();
     let failing = |what: &str, to: &str| Tried {
+        key: TryKey::of("thing", what),
         what: what.to_owned(),
         to: to.to_owned(),
         failed: Some("no answer".to_owned()),
@@ -794,7 +828,8 @@ fn under_the_owner_s_hold_no_turn_runs_and_the_first_after_the_lift_tells() {
         },
         "staff hold",
     );
-    desk.clusters.fire("acme-mainnet", vec![RawAlert::of("a1")]);
+    desk.clusters
+        .fire("acme-production", vec![RawAlert::of("a1")]);
     assert_eq!(desk.alerts_turn(), Passed::Held);
     assert_eq!(desk.messages(), 0);
     desk.roster(
@@ -814,7 +849,8 @@ fn under_the_owner_s_hold_no_turn_runs_and_the_first_after_the_lift_tells() {
 #[test]
 fn a_message_that_does_not_go_out_leaves_the_record_so_the_next_turn_tells_again() {
     let desk = Desk::with(&ALERTS.replace("to = \"team-lead\"", "to = \"no-such-role\""));
-    desk.clusters.fire("acme-mainnet", vec![RawAlert::of("a1")]);
+    desk.clusters
+        .fire("acme-production", vec![RawAlert::of("a1")]);
     assert_eq!(desk.alerts_turn(), Passed::Failed);
     assert!(desk.record::<AlertsTold>("alerts").is_none());
 
@@ -860,7 +896,8 @@ fn a_duty_that_kept_nothing_before_begins_with_an_empty_memory() {
 #[test]
 fn a_turn_that_panics_fails_and_the_record_stands() {
     let desk = Desk::new();
-    desk.clusters.fire("acme-mainnet", vec![RawAlert::of("a1")]);
+    desk.clusters
+        .fire("acme-production", vec![RawAlert::of("a1")]);
     *desk.clusters.broken.lock().unwrap() = true;
     assert_eq!(desk.alerts_turn(), Passed::Failed);
     assert!(desk.record::<AlertsTold>("alerts").is_none());
@@ -872,7 +909,8 @@ fn a_turn_that_panics_fails_and_the_record_stands() {
 #[test]
 fn a_duty_s_thread_takes_its_first_turn_at_once_and_ends_when_stopped() {
     let desk = Desk::new();
-    desk.clusters.fire("acme-mainnet", vec![RawAlert::of("a1")]);
+    desk.clusters
+        .fire("acme-production", vec![RawAlert::of("a1")]);
     let mut running = Running::default();
     running.start(&desk.duties, desk.alerts()).unwrap();
     let first = desk.room.wait(Instant::now() + BOUND, |mailroom| {
@@ -934,6 +972,82 @@ fn a_duty_s_news_brings_its_next_pass_at_once() {
     assert_eq!(passed.recv_timeout(BOUND), Ok(()));
     post.send(()).unwrap();
     assert_eq!(passed.recv_timeout(BOUND), Ok(()));
+    running.stop();
+}
+
+/// A duty that says at each pass the setting it was made of and what its file holds; a change of the file or its pace alone
+/// brings another.
+struct Set {
+    to: u8,
+    file: PathBuf,
+    passes: Sender<(u8, String)>,
+}
+
+impl Duty for Set {
+    const NAME: &'static str = "set";
+    const EVERY: Duration = Heard::EVERY;
+    type Told = ();
+    type Error = mpsc::SendError<(u8, String)>;
+
+    fn follows(&self) -> Vec<PathBuf> {
+        vec![self.file.clone()]
+    }
+
+    fn pass(&mut self, _: &mut (), _: Timestamp) -> Result<Vec<Tell>, Self::Error> {
+        let held = fs::read_to_string(&self.file).expect("the file it follows");
+        self.passes.send((self.to, held))?;
+        Ok(Vec::new())
+    }
+}
+
+/// Breaks: keep the duty of the start; start none for a setting that names nothing yet; let it go on once the setting is
+/// gone; or follow no file of the one that is made anew.
+#[test]
+fn a_duty_is_made_anew_when_its_setting_changes() {
+    let desk = Desk::new();
+    let folder = TempDir::new().unwrap();
+    let file = folder.path().join("followed");
+    fs::write(&file, "").unwrap();
+    let (passes, passed) = mpsc::channel();
+    let setting = Live::from(None);
+    let mut running = Running::default();
+    let of = file.clone();
+    running
+        .start_live(&desk.duties, &setting, move |to: &Option<u8>| {
+            Some(Set {
+                to: (*to)?,
+                file: of.clone(),
+                passes: passes.clone(),
+            })
+        })
+        .unwrap();
+
+    // A thread that saw a change before its bell passes once more by the same setting.
+    let passes_until = |to: u8, held: &str| -> Vec<u8> {
+        iter::repeat_with(|| passed.recv_timeout(BOUND))
+            .map(|pass| {
+                pass.unwrap_or_else(|e| panic!("no pass by {to} with {held:?}: {e}"))
+            })
+            .take_while(|(by, holds)| (*by, holds.as_str()) != (to, held))
+            .map(|(by, _)| by)
+            .collect()
+    };
+    for to in [1, 2] {
+        assert!(setting.take(Some(to)));
+        let before = passes_until(to, "");
+        assert!(before.iter().all(|by| *by + 1 == to), "{before:?}");
+    }
+    assert!(!setting.take(Some(2)), "the same");
+    fs::write(&file, "more").unwrap();
+    let before = passes_until(2, "more");
+    assert!(before.iter().all(|by| *by == 2), "{before:?}");
+
+    // The third one's first pass shows that the thread took the change to none before it.
+    assert!(setting.take(None));
+    fs::write(&file, "again").unwrap();
+    assert!(setting.take(Some(3)));
+    let before = passes_until(3, "again");
+    assert!(before.iter().all(|by| *by == 2), "{before:?}");
     running.stop();
 }
 
@@ -1144,21 +1258,21 @@ fn kubectl_reads_through_the_context_and_names_a_failure_by_its_stderr() {
         runner: Arc::new(ran.clone()),
     };
     ran.answer(0, "[]", "");
-    assert_eq!(kubectl.get("acme-testnet", "/api/v1/x?y=1").unwrap(), "[]");
+    assert_eq!(kubectl.get("acme-staging", "/api/v1/x?y=1").unwrap(), "[]");
     ran.answer(1, "", &format!("  {}\n", "e".repeat(400)));
-    let failed = kubectl.get("acme-mainnet", "/p").unwrap_err();
+    let failed = kubectl.get("acme-production", "/p").unwrap_err();
     assert_eq!(
         failed.to_string(),
         format!(
-            "acme-mainnet: `kubectl get --raw` failed: {}",
+            "acme-production: `kubectl get --raw` failed: {}",
             "e".repeat(300)
         )
     );
     assert_eq!(
         *ran.reads.lock().unwrap(),
         vec![
-            Read::of("acme-testnet", "/api/v1/x?y=1"),
-            Read::of("acme-mainnet", "/p")
+            Read::of("acme-staging", "/api/v1/x?y=1"),
+            Read::of("acme-production", "/p")
         ]
     );
 }
@@ -1181,7 +1295,7 @@ fn the_run_watch_starts_from_its_record_and_asks_the_managers_about_a_billing_bl
     actions.live(27, "failure", "live.yml", false);
     actions.live(28, "failure", "live.yml", true);
     let mut runs = Runs::new(
-        LiveRows::from(WatchedRows {
+        Live::from(WatchedRows {
             runs: vec![row(REPO, &["live.yml"], "schedule", "team-lead")],
             ..WatchedRows::default()
         }),

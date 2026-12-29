@@ -58,13 +58,19 @@ use co_core::{
     TEAM_LEAD,
     UNSTARTED,
     WATCHER,
-    company::Settings,
+    company::{
+        MAIN,
+        ORIGIN_MAIN,
+        Settings,
+    },
     daemon::StoreId,
 };
 use co_messages::messages::record::{
+    Matter,
     MessageId,
     Record,
     Sent,
+    Teller,
 };
 use co_store::{
     log::LogRow as _,
@@ -76,16 +82,14 @@ use co_store::{
     store::ReadStore,
 };
 use co_watch::{
-    diskspace::ABOUT_THE_DISK,
+    diskspace,
     duty::{
         Duty,
         Records,
         Tell,
     },
-    lastmerge::{
-        ASKS_OF_A_ROW,
-        LOOK_IS_YOURS,
-    },
+    lastmerge,
+    resolved,
     state::StateError,
 };
 use jiff::{
@@ -105,10 +109,10 @@ use super::{
 };
 use crate::{
     cmd::{
-        daemon::untaken::NOBODY_TOOK,
-        offer::FREE,
+        daemon::untaken::LeftFree,
         settings::Setting,
     },
+    happened::Happened,
     unwound::Unwound,
 };
 
@@ -172,8 +176,11 @@ pub const PACE: Pace = Pace {
 const MOST: usize = 10;
 /// How often one thing may be told.
 const TWICE: usize = 2;
-/// How the messages begin that tell of this machine, or of what no member can do in a copy.
-const NOT_OF_THE_VERSION: [&str; 2] = [ABOUT_THE_DISK, NOBODY_TOOK];
+/// The duties that tell members of single rows. A first pass asks the builders of merged rows whether more is to come,
+/// and each free row goes from one member to the next: both grow with the plans.
+const OF_ROWS: [&str; 3] = [lastmerge::NAME, resolved::NAME, LeftFree::NAME];
+/// The duties that tell of this machine, or of what no member can do in a copy.
+const NOT_OF_THE_VERSION: [&str; 2] = [diskspace::NAME, LeftFree::NAME];
 /// The most a daemon at rest may take of one core, in percent.
 const AT_REST: u32 = 5;
 
@@ -188,11 +195,8 @@ pub enum Fault {
     Untold,
     /// That ask was told of this often.
     ToldAgain(usize),
-    /// This many rows were asked more than twice whether they are done.
-    AskedAgain(usize),
-    /// This many rows were offered to one member more than twice.
-    OfferedAgain(usize),
-    /// This often somebody was told more than twice of the machine's disk, or of free rows that nobody took.
+    /// This often one duty told one address more than twice of one row, of the machine's disk, or of free rows that nobody
+    /// took.
     Repeated(usize),
     /// The daemon at rest took this much of a core, in percent.
     Restless(u32),
@@ -215,17 +219,9 @@ impl fmt::Display for Fault {
             Fault::ToldAgain(times) => {
                 write!(f, "an ask that nobody began was told of {times} times")
             }
-            Fault::AskedAgain(rows) => write!(
-                f,
-                "the owners of {rows} rows were asked more than twice whether they are done"
-            ),
-            Fault::OfferedAgain(offers) => write!(
-                f,
-                "{offers} rows were offered to one member more than twice"
-            ),
             Fault::Repeated(times) => write!(
                 f,
-                "{times} times somebody was told more than twice of the disk, or of free rows that nobody took"
+                "{times} times somebody was told more than twice of one row, of the disk, or of free rows that nobody took"
             ),
             Fault::Restless(percent) => write!(
                 f,
@@ -555,11 +551,8 @@ impl Copy {
         let checkout = self.checkout();
         self.lay_files(program, tables)
             .map_err(|e| Refusal::new(format!("{}: {e}", checkout.display())))?;
-        self.commits(&checkout, "main", BUILT)?;
-        self.git(
-            &checkout,
-            &["update-ref", "refs/remotes/origin/main", "HEAD"],
-        )
+        self.commits(&checkout, &MAIN, BUILT)?;
+        self.git(&checkout, &["update-ref", &ORIGIN_MAIN, "HEAD"])
     }
 
     fn lay_files(&self, program: &Path, tables: &Path) -> io::Result<()> {
@@ -672,33 +665,42 @@ impl Copy {
     }
 
     /// Lets the daemon of the laid program take the first turn of each duty, for `time` from when it serves: the records that
-    /// did not read, each by the line of its log that says so. Some come before it serves.
+    /// did not read, each by a line for people. What the daemon wrote down decides, and its log where it is of a version that
+    /// writes nothing down. Some come before it serves.
     fn turns(&self, time: Duration) -> Result<BTreeSet<String>, Refusal> {
+        let from = Timestamp::now();
         let mut daemon = self.daemon()?;
         let before = daemon.until(&[SERVES])?;
-        let mut unread = daemon.says(time, StateError::unread)?;
-        unread.extend(before.into_iter().filter(|line| StateError::unread(line)));
-        Ok(unread)
+        let is_unread = |line: &str| StateError::unread(line).is_some();
+        let mut unread = daemon.says(time, is_unread)?;
+        unread.extend(before.into_iter().filter(|line| is_unread(line)));
+        drop(daemon);
+        let state = self.state();
+        let told = Happened::of_last(&state, from)
+            .map_err(|e| Refusal::new(format!("{}: {e}", state.display())))?;
+        let Some(told) = told else {
+            return Ok(unread);
+        };
+        let told: BTreeSet<_> = told.iter().filter_map(|one| one.what.unread()).collect();
+        // The lines of the log say why.
+        Ok(match told.is_empty() {
+            true => told,
+            false => &told | &unread,
+        })
     }
 
     /// Serves the copy, has a team lead ask a developer, and reads what the watcher said by the end: what was wrong, and
     /// what it said.
     fn faults(&self, pace: Pace) -> Result<(Vec<Fault>, Said), Broken> {
-        let log = self.state().join(MESSAGES).join(LOG);
-        let unread = |e: io::Error| Refusal::new(format!("{}: {e}", log.display()));
-        // A company that sent no message yet has no log; the daemon starts one.
-        let before = fs::metadata(&log)
-            .if_there()
-            .map_err(unread)?
-            .map_or(0, |log| log.len());
+        let log = Messages::of(&self.state())?;
         let mut daemon = self.daemon()?;
-        let served = self.serves(&mut daemon, pace);
+        let served = self.serves(&mut daemon, &log, pace);
         let (asked, restless) = served.map_err(|why| match daemon.has_ended() {
             true => Broken::Daemon(why),
             false => Broken::Rehearsal(why),
         })?;
         drop(daemon);
-        let said = Said::since(&log, before).map_err(unread)?;
+        let said = Said::of(log.records()?);
         let mut faults = said.faults(asked);
         faults.extend(restless);
         // A company that watches no runs has no such record.
@@ -718,6 +720,7 @@ impl Copy {
     fn asked(
         &self,
         daemon: &mut Running<'_>,
+        log: &Messages,
         again: Duration,
     ) -> Result<MessageId, Refusal> {
         let roster = Roster::of(&ReadStore::folder(self.store()))?;
@@ -732,28 +735,37 @@ impl Copy {
             }
             daemon.runs(again)?;
         }
-        let send = ["msg", "send", &developer.session, "--body-file", "-"];
+        let send = [
+            "msg",
+            "send",
+            &developer.session,
+            "--ask",
+            "--body-file",
+            "-",
+        ];
         let done = self.call(
             &lead.session,
             &send,
             "The rehearsal asks: is anybody there?\n",
         )?;
-        let told = done.told();
-        let id = told.lines().find_map(|line| line.strip_prefix("sent "));
-        id.and_then(|rest| rest.split_whitespace().next()?.parse().ok())
-            .ok_or_else(|| {
-                Refusal::new(format!("the rehearsal's ask was not taken: {told}"))
-            })
+        if !done.succeeded() {
+            let told = done.told();
+            return Err(Refusal::new(format!(
+                "the rehearsal's ask was not taken: {told}"
+            )));
+        }
+        log.last_of(&lead.session)
     }
 
     /// Lets `daemon` serve for its time: the ask that nobody began, and what it took too much of at rest.
     fn serves(
         &self,
         daemon: &mut Running<'_>,
+        log: &Messages,
         pace: Pace,
     ) -> Result<(MessageId, Option<Fault>), Refusal> {
         daemon.until(&[SERVES])?;
-        let asked = self.asked(daemon, pace.again)?;
+        let asked = self.asked(daemon, log, pace.again)?;
         daemon.runs(pace.begins)?;
         let began = Worked::of(daemon)?;
         daemon.runs(pace.rests)?;
@@ -859,22 +871,69 @@ impl Worked {
     }
 }
 
+/// The messages log of a daemon, from where it stood.
+pub(crate) struct Messages {
+    file: PathBuf,
+    from: u64,
+}
+
+impl Messages {
+    /// That of the daemon whose state is `state`, from its end now. A company that sent no message yet has none; the daemon
+    /// starts one.
+    pub(crate) fn of(state: &Path) -> Result<Messages, Refusal> {
+        let file = state.join(MESSAGES).join(LOG);
+        let log = Messages { file, from: 0 };
+        let stands = fs::metadata(&log.file).if_there();
+        let from = stands
+            .map_err(|e| log.unread(e))?
+            .map_or(0, |file| file.len());
+        Ok(Messages { from, ..log })
+    }
+
+    fn unread(&self, error: io::Error) -> Refusal {
+        Refusal::new(format!("{}: {error}", self.file.display()))
+    }
+
+    /// Its lines since.
+    fn lines(&self) -> io::Result<Vec<String>> {
+        let mut file = File::open(&self.file)?;
+        file.seek(SeekFrom::Start(self.from))?;
+        BufReader::new(file).lines().collect()
+    }
+
+    /// Its records since.
+    fn records(&self) -> Result<Vec<Record>, Refusal> {
+        let lines = self.lines().map_err(|e| self.unread(e))?;
+        let records = lines.iter().map(|line| serde_json::from_str(line));
+        let records: Result<_, _> = records.collect();
+        records.map_err(|e| self.unread(e.into()))
+    }
+
+    /// The last message that `sender` sent since. The daemon may be writing its last line.
+    pub(crate) fn last_of(&self, sender: &str) -> Result<MessageId, Refusal> {
+        let lines = self.lines().map_err(|e| self.unread(e))?;
+        let mut records = lines
+            .iter()
+            .rev()
+            .filter_map(|line| serde_json::from_str(line).ok());
+        let sent = records.find_map(|record| match record {
+            Record::Sent(sent) if sent.sender == sender => Some(sent.id),
+            _ => None,
+        });
+        sent.ok_or_else(|| {
+            Refusal::new(format!(
+                "no message of {sender} is in {}",
+                self.file.display()
+            ))
+        })
+    }
+}
+
 /// The messages that the watcher sent.
 #[derive(Debug)]
 pub struct Said(Vec<Sent>);
 
 impl Said {
-    /// Those in the log at `log` after its first `before` bytes.
-    fn since(log: &Path, before: u64) -> io::Result<Said> {
-        let mut file = File::open(log)?;
-        file.seek(SeekFrom::Start(before))?;
-        let mut records = Vec::new();
-        for line in BufReader::new(file).lines() {
-            records.push(serde_json::from_str(&line?)?);
-        }
-        Ok(Said::of(records))
-    }
-
     /// Those among `records`.
     pub fn of(records: impl IntoIterator<Item = Record>) -> Said {
         let sent = records.into_iter().filter_map(|record| match record {
@@ -884,49 +943,39 @@ impl Said {
         Said(sent.collect())
     }
 
-    /// What is wrong with them, where `asked` is the ask that nobody began. A first pass asks the builders of
-    /// merged rows whether more is to come, and each free row goes to members until one takes it, and each last look from one to the next: both
-    /// grow with the plans, so they count apart, a question by its first row. So do [`NOT_OF_THE_VERSION`].
+    /// What is wrong with them, where `asked` is the ask that nobody began. What a duty of [`OF_ROWS`] tells of a row counts
+    /// apart, by the duty, the row and whom it tells, and so does what one of [`NOT_OF_THE_VERSION`] tells of none.
     pub fn faults(&self, asked: MessageId) -> Vec<Fault> {
-        let asked = asked.to_string();
-        let mut rows: BTreeMap<&str, usize> = BTreeMap::new();
-        let mut offers: BTreeMap<(&str, &str), usize> = BTreeMap::new();
-        let mut repeats: BTreeMap<(&str, &str), usize> = BTreeMap::new();
+        let mut repeats: BTreeMap<(&str, Option<&Matter>, &str), usize> = BTreeMap::new();
         let (mut told, mut others) = (0, 0);
         for sent in &self.0 {
-            if sent.names(&asked) {
-                told += 1;
-            } else if let Some((row, _)) = sent
-                .text
-                .strip_prefix(ASKS_OF_A_ROW)
-                .and_then(|rest| rest.split_once(" is merged"))
-            {
-                *rows.entry(row).or_default() += 1;
-            } else if let Some((row, _)) = sent
-                .text
-                .strip_prefix(LOOK_IS_YOURS)
-                .and_then(|rest| rest.split_once(".**"))
-                .or_else(|| sent.text.split_once(FREE))
-            {
-                *offers.entry((row, &sent.address)).or_default() += 1;
-            } else if let Some(kind) = NOT_OF_THE_VERSION
-                .into_iter()
-                .find(|kind| sent.text.starts_with(kind))
-            {
-                *repeats.entry((kind, &sent.address)).or_default() += 1;
+            let Some(Teller { duty, of }) = &sent.teller else {
+                others += 1;
+                continue;
+            };
+            let duty = duty.as_str();
+            let apart = match of {
+                Some(Matter::Message(id)) if *id == asked => {
+                    told += 1;
+                    continue;
+                }
+                Some(Matter::Message(_)) => false,
+                Some(Matter::Row(_)) => OF_ROWS.contains(&duty),
+                None => NOT_OF_THE_VERSION.contains(&duty),
+            };
+            if apart {
+                *repeats
+                    .entry((duty, of.as_ref(), &sent.address))
+                    .or_default() += 1;
             } else {
                 others += 1;
             }
         }
-        let again = rows.values().filter(|times| **times > TWICE).count();
-        let offered = offers.values().filter(|times| **times > TWICE).count();
         let repeated = repeats.values().filter(|times| **times > TWICE).count();
         [
             (others > MOST).then_some(Fault::Flood(others)),
             (told == 0).then_some(Fault::Untold),
             (told > TWICE).then_some(Fault::ToldAgain(told)),
-            (again > 0).then_some(Fault::AskedAgain(again)),
-            (offered > 0).then_some(Fault::OfferedAgain(offered)),
             (repeated > 0).then_some(Fault::Repeated(repeated)),
         ]
         .into_iter()
@@ -942,19 +991,6 @@ impl fmt::Display for Said {
             let first = sent.text.lines().next().unwrap_or_default();
             writeln!(f, "- {} to {}: {first}", sent.at, sent.address)
         })
-    }
-}
-
-/// Whether a message names another.
-trait Names {
-    fn names(&self, id: &str) -> bool;
-}
-
-impl Names for Sent {
-    fn names(&self, id: &str) -> bool {
-        self.text
-            .split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
-            .any(|word| word == id)
     }
 }
 

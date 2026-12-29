@@ -1,5 +1,5 @@
-//! What would keep each pull request from merging by itself, as it was judged last. A member who asks is answered from it,
-//! and a merge never goes by it.
+//! What would keep each pull request from merging by itself, as it was judged last, by the daemon before this one too. A
+//! member who asks is answered from it, and a merge never goes by it.
 
 use std::{
     collections::{
@@ -10,6 +10,7 @@ use std::{
         self,
         AssertUnwindSafe,
     },
+    path::PathBuf,
     sync::{
         Arc,
         Condvar,
@@ -40,9 +41,14 @@ use co_messages::{
         MergeLookRoute,
     },
 };
+use co_store::task::Task;
 use jiff::{
     SignedDuration,
     Timestamp,
+};
+use serde::{
+    Deserialize,
+    Serialize,
 };
 
 use crate::{
@@ -53,6 +59,10 @@ use crate::{
     hook::Kind,
     offers::Subject,
     prs::Hears,
+    state::{
+        StateError,
+        StateFile,
+    },
 };
 
 /// How long a judgement stands without an event: one may have been lost.
@@ -70,6 +80,12 @@ pub trait HearsComplete: Send + Sync {
     fn complete(&self, pr: &PullRequestRef);
 }
 
+/// Hears of a request whose merge the lints let go or keep, other than before.
+pub trait HearsLints: Send + Sync {
+    /// It is so of `pr`.
+    fn linted(&self, pr: &PullRequestRef);
+}
+
 /// A judgement that was made.
 #[derive(Clone)]
 struct Made {
@@ -78,6 +94,14 @@ struct Made {
     begun: Begun,
     /// Whether an event came since.
     moved: bool,
+}
+
+/// The words of a judgement, as they are kept for the next daemon.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Words {
+    text: String,
+    /// When it began.
+    at: At,
 }
 
 /// What the store and the log say of a request.
@@ -114,6 +138,8 @@ struct Looks<J> {
     staff: Arc<KeptStaff>,
     clock: Arc<dyn Clock + Send + Sync>,
     slots: Mutex<BTreeMap<PullRequestRef, Slot>>,
+    /// The words of the last judgement of each open request. Those of the daemon before are old: what came since is not known.
+    words: Mutex<StateFile<BTreeMap<PullRequestRef, Words>>>,
     /// The branches that requests go into, as the events of these named them.
     bases: Mutex<BTreeSet<(Repo, String)>>,
     ended: Condvar,
@@ -127,22 +153,27 @@ struct Begun {
 }
 
 impl<J: LooksAtMerges> MergeLooks<J> {
-    /// None yet, by `judge`.
+    /// Those of the daemon before, kept at `path`, and each new one by `judge`.
     pub fn of(
+        path: PathBuf,
         judge: J,
         room: Arc<Room>,
         staff: Arc<KeptStaff>,
         clock: Arc<dyn Clock + Send + Sync>,
-    ) -> MergeLooks<J> {
-        MergeLooks(Arc::new(Looks {
+    ) -> Result<MergeLooks<J>, StateError> {
+        let words = StateFile::open_or_set_aside(path, |error| {
+            tracing::error!(%error, "mergelooks: the kept judgements are set aside, and each request is judged anew");
+        })?;
+        Ok(MergeLooks(Arc::new(Looks {
             judge,
             room,
             staff,
             clock,
             slots: Mutex::default(),
+            words: Mutex::new(words),
             bases: Mutex::default(),
             ended: Condvar::new(),
-        }))
+        })))
     }
 
     fn slots(&self) -> MutexGuard<'_, BTreeMap<PullRequestRef, Slot>> {
@@ -156,12 +187,19 @@ impl<J: LooksAtMerges> MergeLooks<J> {
             .read(|index, _| index.tasks().any(|task| task.prs.contains_key(pr)))
     }
 
+    /// Whether a task links `pr`, and none knows that it merged or closed.
+    fn is_open(&self, pr: &PullRequestRef) -> Result<bool, Refusal> {
+        self.0.staff.read(|index, _| {
+            index.tasks().any(|task| task.prs.contains_key(pr))
+                && !index.tasks().any(|task| task.settled.contains_key(pr))
+        })
+    }
+
     /// What the store and the log say of `pr` now.
     fn says(&self, pr: &PullRequestRef) -> Result<Says, Refusal> {
         let stop = self.0.staff.read(|index, roster| {
-            roster
-                .hold_of_merge(index.tasks(), pr)
-                .map(ToString::to_string)
+            let stop = roster.hold_of_merge(index.tasks(), pr);
+            stop.map(ToString::to_string)
         })?;
         Ok(Says {
             subject: Subject::on(&self.0.room, &self.0.staff, pr)?,
@@ -195,6 +233,7 @@ impl<J: LooksAtMerges> MergeLooks<J> {
         begun: Begun,
         judges: impl FnOnce() -> Result<(T, String), Refusal>,
     ) -> Result<T, Refusal> {
+        let at = begun.at;
         let looked = panic::catch_unwind(AssertUnwindSafe(judges));
         let mut slots = self.slots();
         let slot = slots.entry(pr.clone()).or_default();
@@ -213,9 +252,63 @@ impl<J: LooksAtMerges> MergeLooks<J> {
         };
         drop(slots);
         self.0.ended.notify_all();
+        if let Ok(Ok((_, text))) = &looked {
+            let text = text.clone();
+            self.writes(pr, Words { text, at });
+        }
         looked
             .unwrap_or_else(|panicked| panic::resume_unwind(panicked))
             .map(|(found, _)| found)
+    }
+
+    /// Keeps `words` of `pr` for the next daemon, and lets go of the requests that ended.
+    fn writes(&self, pr: &PullRequestRef, words: Words) {
+        let mut kept = self.0.words.lock().whole();
+        let mut next = kept.state().clone();
+        next.insert(pr.clone(), words);
+        let saved = self
+            .0
+            .staff
+            .read(|index, _| {
+                next.retain(|pr, _| {
+                    !index.tasks().any(|task| task.settled.contains_key(pr))
+                });
+            })
+            .and_then(|()| kept.save(&next).map_err(Refusal::of));
+        if let Err(why) = saved {
+            tracing::warn!(%pr, %why, "co_watch::mergelooks: a judgement is not kept for the next daemon");
+        }
+    }
+
+    /// The words of `pr` that the daemon before kept.
+    fn before(&self, pr: &PullRequestRef) -> Option<Words> {
+        self.0.words.lock().whole().state().get(pr).cloned()
+    }
+
+    /// Whether no judgement of `pr` was tried and nobody judges it now: one that failed is tried again for whoever asks.
+    fn is_new(&self, pr: &PullRequestRef) -> bool {
+        let slots = self.slots();
+        let slot = slots.get(pr);
+        slot.is_none_or(|slot| {
+            slot.made.is_none() && slot.runs.is_none() && slot.failed.is_none()
+        })
+    }
+
+    /// Judges each request that an open task links and that was never judged, one after the other.
+    pub(crate) fn judges_new(&self) -> Result<(), Refusal> {
+        let linked: BTreeSet<PullRequestRef> = self.0.staff.read(|index, _| {
+            let open = index.tasks().filter(|task| task.open());
+            open.flat_map(Task::unsettled_prs).cloned().collect()
+        })?;
+        for pr in &linked {
+            if self.before(pr).is_some() || !self.is_new(pr) || !self.is_open(pr)? {
+                continue;
+            }
+            if let Some(begun) = self.begins(pr, |slot| slot.made.is_none())? {
+                self.judges(pr, begun);
+            }
+        }
+        Ok(())
     }
 
     /// Gives what `judges` finds of `pr`, and keeps its words, unless somebody judges it for a member right now.
@@ -289,6 +382,15 @@ impl<J: LooksAtMerges> MergeLooks<J> {
     }
 }
 
+impl Made {
+    fn words(self) -> Words {
+        Words {
+            text: self.text,
+            at: self.begun.at,
+        }
+    }
+}
+
 impl<J: LooksAtMerges> Answer<MergeLookRoute> for MergeLooks<J> {
     fn answer(&self, _: &Asking, pr: PullRequestRef) -> Result<MergeLook, Refusal> {
         if !self.is_linked(&pr)? {
@@ -296,19 +398,28 @@ impl<J: LooksAtMerges> Answer<MergeLookRoute> for MergeLooks<J> {
                 "{pr} is linked to no task, so it is not judged: `co pr link` links it"
             )));
         }
-        let made = match self.made(&pr) {
-            Some(made) => made,
-            None => self.first(&pr)?,
+        // The kept words are looked up first: those of a judgement that ends meanwhile are not of the daemon before.
+        let before = self.before(&pr);
+        let (words, old) = match (self.made(&pr), before) {
+            (Some(made), _) => {
+                let old = self.is_old(&pr, &made)?;
+                (made.words(), old)
+            }
+            (None, Some(before)) => (before, true),
+            (None, None) => {
+                let made = self.first(&pr)?;
+                let old = self.is_old(&pr, &made)?;
+                (made.words(), old)
+            }
         };
-        let old = self.is_old(&pr, &made)?;
         // A look that succeeds takes it out, so it is newer than the words.
         let failed = self.slots().get(&pr).and_then(|slot| slot.failed.clone());
         if old {
             self.judges_beside(&pr)?;
         }
         Ok(MergeLook {
-            text: made.text,
-            at: made.begun.at,
+            text: words.text,
+            at: words.at,
             old,
             failed: failed.map(|why| why.reason().to_owned()),
         })
@@ -331,10 +442,20 @@ impl<J: LooksAtMerges> HearsComplete for MergeLooks<J> {
     }
 }
 
+impl<J: LooksAtMerges> HearsLints for MergeLooks<J> {
+    fn linted(&self, pr: &PullRequestRef) {
+        if let Some(slot) = self.slots().get_mut(pr) {
+            slot.made.iter_mut().for_each(|made| made.moved = true);
+            slot.runs.iter_mut().for_each(|moved| *moved = true);
+        }
+    }
+}
+
 impl<J: LooksAtMerges> Hears for MergeLooks<J> {
     /// What an event may change of a judgement makes that old: one of the request itself, of the checks on a branch of its
     /// repository, a push to a branch that requests go into, and the end of another request there or of one that its line
-    /// waits for. One that is ready now and that a task links is judged at once, so that whoever asks first is answered.
+    /// waits for. One that a task links is judged at once where it is ready now, or was never judged and did not end, so that
+    /// whoever asks first is answered.
     fn hear(&self, event: &GitHubEvent) {
         // The end of a run is told by an event of its own.
         if event.going {
@@ -377,13 +498,15 @@ impl<J: LooksAtMerges> Hears for MergeLooks<J> {
                 *moved = true;
             }
         }
-        if let (Some(PrChange::Ready), Some(pr)) = (event.change, &request)
-            && let Err(why) = self.is_linked(pr).and_then(|linked| match linked {
+        let first = |pr: &PullRequestRef| !ends && self.is_new(pr);
+        if let Some(pr) = &request
+            && (event.change == Some(PrChange::Ready) || first(pr))
+            && let Err(why) = self.is_open(pr).and_then(|open| match open {
                 true => self.judges_beside(pr),
                 false => Ok(()),
             })
         {
-            tracing::warn!(%pr, %why, "co_watch::mergelooks: a ready request is not judged");
+            tracing::warn!(%pr, %why, "co_watch::mergelooks: a request is not judged ahead");
         }
     }
 }

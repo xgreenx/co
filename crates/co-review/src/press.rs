@@ -36,10 +36,7 @@ use co_store::{
         Carries,
         CarryError,
         ChangedPaths,
-        Judge,
         NoReviews,
-        Task,
-        Tasks as _,
     },
 };
 
@@ -108,22 +105,22 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
         pr: &PullRequestRef,
         approves: bool,
     ) -> Result<Act, CompanyError> {
-        let standing = self.state(github, pr)?.standing;
+        let state = self.state(github, pr)?;
+        let standing = &state.standing;
         let request = MergeRequest {
             pr: pr.clone(),
-            sha: standing.ci.head,
-            joint: false,
+            sha: standing.ci.head.clone(),
             unnamed: None,
             read: None,
             decision: None,
             reverts: None,
         };
         Ok(Act::Merge {
-            how: self.method(&request, &standing.merge)?,
+            how: self.method(github, &request, &state)?,
             pr: request.pr,
             head: request.sha,
             approves: approves && !standing.ci.opener.is_owner(),
-            base: standing.ci.base,
+            base: standing.ci.base.clone(),
         })
     }
 
@@ -140,33 +137,15 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
         })
     }
 
-    /// What the owner reads of the requests that `request` joins. Nothing tells a press that it is of a joint request but
-    /// the parts its head holds.
+    /// What the owner reads of the requests that `request` joins.
     fn parts(
         &self,
         github: &impl GitHub,
-        request: MergeRequest,
+        request: &MergeRequest,
+        state: &State,
     ) -> Result<Parts, CompanyError> {
         let mut parts = Parts::default();
-        // Its description is read from GitHub only where a hold may stand, a stop does or a task asks at all.
-        if !self.holds.may_be()
-            && self.staff()?.hold.is_none()
-            && self
-                .store
-                .as_ref()
-                .tasks()?
-                .iter()
-                .all(Task::merges_without_owner)
-        {
-            return Ok(parts);
-        }
-        for stop in self.stopped_parts(
-            github,
-            &MergeRequest {
-                joint: true,
-                ..request
-            },
-        )? {
+        for stop in self.stopped_parts(github, request, &state.joins, state.asks_owner)? {
             match stop {
                 PartStop::Held(hold) => parts.held.push(hold),
                 // The stop is the owner's own, and the press is too.
@@ -277,16 +256,7 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
             };
             return Ok(Some(Look::Stopped(vec![why])));
         }
-        let request = MergeRequest {
-            pr: pr.clone(),
-            sha: head.clone(),
-            joint: false,
-            // No merge line comes to a press, so none can leave a run out.
-            unnamed: Some(Vec::new()),
-            read: None,
-            decision: None,
-            reverts: None,
-        };
+        let request = MergeRequest::at(pr.clone(), head.clone());
         let stops = self.stops(github, &request, &state)?;
         let files = state.files(github)?;
         let capped = files.is_none();
@@ -307,16 +277,20 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
                 }
                 StopKind::Conflict => blocks.push(why),
                 StopKind::Approval if approves => {} // the press gives it
-                StopKind::Approval | StopKind::Rule | StopKind::Denied
+                StopKind::Approval
+                | StopKind::Rule
+                | StopKind::Veto { by_rule: true }
+                | StopKind::Denied
                     if merges.is_some() =>
                 {
                     notes.push(format!(
                         "{why} If you press, we try to merge it anyway; GitHub may refuse."
                     ));
                 }
-                StopKind::Approval | StopKind::Rule | StopKind::Denied => {
-                    blocks.push(why)
-                }
+                StopKind::Approval
+                | StopKind::Rule
+                | StopKind::Veto { by_rule: true }
+                | StopKind::Denied => blocks.push(why),
                 StopKind::Draft if merges.is_some() => {
                     notes.push(format!(
                         "The author of {pr} hasn't marked it finished. If you press, it is marked finished and merged."
@@ -326,13 +300,17 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
                 StopKind::Held if merges.is_some() => {} // told where the press is taken
                 StopKind::Draft
                 | StopKind::Held
+                | StopKind::Unread
+                | StopKind::Lints
                 | StopKind::Company
+                | StopKind::Veto { by_rule: false }
                 | StopKind::Owners(_)
                 | StopKind::Bond(_)
                 | StopKind::Review
                 | StopKind::Run
                 | StopKind::ToRead
-                | StopKind::Checks => notes.push(why),
+                | StopKind::Checks
+                | StopKind::Beside => notes.push(why),
             }
         }
         if state.standing.merge.status == MergeStatus::Unknown {
@@ -379,7 +357,7 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
             held,
             asking,
             stopped,
-        } = self.parts(github, request)?;
+        } = self.parts(github, &request, &state)?;
         if merges.is_some() && !held.is_empty() {
             return Ok(Some(Look::Held { by: held, why }));
         }
@@ -388,6 +366,9 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
         }
         notes.extend(HeldPr::closes(&held));
         notes.extend(stopped);
+        if merges.is_some() {
+            notes.extend(state.unmerged_parts(github)?);
+        }
 
         let paths: Vec<String> = files
             .iter()
@@ -411,9 +392,9 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
             more.push(ShownPart::new("Approved by", approvers.join(", ")));
         }
         let table = &self.config.approvals.merge;
-        let judge = Judge { table, github };
         let pin = |_: &[FileDiff]| state.pin(github, table, &NoReviews).cloned();
-        let mut needs = match judge.ruled(pr, &state.approved.said, Some(files), pin)? {
+        let said = &state.approved.said;
+        let mut needs = match said.ruled(table, &pr.repo, Some(files), pin)? {
             Ruling::Owner(why) => vec![why.plain()],
             Ruling::Company => Vec::new(),
         };

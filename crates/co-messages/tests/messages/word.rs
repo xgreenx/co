@@ -35,6 +35,7 @@ use co_fixtures::{
     clock::Hands,
     settings::settings,
 };
+use co_ledger::decisions::RowName;
 use co_messages::{
     awaited::{
         Item,
@@ -344,11 +345,12 @@ fn each_form_makes_its_sentence() {
         desk.sentence(5, more(false)),
         format!("Remove one {:#}.", called("team-lead"))
     );
-    let assign = Word::Assign {
+    let assign = |row| Word::Assign {
         member: name("ada"),
         task: task("T-0001"),
+        row,
     };
-    assert_eq!(desk.sentence(6, assign), "Move ada to T-0001.");
+    assert_eq!(desk.sentence(6, assign(None)), "Move ada to T-0001.");
     let free = |on| Word::Free {
         task: task("T-0001"),
         on,
@@ -397,6 +399,11 @@ fn each_form_makes_its_sentence() {
     );
     let undo = Word::Undo { word: id("W-0009") };
     assert_eq!(desk.sentence(16, undo), "Undo: Move T-0001 to Next.");
+    let row = RowName::try_from("Oven".to_owned()).unwrap();
+    assert_eq!(
+        desk.sentence(24, assign(Some(row))),
+        "Move ada to row Oven of T-0001."
+    );
     let cancel = Word::Cancel {
         task: "T-0001".parse().expect("a task"),
         row: "Fee".parse().expect("a row"),
@@ -564,10 +571,12 @@ fn a_word_that_cannot_hold_is_refused_before_it_is_written() {
     let nobody = Word::Assign {
         member: name("bob"),
         task: task("T-0001"),
+        row: None,
     };
     let nowhere = Word::Assign {
         member: name("ada"),
         task: task("T-0002"),
+        row: None,
     };
     assert!(matches!(desk.say(1, stranger), Err(NotSaid::NoMember(_))));
     assert!(matches!(desk.say(1, nobody), Err(NotSaid::NoMember(_))));

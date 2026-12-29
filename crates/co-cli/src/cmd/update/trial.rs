@@ -1,6 +1,6 @@
-//! The trial of a program on a store of its own, before anybody is served by it: a manager and two members send, wait,
-//! read and answer, the gate holds a take and the end of a turn, a request is linked and gets its verdict, and the ringer
-//! ticks. It starts no claude and reaches neither GitHub nor the company's store.
+//! The trial of a program on a store of its own, before anybody is served by it: the gate holds a take and the end of a
+//! turn, a request is linked and gets its verdict, the ringer ticks, and a manager and two members send, wait, read and
+//! answer. It starts no claude and reaches neither GitHub nor the company's store.
 
 use std::{
     collections::BTreeSet,
@@ -40,14 +40,20 @@ use co_core::{
     At,
     Command,
     CommandRunner as _,
+    Decision,
     Done,
     Env,
     HOST_SESSION,
     Home,
     IfThere as _,
     Refusal,
+    StartsAlone as _,
     System,
-    company::Settings,
+    company::{
+        Settings,
+        main_ref,
+    },
+    daemon::StoreId,
 };
 use co_store::{
     log::LogRow as _,
@@ -55,6 +61,8 @@ use co_store::{
         self,
         Change,
     },
+    store::ReadStore,
+    task::Tasks as _,
 };
 use co_sys::FileLock;
 use jiff::Timestamp;
@@ -66,24 +74,30 @@ use rustix::process::{
 
 use super::{
     CURRENT,
+    FIRST,
     duties::{
         Handover,
         Left,
+        Messages,
         Sandbox,
     },
     version::Tail,
 };
-use crate::unwound::Unwound;
+use crate::{
+    cmd::hook::Block,
+    unwound::Unwound,
+};
 
 /// Its folder under the home folder: short, for the address of the daemon's socket lies below it.
 const FOLDER: &str = ".cache/co-trial";
 /// Where its processes find the system's tools.
 pub(crate) const TOOLS: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
+/// The folder of its [`Samples`], below it.
+const SAMPLES: &str = "samples";
 /// How long one call may take.
 pub(crate) const CALL: Duration = Duration::from_secs(120);
-/// How long the daemon may take to serve, and the ringer to tick: on a busy machine a new program starts slowly.
-const START: Duration = Duration::from_secs(120);
-/// How the line of a daemon's log begins that says it serves.
+/// How the line of a daemon's log begins that says it serves. Its words stay: a trial listens to the log alone, which also
+/// tells why a daemon ended before it served.
 pub(crate) const SERVES: &str = "co daemon: serving on ";
 /// How long the daemon of each version runs for the records of its duties, which each opens at its first turn, at once.
 const TURNS: Duration = Duration::from_secs(20);
@@ -99,8 +113,6 @@ const TASK: &str = "T-0001";
 /// The one request, and its head.
 const LINK: &str = "https://github.com/trial/trial/pull/1";
 const HEAD: &str = "7e57ed0000000000000000000000000000000001";
-/// Its thread in the task's folder.
-const THREAD: &str = "threads/trial-trial-1.md";
 
 /// Who tries the program of a version.
 pub trait Tries {
@@ -139,12 +151,43 @@ impl fmt::Display for Passed {
 /// What answers a trial's program for GitHub: a shell script after the lines that set `base`, `head` and `link`.
 pub const GITHUB: &str = include_str!("trial/gh.sh");
 
+/// What a trial gives the program it tries: the files that the tried program brings itself, for a version may ask more of
+/// them than the one before.
+pub(crate) struct Samples;
+
+impl Samples {
+    /// The words of the call by which a program lays its own, before the folder.
+    const CALL: [&str; 2] = ["update", "samples"];
+    const GITHUB: &str = "gh.sh";
+    const PLAN: &str = "plan.md";
+    const REVIEW: &str = "review.json";
+    const SPLIT: &str = "split.toml";
+    const TURN: &str = "turn.json";
+
+    /// Each file of this version.
+    const FILES: [(&str, &str); 5] = [
+        (Samples::GITHUB, GITHUB),
+        (Samples::PLAN, include_str!("trial/plan.md")),
+        (Samples::REVIEW, include_str!("trial/review.json")),
+        (Samples::SPLIT, include_str!("trial/split.toml")),
+        (Samples::TURN, include_str!("trial/turn.json")),
+    ];
+
+    /// Writes those of this version into `folder`.
+    pub(crate) fn lay(folder: &Path) -> io::Result<()> {
+        fs::create_dir_all(folder)?;
+        Samples::FILES
+            .iter()
+            .try_for_each(|(name, text)| fs::write(folder.join(name), text))
+    }
+}
+
 /// The trial in a folder of its own under a home, which holds the last one that failed until the next.
 pub struct Trial {
     /// That home.
     pub home: Home,
-    /// What answers for GitHub: [`GITHUB`], or that of another version.
-    pub github: String,
+    /// What answers for GitHub in place of the tried program's own, such as that of another version.
+    pub github: Option<String>,
     /// The program that serves, whose records the next one has to read; none there on a machine that no version serves.
     pub before: PathBuf,
 }
@@ -154,7 +197,7 @@ impl Trial {
     pub fn at(home: Home, main: &Path) -> Trial {
         Trial {
             home,
-            github: GITHUB.to_owned(),
+            github: None,
             before: main.join("bin").join(CURRENT),
         }
     }
@@ -203,7 +246,7 @@ impl Tries for Trial {
             claude: program.with_file_name("claude"),
             program: program.to_owned(),
             folder: folder.clone(),
-            github: &self.github,
+            github: self.github.as_deref(),
         };
         let _member = Beside::lay(program, &place.claude)?;
         place.lay().map_err(at)?;
@@ -307,8 +350,8 @@ impl Who {
 /// A trial's folder, which is the home of each of its processes, and the program it tries.
 struct Place<'a> {
     folder: PathBuf,
-    /// What answers its programs for GitHub.
-    github: &'a str,
+    /// What answers its programs for GitHub in place of the program's own sample.
+    github: Option<&'a str>,
     program: PathBuf,
     /// Its copy that a member's session runs as: the daemon knows a claude by the name of its file.
     claude: PathBuf,
@@ -339,12 +382,7 @@ impl Place<'_> {
         // The git that the company runs with: the system's own may be older than co needs.
         let git = Env::current().real_tool("git", &self.folder);
         symlink(git, self.folder.join("bin/git"))?;
-        for (name, text) in [
-            ("split.toml", include_str!("trial/split.toml")),
-            ("review.json", include_str!("trial/review.json")),
-        ] {
-            fs::write(self.folder.join(name), text)?;
-        }
+        Samples::lay(&self.folder.join(SAMPLES))?;
         let mut staff =
             File::create(self.store().join(roster::FOLDER).join("events.jsonl"))?;
         for who in Who::ALL {
@@ -387,18 +425,50 @@ impl Place<'_> {
 
     fn steps(&self) -> Result<(), Refusal> {
         let in_step = |step: &str, why: Refusal| Refusal::new(format!("{step}: {why}"));
+        self.samples().map_err(|why| in_step("samples", why))?;
         let base = self.first_commit().map_err(|why| in_step("store", why))?;
         let daemon = self.daemon().map_err(|why| in_step("daemon", why))?;
         self.plan(&base).map_err(|why| in_step("plan", why))?;
-        self.wait().map_err(|why| in_step("wait", why))?;
         self.gate().map_err(|why| in_step("gate", why))?;
         self.verdict().map_err(|why| in_step("verdict", why))?;
         self.ringer().map_err(|why| in_step("ringer", why))?;
+        // Last: its answer takes five seconds, which the failure of another step need not wait for.
+        self.wait().map_err(|why| in_step("wait", why))?;
         drop(daemon);
         Ok(())
     }
 
-    /// Commits the store, which the daemon reads by its commits, and lays the gh, whose request stands on origin's main as
+    /// Has the program lay its own samples over those of this version. One from before that call is tried with these.
+    fn samples(&self) -> Result<(), Refusal> {
+        let asks = |words: &[&str]| {
+            let program = self.program.display().to_string();
+            let words = [program]
+                .into_iter()
+                .chain(words.iter().map(|word| (*word).to_owned()));
+            let ask = Command::new(words, CALL).cwd(&self.folder).env(self.env());
+            let told = System::default().run(&ask).and_then(Done::checked);
+            told.map(|told| String::from_utf8_lossy(&told.stdout).into_owned())
+        };
+        let call = Samples::CALL.join(" ");
+        if asks(&["commands"])?.lines().any(|line| line == call) {
+            let folder = self.file(SAMPLES);
+            asks(&[&Samples::CALL[..], &[&folder]].concat())?;
+        }
+        Ok(())
+    }
+
+    /// The path of the sample `name`.
+    fn sample(&self, name: &str) -> String {
+        self.folder.join(SAMPLES).join(name).display().to_string()
+    }
+
+    /// What the sample `name` holds.
+    fn read(&self, name: &str) -> Result<String, Refusal> {
+        let file = self.sample(name);
+        fs::read_to_string(&file).map_err(|e| Refusal::new(format!("{file}: {e}")))
+    }
+
+    /// Commits the store, which the daemon reads by its commits, and lays the gh, whose request stands on the company's main as
     /// the checkout that holds the program has it: that commit, for a task is pinned to a merged one.
     fn first_commit(&self) -> Result<String, Refusal> {
         let git = |folder: &Path, args: &[&str]| {
@@ -413,11 +483,14 @@ impl Place<'_> {
         git(&store, &["add", "--all"])?;
         git(&store, &["commit", "--quiet", "--message", "staff"])?;
         let checkout = self.program.parent().unwrap_or(&self.program);
-        let base = git(checkout, &["rev-parse", "refs/remotes/origin/main"])?.stdout;
+        let base = git(checkout, &["rev-parse", main_ref()])?.stdout;
         let base = String::from_utf8_lossy(&base).trim().to_owned();
         let gh = self.folder.join("bin/gh");
         let text = self.folder.join("gh.sh");
-        let answers = self.github;
+        let answers = match self.github {
+            Some(answers) => answers.to_owned(),
+            None => self.read(Samples::GITHUB)?,
+        };
         fs::write(
             &text,
             format!("#!/bin/sh\nbase={base}\nhead={HEAD}\nlink={LINK}\n{answers}"),
@@ -490,7 +563,7 @@ impl Place<'_> {
             .to_string();
         let before = self.file("plan.before");
         fs::copy(&plan, &before).map_err(|e| Refusal::new(format!("{plan}: {e}")))?;
-        let split = self.file("split.toml");
+        let split = self.sample(Samples::SPLIT);
         let written = [
             "plan",
             TASK,
@@ -501,23 +574,17 @@ impl Place<'_> {
             &split,
         ];
         let written = [&written[..], &["--body-file", "-"]].concat();
-        self.passes(Who::Manager, &written, include_str!("trial/plan.md"))?;
+        self.passes(Who::Manager, &written, &self.read(Samples::PLAN)?)?;
         self.passes(Who::Manager, &["msg", "gate", "on"], "")?;
         Ok(())
     }
 
-    /// A message ends its member's wait, and the member reads and answers it.
+    /// A message ends its member's wait, and the member reads and answers it. A wait's first poll looks at the end of its
+    /// time.
     fn wait(&self) -> Result<(), Refusal> {
         self.passes(Who::First, &["msg", "inbox"], "")?;
-        let (waited, asked) = thread::scope(|scope| {
-            let wait = scope.spawn(|| {
-                self.passes(Who::First, &["msg", "wait", "--timeout", "1m"], "")
-            });
-            let asked = self.asked(Who::First);
-            (wait.join(), asked)
-        });
-        let asked = asked?;
-        waited.map_err(|_| Refusal::new("the wait's thread panicked"))??;
+        let asked = self.asked(Who::First)?;
+        self.passes(Who::First, &["msg", "wait", "--timeout", "1s"], "")?;
         self.reads(Who::First, &asked)?;
         self.answers(Who::First, &asked)
     }
@@ -540,43 +607,44 @@ impl Place<'_> {
             "pr", "link", TASK, LINK, "--head", HEAD, "--branch", "trial",
         ];
         self.passes(Who::Second, &link, "")?;
-        let held = self.passes(
-            Who::Second,
-            &["hook", "stop"],
-            include_str!("trial/turn.json"),
-        )?;
-        if !(held.contains("\"block\"") && held.contains(&asked)) {
+        let ended =
+            self.call(Who::Second, &["hook", "stop"], &self.read(Samples::TURN)?)?;
+        let held = Block::read(&ended.stdout);
+        if !ended.succeeded() || held.is_none_or(|held| !held.reason.contains(&asked)) {
             return Err(Refusal::new(format!(
-                "a turn ends with {asked} unanswered: {held}"
+                "a turn ends with {asked} unanswered: {}",
+                ended.told()
             )));
         }
         self.answers(Who::Second, &asked)
     }
 
-    /// The member's verdict stands in the request's thread.
+    /// The member's verdict stands in the task.
     fn verdict(&self) -> Result<(), Refusal> {
-        let review = self.file("review.json");
+        let review = self.sample(Samples::REVIEW);
         let verdict = ["verdict", TASK, LINK, "--sha", HEAD, "--findings", &review];
         self.passes(Who::Second, &verdict, "")?;
-        let thread = self.store().join(TASK).join(THREAD);
-        let text = fs::read_to_string(&thread)
-            .if_there()
-            .map_err(|e| Refusal::new(format!("{}: {e}", thread.display())))?
-            .unwrap_or_default();
-        let given = format!("({}) at {}", Who::Second.name(), &HEAD[..7]);
-        if text
-            .lines()
-            .any(|line| line.contains(&given) && line.contains("approve"))
-        {
-            return Ok(());
-        }
-        Err(Refusal::new(format!(
-            "{} holds no approve {given}",
-            thread.display()
-        )))
+        let store = ReadStore::folder(self.store());
+        let task = store.load(TASK).map_err(Refusal::of)?;
+        let session = Who::Second.session();
+        let given = task.verdicts().any(|given| {
+            given.session == session
+                && given.body.decision == Decision::Approve
+                && given
+                    .body
+                    .sha
+                    .as_ref()
+                    .is_some_and(|sha| sha.as_str() == HEAD)
+        });
+        given.then_some(()).ok_or_else(|| {
+            Refusal::new(format!(
+                "{TASK} holds no approve of {} at {HEAD}",
+                Who::Second.name()
+            ))
+        })
     }
 
-    /// The ringer sees the message of a member that no wake reaches.
+    /// The ringer sees the message of a member that no wake reaches. It says so in its log and nowhere else.
     fn ringer(&self) -> Result<(), Refusal> {
         let mut ringer = self.starts(&RINGER)?;
         self.asked(Who::Second)?;
@@ -587,12 +655,13 @@ impl Place<'_> {
 
     /// The manager's message to `who`: its id.
     fn asked(&self, who: Who) -> Result<String, Refusal> {
-        let send = ["msg", "send", who.name(), "--body-file", "-"];
-        let told = self.passes(Who::Manager, &send, "Answer this.\n")?;
-        let id = told.lines().find_map(|line| line.strip_prefix("sent "));
-        id.and_then(|rest| rest.split_whitespace().next())
-            .map(str::to_owned)
-            .ok_or_else(|| Refusal::new(format!("a send names no message: {told}")))
+        let send = ["msg", "send", who.name(), "--ask", "--body-file", "-"];
+        let home = Home::at(&self.folder);
+        let id = StoreId::of(&self.store()).map_err(Refusal::of)?;
+        let log = Messages::of(&home.state_dir(&id))?;
+        self.passes(Who::Manager, &send, "Answer this.\n")?;
+        log.last_of(&Who::Manager.session())
+            .map(|id| id.to_string())
     }
 
     fn reads(&self, who: Who, message: &str) -> Result<(), Refusal> {
@@ -705,7 +774,7 @@ impl<'a> Running<'a> {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
-            .spawn()
+            .start_alone()
             .map_err(failed)?;
         let (says, heard) = mpsc::channel();
         let log = child.stderr.take();
@@ -747,13 +816,13 @@ impl<'a> Running<'a> {
     /// Waits for the line of its log that holds each of `words`: the lines that came by then, that one the last.
     pub(crate) fn until(&mut self, words: &[&str]) -> Result<Vec<String>, Refusal> {
         let mut lines = Vec::new();
-        let why = match self.hears(START, |line| {
+        let why = match self.hears(FIRST, |line| {
             let heard = words.iter().all(|word| line.contains(word));
             lines.push(line);
             heard
         }) {
             Waited::Heard => return Ok(lines),
-            Waited::Passed => format!("ran {START:?}"),
+            Waited::Passed => format!("ran {FIRST:?}"),
             Waited::Ended => "ended".to_owned(),
             Waited::Signal(signal) => format!("is left, for signal {signal} came,"),
         };

@@ -1,6 +1,10 @@
 //! Cargo and rustc in a fence: those of our own compiler alone, whatever a project says of them.
 
 use crate::{
+    Lent,
+    Opened,
+    Started,
+    compiled::Message,
     fence::{
         Bounds,
         Fence,
@@ -16,6 +20,7 @@ use co_core::{
     Done,
     Env,
     RunError,
+    Wording,
 };
 use co_sys::{
     OpenedFile as _,
@@ -35,6 +40,7 @@ use std::{
         self,
         Read as _,
     },
+    os::unix::fs::symlink,
     path::{
         Path,
         PathBuf,
@@ -44,6 +50,12 @@ use std::{
         Instant,
     },
 };
+
+/// How the system tells of what a fence refuses.
+const NOT_PERMITTED: Wording = Wording::new(
+    "Operation not permitted",
+    "of a script that failed cargo hands on what it wrote alone",
+);
 
 /// How long rustc may take to say where it lies.
 const ASK: Duration = Duration::from_secs(60);
@@ -78,12 +90,17 @@ pub enum FencedError {
 pub(crate) struct Toolchain(PathBuf);
 
 impl Toolchain {
-    /// That of `compiler`, as this machine has it. It is asked for in `folder`, which holds nothing of the project's.
+    /// That of `compiler`: the folder `laid`, else where rustup has it, which is asked for in `folder`, where nothing of the
+    /// project's lies.
     pub(crate) fn of(
         compiler: Compiler,
+        laid: Option<&Path>,
         folder: &Path,
         runner: &dyn CommandRunner,
     ) -> Result<Toolchain, RunError> {
+        if let Some(laid) = laid {
+            return Ok(Toolchain(laid.to_owned()));
+        }
         let mut env = Env::current();
         // Rustup would fetch a toolchain that is not there.
         env.0.insert("RUSTUP_AUTO_INSTALL".into(), "0".into());
@@ -111,23 +128,50 @@ struct Linker {
     /// The folder of its programs.
     programs: PathBuf,
     sdk: PathBuf,
+    /// The variable that names the oldest macOS to build for, and its value. A build script that compiles C asks `xcrun`
+    /// where it is not set, for tens of seconds in the fence.
+    oldest: (String, String),
 }
 
 impl Linker {
-    /// The one that is chosen on this machine, asked for in `folder`, which holds nothing of the project's.
-    fn of(folder: &Path, runner: &dyn CommandRunner) -> Result<Linker, RunError> {
-        let asked = |words: &[&str]| -> Result<PathBuf, RunError> {
-            let words = ["/usr/bin/xcrun"].iter().chain(words);
-            let words = words.map(|word| (*word).to_owned());
+    /// The one that is chosen on this machine for `toolchain`, asked for in `folder`, which holds nothing of the project's.
+    fn of(
+        toolchain: &Toolchain,
+        folder: &Path,
+        runner: &dyn CommandRunner,
+    ) -> Result<Linker, RunError> {
+        let asked = |words: &[&str]| -> Result<String, RunError> {
+            let words = words.iter().map(|word| (*word).to_owned());
             let told = runner.run(&Command::new(words, ASK).cwd(folder))?;
             let told = told.checked()?.stdout;
-            Ok(PathBuf::from(String::from_utf8_lossy(&told).trim()))
+            Ok(String::from_utf8_lossy(&told).trim().to_owned())
         };
-        let compiler = asked(&["--find", "cc"])?;
+        let xcrun = "/usr/bin/xcrun";
+        let compiler = PathBuf::from(asked(&[xcrun, "--find", "cc"])?);
+        let rustc = toolchain.program("rustc");
+        // It says `MACOSX_DEPLOYMENT_TARGET=11.0`, with the number it builds for itself.
+        let oldest = asked(&[&rustc.to_string_lossy(), "--print", "deployment-target"])?;
+        let (name, value) = oldest.split_once('=').unwrap_or((&oldest, ""));
         Ok(Linker {
             programs: compiler.parent().unwrap_or(&compiler).to_owned(),
-            sdk: asked(&["--show-sdk-path"])?,
+            sdk: PathBuf::from(asked(&[xcrun, "--show-sdk-path"])?),
+            oldest: (name.to_owned(), value.to_owned()),
         })
+    }
+}
+
+/// Tells where the git of Apple's tools lies.
+pub(crate) trait AppleGit {
+    /// It, asked for in `folder`. The one in `/usr/bin` looks this one up at each start, and refuses to in a fence.
+    fn apple_git(&self, folder: &Path) -> Result<PathBuf, RunError>;
+}
+
+impl AppleGit for dyn CommandRunner + '_ {
+    fn apple_git(&self, folder: &Path) -> Result<PathBuf, RunError> {
+        let asked = ["/usr/bin/xcrun", "--find", "git"].map(str::to_owned);
+        let told = self.run(&Command::new(asked, ASK).cwd(folder))?;
+        let told = told.checked()?.stdout;
+        Ok(PathBuf::from(String::from_utf8_lossy(&told).trim()))
     }
 }
 
@@ -136,19 +180,52 @@ impl Linker {
 pub(crate) enum Step {
     /// Gets the packages from other machines. No program but the toolchain's starts.
     Fetch,
+    /// Gets them too, and writes which versions it chose to the `Cargo.lock` that the commit lacks.
+    Lock,
+    /// Gets the source of clippy by the script of a commit of our own, which starts git.
+    Source,
+    /// Reads the manifests, without a network.
+    Manifests,
     /// Compiles, and so runs what the project says, without a network.
     Compile,
 }
 
 impl Step {
-    /// What is said of one that failed over code of others, in the form in which cargo tells an error. Their code writes what
-    /// cargo says, so none of that is told.
-    fn failed(self) -> &'static str {
+    /// What is said of code of others that uses what a stable compiler refuses.
+    const UNSTABLE: &str =
+        "error: the code asks for a nightly Rust, and does not compile here";
+
+    /// What is said of code of others whose build script did what a fence refuses. The system has the same words for a file
+    /// and for a connection.
+    const REFUSED: &str = "error: a build script that it needs was refused: here one writes to its `OUT_DIR` and beside its sources alone, and has no network";
+
+    /// What is said of a step that failed over code of others as `done` tells, in the form in which cargo tells an error.
+    /// Their code writes what cargo says, so none of that is told.
+    fn failed(self, done: &Done) -> &'static str {
         match self {
-            Step::Fetch => {
-                "error: a package of it is not to be had: only what everybody may fetch by https is"
+            Step::Fetch | Step::Lock | Step::Source => {
+                return "error: a package of it is not to be had: only what everybody may fetch by https is";
             }
-            Step::Compile => "error: the code does not compile here, without a network",
+            Step::Manifests => return "error: cargo does not take its manifests",
+            Step::Compile => {}
+        }
+        let said = String::from_utf8_lossy(&done.stdout);
+        let messages: Vec<Message> = said
+            .lines()
+            .filter_map(|line| serde_json::from_str(line).ok())
+            .collect();
+        let errors: Vec<_> = messages.iter().filter_map(Message::error).collect();
+        let told = String::from_utf8_lossy(&done.stderr);
+        match errors.iter().any(|error| error.asks_for_nightly) {
+            true => Step::UNSTABLE,
+            false
+                if errors.is_empty()
+                    && !Message::unrun(&messages).is_empty()
+                    && NOT_PERMITTED.is_in(&told) =>
+            {
+                Step::REFUSED
+            }
+            false => "error: the code does not compile here, without a network",
         }
     }
 }
@@ -165,12 +242,17 @@ pub(crate) struct Fencing<'b> {
     pub(crate) built: PathBuf,
     /// The compiler that reads the code.
     pub(crate) compiler: Compiler,
-    /// The program that cargo starts in the compiler's place.
-    pub(crate) program: &'b Path,
-    /// The clippy that it hands over to.
-    pub(crate) clippy: &'b Path,
+    /// Its folder, where the caller names it.
+    pub(crate) toolchain: Option<&'b Path>,
+    /// The program that cargo starts in the compiler's place, and the clippy that it hands over to; none where the compiler
+    /// itself is started.
+    pub(crate) wraps: Option<[&'b Path; 2]>,
     /// Whether other people write what the programs say, so that none of it is told.
     pub(crate) others: bool,
+    /// Whether `code` is a copy that goes after the compile, so that build scripts may write beside their sources.
+    pub(crate) in_a_copy: bool,
+    /// What else of this machine it starts and reads.
+    pub(crate) opened: Opened<'b>,
     /// How much it may take.
     pub(crate) bounds: Bounds,
     /// When it began.
@@ -184,40 +266,32 @@ pub(crate) struct Fenced {
     linker: Linker,
     /// The checkout.
     code: PathBuf,
+    /// The workspace, by its folder there.
+    workspace: PathBuf,
     /// The packages that cargo fetched for this build alone.
     store: PathBuf,
     built: PathBuf,
     /// The one that cargo starts in the compiler's place, and the clippy that it hands over to.
-    programs: [PathBuf; 2],
+    programs: Option<[PathBuf; 2]>,
     others: bool,
+    in_a_copy: bool,
     variables: Variables,
+    starts: Vec<Started>,
+    reads: Vec<Lent>,
 }
 
 impl Fencing<'_> {
-    /// Its fence. What the project says of cargo and of the compiler leaves the checkout first: the variables that it
-    /// names are read as text, into `left`.
+    /// Its fence. Cargo sets `variables` for what it starts there.
     pub(crate) fn stand(
         self,
-        left: &mut Left,
+        variables: Variables,
         runner: &dyn CommandRunner,
     ) -> Result<Fenced, FencedError> {
         let real = |path: &Path| path.canonicalize().map_err(io_at(path));
         let (folder, code) = (real(self.folder)?, real(self.code)?);
-        // Git keeps a folder `A` beside a link `a`. A disk that takes both for one name has the link in the folder's place,
-        // and what is taken away below would go elsewhere.
         let workspace = code.join(self.workspace);
-        if !real(&workspace).is_ok_and(|real| real == workspace) {
-            return Err(FencedError::Linked);
-        }
-        let mut variables = Variables::default();
-        for above in Path::new(self.workspace).ancestors() {
-            let above = code.join(above);
-            let said = left.of(&above)?.as_ref();
-            if let Some(text) = said {
-                variables.take(text, &above);
-            }
-        }
-        let toolchain = Toolchain::of(self.compiler, self.folder, runner)?;
+        let toolchain =
+            Toolchain::of(self.compiler, self.toolchain, self.folder, runner)?;
         let store = folder.join("store");
         for made in [&self.built, &store] {
             fs::create_dir_all(made).map_err(io_at(made))?;
@@ -229,31 +303,62 @@ impl Fencing<'_> {
             (self.bounds, self.began),
             runner,
         )?;
+        for started in self.opened.starts {
+            // Programs look for others, and for their versions, in the home folder.
+            if let Some(place) = started.in_home() {
+                let link = fence.moment().join(place);
+                let above = link.parent().unwrap_or(&link);
+                fs::create_dir_all(above).map_err(io_at(above))?;
+                symlink(&started.folder, &link).map_err(io_at(&link))?;
+            }
+        }
         Ok(Fenced {
             fence,
+            linker: Linker::of(&toolchain, &folder, runner)?,
             toolchain,
-            linker: Linker::of(&folder, runner)?,
             code,
+            workspace,
             store,
             built,
-            programs: [real(self.program)?, real(self.clippy)?],
+            programs: match self.wraps {
+                Some([program, clippy]) => Some([real(program)?, real(clippy)?]),
+                None => None,
+            },
             others: self.others,
+            in_a_copy: self.in_a_copy,
             variables,
+            starts: self.opened.starts.to_vec(),
+            reads: self.opened.reads.to_vec(),
         })
     }
 }
 
 impl Fenced {
     /// The program that cargo starts in the compiler's place and the clippy, by their paths without links.
-    pub(crate) fn programs(&self) -> [&Path; 2] {
-        self.programs.each_ref().map(PathBuf::as_path)
+    pub(crate) fn programs(&self) -> Option<[&Path; 2]> {
+        let programs = self.programs.as_ref()?;
+        Some(programs.each_ref().map(PathBuf::as_path))
+    }
+
+    /// What the compiling writes to, by its path without links.
+    pub(crate) fn built(&self) -> &Path {
+        &self.built
+    }
+
+    /// The program `name` that came with Apple's compiler.
+    pub(crate) fn of_apple(&self, name: &str) -> PathBuf {
+        self.linker.programs.join(name)
     }
 
     /// The environment of a program.
     pub(crate) fn env(&self) -> Env {
-        let mut env = self
-            .fence
-            .env(&[&self.toolchain.programs(), &self.linker.programs]);
+        let toolchain = self.toolchain.programs();
+        let mut folders = vec![toolchain.as_path(), &self.linker.programs];
+        folders.extend(self.starts.iter().map(|one| one.folder.as_path()));
+        let mut env = self.fence.env(&folders);
+        let read = self.reads.iter();
+        env.0
+            .extend(read.map(|one| ((&one.variable).into(), (&one.folder).into())));
         let set = [
             ("SDKROOT", self.linker.sdk.clone()),
             ("CARGO_HOME", self.store.clone()),
@@ -263,10 +368,12 @@ impl Fenced {
         ];
         env.0
             .extend(set.map(|(name, path)| (name.into(), path.into())));
+        let (name, value) = &self.linker.oldest;
+        env.0.insert(name.into(), value.into());
         env
     }
 
-    /// What runs a command of `step`: cargo or rustc by its bare name.
+    /// What runs a command of `step`: cargo or rustc by its bare name, any other program by its path.
     pub(crate) fn step<'f>(
         &'f self,
         step: Step,
@@ -274,14 +381,24 @@ impl Fenced {
     ) -> Steps<'f> {
         let toolchain = self.toolchain.0.clone();
         let may = match step {
-            Step::Fetch => May {
+            Step::Fetch | Step::Lock => May {
                 starts: vec![toolchain],
-                writes: vec![self.store.clone()],
+                writes: [self.store.clone()]
+                    .into_iter()
+                    .chain((step == Step::Lock).then(|| self.workspace.clone()))
+                    .collect(),
+                outside: true,
+                ..May::default()
+            },
+            Step::Source => May {
+                // The script removes the folder `source` there and makes it anew.
+                writes: vec![self.workspace.clone()],
+                system: true,
                 outside: true,
                 ..May::default()
             },
             // What it builds, it starts.
-            Step::Compile => May {
+            Step::Manifests | Step::Compile => May {
                 starts: [
                     toolchain,
                     self.code.clone(),
@@ -289,12 +406,17 @@ impl Fenced {
                     self.built.clone(),
                 ]
                 .into_iter()
-                .chain(self.programs.clone())
+                .chain(self.programs.iter().flatten().cloned())
                 .chain([self.fence.moment().to_owned()])
+                .chain(self.starts.iter().map(|one| one.folder.clone()))
                 .collect(),
+                reads: self.reads.iter().map(|one| one.folder.clone()).collect(),
                 system: true,
                 // The build script of a package that git serves may write beside its own code.
-                writes: vec![self.built.clone(), self.store.join("git/checkouts")],
+                writes: [self.built.clone(), self.store.join("git/checkouts")]
+                    .into_iter()
+                    .chain(self.in_a_copy.then(|| self.code.clone()))
+                    .collect(),
                 ..May::default()
             },
         };
@@ -323,8 +445,9 @@ impl CommandRunner for Steps<'_> {
             .program(&name)
             .to_string_lossy()
             .into_owned();
-        // In the fetch no word of the project's reaches a program that has a network.
-        let variables = (self.step == Step::Compile && name == "cargo")
+        // Where it fetches, no word of the project's reaches a program that has a network.
+        let variables = (matches!(self.step, Step::Manifests | Step::Compile)
+            && name == "cargo")
             .then(|| self.fenced.variables.words());
         let argv = [program]
             .into_iter()
@@ -336,7 +459,7 @@ impl CommandRunner for Steps<'_> {
             stderr: match (self.fenced.others, done.succeeded()) {
                 (false, _) => done.stderr,
                 (true, true) => Vec::new(),
-                (true, false) => self.step.failed().into(),
+                (true, false) => self.step.failed(&done).into(),
             },
             program: name,
             ..done
@@ -350,6 +473,30 @@ impl CommandRunner for Steps<'_> {
 pub(crate) struct Left(BTreeMap<PathBuf, Option<String>>);
 
 impl Left {
+    /// The variables that the settings of the workspace in `checkout`, and of the folders above it there, name, for its copy in
+    /// `code`. What they say of cargo and of the compiler leaves the checkout, and is read as text.
+    pub(crate) fn variables(
+        &mut self,
+        checkout: &Path,
+        code: &Path,
+        workspace: &str,
+    ) -> Result<Variables, FencedError> {
+        let checkout = checkout.canonicalize().map_err(io_at(checkout))?;
+        // Git keeps a folder `A` beside a link `a`. A disk that takes both for one name has the link in the folder's place,
+        // and what is taken away below would go elsewhere.
+        let at = checkout.join(workspace);
+        if !at.canonicalize().is_ok_and(|real| real == at) {
+            return Err(FencedError::Linked);
+        }
+        let mut variables = Variables::default();
+        for above in Path::new(workspace).ancestors() {
+            if let Some(text) = self.of(&checkout.join(above))? {
+                variables.take(text, &code.join(above));
+            }
+        }
+        Ok(variables)
+    }
+
     /// The text of cargo's settings in the folder `at`, which is taken away from there the first time.
     fn of(&mut self, at: &Path) -> Result<&Option<String>, FencedError> {
         let entry = match self.0.entry(at.to_owned()) {
@@ -381,7 +528,7 @@ impl Left {
 
 /// The variables that the project's `.cargo/config.toml` sets for what a build starts, each with its value.
 #[derive(Default)]
-struct Variables(BTreeMap<String, String>);
+pub(crate) struct Variables(BTreeMap<String, String>);
 
 impl Variables {
     /// Takes those of `text` too, the settings in the folder `at`, but for the names that it has: cargo goes by the
@@ -434,7 +581,8 @@ impl Variables {
 
 /// A path in a checkout or in what a build wrote: where others wrote it, it can lead anywhere.
 pub(crate) trait Written {
-    /// The file below `root`, a folder of ours; none where it is no plain one or where a link leads to it.
+    /// The file below `root`, a folder of ours that itself may stand behind a link; none where it is no plain one or where a
+    /// link below `root` leads to it.
     fn open_below(&self, root: &Path) -> Option<File>;
 
     /// Takes it away, whatever it is; a link goes alone.
@@ -443,10 +591,12 @@ pub(crate) trait Written {
 
 impl Written for Path {
     fn open_below(&self, root: &Path) -> Option<File> {
-        let own = root
-            .canonicalize()
-            .ok()?
-            .join(self.strip_prefix(root).ok()?);
+        let real = root.canonicalize().ok()?;
+        // Cargo names a path without the links that lead to `root`.
+        let below = self
+            .strip_prefix(root)
+            .or_else(|_| self.strip_prefix(&real));
+        let own = real.join(below.ok()?);
         let file = self.open_plain().ok()??;
         // A folder on the way may be a link as well.
         (file.real_path().ok()? == own).then_some(file)

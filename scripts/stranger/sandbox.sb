@@ -1,0 +1,24 @@
+; What a stranger's Mac has, for the program under proof and all it starts: macOS, Apple's command line tools and the
+; stranger's own home. HOME is that home and USER the home of the user it stands in, both without a symbolic link.
+(version 1)
+(allow default)
+
+(deny network*)
+(allow network* (local unix-socket (subpath (param "HOME"))) (remote unix-socket (subpath (param "HOME")))
+  (local unix-socket (subpath (string-append (param "USER") "/.cache/co")))
+  (remote unix-socket (subpath (string-append (param "USER") "/.cache/co"))))
+
+; Nothing of the user but what co keeps there. The folders above that may be looked up, not listed.
+(deny file-read* file-write* (subpath (param "USER")))
+(allow file-read-metadata (literal (param "USER")) (literal (string-append (param "USER") "/.cache"))
+  (literal (string-append (param "USER") "/.local")) (literal (string-append (param "USER") "/.local/state")))
+(allow file-read* file-write* (subpath (param "HOME")) (subpath (string-append (param "USER") "/.cache/co"))
+  (subpath (string-append (param "USER") "/.local/state/co")))
+
+; No library or setting that somebody installed.
+(deny file-read* file-write* (subpath "/opt/homebrew") (subpath "/usr/local"))
+
+; So no `gh` and nothing else that somebody installed.
+(deny process-exec*)
+(allow process-exec* (subpath (param "HOME")) (subpath "/bin") (subpath "/sbin") (subpath "/usr/bin") (subpath "/usr/sbin")
+  (subpath "/usr/libexec") (subpath "/Library/Developer") (regex #"^/Applications/Xcode[^/]*\.app/"))

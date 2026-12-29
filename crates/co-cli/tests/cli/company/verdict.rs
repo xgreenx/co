@@ -1,7 +1,18 @@
 //! `co verdict`: what it records, prints, answers and refuses.
 
+use std::error::Error;
+
+use co_core::PrDecided;
+use co_fixtures::{
+    github::TRUNK,
+    staff::hired,
+};
+
 use super::*;
-use crate::ran::Closed;
+use crate::{
+    decided::Decides as _,
+    ran::Closed,
+};
 
 /// The daemon hears of each approve and tells the author once the last came. Breaks: tell it of a `changes`; tell it of
 /// the last approve alone, which `co verdict` cannot know for sure; message the team lead, or name the one that merges
@@ -26,31 +37,19 @@ fn an_approve_is_handed_to_the_daemon_and_wakes_nobody_once_the_reviews_are_comp
     assert_eq!(desk.sent.waiting(), 0);
 }
 
-/// test_a_message_that_fails_leaves_the_verdict. Breaks: return a failed send, to the developer or to the daemon, as
-/// the command's refusal, and the member reruns a verdict that landed.
+/// test_a_message_that_fails_leaves_the_verdict. Break: return a failed word to the daemon as the
+/// command's refusal, and the member reruns a verdict that landed.
 #[test]
-fn a_message_that_fails_leaves_the_verdict_and_names_whom_to_wake() {
+fn a_message_that_fails_leaves_the_verdict() {
     let desk = Desk::answering(Some("disk full"));
     let approved = desk.approve(&["developer", "peer", "security-auditor", "architect"]);
     assert!(
         approved.contains("recorded: developer approve"),
         "{approved}"
     );
-    let out = desk.judge("team-lead", &["changes", "--note", "a name"]);
-    assert_eq!(
-        out,
-        format!(
-            "recorded: team-lead changes on {URL} at {HEAD}\nthread: {path}\n\
-             notify local_developer (dry-developer): your turn: {path} at {}\n",
-            &HEAD[..7],
-            path = desk.thread().display()
-        )
-    );
-    let desk = Desk::answering(Some("disk full"));
-    desk.approve(&["developer", "security-auditor", "team-lead", "architect"]);
-    let out = desk.approve(&["peer"]);
+    let out = desk.approve(&["team-lead"]);
     assert!(
-        out.starts_with(&format!("recorded: developer approve on {URL} at {HEAD}\n")),
+        out.starts_with(&format!("recorded: team-lead approve on {URL} at {HEAD}\n")),
         "{out}"
     );
     assert!(
@@ -66,13 +65,13 @@ fn a_message_that_fails_leaves_the_verdict_and_names_whom_to_wake() {
     let last = task.verdicts().next_back().expect("a verdict");
     assert_eq!(
         (last.session, last.body.role.as_str()),
-        ("local_peer", "developer")
+        ("local_team-lead", "team-lead")
     );
 }
 
-/// A verdict whose PR's carry GitHub does not tell is recorded and exits well, naming nobody's turn; a `changes` says
-/// that the developer was not told, and how to tell it. Breaks: return the failed read as the command's refusal, and the
-/// member reruns a verdict that landed; leave `untold` out, and the reviewer takes the developer for told.
+/// A verdict whose PR's carry GitHub does not tell is recorded and exits well, naming nobody's turn; a `changes` says when
+/// the developer hears of it. Break: return the failed read as the command's refusal, and the member reruns a verdict that
+/// landed.
 #[test]
 fn a_carry_github_does_not_tell_leaves_the_verdict() {
     let mut desk = Desk::answering(None);
@@ -88,10 +87,9 @@ fn a_carry_github_does_not_tell_leaves_the_verdict() {
     let out = desk.judge("peer", &["approve"]);
     assert_eq!(recorded(&out, "approve").as_deref(), Some(""), "{out}");
     let out = desk.judge("peer", &["changes", "--note", "a name"]);
-    let untold = "local_developer (dry-developer) was not told of your changes: write to it with `co msg send \
-                  local_developer --body-file -`\n";
     let told = recorded(&out, "changes").unwrap_or_default();
-    assert!(told.starts_with(untold), "{out}");
+    let hears = "local_developer (dry-developer) hears of your changes by itself: ";
+    assert!(told.starts_with(hears), "{out}");
     let task = desk
         .case
         .folder
@@ -119,7 +117,7 @@ fn a_late_verdict_on_a_merged_pr_wakes_no_one() {
         .expect("settled");
     let typed = desk.case.saved(
         "findings.json",
-        r#"{"decision": "approve", "read": "whole", "findings": [], "components": [{"name": "callers", "held": true, "why": "none changed"}]}"#,
+        r#"{"decision": "approve", "read": "whole", "findings": [], "components": [{"name": "callers", "held": true, "why": "none changed", "shown": ["build/approvals.toml:1"]}]}"#,
     );
     let out = desk
         .verdict("peer", &[URL, "--sha", HEAD, "--findings", &typed])
@@ -175,7 +173,7 @@ fn a_verdict_on_an_old_head_prints_what_changed_since() {
     let next = commit("two");
     let pr = desk.github.prs.get_mut(URL).expect("the PR");
     (pr.head_sha, pr.base_sha) = (commit_id(&next), Some(commit_id(&base)));
-    let whole = r#"{"decision": "approve", "read": "whole", "findings": [], "components": [{"name": "callers", "held": true, "why": "none changed"}]}"#;
+    let whole = r#"{"decision": "approve", "read": "whole", "findings": [], "components": [{"name": "callers", "held": true, "why": "none changed", "shown": ["build/approvals.toml:1"]}]}"#;
     let (typed, at) = (
         desk.case.saved("findings.json", whole),
         clone.display().to_string(),
@@ -210,6 +208,53 @@ fn a_verdict_on_an_old_head_prints_what_changed_since() {
         refused.to_string().ends_with(&format!("with --sha {next}")),
         "{refused}"
     );
+}
+
+/// Breaks: measure the read, or print what is unread, without the marks of the base.
+#[test]
+fn a_generated_file_counts_in_no_read_since_the_last_verdict() {
+    let mut desk = Desk::new();
+    let clone = desk.case.home.path().join("tool");
+    clone.init("main");
+    let commit = |own: &str, made: &str| {
+        fs::write(clone.join("a.txt"), own).expect("the file");
+        fs::write(clone.join("made.json"), made.repeat(20_000)).expect("the file");
+        clone.commit_all("a commit")
+    };
+    fs::write(
+        clone.join(".gitattributes"),
+        "made.json linguist-generated\n",
+    )
+    .expect("the marks");
+    let base = commit("", "0,");
+    let own = "a line of the request\n".repeat(200);
+    let read = commit(&own, "1,");
+    let next = commit(&format!("{own}one more\n"), "2,");
+    let at = clone.display().to_string();
+    let typed = |scope: &str| {
+        let findings = format!(
+            r#"{{"decision": "approve", "read": "{scope}", "findings": [], "components": [{{"name": "callers", "held": true, "why": "none changed", "shown": ["build/approvals.toml:1"]}}]}}"#
+        );
+        desk.case.saved(&format!("{scope}.json"), &findings)
+    };
+    let (whole, since) = (typed("whole"), typed("since"));
+    let pr = desk.github.prs.get_mut(URL).expect("the PR");
+    pr.base = TRUNK.to_owned();
+    (pr.head_sha, pr.base_sha) = (commit_id(&read), Some(commit_id(&base)));
+    let first = [URL, "--sha", &read, "--findings", &whole, "--clone", &at];
+    desk.verdict("peer", &first).expect("the first verdict");
+    desk.github.prs.get_mut(URL).expect("the PR").head_sha = commit_id(&next);
+    let mut out = Vec::new();
+    desk.verdict_into(&mut out, "peer", &first)
+        .expect_err("an old head");
+    let out = String::from_utf8(out).expect("text");
+    assert!(
+        out.contains("\nmade.json, 40000 bytes\n") && !out.contains("2,2,"),
+        "{out}"
+    );
+    let second = [URL, "--sha", &next, "--findings", &since, "--clone", &at];
+    desk.verdict("peer", &second)
+        .expect("a read of the one line");
 }
 
 /// Break: end the command where its reader left, and the verdict stands while its author's ask stays open.
@@ -248,7 +293,8 @@ fn a_verdict_prints_its_checks_its_thread_and_whom_it_wakes() {
         told,
         format!(
             "recorded: developer changes on {URL} at {HEAD}\nthread: {path}\n\
-             sent M-0001 to local_developer: dry-developer; rang the session of dry-developer\n\
+             local_developer (dry-developer) hears of your changes by itself: once every seat has its verdict, or 15 minutes \
+             after the first changes at this commit\n\
              notify local_team-lead (dry-team-lead): your turn: {path} at {}\n",
             &HEAD[..7],
             path = desk.thread().display()
@@ -268,42 +314,41 @@ fn a_verdict_prints_its_checks_its_thread_and_whom_it_wakes() {
     assert!(!out.contains("Your reviews missed"), "{out}");
 }
 
-/// A typed approve over a finding the team lead leaves open asks the daemon for the message it names, and prints what
+/// A typed approve over a finding that the team lead calls no fault asks the daemon for the message it names, and prints what
 /// that says. Breaks: take the id without asking, and the review is refused as naming a message nobody read; print
 /// nothing of it, and a wrong number passes unseen.
 #[test]
-fn an_approve_over_a_decided_finding_reads_the_lead_s_message() {
+fn an_approve_over_a_finding_called_wrong_reads_the_lead_s_message() {
     let desk = Desk::new();
-    let part =
-        r#""components": [{"name": "callers", "held": true, "why": "none changed"}]"#;
+    let part = r#""components": [{"name": "callers", "held": true, "why": "none changed", "shown": ["build/approvals.toml:1"]}]"#;
     let review = |file: &str, rest: &str| {
         let typed = desk
             .case
             .saved(file, &format!(r#"{{"read": "whole", {part}, {rest}}}"#));
         desk.verdict("peer", &[URL, "--sha", HEAD, "--findings", &typed])
     };
-    let found = r#""decision": "changes", "findings": [{"where": "build/approvals.toml:1", "text": "t", "trigger": "realistic", "fix": "small", "rule": "none"}]"#;
+    let found = r#""decision": "changes", "findings": [{"where": "build/approvals.toml:1", "text": "t", "severity": "medium", "trigger": "realistic", "fix": "small", "rule": "none"}]"#;
     review("changes.json", found).expect("recorded");
     let left = |id: &str| {
         format!(
-            r#""decision": "approve", "findings": [], "prior": [{{"finding": 1, "fixed": false, "decided": "{id}"}}]"#
+            r#""decision": "approve", "findings": [], "prior": [{{"finding": 1, "fixed": false, "wrong": "{id}"}}]"#
         )
     };
     let refusal = review("unread.json", &left("the lead"))
         .expect_err("no id")
         .to_string();
-    assert!(refusal.starts_with("--findings: decided: "), "{refusal}");
+    assert!(refusal.starts_with("--findings: wrong: "), "{refusal}");
     let out = review("approve.json", &left("M-0007")).expect("recorded");
     assert!(
         out.contains(
-            "\nleft open by M-0007, sent 2026-12-17T16:26:38+00:00: \"Finding 1 stays open.\"\n  Warning: it is older \
+            "\ncalled no fault by M-0007, sent 2026-12-17T16:26:38+00:00: \"Finding 1 stays open.\"\n  Warning: it is older \
              than the finding, made at "
         ),
         "{out}"
     );
     let thread = fs::read_to_string(desk.thread()).expect("the thread");
     assert!(
-        thread.contains("- 1: not fixed, the team lead leaves it open in M-0007"),
+        thread.contains("- 1: no fault, the team lead says in M-0007"),
         "{thread}"
     );
 }
@@ -375,6 +420,14 @@ card = "cards/developer.md:5"
             "no verdict is recorded: 1 question(s) of your role have no answer."
         ),
         "{refused}"
+    );
+    let twice = [URL, "approve", "--sha", HEAD, "--checks", "covers:all"];
+    let twice = desk.verdict("peer", &twice).expect_err("two reasons");
+    assert_eq!(
+        twice.to_string(),
+        format!(
+            "{refused}\n--checks covers:all: covers: and not-covered: name one decision id, as covers:P-0001."
+        )
     );
     assert!(!desk.thread().exists(), "no verdict is recorded");
 }
@@ -498,8 +551,9 @@ fn a_verdict_ends_the_author_s_ask_for_it_and_no_other() {
                 desk.case.task
             ),
             notice: true,
-            ask: false,
+            ask: None,
             files: Vec::new(),
+            about: None,
         };
         let queue = desk.sent.1.lock().expect("the queue");
         let ids = |ids: &[&str]| -> Vec<MessageId> {
@@ -598,7 +652,7 @@ fn an_auditor_s_approve_waits_for_the_check_that_the_merge_asks_for() {
     // The staffed task holds what each role said of its route.
     let reviews = task
         .verdicts()
-        .filter(|given| given.body.subject.pull_request().is_some());
+        .filter(|given| given.body.subject.of(&task).link().is_some());
     assert_eq!(reviews.count(), 0);
     desk.judge("developer", &["approve"]);
     desk.judge("security-auditor", &["changes", "--note", "a name"]);
@@ -634,6 +688,34 @@ fn why_a_request_is_critical_goes_to_its_lead_with_the_approve() {
     );
 }
 
+/// Break: take nobody for switched off, and the word goes to a lead who reads nothing.
+#[test]
+fn why_a_request_is_critical_goes_past_a_lead_who_is_off() {
+    let desk = Desk::new();
+    let hired = hired(
+        "2026-12-17T10:00:00+00:00",
+        "local_team-lead",
+        "dry-team-lead",
+        "team-lead",
+    );
+    let staff = desk.case.folder.root().join("staff");
+    fs::create_dir_all(&staff).expect("the staff's folder");
+    fs::write(staff.join("events.jsonl"), hired + "\n").expect("the staff");
+    let limits = desk.build.join("limits.toml");
+    fs::remove_file(&limits).expect("the shipped limits");
+    let off = "[[limit]]\nmember = \"dry-team-lead\"\nnever = \"anything\"\nreason = \"rests\"\n";
+    fs::write(limits, off).expect("the limits");
+
+    desk.judge(
+        "security-auditor",
+        &["approve", "--critical", "it says who may merge"],
+    );
+
+    let sent = desk.sent.0.lock().expect("the messages");
+    let to: Vec<_> = sent.iter().map(|told| told.address.as_str()).collect();
+    assert_eq!(to, ["local_manager"]);
+}
+
 /// Breaks: print what others ask to change below what was recorded; print it to the author too; hold the approve back.
 #[test]
 fn what_others_ask_to_change_stands_above_the_approve_that_is_recorded() {
@@ -648,4 +730,78 @@ fn what_others_ask_to_change_stands_above_the_approve_that_is_recorded() {
     assert!(!below.contains("it drops the row"), "{said}");
     let own = desk.judge("developer", &["approve"]);
     assert!(own.starts_with("recorded: developer approve"), "{own}");
+}
+
+/// Breaks: record it all the same; or ask the daemon for nothing, so that who lost the seat is not told.
+#[test]
+fn a_verdict_of_one_whose_seat_another_has_is_refused_with_their_name() {
+    let desk = Desk::new();
+    desk.sent.1.lock().expect("the queue").reads = Some("aud-2".to_owned());
+    let given = || {
+        let task = desk.case.folder.store().load(&desk.case.task).expect("it");
+        task.verdicts().count()
+    };
+    let before = given();
+    let line = [URL, "changes", "--note", "a race", "--sha", HEAD];
+    let refused = desk.verdict("security-auditor", &line);
+    let refused = refused.expect_err("another reads").to_string();
+    assert!(refused.contains("and aud-2 reads it now"), "{refused}");
+    assert_eq!(given(), before);
+    desk.judge("peer", &["changes", "--note", "a race"]);
+}
+
+/// Breaks, each in turn: ask an architect for no word on the decision that the request names; take a yes with a no, alone or
+/// beside another decision's; tell the writer of an approve without either that it waits for the word while the merge is the
+/// company's, or not once it is the owner's; or ask a developer for a word.
+#[test]
+fn who_judges_a_merge_by_the_owners_word_is_told_the_decision()
+-> Result<(), Box<dyn Error>> {
+    let desk = Desk::new();
+    let case = &desk.case;
+    case.folder.root().decided(&["P-0001"])?;
+    let named = PrDecided {
+        url: URL.parse::<PullRequestRef>()?.into(),
+        decision: "P-0001".parse()?,
+    };
+    case.folder
+        .append(&case.task, &session("local_developer"), named.into(), None)?;
+    let asks = "approve with `--checks covers:P-0001`";
+    let told = desk.verdict("architect", &[URL])?;
+    assert!(told.contains(asks), "{told}");
+    let approve = |checks: &[&str]| {
+        let words = [&[URL, "approve", "--sha", HEAD], checks].concat();
+        desk.verdict("architect", &words)
+    };
+    for both in [
+        "covers:P-0001,not-covered:P-0001",
+        "covers:P-0001,not-covered:P-0001,not-covered:P-0002",
+        "covers:P-0002,covers:P-0001,not-covered:P-0001",
+    ] {
+        let both = approve(&["--checks", both])
+            .expect_err("yes and no")
+            .to_string();
+        assert!(both.contains("P-0001 covers the change and"), "{both}");
+        assert!(both.contains("say one of the two"), "{both}");
+    }
+    let unsaid = "says no word on the owner's decision";
+    let audits = |words: &[&str]| {
+        let line = [&[URL, "approve", "--sha", HEAD], words].concat();
+        desk.verdict("security-auditor", &line)
+    };
+    let company = audits(&["--checks", "not-critical"])?;
+    assert!(!company.contains(unsaid), "{company}");
+    let company = approve(&[])?;
+    assert!(!company.contains(unsaid), "{company}");
+    let critical = audits(&["--critical", "it says who may merge"])?;
+    assert!(critical.contains(unsaid), "{critical}");
+    let bare = approve(&[])?;
+    assert!(bare.contains(unsaid), "{bare}");
+    let no = approve(&["--checks", "not-covered:P-0001"])?;
+    assert!(!no.contains(unsaid), "{no}");
+    let noes = approve(&["--checks", "not-covered:P-0001,not-covered:P-0002"])?;
+    assert!(!noes.contains(unsaid), "{noes}");
+    let peer = desk.verdict("peer", &[URL]);
+    let peer = peer.unwrap_or_else(|refused| refused.to_string());
+    assert!(!peer.contains("covers:"), "{peer}");
+    Ok(())
 }

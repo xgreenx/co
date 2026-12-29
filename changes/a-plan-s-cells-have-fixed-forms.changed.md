@@ -1,0 +1,5 @@
+- **A plan's cells have fixed forms.** A row's `state` is `open`, `held (<why>)`, `done` or `dropped`. `co plan` and `co take` refuse any other text and name the forms.
+- **What a row waits for stands in `after`,** divided by commas, and opens the row by itself. `co plan` refuses a new `held (…)` and prints the line with the name moved into `after`. A hold that stands stays.
+- **A row that is the review of a request** says so in its files cell: `review <link>`.
+- **The last step of a row** is refused for its words no more. `co plan steps` says what one look is.
+- **An author is told the name of the base branch** to merge or to open the request from, in place of `main`.

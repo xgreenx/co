@@ -13,6 +13,7 @@ use co_core::{
     Config,
     Env,
     PrState,
+    Repo,
     System,
 };
 use co_fixtures::{
@@ -23,12 +24,13 @@ use co_reader::{
     Files,
     Leaving,
     Page,
+    ReadVersion,
     Request,
     Server,
     Shelf,
     ShelfLooks,
     SlackLevel,
-    SlackSource,
+    SlackOpen,
     Stays,
 };
 use serde::Deserialize;
@@ -45,24 +47,26 @@ struct Desk {
     approvals: Approvals,
 }
 
-/// A source as the settings write it.
+/// The open paths of each repository.
 #[derive(Deserialize)]
 struct Sources {
-    source: Vec<SlackSource>,
+    source: Vec<Opened>,
+}
+
+#[derive(Deserialize)]
+struct Opened {
+    repository: Repo,
+    paths: Vec<PathBuf>,
 }
 
 const SOURCES: &str = r#"
 [[source]]
 repository = "ada/shop"
 paths = ["docs", "src/pay.rs"]
-at = "live"
-level = "company"
 
 [[source]]
 repository = "ada/tool"
 paths = ["."]
-at = "main"
-level = "company"
 "#;
 
 const FILES: [(&str, &str); 5] = [
@@ -120,7 +124,13 @@ impl Desk {
                 .expect("a later text");
             clone.run(&["commit", "-q", "-am", "later than the commit that is read"]);
             files.push(Files {
-                source,
+                repository: source.repository,
+                open: SlackOpen {
+                    paths: source.paths,
+                    level: SlackLevel::Company,
+                    requests: false,
+                },
+                version: ReadVersion::Main,
                 git_dir: clone.join(".git"),
                 commit,
             });
@@ -133,6 +143,7 @@ impl Desk {
         };
         let shelf = Shelf {
             files,
+            out: Vec::new(),
             requests: vec![
                 request(
                     "https://github.com/ada/shop/pull/8",
@@ -147,7 +158,7 @@ impl Desk {
             ],
             pages: vec![Page {
                 name: "versions".to_owned(),
-                text: "shop on mainnet: 1.4.2\nshop on testnet: 1.5.0\n".to_owned(),
+                text: "shop on production: 1.4.2\nshop on staging: 1.5.0\n".to_owned(),
                 level: SlackLevel::Company,
             }],
         };
@@ -251,6 +262,29 @@ fn a_read_opens_what_is_listed_and_the_rest_is_not_there() {
     assert!(is_error);
 }
 
+/// Break: list a name as git puts it in quotes.
+#[test]
+fn a_folder_lists_each_name_as_a_read_takes_it() {
+    let mut desk = Desk::open();
+    let clone = desk.suite.root().join("shop");
+    let name = "the \"clé\".md";
+    fs::write(clone.join("docs/deep").join(name), "A key.\n").expect("a file");
+    desk.shelf.files[0].commit = clone
+        .commit_all("a name with quotes")
+        .parse()
+        .expect("a commit");
+
+    let folder = desk.read("shop", "docs/deep");
+
+    assert_eq!(
+        folder,
+        format!("#1\nfolder ada/shop docs/deep\nmore.md\n{name}\n")
+    );
+    let asked = name.replace('"', "\\\"");
+    let file = desk.read("shop", &format!("docs/deep/{asked}"));
+    assert!(file.contains("1: A key.\n"), "{file}");
+}
+
 /// Break: name in a miss what was asked for, and whoever asks for an address has it told.
 #[test]
 fn a_look_up_that_finds_nothing_shows_no_word_of_the_question() {
@@ -295,7 +329,7 @@ fn requests_and_pages_are_those_on_the_shelf() {
     let page = desk.answer(r#"{"name": "page", "arguments": {"name": "Versions"}}"#);
     assert_eq!(
         page,
-        "#1\npage versions\n1: shop on mainnet: 1.4.2\n2: shop on testnet: 1.5.0\n"
+        "#1\npage versions\n1: shop on production: 1.4.2\n2: shop on staging: 1.5.0\n"
     );
 }
 

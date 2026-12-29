@@ -115,6 +115,7 @@ impl GripeArgs {
                 row: self.row.clone(),
                 text: self.text.clone(),
                 minutes: self.lost,
+                counts: None,
             };
             let gripes = Gripes::of(write)?;
             let hidden = office.hidden(gripes.tasks())?;

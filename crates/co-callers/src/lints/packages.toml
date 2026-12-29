@@ -1,0 +1,253 @@
+# Which packages ask a network, a database or another program, by the calls that do. A name ends in `*` where all that
+# begin so are meant. The crate that defines the call counts: `libp2p_swarm`, not the `libp2p` that hands it on. Of two
+# rows that fit, the longer name holds. A row without calls says that the package asks nobody.
+# A project's rows, in its `callers.toml`, take the place of these where both fit.
+# `within` takes a call alone where its path holds one of these words.
+# A package of npm has a `[[module]]`, by the name that its import says; `default` is what the package is called by itself.
+
+# The packages that open a socket, or guard what goes through one. One that leads to them and stands in no row may ask. A
+# package over the standard library's plain sockets leads to none of them, so it needs a row to be known.
+sockets = ["curl-sys", "libpq-sys", "mio", "native-tls", "openssl-sys", "rustls", "socket2"]
+
+[[package]]
+name = "alloy*"
+calls = ["call", "call_raw", "get_receipt", "register", "request", "send", "watch"]
+
+[[package]]
+name = "aws-config"
+calls = ["load", "load_defaults", "load_from_env"]
+
+[[package]]
+name = "aws-sdk-*"
+calls = ["send"]
+
+[[package]]
+name = "aws-smithy-*"
+calls = ["send"]
+
+# It serves requests and makes none.
+[[package]]
+name = "axum*"
+
+[[package]]
+name = "hyper*"
+calls = ["request", "send_request"]
+
+# Its keys and hashes ask nobody.
+[[package]]
+name = "openssl"
+calls = ["connect"]
+
+[[package]]
+name = "postgres*"
+calls = ["batch_execute", "execute", "query", "query_one", "query_opt"]
+
+[[package]]
+name = "redis*"
+calls = ["exec", "exec_async", "query", "query_async"]
+
+[[package]]
+name = "reqwest*"
+calls = ["execute", "send"]
+
+[[package]]
+name = "sqlx*"
+calls = ["execute", "execute_many", "fetch", "fetch_all", "fetch_many", "fetch_one", "fetch_optional"]
+
+# A thread's `spawn` asks nobody, and neither does a socket of this machine. Of the standard library an index holds these
+# calls alone: another one stands in `TOLD` of the clippy too.
+[[package]]
+name = "std"
+calls = ["connect", "output", "spawn", "status"]
+within = ["net::tcp", "process::Command"]
+
+[[package]]
+name = "tokio"
+calls = ["connect", "output", "spawn", "status"]
+within = ["net::tcp", "process::Command"]
+
+[[package]]
+name = "tokio-postgres*"
+calls = ["batch_execute", "execute", "query", "query_one", "query_opt"]
+
+[[package]]
+name = "tokio-tungstenite"
+calls = ["connect_async", "connect_async_tls_with_config", "connect_async_with_config"]
+
+[[package]]
+name = "tonic*"
+calls = ["server_streaming", "unary"]
+
+[[package]]
+name = "tungstenite"
+calls = ["connect", "connect_with_config"]
+
+[[package]]
+name = "ureq*"
+calls = ["call", "send", "send_json"]
+
+# What waits, cuts or joins what others send.
+[[package]]
+name = "tokio-stream"
+
+[[package]]
+name = "tokio-util"
+
+# It wraps the client or the server that asks.
+[[package]]
+name = "tower*"
+
+# These three stand among the sockets above: a call of them is told by its row alone.
+[[package]]
+name = "mio"
+calls = ["connect"]
+
+[[package]]
+name = "native-tls"
+calls = ["connect"]
+
+[[package]]
+name = "socket2"
+calls = ["connect", "connect_timeout"]
+
+# The packages of npm.
+
+[[module]]
+name = "axios"
+calls = ["default", "delete", "get", "head", "options", "patch", "post", "postForm", "put", "request"]
+
+[[module]]
+name = "cross-fetch"
+calls = ["default", "fetch"]
+
+[[module]]
+name = "got"
+calls = ["default", "delete", "get", "head", "patch", "post", "put"]
+
+[[module]]
+name = "ky"
+calls = ["default", "delete", "get", "head", "patch", "post", "put"]
+
+[[module]]
+name = "node-fetch"
+calls = ["default"]
+
+[[module]]
+name = "ofetch"
+calls = ["$fetch", "ofetch", "raw"]
+
+[[module]]
+name = "superagent"
+calls = ["default", "delete", "get", "head", "patch", "post", "put"]
+
+[[module]]
+name = "undici"
+calls = ["fetch", "request"]
+
+[[module]]
+name = "@aws-sdk/*"
+calls = ["send"]
+
+[[module]]
+name = "@prisma/client"
+calls = [
+  "$executeRaw", "$executeRawUnsafe", "$queryRaw", "$queryRawUnsafe", "$transaction", "aggregate", "count", "create",
+  "createMany", "createManyAndReturn", "delete", "deleteMany", "findFirst", "findFirstOrThrow", "findMany",
+  "findUnique", "findUniqueOrThrow", "groupBy", "update", "updateMany", "upsert",
+]
+
+[[module]]
+name = "@supabase/supabase-js"
+calls = ["delete", "download", "getUser", "insert", "invoke", "remove", "rpc", "select", "update", "upload", "upsert"]
+
+[[module]]
+name = "drizzle-orm"
+calls = ["delete", "execute", "findFirst", "findMany", "insert", "select", "selectDistinct", "update"]
+
+[[module]]
+name = "ioredis"
+calls = [
+  "del", "exec", "exists", "expire", "get", "hdel", "hget", "hgetall", "hset", "incr", "incrby", "keys", "lpush",
+  "lrange", "mget", "mset", "publish", "rpush", "sadd", "set", "setex", "smembers", "srem", "zadd", "zrange",
+]
+
+[[module]]
+name = "kysely"
+calls = ["execute", "executeTakeFirst", "executeTakeFirstOrThrow"]
+
+[[module]]
+name = "mongodb"
+calls = [
+  "bulkWrite", "connect", "countDocuments", "deleteMany", "deleteOne", "distinct", "findOne", "findOneAndDelete",
+  "findOneAndReplace", "findOneAndUpdate", "insertMany", "insertOne", "replaceOne", "toArray", "updateMany",
+  "updateOne",
+]
+gives = ["connect"]
+
+[[module]]
+name = "mongoose"
+calls = [
+  "aggregate", "bulkWrite", "connect", "countDocuments", "create", "deleteMany", "deleteOne", "distinct", "exists",
+  "find", "findById", "findByIdAndDelete", "findByIdAndUpdate", "findOne", "findOneAndDelete", "findOneAndUpdate",
+  "insertMany", "replaceOne", "save", "updateMany", "updateOne",
+]
+gives = ["connect"]
+
+[[module]]
+name = "mysql2"
+calls = ["createConnection", "execute", "getConnection", "query"]
+gives = ["createConnection", "getConnection"]
+
+[[module]]
+name = "pg"
+calls = ["connect", "query"]
+gives = ["connect"]
+
+[[module]]
+name = "redis"
+calls = [
+  "connect", "del", "exec", "exists", "expire", "get", "hDel", "hGet", "hGetAll", "hSet", "incr", "incrBy", "keys",
+  "lPush", "lRange", "mGet", "mSet", "publish", "rPush", "sAdd", "sMembers", "sRem", "set", "setEx", "zAdd", "zRange",
+]
+gives = ["connect"]
+
+[[module]]
+name = "viem"
+calls = [
+  "call", "deployContract", "estimateContractGas", "estimateGas", "getBalance", "getBlock", "getBlockNumber",
+  "getBytecode", "getCode", "getContractEvents", "getEnsAddress", "getEnsName", "getGasPrice", "getLogs",
+  "getStorageAt", "getTransaction", "getTransactionCount", "getTransactionReceipt", "multicall", "readContract",
+  "request", "sendRawTransaction", "sendTransaction", "simulateContract", "waitForTransactionReceipt", "writeContract",
+]
+
+# What these are awaited for stands on this machine.
+
+[[module]]
+name = "fast-glob"
+
+[[module]]
+name = "fs-extra"
+
+[[module]]
+name = "globby"
+
+[[module]]
+name = "jose"
+
+[[module]]
+name = "p-limit"
+
+[[module]]
+name = "p-map"
+
+[[module]]
+name = "p-queue"
+
+[[module]]
+name = "prettier"
+
+[[module]]
+name = "sharp"
+
+[[module]]
+name = "zod"

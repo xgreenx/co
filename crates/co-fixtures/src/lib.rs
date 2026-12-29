@@ -5,7 +5,11 @@
 #![deny(missing_docs)]
 
 #[cfg(feature = "test-helpers")]
+mod alike;
+#[cfg(feature = "test-helpers")]
 mod any_system;
+#[cfg(feature = "test-helpers")]
+pub mod carry;
 #[cfg(feature = "test-helpers")]
 pub mod clock;
 #[cfg(feature = "test-helpers")]
@@ -22,6 +26,8 @@ pub mod github;
 mod helper;
 #[cfg(feature = "test-helpers")]
 pub mod knowledge;
+#[cfg(feature = "test-helpers")]
+mod level;
 #[cfg(feature = "test-helpers")]
 pub mod logs;
 #[cfg(feature = "test-helpers")]
@@ -49,18 +55,28 @@ pub mod tasks;
 pub mod transcript;
 
 #[cfg(feature = "test-helpers")]
+pub use alike::written_out;
+#[cfg(feature = "test-helpers")]
 pub use any_system::AnySystem;
 #[cfg(feature = "test-helpers")]
 pub use exits::ExitsWithin;
 #[cfg(feature = "test-helpers")]
 pub use helper::Helper;
 #[cfg(feature = "test-helpers")]
+pub use level::{
+    TELLS_LEVEL,
+    level_behind,
+};
+#[cfg(feature = "test-helpers")]
 pub use names::{
     company_session,
     member_name,
 };
 #[cfg(feature = "test-helpers")]
-pub use prepared::Prepared;
+pub use prepared::{
+    Folder,
+    Prepared,
+};
 #[cfg(feature = "test-helpers")]
 pub use program::Program;
 #[cfg(feature = "test-helpers")]

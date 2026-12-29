@@ -3,17 +3,20 @@
 //!
 //! The review names each such member in `lifts`, with when the `changes` it read was given, and judges every finding of
 //! theirs, as `prior` judges the reviewer's own. A newer `changes` that came while it read stands.
+//! It takes the place of theirs, so without that it is not recorded ([`crate::round`]).
+//! A review of the whole change judges each other verdict of its role that leaves a finding open the same way: what it ends
+//! is over, and the verdict stands. One of what changed since judges only what was open when its member last read.
 //! Only a `changes` of an earlier commit ends so: at its own commit nothing is mended yet, and its findings would lead the
-//! look of whoever has not judged that commit. The review is given in the very role of the `changes`, reads the whole change, and is by nobody who has a part in the change.
+//! look of whoever has not judged that commit. The review is given in the very role of the `changes`, and is by nobody who has a part in the change.
 //! The manager's `changes` holds a merge and is no review, so its giver alone ends it.
 
 use std::collections::BTreeSet;
 
 use co_core::{
-    Body,
+    At,
+    ChangeName,
     MANAGER,
     NamesChange,
-    PullRequestRef,
     Refusal,
     RoleKey,
     Scope,
@@ -24,6 +27,7 @@ use co_store::{
     called::called,
     task::{
         Asking,
+        Of,
         Task,
     },
 };
@@ -33,20 +37,18 @@ use crate::findings::{
     Lift,
 };
 
-/// A review by `member` in `role` of the request `pr`, as it lifts others' `changes`.
+/// A review by `member` in `role` of the change `pr`, as it lifts others' `changes`.
 pub(crate) struct Lifter<'a> {
     pub(crate) task: &'a Task,
     /// The task's plan.
     pub(crate) plan: &'a Plan,
-    pub(crate) pr: &'a PullRequestRef,
+    pub(crate) pr: &'a ChangeName,
     pub(crate) member: &'a str,
     /// The member's name, as a plan has it.
     pub(crate) name: &'a str,
     pub(crate) role: &'a RoleKey,
-    /// The commit that the review judges.
-    pub(crate) head: &'a Sha,
-    /// The files the request changes.
-    pub(crate) files: &'a [String],
+    /// When the member gave its last verdict in the role; none for its first.
+    pub(crate) last: Option<At>,
     /// Whether it is given beside the seats, where it counts for nothing.
     pub(crate) beside: bool,
 }
@@ -62,21 +64,38 @@ impl<'a> Lifter<'a> {
         if typed.lifts().is_empty() {
             return Ok(lifts);
         }
-        if let Some(why) = self.barred(typed) {
+        if let Some(why) = self.barred() {
             return Err(Refusal::new(format!(
                 "your review lifts no changes on {}: {why}",
                 self.pr
             )));
         }
         for lift in typed.lifts() {
+            if let Some(finding) = lift.withdraws() {
+                return Err(Refusal::new(format!(
+                    "lifts withdraws finding {finding} of {by}: {by} alone withdraws it",
+                    by = lift.by()
+                )));
+            }
             let ended = self.ended(lift)?;
-            if let Some(why) = typed.unlifted(lift, self.files, &ended.verdict.findings) {
+            if typed.read() == Scope::Since
+                && self.last.is_none_or(|last| last < ended.at)
+            {
+                return Err(Refusal::new(format!(
+                    "your review reads the change since your last verdict alone, and {} gave the verdict of {} after it: \
+                     read the whole",
+                    lift.by(),
+                    ended.at
+                )));
+            }
+            if let Some(why) = typed.unlifted(lift, self.task.left_by(self.pr, &ended)) {
                 return Err(why);
             }
-            if !seen.insert(ended.member) {
+            if !seen.insert((ended.member, ended.at)) {
                 return Err(Refusal::new(format!(
-                    "lifts names {} more than once",
-                    lift.by()
+                    "lifts judges the verdict of {} of {} more than once",
+                    lift.by(),
+                    ended.at
                 )));
             }
             lifts.push((lift, ended));
@@ -85,7 +104,7 @@ impl<'a> Lifter<'a> {
     }
 
     /// What keeps the review from lifting any `changes`, in words.
-    fn barred(&self, typed: &Findings) -> Option<String> {
+    fn barred(&self) -> Option<String> {
         if *self.role == *MANAGER {
             return Some(format!(
                 "the {:#}'s changes holds the merge until its giver ends it",
@@ -95,15 +114,39 @@ impl<'a> Lifter<'a> {
         if self.beside {
             return Some("it is given beside the seats and counts for nothing".to_owned());
         }
-        if self.has_a_part() {
-            return Some("you have a part in the change".to_owned());
-        }
-        (typed.read() == Scope::Since).then(|| {
-            "it reads the change since your last verdict alone: read the whole".to_owned()
-        })
+        self.has_a_part()
+            .then(|| "you have a part in the change".to_owned())
     }
 
-    /// Whether the member linked the request once, or owns a plan row that it is for. Who linked an outside person's
+    /// Why the review leaves out a verdict in its role that holds an open finding, which it has to judge: each given at an
+    /// earlier commit than `head`, for a review of the whole change. None for a member that may judge none.
+    pub(crate) fn unread(
+        &self,
+        typed: &Findings,
+        ended: &[(&Lift, Asking<'_>)],
+        head: &Sha,
+    ) -> Option<Refusal> {
+        if typed.read() == Scope::Since || self.barred().is_some() {
+            return None;
+        }
+        let mut leaving = self.task.leaving(self.pr, self.role).into_iter();
+        let left = leaving.find(|one| {
+            one.member != self.member
+                && Lifter::before(one, head)
+                && !ended
+                    .iter()
+                    .any(|(_, had)| had.member == one.member && had.at == one.at)
+        })?;
+        Some(Refusal::new(format!(
+            "no verdict is recorded: the verdict that {} gave at {} left findings open, and yours judges none of them. \
+             `co pr diff {}` shows them: judge each under `lifts` in your --findings file",
+            self.task.reviewer(left.member, left.verdict),
+            left.at,
+            self.pr
+        )))
+    }
+
+    /// Whether the member opened the change or linked it once, or owns a plan row that it is for. Who linked an outside person's
     /// request is not its author.
     fn has_a_part(&self) -> bool {
         let Lifter {
@@ -115,21 +158,26 @@ impl<'a> Lifter<'a> {
         } = *self;
         let linked = task.self_reviewer(pr).is_some()
             && task.events.iter().any(|event| {
-                matches!(&event.body, Body::PrLinked(linked) if pr.is(&linked.url))
-                    && task.member_id(&event.session) == member
+                task.brings(&event.body, pr) && task.member_id(&event.session) == member
             });
-        let its = task.rows_of(pr);
+        let its = task.rows_of(pr, Of::Any);
         let mut rows = self.plan.rows().into_iter();
         linked
+            || task.self_reviewer(pr) == Some(member)
             || rows.any(|row| its.iter().any(|id| id == row.id()) && row.owned_by(name))
     }
 
-    /// The standing `changes` that `lift` names.
+    /// The verdict that `lift` names: a standing `changes`, or another one that leaves a finding open.
     fn ended(&self, lift: &Lift) -> Result<Asking<'a>, Refusal> {
         let (task, by) = (self.task, lift.by());
-        let mut others = Lifter::others(task, self.pr, self.member, self.role);
-        let named = |one: &Asking<'_>| task.reviewer(one.member, one.verdict) == by;
-        let Some(at) = others.iter().position(named) else {
+        let mut others = Lifter::judged(task, self.pr, self.member, self.role);
+        let its = |one: &Asking<'_>| task.reviewer(one.member, one.verdict) == by;
+        let named = |one: &Asking<'_>| its(one) && one.at == lift.given();
+        let Some(at) = others
+            .iter()
+            .position(named)
+            .or(others.iter().position(its))
+        else {
             let others: Vec<&str> = others
                 .iter()
                 .map(|one| task.reviewer(one.member, one.verdict))
@@ -139,21 +187,16 @@ impl<'a> Lifter<'a> {
                 false => format!("those who do: {}", others.join(", ")),
             };
             return Err(Refusal::new(format!(
-                "{by} asks for no change of {} as {} now; {others}",
+                "{by} has no open finding on {} as {} now; {others}",
                 self.pr,
                 called(self.role.as_str())
             )));
         };
         let ended = others.swap_remove(at);
-        if !Lifter::before(&ended, self.head) {
-            return Err(Refusal::new(format!(
-                "{by} asks for changes at this very commit, where nothing is mended yet: a review of a later one ends that"
-            )));
-        }
         if ended.at != lift.given() {
             return Err(Refusal::new(format!(
-                "the changes of {by} that stands was given at {}, and your review judges the one of {}: read what it \
-                 asks for now with `co pr diff {}`",
+                "the verdict of {by} that stands was given at {}, and your review judges the one of {}: read what it \
+                 finds now with `co pr diff {}`",
                 ended.at,
                 lift.given(),
                 self.pr
@@ -172,10 +215,24 @@ impl<'a> Lifter<'a> {
         one.verdict.sha.as_ref() != Some(head)
     }
 
+    /// Each verdict in `role` on `pr` of a member other than `member` whose findings a review may judge: the standing
+    /// `changes`, then those that leave a finding open beside.
+    pub(crate) fn judged(
+        task: &'a Task,
+        pr: &impl NamesChange,
+        member: &str,
+        role: &RoleKey,
+    ) -> Vec<Asking<'a>> {
+        let mut judged = Lifter::others(task, pr, member, role);
+        let leaving = task.leaving(pr, role);
+        judged.extend(leaving.into_iter().filter(|one| one.member != member));
+        judged
+    }
+
     /// Each standing `changes` in `role` on `pr` of a member other than `member`.
     pub(crate) fn others(
         task: &'a Task,
-        pr: &PullRequestRef,
+        pr: &impl NamesChange,
         member: &str,
         role: &RoleKey,
     ) -> Vec<Asking<'a>> {

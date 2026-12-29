@@ -1,6 +1,7 @@
 //! What a clone's git holds, read as the commits have it.
 
 use std::{
+    cell::RefCell,
     collections::{
         BTreeMap,
         BTreeSet,
@@ -10,18 +11,22 @@ use std::{
     fs,
     io,
     path::Path,
+    rc::Rc,
     sync::LazyLock,
     time::Duration,
 };
 
 use co_core::{
+    Ancestry,
     At,
     Command,
     CommandRunner,
     Done,
     Env,
     GitDir,
+    Holds,
     IfThere as _,
+    RunError,
     Sha,
     pattern,
 };
@@ -29,6 +34,7 @@ use jiff::Timestamp;
 use regex::Regex;
 
 use super::{
+    Joins,
     Stays,
     TEXT,
 };
@@ -36,6 +42,8 @@ use crate::lent::LentRepo;
 
 /// How long git has for each step.
 const DEADLINE: Duration = Duration::from_secs(120);
+/// The line before the bytes of a file that is no text.
+const PACKED: &[u8] = b"GIT binary patch";
 
 /// A line of `HEAD`'s log on which the clone left a branch.
 static LEFT: LazyLock<Regex> =
@@ -44,11 +52,29 @@ static LEFT: LazyLock<Regex> =
 static CAME: LazyLock<Regex> = pattern!(r"^(\w+)\t.*branch '([^']+)' of ");
 
 /// The git of a clone. It reads a commit's own files, where a replacement of the clone's could stand for them, and without
-/// the colours that its settings may ask for.
+/// the colours that its settings may ask for. What it said once of a commit or a tree, which never change, it is not asked again.
 pub(crate) struct Git<'a> {
     pub(crate) clone: &'a Path,
     pub(crate) runner: &'a dyn CommandRunner,
+    /// The tree of each commit that was asked for.
+    trees: RefCell<BTreeMap<Sha, Sha>>,
+    /// The files of each tree that was asked for, as `ls-tree` prints them.
+    listed: RefCell<BTreeMap<Sha, Rc<str>>>,
 }
+
+/// The words of git before two trees whose difference `git apply` takes, byte for byte.
+const PATCH: [&str; 10] = [
+    "diff",
+    "--binary",
+    "--full-index",
+    "--no-renames",
+    "--no-color",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+    "--end-of-options",
+];
 
 /// A file that differs between two trees, as the second one has it.
 pub(crate) struct Change {
@@ -57,17 +83,30 @@ pub(crate) struct Change {
     pub(crate) path: String,
 }
 
+impl Ancestry for Git<'_> {
+    fn ran(&self, args: &[&str]) -> Result<Done, RunError> {
+        self.runner.run(&self.command(args, &[]))
+    }
+}
+
+impl<'a> Git<'a> {
+    pub(crate) fn of(clone: &'a Path, runner: &'a dyn CommandRunner) -> Git<'a> {
+        Git {
+            clone,
+            runner,
+            trees: RefCell::default(),
+            listed: RefCell::default(),
+        }
+    }
+}
+
 impl Git<'_> {
-    /// Runs git with `more` in its environment.
-    fn run(
-        &self,
-        words: &[&str],
-        input: &str,
-        more: Option<(&str, &OsStr)>,
-    ) -> Result<Done, Stays> {
+    fn command(&self, words: &[&str], more: &[(&str, &OsStr)]) -> Command<'_> {
         let mut env = Env::current().real().for_repo();
-        env.0
-            .extend(more.map(|(name, value)| (name.into(), value.into())));
+        env.0.extend(
+            more.iter()
+                .map(|&(name, value)| (name.into(), value.into())),
+        );
         let settings = [
             "--no-replace-objects",
             "-c",
@@ -76,19 +115,23 @@ impl Git<'_> {
             "core.quotePath=false",
         ];
         let command = Command::git(settings.iter().chain(words), DEADLINE);
-        let done = self
-            .runner
-            .run(&command.cwd(self.clone).env(env).input(input));
-        done.map_err(|error| {
-            Stays::Here(format!("git does not read the commit: {error}"))
-        })
+        command.cwd(self.clone).env(env)
+    }
+
+    /// Runs git with `more` in its environment.
+    fn run(
+        &self,
+        words: &[&str],
+        input: &str,
+        more: &[(&str, &OsStr)],
+    ) -> Result<Done, Stays> {
+        let done = self.runner.run(&self.command(words, more).input(input));
+        done.map_err(Stays::unread)
     }
 
     fn text(done: Done) -> Result<String, Stays> {
         let done = done.checked();
-        let done = done.map_err(|error| {
-            Stays::Here(format!("git does not read the commit: {error}"))
-        })?;
+        let done = done.map_err(Stays::unread)?;
         Ok(String::from_utf8_lossy(&done.stdout).into_owned())
     }
 
@@ -99,12 +142,12 @@ impl Git<'_> {
 
     /// What it says to `words` with `input` on its standard input.
     fn told(&self, words: &[&str], input: &str) -> Result<String, Stays> {
-        Git::text(self.run(words, input, None)?)
+        Git::text(self.run(words, input, &[])?)
     }
 
     /// What it says to `words`; nothing where it ends with 1, by which it says that there is nothing.
     pub(crate) fn or_none(&self, words: &[&str]) -> Result<String, Stays> {
-        let done = self.run(words, "", None)?;
+        let done = self.run(words, "", &[])?;
         match done.code {
             Some(1) => Ok(String::new()),
             _ => Git::text(done),
@@ -122,7 +165,7 @@ impl Git<'_> {
 
     pub(crate) fn id(text: &str) -> Result<Sha, Stays> {
         let id = text.trim().parse();
-        id.map_err(|error| Stays::Here(format!("git does not read the commit: {error}")))
+        id.map_err(Stays::unread)
     }
 
     /// The id that `name` stands for.
@@ -132,7 +175,54 @@ impl Git<'_> {
 
     /// The tree of `commit`.
     pub(crate) fn tree_of(&self, commit: &Sha) -> Result<Sha, Stays> {
-        self.sha(&format!("{commit}^{{tree}}"))
+        let known = self.trees.borrow().get(commit).cloned();
+        if let Some(tree) = known {
+            return Ok(tree);
+        }
+        let tree = self.sha(&format!("{commit}^{{tree}}"))?;
+        self.trees.borrow_mut().insert(commit.clone(), tree.clone());
+        Ok(tree)
+    }
+
+    /// Whether the clone holds each of `commits`; asked once for all, with their trees.
+    fn holds_each(&self, commits: [&Sha; 2]) -> Result<bool, Stays> {
+        let asked = commits
+            .map(|commit| format!("{commit}^{{tree}}\n"))
+            .concat();
+        let told = self.told(&["cat-file", "--batch-check=%(objectname)"], &asked)?;
+        // Of one that it lacks it says `<name> missing`.
+        if told.lines().any(|line| line.contains(' ')) {
+            return Ok(false);
+        }
+        for (commit, tree) in commits.into_iter().zip(told.lines()) {
+            self.trees
+                .borrow_mut()
+                .insert(commit.clone(), Git::id(tree)?);
+        }
+        Ok(true)
+    }
+
+    /// The files of `tree`, or of a commit's, as `ls-tree` prints them: each is its mode, its kind and its id, then a tab and its
+    /// path, and a zero byte.
+    pub(crate) fn listed(&self, tree: &Sha) -> Result<Rc<str>, Stays> {
+        let of_commit = self.trees.borrow().get(tree).cloned();
+        let tree = of_commit.unwrap_or_else(|| tree.clone());
+        let known = self.listed.borrow().get(&tree).cloned();
+        if let Some(listed) = known {
+            return Ok(listed);
+        }
+        let listed: Rc<str> = self.read(&["ls-tree", "-r", "-z", tree.as_str()])?.into();
+        self.listed.borrow_mut().insert(tree, Rc::clone(&listed));
+        Ok(listed)
+    }
+
+    /// The paths of all that `tree`, or a commit's, holds.
+    pub(crate) fn paths(&self, tree: &Sha) -> Result<BTreeSet<String>, Stays> {
+        let listed = self.listed(tree)?;
+        let paths = listed
+            .split_terminator('\0')
+            .filter_map(|entry| entry.split_once('\t'));
+        Ok(paths.map(|(_, path)| path.to_owned()).collect())
     }
 
     /// Whether the clone holds `commit`.
@@ -159,11 +249,11 @@ impl Git<'_> {
     /// demand would fetch each other one by itself.
     fn but_for(&self, name: &str, heads: &BTreeSet<Sha>) -> Result<String, Stays> {
         let asked: String = heads.iter().map(|head| format!("{head}\n")).collect();
-        let here = Some(("GIT_NO_LAZY_FETCH", OsStr::new("1")));
+        let here = [("GIT_NO_LAZY_FETCH", OsStr::new("1"))];
         let told = Git::text(self.run(
             &["cat-file", "--batch-check=%(objectname)"],
             &asked,
-            here,
+            &here,
         )?)?;
         // Of one that it lacks it says `<id> missing`.
         let held = told.lines().filter(|line| !line.contains(' '));
@@ -186,8 +276,8 @@ impl Git<'_> {
 
     /// A file that `git archive` puts through a filter of the clone's.
     pub(crate) fn filtered(&self, commit: &Sha) -> Result<Option<String>, Stays> {
-        let files =
-            self.read(&["ls-tree", "-r", "-z", "--name-only", commit.as_str()])?;
+        let files = self.paths(commit)?.into_iter();
+        let files: String = files.map(|file| file + "\0").collect();
         let source = format!("--source={commit}");
         let told =
             self.told(&["check-attr", &source, "-z", "--stdin", "filter"], &files)?;
@@ -213,10 +303,26 @@ impl Git<'_> {
                 .trim()
                 .to_owned(),
         ];
-        for rebase in ["rebase-merge/head-name", "rebase-apply/head-name"] {
-            stood.extend(self.kept(rebase)?.map(|name| name.trim().to_owned()));
-        }
-        let log = self.read(&["log", "-g", "--date=unix", "--format=%gd %gs", "HEAD"])?;
+        let [merge, apply, fetched] = self.kept([
+            "rebase-merge/head-name",
+            "rebase-apply/head-name",
+            "FETCH_HEAD",
+        ])?;
+        let rebased = [merge, apply].into_iter().flatten();
+        stood.extend(rebased.map(|name| name.trim().to_owned()));
+        // In a clone that never stood on a commit git has no log to read, and says so by an error.
+        let log = self.run(
+            &["log", "-g", "--date=unix", "--format=%gd %gs", "HEAD"],
+            "",
+            &[],
+        )?;
+        let is_none = !log.succeeded()
+            && self.run(&["reflog", "exists", "HEAD"], "", &[])?.code == Some(1);
+        let log = if is_none {
+            String::new()
+        } else {
+            Git::text(log)?
+        };
         for left in log.lines().filter_map(|line| LEFT.captures(line)) {
             // A time that does not read counts as a late one.
             if left[1]
@@ -226,7 +332,7 @@ impl Git<'_> {
                 stood.push(left[2].to_owned());
             }
         }
-        let fetched = self.kept("FETCH_HEAD")?.unwrap_or_default();
+        let fetched = fetched.unwrap_or_default();
         for came in fetched.lines().filter_map(|line| CAME.captures(line)) {
             if own.iter().any(|own| own.as_str() == &came[1]) {
                 stood.push(came[2].to_owned());
@@ -235,17 +341,25 @@ impl Git<'_> {
         Ok(stood)
     }
 
-    /// The text of a file of git's own; none where there is none.
-    fn kept(&self, name: &str) -> Result<Option<String>, Stays> {
-        // Relative to the clone, or whole in a linked work tree.
-        let path = self
-            .clone
-            .join(self.read(&["rev-parse", "--git-path", name])?.trim());
-        let text = fs::read(&path).if_there();
-        let text = text.map_err(|error| {
-            Stays::Here(format!("{} does not read: {error}", path.display()))
-        })?;
-        Ok(text.map(|text| String::from_utf8_lossy(&text).into_owned()))
+    /// The text of each of these files of git's own; none where there is none.
+    fn kept<const N: usize>(
+        &self,
+        names: [&str; N],
+    ) -> Result<[Option<String>; N], Stays> {
+        let asked = names.map(|name| ["--git-path", name]);
+        let told = self.read(&[&["rev-parse"], asked.as_flattened()].concat())?;
+        // Each is relative to the clone, or whole in a linked work tree.
+        let paths = told.lines().map(|path| self.clone.join(path));
+        let texts = paths.map(|path| {
+            let text = fs::read(&path).if_there().map_err(|error| {
+                Stays::Here(format!("{} does not read: {error}", path.display()))
+            })?;
+            Ok(text.map(|text| String::from_utf8_lossy(&text).into_owned()))
+        });
+        let texts = texts.collect::<Result<Vec<_>, Stays>>()?;
+        texts
+            .try_into()
+            .map_err(|_| Stays::here("git does not name its own files"))
     }
 
     /// The ids of the commits, folders and files of `branches` that none of `heads` holds.
@@ -260,13 +374,43 @@ impl Git<'_> {
         Ok(ids.map(str::to_owned).collect())
     }
 
+    /// Puts `patch` into the clone's files, or into none of them. False where one no longer fits.
+    pub(crate) fn applies(&self, patch: &str) -> Result<bool, Stays> {
+        let done = self.run(&["apply", "--whitespace=nowarn"], patch, &[])?;
+        Ok(done.succeeded())
+    }
+
+    /// Whether the clone's files hold what `patch` puts into them.
+    pub(crate) fn has_applied(&self, patch: &str) -> Result<bool, Stays> {
+        let done = self.run(&["apply", "--reverse", "--check"], patch, &[])?;
+        Ok(done.succeeded())
+    }
+
     /// The files of `tree`, or of a commit's, by their paths, each with its id.
     pub(crate) fn files(&self, tree: &Sha) -> Result<BTreeMap<String, String>, Stays> {
-        let entries = self.read(&["ls-tree", "-r", "-z", tree.as_str()])?;
-        // Each is its mode, its kind and its id, then a tab and its path.
+        self.held_as(tree, |_| true)
+    }
+
+    /// The same without its links and submodules, whose text is no file's.
+    pub(crate) fn plain_files(
+        &self,
+        tree: &Sha,
+    ) -> Result<BTreeMap<String, String>, Stays> {
+        self.held_as(tree, |mode| mode.starts_with("100"))
+    }
+
+    /// The files of `tree` whose mode is one that `asked` takes.
+    fn held_as(
+        &self,
+        tree: &Sha,
+        asked: impl Fn(&str) -> bool,
+    ) -> Result<BTreeMap<String, String>, Stays> {
+        let entries = self.listed(tree)?;
         let files = entries.split_terminator('\0').filter_map(|entry| {
             let (meta, path) = entry.split_once('\t')?;
-            Some((path.to_owned(), meta.split(' ').nth(2)?.to_owned()))
+            let mut words = meta.split(' ');
+            words.next().filter(|mode| asked(mode))?;
+            Some((path.to_owned(), words.nth(1)?.to_owned()))
         });
         Ok(files.collect())
     }
@@ -306,7 +450,7 @@ impl Git<'_> {
         ids: impl IntoIterator<Item = &'i str>,
     ) -> Result<Vec<Vec<u8>>, Stays> {
         let asked: String = ids.into_iter().map(|id| format!("{id}\n")).collect();
-        let done = self.run(&["cat-file", "--batch"], &asked, None)?.checked();
+        let done = self.run(&["cat-file", "--batch"], &asked, &[])?.checked();
         let told = done.map_err(|error| {
             Stays::Here(format!("git does not read the files: {error}"))
         })?;
@@ -373,15 +517,40 @@ impl Git<'_> {
         let folder = tempfile::tempdir()
             .map_err(|error| Stays::Here(format!("no index for the files: {error}")))?;
         let index = folder.path().join("index");
-        let index = Some(("GIT_INDEX_FILE", index.as_os_str()));
-        let on = |words: &[&str], input: &str| Git::text(self.run(words, input, index)?);
+        let index = [("GIT_INDEX_FILE", index.as_os_str())];
+        let on = |words: &[&str], input: &str| Git::text(self.run(words, input, &index)?);
         on(&["read-tree", tree.as_str()], "")?;
         on(&[&["update-index"], words].concat(), input)?;
         Git::id(&on(&["write-tree"], "")?)
     }
 
-    /// A commit of `tree` on `base` that no branch holds.
+    /// A commit of `tree` on `base` that no branch holds, made now: another one at each second.
+    pub(crate) fn commit_now(&self, base: &Sha, tree: &Sha) -> Result<Sha, Stays> {
+        self.committed(base, tree, &[])
+    }
+
+    /// The commit of `tree` on `base`, that no branch holds and that has the date of `base`: the same one whenever it is made.
     pub(crate) fn commit(&self, base: &Sha, tree: &Sha) -> Result<Sha, Stays> {
+        let shown = [
+            "show",
+            "-s",
+            "--no-show-signature",
+            "--format=@%ct +0000",
+            base.as_str(),
+        ];
+        let date = self.read(&shown)?;
+        let date = OsStr::new(date.trim());
+        let dates = ["GIT_AUTHOR_DATE", "GIT_COMMITTER_DATE"].map(|name| (name, date));
+        self.committed(base, tree, &dates)
+    }
+
+    /// A commit of `tree` on `base`, made with `more` in git's environment.
+    fn committed(
+        &self,
+        base: &Sha,
+        tree: &Sha,
+        more: &[(&str, &OsStr)],
+    ) -> Result<Sha, Stays> {
         let words = [
             "commit-tree",
             "--no-gpg-sign",
@@ -391,7 +560,9 @@ impl Git<'_> {
             "Changes",
             tree.as_str(),
         ];
-        Git::id(&self.read(&words)?)
+        let made = Git::id(&Git::text(self.run(&words, "", more)?)?)?;
+        self.trees.borrow_mut().insert(made.clone(), tree.clone());
+        Ok(made)
     }
 }
 
@@ -399,6 +570,12 @@ impl Git<'_> {
 pub(crate) struct Objects<'a> {
     git: &'a Git<'a>,
     lent: LentRepo<'a>,
+}
+
+impl Ancestry for Objects<'_> {
+    fn ran(&self, args: &[&str]) -> Result<Done, RunError> {
+        self.lent.git(args)
+    }
 }
 
 impl<'a> Objects<'a> {
@@ -417,10 +594,7 @@ impl<'a> Objects<'a> {
     }
 
     fn run(&self, words: &[&str]) -> Result<Done, Stays> {
-        let done = self.lent.git(words);
-        done.map_err(|error| {
-            Stays::Here(format!("git does not read the commit: {error}"))
-        })
+        self.ran(words).map_err(Stays::unread)
     }
 
     /// What it writes to `words` for another machine.
@@ -442,45 +616,80 @@ impl<'a> Objects<'a> {
         ])
     }
 
-    /// What `commit` changes in the files of `base`, byte for byte, as `git apply` takes it.
-    pub(crate) fn difference(&self, base: &Sha, commit: &Sha) -> Result<Vec<u8>, Stays> {
-        self.written(&[
-            "diff",
-            "--binary",
-            "--full-index",
-            "--no-renames",
-            "--no-color",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--src-prefix=a/",
-            "--dst-prefix=b/",
+    /// The files that run in place of those of `commit` where the machine holds `main`: where that has something which the
+    /// commit lacks, those of a merge, so that the difference is the commit's own change alone and what the machine built of
+    /// `main` serves for the rest.
+    pub(crate) fn joined(&self, main: &Sha, commit: &Sha) -> Result<(Sha, Joins), Stays> {
+        if self.before(main, commit)? {
+            return Ok((commit.clone(), Joins::Nothing));
+        }
+        let done = self.run(&[
+            "merge-tree",
+            "--write-tree",
+            "--no-messages",
             "--end-of-options",
-            base.as_str(),
+            main.as_str(),
             commit.as_str(),
-        ])
+        ])?;
+        if done.code == Some(0) {
+            let merged = Git::id(&String::from_utf8_lossy(&done.stdout))?;
+            if merged != self.git.tree_of(main)? {
+                return Ok((merged, Joins::With(main.clone())));
+            }
+        }
+        Ok((commit.clone(), Joins::Not(main.clone())))
+    }
+
+    /// The files that `commit` holds otherwise than the tree `ran`, by their paths.
+    pub(crate) fn differs(
+        &self,
+        commit: &Sha,
+        ran: &Sha,
+    ) -> Result<BTreeSet<String>, Stays> {
+        let differs = self.written(&[
+            "diff",
+            "--name-only",
+            "--no-renames",
+            "-z",
+            "--end-of-options",
+            commit.as_str(),
+            ran.as_str(),
+        ])?;
+        let differs = String::from_utf8_lossy(&differs);
+        Ok(differs.split_terminator('\0').map(str::to_owned).collect())
+    }
+
+    /// What `commit` changes in the files of `base`, byte for byte, as `git apply` takes it; none where it holds a file's
+    /// bytes as git packs them, which no search for secrets reads.
+    pub(crate) fn difference(
+        &self,
+        base: &Sha,
+        commit: &Sha,
+    ) -> Result<Option<Vec<u8>>, Stays> {
+        let words = [&PATCH[..], &[base.as_str(), commit.as_str()]].concat();
+        let difference = self.written(&words)?;
+        // A line of a file's text stands behind a sign or a space.
+        let packed = difference
+            .split(|byte| *byte == b'\n')
+            .any(|line| line == PACKED);
+        Ok((!packed).then_some(difference))
     }
 
     /// Whether `commit` is `head` or one before it.
     fn before(&self, commit: &Sha, head: &Sha) -> Result<bool, Stays> {
-        let asked = [
-            "merge-base",
-            "--is-ancestor",
-            "--end-of-options",
-            commit.as_str(),
-            head.as_str(),
-        ];
-        Ok(self.run(&asked)?.succeeded())
+        let holds = self.holds(head.as_str(), commit.as_str());
+        Ok(holds.map_err(Stays::unread)? == Holds::Yes)
     }
 
-    /// Whether `commit` goes as its difference from `base`: a difference starts from an earlier commit of the same line,
-    /// its own or that of the shown `main`, and is not empty.
+    /// Whether `commit` goes as a difference from `base`: that starts from an earlier commit of the same line, its own or
+    /// that of the shown `main`, and is not empty.
     pub(crate) fn compares(
         &self,
         base: &Sha,
         commit: &Sha,
         main: &Sha,
     ) -> Result<bool, Stays> {
-        Ok(self.git.holds(base)?
+        Ok(self.git.holds_each([base, commit])?
             && self.git.tree_of(base)? != self.git.tree_of(commit)?
             && (self.before(base, commit)? || self.before(base, main)?))
     }

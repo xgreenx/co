@@ -434,10 +434,10 @@ impl WatcherSends {
         notice: bool,
         wake: Wake,
     ) -> Result<MessageId, NoticeError> {
-        self.log(address, text, wake, |sent| (Sent { notice, ..sent }, None))
+        self.tell(address, text, wake, |sent| Sent { notice, ..sent })
     }
 
-    /// As [`WatcherSends::send`], an ask that stays in its recipient's queue until they answer it or the watcher takes it
+    /// [`WatcherSends::send`], an ask that stays in its recipient's queue until they answer it or the watcher takes it
     /// back.
     pub fn ask(
         &self,
@@ -445,14 +445,23 @@ impl WatcherSends {
         text: &str,
         wake: Wake,
     ) -> Result<MessageId, NoticeError> {
-        self.log(address, text, wake, |sent| {
-            let ask = Sent {
-                notice: false,
-                asks_back: true,
-                ..sent
-            };
-            (ask, None)
+        self.tell(address, text, wake, |sent| Sent {
+            notice: false,
+            asks_back: true,
+            ..sent
         })
+    }
+
+    /// Logs what `shaped` makes of the watcher's notice `text` to `address`, reaching its recipients as `wake` says, and
+    /// answers its id.
+    pub fn tell(
+        &self,
+        address: &str,
+        text: &str,
+        wake: Wake,
+        shaped: impl Fn(Sent) -> Sent,
+    ) -> Result<MessageId, NoticeError> {
+        self.log(address, text, wake, |sent| (shaped(sent), None))
     }
 
     /// Logs the watcher's own merge line `merge`, which `text` tells a team lead of as a notice. One that stands on the
@@ -470,7 +479,6 @@ impl WatcherSends {
                 pr,
                 sha,
                 tested_on,
-                joint,
                 unnamed,
                 by_itself,
             } = merge.clone();
@@ -480,7 +488,6 @@ impl WatcherSends {
                 pr,
                 sha,
                 tested_on: Some(tested_on),
-                joint,
                 unnamed,
                 by_itself,
                 what: What::said(&sent.text),

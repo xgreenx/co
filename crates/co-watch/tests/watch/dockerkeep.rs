@@ -255,7 +255,7 @@ impl Bench {
             toml::from_str("cores = 4\nmemory_gib = 8\nlongest = \"30m\"\nremind = \"5m\"\ngrace = \"5m\"")
                 .expect("the rules");
         DockerKeep::start(Keeping {
-            rules,
+            rules: rules.into(),
             runner: Arc::<Mac>::clone(mac),
             home: Home::at(home.path()),
             file: mac.file.clone(),

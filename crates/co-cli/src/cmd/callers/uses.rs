@@ -31,7 +31,7 @@ use co_github::{
 use co_ledger::Projects;
 use co_review::sets::Questions;
 
-use super::Here;
+use super::followed::Change;
 use crate::{
     Context,
     cmd::daemon::copies::{
@@ -40,13 +40,13 @@ use crate::{
     },
 };
 
-/// `co callers uses [<head>] [--since <base>] [--name <name>]`
+/// `co callers uses [<head or link>] [--since <base>] [--name <name>]`
 #[derive(Debug, Args)]
 pub struct UsesArgs {
-    /// The change's last commit.
+    /// The change's last commit, or the link of a pull request, which is read in any folder.
     #[arg(default_value = "HEAD")]
-    head: String,
-    /// The commit it starts from, in place of where it left origin's main.
+    of: Change,
+    /// The commit it starts from, in place of where it left origin's main, or the base of the request.
     #[arg(long)]
     since: Option<String>,
     /// Tell this name alone, as it is written, such as `--foo`; once for each of several.
@@ -70,7 +70,8 @@ impl Neighbours {
         repo: &Repo,
     ) -> Result<Neighbours, Refusal> {
         let copies = StateCopies::of(state).at(CopyUse::Names);
-        let beside = Projects::of(build)?.beside(repo).into_iter();
+        let projects = Projects::if_there(build)?.unwrap_or_default();
+        let beside = projects.beside(repo).into_iter();
         let beside = beside.map(|repo| Beside {
             git_dir: Mirrors::git_dir(&copies, &repo),
             commit: Mirror::NEWEST.to_owned(),
@@ -88,10 +89,10 @@ impl Neighbours {
     }
 
     /// The names used that the change from `base` to `head` in `clone` takes away or alters, but for the files `past`;
-    /// `shelf` holds the indexes.
+    /// `shelf` holds the indexes, and `why_none` says why there is none of the last commit, where that is known.
     pub(crate) fn uses(
         &self,
-        shelf: &Shelf,
+        (shelf, why_none): (&Shelf, Option<&str>),
         clone: &Path,
         (base, head): (&Sha, &Sha),
         past: &Globs,
@@ -102,6 +103,7 @@ impl Neighbours {
             head,
             beside: &self.kept,
             past,
+            why_none,
         };
         Ok(shelf.uses(&uses, &System::default())?)
     }
@@ -109,12 +111,19 @@ impl Neighbours {
 
 impl UsesArgs {
     pub fn text(&self, ctx: &Context<'_>) -> Result<String, Refusal> {
-        let here = Here::now()?;
-        let (base, head) = here.ends(&self.head, self.since.as_deref())?;
+        let followed = self.of.followed(self.since.as_deref(), ctx)?;
+        let here = &followed.here;
+        let (shelf, waits) = match followed.compared(ctx) {
+            Ok(compared) => compared,
+            Err(error) => {
+                tracing::warn!(%error, "co callers: the names are read without an index");
+                (followed.knowing(&followed.head)?.clone(), None)
+            }
+        };
+        let waits = waits.map(|waits| waits.to_string());
         let past = Questions::of(ctx.company.build())?.map(|questions| questions.past());
         let neighbours =
             Neighbours::of(ctx.company.state_dir()?, ctx.company.build(), &here.repo)?;
-        let shelf = Shelf::of(&ctx.company.state_dir()?, &here.repo);
         let Found {
             mut used,
             too_many,
@@ -123,9 +132,9 @@ impl UsesArgs {
             unseen,
             unread,
         } = neighbours.uses(
-            &shelf,
+            (&shelf, waits.as_deref()),
             &here.clone,
-            (&base, &head),
+            (&followed.base, &followed.head),
             &past.unwrap_or_default(),
         )?;
         used.retain(|used| self.name.is_empty() || self.name.contains(&used.name));

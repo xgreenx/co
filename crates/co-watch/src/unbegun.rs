@@ -38,6 +38,7 @@ use co_messages::{
     messages::{
         mailroom::Mailroom,
         record::{
+            Matter,
             Sent,
             Wake,
         },
@@ -175,10 +176,10 @@ struct Review {
 }
 
 impl Review {
-    /// The review `ask` asks; none where it links no pull request, more than one, or one that neither its author nor the
+    /// The review `ask` asks; none where it asks for more or for none, or for one of a pull request that neither its author nor the
     /// watcher asks about.
     fn of(index: &Index, ask: &Sent) -> Option<Review> {
-        let pr = PullRequestRef::sole_link(&ask.text)?;
+        let pr = ask.sole_verdict()?;
         let subject = (&pr).into();
         let task = index.task_of(&subject).ok().flatten()?;
         let author = task.member_id(task.prs.get(&pr)?).to_owned();
@@ -227,9 +228,10 @@ struct Over {
 }
 
 impl Over {
-    /// Whether the one pull request it links merged or closed.
+    /// Whether the one pull request whose verdict answers it merged or closed.
     fn settled(&self, index: &Index) -> bool {
-        PullRequestRef::sole_link(&self.ask.text)
+        self.ask
+            .sole_verdict()
             .is_some_and(|pr| index.tasks().any(|task| task.settled.contains_key(&pr)))
     }
 
@@ -447,6 +449,7 @@ impl<A: Attendance> Unbegun<A> {
         staff: &Staffed<'_>,
     ) -> Vec<Tell> {
         let (first, doing, asked) = (&reader.name, Doing(reader.state), over.ask.id);
+        let of = Matter::Message(asked);
         let Some(Review { pr, .. }) = review else {
             let able = staff.by_hand(&self.sends, over, None, reader);
             let moving = staff.moving(over, None, reader, &able);
@@ -459,7 +462,7 @@ impl<A: Attendance> Unbegun<A> {
                 "{first} has not answered {asked} after ten minutes and is {doing}.{}",
                 way.unwrap_or_default()
             );
-            return vec![Tell::notice(&asker.session, text, Wake::Ride)];
+            return vec![Tell::notice(&asker.session, text, Wake::Ride).of(of)];
         };
         let load = self
             .sends
@@ -473,8 +476,8 @@ impl<A: Attendance> Unbegun<A> {
         let stands =
             format!("{first} has not begun {pr} after ten minutes and is {doing}.");
         vec![
-            Tell::notice(&reader.session, waits, Wake::Now),
-            Tell::notice(&asker.session, stands, Wake::Ride),
+            Tell::notice(&reader.session, waits, Wake::Now).of(of.clone()),
+            Tell::notice(&asker.session, stands, Wake::Ride).of(of),
         ]
     }
 }

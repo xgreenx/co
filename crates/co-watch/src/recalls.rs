@@ -50,10 +50,13 @@ pub struct Reader {
     pub given_base: Option<Sha>,
     /// The files its approve names; none where it was not asked.
     pub back: Vec<String>,
-    /// The files that changed since; none where its approve reads the request as it is.
+    /// The files of the request that changed since; none where its approve reads the request as it is.
     pub changed: Vec<String>,
-    /// The new ones.
+    /// Those that the request did not touch before.
     pub new: Vec<String>,
+    /// Those, changed or new, that only reviewers in other positions read.
+    #[serde(default)]
+    pub others: Vec<String>,
     /// Why it would have been called; none where not.
     pub called: Option<String>,
 }
@@ -69,6 +72,7 @@ impl Reader {
             back: look.verdict.back.clone(),
             changed: look.step.changed.iter().cloned().collect(),
             new: look.step.new.iter().cloned().collect(),
+            others: look.step.others.iter().cloned().collect(),
             called: look.recall.as_ref().map(ToString::to_string),
         }
     }

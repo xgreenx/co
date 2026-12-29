@@ -15,6 +15,7 @@ use co_store::{
     Served,
     Stage,
     Stands,
+    Stood,
     Wait,
     steps::OpenStep,
 };
@@ -32,6 +33,13 @@ pub(crate) fn requests(stands: &[Requested]) -> Vec<RowRequest> {
 
 fn open(checks: Checks, lacks: Lacks) -> Requested {
     Requested::Open { checks, lacks }
+}
+
+fn needed(name: &str, stands: Stands) -> Needed {
+    Needed {
+        need: Need::of(name),
+        stands,
+    }
 }
 
 fn lead() -> Lacks {
@@ -104,7 +112,7 @@ fn a_taken_row_is_as_far_as_its_requests() {
         (
             vec![Requested::Merged(Served::Untold)],
             Stage::Merged,
-            "is merged, its member looks whether it serves",
+            "is merged and ends by itself",
         ),
         (
             vec![Requested::Merged(Served::Held)],
@@ -159,10 +167,6 @@ fn the_request_furthest_behind_says_the_stage() {
 /// for one that it follows, or none; or call a dropped row one that the plan never had.
 #[test]
 fn a_wait_says_whether_co_follows_its_cause() {
-    let needed = |name: &str, stands: Stands| Needed {
-        need: Need::of(name),
-        stands,
-    };
     let door = || needed("Door", Stands::Open);
     for (wait, next) in [
         (Wait::For(vec![door()]), "waits for `Door`"),
@@ -288,11 +292,8 @@ fn a_stopped_row_says_how_it_stood() {
             Next::Serve,
             "it was merged and waited for the next version of co",
         ),
-        (
-            Next::Confirm,
-            "it was merged, and nobody had looked yet whether it serves",
-        ),
-        (Next::Look, "it was live, and waited for a last look"),
+        (Next::Confirm, "it was merged, to end by itself"),
+        (Next::Look, "it was live"),
     ] {
         let words = OwnerWords {
             says: format!("Stopped by you. Before that {stood}"),
@@ -371,10 +372,14 @@ fn a_row_that_stands_still_says_why() {
 
 /// What leaves a member something to write: a piece not begun, one without a request, one that a check or a reviewer sent
 /// back, and a draft, also beside a request in review. What waits for others or for a place doesn't. Breaks: count a request in review, or
-/// one that merged, as written; or ask the request that comes next alone.
+/// one that merged, as written; ask the request that comes next alone; or go by the requests of a row that waits for another.
 #[test]
 fn a_member_writes_where_nobody_else_is_awaited() {
     let taken = RowState::Taken("ada");
+    let waits = RowState::Waits {
+        wait: Wait::For(vec![needed("Door", Stands::Open)]),
+        by: Some("ada"),
+    };
     for (stands, writes) in [
         (vec![], true),
         (vec![open(Checks::Failing, lead())], true),
@@ -396,8 +401,11 @@ fn a_member_writes_where_nobody_else_is_awaited() {
         (vec![Requested::Merged(Served::Held)], false),
     ] {
         let requests = requests(&stands);
-        let next = Next::of(&taken, &requests, None);
-        assert_eq!(next.writes(&requests, None), writes, "{stands:?}");
-        assert!(!next.stopped().writes(&requests, None), "{stands:?}");
+        let mut stood = Stood::of(&taken, &requests, None, None);
+        assert_eq!(stood.writes(&requests, None), writes, "{stands:?}");
+        let waits = Stood::of(&waits, &requests, None, None);
+        assert!(!waits.writes(&requests, None), "{stands:?}, and it waits");
+        stood.next = stood.next.stopped();
+        assert!(!stood.writes(&requests, None), "{stands:?}");
     }
 }

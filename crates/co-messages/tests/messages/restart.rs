@@ -85,6 +85,7 @@ fn a_queue_read_a_restart_cuts_after_its_ask_is_asked_again() {
         from: member_name("lead-2"),
         at: at(),
         review: None,
+        left: Vec::new(),
     }];
     let restart = daemon.serve(open.clone());
     let answer = ask::<OpenRoute>(&daemon.socket(), &(), DEADLINE)
@@ -116,11 +117,14 @@ fn a_shown_message_a_restart_cuts_after_its_ask_is_asked_again() {
         answer: false,
         reply: None,
         asks_back: false,
+        acts: Vec::new(),
         files: Vec::new(),
         moved_from: None,
         follows: None,
         offer: false,
         wake: None,
+        about: None,
+        teller: None,
     };
     let shown =
         Received::of(&sent, &Directory::default()).expect("a message a session receives");

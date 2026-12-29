@@ -1,10 +1,7 @@
 //! The rows that the daemon offers to idle members.
 
-use co_core::{
-    LookGiven,
-    LookOpened,
-};
 use co_fixtures::cost::Cost;
+use co_messages::msg::acted::AskedAct;
 
 use super::*;
 
@@ -185,7 +182,7 @@ fn a_free_row_nobody_takes_goes_to_the_next_member_and_then_to_its_lead() {
              members from them.\n- {} `C`: {said}",
             case.task
         );
-        ("manager".to_owned(), text)
+        ("team-lead".to_owned(), text)
     };
     let said = "dev-a: It needs a Mac.; no reason from dev-b";
     assert_eq!(offers.left(due), [lead(said)]);
@@ -429,7 +426,7 @@ fn a_row_given_back_is_offered_at_once_to_all_but_its_member() {
     let told: Vec<String> = offers.left(due).into_iter().map(|(key, _)| key).collect();
     assert_eq!(
         told,
-        ["manager"],
+        ["team-lead"],
         "nobody took it, and it stays no offer for dev-new"
     );
 }
@@ -477,7 +474,12 @@ fn a_row_given_back_is_offered_first_to_whoever_goes_on_with_its_request() {
     let [(kind, told)] = &post.mail("dev-two")[..] else {
         panic!("one message to dev-two");
     };
-    assert_eq!(*kind, Kind::Ask);
+    let row = format!("{}/C", case.task).parse().unwrap();
+    assert_eq!(
+        *kind,
+        Kind::Ask(AnsweredBy::Acts(vec![AskedAct::Take(row)])),
+        "their take of it ends the ask"
+    );
     let take = format!(
         "`co take {} C` makes the row and that request yours",
         case.task
@@ -514,7 +516,7 @@ fn a_row_only_the_removed_member_could_take_is_said_to_the_lead() {
         "{} row `C` is free, and no member can take it: send it to one.\nOnly dev-new could, who had it last.",
         case.task
     );
-    assert_eq!(offers.next(), [("manager".to_owned(), text)]);
+    assert_eq!(offers.next(), [("team-lead".to_owned(), text)]);
 }
 
 /// Break: offer it to nobody in silence, and no lead learns that the row waits for a member who is not there.
@@ -531,16 +533,15 @@ fn a_free_row_no_member_can_take_is_said_to_the_lead() {
         "{} row `C` is free, and no member can take it: send it to one.",
         case.task
     );
-    assert_eq!(offers.next(), [("manager".to_owned(), text)]);
+    assert_eq!(offers.next(), [("team-lead".to_owned(), text)]);
 }
 
-/// Breaks: count a member with a look and no row as free, and between two turns it gets a second look; or offer it a row. Or count
-/// one that was put to rest as free.
+/// Break: count a member that was put to rest as free.
 #[test]
-fn who_has_a_look_or_was_put_to_rest_is_not_free_between_two_turns() {
+fn who_was_put_to_rest_is_not_free_between_two_turns() {
     let case = Case::new();
     case.daemon();
-    for key in ["dev-free", "dev-look", "dev-rest"] {
+    for key in ["dev-free", "dev-rest"] {
         case.hire(key, "developer");
     }
     case.staff(Change::Rest(Rest {
@@ -549,28 +550,9 @@ fn who_has_a_look_or_was_put_to_rest_is_not_free_between_two_turns() {
         by: "local_manager".to_owned(),
         why: "little is left of its plan".to_owned(),
     }));
-    let _idle = case.session("dev-look", "idle");
     case.plan(POINTED);
     case.commit_plan();
     let mut offers = case.offers();
-    assert_eq!(offers.at_rest(), ["dev-free", "dev-look"]);
-
-    let opened = LookOpened {
-        row: "A".into(),
-        requests: BTreeSet::from([pull(URL).into()]),
-    };
-    let given = LookGiven {
-        row: "A".into(),
-        member: "local_dev-look".into(),
-        name: "dev-look".into(),
-    };
-    for body in [Body::from(opened), Body::from(given)] {
-        let by = session("local_manager");
-        let written = case.folder.append(&case.task, &by, body, None);
-        written.expect("an event");
-    }
-    assert_eq!(offers.at_rest(), ["dev-free"]);
-
     let row = "| D. docs | free (developer) | `docs/flow.md` | 2 | open |";
     case.plan(&format!("{POINTED}{row}\n"));
     case.commit_plan();

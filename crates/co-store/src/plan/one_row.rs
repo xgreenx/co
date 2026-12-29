@@ -1,6 +1,9 @@
 //! One row of a plan written anew, or a new one below another; every other line stays as written.
 
-use std::str::FromStr;
+use std::{
+    collections::HashSet,
+    str::FromStr,
+};
 
 use co_core::Cell as _;
 use thiserror::Error;
@@ -11,9 +14,10 @@ use super::{
     Need,
     Plan,
     Row,
+    SHARES,
     Table,
     cells,
-    typed::OPEN,
+    state_cell::OPEN,
 };
 
 /// What a writer puts into one cell of a row, by the heading of its column: `points=3`.
@@ -97,15 +101,15 @@ impl Table {
 }
 
 impl Plan {
-    /// The one row named `id`: an unfinished one before those that are over.
+    /// The one row named `id`: an open one before those that are over.
     pub fn one_row(&self, id: &str) -> Result<Row, RowError> {
         let mut named: Vec<Row> = self
             .rows()
             .into_iter()
             .filter(|row| row.id() == id)
             .collect();
-        if named.iter().any(Row::unfinished) {
-            named.retain(Row::unfinished);
+        if named.iter().any(Row::open) {
+            named.retain(Row::open);
         }
         match (named.pop(), named.len()) {
             (Some(row), 0) => Ok(row),
@@ -114,6 +118,38 @@ impl Plan {
                 found: rest + usize::from(last.is_some()),
             }),
         }
+    }
+
+    /// The text with an empty column `shares` more in the table of the row `id`; as it is where the table has one.
+    pub fn with_shares(&self, id: &str) -> Result<String, RowError> {
+        let row = self.one_row(id)?;
+        let table = self.table_of(&row);
+        let Some(table) = table.filter(|table| table.column(SHARES).is_none()) else {
+            return Ok(self.text.clone());
+        };
+        let width = table.header.len();
+        let wider = |line: &str, more: &str| {
+            let mut line = cells(line);
+            line.resize(line.len().max(width), String::new());
+            line.insert(width, more.to_owned());
+            format!("| {} |", line.join(" | "))
+        };
+        let body: HashSet<usize> = table.body.iter().map(|(at, _)| *at).collect();
+        let mut text = String::new();
+        for (at, held) in self.text.split_inclusive('\n').enumerate() {
+            let line = held.trim_end_matches(['\r', '\n']);
+            match at {
+                at if at + 1 == table.rule => text += &wider(line, SHARES),
+                at if at == table.rule => {
+                    text += line.trim_end().trim_end_matches('|');
+                    text += "|---|";
+                }
+                at if body.contains(&at) => text += &wider(line, ""),
+                _ => text += line,
+            }
+            text += &held[line.len()..];
+        }
+        Ok(text)
     }
 
     /// The text with `new` in the cells of the row `id`, and `more` behind the text of its first one.
@@ -134,7 +170,7 @@ impl Plan {
         Ok(self.with_line(&row.line, &format!("| {} |", line.join(" | "))))
     }
 
-    /// The text of this plan, of the task `own`, in which each unfinished row that waits for the row `ended` waits for
+    /// The text of this plan, of the task `own`, in which each open row that waits for the row `ended` waits for
     /// `parts` in its place.
     pub fn with_waits_on(
         &self,
@@ -144,7 +180,7 @@ impl Plan {
     ) -> Result<String, RowError> {
         let names = |need: &Need| need.row(own) == Some((own, ended));
         let mut plan = self.clone();
-        for row in self.unfinished() {
+        for row in self.open_rows() {
             if !row.needs.iter().any(names) {
                 continue;
             }

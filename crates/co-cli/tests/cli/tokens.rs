@@ -2,11 +2,7 @@
 
 use std::{
     fs,
-    process::{
-        self,
-        Command,
-        Stdio,
-    },
+    process,
     sync::{
         Arc,
         Mutex,
@@ -41,6 +37,11 @@ use co_core::{
         Route,
     },
 };
+use co_github::{
+    CountedCall,
+    Counts,
+    Payer,
+};
 use co_messages::answer::{
     Asking,
     Identify,
@@ -48,6 +49,8 @@ use co_messages::answer::{
 use co_sys::Process;
 use serde_json::value::to_raw_value;
 use tempfile::TempDir;
+
+use crate::other_program::OtherProgram;
 
 /// Every caller is a member, or none is.
 enum Roster {
@@ -68,7 +71,7 @@ impl Identify for Roster {
     }
 }
 
-/// Mints a token named for what it is asked.
+/// Mints a token named for what it is asked, on the account `ada`: it is installed on no other.
 #[derive(Clone, Default)]
 struct App {
     forgot: Arc<Mutex<Vec<(String, String)>>>,
@@ -80,6 +83,12 @@ impl Mint for App {
     }
 
     fn reading(&self, account: &str, age: Age) -> Result<String, AppError> {
+        if !account.eq_ignore_ascii_case("ada") {
+            return Err(AppError::NotInstalled {
+                owner: account.to_owned(),
+                installed: vec!["ada".to_owned()],
+            });
+        }
         Ok(format!("{age:?} {account}"))
     }
 
@@ -95,6 +104,7 @@ impl Mint for App {
 /// The daemon's handler, in a company with an App.
 struct Desk {
     tokens: Tokens,
+    counts: Counts,
     app: App,
     build: TempDir,
 }
@@ -104,13 +114,16 @@ impl Desk {
         let build = tempfile::tempdir().expect("a build folder");
         fs::write(build.path().join("app.toml"), "").expect("the App's settings");
         let app = App::default();
+        let counts = Counts::default();
         Desk {
+            counts: counts.clone(),
             tokens: Tokens {
                 mint: Arc::new(app.clone()),
                 build: Build::at(build.path()),
                 installed: Installed {
                     identify: Arc::new(callers),
                 },
+                counts,
             },
             app,
             build,
@@ -137,6 +150,7 @@ fn pushes() -> Wanted {
     Wanted::Repo {
         repo: "ada/company".to_owned(),
         scope: Scope::Push,
+        call: None,
     }
 }
 
@@ -152,6 +166,7 @@ fn a_member_s_co_gets_the_token_it_asks_for() {
     let reads = Wanted::Account {
         account: "ada".to_owned(),
         age: Age::New,
+        call: None,
     };
     assert_eq!(handed(&reads), token("New ada"));
     let refused = Refused {
@@ -162,6 +177,56 @@ fn a_member_s_co_gets_the_token_it_asks_for() {
         .expect("it is forgotten");
     let forgot = desk.app.forgot.lock().expect("the list").clone();
     assert_eq!(forgot, [("ada/company".to_owned(), "old".to_owned())]);
+}
+
+/// Breaks: count a call for nobody, for another account, or where it got no token; or count git's use of a token, which takes
+/// from no limit.
+#[test]
+fn a_call_that_a_token_is_for_is_counted_for_its_member() {
+    let view = CountedCall::by(&["pr", "view"]);
+    let comment = CountedCall::by(&["pr", "comment"]);
+    let calls = |callers: Roster| {
+        let desk = Desk::new(callers);
+        let reads = Wanted::Account {
+            account: "Ada".to_owned(),
+            age: Age::Kept,
+            call: Some(view.clone()),
+        };
+        let writes = |scope: Scope| Wanted::Repo {
+            repo: "ada/company".to_owned(),
+            scope,
+            call: Some(comment.clone()),
+        };
+        let own = process::id();
+        for wanted in [&reads, &reads, &writes(Scope::Talk), &pushes()] {
+            desk.ask::<TokenRoute>(own, wanted).expect("an answer");
+        }
+        let elsewhere = Wanted::Account {
+            account: "bob".to_owned(),
+            age: Age::Kept,
+            call: Some(view.clone()),
+        };
+        let none = desk.ask::<TokenRoute>(own, &elsewhere);
+        assert!(matches!(none, Ok(Handed::NotInstalled { .. })), "{none:?}");
+        fs::remove_file(desk.build.path().join("app.toml")).expect("no App");
+        let none = desk.ask::<TokenRoute>(own, &writes(Scope::Push));
+        assert!(matches!(none, Ok(Handed::None(_))), "{none:?}");
+        let counted = desk.counts.take().into_iter().map(|(counted, times)| {
+            assert_eq!(counted.payer, Payer::App("ada".to_owned()));
+            (
+                counted.part.to_string(),
+                counted.route.to_string(),
+                times.calls,
+            )
+        });
+        counted.collect::<Vec<_>>()
+    };
+    let of = |member: &str| {
+        [("pr comment", 1), ("pr view", 2)]
+            .map(|(route, calls)| (format!("member {member}"), route.to_owned(), calls))
+    };
+    assert_eq!(calls(Roster::Member), of("dev-1"));
+    assert_eq!(calls(Roster::Nobody), of("without a session"));
 }
 
 /// A run's own process has no session above it any more. Break: end at the walk's refusal.
@@ -181,17 +246,12 @@ fn no_other_program_gets_one() {
         repo: "ada/company".to_owned(),
         token: Secret("old".to_owned()),
     };
-    let mut other = Command::new("/bin/cat")
-        .stdin(Stdio::piped())
-        .spawn()
-        .expect("another program");
+    let other = OtherProgram::runs();
     let desk = Desk::new(Roster::Member);
     let why = desk
         .ask::<TokenRoute>(other.id(), &pushes())
         .expect_err("a refusal");
     let forgets = desk.ask::<ForgetRoute>(other.id(), &refused);
-    drop(other.stdin.take());
-    other.wait().expect("it ends");
     assert!(why.contains("the installed co alone"), "{why}");
     assert!(forgets.is_err() && desk.app.forgot.lock().expect("the list").is_empty());
 }

@@ -65,16 +65,13 @@ const KEPT: [&str; 4] = ["PATH", "HOME", "USER", "LANG"];
 
 /// The surroundings of a claude without a window.
 pub(crate) trait Bare {
-    /// The environment a session runs with: [`KEPT`] of these, and the five-minute cache, whose writes cost 1.25 times the
-    /// input and not twice: a reading's turns follow one another at once.
+    /// The environment a session runs with: [`KEPT`] of these.
     fn bare(&self) -> Env;
 }
 
 impl Bare for Env {
     fn bare(&self) -> Env {
-        let mut env = Headless::env(self, &KEPT);
-        env.0.insert("FORCE_PROMPT_CACHING_5M".into(), "1".into());
-        env
+        Headless::env(self, &KEPT)
     }
 }
 
@@ -82,8 +79,8 @@ impl Bare for Env {
 pub(crate) struct Bounds<'b> {
     /// The answer's schema.
     pub(crate) schema: &'b str,
-    /// The most it may cost, in dollars at list price.
-    pub(crate) dollars: &'b str,
+    /// The most it may cost, in dollars at list price; none where its model costs nothing.
+    pub(crate) dollars: Option<&'b str>,
     /// The look-ups it is served, as [`served`] writes them; none for a session without a tool.
     pub(crate) looks: Option<&'b str>,
 }
@@ -91,12 +88,10 @@ pub(crate) struct Bounds<'b> {
 impl<'b> Bounds<'b> {
     /// Its flags. With look-ups it prints each step, as [`Heard`] reads them, else its [`HeadlessEnd`] alone.
     pub(crate) fn flags(&self) -> Vec<&'b str> {
-        let mut flags = vec![
-            "--max-budget-usd",
-            self.dollars,
-            "--json-schema",
-            self.schema.trim_end(),
-        ];
+        let mut flags = vec!["--json-schema", self.schema.trim_end()];
+        if let Some(dollars) = self.dollars {
+            flags.extend(["--max-budget-usd", dollars]);
+        }
         match self.looks {
             Some(servers) => {
                 flags.extend(["--allowedTools", TOOLS, "--mcp-config", servers]);
@@ -511,7 +506,7 @@ impl Reader<'_> {
         let prompt = PROMPT.replace("{owner}", &OWNER);
         let bounds = Bounds {
             schema: SCHEMA,
-            dollars: &dollars,
+            dollars: Some(&dollars),
             looks: Some(&servers),
         };
         let session = Headless {

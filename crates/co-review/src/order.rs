@@ -196,9 +196,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             .placed(&orders, task)
             .into_iter()
             .map(|Placed { key, new }| {
-                let row = rows
-                    .iter()
-                    .find(|row| row.unfinished() && row.id() == key.row);
+                let row = rows.iter().find(|row| row.open() && row.id() == key.row);
                 (
                     key.to_string(),
                     new.into(),
@@ -217,7 +215,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let (orders, work) = (Orders::of(store)?, Work::of(store)?);
         let mut abouts: HashMap<String, String> = HashMap::new();
         for (task, rows) in &work.0 {
-            for row in rows.iter().filter(|row| row.unfinished()) {
+            for row in rows.iter().filter(|row| row.open()) {
                 let key = format!("{}/{}", task.id, row.id());
                 abouts.entry(key).or_insert_with(|| Sequence::about(row));
             }
@@ -314,20 +312,29 @@ impl Company<'_> {
         self.puts(Put::Unset { row: key.clone() }, Some(base))
     }
 
-    /// Writes the order that `put` makes of `base`; of the one that stands, without it.
+    /// Writes the order that `put` makes of `base`; of the one that stands, without it. Refused for a caller who is no
+    /// manager.
     fn puts(&mut self, put: Put, base: Option<Base>) -> Result<Set, CompanyError> {
         self.manages()?;
         let store = self.store;
-        store.write(|write| {
-            let orders = Orders::of(write)?;
-            let written = self.stamp(write, base.unwrap_or_else(|| put.stands(&orders)));
-            let change = put.clone().change(write, &orders, written)?;
-            write.add_rows(&[change], "order")?;
-            Ok(Set {
-                base: put.stands(&Orders::of(write)?),
-                left_out: Vec::new(),
-                new: Vec::new(),
-            })
+        store.write(|write| self.put_within(write, &put, base))
+    }
+
+    /// The same as part of `write`, whoever calls.
+    pub(crate) fn put_within(
+        &self,
+        write: &mut Write<'_>,
+        put: &Put,
+        base: Option<Base>,
+    ) -> Result<Set, CompanyError> {
+        let orders = Orders::of(write)?;
+        let written = self.stamp(write, base.unwrap_or_else(|| put.stands(&orders)));
+        let change = put.clone().change(write, &orders, written)?;
+        write.add_rows(&[change], "order")?;
+        Ok(Set {
+            base: put.stands(&Orders::of(write)?),
+            left_out: Vec::new(),
+            new: Vec::new(),
         })
     }
 

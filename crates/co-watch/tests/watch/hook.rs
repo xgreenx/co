@@ -444,10 +444,39 @@ fn a_push_names_the_branch_it_moved() {
     }
 }
 
-/// Break: read a push as any other change, and the daemon asks GitHub for the state of the pull request at each.
+/// Break: name no branch for a run, or one for a check.
+#[test]
+fn a_workflow_s_run_names_its_branch() {
+    for (kind, named) in [("workflow_run", Some("main")), ("check_suite", None)] {
+        let head = "a".repeat(40);
+        let body = format!(
+            r#"{{"action": "completed", "{kind}": {{"head_sha": "{head}", "head_branch": "main"}}, "repository": {{"full_name": "ada/company"}}}}"#
+        );
+        let hook = Hook::start();
+        assert_eq!(hook.deliver(kind, &body), Status::Accepted.answer());
+        let taken: Vec<_> = hook.taken().into_iter().map(|event| event.branch).collect();
+        assert_eq!(taken, [named.map(str::to_owned)], "{kind}");
+    }
+}
+
+/// Breaks: read a push as any other change, and the daemon asks GitHub for the state of the pull request at each; read another
+/// title or base, or a draft made again, as a change aside, and what is kept of it stays wrong; or read each edit so.
 #[test]
 fn a_pull_request_s_event_says_what_it_did() {
     for (action, change) in [
+        ("converted_to_draft", PrChange::Edited),
+        (
+            r#"edited", "changes": {"title": {"from": "a"}}, "a": ""#,
+            PrChange::Edited,
+        ),
+        (
+            r#"edited", "changes": {"base": {"ref": {"from": "a"}}}, "a": ""#,
+            PrChange::Edited,
+        ),
+        (
+            r#"edited", "changes": {"body": {"from": "a"}}, "a": ""#,
+            PrChange::Aside,
+        ),
         ("closed", PrChange::State),
         ("reopened", PrChange::State),
         ("synchronize", PrChange::Pushed),

@@ -19,12 +19,11 @@ use co_core::{
     Config,
     Critical,
     Decision,
-    DecisionId,
     Group,
     HeldBy,
+    HelpGiven,
     MANAGER,
     MergeTable,
-    PrHelped,
     PrState,
     PullRequestRef,
     Refusal,
@@ -33,7 +32,6 @@ use co_core::{
     ScopedAnswer as _,
     Sha,
     ShortSha,
-    Subject,
     Verdict,
     daemon::Route,
     one_line,
@@ -42,6 +40,7 @@ use co_github::{
     Activity,
     Answers,
     Beside as _,
+    Blocked,
     Carries,
     CarryError,
     Ci,
@@ -51,12 +50,12 @@ use co_github::{
     Look,
     MergeState,
     MergeStatus,
+    MergedAs,
     Note,
     RequiredChecks,
     RollupState,
     Tips,
 };
-use co_ledger::needs::Blocked;
 use co_messages::queue::HeldPr;
 use co_store::{
     called::called,
@@ -93,7 +92,13 @@ use crate::{
         Company,
         CompanyError,
     },
+    decided::Word,
     holds::Held,
+    parts::Joins,
+    tested::{
+        Tested,
+        UncheckedHead,
+    },
 };
 
 /// A PR as GitHub has it: its checks, its merge state, and its pushes and notes.
@@ -128,6 +133,8 @@ pub struct LastVerdict {
     pub beside: bool,
     /// The globs of the files whose change brings the request back to its reviewer.
     pub back: Vec<String>,
+    /// Who took its giver's place: another member of the role reviewed the pull request since, so it counts no more.
+    pub replaced: Option<String>,
     /// Whether the pull request is its giver's own.
     pub own: bool,
     /// The push it was given on, in words; empty where it was given on the pull request.
@@ -135,38 +142,17 @@ pub struct LastVerdict {
 }
 
 impl LastVerdict {
+    /// Whether it speaks for its role, for or against the merge.
+    pub(crate) fn counts(&self) -> bool {
+        !self.beside && self.replaced.is_none()
+    }
+
     /// Whether it holds the merge of its pull request at `head`: the manager's `changes`, given there.
     pub(crate) fn holds(&self, head: &Sha) -> bool {
-        !self.beside
+        self.counts()
             && self.role == MANAGER
             && self.decision == Decision::Changes
             && self.sha.as_ref() == Some(head)
-    }
-
-    /// What keeps it from being another's approve of `head` that names the decision `id`, in words; none where it is one.
-    pub(crate) fn lacks_name(&self, head: &Sha, id: DecisionId) -> Option<String> {
-        let by = &self.by;
-        if self.own {
-            return Some(format!("{by} is its author"));
-        }
-        if self.decision != Decision::Approve {
-            return Some(format!("{by} asks for changes"));
-        }
-        if self.sha.as_ref() != Some(head) {
-            return Some(format!("{by} approves another commit"));
-        }
-        if Verdict::covers(&self.checks) == Some(id) {
-            return None;
-        }
-        let named = self
-            .checks
-            .iter()
-            .filter_map(|check| check.strip_prefix(Verdict::COVERS));
-        let named: Vec<&str> = named.collect();
-        Some(match named.is_empty() {
-            true => format!("{by} names no decision"),
-            false => format!("{by} names {}", named.join(", ")),
-        })
     }
 }
 
@@ -175,9 +161,14 @@ struct Recorded {
     /// The task that links it, and each reviewer's last verdict there; none when no task does.
     reviews: Option<(String, Vec<LastVerdict>)>,
     /// What members did for it beside a review, in the order told.
-    helps: Vec<PrHelped>,
+    helps: Vec<HelpGiven>,
     /// A line for each tag its change called for, and for each that somebody took back.
     tags: Vec<String>,
+    /// What it lacks by the owner's decision that it names, in words.
+    covers: Option<String>,
+    /// Whether several members took open rows that it is for.
+    is_of_several: bool,
+    asks_owner: bool,
 }
 
 /// What `co pr state` prints.
@@ -190,13 +181,24 @@ pub struct State {
     /// The task that links it, and each reviewer's last verdict there; none when no task does.
     pub reviews: Option<(String, Vec<LastVerdict>)>,
     /// What members did for it beside a review, in the order told.
-    pub helps: Vec<PrHelped>,
+    pub helps: Vec<HelpGiven>,
+    /// What its merge lacks by the owner's decision that it names, in words; none where it names none.
+    covers: Option<String>,
+    /// Whether several members took open rows that it is for: each one's part has commits of its own.
+    pub(crate) is_of_several: bool,
+    /// Whether any task asks the owner about its merges.
+    pub(crate) asks_owner: bool,
+    /// The requests that its head joins, once somebody asked.
+    pub(crate) joins: Joins,
     /// What is told of its tags: those it has for what its change holds, and those taken back.
     tags: Vec<String>,
     /// What the approves that count at the head come to, given there or carried to it.
     pub approved: Approved,
     /// The members' holds on it, or why nobody tells them.
     pub holds: Result<Vec<HeldPr>, Refusal>,
+    /// Whether its tests passed, by the runs of this computer; none where GitHub runs checks at its head or asks for one, and
+    /// where it is not open.
+    pub(crate) tests: Option<Tested>,
     /// The path that still waits for a check of a reviewer, once [`Company::stands`] asked, or why nobody tells it.
     waits: Result<Option<Critical>, Refusal>,
     /// The files it changes, once somebody asked for them.
@@ -445,13 +447,13 @@ impl Standing {
     /// The most characters of a note's first line a line quotes; its link holds the rest.
     const QUOTED: usize = 200;
 
-    /// `pr` as `github` answers it now, with where its two ends stood in that answer. Its checks and all else are asked
-    /// together, so a push can fall between the two answers: where they name two heads both are asked once more, and
-    /// refused if they still do.
-    pub fn read(
+    /// `pr` as `github` answers it now, with the requests it joins and where its two ends stood in that answer. Its
+    /// checks and all else are asked together, so a push can fall between the two answers: where they name two heads
+    /// both are asked once more, and refused if they still do.
+    pub(crate) fn read(
         github: &impl GitHub,
         pr: &PullRequestRef,
-    ) -> Result<(Standing, Tips), CompanyError> {
+    ) -> Result<(Standing, Joins, Tips), CompanyError> {
         let (mut ci, mut look) = Self::ask(github, pr)?;
         if ci.head != look.tips.head {
             (ci, look) = Self::ask(github, pr)?;
@@ -466,10 +468,11 @@ impl Standing {
     }
 
     /// `pr` by the two answers, which tell of one head.
-    fn told(pr: &PullRequestRef, ci: Ci, look: Look) -> (Standing, Tips) {
+    fn told(pr: &PullRequestRef, ci: Ci, look: Look) -> (Standing, Joins, Tips) {
         let Look {
             merge,
             activity,
+            text,
             tips,
         } = look;
         let standing = Standing {
@@ -478,7 +481,7 @@ impl Standing {
             merge,
             activity,
         };
-        (standing, tips)
+        (standing, Joins::told(text), tips)
     }
 
     /// The checks of `pr` and the rest of it, asked together.
@@ -508,14 +511,16 @@ impl Standing {
     /// by who asks: an App that may not write workflows hears so of a PR that changes one, where the login that merges
     /// hears that it merges.
     pub(crate) fn denies_block(&self) -> bool {
-        Blocked::of(Some(&self.merge)) == Some(Blocked::RequiredCheck)
-            && self.ci.passes_the_rules()
+        self.merge.button() == Some(Blocked::RequiredCheck) && self.ci.passes_the_rules()
     }
 
     /// Whether the PR merges now, in words, with GitHub's own word.
     fn mergeable(&self) -> String {
         let status = self.merge.status;
-        match (status, Blocked::of(Some(&self.merge))) {
+        match (status, self.merge.blocks().next()) {
+            (_, Some(base @ (Blocked::After(_) | Blocked::OtherBase))) => {
+                format!("no, {base} ({status})")
+            }
             (MergeStatus::Unknown, _) => {
                 "not known yet, GitHub is working it out: ask again".to_owned()
             }
@@ -532,7 +537,7 @@ impl Standing {
         }
     }
 
-    /// The head's checks: the ones that failed by name, the ones billing kept from starting apart. Once the required
+    /// The head's checks: the ones that failed or run by name, the ones GitHub never started apart, for billing or otherwise. Once the required
     /// ones passed, a cancelled one is named as that and fails nothing.
     pub(crate) fn checks(&self) -> String {
         let required = self.ci.required_checks();
@@ -542,15 +547,19 @@ impl Standing {
             .failing
             .iter()
             .partition(|name| through && self.ci.cancelled.contains(name));
-        let (refused, failed): (Vec<_>, Vec<_>) = failing
+        let (refused, failing): (Vec<_>, Vec<_>) = failing
             .into_iter()
             .partition(|name| self.ci.refused.contains(name));
+        let (unstarted, failed): (Vec<_>, Vec<_>) = failing
+            .into_iter()
+            .partition(|name| self.ci.unstarted.contains(name));
         let named = |what: &str, names: Vec<&String>| {
             let names: Vec<&str> = names.into_iter().map(String::as_str).collect();
             (!names.is_empty()).then(|| format!("{what}: {}", names.join(", ")))
         };
         let parts: Vec<String> = [
             named("failed", failed),
+            named("never started", unstarted),
             named("never started, billing", refused),
         ]
         .into_iter()
@@ -569,7 +578,14 @@ impl Standing {
             (true, Some(RollupState::Success)) => {
                 format!("{} passed", self.ci.passed.len())
             }
-            (true, Some(state)) => state.to_string(),
+            (true, Some(state)) => {
+                let running = named("running", self.ci.running.iter().collect());
+                [Some(state.to_string()), running]
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<String>>()
+                    .join("; ")
+            }
         }
     }
 
@@ -604,22 +620,21 @@ impl fmt::Display for Quoted<'_> {
 }
 
 impl LastVerdict {
-    /// Each reviewer's last verdict on `subject` in `task`, by member and position, in the order they first spoke, with
-    /// whether the change is the member's `own`. One given beside the seats stands next to the member's last that counts;
-    /// one that another review lifted is none.
-    pub(crate) fn all(
-        task: &Task,
-        subject: &Subject,
-        own: impl Fn(&str) -> bool,
-    ) -> Vec<LastVerdict> {
+    /// Each reviewer's last verdict on `pr` of `task`, by member and position, in the order they first spoke. One given
+    /// beside the seats stands next to the member's last that counts.
+    pub(crate) fn all(task: &Task, pr: &PullRequestRef) -> Vec<LastVerdict> {
         let mut last: IndexMap<(&str, &str, bool), LastVerdict> = IndexMap::new();
-        for entry in task.thread(subject) {
+        let thread = task.thread(&pr.into());
+        let author = task.self_reviewer(pr);
+        for entry in &thread {
             let Some(verdict) = entry.verdict() else {
                 continue
             };
-            for lifted in verdict.lifts.keys() {
-                last.shift_remove(&(lifted.as_str(), verdict.role.as_str(), false));
-            }
+            let successor = entry.successor().and_then(|at| thread.get(at));
+            let replaced = successor.and_then(|next| {
+                let by = task.member_id(&next.event.session);
+                Some(task.reviewer(by, next.verdict()?).to_owned())
+            });
             let member = task.member_id(&entry.event.session);
             let beside = verdict.beside.is_some();
             last.insert(
@@ -633,7 +648,8 @@ impl LastVerdict {
                     at: entry.event.at,
                     beside,
                     back: verdict.back.clone(),
-                    own: own(member),
+                    replaced,
+                    own: author == Some(member),
                     given_on: verdict.given_on(),
                 },
             );
@@ -671,7 +687,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         stood: Option<Stood>,
         files: impl FnOnce() -> Option<Option<Vec<FileDiff>>>,
     ) -> Result<State, CompanyError> {
-        let ((at, asked), (standing, tips)) = match stood {
+        let ((at, asked), (standing, joins, tips)) = match stood {
             Some(Stood { asked, ci, look }) => (asked, Standing::told(pr, ci, look)),
             None => {
                 let asked = (At::from(self.store.as_ref().now()), Instant::now());
@@ -683,11 +699,21 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             reviews,
             helps,
             tags,
-        } = self.recorded(pr)?;
+            covers,
+            is_of_several,
+            asks_owner,
+        } = self.recorded(pr, &standing.ci.head)?;
+        let base = &tips.base.tip;
+        let task = reviews.as_ref().map(|(task, _)| task.as_str());
         let state = State {
             at,
+            tests: self.tested(&standing, base, task),
             approved: self.approved(github, pr, &standing.ci.head)?,
             reviews,
+            covers,
+            is_of_several,
+            asks_owner,
+            joins,
             helps,
             tags,
             holds: self.holds.on(pr),
@@ -698,6 +724,42 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         };
         self.judge_pin(github, pr, &state);
         Ok(state)
+    }
+
+    /// Whether GitHub runs no check at the head of an open request and asks for none.
+    fn is_unchecked(ci: &Ci, merge: &MergeState) -> bool {
+        merge.state == PrState::Open
+            && matches!(ci.required_checks(), RequiredChecks::Absent(required) if required.is_empty())
+    }
+
+    /// Whether `pr` is one of those, in a repository where the merge table asks for test runs.
+    fn owes_tests(&self, pr: &PullRequestRef, ci: &Ci, merge: &MergeState) -> bool {
+        let table = &self.config.approvals.merge;
+        let asks = table.asks_runs(&pr.repo) || table.asks_every_test(&pr.repo);
+        asks && Self::is_unchecked(ci, merge)
+    }
+
+    /// Whether the tests of the request of `standing` passed, which `task` links and whose base stands at `base`; none where
+    /// GitHub's checks tell.
+    fn tested(
+        &self,
+        Standing { pr, ci, merge, .. }: &Standing,
+        base: &Sha,
+        task: Option<&str>,
+    ) -> Option<Tested> {
+        if !Self::is_unchecked(ci, merge) {
+            return None;
+        }
+        if !self.owes_tests(pr, ci, merge) {
+            return Some(Tested::by_no_row(&pr.repo));
+        }
+        Some(self.tests.tested(&UncheckedHead {
+            pr: pr.clone(),
+            sha: ci.head.clone(),
+            base: base.clone(),
+            fork: ci.cross,
+            task: task.map(str::to_owned),
+        }))
     }
 
     /// Judges the pinned lines of `pr` where the store's reviews are at hand; a later read of `state` without them
@@ -732,7 +794,16 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         if state.standing.merge.state != PrState::Open || state.reviews.is_none() {
             return Ok(state);
         }
-        state.waits = match self.ruling(github, pr, &state) {
+        let ruling = self.ruling(github, pr, &state);
+        if let Ok(Some(files)) = state.files(github) {
+            let files: Vec<Changed<'_>> = files.iter().map(Changed::from).collect();
+            if matches!(ruling, Ok(Ruling::Company))
+                || !self.is_owners(pr, &files, &state)
+            {
+                state.covers = None;
+            }
+        }
+        state.waits = match ruling {
             Ok(Ruling::Owner(
                 why @ Critical::Path {
                     why: HeldBy::Asked { .. },
@@ -765,11 +836,29 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let Some(state) = self.kept_state(pr, kept)? else {
             return Ok(None);
         };
-        let waits = self.waits(pr, &paths, &state.approved.said);
+        let files: Vec<Changed<'_>> =
+            paths.iter().map(|path| Changed::at(path)).collect();
+        let waits = self.waits(pr, &files, &state.approved.said);
+        let covers = self.is_owners(pr, &files, &state);
         Ok(waits.map(|waits| State {
             waits: Ok(waits),
+            covers: state.covers.clone().filter(|_| covers),
             ..state
         }))
+    }
+
+    /// Whether the merge of `pr`, which changes `files` and stands as `state` says, is the owner's, whatever the roles that
+    /// did not approve yet say. Whoever opened one from outside merges it.
+    fn is_owners(
+        &self,
+        pr: &PullRequestRef,
+        files: &[Changed<'_>],
+        state: &State,
+    ) -> bool {
+        let table = &self.config.approvals.merge;
+        let opener = &state.standing.activity.opener;
+        !opener.opened_outside(opener.is_bot())
+            && state.approved.said.is_owners(table, &pr.repo, files)
     }
 
     /// Where `pr` stands by what was `kept`, its path that waits for a check left out; none where a verdict on it was
@@ -779,6 +868,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         pr: &PullRequestRef,
         mut kept: Kept<'_, F, C>,
     ) -> Result<Option<State>, CompanyError> {
+        // Whether its tests passed hangs on a commit of its base, which is not kept.
+        if self.owes_tests(pr, kept.ci, kept.merge) {
+            return Ok(None);
+        }
         let listing = self.store.as_ref().tasks()?;
         let at_head = (pr, &kept.ci.head);
         let approved = match Approved::read(
@@ -796,7 +889,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             reviews,
             helps,
             tags,
-        } = self.recorded(pr)?;
+            covers,
+            is_of_several,
+            asks_owner,
+        } = self.recorded(pr, &kept.ci.head)?;
         Ok(Some(State {
             at: kept.at,
             standing: Standing {
@@ -806,10 +902,16 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 activity: kept.activity.clone(),
             },
             reviews,
+            covers,
+            is_of_several,
+            asks_owner,
+            joins: Joins::default(),
             helps,
             tags,
             approved,
             holds: self.holds.on(pr),
+            tests: Company::<S>::is_unchecked(kept.ci, kept.merge)
+                .then(|| Tested::by_no_row(&pr.repo)),
             waits: Ok(None),
             files: OnceLock::new(),
             pin: OnceLock::new(),
@@ -821,17 +923,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     fn waits(
         &self,
         pr: &PullRequestRef,
-        paths: &[String],
+        files: &[Changed<'_>],
         said: &Said,
     ) -> Option<Option<Critical>> {
         let table = &self.config.approvals.merge;
-        let files = paths.iter().map(|path| Changed {
-            path,
-            previous: None,
-            lines: None,
-        });
-        let files: Vec<Changed<'_>> = files.collect();
-        match table.ruling(&pr.repo, &files, |role, check| said.holds(role, check)) {
+        match table.ruling(&pr.repo, files, |role, check| said.holds(role, check)) {
             Ruling::Owner(Critical::Path {
                 why: HeldBy::Lines | HeldBy::Marked,
                 ..
@@ -925,19 +1021,40 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         &self,
         pr: &PullRequestRef,
     ) -> Result<Option<(String, Vec<LastVerdict>)>, CompanyError> {
-        Ok(self.recorded(pr)?.reviews)
+        let listing = self.store.as_ref().tasks()?;
+        let subject = pr.into();
+        let task = listing.task_of(&subject);
+        Ok(task.map(|task| (task.id.clone(), LastVerdict::all(task, pr))))
+    }
+
+    /// What `pr` of `task` lacks at `head` before the owner's decision that it names lets it merge, in words; none where it
+    /// names none, where the decision links it, and where nothing is lacking.
+    fn covers(
+        &self,
+        task: &Task,
+        pr: &PullRequestRef,
+        head: &Sha,
+    ) -> Result<Option<String>, CompanyError> {
+        Ok(match self.named_word(task, pr, head)? {
+            None | Some((_, Word::Covers(_))) => None,
+            Some((_, Word::Void(why))) => Some(why.to_string()),
+            Some((id, Word::Unsaid(lacks) | Word::Denied(lacks))) => {
+                Some(Self::lacking((head, id), &lacks))
+            }
+        })
     }
 
     /// Those of [`Company::reviews`], what members did for `pr` beside a review and what is told of its tags, by one read of
     /// the store.
-    fn recorded(&self, pr: &PullRequestRef) -> Result<Recorded, CompanyError> {
+    fn recorded(
+        &self,
+        pr: &PullRequestRef,
+        head: &Sha,
+    ) -> Result<Recorded, CompanyError> {
         let listing = self.store.as_ref().tasks()?;
         let subject = pr.into();
         let task = listing.task_of(&subject);
-        let reviews = task.map(|task| {
-            let own = |member: &str| task.self_reviewer(pr) == Some(member);
-            (task.id.clone(), LastVerdict::all(task, &subject, own))
-        });
+        let reviews = task.map(|task| (task.id.clone(), LastVerdict::all(task, pr)));
         let notes = task.and_then(|task| Some((task, task.tag_notes.get(pr)?)));
         let tags = notes.into_iter().flat_map(|(task, notes)| {
             notes.iter().map(|(importance, note)| match note {
@@ -951,11 +1068,15 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 }
             })
         });
+        let covers = task.map(|task| self.covers(task, pr, head)).transpose()?;
         let helps = task.into_iter().flat_map(|task| task.helps_of(pr));
         Ok(Recorded {
             reviews,
-            helps: helps.map(|help| help.body.clone()).collect(),
+            helps: helps.map(|help| help.body.help.clone()).collect(),
             tags: tags.collect(),
+            covers: covers.flatten(),
+            is_of_several: self.is_of_several(&listing, pr)?,
+            asks_owner: listing.asks_owner(),
         })
     }
 }
@@ -975,6 +1096,9 @@ impl fmt::Display for State {
             }
         }
         writeln!(f, "checks: {}", standing.checks())?;
+        if let Some(tests) = &self.tests {
+            writeln!(f, "tests: {tests}")?;
+        }
         let reviews = Reviews {
             given: self.reviews.as_ref(),
             head: &standing.ci.head,
@@ -991,8 +1115,13 @@ impl fmt::Display for State {
                 Ok(path) => path.as_ref().map(Critical::to_string),
                 Err(why) => Some(why.reason().to_owned()),
             };
-            let missing: Vec<String> =
-                self.approved.lacks().into_iter().chain(waits).collect();
+            let missing: Vec<String> = self
+                .approved
+                .lacks()
+                .into_iter()
+                .chain(waits)
+                .chain(self.covers.clone())
+                .collect();
             if !missing.is_empty() {
                 writeln!(f, "missing: {}", missing.join("; "))?;
             }
@@ -1001,7 +1130,7 @@ impl fmt::Display for State {
     }
 }
 
-/// The lines that name a pull request, how it stands and its head.
+/// The lines that name a pull request, how it stands, its title and its head, and its merge.
 pub(crate) struct Opening<'s>(pub(crate) &'s Standing);
 
 impl fmt::Display for Opening<'_> {
@@ -1009,7 +1138,18 @@ impl fmt::Display for Opening<'_> {
         let Standing { pr, ci, merge, .. } = self.0;
         let draft = if ci.draft { ", draft" } else { "" };
         writeln!(f, "{pr}: {}{draft}", merge.state)?;
-        writeln!(f, "head: {} into {}", ci.head, ci.base)
+        if !ci.title.is_empty() {
+            writeln!(f, "title: {}", one_line(&ci.title))?;
+        }
+        let (branch, base) = (one_line(&ci.branch), one_line(&ci.base));
+        match branch.is_empty() {
+            true => writeln!(f, "head: {} into {base}", ci.head)?,
+            false => writeln!(f, "head: {}, {branch} into {base}", ci.head)?,
+        }
+        match &merge.landed {
+            Some(MergedAs { at, commit }) => writeln!(f, "merged: at {at} as {commit}"),
+            None => Ok(()),
+        }
     }
 }
 
@@ -1042,6 +1182,7 @@ impl fmt::Display for Reviews<'_> {
                 beside,
                 given_on,
                 back,
+                replaced,
                 ..
             } = verdict;
             let (role, sha) = (called(role.as_str()), sha.as_ref());
@@ -1051,15 +1192,19 @@ impl fmt::Display for Reviews<'_> {
                 [] => String::new(),
                 globs => format!("; back for {}", globs.join(", ")),
             };
-            match sha == Some(self.head) {
-                true => writeln!(
+            let short = sha.map_or("", ShortSha::short_sha);
+            match (replaced, sha == Some(self.head)) {
+                (Some(next), _) => writeln!(
+                    f,
+                    "- {role} {by}: {decision} at {short}, replaced by {next}{given_on}"
+                )?,
+                (None, true) => writeln!(
                     f,
                     "- {role} {by}: {decision} at this head{claims}{place}{given_on}{back}"
                 )?,
-                false => writeln!(
+                (None, false) => writeln!(
                     f,
-                    "- {role} {by}: {decision} at {}, not this head{claims}{place}{given_on}{back}",
-                    sha.map_or("", ShortSha::short_sha)
+                    "- {role} {by}: {decision} at {short}, not this head{claims}{place}{given_on}{back}"
                 )?,
             }
         }

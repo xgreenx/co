@@ -13,6 +13,8 @@ use thiserror::Error;
 
 use super::{
     Group,
+    Positions,
+    Switches,
     approvals::{
         Gate,
         GateName,
@@ -166,21 +168,43 @@ impl<T> TryFrom<BTreeMap<String, T>> for ByRepo<T> {
     }
 }
 
-/// A test run a repository asks of a pull request that changes some of its paths (`[[gate.merge.tested]]`).
-#[derive(Clone, Debug, Deserialize)]
-#[serde(try_from = "TestedRow")]
+/// The test runs that a merge asks for (`[[gate.merge.tested]]`).
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(try_from = "Vec<TestedRow>")]
+struct Tested {
+    /// Those of the repositories that a row names.
+    rules: Vec<TestedRule>,
+    /// Whether every other repository is asked for a run of all its tests, by the row of `*`.
+    every_test: bool,
+}
+
+/// A test run a repository asks of a change of some of its paths.
+#[derive(Clone, Debug)]
 struct TestedRule {
     repo: Repo,
+    /// The folder of the project that it speaks of, as [`TestedRun::folder`] has it; none for the whole repository.
+    folder: Option<String>,
     globs: Globs,
-    run: String,
+    /// None for a folder without tests.
+    run: Option<String>,
+}
+
+/// A run that a row asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TestedRun<'t> {
+    /// Where it starts: `""` for the top of the repository, else a folder that ends with `/`.
+    pub folder: &'t str,
+    /// The command.
+    pub run: &'t str,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct TestedRow {
-    repo: Repo,
-    globs: Vec<String>,
-    run: String,
+    repo: String,
+    folder: Option<String>,
+    globs: Option<Vec<String>>,
+    run: Option<String>,
 }
 
 /// A row of `[[gate.merge.tested]]` that asks nothing a merge line can answer.
@@ -189,6 +213,17 @@ enum TestedError {
     /// Every text would name it.
     #[error("a tested row of {0} names no run")]
     NoRun(Repo),
+    /// It would ask for its run at no change.
+    #[error("a tested row of {0} names no globs")]
+    NoGlobs(Repo),
+    /// One command fits no two projects.
+    #[error(
+        "the tested row of \"*\" asks for every test, so it names no folder, no globs and no run"
+    )]
+    Every,
+    /// Its repository does not read.
+    #[error(transparent)]
+    Repo(#[from] RepoError),
     /// A glob does not read.
     #[error("a tested row's glob: {0}")]
     Glob(#[from] globset::Error),
@@ -198,16 +233,50 @@ impl TryFrom<TestedRow> for TestedRule {
     type Error = TestedError;
 
     fn try_from(
-        TestedRow { repo, globs, run }: TestedRow,
+        TestedRow {
+            repo,
+            folder,
+            globs,
+            run,
+        }: TestedRow,
     ) -> Result<TestedRule, TestedError> {
-        if run.trim().is_empty() {
+        let repo: Repo = repo.parse()?;
+        let run = run.filter(|run| !run.trim().is_empty());
+        if run.is_none() && folder.is_none() {
             return Err(TestedError::NoRun(repo));
         }
+        let globs = match (globs, &folder) {
+            (Some(globs), _) => globs,
+            // The project of a folder is tested at each change.
+            (None, Some(_)) => vec!["**".to_owned()],
+            (None, None) => return Err(TestedError::NoGlobs(repo)),
+        };
+        let folder = folder.map(|folder| match folder.trim_matches('/') {
+            "" | "." => String::new(),
+            folder => format!("{}/", folder.trim_start_matches("./")),
+        });
         Ok(TestedRule {
             repo,
+            folder,
             globs: Globs::new(globs)?,
             run,
         })
+    }
+}
+
+impl TryFrom<Vec<TestedRow>> for Tested {
+    type Error = TestedError;
+
+    fn try_from(rows: Vec<TestedRow>) -> Result<Tested, TestedError> {
+        let mut tested = Tested::default();
+        for row in rows {
+            match (row.repo.as_str(), &row.folder, &row.globs, &row.run) {
+                ("*", None, None, None) => tested.every_test = true,
+                ("*", ..) => return Err(TestedError::Every),
+                _ => tested.rules.push(row.try_into()?),
+            }
+        }
+        Ok(tested)
     }
 }
 
@@ -236,7 +305,7 @@ pub struct MergeTable {
     method: ByRepo<AskedMethod>,
     retargeter: ByRepo<Account>,
     #[serde(default)]
-    tested: Vec<TestedRule>,
+    tested: Tested,
     /// The tasks of a repo whose pull requests merge on their author's own approve.
     #[serde(default)]
     own_checks: BTreeMap<Repo, Vec<String>>,
@@ -248,6 +317,23 @@ pub struct MergeTable {
     by_itself: Option<SelfMerges>,
     #[serde(flatten)]
     rulings: Rulings,
+}
+
+impl Switches for MergeTable {
+    fn switches(&self) -> Positions {
+        let MergeTable {
+            by_itself,
+            opener: _,
+            merger: _,
+            method: _,
+            retargeter: _,
+            tested: _,
+            own_checks: _,
+            pins: _,
+            rulings: _,
+        } = self;
+        vec![("gate.merge.self".to_owned(), by_itself.is_some().into())]
+    }
 }
 
 impl MergeTable {
@@ -271,6 +357,13 @@ impl MergeTable {
         *self.retargeter.of(repo)
     }
 
+    /// Whether a branch may stand on another one of the repo: commits that land anew conflict with those that it holds, and its
+    /// author has to move its base.
+    pub fn stacks(&self, repo: &Repo) -> bool {
+        self.method_of(repo) != AskedMethod::Rebase
+            && self.retargeter_of(repo) == Account::App
+    }
+
     /// Whether the author's own approve stands for the reviews each of the repo's PRs needs, in `task`.
     pub fn on_own_checks(&self, repo: &Repo, task: &str) -> bool {
         self.own_checks
@@ -278,18 +371,57 @@ impl MergeTable {
             .is_some_and(|tasks| tasks.iter().any(|named| named == task))
     }
 
-    /// Whether some paths of the repo ask a test run of a pull request that changes them.
-    pub fn asks_runs(&self, repo: &Repo) -> bool {
-        self.tested.iter().any(|rule| rule.repo == *repo)
+    fn tested_rules(&self, repo: &Repo) -> impl Iterator<Item = &TestedRule> {
+        let rules = self.tested.rules.iter();
+        rules.filter(move |rule| rule.repo == *repo)
     }
 
-    /// The test runs a change of `paths` in the repo asks for that `text` does not name, in the table's order.
-    pub fn unnamed_runs(&self, repo: &Repo, paths: &[&str], text: &str) -> Vec<String> {
-        self.tested
-            .iter()
-            .filter(|rule| rule.repo == *repo && !text.contains(&rule.run))
+    /// Whether some paths of the repo ask a test run of a pull request that changes them.
+    pub fn asks_runs(&self, repo: &Repo) -> bool {
+        self.tested_rules(repo).any(|rule| rule.run.is_some())
+    }
+
+    /// Whether a merge in the repo that no server checks asks for a run of all its tests: the row of `*` does, for each repo
+    /// of which no other row speaks as a whole.
+    pub fn asks_every_test(&self, repo: &Repo) -> bool {
+        self.tested.every_test && !self.speaks_of_whole(repo)
+    }
+
+    /// Whether a row of the repo names no folder: it stands in place of every command that is found there.
+    pub fn speaks_of_whole(&self, repo: &Repo) -> bool {
+        self.tested_rules(repo).any(|rule| rule.folder.is_none())
+    }
+
+    /// Whether a row names the repo.
+    pub fn names(&self, repo: &Repo) -> bool {
+        self.tested_rules(repo).next().is_some()
+    }
+
+    /// Whether a row of the repo says how the project in `folder` is tested, or that it has no tests.
+    pub fn speaks_of(&self, repo: &Repo, folder: &str) -> bool {
+        self.tested_rules(repo)
+            .any(|rule| rule.folder.as_deref() == Some(folder))
+    }
+
+    /// The test runs that the rows of the repo ask for of a change of `paths`, in the table's order.
+    pub fn asked_runs(&self, repo: &Repo, paths: &[&str]) -> Vec<TestedRun<'_>> {
+        self.tested_rules(repo)
             .filter(|rule| paths.iter().any(|path| rule.globs.holds(path)))
-            .map(|rule| rule.run.clone())
+            .filter_map(|rule| {
+                Some(TestedRun {
+                    folder: rule.folder.as_deref().unwrap_or_default(),
+                    run: rule.run.as_deref()?,
+                })
+            })
+            .collect()
+    }
+
+    /// Those of [`MergeTable::asked_runs`] that `text` does not name.
+    pub fn unnamed_runs(&self, repo: &Repo, paths: &[&str], text: &str) -> Vec<String> {
+        let asked = self.asked_runs(repo, paths).into_iter();
+        asked
+            .filter(|asked| !text.contains(asked.run))
+            .map(|asked| asked.run.to_owned())
             .collect()
     }
 }

@@ -60,6 +60,7 @@ impl DiskArgs {
             rules: &rules,
             home: ctx.company.home()?.path(),
             runner: &System::default(),
+            unpressed: None,
         };
         let machine = Machine {
             runner: &System::default(),
@@ -80,7 +81,11 @@ impl DiskArgs {
             }
             false => "",
         };
-        Ok(self.printed(&look) + off)
+        let kept = rules.told_of_keep(disk.home);
+        let kept = kept.map_or_else(String::new, |told| {
+            format!("build/{}: {told}\n", DiskRules::FILE)
+        });
+        Ok(kept + &self.printed(&look) + off)
     }
 
     fn printed(&self, look: &Look) -> String {

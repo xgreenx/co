@@ -5,16 +5,14 @@
 use crate::{
     Kind,
     arguments::Arguments,
-    build::{
-        Items,
-        program,
-    },
+    build::Items,
     known::Known,
     lines::{
         indent,
         is_public,
     },
     scip::Occurrence,
+    script,
     texts::Texts,
 };
 use co_core::{
@@ -370,10 +368,11 @@ impl<'s> Doors<'_, '_, 's> {
     }
 
     /// The functions that the code hands to a server or starts beside itself. A closure or an `async` block handed there
-    /// is told by the function that holds it.
+    /// is told by the function that holds it. No script names one of [`TAKES`], and the line of a packed one is all of it.
     fn handed(&self) -> Vec<Door> {
         let mut doors = Vec::new();
-        for document in &self.items.code.documents {
+        let documents = self.items.code.documents.iter();
+        for document in documents.filter(|one| !script::is_script(one.file)) {
             let Some(text) = self.items.code.texts.get(document.file) else {
                 continue;
             };
@@ -474,12 +473,12 @@ impl<'s> Doors<'_, '_, 's> {
     /// The functions that build `options`.
     fn with_options(&self, options: BTreeMap<u32, Vec<&str>>) -> Vec<Door> {
         let doors = options.into_iter().filter_map(|(number, options)| {
-            let item = self
-                .items
+            self.items
                 .items
                 .get(number as usize)
                 .filter(|item| !item.test)?;
-            let program = program(&item.at.file, self.items.symbol(number)?.package);
+            let package = self.items.symbol(number)?.package;
+            let program = self.items.program(number).unwrap_or(package);
             let words = Words::of(options.iter().copied());
             Some(Door {
                 item: number,

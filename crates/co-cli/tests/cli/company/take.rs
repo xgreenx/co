@@ -75,6 +75,7 @@ fn a_take_names_the_requests_that_change_functions_of_its_files() {
         request: request.clone(),
         author: Some("dev-3".to_owned()),
         functions: [("docs/flow.md".to_owned(), ["steps".to_owned()].into())].into(),
+        below: None,
     };
     post.1.lock().expect("the queue").also = AlsoChanged(vec![changing]);
 
@@ -148,8 +149,7 @@ fn a_take_names_its_taker_in_the_row_prints_what_to_read_before_code_and_tells_t
          {0}/A has no steps yet. Write how it is built: `co plan steps {0}/A --body-file -`, a line each. `co` marks \
          those that begin with `request:`, `merged:` or `live:` itself.\n\
          You have 45 min to finish this task. Choose the way of work that delivers the task in time or earlier, with best \
-         performance and perfect or almost perfect quality.\n\
-         sent M-0001 to local_team-lead: dry-team-lead; rang the session of dry-team-lead\n",
+         performance and perfect or almost perfect quality.\n",
         case.task
     );
     assert!(ran.out.starts_with(&opening), "{}", ran.out);
@@ -160,11 +160,7 @@ fn a_take_names_its_taker_in_the_row_prints_what_to_read_before_code_and_tells_t
         "{between}"
     );
     assert!(case.file("plan.md").contains(taken));
-    assert_eq!(
-        post.inbox("team-lead"),
-        [format!("{}: dev-9 took row A.", case.task)]
-    );
-    assert_eq!(post.waiting(), 0, "only the team lead hears");
+    assert_eq!(post.waiting(), 0, "the lead reads it in `co next`");
     assert!(
         post.1.lock().expect("the queue").decided,
         "it asks for the row's decisions"
@@ -207,51 +203,6 @@ fn a_take_reads_the_row_s_name_from_every_word_after_the_task() {
     );
 }
 
-/// Break: tell a lead that left the staff, whose session takes no message, and nobody hears who took the row.
-#[test]
-fn a_take_on_a_task_whose_team_lead_left_the_staff_tells_the_manager() {
-    let case = Case::new();
-    let post = case.daemon();
-    case.hire("dev-9", "developer");
-    case.hire("team-lead", "team-lead");
-    case.staff(Change::Fired {
-        at: "2026-12-17T11:00:00+00:00".parse::<At>().expect("a moment"),
-        name: "team-lead".to_owned(),
-    });
-    fs::write(case.path("plan.md"), PLAN).expect("a plan");
-    let ran = case.co("dev-9", &["take", &case.task, "A"], "");
-    assert_eq!(ran.code, Some(0), "{}", ran.err);
-    assert_eq!(
-        post.inbox("manager"),
-        [format!("{}: dev-9 took row A.", case.task)]
-    );
-    assert_eq!(post.waiting(), 0, "only the manager hears");
-}
-
-/// Break: tell every team lead, the taker too, and a lead that took its own row hears of it while the manager does not.
-#[test]
-fn a_team_lead_taking_a_row_tells_the_manager() {
-    let case = Case::new();
-    let post = case.daemon();
-    case.hire("team-lead", "team-lead");
-    fs::write(case.path("plan.md"), PLAN_FOR_LEAD).expect("a plan");
-    let ran = case.co("team-lead", &["take", &case.task, "B"], "");
-    assert_eq!(ran.code, Some(0), "{}", ran.err);
-    assert!(
-        ran.out.ends_with(
-            "sent M-0001 to local_manager: dry-manager; rang the session of dry-manager\n"
-        ),
-        "{}",
-        ran.out
-    );
-    assert_eq!(
-        post.inbox("manager"),
-        [format!("{}: team-lead took row B.", case.task)],
-        "the staff's name"
-    );
-    assert_eq!(post.waiting(), 0);
-}
-
 /// Break: drop the check of what stands, and a member a person stopped takes a row.
 #[test]
 fn a_stopped_member_takes_no_row() {
@@ -268,7 +219,7 @@ fn a_stopped_member_takes_no_row() {
     assert_eq!(case.file("plan.md"), PLAN);
 }
 
-/// Breaks: tell the team lead alone, and the member that the row named goes on to begin it; leave the row as it is
+/// Breaks: tell nobody, and the member that the row named goes on to begin it; leave the row as it is
 /// without a moment in the settings, and nobody but that member ever takes it.
 #[test]
 fn who_a_taken_row_named_hears_who_took_it() {
@@ -296,9 +247,9 @@ fn who_a_taken_row_named_hears_who_took_it() {
     fs::write(&routing, opened).expect("a table that opens such rows");
     assert_eq!(take().expect("the row"), ExitCode::SUCCESS);
 
-    let told = format!("{}: dev-9 took row A.", desk.case.task);
-    assert_eq!(desk.inbox("dev-8"), [format!("{told} It named you.")]);
-    assert_eq!(desk.inbox("team-lead"), [told]);
+    let told = format!("{}: dev-9 took row A. It named you.", desk.case.task);
+    assert_eq!(desk.inbox("dev-8"), [told]);
+    assert_eq!(desk.inbox("team-lead"), Vec::<String>::new());
 }
 
 /// Breaks: ask with no line in the routing table; ask of a row of 3 points; never ask; or ask again once it was said.

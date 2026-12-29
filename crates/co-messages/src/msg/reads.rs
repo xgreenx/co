@@ -300,7 +300,7 @@ impl Answer<OpenRoute> for Reading {
         let looked = self
             .deliveries
             .settle(asking, Seen::In(None), &self.room, now);
-        let (unread, asks) = self.room.read(|mailroom| {
+        let (unread, mut asks, parts) = self.room.read(|mailroom| {
             let inbox = mailroom.inbox(asking.member.as_str());
             let unread: Vec<Sent> = inbox.unread().cloned().collect();
             let asks: Vec<Item> = inbox
@@ -313,12 +313,26 @@ impl Answer<OpenRoute> for Reading {
                         id: ask.id,
                         from: ask.member()?,
                         at: ask.at,
-                        review: mailroom.review_ask(ask),
+                        review: mailroom
+                            .review_ask(ask)
+                            .filter(|_| !mailroom.asks_for_words(ask)),
+                        left: Vec::new(),
                     })
                 })
                 .collect();
-            (unread, asks)
+            let parts = mailroom.owed_in_parts(asking.member.as_str());
+            (unread, asks, parts)
         });
+        if !parts.is_empty() {
+            let acts = self.owing.acts(&parts)?;
+            for item in &mut asks {
+                if let Item::Ask { id, left, .. } = item
+                    && let Some(owed) = parts.iter().find(|owed| owed.id == *id)
+                {
+                    *left = acts.left(owed);
+                }
+            }
+        }
         let unread = unread.iter().filter_map(|sent| {
             Some(Item::Unread {
                 id: sent.id,

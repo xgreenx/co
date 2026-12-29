@@ -2,16 +2,8 @@
 //! of a version in the daemon's own name.
 
 use std::{
-    env,
-    fs,
-    fs::File,
     io,
-    os::unix::process::CommandExt as _,
     path::PathBuf,
-    process::{
-        Command as Process,
-        Stdio,
-    },
     sync::Arc,
 };
 
@@ -19,7 +11,10 @@ use co_core::{
     Env,
     Refusal,
     Repo,
-    company::REPOSITORY,
+    company::{
+        MAIN,
+        REPOSITORY,
+    },
 };
 use co_github::{
     Gh,
@@ -50,6 +45,7 @@ use super::{
 use crate::cmd::update::{
     BUILDS,
     live::CompanyRequests,
+    own::Beside,
     pin::{
         LOCKED,
         PIN,
@@ -59,9 +55,6 @@ use crate::cmd::update::{
         Way,
     },
 };
-
-/// The branch that each request goes into.
-const MAIN: &str = "main";
 
 /// What the duty over the versions does, by the daemon's own means.
 pub struct LiveDrives {
@@ -86,20 +79,12 @@ pub struct LiveDrives {
 }
 
 impl Drives for LiveDrives {
-    /// In a group of its own, since the update that it brings starts the daemon anew.
     fn start(&self) -> io::Result<()> {
-        if let Some(folder) = self.log.parent() {
-            fs::create_dir_all(folder)?;
-        }
-        let says = File::create(&self.log)?;
-        let call = Process::new(env::current_exe()?)
-            .args(["version", "next", "--by-itself"])
-            .current_dir(&self.main)
-            .process_group(0)
-            .stdin(Stdio::null())
-            .stdout(says.try_clone()?)
-            .stderr(says)
-            .spawn()?;
+        let beside = Beside {
+            main: &self.main,
+            log: &self.log,
+        };
+        let call = beside.start(&["version", "next", "--by-itself"])?;
         Arc::clone(&self.follow).after(call)
     }
 
@@ -136,7 +121,7 @@ impl Drives for LiveDrives {
             .into_iter()
             .chain(laid.iter().map(String::as_str))
             .collect();
-        let tested_on = self.github.merge_base(&pr.repo, MAIN, head.as_str());
+        let tested_on = self.github.merge_base(&pr.repo, &MAIN, head.as_str());
         let unnamed = set
             .config
             .approvals
@@ -146,7 +131,6 @@ impl Drives for LiveDrives {
             pr: pr.clone(),
             sha: head.to_string(),
             tested_on: tested_on.map_err(Refusal::of)?.to_string(),
-            joint: false,
             unnamed: Some(unnamed),
             // The pin is all that such a request changes, or it does not merge by itself.
             by_itself: laid.is_empty().then(|| ByItself { after: Vec::new() }),
@@ -193,8 +177,9 @@ impl Daemon {
             merges: common.merges.clone(),
         };
         let last_call = Way::last_call(&builds);
+        let files = (last_call.clone(), Way::built_file(&builds));
         let unlaid = |e| Refusal::new(format!("{}: {e}", last_call.display()));
-        Train::of(drives, last_call.clone(), common.train_heard.clone())
+        Train::of(drives, files, common.train_heard.clone())
             .map(Some)
             .map_err(unlaid)
     }

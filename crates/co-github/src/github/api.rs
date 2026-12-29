@@ -3,7 +3,8 @@
 use std::{
     collections::{
         BTreeMap,
-        HashSet,
+        BTreeSet,
+        HashMap,
     },
     mem,
     thread,
@@ -13,11 +14,13 @@ use co_core::{
     PullRequestRef,
     Repo,
     ScopedAnswer,
+    Sha,
 };
 use serde::de::DeserializeOwned;
 
 use crate::github::{
     ByPr,
+    MOST_KNOWN,
     Result,
     answers::{
         Answers,
@@ -35,13 +38,15 @@ use crate::github::{
     },
     error::GitHubError,
     graphql::{
-        Annotated,
         Answer,
         Batch,
         Failure,
         Fragment,
         InRepository,
+        NeverStarted,
         Nodes,
+        Oid,
+        Unstarted,
     },
     pause::{
         Pauses,
@@ -474,27 +479,83 @@ impl Calls<'_> {
         self.ask(|app| Ok(self.api.answer(query, texts, app)?.data))
     }
 
-    /// Which of `runs`, check runs by id, GitHub never started for the account's billing: `Annotated::BATCH` of them per
+    /// What [`GitHub::known`](crate::GitHub::known) tells, [`MOST_KNOWN`] of them per query, and no query for none.
+    pub(crate) fn known(
+        &self,
+        repo: &Repo,
+        commits: &BTreeSet<Sha>,
+    ) -> Result<BTreeSet<Sha>> {
+        let commits: Vec<&Sha> = commits.iter().collect();
+        let mut known = BTreeSet::new();
+        for batch in commits.chunks(MOST_KNOWN) {
+            known.extend(self.known_of(repo, batch)?);
+        }
+        Ok(known)
+    }
+
+    /// Which commits of `batch` the repository knows, by one query. One that GitHub refuses a part of is an error, and so
+    /// is a commit that the answer does not name: it would read as one that is not there.
+    fn known_of(&self, repo: &Repo, batch: &[&Sha]) -> Result<BTreeSet<Sha>> {
+        let name = |commit: &Sha| format!("c{commit}");
+        let fields: String = batch
+            .iter()
+            .map(|commit| {
+                let oid = literal(commit.as_str());
+                format!(" {}: object(oid: {oid}) {{ oid }}", name(commit))
+            })
+            .collect();
+        let query = format!(
+            "query Known($owner: String!, $name: String!) {{ repository(owner: $owner, name: $name) {{{fields} }} }}"
+        );
+        let texts = [("owner", repo.owner()), ("name", repo.name())];
+        let failed = |stderr: String| GitHubError::Failed {
+            command: "gh api graphql".into(),
+            stderr,
+        };
+        let told = self.ask(|app| {
+            let told: Told<InRepository<BTreeMap<String, Option<Oid>>>> =
+                self.api.answer(&query, &texts, app)?;
+            if let Some(refused) = told.errors.into_iter().next() {
+                return Err(failed(refused.message));
+            }
+            told.data
+                .repository
+                .ok_or_else(|| GitHubError::Unreadable { repo: repo.clone() })
+        })?;
+        let mut known = BTreeSet::new();
+        for &commit in batch {
+            let held = told
+                .get(&name(commit))
+                .ok_or_else(|| failed(format!("the answer does not tell of {commit}")))?;
+            known.extend(held.as_ref().map(|_| commit.clone()));
+        }
+        Ok(known)
+    }
+
+    /// Which of `runs`, check runs by id, are jobs that GitHub never started, each with why: `Unstarted::BATCH` of them per
     /// query, and no query for none.
-    pub(crate) fn refused_runs(&self, runs: &[&str]) -> Result<HashSet<String>> {
-        let mut refused = HashSet::new();
-        for batch in runs.chunks(Annotated::BATCH) {
+    pub(crate) fn unstarted(
+        &self,
+        runs: &[&str],
+    ) -> Result<HashMap<String, NeverStarted>> {
+        let mut unstarted = HashMap::new();
+        for batch in runs.chunks(Unstarted::BATCH) {
             let ids: Vec<String> = batch.iter().map(|id| literal(id)).collect();
-            let (text, name) = (Annotated::TEXT, Annotated::NAME);
+            let (text, name) = (Unstarted::TEXT, Unstarted::NAME);
             let query = format!(
                 "{text}query {{ nodes(ids: [{}]) {{ ...{name} }} }}",
                 ids.join(", ")
             );
-            let answer: Nodes<Option<Annotated>> = self.graphql(&query, &[])?;
-            refused.extend(
+            let answer: Nodes<Option<Unstarted>> = self.graphql(&query, &[])?;
+            unstarted.extend(
                 answer
                     .nodes
                     .into_iter()
                     .flatten()
-                    .filter_map(Annotated::refused),
+                    .filter_map(Unstarted::why),
             );
         }
-        Ok(refused)
+        Ok(unstarted)
     }
 }
 

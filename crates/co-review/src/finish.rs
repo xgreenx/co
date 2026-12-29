@@ -41,6 +41,7 @@ use co_store::{
     roster::Roster,
     store::Write,
     task::{
+        Of,
         Task,
         Tasks,
     },
@@ -71,7 +72,7 @@ use crate::{
 pub(crate) mod fault;
 pub(crate) mod met;
 mod seen;
-mod whole;
+pub(crate) mod whole;
 use fault::Speaker;
 use met::Asked;
 pub use met::{
@@ -319,7 +320,7 @@ impl Kept<'_> {
             .before
             .tasks()
             .flat_map(|(task, rows)| rows.iter().map(move |row| (task, row)));
-        rows.filter(|(_, row)| row.unfinished())
+        rows.filter(|(_, row)| row.open())
             .filter(|(task, row)| {
                 names(task, row)
                     && matches!(self.before.wait(task, row), Some(Wait::For(_)))
@@ -342,12 +343,11 @@ pub(crate) struct Requests<'t> {
 impl<'t> Requests<'t> {
     /// Whether `pr` was linked for the row's work; none where its owner linked it and it names no row.
     fn own(&self, pr: &impl NamesChange) -> Option<bool> {
-        if self.task.designs.contains_key(pr) {
-            return Some(false);
-        }
-        match self.task.rows_of(pr) {
-            [] if self.task.prs.get(pr).is_some_and(|by| by == self.owner) => None,
-            rows => Some(rows.iter().any(|row| row == self.row.id())),
+        let owners = self.task.prs.get(pr).is_some_and(|by| by == self.owner);
+        let rows = self.task.rows_of(pr, Of::Work);
+        match owners && self.task.names_no_row(pr) {
+            true => None,
+            false => Some(rows.iter().any(|row| row == self.row.id())),
         }
     }
 
@@ -386,9 +386,8 @@ impl<'t> Requests<'t> {
         let mut found: Vec<PullRequestRef> = Vec::new();
         for event in &self.task.events {
             let pr = match &event.body {
-                Body::PrLinked(linked) => linked.url.pull_request(),
-                Body::PrJoined(joined) => joined.url.pull_request(),
-                _ => None,
+                Body::PrJoined(joined) => joined.url.of(self.task).link(),
+                body => self.task.links(body),
             };
             let Some(pr) = pr else {
                 continue;
@@ -436,10 +435,10 @@ impl States {
         Ok(States { settled })
     }
 
-    fn of(&self, pr: &impl NamesChange) -> Option<PrState> {
+    fn of(&self, pr: &PullRequestRef) -> Option<PrState> {
         self.settled
             .iter()
-            .find(|(one, _)| pr.is(&one.name()))
+            .find(|(one, _)| one == pr)
             .map(|(_, state)| *state)
     }
 
@@ -473,7 +472,7 @@ impl Ending<'_> {
     /// Whether its owner has another row of the task to do.
     fn another(&self) -> bool {
         self.plans.rows(&self.task.id).iter().any(|other| {
-            other.unfinished()
+            other.open()
                 && other.line != self.row.line
                 && self.owner.is_some_and(|owner| other.owned_by(owner.name))
         })
@@ -539,18 +538,17 @@ impl Ending<'_> {
             return Vec::new();
         };
         let mut shared: BTreeSet<&str> = BTreeSet::new();
-        for (pr, rows) in &self.task.pr_rows {
-            if rows.iter().any(|row| row == self.row.id())
-                && self.states.of(pr) == Some(PrState::Merged)
-            {
-                shared.extend(rows.iter().map(String::as_str));
+        for pr in self.task.requests_of(self.row.id(), Of::Work) {
+            let state = self.task.shown_by(pr).and_then(|pr| self.states.of(pr));
+            if state == Some(PrState::Merged) {
+                shared.extend(self.task.rows_of(pr, Of::Work).iter().map(String::as_str));
             }
         }
         let rows = self.plans.rows(&self.task.id).iter();
         let others = rows.filter(|other| {
             shared.contains(other.id())
                 && other.id() != self.row.id()
-                && other.unfinished()
+                && other.open()
                 && other.state.is_some()
                 && other.owned_by(owner.name)
                 && self.plans.wait(&self.task.id, other).is_none()
@@ -611,7 +609,7 @@ impl Company<'_> {
         });
         let asked = linked.chain(PullRequestRef::linked(&row.line)).chain(given);
         // A row given up is asked for no proof, so it ends while GitHub is silent too.
-        let (states, told) = match row.closed() {
+        let (states, told) = match row.ended() {
             true => (
                 States {
                     settled: Vec::new(),
@@ -631,7 +629,7 @@ impl Company<'_> {
         };
         // The queue's files are read before the store is locked.
         let runs = match how {
-            How::Done(done) if !row.closed() => self.runs(&task, &row, done)?,
+            How::Done(done) if !row.ended() => self.runs(&task, &row, done)?,
             How::Done(_) | How::Dropped(_) => RowRuns::default(),
         };
         store.write(|write| {
@@ -639,7 +637,7 @@ impl Company<'_> {
             let staff = self.staff()?;
             let row = Company::one_row(task_id, &*write.plan(&task.id)?, &words)?;
             let owner = self.owner_ended(&task, &staff, &row, how)?;
-            if row.closed() {
+            if row.ended() {
                 let at = task.events.iter().rev().find_map(|event| match &event.body {
                     Body::Finished(finished) if finished.row == row.id() => {
                         let by = task.member_id(&event.session);
@@ -648,18 +646,6 @@ impl Company<'_> {
                     _ => None,
                 });
                 return Ok(Finish::Over { row: Box::new(row), at });
-            }
-            if let (How::Done(_), Some(look)) = (how, task.open_look(row.id())) {
-                let who = look.holder.as_ref().map_or_else(
-                    || "whoever takes the look".to_owned(),
-                    |holder| holder.name.clone(),
-                );
-                return Err(Refusal::new(format!(
-                    "row {0} of {task_id} is merged, and {who} says whether it works: `co look works {task_id} {0} \
-                     \"<what it showed>\"` ends it. Its builder has nothing left to do there.",
-                    row.id()
-                ))
-                .into());
             }
             if row.state.is_none() {
                 return Err(Refusal::new(format!(
@@ -734,6 +720,7 @@ impl Company<'_> {
                 seen,
                 parts,
                 met,
+                beside: None,
             };
             let end = RowEnd {
                 row,
@@ -813,11 +800,21 @@ impl Company<'_> {
         row: &Row,
         state: &str,
     ) -> Result<(String, String), CompanyError> {
+        self.replaces_plan(write, task, |plan| Ok(plan.with_state(row, state)))
+    }
+
+    /// Writes what `over` makes of the plan of `task`, which reads as `co plan` last wrote it. Answers the plan before and after.
+    pub(crate) fn replaces_plan(
+        &self,
+        write: &mut Write<'_>,
+        task: &TaskId,
+        over: impl Fn(&Plan) -> Result<String, CompanyError>,
+    ) -> Result<(String, String), CompanyError> {
         let last = LastPlanned::of(self.store, task.as_str())?;
         let file = HandFile::Plan;
         let over = |text: &str| match last.refusal(text) {
             Some(refusal) => Err(CompanyError::from(refusal)),
-            None => Ok(Plan::from(text).with_state(row, state)),
+            None => over(&Plan::from(text)),
         };
         write.replace(task.as_str(), file.file(), over, file.name())
     }
@@ -923,7 +920,7 @@ impl Company<'_> {
         let mut owners = in_task.chain(on_staff).filter(|one| row.owned_by(one.name));
         let own = self.member_of(task, staff).unwrap_or(&self.session.id);
         let mine = owners.clone().find(|one| one.id == own);
-        let leads = matches!(self.role(task, staff), Some(TEAM_LEAD | MANAGER));
+        let leads = self.leads(task, staff);
         match how {
             How::Done(_) if mine.is_some() => Ok(mine),
             _ if leads => {

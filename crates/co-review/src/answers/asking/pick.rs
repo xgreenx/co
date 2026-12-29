@@ -14,7 +14,10 @@ use co_core::{
     Sha,
     Verdict,
 };
-use co_store::task::Task;
+use co_store::task::{
+    Of,
+    Task,
+};
 
 use super::AskedAt;
 use crate::{
@@ -115,8 +118,7 @@ enum Turn {
 }
 
 impl<'r> Past<'r> {
-    /// The questions of `of_role` for this review: those it was asked before, else the ones whose turn it is, and the
-    /// closing one.
+    /// The questions of `of_role` for this review: those it was asked before, else the ones whose turn it is.
     pub(crate) fn pick<'q>(&self, of_role: OfRole<'q>) -> Pick<'q> {
         if let Some((line, asked)) = self.asked_here() {
             let before = Past {
@@ -124,7 +126,7 @@ impl<'r> Past<'r> {
                 ..*self
             };
             let led = before.led(&before.asked());
-            let questions = of_role.all.iter().chain(&of_role.closing);
+            let questions = of_role.all.iter();
             let mut kept: Vec<(usize, Picked<'q>)> = questions
                 .filter_map(|question| {
                     let place = asked.iter().position(|name| name == question.name)?;
@@ -175,8 +177,8 @@ impl<'r> Past<'r> {
 
     /// Whether the pull request `url` is this one or of a row of the plan that this one is of.
     fn counts(&self, url: &PullRequestRef) -> bool {
-        let of_row = |row: &String| self.task.rows_of(url).contains(row);
-        url == self.at.pr || self.task.rows_of(self.at.pr).iter().any(of_row)
+        let of_row = |row: &String| self.task.rows_of(url, Of::Any).contains(row);
+        url == self.at.pr || self.task.rows_of(self.at.pr, Of::Any).iter().any(of_row)
     }
 
     /// The lines that ask a reviewer in the role about a pull request that counts: at the newest head of a pull request each, at any other where the
@@ -210,7 +212,7 @@ impl<'r> Past<'r> {
             given.session == row.session
                 && given.body.role == *self.role
                 && given.body.sha.as_ref() == Some(&row.sha)
-                && given.body.subject.pull_request() == Some(&row.url)
+                && given.body.subject.of(self.task).link() == Some(&row.url)
         })?;
         Some((self.task.reviewer(given.session, given.body), given.body))
     }
@@ -280,7 +282,7 @@ impl<'q> OfRole<'q> {
         self.turns(&Before::default())
     }
 
-    /// The questions whose turn it is after the reviews `before`, and the closing one.
+    /// The questions whose turn it is after the reviews `before`.
     fn turns(&self, before: &Before<'_>) -> Vec<Picked<'q>> {
         let changed = |scope: &&InScope| {
             !before
@@ -320,13 +322,10 @@ impl<'q> OfRole<'q> {
             turns.push((turn, question));
         }
         turns.sort_by_key(|(turn, _)| *turn);
-        let picked = turns
+        turns
             .into_iter()
-            .map(|(_, question)| question)
-            .take(self.places);
-        picked
-            .chain(&self.closing)
-            .map(|question| Picked::of(question, &before.led))
+            .take(self.places)
+            .map(|(_, question)| Picked::of(question, &before.led))
             .collect()
     }
 }

@@ -121,11 +121,14 @@ impl Managers {
                 answer: false,
                 reply: None,
                 asks_back: false,
+                acts: Vec::new(),
                 files: Vec::new(),
                 moved_from: None,
                 follows: None,
                 offer: false,
                 wake: Some(Wake::Now),
+                about: None,
+                teller: None,
             };
             Ok::<_, Refusal>((vec![Record::Sent(sent)], ()))
         };

@@ -2,8 +2,8 @@
 //! unread message that asks for something, an ask it owes or a closed task's answer it owes, and lets the turn end at
 //! once under the owner's hold or a person's stop. Its block carries the unread messages' text. A notice or an offer
 //! waits for the next wake on its own. A member whom `next_piece` in `routing.toml` names reads there which piece of work
-//! it starts next, and the turn goes on with it. Before that it hears, once, of a last message that asks a lead
-//! something and holds nobody, and of a row it took that no request, run or wait moves on. `hook prompt` adds the
+//! it starts next, and the turn goes on with it. Before that it hears, once, of a row it took that no request, run or
+//! wait moves on. `hook prompt` adds the
 //! member's unread messages beside its next prompt, and `hook post` to its next tool result. `hook failed` says when a
 //! failed command's output lost its end.
 //! `hook compact` puts a compaction off until the conversation has the size of its member's role.
@@ -65,6 +65,7 @@ use co_review::{
         Due,
         FreshAsk,
         FreshRoute,
+        Over,
     },
     news::NewsRoute,
     next_piece::{
@@ -217,19 +218,32 @@ pub struct StopInput {
 
 /// The block Claude Code reads on standard output: a turn that would end goes on, with `reason` as its next
 /// instruction, and a compaction does not happen.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct Block {
-    decision: &'static str,
-    reason: String,
+    decision: Decides,
+    /// What the session reads.
+    pub(crate) reason: String,
+}
+
+/// The one thing that a block decides.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Decides {
+    Block,
 }
 
 impl Block {
     /// The block for `reason`.
     pub(crate) fn of(reason: String) -> Block {
         Block {
-            decision: "block",
+            decision: Decides::Block,
             reason,
         }
+    }
+
+    /// The one that a hook `printed`; none where it let the turn end.
+    pub(crate) fn read(printed: &[u8]) -> Option<Block> {
+        serde_json::from_slice(printed).ok()
     }
 
     /// Prints it.
@@ -351,7 +365,7 @@ impl StopHook {
         let mut open =
             ask::<OpenRoute>(&daemon, &(), DEADLINE).map_err(Allowed::Unanswered)?;
         let due = input.due(&daemon);
-        if due.as_ref().is_some_and(Due::noted) {
+        if due.as_ref().is_some_and(Due::clears) {
             // The empty conversation reads them.
             open.retain(|item| !matches!(item, Item::Unread { .. }));
         }
@@ -389,7 +403,16 @@ impl StopHook {
             .filter(|item| !matches!(item, Item::Unread { id, .. } if carried.ids().any(|carried| carried == *id)))
             .collect();
         let list = (!left.is_empty()).then(|| Open(&left).to_string());
-        let messages = (!carried.is_empty()).then(|| carried.to_string());
+        let conversation = input
+            .session_id
+            .as_deref()
+            .and_then(|id| id.parse::<Conversation>().ok());
+        let messages = (!carried.is_empty()).then(|| {
+            conversation.zip(Home::of_env().ok()).map_or_else(
+                || carried.to_string(),
+                |(conversation, home)| Lines::of(&home).messages(&conversation, &carried),
+            )
+        });
         let parts: Vec<String> = messages
             .into_iter()
             .chain(list)
@@ -414,7 +437,8 @@ impl StopHook {
 impl StopInput {
     /// What a turn that ends goes on with: what the caller left with nobody, and its next piece, unless that names a
     /// row, which comes first; then the news of the tasks it runs that the owner has not been told. A member that is
-    /// `due` an empty conversation gets no piece: it is asked for its note, once a turn.
+    /// `due` an empty conversation gets no piece: it is asked for its note, once a turn. One at rest is where no piece
+    /// is left for it.
     fn goes_on(
         &self,
         ctx: &Context<'_>,
@@ -427,9 +451,14 @@ impl StopInput {
             .flatten();
         let begun = rest.as_ref().is_some_and(|rest| !rest.rows.is_empty());
         let piece = match due {
-            Some(due) => (!due.noted()).then(|| due.asks_note()),
-            None if begun => None,
-            None => self.next_piece(ctx, daemon),
+            Some(due) if !matches!(due.over, Over::Rested(_)) => {
+                (!due.noted()).then(|| due.asks_note())
+            }
+            _ if begun => None,
+            // One with a next piece does not rest.
+            due => self
+                .next_piece(ctx, daemon)
+                .or_else(|| due.filter(|due| !due.noted()).map(Due::asks_note)),
         };
         let news = ask::<NewsRoute>(daemon, &(), DEADLINE)
             .inspect_err(|error| tracing::warn!(%error, "co hook stop: the news of the caller's tasks was not read"))

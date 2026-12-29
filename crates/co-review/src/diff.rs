@@ -1,11 +1,15 @@
-//! `co pr diff`: a PR's change as a seat reviews it, from a clone: its base, head, merge base, files and tree
+//! `co pr diff`: a change as a seat reviews it, from a clone: its base, head, merge base, files and tree
 //! diff, and none of its title, description or thread.
 
 use co_core::{
+    ChangeName,
+    ChangeOpened,
+    Decision,
     MANAGER,
-    PullRequestRef,
     Refusal,
+    Repo,
     SECURITY_AUDITOR,
+    Severity,
     Sha,
     Tags,
 };
@@ -13,12 +17,19 @@ use co_github::PullRequest;
 use co_store::{
     called::called,
     store::ReadStore,
+    task::{
+        Earlier,
+        Task,
+    },
 };
 
 use crate::{
+    answered::ToAnswer,
     change::{
         ChangeError,
         Checkout,
+        Generated,
+        Patch,
     },
     company::{
         Company,
@@ -31,70 +42,108 @@ use crate::{
     },
 };
 
-/// A PR's change as a member asks `co pr diff` for it.
-#[derive(Clone, Copy, Debug)]
-pub struct DiffAsk<'a> {
-    /// The PR as GitHub has it.
-    pub pr: &'a PullRequest,
-    /// A clone of its repository holding its head.
-    pub clone: &'a Checkout,
-    /// Its whole change, read from that clone.
-    pub whole: &'a Whole,
-    /// Only the change since the head of the member's own last typed verdict on it.
-    pub since: bool,
-    /// The manager's subagent's position, whose verdicts `since` and the printed findings follow.
-    pub on_behalf: Option<&'a str>,
-}
-
-/// The whole change of a PR, read once for all that is said of it.
+/// A change as its reader finds it: by its name, from the commit it goes from to its newest one.
 #[derive(Clone, Debug)]
-pub struct Whole {
-    /// The commit of its base that GitHub named.
-    pub(crate) base: Sha,
-    /// Its head, in full.
-    pub(crate) head: String,
-    /// Where the head left the base's branch.
-    pub(crate) start: String,
-    /// The paths it changes, one a line.
-    pub(crate) files: String,
-    /// Its tree diff.
-    pub(crate) diff: Vec<u8>,
+pub struct Change {
+    /// Its name.
+    pub name: ChangeName,
+    /// Its repository.
+    pub repo: Repo,
+    /// The branch it goes to.
+    onto: String,
+    /// The commit of that branch that it is read from: the one GitHub names, else the one its author opened it from.
+    pub base: Sha,
+    /// Its newest commit.
+    pub head: Sha,
 }
 
-impl Whole {
-    /// Where the head left the base's branch, and the head: the two sides of the change.
-    pub fn sides(&self) -> (&str, &str) {
-        (&self.start, &self.head)
-    }
+impl TryFrom<&PullRequest> for Change {
+    type Error = Refusal;
 
-    /// The paths it changes; a renamed file counts as a deletion and an addition.
-    pub fn paths(&self) -> impl Iterator<Item = &str> {
-        self.files.lines()
-    }
-
-    /// That of `pr`, from `clone`; refused where the clone lacks a commit, with the fetch that brings it.
-    pub fn of(pr: &PullRequest, clone: &Checkout) -> Result<Whole, Refusal> {
-        let Some(base_sha) = &pr.base_sha else {
+    fn try_from(pr: &PullRequest) -> Result<Change, Refusal> {
+        let Some(base) = &pr.base_sha else {
             return Err(Refusal::new(format!(
                 "GitHub named no base commit of {}: ask again",
                 pr.reference
             )));
         };
+        Ok(Change {
+            name: pr.reference.clone().into(),
+            repo: pr.reference.repo.clone(),
+            onto: pr.base.clone(),
+            base: base.clone(),
+            head: pr.head_sha.clone(),
+        })
+    }
+}
+
+impl From<&ChangeOpened> for Change {
+    fn from(opened: &ChangeOpened) -> Change {
+        Change {
+            name: opened.change.into(),
+            repo: opened.repo.clone(),
+            onto: "the main branch".to_owned(),
+            base: opened.base.clone(),
+            head: opened.head.clone(),
+        }
+    }
+}
+
+/// A change as a member asks `co pr diff` for it.
+#[derive(Clone, Copy, Debug)]
+pub struct DiffAsk<'a> {
+    /// The change.
+    pub change: &'a Change,
+    /// A clone of its repository holding its head.
+    pub clone: &'a Checkout,
+    /// Its whole change, read from that clone.
+    pub whole: &'a Whole,
+    /// Only what changed since the head of the member's own last typed verdict on it.
+    pub since: bool,
+    /// The manager's subagent's position, whose verdicts `since` and the printed findings follow.
+    pub on_behalf: Option<&'a str>,
+}
+
+/// The whole of a change, read once for all that is said of it.
+#[derive(Clone, Debug)]
+pub struct Whole {
+    /// Its head, in full.
+    pub(crate) head: String,
+    /// Where the head left the base's branch.
+    pub(crate) start: String,
+    /// The paths it changes.
+    pub(crate) files: Vec<String>,
+    /// Those of them whose text the diff leaves out.
+    pub(crate) generated: Vec<Generated>,
+    /// Its tree diff.
+    pub(crate) diff: Vec<u8>,
+}
+
+impl Whole {
+    /// The paths it changes; a renamed file counts as a deletion and an addition.
+    pub(crate) fn paths(&self) -> impl Iterator<Item = &str> {
+        self.files.iter().map(String::as_str)
+    }
+
+    /// That of `change`, from `clone`; refused where the clone lacks a commit, with the fetch that brings it.
+    pub fn of(change: &Change, clone: &Checkout) -> Result<Whole, Refusal> {
         let unfetched = |why: ChangeError| match why {
             ChangeError::Missing { .. } | ChangeError::NoMergeBase { .. } => {
                 Refusal::new(format!(
                     "{why}: {}",
-                    clone.fetch([base_sha.as_str(), pr.head_sha.as_str()])
+                    clone.fetch(
+                        &change.repo,
+                        [change.base.as_str(), change.head.as_str()]
+                    )
                 ))
             }
             other => Refusal::of(other),
         };
-        let head = clone.resolve(pr.head_sha.as_str()).map_err(unfetched)?;
-        let tip = clone.resolve(base_sha.as_str()).map_err(unfetched)?;
+        let head = clone.resolve(change.head.as_str()).map_err(unfetched)?;
+        let tip = clone.resolve(change.base.as_str()).map_err(unfetched)?;
         let start = clone.merge_base(&tip, &head).map_err(unfetched)?;
-        let diff = clone
-            .resolved_diff(&[start.clone(), head.clone()])
-            .map_err(|why| {
+        let Patch { generated, diff } =
+            clone.patch(&[start.clone(), head.clone()]).map_err(|why| {
                 Refusal::new(format!(
                     "{} cannot give the change {start}..{head}: {why}",
                     clone.path().display()
@@ -102,42 +151,42 @@ impl Whole {
             })?;
         let files = clone.files(&start, &head).map_err(Refusal::from)?;
         Ok(Whole {
-            base: base_sha.clone(),
             head,
             start,
             files,
+            generated,
             diff,
         })
     }
 }
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
-    /// The change of a PR from a clone, as `co pr diff` prints it: its base, head, merge base, files and the tree diff,
-    /// or with `since` only the change since the head of this member's own last typed verdict in its position there
+    /// A change from a clone, as `co pr diff` prints it: its base, head, merge base, files and the tree diff,
+    /// or with `since` only what changed since the head of this member's own last typed verdict in its position there
     /// (with `on_behalf`, the manager's subagent's), or the whole change under a line that says why where
     /// [`Since::measure`] gives none; then the findings of
-    /// that position's last verdict when it was a `changes`, which `prior` judges.
+    /// that position's last verdict that are still open, which `prior` judges.
     pub fn diff(&self, asked: &DiffAsk<'_>) -> Result<String, CompanyError> {
         let DiffAsk {
-            pr,
+            change,
             clone,
             whole:
                 Whole {
-                    base: base_sha,
                     head,
                     start,
                     files,
+                    generated,
                     diff,
                 },
             since,
             on_behalf,
         } = *asked;
         let mut lines = vec![
-            format!("base: {} {}", pr.base, base_sha),
+            format!("base: {} {}", change.onto, change.base),
             format!("head: {head}"),
             format!("merge base: {start}"),
         ];
-        let reviewer = match self.reviewer(&pr.reference, on_behalf) {
+        let reviewer = match self.reviewer(&change.name, on_behalf) {
             Ok(reviewer) => Some(reviewer),
             Err(CompanyError::Refused(_)) if !since && on_behalf.is_none() => None,
             Err(other) => return Err(other),
@@ -149,11 +198,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             }) = &reviewer
         {
             let read = Since {
-                pr: &pr.reference,
+                pr: &change.name,
                 member,
                 role,
-                head: &pr.head_sha,
-                base_sha,
+                head: &change.head,
+                base_sha: &change.base,
             };
             match read.measure(task, clone) {
                 Ok(base) => {
@@ -162,7 +211,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                         base.sha,
                         called(role.as_str())
                     ));
-                    lines.extend(base.step.left_out(&pr.base));
+                    lines.extend(base.step.left_out(&change.onto));
                     step = Some(base.step);
                 }
                 Err(why) if why.leaves_the_whole() => {
@@ -177,50 +226,65 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             }
         }
         let whole = step.is_none();
-        let (files, diff) = match &step {
-            Some(step) => (&step.files, &step.diff),
-            None => (files, diff),
+        let (files, generated, diff) = match &step {
+            Some(step) => (&step.files, &step.generated, &step.diff),
+            None => (files, generated, diff),
         };
-        lines.extend(["files:".to_owned(), files.trim_end_matches('\n').to_owned()]);
-        if let Some(Reviewer {
-            task, member, role, ..
-        }) = &reviewer
-        {
-            let before = task.prior(&pr.reference, member, role);
-            if !before.is_empty() {
-                lines.push(String::new());
-                lines.push(format!(
-                    "your last {} verdict, changes, held these findings; `prior` judges each:",
-                    called(role.as_str())
-                ));
-                lines.extend(
-                    before
-                        .iter()
-                        .enumerate()
-                        .map(|(n, found)| Self::held(n + 1, found)),
-                );
-            }
+        lines.extend([
+            "files:".to_owned(),
+            Checkout::listed(files).trim_end_matches('\n').to_owned(),
+        ]);
+        lines.extend(Generated::told(generated));
+        if let Some(reviewer) = &reviewer {
+            lines.extend(Self::own(reviewer, change));
+            lines.extend(Self::to_answer(reviewer, change)?);
         }
         if let Some(reviewer) = reviewer.as_ref().filter(|_| whole) {
-            lines.extend(Self::others(reviewer, &pr.reference, &pr.head_sha));
+            lines.extend(Self::others(reviewer, change));
         }
         lines.push(String::new());
         lines.push(String::from_utf8_lossy(diff).into_owned());
         Ok(lines.join("\n"))
     }
 
-    /// The findings by which other members of the reviewer's role ask for changes, which it may judge in their place: those of
-    /// a commit before `head`, which a read of the whole change ends. None for the author, and for the manager, whose `changes` its giver alone ends.
-    fn others(reviewer: &Reviewer, pr: &PullRequestRef, head: &Sha) -> Vec<String> {
+    /// The findings of the reviewer's own verdicts that are open, which it judges; nothing where none is.
+    fn own(reviewer: &Reviewer, change: &Change) -> Vec<String> {
+        let Reviewer {
+            task, member, role, ..
+        } = reviewer;
+        let prior = task.prior(&change.name, member, role);
+        let Some(last) = prior.last() else {
+            return Vec::new();
+        };
+        let mut lines = vec![
+            String::new(),
+            format!(
+                "these findings of your {} verdicts are open; `prior` judges each:",
+                called(role.as_str())
+            ),
+        ];
+        for one in &prior {
+            if one.at != last.at {
+                lines.push(format!("with \"given\": \"{}\":", one.at));
+            }
+            lines.extend(Self::held(task, &change.name, (member, one)));
+        }
+        lines
+    }
+
+    /// The findings of other members of the reviewer's role that are open, which it may judge in their place: those of
+    /// a commit before its head, which a read of the whole change ends. None for the author, and for the manager, whose `changes` its giver alone ends.
+    fn others(reviewer: &Reviewer, change: &Change) -> Vec<String> {
         let Reviewer {
             task, member, role, ..
         } = reviewer;
         let mut lines = Vec::new();
-        if task.self_reviewer(pr) == Some(member.as_str()) || *role == *MANAGER {
+        if task.self_reviewer(&change.name) == Some(member.as_str()) || *role == *MANAGER
+        {
             return lines;
         }
-        for one in Lifter::others(task, pr, member, role) {
-            if one.verdict.findings.is_empty() || !Lifter::before(&one, head) {
+        for one in Lifter::judged(task, &change.name, member, role) {
+            if one.verdict.findings.is_empty() || !Lifter::before(&one, &change.head) {
                 continue;
             }
             let (by, whom) = (
@@ -228,8 +292,12 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 called(role.as_str()),
             );
             lines.push(String::new());
+            let says = match one.verdict.decision {
+                Decision::Changes => "asks for changes",
+                Decision::Approve => "left small findings open",
+            };
             lines.push(format!(
-                "{by} asks for changes as {whom}; a review that judges each of these ends that: \
+                "{by} {says} as {whom}; a review that judges each of these ends that: \
                  \"lifts\": [{{\"by\": \"{by}\", \"given\": \"{}\", \"prior\": […]}}]",
                 one.at
             ));
@@ -238,17 +306,71 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                     "a detail may stand in a message alone: ask {by} or the author for it before you judge"
                 ));
             }
-            let findings = one.verdict.findings.iter().enumerate();
-            lines.extend(findings.map(|(n, found)| Self::held(n + 1, found)));
+            let left = task.left_by(&change.name, &one);
+            lines.extend(Self::held(task, &change.name, (one.member, &left)));
         }
         lines
     }
 
-    /// One finding of a seat's last `changes` as `co pr diff` lists it: its number, place and text, a later line of the
-    /// text indented under the first.
-    fn held(n: usize, found: &Tags) -> String {
+    /// The findings that the author of the change has to answer, where that is who reads it, each as `answered` takes it;
+    /// nothing for a reviewer.
+    fn to_answer(reviewer: &Reviewer, change: &Change) -> Result<Vec<String>, Refusal> {
+        let Reviewer { task, member, .. } = reviewer;
+        let open = task.faults_to_answer(&change.name);
+        if open.is_empty() || task.self_reviewer(&change.name) != Some(member.as_str()) {
+            return Ok(Vec::new());
+        }
+        let mut lines = vec![
+            String::new(),
+            "your own review answers each of these under `answered`, with the `commit` that mends it, and a `test` where \
+             one shows it, or `stays`, why it is left as it is:"
+                .to_owned(),
+        ];
+        for one in &open {
+            lines.push(ToAnswer::of(task, &change.name, one).line()?);
+            lines.push(Self::listed(one.raised.finding, one.tags));
+        }
+        Ok(lines)
+    }
+
+    /// Each open finding of the verdict `earlier` of `member` as `co pr diff` lists it, with what the author of `change`
+    /// says of it.
+    fn held(
+        task: &Task,
+        change: &ChangeName,
+        (member, earlier): (&str, &Earlier<'_>),
+    ) -> Vec<String> {
+        let known = task.open_findings(change);
+        let numbered = (1..).zip(&earlier.verdict.findings);
+        let open = numbered.filter(|(number, _)| earlier.open.contains(number));
+        open.map(|(number, found)| {
+            let mut line = Self::listed(number, found);
+            let one = known.iter().find(|one| {
+                one.raised.by == member
+                    && one.raised.at == earlier.at
+                    && one.raised.finding == number
+            });
+            let Some(one) = one else {
+                return line;
+            };
+            match task.answer_to(change, one) {
+                Some(answer) => line += &format!("\n   its author says: {answer}"),
+                None if one.severity == Severity::Low => {
+                    line += "\n   its author says nothing: open at the merge, it becomes a row of the task";
+                }
+                None => {}
+            }
+            line
+        })
+        .collect()
+    }
+
+    /// A finding: its number, severity, place and text, a later line of the text indented under the first.
+    fn listed(number: usize, found: &Tags) -> String {
+        let severity = found.severity.map(|severity| format!("{severity}, "));
         format!(
-            "{n}. {}: {}",
+            "{number}. {}{}: {}",
+            severity.unwrap_or_default(),
             found.place,
             found.text.trim().replace('\n', "\n   ")
         )

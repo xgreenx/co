@@ -27,6 +27,7 @@ use co_fixtures::{
     renamed::{
         CALLED,
         Renamed,
+        TRUNK,
     },
 };
 use co_github::MergeMethod;
@@ -39,6 +40,10 @@ use co_messages::{
     },
     question::RaisedRoute,
     queue::Item,
+};
+use co_review::at_rest::{
+    Moves,
+    MovesRoute,
 };
 use co_store::raised::TaskQuestions;
 use serde::{
@@ -71,7 +76,7 @@ const BRANCH: &str = "a-dish";
 #[serde(untagged)]
 enum Asked {
     /// To send a message.
-    Message(Outgoing),
+    Message(Box<Outgoing>),
     /// Anything else.
     Other(IgnoredAny),
 }
@@ -102,7 +107,7 @@ impl Company {
             .expect("the program");
         let checkout = company.at("");
         let checkout = checkout.as_path();
-        checkout.init("main");
+        checkout.init(TRUNK);
         checkout.commit_paths(&["."], "The company");
         checkout.run(&["remote", "add", "origin", &checkout.display().to_string()]);
         company.daemon();
@@ -130,7 +135,7 @@ impl Company {
         );
         let tools = self.at("tools");
         fs::create_dir(&tools).expect("a folder");
-        tools.join("gh").script(&script).expect("the stand-in gh");
+        tools.join("gh").stand_in(&script).expect("the stand-in gh");
     }
 
     /// Takes each message, and names an empty queue to every other ask.
@@ -144,7 +149,7 @@ impl Company {
         .serve(move |Request { route, ask }: Request<Option<Asked>>| {
             match (route.as_str(), ask) {
                 (SendRoute::NAME, Some(Asked::Message(outgoing))) => {
-                    sent.lock().expect("the messages").push(outgoing);
+                    sent.lock().expect("the messages").push(*outgoing);
                     Answer::of(&SentTo {
                         id: "M-0001".parse().expect("an id"),
                         to: Vec::new(),
@@ -157,6 +162,7 @@ impl Company {
                 }
                 (StandsRoute::NAME, _) => Answer::of(&None::<String>),
                 (RaisedRoute::NAME, _) => Answer::of(&TaskQuestions::default()),
+                (MovesRoute::NAME, _) => Answer::of(&Moves::default()),
                 _ => Answer::of(&Vec::<Item>::new()),
             }
         });
@@ -290,7 +296,7 @@ fn a_company_that_calls_its_roles_otherwise_never_reads_their_keys() {
     company.co("cook-1", &["take", &task, "A."], &checkout);
     company.co("cook-1", &["pr", "link", &task, PR], &checkout);
     let review = company.at("review.json");
-    let read = r#"{"decision": "approve", "read": "whole", "findings": [], "components": [{"name": "the soup", "held": true, "why": "tasted"}]}"#;
+    let read = r#"{"decision": "approve", "read": "whole", "findings": [], "components": [{"name": "the soup", "held": true, "why": "tasted", "shown": ["a.rs:1"]}]}"#;
     fs::write(&review, read).expect("a review");
     let review = review.display().to_string();
     for who in ["cook-2", "captain-1"] {

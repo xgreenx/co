@@ -81,13 +81,15 @@ use crate::{
     },
     mergelooks::HearsComplete,
     prs::Hears,
-    watched::LiveRows,
+    unsaid::KnowsYes,
+    watched::WatchedRows,
 };
 use co_core::{
     At,
     Build,
     Clock,
     Home,
+    Live,
     PrState,
     PullRequestRef,
     Refusal,
@@ -106,6 +108,7 @@ use co_github::{
 use co_messages::members::KeptStaff;
 use co_store::{
     index::Index,
+    roster::Absent,
     settings::Settings,
     store::ReadStore,
     task::Task,
@@ -191,6 +194,8 @@ pub struct WorkerReads<G> {
     pub reach: Arc<dyn Reach>,
     /// Which earlier verdicts count at a head, kept by the events that come.
     pub carry: Arc<KeptCarry>,
+    /// What the owner's decisions say of the requests that name them.
+    pub yes: Arc<dyn KnowsYes>,
     /// The time the links from outside a repository are told by.
     pub clock: Arc<dyn Clock + Send + Sync>,
 }
@@ -235,7 +240,7 @@ pub struct Unlinked {
     /// The issues somebody is to be told of.
     pub reports: Option<Reports>,
     /// The main branches whose checks are watched.
-    pub mains: LiveRows,
+    pub mains: Live<WatchedRows>,
 }
 
 impl Notices {
@@ -354,7 +359,9 @@ impl Notices {
                     (Some(outside), _) => Item::Outside(pr, news, outside),
                     (None, Some(PrChange::Pushed)) => Item::Pr(pr, News::Pushed),
                     (None, Some(PrChange::Ready)) => Item::Pr(pr, News::Ready),
-                    (None, Some(PrChange::Aside)) => Item::Pr(pr, News::Aside),
+                    (None, Some(PrChange::Edited | PrChange::Aside)) => {
+                        Item::Pr(pr, News::Aside)
+                    }
                     (None, Some(PrChange::State) | None) => Item::Pr(pr, news),
                 }
             }
@@ -623,7 +630,7 @@ impl<G: GitHub> Teller<G> {
     }
 
     /// The members who were fired or are off.
-    fn gone(&self) -> Result<BTreeSet<String>, Untold> {
+    fn gone(&self) -> Result<Absent, Untold> {
         self.reads
             .staff
             .read(|_, roster| roster.gone(&self.reads.settings.now().limits))

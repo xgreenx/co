@@ -14,10 +14,12 @@ use co_messages::messages::{
     record::{
         Called,
         Decided,
+        Matter,
         MessageId,
         Read,
         Record,
         Sent,
+        Teller,
         Wake,
     },
 };
@@ -59,11 +61,14 @@ pub(crate) fn sent(n: u32, s: u32, sender: &str, to: &[&str]) -> Sent {
         answer: false,
         reply: None,
         asks_back: false,
+        acts: Vec::new(),
         files: Vec::new(),
         moved_from: None,
         follows: None,
         offer: false,
         wake: None,
+        about: None,
+        teller: None,
     }
 }
 
@@ -81,6 +86,18 @@ fn a_line_of_each_kind_comes_out_byte_equal() {
         kinds.insert(mem::discriminant(&record));
     }
     assert_eq!(kinds.len(), 23, "a line of each kind");
+}
+
+/// Break: refuse a merge line that says of itself whether its request is a joint one, and the log does not read.
+#[test]
+fn a_merge_line_that_says_joint_reads_as_one_that_does_not() {
+    let line = |joint: &str| -> Record {
+        let line = format!(
+            r#"{{"v": 1, "kind": "merge_line", "id": "M-200000", "by": "local_a", "pr": "https://github.com/o/r/pull/7", "sha": "9a8b7c"{joint}}}"#
+        );
+        serde_json::from_str(&line).unwrap_or_else(|e| panic!("{line}: {e}"))
+    };
+    assert_eq!(line(r#", "joint": true"#), line(""));
 }
 
 #[test]
@@ -106,11 +123,14 @@ fn a_sent_line_keeps_python_spacing_and_its_characters_past_ascii() {
             answer: false,
             reply: None,
             asks_back: false,
+            acts: Vec::new(),
             files: Vec::new(),
             moved_from: None,
             follows: None,
             offer: false,
             wake: Some(Wake::Ride),
+            about: None,
+            teller: None,
         })
     );
     assert_eq!(record.line().unwrap(), line);
@@ -182,6 +202,46 @@ fn a_line_logged_before_v2_reads_with_no_wake_and_writes_none() {
         })
     ));
     assert_eq!(record.line().unwrap(), line);
+}
+
+/// Breaks: refuse the line for a thing of a kind that a later co knows; or lose the duty with it.
+#[test]
+fn a_message_names_its_duty_and_what_it_is_of() {
+    let line = |teller: &str| {
+        format!(
+            r#"{{"v": 1, "kind": "sent", "id": "M-0001", "at": "2026-11-01T09:00:00+00:00", "sender": "co-watch", "name": "co-watch", "to": ["local_b"], "address": "dev-2", "text": "News.", "teller": {teller}}}"#
+        )
+    };
+    let read = |line: &str| {
+        let Record::Sent(sent) = serde_json::from_str(line).unwrap() else {
+            panic!("a sent line")
+        };
+        sent.teller
+    };
+    let teller = |of| {
+        Some(Teller {
+            duty: "last-merge".to_owned(),
+            of,
+        })
+    };
+    for (of, text) in [
+        (
+            Matter::Row("T-0001/Menu".parse().unwrap()),
+            r#"{"row": "T-0001/Menu"}"#,
+        ),
+        (
+            Matter::Message("M-0007".parse().unwrap()),
+            r#"{"message": "M-0007"}"#,
+        ),
+    ] {
+        let line = line(&format!(r#"{{"duty": "last-merge", "of": {text}}}"#));
+        assert_eq!(read(&line), teller(Some(of)));
+        let record: Record = serde_json::from_str(&line).unwrap();
+        assert_eq!(record.line().unwrap(), line);
+    }
+    let later = line(r#"{"duty": "last-merge", "of": {"release": "v1"}}"#);
+    assert_eq!(read(&later), teller(None));
+    assert_eq!(read(&line("7")), None);
 }
 
 #[test]

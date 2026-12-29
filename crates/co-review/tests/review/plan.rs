@@ -9,13 +9,10 @@ use std::{
 use co_core::{
     Paused,
     TakeSaid,
+    TaskId,
 };
 use co_review::{
-    plan::{
-        HandFile,
-        Rewrite,
-    },
-    split::SplitAnswer,
+    plan::HandFile,
     wanted::Wanted,
 };
 
@@ -357,7 +354,7 @@ fn a_write_names_the_rows_it_opens_in_a_table_without_after() -> Outcome {
     Ok(())
 }
 
-/// Breaks: read `–` as an empty cell, name a row the write left as it was, or pass over a table without the column.
+/// Breaks: read `–` as a word, `none` as an empty cell, name a row the write left as it was, or pass over a table without the column.
 #[test]
 fn a_write_names_the_rows_that_say_nothing_of_a_feature() -> Outcome {
     let desk = Desk::open()?;
@@ -370,8 +367,10 @@ fn a_write_names_the_rows_that_say_nothing_of_a_feature() -> Outcome {
             .featureless())
     };
     assert_eq!(silent(named)?, ["Core"]);
-    let more = format!("{named}| Till | dev-1 | – | open |\n{bare}");
-    assert_eq!(silent(&more)?, ["Api"]);
+    let more = format!(
+        "{named}| Till | dev-1 | none | open |\n| Room | dev-1 | – | open |\n{bare}"
+    );
+    assert_eq!(silent(&more)?, ["Room", "Api"]);
     Ok(())
 }
 
@@ -464,14 +463,11 @@ fn a_plan_of_a_paused_task_gives_no_row() -> Outcome {
         },
     )?;
 
-    let kept = plan("dev-9 | held (until Q-0007)", "free (developer) | open");
+    let kept = plan("dev-9 | open", "free (developer) | open");
     write(&kept)?;
     for given in [
-        plan(
-            "dev-9, dev-8 | held (until Q-0007)",
-            "free (developer) | open",
-        ),
-        plan("dev-9 | held (until Q-0007)", "dev-8 | open"),
+        plan("dev-9, dev-8 | open", "free (developer) | open"),
+        plan("dev-9 | open", "dev-8 | open"),
     ] {
         let refused = write(&given).refused();
         assert!(
@@ -484,7 +480,7 @@ fn a_plan_of_a_paused_task_gives_no_row() -> Outcome {
 }
 
 /// A plan gives a piece to a member with nothing in work alone, and names those who are free. Breaks: ask the plan that is
-/// written and not the one that stands; refuse a part split off the piece in hand; or name the busy one as free.
+/// written and not the one that stands; refuse a row of the feature in hand; or name the busy one as free.
 #[test]
 fn a_plan_gives_a_piece_to_nobody_at_work() -> Outcome {
     let desk = Desk::open()?;
@@ -520,9 +516,7 @@ fn a_plan_gives_a_piece_to_nobody_at_work() -> Outcome {
         }
     }
     write(&plan(&[cart, ("Till", "Pay", "free (developer)")]))?;
-    // The row stood there before, so it is no part of the piece in hand.
-    let moved = write(&plan(&[cart, ("Till", "Buy", "dev-9")])).refused();
-    assert!(moved.contains("Till to dev-9"), "{moved}");
+    write(&plan(&[cart, ("Till", "Buy", "dev-9")]))?;
     write(&plan(&[
         cart,
         ("Till", "Pay", "only dev-8"),
@@ -531,26 +525,46 @@ fn a_plan_gives_a_piece_to_nobody_at_work() -> Outcome {
     Ok(())
 }
 
-/// Whoever has a piece in work takes a part that was split off it since, and no other row of its feature. Breaks: go by the
-/// feature alone; or by the last plan that named the row, where one that stood there before counts as new.
+/// Breaks: give no piece to a member whose only row waits for its run; or leave such a member out of those who are free.
 #[test]
-fn a_member_at_work_takes_a_part_split_off_since_its_take() -> Outcome {
-    let desk = Desk::open()?.asking_split();
-    desk.hire("dev-9", "developer", "claude")?;
-    let spec =
-        "| name | feature | state |\n|---|---|---|\n| Buy | A basket is paid. | |\n";
-    fs::write(desk.path("spec.md"), spec)?;
-    let row = |id: &str, owner: &str| format!("| {id} | Buy | {owner} | 1 | open |\n");
-    let write = |rows: &[String]| -> Outcome {
-        let head = "| row | feature | owner | points | state |\n|---|---|---|---|---|\n";
-        let text = format!("{head}{}", rows.concat());
-        let rewrite = Rewrite {
-            split: SplitAnswer::Owed,
-            ..desk.rewrite(HandFile::Plan, &text, None)
-        };
-        desk.co("manager").plan(&rewrite)?;
-        Ok(())
+fn a_plan_gives_a_piece_to_a_member_whose_row_waits() -> Outcome {
+    let desk = Desk::open()?;
+    for key in ["dev-9", "dev-8"] {
+        desk.hire(key, "developer", "claude")?;
+    }
+    let plan = |rows: &str| {
+        format!("| row | owner | points | state |\n|---|---|---|---|\n{rows}")
     };
+    let begun = "| Cart | dev-9 (took; was free (developer)) | 1 | open |\n\
+                 | Shelf | dev-8 (took; was free (developer)) | 1 | open |\n";
+    fs::write(desk.path("plan.md"), plan(begun))?;
+    let give = |to: &str| {
+        let text = plan(&format!("{begun}| Till | {to} | 1 | open |\n"));
+        desk.co("manager")
+            .plan(&desk.rewrite(HandFile::Plan, &text, None))
+    };
+    let refused = give("dev-9").refused();
+    assert!(refused.contains("No developer is free now"), "{refused}");
+    desk.runs_for("dev-9", Some("Cart"))?;
+    let refused = give("dev-8").refused();
+    assert!(refused.contains("Free now: dev-9."), "{refused}");
+    give("dev-9")?;
+    Ok(())
+}
+
+/// A row that the plan means for a member keeps it from a free one of another feature alone. Breaks: let it keep the member
+/// from a free row of its own feature too; or from none.
+#[test]
+fn a_row_meant_for_a_member_leaves_it_the_free_ones_of_its_feature() -> Outcome {
+    let desk = Desk::open()?;
+    desk.hire("dev-9", "developer", "claude")?;
+    let spec = "| name | feature | state |\n|---|---|---|\n| Buy | A basket is paid. | |\n| Pay | A till takes coins. | |\n";
+    fs::write(desk.path("spec.md"), spec)?;
+    let plan = "| row | feature | owner | points | state |\n|---|---|---|---|---|\n\
+                | Cart | Buy | dev-9 | 1 | open |\n\
+                | Till | Buy | free (developer) | 1 | open |\n\
+                | Coin | Pay | free (developer) | 1 | open |\n";
+    fs::write(desk.path("plan.md"), plan)?;
     let take = |row: &str| {
         let wanted = Wanted {
             rows: vec![row.to_owned()],
@@ -558,22 +572,79 @@ fn a_member_at_work_takes_a_part_split_off_since_its_take() -> Outcome {
                 alone: Some("the test's".to_owned()),
                 ..TakeSaid::default()
             },
+            ..Wanted::default()
         };
-        desk.co("dev-9")
+        desk.co("dev-9").take(desk.id(), wanted)
+    };
+    let refused = take("Coin").refused();
+    assert!(refused.contains("Cart"), "{refused}");
+    assert_eq!(take("Till")?.row.id(), "Till");
+    Ok(())
+}
+
+/// A member holds each row of the feature it is at, one that waits for its own too, and no row of another. Breaks: let the
+/// feature count without a row begun there; let a row go that waits for one of another member's, or for one of
+/// the same name in another task; or ask for the first row of a take alone.
+#[test]
+fn a_member_at_work_takes_every_row_of_its_feature() -> Outcome {
+    let desk = Desk::open()?;
+    for name in ["dev-8", "dev-9"] {
+        desk.hire(name, "developer", "claude")?;
+    }
+    let spec = "| name | feature | state |\n|---|---|---|\n| Buy | A basket is paid. | |\n| Pay | A till takes coins. | |\n";
+    fs::write(desk.path("spec.md"), spec)?;
+    let page: TaskId = desk.open_task("The page")?.parse()?;
+    let theirs = "| row | owner | points | state |\n|---|---|---|---|\n| Cart | free (developer) | 1 | open |\n";
+    let mut other = desk.rewrite(HandFile::Plan, theirs, None);
+    other.task_id = &page;
+    desk.co("manager").plan(&other)?;
+    let abroad = format!("{page} Cart");
+    let rows = [
+        ("Cart", "Buy", ""),
+        ("Till", "Buy", ""),
+        ("Basket", "Buy", "Cart"),
+        ("Coin", "Pay", ""),
+        ("Theirs", "Buy", ""),
+        ("Later", "Buy", "Cart, Theirs"),
+        ("Change", "Pay", "Cart"),
+        ("Abroad", "Buy", abroad.as_str()),
+    ];
+    let rows = rows.map(|(id, feature, after)| {
+        format!("| {id} | {feature} | free (developer) | {after} | 1 | open |\n")
+    });
+    let head =
+        "| row | feature | owner | after | points | state |\n|---|---|---|---|---|---|\n";
+    fs::write(desk.path("plan.md"), format!("{head}{}", rows.concat()))?;
+    let take = |name: &str, rows: &[&str]| {
+        let wanted = Wanted {
+            rows: rows.iter().map(|&row| row.to_owned()).collect(),
+            said: TakeSaid {
+                alone: Some("the test's".to_owned()),
+                ..TakeSaid::default()
+            },
+            ..Wanted::default()
+        };
+        desk.co(name)
             .take(desk.id(), wanted)
             .map(|took| took.row.id().to_owned())
     };
-    let free = |id: &str| row(id, "free (developer)");
-    write(&[free("Cart"), free("Till")])?;
-    assert_eq!(take("Cart")?, "Cart");
-    let taken = row("Cart", "dev-9 (took; was free (developer))");
-    write(&[taken, free("Till"), free("Basket")])?;
-
-    let refused = take("Till")
-        .err()
-        .map(|why| why.to_string())
-        .unwrap_or_default();
-    assert!(refused.contains("Cart in work"), "{refused}");
-    assert_eq!(take("Basket")?, "Basket");
+    let waits = format!("row Basket of {} waits for `Cart`.", desk.id());
+    assert!(take("dev-9", &["Basket"]).refused().contains(&waits));
+    assert_eq!(take("dev-9", &["Cart"])?, "Cart");
+    let both = take("dev-9", &["Till", "Coin"]).refused();
+    assert!(both.contains("Cart in work"), "Coin beside Till: {both}");
+    for (name, row) in [("dev-8", "Theirs"), ("dev-9", "Till"), ("dev-9", "Basket")] {
+        assert_eq!(take(name, &[row])?, row);
+    }
+    let waits = format!("waits for `{abroad}`");
+    for (row, says) in [
+        ("Coin", "Till in work"),
+        ("Later", "waits for `Cart`, `Theirs`"),
+        ("Change", "waits for `Cart`"),
+        ("Abroad", waits.as_str()),
+    ] {
+        let refused = take("dev-9", &[row]).refused();
+        assert!(refused.contains(says), "{row}: {refused}");
+    }
     Ok(())
 }

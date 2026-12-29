@@ -81,11 +81,10 @@ impl Frees for Task {
     }
 }
 
-/// Breaks: compare a state's first word alone, and a bare `done` is named; name a state the write left as it was, and
-/// each later write says it again; leave out the task's members, and a brief's reader is named; compare no owner with
+/// Breaks: call a row open whose state has a note behind `dropped`; leave out the task's members, and a brief's reader is named; compare no owner with
 /// the row before, and a note names the same member twice; read a closed row, and a finished one is named.
 #[test]
-fn a_write_names_the_rows_it_leaves_open_and_the_owners_no_brief_reaches() -> Outcome {
+fn a_write_names_the_owners_no_brief_reaches() -> Outcome {
     let desk = Desk::open()?;
     desk.hire("dev-ring", "developer", "claude")?;
     desk.hire_as("developer", "dry-developer", "developer", "claude")?;
@@ -97,18 +96,9 @@ fn a_write_names_the_rows_it_leaves_open_and_the_owners_no_brief_reaches() -> Ou
         |owner: &str, state: &str| format!("{head}| B. two | {owner} | {state} |\n");
     let open =
         |state: &str| said(&row("dry-developer", "open"), &row("dry-developer", state));
-    let stays =
-        "B stays open: write its state as `dropped` alone, and the rest into its text";
-    assert_eq!(open("dropped, by P-1"), [stays]);
-    for state in ["done", "dropped", "Done", "in review"] {
+    for state in ["done", "dropped", "waiting", "dropped (by P-1)"] {
         assert_eq!(open(state), Vec::<String>::new(), "{state}");
     }
-    assert!(!open("dropped-ish").contains(&stays.to_owned()));
-    let kept = row("dry-developer", "dropped: merged");
-    assert_eq!(
-        said(&kept, &kept.replace("two", "two, edited")),
-        Vec::<String>::new()
-    );
 
     let off = "B names dev-ring, who is not on the task, so no brief reaches them: write `free (<role>)` for a take, or \
                ask the manager to `co assign` them";
@@ -300,12 +290,12 @@ fn a_row_closed_as_done_asks_its_owner_once() -> Outcome {
         [asked("A"), asked("B")]
     );
     assert_eq!(
-        texts(&open, &plan("done: merged", "open")),
+        texts(&open, &plan("done (merged)", "open")),
         [asked("A")],
         "with a note"
     );
     assert_eq!(
-        ended(&plan("done: merged", "open"), &plan("done", "open")),
+        ended(&plan("done (merged)", "open"), &plan("done", "open")),
         [],
         "the note goes, and it was done before"
     );
@@ -373,7 +363,7 @@ fn a_freed_row_passes_over_a_member_whose_limits_keep_it_from_the_repository() -
     let limits = StaffLimits {
         limits: vec![Limit {
             member: member_name("dev-b"),
-            never: Never::Repos(vec![task.repos[0].parse()?]),
+            never: Never::Repos(vec![task.repos[0].clone()]),
             reason: "a test".into(),
         }],
         ..StaffLimits::default()
@@ -431,7 +421,7 @@ fn a_row_that_is_a_review_passes_over_who_takes_no_reviews() -> Outcome {
     };
     for (files, takers, over) in [
         (
-            "none, a review",
+            "review https://github.com/ada/company/pull/9",
             vec!["dev-a"],
             vec!["dev-b takes no reviews (a test)"],
         ),

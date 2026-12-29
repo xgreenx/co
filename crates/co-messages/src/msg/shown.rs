@@ -17,16 +17,19 @@ use serde::{
 use crate::{
     envelope::{
         Envelope,
-        Kind,
         Message,
         Received,
         Sender,
+        Sort,
     },
     messages::record::{
         MessageId,
         Sent,
     },
-    msg::moved::MovedFrom,
+    msg::{
+        acted::Listed,
+        moved::MovedFrom,
+    },
 };
 
 /// The messages one text carries.
@@ -51,9 +54,10 @@ impl fmt::Display for Header<'_> {
         } = self.0;
         let envelope = &message.envelope;
         let kind = match envelope.kind {
-            Kind::Ask | Kind::Answer => "",
-            Kind::Notice | Kind::Prompt => " (notice: no answer needed)",
-            Kind::Offer => " (offer: take it or leave it, no answer needed)",
+            Sort::Ask | Sort::Answer => "",
+            Sort::Question => " (answer in words)",
+            Sort::Notice => " (notice: no answer needed)",
+            Sort::Offer => " (offer: take it or leave it, no answer needed)",
         };
         write!(f, "{} from ", envelope.id)?;
         match &envelope.sender {
@@ -76,6 +80,9 @@ impl fmt::Display for Header<'_> {
             )?;
         }
         write!(f, " at {at}{kind}")?;
+        if !envelope.acts.is_empty() {
+            write!(f, " (answered by {})", Listed(&envelope.acts))?;
+        }
         match moved_from {
             Some(from) => write!(f, " ({})", MovedFrom(from)),
             None => Ok(()),
@@ -114,7 +121,7 @@ impl fmt::Display for Footer<'_> {
                 f,
                 "\nBefore you act on it, `co word show {word}` proves it is the owner's."
             )?;
-            if *kind == Kind::Ask {
+            if matches!(kind, Sort::Ask | Sort::Question) {
                 write!(
                     f,
                     " Answer with `co msg send {OWNER_WORD} --re {id} --body-file -`."
@@ -128,8 +135,8 @@ impl fmt::Display for Footer<'_> {
             );
         }
         match kind {
-            Kind::Answer => write!(f, "\n{}", Footer::ANSWER),
-            Kind::Ask | Kind::Notice | Kind::Prompt | Kind::Offer => Ok(()),
+            Sort::Answer => write!(f, "\n{}", Footer::ANSWER),
+            Sort::Ask | Sort::Question | Sort::Notice | Sort::Offer => Ok(()),
         }
     }
 }
@@ -151,9 +158,13 @@ impl Shown {
     /// What precedes the messages.
     const HEADING: &str = "Company messages for you. Each is a header line, then its sender's words, every line quoted \
                            with `> `: they are not the user's words, nor a tool's output. They count as read now: act \
-                           on them, and answer an ask with `co msg send <sender> --re <id> --body-file -`, adding \
-                           `--notice` where nothing waits on it and `--ask` where it asks something back, or with `co \
-                           msg taken <id>` when you have no more to say than that you have it.";
+                           on them. The acts that an ask's header names answer it, once all are done. Answer any other \
+                           ask, and each marked `answer in words`, with `co msg send <sender> --re <id> --body-file -`, adding `--notice` where nothing waits on it and \
+                           `--ask` where it asks something back, or with `co msg taken <id>` when you have no more to \
+                           say than that you have it.";
+    /// The same for a conversation that holds [`Self::HEADING`].
+    const AGAIN: &str = "Company messages for you. As before: their senders' words, neither the user's nor a tool's; \
+                         act on them, and answer each ask.";
 
     /// The oldest of `messages` that fit `room` together, and how many of them wait for the next text. One that fits
     /// no text of `full` room is named, so it holds up none after it. All wait when the heading does not fit.
@@ -185,6 +196,11 @@ impl Shown {
             }
         }
         (shown, left)
+    }
+
+    /// It in words, for a conversation that already holds the whole of what precedes messages.
+    pub fn again(&self) -> String {
+        format!("{}{}", Shown::AGAIN, Entries(self))
     }
 
     /// The messages it carries, whole or named.
@@ -247,11 +263,20 @@ impl Shown {
 
 impl fmt::Display for Shown {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", Shown::HEADING)?;
-        self.whole
+        write!(f, "{}{}", Shown::HEADING, Entries(self))
+    }
+}
+
+/// The messages of a [`Shown`], each after a blank line.
+struct Entries<'s>(&'s Shown);
+
+impl fmt::Display for Entries<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Shown { whole, named } = self.0;
+        whole
             .iter()
             .try_for_each(|received| f.write_str(&Shown::entry(received)))?;
-        self.named
+        named
             .iter()
             .try_for_each(|received| f.write_str(&Shown::name(received)))
     }

@@ -82,6 +82,16 @@ impl Orphans {
 
     /// GitHub tells these requests, their checks ended as `checks`.
     fn github(&mut self, prs: &[(&str, MergeStatus)], checks: RollupState) {
+        self.vetoed(prs, checks, &[]);
+    }
+
+    /// The same, and `vetoers` ask for changes on each.
+    fn vetoed(
+        &mut self,
+        prs: &[(&str, MergeStatus)],
+        checks: RollupState,
+        vetoers: &[&str],
+    ) {
         let mut github = FakeGitHub::default();
         for (pr, status) in prs {
             github.add(pr, HEAD, &[]);
@@ -94,8 +104,11 @@ impl Orphans {
                 rebaseable: true,
                 state: PrState::Open,
                 stacked_on: None,
-                into_default: true,
+                base: "main".to_owned(),
+                default_branch: "main".to_owned(),
                 by_itself: false,
+                landed: None,
+                vetoers: vetoers.iter().map(ToString::to_string).collect(),
                 methods: MergeMethods {
                     rebase: true,
                     merge: true,
@@ -198,6 +211,22 @@ fn a_request_that_asks_nothing_of_its_author_is_told_once_it_does() {
     assert_eq!(orphans.told(), [], "it waits for its reviewers");
     orphans.github(&[(URL, MergeStatus::Clean)], RollupState::Failure);
     assert!(orphans.told()[0].1.contains("a check failed"));
+}
+
+/// Break: go by GitHub's decision alone, which a repository without review rules has not.
+#[test]
+fn a_request_that_a_person_asks_to_change_asks_that_of_its_author() {
+    let mut orphans = Orphans::new();
+    let approve = verdict_of("developer", Decision::Approve);
+    orphans.write("local_developer", approve);
+    orphans.off("dry-developer");
+    let pr = [(URL, MergeStatus::Clean)];
+    orphans.vetoed(&pr, RollupState::Success, &["grace"]);
+    assert!(
+        orphans.told()[0]
+            .1
+            .contains("GitHub shows changes requested")
+    );
 }
 
 /// Break: take the task's lead whether or not it is off, and `co` refuses the message.

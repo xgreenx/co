@@ -65,6 +65,12 @@ pub trait Present: Send + Sync {
     fn wakes(&self) -> Result<BTreeSet<String>, Refusal>;
 }
 
+/// Which members have a row to work on.
+pub trait HaveRows: Send + Sync {
+    /// The sessions of those with a row of their own that they can work on now, or an open pull request.
+    fn with_rows(&self) -> Result<BTreeSet<String>, Refusal>;
+}
+
 /// `msg.held`'s answer, over the daemon's mailroom, the store's roster and the members' sessions.
 pub struct HoldNotices {
     /// The daemon's mailroom.
@@ -75,6 +81,8 @@ pub struct HoldNotices {
     pub store: Arc<ReadStore>,
     /// Which members run now.
     pub present: Arc<dyn Present>,
+    /// Which members have a row to work on.
+    pub rows: Arc<dyn HaveRows>,
     /// The daemon's clock.
     pub clock: Arc<dyn Clock + Send + Sync>,
     /// One ask at a time: no other route logs the watcher's word of a hold, so the log's answer stays true until the
@@ -104,7 +112,8 @@ impl Answer<HeldRoute> for HoldNotices {
 
 impl HoldNotices {
     /// Under a hold, tells it, with what it lets go on, to every live member and each member a wake runs for; after the
-    /// lift, tells it to every live member and each one told of a hold; never the member with session `knows`. A hold
+    /// lift, tells it to every live member and each one told of a hold; never the member with session `knows`. The lift
+    /// prompts those alone that have work to go on with: the others read it with the next message that does. A hold
     /// said again with another list tells only the members with a row that it starts or stops: to the others nothing
     /// changes, and a take reads the list itself. None when this word is the last the watcher gave of the hold, or
     /// reaches no one.
@@ -162,7 +171,8 @@ impl HoldNotices {
             .collect();
         let post = |to: Vec<String>,
                     many: &str,
-                    text: String|
+                    text: String,
+                    wake: Wake|
          -> Result<Option<Told>, Refusal> {
             let address = match to.as_slice() {
                 [] => return Ok(None),
@@ -174,7 +184,7 @@ impl HoldNotices {
                 to,
                 text,
                 at: now,
-                wake: Wake::Now,
+                wake,
             };
             let sent = notice.post(&self.room, &reach.directory)?;
             Ok(Some(Told { address, sent }))
@@ -189,12 +199,37 @@ impl HoldNotices {
                     true => rows.let_go(),
                     false => text,
                 };
-                post(changed.into_iter().collect(), CHANGED, text)?
+                post(changed.into_iter().collect(), CHANGED, text, Wake::Now)?
             }
-            _ => post(hear, EVERY_LIVE, text)?,
+            (Some(_), _) => post(hear, EVERY_LIVE, text, Wake::Now)?,
+            (None, _) => {
+                let (at_work, others) = self.at_work(hear);
+                let prompted = post(at_work, AT_WORK, text.clone(), Wake::Now)?;
+                let riding = post(others, WITH_THE_NEXT, text, Wake::Ride)?;
+                prompted.or(riding)
+            }
         };
         drop(turn);
         Ok(told)
+    }
+
+    /// Of `members`, those with work to go on with, a row, a request or an ask that they owe an answer to, and the others.
+    /// Where the rows do not read, each may have work.
+    fn at_work(&self, members: Vec<String>) -> (Vec<String>, Vec<String>) {
+        let mut busy = match self.rows.with_rows() {
+            Ok(busy) => busy,
+            Err(error) => {
+                tracing::warn!(%error, "co daemon: who has a row to go on with did not read, so the lift prompts everybody");
+                return (members, Vec::new());
+            }
+        };
+        self.room.read(|mailroom| {
+            let asks = mailroom.open_asks().into_iter();
+            busy.extend(asks.map(|(member, _)| member.to_owned()));
+        });
+        members
+            .into_iter()
+            .partition(|member| busy.contains(member))
     }
 
     /// Those of `members` that own an open row which `before` held and `hold` lets go on, or the other way round, and those
@@ -258,5 +293,10 @@ impl Heard for Roster {
 
 /// The address of a notice to more than one member.
 const EVERY_LIVE: &str = "every live member";
+/// The address of a lift's notice to more than one member that it prompts.
+const AT_WORK: &str =
+    "each member with work to go on with; the others read it with their next message";
+/// The address of a lift's notice to more than one member without work.
+const WITH_THE_NEXT: &str = "each member without work, with its next message";
 /// The address of a changed hold's notice to more than one member that it gives or takes a row.
 const CHANGED: &str = "each member whose rows it changes";

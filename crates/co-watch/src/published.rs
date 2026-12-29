@@ -136,15 +136,16 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Releases<G> {
                 }
                 Err(GitHubError::Unreadable { repo }) => {
                     if hidden.insert(release.clone()) {
-                        let roster = self.store.roster()?;
+                        let limits = &self.settings.now().limits;
+                        let gone = self.store.roster()?.gone(limits);
                         let task = self.store.load(&task)?;
-                        let lead = task.standing_lead(&roster).unwrap_or(MANAGER);
+                        let lead = task.lead(&gone).unwrap_or(MANAGER);
                         let text = format!(
                             "{}: a row of its plan waits for `{release}`, and GitHub shows `co` no repository {repo}. The \
                              row waits for good: have the repository opened to `co`, or name something else in the plan.",
                             task.id
                         );
-                        tells.push(Tell::ask(lead, text, Wake::Now));
+                        tells.push(Tell::act(lead, text, Wake::Now));
                     }
                 }
                 Err(error) => {

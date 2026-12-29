@@ -37,12 +37,18 @@ use co_core::{
 use co_messages::{
     envelope::{
         Due,
+        DueSet,
         MessageId,
+        Overdue,
+        Prompting,
         UnheardAsk,
     },
     messages::Ring,
 };
-use co_session::session::SessionId;
+use co_session::{
+    session::SessionId,
+    summon::WAKE_LIMIT,
+};
 use co_store::roster::Directory;
 use jiff::{
     SignedDuration,
@@ -65,9 +71,6 @@ pub const RETRY: SignedDuration = SignedDuration::from_secs(600);
 
 /// How long a wake the owner's hold asked to end has to end before the ringer kills it.
 pub const HOLD_GRACE: SignedDuration = SignedDuration::from_secs(5);
-
-/// How long a wake's claude may run; one an earlier ringer left that runs longer is killed.
-pub const WAKE_LIMIT: SignedDuration = SignedDuration::from_secs(4 * 3600);
 
 /// How long after its last failure a reason why wakes fail is over: a member that still fails for it does so again
 /// within a wake's whole time and the wait before it.
@@ -106,6 +109,8 @@ pub trait Staffed {
         session: &CompanySession,
         last: Option<&SessionId>,
     ) -> Option<SessionId>;
+    /// Whether `session` is a standing member that nobody put to rest: a notice wakes no other.
+    fn takes_work(&self, session: &CompanySession) -> bool;
     /// Whether `session`'s member begins an empty conversation before anything new.
     fn begins_empty(&self, session: &CompanySession) -> bool;
     /// Whether the owner's hold stands; none when the roster did not read, which the ringer takes for neither.
@@ -525,10 +530,49 @@ pub const UNREAD: &str = "the roster did not read";
 /// unknown.
 pub const UNLISTED: &str = "the session records did not read";
 
-/// A wake a tick found due, with its oldest message, which orders the wakes.
+/// A wake a tick found due, with what orders the wakes: the late ones last, then the oldest message.
 struct Found {
+    /// Whether it is for overdue notices alone.
+    late: bool,
     oldest: MessageId,
     wake: Wake,
+}
+
+/// What one member of a due set owes a look: the messages that prompt it, and its overdue notices.
+struct Owed<'d> {
+    name: &'d MemberName,
+    session: &'d CompanySession,
+    ids: &'d [Prompting],
+    overdue: &'d [MessageId],
+}
+
+impl<'d> Owed<'d> {
+    /// Each member of `set`, once. The overdue notices are left out of one that takes no work.
+    fn all(set: &'d DueSet, staff: &dyn Staffed) -> Vec<Owed<'d>> {
+        let working = set
+            .overdue
+            .iter()
+            .filter(|late| staff.takes_work(&late.session));
+        let mut late: BTreeMap<&CompanySession, &Overdue> =
+            working.map(|late| (&late.session, late)).collect();
+        let mut owed: Vec<Owed<'d>> = set
+            .due
+            .iter()
+            .map(|due| Owed {
+                name: &due.name,
+                session: &due.session,
+                ids: &due.ids,
+                overdue: late.remove(&due.session).map_or(&[], |late| &late.ids),
+            })
+            .collect();
+        owed.extend(late.into_values().map(|late| Owed {
+            name: &late.name,
+            session: &late.session,
+            ids: &[],
+            overdue: &late.ids,
+        }));
+        owed
+    }
 }
 
 impl Ringer {
@@ -564,11 +608,12 @@ impl Ringer {
     /// may cover nor ends a wake no hold covers, and with no session records read it wakes no member whose session may
     /// run. Otherwise it rings each due member's live session or launcher for the
     /// messages it was not yet rung for, and claims a wake for each down Claude member with messages it was not yet
-    /// woken for, while fewer than [`WAKES_AT_ONCE`] run. A live session that sits idle on what it was rung for is rung
-    /// a second time, and then the messages' senders are told; one idle after a turn its plan's limit ended is told to
-    /// go on once the plan answers. Both wait [`IDLE_LIMIT`], which the loop's minute tick finds past. It reads the
-    /// staff once, and the cuts once a member it would wake is down, however many members are due.
-    pub fn tick(&self, due: Option<&[Due]>) -> Result<Tick, StateError> {
+    /// woken for, while fewer than [`WAKES_AT_ONCE`] run. An overdue notice wakes a down member that takes work, and
+    /// rings no live session. A live session that sits idle on what it was rung for is rung a second time, and then the
+    /// messages' senders are told; one idle after a turn its plan's limit ended is told to go on once the plan answers.
+    /// Both wait [`IDLE_LIMIT`], which the loop's minute tick finds past. It reads the staff once, and the cuts once a
+    /// member it would wake is down, however many members are due.
+    pub fn tick(&self, due: Option<&DueSet>) -> Result<Tick, StateError> {
         self.kept().ticked = Some(self.clock.now());
         self.settle();
         let staff = self.staff.read();
@@ -580,7 +625,7 @@ impl Ringer {
             }
             None => return Ok(Tick::default()),
         }
-        let Some(due) = due else {
+        let Some(set) = due else {
             return Ok(Tick::default());
         };
         let records = match self.processes.records() {
@@ -601,7 +646,13 @@ impl Ringer {
             |record| self.processes.alive(record),
             |member| staff.is_member(member) && staff.is_claude(member),
         );
-        for Due { name, session, ids } in due {
+        for Owed {
+            name,
+            session,
+            ids,
+            overdue,
+        } in Owed::all(set, &*staff)
+        {
             let name = name.clone();
             if !staff.is_member(session) {
                 kept.strand(&mut tick, name, "it has no session on the staff");
@@ -625,7 +676,9 @@ impl Ringer {
                 continue;
             }
             let ids: Vec<MessageId> = ids.iter().map(|p| p.id).collect();
-            kept.state.prune(&member, &ids);
+            let mut wakes = ids.clone();
+            wakes.extend(overdue);
+            kept.state.prune(&member, &wakes);
             let last = kept.state.resumed.get(&member).cloned();
             let resumed = staff.current(&member, last.as_ref());
             // One without a transcript has no folder yet, which its wakes take from the last one's until it has.
@@ -658,8 +711,9 @@ impl Ringer {
                 .flatten()
                 .copied()
                 .collect();
+            wakes.sort_unstable();
             let fresh: Vec<MessageId> =
-                ids.into_iter().filter(|id| !woken.contains(id)).collect();
+                wakes.into_iter().filter(|id| !woken.contains(id)).collect();
             let failed = kept.failed.get(&member);
             if fresh.is_empty()
                 || cuts.get_or_init(|| self.processes.cuts()).cut(&member)
@@ -681,6 +735,7 @@ impl Ringer {
             };
             kept.stranded.remove(&name);
             found.push(Found {
+                late: !fresh.iter().any(|id| ids.contains(id)),
                 oldest: fresh[0],
                 wake: Wake {
                     member,
@@ -691,7 +746,7 @@ impl Ringer {
                 },
             });
         }
-        found.sort_by_key(|f| f.oldest);
+        found.sort_by_key(|f| (f.late, f.oldest));
         for Found { wake, .. } in found {
             if kept.state.wakes.len() >= WAKES_AT_ONCE {
                 break;
@@ -716,7 +771,7 @@ impl Ringer {
             tick.wakes.push(wake);
         }
         let stopped = if serves {
-            self.stopped(&*staff, &kept, &records, due)
+            self.stopped(&*staff, &kept, &records, &set.due)
         } else {
             Vec::new()
         };
@@ -1072,6 +1127,12 @@ impl Ringer {
             );
         }
         let heard = self.doorbell.ring(member);
+        if !heard && last.is_none_or(|rung| !rung.missed) {
+            tracing::info!(
+                member = member.as_str(),
+                "co_watch::ring: nothing listens for the ring: each tick rings again until it is heard"
+            );
+        }
         let now = At::from(self.clock.now());
         let rung = match kept.state.rung.remove(member).filter(|_| !again) {
             Some(last) => last.more(ids, now, heard),

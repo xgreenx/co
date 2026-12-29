@@ -32,7 +32,7 @@ use super::News;
 const IDLE: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Has a duty look, once for however often it was rung since the last look.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Bell(SyncSender<()>);
 
 impl Bell {

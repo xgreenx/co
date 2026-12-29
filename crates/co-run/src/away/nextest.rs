@@ -1,13 +1,18 @@
 //! A `cargo test` as another machine runs it in a project that has settings for nextest: as `cargo nextest run`, which
 //! starts the tests of all test programs side by side, each in a process of its own.
 
-use std::path::Path;
-
 use co_core::Sha;
 
 use super::{
     Git,
     Stays,
+};
+use crate::{
+    entry::What,
+    picked::{
+        GOES_ON,
+        PickedTests,
+    },
 };
 
 /// What the machine runs in the place of the command.
@@ -51,15 +56,9 @@ impl Nextest {
             return None;
         }
         // One run tells every test that fails.
-        let mut words = [
-            "cargo",
-            "nextest",
-            "run",
-            "--no-fail-fast",
-            "--no-tests=pass",
-        ]
-        .map(str::to_owned)
-        .to_vec();
+        let mut words = ["cargo", "nextest", "run", GOES_ON, "--no-tests=fail"]
+            .map(str::to_owned)
+            .to_vec();
         let mut texts = true;
         let mut rest = rest.iter();
         while let Some(word) = rest.next() {
@@ -69,7 +68,7 @@ impl Nextest {
             };
             let valued = VALUED.contains(&option) || NAMED.contains(&option);
             match option {
-                "--no-fail-fast" => continue,
+                GOES_ON => continue,
                 "--" => {
                     Nextest::behind(rest.as_slice())?;
                     words.push(word.clone());
@@ -105,25 +104,32 @@ impl Nextest {
     }
 
     /// What the machine runs for `command`, which stands in `folder` of `commit`: `command` itself, unless nextest can take
-    /// its place there.
+    /// its place there or it keeps to the tests that are picked for `what`.
     pub(crate) fn instead(
         git: &Git<'_>,
         commit: &Sha,
-        folder: &Path,
-        command: Vec<String>,
+        what: &What,
     ) -> Result<Vec<String>, Stays> {
-        let Some(nextest) = Nextest::of(&command) else {
-            return Ok(command);
-        };
-        let settings = folder.join(SETTINGS);
-        let settings = settings.to_string_lossy();
-        let listed = git.read(&["ls-tree", "--name-only", commit.as_str(), &settings])?;
-        if listed.is_empty() {
+        let (command, picked) = (what.command.clone(), what.picked.as_ref());
+        let nextest = Nextest::of(&command);
+        if nextest.is_none() && picked.is_none() {
             return Ok(command);
         }
-        let texts = if nextest.texts { "texts" } else { "none" };
+        let settings = what.folder.join(SETTINGS);
+        let settings = settings.to_string_lossy();
+        let has_settings = git.paths(commit)?.contains(&*settings);
+        let nextest = nextest.filter(|_| has_settings);
+        if nextest.is_none() && picked.is_none() {
+            return Ok(command);
+        }
+        let digests = picked.map(PickedTests::digests).transpose()?;
+        let digests = digests.unwrap_or_default();
+        let texts = nextest.as_ref().is_some_and(|nextest| nextest.texts);
+        let texts = if texts { "texts" } else { "none" };
         let script = ["bash", "-c", SCRIPT, "nextest", texts].map(str::to_owned);
-        let own = [command.len().to_string()].into_iter().chain(command);
-        Ok(script.into_iter().chain(own).chain(nextest.words).collect())
+        let own = [digests, command.len().to_string()];
+        let words = script.into_iter().chain(own).chain(command);
+        let nextest = nextest.into_iter().flat_map(|nextest| nextest.words);
+        Ok(words.chain(nextest).collect())
     }
 }

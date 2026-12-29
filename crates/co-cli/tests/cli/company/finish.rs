@@ -48,6 +48,36 @@ fn a_member_whose_last_row_ends_is_offered_the_free_ones() {
     assert_eq!(heard("B"), [(Kind::Offer, true)], "none is left");
 }
 
+/// Break: name the free rows to every member whose last row ends, and one put to rest is woken with work.
+#[test]
+fn a_member_put_to_rest_hears_of_its_ended_row_alone() {
+    let case = Case::new();
+    let post = case.daemon();
+    case.hire("dev-ring", "developer");
+    case.plan(
+        "| task | owner | points | state |\n|---|---|---|---|\n| C. ring | free (developer) | 1 | open |\n| A. lock | dev-ring \
+         | 1 | open |\n",
+    );
+    let rests = case.co(
+        "manager",
+        &["staff", "rest", "dev-ring", "--because", "a test"],
+        "",
+    );
+    assert_eq!(rests.code, Some(0), "{}", rests.err);
+    post.mail("dev-ring");
+    let ran = case.finished("manager", "A");
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let mail = post.mail("dev-ring");
+    let ended = mail
+        .iter()
+        .filter(|(_, text)| text.contains(" done. Did you learn"));
+    let ended: Vec<_> = ended.collect();
+    let [(Kind::Notice, text)] = ended[..] else {
+        panic!("{mail:?}");
+    };
+    assert!(!text.contains("co take"), "{text}");
+}
+
 /// Break: end the messages with the failure, and the member whose row ended hears neither that nor what is free.
 #[test]
 fn a_word_to_the_leads_that_cannot_be_written_keeps_nothing_from_the_member() {
@@ -139,9 +169,9 @@ fn a_finish_ends_the_row_says_what_starts_and_asks_what_the_member_learned() {
     );
 }
 
-/// Breaks: count another member's runs, those of another row, those that ended before the take, or one that picks tests by
-/// name; or leave the queue out, and a row whose tests ended red five times ends without a word. Count a time in which two
-/// runs waited twice, or another's waits.
+/// Breaks: count another member's runs, those of another row, those that ended before the take, one that nobody waits for, or
+/// one that picks tests by name; or leave the queue out, and a row whose tests ended red five times ends without a word. Count
+/// a time in which two runs waited twice, or another's waits.
 #[test]
 fn a_finish_asks_about_the_red_runs_of_its_row_and_counts_what_its_runs_waited() {
     let case = Case::new();
@@ -155,14 +185,28 @@ fn a_finish_asks_about_the_red_runs_of_its_row_and_counts_what_its_runs_waited()
     fs::create_dir_all(&runs).expect("the queue");
     let now = Timestamp::now();
     let red = |id: u64, owner: &str, row: &str, words: &str, added: Timestamp| {
+        // One that said nothing for too long failed as well.
+        let end = match id {
+            2 => r#"{"silent":"PT30M"}"#,
+            3 => r#"{"over":"PT1H"}"#,
+            _ => r#"{"failed":101}"#,
+        };
+        // Nobody waits for one that gets its words in turn.
+        let turn = match id {
+            23 => format!(
+                r#""in_turn":{{"tree":"{}","option":"--word","first":"0","words":["1"]}},"#,
+                "a".repeat(40)
+            ),
+            _ => String::new(),
+        };
         let words: Vec<String> =
             words.split(' ').map(|word| format!("{word:?}")).collect();
         let at = |minutes| At::from(added + SignedDuration::from_mins(minutes));
         let (words, started, ended) = (words.join(","), at(4), at(7));
         let entry = format!(
             r#"{{"v":1,"id":{id},"owner":"{owner}","task":"{task}","row":"{row}","clone":"/clone","folder":"",
-                "command":[{words}],"lane":"main","alone":false,"added":"{}","started":"{started}","ended":"{ended}",
-                "end":{{"failed":101}}}}"#,
+                {turn}"command":[{words}],"lane":"main","alone":false,"added":"{}","started":"{started}","ended":"{ended}",
+                "end":{end}}}"#,
             at(0)
         );
         fs::write(runs.join(format!("{id}.json")), entry).expect("a file");
@@ -214,6 +258,13 @@ fn a_finish_asks_about_the_red_runs_of_its_row_and_counts_what_its_runs_waited()
         "A",
         "cargo test",
         now + SignedDuration::from_mins(3),
+    );
+    red(
+        23,
+        "dev-9",
+        "A",
+        "cargo test",
+        now + SignedDuration::from_mins(20),
     );
     let asked = case.co("dev-9", &end, "");
     assert_eq!(asked.code, Some(1), "{}", asked.out);

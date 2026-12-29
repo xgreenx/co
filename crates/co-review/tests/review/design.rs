@@ -8,14 +8,18 @@ use co_core::{
     PrRow,
     PrSettled,
     PrState,
+    PrTagged,
+    ScopePlaces,
     TakeSaid,
     Taken,
 };
 use co_fixtures::{
+    assert_alike,
     github::opened,
     pr,
     tasks::{
         HEAD,
+        REPO,
         commit_id,
         pull,
     },
@@ -39,7 +43,10 @@ use co_store::{
     Waits,
     order::Subtask,
     raised::TaskQuestions,
-    task::Tasks as _,
+    task::{
+        Of,
+        Tasks as _,
+    },
 };
 
 use crate::fixture::{
@@ -54,7 +61,12 @@ const DRAFT: &str = "https://github.com/acme/designs/pull/7";
 
 /// A desk with the open rows `Menu` and `Door` and a finished one, in a company whose designs lie in [`DESIGNS`].
 fn desk() -> Outcome<Desk> {
-    let desk = Desk::open()?.with_designs(DESIGNS)?;
+    desk_with(DESIGNS)
+}
+
+/// The desk whose designs lie in `designs`.
+fn desk_with(designs: &str) -> Outcome<Desk> {
+    let desk = Desk::open()?.with_designs(designs)?;
     let head = "| row | owner | files | what | why | gives | state |\n|---|---|---|---|---|---|---|\n";
     let rows = "| Menu. dishes | free | a.rs | One list. | Two lists differ. | One price. | open |\n\
                 | Done. work | free | b.rs | It. | So. | That. | done |\n\
@@ -192,7 +204,7 @@ fn an_open_design_stands_at_its_row_with_a_seat_for_each_role() -> Outcome {
     let design = lead.design(&menu, &named(&["security-auditor"]))?;
     lead.opens_design(&design, &pull(DRAFT))?;
     let task = desk.store().load(&desk.task)?;
-    assert_eq!(task.rows_of(&pull(DRAFT)), ["Menu"]);
+    assert_eq!(task.rows_of(&pull(DRAFT), Of::Any), ["Menu"]);
     assert_eq!(task.self_reviewer(&pull(DRAFT)), Some("local_team-lead"));
     let seats: Vec<Group> = task
         .design_seats(&pull(DRAFT))
@@ -237,6 +249,7 @@ fn no_work_of_a_row_is_in_its_design() -> Outcome {
         name: "dry-developer".to_owned(),
         row: "Menu".to_owned(),
         repos: Vec::new(),
+        word: None,
         said: TakeSaid::default(),
     };
     desk.write_as("developer", taken)?;
@@ -254,8 +267,8 @@ fn no_work_of_a_row_is_in_its_design() -> Outcome {
     let before = stands()?;
     assert!(!before.contains("review"), "{before}");
     let task = desk.store().load(&desk.task)?;
-    assert_eq!(task.rows_of(&pull(DRAFT)), ["Menu"]);
-    assert_eq!(task.open_requests_of("Menu").next(), None);
+    assert_eq!(task.rows_of(&pull(DRAFT), Of::Any), ["Menu"]);
+    assert_eq!(task.open_requests_of("Menu", Of::Work).next(), None);
     for role in ["architect", "developer"] {
         let tag = format!("design:{role}");
         let why = Some("it is written");
@@ -267,7 +280,7 @@ fn no_work_of_a_row_is_in_its_design() -> Outcome {
     };
     desk.write_as("manager", merged(DRAFT))?;
     let task = desk.store().load(&desk.task)?;
-    assert_eq!(task.prs_of("Menu"), []);
+    assert_eq!(task.requests_of("Menu", Of::Work).next(), None);
     assert!(task.merged_rows(None).is_empty());
 
     let code = PrLinked {
@@ -334,6 +347,53 @@ fn designs_alone_link_though_the_task_lacks_their_repository() -> Outcome {
     Ok(())
 }
 
+/// Breaks: tell a design by its tags alone, and one linked by hand is the work of its row, whose merge ends it; or leave it
+/// a design once it is linked again with code.
+#[test]
+fn a_design_linked_by_hand_is_no_work_of_its_row() -> Outcome {
+    const LINKED: &str = pr!(12);
+    let file = "designs/T-0001-Menu/design.md";
+    let desk = desk_with(REPO)?;
+    for (files, is_design) in [(&[file][..], true), (&[file, "src/menu.rs"], false)] {
+        let mut co = desk.co("developer");
+        let linked = co.link(&desk.task, &link(LINKED, files, false)?)?;
+        assert_eq!(linked.task.is_design(&pull(LINKED)), is_design, "{files:?}");
+        let row = co.open_row(desk.id(), "Menu")?;
+        let of = co.row_of(desk.id(), &pull(LINKED), Some(row))?;
+        assert_alike!(of, RowOfPr::Named(named(&["Menu"])));
+        let task = desk.store().load(&desk.task)?;
+        assert_eq!(
+            task.requests_of("Menu", Of::Design).count(),
+            usize::from(is_design)
+        );
+        assert_eq!(
+            task.requests_of("Menu", Of::Work).count(),
+            usize::from(!is_design)
+        );
+    }
+    Ok(())
+}
+
+/// Breaks: take every file for work where no setting says where designs lie, and a tagged design becomes work.
+#[test]
+fn a_tagged_design_stays_one_where_no_repository_of_designs_is_named() -> Outcome {
+    const LINKED: &str = pr!(12);
+    let desk = Desk::open()?;
+    let files = ["designs/T-0001-Menu/design.md"];
+    let design = link(LINKED, &files, false)?;
+    desk.co("developer").link(&desk.task, &design)?;
+    let seat = PrTagged {
+        url: pull(LINKED).into(),
+        importance: "design:architect".to_owned(),
+        groups: vec![named(&["architect"])],
+        holds: ScopePlaces::default(),
+    };
+    desk.write_as("team-lead", seat)?;
+    let again = desk.co("developer").link(&desk.task, &design)?;
+    assert!(again.task.is_design(&pull(LINKED)));
+    Ok(())
+}
+
 /// Breaks: keep the draft from the architect who writes it, as its role reviews it; let that member take a ready one;
 /// or lose the row with the change of the author, or change it for one that the link names.
 #[test]
@@ -354,11 +414,11 @@ fn the_architect_who_writes_the_design_becomes_its_author() -> Outcome {
         if may {
             let task = desk.store().load(&desk.task)?;
             assert_eq!(task.self_reviewer(&pull(DRAFT)), Some("local_architect"));
-            assert_eq!(task.rows_of(&pull(DRAFT)), ["Menu"]);
+            assert_eq!(task.rows_of(&pull(DRAFT), Of::Any), ["Menu"]);
             let mut co = desk.co("architect");
             for row in [None, Some(co.open_row(desk.id(), "Door")?)] {
                 let of = co.row_of(desk.id(), &pull(DRAFT), row)?;
-                assert_eq!(of, RowOfPr::Named(named(&["Menu"])), "it stays its row's");
+                assert_alike!(of, RowOfPr::Named(named(&["Menu"])), "it stays its row's");
             }
             assert_eq!(task.design_seats(&pull(DRAFT)).len(), 2);
         }

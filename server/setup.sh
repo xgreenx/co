@@ -50,6 +50,10 @@ systemctl reload ssh 2> /dev/null || systemctl try-restart ssh
 echo 'd /run/build-row 0700 job job' > /etc/tmpfiles.d/build-row.conf
 systemd-tmpfiles --create /etc/tmpfiles.d/build-row.conf
 
+# The build folders of branches, which an older version of these files kept.
+systemctl disable -q --now build-folders.socket build-folders.service 2> /dev/null || true
+rm -f /etc/systemd/system/build-folders.socket /etc/systemd/system/build-folders.service
+rm -rf /var/lib/build-server/folders
 install -m 0644 units/* /etc/systemd/system/
 systemctl daemon-reload
 # A new server takes no job before `systemctl enable --now build-job.socket`.

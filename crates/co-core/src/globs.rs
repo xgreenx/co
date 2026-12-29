@@ -1,44 +1,87 @@
 //! The path globs a review rule of routing.toml names files by.
 
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    OnceLock,
+};
 
 use globset::{
+    Glob,
     GlobBuilder,
     GlobMatcher,
 };
-use serde::Deserialize;
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-/// A path glob's matcher: `*` stays within one segment, and a backslash is a character.
-fn matcher(glob: &str) -> Result<GlobMatcher, globset::Error> {
-    GlobBuilder::new(glob)
-        .literal_separator(true)
-        .backslash_escape(false)
-        .build()
-        .map(|g| g.compile_matcher())
+/// A path glob: `*` stays within one segment, and a backslash is a character. Its matcher takes far longer to build than
+/// the glob to read, so the first path that it is asked for builds it.
+#[derive(Debug)]
+struct Matcher {
+    glob: Glob,
+    built: OnceLock<GlobMatcher>,
+}
+
+impl Matcher {
+    fn of(glob: &str) -> Result<Matcher, globset::Error> {
+        let glob = GlobBuilder::new(glob)
+            .literal_separator(true)
+            .backslash_escape(false)
+            .build()?;
+        Ok(Matcher {
+            glob,
+            built: OnceLock::new(),
+        })
+    }
+
+    fn holds(&self, path: &str) -> bool {
+        self.built
+            .get_or_init(|| self.glob.compile_matcher())
+            .is_match(path)
+    }
 }
 
 /// Path patterns: `*` stays within one segment and `**` spans any number of them. Each matches as written, a leading
 /// `!` a literal character.
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(try_from = "Vec<String>")]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(try_from = "Vec<String>", into = "Vec<String>")]
 pub struct Globs {
     /// The globs as written.
     pub globs: Vec<String>,
     /// Shared by its copies: each copy of a matcher would keep a search's memory of its own.
-    held: Arc<[GlobMatcher]>,
+    held: Arc<[Matcher]>,
+}
+
+/// Two are the same as written.
+impl PartialEq for Globs {
+    fn eq(&self, other: &Globs) -> bool {
+        self.globs == other.globs
+    }
+}
+
+impl Eq for Globs {}
+
+impl From<Globs> for Vec<String> {
+    fn from(globs: Globs) -> Vec<String> {
+        globs.globs
+    }
 }
 
 impl Globs {
     /// The patterns `globs`; the first that is none is the error.
     pub fn new(globs: Vec<String>) -> Result<Globs, globset::Error> {
-        let held = globs.iter().map(|g| matcher(g)).collect::<Result<_, _>>()?;
+        let held = globs
+            .iter()
+            .map(|g| Matcher::of(g))
+            .collect::<Result<_, _>>()?;
         Ok(Globs { globs, held })
     }
 
     /// Whether one of them matches `path`.
     pub fn holds(&self, path: &str) -> bool {
         let path = posix(path);
-        self.held.iter().any(|g| g.is_match(&path))
+        self.held.iter().any(|glob| glob.holds(&path))
     }
 }
 

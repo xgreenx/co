@@ -3,6 +3,7 @@
 //! own, beside this folder: a child holds a copy of every file open in its parent until it execs, a listener among them.
 
 mod acts;
+mod ancestry;
 mod at;
 mod chat;
 mod company;
@@ -13,14 +14,18 @@ mod details;
 mod env;
 mod event;
 mod git_dir;
+mod globs;
 mod hook_room;
+mod https_address;
 mod ids;
 mod json;
 mod launchd;
 mod launcher;
+mod live;
 mod named;
 mod noted;
 mod others;
+mod point;
 mod pr_state;
 mod process;
 mod realpath;
@@ -28,6 +33,9 @@ mod refusal;
 mod replace;
 mod ruling;
 mod sessions;
+mod solidity;
+mod steady;
 mod subject;
+mod test_path;
 mod text;
 mod there;

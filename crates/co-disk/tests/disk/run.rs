@@ -48,6 +48,9 @@ use crate::{
     TARGET,
 };
 
+#[cfg(target_os = "macos")]
+mod macos;
+
 /// The folder that takes what goes of the clone's build folder.
 const ASIDE: &str = "work/ada/engine/target/.co-disk-goes";
 
@@ -85,6 +88,7 @@ impl Home {
             rules: &self.rules,
             home: self.folder.path(),
             runner: &Docker("/disk: 2 KiB (2048 bytes) trimmed\n"),
+            unpressed: None,
         };
         let run = Run {
             disk: &disk,
@@ -242,6 +246,7 @@ fn a_cache_goes_once_nobody_fetches_into_it() {
     home.rules.caches = vec![Cache {
         path: PathBuf::from("cache/crates"),
         locks: vec!["cache/.lock".into()],
+        by_press: false,
     }];
     let seen = home.kind(KindName::Caches);
     let lock = File::open(home.path("cache/.lock")).expect("the lock");
@@ -264,6 +269,7 @@ fn a_cache_goes_whole_after_a_run_that_died_before_its_first_move() {
     home.rules.caches = vec![Cache {
         path: PathBuf::from("cache"),
         locks: Vec::new(),
+        by_press: false,
     }];
     let ran = home.free(&[home.kind(KindName::Caches)]);
     assert_eq!(ran.stays, []);
@@ -273,9 +279,9 @@ fn a_cache_goes_whole_after_a_run_that_died_before_its_first_move() {
     );
 }
 
-/// Breaks: compare the spelling of a kept folder, or let a misspelt one pass unheard.
+/// Breaks: compare the spelling of a kept folder; or have one that is gone stop the run.
 #[test]
-fn a_kept_folder_holds_by_any_of_its_names_and_a_lost_one_stops_the_run() {
+fn a_kept_folder_holds_by_any_of_its_names_and_a_lost_one_stops_nothing() {
     let mut home = Home::new();
     symlink(home.path("work"), home.path("other")).expect("a link");
     home.rules.keep = vec!["other/ada/engine".into()];
@@ -284,10 +290,22 @@ fn a_kept_folder_holds_by_any_of_its_names_and_a_lost_one_stops_the_run() {
     home.rules.keep = Vec::new();
     let seen = home.kind(KindName::Builds);
     home.rules.keep = vec!["work/adda".into()];
+    assert_eq!(home.free(&[seen]).stays, []);
+    assert!(!home.is_there(&format!("{TARGET}/debug/deps/engine.o")));
+}
+
+/// Break: take a kept path for one that is gone, or that is there, where the system does not say.
+#[test]
+fn a_kept_path_that_does_not_read_stops_the_run_with_the_reason() {
+    let mut home = Home::new();
+    home.write("work/note", "a file");
+    let seen = home.kind(KindName::Builds);
+    home.rules.keep = vec!["work/note/deep".into()];
     let disk = Disk {
         rules: &home.rules,
         home: home.folder.path(),
         runner: &System::default(),
+        unpressed: None,
     };
     let run = Run {
         disk: &disk,
@@ -296,10 +314,8 @@ fn a_kept_folder_holds_by_any_of_its_names_and_a_lost_one_stops_the_run() {
         stopped: &|| false,
         clock: &SystemClock,
     };
-    let refused = run
-        .free(&[seen])
-        .expect_err("a kept folder that is not there");
-    assert!(refused.to_string().contains("work/adda"), "{refused}");
+    let refused = run.free(&[seen]).expect_err("a path through a file");
+    assert!(refused.to_string().contains("work/note/deep"), "{refused}");
     assert!(home.is_there(&format!("{TARGET}/debug/deps/engine.o")));
 }
 
@@ -329,21 +345,6 @@ fn a_list_of_open_files_that_was_cut_off_is_none() {
     assert!(matches!(now(None), Err(UsersError::CutOff)));
     assert!(matches!(now(Some(2)), Err(UsersError::CutOff)));
     assert_eq!(now(Some(0)).expect("a list").open.len(), 1);
-}
-
-/// Break: start `lsof` by its name alone: launchd's search path has no `/usr/sbin`, and everything stays.
-#[cfg(target_os = "macos")]
-#[test]
-fn lsof_is_started_without_a_search_path() {
-    let there = std::path::Path::new(LSOF);
-    assert!(there.is_absolute() && there.exists(), "{LSOF}");
-    assert_eq!(
-        Users::now(&Lsof(Some(0), "p1\ncinit\nn/\n"), None)
-            .expect("a list")
-            .open
-            .len(),
-        1
-    );
 }
 
 /// A machine whose Docker is off, where `lsof` prints this.

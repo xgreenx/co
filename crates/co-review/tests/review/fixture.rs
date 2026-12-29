@@ -7,7 +7,10 @@ use std::{
         OnceCell,
         RefCell,
     },
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     error::Error,
     fs,
     os::unix::fs::symlink,
@@ -22,10 +25,10 @@ use co_core::{
     Blocker,
     Body,
     Build,
+    ChangeName,
     Clock,
     CompanyRoles,
     Config,
-    Created,
     Decision,
     ForWhom,
     Globs,
@@ -39,13 +42,16 @@ use co_core::{
     ReposAdded,
     SECURITY_AUDITOR,
     ScopeRule,
+    Sha,
     TaskId,
+    UnreadFiles,
     Verdict,
     company::OWNER_WORD,
 };
 use co_fixtures::{
     store::Clones,
     tasks::{
+        OpensTasks as _,
         REPO,
         TaskFolder,
         URL,
@@ -55,14 +61,29 @@ use co_fixtures::{
 };
 use co_github::Carry;
 use co_ledger::stages::Stages;
-use co_messages::queue::HeldPr;
+use co_lints::Gap;
+use co_messages::{
+    question,
+    queue::HeldPr,
+};
 use co_review::{
+    answers::{
+        Answering,
+        AsksOwner,
+        GivenAnswers,
+    },
+    at_rest::{
+        EachMoves,
+        Moves,
+    },
     company::{
         Company,
         CompanyError,
     },
     holds::{
+        HeadLints,
         Holds,
+        TellsMoves,
         TellsStages,
     },
     merge::{
@@ -75,6 +96,11 @@ use co_review::{
         Rewrite,
     },
     split::SplitAnswer,
+    tested::{
+        self,
+        TellsTested,
+        UncheckedHead,
+    },
     wanted::Wanted,
 };
 use co_store::{
@@ -90,11 +116,13 @@ use co_store::{
     roster::{
         Change,
         FOLDER,
+        Roster,
         Session,
     },
     store::{
         Store,
         StoreError,
+        Way,
         Writer,
         Writers,
     },
@@ -180,6 +208,49 @@ impl Holds for &Told {
     }
 }
 
+/// What the lints keep each request for in a test; nothing at first. A file let pass ends each fault of the tool or of the commit before.
+#[derive(Default)]
+pub(crate) struct Looked(pub(crate) RefCell<Option<Gap>>);
+
+impl HeadLints for &Looked {
+    fn stops(
+        &self,
+        _: &ChangeName,
+        _: &Sha,
+        passed: &UnreadFiles,
+    ) -> Result<Option<Gap>, Refusal> {
+        let gap = self.0.borrow().clone();
+        Ok(gap.filter(|gap| {
+            !matches!(gap, Gap::Tool(_) | Gap::Base(_)) || passed.0.is_empty()
+        }))
+    }
+}
+
+/// How the tests stand of each request that GitHub runs no check of: a run passed, until a test says otherwise.
+pub(crate) struct RunsOf(
+    pub(crate) RefCell<tested::Tested>,
+    pub(crate) RefCell<Vec<UncheckedHead>>,
+);
+
+impl Default for RunsOf {
+    fn default() -> RunsOf {
+        RunsOf(
+            RefCell::new(tested::Tested::Passed {
+                runs: vec![7],
+                left: None,
+            }),
+            RefCell::default(),
+        )
+    }
+}
+
+impl TellsTested for &RunsOf {
+    fn tested(&self, head: &UncheckedHead) -> tested::Tested {
+        self.1.borrow_mut().push(head.clone());
+        self.0.borrow().clone()
+    }
+}
+
 /// The questions a test sets, none and nobody tells them, how the ended ones were answered, and the task each one of
 /// them was asked in where that is one task alone; the others are told of every task asked about.
 pub(crate) struct AskedOf(
@@ -201,6 +272,16 @@ pub(crate) struct StagesOf(pub(crate) RefCell<Option<Stages>>);
 
 impl TellsStages for &StagesOf {
     fn stages(&self) -> Option<Stages> {
+        self.0.borrow().clone()
+    }
+}
+
+/// What moves the members' rows on, as a test says it.
+#[derive(Default)]
+pub(crate) struct MovesOf(pub(crate) RefCell<EachMoves>);
+
+impl TellsMoves for &MovesOf {
+    fn moves(&self) -> EachMoves {
         self.0.borrow().clone()
     }
 }
@@ -248,6 +329,20 @@ impl TellsQuestions for AskedOf {
     }
 }
 
+/// What was put to the owner, the first as `Q-0101`.
+#[derive(Default)]
+pub(crate) struct PutToOwner(pub(crate) RefCell<Vec<question::Change>>);
+
+impl AsksOwner for PutToOwner {
+    fn change(&self, change: &question::Change) -> Result<QuestionId, Refusal> {
+        let mut put = self.0.borrow_mut();
+        put.push(change.clone());
+        let id = format!("Q-{:04}", 100 + put.len());
+        id.parse()
+            .map_err(|_| Refusal::new(format!("{id} is no id")))
+    }
+}
+
 /// A task, the config the company reads, and the build new tasks take their templates from.
 pub(crate) struct Desk {
     place: Place,
@@ -255,10 +350,17 @@ pub(crate) struct Desk {
     config: Config,
     /// The holds on the pull requests.
     pub(crate) holds: Told,
+    pub(crate) lints: Looked,
+    /// What it tells of the tests, and of which heads it was asked.
+    pub(crate) tests: RunsOf,
     /// The open questions of every task.
     pub(crate) questions: AskedOf,
+    /// What was put to the owner.
+    pub(crate) owner: PutToOwner,
     /// How far the rows are; nobody tells it until a test does.
     pub(crate) stages: StagesOf,
+    /// What moves the rows of the members on; nothing until a test says.
+    pub(crate) moves: MovesOf,
     /// Its store once [`Desk::later`].
     later: Option<Store>,
     /// The task's id.
@@ -281,6 +383,13 @@ impl Desk {
         let folder = TaskFolder::open();
         let task = folder.staffed().id;
         Desk::at(Place::Folder(Box::new(folder)), task)
+    }
+
+    /// The sessions of the members with a row to work on now or a last look.
+    pub(crate) fn busy(&self) -> Outcome<BTreeSet<String>> {
+        let now = self.co("manager").each_now(&Roster::of(self.store())?)?;
+        let busy = now.into_iter().filter(|(_, now)| !now.rests());
+        Ok(busy.map(|(session, _)| session).collect())
     }
 
     /// A store in a plain folder that holds no task yet.
@@ -313,15 +422,30 @@ impl Desk {
             build,
             config,
             holds: Told(RefCell::new(Some(Vec::new()))),
+            lints: Looked::default(),
+            tests: RunsOf::default(),
             questions: AskedOf(
                 RefCell::new(Some(Vec::new())),
                 RefCell::new(Vec::new()),
                 RefCell::new(BTreeMap::new()),
             ),
+            owner: PutToOwner::default(),
             stages: StagesOf::default(),
+            moves: MovesOf::default(),
             later: None,
             task,
             id: OnceCell::new(),
+        })
+    }
+
+    /// `given` answers of an author, whose changed points reach [`Desk::owner`].
+    pub(crate) fn answering<'a>(
+        &'a self,
+        given: Option<&'a GivenAnswers>,
+    ) -> Option<Answering<'a>> {
+        given.map(|answers| Answering {
+            answers,
+            owner: &self.owner,
         })
     }
 
@@ -342,6 +466,11 @@ impl Desk {
         if let Place::Folder(folder) = &self.place {
             self.later = Some(Store::folder(folder.root()).with_clock(Later(moment)));
         }
+    }
+
+    /// Its writes go to whoever applies them by `way`.
+    pub(crate) fn handing(&mut self, way: impl Way + 'static) {
+        self.later = Some(Store::folder(self.store().root()).handing(way));
     }
 
     /// A desk of its own at the store in `root`, as another process has one.
@@ -383,27 +512,9 @@ impl Desk {
 
     /// A new task `title` on the company's repo, which the manager opens; its id.
     pub(crate) fn open_task(&self, title: &str) -> Outcome<String> {
-        let manager = member("manager");
-        let mut writer = Writer {
-            session: &manager,
-            routing: &self.config.routing,
-            carry: &mut NoCarry,
-        };
-        Ok(self
-            .store()
-            .write(|write| {
-                write.create(
-                    Created {
-                        title: title.to_owned(),
-                        repos: vec![REPO.into()],
-                        differs: None,
-                    },
-                    "",
-                    writer.again(),
-                    &self.build,
-                )
-            })?
-            .id)
+        let company = (&self.config.routing, &self.build);
+        let opened = self.store().open_task(title, &member("manager"), company)?;
+        Ok(opened.id)
     }
 
     /// `body` appended to the staffed task by the member `key`, as the store takes it with no check.
@@ -430,6 +541,20 @@ impl Desk {
             writer,
             None,
         )?;
+        Ok(())
+    }
+
+    /// `lines` appended to the staffed task by the member `key` in one write.
+    pub(crate) fn write_all_as(&self, key: &str, lines: &[Body]) -> Outcome {
+        let session = member(key);
+        let writer = Writer {
+            session: &session,
+            routing: &self.config.routing,
+            carry: &mut NoCarry,
+        };
+        let mut lines = lines.iter().cloned();
+        self.store()
+            .advance::<LoadError>(&self.task, |_, _| Ok(lines.next()), writer)?;
         Ok(())
     }
 
@@ -534,16 +659,21 @@ impl Desk {
     }
 
     /// The same desk where a change of a file that `glob` matches needs an approve of the security auditor.
-    pub(crate) fn audited(mut self, glob: &str) -> Outcome<Desk> {
+    pub(crate) fn audited(self, glob: &str) -> Outcome<Desk> {
+        self.read_by(SECURITY_AUDITOR, glob)
+    }
+
+    /// The same desk where a change of a file of `glob` needs the approve of `role`.
+    pub(crate) fn read_by(mut self, role: &str, glob: &str) -> Outcome<Desk> {
         let routing = &mut self.config.routing;
-        let auditor = vec![SECURITY_AUDITOR.to_owned()];
+        let importance = format!("read by {role}");
         routing
             .importance
-            .insert("audited".to_owned(), vec![auditor]);
+            .insert(importance.clone(), vec![vec![role.to_owned()]]);
         routing.paths.push(PathRule {
             repo: "*".to_owned(),
             globs: Globs::new(vec![glob.to_owned()])?,
-            importance: "audited".to_owned(),
+            importance,
         });
         Ok(self)
     }
@@ -605,6 +735,11 @@ impl Desk {
         self
     }
 
+    /// The company has `roles` alone, each of which reviews.
+    pub(crate) fn has_roles<'r>(&mut self, roles: impl IntoIterator<Item = &'r str>) {
+        self.config.roles = CompanyRoles::of(roles.into_iter().map(|role| (role, false)));
+    }
+
     /// The company calls `role` as `called` says, in a settings folder `at` that has every other file of the build.
     pub(crate) fn calling(self, at: &Path, role: &str, called: &str) -> Outcome<Desk> {
         let row = format!("[role.{role}]\n");
@@ -634,6 +769,24 @@ impl Desk {
     /// The merge gate with `table` added to its approvals.toml.
     pub(crate) fn with_merge_table(mut self, table: &str) -> Outcome<Desk> {
         let approvals = format!("{}\n{table}", self.build.text("approvals.toml")?);
+        self.config = self
+            .config
+            .with_merge_gate(&approvals, &self.build.text("routing.toml")?)?;
+        Ok(self)
+    }
+
+    /// The same desk with the tested row of a new company, which asks each project for all its tests, and the rows `named`:
+    /// the company's own repository has no row either.
+    pub(crate) fn asking_every_test(mut self, named: &str) -> Outcome<Desk> {
+        let shipped = self.build.text("approvals.toml")?;
+        let (before, rest) =
+            shipped.split_once("[[gate.merge.tested]]").ok_or("a row")?;
+        let (_, after) = rest.split_once("\n[").ok_or("a table behind it")?;
+        let sample = include_str!("../../../../sample/build/approvals.toml");
+        let (_, every) = sample.split_once("[[gate.merge.tested]]").ok_or("a row")?;
+        let (every, _) = every.split_once("\n\n").ok_or("a line behind it")?;
+        let every = format!("[[gate.merge.tested]]{every}\n");
+        let approvals = format!("{before}{every}{named}\n[{after}");
         self.config = self
             .config
             .with_merge_gate(&approvals, &self.build.text("routing.toml")?)?;
@@ -682,6 +835,17 @@ impl Desk {
         Ok(())
     }
 
+    /// From now on a run of the member `key` goes on for `row` of the task, or for the task alone.
+    pub(crate) fn runs_for(&self, key: &str, row: Option<&str>) -> Outcome {
+        let moves = Moves {
+            work: [(self.task.parse()?, row.map(str::to_owned))].into(),
+            ..Moves::default()
+        };
+        let session = member(key).id;
+        *self.moves.0.borrow_mut() = EachMoves([(session, moves)].into());
+        Ok(())
+    }
+
     /// The company as the member `key` acts through it, with no GitHub to carry verdicts.
     pub(crate) fn co(&self, key: &str) -> Company<'_> {
         Company {
@@ -691,8 +855,11 @@ impl Desk {
             session: member(key),
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(&self.holds),
+            lints: Box::new(&self.lints),
+            tests: Box::new(&self.tests),
             questions: Box::new(&self.questions),
             stages: Box::new(&self.stages),
+            moves: Box::new(&self.moves),
         }
     }
 
@@ -756,6 +923,8 @@ struct Asked {
     globs: Vec<&'static str>,
     role: &'static str,
     check: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lines: Option<&'static str>,
 }
 
 /// A row of `[[gate.merge.tested]]`.
@@ -802,7 +971,7 @@ struct SelfMerges {
 }
 
 /// The merge table the cases read: the company merges and moves bases, except in [`SECOND_REPO`], where the owner does.
-/// There the company merges `docs/`, and `live/` once a team lead's approve says `on-testnet`. The authors of the tasks
+/// There the company merges `docs/`, and `live/` once a team lead's approve says `on-staging`. The authors of the tasks
 /// `own_checks` names in a repo stand for the reviews every PR needs. `tested` are the runs that changes ask for.
 fn merges(
     own_checks: BTreeMap<&str, Vec<&str>>,
@@ -819,12 +988,22 @@ impl<'t> Table<'t> {
             method: BTreeMap::from([("*", "rebase"), (REPO, "squash")]),
             retargeter: BTreeMap::from([("*", "app"), (SECOND_REPO, OWNER_WORD)]),
             routine: BTreeMap::from([(SECOND_REPO, vec!["docs/**"])]),
-            asked: vec![Asked {
-                repos: vec![SECOND_REPO],
-                globs: vec!["live/**"],
-                role: "team-lead",
-                check: "on-testnet",
-            }],
+            asked: vec![
+                Asked {
+                    repos: vec![SECOND_REPO],
+                    globs: vec!["live/**"],
+                    role: "team-lead",
+                    check: "on-staging",
+                    lines: None,
+                },
+                Asked {
+                    repos: vec![SECOND_REPO],
+                    globs: vec!["images/**"],
+                    role: "team-lead",
+                    check: "on-staging",
+                    lines: Some("tag: .*"),
+                },
+            ],
             tested,
             own_checks,
             by_itself: None,
@@ -839,7 +1018,7 @@ impl<'t> Table<'t> {
 /// An approve in `role` of the PR `url` at [`HEAD`], which needs one of each of `needs`.
 pub(crate) fn approve(url: &str, role: &str, needs: &[&str]) -> Verdict {
     Verdict {
-        subject: subject(url),
+        subject: subject(url).into(),
         required: needs.iter().map(|role| vec![(*role).to_owned()]).collect(),
         ..verdict_of(role, Decision::Approve)
     }

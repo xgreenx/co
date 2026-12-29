@@ -82,6 +82,7 @@ use co_staff::{
     },
 };
 use co_usage::TurnLine;
+use jiff::Timestamp;
 use tempfile::TempDir;
 
 /// A CLI that names its conversation, keeps the summon's prompt, and ends its turn.
@@ -95,6 +96,14 @@ echo "ended done"
 /// A CLI that exits before its turn ends.
 const CRASH: &str = r#"echo "resume=$1" >> "$HOME/starts"
 exit 3
+"#;
+
+/// A CLI whose plan refuses its first turn. Its second one keeps what the launcher's record says meanwhile.
+const REFUSED: &str = r#"echo "started ${1:-c-1}"
+[ -e "$HOME/record.json" ] || { : > "$HOME/record.json"; echo "ended limited"; exit 1; }
+cp "$HOME/../record.json" "$HOME/record.json"
+cat > /dev/null
+echo "ended done"
 "#;
 
 /// A CLI that says it holds no sign-in as often as `$HOME/no` has lines, then breaks as often as `$HOME/breaks` has,
@@ -152,6 +161,9 @@ const SILENT: &str = r#"echo "resume=$1" >> "$HOME/starts"
 echo "started ${1:-c-$$}"
 exec sleep 30
 "#;
+
+/// How long the plan of [`REFUSED`] refuses turns.
+const LIFTS: Duration = Duration::from_millis(100);
 
 const FAST: Timing = Timing {
     backoff_first: Duration::from_millis(10),
@@ -260,6 +272,10 @@ impl Adapter for Script {
             (Output::Stdout, "ended failed") => {
                 Some(Heard::Ended(Ended::Failed("no answer".to_owned())))
             }
+            (Output::Stdout, "ended limited") => Some(Heard::Ended(Ended::Limited {
+                error: "the plan's limit".to_owned(),
+                refresh: Some(Timestamp::now() + LIFTS),
+            })),
             (Output::Stderr, "no such thread") => Some(Heard::Lost),
             (Output::Stderr, "no sign-in") => Some(Heard::SignedOut),
             (Output::Stderr, _) => None,
@@ -287,6 +303,25 @@ impl Adapter for Script {
 
     fn usage(&self) -> Box<dyn ReadUsage> {
         Box::new(Plan)
+    }
+}
+
+/// The daemon, which notes at each ask for messages whether the launcher's record says that the plan refuses turns.
+struct Watching<'m> {
+    place: &'m Place,
+    mailbox: &'m Mailbox,
+    refused: Mutex<Vec<bool>>,
+}
+
+impl Mail for Watching<'_> {
+    fn unread(&self) -> Result<Unread, Unanswered> {
+        let refused = self.place.record().refused_until.is_some();
+        self.refused.lock().expect("the asks").push(refused);
+        self.mailbox.unread()
+    }
+
+    fn tell_managers(&self, text: &str) -> Result<(), Unanswered> {
+        self.mailbox.tell_managers(text)
     }
 }
 
@@ -639,6 +674,73 @@ fn a_turns_end_keeps_the_plans_limits_read_once_while_fresh() {
     assert_eq!(record.limits, [Plan::limit()]);
     assert!(record.limits_at.is_some(), "{record:?}");
     assert_eq!(place.state("reads"), "[(\"ZV_ENV\", \"set\")]\n");
+}
+
+/// Breaks: record no refusal, and a member at its limit looks as if it rested; or keep the refusal after a done turn.
+#[test]
+fn a_refusal_by_the_plans_limit_stands_in_the_record_until_a_turn_is_done() {
+    let place = Place::new();
+    let mailbox = Mailbox::holding(&[1]);
+    let launcher = place
+        .launch(REFUSED, &mailbox)
+        .open()
+        .expect("the launcher opens");
+    let stop = StopOnDrop(launcher.stopper());
+    let before = Timestamp::now();
+
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            let stop = stop;
+            mailbox.over(1);
+            drop(stop);
+        });
+        launcher.run()
+    });
+
+    let refused =
+        LauncherRecord::read(&place.folder().join("state")).expect("the kept record");
+    let until = refused.refused_until.expect("the refusal");
+    assert!(until >= before + LIFTS, "{until}");
+    assert_eq!(place.record().refused_until, None);
+}
+
+/// Whoever asks meanwhile reads the record. Break: leave the save to the read of the usage, which a fresh one skips, and the
+/// refusal is written only as the next turn starts.
+#[test]
+fn a_refusal_is_in_the_record_before_the_next_turn_though_the_usage_is_fresh() {
+    let place = Place::new();
+    fs::create_dir_all(place.folder()).expect("the launcher's folder");
+    let read = LauncherRecord {
+        limits_at: Some(Timestamp::now()),
+        ..LauncherRecord::default()
+    };
+    read.save(&place.folder()).expect("the record written");
+    let mailbox = Mailbox::holding(&[1]);
+    let watching = Watching {
+        place: &place,
+        mailbox: &mailbox,
+        refused: Mutex::default(),
+    };
+    let launcher = Launch {
+        mail: &watching,
+        ..place.launch(REFUSED, &mailbox)
+    }
+    .open()
+    .expect("the launcher opens");
+    let stop = StopOnDrop(launcher.stopper());
+
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            let stop = stop;
+            mailbox.over(1);
+            drop(stop);
+        });
+        launcher.run()
+    });
+
+    let refused = watching.refused.lock().expect("the asks");
+    assert_eq!(*refused, [false, true, false]);
+    assert_eq!(place.state("reads"), "");
 }
 
 #[test]

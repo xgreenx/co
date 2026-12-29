@@ -3,6 +3,7 @@
 
 use co_fixtures::github::APP_LOGIN;
 use std::{
+    fs,
     sync::{
         Arc,
         Mutex,
@@ -16,6 +17,7 @@ use co_core::{
     Decision,
     MANAGER,
     MergesWithoutOwner,
+    PrDecided,
     PrState,
     PullRequestRef,
     Refusal,
@@ -79,6 +81,7 @@ use co_messages::{
         },
     },
     msg::merge::{
+        Decided,
         Offer,
         Whose,
     },
@@ -93,11 +96,16 @@ use co_watch::{
         OfferNews,
         Offers,
     },
+    openchanges::Here,
     prs::Hears as _,
+    turns::TurnServed,
 };
 use jiff::Timestamp;
 
-use crate::moves::room;
+use crate::{
+    moves::room,
+    selfmerge::Unknown,
+};
 
 const NOW: &str = "2026-12-20T10:00:00Z";
 const LATER: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -152,6 +160,15 @@ fn owners(head: &str) -> Whose {
     }))
 }
 
+/// A decision that carries the merge and `links` the request or not.
+fn decided(links: bool) -> Whose {
+    Whose::Decided(Box::new(Decided {
+        decision: "P-0007".parse().expect("a decision"),
+        settles: "it may merge".to_owned(),
+        links,
+    }))
+}
+
 /// The staffed task with request 9 open, a line of its author for it, and the duty.
 struct Desk {
     tasks: TaskFolder,
@@ -178,6 +195,7 @@ impl Desk {
             author: Login::from(APP_LOGIN),
             member: false,
             base: "main".to_owned(),
+            branch: "feature".to_owned(),
             deleted_base: None,
             asked: Vec::new(),
         };
@@ -195,6 +213,12 @@ impl Desk {
             settings: settings(StaffLimits::default()),
         };
         let judge = Told(Arc::new(Mutex::new((Ok(whose), 0))));
+        let turns = Arc::new(TurnServed {
+            state: tasks.suite().root().to_owned(),
+            reviewed: Arc::new(Unknown),
+            here: Here { places: Vec::new() },
+            writes: Mutex::default(),
+        });
         let news = OfferNews::of(Arc::clone(&room));
         let desk = Desk {
             tasks,
@@ -203,7 +227,7 @@ impl Desk {
                 sending,
                 Arc::new(github),
                 judge.clone(),
-                news.clone(),
+                (news.clone(), turns),
             ),
             room,
             judge,
@@ -245,10 +269,13 @@ impl Desk {
             no_deadline: false,
             moved_from: None,
             asks_back: false,
+            acts: Vec::new(),
             files: Vec::new(),
             follows: None,
             offer: false,
             wake: None,
+            about: None,
+            teller: None,
         }));
     }
 
@@ -259,11 +286,33 @@ impl Desk {
             pr: URL.parse().expect("a pull request"),
             sha: sha.to_owned(),
             tested_on: None,
-            joint: false,
             unnamed: None,
             by_itself,
             what: None,
         }));
+    }
+
+    /// The author names a decision for request 9.
+    fn names(&self) {
+        let named = PrDecided {
+            url: URL
+                .parse::<PullRequestRef>()
+                .expect("a pull request")
+                .into(),
+            decision: "P-0007".parse().expect("a decision"),
+        };
+        self.tasks
+            .append(TASK, &session(AUTHOR), named.into(), None)
+            .expect("the decision");
+    }
+
+    /// What the manager was told of a decided merge.
+    fn notices(&self) -> Vec<String> {
+        let unread = |mailroom: &Mailroom| {
+            let unread = mailroom.inbox("local_manager").unread();
+            unread.map(|sent| sent.text.clone()).collect()
+        };
+        self.room.read(unread)
     }
 
     fn says(&self, whose: Result<Whose, Refusal>) {
@@ -453,7 +502,7 @@ fn a_commit_is_offered_once_and_a_new_one_anew() {
         desk.duty.sending.clone(),
         Arc::clone(&desk.duty.github),
         desk.judge.clone(),
-        desk.news.clone(),
+        (desk.news.clone(), Arc::clone(&desk.duty.turns)),
     );
     assert_eq!(desk.passes(1), (0, vec![]));
 
@@ -572,7 +621,7 @@ fn a_new_merge_takes_the_place_of_a_members_button_for_an_older_commit() {
             .parse()
             .expect("a run"),
         attempt: 1,
-        environment: "mainnet".to_owned(),
+        environment: "production".to_owned(),
         head: LATER.parse().expect("a commit"),
     };
 
@@ -601,6 +650,23 @@ fn a_new_merge_takes_the_place_of_a_members_button_for_an_older_commit() {
     pressed.fails(7);
     let listed = pressed.passes(1).1;
     assert_eq!(listed.iter().map(|item| item.n).collect::<Vec<_>>(), [8]);
+}
+
+/// Breaks: leave the build of what the lints alone keep in its usual turn; ask for that of a line that waits for more; or
+/// look at it again only after hours, though no event tells of the build.
+#[test]
+fn a_line_that_the_lints_alone_keep_has_its_head_built_first() {
+    let mut desk = Desk::open(Whose::NotYet);
+    let asks = desk.tasks.suite().root().join("index-asks.json");
+    desk.passes(0);
+    assert!(!asks.exists());
+    desk.says(Ok(Whose::Unread));
+    desk.hears();
+    desk.passes(1);
+    let asked = fs::read_to_string(asks).expect("the asks");
+    assert!(asked.contains(URL) && asked.contains(HEAD), "{asked}");
+    assert_eq!(desk.passes(9).0, 0);
+    assert_eq!(desk.passes(1).0, 1);
 }
 
 /// GitHub is asked again for what can have changed the answer. Breaks: ask at each pass; hear no event, or none that
@@ -752,4 +818,69 @@ fn a_request_of_a_paused_account_is_offered_once_its_limit_is_back() {
     let github = Arc::get_mut(&mut desk.duty.github).expect("no pass runs");
     github.paused.clear();
     assert_eq!(desk.passes(10).1.len(), 1);
+}
+
+/// Breaks: tell the managers nothing, and the merge waits unseen; say it again at the next event; leave out that the first
+/// call only prints; or say so of a decision that links the request.
+#[test]
+fn the_managers_hear_once_of_a_merge_that_the_owner_decided() {
+    for links in [true, false] {
+        let mut desk = Desk::open(decided(links));
+        desk.sends("M-900001", [AUTHOR, "local_lead"], None);
+        for _ in 0..2 {
+            assert_eq!(desk.passes(1).1, []);
+            desk.hears();
+        }
+        let notices = desk.notices();
+        let [notice] = &notices[..] else {
+            panic!("one notice: {notices:?}")
+        };
+        let command = "`co pr merge --re M-900001 --decision P-0007`";
+        assert!(notice.contains(command), "{notice}");
+        assert!(notice.contains("settles: it may merge"), "{notice}");
+        assert_eq!(notice.contains("the first call merges nothing"), !links);
+    }
+}
+
+/// Breaks: leave the button that stood there before the decision was named, and the owner is asked for what they decided; take
+/// it off while its press runs; or keep the list closed to that head once a reviewer says no.
+#[test]
+fn a_merge_that_a_decision_carries_leaves_the_owners_list_until_it_does_not() {
+    let mut desk = Desk::open(owners(HEAD));
+    desk.sends("M-900001", [AUTHOR, "local_lead"], None);
+    let item = desk.passes(1).1.remove(0);
+    desk.names();
+    desk.says(Ok(decided(true)));
+    assert_eq!(desk.passes(1).1, []);
+    desk.says(Ok(owners(HEAD)));
+    desk.hears();
+    let again = desk.passes(1).1;
+    let [back] = &again[..] else {
+        panic!("one item: {again:?}")
+    };
+    assert_ne!(back.n, item.n);
+
+    desk.presses(back);
+    desk.says(Ok(decided(true)));
+    desk.hears();
+    assert_eq!(desk.passes(1).1, again);
+}
+
+/// Break: leave out the decision that a request names, and one named after its merge line changes nothing for hours.
+#[test]
+fn a_decision_named_after_the_line_brings_a_read() {
+    let mut desk = Desk::open(Whose::NotYet);
+    assert_eq!(desk.passes(0).0, 1);
+    assert_eq!(desk.passes(1).0, 0);
+    let named = PrDecided {
+        url: URL
+            .parse::<PullRequestRef>()
+            .expect("a pull request")
+            .into(),
+        decision: "P-0007".parse().expect("a decision"),
+    };
+    desk.tasks
+        .append(TASK, &session(AUTHOR), named.into(), None)
+        .expect("the decision");
+    assert_eq!(desk.passes(1).0, 1);
 }

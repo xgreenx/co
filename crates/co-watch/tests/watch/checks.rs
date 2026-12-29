@@ -28,6 +28,11 @@ use co_core::{
     RunError,
     System,
 };
+use co_docker::{
+    Docker as Dockers,
+    TRIMMER,
+    UNHURRIED,
+};
 use co_fixtures::{
     Program as _,
     github::FakeGitHub,
@@ -307,6 +312,8 @@ fn a_failed_check_is_known_as_failed_stays_due_and_holds_up_no_other() {
         false,
     );
     assert_eq!(failed(duty.tried()), [disk(true), queue]);
+    let keys: Vec<String> = duty.tried().iter().map(|one| one.key.to_string()).collect();
+    assert_eq!(keys, ["check disk", "check queue"]);
 
     checkout.program("disk", "echo whole");
     let told_next = duty
@@ -400,34 +407,44 @@ fn a_row_names_a_file_of_the_folder_a_pace_and_a_name_of_its_own() {
     assert_eq!(checkout.load("# None.\n").map(|checks| checks.len()), Ok(0));
 }
 
-/// Docker as a look at its disk meets it: `docker system df` prints what it keeps, or fails, and whether it is on.
+/// Docker as a look at its disk meets it: `df` in a container prints the space on it, `docker system df` what it keeps, and
+/// each fails without its text; and whether it is on.
 #[derive(Clone)]
 struct Docker {
+    space: Arc<Mutex<Option<String>>>,
     kept: Arc<Mutex<Option<String>>>,
     on: Arc<AtomicBool>,
+    /// Whether it has the image that a look at the disk runs from.
+    has_image: Arc<AtomicBool>,
 }
 
 impl Docker {
-    fn keeping(images: &str) -> Docker {
+    /// Docker with a disk of 50 GB, `taken` GB of it.
+    fn with(taken: f64) -> Docker {
         let docker = Docker {
+            space: Arc::default(),
             kept: Arc::default(),
             on: Arc::new(AtomicBool::new(true)),
+            has_image: Arc::new(AtomicBool::new(true)),
         };
-        docker.keeps(images);
+        docker.takes(taken);
         docker
     }
 
-    /// It keeps `images`, such as `40GB`, and 1.5 GB of containers.
-    fn keeps(&self, images: &str) {
-        let lines = [
-            ("Images", images),
+    /// `taken` GB of the disk are taken, and its images, which share most of their layers, count for 90 GB.
+    fn takes(&self, taken: f64) {
+        let free = ((50.0 - taken) * 1e9).round();
+        let space = format!("  1B-blocks       Avail\n50000000000 {free}\n");
+        let kept = [
+            ("Images", "90GB"),
             ("Containers", "1500MB"),
             ("Local Volumes", "0B"),
         ]
         .map(|(kind, size)| {
             format!("{{\"Active\":\"1\",\"Size\":\"{size}\",\"Type\":\"{kind}\"}}\n")
         });
-        *self.kept.lock().expect("what it keeps") = Some(lines.concat());
+        *self.space.lock().expect("the space") = Some(space);
+        *self.kept.lock().expect("what it keeps") = Some(kept.concat());
     }
 }
 
@@ -435,9 +452,18 @@ impl CommandRunner for Docker {
     fn run(&self, command: &Command) -> Result<Done, RunError> {
         let asked = command.argv()[1..].join(" ");
         let on = self.on.load(Ordering::Relaxed);
-        let said = match asked.starts_with("system df") {
-            true => self.kept.lock().expect("what it keeps").clone(),
-            false => Some("6.8.0".to_owned()),
+        let has_image = self.has_image.load(Ordering::Relaxed);
+        let said = if asked.starts_with("image ls") {
+            Some(if has_image { "sha256:391b\n" } else { "" }.to_owned())
+        } else if asked.starts_with("system df") {
+            self.kept.lock().expect("what it keeps").clone()
+        } else if asked.contains("--entrypoint /usr/sbin/fstrim") {
+            None
+        } else if asked.contains("--entrypoint /bin/df") {
+            let space = self.space.lock().expect("the space").clone();
+            space.filter(|_| has_image)
+        } else {
+            Some("6.8.0".to_owned())
         };
         let said = said.filter(|_| on);
         Ok(Done {
@@ -455,7 +481,7 @@ const DISK: &str = r#"
 name = "docker-disk"
 every = "10m"
 to = "team-lead"
-docker_disk = { gb = 50, percent = 80 }
+docker_disk = { percent = 80 }
 "#;
 
 impl Docker {
@@ -483,34 +509,31 @@ impl Docker {
     }
 }
 
-/// Breaks: tell every look over the bar; forget with the daemon that it was told; or count a look while Docker is off as
+/// Breaks: go by what Docker counts, in place of the disk's own space; tell every look over the bar; forget with the daemon that it was told; or count a look while Docker is off as
 /// one under the bar.
 #[test]
 fn docker_s_disk_over_its_bar_is_told_once_until_it_was_under_it() {
-    let docker = Docker::keeping("38.5GB");
+    let docker = Docker::with(40.0);
     let told = docker.disk_looks(&[
         &|_| {},
-        &|docker| docker.keeps("38.6GB"),
-        &|docker| docker.keeps("45GB"),
+        &|docker| docker.takes(40.1),
+        &|docker| docker.takes(45.0),
         &|docker| docker.on.store(false, Ordering::Relaxed),
         &|docker| docker.on.store(true, Ordering::Relaxed),
-        &|docker| docker.keeps("20GB"),
-        &|docker| docker.keeps("60GB"),
+        &|docker| docker.takes(20.0),
+        &|docker| docker.takes(50.0),
     ]);
     let counts: Vec<usize> = told.iter().map(Vec::len).collect();
     assert_eq!(counts, [0, 1, 0, 0, 0, 0, 1], "{told:?}");
     let first = &told[1][0];
     assert!(
         first.starts_with(
-            "What Docker keeps adds up to 40.1 GB, over 80 % of its 50.0 GB disk: images 38.6, containers 1.5, local volumes \
-             0.0. By this count 9.9 GB are left;"
+            "Docker's disk has 9.9 GB free of 50.0 GB: over 80 % is taken. Docker counts, in GB, images 90.0, containers 1.5, \
+             local volumes 0.0;"
         ),
         "{first}"
     );
-    assert!(
-        told[6][0].contains("By this count 0.0 GB are left"),
-        "{told:?}"
-    );
+    assert!(told[6][0].contains("has 0.0 GB free"), "{told:?}");
 }
 
 /// Break: write a run without a bar passed as anything else than its time, and an older record no longer reads.
@@ -518,7 +541,7 @@ fn docker_s_disk_over_its_bar_is_told_once_until_it_was_under_it() {
 fn a_record_of_times_alone_reads_and_writes_back_as_it_was() {
     let record = format!("{{\"docker-disk\":\"{NOON}\"}}");
     let mut told: ChecksTold = serde_json::from_str(&record).expect("the record");
-    let docker = Docker::keeping("45GB");
+    let docker = Docker::with(45.0);
     let checkout = Checkout::new();
     let checks = checkout.load(DISK).expect("the check");
     let mut duty = Checks::new(
@@ -542,17 +565,63 @@ fn a_record_of_times_alone_reads_and_writes_back_as_it_was() {
     );
 }
 
+/// Breaks: say it in Docker's words, and nobody reads what brings the image; or say it of a Docker that fails with the image
+/// there, or of one that is off.
+#[test]
+fn a_look_or_a_trim_without_its_image_names_what_fetches_it() {
+    let docker = Docker::with(20.0);
+    let fetches = format!("`docker pull {TRIMMER}` fetches it");
+    let looks = || {
+        Dockers::of_account(&docker)
+            .space()
+            .map_err(|error| error.to_string())
+    };
+    let trims = || {
+        let gave = Dockers::of_account(&docker).give_back(UNHURRIED);
+        gave.map_err(|error| error.to_string())
+    };
+
+    docker.has_image.store(false, Ordering::Relaxed);
+    for why in [looks().map(drop), trims().map(drop)] {
+        assert!(
+            why.as_ref().is_err_and(|why| why.contains(&fetches)),
+            "{why:?}"
+        );
+    }
+
+    docker.has_image.store(true, Ordering::Relaxed);
+    *docker.space.lock().expect("the space") = None;
+    for why in [looks().map(drop), trims().map(drop)] {
+        assert!(
+            why.as_ref().is_err_and(|why| !why.contains("docker pull")),
+            "{why:?}"
+        );
+    }
+
+    docker.has_image.store(false, Ordering::Relaxed);
+    docker.on.store(false, Ordering::Relaxed);
+    assert_eq!(looks(), Ok(None));
+    assert!(trims().is_err_and(|why| !why.contains("docker pull")));
+}
+
 /// Break: take every failed look for Docker being off, and a check that no longer reads the disk is never noticed.
 #[test]
 fn a_docker_that_answers_but_not_what_it_keeps_is_a_failed_check() {
-    let docker = Docker::keeping("20GB");
+    let docker = Docker::with(20.0);
     let checkout = Checkout::new();
-    for said in [
-        None,
-        Some("no table"),
-        Some(r#"{"Type":"Images","Size":"20 parsecs"}"#),
+    let none = || None;
+    for (space, kept) in [
+        (none(), none()),
+        (Some("no table"), none()),
+        (Some("1B-blocks Avail\n50000000000\n"), none()),
+        (Some("1B-blocks Avail\n50000000000 0\n"), none()),
+        (
+            Some("1B-blocks Avail\n50000000000 0\n"),
+            Some(r#"{"Type":"Images","Size":"20 parsecs"}"#),
+        ),
     ] {
-        *docker.kept.lock().expect("what it keeps") = said.map(str::to_owned);
+        *docker.space.lock().expect("the space") = space.map(str::to_owned);
+        *docker.kept.lock().expect("what it keeps") = kept.map(str::to_owned);
         let checks = checkout.load(DISK).expect("the check");
         let mut duty = Checks::new(
             checks,
@@ -566,7 +635,7 @@ fn a_docker_that_answers_but_not_what_it_keeps_is_a_failed_check() {
                 .expect("a pass")
                 .is_empty()
         );
-        assert!(duty.tried()[0].failed.is_some(), "{said:?}");
+        assert!(duty.tried()[0].failed.is_some(), "{space:?} {kept:?}");
         assert_eq!(duty.every(at(NOON)), RETRY);
     }
 }
@@ -635,16 +704,16 @@ fn a_row_names_one_check_with_all_its_figures() {
         let head = "[[check]]\nname = \"disk\"\nevery = \"10m\"\nto = \"team-lead\"\n";
         checkout.load(&format!("{head}{work}\n"))
     };
-    let disk = "docker_disk = { gb = 50, percent = 80 }";
+    let disk = "docker_disk = { percent = 80 }";
     assert!(row(disk).is_ok());
+    // As an earlier version asks for it.
+    assert!(row("docker_disk = { gb = 50, percent = 80 }").is_ok());
     for (work, says) in [
         ("", "exactly one"),
         (&format!("run = \"disk\"\n{disk}"), "exactly one"),
         (&format!("needs = \"docker\"\n{disk}"), "`needs`"),
         ("docker_disc = { gb = 50, percent = 80 }", "docker_disc"),
         ("docker_disk = { gb = 50 }", "percent"),
-        ("docker_disk = { percent = 80 }", "gb"),
-        ("docker_disk = { gb = 0, percent = 80 }", "a disk of 0 GB"),
         ("docker_disk = { gb = 50, percent = 101 }", "101 %"),
         ("docker_disk = { gb = 50, percent = 80, mb = 1 }", "mb"),
         (

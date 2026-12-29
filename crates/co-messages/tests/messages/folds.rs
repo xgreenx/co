@@ -195,11 +195,14 @@ impl Log {
                 reply: (last > 1 && rng.random_bool(0.15))
                     .then(|| id(rng.random_range(1..=last + 1))),
                 asks_back: false,
+                acts: Vec::new(),
                 files: Vec::new(),
                 moved_from: None,
                 follows: None,
                 offer: rng.random_bool(0.1),
                 wake: [None, Some(Wake::Now), Some(Wake::Ride)][rng.random_range(0..3)],
+                about: None,
+                teller: None,
             }));
         }
         Log {

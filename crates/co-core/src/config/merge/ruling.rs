@@ -40,6 +40,17 @@ pub struct Changed<'f> {
     pub lines: Option<Vec<&'f str>>,
 }
 
+impl<'f> Changed<'f> {
+    /// The file at `path`, of which nothing more is known.
+    pub fn at(path: &'f str) -> Changed<'f> {
+        Changed {
+            path,
+            previous: None,
+            lines: None,
+        }
+    }
+}
+
 impl Changed<'_> {
     /// Its path, and its old path where it was renamed.
     pub(crate) fn paths(&self) -> impl Iterator<Item = &str> {
@@ -295,9 +306,6 @@ struct ReasonRow {
     why: String,
 }
 
-/// The table of `[gate.merge]` that a person reads and `co` does not.
-const BY_HAND: &str = "admin_code";
-
 /// The paths of each repo the owner merges, or leaves to the company.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
@@ -351,7 +359,7 @@ impl MergeTable {
         files: &[Changed<'_>],
         said: impl Fn(&str, &str) -> bool,
     ) -> Ruling {
-        if let Some(key) = self.rulings.others.keys().find(|key| *key != BY_HAND) {
+        if let Some(key) = self.rulings.others.keys().next() {
             return Ruling::Owner(Critical::UnknownKey(key.clone()));
         }
         let unread = self.rulings.asked.iter().find_map(|row| match &row.named {

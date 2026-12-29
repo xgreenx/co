@@ -29,27 +29,30 @@ use co_core::{
     Acts,
     At,
     Build,
+    ChangeName,
     Config,
     Decision,
-    PrState,
     PullRequestRef,
     Refusal,
+    Sha,
     TaskId,
-    company::OWNER_LOGIN,
+    UnreadFiles,
     daemon::Request,
 };
 use co_fixtures::{
     github::{
-        ALL_METHODS,
         FakeGitHub,
+        OWNER_LOGIN,
         Repo as _,
         ci_at,
+        open_state,
         opened,
     },
     tasks::{
         HEAD,
         commit_id,
         pull,
+        repositories,
         session,
         subject,
     },
@@ -58,12 +61,13 @@ use co_github::{
     Activity,
     AskAgain,
     Carry,
+    IssueText,
     Login,
     MergeMethod,
-    MergeState,
     MergeStatus,
     RollupState,
 };
+use co_lints::Gap;
 use co_messages::queue::{
     HeldPr,
     Item,
@@ -75,6 +79,7 @@ use co_review::{
         CompanyError,
     },
     holds::{
+        HeadLints,
         Holds,
         Untold,
     },
@@ -144,6 +149,17 @@ struct Quiet;
 impl Holds for Quiet {
     fn on(&self, _: &PullRequestRef) -> Result<Vec<HeldPr>, Refusal> {
         Ok(Vec::new())
+    }
+}
+
+impl HeadLints for Quiet {
+    fn stops(
+        &self,
+        _: &ChangeName,
+        _: &Sha,
+        _: &UnreadFiles,
+    ) -> Result<Option<Gap>, Refusal> {
+        Ok(None)
     }
 }
 
@@ -254,6 +270,12 @@ impl Small {
                 ),
             }
         }
+        fs::write(
+            acts.join("acts.toml"),
+            format!("[program]\npath = [\"{}\"]\n", program.display()),
+        )?;
+        let refused = self.co(&run).expect_err("no folder").to_string();
+        assert!(refused.contains("it is no folder"), "{refused}");
         Ok(fs::remove_dir_all(&acts)?)
     }
 
@@ -279,6 +301,37 @@ impl Small {
         Ok(fs::write(&settings, before)?)
     }
 
+    /// A file of a part that nobody can read leaves the names of the settings, which `co update` reads, and a part that is
+    /// off is told with what adds it. Breaks: refuse for a part that nobody can tell; or bring another model than the
+    /// company names.
+    fn tells_parts(&self) -> Outcome {
+        let hooks = self.root().join(".claude/settings.json");
+        fs::create_dir_all(hooks.parent().ok_or("no folder")?)?;
+        let before = fs::read(&hooks).ok();
+        fs::write(&hooks, "{ \"hooks\": ")?;
+        let memory = self.root().join("build/memory.toml");
+        let usual = fs::read_to_string(&memory)?;
+        let revision = "0123456789abcdef0123456789abcdef01234567";
+        fs::write(
+            &memory,
+            format!(
+                "{usual}\n[model]\nrepository = \"acme/small\"\nrevision = \"{revision}\"\npooling = \"mean\"\n"
+            ),
+        )?;
+        let ran = self.run(&["settings"])?;
+        fs::write(&memory, usual)?;
+        let told = String::from_utf8(ran.stderr)?;
+        assert!(ran.status.success() && !ran.stdout.is_empty(), "{told}");
+        assert!(told.contains("Claude Code's hooks: unknown: "), "{told}");
+        assert!(told.contains("co/acme/small/resolve/"), "{told}");
+        assert!(told.contains("How to add a part: "), "{told}");
+        match before {
+            Some(before) => fs::write(&hooks, before)?,
+            None => fs::remove_file(&hooks)?,
+        }
+        Ok(())
+    }
+
     /// One that serves: its settings filled in and its prompts written on `main`.
     fn serving() -> Outcome<Small> {
         let small = Small::open()?;
@@ -289,6 +342,25 @@ impl Small {
         small.co(&["roles", "gen"])?;
         small.push(&["build", ".claude"], "The prompts");
         Ok(small)
+    }
+
+    /// Opens its first task, beside a daemon that has no message for anybody.
+    fn opens_task(&self) -> Outcome {
+        self.co(&[
+            "task",
+            "new",
+            "--repo",
+            REPO,
+            "--goal",
+            "The shop has a page.",
+            "The first page",
+        ])?;
+        let daemon = StandIn {
+            home: self.user.path(),
+            tasks: &self.tasks(),
+        };
+        daemon.serve(|_: Request<IgnoredAny>| Answer::of(&Vec::<Item>::new()));
+        Ok(())
     }
 
     /// `co decision add` of words that ask for `asked`, a file of features, and hold for all rows of the task that
@@ -408,8 +480,11 @@ impl Office {
             session: session(&format!("local_{key}")),
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(Quiet),
+            lints: Box::new(Quiet),
+            tests: Box::new(Untold),
             questions: Box::new(Quiet),
             stages: Box::new(Untold),
+            moves: Box::new(Untold),
         }
     }
 
@@ -457,6 +532,8 @@ impl Office {
             judged: &[],
             clone: None,
             taken: None,
+            reading: &[],
+            tasks: None,
         });
         Ok(judged.map(drop))
     }
@@ -471,7 +548,6 @@ impl Office {
         let request = MergeRequest {
             pr: pr.parse()?,
             sha: head.parse()?,
-            joint: false,
             unnamed: None,
             read: None,
             decision: None,
@@ -514,23 +590,19 @@ pub(crate) fn github(
     let mut ci = ci_at(head, Some(RollupState::Success), branch, "main");
     ci.passed = vec!["tests".to_owned()];
     github.ci.insert(pr.to_owned(), ci);
-    let state = MergeState {
-        status: MergeStatus::Clean,
-        decision: None,
-        rebaseable: true,
-        state: PrState::Open,
-        stacked_on: None,
-        into_default: true,
-        by_itself: false,
-        methods: ALL_METHODS,
-    };
+    let state = open_state(MergeStatus::Clean);
     github.merge_state.insert(pr.to_owned(), state);
     let activity = Activity {
         pushed: None,
         notes: Vec::new(),
-        opener: Login::from(&*OWNER_LOGIN),
+        opener: Login::from(OWNER_LOGIN),
     };
     github.activities.insert(pr.to_owned(), activity);
+    let text = IssueText {
+        opened: "2026-12-17T10:00:00+00:00".parse()?,
+        body: None,
+    };
+    github.issue_texts.insert(pr.to_owned(), text);
     Ok(github)
 }
 
@@ -552,6 +624,7 @@ fn a_copy_of_the_small_company_takes_a_request_to_its_merge() -> Outcome {
         fs::read_to_string(&settings)?.replace("sample = true\n", ""),
     )?;
     small.co(&["settings"])?;
+    small.tells_parts()?;
     small.reads_acts()?;
     small.reads_env()?;
     small.co(&["roles", "gen"])?;
@@ -580,7 +653,7 @@ fn a_copy_of_the_small_company_takes_a_request_to_its_merge() -> Outcome {
         reviews: None,
     })?;
     let mut pr = opened(FIRST.parse()?, HEAD);
-    pr.author = Login::from(&*OWNER_LOGIN);
+    pr.author = Login::from(OWNER_LOGIN);
     pr.bot = false;
     pr.head_branch = BRANCH.to_owned();
     let link = Link {
@@ -672,36 +745,6 @@ fn a_company_without_a_reviewer_has_a_developer_review() -> Outcome {
     Ok(())
 }
 
-/// The trial of a version from before the goal opens its task with the call below, word for word: the task opens, its
-/// title stands for the goal, and the caller hears how to write one on the open task, not how to open another. Breaks:
-/// refuse a task with no goal; or name the command that opens a second one.
-#[test]
-fn a_task_opened_without_a_goal_takes_its_title_for_it() -> Outcome {
-    let small = Small::serving()?;
-    let base = small.root().head();
-    let ran = small.run(&[
-        "task",
-        "new",
-        "Trial",
-        "--repo",
-        "trial/trial",
-        "--pin",
-        &base,
-    ])?;
-    let said = String::from_utf8(ran.stderr)?;
-    assert!(ran.status.success(), "{said}");
-    assert!(
-        said.contains("T-0001 has no goal, so its title stands for it")
-            && said
-                .contains("`co plan T-0001 intake.md --body-file <the intake with it>`")
-            && !said.contains("co task new Trial"),
-        "{said}"
-    );
-    let intake = fs::read_to_string(small.tasks().join("T-0001/intake.md"))?;
-    assert!(intake.contains("- **Goal**: Trial\n"), "{intake}");
-    Ok(())
-}
-
 /// A new row, as a file of features holds it.
 const FILEVIEW: &str = r#"{ word = "Fileview", text = "pictures open", owner = "free (developer)", files = "page/", after = "any", points = 3 }"#;
 
@@ -721,21 +764,8 @@ fn features(task: &str, features: &[(&str, &str)]) -> String {
 #[test]
 fn the_printed_file_of_features_is_recorded_with_the_plain_words_of_its_row() -> Outcome {
     let small = Small::serving()?;
-    small.co(&[
-        "task",
-        "new",
-        "--repo",
-        REPO,
-        "--goal",
-        "The shop has a page.",
-        "The first page",
-    ])?;
+    small.opens_task()?;
     let tasks = small.tasks();
-    let daemon = StandIn {
-        home: small.user.path(),
-        tasks: &tasks,
-    };
-    daemon.serve(|_: Request<IgnoredAny>| Answer::of(&Vec::<Item>::new()));
     let columns = "| task | owner | files it owns | after | points | feature | what | why | gives | state |\n";
     let plan = format!("# Plan\n\n{columns}{}|\n", "|---".repeat(10));
     fs::write(tasks.join("T-0001/plan.md"), &plan)?;
@@ -755,7 +785,7 @@ fn the_printed_file_of_features_is_recorded_with_the_plain_words_of_its_row() ->
     assert!(recorded.status.success(), "{said}\n{file}");
     let office = Office::of(&small.root().join("build"), &tasks)?;
     let plan = Plan::from(office.store.text("T-0001", TaskFile::Plan)?.as_str());
-    let row = plan.unfinished_row("Fileview").ok_or("no row")?;
+    let row = plan.open_row("Fileview").ok_or("no row")?;
     let plain = row.plain.ok_or("no plain words")?;
     assert_eq!(
         (
@@ -777,21 +807,7 @@ fn the_owners_words_for_a_new_feature_come_with_its_work_or_not_at_all() -> Outc
     let own = format!(
         r#"{{ title = "Pictures", repos = ["{REPO}"], goal = "Pictures of the shop." }}"#
     );
-    small.co(&[
-        "task",
-        "new",
-        "--repo",
-        REPO,
-        "--goal",
-        "The shop has a page.",
-        "The first page",
-    ])?;
-    let tasks = small.tasks();
-    let daemon = StandIn {
-        home: small.user.path(),
-        tasks: &tasks,
-    };
-    daemon.serve(|_: Request<IgnoredAny>| Answer::of(&Vec::<Item>::new()));
+    small.opens_task()?;
     let before = small.written()?;
 
     let unsaid = small.decides(None, &["--task", "T-0001"])?;
@@ -834,11 +850,11 @@ fn the_owners_words_for_a_new_feature_come_with_its_work_or_not_at_all() -> Outc
     let opened = office.store.load("T-0002")?;
     assert_eq!(
         (opened.title.as_str(), opened.repos),
-        ("Pictures", vec![REPO.to_owned()])
+        ("Pictures", repositories(&[REPO]))
     );
     let row = |task: &str| -> Outcome<Vec<(String, String)>> {
         let plan = Plan::from(office.store.text(task, TaskFile::Plan)?.as_str());
-        let row = plan.unfinished_row("Fileview").ok_or("no row")?;
+        let row = plan.open_row("Fileview").ok_or("no row")?;
         Ok(row
             .features
             .iter()

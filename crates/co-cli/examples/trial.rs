@@ -48,7 +48,7 @@ fn main() -> io::Result<ExitCode> {
             return Err(io::Error::other("`--serving` takes one program"));
         };
         company.serves(serving)?;
-        let tried = company.tried_by_serving(home.path())?;
+        let tried = company.tried_by_serving(&[], home.path())?;
         io::stdout().write_all(&tried.stdout)?;
         io::stderr().write_all(&tried.stderr)?;
         return Ok(match tried.status.success() {
@@ -60,7 +60,7 @@ fn main() -> io::Result<ExitCode> {
     for version in versions {
         let trial = Trial {
             home: Home::at(home.path()),
-            github: fs::read_to_string(&version)?,
+            github: Some(fs::read_to_string(&version)?),
             before: company.at("bin/co-current"),
         };
         let ended = match trial.run(&company.at("bin/co")) {

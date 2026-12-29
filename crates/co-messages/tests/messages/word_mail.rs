@@ -29,6 +29,7 @@ use co_fixtures::{
 use co_messages::{
     awaited::Item,
     envelope::{
+        AnsweredBy,
         Kind,
         MessageId,
         Outgoing,
@@ -252,8 +253,9 @@ impl Post {
             to: "owner".to_owned(),
             text: text.to_owned(),
             notice: false,
-            ask,
+            ask: ask.then_some(AnsweredBy::Words),
             files: Vec::new(),
+            about: None,
         };
         self.desk.resolve(who, answer)
     }
@@ -542,10 +544,14 @@ fn an_answer_goes_to_its_word_and_rings_nobody() {
         (more.to.as_slice(), more.follows),
         (["W-0001".to_owned()].as_slice(), Some(sent[0].id))
     );
-    let due = post.desk.room.read(|mailroom| mailroom.due());
+    let prompted: Vec<String> = post.desk.room.read(|mailroom| {
+        let unread = mailroom.unread().into_iter();
+        let prompted = unread.filter(|(_, inbox)| inbox.prompting().next().is_some());
+        prompted.map(|(member, _)| member.to_owned()).collect()
+    });
     assert!(
-        due.iter().all(|(member, _)| !member.starts_with("W-")),
-        "{due:?}"
+        prompted.iter().all(|member| !member.starts_with("W-")),
+        "{prompted:?}"
     );
 }
 
@@ -568,8 +574,9 @@ fn an_answer_takes_the_files_that_the_page_may_show() {
             to: to.to_owned(),
             text: "It is.".to_owned(),
             notice: false,
-            ask: false,
+            ask: None,
             files: files.iter().map(|&file| file.clone().into()).collect(),
+            about: None,
         };
         post.desk.resolve(ME, answer)
     };
@@ -663,9 +670,9 @@ fn nobody_writes_to_the_owner_but_as_an_answer() {
     let unasked = Outgoing {
         address: "owner".to_owned(),
         text: "Buy me an oven.".to_owned(),
-        kind: Kind::Ask,
+        kind: Kind::Ask(AnsweredBy::Words),
         no_deadline: false,
-        merge: None,
+        about: None,
     };
     assert_eq!(
         Desk::ask::<SendRoute, _>(post.desk.sending.clone(), ME, &unasked)
@@ -698,8 +705,9 @@ fn nobody_writes_to_the_owner_but_as_an_answer() {
         to: "me".to_owned(),
         text: "Morning.".to_owned(),
         notice: false,
-        ask: false,
+        ask: None,
         files: Vec::new(),
+        about: None,
     };
     assert_eq!(
         post.desk.resolve(BOSS, elsewhere),

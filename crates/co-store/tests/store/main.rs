@@ -18,6 +18,7 @@ mod handed;
 mod hooks;
 mod index;
 mod journal;
+mod linked_request;
 mod log;
 mod look;
 mod mark;

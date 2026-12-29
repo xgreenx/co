@@ -49,7 +49,7 @@ caseless = "0.2.2"
 candle-core = "0.11.1"
 candle-nn = "0.11.1"
 candle-transformers = "0.11.1"
-clap = { version = "4.6.7", features = ["derive"] }
+clap = { version = "4.6.7", features = ["derive", "string"] }
 command-fds = "0.3.4"
 # cpd-core: how jscpd finds copies among words that co-lints cuts itself, so its JavaScript parser stays out.
 cpd-core = "0.1.24"
@@ -65,16 +65,23 @@ kqueue = "1.2.1"
 libc = "0.2.191"
 lru = "0.18.5"
 memchr = "2.8.4"
+md-5 = "0.11.0"
 memmap2 = "0.9.12"
 # nix: the user database (`user`), the process at the other end of a daemon connection (`socket`), and a socket's
 # close-on-exec flag where `socket()` cannot set it (`fs`), and a signal to a process group (`signal`).
 nix = { version = "0.32.0", features = ["event", "fs", "signal", "socket", "user"] }
+object = { version = "0.41.1", default-features = false, features = ["elf", "read_core", "std"] }
 p256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "pkcs8"] }
 percent-encoding = "2.3.2"
+# proc-macro2, quote, syn: they read Rust without a compiler. `span-locations` tells the lines.
+proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
+quote = "1.0.47"
 # rand: a seeded generator for tests. Its default features turn on `getrandom`'s for the whole workspace, and then
 # `tempfile` and every crate above it, candle too, is built once for `--workspace` and once more for `-p <crate>`.
 rand = { version = "0.10.3", default-features = false, features = ["std_rng"] }
 regex = "1.13.2"
+regex-syntax = "0.8.12"
+rustfix = "0.9.8"
 rustix = { version = "1.1.6", features = ["event", "fs", "param", "process", "stdio", "termios", "time"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8.5"
@@ -86,6 +93,7 @@ sha2 = "0.11.1"
 shlex = "2.0.1"
 signal-hook = "0.4.6"
 similar = { version = "3.3.0", default-features = false, features = ["std", "text"] }
+syn = { version = "2.0.119", features = ["full", "visit"] }
 sysinfo = { version = "0.37.2", default-features = false, features = ["system"] }
 tempfile = "3.27.0"
 thiserror = "2.0.21"
@@ -93,6 +101,7 @@ thiserror = "2.0.21"
 # roles keep the order they are written in.
 tokenizers = { version = "0.23.2", default-features = false, features = ["fancy-regex"] }
 toml = { version = "0.9.12", features = ["preserve_order"] }
+toml_edit = "0.25.22"
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 # tree-sitter: the syntax of TypeScript and JavaScript, read without Node and without a level of the call stack for each
@@ -127,11 +136,9 @@ unsafe_code = "forbid"
 unreachable_pub = "deny"
 unused_qualifications = "deny"
 
-# A backtrace names its lines; a debugger sees no variables.
+# Without line tables a build of our crates takes a tenth less. A panic names its place all the same; for the lines of a
+# backtrace: `CARGO_PROFILE_DEV_DEBUG=line-tables-only`.
 [profile.dev]
-debug = "line-tables-only"
-
-[profile.dev.package."*"]
 debug = false
 
 # Each load of the settings compiles their patterns, which takes these crates many times longer unoptimised.

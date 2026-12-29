@@ -4,6 +4,7 @@ use std::{
     fs,
     path::Path,
     sync::Mutex,
+    time::Duration,
 };
 
 use co_cli::cmd::{
@@ -27,6 +28,7 @@ use co_fixtures::{
     github::{
         FakeGitHub,
         Repo as _,
+        TRUNK,
         opened,
     },
     tasks::{
@@ -45,6 +47,8 @@ const CLOSED: &str = "https://github.com/acme/designs/pull/6";
 #[derive(Default)]
 struct Opening {
     down: bool,
+    /// How long the push may take; a minute without it.
+    within: Option<Duration>,
     seen_by: Option<&'static str>,
     opened: Mutex<Vec<String>>,
 }
@@ -98,6 +102,7 @@ fn opens(
         address: origin.display().to_string(),
         github,
         requests,
+        within: requests.within.unwrap_or(Duration::from_secs(60)),
     };
     opener.opened()
 }
@@ -107,7 +112,7 @@ fn opens(
 fn a_design_goes_to_no_repository_that_strangers_see() {
     let root = tempfile::tempdir().expect("a folder");
     let origin = root.path().join("origin");
-    origin.init("main");
+    origin.init(TRUNK);
     fs::write(origin.join("README.md"), "kept\n").expect("a file");
     origin.commit_all("first");
     for (seen_by, may) in [
@@ -127,14 +132,32 @@ fn a_design_goes_to_no_repository_that_strangers_see() {
     }
 }
 
+/// Break: give the push, which waits for its checks, the time of any other call of git.
+#[test]
+fn the_push_of_a_design_has_a_time_of_its_own() {
+    let root = tempfile::tempdir().expect("a folder");
+    let origin = root.path().join("origin");
+    origin.init(TRUNK);
+    fs::write(origin.join("README.md"), "kept\n").expect("a file");
+    origin.commit_all("first");
+    let requests = Opening {
+        within: Some(Duration::from_nanos(1)),
+        ..Opening::default()
+    };
+    let late = opens(&origin, &FakeGitHub::new(), &requests);
+    let why = late.expect_err("the push is given up on").to_string();
+    assert!(why.contains("ran past 1ns"), "{why}");
+}
+
 /// Breaks: put another file into the commit or lose one; open the request as no draft; push a second commit where the call
 /// before died after the first; take a closed request for the design's, or its dropped text for the goal; or open a second
 /// one beside an open one.
 #[test]
-fn a_design_is_one_commit_on_main_and_one_draft_whatever_call_died_before() {
+fn a_design_is_one_commit_on_the_default_branch_and_one_draft_whatever_call_died_before()
+{
     let root = tempfile::tempdir().expect("a folder");
     let origin = root.path().join("origin");
-    origin.init("main");
+    origin.init(TRUNK);
     fs::write(origin.join("README.md"), "kept\n").expect("a file");
     let main = origin.commit_all("first");
     let mut github = FakeGitHub::new();
@@ -177,7 +200,7 @@ fn a_design_is_one_commit_on_main_and_one_draft_whatever_call_died_before() {
     let file = origin.join("designs/T-0001-Menu/design.md");
     fs::write(&file, "# The goal\n\nIts dropped design.\n").expect("a file");
     origin.commit_all("a design");
-    origin.run(&["checkout", "--quiet", "main"]);
+    origin.run(&["checkout", "--quiet", TRUNK]);
     let old = Opening::default();
     let why = opens(&origin, &github, &old).expect_err("it holds a design");
     assert!(why.to_string().contains("delete the branch"), "{why}");

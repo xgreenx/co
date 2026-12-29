@@ -63,6 +63,7 @@ mod newer;
 mod notes;
 mod roles;
 mod routing;
+mod switches;
 
 pub use acts::{
     Acts,
@@ -72,6 +73,8 @@ pub use acts::{
     NoDoer,
     NoProgramFile,
     ProgramFile,
+    ProgramSetup,
+    SearchFolder,
 };
 use approvals::ApprovalsFile;
 pub use approvals::{
@@ -100,6 +103,7 @@ pub use merge::{
     MergeTable,
     PinnedLine,
     Ruling,
+    TestedRun,
     UnknownWord,
 };
 pub use newer::{
@@ -129,6 +133,12 @@ pub use routing::{
     Route,
     Routing,
     ScopeRule,
+    TextsRule,
+};
+pub use switches::{
+    Positions,
+    SwitchPosition,
+    Switches,
 };
 
 /// One group of roles: an approval from any of them satisfies it.
@@ -207,6 +217,15 @@ pub enum ConfigError {
         /// The positions, any one of which would do.
         group: Group,
     },
+    /// Texts whose change alone would be read by nobody.
+    #[error(
+        "review.texts of routing.toml, for {texts}: gate.merge of approvals.toml asks for no review there, so nobody would \
+         read such a change"
+    )]
+    Unread {
+        /// Which texts, and of which repository.
+        texts: String,
+    },
     /// Roles without the one every company has.
     #[error(
         "roles.toml has no role.manager: every company needs one, who has each duty no other role has"
@@ -217,6 +236,16 @@ pub enum ConfigError {
     Empty {
         /// The file and the setting.
         place: String,
+    },
+    /// One thing named by two entries of which one alone can count.
+    #[error("{place} names {named} twice: {why}")]
+    Twice {
+        /// The file and the setting.
+        place: String,
+        /// What they name.
+        named: String,
+        /// Why one alone counts.
+        why: &'static str,
     },
     /// A regular expression that does not compile.
     #[error("{place}: {source}")]
@@ -486,8 +515,13 @@ impl Build {
 
     /// What the members never take, as `limits.toml` lists it, and whether a large row waits for its design.
     pub fn limits(&self) -> Result<StaffLimits, ConfigError> {
+        self.limits_by(&Routing::load(self)?)
+    }
+
+    /// The same, by a `routing` that was read already.
+    pub fn limits_by(&self, routing: &Routing) -> Result<StaffLimits, ConfigError> {
         Ok(StaffLimits {
-            designs_first: Routing::load(self)?.designs().is_some(),
+            designs_first: routing.designs().is_some(),
             ..self.read(LIMITS)?
         })
     }
@@ -693,7 +727,8 @@ impl Config {
         let gate = gate.map_or(&[][..], |gate| gate.requires_for(repo.as_str()));
         let paths = self.routing.path_groups(repo.as_str(), files);
         let asked: Vec<&Group> = paths.chain(tags.iter().copied()).collect();
-        let every = self.routing.always.iter().chain(gate);
+        let always = self.routing.always_for(repo.as_str(), files);
+        let every = always.iter().chain(gate);
         every
             .filter(|group| {
                 let meets = |by: &&Group| group.iter().all(|role| by.contains(role));
@@ -797,6 +832,14 @@ impl Config {
             ruled,
             routing.importance.keys(),
         )?;
+        let gate = self.approvals.gate(GateName::Merge);
+        let is_read =
+            |rule: &&TextsRule| gate.is_some_and(|gate| gate.asks_wherever(&rule.repo));
+        if let Some(rule) = routing.texts.iter().find(|rule| !is_read(rule)) {
+            return Err(ConfigError::Unread {
+                texts: rule.to_string(),
+            });
+        }
         ConfigError::unless_known(
             "importance of a scope rule",
             routing.scopes.iter().map(|rule| &rule.importance),

@@ -1,5 +1,5 @@
 //! The drafts of a design: each member that a design calls hands in one of their own, or why they have none, before
-//! anybody sees another's. All go out in one message once the last is in, [`WITHIN`] after the call at the latest, or
+//! anybody sees another's. All go out in one message once the last is in, [`Waits::draft`] after the call at the latest, or
 //! after the end of a stop of the work or a hold of the request that came later.
 //!
 //! Each session runs as the same user of this machine, so that nobody reads the kept file rests on their honesty. What
@@ -22,18 +22,20 @@ use std::{
 
 use co_core::{
     ARCHITECT,
+    AnsweredPoint,
     At,
     MANAGER,
     PullRequestRef,
     Refusal,
     Refuses,
+    StaffLimits,
     Whole as _,
     daemon::Route,
 };
+use co_ledger::gripes::Minutes;
 use co_messages::{
     answer::Answer,
     envelope::Asking,
-    members::KeptStaff,
     messages::{
         record::Wake,
         room::Room,
@@ -43,7 +45,10 @@ use co_messages::{
 use co_store::{
     index::Index,
     roster::Roster,
-    task::Turn,
+    task::{
+        Of,
+        Turn,
+    },
 };
 use jiff::{
     SignedDuration,
@@ -66,14 +71,12 @@ use crate::{
         PassError,
         Tell,
     },
+    onduty::OnDuty,
     state::{
         StateError,
         StateFile,
     },
 };
-
-/// How long after the call the drafts go out, whoever's is missing.
-pub const WITHIN: SignedDuration = SignedDuration::from_mins(30);
 
 /// How long the duty sleeps when nothing is said: a design whose end it missed is told of after an hour at most.
 const IDLE: Duration = Duration::from_secs(60 * 60);
@@ -93,7 +96,7 @@ pub enum DraftTextError {
     #[error("a draft says something, or `--none \"<why>\"` says why there is none")]
     Empty,
     /// It has more lines than a draft may have.
-    #[error("a draft has at most {most} lines, blank ones aside, and this one has {0}", most = DraftText::LINES)]
+    #[error("a draft has at most {most} lines, blank ones and answers to points aside, and this one has {0}", most = DraftText::LINES)]
     Lines(usize),
     /// It has more characters than all who read it take in.
     #[error("a draft has at most {most} characters, and this one has {0}", most = DraftText::LONGEST)]
@@ -103,7 +106,7 @@ pub enum DraftTextError {
 impl Refuses for DraftTextError {}
 
 impl DraftText {
-    /// How many lines it has at most, blank ones aside.
+    /// How many lines it has at most, blank ones and those that answer a point of the owner aside.
     pub const LINES: usize = 25;
     /// How many characters it has at most.
     const LONGEST: usize = 4_000;
@@ -114,7 +117,10 @@ impl TryFrom<String> for DraftText {
 
     fn try_from(text: String) -> Result<DraftText, DraftTextError> {
         let text = text.trim();
-        let lines = text.lines().filter(|line| !line.trim().is_empty()).count();
+        let counts = |line: &&str| {
+            !line.trim().is_empty() && AnsweredPoint::of_line(line).is_none()
+        };
+        let lines = text.lines().filter(counts).count();
         let long = text.chars().count();
         match lines {
             0 => Err(DraftTextError::Empty),
@@ -124,6 +130,12 @@ impl TryFrom<String> for DraftText {
             1..=DraftText::LINES => Err(DraftTextError::Long(long)),
             many => Err(DraftTextError::Lines(many)),
         }
+    }
+}
+
+impl AsRef<str> for DraftText {
+    fn as_ref(&self) -> &str {
+        &self.0
     }
 }
 
@@ -259,7 +271,7 @@ impl Refuses for NotIn {}
 /// The drafts of every design, in a file of the daemon's state: one is added, never changed, and nothing here shows one.
 pub struct DraftBox {
     kept: Mutex<StateFile<BTreeMap<PullRequestRef, Sheet>>>,
-    staff: Arc<KeptStaff>,
+    staff: OnDuty,
     /// Who has which seat of a design.
     board: CallBoard,
     /// Has the calls and the duty look again at each draft that came.
@@ -283,7 +295,7 @@ impl DraftBox {
     /// The drafts kept at `path`, for the designs of the tasks of `staff`, whose seats stand on `board`.
     pub fn open(
         path: PathBuf,
-        staff: Arc<KeptStaff>,
+        staff: OnDuty,
         board: CallBoard,
         news: CallNews,
         secrets: Arc<dyn Secrets>,
@@ -309,6 +321,11 @@ impl DraftBox {
         }
     }
 
+    /// The designs of the open tasks that wait for drafts.
+    fn called(&self) -> Result<Vec<Called>, Refusal> {
+        self.staff.read(Called::all)
+    }
+
     /// Keeps what `asking` hands in.
     fn take_in(
         &self,
@@ -319,10 +336,7 @@ impl DraftBox {
             return Err(NotIn::Secret(found).into());
         }
         let by = asking.member.as_str();
-        let called = self.staff.read(|index, roster| {
-            let mut all = Called::all(index, roster).into_iter();
-            all.find(|one| one.pr == pr)
-        })?;
+        let called = self.called()?.into_iter().find(|one| one.pr == pr);
         let roles = called.map(|one| one.roles).unwrap_or_default();
         let mut kept = self.kept.lock().whole();
         let mut all = kept.state().clone();
@@ -362,7 +376,7 @@ impl DraftBox {
             return Ok(Drafts::Out(sheet.clone(), closed));
         }
         let missing = sheet.missing(&design.roles);
-        let ends = design.ends();
+        let ends = design.ends(self.board.times().draft);
         if !missing.is_empty() && now < ends {
             return Ok(Drafts::Wait(ends));
         }
@@ -404,15 +418,15 @@ struct Called {
 
 impl Called {
     /// Those of the tasks in `index`.
-    fn all(index: &Index, roster: &Roster) -> Vec<Called> {
+    fn all(index: &Index, roster: &Roster, limits: &StaffLimits) -> Vec<Called> {
+        let gone = roster.gone(limits);
         let mut all = Vec::new();
         for task in index.shared() {
-            let links = task.unsettled_links();
-            for pr in links.filter_map(|(name, _)| name.pull_request()) {
+            for pr in task.unsettled_prs() {
                 let Some(since) = task.design_called(pr) else {
                     continue;
                 };
-                let rows = task.rows_of(pr).to_vec();
+                let rows = task.rows_of(pr, Of::Design).to_vec();
                 let stops = roster.ended_holds.iter();
                 let ended = stops
                     .filter(|stop| stop.holds_request(&task.id, &rows))
@@ -429,16 +443,16 @@ impl Called {
                     since: ended.fold(since, At::max),
                     rows,
                     roles,
-                    lead: task.standing_lead(roster).map(str::to_owned),
+                    lead: task.lead(&gone).map(str::to_owned),
                 });
             }
         }
         all
     }
 
-    /// When its drafts go out at the latest.
-    fn ends(&self) -> Timestamp {
-        Timestamp::from(self.since) + WITHIN
+    /// When its drafts go out at the latest, `draft` after its call.
+    fn ends(&self, draft: Minutes) -> Timestamp {
+        Timestamp::from(self.since) + SignedDuration::from(draft)
     }
 
     /// Its rows, each with its task.
@@ -461,7 +475,7 @@ impl Called {
             .iter()
             .map(
                 |one| match writer.is_some_and(|writer| writer.by == one.by) {
-                    true => Tell::ask(&one.by, &text, Wake::Now),
+                    true => Tell::act(&one.by, &text, Wake::Now),
                     false => Tell::notice(&one.by, &text, Wake::Now),
                 },
             )
@@ -481,7 +495,7 @@ impl Called {
                 ),
             };
             let ask = format!("{asked}\n\n{text}");
-            tells.push(Tell::ask(lead, ask, Wake::Now));
+            tells.push(Tell::act(lead, ask, Wake::Now));
         }
         tells
     }
@@ -577,9 +591,9 @@ impl Duty for DesignDrafts {
         told: &mut DraftsTold,
         now: Timestamp,
     ) -> Result<Vec<Tell>, PassError> {
-        let staff = &self.drafts.staff;
+        let staff = &self.drafts.staff.staff;
         let hold = staff.members()?.roster.hold.clone();
-        let mut called = staff.read(Called::all)?;
+        let mut called = self.drafts.called()?;
         // A stop of the work called nobody.
         called.retain(|one| {
             !hold
@@ -602,7 +616,9 @@ impl Duty for DesignDrafts {
             design.since = let_go.map_or(design.since, |at| design.since.max(at));
             let drafts = match held {
                 // Its end wakes nobody, and the time that starts then is not over before the next look.
-                true => Drafts::Wait(now + WITHIN),
+                true => Drafts::Wait(
+                    now + SignedDuration::from(self.drafts.board.times().draft),
+                ),
                 false => self.drafts.closed(&design, now)?,
             };
             match drafts {

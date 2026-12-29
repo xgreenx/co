@@ -2,6 +2,7 @@
 //! transcripts and processes, and the one ringer a home runs.
 
 use std::{
+    error::Error,
     fs,
     io::{
         BufRead as _,
@@ -103,7 +104,7 @@ const NEXT: &str = "1a7e4b63-9b6f-4d4a-8b22-7e2a3c8d5f12";
 /// What a ringer logs once it holds its lock and rings.
 const RINGING: &str = "co msg ring: ringing for the store's daemon";
 /// How long a child may take to start: a loaded machine starts the debug binary in seconds.
-const STARTS_WITHIN: Duration = Duration::from_secs(60);
+pub(crate) const STARTS_WITHIN: Duration = Duration::from_secs(60);
 
 /// A store whose staff log holds `lines`, and the company over it.
 fn company(lines: &[&str]) -> (GitStore, Company) {
@@ -140,6 +141,24 @@ fn a_standing_members_session_is_a_member_and_an_unknown_one_is_not() {
     let (_git, company) = company(&[&HIRED]);
     assert!(company.read().is_member(&company_session("local_peer")));
     assert!(!company.read().is_member(&company_session("local_other")));
+}
+
+/// A standing member takes work until it is put to rest; a session that is on no staff takes none. Break: ask the rest of
+/// nobody, and a notice wakes who was put to rest.
+#[test]
+fn a_member_takes_work_until_it_is_put_to_rest() -> Result<(), Box<dyn Error>> {
+    let (_git, works) = company(&[&HIRED]);
+    assert!(works.read().takes_work(&company_session("local_peer")));
+    assert!(!works.read().takes_work(&company_session("local_other")));
+    let rest = Roster::of(&*works.store)?.put_to_rest(
+        "dev-2",
+        "local_lead",
+        "a test",
+        "2026-12-17T10:40:00Z".parse()?,
+    )?;
+    let (_git, rests) = company(&[&HIRED, &rest.line()?]);
+    assert!(!rests.read().takes_work(&company_session("local_peer")));
+    Ok(())
 }
 
 /// A member is off by its name in the limits, whatever session it has.
@@ -552,11 +571,11 @@ impl Ringer {
 }
 
 /// A child's output, line by line as it writes it, until the last process holding the pipe ends.
-struct Said(Receiver<String>);
+pub(crate) struct Said(Receiver<String>);
 
 impl Said {
     /// What comes through `pipe`, read on a thread of its own.
-    fn of(pipe: impl Read + Send + 'static) -> Said {
+    pub(crate) fn of(pipe: impl Read + Send + 'static) -> Said {
         let (says, said) = mpsc::channel();
         thread::spawn(move || {
             BufReader::new(pipe)
@@ -568,7 +587,7 @@ impl Said {
     }
 
     /// Waits for a line holding `words`; what was said without it, when the output ends or `within` passes first.
-    fn until(&self, words: &str, within: Duration) -> Result<(), String> {
+    pub(crate) fn until(&self, words: &str, within: Duration) -> Result<(), String> {
         let deadline = Instant::now() + within;
         let mut said = String::new();
         while let Ok(line) = self

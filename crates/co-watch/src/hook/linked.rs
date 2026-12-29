@@ -5,7 +5,6 @@ use co_core::{
     MANAGER,
     PullRequestRef,
     StaffLimits,
-    TEAM_LEAD,
 };
 use co_store::{
     roster::Roster,
@@ -31,7 +30,7 @@ impl Present<'_> {
             .filter(|member| member.role == MANAGER);
         managers
             .map(|member| member.session.clone())
-            .filter(|session| !gone.contains(session))
+            .filter(|session| !gone.has(session))
             .collect()
     }
 
@@ -66,18 +65,11 @@ impl Linked {
     /// while on the task, its team leads and its managers, those fired or off aside; the first of them when it reaches
     /// none.
     pub(crate) fn of(task: &Task, by: &str, present: &Present<'_>) -> Option<Linked> {
-        let linker = task.members.get_key_value(by).map(|(member, _)| member);
-        let holding = |role| {
-            task.members
-                .iter()
-                .filter(move |(_, held)| *held == role)
-                .map(|(member, _)| member)
-        };
-        let heirs = linker
-            .into_iter()
-            .chain([TEAM_LEAD, MANAGER].into_iter().flat_map(holding));
+        let linker = task.members.get_key_value(by);
+        let linker = linker.map(|(member, _)| member.as_str());
+        let heirs = linker.into_iter().chain(task.heads());
         let gone = present.roster.gone(present.limits);
-        let mut staffed = heirs.filter(|member| !gone.contains(*member));
+        let mut staffed = heirs.filter(|member| !gone.has(member));
         let first = staffed.next()?;
         let to = iter::once(first)
             .chain(staffed)

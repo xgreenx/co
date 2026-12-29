@@ -17,6 +17,7 @@ use co_core::{
     Body,
     Build,
     CODE_OWNER,
+    Cell as _,
     Chatted,
     CompanyRoles,
     Config,
@@ -34,6 +35,7 @@ use co_core::{
     Needed,
     OneLine as _,
     Pinned,
+    PointAnswered,
     PrLinked,
     PrRow,
     PullRequestRef,
@@ -52,6 +54,7 @@ use co_core::{
     TaskId,
     Titled,
     Unassigned,
+    WATCHER,
     company::OWNER,
 };
 use co_github::{
@@ -88,12 +91,14 @@ use co_store::{
         TellsQuestions,
     },
     roster::{
+        Absent,
         DirectoryError,
         Member,
         Roster,
         RosterError,
         Session,
     },
+    spec,
     stamp::UtcDay as _,
     steps::StepsError,
     store::{
@@ -122,14 +127,24 @@ use thiserror::Error;
 
 use crate::{
     allowance::InWork,
-    at_work::Known,
+    at_work::{
+        Handing,
+        Known,
+    },
+    before_code::{
+        BeforeCode,
+        Built,
+        PointsTaken,
+    },
     beside::{
         Area,
         Group,
     },
     free::FreeRow,
     holds::{
+        HeadLints,
         Holds,
+        TellsMoves,
         TellsStages,
         Untold,
     },
@@ -150,11 +165,15 @@ use crate::{
         Takes,
         Taking,
     },
+    tested::TellsTested,
     wanted::{
         Filled,
         Wanted,
     },
 };
+
+/// The name of the row that a task opened outside every session begins with.
+const FIRST_ROW: &str = "First";
 
 /// Who merges what `[gate.merge]` leaves to the company, in one task.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -166,7 +185,7 @@ pub enum Merges {
 }
 
 /// What a take gave.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct Took {
     /// The task, with the takes.
     pub task: Task,
@@ -393,14 +412,20 @@ pub struct Company<'a, S = Store> {
     pub carry: Box<dyn Carries<Error = CarryError> + 'a>,
     /// Which pull requests members hold back from their merge.
     pub holds: Box<dyn Holds + 'a>,
+    /// What the lints keep from its merge.
+    pub lints: Box<dyn HeadLints + 'a>,
+    /// Whether the tests of a request passed that GitHub runs no check of.
+    pub tests: Box<dyn TellsTested + 'a>,
     /// The open questions of a task, which keep it from closing.
     pub questions: Box<dyn TellsQuestions + 'a>,
     /// How far the open rows are.
     pub stages: Box<dyn TellsStages + 'a>,
+    /// What moves the members' rows on beside their own work.
+    pub moves: Box<dyn TellsMoves + 'a>,
 }
 
 impl<'a, S> Company<'a, S> {
-    /// The watcher's company over `store`: it carries no verdict, and holds, questions and stages tell nothing.
+    /// The watcher's company over `store`: it carries no verdict, and holds, questions, stages and moves tell nothing.
     pub fn watcher(config: &'a Config, build: &'a Build, store: &'a S) -> Company<'a, S> {
         Company {
             config,
@@ -409,16 +434,19 @@ impl<'a, S> Company<'a, S> {
             session: Session::watcher(),
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(Untold),
+            lints: Box::new(Untold),
+            tests: Box::new(Untold),
             questions: Box::new(Untold),
             stages: Box::new(Untold),
+            moves: Box::new(Untold),
         }
     }
 }
 
 /// Which open tasks' questions must be asked of the daemon before a write.
 pub(crate) trait QuestionTasks: Tasks {
-    /// The open tasks of `tasks` whose questions a row waits for; empty when no open task has a left row or a row
-    /// waiting on a question.
+    /// The open tasks of `tasks` whose questions a row waits for; empty when no open task has a left row, a point put to
+    /// the owner or a row waiting on a question.
     fn question_tasks(&self, tasks: &[Arc<Task>]) -> Result<Vec<TaskId>, CompanyError> {
         let open: Vec<&Arc<Task>> = tasks.iter().filter(|task| task.open()).collect();
         let mut named = false;
@@ -426,6 +454,7 @@ pub(crate) trait QuestionTasks: Tasks {
             let question = |need: &Need| matches!(need.what, What::Question { .. });
             let rows = self.plan(&task.id)?.rows();
             named = !task.row_lefts.is_empty()
+                || task.points_asked().next().is_some()
                 || rows.iter().flat_map(|row| &row.needs).any(question);
             if named {
                 break;
@@ -464,10 +493,12 @@ pub trait Named: TellsQuestions {
 
 impl<T: TellsQuestions + ?Sized> Named for T {}
 
-/// Why a locked write stops before committing: either it needs open questions asked outside the lock, or it failed.
+/// Why a locked write stops before committing: it needs something asked or read outside the lock, or it failed.
 pub(crate) enum AskFirst {
     /// Ask the daemon for these tasks' questions outside the lock, then try again.
     Questions(Vec<TaskId>),
+    /// Read outside the lock what whoever takes these rows is asked before their code, then try again.
+    BeforeCode(Built),
     /// The write failed.
     Error(CompanyError),
 }
@@ -496,14 +527,32 @@ impl From<Refusal> for AskFirst {
     }
 }
 
-/// The open questions already asked outside the lock for a retryable write.
+/// What a retryable write asked and read outside the lock already.
 #[derive(Default)]
 pub(crate) struct AskedQuestions {
     ids: Vec<TaskId>,
     questions: TaskQuestions,
+    /// Whether the settings ask anything before the code.
+    asks_before_code: bool,
+    before_code: Option<(Built, Option<BeforeCode>)>,
 }
 
 impl AskedQuestions {
+    /// What whoever takes the rows of `built` is asked before their code, or [`AskFirst::BeforeCode`] where it was not
+    /// read yet, or for rows that stood otherwise.
+    pub(crate) fn before_code(
+        &self,
+        built: Built,
+    ) -> Result<Option<&BeforeCode>, AskFirst> {
+        if built.is_empty() || !self.asks_before_code {
+            return Ok(None);
+        }
+        match &self.before_code {
+            Some((read, asks)) if *read == built => Ok(asks.as_ref()),
+            _ => Err(AskFirst::BeforeCode(built)),
+        }
+    }
+
     /// The questions for `needed`, or [`AskFirst::Questions`] when a task in `needed` was not asked yet.
     pub(crate) fn for_tasks(
         &self,
@@ -520,9 +569,9 @@ impl AskedQuestions {
 }
 
 impl Company<'_> {
-    /// Runs `decide` under the store lock, supplying any open questions the daemon must answer outside the lock first.
-    /// A pass that needs questions returns [`AskFirst::Questions`] before writing anything, so the lock drops without
-    /// committing and `decide` runs again with those questions.
+    /// Runs `decide` under the store lock, supplying what the daemon must answer or the ledger holds outside the lock.
+    /// A pass that needs such returns [`AskFirst::Questions`] or [`AskFirst::BeforeCode`] before writing anything, so the
+    /// lock drops without committing and `decide` runs again with it.
     pub(crate) fn write_with_questions<T>(
         &mut self,
         mut decide: impl FnMut(
@@ -532,13 +581,20 @@ impl Company<'_> {
         ) -> Result<T, AskFirst>,
     ) -> Result<T, CompanyError> {
         let store = self.store;
-        let mut asked = AskedQuestions::default();
+        let mut asked = AskedQuestions {
+            asks_before_code: self.asks_before_code(),
+            ..AskedQuestions::default()
+        };
         loop {
             match store.write(|write| decide(self, write, &asked)) {
                 Ok(done) => return Ok(done),
                 Err(AskFirst::Questions(ids)) => {
-                    let questions = self.questions.of(&ids)?;
-                    asked = AskedQuestions { ids, questions };
+                    asked.questions = self.questions.of(&ids)?;
+                    asked.ids = ids;
+                }
+                Err(AskFirst::BeforeCode(built)) => {
+                    let asks = self.before_code(&built)?;
+                    asked.before_code = Some((built, asks));
                 }
                 Err(AskFirst::Error(error)) => return Err(error),
             }
@@ -574,9 +630,14 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }
     }
 
+    /// Who of the staff runs no task and gets no notice, as the build's limits have it.
+    pub fn gone(&self) -> Result<Absent, CompanyError> {
+        Ok(self.staff()?.gone(&self.build.limits()?))
+    }
+
     /// This session as `task` knows it: without its conversation where that joined the task as a member that has left
     /// the staff since, so it holds nothing of that member's.
-    fn known(&self, task: &Task, staff: &Roster) -> Session {
+    pub(crate) fn known(&self, task: &Task, staff: &Roster) -> Session {
         let joined_as = task.member_of(&self.session);
         let left = joined_as.is_some_and(|member| staff.fired.contains(member));
         Session {
@@ -597,6 +658,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// The role this session holds in `task`, as the task knows it ([`Company::known`]).
     pub(crate) fn role<'t>(&self, task: &'t Task, staff: &Roster) -> Option<&'t str> {
         task.role_of(&self.known(task, staff))
+    }
+
+    /// Whether this session leads `task`: it is one of its team leads or managers, as the task knows it.
+    pub(crate) fn leads(&self, task: &Task, staff: &Roster) -> bool {
+        matches!(self.role(task, staff), Some(TEAM_LEAD | MANAGER))
     }
 
     /// The role this session holds in `task`, refused when it left the staff or holds none, or none of `roles` when any
@@ -704,7 +770,10 @@ impl Company<'_> {
     pub fn plan(&mut self, rewrite: &Rewrite<'_>) -> Result<Planned, CompanyError> {
         let store = self.store;
         let known = self.known_for(rewrite)?;
-        let planned = store.write(|write| self.written(write, rewrite, known.clone()));
+        let planned = store.write(|write| {
+            let planned = self.written(write, rewrite, known.clone())?;
+            self.says_shares(rewrite.task_id, planned)
+        });
         planned.map_err(|error| self.counted(error))
     }
 
@@ -713,7 +782,7 @@ impl Company<'_> {
         &mut self,
         write: &mut Write<'_>,
         rewrite: &Rewrite<'_>,
-        known: Option<Known>,
+        known: Option<Handing>,
     ) -> Result<Planned, CompanyError> {
         if let Some(known) = known
             && let Some(refusal) = self.hands_to_busy(write, rewrite, known)?
@@ -1008,24 +1077,30 @@ impl Company<'_> {
             }
             self.clean(said)?;
         }
+        for point in &wanted.points {
+            self.clean(&point.answer.to_string())?;
+        }
         let roster = self.staff()?;
-        let (member, limits) = (self.standing(&roster)?, self.build.limits()?);
+        let (member, limits) = (
+            self.standing(&roster)?,
+            self.build.limits_by(&self.config.routing)?,
+        );
         let stages = self.stages.stages();
         self.write_with_questions(|co, write, asked| {
             let open = Open::of(write)?;
             let questions = asked.for_tasks(write.question_tasks(open.tasks())?)?;
             let ended = co
                 .fresh_start(&roster, None)
-                .ended_in(&write.tasks()?.tasks)
+                .ended_in(&write.tasks()?.tasks, Some(&member.session))
                 .remove(&member.session);
             let known = Known {
                 questions,
                 stages: stages.clone(),
             };
-            let mut board = co.board_of(write, open, &roster, known)?;
+            let board = co.board_of(write, open, &roster, known)?;
             if let Some(ended) = ended {
                 let fresh = co.fresh_start(&roster, None);
-                if !board.without_hold(|past| fresh.keeps_memory(past, &member.session, false)) {
+                if !fresh.keeps_memory(&board, &member.session, false) {
                     return Err(Refusal::new(format!(
                         "you ended row {} of {}: begin an empty conversation first, then take the next row.",
                         ended.row, ended.task
@@ -1040,8 +1115,9 @@ impl Company<'_> {
                 wanted: &wanted,
                 waits: &board.waits,
                 board: Some(&board),
+                asked,
             };
-            Ok(co.take_in(write, task_id, &taking)?)
+            co.take_in(write, task_id, &taking)
         })
     }
 
@@ -1073,7 +1149,7 @@ impl Company<'_> {
         write: &mut Write<'_>,
         task_id: &TaskId,
         taking: &Taking<'_>,
-    ) -> Result<Took, CompanyError> {
+    ) -> Result<Took, AskFirst> {
         let Taking {
             member,
             limits,
@@ -1081,6 +1157,7 @@ impl Company<'_> {
             wanted,
             waits,
             board,
+            asked,
         } = *taking;
         let one_named = |plan: &Plan, words: &str| {
             let words: Vec<&str> = words.split_whitespace().collect();
@@ -1098,10 +1175,11 @@ impl Company<'_> {
         let plan = TaskFile::Plan;
         let last = LastPlanned::of(self.store, task_id.as_str())?;
         let now = write.now();
+        let mut answered = Vec::new();
         let mut given: Vec<(&str, Row)> = Vec::new();
         let (mut joined, mut gone, mut said) =
             (Vec::new(), Vec::new(), TakeSaid::default());
-        let mut claim = |text: &str| {
+        let mut claim = |text: &str| -> Result<String, AskFirst> {
             let plan = Plan::from(text);
             let named: Vec<(&str, Row)> = wanted
                 .rows
@@ -1109,7 +1187,7 @@ impl Company<'_> {
                 .map(|words| Ok((words.as_str(), one_named(&plan, words)?)))
                 .collect::<Result<_, Refusal>>()?;
             if let Some(refusal) = last.refusal(text) {
-                return Err(refusal);
+                return Err(refusal.into());
             }
             let refusal = |row: &Row| {
                 let taker = Taker {
@@ -1118,9 +1196,6 @@ impl Company<'_> {
                     limits,
                     staff,
                 };
-                if let Some(refusal) = Company::held_by_look(&task, row) {
-                    return Some(refusal);
-                }
                 if let Some(refusal) = task.take_refusal(&taker, row) {
                     return Some(task.refused_take(refusal, &plan, waits, &taker));
                 }
@@ -1131,6 +1206,13 @@ impl Company<'_> {
                 let state = waits.state(&task.id, row);
                 let stops = match state {
                     RowState::Held(_) => true,
+                    // Its member builds the rows of one feature in their order, in one request.
+                    RowState::Waits { ref wait, .. }
+                        if wait
+                            .is_for(task_id, |id| plan.took_beside(&name, id, row)) =>
+                    {
+                        false
+                    }
                     RowState::Waits { .. } | RowState::InReview { .. } => board.is_some(),
                     RowState::Done
                     | RowState::Dropped
@@ -1156,17 +1238,28 @@ impl Company<'_> {
             }
             let Some((_, first)) = given.first() else {
                 let why: Vec<&str> = gone.iter().map(Refusal::reason).collect();
-                return Err(Refusal::new(why.join("\n")));
+                return Err(Refusal::new(why.join("\n")).into());
+            };
+            let points_of = |joined: &[Row]| -> Result<PointsTaken, AskFirst> {
+                let rows = || given.iter().map(|(_, row)| row).chain(joined);
+                Ok(match asked.before_code(Built::of(&task, rows()))? {
+                    Some(asks) => asks.of_take(&task, &plan, rows(), &wanted.points)?,
+                    None => PointsTaken::unasked(&wanted.points)?,
+                })
             };
             if let Some(board) = board {
                 let rows = || given.iter().map(|(_, row)| row);
-                let before = rows().fold(board.in_work(member), |sum, row| {
-                    sum.without(task_id.as_str(), row)
-                });
+                let hand = board.in_hand(member, &wanted.moves);
+                let before =
+                    rows().fold(hand, |sum, row| sum.without(task_id.as_str(), row));
                 if wanted.said.mend.is_none()
-                    && let Some(refusal) = before.refuses(&task, first)
+                    && let Some(refusal) =
+                        rows().find_map(|row| before.refuses(&task, row))
                 {
-                    return Err(refusal);
+                    let unnamed = board.unnamed(&before, member, &wanted.moves);
+                    return Err(
+                        Refusal::new(format!("{}{unnamed}", refusal.reason())).into()
+                    );
                 }
                 let open = plan.open_rows();
                 let on_offer = board.on_offer(member, (&task.id, first.id()), now, &[]);
@@ -1176,7 +1269,7 @@ impl Company<'_> {
                             && plan.named(&[row.id()]).len() == 1
                             && Company::awaits_answer(waits, &task, row).is_none()
                             && board.goes_on(&task, row)
-                            && board.listed(&task, row)
+                            && board.meets_needs(&task, row)
                             && !on_offer.contains(&(task.id.clone(), row.id().to_owned()))
                             && !rows().any(|one| one.line == row.line)
                     });
@@ -1195,6 +1288,7 @@ impl Company<'_> {
                 free.retain(|row| !joined.iter().any(|one| one.line == row.line));
                 let area = Area::of(first, &task.repos);
                 free.sort_by_cached_key(|row| area.near(&Area::of(row, &task.repos)));
+                let points = points_of(&joined)?;
                 let filled = Filled {
                     task: task_id,
                     named: given.iter().map(|(words, row)| (*words, row)).collect(),
@@ -1207,8 +1301,11 @@ impl Company<'_> {
                         .filter(|row| !task.kept_whole().any(|kept| kept == row.id()))
                         .collect(),
                     said: &wanted.said,
+                    points,
                 };
-                said = filled.asks()?;
+                (said, answered) = filled.asks()?;
+            } else {
+                answered = points_of(&[])?.all()?;
             }
             let rows = given.iter().map(|(_, row)| row).chain(&joined);
             let owners: HashMap<String, String> = rows
@@ -1216,12 +1313,8 @@ impl Company<'_> {
                 .collect();
             Ok(plan.with_owners(&owners))
         };
-        let (_, after) = write.replace(
-            task_id.as_str(),
-            plan,
-            |text| claim(text).map_err(CompanyError::from),
-            plan.name(),
-        )?;
+        let (_, after) =
+            write.replace(task_id.as_str(), plan, &mut claim, plan.name())?;
         let after = Plan::from(after.as_str());
         let mut rows = given
             .iter()
@@ -1235,7 +1328,12 @@ impl Company<'_> {
                 member: id.clone(),
                 name: name.clone(),
                 row: row.id().to_owned(),
-                repos: row.repos_in(&now.repos),
+                repos: row
+                    .repos_in(&now.repos)
+                    .iter()
+                    .map(Repo::to_string)
+                    .collect(),
+                word: None,
                 said: TakeSaid {
                     alone: said.alone.take(),
                     because: said.because.take(),
@@ -1244,14 +1342,19 @@ impl Company<'_> {
                 },
             };
             now = self.append(write, task_id.as_str(), taken.into(), None)?;
+            for said in
+                answered.extract_if(.., |said: &mut PointAnswered| said.row == row.id())
+            {
+                now = self.append(write, task_id.as_str(), said.into(), None)?;
+            }
             for url in now.goes_with(row.id()) {
                 let linked = PrLinked {
-                    url: url.clone(),
+                    url: url.clone().into(),
                     author: String::new(),
                 };
                 self.append(write, task_id.as_str(), linked.into(), None)?;
                 let named = PrRow {
-                    url,
+                    url: url.into(),
                     row: row.id().to_owned(),
                     beside: Vec::new(),
                 };
@@ -1310,7 +1413,18 @@ impl Company<'_> {
             .tasks
             .iter()
             .any(|task| task.open() && self.role(task, &staff) == Some(MANAGER));
-        if !empty && !manages {
+        // The first task may stand without a manager: the first session that opens another one manages both, unless the
+        // staff has a manager already.
+        let managers = |task: &Task| task.members.values().any(|role| role == MANAGER);
+        let standing = staff
+            .members()
+            .iter()
+            .any(|member| member.role == MANAGER && member.session != self.session.id);
+        let unmanaged = listing.broken.is_empty()
+            && !listing.tasks.iter().any(|task| managers(task))
+            && !standing
+            && self.session.id != WATCHER;
+        if !empty && !manages && !unmanaged {
             return Err(Refusal::new(format!(
                 "only the {} opens a task: this session manages no open task.",
                 called(MANAGER)
@@ -1343,13 +1457,38 @@ impl Company<'_> {
                 .into());
             }
         }
+        if unmanaged {
+            for task in listing.tasks.iter().filter(|task| task.open()) {
+                let manager = Assigned {
+                    role: MANAGER.to_owned(),
+                    member: self.session.id.clone(),
+                    name: MANAGER.to_owned(),
+                    repo: None,
+                    reviews: String::new(),
+                };
+                self.append(write, &task.id, manager.into(), None)?;
+            }
+        }
         let build = self.build;
         let created = Created {
             title: title.to_owned(),
-            repos: names,
+            repos: names.iter().map(Repo::to_string).collect(),
             differs: differs.map(str::to_owned),
         };
         let task = write.create(created, &goal.whole, self.writer(), build)?;
+        // Nobody manages it who could write its plan, and a member joins a task by a row.
+        if self.session.id == WATCHER {
+            let label = format!("{FIRST_ROW}: {}", goal.sentence).cell();
+            let owner = format!("free ({DEVELOPER})");
+            let row = |held: &str| -> Result<String, CompanyError> {
+                let cells = [("owner", owner.as_str()), ("state", "open")];
+                // Nobody could name its feature either.
+                let more = [("points", "1"), (spec::COLUMNS[1], spec::SERVES_NONE)];
+                Ok(Plan::from(held).with_new_row(&label, &cells, &more))
+            };
+            let plan = HandFile::Plan;
+            write.replace(&task.id, plan.file(), row, plan.name())?;
+        }
         // In the write that opens it: a task without it would never be told of in its thread.
         if let Some(chatted) = chatted {
             self.append(write, &task.id, chatted.clone().into(), None)?;
@@ -1433,7 +1572,7 @@ impl Company<'_> {
                 return Err(Refusal::new(format!("session name {name:?}: {}", Session::NAME_FORM)).into());
             }
             let repo = repo
-                .map(|repo| repo.parse::<Repo>().map(String::from))
+                .map(|repo| repo.parse::<Repo>())
                 .transpose()
                 .map_err(Refusal::from)?;
             if role == CODE_OWNER && repo.is_none() {
@@ -1459,7 +1598,7 @@ impl Company<'_> {
                 role: role.to_owned(),
                 member: member.to_owned(),
                 name: name.to_owned(),
-                repo,
+                repo: repo.map(String::from),
                 reviews: bound,
             };
             self.append(write, task_id.as_str(), assigned.into(), None)
@@ -1564,7 +1703,7 @@ impl Company<'_> {
             let held: Vec<&str> = names
                 .iter()
                 .filter(|name| task.repos.contains(name))
-                .map(String::as_str)
+                .map(Repo::as_str)
                 .collect();
             if !held.is_empty() {
                 return Err(Refusal::new(format!(
@@ -1578,7 +1717,7 @@ impl Company<'_> {
                 write,
                 task_id,
                 ReposAdded {
-                    repos: names.clone(),
+                    repos: names.iter().map(Repo::to_string).collect(),
                 }
                 .into(),
                 None,
@@ -1779,7 +1918,7 @@ impl Company<'_> {
             let missing: Vec<&str> = names
                 .iter()
                 .filter(|name| !task.repos.contains(name))
-                .map(String::as_str)
+                .map(Repo::as_str)
                 .collect();
             if !missing.is_empty() {
                 return Err(Refusal::new(format!(
@@ -1797,7 +1936,7 @@ impl Company<'_> {
             }
             let linked: Vec<String> = task
                 .unsettled_prs()
-                .filter(|pr| names.iter().any(|name| name == pr.repo.as_str()))
+                .filter(|pr| names.contains(&pr.repo))
                 .map(PullRequestRef::to_string)
                 .collect();
             if !linked.is_empty() {
@@ -1807,7 +1946,7 @@ impl Company<'_> {
                 ))
                 .into());
             }
-            self.append(write, task_id, ReposRemoved { repos: names.clone() }.into(), None)
+            self.append(write, task_id, ReposRemoved { repos: names.iter().map(Repo::to_string).collect() }.into(), None)
         })
     }
 
@@ -1920,10 +2059,10 @@ impl Company<'_> {
 
 /// `repos` lowercase, as the company keeps them (GitHub matches names without case); a name that is not `owner/name`,
 /// or one named twice, is refused.
-fn named_repos(repos: &[String]) -> Result<Vec<String>, Refusal> {
-    let mut names: Vec<String> = Vec::with_capacity(repos.len());
+fn named_repos(repos: &[String]) -> Result<Vec<Repo>, Refusal> {
+    let mut names: Vec<Repo> = Vec::with_capacity(repos.len());
     for repo in repos {
-        let name = String::from(repo.parse::<Repo>().map_err(Refusal::from)?);
+        let name: Repo = repo.parse().map_err(Refusal::from)?;
         if names.contains(&name) {
             return Err(Refusal::new(format!("{name} is named twice")));
         }

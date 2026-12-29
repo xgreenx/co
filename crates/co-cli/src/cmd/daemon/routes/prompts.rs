@@ -5,6 +5,7 @@ use std::sync::{
     Mutex,
 };
 
+use co_core::Build;
 use co_messages::{
     answer::Served,
     envelope::{
@@ -79,6 +80,11 @@ impl Common<'_> {
             staff: self.staff.clone(),
             store: Arc::clone(store.reading()),
             present: self.hearing.clone(),
+            rows: Arc::new(self.daemon.looks(
+                &self.room,
+                &self.github,
+                Arc::clone(&self.staff) as _,
+            )),
             clock: self.clock.clone(),
             turn: Mutex::new(()),
         };
@@ -90,6 +96,8 @@ impl Common<'_> {
         let lines = StartLines {
             home: self.daemon.home.clone(),
             checkout: Checkout(self.daemon.main.clone()),
+            state: self.daemon.home.state_dir(&self.daemon.id),
+            build: Build::at(self.daemon.main.join("build")),
         };
         vec![
             Arc::new(ringing),

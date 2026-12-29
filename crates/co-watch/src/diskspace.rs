@@ -36,8 +36,8 @@ use crate::duty::{
     Tell,
 };
 
-/// How a message of this duty begins; how much is free follows.
-pub const ABOUT_THE_DISK: &str = "**The disk has ";
+/// The duty's name.
+pub const NAME: &str = "disk-space";
 /// How far above the first mark the disk has to be before what was told is forgotten, so a disk that hovers at a mark is
 /// told once.
 const ROOMY: u64 = 5 * Bytes::GB;
@@ -186,7 +186,7 @@ pub struct DiskSpaceTold {
 }
 
 impl<D: Disk> Duty for DiskSpace<D> {
-    const NAME: &'static str = "disk-space";
+    const NAME: &'static str = NAME;
     const EVERY: Duration = EVERY;
 
     type Told = DiskSpaceTold;
@@ -207,7 +207,7 @@ impl<D: Disk> Duty for DiskSpace<D> {
         };
         told.mark = Some(mark);
         let mut text = format!(
-            "{ABOUT_THE_DISK}{} free, under {}.** Nothing is deleted.",
+            "**The disk has {} free, under {}.**",
             Bytes(free),
             Bytes(self.room.of(mark))
         );

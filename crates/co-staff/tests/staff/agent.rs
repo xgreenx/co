@@ -298,6 +298,7 @@ fn the_agent_gets_none_of_the_caller_s_tokens_and_the_settings_proxy() {
         ("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1".to_owned()),
         ("CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS", "1".to_owned()),
         ("CLAUDE_CODE_DISABLE_ATTACHMENTS", "1".to_owned()),
+        ("FORCE_PROMPT_CACHING_5M", "1".to_owned()),
         ("LANG", "en_US.UTF-8".to_owned()),
         ("HTTPS_PROXY", "http://127.0.0.1:8080".to_owned()),
     ] {
@@ -442,6 +443,22 @@ fn an_answered_job_is_recorded_with_its_model_its_tokens_its_searches_and_their_
             searches: 2,
         }
     );
+}
+
+#[test]
+fn a_job_that_claude_ended_says_why() {
+    let desk = Desk::new();
+    desk.prints(
+        r#"{"type":"result","subtype":"error_max_budget_usd","is_error":true,"errors":["Reached maximum budget ($1.5)"]}"#,
+        "",
+        1,
+    );
+
+    let refused = desk
+        .answer(&desk.job("find the lock"))
+        .expect_err("a refusal");
+
+    assert_eq!(refused.to_string(), "claude: Reached maximum budget ($1.5)");
 }
 
 #[test]

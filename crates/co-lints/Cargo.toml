@@ -12,15 +12,14 @@ layer = 1
 
 [lib]
 test = false
+bench = false
 
 [dependencies]
 co-core.workspace = true
+co-facts.workspace = true
 cpd-core.workspace = true
-# hex, sha2: the sum of a compiler's file.
-hex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-sha2.workspace = true
 similar.workspace = true
 thiserror.workspace = true
 tree-sitter.workspace = true

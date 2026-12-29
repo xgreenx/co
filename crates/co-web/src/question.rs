@@ -29,6 +29,7 @@ use co_page::{
     history::HistoryRoute,
     look::LookRoute,
     merges::MergeTitlesRoute,
+    review::ReviewRoute,
     rows::RowsRoute,
     stream::{
         Held,
@@ -38,7 +39,6 @@ use co_page::{
     },
     talk::TalkRoute,
 };
-use co_watch::versions::VersionsRoute;
 use percent_encoding::percent_decode_str;
 use serde::{
     Serialize,
@@ -151,13 +151,13 @@ pub(crate) const QUESTIONS: [Question; 12] = [
         Holds::Nothing,
         include_str!("../answers/page.deploys.json"),
     ),
-    Question::whole::<VersionsRoute>(
-        Holds::Nothing,
-        include_str!("../answers/versions.read.json"),
-    ),
     Question::whole::<LookRoute>(
         Holds::Nothing,
         include_str!("../answers/page.look.json"),
+    ),
+    Question::of::<ReviewRoute>(
+        Holds::Nothing,
+        include_str!("../answers/page.review.json"),
     ),
     Question {
         name: FollowRoute::NAME,

@@ -11,7 +11,7 @@ use co_core::{
 use super::Task;
 
 /// One question about the design of a row, and what became of it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct ShapeTold {
     /// The question's answer.
     pub asked: ShapeAsked,
@@ -26,14 +26,24 @@ impl Task {
     pub fn shape_in_words(&self, row: &str) -> Option<&ShapeTold> {
         self.shapes
             .iter()
-            .rfind(|told| told.is(row, None) && told.asked.answer.is_some())
+            .rfind(|told| self.shape_is(told, row, None) && told.asked.answer.is_some())
     }
 
-    /// What was answered about the code of `pr`, for all of its rows. None where nobody asked, or no answer came in time.
+    /// What was answered about the code of `pr`, for all of its rows, the newest one. None where nobody asked, or no answer
+    /// came in time.
     pub fn shape_in_code(&self, pr: &impl NamesChange) -> Option<&ShapeTold> {
-        self.shapes.iter().rfind(|told| {
-            told.asked.pr.as_ref().is_some_and(|asked| pr.is(asked))
-                && told.asked.answer.is_some()
+        self.tries_in_code(pr)
+            .rfind(|told| told.asked.answer.is_some())
+    }
+
+    /// Each question about the code of `pr`, with an answer or without, the oldest first.
+    pub fn tries_in_code(
+        &self,
+        pr: &impl NamesChange,
+    ) -> impl DoubleEndedIterator<Item = &ShapeTold> {
+        self.shapes.iter().filter(move |told| {
+            let asked = told.asked.pr.as_ref();
+            asked.is_some_and(|asked| self.is_one(pr, asked.of(self).first().as_ref()))
         })
     }
 
@@ -47,7 +57,9 @@ impl Task {
             let asked = &told.asked;
             asked.row == row
                 && asked.answer.is_some()
-                && asked.pr.as_ref().is_some_and(|other| !pr.is(other))
+                && asked.pr.as_ref().is_some_and(|other| {
+                    !self.is_one(pr, other.of(self).first().as_ref())
+                })
         })
     }
 
@@ -68,19 +80,19 @@ impl Task {
 
     pub(crate) fn shape_settled(&mut self, settled: &ShapeSettled) {
         let ShapeSettled { row, pr, .. } = settled;
-        let told = self
-            .shapes
-            .iter_mut()
-            .rfind(|told| told.is(row, pr.as_ref()) && told.asked.answer.is_some());
-        if let Some(told) = told {
+        let pr = pr.as_ref().map(|pr| pr.of(&*self).first().into_owned());
+        let of_pr = |told: &ShapeTold| {
+            told.asked.answer.is_some() && self.shape_is(told, row, pr.as_ref())
+        };
+        let told = self.shapes.iter().rposition(of_pr);
+        if let Some(told) = told.and_then(|at| self.shapes.get_mut(at)) {
             told.settled = Some(settled.clone());
         }
     }
-}
 
-impl ShapeTold {
-    /// Whether it is about `row` at the moment that `pr` gives.
-    fn is(&self, row: &str, pr: Option<&ChangeName>) -> bool {
-        self.asked.row == row && self.asked.pr.as_ref() == pr
+    /// Whether `told` is about `row` at the moment that `pr` gives.
+    fn shape_is(&self, told: &ShapeTold, row: &str, pr: Option<&ChangeName>) -> bool {
+        let asked = told.asked.pr.as_ref().map(|asked| asked.of(self).first());
+        told.asked.row == row && asked.as_deref() == pr
     }
 }

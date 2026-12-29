@@ -46,6 +46,10 @@ impl Common<'_> {
                 questioning.clone(),
                 identify.clone(),
             )),
+            Arc::new(Served::<question::ChangeRoute, _>::of(
+                questioning.clone(),
+                identify.clone(),
+            )),
             Arc::new(Served::<question::AnswerRoute, _>::of(
                 questioning.clone(),
                 identify.clone(),

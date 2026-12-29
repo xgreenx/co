@@ -16,10 +16,14 @@ use co_core::{
     SessionRecords,
     System,
     WATCHER,
+    company::OWNER_WORD,
 };
 use thiserror::Error;
 
-use super::callers::Callers;
+use super::{
+    StartedPrograms,
+    callers::Callers,
+};
 
 /// The variable Claude Code gives its commands: the conversation's id.
 const CLAUDE: &str = "CLAUDE_CODE_SESSION_ID";
@@ -48,6 +52,9 @@ pub enum SessionError {
 impl Refuses for SessionError {}
 
 impl Session {
+    /// The variables that name a session.
+    pub const VARIABLES: [&str; 2] = [HOST_SESSION, CLAUDE];
+
     /// The forms [`Session::is_id`] takes, for a refusal to name.
     pub const ID_FORMS: &str =
         "a local_… id from the desktop app or a headless Claude session's id";
@@ -56,6 +63,14 @@ impl Session {
     pub fn watcher() -> Session {
         Session {
             id: WATCHER.to_owned(),
+            claude: None,
+        }
+    }
+
+    /// The one under which the daemon writes what the owner did in a terminal of their own.
+    pub fn owner() -> Session {
+        Session {
+            id: OWNER_WORD.to_owned(),
             claude: None,
         }
     }
@@ -96,13 +111,18 @@ impl Session {
         Ok(Session { id, claude })
     }
 
-    /// The session of the Claude Code process above this one, else of the harness member whose launcher runs it,
-    /// read from the kernel, launchd and the records under `home`, so a command cannot pose as another member by
+    /// The session of the member whose program somebody started above this one, else of the Claude Code process above it,
+    /// else of the harness member whose launcher runs it, read from the kernel, launchd, `started` and the records under
+    /// `home`, so a command cannot pose as another member by
     /// setting its variables (issue 32).
-    pub fn of_process(home: &Home) -> Result<Session, SessionError> {
+    pub fn of_process(
+        home: &Home,
+        started: Option<StartedPrograms>,
+    ) -> Result<Session, SessionError> {
         let callers = Callers {
             records: SessionRecords(home.claude_sessions()),
             launchers: LauncherRoots::of(home, Arc::new(System::default())),
+            started,
         };
         let (id, claude) = callers
             .session(&Pid::own().ancestors())

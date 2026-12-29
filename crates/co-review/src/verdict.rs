@@ -7,18 +7,20 @@ use std::{
         BTreeSet,
     },
     fmt,
-    path::Path,
-    slice,
 };
 
 use co_core::{
     At,
+    ChangeId,
     ChangeName,
     CompanyRoles,
     CompanySession,
     DEVELOPER,
     Decision,
+    DecisionId,
+    Judged,
     MANAGER,
+    NamesChange,
     PullRequestRef,
     PushRef,
     Refusal,
@@ -40,11 +42,14 @@ use co_store::{
         Called,
         called,
     },
+    roster::Roster,
     store::{
         ReadStore,
+        StoreError,
         Write,
     },
     task::{
+        Listing,
         Named as _,
         SinceSize,
         Task,
@@ -54,6 +59,7 @@ use co_store::{
 use thiserror::Error;
 
 use crate::{
+    answered::Answering,
     answers::{
         AddAnswers,
         AnswerRow,
@@ -74,7 +80,12 @@ use crate::{
     live::{
         Live,
         OnPr,
+        Read,
         ReadFirst,
+    },
+    round::{
+        HasSeat,
+        Second,
     },
     step::Seen,
 };
@@ -84,7 +95,7 @@ use crate::{
 pub struct Judgment<'a> {
     /// The task.
     pub task_id: &'a str,
-    /// A PR link, `release:<owner/repo>@<tag>`, `push:<owner/repo>@<branch>` or `route`.
+    /// A change's number, a PR link, `release:<owner/repo>@<tag>`, `push:<owner/repo>@<branch>` or `route`.
     pub subject: &'a Subject,
     /// Approve or changes; none for a typed review, whose findings hold it.
     pub decision: Option<Decision>,
@@ -100,7 +111,7 @@ pub struct Judgment<'a> {
     pub name: &'a str,
     /// The thread message written with a PR verdict; the note is written without it.
     pub text: Option<&'a str>,
-    /// The PR as GitHub answered for it; none where it did not answer.
+    /// The change as it stands: its PR as GitHub answered for it, none where it did not answer, or [`Live::opened`].
     pub live: Option<&'a Live>,
     /// A review as typed fields.
     pub typed: Option<&'a Findings>,
@@ -109,9 +120,13 @@ pub struct Judgment<'a> {
     /// The judgements of the author's answers that go into the record with the verdict ([`Company::weigh`]).
     pub judged: &'a [AnswerRow],
     /// The clone a typed read since the reviewer's own last verdict is measured in.
-    pub clone: Option<&'a Path>,
+    pub clone: Option<&'a Checkout>,
     /// Since when the session has the review.
     pub taken: Option<At>,
+    /// Who has a seat of the change now.
+    pub reading: &'a [HasSeat],
+    /// Every task, where the caller has read them; with none the write reads them.
+    pub tasks: Option<&'a Listing>,
 }
 
 /// A message a typed review names, as the messages log holds it.
@@ -127,13 +142,62 @@ pub struct Word {
     pub text: String,
 }
 
-/// A team lead's word beside the finding it leaves open: its id, when it was sent and its first line, then a warning for
+/// A team lead's word beside the finding that it calls no fault: its id, when it was sent and its first line, then a warning for
 /// each sign that it speaks of something else.
 #[derive(Clone, Debug)]
 pub struct Said<'w> {
     word: &'w Word,
     lead: &'w str,
     doubts: Vec<String>,
+}
+
+impl Judgment<'_> {
+    /// The decision it gives; refused where it names none, or says beside its typed fields what those hold.
+    fn decided(&self) -> Result<Decision, Refusal> {
+        let (covers, not_covered) = (Verdict::COVERS, Verdict::NOT_COVERED);
+        let named =
+            |check: &String, word| check.strip_prefix(word).map(str::parse::<DecisionId>);
+        let misnamed = |check: &&String| {
+            let ids = [covers, not_covered].map(|word| named(check, word));
+            ids.into_iter().flatten().any(|id| id.is_err())
+        };
+        let bad: Vec<&str> = self
+            .checks
+            .iter()
+            .filter(misnamed)
+            .map(String::as_str)
+            .collect();
+        if !bad.is_empty() {
+            return Err(Refusal::new(format!(
+                "--checks {}: {covers} and {not_covered} name one decision id, as {covers}P-0001.",
+                bad.join(", ")
+            )));
+        }
+        let mut covered = self
+            .checks
+            .iter()
+            .filter_map(|check| named(check, covers)?.ok());
+        if let Some(id) = covered.find(|id| Verdict::denies(self.checks, *id)) {
+            return Err(Refusal::new(format!(
+                "--checks says that {id} covers the change and that it does not: say one of the two."
+            )));
+        }
+        if self.typed.is_some()
+            && (self.decision.is_some() || self.text.is_some() || !self.note.is_empty())
+        {
+            return Err(Refusal::new(
+                "--findings holds the decision and the findings: name no decision, --body-file or --note beside it.",
+            ));
+        }
+        self.given_decision().ok_or_else(|| Refusal::new(
+            "name the decision, approve or changes, or the review's typed fields with --findings <file>.",
+        ))
+    }
+
+    /// The decision that its typed fields hold, else the one beside them; none where it names none.
+    pub(crate) fn given_decision(&self) -> Option<Decision> {
+        self.typed.map(|typed| typed.decision()).or(self.decision)
+    }
 }
 
 impl Said<'_> {
@@ -175,10 +239,12 @@ impl Word {
         &'w self,
         task: &Task,
         lead: &'w str,
-        pr: &PullRequestRef,
+        pr: &impl NamesChange,
         found: At,
     ) -> Said<'w> {
-        let named = PullRequestRef::linked(&self.text).any(|named| named == *pr)
+        let named = PullRequestRef::linked(&self.text)
+            .any(|one| task.is_one(pr, &one.into()))
+            || ChangeId::named_in(&self.text).any(|one| task.is_one(pr, &one.into()))
             || TaskId::named_in(&self.text).any(|id| id.to_string() == task.id);
         let mut doubts = Vec::new();
         if self.at < found {
@@ -195,23 +261,29 @@ impl Word {
     }
 
     /// Why the word is no decision of `lead`, the role that has the team lead's part in `task`, on a finding of `pr`, or
-    /// none. A lead that wrote the change decides none of its findings.
-    fn refusal(&self, task: &Task, lead: &str, pr: &PullRequestRef) -> Option<Refusal> {
+    /// none. A lead that wrote a part of the change, as `wrote` tells, decides none of its findings.
+    fn refusal(
+        &self,
+        task: &Task,
+        lead: &str,
+        pr: &impl NamesChange,
+        wrote: impl FnOnce(&str) -> Result<bool, StoreError>,
+    ) -> Result<Option<Refusal>, StoreError> {
         let from = task.member_id(self.from.as_str());
         if task.members.get(from).map(String::as_str) != Some(lead) {
-            return Some(Refusal::new(format!(
-                "{} is no word of the {lead:#} of {}: only the {lead:#} leaves a finding open",
+            return Ok(Some(Refusal::new(format!(
+                "{} is no word of the {lead:#} of {}: only the {lead:#} says that a finding is no fault",
                 self.id,
                 task.id,
                 lead = called(lead),
-            )));
+            ))));
         }
-        task.has_written(pr, from).then(|| {
+        Ok(wrote(from)?.then(|| {
             Refusal::new(format!(
-                "{} is from the author of {pr}, who decides no finding on it",
+                "{} is from the author of {pr}, or of a part of it, who decides no finding on it",
                 self.id
             ))
-        })
+        }))
     }
 }
 
@@ -238,8 +310,8 @@ pub struct Reviewer {
 /// A typed read of a PR since the head of its reviewer's own last typed verdict there.
 #[derive(Clone, Copy, Debug)]
 pub struct Since<'a> {
-    /// The PR.
-    pub pr: &'a PullRequestRef,
+    /// The change.
+    pub pr: &'a ChangeName,
     /// The reviewer.
     pub member: &'a str,
     /// Its position.
@@ -290,7 +362,8 @@ pub struct SinceBase {
 impl Since<'_> {
     /// The head of the reviewer's own last typed verdict and the change from it to `head`, as `clone`'s
     /// git objects give them; refused where the clone lacks a commit, that head is no ancestor of `head`,
-    /// the base does not hold the one that verdict was given on, or the read passes the cap [`Task::since_refusal`] counts.
+    /// the base does not hold the one that verdict was given on or took in what that head holds, or the read passes the cap
+    /// [`Task::since_refusal`] counts.
     pub fn measure(
         &self,
         task: &Task,
@@ -352,77 +425,66 @@ impl Company<'_> {
     /// On a PR, the member that linked it records its self-review and every other member a review. A standing
     /// member reviews a PR or a push of any task in its role's position, under its staff name. The text is
     /// the verdict's thread message, written in the same commit; without it the note is. An approve of a PR names its
-    /// live head. A typed review (`co verdict --findings`), at the live head, gives the decision and the message: a
+    /// live head and, plain or typed, leaves no finding of its role above a low severity open. A typed review
+    /// (`co verdict --findings`), at the live head, gives the decision and the message: a
     /// review in a role `reviews.toml` lists as a seat, by a member in Claude Code, is one, but for an approve that
     /// agrees with the team lead's decision over its `changes`. A typed read of the change since its reviewer's own
     /// last verdict is measured from the git objects of the clone and capped
     /// ([`Since::measure`]). A route agreement takes,
     /// in the same write, the steps it decided ([`Company::advance`]). A verdict on a
     /// PR GitHub reports merged or closed
-    /// records, in the same write, the settle the task lacks ([`Live::unrecorded_settle`]), so the PR is no one's turn.
+    /// records, in the same write, the settle the task lacks ([`Live::unrecorded_settle`]), so the PR is no one's turn. Any on a PR whose files
+    /// GitHub gives records what they hold, where the task took it for the other ([`Company::reads_kind`]).
     pub fn verdict(&mut self, asked: &Judgment<'_>) -> Result<Task, CompanyError> {
-        let covers = Verdict::COVERS;
-        let misnamed = |check: &&String| {
-            check.starts_with(covers)
-                && Verdict::covers(slice::from_ref(*check)).is_none()
-        };
-        let bad: Vec<&str> = asked
-            .checks
-            .iter()
-            .filter(misnamed)
-            .map(String::as_str)
-            .collect();
-        if !bad.is_empty() {
-            return Err(Refusal::new(format!(
-                "--checks {}: {covers} names one decision id, as {covers}P-0001.",
-                bad.join(", ")
-            ))
-            .into());
-        }
-        if asked.typed.is_some()
-            && (asked.decision.is_some()
-                || asked.text.is_some()
-                || !asked.note.is_empty())
-        {
-            return Err(Refusal::new(
-                "--findings holds the decision and the findings: name no decision, --body-file or --note beside it.",
-            )
-            .into());
-        }
-        let decision = match (asked.typed, asked.decision) {
-            (Some(typed), _) => typed.decision(),
-            (None, Some(decision)) => decision,
-            (None, None) => {
-                return Err(Refusal::new(
-                    "name the decision, approve or changes, or the review's typed fields with --findings <file>.",
-                )
-                .into());
-            }
-        };
+        let decision = asked.decided()?;
         let subject = asked.subject;
-        if let Some(pr) = subject.pull_request() {
-            self.warm(asked.task_id, pr, asked.sha);
+        if let Some(change) = subject.change() {
+            self.warm(asked.task_id, &change, asked.sha);
         }
         let store = self.store;
         self.carried(|company| {
             store.write(|write| {
-                let task = company.judge(write, asked, subject, decision)?;
+                let mut task = company.judge(write, asked, subject, decision)?;
                 write.add_answers(asked.task_id, asked.judged, "judged")?;
-                let settled = subject
-                    .pull_request()
-                    .zip(asked.live)
-                    .and_then(|(pr, live)| live.unrecorded_settle(&task, pr));
+                let of_link = task.link_of(subject).zip(asked.live);
+                if let Some((pr, live)) = &of_link
+                    && let Read::Head(head) = &live.read
+                {
+                    task = company.reads_kind(write, task, pr, &head.files)?;
+                }
+                let settled =
+                    of_link.and_then(|(pr, live)| live.unrecorded_settle(&task, &pr));
                 match (subject, settled) {
                     (Subject::Route, _) => {
                         company.advanced(write, asked.task_id, &Seen::default())
                     }
-                    (Subject::PullRequest(_), Some(settled)) => {
+                    (_, Some(settled)) => {
                         company.append(write, asked.task_id, settled.into(), None)
                     }
                     _ => Ok(task),
                 }
             })
         })
+    }
+
+    /// Why [`Company::verdict`] would not record `asked`, whatever else keeps it from the record;
+    /// none where nothing would. Nothing is written.
+    pub fn unrecordable(&mut self, asked: &Judgment<'_>) -> Option<CompanyError> {
+        let decision = match asked.decided() {
+            Ok(decision) => decision,
+            Err(why) => return Some(why.into()),
+        };
+        let store = self.store;
+        let mut passes = false;
+        let tried: Result<(), CompanyError> = self.carried(|company| {
+            store.write(|write| {
+                company.judge(write, asked, asked.subject, decision)?;
+                passes = true;
+                // Only an error keeps a write from the store.
+                Err(Refusal::new("tried, not recorded").into())
+            })
+        });
+        tried.err().filter(|_| !passes)
     }
 
     /// `write`'s result, the carry answering it from what it read before ([`Carries::hold`]) and from GitHub again
@@ -439,7 +501,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// its answers, a failure among them (`Carries::hold`), so no other co command waits on GitHub. A failure stops no
     /// verdict: only one that rests on an earlier verdict is refused. A task that does not read asks nothing: the write
     /// refuses it.
-    fn warm(&mut self, task_id: &str, pr: &PullRequestRef, sha: Option<&Sha>) {
+    fn warm(&mut self, task_id: &str, pr: &ChangeName, sha: Option<&Sha>) {
         let Ok(task) = self.store.as_ref().load(task_id) else {
             return;
         };
@@ -447,7 +509,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         // Each is asked though the other failed, or the write would ask it under the lock.
         let read = [
             turns.turn(pr).map(drop),
-            turns.ballots(&pr.into(), sha, None).map(drop),
+            turns.ballots(&pr.subject(), sha, None).map(drop),
         ];
         for error in read.into_iter().filter_map(Result::err) {
             tracing::warn!(%error, "co_review::Company::warm: the verdict is written without the PR's turn");
@@ -480,6 +542,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 }
             }
         };
+        let first = task.first_name(subject).into_owned();
+        let subject = &first;
         self.clean(asked.note)?;
         if let Some(text) = asked.text {
             if !matches!(subject, Subject::Change(_) | Subject::PullRequest(_)) {
@@ -509,9 +573,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 );
             }
             Subject::Release(_) | Subject::Push(_)
-                if subject.repo().is_some_and(|repo| {
-                    !task.repos.iter().any(|r| r == repo.as_str())
-                }) =>
+                if subject
+                    .repo()
+                    .is_some_and(|repo| !task.repos.contains(repo)) =>
             {
                 let repo = subject.repo().map(ToString::to_string).unwrap_or_default();
                 return Err(
@@ -558,56 +622,60 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 .into());
             }
         };
-        let pr = subject.pull_request().map(|url| OnPr {
-            url,
+        let change = subject.change();
+        let pr = change.as_ref().map(|change| OnPr {
+            change,
             live: asked.live,
         });
         let task = match pr {
-            Some(on_pr) => self.inherited(write, task, on_pr.url)?,
+            Some(on_pr) => self.inherited(write, task, on_pr.change)?,
             None => task,
         };
         let member = task.member_id(&self.session.id).to_owned();
-        if let Some(on_pr) = &pr
-            && asked.on_behalf.is_none()
-            && task.self_reviewer(on_pr.url) != Some(&member)
-            && task.has_written(on_pr.url, &member)
-        {
-            return Err(Refusal::new(format!(
-                "you wrote a part of {}, so another member reviews it. Tell its author by message what you see.",
-                on_pr.url
-            ))
-            .into());
-        }
-        let mut seated = match pr {
-            Some(on_pr) => self.seated(&task, on_pr.url, role.as_str())?,
-            None => false,
+        let staff = self.store.as_ref().roster()?;
+        let writer = self.member_of(&task, &staff).unwrap_or(&self.session.id);
+        let wrote = match (pr, asked.tasks) {
+            (Some(on_pr), _) if task.has_written(on_pr.change, writer) => true,
+            (Some(on_pr), Some(tasks)) => tasks.has_written(on_pr.change, writer),
+            (Some(on_pr), None) => write.tasks()?.has_written(on_pr.change, writer),
+            (None, _) => false,
         };
         let beside = match pr {
-            Some(on_pr) => self.beside(&task, on_pr.url)?,
+            Some(on_pr) => self.beside(&task, on_pr.change, (writer, wrote))?,
             None => None,
         };
-        // A seat's `changes` the team lead decided over: its plain approve agrees with that decision.
-        if seated
-            && asked.typed.is_none()
-            && asked.decision == Some(Decision::Approve)
-            && let Some((on_pr, sha)) = pr.zip(sha)
-        {
-            seated = task
-                .turns(self.carry.as_mut())
-                .overruled(on_pr.url, sha, &member, &role)?
-                .is_none();
+        let second = pr.zip(sha).filter(|_| beside.is_none());
+        let second = second.map(|(on_pr, sha)| Second {
+            task: &task,
+            pr: on_pr.change,
+            member: &member,
+            role: &role,
+            sha,
+            newest: on_pr.live.is_some_and(|live| live.head == *sha),
+            staff: &staff,
+            reading: asked.reading,
+        });
+        if let Some(why) = second.as_ref().and_then(Second::refusal) {
+            return Err(why.into());
         }
+        // Whoever wrote a part of it gives typed fields as a seat does, so a fault that they know is a finding too. What the
+        // manager records for its subagent is not the writer's own.
+        let is_typed = pr.is_some()
+            && !(wrote && asked.on_behalf.is_some())
+            && self.is_typed_in(role.as_str(), &staff)?;
         let mut text = asked.text.map(str::to_owned);
         let mut back = Vec::new();
         let mut lifts = BTreeMap::new();
+        let mut judged = Vec::new();
+        let mut answered = Vec::new();
         let (mut tags, mut read, mut since): (
             Vec<Tags>,
             Option<Scope>,
             Option<SinceBase>,
         ) = (Vec::new(), None, None);
-        if asked.typed.is_some() || seated {
+        if asked.typed.is_some() || is_typed {
             let Some((on_pr, sha)) = pr.zip(sha) else {
-                return Err(Refusal::new("--findings names a review of a PR.").into());
+                return Err(Refusal::new("--findings names a review of a change.").into());
             };
             let Some(typed) = asked.typed else {
                 return Err(Refusal::new(format!(
@@ -618,41 +686,40 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 .into());
             };
             let head = on_pr.at_head(sha, typed.decision())?;
-            if let Some(why) =
-                typed.refusal(&head.files, task.prior(on_pr.url, &member, &role))
-            {
+            let prior = task.prior(on_pr.change, &member, &role);
+            if let Some(why) = typed.refusal(&head.files, &prior) {
                 return Err(why.into());
             }
-            let found = task
-                .verdict_times(on_pr.url, &member, &role)
-                .last()
-                .copied();
+            let found = prior.last().map(|one| one.at);
+            let times = task.verdict_times(on_pr.change, &member, &role);
             let lead = self.config.roles.holder(TEAM_LEAD);
             let plan = write.plan(task_id)?;
-            let staff = self.store.as_ref().roster()?;
             let own_name = staff.by_session(&member).map(|own| own.name.as_str());
             let own_name =
                 own_name.or_else(|| task.names.get(&member).map(String::as_str));
             let lifter = Lifter {
                 task: &task,
                 plan: &plan,
-                pr: on_pr.url,
+                pr: on_pr.change,
                 member: &member,
                 name: own_name.unwrap_or_default(),
                 role: &role,
-                head: sha,
-                files: &head.files,
+                last: times.last().copied(),
                 beside: beside.is_some(),
             };
             let ended = lifter.lifts(typed)?;
+            if let Some(why) = lifter.unread(typed, &ended, sha) {
+                return Err(why.into());
+            }
             let theirs = ended
                 .iter()
-                .flat_map(|(lift, one)| lift.decided().map(|id| (id, Some(one.at))));
+                .flat_map(|(lift, one)| lift.wrong().map(|id| (id, Some(one.at))));
             let mut said = Vec::new();
-            for (id, found) in typed.decided().map(|id| (id, found)).chain(theirs) {
+            for (id, found) in typed.wrong().map(|id| (id, found)).chain(theirs) {
                 if role == SECURITY_AUDITOR {
                     return Err(Refusal::new(format!(
-                        "{id} leaves a finding of the {} open: it is fixed, or carried on",
+                        "{id} is no word on a finding of the {}: it is fixed, withdrawn by who raised it, or \
+                         left as it is by the owner's decision",
                         called(role.as_str())
                     ))
                     .into());
@@ -663,10 +730,17 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                     ))
                     .into());
                 };
-                if let Some(why) = word.refusal(&task, lead, on_pr.url) {
+                let wrote =
+                    |from: &str| Self::has_part_in(&*write, &task, on_pr.change, from);
+                if let Some(why) = word.refusal(&task, lead, on_pr.change, wrote)? {
                     return Err(why.into());
                 }
-                said.extend(found.map(|found| word.said(&task, lead, on_pr.url, found)));
+                said.extend(
+                    found.map(|found| word.said(&task, lead, on_pr.change, found)),
+                );
+            }
+            for id in typed.decisions() {
+                self.leaves(&task, on_pr.change, id)?;
             }
             if typed.read() == Scope::Since {
                 let Some(clone) = asked.clone else {
@@ -683,13 +757,13 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                     .into());
                 };
                 let at = Since {
-                    pr: on_pr.url,
+                    pr: on_pr.change,
                     member: &member,
                     role: &role,
                     head: sha,
                     base_sha,
                 };
-                let measured = at.measure(&task, &Checkout::at(clone));
+                let measured = at.measure(&task, clone);
                 since = Some(measured.map_err(|unmeasured| {
                     match unmeasured.leaves_the_whole() {
                         true => ReadFirst {
@@ -701,15 +775,20 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                     }
                 })?);
             }
+            let repo = task.repo_of(on_pr.change).ok_or_else(|| {
+                Refusal::new(format!("{} has no repository in {task_id}.", on_pr.change))
+            })?;
             let approver = Approver {
                 config: self.config,
                 task: &task,
-                pr: on_pr.url,
+                pr: on_pr.change,
+                repo: &repo,
                 member: &member,
                 role: &role,
                 files: &head.files,
             };
-            if seated
+            if is_typed
+                && !wrote
                 && decision == Decision::Approve
                 && typed.back().is_none()
                 && approver.asked()
@@ -721,8 +800,12 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                     );
                 }
             }
+            let own = found.into_iter().flat_map(|at| typed.kept(&member, at));
+            let of_others = ended.iter().flat_map(|(lift, one)| lift.kept(one.member));
+            judged = own.chain(of_others).collect();
             lifts = ended
                 .iter()
+                .filter(|(_, one)| one.verdict.decision == Decision::Changes)
                 .map(|(_, one)| (one.member.to_owned(), one.at))
                 .collect();
             back = typed.back().unwrap_or_default().to_vec();
@@ -731,6 +814,43 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             let rendered = typed.text(since.as_ref().map(|base| &base.sha), &said);
             self.clean(&rendered)?;
             text = Some(rendered);
+        }
+        if let Some(on_pr) = pr
+            && decision == Decision::Approve
+            && let Some(why) =
+                Self::still_open(&task, (on_pr.change, &member, &role), &judged)
+        {
+            return Err(why.into());
+        }
+        let judges = |by: &str| lifts.contains_key(by);
+        if let Some(why) = second.and_then(|second| second.unjudged(judges)) {
+            return Err(why.into());
+        }
+        let own = pr.zip(sha).filter(|(on_pr, _)| {
+            asked.on_behalf.is_none() && task.self_reviewer(on_pr.change) == Some(&member)
+        });
+        let given = asked.typed.map(Findings::answered).unwrap_or_default();
+        match own {
+            Some((on_pr, head)) => {
+                let answering = Answering {
+                    task: &task,
+                    change: on_pr.change,
+                    head,
+                    clone: asked.clone,
+                };
+                answered = answering.kept(given)?;
+                if decision == Decision::Approve {
+                    answering.whole(&answered)?;
+                }
+            }
+            None if !given.is_empty() => {
+                return Err(Refusal::new(
+                    "`answered` is the word of the change's author on the findings of the others, and you review it: judge a \
+                     finding under `prior`, or under `lifts` for another's",
+                )
+                .into());
+            }
+            None => {}
         }
         let (mut required, mut base_sha) = (Vec::new(), None);
         if let (Some(on_pr), Some(sha)) = (pr, sha) {
@@ -749,7 +869,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             (Some(base.sha), base.step.diff.len() as u64)
         });
         let body = Verdict {
-            subject: subject.clone(),
+            subject: subject.clone().into(),
             sha: sha.cloned(),
             role,
             decision,
@@ -766,6 +886,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             unled: !self.config.roles.has(TEAM_LEAD),
             beside,
             lifts,
+            judged,
+            answered,
             back,
             taken: asked.taken,
         };
@@ -773,23 +895,23 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         self.append(write, task_id, body.into(), Some(&text))
     }
 
-    /// The task linking a PR, and this session's member id and the position its verdict there is recorded in: its own,
+    /// The task that holds a change, and this session's member id and the position its verdict there is recorded in: its own,
     /// or with `on_behalf` the manager's subagent's, as `co verdict --for` records it.
     pub fn reviewer(
         &self,
-        pr: &PullRequestRef,
+        change: &impl NamesChange,
         on_behalf: Option<&str>,
     ) -> Result<Reviewer, CompanyError> {
         let listing = self.store.as_ref().tasks()?;
-        let subject = pr.into();
+        let subject = change.subject();
         let holders: Vec<&Task> =
             listing.iter().filter(|task| task.holds(&subject)).collect();
-        // An open task before a closed one, since a PR only closed tasks hold may link to a new task.
+        // An open task before a closed one, since a change only closed tasks hold may link to a new task.
         let Some(task) = holders.iter().find(|task| task.open()).or(holders.first())
         else {
-            return Err(Refusal::new(format!("{pr} belongs to no task.")).into());
+            return Err(Refusal::new(format!("{change} belongs to no task.")).into());
         };
-        let others = listing.iter().rows_for(pr).map(|(other, _)| other);
+        let others = listing.iter().rows_for(change).map(|(other, _)| other);
         let others = others
             .filter(|other| other.id != task.id)
             .cloned()
@@ -805,28 +927,88 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         })
     }
 
+    /// Whether `member` wrote a part of `pr`, which `task` links: a row of another task that went into it counts too.
+    fn has_part_in(
+        tasks: &impl Tasks,
+        task: &Task,
+        pr: &impl NamesChange,
+        member: &str,
+    ) -> Result<bool, StoreError> {
+        if task.has_written(pr, member) {
+            return Ok(true);
+        }
+        Ok(tasks.tasks()?.has_written(pr, member))
+    }
+
     /// Whether this review of a PR is a seat's, recorded as typed fields: a role `reviews.toml` lists, reviewed in
-    /// Claude Code, and not the author's self-review. A standing session that is no member of the task writes as
-    /// itself, as the author of a PR it took from a member that left.
+    /// Claude Code, and not the review of one who wrote a part of it. A standing session that is no member of the task
+    /// writes as itself, as the author of a PR it took from a member that left.
     pub(crate) fn seated(
         &self,
+        tasks: &impl Tasks,
         task: &Task,
-        pr: &PullRequestRef,
+        pr: &impl NamesChange,
         role: &str,
     ) -> Result<bool, CompanyError> {
         let staff = self.store.as_ref().roster()?;
         let writer = self.member_of(task, &staff).unwrap_or(&self.session.id);
-        if task.self_reviewer(pr) == Some(writer) {
+        if Self::has_part_in(tasks, task, pr, writer)? {
             return Ok(false);
         }
-        if !self.build.seats()?.iter().any(|seat| seat == role) {
-            return Ok(false);
-        }
-        Ok(staff.is_claude(&self.session.id))
+        self.is_typed_in(role, &staff)
     }
 
-    /// Why this session's review of `pr`, a draft, is not recorded; none for its author, whose self-review comes before
-    /// it is ready. A review `on_behalf` of another position is never the author's.
+    /// Whether this session's reviews in `role` are typed fields: a role `reviews.toml` lists, in Claude Code.
+    fn is_typed_in(&self, role: &str, staff: &Roster) -> Result<bool, CompanyError> {
+        let listed = self.build.seats()?.iter().any(|seat| seat == role);
+        Ok(listed && staff.is_claude(&self.session.id))
+    }
+
+    /// Why `member` does not approve the change in `role`: a finding of more than a low severity is open there that `judged`
+    /// does not end. Of the change's author only its own count, and nobody else answers for those.
+    fn still_open(
+        task: &Task,
+        (change, member, role): (&ChangeName, &str, &RoleKey),
+        judged: &[Judged],
+    ) -> Option<Refusal> {
+        let author = task.self_reviewer(change);
+        let mut open = task.open_faults(change);
+        open.retain(|one| {
+            let by = one.raised.by.as_str();
+            let counts = match author == Some(member) {
+                true => by == member,
+                false => Some(by) != author,
+            };
+            counts
+                && one.verdict.role == *role
+                && judged.iter().all(|ended| ended.raised != one.raised)
+        });
+        if open.is_empty() {
+            return None;
+        }
+        let open: Vec<String> = open
+            .iter()
+            .map(|one| {
+                format!(
+                    "{} {} of {} ({}) at {}",
+                    one.severity,
+                    one.raised.finding,
+                    task.reviewer(&one.raised.by, one.verdict),
+                    one.raised.at,
+                    one.tags.place
+                )
+            })
+            .collect();
+        Some(Refusal::new(format!(
+            "approve with open finding(s) of a medium or high severity: {}. They are mended in this request, so the \
+             decision is changes, unless your review in `--findings <file.json>` says for each what ended it, under `prior`, or \
+             under `lifts` for another's",
+            open.join("; ")
+        )))
+    }
+
+    /// Why this session's review of `pr`, a draft, is not recorded; none for whoever wrote a part of it, whose own
+    /// review comes before it is ready. A review `on_behalf` of another position is never the author's.
     pub fn too_early(
         &self,
         task_id: &str,
@@ -836,7 +1018,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let task = self.store.as_ref().load(task_id)?;
         let staff = self.store.as_ref().roster()?;
         let writer = self.member_of(&task, &staff).unwrap_or(&self.session.id);
-        if on_behalf.is_none() && task.self_reviewer(pr) == Some(writer) {
+        if on_behalf.is_none()
+            && Self::has_part_in(self.store.as_ref(), &task, pr, writer)?
+        {
             return Ok(None);
         }
         Ok(Some(Refusal::new(format!(
@@ -844,22 +1028,28 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         ))))
     }
 
-    /// The limit that keeps this session from a review seat on a PR, in words; none for a member without one and for the
-    /// author, whose self-review takes no seat.
+    /// What keeps this session from a review seat on a PR, in words: a part of it that it wrote, or a limit. None for a
+    /// member without either and for the author, whose self-review takes no seat.
     fn beside(
         &self,
         task: &Task,
-        pr: &PullRequestRef,
+        pr: &impl NamesChange,
+        (writer, wrote): (&str, bool),
     ) -> Result<Option<String>, CompanyError> {
-        let staff = self.store.as_ref().roster()?;
-        let writer = self.member_of(task, &staff).unwrap_or(&self.session.id);
         if task.self_reviewer(pr) == Some(writer) {
             return Ok(None);
         }
+        if wrote {
+            return Ok(Some("wrote a part of it".to_owned()));
+        }
+        let staff = self.store.as_ref().roster()?;
         let Some(member) = staff.by_session(writer) else {
             return Ok(None);
         };
-        let over = self.build.limits()?.over(&member.name, Work::Seat(pr));
+        let limits = self.build.limits_by(&self.config.routing)?;
+        let over = task
+            .repo_of(pr)
+            .and_then(|repo| limits.over(&member.name, Work::Seat(&repo)));
         Ok(over.map(|over| over.limit))
     }
 
@@ -884,8 +1074,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }
         let name = task.names.get(member).map_or("", String::as_str);
         let rows = tasks.plan(&task.id)?.open_rows();
-        let (rows, paths_only) =
-            task.author_rows(&rows, push.repo.as_str(), &push.branch);
+        let (rows, paths_only) = task.author_rows(&rows, &push.repo, &push.branch);
         // Rows of several first owners leave the push's author open, which the gate refuses until a row names its
         // branch.
         let names: Vec<&str> = task.names.values().map(String::as_str).collect();

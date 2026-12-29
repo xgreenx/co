@@ -21,6 +21,7 @@ use co_core::{
     StaffLimits,
 };
 use co_fixtures::{
+    assert_alike,
     github::FakeGitHub,
     logs::Warnings,
     settings::settings,
@@ -123,6 +124,8 @@ impl Desk {
             REPO.to_owned(),
             vec![Landed {
                 commit: "a".repeat(40).parse().expect("a commit"),
+                tree: "a".repeat(40).parse().expect("a tree"),
+                parent: None,
                 pr: Some(URL.parse().expect("a link")),
             }],
         )]);
@@ -143,7 +146,7 @@ impl Desk {
         let room = Arc::new(Room::of(mailroom));
         let underway = Arc::new(Underway::of(Arc::clone(&room)));
         let (news, heard) =
-            RunNews::of(std::slice::from_ref(&row), Arc::clone(&underway));
+            RunNews::of(Some(vec![row.clone()]).into(), Arc::clone(&underway));
         // Two jobs, the second after a person's approval; run 7 was tried twice.
         let job = |attempt, name: &str, status: RunStatus, conclusion| JobAttempt {
             id: 0,
@@ -238,13 +241,10 @@ impl Desk {
     /// The deployments `task`'s log tells: the run, the attempt and how it ended.
     fn told(&self, task: &str) -> Vec<(u64, u64, Conclusion)> {
         let task = self.tasks.store().load(task).expect("the task");
-        let told = task
-            .events
-            .into_iter()
-            .filter_map(|event| match event.body {
-                Body::Deployed(told) => Some((told.run.id, told.attempt, told.how)),
-                _ => None,
-            });
+        let told = task.events.iter().filter_map(|event| match &event.body {
+            Body::Deployed(told) => Some((told.run.id, told.attempt, told.how.clone())),
+            _ => None,
+        });
         told.collect()
     }
 }
@@ -341,7 +341,7 @@ fn the_line_holds_the_row_s_words_and_github_s_times() {
         started: at("2026-12-20T09:50:00+00:00"),
         ended: at("2026-12-20T09:58:00+00:00"),
     };
-    assert_eq!(
+    assert_alike!(
         task.events.last().map(|event| &event.body),
         Some(&line.into())
     );
@@ -380,6 +380,15 @@ fn a_workflow_whose_runs_do_not_read_is_tried_and_failed() {
         .insert("deploy.yml".to_owned());
     desk.look();
     assert_eq!(failed(&desk), both(true));
+    let keys: Vec<String> = desk
+        .duty
+        .tried()
+        .iter()
+        .map(|one| one.key.to_string())
+        .collect();
+    let both =
+        ["push", "workflow_dispatch"].map(|on| format!("runs {REPO} {on} The site"));
+    assert_eq!(keys, both);
 }
 
 /// Break: keep one record for a workflow, whatever started its runs, and the old ones of another event are told as new.

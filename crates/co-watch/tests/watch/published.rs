@@ -69,7 +69,7 @@ impl Desk {
         let rows: String = named
             .iter()
             .enumerate()
-            .map(|(n, link)| format!("| Row{n} | dry-peer | {link} | waiting |\n"))
+            .map(|(n, link)| format!("| Row{n} | dry-peer | {link} | open |\n"))
             .collect();
         let text = format!("| task | owner | after | state |\n|---|---|---|---|\n{rows}");
         let plan = tasks.root().join(TASK).join(TaskFile::Plan.to_string());

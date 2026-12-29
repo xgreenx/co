@@ -23,7 +23,6 @@ use co_github::{
     Known,
     MergeState,
     MergeStatus,
-    ReviewDecision,
     github::GitHub,
 };
 use co_messages::{
@@ -37,6 +36,7 @@ use co_store::{
     roster::Roster,
     settings::Settings,
     task::{
+        Of,
         Task,
         Who,
     },
@@ -105,7 +105,7 @@ impl Orphan {
             for (pr, author) in task.unsettled_pr_links() {
                 let author = task.member_id(author);
                 // A person outside the company wrote it, and its member only follows it.
-                if !gone.contains(author) || task.outside.contains_key(pr) {
+                if !gone.has(author) || task.outside.contains_key(pr) {
                     continue;
                 }
                 let owner = index.task_of(&pr.into()).ok().flatten();
@@ -151,7 +151,7 @@ impl Orphan {
                 false => "its self-review is missing",
             });
         }
-        if state.decision == Some(ReviewDecision::ChangesRequested) {
+        if state.asks_changes() {
             asks.push("GitHub shows changes requested");
         }
         match state.status {
@@ -243,7 +243,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Authorless<G> {
                 lead,
                 ..
             } = orphan;
-            let row = match task.rows_of(&pr) {
+            let row = match task.rows_of(&pr, Of::Any) {
                 [] => String::new(),
                 [row] => format!(" row `{row}`"),
                 rows => format!(" rows `{}`", rows.join("`, `")),
@@ -258,7 +258,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Authorless<G> {
                  branch and links it again, or close it. This comes once.",
                 lines.join("\n")
             );
-            Tell::ask(lead, text, Wake::Now)
+            Tell::act(lead, text, Wake::Now)
         });
         Ok(tells.collect())
     }

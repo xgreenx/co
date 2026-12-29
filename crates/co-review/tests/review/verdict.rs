@@ -4,6 +4,7 @@
 
 use std::{
     cell::Cell,
+    collections::BTreeMap,
     env,
     ffi::OsString,
     fs,
@@ -22,6 +23,7 @@ use std::{
 
 use co_core::{
     Assigned,
+    Became,
     Body,
     Build,
     CompanyRoles,
@@ -30,16 +32,25 @@ use co_core::{
     Event,
     Fix,
     GateName,
+    Globs,
     Group,
     Joined,
+    Left,
     MANAGER,
+    PathRule,
+    PrJoined,
     PrLinked,
+    PrRow,
+    PrSettled,
     PrState,
     PullRequestRef,
     Scope,
+    Severity,
     Sha,
     Subject,
     Tags,
+    TakeSaid,
+    Taken,
     Trigger,
     Verdict,
 };
@@ -47,6 +58,7 @@ use co_fixtures::{
     Prepared,
     Suite,
     account,
+    assert_alike,
     github::{
         FakeGitHub,
         Repo as _,
@@ -64,14 +76,15 @@ use co_fixtures::{
         TaskFolder,
         URL,
         commit_id,
+        numbered,
         pull,
         subject,
+        verdict_of,
     },
 };
 use co_github::{
     Carry,
     CarryError,
-    Known,
     PullRequest,
 };
 use co_review::{
@@ -81,6 +94,7 @@ use co_review::{
         CompanyError,
     },
     diff::{
+        self,
         DiffAsk,
         Whole,
     },
@@ -111,6 +125,7 @@ use co_store::{
         Entry,
         NoCarry,
         NoReviews,
+        Of,
         Task,
         Tasks,
     },
@@ -129,11 +144,14 @@ use co_ledger::{
 use crate::{
     decided::Decided as _,
     findings::{
+        AnswerDoc,
         Doc,
         FIXED,
         Found,
         Judged,
         KEPT,
+        OPEN,
+        SMALL,
     },
     fixture::{
         HOLDS_TOKEN,
@@ -146,6 +164,7 @@ use crate::{
     },
 };
 
+mod answered;
 mod back;
 mod handed;
 mod lifts;
@@ -258,8 +277,11 @@ impl Bench {
             session,
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(Untold),
+            lints: Box::new(Untold),
+            tests: Box::new(Untold),
             questions: Box::new(Untold),
             stages: Box::new(Untold),
+            moves: Box::new(Untold),
         }
     }
 
@@ -298,6 +320,8 @@ impl Bench {
             judged: &[],
             clone: None,
             taken: None,
+            reading: &[],
+            tasks: None,
         }
     }
 
@@ -384,9 +408,33 @@ impl Bench {
         Ok(reviews.keys().map(|role| (*role).to_owned()).collect())
     }
 
-    /// The decision standing at `sha` for `member` in `role`.
+    /// `who` takes a row of a new task, which then goes into PR 9.
+    fn joins_by_another_task(&self, who: &str) -> Outcome {
+        let by = member(who);
+        let other = self.folder.create("Roofs", &member("manager")).id;
+        let taken = Taken {
+            role: "developer".to_owned(),
+            member: by.id.clone(),
+            name: who.to_owned(),
+            row: "Roof".to_owned(),
+            repos: vec![REPO.to_owned()],
+            word: None,
+            said: TakeSaid::default(),
+        };
+        let joined = PrJoined {
+            url: pull(URL).into(),
+            rows: vec!["Roof".to_owned()],
+        };
+        for body in [Body::from(taken), joined.into()] {
+            self.folder.append(&other, &by, body, None)?;
+        }
+        Ok(())
+    }
+
+    /// The decision standing at `sha` for `member` in `role`, as the merge reads it: among all tasks.
     fn ballot(&self, sha: &str, member: &str, role: &str) -> Outcome<Option<Decision>> {
-        let task = self.load()?;
+        let listing = self.folder.store().tasks()?;
+        let task = listing.task_of(&subject(URL)).ok_or("no task links it")?;
         let mut carry = NoCarry;
         let mut turns = task.turns(&mut carry);
         let Ok(ballots) = turns.ballots(&subject(URL), Some(&commit_id(sha)), None);
@@ -437,6 +485,166 @@ fn a_member_that_takes_no_reviews_fills_no_review_seat() -> Outcome {
     Ok(())
 }
 
+/// Breaks: read the author and the hand-overs alone, and the approve of who took a joined row fills the developer's seat;
+/// or keep the one it gave before its row went in.
+#[test]
+fn who_took_a_row_that_the_request_carries_fills_no_review_seat() -> Outcome {
+    let bench = Bench::seated(&[])?;
+    bench.limits("")?;
+    let takes = |who: &str, row: &str| {
+        bench.by_manager(Taken {
+            role: "developer".to_owned(),
+            member: format!("local_{who}"),
+            name: who.to_owned(),
+            row: row.to_owned(),
+            repos: vec![REPO.to_owned()],
+            word: None,
+            said: TakeSaid::default(),
+        })
+    };
+    let approves = |who: &str| -> Outcome<_> {
+        let task = bench.verdict(who, bench.approve())?;
+        let given = task.on_pr().pop().ok_or("no verdict")?;
+        Ok(given.beside)
+    };
+    let stands = |who: &str| bench.ballot(HEAD, &format!("local_{who}"), "developer");
+    for who in ["dev-7", "dev-8"] {
+        bench.hire(&format!("local_{who}"), who, "developer", CLAUDE)?;
+    }
+    takes("dev-7", "Menu")?;
+    takes("dev-8", "Other")?;
+    assert_eq!(approves("dev-7")?, None);
+    assert_eq!(stands("dev-7")?, Some(Decision::Approve));
+
+    bench.by_manager(PrRow {
+        url: pull(URL).into(),
+        row: "Menu".to_owned(),
+        beside: vec!["Head".to_owned()],
+    })?;
+    assert_eq!(stands("dev-7")?, None, "given before the row went in");
+    assert_eq!(approves("dev-7")?.as_deref(), Some("wrote a part of it"));
+    assert_eq!(stands("dev-7")?, None);
+    let reviewer = bench.load()?.is_reviewer(&pull(URL), "local_dev-7");
+    assert!(!reviewer, "it may go on with the request as its author");
+    assert_eq!(approves("dev-8")?, None, "its row is in another request");
+    assert_eq!(stands("dev-8")?, Some(Decision::Approve));
+
+    bench.by_manager(PrSettled {
+        url: pull(URL).into(),
+        state: PrState::Merged,
+    })?;
+    takes("dev-8", "Menu")?;
+    assert_eq!(
+        stands("dev-8")?,
+        Some(Decision::Approve),
+        "a take after the merge is of what comes next"
+    );
+    Ok(())
+}
+
+/// Breaks, each in turn: forget who took a row once they let go of it, and their approve fills the developer's seat for
+/// their own code; take the session that wrote the line for them, where `co` gave the row back; or count a row that they
+/// took after the merge.
+#[test]
+fn who_let_go_of_a_row_that_the_request_carries_fills_no_review_seat() -> Outcome {
+    let bench = Bench::seated(&[])?;
+    bench.limits("")?;
+    let takes = |who: &str| {
+        bench.by_manager(Taken {
+            role: "developer".to_owned(),
+            member: format!("local_{who}"),
+            name: who.to_owned(),
+            row: "Menu".to_owned(),
+            repos: vec![REPO.to_owned()],
+            word: None,
+            said: TakeSaid::default(),
+        })
+    };
+    let given_back = |who: &str| {
+        bench.by_manager(Left {
+            name: who.to_owned(),
+            row: "Menu".to_owned(),
+            waits: Vec::new(),
+            branch: None,
+            done: String::new(),
+            left: String::new(),
+            tried: String::new(),
+            known: String::new(),
+            changes: String::new(),
+            because: Some("nothing came of it for a day".to_owned()),
+            back: None,
+            handed_on: BTreeMap::new().into(),
+        })
+    };
+    let stands = |who: &str| bench.ballot(HEAD, &format!("local_{who}"), "developer");
+    for who in ["dev-7", "dev-8"] {
+        bench.hire(&format!("local_{who}"), who, "developer", CLAUDE)?;
+    }
+    takes("dev-7")?;
+    bench.by_manager(PrRow {
+        url: pull(URL).into(),
+        row: "Menu".to_owned(),
+        beside: Vec::new(),
+    })?;
+    given_back("dev-7")?;
+    let task = bench.verdict("dev-7", bench.approve())?;
+    let given = task.on_pr().pop().ok_or("no verdict")?;
+    assert_eq!(given.beside.as_deref(), Some("wrote a part of it"));
+    assert_eq!(stands("dev-7")?, None);
+
+    bench.verdict("dev-8", bench.approve())?;
+    bench.by_manager(PrSettled {
+        url: pull(URL).into(),
+        state: PrState::Merged,
+    })?;
+    takes("dev-8")?;
+    given_back("dev-8")?;
+    assert_eq!(stands("dev-8")?, Some(Decision::Approve));
+    Ok(())
+}
+
+/// Break: ask the request's own task alone, and the approve fills the developer's seat.
+#[test]
+fn who_joined_a_row_of_another_task_fills_no_review_seat() -> Outcome {
+    let bench = Bench::seated(&[])?;
+    bench.limits("")?;
+    bench.hire("local_dev-7", "dev-7", "developer", CLAUDE)?;
+    bench.joins_by_another_task("dev-7")?;
+    let task = bench.verdict("dev-7", bench.approve())?;
+    let given = task.on_pr().pop().ok_or("no verdict")?;
+    assert_eq!(given.beside.as_deref(), Some("wrote a part of it"));
+    assert_eq!(bench.ballot(HEAD, "local_dev-7", "developer")?, None);
+    Ok(())
+}
+
+/// Break: ask the request's own task alone for who wrote a part, and a verdict given before the row of another task went in
+/// stands: an approve fills the seat, and a `changes` holds the merge though its giver approves later.
+#[test]
+fn a_verdict_before_a_row_of_another_task_went_in_counts_no_more() -> Outcome {
+    let mut stand = Vec::new();
+    for decision in [Decision::Approve, Decision::Changes] {
+        let bench = Bench::seated(&[])?;
+        bench.limits("")?;
+        bench.hire("local_dev-7", "dev-7", "developer", CLAUDE)?;
+        let given = Judgment {
+            decision: Some(decision),
+            ..bench.approve()
+        };
+        bench.verdict("dev-7", given)?;
+        let stands = || bench.ballot(HEAD, "local_dev-7", "developer");
+        assert_eq!(stands()?, Some(decision), "before the row went in");
+        bench.joins_by_another_task("dev-7")?;
+        if decision == Decision::Changes {
+            let task = bench.verdict("dev-7", bench.approve())?;
+            let last = task.on_pr().pop().ok_or("no verdict")?;
+            assert_eq!(last.beside.as_deref(), Some("wrote a part of it"));
+        }
+        stand.push(stands()?);
+    }
+    assert_eq!(stand, [None, None], "an approve, a `changes`");
+    Ok(())
+}
+
 /// PR 9's verdicts as a task holds them.
 trait OnPr9 {
     /// The verdicts on PR 9, oldest first.
@@ -464,6 +672,7 @@ impl OnPr9 for Task {
 fn live_at(files: &[&str], base: Option<&str>) -> Live {
     Live {
         head: commit_id(HEAD),
+        base: Some("main".to_owned()),
         state: PrState::Open,
         draft: false,
         read: Read::Head(AtHead {
@@ -493,12 +702,13 @@ fn a_seat_records_typed_fields_with_no_run_file() -> Outcome {
         },
     )?;
     assert!(bench.thread().contains(
-        "1. drops the row.\n   Where: build/co/task.py:3\n   Trigger: realistic\n   Fix: small\n   Rule: none\n\n\
-         Components:\n- `task.py`'s callers: held because the change reaches none."
+        "1. drops the row.\n   Where: build/co/task.py:3\n   Severity: medium\n   Trigger: realistic\n   Fix: small\n   Rule: none\n\n\
+         Components:\n- `task.py`'s callers: held because the change reaches none. (`build/co/task.py:3`)"
     ));
     let [verdict] = task.on_pr().try_into().map_err(|_| "one verdict")?;
     let tags = Tags {
         place: "build/co/task.py:3".into(),
+        severity: Some(Severity::Medium),
         trigger: Trigger::Realistic,
         fix: Fix::Small,
         rule: "none".into(),
@@ -515,7 +725,7 @@ fn a_seat_records_typed_fields_with_no_run_file() -> Outcome {
     }
     .to_json()?;
     let back = Event::from_json(&line)?.ok_or("a verdict line")?;
-    assert_eq!(back.body, verdict.into());
+    assert_alike!(back.body, verdict.into());
     Ok(())
 }
 
@@ -563,28 +773,6 @@ fn a_verdict_that_holds_a_credential_is_refused_wherever_it_stands() -> Outcome 
 }
 
 #[test]
-fn a_seat_s_typed_review_without_findings_is_refused() -> Outcome {
-    let bench = Bench::seated(&["developer"])?;
-    let done = bench.verdict(
-        "peer",
-        Judgment {
-            decision: Some(Decision::Approve),
-            note: "read",
-            ..bench.ask()
-        },
-    );
-    assert_eq!(
-        done.refused(),
-        format!(
-            "the developer review is typed fields: write them to a file and record `co verdict {} {URL} --sha {HEAD} \
-             --findings <file.json>` (`co pr diff {URL}` prints the change)",
-            bench.task
-        )
-    );
-    Ok(())
-}
-
-#[test]
 fn each_shipped_seat_in_claude_code_is_refused_a_typed_review_and_the_manager_holds_none()
 -> Outcome {
     let bench = Bench::shipped()?;
@@ -614,10 +802,13 @@ fn each_shipped_seat_in_claude_code_is_refused_a_typed_review_and_the_manager_ho
                 ..bench.ask()
             },
         );
-        assert!(
-            done.refused()
-                .starts_with(&format!("the {role} review is typed fields")),
-            "{role}"
+        assert_eq!(
+            done.refused(),
+            format!(
+                "the {role} review is typed fields: write them to a file and record `co verdict {} {URL} --sha {HEAD} \
+                 --findings <file.json>` (`co pr diff {URL}` prints the change)",
+                bench.task
+            )
         );
     }
     assert!(!bench.build.seats()?.iter().any(|seat| seat == "manager"));
@@ -627,6 +818,7 @@ fn each_shipped_seat_in_claude_code_is_refused_a_typed_review_and_the_manager_ho
 #[test]
 fn the_author_s_self_review_and_a_seat_in_another_harness_record_typed_text() -> Outcome {
     let bench = Bench::shipped()?;
+    bench.hire("local_developer", "dev-x", "developer", "codex")?;
     bench.hire("local_team-lead", "lead-x", "team-lead", "codex")?;
     let plain = |decision, note| Judgment {
         decision: Some(decision),
@@ -635,6 +827,131 @@ fn the_author_s_self_review_and_a_seat_in_another_harness_record_typed_text() ->
     };
     bench.verdict("developer", plain(Decision::Approve, "self"))?;
     bench.verdict("team-lead", plain(Decision::Changes, "read"))?;
+    Ok(())
+}
+
+/// Breaks: take the author's own review as a plain approve, and a fault that they name in its text is no finding; or let
+/// their approve leave a finding open that costs more than a little.
+#[test]
+fn an_author_s_own_review_in_claude_code_names_its_findings() -> Outcome {
+    let bench = Bench::shipped()?;
+    bench.hire("local_developer", "dev-x", "developer", CLAUDE)?;
+    let refused = bench.verdict("developer", bench.approve()).refused();
+    assert!(
+        refused.starts_with("the developer review is typed fields"),
+        "{refused}"
+    );
+    let gives = |doc: &Doc<'_>| -> Outcome<String> {
+        let typed = bench.typed(doc)?;
+        let asked = Judgment {
+            typed: Some(&typed),
+            ..bench.ask()
+        };
+        Ok(bench.verdict("developer", asked).refused())
+    };
+    assert_ne!(gives(&Doc::of("approve", &[KEPT]))?, "");
+    assert_eq!(gives(&Doc::of("approve", &[SMALL]))?, "");
+    assert_eq!(bench.load()?.open_findings(&pull(URL)).len(), 1);
+    Ok(())
+}
+
+/// Breaks: ask the author's own approve to end what a reviewer raised; or a reviewer's to end what the author raised.
+#[test]
+fn the_author_and_a_reviewer_of_its_position_answer_each_for_their_own_findings()
+-> Outcome {
+    for (raises, approves) in [("peer", "developer"), ("developer", "peer")] {
+        let bench = Bench::shipped()?;
+        bench.hire("local_developer", "dev-x", "developer", CLAUDE)?;
+        let gives = |key: &str, doc: &Doc<'_>| -> Outcome<String> {
+            let typed = bench.typed(doc)?;
+            let asked = Judgment {
+                typed: Some(&typed),
+                ..bench.ask()
+            };
+            Ok(bench.verdict(key, asked).refused())
+        };
+        assert_eq!(gives(raises, &Doc::of("changes", &[KEPT]))?, "");
+        let mut approve = Doc::of("approve", &[]);
+        let given = bench.load()?.verdicts().next_back().ok_or("a verdict")?.at;
+        let given = given.to_string();
+        if approves == "developer" {
+            approve.answered.push(AnswerDoc {
+                by: "dry-peer",
+                given: &given,
+                finding: 1,
+                commit: None,
+                test: None,
+                stays: Some("the row is written again at the next start"),
+            });
+        }
+        assert_eq!(gives(approves, &approve)?, "", "{raises}");
+        assert_eq!(bench.load()?.open_findings(&pull(URL)).len(), 1);
+    }
+    Ok(())
+}
+
+/// Breaks: let a decision for the whole repository or the company leave a finding as it is, though it says nothing of the
+/// request; refuse one for a single act that links it; or ask for the repair though the owner's decision for this task leaves
+/// it.
+#[test]
+fn a_finding_is_left_as_it_is_by_a_decision_that_reaches_the_request() -> Outcome {
+    let bench = Bench::shipped()?;
+    let whole = |task: &str| -> Outcome<Reach> {
+        let level = Level::Task {
+            task: task.parse()?,
+            rows: Vec::new(),
+        };
+        Ok(Reach::of(level, Ends::Task)?)
+    };
+    let company = |ends| Reach::of(Level::Company, ends);
+    let repo = Level::Repository(pull(URL).repo);
+    let named = format!("the finding on {URL} stays");
+    bench.folder.store().root().decide(
+        &bench.task,
+        &[
+            ("P-0001", "it stays", Some(whole(&bench.task)?)),
+            ("P-0002", "it stays", Some(whole("T-0009")?)),
+            ("P-0003", "it stays", Some(Reach::of(repo, Ends::Replaced)?)),
+            ("P-0004", "it stays", Some(company(Ends::Replaced)?)),
+            ("P-0005", "it stays", Some(company(Ends::Used)?)),
+            ("P-0006", &named, Some(company(Ends::Used)?)),
+            ("P-0007", &named, Some(company(Ends::Replaced)?)),
+        ],
+    )?;
+    let gives = |doc: &Doc<'_>| -> Outcome<String> {
+        let typed = bench.typed(doc)?;
+        let asked = Judgment {
+            typed: Some(&typed),
+            ..bench.ask()
+        };
+        Ok(bench.verdict("security-auditor", asked).refused())
+    };
+    let left_by = |id| {
+        Doc::of("approve", &[]).after(&[Judged {
+            decision: Some(id),
+            ..OPEN
+        }])
+    };
+    for id in ["P-0006", "P-0007"] {
+        assert_eq!(gives(&Doc::of("changes", &[KEPT]))?, "", "{id}");
+        assert_eq!(gives(&left_by(id))?, "", "{id}");
+    }
+    assert_eq!(gives(&Doc::of("changes", &[KEPT]))?, "");
+    for id in ["P-0002", "P-0003", "P-0004", "P-0005"] {
+        let refused = gives(&left_by(id))?;
+        let start = format!("{id} leaves no finding on");
+        assert!(refused.starts_with(&start), "{refused}");
+    }
+    assert_eq!(gives(&left_by("P-0001"))?, "");
+    let task = bench.load()?;
+    assert!(task.open_findings(&pull(URL)).is_empty());
+    let ended = task.verdicts_of(
+        &pull(URL),
+        "local_security-auditor",
+        &"security-auditor".into(),
+    );
+    let became = ended.last().map(|last| last.judged[0].became.clone());
+    assert_eq!(became, Some(Became::Decided("P-0001".parse()?)));
     Ok(())
 }
 
@@ -660,6 +977,82 @@ fn a_verdict_on_a_pr_github_reports_closed_records_the_settle_once() -> Outcome 
         })
         .collect();
     assert_eq!(settles, [PrState::Closed]);
+    Ok(())
+}
+
+/// Breaks: keep what the link said once the files say otherwise, and code pushed to a design leaves its row open for ever,
+/// or a design that lost its code ends the row.
+#[test]
+fn the_files_at_the_last_verdict_say_whether_a_merge_ends_the_row() -> Outcome {
+    let (design, code) = ("designs/T-0001-Menu/design.md", "src/menu.rs");
+    let ends = [
+        ([&[design][..], &[design, code]], true),
+        ([&[design, code], &[design]], false),
+    ];
+    for (heads, ended) in ends {
+        let mut bench = Bench::seated(&[])?;
+        bench.config.routing.paths.push(PathRule {
+            repo: REPO.to_owned(),
+            globs: Globs::new(vec!["designs/**".to_owned()])?,
+            importance: "design".to_owned(),
+        });
+        let taken = Taken {
+            role: "developer".to_owned(),
+            member: member("developer").id,
+            name: "dev-1".to_owned(),
+            row: "Menu".to_owned(),
+            repos: Vec::new(),
+            word: None,
+            said: TakeSaid::default(),
+        };
+        let of_row = PrRow {
+            url: pull(URL).into(),
+            row: "Menu".to_owned(),
+            beside: Vec::new(),
+        };
+        let author = member("developer");
+        for body in [taken.into(), of_row.into()] {
+            bench.folder.append(&bench.task, &author, body, None)?;
+        }
+        for (files, state) in heads.into_iter().zip([PrState::Open, PrState::Merged]) {
+            bench.github.add(URL, HEAD, files);
+            bench.github.prs.get_mut(URL).ok_or("the PR")?.state = state;
+            let judged = Judgment {
+                decision: Some(Decision::Changes),
+                note: "read",
+                ..bench.ask()
+            };
+            let task = bench.verdict("team-lead", judged)?;
+            let is_design = files == [design];
+            assert_eq!(task.is_design(&pull(URL)), is_design, "{files:?}, {state}");
+            assert_eq!(task.rows_of(&pull(URL), Of::Any), ["Menu"], "{files:?}");
+        }
+        let task = bench.folder.store().load(&bench.task)?;
+        assert_eq!(task.merged_rows(None).contains_key("Menu"), ended);
+    }
+    Ok(())
+}
+
+/// Closed, opened again unseen, then merged. Break: ask only whether an end is recorded, and the task keeps the close.
+#[test]
+fn a_verdict_on_a_merged_pr_records_the_merge_over_a_close() -> Outcome {
+    let mut bench = Bench::seated(&[])?;
+    let verdicts = [
+        (PrState::Closed, "developer", Decision::Approve, "self"),
+        (PrState::Merged, "team-lead", Decision::Changes, "read"),
+    ];
+    for (state, who, decision, note) in verdicts {
+        bench.github.prs.get_mut(URL).ok_or("the PR")?.state = state;
+        let judged = Judgment {
+            decision: Some(decision),
+            note,
+            ..bench.ask()
+        };
+        let task = bench.verdict(who, judged)?;
+        let settled: Vec<PrState> =
+            task.settled.values().map(|end| end.body.state).collect();
+        assert_eq!(settled, [state]);
+    }
     Ok(())
 }
 
@@ -762,9 +1155,10 @@ fn a_typed_verdict_at_another_head_than_the_live_one_is_refused() -> Outcome {
     Ok(())
 }
 
+/// Breaks: pass over an earlier finding that the review does not name; ask for a new one that carries an open one on; or let
+/// an approve leave one open that costs more than a little.
 #[test]
-fn after_its_own_changes_a_seat_judges_each_finding_and_names_the_one_carrying_an_open_one_on()
--> Outcome {
+fn a_seat_judges_each_of_its_findings_and_approves_over_no_serious_one() -> Outcome {
     let mut bench = Bench::seated(&["developer"])?;
     bench
         .github
@@ -774,10 +1168,6 @@ fn after_its_own_changes_a_seat_judges_each_finding_and_names_the_one_carrying_a
         text: "keeps a stale row.",
         ..KEPT
     };
-    let moved = Found {
-        place: "build/co/task.py:40",
-        ..second
-    };
     let first = bench.typed(&Doc::of("changes", &[KEPT, second]))?;
     bench.verdict(
         "peer",
@@ -786,7 +1176,7 @@ fn after_its_own_changes_a_seat_judges_each_finding_and_names_the_one_carrying_a
             ..bench.ask()
         },
     )?;
-    let unnamed = bench.typed(&Doc::of("changes", &[moved]).after(&[FIXED]))?;
+    let unnamed = bench.typed(&Doc::of("changes", &[KEPT]).after(&[FIXED]))?;
     let done = bench.verdict(
         "peer",
         Judgment {
@@ -795,13 +1185,8 @@ fn after_its_own_changes_a_seat_judges_each_finding_and_names_the_one_carrying_a
         },
     );
     assert!(done.refused().contains("prior does not judge finding(s) 2"));
-    let open = Judged {
-        finding: 2,
-        fixed: false,
-        again: Some(1),
-        decided: None,
-    };
-    let carried = bench.typed(&Doc::of("changes", &[moved]).after(&[FIXED, open]))?;
+    let open = Judged { finding: 2, ..OPEN };
+    let carried = bench.typed(&Doc::of("changes", &[]).after(&[FIXED, open]))?;
     bench.verdict(
         "peer",
         Judgment {
@@ -809,10 +1194,31 @@ fn after_its_own_changes_a_seat_judges_each_finding_and_names_the_one_carrying_a
             ..bench.ask()
         },
     )?;
-    assert!(bench.thread().contains(
-        "Prior findings:\n- 1: fixed\n- 2: not fixed, finding 1 carries it on"
-    ));
-    let closed = bench.typed(&Doc::of("approve", &[]).after(&[FIXED]))?;
+    assert!(
+        bench
+            .thread()
+            .contains("Prior findings:\n- 1: fixed\n- 2: still open")
+    );
+    let over = bench.typed(&Doc::of("approve", &[]).after(&[open]))?;
+    let refused = bench.verdict(
+        "peer",
+        Judgment {
+            typed: Some(&over),
+            ..bench.ask()
+        },
+    );
+    let refused = refused.refused();
+    assert!(
+        refused.starts_with(
+            "approve with open finding(s) of a medium or high severity: medium 2 of"
+        ),
+        "{refused}"
+    );
+    let mended = Judged {
+        finding: 2,
+        ..FIXED
+    };
+    let closed = bench.typed(&Doc::of("approve", &[]).after(&[mended]))?;
     bench.verdict(
         "peer",
         Judgment {
@@ -823,10 +1229,44 @@ fn after_its_own_changes_a_seat_judges_each_finding_and_names_the_one_carrying_a
     Ok(())
 }
 
-/// Where the company has no team lead, its manager leaves a finding open, and each verdict says that there is none. Breaks,
-/// each in turn: take the word of the task's team lead there too; write `unled` in no verdict.
+/// Break: ask only a review as typed fields for the open findings, and a plain approve of a role that `reviews.toml` does not
+/// list, or of a member in another harness, leaves a serious one open.
 #[test]
-fn the_manager_leaves_a_finding_open_where_the_company_has_no_team_lead() -> Outcome {
+fn a_plain_approve_answers_for_the_open_findings_too() -> Outcome {
+    for (seats, harness) in [(&[][..], CLAUDE), (&["developer"][..], "codex")] {
+        let bench = Bench::seated(seats)?;
+        bench.hire("local_peer", "dev-x", "developer", harness)?;
+        let gives = |doc: &Doc<'_>| -> Outcome<String> {
+            let typed = bench.typed(doc)?;
+            let asked = Judgment {
+                typed: Some(&typed),
+                ..bench.ask()
+            };
+            Ok(bench.verdict("peer", asked).refused())
+        };
+        let stands = || bench.ballot(HEAD, "local_peer", "developer");
+        assert_eq!(gives(&Doc::of("changes", &[KEPT]))?, "");
+
+        let refused = bench.verdict("peer", bench.approve()).refused();
+        assert!(
+            refused.starts_with("approve with open finding(s) of a medium or high")
+                && refused.contains("--findings"),
+            "{harness}: {refused}"
+        );
+        assert_eq!(stands()?, Some(Decision::Changes), "{harness}");
+
+        assert_eq!(gives(&Doc::of("approve", &[SMALL]).after(&[FIXED]))?, "");
+        assert_eq!(bench.load()?.open_findings(&pull(URL)).len(), 1);
+        bench.verdict("peer", bench.approve())?;
+        assert_eq!(stands()?, Some(Decision::Approve), "{harness}");
+    }
+    Ok(())
+}
+
+/// Where the company has no team lead, its manager calls a finding no fault, and each verdict says that there is none.
+/// Breaks, each in turn: take the word of the task's team lead there too; write `unled` in no verdict.
+#[test]
+fn the_manager_calls_a_finding_no_fault_where_the_company_has_no_team_lead() -> Outcome {
     let mut bench = Bench::shipped()?;
     let changes = bench.typed(&Doc::of("changes", &[KEPT]))?;
     let ask = Judgment {
@@ -843,16 +1283,15 @@ fn the_manager_leaves_a_finding_open_where_the_company_has_no_team_lead() -> Out
         [MANAGER, "developer", "security-auditor"].map(|role| (role, false)),
     );
     let left = bench.typed(&Doc::of("approve", &[]).after(&[Judged {
-        fixed: false,
-        decided: Some("M-0007"),
-        ..FIXED
+        wrong: Some("M-0007"),
+        ..OPEN
     }]))?;
     let approve = |key: &str| -> Outcome<Result<Task, CompanyError>> {
         let words = [Word {
             id: "M-0007".to_owned(),
             from: format!("local_{key}").parse()?,
             at: "2999-01-01T00:00:00+00:00".parse()?,
-            text: format!("Finding 1 of {URL} stays open."),
+            text: format!("Finding 1 of {URL} is no fault."),
         }];
         Ok(bench.verdict(
             "peer",
@@ -866,38 +1305,39 @@ fn the_manager_leaves_a_finding_open_where_the_company_has_no_team_lead() -> Out
     assert_eq!(
         approve("team-lead")?.refused(),
         format!(
-            "M-0007 is no word of the manager of {}: only the manager leaves a finding open",
+            "M-0007 is no word of the manager of {}: only the manager says that a finding is no fault",
             bench.task
         )
     );
     assert_eq!(unled(&approve("manager")??), Some(true));
     let thread = bench.thread();
     assert!(
-        thread.contains("not fixed, the manager leaves it open in M-0007"),
+        thread.contains("no fault, the manager says in M-0007"),
         "{thread}"
     );
     Ok(())
 }
 
-/// A finding the team lead leaves open is approved over as decided, never as fixed, and the thread shows the lead's
-/// message, with a warning for one that is older than the finding or speaks of something else. Breaks: take a word from
-/// any member; take the PR's author for its lead; let the security auditor's finding be left open; name the message by
+/// A finding that the team lead calls no fault is approved over as that, never as fixed, and the thread shows the lead's
+/// message, with a warning for one that is older than the finding or speaks of something else, by neither name of the
+/// change. Breaks: take a word from
+/// any member; take the PR's author for its lead; let it end a finding of the security auditor; name the message by
 /// its id alone.
 #[test]
-fn a_finding_the_lead_leaves_open_is_approved_over_in_the_lead_s_own_word() -> Outcome {
+fn a_finding_the_lead_calls_no_fault_is_approved_over_in_the_lead_s_own_word() -> Outcome
+{
     let bench = Bench::shipped()?;
     let changes = bench.typed(&Doc::of("changes", &[KEPT]))?;
     let left = bench.typed(&Doc::of("approve", &[]).after(&[Judged {
-        fixed: false,
-        decided: Some("M-0007"),
-        ..FIXED
+        wrong: Some("M-0007"),
+        ..OPEN
     }]))?;
     let word = |key: &str| -> Outcome<[Word; 1]> {
         Ok([Word {
             id: "M-0007".to_owned(),
             from: format!("local_{key}").parse()?,
             at: "2999-01-01T00:00:00+00:00".parse()?,
-            text: format!("\n**Finding 1 stays open.**\nIt is on {URL}."),
+            text: format!("\n**Finding 1 is no fault.**\nIt is on {URL}."),
         }])
     };
     let lead = word("team-lead")?;
@@ -927,18 +1367,19 @@ fn a_finding_the_lead_leaves_open_is_approved_over_in_the_lead_s_own_word() -> O
     assert_eq!(
         approve("peer", &word("architect")?).refused(),
         format!(
-            "M-0007 is no word of the team lead of {}: only the team lead leaves a finding open",
+            "M-0007 is no word of the team lead of {}: only the team lead says that a finding is no fault",
             bench.task
         )
     );
     assert_eq!(
         approve("security-auditor", &lead).refused(),
-        "M-0007 leaves a finding of the security-auditor open: it is fixed, or carried on"
+        "M-0007 is no word on a finding of the security-auditor: it is fixed, withdrawn by who raised it, or left as it is \
+         by the owner's decision"
     );
     approve("peer", &lead)?;
     assert!(bench.thread().trim_end().ends_with(
-        "Prior findings:\n- 1: not fixed, the team lead leaves it open in M-0007, sent \
-                 2999-01-01T00:00:00+00:00: \"**Finding 1 stays open.**\""
+        "Prior findings:\n- 1: no fault, the team lead says in M-0007, sent \
+                 2999-01-01T00:00:00+00:00: \"**Finding 1 is no fault.**\""
     ));
     let again = || {
         bench.verdict(
@@ -968,6 +1409,20 @@ fn a_finding_the_lead_leaves_open_is_approved_over_in_the_lead_s_own_word() -> O
     );
     let astray = format!("\n  Warning: it names neither {URL} nor {}", bench.task);
     assert!(warned.trim_end().ends_with(&astray), "{warned}");
+    for body in numbered(URL) {
+        bench
+            .folder
+            .append(&bench.task, &member("developer"), body, None)?;
+    }
+    again()?;
+    approve("peer", &lead)?;
+    let thread = bench.folder.root().join(&bench.task);
+    let thread = fs::read_to_string(thread.join("threads/C-0001.md"))?;
+    let last = thread.trim_end().lines().last().ok_or("no thread")?;
+    assert!(
+        last.contains("no fault, the team lead says in M-0007"),
+        "{last}"
+    );
     again()?;
     let linked = PrLinked {
         url: pull(URL).into(),
@@ -978,221 +1433,91 @@ fn a_finding_the_lead_leaves_open_is_approved_over_in_the_lead_s_own_word() -> O
         .append(&bench.task, &member("team-lead"), linked.into(), None)?;
     assert_eq!(
         approve("peer", &lead).refused(),
-        format!("M-0007 is from the author of {URL}, who decides no finding on it")
+        "M-0007 is from the author of C-0001, or of a part of it, who decides no finding on it"
     );
     Ok(())
 }
 
+/// Break: ask the request's own task alone for who wrote a part, and a team lead whose row of another task went in says that
+/// a finding there is no fault.
 #[test]
-fn a_seat_the_lead_overruled_agrees_with_a_typed_approve() -> Outcome {
+fn a_lead_who_wrote_a_part_by_another_task_decides_no_finding() -> Outcome {
     let bench = Bench::shipped()?;
     let changes = bench.typed(&Doc::of("changes", &[KEPT]))?;
-    let approve = bench.typed(&Doc::of("approve", &[]))?;
-    let plain = |note| Judgment {
-        decision: Some(Decision::Approve),
-        note,
-        ..bench.ask()
-    };
-    bench.verdict(
-        "security-auditor",
-        Judgment {
-            typed: Some(&changes),
-            ..bench.ask()
-        },
-    )?;
-    assert!(
-        bench
-            .verdict("security-auditor", plain("agree"))
-            .refused()
-            .starts_with("the security-auditor review is typed fields")
-    );
-    bench.verdict(
-        "team-lead",
-        Judgment {
-            typed: Some(&approve),
-            ..bench.ask()
-        },
-    )?;
-    bench.verdict("security-auditor", plain("agree with the lead's drop"))?;
-    assert!(
-        bench
-            .verdict("architect", plain("read"))
-            .refused()
-            .starts_with("the architect review is typed fields")
-    );
-    assert_eq!(
-        bench.ballot(HEAD, "local_security-auditor", "security-auditor")?,
-        Some(Decision::Approve)
-    );
-    Ok(())
-}
-
-/// GitHub does not tell which earlier verdicts count: a typed approve, which rests on none, is recorded, and the plain
-/// approve that rests on the lead's is refused with the read. Break: refuse both, or say that the plain one lacks its
-/// fields.
-#[test]
-fn only_an_approve_resting_on_an_earlier_verdict_waits_for_the_carry() -> Outcome {
-    let mut bench = Bench::shipped()?;
-    bench.github.parents_fail = true;
-    let changes = bench.typed(&Doc::of("changes", &[KEPT]))?;
-    let approve = bench.typed(&Doc::of("approve", &[]))?;
-    let known = bench.folder.suite().root().join("known");
-    let failing = || {
-        Box::new(Carry::new(
-            &bench.github,
-            Known::new(&known),
-            Carry::monotonic(),
-        ))
-    };
-    let live = bench.live(&commit_id(HEAD));
-    for (key, typed) in [("security-auditor", &changes), ("team-lead", &approve)] {
-        bench.carried(key, failing()).verdict(&Judgment {
-            typed: Some(typed),
-            live: live.as_ref(),
-            ..bench.ask()
-        })?;
-    }
-    let agreed = bench
-        .carried("security-auditor", failing())
-        .verdict(&Judgment {
-            decision: Some(Decision::Approve),
-            note: "agree with the lead's drop",
-            live: live.as_ref(),
-            ..bench.ask()
-        });
-    assert!(
-        matches!(agreed, Err(CompanyError::Carry(_))),
-        "{:?}",
-        agreed.err()
-    );
-    assert_eq!(
-        bench.ballot(HEAD, "local_security-auditor", "security-auditor")?,
-        Some(Decision::Changes)
-    );
-    Ok(())
-}
-
-#[test]
-fn a_standing_seat_the_lead_overruled_agrees_with_a_typed_approve() -> Outcome {
-    let bench = Bench::shipped()?;
-    bench.hire("local_aud-9", "aud-9", "security-auditor", CLAUDE)?;
-    let changes = bench.typed(&Doc::of("changes", &[KEPT]))?;
-    let approve = bench.typed(&Doc::of("approve", &[]))?;
-    let standing = |asked: Judgment<'_>| {
-        let live = bench.live(&commit_id(HEAD));
-        let session = Session {
-            id: "local_aud-9".into(),
-            claude: None,
-        };
-        bench.as_session(session).verdict(&Judgment {
-            live: live.as_ref(),
-            ..asked
-        })
-    };
-    standing(Judgment {
+    let given = Judgment {
         typed: Some(&changes),
         ..bench.ask()
-    })?;
-    bench.verdict(
-        "team-lead",
-        Judgment {
-            typed: Some(&approve),
-            ..bench.ask()
-        },
-    )?;
-    standing(Judgment {
-        decision: Some(Decision::Approve),
-        note: "agree with the lead's drop",
-        ..bench.ask()
-    })?;
-    assert_eq!(
-        bench.ballot(HEAD, "local_aud-9", "security-auditor")?,
-        Some(Decision::Approve)
-    );
-    Ok(())
-}
-
-#[test]
-fn a_changes_from_an_older_head_gets_no_typed_agreement() -> Outcome {
-    let bench = Bench::shipped()?;
-    let changes = bench.typed(&Doc::of("changes", &[KEPT]))?;
-    let approve = bench.typed(&Doc::of("approve", &[]))?;
-    bench.verdict(
-        "developer",
-        Judgment {
-            decision: Some(Decision::Approve),
-            note: "self",
-            ..bench.ask()
-        },
-    )?;
-    let old = Live {
-        head: commit_id(OLD),
-        ..live_at(&["build/co/task.py"], None)
     };
-    bench.co("peer").verdict(&Judgment {
-        sha: Some(&commit_id(OLD)),
-        live: Some(&old),
-        typed: Some(&changes),
-        ..bench.ask()
-    })?;
-    bench.verdict(
-        "team-lead",
-        Judgment {
-            typed: Some(&approve),
-            ..bench.ask()
-        },
-    )?;
-    let done = bench.verdict(
+    bench.verdict("peer", given)?;
+    let no_fault = Judged {
+        wrong: Some("M-0007"),
+        ..OPEN
+    };
+    let typed = bench.typed(&Doc::of("approve", &[]).after(&[no_fault]))?;
+    let words = [Word {
+        id: "M-0007".to_owned(),
+        from: "local_team-lead".parse()?,
+        at: "2999-01-01T00:00:00+00:00".parse()?,
+        text: format!("Finding 1 of {URL} is no fault."),
+    }];
+    bench.joins_by_another_task("team-lead")?;
+    let refused = bench.verdict(
         "peer",
         Judgment {
-            decision: Some(Decision::Approve),
-            note: "agree",
+            typed: Some(&typed),
+            words: &words,
             ..bench.ask()
         },
     );
-    assert!(
-        done.refused()
-            .starts_with("the developer review is typed fields")
-    );
+    let why = refused.refused();
+    assert!(why.contains("who decides no finding on it"), "{why}");
     Ok(())
 }
 
+/// Break: take the plain approve of a seat whose `changes` the team lead approved over, and its finding is gone with no
+/// word of what ended it.
 #[test]
-fn an_overrule_in_one_seat_lets_no_typed_verdict_in_another() -> Outcome {
+fn a_lead_s_approve_ends_no_finding_of_another_seat() -> Outcome {
     let bench = Bench::shipped()?;
     let changes = bench.typed(&Doc::of("changes", &[KEPT]))?;
     let approve = bench.typed(&Doc::of("approve", &[]))?;
-    let live = live_at(&["build/co/task.py"], None);
-    let manager = bench.co("manager");
-    let mut manager = manager;
-    manager.verdict(&Judgment {
-        on_behalf: Some("security-auditor"),
-        name: "aud-sub",
-        live: Some(&live),
-        typed: Some(&changes),
-        ..bench.ask()
-    })?;
-    bench.verdict(
-        "team-lead",
-        Judgment {
-            typed: Some(&approve),
-            ..bench.ask()
-        },
-    )?;
-    let plain = |on_behalf, name, note| Judgment {
+    let withdrawn = Judged {
+        withdrawn: Some("the caller checks it"),
+        ..OPEN
+    };
+    let ends = bench.typed(&Doc::of("approve", &[]).after(&[withdrawn]))?;
+    let gives = |who: &str, typed| {
+        bench.verdict(
+            who,
+            Judgment {
+                typed: Some(typed),
+                ..bench.ask()
+            },
+        )
+    };
+    gives("security-auditor", &changes)?;
+    gives("team-lead", &approve)?;
+    let plain = Judgment {
         decision: Some(Decision::Approve),
-        note,
-        on_behalf: Some(on_behalf),
-        name,
-        live: Some(&live),
+        note: "agree",
         ..bench.ask()
     };
-    let done = manager.verdict(&plain("architect", "arch-sub", "read"));
+    let refused = bench.verdict("security-auditor", plain).refused();
     assert!(
-        done.refused()
-            .starts_with("the architect review is typed fields")
+        refused.starts_with("the security-auditor review is typed fields"),
+        "{refused}"
     );
-    manager.verdict(&plain("security-auditor", "aud-sub", "agree"))?;
+    let refused = gives("security-auditor", &approve).refused();
+    assert!(
+        refused.starts_with("prior does not judge finding(s) 1"),
+        "{refused}"
+    );
+    gives("security-auditor", &ends)?;
+    assert_eq!(
+        bench.ballot(HEAD, "local_security-auditor", "security-auditor")?,
+        Some(Decision::Approve)
+    );
+    assert!(bench.load()?.open_findings(&pull(URL)).is_empty());
     Ok(())
 }
 
@@ -1263,15 +1588,49 @@ fn a_conversation_that_joined_as_a_member_that_left_records_as_the_standing_one(
 }
 
 /// The PR a member linked before leaving the staff is the PR of the standing session hired under its name: that
-/// session's plain approve there is the author's self-review, not a seat's, and the link names it. Break: `judge`
-/// that moves no link, and the approve is refused for typed fields.
+/// session's typed approve there is the author's self-review, not a seat's, and the link names it. Breaks: `judge`
+/// that moves no link; or count no typed review as the author's own.
 #[test]
 fn a_name_hired_again_self_reviews_the_pr_its_predecessor_linked() -> Outcome {
     let bench = Bench::replaced(&["developer"], "developer")?;
-    bench.verdict("new", bench.approve())?;
+    let approve = bench.typed(&Doc::of("approve", &[]))?;
+    let asked = Judgment {
+        typed: Some(&approve),
+        ..bench.ask()
+    };
+    bench.verdict("new", asked)?;
     let task = bench.load()?;
     assert_eq!(task.self_reviewer(&pull(URL)), Some("local_new"));
     assert!(task.self_reviewed(&pull(URL)));
+    Ok(())
+}
+
+/// The rows of a predecessor's request stay its rows, in their order, once its heir reviews it. Break: link it without
+/// naming them again.
+#[test]
+fn a_name_hired_again_keeps_the_rows_of_its_predecessor_s_pr() -> Outcome {
+    let bench = Bench::replaced(&["developer"], "developer")?;
+    let named = PrRow {
+        url: pull(URL).into(),
+        row: "Lock".to_owned(),
+        beside: vec!["Fence".to_owned()],
+    };
+    bench
+        .folder
+        .append(&bench.task, &member("developer"), named.into(), None)?;
+    assert_eq!(
+        bench.load()?.rows_of(&pull(URL), Of::Any),
+        ["Fence", "Lock"]
+    );
+    let approve = bench.typed(&Doc::of("approve", &[]))?;
+    let asked = Judgment {
+        typed: Some(&approve),
+        ..bench.ask()
+    };
+    bench.verdict("new", asked)?;
+    let task = bench.load()?;
+    assert_eq!(task.self_reviewer(&pull(URL)), Some("local_new"));
+    assert_eq!(task.rows_of(&pull(URL), Of::Any), ["Fence", "Lock"]);
     Ok(())
 }
 
@@ -2003,7 +2362,7 @@ fn a_covers_check_names_one_decision_id() -> Outcome {
     let checks = [
         "build".to_owned(),
         "covers:P-12".to_owned(),
-        "covers:x".to_owned(),
+        "not-covered:x".to_owned(),
     ];
     let done = bench.verdict(
         "peer",
@@ -2015,7 +2374,7 @@ fn a_covers_check_names_one_decision_id() -> Outcome {
     );
     assert_eq!(
         done.refused(),
-        "--checks covers:P-12, covers:x: covers: names one decision id, as covers:P-0001."
+        "--checks covers:P-12, not-covered:x: covers: and not-covered: name one decision id, as covers:P-0001."
     );
     let checks = ["covers:P-0008".to_owned()];
     bench.verdict(
@@ -2108,16 +2467,48 @@ impl Clone {
             head: commit_id(sha),
             ..live_at(&["a.txt", "b1.txt"], Some(&self.base))
         };
-        let clone = more.clone.then_some(self.path.as_path());
+        let clone = self.checkout();
         Ok(self.bench.co(key).verdict(&Judgment {
             sha: Some(&commit_id(sha)),
             live: Some(&live),
             typed: Some(&findings),
-            clone,
+            clone: more.clone.then_some(&clone),
             on_behalf: more.on_behalf,
             name: more.name,
             ..self.bench.ask()
         })?)
+    }
+
+    /// The clone as a reviewer reads it: the base says which files are generated.
+    fn checkout(&self) -> Checkout {
+        Checkout::at(&self.path).marked(Some(commit_id(&self.base)))
+    }
+
+    /// A PR of two heads, each with a new `made/tree.json` that is most of its change. `base` and `first` are the
+    /// `.gitattributes` of its base and of its first head, where they have any.
+    fn generating(base: Option<&str>, first: Option<&str>) -> Outcome<Clone> {
+        let mut clone = Clone::open(100)?;
+        let path = clone.path.clone();
+        path.run(&["checkout", "-q", "--detach", &clone.base]);
+        if let Some(marks) = base {
+            path.put(".gitattributes", marks)?;
+        }
+        fs::create_dir(path.join("made"))?;
+        path.put("made/tree.json", "[]\n")?;
+        clone.base = path.commit_all("a base with a generated file");
+        if let Some(marks) = first {
+            path.put(".gitattributes", marks)?;
+        }
+        path.put("a.txt", &"read by a person\n".repeat(100))?;
+        path.put("made/tree.json", &format!("[{}]\n", "1,".repeat(20_000)))?;
+        let read = path.commit_all("the head that was read");
+        path.put(
+            "a.txt",
+            &format!("{}one more\n", "read by a person\n".repeat(100)),
+        )?;
+        path.put("made/tree.json", &format!("[{}]\n", "2,".repeat(20_000)))?;
+        clone.heads = vec![read, path.commit_all("one more line")];
+        Ok(clone)
     }
 
     /// Whether `co pr diff --since` prints `key` what it prints without `--since`, under a first line that holds `why`.
@@ -2144,12 +2535,12 @@ impl Clone {
         since: bool,
         on_behalf: Option<&str>,
     ) -> Result<String, CompanyError> {
-        let pr = self.pr();
-        let clone = Checkout::at(&self.path);
+        let change = diff::Change::try_from(&self.pr())?;
+        let clone = self.checkout();
         self.bench.co(key).diff(&DiffAsk {
-            pr: &pr,
+            change: &change,
             clone: &clone,
-            whole: &Whole::of(&pr, &clone)?,
+            whole: &Whole::of(&change, &clone)?,
             since,
             on_behalf,
         })
@@ -2258,12 +2649,53 @@ fn a_since_read_needs_the_clone_and_records_its_base_and_size() -> Outcome {
         .to_json()
     };
     let back = Event::from_json(&line(last)?)?.ok_or("a verdict line")?;
-    assert_eq!(back.body, last.clone().into());
+    assert_alike!(back.body, last.clone().into());
     assert!(
         line(whole)?.contains(r#","read":"whole"}"#),
         "{}",
         line(whole)?
     );
+    Ok(())
+}
+
+/// The mark that a repository gives a file which a program writes.
+const MARK: &str = "made/*.json linguist-generated\n";
+
+/// Breaks: count the generated file in the step or in the whole patch, print its text, or leave out its name.
+#[test]
+fn a_file_that_the_base_marks_as_generated_counts_in_no_read() -> Outcome {
+    for mark in [MARK, "made/*.json linguist-generated=true\n"] {
+        let clone = Clone::generating(Some(mark), None)?;
+        clone.typed("peer", &clone.heads[0], Typed::whole())?;
+        for since in [true, false] {
+            let shown = clone.diff("peer", since, None)?;
+            assert!(!shown.starts_with("the whole change, "), "{shown}");
+            assert!(shown.contains("+one more\n"), "{shown}");
+            assert!(shown.contains("\nmade/tree.json, 40003 bytes\n"), "{shown}");
+            assert!(!shown.contains("2,2,"), "its text is shown");
+        }
+        let task = clone.typed("peer", &clone.heads[1], Typed::since_approve())?;
+        let all = task.on_pr();
+        let last = all.last().ok_or("a verdict")?;
+        assert_eq!(last.read, Some(Scope::Since));
+        assert!(last.since_bytes < 1000, "{}", last.since_bytes);
+    }
+    Ok(())
+}
+
+/// Nobody hides a file from its readers. Break: read the marks from the head.
+#[test]
+fn a_request_that_marks_a_file_itself_shows_it_whole() -> Outcome {
+    let not = "made/*.json -linguist-generated\n";
+    for base in [None, Some(not)] {
+        let clone = Clone::generating(base, Some(MARK))?;
+        clone.typed("peer", &clone.heads[0], Typed::whole())?;
+        let shown = clone.diff("peer", false, None)?;
+        assert!(shown.contains("2,2,") && !shown.contains(" bytes\n"));
+        let refused = clone.typed("peer", &clone.heads[1], Typed::since_approve());
+        let why = refused.err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(why.contains("pass 30% of the PR's patch"), "{why}");
+    }
     Ok(())
 }
 
@@ -2316,6 +2748,8 @@ fn a_since_read_s_thread_text_names_its_base() -> Outcome {
     Ok(())
 }
 
+/// An approve that says nothing of what it read, as an earlier version recorded it. Break: count it as a read of the whole
+/// change.
 #[test]
 fn an_approve_agreeing_with_the_lead_neither_breaks_nor_starts_a_run_of_since_reads()
 -> Outcome {
@@ -2327,19 +2761,14 @@ fn an_approve_agreeing_with_the_lead_neither_breaks_nor_starts_a_run_of_since_re
     let changes = Typed::since(Doc::of("changes", &[FOUND]));
     clone.typed(auditor, &clone.heads[2], changes)?;
     clone.typed("team-lead", &clone.heads[2], Typed::whole())?;
-    let task = clone.bench.co(auditor).verdict(&Judgment {
-        decision: Some(Decision::Approve),
-        sha: Some(&commit_id(&clone.heads[2])),
-        note: "agree with the lead's drop",
-        live: Some(&Live {
-            head: commit_id(&clone.heads[2]),
-            ..live_at(&[], None)
-        }),
-        ..clone.bench.ask()
-    })?;
-    let agreed = task.on_pr().pop().ok_or("the agreement")?;
-    assert_eq!(agreed.read, None);
-    clone.typed(auditor, &clone.heads[3], Typed::since_approve())?;
+    let agreed = Verdict {
+        sha: Some(commit_id(&clone.heads[2])),
+        ..verdict_of(auditor, Decision::Approve)
+    };
+    let Bench { folder, task, .. } = &clone.bench;
+    folder.append(task, &member(auditor), agreed.into(), None)?;
+    let mended = Typed::since(Doc::of("approve", &[]).after(&[FIXED]));
+    clone.typed(auditor, &clone.heads[3], mended)?;
     let done = clone.typed(auditor, &clone.heads[4], Typed::since_approve());
     let why = done.err().map(|e| e.to_string()).unwrap_or_default();
     assert!(
@@ -2577,9 +3006,11 @@ fn for_names_the_manager_s_subagent_s_position() -> Outcome {
         "since: {}, the head of your last developer verdict",
         clone.heads[4]
     )));
-    assert!(printed.contains(
-        "held these findings; `prior` judges each:\n1. a.txt:3: drops the row."
-    ));
+    assert!(
+        printed.contains(
+            "are open; `prior` judges each:\n1. medium, a.txt:3: drops the row."
+        )
+    );
     Ok(())
 }
 
@@ -2595,8 +3026,8 @@ fn both_print_the_findings_of_the_caller_s_own_last_changes() -> Outcome {
         ..Typed::whole()
     };
     clone.typed("peer", &clone.heads[4], changes)?;
-    let listed = "your last developer verdict, changes, held these findings; `prior` judges each:\n\
-                  1. a.txt:3: drops the row.\n   Twice.\n\n";
+    let listed = "these findings of your developer verdicts are open; `prior` judges each:\n\
+                  1. medium, a.txt:3: drops the row.\n   Twice.\n\n";
     for since in [false, true] {
         assert!(
             clone.diff("peer", since, None)?.contains(listed),
@@ -2611,22 +3042,18 @@ fn both_print_the_findings_of_the_caller_s_own_last_changes() -> Outcome {
     assert!(
         !clone
             .diff("peer", false, None)?
-            .contains("held these findings")
+            .contains("are open; `prior` judges each")
     );
     Ok(())
 }
 
 #[test]
-fn since_from_a_head_the_clone_lacks_prints_the_whole_change_and_names_the_fetch()
--> Outcome {
+fn since_from_a_head_that_is_lacking_prints_the_whole_change_and_names_it() -> Outcome {
     let clone = Clone::open(100)?;
     let gone = "e".repeat(40);
     clone.typed("peer", &gone, Typed::whole())?;
-    let fetch = format!(
-        "has no commit {gone}: fetch it first: `git -C {} fetch origin {gone}",
-        clone.path.display()
-    );
-    assert!(clone.whole_for("peer", &fetch)?);
+    let lacks = format!("the commits at hand lack {gone}");
+    assert!(clone.whole_for("peer", &lacks)?);
     Ok(())
 }
 

@@ -5,7 +5,10 @@ use std::{
     sync::Arc,
 };
 
-use co_core::Clock;
+use co_core::{
+    Clock,
+    Refusal,
+};
 use co_ledger::{
     Projects,
     notes::Showings,
@@ -21,6 +24,11 @@ use co_page::{
     gripes::GripeList,
     look::Looks,
     notes::LiveNotes,
+    review::{
+        Reviews,
+        Seats,
+        TakenSeat,
+    },
     roles::{
         Commits,
         RoleSetups,
@@ -41,7 +49,10 @@ use co_store::{
     board::Boards,
     publish::Logs,
 };
-use co_watch::queues::Queues;
+use co_watch::{
+    calls::CallBoard,
+    queues::Queues,
+};
 
 use super::Handlers;
 use crate::cmd::daemon::{
@@ -56,11 +67,13 @@ impl Common<'_> {
             home, store, id, ..
         } = self.daemon;
         let build = self.daemon.build.clone();
+        let requests = Arc::clone(&self.standings);
         let boards = Boards {
             store: Arc::clone(store.reading()),
             publish_logs: Logs::of(home, id),
             settings: self.daemon.settings.clone(),
             questions: self.room.clone(),
+            carried: Box::new(move || requests.told()),
             decisions: Box::new(move |store| {
                 let counts = Projects::of(&build).map_err(CompanyError::from);
                 let counts = counts.and_then(|projects| store.holding_counts(&projects));
@@ -96,6 +109,14 @@ impl Common<'_> {
             &home.state_dir(id),
         );
         let follows = Follows::of(self.room.clone(), self.clock.now().into());
+        let reviews = Reviews {
+            seats: Arc::new(Called(self.board.clone())),
+            staff: self.staff.clone(),
+            room: self.room.clone(),
+            screens: self.screens.clone(),
+            build: self.daemon.build.clone(),
+            projects: home.claude_projects(),
+        };
         vec![
             Arc::new(boards),
             Arc::new(queues),
@@ -104,6 +125,7 @@ impl Common<'_> {
             Arc::new(looks),
             Arc::new(stumbles),
             Arc::new(follows),
+            Arc::new(reviews),
         ]
     }
 
@@ -151,6 +173,30 @@ impl Common<'_> {
             clock: self.clock.clone(),
         }));
         streamed
+    }
+}
+
+/// The seats that members have, as the duty that calls the reviewers knows them.
+struct Called(CallBoard);
+
+impl Seats for Called {
+    fn taken(&self) -> Result<Vec<TakenSeat>, Refusal> {
+        let taken = self.0.taken().ok_or_else(|| {
+            Refusal::new("the reviewers' seats were not looked at yet since the daemon started; ask again soon")
+        })?;
+        let seats = taken.into_iter().flat_map(|(change, one)| {
+            one.seats.into_iter().filter_map(move |seat| {
+                Some(TakenSeat {
+                    change: change.clone(),
+                    task: one.task.clone(),
+                    to: seat.to?,
+                    name: seat.name,
+                    since: seat.since,
+                    text: seat.text,
+                })
+            })
+        });
+        Ok(seats.collect())
     }
 }
 

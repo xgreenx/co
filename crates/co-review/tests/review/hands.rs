@@ -1,15 +1,23 @@
 //! Which member may hand in which line, whatever the command that made it says.
 
-use std::fs;
+use std::{
+    collections::BTreeSet,
+    fs,
+};
 
 use co_core::{
     At,
     Body,
+    ChangeName,
+    ChangeOpened,
+    ChangeShown,
     Event,
     InScope,
     LookOpened,
     LookTaken,
     PANEL,
+    PrSettled,
+    PrState,
     PrTagged,
     PrUntagged,
     PushLetGo,
@@ -19,19 +27,23 @@ use co_core::{
     WATCHER,
     company::{
         OWNER,
-        OWNER_LOGIN,
         OWNER_NAME_WORD,
         OWNER_WORD,
     },
 };
-use co_fixtures::tasks::{
-    AT,
-    URL,
-    assigned,
-    blocker,
-    commit_id,
-    pull,
-    verdict_of,
+use co_fixtures::{
+    github::OWNER_LOGIN,
+    tasks::{
+        AT,
+        HEAD,
+        REPO,
+        URL,
+        assigned,
+        blocker,
+        commit_id,
+        pull,
+        verdict_of,
+    },
 };
 use co_messages::answer::Asking;
 use co_review::hands::{
@@ -51,8 +63,8 @@ use crate::fixture::{
 };
 
 /// The members of a staffed task.
-struct Case {
-    desk: Desk,
+pub(crate) struct Case {
+    pub(crate) desk: Desk,
     directory: Directory,
 }
 
@@ -61,12 +73,22 @@ impl Case {
         let desk = Desk::open()?;
         desk.hire("aud-9", "security-auditor", "claude")?;
         desk.hire("arch-9", "architect", "claude")?;
+        Case::of(desk)
+    }
+
+    /// The members that `desk` has now.
+    pub(crate) fn of(desk: Desk) -> Outcome<Case> {
         let directory = Directory::load(desk.store().reading())?;
         Ok(Case { desk, directory })
     }
 
     /// Whether `key` may hand in `text` for the end of `path`.
-    fn adds(&self, key: &str, path: &str, text: &str) -> Outcome<Result<(), NotHanded>> {
+    pub(crate) fn adds(
+        &self,
+        key: &str,
+        path: &str,
+        text: &str,
+    ) -> Outcome<Result<(), NotHanded>> {
         let added = to_string(&[(path, format!("{text}\n"))])?;
         self.hands(key, &added, "[]")
     }
@@ -101,7 +123,7 @@ impl Case {
     }
 
     /// The line of `body` in the task's log, by `key`.
-    fn event(&self, key: &str, body: impl Into<Body>) -> Outcome<String> {
+    pub(crate) fn event(&self, key: &str, body: impl Into<Body>) -> Outcome<String> {
         let event = Event {
             at: AT.parse::<At>()?,
             session: format!("local_{key}"),
@@ -110,7 +132,7 @@ impl Case {
         Ok(event.to_json()?)
     }
 
-    fn log(&self) -> String {
+    pub(crate) fn log(&self) -> String {
         format!("{}/events.jsonl", self.desk.task)
     }
 }
@@ -138,6 +160,31 @@ fn a_verdict_is_handed_in_by_its_giver_in_a_role_it_holds() -> Outcome {
         "{refused:?}"
     );
     assert_eq!(case.adds("aud-9", &case.log(), &theirs)?, Ok(()));
+    Ok(())
+}
+
+/// Break: go by who gives a verdict in every other role, and a manager writes the owner's as a subagent's.
+#[test]
+fn no_member_hands_in_the_owners_verdict() -> Outcome {
+    let case = Case::open()?;
+    for key in ["developer", "manager"] {
+        for by in [key.to_owned(), "owner".to_owned()] {
+            let yes = Verdict {
+                name: "Ada".to_owned(),
+                ..verdict("owner")
+            };
+            let line = Event {
+                at: AT.parse::<At>()?,
+                session: match by == key {
+                    true => format!("local_{key}"),
+                    false => by,
+                },
+                body: yes.into(),
+            };
+            let refused = case.adds(key, &case.log(), &line.to_json()?)?;
+            assert!(refused.is_err(), "{key}");
+        }
+    }
     Ok(())
 }
 
@@ -191,6 +238,11 @@ fn a_line_of_another_log_names_nobody_else() -> Outcome {
     let confirmed = |by: &str| {
         format!(r#"{{"v":1,"kind":"confirmed","id":"P-0001","by":"{by}","at":"{AT}"}}"#)
     };
+    let agreed = |by: &str| {
+        format!(
+            r#"{{"v":1,"kind":"agreed","source":".tasks/T-0001/intake.md:1","by":"{by}","at":"{AT}"}}"#
+        )
+    };
     let corrected = format!(
         r#"{{"v":1,"kind":"corrected","id":"P-0001","at":"{AT}","said":"2026-12-17T10:00Z"}}"#
     );
@@ -201,6 +253,14 @@ fn a_line_of_another_log_names_nobody_else() -> Outcome {
         format!(
             r#"{{"v":1,"kind":"began","at":"{AT}","session":"local_{key}","conversation":"0b2f4c1e-0000-4000-8000-000000000001","empty":true}}"#
         )
+    };
+    let rest = |by: &str| {
+        format!(
+            r#"{{"v":1,"kind":"rest","at":"{AT}","name":"dev-x","by":"{by}","why":"Its plan is used up."}}"#
+        )
+    };
+    let called = |by: &str| {
+        format!(r#"{{"v":1,"kind":"rest-end","at":"{AT}","name":"dev-x","by":"{by}"}}"#)
     };
     let lines = [
         ("developer", "notes", moved("local_developer"), true),
@@ -213,10 +273,20 @@ fn a_line_of_another_log_names_nobody_else() -> Outcome {
         ("developer", "decisions", confirmed("manager"), false),
         ("developer", "decisions", confirmed("developer"), false),
         ("team-lead", "decisions", confirmed("team-lead"), true),
+        ("developer", "decisions", agreed("developer"), false),
+        ("team-lead", "decisions", agreed("team-lead"), true),
         ("team-lead", "decisions", corrected.clone(), false),
         ("manager", "decisions", corrected, true),
         ("developer", "staff", hired.clone(), false),
         ("manager", "staff", hired, true),
+        ("team-lead", "staff", rest("team-lead"), true),
+        ("team-lead", "staff", called("team-lead"), true),
+        ("manager", "staff", rest("manager"), true),
+        ("manager", "staff", called("manager"), true),
+        ("team-lead", "staff", rest("aud-9"), false),
+        ("team-lead", "staff", called("aud-9"), false),
+        ("developer", "staff", rest("developer"), false),
+        ("developer", "staff", called("developer"), false),
         ("developer", "staff", began("developer"), true),
         ("developer", "staff", began("manager"), false),
         ("manager", "messages", again("manager"), false),
@@ -230,7 +300,7 @@ fn a_line_of_another_log_names_nobody_else() -> Outcome {
         OWNER_WORD,
         &OWNER,
         &OWNER_NAME_WORD,
-        &OWNER_LOGIN,
+        OWNER_LOGIN,
         &PANEL,
         WATCHER,
     ];
@@ -571,7 +641,7 @@ fn a_row_and_a_blocker_are_ended_by_whose_they_are() -> Outcome {
     }
     let look = LookOpened {
         row: "One".to_owned(),
-        requests: ["https://github.com/o/r/pull/7".parse()?].into(),
+        requests: BTreeSet::from(["https://github.com/o/r/pull/7".parse()?]).into(),
     };
     case.desk.write_as("manager", look)?;
     let look = LookTaken {
@@ -581,7 +651,11 @@ fn a_row_and_a_blocker_are_ended_by_whose_they_are() -> Outcome {
     case.desk.write_as("aud-9", look)?;
     for rest in [finished, left] {
         let line = format!(r#"{{"v":1,"at":"{AT}","session":"local_aud-9",{rest}}}"#);
-        assert_eq!(case.adds("aud-9", &case.log(), &line)?, Ok(()), "{rest}");
+        let handed = case.adds("aud-9", &case.log(), &line)?;
+        assert!(
+            handed.is_err(),
+            "a look of an older log gives no row: {rest}"
+        );
     }
     let owner = case.directory.name_of(&"local_developer".parse()?);
     let plan = case
@@ -632,6 +706,11 @@ fn no_line_gives_its_giver_a_role() -> Outcome {
         ("manager", unassigned.to_owned(), true),
         ("developer", taken("developer", "developer"), true),
         ("developer", taken("manager", "developer"), false),
+        (
+            "developer",
+            taken("developer", "developer") + r#","word":"W-0009""#,
+            false,
+        ),
         ("developer", taken("developer", "aud-9"), false),
         ("aud-9", taken("security-auditor", "aud-9"), true),
         ("developer", step("execution", "auto: linked"), true),
@@ -718,5 +797,112 @@ fn the_intake_is_the_manager_s_and_the_spec_a_lead_s() -> Outcome {
         let taken = case.writes(key, name)?;
         assert_eq!(taken.is_ok(), may, "{key}, {name}: {taken:?}");
     }
+    Ok(())
+}
+
+/// A change that a pull request shows ends by either of its names. Breaks: let a member say that a change is merged, which
+/// moves no main branch; or refuse each that is named by its number.
+#[test]
+fn a_change_without_a_pull_request_ends_by_the_daemon_alone() -> Outcome {
+    let case = Case::open()?;
+    let hands = |key: &str, url: ChangeName| {
+        let state = PrState::Merged;
+        case.adds(
+            key,
+            &case.log(),
+            &case.event(
+                key,
+                PrSettled {
+                    url: url.into(),
+                    state,
+                },
+            )?,
+        )
+    };
+    for key in ["developer", "team-lead", "manager"] {
+        let taken = hands(key, "C-0001".parse()?)?;
+        assert!(matches!(taken, Err(NotHanded::Kind { .. })), "{taken:?}");
+        hands(key, URL.parse()?)??;
+    }
+    let change = "C-0001".parse()?;
+    let opened = ChangeOpened {
+        change,
+        repo: REPO.parse()?,
+        branch: "brakes".to_owned(),
+        base: commit_id("b"),
+        head: commit_id(HEAD),
+    };
+    case.desk.write_as("developer", opened)?;
+    let url = pull(&format!("https://github.com/{REPO}/pull/4"));
+    case.desk
+        .write_as("developer", ChangeShown { change, url })?;
+    hands("developer", "C-0001".parse()?)??;
+    Ok(())
+}
+
+/// The daemon takes the record of a change by the rules of the command, whoever wrote the line. Breaks: take one of either
+/// kind unread; or drop any one of the checks.
+#[test]
+fn a_change_is_opened_and_shown_by_its_author_alone() -> Outcome {
+    let case = Case::open()?;
+    let opened = |number: &str, branch: &str| -> Outcome<ChangeOpened> {
+        Ok(ChangeOpened {
+            change: number.parse()?,
+            repo: REPO.parse()?,
+            branch: branch.to_owned(),
+            base: commit_id("b"),
+            head: commit_id(HEAD),
+        })
+    };
+    let hands =
+        |key: &str, body: Body| case.adds(key, &case.log(), &case.event(key, body)?);
+    let why = |taken: Result<(), NotHanded>| match taken {
+        Err(NotHanded::Change { why }) => why,
+        other => format!("{other:?}"),
+    };
+    hands("developer", opened("C-0001", "brakes")?.into())??;
+    assert_eq!(
+        why(hands("developer", opened("C-0002", "brakes")?.into())?),
+        "branch brakes is C-0001, and not C-0002."
+    );
+    assert!(why(hands("developer", opened("C-0001", "main")?.into())?).contains("main"));
+    case.desk
+        .write_as("developer", opened("C-0001", "brakes")?)?;
+    let author = case.directory.name_of(&"local_developer".parse()?);
+    assert_eq!(
+        why(hands("peer", opened("C-0001", "brakes")?.into())?),
+        format!(
+            "branch brakes is C-0001, which {author} opened: its author alone opens it again. Your own branch needs another name: `git branch -m <name>`."
+        )
+    );
+
+    let shows = |number: &str, url: &str| -> Outcome<Body> {
+        Ok(ChangeShown {
+            change: number.parse()?,
+            url: pull(url),
+        }
+        .into())
+    };
+    let link = format!("https://github.com/{REPO}/pull/4");
+    hands("developer", shows("C-0001", &link)?)??;
+    assert_eq!(
+        why(hands("peer", shows("C-0001", &link)?)?),
+        format!("{author} opened C-0001: its author alone links its pull request.")
+    );
+    let away = "https://github.com/o/r/pull/4";
+    assert_eq!(
+        why(hands("developer", shows("C-0001", away)?)?),
+        format!("{away} is not in {REPO}, the repository of C-0001.")
+    );
+    assert_eq!(
+        why(hands("developer", shows("C-0002", &link)?)?),
+        format!("C-0002 is no open change of {}.", case.desk.task)
+    );
+    case.desk.write_as("developer", shows("C-0001", &link)?)?;
+    let second = format!("https://github.com/{REPO}/pull/5");
+    assert_eq!(
+        why(hands("developer", shows("C-0001", &second)?)?),
+        format!("{link} shows C-0001: a change has one pull request.")
+    );
     Ok(())
 }

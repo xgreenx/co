@@ -14,12 +14,12 @@ use co_core::{
     PrState,
     PullRequestRef,
     Verdict,
-    company::OWNER_LOGIN,
 };
 use co_fixtures::{
     github::{
         Batch,
         FakeGitHub,
+        OWNER_LOGIN,
     },
     pr,
     tasks::{
@@ -44,6 +44,7 @@ use co_github::{
     ReviewState,
     RollupState,
 };
+use co_lints::Gap;
 use co_messages::button::{
     Act,
     Buttons,
@@ -70,6 +71,7 @@ use crate::{
         Down,
         MainMerge,
         OLD,
+        allowed,
         github,
         joining,
         review,
@@ -356,7 +358,7 @@ fn a_rule_of_the_branch_is_a_note_beside_a_merge() -> Outcome {
 #[test]
 fn an_owner_approves_no_pull_request_of_their_own() -> Outcome {
     let desk = Desk::open()?;
-    let own = with(|ci, _, _| ci.opener = Login::from(&*OWNER_LOGIN))?;
+    let own = with(|ci, _, _| ci.opener = Login::from(OWNER_LOGIN))?;
     for act in [merge(MergeMethod::Squash, true)?, approval()?] {
         let why = desk.stopped(&own, &act)?;
         assert!(why.contains("nobody approve their own"), "{why}");
@@ -429,6 +431,27 @@ fn an_approval_says_who_holds_the_request_or_that_nobody_can_tell() -> Outcome {
     Ok(())
 }
 
+/// Breaks: stop the owner's press, or an approval, by what the lints keep; or leave it out beside the button.
+#[test]
+fn what_the_lints_keep_is_a_note_before_a_press() -> Outcome {
+    let squash = merge(MergeMethod::Squash, false)?;
+    let gaps = [
+        Gap::Author("the lints refuse a.rs".to_owned()),
+        Gap::Tool("a crate can't be fetched".to_owned()),
+        Gap::NotYet("its build waits".to_owned()),
+    ];
+    for gap in gaps {
+        for act in [&squash, &approval()?] {
+            let desk = Desk::open()?;
+            desk.lints.0.replace(Some(gap.clone()));
+            let shown = desk.ready(&github(), act)?;
+            let says = |note: &String| note.contains(gap.why());
+            assert!(shown.notes.iter().any(says), "{gap:?}: {shown:?}");
+        }
+    }
+    Ok(())
+}
+
 /// The owner's press decides: only GitHub itself stops it. Break: stop at any of these, and the owner has no button; or
 /// leave one out, and nobody reads it before the press.
 #[test]
@@ -456,7 +479,7 @@ fn what_the_company_would_wait_for_is_a_note_before_a_merge() -> Outcome {
             "merges after",
         ),
         (
-            with(|_, merge, _| merge.into_default = false)?,
+            with(|_, merge, _| merge.base = "next".to_owned())?,
             "would merge into",
         ),
         (
@@ -500,6 +523,29 @@ fn a_merge_by_a_method_its_repository_does_not_take_is_stopped() -> Outcome {
     Ok(())
 }
 
+/// Breaks: refuse the owner's merge of a request that joins another where the repository allows no merge commit; or keep from
+/// them that the other does not count as merged.
+#[test]
+fn a_merge_that_joins_another_takes_the_method_of_its_repository() -> Outcome {
+    let desk = Desk::open()?;
+    let mut github = joining(&[pr!(10)])?;
+    let how = |github: &FakeGitHub| -> Outcome<MergeMethod> {
+        match desk.co("manager").merge_of(github, &URL.parse()?, true)? {
+            Act::Merge { how, .. } => Ok(how),
+            other => Err(format!("no merge: {other:?}").into()),
+        }
+    };
+    assert_eq!(how(&github)?, MergeMethod::Merge);
+    let state = github.merge_state.get_mut(URL).ok_or("the merge state")?;
+    state.methods = allowed(false);
+    let own = how(&github)?;
+    assert_ne!(own, MergeMethod::Merge);
+    let look = desk.ready(&github, &merge(own, false)?)?;
+    let said = format!("{look:?}");
+    assert!(said.contains("counts as merged with it"), "{said}");
+    Ok(())
+}
+
 /// Break: read the base at the first step alone, and the merge after an approval goes into another branch.
 #[test]
 fn a_merge_after_its_approval_is_stopped_where_its_base_has_moved() -> Outcome {
@@ -526,7 +572,7 @@ fn the_act_of_a_pull_request_is_read_as_it_stands_now() -> Outcome {
     desk.ready(&github, &read)?;
     assert_eq!(co.merge_of(&github, &pr, false)?, merge(how, false)?);
     assert_eq!(co.approval_of(&github, &pr)?, approval()?);
-    let own = with(|ci, _, _| ci.opener = Login::from(&*OWNER_LOGIN))?;
+    let own = with(|ci, _, _| ci.opener = Login::from(OWNER_LOGIN))?;
     assert!(matches!(
         co.merge_of(&own, &pr, true)?,
         Act::Merge {

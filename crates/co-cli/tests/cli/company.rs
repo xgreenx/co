@@ -87,6 +87,8 @@ use co_core::{
     ScopePlaces,
     SessionRecord,
     SystemClock,
+    TakeSaid,
+    Taken,
     TaskId,
     WATCHER,
     company::{
@@ -125,8 +127,13 @@ use co_github::{
     Known,
     Source,
 };
+use co_lints::{
+    Gap,
+    Linted,
+};
 use co_messages::{
     envelope::{
+        AnsweredBy,
         Envelope,
         Kind,
         Message,
@@ -139,6 +146,7 @@ use co_messages::{
         Sender,
         SentTo,
         ShowRoute,
+        Sort,
         StandsRoute,
     },
     files::{
@@ -187,6 +195,8 @@ use co_messages::{
 use co_review::{
     at_rest::{
         GivenRest,
+        Moves,
+        MovesRoute,
         RestRoute,
     },
     at_work::SENT_BACK,
@@ -231,6 +241,7 @@ use co_watch::{
         NamedFiles,
     },
     calls::{
+        CallsRoute,
         HearRoute,
         ReadingRoute,
     },
@@ -239,7 +250,15 @@ use co_watch::{
         Tell,
     },
     event::ApprovedRoute,
-    lastmerge::Looks as _,
+    lints::{
+        LintAsk,
+        LintRoute,
+    },
+    pointed::{
+        PointAsk,
+        PointRoute,
+        Pointing,
+    },
     resolved::{
         Resolved as OpenRows,
         ResolvedTold,
@@ -249,7 +268,10 @@ use jiff::{
     SignedDuration,
     Timestamp,
 };
-use serde::Deserialize;
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use tempfile::TempDir;
 
 use crate::{
@@ -270,14 +292,6 @@ const PLAN: &str = concat!(
 | A. the docs | free (developer) | ",
     name!(),
     ": docs/flow.md | 2 | open |\n"
-);
-
-/// A plan with one row free for a team lead.
-const PLAN_FOR_LEAD: &str = concat!(
-    "| row | owner | files | state |\n|---|---|---|---|\n\
-| B. the lead's part | free (team-lead) | ",
-    name!(),
-    ": docs/flow.md | open |\n"
 );
 
 /// A questions.md with one question waiting on the owner and one answered.
@@ -320,6 +334,8 @@ struct Queue {
     news: Option<GivenNews>,
     /// The open review that the caller hears of.
     review: Option<String>,
+    /// Who has the security auditor's seat of each request; none while the caller has it.
+    reads: Option<String>,
     /// The files that a take asked about, and who changes their functions.
     begun: Option<NamedFiles>,
     also: AlsoChanged,
@@ -358,6 +374,8 @@ enum Written {
     Laid(LaidName),
     Question(Box<Asking>),
     Begun(NamedFiles),
+    Lints(LintAsk),
+    Point(PointAsk),
 }
 
 impl Post {
@@ -371,7 +389,7 @@ impl Post {
             text: text.clone(),
             kind: Kind::Notice,
             no_deadline: false,
-            merge: None,
+            about: None,
         });
         self.1.lock().expect("the queue").resolved.push(resolve);
         Resolved::Sent(sent)
@@ -447,12 +465,6 @@ impl Offers {
         Offers::by_key(tells)
     }
 
-    /// The names of the members at rest, whom a look may go to.
-    fn at_rest(&self) -> Vec<String> {
-        let members = self.duty.offers.at_rest().expect("who is at rest");
-        members.into_iter().map(|one| one.name).collect()
-    }
-
     /// What the rows that nobody took tell at `now`, each with its member's key or its address.
     fn left(&mut self, now: Timestamp) -> Vec<(String, String)> {
         Offers::by_key(self.left_free.pass(&mut self.left, now).expect("a pass"))
@@ -484,7 +496,8 @@ fn word(id: MessageId, sender: &str) -> Received {
                 name: member_name("lead-1"),
                 to: vec!["local_peer".parse().expect("a session")],
                 address: "local_peer".to_owned(),
-                kind: Kind::Notice,
+                kind: Sort::Notice,
+                acts: Vec::new(),
                 no_deadline: false,
                 re: None,
                 answer: false,
@@ -512,6 +525,14 @@ impl Drop for Session {
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
+}
+
+/// A seat of a request as the daemon tells of it.
+#[derive(Serialize)]
+struct Seat {
+    group: [&'static str; 1],
+    name: Option<String>,
+    since: &'static str,
 }
 
 /// Since when each caller has a review, as the daemon tells it.
@@ -580,10 +601,29 @@ impl Case {
                     queue.begun = Some(begun);
                     Answer::of(&queue.also)
                 }
-                (ReadingRoute::NAME, ..) => Answer::of(&READ_SINCE),
+                (LintRoute::NAME, Some(Written::Lints(change)), _) => {
+                    let mut linted = Linted::default();
+                    let lint = "free-function".parse().expect("a lint's name");
+                    let why = format!("the disk is full at {}", change.head);
+                    linted.miss(lint, "a/b.rs", Gap::Tool(why));
+                    Answer::of(&linted)
+                }
+                (ReadingRoute::NAME, ..) => {
+                    let queue = taken.1.lock().expect("the queue");
+                    Answer::of(&queue.reads.is_none().then_some(READ_SINCE))
+                }
+                (CallsRoute::NAME, ..) => {
+                    let name = taken.1.lock().expect("the queue").reads.clone();
+                    Answer::of(&[Seat {
+                        group: ["security-auditor"],
+                        name,
+                        since: READ_SINCE,
+                    }])
+                }
                 (HearRoute::NAME, ..) => Answer::of(&taken.1.lock().expect("the queue").review),
                 (PieceRoute::NAME, Some(Written::Piece(PieceAsk::Ended)), _) => Answer::of(&Some(piece())),
                 (PieceRoute::NAME, Some(Written::Piece(PieceAsk::KeptGoing)), _) => Answer::of(&None::<GivenPiece>),
+                (MovesRoute::NAME, _, _) => Answer::of(&Moves::default()),
                 (RestRoute::NAME, _, _) => Answer::of(&taken.1.lock().expect("the queue").rest),
                 (NewsRoute::NAME, _, _) => Answer::of(&taken.1.lock().expect("the queue").news),
                 (AskRoute::NAME, Some(Written::Question(question)), _) if question.what == "Which docs?" => {
@@ -612,6 +652,9 @@ impl Case {
                             .len(),
                     };
                     Answer::of(&taken.1.lock().expect("the queue").roomy.then_some(picture))
+                }
+                (PointRoute::NAME, Some(Written::Point(point)), _) => {
+                    Answer::of(&if point.waits { Pointing::Soon } else { Pointing::UnderWay })
                 }
                 (FilesRoute::NAME, ..) => Answer::of(&taken.1.lock().expect("the queue").settings),
                 (ShowRoute::NAME, Some(Written::Shown(id)), _) => Answer::of(&word(id, "local_team-lead")),
@@ -1025,7 +1068,8 @@ const POINTED: &str = "| task | owner | files it owns | points | state |\n|---|-
 const ROW_A: &str = "| A. `next_owners` | dry-developer | `build/co/task.py` | open |";
 
 /// Breaks: tell a row whole, and a column added to the plan sends each member every word of its rows again; tell of
-/// closed rows too, and it sends all it ever closed; tell of open rows alone, and nobody hears that its row was dropped.
+/// closed rows too, and it sends all it ever closed; tell of open rows alone, and nobody hears that its row was dropped;
+/// tell of its points too.
 #[test]
 fn a_changed_row_tells_its_owner_the_changed_cells_and_nothing_once_closed() {
     let case = Case::new();
@@ -1044,12 +1088,13 @@ fn a_changed_row_tells_its_owner_the_changed_cells_and_nothing_once_closed() {
     case.plan(&POINTED.replace("| 5 |", "|  |"));
     assert_eq!(post.waiting(), 0, "an empty column says nothing");
     case.plan(POINTED);
-    assert_eq!(post.mail("developer"), told("A, points: 5"));
-    case.plan(&POINTED.replace("| 5 | open |", "|  | dropped |"));
     assert_eq!(
-        post.mail("developer"),
-        told("A, points: (empty)\nA, state: dropped")
+        post.waiting(),
+        0,
+        "how much work it is says nothing of what to build"
     );
+    case.plan(&POINTED.replace("| 5 | open |", "|  | dropped |"));
+    assert_eq!(post.mail("developer"), told("A, state: dropped"));
     case.plan(&POINTED.replace("open", "dropped"));
     assert_eq!(
         post.waiting(),
@@ -1072,6 +1117,11 @@ fn action(args: &[&str]) -> CompanyArgs {
         .action
 }
 
+/// Whether the command line reads `co <args>` as a task action.
+pub(crate) fn is_action(args: &[&str]) -> bool {
+    Line::try_parse_from(["co"].iter().chain(args)).is_ok()
+}
+
 /// co-fixtures' staffed task with PR 9 at [`HEAD`] changing `build/approvals.toml`, a gate path, on a fake GitHub, so
 /// the developer, a peer developer, the security auditor, the architect and the team lead are required, and a daemon
 /// that takes each notice sent to it, as test_flow.py's VerdictWithMessage runs `co verdict`.
@@ -1092,6 +1142,11 @@ impl Desk {
     /// The staffed task.
     pub(crate) fn task(&self) -> &str {
         &self.case.task
+    }
+
+    /// `key` hired as a developer.
+    pub(crate) fn hired(&self, key: &str) {
+        self.case.hire(key, "developer");
     }
 
     /// The path of a file `name` that holds `text`.
@@ -1128,6 +1183,20 @@ impl Desk {
         let folder = &self.case.folder;
         folder.create_up_to(id, "Another", &session("local_manager"));
         fs::write(folder.root().join(id).join("plan.md"), text).expect("a plan");
+    }
+
+    /// Records that the developer took `row`, at that clock.
+    pub(crate) fn takes(&self, row: &str) {
+        let taken = Taken {
+            role: "developer".to_owned(),
+            member: "local_developer".to_owned(),
+            name: "dry-developer".to_owned(),
+            row: row.to_owned(),
+            repos: Vec::new(),
+            word: None,
+            said: TakeSaid::default(),
+        };
+        self.records([taken.into()]);
     }
 
     /// Records the request `url` as one of `row` that merged, at the folder's clock, days before any command here.
@@ -1296,6 +1365,7 @@ impl Desk {
                 ),
                 protocol: "file",
                 login: FetchLogin::Nobody,
+                checkouts: Default::default(),
             },
         };
         verdict.record(&company, &store, reads, out)
@@ -1325,36 +1395,11 @@ impl Desk {
         self.sent.inbox(key)
     }
 
-    /// `key`, staffed as `local_<key>`, fired.
-    fn fire(&self, key: &str) {
-        self.case.hire(key, "developer");
-        let fired = Change::Fired {
-            at: "2026-12-17T11:00:00+00:00".parse::<At>().expect("a moment"),
-            name: key.to_owned(),
-        };
-        let line = fired.line().expect("a roster line");
-        self.case
-            .folder
-            .store()
-            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line.clone()]))
-            .expect("fired");
-    }
-
     /// PR 9's thread in the task's folder.
     fn thread(&self) -> PathBuf {
         self.case
             .path("threads")
             .join(format!("{}-9.md", REPO.replace('/', "-")))
-    }
-
-    /// The message the PR's developer gets once every seat answered the head, naming `by` as asking for changes.
-    fn fold(&self, by: &str) -> String {
-        format!(
-            "{}: {by} asked for changes on {URL} at {HEAD}; every seat has answered it, so fold them into one push.\n\
-             Findings: {}",
-            self.case.task,
-            self.thread().display()
-        )
     }
 }
 
@@ -1380,7 +1425,7 @@ fn a_misspelt_task_or_link_is_no_command() {
         ),
         (&["take", "T-0001/..", "Core"], "not a task id"),
         (&["pr", "link", "T-1", URL], "not a task id"),
-        (&["pr", "diff", "9"], "not a PR link"),
+        (&["pr", "diff", "9"], "not a change: \"9\"; use its number"),
         (
             &["pr", "link", "T-0001", URL, "--branch", "b"],
             "--head <HEAD>",
@@ -1407,6 +1452,7 @@ fn review_ask(id: &str, key: &str, pr: &str) -> Item {
             pr: pr.parse().expect("a pull request"),
             sender: format!("local_{key}"),
         }),
+        left: Vec::new(),
     }
 }
 
@@ -1420,6 +1466,7 @@ fn watcher_ask(id: &str) -> Item {
             pr: URL.parse().expect("a pull request"),
             sender: WATCHER.to_owned(),
         }),
+        left: Vec::new(),
     }
 }
 

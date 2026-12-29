@@ -45,7 +45,6 @@ use crate::{
     raised::TaskQuestions,
     store::StoreError,
     task::{
-        Staffing,
         Task,
         Tasks,
     },
@@ -62,6 +61,7 @@ mod proof;
 mod rest;
 mod seating;
 mod session;
+mod started;
 mod stop;
 
 pub use callers::Callers;
@@ -84,6 +84,7 @@ pub use session::{
     Session,
     SessionError,
 };
+pub use started::StartedPrograms;
 pub use stop::{
     EndedHold,
     Except,
@@ -96,6 +97,8 @@ pub const FOLDER: &str = "staff";
 pub const VERSION: u32 = 1;
 /// The harness of a member in Claude Code; a member in any other runs under `co harness run`.
 pub const CLAUDE: &str = "claude";
+/// The harness of a member whose program `co start` put in a terminal.
+pub const STARTED: &str = "started";
 /// One change to the roster: a line of its log.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
@@ -347,6 +350,13 @@ pub struct Member {
     pub harness: String,
 }
 
+impl Member {
+    /// Whether it runs another vendor's program under a launcher of co.
+    pub fn is_launched(&self) -> bool {
+        ![CLAUDE, STARTED].contains(&self.harness.as_str())
+    }
+}
+
 /// The owner's stop of all work, or of all but some rows: when it was recorded, the prompt that says it with its words,
 /// and the rows that go on.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -529,6 +539,18 @@ pub struct Roster {
     stretch: Option<At>,
     /// The prompts and the words that said a hold, lifted or not.
     holds: BTreeSet<String>,
+}
+
+/// The sessions that no work or notice goes to, as [`Roster::gone`] alone finds them: a member who is switched off runs
+/// no task, as one who left the staff does. A session that a task names and the staff never held is not among them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Absent(BTreeSet<String>);
+
+impl Absent {
+    /// Whether nothing goes to `session`.
+    pub fn has(&self, session: &str) -> bool {
+        self.0.contains(session)
+    }
 }
 
 impl FromStr for Roster {
@@ -744,6 +766,11 @@ impl Roster {
         &self.members
     }
 
+    /// Whether one member is the whole staff, whom no other can review.
+    pub fn is_of_one(&self) -> bool {
+        self.members.len() == 1
+    }
+
     /// The standing members as review seats fall to them, in the order hired, `limits` keeping each from the seats it
     /// never takes; none of a member put to rest.
     pub fn seating(&self, limits: &StaffLimits) -> Seating {
@@ -919,26 +946,18 @@ impl Roster {
     }
 
     /// The sessions no work or notice goes to: the fired, and the members `limits` keep off.
-    pub fn gone(&self, limits: &StaffLimits) -> BTreeSet<String> {
+    pub fn gone(&self, limits: &StaffLimits) -> Absent {
         let off = self
             .members
             .iter()
             .filter(|member| limits.off(&member.name).is_some());
-        self.fired
-            .iter()
-            .chain(off.map(|member| &member.session))
-            .cloned()
-            .collect()
+        let gone = self.fired.iter().chain(off.map(|member| &member.session));
+        Absent(gone.cloned().collect())
     }
 
     /// Whether `session` runs in Claude Code: every session but a standing member's in another harness.
     pub fn is_claude(&self, session: &str) -> bool {
         self.by_session(session).is_none_or(|m| m.harness == CLAUDE)
-    }
-
-    /// Who a task's moves skip: the fired.
-    pub fn staffing(&self) -> Staffing<'_> {
-        Staffing { gone: &self.fired }
     }
 
     /// The task's members who owe no answer on what they learned: everybody but its manager when it is quiet; else

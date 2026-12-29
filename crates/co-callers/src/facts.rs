@@ -9,6 +9,10 @@ use co_facts::{
     How,
     Item,
 };
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use std::{
     collections::{
         BTreeMap,
@@ -18,17 +22,76 @@ use std::{
     ops::RangeInclusive,
 };
 
-/// A program, library or test program of a package.
+/// What cargo builds a crate for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Role {
+    /// Other crates name its items.
+    Library,
+    /// Somebody starts it.
+    Program,
+    /// A run of the tests starts it: a test program, or an example or a bench with tests of its own.
+    Tests,
+    /// An example or a bench that no run of the tests starts by itself.
+    Beside,
+}
+
+/// A program, library, test program, example or bench of a package.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Target {
     /// The package.
     pub(crate) package: String,
+    /// The package's folder, by its path in the repository.
+    pub(crate) folder: String,
     /// The crate's name, as code writes it.
     pub(crate) name: String,
     /// Its first file, by its path in the repository.
     pub(crate) root: String,
-    /// Whether other crates can name its items.
-    pub(crate) library: bool,
+    /// The folder of the workspace by which it was compiled.
+    pub(crate) workspace: String,
+    /// What cargo builds it for.
+    pub(crate) role: Role,
+    /// What cargo makes of it.
+    pub(crate) made: Made,
+}
+
+/// What cargo makes of a crate, each but the library by cargo's name for it.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub(crate) enum Made {
+    /// What other crates can name the items of.
+    Library,
+    Program(String),
+    Test(String),
+    Example(String),
+    Bench(String),
+}
+
+impl Made {
+    /// Its test program in `package`, as nextest names it.
+    pub(crate) fn tested_as(&self, package: &str) -> String {
+        match self {
+            Made::Library => package.to_owned(),
+            Made::Test(name) => format!("{package}::{name}"),
+            Made::Program(name) => format!("{package}::bin/{name}"),
+            Made::Example(name) => format!("{package}::example/{name}"),
+            Made::Bench(name) => format!("{package}::bench/{name}"),
+        }
+    }
+
+    /// Its own name; the library's is not kept.
+    pub(crate) fn name(&self) -> Option<&String> {
+        match self {
+            Made::Library => None,
+            Made::Program(name)
+            | Made::Test(name)
+            | Made::Example(name)
+            | Made::Bench(name) => Some(name),
+        }
+    }
+
+    /// Whether code writes its name as `name`.
+    pub(crate) fn is_named(&self, name: &str) -> bool {
+        self.name().is_none_or(|own| own.replace('-', "_") == name)
+    }
 }
 
 /// The names of each file, in the form of an indexer's.
@@ -104,7 +167,7 @@ impl<'c> Crates<'c> {
         let libraries = crates
             .iter()
             .zip(&own)
-            .filter(|((target, _), _)| target.library);
+            .filter(|((target, _), _)| target.role == Role::Library);
         let shared = libraries
             .flat_map(|(_, items)| {
                 items.iter().map(|(path, symbol)| (*path, symbol.clone()))
@@ -132,6 +195,11 @@ impl<'c> Crates<'c> {
 }
 
 impl Target {
+    /// Whether what `built` holds of it serves more than tests.
+    pub(crate) fn serves(&self, built: &Facts) -> bool {
+        matches!(self.role, Role::Library | Role::Program) && !built.with_tests
+    }
+
     /// The symbol of `item`, in the form of [`crate::symbol::Symbol`].
     pub(crate) fn symbol(&self, item: &Item) -> String {
         format!(

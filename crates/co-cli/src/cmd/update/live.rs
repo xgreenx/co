@@ -19,21 +19,22 @@ use co_core::{
     CommandRunner as _,
     Done,
     Env,
-    PrState,
     PullRequestRef,
     Refusal,
     Repo,
     Sha,
     ShortSha as _,
     System,
+    company::MAIN,
 };
 use co_github::{
     Commit,
     CommitError,
     GitHub,
+    GitHubError,
     Landed,
+    Proof,
     PullRequest,
-    crowd::ALONE,
 };
 use co_store::{
     order::Subtask,
@@ -46,6 +47,7 @@ use super::{
     FOLDER,
     beside::ACTS,
     web::{
+        PAGE,
         Page,
         WEB,
         Web,
@@ -60,7 +62,10 @@ use crate::{
             Setting,
         },
     },
-    git_in::GitIn,
+    git_in::{
+        CHECKED,
+        GitIn,
+    },
 };
 
 /// How long one call of git or gh may take.
@@ -86,7 +91,7 @@ impl LiveArgs {
     /// Goes on from where the page stands, in the company of `ctx`.
     pub(crate) fn run(self, ctx: &mut Context<'_>) -> Result<ExitCode, Refusal> {
         let main = ctx.company.main_checkout()?;
-        let github = ctx.company.owners_github()?;
+        let github = ctx.company.github()?;
         let server = CompanyDaemon {
             tasks: Store::company_folder(&main),
         };
@@ -115,20 +120,10 @@ pub struct Offer<'a> {
     pub title: &'a str,
     /// Its text.
     pub body: &'a str,
-    /// Why it is joined with no other request.
-    pub alone: &'a str,
 }
 
-/// Why a request that brings a version or a page stands alone.
-pub(crate) const GOES_LIVE: &str = "what goes live is merged by itself.";
-
 impl Offer<'_> {
-    /// The text the call sends: its own, and why it is joined with no other request, however many are ready.
-    pub fn text(&self) -> String {
-        format!("{}\n\n{ALONE} {}\n", self.body.trim_end(), self.alone)
-    }
-
-    /// The words of the gh call that opens it, [`Offer::text`] on standard input: as a draft, for its author answers the
+    /// The words of the gh call that opens it, its text on standard input: as a draft, for its author answers the
     /// questions on it first.
     pub fn call(&self) -> Vec<String> {
         let Offer {
@@ -144,7 +139,7 @@ impl Offer<'_> {
             "--repo",
             repo.as_str(),
             "--base",
-            "main",
+            &MAIN,
         ];
         let named = ["--head", branch, "--title", title, "--body-file", "-"];
         args.into_iter().chain(named).map(str::to_owned).collect()
@@ -243,7 +238,7 @@ impl Requests for CompanyRequests<'_> {
             "gh".to_owned(),
         ];
         let create =
-            Command::new(gh.into_iter().chain(offer.call()), CALL).input(offer.text());
+            Command::new(gh.into_iter().chain(offer.call()), CALL).input(offer.body);
         let said = self.ran(create)?;
         let link = String::from_utf8_lossy(&said.stdout).trim().to_owned();
         link.parse()
@@ -285,16 +280,23 @@ impl Requests for CompanyRequests<'_> {
 impl CompanyRequests<'_> {
     /// Opens the draft `pr` to its reviewers; one that is open to them stays so.
     pub(crate) fn ready(&self, pr: &PullRequestRef) -> Result<(), Refusal> {
-        let gh = ["gh-app", "gh", "pr", "ready", &pr.to_string()].map(str::to_owned);
-        self.ran(Command::new(
-            [CompanyRequests::own()?].into_iter().chain(gh),
-            CALL,
-        ))
-        .map(drop)
+        self.marks(CompanyRequests::own()?, &[&pr.to_string()])
+    }
+
+    /// Turns `pr` back into a draft by the program `co`; one that is a draft stays so.
+    pub(crate) fn to_draft(&self, co: &str, pr: &PullRequestRef) -> Result<(), Refusal> {
+        self.marks(co.to_owned(), &["--undo", &pr.to_string()])
+    }
+
+    fn marks(&self, co: String, words: &[&str]) -> Result<(), Refusal> {
+        let gh = ["gh-app", "gh", "pr", "ready"].iter().chain(words);
+        let gh = gh.map(|&word| word.to_owned());
+        self.ran(Command::new([co].into_iter().chain(gh), CALL))
+            .map(drop)
     }
 
     /// This program.
-    fn own() -> Result<String, Refusal> {
+    pub(crate) fn own() -> Result<String, Refusal> {
         let own = env::current_exe()
             .map_err(|e| Refusal::new(format!("co's own program: {e}")))?;
         Ok(own.to_string_lossy().into_owned())
@@ -342,7 +344,6 @@ impl Live<'_> {
                 branch: &branch,
                 title: &next.title(),
                 body: &next.body(),
-                alone: GOES_LIVE,
             };
             let link = self.requests.open(&offer)?;
             out.print(format_args!("{link} names {newest}\n"))?;
@@ -373,14 +374,13 @@ impl Live<'_> {
     }
 
     /// The open request that a run before made for one of the commits of `next`, the newest first: it goes in before a
-    /// newer commit gets its own. Refused where the newest commit's was closed.
+    /// newer commit gets its own. None where a run before ended right after it pushed the branch, or the request was closed.
     fn asked(&self, ours: &Repo, next: &Next) -> Result<Option<PullRequest>, Refusal> {
         let pushed = self.here().git(&[
             "ls-remote",
             &self.here().address()?,
             &format!("refs/heads/{BRANCH}*"),
         ])?;
-        let mut closed = None;
         for one in &next.brings {
             let branch = one.commit.page_branch();
             if !pushed
@@ -389,25 +389,16 @@ impl Live<'_> {
             {
                 continue;
             }
-            // Without a request, a run before ended right after it pushed the branch.
-            if let Ok(request) =
-                self.github
-                    .pull_request(Some(&branch), Some(ours), &self.main)
-            {
-                if request.state == PrState::Open {
-                    return Ok(Some(request));
-                }
-                if one.commit == next.newest.rev {
-                    closed = Some(request.reference);
-                }
+            if let Some(request) = self.github.open_pr(ours, &branch)? {
+                let link = request.to_string();
+                return Ok(Some(self.github.pull_request(
+                    Some(&link),
+                    None,
+                    &self.main,
+                )?));
             }
         }
-        closed.map_or(Ok(None), |request| {
-            let newest = &next.newest;
-            Err(Refusal::new(format!(
-                "{request} is no longer open, and main does not name {newest}"
-            )))
-        })
+        Ok(None)
     }
 
     /// The commit of origin's main after a fetch now, and the page that it names.
@@ -426,8 +417,9 @@ impl Live<'_> {
         Ok(web.into())
     }
 
-    /// The newest commit after `named` whose checks passed; none where `named` is it. Each newer one whose checks have
-    /// not is said on `out`.
+    /// The newest commit after `named` that [`Commit::prove_early`] proves; none where `named` is it. Each newer one that
+    /// it does not prove is said on `out`. None either where nothing of the page changed since `named`, which `out` hears:
+    /// the next commit that changes it brings the others along.
     fn next(&self, named: &Commit, out: &mut dyn Write) -> Result<Option<Next>, Refusal> {
         let unread =
             |e| Refusal::new(format!("cannot read what {} merged: {e}", named.repo));
@@ -450,12 +442,20 @@ impl Live<'_> {
                 repo: named.repo.clone(),
                 rev: first.commit.clone(),
             };
-            match newest.prove(self.github) {
-                Ok(_) => {
+            match newest.prove_early(self.github) {
+                Ok(proof) => {
+                    if !self.changes_the_page(named, &newest).map_err(unread)? {
+                        out.print(format_args!(
+                            "{newest} changes nothing of the page since {}: no request\n",
+                            named.rev
+                        ))?;
+                        return Ok(None);
+                    }
                     let named = named.clone();
                     return Ok(Some(Next {
                         named,
                         newest,
+                        proof,
                         brings,
                     }));
                 }
@@ -465,6 +465,23 @@ impl Live<'_> {
             brings.remove(0);
         }
         Ok(None)
+    }
+
+    /// Whether a file of the page differs between `named` and the `newest` commit after it. A compare too long for GitHub to
+    /// tell whole counts as one that does.
+    fn changes_the_page(
+        &self,
+        named: &Commit,
+        newest: &Commit,
+    ) -> Result<bool, GitHubError> {
+        let compared = self
+            .github
+            .whole_compare(&named.repo, &named.rev, &newest.rev);
+        match compared {
+            Ok(compare) => Ok(compare.paths().iter().any(|path| path.starts_with(PAGE))),
+            Err(GitHubError::Capped { .. }) => Ok(true),
+            Err(error) => Err(error),
+        }
     }
 
     /// Pushes the branch of `next`: one commit on `head` that names the newest commit in [`WEB`] and changes no other
@@ -502,6 +519,7 @@ impl Live<'_> {
             .here()
             .fed(&["commit-tree", &made, "-p", head.as_str()], &message)?);
         self.here()
+            .within(CHECKED)
             .git(&[
                 "push",
                 "--quiet",
@@ -522,9 +540,9 @@ impl Live<'_> {
         let here = self.here().commit("HEAD")?;
         if self.page_at(&here)?.rev != page.rev {
             let branch = self.here().git(&["branch", "--show-current"])?;
-            if branch.trim() != "main" {
+            if branch.trim() != MAIN {
                 return Err(Refusal::new(format!(
-                    "the main checkout is on {:?}, not main",
+                    "the main checkout is on {:?}, not {MAIN}",
                     branch.trim()
                 )));
             }
@@ -606,6 +624,8 @@ impl PageBranch for Sha {
 struct Next {
     named: Commit,
     newest: Commit,
+    /// On what the newest one is proven.
+    proof: Proof,
     /// What merged between the two, newest first.
     brings: Vec<Landed>,
 }
@@ -627,14 +647,22 @@ impl Next {
         let Next {
             named,
             newest,
+            proof,
             brings,
         } = self;
+        let left = match proof {
+            Proof::Main => "",
+            Proof::Request(_) => {
+                "- Its checks on `main`, which go on. Where they fail, a revert in the page's repository and `co page live` \
+                 after it bring the page before back.\n"
+            }
+        };
         let brings: String = brings.iter().map(|one| format!("  - {one}\n")).collect();
         let (url, rev, old) = (newest.url(), &newest.rev, &named.rev);
         format!(
             "The page gets its newest checked version.\n\n**Changes**\n- `{WEB}` names {url}/commit/{rev} in place of \
              `{old}`.\n- It brings, newest first:\n{brings}\n**Verified**\n- The commit comes after the old one on \
-             `main`, and its checks passed there: `co page live` asked GitHub.\n\n**Not verified**\n- The page in a \
+             `main`: `co page live` asked GitHub.\n- How it was tested: {proof}.\n\n**Not verified**\n{left}- The page in a \
              browser. `co update` asks the page's server for this commit and goes back to the old one without the \
              right answer.\n"
         )

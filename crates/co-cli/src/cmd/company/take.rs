@@ -8,8 +8,10 @@ use std::{
 
 use clap::Args;
 use co_core::{
+    AnsweredPoint,
     Left,
     MANAGER,
+    PointId,
     PushRef,
     QuestionId,
     Refusal,
@@ -32,6 +34,7 @@ use co_messages::{
     queue::QueueCheck,
 };
 use co_review::{
+    at_rest::MovesRoute,
     company::Took,
     decided::WholeTask,
     design::Behind,
@@ -51,7 +54,10 @@ use co_store::{
         TellsQuestions,
     },
     roster::Roster,
-    task::Task,
+    task::{
+        Of,
+        Task,
+    },
 };
 use co_watch::alsochanged::{
     AlsoChangedRoute,
@@ -74,7 +80,7 @@ use crate::{
 };
 
 /// Take an open plan row whose owner cell reads `free (<your role>)` or names you; with no row, list the free ones
-/// you can take now and the merged pull requests that nobody has read since.
+/// you can take now.
 #[derive(Debug, Args)]
 pub struct TakeArgs {
     /// The task.
@@ -97,8 +103,12 @@ pub struct TakeArgs {
     /// What of your own broke live: its mend goes before the piece you have in work.
     #[arg(long, value_name = "what", requires = "row")]
     mend: Option<String>,
+    /// How you build a point of the owner that a row names, once for each: `P-0001.2=as asked`,
+    /// `P-0001.2=changed: <what>; why: <why>` or `P-0001.2=in <row>: <why>`.
+    #[arg(long = "point", value_name = "point=answer", requires = "row")]
+    points: Vec<AnsweredPoint>,
     /// Why you leave the free row to others, which the task's team lead reads where nobody takes it: takes nothing.
-    #[arg(long, value_name = "why", requires = "row", conflicts_with_all = ["with", "alone", "because", "whole", "mend"])]
+    #[arg(long, value_name = "why", requires = "row", conflicts_with_all = ["with", "alone", "because", "whole", "mend", "points"])]
     not: Option<String>,
 }
 
@@ -127,12 +137,14 @@ impl Command for TakeArgs {
             because,
             whole,
             mend,
+            points,
             not,
         } = self;
         let place = &ctx.company;
         let out = &mut *ctx.out;
         let Some(id) = id else {
-            out.print(ask::<FreeRoute>(place.daemon()?, &(), ANSWER)?)?;
+            let free = ask::<FreeRoute>(place.daemon()?, &(), ANSWER)?;
+            out.print(format_args!("{free}\n"))?;
             return Ok(ExitCode::SUCCESS);
         };
         let store = place.store(&checked)?;
@@ -150,6 +162,7 @@ impl Command for TakeArgs {
             )));
         }
         let roster = Roster::of(&**store)?;
+        let now: Vec<PointId> = points.iter().map(|said| said.point).collect();
         let wanted = Wanted {
             rows: [row.join(" ")].into_iter().chain(with).collect(),
             said: TakeSaid {
@@ -158,12 +171,21 @@ impl Command for TakeArgs {
                 whole,
                 mend,
             },
+            points,
+            moves: ask::<MovesRoute>(place.daemon()?, &(), ANSWER)?,
         };
         let took = co.take(&id, wanted)?;
         for gone in &took.gone {
             out.print(format_args!("Left out: {}\n", gone.reason()))?;
         }
         let Took { task, row, .. } = &took;
+        for row in [row].into_iter().chain(&took.joined) {
+            let mut post = Post {
+                place,
+                out: &mut *out,
+            };
+            post.puts_points(&mut co, &id, row.id())?;
+        }
         let questions = Question::open(store, &[task])?;
         let asked = TellsQuestions::of(place, slice::from_ref(&id)).ok();
         let taker = task.member_of(&co.session).unwrap_or(&co.session.id);
@@ -182,6 +204,11 @@ impl Command for TakeArgs {
                 task: id.clone(),
                 row: row.id().to_owned(),
             };
+            for agreed in co.agreed(task, &row.row)? {
+                if !now.contains(&agreed.said.answered.point) {
+                    out.print(format_args!("- {agreed}\n"))?;
+                }
+            }
             if let Some(design) = task.designed.get(&row.row) {
                 let task = id.as_str();
                 let behind = Behind { task, design };
@@ -306,8 +333,9 @@ impl BeforeCode<'_> {
         if let Some(PushRef { repo, branch }) = &left.branch {
             writeln!(f, "  Branch: {branch} of {repo}")?;
         }
-        for (request, name) in handed_on {
-            match self.task.self_reviewer(request) == Some(self.taker) {
+        for (request, name) in handed_on.of(self.task) {
+            let request = request.first();
+            match self.task.self_reviewer(&*request) == Some(self.taker) {
                 true => writeln!(
                     f,
                     "  {request} is yours now: push to its branch, answer what is open there, and give your self-review."
@@ -322,7 +350,7 @@ impl BeforeCode<'_> {
                 .and_then(|id| id.parse::<QuestionId>().ok());
             let answer = id.and_then(|id| self.asked?.answer(&id));
             match (answer, self.asked) {
-                (Some(Answer::Words(words)), _) => {
+                (Some(Answer::Chosen { words, .. } | Answer::Words(words)), _) => {
                     writeln!(f, "  {waits}, answered: {words}")?
                 }
                 (Some(Answer::Wordless), _) => {
@@ -385,7 +413,7 @@ impl fmt::Display for BeforeCode<'_> {
         let mut groups: Vec<Vec<String>> = Vec::new();
         for group in repos
             .iter()
-            .flat_map(|repo| self.routing.review_groups(repo, &self.row.paths()))
+            .flat_map(|repo| self.routing.review_groups(repo.as_str(), &self.row.paths()))
         {
             if !groups.contains(&group) {
                 groups.push(group);
@@ -398,7 +426,7 @@ impl fmt::Display for BeforeCode<'_> {
         if let Some(left) = task.row_lefts.get(self.row.id()) {
             self.left(f, left)?;
         }
-        for request in task.open_requests_of(self.row.id()) {
+        for request in task.open_requests_of(self.row.id(), Of::Work) {
             writeln!(f, "Open request: {request}")?;
         }
         for question in self.questions {

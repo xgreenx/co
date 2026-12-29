@@ -6,17 +6,24 @@ pub mod common;
 pub mod compiler;
 pub mod contentseats;
 pub mod copies;
+pub mod decided;
 pub mod deciding;
+pub mod designs;
 pub mod duties;
 pub mod early;
+pub mod fencetests;
 pub mod free;
 pub mod fresh;
 pub mod gaps;
 mod givesback;
+pub mod guardruns;
+mod have_rows;
+pub mod headtests;
 pub mod hearing;
 pub mod idlelints;
 pub mod installed;
-pub mod live;
+mod lacking;
+pub mod localmerge;
 pub mod locked;
 pub mod managers;
 pub mod moving;
@@ -25,17 +32,22 @@ pub mod news;
 pub mod now;
 mod open_files;
 pub mod own_runs;
+mod own_terminal;
+mod owners_yes;
 pub mod parts;
 pub mod pieces;
 pub mod present;
 pub mod pressing;
+pub mod readies;
 pub mod reads;
+pub mod removable;
 pub mod rests;
 pub mod routes;
 pub mod serves;
 pub mod sessions;
 pub mod spent;
 pub mod staffed;
+pub mod starts;
 pub mod states;
 pub mod taking;
 pub mod together;
@@ -50,6 +62,7 @@ use std::{
     fmt,
     fs,
     io,
+    iter,
     os::unix::net::UnixListener,
     panic::{
         self,
@@ -93,6 +106,7 @@ use co_core::{
     CommandRunner,
     Env,
     Home,
+    Live,
     PrState,
     PullRequestRef,
     Refusal,
@@ -100,7 +114,10 @@ use co_core::{
     System,
     SystemClock,
     Wakes,
-    company::LAUNCHD_PREFIX,
+    company::{
+        LAUNCHD_PREFIX,
+        places,
+    },
     daemon::{
         Handler,
         Socket,
@@ -112,12 +129,13 @@ use co_github::{
     Carry,
     Copies,
     Counts,
+    Forks,
     Gh,
     KeptCarry,
     Known,
     Mirrors,
     Part,
-    SecondLook,
+    TellsChecks,
     TellsCompares,
     Work,
 };
@@ -161,6 +179,7 @@ use co_store::{
         Logs,
         Spawn,
     },
+    roster::StartedPrograms,
     settings::Settings,
     store::{
         ReadStore,
@@ -169,11 +188,11 @@ use co_store::{
     },
     task::Task,
 };
-use co_sys::{
-    ThisThread,
-    Used,
+use co_sys::ThisThread;
+use co_usage::{
+    Prices,
+    Tally,
 };
-use co_usage::Tally;
 use co_watch::{
     dockerkeep::{
         self,
@@ -181,7 +200,10 @@ use co_watch::{
         Keeping,
     },
     duty::Running,
-    headchecks::HeadChecks,
+    headchecks::{
+        HeadChecks,
+        LiveChecks,
+    },
     hook::{
         GitHubPorts,
         Ledgers,
@@ -194,15 +216,20 @@ use co_watch::{
         Wakeable,
         WorkerReads,
     },
-    lints::Linter,
+    lints::{
+        HeadLooks,
+        Linter,
+    },
     mergelooks::HearsComplete,
     moves::{
         Moves,
         Sources,
     },
+    openchanges::Here,
     ownlogin::Refused,
     resolved::Resolved,
     ring::RingState,
+    turns::OrderlyEnd,
     unnamed::StoreScreens,
 };
 
@@ -248,7 +275,10 @@ use hearing::StoreHearing;
 use installed::Installed;
 use now::Now;
 use open_files::OpenFiles;
-use parts::Parts;
+use parts::{
+    Parts,
+    PartsOf,
+};
 use pressing::{
     LiveStages,
     Tended,
@@ -259,10 +289,12 @@ use reads::{
 };
 use serves::{
     GitHubParts,
-    Rehearsal,
     Serves,
 };
-use sessions::AwsSessions;
+use sessions::{
+    AwsSessions,
+    LastRead,
+};
 use tokens::Tokens;
 
 use crate::{
@@ -276,6 +308,7 @@ use crate::{
         msg::Print,
         update::Job,
     },
+    happened::Happened,
     unwound::Unwound,
 };
 
@@ -287,9 +320,6 @@ const READS: &str = "transcript-reads";
 const UNTOLD: &str = "github-untold.json";
 /// The settings folder of the main checkout, whose roles name their weekly runs.
 const BUILD: &str = "build";
-/// How many bytes of patches the daemon keeps of the commits it compares. After a reformat of a whole repository each open
-/// request has a pair or two of 11 MiB, and every look asks for all of them.
-const PATCHES: usize = 256 << 20;
 /// How long the read of the tasks branch's commit may take.
 const GIT: Duration = Duration::from_secs(30);
 
@@ -346,8 +376,8 @@ impl CliCommand for DaemonArgs {
             && ctx.company.env().0.contains_key(OsStr::new(CLAUDE_CHILD))
         {
             return Err(Refusal::new(
-                "co daemon: launchd starts the company's daemon, no session. For a trial, name a copy of the store: \
-                 `co daemon --tasks <folder>`",
+                "co daemon: launchd or a terminal of your own starts the company's daemon, no session. For a trial, name a \
+                 copy of the store: `co daemon --tasks <folder>`",
             ));
         }
         let unwound = Unwound::hold()
@@ -356,16 +386,33 @@ impl CliCommand for DaemonArgs {
             Job::Daemon.begin(ctx.company.build());
         }
         let build = ctx.company.build();
-        let daemon = match self.tasks {
-            Some(tasks) if self.rehearse => {
-                Daemon::rehearsing(build, Daemon::home_of_env()?, tasks)?
-            }
-            tasks => Daemon::of(build, tasks)?,
+        let home = Daemon::home_of_env()?;
+        // One that may not serve this store takes no lock of its daemon and writes nothing beside it.
+        let serves = match self.tasks.clone() {
+            Some(tasks) if self.rehearse => Serves::rehearsal(build, &home, tasks)?,
+            tasks => Serves::of(tasks)?,
         };
+        let store = match &self.tasks {
+            Some(tasks) => tasks.clone(),
+            None => Store::company_folder(&crate::Company::main_checkout_of(build)?),
+        };
+        let kind = match &self.tasks {
+            None => StoreKind::Company,
+            Some(_) => StoreKind::Copy(&home),
+        };
+        let id =
+            StoreId::of(&store).map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
+        let state = Daemon::home_of(kind)?.state_dir(&id);
+        let writer = Daemon::writer(&state.join(MESSAGES))?;
+        // Before its settings are read, whose faults are the first that it can meet.
+        if let Err(error) = Happened::begin(&state) {
+            tracing::warn!(%error, "co daemon: a look at this version reads its log, not what happened");
+        }
+        let daemon = Daemon::serving(build, home, serves)?;
         if daemon.lacks_app() {
             ctx.out.print(format_args!("{NO_APP}\n"))?;
         }
-        let started = daemon.start()?;
+        let started = daemon.start_as(writer)?;
         tracing::info!("co daemon: serving on {}", started.socket.display());
         started.serve(&unwound)?;
         Ok(unwound
@@ -431,6 +478,8 @@ pub struct Started {
     reads: PathBuf,
     /// The tokens each task used, whose first pass reads every member's logs once it serves.
     tally: Arc<Tally>,
+    /// What the tally counts tokens at: another table has it read every log again.
+    prices: Live<Prices>,
     /// GitHub's events whose delivery failed, asked for once the log is open; the company's daemon's alone.
     missed: Option<Missed>,
     /// The presses of the owner's page, whose acts it goes on with once the log is open; the company's daemon's alone.
@@ -458,6 +507,7 @@ impl Started {
             hearing,
             reads,
             tally,
+            prices,
             missed,
             tended,
         } = self;
@@ -514,6 +564,11 @@ impl Started {
                 }
             })
             .map_err(|e| Refusal::new(format!("co daemon: the log's thread: {e}")))?;
+        let (reprice, repriced) = mpsc::channel();
+        prices.on_change(move || {
+            // Once the usage thread ended, nobody counts.
+            let _ = reprice.send(());
+        });
         thread::Builder::new()
             .name("co usage".to_owned())
             .spawn(move || {
@@ -521,8 +576,11 @@ impl Started {
                 if let Err(e) = ThisThread::background() {
                     tracing::warn!("co daemon: the usage tally reads at the daemon's own priority: {e}");
                 }
-                if panic::catch_unwind(AssertUnwindSafe(|| tally.first_pass())).is_err() {
-                    tracing::error!("co daemon: the usage tally's first pass panicked; answers count what it read");
+                // The prices may change before it listens, and the pass takes those of its time.
+                for () in iter::once(()).chain(repriced) {
+                    if panic::catch_unwind(AssertUnwindSafe(|| tally.first_pass())).is_err() {
+                        tracing::error!("co daemon: a pass of the usage tally panicked; answers count what it read");
+                    }
                 }
             })
             .map_err(|e| Refusal::new(format!("co daemon: the usage tally's thread: {e}")))?;
@@ -542,9 +600,11 @@ impl Started {
             thread::Builder::new()
                 .name("co calls".to_owned())
                 .spawn(move || {
-                    if let Err(e) = calls.serve(&listener) {
+                    if let Err(error) = calls.serve(&listener) {
                         tracing::error!(
-                            "co daemon: the door to the other machine is shut: {e}"
+                            %error,
+                            machine_door = "shut",
+                            "co daemon: the other machine reaches nothing here"
                         );
                     }
                 })
@@ -565,9 +625,11 @@ impl Started {
                 .spawn(move || {
                     // What the last daemon took and did not send.
                     tasks.tend();
-                    if let Err(e) = server.serve(&listener) {
+                    if let Err(error) = server.serve(&listener) {
                         tracing::error!(
-                            "co daemon: the door of the application in Slack is shut: {e}"
+                            %error,
+                            slack_door = "shut",
+                            "co daemon: the application in Slack reaches nothing here"
                         );
                     }
                 })
@@ -589,6 +651,12 @@ impl Started {
         }
         // The duties are told to stop before what tells them of news ends, which is a fault while they run.
         drop(duties);
+        if served.is_ok()
+            && let Some(state) = reads.parent()
+            && let Err(error) = OrderlyEnd::below(state).mark()
+        {
+            tracing::warn!(%error, "co daemon: the request whose index is built loses its turn");
+        }
         drop(docker);
         drop(moves);
         drop(writer);
@@ -605,10 +673,16 @@ pub struct Daemon {
     known: Known,
     /// Reads what a request adds, from the copies that commits are compared in.
     linter: Linter,
+    /// Where two commits part, as any of its copies told it.
+    forks: Arc<Forks>,
     /// Which earlier verdicts count at a head, for each of its parts that only tells of them.
     carry: Arc<KeptCarry>,
     /// What tells how far the rows are, for each of its parts that asks who is at work; empty until the daemon reads them.
     stages: LiveStages,
+    /// How the checks of each head stand, for each client of GitHub that it opens; empty until it keeps them.
+    live_checks: LiveChecks,
+    /// What the lints said of each open request.
+    head_looks: HeadLooks,
     /// Where it binds its socket.
     socket: PathBuf,
     /// The settings of its company.
@@ -629,7 +703,7 @@ pub struct Daemon {
     serves: Serves,
     /// What the settings of its optional parts say; nothing for a copy of a store, which must watch and tell nobody, and
     /// for a rehearsal what reaches nothing outside it.
-    parts: Parts,
+    parts: Arc<Parts>,
 }
 
 impl Daemon {
@@ -644,16 +718,24 @@ impl Daemon {
         Home::of_env().map_err(|e| Refusal::new(format!("co daemon: no home: {e}")))
     }
 
+    /// The home that the daemon of a store of `kind` keeps its state under.
+    fn home_of(kind: StoreKind<'_>) -> Result<Home, Refusal> {
+        kind.home()
+            .map_err(|e| Refusal::new(format!("co daemon: no home: {e}")))
+    }
+
+    /// The writer lock of the mailroom in `folder`; refused while another daemon of the store holds it.
+    fn writer(folder: &Path) -> Result<Writer, Refusal> {
+        Writer::hold(folder).map_err(|e| Refusal::new(format!("co daemon: {e}")))
+    }
+
     /// [`Daemon::of`] started with `HOME` at `home`, under which a copy's daemon keeps all it keeps.
     pub fn at(
         build: &Build,
         home: Home,
         tasks: Option<PathBuf>,
     ) -> Result<Daemon, Refusal> {
-        if tasks.is_none() {
-            crate::Company::serves_one()?;
-        }
-        Daemon::over(build, home, tasks)
+        Daemon::serving(build, home, Serves::of(tasks)?)
     }
 
     /// [`Daemon::at`] without asking whether this binary may open a company's own store.
@@ -665,25 +747,14 @@ impl Daemon {
         Daemon::serving(build, home, tasks.map_or(Serves::Company, Serves::Copy))
     }
 
-    /// The copy `tasks` of a store with the watcher's duties, under `home`.
-    pub fn rehearsing(
-        build: &Build,
-        home: Home,
-        tasks: PathBuf,
-    ) -> Result<Daemon, Refusal> {
-        let rehearsal =
-            Rehearsal::of(tasks, &home, &crate::Company::main_checkout_of(build)?)?;
-        Daemon::serving(build, home, Serves::Rehearsal(rehearsal))
-    }
-
-    fn serving(build: &Build, home: Home, serves: Serves) -> Result<Daemon, Refusal> {
+    /// The daemon that `serves` one store, from the main checkout `build` lies in. For a copy of a store it keeps all it
+    /// keeps under `home`.
+    pub fn serving(build: &Build, home: Home, serves: Serves) -> Result<Daemon, Refusal> {
         let kind = match serves.copy() {
             None => StoreKind::Company,
             Some(_) => StoreKind::Copy(&home),
         };
-        let home = kind
-            .home()
-            .map_err(|e| Refusal::new(format!("co daemon: no home: {e}")))?;
+        let home = Daemon::home_of(kind)?;
         let settings =
             Settings::of(build).map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
         let main = crate::Company::main_checkout_of(build)?;
@@ -713,21 +784,25 @@ impl Daemon {
         let reader = FreeFunctionsArgs::reader()
             .map_err(|e| Refusal::new(format!("co daemon: this binary's path: {e}")))?;
         let state = home.state_dir(&id);
-        let copies = Copies::of(Mirrors {
+        let guests = FreeFunctionsArgs::guests(state.join("guests"))
+            .map_err(|e| Refusal::new(format!("co daemon: this binary's path: {e}")))?;
+        let forks = Arc::<Forks>::default();
+        let copies = Arc::new(Copies::of(Mirrors {
             folder: StateCopies::of(state.clone()).at(CopyUse::Compares),
-            source: serves.source(build.fetches_as()),
-        });
-        let copies = Arc::new(copies.holding(PATCHES));
+            source: serves.source(build.fetches_as(), &home),
+            forks: Arc::clone(&forks),
+        }));
         let known =
             Known::new(state).compared_by(Arc::clone(&copies) as Arc<dyn TellsCompares>);
-        let second_look =
-            SecondLook::of(build).map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
         let (refused, asked) = (Refused::logged(), Counts::default());
-        let parts = match serves {
-            Serves::Company => Parts::of(&Build::at(main.join(BUILD))).with_app(build),
-            Serves::Copy(_) => Parts::default(),
-            Serves::Rehearsal(_) => Parts::rehearsed(&Build::at(main.join(BUILD))),
-        };
+        let parts = Parts::of(match serves {
+            Serves::Company => PartsOf::Company {
+                main: Build::at(main.join(BUILD)),
+                own: build.clone(),
+            },
+            Serves::Copy(_) => PartsOf::Copy(build.clone()),
+            Serves::Rehearsal(_) => PartsOf::Rehearsal(Build::at(main.join(BUILD))),
+        });
         let github = Arc::new(serves.github(
             &main,
             GitHubParts {
@@ -738,12 +813,15 @@ impl Daemon {
             },
         ));
         let carry = KeptCarry::new(github, known.clone(), Carry::monotonic())
-            .looking(second_look);
+            .told_by(parts.hooks())
+            .looking(parts.second_look.clone());
         Ok(Daemon {
             known,
+            forks,
             linter: Linter {
                 copies,
                 reader,
+                guests: Arc::new(guests),
                 state: home.state_dir(&id),
                 build: build.clone(),
             },
@@ -751,13 +829,15 @@ impl Daemon {
             asked,
             carry: Arc::new(carry),
             stages: LiveStages::default(),
+            live_checks: LiveChecks::default(),
+            head_looks: HeadLooks::default(),
             home,
             socket,
             build: build.clone(),
             settings,
             store,
             id,
-            parts,
+            parts: Arc::new(parts),
             stamps: Arc::new(Stamps::of(main.join(CLAUDE_SETTINGS))),
             main,
             serves,
@@ -768,14 +848,17 @@ impl Daemon {
     /// daemon of the store is refused before it touches either, so it can neither cut the running daemon's log nor
     /// replace its socket.
     pub fn start(&self) -> Result<Started, Refusal> {
+        self.start_as(Daemon::writer(&self.folder())?)
+    }
+
+    /// [`Daemon::start`] by who holds the lock already.
+    fn start_as(&self, writer: Writer) -> Result<Started, Refusal> {
         let began = Instant::now();
         if let Err(error) = OpenFiles::raise() {
             tracing::warn!(%error, "co daemon: the limit of open files stays as it was");
         }
-        System::tell_ended(Used::ended);
+        System::tell_ended(Work::ended);
         System::count_beside(Part::counts_beside);
-        let writer = Writer::hold(&self.folder())
-            .map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
         let room = Arc::new(Room::opening());
         let called =
             called::names().map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
@@ -833,6 +916,7 @@ impl Daemon {
             hearing: common.hearing,
             reads: self.reads(),
             tally: common.tally,
+            prices: self.parts.prices.clone(),
             missed: self.missed(Signals { arrived, missed }),
             tended,
         })
@@ -986,6 +1070,7 @@ impl Daemon {
                 build: self.build.clone(),
                 reach,
                 carry: Arc::clone(&self.carry),
+                yes: self.yes(),
                 clock,
             },
             ledgers: Ledgers {
@@ -1019,7 +1104,7 @@ impl Daemon {
     /// task or the company has no App.
     fn reviews(&self) -> Option<Reviews> {
         Some(Reviews {
-            task: self.parts.reviews.clone()?,
+            task: self.parts.reviews.clone(),
             owners: self
                 .parts
                 .app
@@ -1038,19 +1123,19 @@ impl Daemon {
         staff: &Arc<KeptStaff>,
         clock: Arc<SystemClock>,
     ) -> Result<Option<Reports>, Refusal> {
-        let Some((rows, config)) = self.parts.issues.clone() else {
+        if self.serves != Serves::Company {
             return Ok(None);
-        };
+        }
         let sends = Arc::new(self.sends(room, staff, clock.clone()));
         let reader = ReportReader {
             runner: Arc::new(System::default()),
             program: self.home.claude(),
-            model: config.model,
             env: Env::current(),
             folder: PathBuf::from("/"),
+            prices: self.parts.prices.clone(),
         };
         Ok(Some(Reports {
-            rows,
+            watched: self.parts.issues.clone(),
             reader,
             sends,
             clock,
@@ -1107,6 +1192,7 @@ impl Daemon {
             records: SessionRecords(self.home.claude_sessions()),
             wakes: Wakes::of(&self.home),
             launchers: Launchers::of(&self.home),
+            started: StartedPrograms::of(&self.home.state_dir(&self.id)),
             settings: self.settings.clone(),
             stamps: Arc::clone(&self.stamps),
         }
@@ -1155,6 +1241,7 @@ impl Daemon {
         Resolved {
             store: Arc::clone(self.store.reading()),
             staff: Arc::clone(kept),
+            settings: self.settings.clone(),
             room: Arc::clone(room),
             offers: self.offers(room, kept),
         }
@@ -1185,15 +1272,23 @@ impl Daemon {
     }
 
     /// The folders of the copies in the daemon's state.
-    fn copies(&self) -> StateCopies {
+    pub(crate) fn copies(&self) -> StateCopies {
         StateCopies::of(self.home.state_dir(&self.id))
+    }
+
+    /// The repositories that stand on this computer.
+    pub(crate) fn here(&self) -> Here {
+        Here {
+            places: places().to_vec(),
+        }
     }
 
     /// The copies of the repositories for `used`, signed in as the App where it is installed.
     pub fn mirrors(&self, used: CopyUse) -> Mirrors {
         Mirrors {
             folder: self.copies().at(used),
-            source: self.serves.source(self.build.fetches_as()),
+            source: self.serves.source(self.build.fetches_as(), &self.home),
+            forks: Arc::clone(&self.forks),
         }
     }
 
@@ -1215,6 +1310,7 @@ impl Daemon {
             mint: self.serves.app(&self.build),
             build: self.build.clone(),
             installed: Installed { identify },
+            counts: self.asked.clone(),
         }
     }
 
@@ -1230,6 +1326,7 @@ impl Daemon {
             main: self.main.clone(),
             env: Env::current(),
             installed: Installed { identify },
+            read: LastRead::default(),
         }
     }
 
@@ -1250,6 +1347,7 @@ impl Daemon {
             github: self
                 .serves
                 .github(&self.main, self.github_parts())
+                .checked_by(self.checks_kept())
                 .with_reserve(),
             compares: Arc::clone(&self.linter.copies) as Arc<dyn TellsCompares>,
             build: Build::at(self.main.join(BUILD)),
@@ -1266,9 +1364,23 @@ impl Daemon {
         }
     }
 
-    /// GitHub, as what it serves may reach it.
+    /// GitHub, as what it serves may reach it; how the checks of a head stand is asked of those that it keeps.
     pub fn github(&self) -> Arc<Gh> {
-        Arc::new(self.serves.github(&self.main, self.github_parts()))
+        let github = self.serves.github(&self.main, self.github_parts());
+        Arc::new(github.checked_by(self.checks_kept()))
+    }
+
+    /// How the checks of each head stand, kept over `room` for every client of GitHub from now on.
+    fn keep_checks(&self, room: &Arc<Room>) -> Arc<HeadChecks<Gh>> {
+        let github = self.serves.github(&self.main, self.github_parts());
+        let checks = HeadChecks::of(Arc::new(github), Arc::clone(room));
+        let checks = Arc::new(checks.told_by(self.parts.hooks()));
+        self.live_checks.follow(Arc::clone(&checks));
+        checks
+    }
+
+    fn checks_kept(&self) -> Arc<dyn TellsChecks> {
+        Arc::new(self.live_checks.clone())
     }
 
     /// The tasks branch's commit the store's work tree is at. A store that is not the top of its own work tree, such

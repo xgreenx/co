@@ -48,7 +48,7 @@ fn settled(title: &str, association: &str) -> String {
     format!(
         r#"{{"pullRequest": {{"state": "OPEN", "title": "{title}", "author": {{"login": "bo", "__typename": "User"}},
             "authorAssociation": "{association}", "mergedAt": null, "mergedBy": null, "closedAt": null,
-            "headRefName": "b", "isCrossRepository": false, "headRefOid": "cccccccccccccccccccccccccccccccccccccccc",
+            "baseRefName": "main", "headRefName": "b", "isCrossRepository": false, "headRefOid": "cccccccccccccccccccccccccccccccccccccccc",
             "mergeCommit": null}}}}"#
     )
 }
@@ -79,7 +79,7 @@ fn activity([opener, commenter, reviewer]: [&str; 3]) -> String {
 fn head(association: &str) -> String {
     format!(
         r#"{{"pullRequest": {{"headRefOid": "cccccccccccccccccccccccccccccccccccccccc", "additions": 1, "deletions": 0,
-            "changedFiles": 1, "state": "OPEN", "isDraft": false, "isCrossRepository": false, "author": {{"login": "bo", "__typename": "User"}},
+            "changedFiles": 1, "state": "OPEN", "isDraft": false, "headRefName": "b", "isCrossRepository": false, "author": {{"login": "bo", "__typename": "User"}},
             "authorAssociation": "{association}", "baseRefName": "main", "timelineItems": {{"nodes": []}},
             "reviewRequests": {{"nodes": []}}, "requests": {{"nodes": []}}}}}}"#
     )

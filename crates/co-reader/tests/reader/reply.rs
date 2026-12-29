@@ -1,6 +1,7 @@
 //! An answer to a question, against a `claude` that prints a stream a test wrote.
 
 use std::{
+    collections::BTreeMap,
     fs,
     path::PathBuf,
     sync::{
@@ -20,6 +21,7 @@ use co_core::{
     Env,
     PrState,
     RunError,
+    System,
 };
 use co_reader::{
     Answerer,
@@ -28,16 +30,17 @@ use co_reader::{
     Files,
     Page,
     Proof,
+    ReadVersion,
     Replied,
     Reply,
     ReplyError,
     Request,
     Shelf,
     SlackLevel,
-    SlackRevision,
-    SlackSource,
+    SlackOpen,
     Stays,
 };
+use serde::Deserialize;
 use tempfile::TempDir;
 
 const KEY: &str = "made-up-key";
@@ -57,6 +60,8 @@ struct Claude {
 struct Seen {
     argv: Vec<String>,
     command: String,
+    /// What it was given to read.
+    input: String,
     /// The shelf's file, as it stood while the session ran.
     shelf: String,
     file: PathBuf,
@@ -74,8 +79,11 @@ impl CommandRunner for Claude {
             .find(|word| word.contains("/.tmp"))
             .expect("a file");
         let file = PathBuf::from(file);
+        let cat = command.clone().with_argv(["/bin/cat".to_owned()]);
+        let shown = System::default().run(&cat)?;
         self.seen.lock().expect("one thread").push(Seen {
             command: format!("{command:?}"),
+            input: String::from_utf8(shown.stdout).expect("a text"),
             shelf: fs::read_to_string(&file).expect("the shelf's file"),
             file,
             argv,
@@ -92,7 +100,7 @@ impl CommandRunner for Claude {
 
 /// What the two look-ups of [`stream`] showed: a page, and a pull request.
 const LOOKS: [&str; 2] = [
-    r"#1\npage versions\n1: shop on mainnet: 1.4.2, see shop.example\n2: shop on testnet: 1.5.0\n",
+    r"#1\npage versions\n1: shop on production: 1.4.2, see shop.example\n2: shop on staging: 1.5.0\n",
     r"#2\nrequests\n1: https://github.com/ada/shop/pull/8 (merged since 2026-12-01T10:00:00+00:00) Faster refunds\n",
 ];
 
@@ -121,6 +129,12 @@ fn told(text: &str, proof: &str) -> String {
     ))
 }
 
+/// What the session is given of the repositories.
+#[derive(Deserialize)]
+struct Given {
+    repositories: BTreeMap<String, String>,
+}
+
 /// A question's setting.
 struct Desk {
     home: TempDir,
@@ -139,17 +153,18 @@ impl Desk {
                     ("ada/plans", SlackLevel::Work, true),
                 ]
                 .map(|(repository, level, requests)| Files {
-                    source: SlackSource {
-                        repository: repository.parse().expect("a repository"),
+                    repository: repository.parse().expect("a repository"),
+                    open: SlackOpen {
                         paths: vec!["docs".into()],
-                        at: SlackRevision::Main,
                         level,
                         requests,
                     },
+                    version: ReadVersion::Main,
                     git_dir: "/clones/one.git".into(),
                     commit: "a".repeat(40).parse().expect("a commit"),
                 })
                 .into(),
+                out: Vec::new(),
                 requests: [PULL, TOOL_PULL, PLANS_PULL]
                     .map(|link| Request {
                         link: link.parse().expect("a link"),
@@ -161,7 +176,7 @@ impl Desk {
                 pages: [("versions", SlackLevel::Company), ("work", SlackLevel::Work)]
                     .map(|(name, level)| Page {
                         name: name.to_owned(),
-                        text: "shop on mainnet: 1.4.2, see shop.example\nshop on testnet: 1.5.0\n".to_owned(),
+                        text: "shop on production: 1.4.2, see shop.example\nshop on staging: 1.5.0\n".to_owned(),
                         level,
                     })
                     .into(),
@@ -223,7 +238,7 @@ impl Desk {
 #[test]
 fn an_answer_leaves_with_the_places_that_show_it() {
     let desk = Desk::open();
-    let text = "Faster refunds are merged; mainnet runs 1.4.2.";
+    let text = "Faster refunds are merged; production runs 1.4.2.";
     let lines = r#"{"look":2,"line":1},{"look":1,"line":1},{"look":1,"line":2}"#;
     let (replied, _) = desk.asks(told(text, lines));
 
@@ -252,7 +267,7 @@ fn an_answer_whose_proof_was_not_shown_stays() {
         r#"{"look":4,"line":1}"#.to_owned(),
         format!(r#"{shown},{{"look":2,"line":2}}"#),
     ] {
-        let reply = desk.reply(told("Mainnet runs 1.4.2.", &proof));
+        let reply = desk.reply(told("Production runs 1.4.2.", &proof));
         assert!(
             matches!(reply, Err(ReplyError::Unproved { .. })),
             "{proof}: {reply:?}"
@@ -294,7 +309,7 @@ fn a_question_without_an_answer_is_said_to_have_none() {
 #[test]
 fn a_session_that_broke_off_or_had_no_look_ups_gives_no_answer() {
     let desk = Desk::open();
-    let whole = told("Mainnet runs 1.4.2.", r#"{"look":1,"line":1}"#);
+    let whole = told("Production runs 1.4.2.", r#"{"look":1,"line":1}"#);
 
     let unserved = desk.reply(whole.replace("mcp__look__", "other__"));
     assert!(
@@ -358,10 +373,7 @@ fn whoever_asks_is_answered_from_what_is_open_to_them() {
         let (_, seen) =
             desk.asks_at(level, stream(r#"{"kind":"unknown","text":"","proof":[]}"#));
         let shelf: Shelf = serde_json::from_str(&seen.shelf).expect("a shelf");
-        let files = shelf
-            .files
-            .iter()
-            .map(|files| files.source.repository.to_string());
+        let files = shelf.files.iter().map(|files| files.repository.to_string());
         let requests = shelf
             .requests
             .iter()
@@ -385,6 +397,45 @@ fn whoever_asks_is_answered_from_what_is_open_to_them() {
             "versions",
             "work"
         ]
+    );
+}
+
+/// Breaks, each in turn: give the names alone; or name what is out to everybody.
+#[test]
+fn whoever_asks_is_answered_with_the_version_that_each_repository_is_read_at() {
+    let mut desk = Desk::open();
+    desk.shelf.files[0].version = ReadVersion::Live;
+    let out =
+        |repository: &str, level| (repository.parse().expect("a repository"), level);
+    desk.shelf.out = vec![
+        out("ada/till", SlackLevel::Company),
+        out("ada/wages", SlackLevel::Work),
+    ];
+    let given = |level| {
+        let (_, seen) =
+            desk.asks_at(level, stream(r#"{"kind":"unknown","text":"","proof":[]}"#));
+        let given: Given = serde_json::from_str(&seen.input).expect("an input");
+        given.repositories
+    };
+    let company = [
+        ("ada/shop", "live"),
+        ("ada/till", "can't be read now"),
+        ("ada/tool", "the newest code"),
+    ];
+    let work = [
+        ("ada/plans", "the newest code"),
+        ("ada/wages", "can't be read now"),
+    ];
+    let named = |shown: &[(&str, &str)]| -> BTreeMap<String, String> {
+        let owned = shown.iter();
+        owned
+            .map(|(repo, version)| ((*repo).to_owned(), (*version).to_owned()))
+            .collect()
+    };
+    assert_eq!(given(SlackLevel::Company), named(&company));
+    assert_eq!(
+        given(SlackLevel::Work),
+        named(&[&company[..], &work].concat())
     );
 }
 

@@ -13,6 +13,7 @@
 mod act;
 pub mod carry;
 pub mod crowd;
+mod found;
 pub mod github;
 mod mains;
 
@@ -20,6 +21,7 @@ pub use act::{
     Act,
     ActError,
     Acting,
+    Approval,
     Before,
     HeldBack,
     NotAWorkflowFile,
@@ -29,6 +31,11 @@ pub use act::{
     TakenBack,
     WaitsOn,
     WorkflowFile,
+    action_file::{
+        ActionFile,
+        NoActionFile,
+        STARTER_VARIABLE,
+    },
     doers::{
         AppSignIn,
         Doers,
@@ -42,9 +49,12 @@ pub use act::{
     program::{
         Programs,
         Runnable,
+        Searched,
     },
 };
 pub use carry::{
+    AlwaysReadBy,
+    AsTold,
     Carried,
     Carries,
     Carry,
@@ -54,6 +64,8 @@ pub use carry::{
     CarryQuestion,
     CarryRoute,
     Copies,
+    Hook,
+    Hooks,
     KeptCarry,
     Known,
     Lent,
@@ -61,16 +73,23 @@ pub use carry::{
     Measured,
     News,
     NoCarry,
+    ReadBy,
     Recorder,
+    STANDS,
     SecondLook,
     Step,
     TellsCompares,
     Untold,
 };
 pub use co_core::Conclusion;
+pub use found::{
+    FoundRepo,
+    NotFound,
+};
 pub use github::{
     ByPr,
     GitHub,
+    MOST_KNOWN,
     actions::{
         ActionsRun,
         Annotation,
@@ -92,16 +111,12 @@ pub use github::{
         Waiting,
     },
     again::AskAgain,
-    ancestry::{
-        Ancestry,
-        Fork,
-        Holds,
-    },
     answers::{
         Answers,
         Unread,
     },
     beside::Beside,
+    blocked::Blocked,
     by_daemon::{
         DaemonReads,
         GitHubReadRoute,
@@ -118,16 +133,20 @@ pub use github::{
         GitReads,
     },
     commit::{
+        Checked,
         Commit,
         CommitError,
+        Proof,
     },
     connection::{
         ConnectionError,
         Connections,
         Reach,
     },
+    copied::AS_GITHUB_DIFFS,
     counts::{
         Counted,
+        CountedCall,
         Counts,
         Limit,
         Limits,
@@ -140,6 +159,7 @@ pub use github::{
         Cause,
         GitHubError,
     },
+    forks::Forks,
     gate::{
         Ended,
         Gate,
@@ -150,12 +170,14 @@ pub use github::{
         COMPARE_FILES,
         Gh,
         PR_FILES,
+        TellsChecks,
     },
     login::Login,
     login_file::LoginFile,
     merging::Merging,
     mirror::{
-        Brought,
+        Arrived,
+        Checkout,
         FetchLogin,
         Mirror,
         Mirrors,
@@ -174,20 +196,25 @@ pub use github::{
         Asked,
         Association,
         Base,
+        BranchChecks,
         CheckStands,
         Checks,
         Ci,
         Compare,
+        Cut,
         FileDiff,
         GitHubReview,
         Head,
         HeadCheck,
         Headline,
+        LastCheck,
+        LineCounts,
         Look,
         MergeMethod,
         MergeMethods,
         MergeState,
         Merged,
+        MergedAs,
         Note,
         OpenPull,
         Opened,

@@ -36,6 +36,7 @@ use co_core::{
         Reply,
         Request,
         Route,
+        SILENT,
         SOCKET_PATH_MAX,
         Serves,
         Socket,
@@ -287,19 +288,6 @@ fn no_socket_is_a_daemon_not_running() {
     assert_eq!(
         Refusal::from(unanswered).to_string(),
         "co daemon not answering"
-    );
-}
-
-#[test]
-fn a_socket_nobody_listens_on_is_a_daemon_not_running() {
-    let fake = Fake::new();
-    fake.stopped();
-    assert!(fake.path.exists(), "the socket file stays");
-    let unanswered =
-        ask::<Echo>(&fake.socket(), &said("hi"), LONG).expect_err("no daemon");
-    assert!(
-        matches!(unanswered, Unanswered::NotRunning),
-        "{unanswered:?}"
     );
 }
 
@@ -801,6 +789,7 @@ fn a_route_that_writes_nothing_cut_after_its_ask_is_asked_again_once_the_daemon_
 fn a_daemon_not_back_within_its_restart_is_not_running() {
     let fake = Fake::new();
     fake.stopped();
+    assert!(fake.path.exists(), "the socket file stays");
     let started = Instant::now();
     let unanswered =
         ask::<Echo>(&fake.socket(), &said("hi"), LONG).expect_err("no daemon");
@@ -853,6 +842,9 @@ fn a_socket_whose_folder_no_daemon_made_is_not_running_at_once() {
     assert!(took < LONG, "{took:?}");
 }
 
+/// How long a call waits for a daemon that never starts: past its silence, with room for a loaded machine.
+const WAIT: Duration = SILENT.saturating_add(Duration::from_secs(1));
+
 /// A call that waits for a daemon to start says so after a few seconds, and once. Break: wait without a word, as a
 /// newcomer's first command did for a minute; or say it at each wake.
 #[test]
@@ -860,7 +852,7 @@ fn a_call_that_waits_for_a_daemon_says_so_within_seconds() {
     if std::env::var_os("CO_DAEMON_TEST_WAIT").is_some() {
         let fake = Fake::new();
         fake.stopped();
-        let socket = fake.socket().restarting_within(Duration::from_secs(5));
+        let socket = fake.socket().restarting_within(WAIT);
         let unanswered = ask::<Echo>(&socket, &said("hi"), LONG).expect_err("no daemon");
         assert!(
             matches!(unanswered, Unanswered::NotRunning),
@@ -883,11 +875,7 @@ fn a_call_that_waits_for_a_daemon_says_so_within_seconds() {
         "{}",
         String::from_utf8_lossy(&ran.stdout)
     );
-    assert!(
-        started.elapsed() >= Duration::from_secs(5),
-        "{:?}",
-        started.elapsed()
-    );
+    assert!(started.elapsed() >= WAIT, "{:?}", started.elapsed());
     let said = String::from_utf8(ran.stderr).expect("words");
     assert_eq!(
         said.matches("co: no co daemon answers in ").count(),
@@ -895,7 +883,7 @@ fn a_call_that_waits_for_a_daemon_says_so_within_seconds() {
         "{said}"
     );
     assert!(
-        said.contains(" s more for one to start. launchd starts the company"),
+        said.contains(" s more for one to start. If none runs, start it"),
         "{said}"
     );
 }

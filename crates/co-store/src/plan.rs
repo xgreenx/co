@@ -9,6 +9,7 @@ mod points;
 mod shares;
 mod stage;
 mod state;
+mod state_cell;
 mod typed;
 mod waits;
 
@@ -31,7 +32,9 @@ use co_core::{
     Cell as _,
     PassedOver,
     PullRequestRef,
+    Repo,
     StaffLimits,
+    TaskId,
     Work,
     pattern,
 };
@@ -59,8 +62,8 @@ pub use points::{
     OffScale,
     Points,
 };
-use shares::SHARES;
 pub use shares::{
+    SHARES,
     Share,
     ShareError,
 };
@@ -75,6 +78,11 @@ pub use stage::{
     Stood,
 };
 pub use state::RowState;
+pub use state_cell::{
+    DROPPED,
+    NoState,
+    StateCell,
+};
 pub use typed::{
     Typed,
     Untyped,
@@ -90,16 +98,10 @@ pub use waits::{
 };
 
 use crate::{
+    order::Subtask,
     spec::FeatureName,
     task::Take,
 };
-
-/// The `state` of a plan row whose work is over; any other value, an empty cell included, leaves it open.
-const CLOSED: [&str; 2] = [DONE, DROPPED];
-/// The `state` of a plan row whose work is in.
-const DONE: &str = "done";
-/// The `state` of a plan row nobody does.
-pub const DROPPED: &str = "dropped";
 
 /// A markdown table row, and the separator under its header.
 static ROW: LazyLock<Regex> = pattern!(r"^\s*\|.*\|\s*$");
@@ -107,10 +109,6 @@ static RULE: LazyLock<Regex> = pattern!(r"^\s*\|[\s:|]*-[\s:|-]*\|\s*$");
 /// A fenced code block's opening or closing line: its run of three or more backticks or tildes, which a closing line
 /// matches in character and at least in length.
 static FENCE: LazyLock<Regex> = pattern!(r"^\s{0,3}(`{3,}|~{3,})");
-/// A row's name behind the words that say that its own row waits for it: `once Core has merged`.
-static BEHIND: LazyLock<Regex> = pattern!(
-    r"\b(?i:once|after|waits\s+for|wait\s+for)\s+(?:(?:the\s+)?row\s+)?`?(?P<row>[A-Z][\w-]*)"
-);
 /// A markdown link with its text, or a bare URL: it points at a repository without saying the row works in it.
 static LINK: LazyLock<Regex> = pattern!(r"\[[^\]]*\]\([^)]*\)|<?https?://[^\s>]+>?");
 /// A path or glob in a files cell, `build/co/task.py` or `docs/*.md`, or a file name with its extension.
@@ -119,8 +117,8 @@ static PATHS: LazyLock<Regex> = pattern!(r"[\w.*-]+(?:/[\w.*-]+)+|[\w-]+\.[A-Za-
 static IN_TURN: LazyLock<Regex> = pattern!(
     r"(?<repo>[\w.-]+(?:/[\w.-]+)?):(?:\s|$)|[\w.*-]+(?:/[\w.*-]+)+|[\w-]+\.[A-Za-z]\w*"
 );
-/// The end of the files cell of a row whose work is to read a request and to change nothing.
-static READS_ALONE: LazyLock<Regex> = pattern!(r"(?i)\bnone, a review\s*$");
+/// What the files cell of a row whose whole work is to review a request begins with; the request's link follows.
+const REVIEW: &str = "review ";
 /// Parenthesised text in an owner cell, a note beside its owners.
 static PARENS: LazyLock<Regex> = pattern!(r"\([^()]*\)");
 /// The column that lists what a row waits for, each by its name alone.
@@ -133,15 +131,10 @@ const POINTS: &str = "points";
 const WHAT: &str = "what";
 /// The column of which features of its task a row serves.
 pub(crate) const FEATURE: &str = "feature";
+/// The columns that say when a row is worked on and how much it is, and nothing of what it builds.
+const ORDERS: [&str; 5] = [NEEDS, POINTS, FEATURE, SHARES, "runs in parallel with"];
 /// The columns of the files a row owns.
 const FILES: [&str; 2] = ["files it owns", "files"];
-/// A row's name that calls it a release or a report, whose own work starts once the others' is in.
-static LAST: LazyLock<Regex> = pattern!(r"(?i)^\W*(?:release|report)\b");
-/// The state of an open row somebody can work on or has in a pull request: `open` or a word for work that goes on, alone
-/// or with the request's link.
-static AT_WORK: LazyLock<Regex> = pattern!(
-    r"(?i)^(?:(?:open|working|in work|in progress|(?:in )?review)(?:\s*\(.*https?://\S+/pull/\d.*)?)?$"
-);
 static ANY_WORD: LazyLock<Regex> = pattern!(r"\w");
 
 /// A letter, digit or `_`, as a regex's `\w` reads one.
@@ -187,10 +180,15 @@ pub struct Row {
     /// The rows of other repositories with which it does one thing, as its `shares` column names them; none in a table
     /// without one.
     pub shares: Result<Vec<Share>, ShareError>,
+    /// Whether it leaves open whether it does one thing with a row of another repository: its cell says nothing, or its table
+    /// has no such column.
+    pub names_no_share: bool,
     /// How much work it is; none where its `points` cell says none of the scale, or its table has no such column.
     pub points: Option<Points>,
     /// The features it serves; empty in a table without that column.
     pub features: Vec<FeatureName>,
+    /// Whether it leaves open which features it serves: its cell says nothing, or its table has no such column.
+    pub names_no_feature: bool,
     /// What it is in plain words; none in a table without those columns.
     pub plain: Option<Plain>,
 }
@@ -266,6 +264,11 @@ impl Row {
         OwnerCell::try_from(self.owner.as_str()).ok()
     }
 
+    /// The names of the members it is meant for, while nobody took it.
+    pub fn meant_for(&self) -> Vec<&str> {
+        self.cell().map(OwnerCell::meant_for).unwrap_or_default()
+    }
+
     /// Whether the owner cell names the member anywhere, as an owner, a peer or a reviewer.
     pub fn names(&self, name: &str) -> bool {
         !name.is_empty() && whole(&self.owner, name, name_char).is_some()
@@ -278,23 +281,19 @@ impl Row {
         )
     }
 
-    /// Whether its text says that it comes after `other`: `once Core has merged`.
-    fn says_after(&self, other: &Row) -> bool {
-        let mut named = BEHIND.captures_iter(&self.label);
-        named.any(|found| {
-            found
-                .name("row")
-                .is_some_and(|row| Row::id_of(row.as_str()) == other.id())
+    /// The rows that its `after` cell names, itself being one of the task `own`.
+    pub fn rows_before(&self, own: &TaskId) -> impl Iterator<Item = Subtask> {
+        self.needs.iter().filter_map(|need| match &need.what {
+            What::Row { task, id } => Some(Subtask {
+                task: task.as_ref().unwrap_or(own).clone(),
+                row: id.clone(),
+            }),
+            What::Request(_)
+            | What::Release(_)
+            | What::Draft(_)
+            | What::Run(_)
+            | What::Question { .. } => None,
         })
-    }
-
-    /// Whether its name, with or without its id, starts with `release` or `report`.
-    fn comes_last(&self) -> bool {
-        let named = self.label.trim_start();
-        let rest = named
-            .split_once(char::is_whitespace)
-            .map_or("", |(_, rest)| rest);
-        LAST.is_match(named) || LAST.is_match(rest)
     }
 
     /// What of it says who does which part of the work, and when.
@@ -302,39 +301,42 @@ impl Row {
         (&self.owner, &self.files, self.points, &self.needs)
     }
 
-    /// Its state where that holds the row: `held (…)`, or any other word than those for work that goes on. Not
-    /// `waiting`, which [`Row::held`] reads with what the row names.
-    pub fn on_hold(&self) -> Option<&str> {
-        let state = self
-            .state
+    /// Where its state cell says that it stands: open in a table without that column. An error where the cell is none of
+    /// the forms of [`StateCell`].
+    pub fn stated(&self) -> Result<StateCell<'_>, NoState> {
+        self.state
             .as_deref()
-            .filter(|state| !AT_WORK.is_match(state));
-        state.filter(|_| !self.is_waiting())
+            .map_or(Ok(StateCell::Open), StateCell::try_from)
     }
 
-    /// The request whose review is the row's whole work: the first that its label links, where its files cell ends with
-    /// `none, a review`.
+    /// Its state cell where that holds the row: `held (…)`, or a text of no known form, which nobody may take for open.
+    pub fn on_hold(&self) -> Option<&str> {
+        match self.stated() {
+            Ok(StateCell::Held(_)) | Err(_) => self.state.as_deref(),
+            Ok(StateCell::Open | StateCell::Done(_) | StateCell::Dropped(_)) => None,
+        }
+    }
+
+    /// The request whose review is the row's whole work: its files cell reads `review <link>`.
     pub fn review_of(&self) -> Option<PullRequestRef> {
-        let reads = READS_ALONE.is_match(&self.files);
-        reads
-            .then(|| PullRequestRef::linked(&self.label).next())
-            .flatten()
+        self.files.trim().strip_prefix(REVIEW)?.parse().ok()
     }
 
     /// Whether the files cell names the repository, in any case, by its `owner/name` or its name alone, though not as
     /// a folder of a path; a link names none.
-    pub fn names_repo(&self, repo: &str) -> bool {
-        let repo = repo.to_lowercase();
-        let name = repo.rsplit('/').next().unwrap_or(&repo);
+    pub fn names_repo(&self, repo: &Repo) -> bool {
+        if let Some(request) = self.review_of() {
+            return request.repo == *repo;
+        }
         let files = LINK.replace_all(&self.files, "").to_lowercase();
-        [&repo, name]
+        [repo.as_str(), repo.name()]
             .iter()
             .any(|name| whole(&files, name, path_char).is_some())
     }
 
     /// The repositories of a task's `repos` this row works in: the one repo of a single-repo task, else those its
     /// files cell names, or all of them where it names none.
-    pub fn repos_in(&self, repos: &[String]) -> Vec<String> {
+    pub fn repos_in(&self, repos: &[Repo]) -> Vec<Repo> {
         match self.names_none_of(repos) {
             true => repos.to_vec(),
             false => repos
@@ -351,15 +353,22 @@ impl Row {
         &self,
         limits: &StaffLimits,
         name: &str,
-        repos: &[String],
+        repos: &[Repo],
     ) -> Option<PassedOver> {
-        let seat = || limits.over(name, Work::Seat(&self.review_of()?));
+        let seat = || limits.over(name, Work::Seat(&self.review_of()?.repo));
         limits.over(name, Work::Row(repos)).or_else(seat)
     }
 
     /// Whether its files cell names none of `repos`.
-    pub fn names_none_of(&self, repos: &[String]) -> bool {
+    pub fn names_none_of(&self, repos: &[Repo]) -> bool {
         !repos.iter().any(|repo| self.names_repo(repo))
+    }
+
+    /// Whether it serves a feature that `other` serves too.
+    pub fn shares_feature(&self, other: &Row) -> bool {
+        self.features
+            .iter()
+            .any(|name| other.features.contains(name))
     }
 
     /// The name of the member whose take wrote the owner cell, while it reads as a take.
@@ -398,16 +407,16 @@ impl Row {
 
     /// Those paths, each with the name of the repository that stands before it in the cell; the only one of `repos`, those
     /// of its task, where none does, and nothing where that leaves it open.
-    pub fn paths_in(&self, repos: &[String]) -> Vec<(Option<String>, String)> {
+    pub fn paths_in(&self, repos: &[Repo]) -> Vec<(Option<String>, String)> {
         let name = |repo: &str| repo.rsplit('/').next().unwrap_or(repo).to_lowercase();
         let known = |said: &str| {
-            let mut repos = repos.iter();
-            repos.any(|repo| {
-                repo.eq_ignore_ascii_case(said) || name(repo) == said.to_lowercase()
-            })
+            let said = said.to_lowercase();
+            repos
+                .iter()
+                .any(|repo| repo.as_str() == said || repo.name() == said)
         };
         let mut within = match repos {
-            [only] => Some(name(only)),
+            [only] => Some(only.name().to_owned()),
             _ => None,
         };
         let files = LINK.replace_all(&self.files, "");
@@ -462,51 +471,24 @@ impl Row {
         }
     }
 
-    /// The state cell in lower case; empty for none.
-    fn standing(&self) -> String {
-        self.state.as_deref().unwrap_or_default().to_lowercase()
-    }
-
-    /// A row that names an owner is open until its state is one of the closed states.
+    /// Whether it names an owner and is not over.
     pub fn open(&self) -> bool {
-        ANY_WORD.is_match(&self.owner) && !self.closed()
+        ANY_WORD.is_match(&self.owner) && !self.ended()
     }
 
-    /// Whether it is open with something left to do: one that is done or dropped with a note behind it has nothing.
-    pub fn unfinished(&self) -> bool {
-        self.open() && !self.half_closed()
-    }
-
-    /// Whether its state is one of the closed states, done or dropped.
-    pub fn closed(&self) -> bool {
-        CLOSED.contains(&self.standing().as_str())
-    }
-
-    /// Whether its state opens with a closed state and holds more, as `done (<link>)` does: the row stays open.
-    pub fn half_closed(&self) -> bool {
-        CLOSED.iter().any(|closed| self.opens_with(closed))
-    }
-
-    /// Whether it is half closed as done.
-    pub fn half_done(&self) -> bool {
-        self.opens_with(DONE)
-    }
-
-    /// Whether its state opens with `closed` and holds more.
-    fn opens_with(&self, closed: &str) -> bool {
-        let state = self.standing();
-        let more = state.strip_prefix(closed);
-        more.is_some_and(|more| more.starts_with(|c| !name_char(c)))
+    /// Whether nothing of it is left to do: its state is done or dropped.
+    pub fn ended(&self) -> bool {
+        self.done() || self.dropped()
     }
 
     /// Whether it was given up: it is over and nothing of it was done.
     pub fn dropped(&self) -> bool {
-        self.closed() && !self.done()
+        matches!(self.stated(), Ok(StateCell::Dropped(_)))
     }
 
-    /// Whether it is closed as done.
+    /// Whether it is over and was done.
     pub fn done(&self) -> bool {
-        self.standing() == DONE
+        matches!(self.stated(), Ok(StateCell::Done(_)))
     }
 
     /// A label as one line of a list: its first [`LISTED`] characters, `…` where more were cut.
@@ -518,6 +500,18 @@ impl Row {
     pub fn taken_by(&self, name: &str) -> String {
         let was = self.owner.as_str();
         OwnerCell::Took { by: name, was }.to_string()
+    }
+
+    /// The owner cell that puts `name` on this row, whoever has it: one who took it is replaced, and what the cell said
+    /// before that take stays beside the name.
+    pub fn given_to(&self, name: &str) -> String {
+        match self.cell() {
+            Some(OwnerCell::Took { by, .. }) if by == name => self.owner.clone(),
+            Some(OwnerCell::Took { was, .. }) => {
+                OwnerCell::Took { by: name, was }.to_string()
+            }
+            _ => self.taken_by(name),
+        }
     }
 }
 
@@ -601,6 +595,8 @@ pub struct Plan {
     loose: Vec<String>,
     /// Its rows, built at the first ask for one.
     rows: OnceLock<Vec<Row>>,
+    /// Where the rows of each id stand among them, built at the first ask for one by its id.
+    places: OnceLock<HashMap<String, Vec<usize>>>,
 }
 
 impl From<&str> for Plan {
@@ -660,6 +656,7 @@ impl From<&str> for Plan {
             tables,
             loose,
             rows: OnceLock::new(),
+            places: OnceLock::new(),
         }
     }
 }
@@ -681,6 +678,13 @@ impl Plan {
         })
     }
 
+    /// Whether the member `name` took the row with the id `id`, and that serves a feature of `row`.
+    pub fn took_beside(&self, name: &str, id: &str, row: &Row) -> bool {
+        self.every().iter().any(|one| {
+            one.id() == id && one.taker() == Some(name) && one.shares_feature(row)
+        })
+    }
+
     /// Every row of its tables that have an `owner` column.
     pub fn rows(&self) -> Vec<Row> {
         self.every().to_vec()
@@ -689,6 +693,53 @@ impl Plan {
     /// The same, as the plan keeps them.
     pub fn every(&self) -> &[Row] {
         self.rows.get_or_init(|| self.build())
+    }
+
+    /// The rows whose id is `id`, in the plan's order.
+    pub fn of_id(&self, id: &str) -> impl Iterator<Item = &Row> {
+        let rows = self.every();
+        let places = self.places.get_or_init(|| {
+            let mut places: HashMap<String, Vec<usize>> = HashMap::new();
+            for (place, row) in rows.iter().enumerate() {
+                places.entry(row.id().to_owned()).or_default().push(place);
+            }
+            places
+        });
+        places
+            .get(id)
+            .into_iter()
+            .flatten()
+            .map(|place| &rows[*place])
+    }
+
+    /// Refused, with why, unless `row` is an open row of it that names `feature`, `T-0001/Talk`, for the task `own`: what
+    /// is left to a row is left to one that builds it.
+    pub fn left_to(&self, own: &str, row: &str, feature: &str) -> Result<(), String> {
+        let open = self.open_rows();
+        let Some(open) = open.iter().find(|one| one.id() == row) else {
+            return Err(format!("{row} is no open row of {own}"));
+        };
+        match open
+            .features
+            .iter()
+            .any(|one| one.qualified(own) == feature)
+        {
+            true => Ok(()),
+            false => Err(format!(
+                "{row} does not name {feature}: a point is left to a row that builds its feature"
+            )),
+        }
+    }
+
+    /// The features that the rows named `rows` of the task `own` name, each with its task: `T-0001/Talk`.
+    pub fn features_of(&self, own: &str, rows: &[String]) -> BTreeSet<String> {
+        let named = self
+            .every()
+            .iter()
+            .filter(|row| rows.iter().any(|one| one == row.id()));
+        named
+            .flat_map(|row| row.features.iter().map(|feature| feature.qualified(own)))
+            .collect()
     }
 
     fn build(&self) -> Vec<Row> {
@@ -725,10 +776,14 @@ impl Plan {
                         .unwrap_or_default(),
                     shares: get(SHARES)
                         .map_or(Ok(Vec::new()), |cell| Share::listed(&cell)),
+                    names_no_share: get(SHARES)
+                        .is_none_or(|cell| FeatureName::is_silent(&cell)),
                     points: get(POINTS).and_then(|cell| cell.parse().ok()),
                     features: get(FEATURE)
                         .map(|cell| FeatureName::listed(&cell))
                         .unwrap_or_default(),
+                    names_no_feature: get(FEATURE)
+                        .is_none_or(|cell| FeatureName::is_silent(&cell)),
                     plain: Plain::of(get),
                 });
             }
@@ -752,17 +807,9 @@ impl Plan {
         self.picked(Row::open)
     }
 
-    /// The open rows with something left to do ([`Row::unfinished`]).
-    pub fn unfinished(&self) -> Vec<Row> {
-        self.picked(Row::unfinished)
-    }
-
-    /// The unfinished row with the id `id`; none for a closed one and for a name of no row.
-    pub fn unfinished_row(&self, id: &str) -> Option<Row> {
-        self.every()
-            .iter()
-            .find(|row| row.unfinished() && row.id() == id)
-            .cloned()
+    /// The open row with the id `id`; none for one that is over and for a name of no row.
+    pub fn open_row(&self, id: &str) -> Option<Row> {
+        self.of_id(id).find(|row| row.open()).cloned()
     }
 
     fn picked(&self, picks: impl Fn(&Row) -> bool) -> Vec<Row> {
@@ -1005,11 +1052,11 @@ impl Plan {
     /// The rows here done, with a note behind it or none, where `before` held one of the same id with something left to
     /// do, without those `before` already held as they read here.
     pub fn ended_since(&self, before: &Plan) -> Vec<Row> {
-        let (old, unfinished) = (before.rows(), before.unfinished());
+        let (old, open) = (before.rows(), before.open_rows());
         let mut rows = self.rows();
         rows.retain(|row| {
-            (row.done() || row.half_done())
-                && unfinished.iter().any(|held| held.id() == row.id())
+            row.done()
+                && open.iter().any(|held| held.id() == row.id())
                 && old.iter().all(|held| held.line != row.line)
         });
         rows
@@ -1059,35 +1106,18 @@ impl Plan {
     }
 
     /// The open rows here that `before` did not hold open and that wait for other open rows here, each with those
-    /// rows' ids; without a release or a report, which has nothing to start with before the others end. A row is
-    /// matched as [`Plan::new_to`] matches one.
+    /// rows' ids; without one marked `[no build]`, which needs no type or endpoint of another. A row is matched as
+    /// [`Plan::new_to`] matches one.
     pub fn waiting_since(&self, before: &Plan) -> Vec<(Row, BTreeSet<String>)> {
-        self.opened_behind(before, Row::waits_for)
-    }
-
-    /// The same rows, each with the other open rows here that its text says it comes after and its `after` cell leaves out.
-    pub fn said_to_wait_since(&self, before: &Plan) -> Vec<(Row, BTreeSet<String>)> {
-        self.opened_behind(before, |row, other| {
-            row.id() != other.id() && row.says_after(other) && !row.waits_for(other)
-        })
-    }
-
-    /// The open rows here that `before` did not hold open, each with the open rows here that it is `behind`; none that is
-    /// behind no row.
-    fn opened_behind(
-        &self,
-        before: &Plan,
-        behind: impl Fn(&Row, &Row) -> bool,
-    ) -> Vec<(Row, BTreeSet<String>)> {
         let (old, rows) = (before.open_rows(), self.open_rows());
         let key = Key::of(before, self);
         let held: BTreeSet<&str> = old.iter().map(|row| key.row(row)).collect();
         let opened = rows
             .iter()
-            .filter(|row| !held.contains(key.row(row)) && !row.comes_last());
+            .filter(|row| !held.contains(key.row(row)) && row.builds() != Some(false));
         opened
             .map(|row| {
-                let first = rows.iter().filter(|other| behind(row, other));
+                let first = rows.iter().filter(|other| row.waits_for(other));
                 (
                     row.clone(),
                     first
@@ -1108,7 +1138,7 @@ impl Plan {
             held.iter().map(|old| (key.row(&old.0), old)).collect();
         let changed = self.owned_lines().into_iter().filter_map(|(row, line)| {
             let old = held.get(key.row(&row));
-            if row.closed() && !old.is_some_and(|(old, _)| old.open()) {
+            if row.ended() && !old.is_some_and(|(old, _)| old.open()) {
                 return None;
             }
             let cells = old.map(|(_, old)| line.unlike(old));
@@ -1162,6 +1192,17 @@ pub struct RowChange {
     pub row: Row,
     /// Its changed cells, each with the heading of its column; none for a row the plan before did not hold.
     pub cells: Option<Vec<(String, String)>>,
+}
+
+impl RowChange {
+    /// What of it whoever builds the row has to hear; none where only its place among the others changed.
+    pub fn to_build(mut self) -> Option<RowChange> {
+        if let Some(cells) = &mut self.cells {
+            cells.retain(|(heading, _)| !ORDERS.contains(&heading.as_str()));
+        }
+        let nothing = self.cells.as_ref().is_some_and(Vec::is_empty);
+        (!nothing).then_some(self)
+    }
 }
 
 /// Its changed cells, one a line behind the row's id, or the whole row where the plan before did not hold it.

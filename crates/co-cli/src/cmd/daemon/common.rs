@@ -1,12 +1,17 @@
 //! What the daemon's duties and routes share.
 
-use std::sync::{
-    Arc,
-    Mutex,
+use std::{
+    env,
+    sync::{
+        Arc,
+        Mutex,
+    },
 };
 
+use co_callers::Bounds;
 use co_core::{
     Build,
+    Env,
     LauncherRoots,
     Refusal,
     SessionRecords,
@@ -18,7 +23,9 @@ use co_core::{
         REPOSITORY,
     },
 };
+use co_disk::RunLog;
 use co_github::{
+    Commit,
     Gh,
     KeptCarry,
 };
@@ -44,17 +51,26 @@ use co_messages::{
     word::Words,
 };
 use co_page::{
+    disk::{
+        DiskLooker,
+        DiskLooks,
+    },
     seen::Seen,
     written::Written,
 };
 use co_run::Runs;
-use co_store::roster::Callers;
+use co_store::roster::{
+    Callers,
+    StartedPrograms,
+};
 use co_usage::{
     Places,
     Tally,
 };
 use co_watch::{
+    appapprovals::ApprovalNews,
     callersindex::{
+        Compiles,
         IndexHeard,
         IndexNews,
     },
@@ -81,13 +97,15 @@ use co_watch::{
         DockerKeep,
     },
     duty::news::BellNews,
+    fencetests::ChecksNews,
     followmain::MainNews,
     headchecks::HeadChecks,
     hook::GitHubSettlements,
     hostedends::HostedNews,
-    lastmerge::RipeLooks,
     mergelooks::MergeLooks,
     offers::OfferNews,
+    onduty::OnDuty,
+    openchanges::OpenChanges,
     placeline::PlaceLine,
     program::{
         Built,
@@ -96,22 +114,35 @@ use co_watch::{
     rowruns::RowRuns,
     standings::OpenRequests,
     train::TrainNews,
+    turns::TurnServed,
     unnamed::StoreScreens,
-    versions::Versions,
     waiting::Waiting,
 };
 
 use super::{
     BUILD,
     Daemon,
+    compiler::{
+        Carried as Lints,
+        LONGEST,
+        OwnCompiler,
+    },
     copies::CopyUse,
     deciding::LedgerDecides,
     hearing::StoreHearing,
     now::Now,
     pressing::LiveLines,
+    readies::Readies,
+    removable::LockedPaths,
 };
 use crate::{
-    cmd::update::fetch::Release,
+    cmd::{
+        toolchain::OwnToolchains,
+        update::{
+            BUILDS,
+            fetch::Release,
+        },
+    },
     provenance::Provenance,
 };
 
@@ -122,6 +153,9 @@ pub struct Common<'d> {
     pub daemon: &'d Daemon,
     /// The messages.
     pub room: Arc<Room>,
+    /// The machine's disk: one for the page's look, for the press that deletes and for a run without a press, so that no
+    /// two of them go on at once.
+    pub disk: DiskLooks,
     /// The store's one fold of the members and their plans.
     pub staff: Arc<KeptStaff>,
     /// What the routes read GitHub through.
@@ -132,6 +166,8 @@ pub struct Common<'d> {
     pub clock: Arc<SystemClock>,
     /// What names the member behind a request.
     pub identify: Arc<dyn Identify>,
+    /// Whose session runs a process.
+    pub callers: Callers,
     /// What each session was delivered and may not have read.
     pub deliveries: Arc<Deliveries>,
     /// The judgements of members' stops.
@@ -150,14 +186,14 @@ pub struct Common<'d> {
     pub written: Arc<Written>,
     /// The decisions, as the page reads them.
     pub ledger: Arc<KeptLedger>,
-    /// The pinned versions.
-    pub versions: Arc<Versions<Gh>>,
     /// Who wrote to whom, as the page shows it.
     pub carried: Arc<Carried>,
     /// What GitHub last told of the open requests.
     pub standings: Arc<OpenRequests>,
-    /// The last looks that found nobody at rest.
-    pub ripe: Arc<RipeLooks>,
+    /// Tells those, and the open changes of the repositories of this computer.
+    pub open_changes: Arc<OpenChanges>,
+    /// Whose index is built next.
+    pub turns: Arc<TurnServed>,
     /// How the checks of each request stand.
     pub checks: Arc<HeadChecks<Gh>>,
     /// What GitHub last told of all that can wait on the owner.
@@ -178,6 +214,8 @@ pub struct Common<'d> {
     pub indexes: Arc<IndexNews>,
     /// What it heard, for the duty.
     pub indexes_heard: IndexHeard,
+    /// What makes those indexes, for the duty and for what is about to be pushed.
+    pub compiler: Arc<dyn Compiles>,
     /// What hears that GitHub ended the tests of a run on its Mac; none where the queue's folder can't be had.
     pub hosted: Option<Arc<HostedNews>>,
     /// What it heard, for the duty.
@@ -186,6 +224,10 @@ pub struct Common<'d> {
     pub train: Arc<TrainNews>,
     /// What it heard, for the duty.
     pub train_heard: BellNews,
+    /// What hears that the checks of a commit on `co`'s main ended.
+    pub proven: Arc<ChecksNews>,
+    /// What it heard, for the duty.
+    pub proven_heard: BellNews,
     /// What hears of a push to main of the company's repository.
     pub main: Arc<MainNews>,
     /// What it heard, for the duty.
@@ -194,6 +236,8 @@ pub struct Common<'d> {
     pub offers: OfferNews,
     /// The same for the lines that merge by themselves: each duty takes what it hears.
     pub merges: OfferNews,
+    /// What hears of a push to a pull request and of a person's review.
+    pub approvals: ApprovalNews,
     /// What keeps each request from merging by itself, as it was judged last.
     pub merge_looks: MergeLooks<LiveLines>,
     /// What hears of the requests whose reviewers are called.
@@ -228,25 +272,37 @@ impl<'d> Common<'d> {
             &daemon.home.state_dir(&daemon.id),
             &daemon.home.members_dir(&daemon.id),
         );
-        let tally = Tally::new(places, Arc::clone(daemon.store.reading()) as Arc<_>);
+        let tally = Tally::new(
+            places,
+            Arc::clone(daemon.store.reading()) as Arc<_>,
+            daemon.parts.prices.clone(),
+        );
         let underway = Arc::new(Underway::of(Arc::clone(&room)));
         let (runs, runs_heard) =
-            RunNews::of(&daemon.parts.deploys, Arc::clone(&underway));
+            RunNews::of(daemon.parts.deploys.clone(), Arc::clone(&underway));
         let (conflicts, conflicts_heard) = ConflictNews::of();
-        let (indexes, indexes_heard) = IndexNews::of();
         let (train, train_heard) = TrainNews::of(
             PROGRAM_REPOSITORY.parse()?,
-            Release::workflow(),
+            (Release::workflow(), Commit::CHECKS),
             REPOSITORY.parse()?,
         );
+        let (proven, proven_heard) =
+            ChecksNews::of(PROGRAM_REPOSITORY.parse()?, Commit::CHECKS);
         let (main, main_heard) = MainNews::of(REPOSITORY.parse()?);
         let clock = Arc::new(SystemClock);
+        let line = Arc::new(PlaceLine::open(
+            daemon.home.state_dir(&daemon.id).join(PlaceLine::FILE),
+            Arc::clone(&room),
+            clock.clone(),
+        )?);
+        let (indexes, indexes_heard) = IndexNews::of(Arc::clone(&room), line.bell());
         let hearing = StoreHearing::of(&daemon.home, Arc::clone(&staff), clock.clone())
             .keeping(daemon.saved_reads());
         let github = daemon.github();
         let callers = Callers {
             records: SessionRecords(daemon.home.claude_sessions()),
             launchers: LauncherRoots::of(&daemon.home, Arc::new(System::default())),
+            started: Some(StartedPrograms::of(&daemon.home.state_dir(&daemon.id))),
         };
         let deliveries = Deliveries::open(
             daemon.home.state_dir(&daemon.id).join(Deliveries::FILE),
@@ -265,12 +321,6 @@ impl<'d> Common<'d> {
             daemon.settings.clone(),
             clock.clone(),
         );
-        let versions = Versions::of(
-            Build::at(daemon.main.join(BUILD)),
-            github.clone(),
-            screens.clone(),
-            clock.clone(),
-        );
         let carried = Carried {
             room: Arc::clone(&room),
             staff: staff.clone(),
@@ -279,9 +329,14 @@ impl<'d> Common<'d> {
             clock: clock.clone(),
             judged: Mutex::default(),
         };
-        let board = CallBoard::default();
+        let board = CallBoard::of(daemon.parts.waits.clone());
         let standings = Arc::new(OpenRequests::of(Arc::clone(&room)));
-        let checks = Arc::new(HeadChecks::of(github.clone(), Arc::clone(&room)));
+        let open_changes = Arc::new(OpenChanges {
+            requests: Arc::clone(&standings),
+            staff: Arc::clone(&staff),
+            here: daemon.here(),
+        });
+        let checks = daemon.keep_checks(&room);
         let queue = Runs::home(&daemon.home)
             .inspect_err(|error| {
                 tracing::error!(%error, "co daemon: no run tells of the time of its row, or keeps the place of its draft");
@@ -290,7 +345,10 @@ impl<'d> Common<'d> {
         let calls = CallNews::of(Arc::clone(&room));
         let drafts = DraftBox::open(
             daemon.home.state_dir(&daemon.id).join(DraftBox::FILE),
-            Arc::clone(&staff),
+            OnDuty {
+                staff: Arc::clone(&staff),
+                settings: daemon.settings.clone(),
+            },
             board.clone(),
             calls.clone(),
             Arc::new(daemon.settings.clone()),
@@ -303,14 +361,11 @@ impl<'d> Common<'d> {
             checks: Arc::clone(&checks),
             board: board.clone(),
             standings: Arc::clone(&standings),
-            line: Arc::new(PlaceLine::open(
-                daemon.home.state_dir(&daemon.id).join(PlaceLine::FILE),
-                Arc::clone(&room),
-                clock.clone(),
-            )?),
+            line,
             secrets: Arc::new(daemon.settings.clone()),
             clock: clock.clone(),
             runs: queue.clone(),
+            marks: Arc::new(Readies::of(daemon, &github, &standings)),
         };
         let (hosted, hosted_heard) = queue.clone().map(HostedNews::of).unzip();
         let built = Provenance::here().commit().map(
@@ -323,6 +378,22 @@ impl<'d> Common<'d> {
                 )))
             },
         );
+        let desk = docker.map(DockerKeep::desk);
+        let disk = DiskLooks::of(DiskLooker {
+            build: daemon.build.clone(),
+            home: daemon.home.path().to_owned(),
+            runner: Arc::new(System::default()),
+            clock: clock.clone(),
+            room: Arc::clone(&room),
+            store: Arc::clone(daemon.store.reading()),
+            log: daemon.home.state_dir(&daemon.id).join(RunLog::FILE),
+            screens: screens.clone(),
+            docker: desk.clone().map(|desk| Arc::new(desk) as _),
+            closes: Arc::new(LockedPaths {
+                build: daemon.build.clone(),
+                home: daemon.home.path().to_owned(),
+            }),
+        });
         Ok(Common {
             waiting: Arc::new(Waiting::of(
                 &BOARD_ACCOUNTS,
@@ -330,17 +401,23 @@ impl<'d> Common<'d> {
                 Arc::clone(&standings),
             )),
             program: built.transpose()?,
-            versions: Arc::new(versions),
             carried: Arc::new(carried),
+            turns: Arc::new(TurnServed {
+                state: daemon.linter.state.clone(),
+                reviewed: Arc::clone(&open_changes) as _,
+                here: daemon.here(),
+                writes: Mutex::default(),
+            }),
+            open_changes,
             standings,
-            ripe: Arc::default(),
             checks,
             words: Arc::new(words),
             seen: Arc::new(seen),
             written: Arc::default(),
             ledger: Arc::new(KeptLedger::of(Arc::clone(daemon.store.reading()))),
             tally: Arc::new(tally),
-            identify: Arc::new(Walk::of(callers, staff.clone())),
+            identify: Arc::new(Walk::of(callers.clone(), staff.clone())),
+            callers,
             deliveries: Arc::new(deliveries),
             runs: Arc::new(runs),
             runs_heard,
@@ -349,21 +426,39 @@ impl<'d> Common<'d> {
             conflicts_heard,
             indexes: Arc::new(indexes),
             indexes_heard,
+            compiler: Arc::new(OwnCompiler {
+                folder: daemon.home.state_dir(&daemon.id).join("compiled"),
+                program: env::current_exe()
+                    .map_err(|error| Refusal::new(format!("this program: {error}")))?,
+                clippy: Lints::OURS,
+                toolchains: OwnToolchains::of(&daemon.home.work().join(BUILDS)),
+                home: daemon.home.clone(),
+                build: daemon.build.clone(),
+                hooks: daemon.parts.hooks(),
+                here: daemon.here(),
+                env: Env::current(),
+                laying: Mutex::default(),
+                longest: LONGEST,
+                most: Bounds::default().folder,
+            }),
             hosted: hosted.map(Arc::new),
             hosted_heard,
             train: Arc::new(train),
             train_heard,
+            proven: Arc::new(proven),
+            proven_heard,
             main: Arc::new(main),
             main_heard,
             offers: OfferNews::of(Arc::clone(&room)),
             merges: OfferNews::of(Arc::clone(&room)),
-            merge_looks: daemon.merge_looks(&room, &staff),
+            approvals: ApprovalNews::of(Arc::clone(&room)),
+            merge_looks: daemon.merge_looks(&room, &staff)?,
             calls,
             board,
             drafts: Arc::new(drafts),
             crowd: Arc::new(crowd),
             row_runs: Arc::new(RowRuns::of(queue)),
-            docker: docker.map(DockerKeep::desk),
+            docker: desk,
             docker_heard: docker.map(DockerKeep::heard),
             room,
             staff,
@@ -373,6 +468,7 @@ impl<'d> Common<'d> {
             hearing: Arc::new(hearing),
             screens,
             begun: Arc::default(),
+            disk,
             daemon,
         })
     }

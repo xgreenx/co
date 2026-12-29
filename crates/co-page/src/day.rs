@@ -13,14 +13,12 @@ use co_core::{
     Assigned,
     At,
     Body,
-    ChangeName,
     Created,
     Decision,
     Event,
     MemberName,
     Moved,
     Orbit,
-    PrLinked,
     PrSettled,
     PrState,
     PullRequestRef,
@@ -43,7 +41,6 @@ use co_shown::{
     Screens,
 };
 use co_store::task::Task;
-use indexmap::IndexMap;
 use serde::{
     Deserialize,
     Serialize,
@@ -192,7 +189,10 @@ impl Serves for Days {
                 .collect();
             let mut events: Vec<(&Logged, &Event)> = tasks
                 .iter()
-                .flat_map(|logged| logged.events.iter().map(move |event| (logged, event)))
+                .flat_map(|logged| {
+                    let events = logged.task.events.iter();
+                    events.map(move |event| (logged, &**event))
+                })
                 .filter(|(_, event)| ask.since.is_none_or(|since| event.at >= since))
                 .collect();
             events.sort_by_key(|(_, event)| event.at);
@@ -201,11 +201,11 @@ impl Serves for Days {
                 events.iter().map(|event| &event.task).collect();
             let titles = tasks
                 .iter()
-                .filter(|logged| told.contains(&logged.task))
+                .filter(|logged| told.contains(&logged.id))
                 .filter_map(|logged| {
                     Some((
-                        logged.task.clone(),
-                        reader.line(logged.title, &logged.repos)?,
+                        logged.id.clone(),
+                        reader.line(&logged.task.title, &logged.repos)?,
                     ))
                 })
                 .collect();
@@ -221,22 +221,17 @@ impl Serves for Days {
 
 /// A task's log, with what every event of it is judged by.
 struct Logged<'t> {
-    task: TaskId,
-    title: &'t str,
+    id: TaskId,
     repos: Vec<Repo>,
-    /// The pull requests it links.
-    links: &'t IndexMap<ChangeName, String>,
-    events: &'t [Event],
+    task: &'t Task,
 }
 
 impl<'t> Logged<'t> {
     fn of(task: &'t Task) -> Option<Logged<'t>> {
         Some(Logged {
-            task: task.id.parse().ok()?,
-            title: &task.title,
+            id: task.id.parse().ok()?,
             repos: task.repos(),
-            links: &task.prs,
-            events: &task.events,
+            task,
         })
     }
 }
@@ -259,16 +254,16 @@ impl Reader {
     /// `event` of `logged`; none for a kind the page draws nowhere, and for an event with any field, a verdict's note
     /// too, or a member's name in it that names what the page never shows.
     fn happened(&self, logged: &Logged, event: &Event) -> Option<Happened> {
-        let Logged {
-            task, repos, links, ..
-        } = logged;
+        let Logged { id, repos, task } = logged;
         // The task that links a request tells of its end; one whose rows went into it does not tell it again.
         if let Body::PrSettled(settled) = &event.body
-            && !links.contains_key(&settled.url)
+            && !task
+                .prs
+                .contains_key(settled.url.of(&**task).first().as_ref())
         {
             return None;
         }
-        let (did, texts) = self.did(&event.body, repos)?;
+        let (did, texts) = self.did(&event.body, logged)?;
         let by = self.member(&event.session);
         let to = match &did {
             Did::Assigned { to } => to.as_ref(),
@@ -276,7 +271,7 @@ impl Reader {
         };
         let members = by.iter().chain(to).map(MemberName::as_str);
         if self.screen.names(
-            [task.as_str()]
+            [id.as_str()]
                 .into_iter()
                 .chain(texts.iter().map(|text| &**text))
                 .chain(members),
@@ -286,19 +281,20 @@ impl Reader {
         }
         Some(Happened {
             at: event.at,
-            task: task.clone(),
+            task: id.clone(),
             by,
             did,
         })
     }
 
-    /// What `body`, of a task in `repos`, says was done, with every text it holds. Each kind names all its fields, so a
+    /// What `body`, of the task of `logged`, says was done, with every text it holds. Each kind names all its fields, so a
     /// new one does not build before somebody says whether it holds a text.
     fn did<'e>(
         &self,
         body: &'e Body,
-        repos: &[Repo],
+        logged: &Logged,
     ) -> Option<(Did, Vec<Cow<'e, str>>)> {
+        let Logged { task, repos, .. } = logged;
         Some(match body {
             Body::Created(created) => {
                 let Created {
@@ -327,22 +323,17 @@ impl Reader {
                         .collect(),
                 )
             }
-            Body::PrLinked(linked) => {
-                let PrLinked { url, author: _ } = &**linked;
-                (
-                    Did::Linked {
-                        pr: url.pull_request()?.clone(),
-                    },
-                    vec![Cow::Owned(url.to_string())],
-                )
+            body @ (Body::PrLinked(_) | Body::ChangeShown(_)) => {
+                let pr = task.links(body)?;
+                let text = Cow::Owned(pr.to_string());
+                (Did::Linked { pr: pr.clone() }, vec![text])
             }
             Body::PrSettled(settled) => {
                 let PrSettled { url, state } = &**settled;
-                let (pr, state) = (url.pull_request()?.clone(), *state);
-                (
-                    Did::Settled { pr, state },
-                    vec![Cow::Owned(url.to_string())],
-                )
+                let (pr, state) = (url.of(&**task).link()?, *state);
+                let text = Cow::Owned(pr.to_string());
+                let pr = pr.clone();
+                (Did::Settled { pr, state }, vec![text])
             }
             Body::Verdict(verdict) => {
                 let Verdict {
@@ -364,17 +355,24 @@ impl Reader {
                     unled: _,
                     beside: _,
                     lifts: _,
+                    judged: _,
+                    answered: _,
                     taken: _,
                 } = &**verdict;
+                let pr = subject.of(&**task).link();
                 let did = Did::Judged {
-                    pr: subject.pull_request().cloned(),
+                    pr: pr.cloned(),
                     decision: *decision,
                 };
                 let found = findings
                     .iter()
                     .flat_map(|tags| [&tags.place, &tags.rule, &tags.text]);
                 let texts = [note].into_iter().chain(checks).chain(found).chain(back);
-                let subject = Cow::Owned(subject.to_string());
+                let subject = pr.map_or_else(
+                    || subject.of(&**task).first().to_string(),
+                    ToString::to_string,
+                );
+                let subject = Cow::Owned(subject);
                 (
                     did,
                     texts.map(|text| text.into()).chain([subject]).collect(),
@@ -387,6 +385,7 @@ impl Reader {
                     name: _,
                     row,
                     repos: named,
+                    word: _,
                     said: _,
                 } = &**taken;
                 let texts = [row].into_iter().chain(named).map(Cow::from).collect();
@@ -437,8 +436,10 @@ impl Reader {
             | Body::LookGiven(_)
             | Body::LookWaits(_)
             | Body::LookEnded(_)
+            | Body::Leftover(_)
             | Body::ShapeAsked(_)
             | Body::ShapeSettled(_)
+            | Body::PointAnswered(_)
             | Body::Titled(_)
             | Body::MergesWithoutOwner(_)
             | Body::Released(_)
@@ -454,19 +455,22 @@ impl Reader {
             | Body::PrRow(_)
             | Body::PrRowLeft(_)
             | Body::PrJoined(_)
+            | Body::PrWentInto(_)
+            | Body::PrHolds(_)
             | Body::PrMends(_)
+            | Body::PrDecided(_)
             | Body::PushLetGo(_)
             | Body::PushCounts(_)
             | Body::PrLook(_)
             | Body::PrHelped(_)
             | Body::ChangeOpened(_)
-            | Body::ChangeShown(_)
             | Body::RowsDesigned(_)
             | Body::Published(_)
             | Body::RunOver(_)
             | Body::PrHeld(_)
             | Body::PrTagged(_)
             | Body::PrUntagged(_)
+            | Body::LintsPassed(_)
             | Body::Message(_)
             | Body::Pinned(_)
             | Body::Standing(_)

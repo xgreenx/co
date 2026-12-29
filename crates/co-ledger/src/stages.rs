@@ -7,9 +7,10 @@ use std::{
 
 use co_core::{
     At,
-    NamesChange,
-    PrHelped,
+    ChangeName,
+    HelpGiven,
     PullRequestRef,
+    Stored,
     TaskId,
     TimePart,
     daemon::Route,
@@ -90,11 +91,9 @@ pub struct ShownAt<'s> {
 }
 
 impl<'s> Shown<'s> {
-    /// Its stage alone: `in review`, `as last known: in review` or `live, last look by rel-1`.
+    /// Its stage alone: `in review`, or `as last known: in review`.
     pub fn stage(&self) -> String {
-        let looker = self.standing.looker.as_ref();
-        let by = looker.map_or(String::new(), |name| format!(" by {name}"));
-        format!("{}{}{by}", self.mark(), self.standing.stage)
+        format!("{}{}", self.mark(), self.standing.stage)
     }
 
     /// How it reads at `now`.
@@ -160,9 +159,6 @@ pub struct Standing {
     pub time: Option<TimeUsed>,
     /// What comes next, and who does it.
     pub next: String,
-    /// The session name of who has its last look; none in the answer of an older daemon.
-    #[serde(default)]
-    pub looker: Option<String>,
     /// What the owner reads of it; none in the answer of an older daemon.
     #[serde(default)]
     pub for_owner: Option<OwnerWords>,
@@ -178,7 +174,7 @@ pub struct Standing {
     pub drafts: Vec<PullRequestRef>,
     /// What members did for its requests beside a review, in the order told.
     #[serde(default)]
-    pub helps: Vec<PrHelped>,
+    pub helps: Vec<HelpGiven>,
     /// When something of it last changed in the tasks' logs.
     pub moved: Option<At>,
 }
@@ -209,7 +205,7 @@ impl Standing {
         steps: Option<&Steps>,
         time: Option<TimeUsed>,
     ) -> Standing {
-        let writes = stood.next.writes(requests, steps);
+        let writes = stood.writes(requests, steps);
         let mut requests: Vec<&RowRequest> = requests.iter().collect();
         requests.sort_by_key(|one| matches!(one.stands, Requested::Merged(_)));
         let drafts = requests.iter().filter(|one| {
@@ -224,7 +220,6 @@ impl Standing {
             steps: steps.map(StepsDone::from),
             time,
             next: stood.next.to_string(),
-            looker: None,
             for_owner: Some(stood.next.for_owner()),
             late: None,
             merged: stood.merged,
@@ -238,25 +233,25 @@ impl Standing {
     /// This, with what the logs of `tasks` tell of the helps for its requests.
     #[must_use]
     pub fn with_helps<'t>(mut self, tasks: impl Iterator<Item = &'t Task>) -> Standing {
-        let helps = tasks.flat_map(|task| &task.helps);
-        let own =
-            helps.filter(|help| self.requests.iter().any(|pr| pr.is(&help.body.url)));
-        self.helps = own.map(|help| help.body.clone()).collect();
+        let own = tasks.flat_map(|task| {
+            let requests = &self.requests;
+            let is_own = |url: &Stored<ChangeName>| {
+                let first = url.of(task).first();
+                requests.iter().any(|pr| task.is_one(pr, first.as_ref()))
+            };
+            task.helps.iter().filter(move |help| is_own(&help.body.url))
+        });
+        self.helps = own.map(|help| help.body.help.clone()).collect();
         self
     }
 
-    /// This, with what the last look at `row` of `task` came to so far.
+    /// This, with what was found of `row` of `task` once it was merged.
     #[must_use]
     pub fn with_look(mut self, task: &Task, row: &str) -> Standing {
         let Some(tells) = task.look_tells(row) else {
             return self;
         };
-        let look = task.open_look(row);
-        self.next = match look {
-            Some(_) => tells,
-            None => format!("{tells}; {}", self.next),
-        };
-        self.looker = look.and_then(|look| Some(look.holder.as_ref()?.name.clone()));
+        self.next = format!("{tells}; {}", self.next);
         self
     }
 }
@@ -313,7 +308,7 @@ impl Stages {
 }
 
 impl fmt::Display for Counted {
-    /// The furthest first: `2 live, last look; 1 in review`.
+    /// The furthest first: `2 live; 1 in review`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let counted: Vec<String> = self
             .0

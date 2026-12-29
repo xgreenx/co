@@ -13,12 +13,16 @@ use co_core::{
     Blocker,
     Body,
     Build,
+    ChangeId,
+    ChangeOpened,
+    ChangeShown,
     Clock,
     Config,
     Created,
     Decision,
     PrLinked,
     PullRequestRef,
+    Repo,
     Resolved,
     RouteName,
     Routed,
@@ -46,6 +50,7 @@ use indexmap::IndexMap;
 use jiff::Timestamp;
 
 use crate::{
+    Prepared,
     Suite,
     clock::Hands,
 };
@@ -110,10 +115,57 @@ pub struct TaskFolder {
     clock: Hands,
 }
 
+/// A store in which a test opens tasks.
+pub trait OpensTasks {
+    /// A new task `title` on the company's repo, opened by `session` under the company's routing and build; refused as the
+    /// store refuses it.
+    fn open_task(
+        &self,
+        title: &str,
+        session: &Session,
+        company: (&Routing, &Build),
+    ) -> Result<Task, LoadError>;
+}
+
+impl OpensTasks for Store {
+    fn open_task(
+        &self,
+        title: &str,
+        session: &Session,
+        (routing, build): (&Routing, &Build),
+    ) -> Result<Task, LoadError> {
+        let mut writer = Writer {
+            session,
+            routing,
+            carry: &mut NoCarry,
+        };
+        self.write(|write| {
+            let created = Created {
+                title: title.to_owned(),
+                repos: vec![REPO.into()],
+                differs: None,
+            };
+            write.create(created, "", writer.again(), build)
+        })
+    }
+}
+
 impl TaskFolder {
     /// A new empty folder under a temporary suite, its clock at [`AT`].
     pub fn open() -> TaskFolder {
+        TaskFolder::of(Suite::open().expect("a temporary folder"))
+    }
+
+    /// A copy of the folder of tasks `part` in `prepared`, its clock at [`AT`].
+    pub fn copied(prepared: &Prepared, part: &str) -> TaskFolder {
         let suite = Suite::open().expect("a temporary folder");
+        prepared
+            .copy_part(part, &suite.root().join("tasks"))
+            .expect("the prepared tasks");
+        TaskFolder::of(suite)
+    }
+
+    fn of(suite: Suite) -> TaskFolder {
         let clock = Hands::at(Stopped.now());
         let store = Store::folder(suite.root().join("tasks")).with_clock(clock.clone());
         let build = Build::compiled();
@@ -139,24 +191,8 @@ impl TaskFolder {
 
     /// A new task `title` on the company's repo, opened by `session`.
     pub fn create(&self, title: &str, session: &Session) -> Task {
-        let mut writer = Writer {
-            session,
-            routing: &self.routing,
-            carry: &mut NoCarry,
-        };
         self.store
-            .write(|write| {
-                write.create(
-                    Created {
-                        title: title.to_owned(),
-                        repos: vec![REPO.into()],
-                        differs: None,
-                    },
-                    "",
-                    writer.again(),
-                    &self.build,
-                )
-            })
+            .open_task(title, session, (&self.routing, &self.build))
             .expect("a new task")
     }
 
@@ -186,6 +222,14 @@ impl TaskFolder {
         };
         self.store
             .append(task_id, |_| Ok::<_, LoadError>(body.clone()), writer, text)
+    }
+
+    /// [`URL`] shows the change `C-0001` of `task_id`, which `member` opened.
+    pub fn numbers(&self, task_id: &str, member: &str) {
+        for body in numbered(URL) {
+            self.append(task_id, &session(member), body, None)
+                .expect("a change with its request");
+        }
     }
 
     /// The store the folder is.
@@ -239,7 +283,7 @@ impl TaskFolder {
             note: String::new(),
         };
         let route = Verdict {
-            subject: Subject::Route,
+            subject: Subject::Route.into(),
             sha: None,
             ..verdict_of("security-auditor", Decision::Approve)
         };
@@ -277,6 +321,12 @@ impl TaskFolder {
 /// The pull request at `url`.
 pub fn pull(url: &str) -> PullRequestRef {
     url.parse().expect("a pull request")
+}
+
+/// The repositories of `names`, as a task holds them.
+pub fn repositories(names: &[&str]) -> Vec<Repo> {
+    let names = names.iter().map(|name| name.parse());
+    names.collect::<Result<_, _>>().expect("repositories")
 }
 
 /// The subject `text` names.
@@ -327,6 +377,19 @@ pub fn linked(url: &str) -> Body {
     .into()
 }
 
+/// The change `C-0001`, opened, then shown by the pull request at `url`.
+pub fn numbered(url: &str) -> [Body; 2] {
+    let (change, url) = (ChangeId::after(0), pull(url));
+    let opened = ChangeOpened {
+        change,
+        repo: url.repo.clone(),
+        branch: "brakes".into(),
+        base: commit_id(BASE_TIP),
+        head: commit_id(HEAD),
+    };
+    [opened.into(), ChangeShown { change, url }.into()]
+}
+
 /// The team lead's blocker `id` to the manager.
 pub fn blocker(id: &str, what: &str) -> Blocker {
     Blocker {
@@ -351,7 +414,7 @@ pub fn resolved(id: &str) -> Resolved {
 /// `role`'s `decision` on [`URL`] at [`HEAD`], read on [`BASE_TIP`].
 pub fn verdict_of(role: &str, decision: Decision) -> Verdict {
     Verdict {
-        subject: subject(URL),
+        subject: subject(URL).into(),
         sha: Some(commit_id(HEAD)),
         role: role.into(),
         decision,
@@ -368,6 +431,8 @@ pub fn verdict_of(role: &str, decision: Decision) -> Verdict {
         unled: false,
         beside: None,
         lifts: BTreeMap::new(),
+        judged: Vec::new(),
+        answered: Vec::new(),
         back: Vec::new(),
         taken: None,
     }

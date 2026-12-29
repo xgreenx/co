@@ -10,7 +10,9 @@
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"pr-row","session":"local_s","url":"https://github.com/o/r/pull/1","row":"A1","beside":["A2"]}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"pr-row-left","session":"local_s","url":"https://github.com/o/r/pull/1","row":"A1"}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"pr-joined","session":"local_s","url":"https://github.com/o/r/pull/3","rows":["A1","A2"]}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"pr-holds","session":"local_s","url":"https://github.com/o/r/pull/2","design":true}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"pr-mends","session":"local_s","url":"https://github.com/o/r/pull/2","mends":"https://github.com/o/r/pull/1"}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"pr-went-into","session":"local_s","url":"https://github.com/o/r/pull/2","into":"https://github.com/o/r/pull/1"}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"pr-look","session":"local_s","url":"https://github.com/o/r/pull/1","row":"Lights","how":"co costs","shows":"the readers have a line"}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"pr-helped","session":"local_s","url":"https://github.com/o/r/pull/1","name":"dry-peer","what":"merged main in","minutes":10}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"outside","session":"local_s","url":"https://github.com/o/r/pull/1","author":"someone"}
@@ -21,6 +23,7 @@
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"held","session":"local_s","url":"https://github.com/o/r/pull/1","until":"https://github.com/o/r/pull/2"}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"tagged","session":"local_s","url":"https://github.com/o/r/pull/1","importance":"security","groups":[["security-auditor"],["architect","team-lead"]]}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"untagged","session":"local_s","url":"https://github.com/o/r/pull/1","importance":"security"}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"lints-passed","session":"local_s","url":"https://github.com/o/r/pull/1","files":{"src/a.rs":["free-function"]},"because":"its crate can not be fetched"}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"message","session":"local_s","subject":"https://github.com/o/r/pull/1","sha":"abc0000000000000000000000000000000000000","role":"developer","required":[["developer"]],"name":"dev-1"}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"verdict","session":"local_s","subject":"https://github.com/o/r/pull/1","sha":"abc0000000000000000000000000000000000000","role":"developer","decision":"approve","checks":["build","covers:P-1"],"note":"note","required":[["developer"]],"name":"dev-1","base_sha":"def0000000000000000000000000000000000000"}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"verdict","session":"local_s","subject":"route","sha":null,"role":"architect","decision":"changes","checks":[],"note":"","required":[],"name":""}
@@ -66,7 +69,7 @@
 {"v":1,"at":"2026-12-26T15:00:00+00:00","kind":"look-taken","session":"local_s","row":"A","name":"dev-2"}
 {"v":1,"at":"2026-12-26T15:00:00+00:00","kind":"look-given","session":"local_s","row":"A","member":"local_dev","name":"dev-2"}
 {"v":1,"at":"2026-12-26T15:00:00+00:00","kind":"look-waits","session":"local_s","row":"A","on":"the next refused push"}
-{"v":1,"at":"2026-12-26T15:00:00+00:00","kind":"look-ended","session":"local_s","row":"A","found":{"works":"the page shows both rows"}}
+{"v":1,"at":"2026-12-26T15:00:00+00:00","kind":"look-ended","session":"local_s","row":"A","found":{"works":"the page shows both rows"},"shown":[{"says":"The page opens.","saw":"it opened"}],"unsaid":["It prints."]}
 {"v":1,"at":"2026-12-26T15:00:00+00:00","kind":"look-ended","session":"local_s","row":"A","found":{"fails":"the second row is missing"}}
 {"v":1,"at":"2026-12-26T15:00:00+00:00","kind":"look-later","session":"local_s","row":"A","requests":["https://github.com/acme/site/pull/7"],"comes":"the page"}
 {"v":1,"at":"2026-12-26T17:00:00+00:00","kind":"shape-asked","session":"local_s","row":"A","answer":"Another main object: none","seconds":90}
@@ -78,3 +81,7 @@
 {"v":1,"at":"2026-12-26T21:00:00+00:00","kind":"settled","session":"local_s","url":"C-0001","state":"merged"}
 {"v":1,"at":"2026-12-26T21:00:00+00:00","kind":"look-opened","session":"local_s","row":"A","requests":["C-0001","https://github.com/acme/site/pull/7"]}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"left","session":"local_s","name":"dev-1","row":"A","waits":["Q-0012"],"branch":{"repo":"o/r","branch":"reader"},"done":"the reader, on branch reader","left":"the writer","tried":"one file a day","known":"the store locks","changes":"yes: one file; no: a file a task","handed_on":{"https://github.com/acme/site/pull/7":"dev-2"}}
+{"v":1,"at":"2026-12-27T21:00:00+00:00","kind":"point-answered","session":"local_s","row":"A","point":"P-0001.1","answer":"asked"}
+{"v":1,"at":"2026-12-27T21:00:00+00:00","kind":"point-answered","session":"local_s","row":"A","point":"P-0001.2","answer":{"changed":{"proposed":"a count","why":"a list is long"}},"asked":"Q-0012"}
+{"v":1,"at":"2026-12-27T21:00:00+00:00","kind":"point-answered","session":"local_s","row":"A","point":"P-0001.3","answer":{"in":{"row":"B","why":"the page is there"}}}
+{"v":1,"at":"2026-12-28T21:00:00+00:00","kind":"leftover","session":"local_s","url":"https://github.com/o/r/pull/1","row":"Small1","findings":[{"by":"local_s","at":"2026-12-28T20:00:00+00:00","finding":1},{"by":"local_s","at":"2026-12-28T20:00:00+00:00","finding":2}]}

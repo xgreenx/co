@@ -58,12 +58,16 @@ use crate::{
         RETRY,
         Tell,
     },
-    tried::Tried,
+    tried::{
+        Tried,
+        TryKey,
+    },
 };
 use daemon_cost::{
     Judged,
     Looked,
 };
+use docker_disk::Passed;
 
 pub use daemon_cost::{
     Costs,
@@ -101,7 +105,7 @@ const LONGEST: usize = 4_000;
 const KEPT: [&str; 5] = ["HOME", "PATH", "LANG", "LC_ALL", "LC_CTYPE"];
 
 /// A row of `checks.toml`.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(try_from = "Written")]
 pub struct Check {
     /// What its last run is recorded under, and its log lines name.
@@ -115,7 +119,7 @@ pub struct Check {
 }
 
 /// What a check does.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Work {
     /// Runs a program of the company's, and says what it prints.
     Run {
@@ -465,12 +469,18 @@ impl<R: CommandRunner> Checks<R> {
             }
             Work::DockerDisk(disk) => {
                 let was_over = matches!(last, Some(Ran::Over { .. }));
-                let (text, over) = match Docker::of_account(&self.runner).kept()? {
-                    Some(kept) => {
-                        let passed = disk.passed(&kept).map(|passed| passed.to_string());
-                        let over = passed.is_some();
-                        (passed.filter(|_| !was_over).unwrap_or_default(), over)
+                let docker = Docker::of_account(&self.runner);
+                let (text, over) = match docker.space()? {
+                    Some(space) if !was_over && disk.is_passed(space) => {
+                        let kept = docker.kept()?;
+                        let passed = Passed {
+                            bar: *disk,
+                            space,
+                            kept,
+                        };
+                        (passed.to_string(), true)
                     }
+                    Some(space) => (String::new(), disk.is_passed(space)),
                     // Docker is off: what was told stays told.
                     None => (String::new(), was_over),
                 };
@@ -607,6 +617,7 @@ impl<R: CommandRunner + Send + 'static> Duty for Checks<R> {
                 Err(error) => Err(error),
             };
             tried.push(Tried {
+                key: TryKey::of("check", &check.name),
                 what: format!("the check `{}`", check.name),
                 to: check.to.clone(),
                 failed: ran.as_ref().err().map(ToString::to_string),

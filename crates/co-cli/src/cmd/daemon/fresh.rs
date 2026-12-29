@@ -1,11 +1,9 @@
 //! Whether a member begins a new conversation now, as the daemon answers it.
 
-use std::{
-    path::PathBuf,
-    sync::Arc,
-};
+use std::sync::Arc;
 
 use co_core::{
+    Home,
     Refusal,
     daemon::{
         Caller,
@@ -18,10 +16,20 @@ use co_messages::{
     answer::Identify,
     messages::room::Room,
 };
-use co_review::fresh::{
-    Due,
-    FreshAsk,
-    FreshRoute,
+use co_review::{
+    fresh::{
+        Due,
+        FreshAsk,
+        FreshRoute,
+    },
+    fresh_reviews::{
+        FreshReviews,
+        LastCall,
+    },
+};
+use co_session::{
+    session::SessionId,
+    transcript::Transcript,
 };
 use co_store::{
     roster::{
@@ -30,6 +38,7 @@ use co_store::{
     },
     store::Store,
 };
+use co_watch::pace::Budget;
 use serde_json::value::RawValue;
 
 use super::pressing::LiveLooks;
@@ -44,11 +53,31 @@ pub struct Freshness {
     pub store: Arc<Store>,
     /// Which member asks.
     pub identify: Arc<dyn Identify>,
-    /// The folder that holds the members' folders.
-    pub work: PathBuf,
+    /// The home with the members' folders, the transcripts and the accounts' file.
+    pub home: Home,
 }
 
 impl Freshness {
+    /// The last call of the model in `conversation`; none before the first, or where its transcript does not read.
+    fn last_call(&self, conversation: &str, budget: &Budget) -> Option<LastCall> {
+        let id: SessionId = conversation.parse().ok()?;
+        let found = Transcript::of_session(&self.home.claude_projects(), &id)
+            .and_then(|found| found.map_or(Ok(None), |found| found.last_call()));
+        let call = found
+            .inspect_err(|error| tracing::warn!(%error, conversation, "co daemon: the last call of a conversation was not read"))
+            .ok()
+            .flatten()?;
+        let at = call.at?;
+        let limited = budget.limited_since(&self.home, at);
+        Some(LastCall {
+            tokens: call.tokens,
+            at,
+            limited: limited
+                .inspect_err(|error| tracing::warn!(%error, "co daemon: whether an account reached its limit was not read"))
+                .unwrap_or_default(),
+        })
+    }
+
     /// What leaves the conversation of the member that `caller` asks for to nobody. The first ask of a
     /// program that clears writes down which conversation the session runs: what the member ends from then on counts.
     fn due(&self, caller: &Caller, asked: FreshAsk) -> Result<Option<Due>, Refusal> {
@@ -92,7 +121,26 @@ impl Freshness {
             }
             return Ok(None);
         }
-        let Some(due) = company.due_fresh(&roster, &self.work)?.remove(session) else {
+        let work = self.home.work();
+        let ended = company
+            .due_fresh(&roster, &work, Some(session))?
+            .remove(session);
+        let due = match ended {
+            Some(due) => Some(due),
+            None => {
+                let rule = FreshReviews::of(company.build)?.and_then(|rule| rule.rest);
+                let rests = || self.room.read(|mailroom| mailroom.at_rest(session));
+                let budget = Budget::of(company.build)?;
+                let cold = rule.filter(|_| rests()).and_then(|rule| {
+                    let last = self.last_call(&conversation, &budget)?;
+                    rule.cold(last, self.store.reading().now())
+                });
+                cold.map(|cold| company.due_at_rest(&roster, &work, session, cold))
+                    .transpose()?
+                    .flatten()
+            }
+        };
+        let Some(due) = due else {
             return Ok(None);
         };
         let left_open = self.room.read(|mailroom| mailroom.left_open(session));

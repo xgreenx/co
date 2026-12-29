@@ -6,6 +6,10 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
+    ffi::{
+        OsStr,
+        OsString,
+    },
     fmt,
     fs::{
         self,
@@ -26,11 +30,13 @@ use co_core::{
     Build,
     Command,
     CommandRunner as _,
+    Env,
     IfThere as _,
     RunError,
     System,
     company::LAUNCHD_PREFIX,
 };
+use co_sys::Process;
 
 use super::{
     Found,
@@ -61,6 +67,10 @@ use crate::cmd::settings::{
     Read,
     Setting,
 };
+
+/// The files that no [`Setting`] names and the daemon reads at each use, in the checkout.
+const AT_EACH_USE: [&str; 3] =
+    ["build/compiles.toml", "build/expected.toml", "docs/org.md"];
 
 /// What an update writes in `bin`: a binary, its settings, its acts, the link to its page, or the staging copy a killed
 /// update leaves.
@@ -163,10 +173,13 @@ impl Job {
     fn read(self, path: &Path) -> Read {
         let its =
             |setting: &Setting| path.ends_with(Path::new("build").join(setting.file()));
-        let setting = Setting::ALL
-            .into_iter()
-            .find(its)
-            .filter(|_| self == Job::Daemon);
+        if self != Job::Daemon {
+            return Read::AtTheStart;
+        }
+        if AT_EACH_USE.iter().any(|file| path.ends_with(file)) {
+            return Read::AtEachUse;
+        }
+        let setting = Setting::ALL.into_iter().find(its);
         setting.map_or(Read::AtTheStart, Setting::when_read)
     }
 
@@ -217,6 +230,13 @@ impl Job {
     /// The job in this user's GUI domain, as `launchctl` names it.
     fn target(self) -> String {
         format!("{}/{}", Job::domain(), self.label())
+    }
+
+    /// Whether launchd has it loaded; never on a machine without launchd.
+    pub(crate) fn loaded(self, env: &Env) -> bool {
+        let argv = ["launchctl".to_owned(), "print".to_owned(), self.target()];
+        let printed = System::default().run(&Command::new(argv, START).env(env.clone()));
+        printed.is_ok_and(|printed| printed.succeeded())
     }
 }
 
@@ -430,8 +450,19 @@ impl Update<'_> {
         Ok(true)
     }
 
+    /// The names of the programs in `bin` that run now.
+    fn running(bin: &Path) -> io::Result<BTreeSet<OsString>> {
+        let bin = bin.canonicalize()?;
+        let files = Process::of_user()?.into_iter().filter_map(Process::file);
+        Ok(files
+            .filter(|file| file.parent() == Some(&bin))
+            .filter_map(|file| file.file_name().map(OsStr::to_owned))
+            .collect())
+    }
+
     /// Removes each staging copy and, when the link moved from `previous`, each binary other than `tree`'s and
-    /// `previous`, with its settings, its acts and its link to a page; then each page that no link leads to.
+    /// `previous`, with its settings, its acts and its link to a page; then each page that no link leads to. One that still
+    /// runs stays until the next time: a build of an index starts its program again for each crate.
     pub(crate) fn prune(
         bin: &Path,
         tree: &Tree,
@@ -446,6 +477,14 @@ impl Update<'_> {
             }
         };
         let current = tree.binary();
+        let (moved, running) = match moved.map(|_| Update::running(bin)) {
+            None => (None, BTreeSet::new()),
+            Some(Ok(running)) => (moved, running),
+            Some(Err(e)) => {
+                writeln!(err, "co update: each old program stays: {e}").ok();
+                (None, BTreeSet::new())
+            }
+        };
         for entry in entries.flatten() {
             let name = entry.file_name();
             let Some(name) = name.to_str() else {
@@ -455,7 +494,9 @@ impl Update<'_> {
                 (Some(Built::Staged), _) => true,
                 (Some(Built::Binary), Some(previous)) => {
                     let binary = Built::binary(name);
-                    binary != current && previous != Some(Path::new(binary))
+                    binary != current
+                        && previous != Some(Path::new(binary))
+                        && !running.contains(OsStr::new(binary))
                 }
                 (Some(Built::Binary), None) | (None, _) => false,
             };

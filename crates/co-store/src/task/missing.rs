@@ -9,7 +9,9 @@ use std::{
 use co_core::{
     Config,
     Decision,
+    GateName,
     Group,
+    MANAGER,
     MergeTable,
     PullRequestRef,
     Sha,
@@ -110,6 +112,24 @@ impl<F: ChangedPaths> OwnChecks<'_, F> {
         ))
     }
 
+    /// The groups `pr` of `task` needs by the paths it changes now and by its tags, as [`Task::required_at`] tells them where
+    /// they were recorded. None where GitHub's list of its files may be cut short.
+    fn required(
+        &self,
+        pr: &PullRequestRef,
+        task: &Task,
+    ) -> Result<Option<Vec<Group>>, GitHubError> {
+        let Some(paths) = self.files.paths(pr)? else {
+            return Ok(None);
+        };
+        let tags: Vec<Group> = task.tagged_groups(pr).into_iter().cloned().collect();
+        let mut groups = self
+            .config
+            .required(&pr.repo, &paths, GateName::Merge, &tags);
+        groups.retain(|group| *group != [MANAGER]);
+        Ok(Some(groups))
+    }
+
     /// The `missing` groups of `pr` in `task`, those a path of it or a tag asks for before those every PR needs.
     pub fn asked_first(
         &self,
@@ -128,9 +148,10 @@ impl<F: ChangedPaths> OwnChecks<'_, F> {
 
 impl<C: Carries + ?Sized> Turns<'_, '_, C> {
     /// The review groups `pr` needs that no approve counted at `sha` meets: those recorded there, else those recorded
-    /// where the last approve counted there was given, since a merge of the base records none. None while no approve
-    /// counts there or none names a group. Where `own` allows it, the author's approve meets the groups every PR
-    /// needs, but for those a path it changes or a tag asks for too.
+    /// where the last approve counted there was given, since a merge of the base records none. An approve
+    /// given on the push that the request was opened from names no group: where no other names one, the files tell them.
+    /// None while no approve counts there or the groups are not known. Where `own` allows it, the author's approve meets
+    /// the groups every PR needs, but for those a path it changes or a tag asks for too.
     pub fn missing<F: ChangedPaths>(
         &mut self,
         pr: &PullRequestRef,
@@ -151,9 +172,16 @@ impl<C: Carries + ?Sized> Turns<'_, '_, C> {
             .chain(approves().map(|(_, verdict)| verdict.sha.as_ref()))
             .map(|sha| task.required_at(&subject, &thread, sha))
             .find(|required| !required.is_empty());
-        let Some(required) = required else {
-            return Ok(None)
+        let required = match required {
+            Some(required) => required,
+            None if approves().any(|(_, verdict)| verdict.subject.push().is_some()) => {
+                own.required(pr, task)?.unwrap_or_default()
+            }
+            None => Vec::new(),
         };
+        if required.is_empty() {
+            return Ok(None);
+        }
         let reviews = self.reviews(pr, Some(sha)).map_err(MissingError::Carry)?;
         let reviews = Cast(reviews.into_values().collect());
         let mut missing = reviews.unmet(&required, &[]);

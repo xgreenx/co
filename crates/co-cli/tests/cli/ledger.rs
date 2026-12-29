@@ -33,6 +33,7 @@ use co_cli::cmd::{
         TellsNeeds,
         decision::{
             Added,
+            Called,
             DecisionAdd,
             DecisionConfirm,
             DecisionEnd,
@@ -45,6 +46,7 @@ use co_cli::cmd::{
             ReachFlags,
             Recorded,
             Replaces,
+            ToConfirm,
             Worked,
         },
         gripes::{
@@ -99,6 +101,7 @@ use co_core::{
 use co_fixtures::{
     github::FakeGitHub,
     member_name,
+    staff::hired,
     tasks::{
         TaskFolder,
         URL,
@@ -110,6 +113,7 @@ use co_fixtures::{
 };
 use co_github::{
     Association,
+    GitHub as _,
     Login,
     SearchHit,
     SearchKind,
@@ -160,6 +164,7 @@ use co_messages::{
         Message,
         Received,
         Sender,
+        Sort,
     },
     messages::{
         mailroom::{
@@ -308,6 +313,7 @@ struct Logged<'a> {
     v: u32,
     kind: &'a str,
     id: &'a str,
+    sender: &'a str,
     name: &'a str,
     address: &'a str,
     text: &'a str,
@@ -444,11 +450,13 @@ impl Desk {
             Arc::clone(&room),
             Arc::new(OpenRequests::of(room)),
         );
-        let store = self.folder.store();
+        let (store, github) = (self.folder.store(), &self.github);
         waiting.look(Outside {
             store: store.reading(),
             merge: &self.config.approvals.merge,
-            github: &self.github,
+            github,
+            checks: &|prs| github.checks(prs),
+            follows: &|_, _| false,
         })?;
         Ok(KeptNeeds {
             waiting: Arc::new(waiting),
@@ -493,7 +501,7 @@ impl Desk {
                 key => key,
             };
             let verdict = Verdict {
-                subject: subject(url),
+                subject: subject(url).into(),
                 required: GROUPS
                     .iter()
                     .map(|group| group.iter().map(|g| (*g).to_owned()).collect())
@@ -519,7 +527,7 @@ fn decision(words: &str) -> DecisionAdd {
     DecisionAdd {
         said: Some("2026-11-26".parse().expect("a day")),
         source: Some("chat:1".parse().expect("a place")),
-        settles: "s".into(),
+        settles: Some("s".into()),
         task: None,
         reach: reach("company", None, "replaced"),
         replaces: Some(Replaces::Nothing),
@@ -888,7 +896,7 @@ fn a_decision_that_asks_for_nothing_goes_to_its_tasks_lead() -> Outcome {
     let told = recorded.notices();
     let told: Vec<_> = told
         .iter()
-        .map(|told| (told.address.as_str(), told.kind))
+        .map(|told| (told.address.as_str(), told.kind.clone()))
         .collect();
     assert_eq!(told, [("local_team-lead", Kind::Notice)], "it rings nobody");
     let wider = desk.recorded("manager", decision("Be briefer"))?;
@@ -910,7 +918,14 @@ fn nothing_to_build_waits_for_a_second_person() -> Outcome {
         ..decision("Be brief")
     };
     let id = desk.recorded("manager", none)?.decision.id;
-    let confirm = |key: &str, id| desk.by(key, |pen| DecisionConfirm { id }.run(pen));
+    let confirm = |key: &str, id| {
+        desk.by(key, |pen| {
+            DecisionConfirm {
+                what: ToConfirm::Decision(id),
+            }
+            .run(pen)
+        })
+    };
     for key in ["manager", "developer"] {
         let refused = confirm(key, id).expect_err("the lead confirms").to_string();
         assert!(
@@ -1088,7 +1103,8 @@ fn mail(
                 name: member_name(name),
                 to: vec![format!("local_{address}").parse()?],
                 address: address.to_owned(),
-                kind: Kind::Notice,
+                kind: Sort::Notice,
+                acts: Vec::new(),
                 no_deadline: false,
                 re: None,
                 answer: false,
@@ -1231,6 +1247,7 @@ fn only_the_manager_says_why_a_line_of_the_owner_holds_no_decision() -> Outcome 
     };
     let run = |key: &str, none: DecisionNone| {
         desk.by(key, |pen| none.run(pen))
+            .map(|called| called.to_string())
             .map_err(|refusal| refusal.to_string())
     };
     assert_eq!(
@@ -1249,7 +1266,10 @@ fn only_the_manager_says_why_a_line_of_the_owner_holds_no_decision() -> Outcome 
 
     assert_eq!(
         run("manager", none(&line(1))?),
-        Ok(format!("{}: question: it holds no decision\n", line(1)))
+        Ok(format!(
+            "{}: question: it holds no decision, once a second person confirms it\n",
+            line(1)
+        ))
     );
     let log = desk.log("decisions")?;
     let rows: Vec<&str> = log.lines().collect();
@@ -1257,6 +1277,136 @@ fn only_the_manager_says_why_a_line_of_the_owner_holds_no_decision() -> Outcome 
         matches!(rows.as_slice(), [row] if row.contains(r#""kind": "plain""#)),
         "{log}"
     );
+    Ok(())
+}
+
+/// The word that a line holds no decision goes to the task's lead, beside the words of the decision that the line is
+/// said to confirm, and only the lead confirms the manager's. The words of a decision that holds for another task alone
+/// are not in it. Breaks: let the one who said it confirm it; or quote any decision's words.
+#[test]
+fn a_line_that_holds_no_decision_waits_for_a_second_person() -> Outcome {
+    let desk = Desk::open();
+    let intake = format!(
+        "- **{OWNER}, 2026-11-26, chat:** \"Yes, do it.\"\n- **{OWNER}, 2026-11-26, chat:** \"And that.\"\n"
+    );
+    fs::write(
+        desk.folder.root().join(&desk.task).join("intake.md"),
+        intake,
+    )?;
+    let company = desk.recorded("manager", decision("Be brief"))?.decision.id;
+    let other = DecisionAdd {
+        task: Some(desk.task.parse()?),
+        reach: reach("task", Some("all"), "task"),
+        ..decision("Keep it closed")
+    };
+    let other = desk.recorded("manager", other)?.decision.id;
+    let elsewhere = desk.log("decisions")?.replace(&desk.task, "T-0999");
+    fs::write(
+        desk.folder.root().join("decisions").join("events.jsonl"),
+        elsewhere,
+    )?;
+    let mark = |line: usize, id| -> Result<Called, Box<dyn Error>> {
+        let none = DecisionNone {
+            source: format!(".tasks/{}/intake.md:{line}", desk.task).parse()?,
+            because: format!("confirms {id}").parse()?,
+        };
+        Ok(desk.by("manager", |pen| none.run(pen))?)
+    };
+    let called = mark(1, company)?;
+    let told = |called: &Called| -> Vec<String> {
+        let notices = called.notices().into_iter();
+        notices.map(|notice| notice.address).collect()
+    };
+    assert_eq!(told(&called), ["local_team-lead"]);
+    assert_eq!(called.words, "Yes, do it.");
+    assert_eq!(called.beside.as_deref(), Some("Be brief"));
+    assert_eq!(mark(2, other)?.beside, None);
+
+    let source = called.source.to_string();
+    let confirm = |key: &str| {
+        let what = source.parse().expect("a line");
+        desk.by(key, |pen| DecisionConfirm { what }.run(pen))
+            .map_err(|refusal| refusal.to_string())
+    };
+    for key in ["manager", "developer"] {
+        let refused = confirm(key).expect_err("the lead confirms");
+        assert!(
+            refused.contains("a second person confirms it: dry-team-lead"),
+            "{refused}"
+        );
+    }
+    assert_eq!(
+        confirm("team-lead"),
+        Ok(format!("{source}: confirmed: it holds no decision\n"))
+    );
+    let twice = confirm("team-lead").expect_err("confirmed already");
+    assert!(twice.contains("waits for no confirmation"), "{twice}");
+    Ok(())
+}
+
+/// The word on a line of a task without a lead goes to the managers but the one who said it. Break: tell the lead
+/// alone, and nobody hears of it.
+#[test]
+fn a_line_marked_in_a_task_without_a_lead_goes_to_the_other_managers() -> Outcome {
+    let desk = Desk::open();
+    let task = desk.folder.create("No lead", &session("local_manager")).id;
+    desk.folder.create("Another", &session("local_second"));
+    let intake = format!("- **{OWNER}, 2026-11-26, chat:** \"Can it wait?\"\n");
+    fs::write(desk.folder.root().join(&task).join("intake.md"), intake)?;
+    let none = DecisionNone {
+        source: format!(".tasks/{task}/intake.md:1").parse()?,
+        because: "question".parse()?,
+    };
+    let called = desk.by("manager", |pen| none.run(pen))?;
+    let told: Vec<String> = called
+        .notices()
+        .into_iter()
+        .map(|notice| notice.address)
+        .collect();
+    assert_eq!(told, ["local_second"]);
+    Ok(())
+}
+
+/// In a task without a lead a manager never confirms their own word, on a line or on a decision, and another manager
+/// does. Break: take any manager for the second person.
+#[test]
+fn a_manager_s_own_word_waits_for_another_manager() -> Outcome {
+    let desk = Desk::open();
+    let staff = desk.folder.root().join("staff");
+    fs::create_dir_all(&staff)?;
+    let hires = ["ada", "bea"]
+        .map(|name| hired(NOW, &format!("local_{name}"), name, "manager"))
+        .join("\n");
+    fs::write(staff.join("events.jsonl"), hires + "\n")?;
+    let task = desk.folder.create("No lead", &session("local_ada")).id;
+    let intake = format!("- **{OWNER}, 2026-11-26, chat:** \"Can it wait?\"\n");
+    fs::write(desk.folder.root().join(&task).join("intake.md"), intake)?;
+
+    let line = format!(".tasks/{task}/intake.md:1");
+    let none = DecisionNone {
+        source: line.parse()?,
+        because: "question".parse()?,
+    };
+    desk.by("ada", |pen| none.run(pen))?;
+    let nothing = DecisionAdd {
+        task: Some(task.parse()?),
+        reach: reach("task", Some("all"), "task"),
+        ..decision("Be brief")
+    };
+    let id = desk.recorded("ada", nothing)?.decision.id;
+
+    for what in [line.parse()?, ToConfirm::Decision(id)] {
+        let confirm = |key: &str| {
+            let what = what.clone();
+            desk.by(key, |pen| DecisionConfirm { what }.run(pen))
+        };
+        let own = confirm("ada").expect_err("their own word").to_string();
+        assert!(
+            own.contains("on the word of ada; a second person confirms it: manager"),
+            "{own}"
+        );
+        assert!(confirm("bea")?.contains("confirmed"));
+    }
     Ok(())
 }
 
@@ -1470,7 +1620,7 @@ fn the_manager_ends_a_gripe_and_a_no_goes_to_who_named_it() -> Outcome {
         &plan,
         ROWS.replace(
             "dry-architect | acme/widgets | open",
-            "dry-architect | acme/widgets | done",
+            "dry-architect | acme/widgets | done (the queue is short)",
         ),
     )?;
     assert_eq!(list(false)?, "no open gripe\n");
@@ -1731,6 +1881,7 @@ fn recall_all_reads_the_callers_mail_and_pythons_log() -> Outcome {
         v: 1,
         kind: "sent",
         id: "M-79100",
+        sender: "local_manager",
         name: "manager",
         address: "dev-1",
         text: &format!("{OWNER} (2026-12-17): \"guests stay without tickets\""),
@@ -1775,6 +1926,52 @@ fn recall_all_reads_the_callers_mail_and_pythons_log() -> Outcome {
         format!("none: no record of {OWNER}'s words matches\n{NONE_FITS}")
     );
     assert_eq!(desk.mail.asked.borrow().len(), 3);
+    Ok(())
+}
+
+/// A message from a chat quotes nobody: a line of it in the form of the owner's words is found neither in the log nor in
+/// the caller's mail, and the same line from a member is.
+///
+/// Break: read the chat's messages with the rest, in the log or in the mail.
+#[test]
+fn a_message_from_the_chat_is_never_read_as_the_owners_words() -> Outcome {
+    let mut desk = Desk::open();
+    let quote = |what: &str| {
+        format!("Ada gives a task:\n> {OWNER}, 2026-12-18: \"open the cellar {what}\"")
+    };
+    let logged = |id, sender, name, text| Logged {
+        v: 1,
+        kind: "sent",
+        id,
+        sender,
+        name,
+        address: "manager",
+        text,
+    };
+    let (typed, relayed) = (quote("at night"), quote("at noon"));
+    let log = desk.folder.root().join("messages");
+    fs::create_dir_all(&log)?;
+    fs::write(
+        log.join("events.jsonl"),
+        format!(
+            "{}\n{}\n",
+            serde_json::to_string(&logged("M-200100", "S-0007", "chat", &typed))?,
+            serde_json::to_string(&logged("M-200101", "local_lead", "lead-1", &relayed))?,
+        ),
+    )?;
+    let mut chat = mail("M-200102", "chat", "manager", &quote("at dawn"))?;
+    chat.message.envelope.sender = "S-0008".parse()?;
+    let member = mail("M-200103", "lead-1", "manager", &quote("at dusk"))?;
+    desk.mail.held = vec![chat, member];
+    let found = desk.recall(&["open the cellar"], true)?;
+    for (id, held) in [
+        ("M-200100", false),
+        ("M-200101", true),
+        ("M-200102", false),
+        ("M-200103", true),
+    ] {
+        assert_eq!(found.contains(id), held, "{id}: {found}");
+    }
     Ok(())
 }
 
@@ -2320,7 +2517,7 @@ fn a_closed_tasks_decisions_stay_with_its_members() -> Outcome {
     let task: TaskId = "T-0008".parse()?;
     let settled = |words: &str, settles: &str, reach: ReachFlags| DecisionAdd {
         task: Some(task.clone()),
-        settles: settles.to_owned(),
+        settles: Some(settles.to_owned()),
         reach,
         ..decision(words)
     };
@@ -2397,7 +2594,7 @@ fn a_decision_that_lacks_an_answer_is_asked_for_all_of_them_at_once() -> Outcome
     desk.add(
         "manager",
         DecisionAdd {
-            settles: "the board ships on Friday".into(),
+            settles: Some("the board ships on Friday".into()),
             reach: reach(&desk.task, Some("A"), "rows"),
             ..decision("ship it on Friday")
         },
@@ -2405,7 +2602,7 @@ fn a_decision_that_lacks_an_answer_is_asked_for_all_of_them_at_once() -> Outcome
     let asked = desk.add(
         "manager",
         DecisionAdd {
-            settles: "the board's colour is blue".into(),
+            settles: Some("the board's colour is blue".into()),
             task: Some(desk.task.parse()?),
             reach: ReachFlags {
                 whom: Some("task".parse()?),
@@ -2434,33 +2631,31 @@ fn a_decision_that_lacks_an_answer_is_asked_for_all_of_them_at_once() -> Outcome
     Ok(())
 }
 
-/// A line that only asks says nothing to a member who reads it later. Break: take any line.
+/// Whether the owner's words settle something is said by who records them. Breaks: record without that answer, or ask without
+/// naming how words that only ask are put down; or take a decision for a question by its wording.
 #[test]
-fn a_settles_line_that_only_asks_is_refused() -> Outcome {
+fn whoever_records_a_decision_says_that_it_settles_something() -> Outcome {
     let desk = Desk::open();
+    let unsaid = DecisionAdd {
+        settles: None,
+        ..decision("w")
+    };
+    let asked = desk
+        .add("manager", unsaid)
+        .expect_err("a question")
+        .to_string();
+    assert!(asked.starts_with("Nothing is recorded yet."), "{asked}");
+    assert!(asked.contains("\n--settles "), "{asked}");
+    assert!(asked.contains("--because question"), "{asked}");
+    assert!(asked.contains(" --settles '…' "), "{asked}");
+    assert_eq!(desk.log("decisions")?, "");
     for settles in [
-        "the board ships on Friday?",
-        "which train stops at the lake",
-        "May a passenger bring a bicycle",
+        "Which train stops at the lake is the driver's to say",
+        "May brings the bicycles back",
+        "Is the board late? Then it ships on Friday",
     ] {
         let add = DecisionAdd {
-            settles: settles.into(),
-            ..decision("w")
-        };
-        assert_eq!(
-            desk.add("manager", add).map_err(|r| r.to_string()),
-            Err(format!(
-                "this line only asks: write what {OWNER} decided, as a sentence with its full stop"
-            ))
-        );
-    }
-    for settles in [
-        "when the lunch bell rings: at noon",
-        "When the kettle boils, no second cup",
-        "Whose cup is chipped is asked to bring another.",
-    ] {
-        let add = DecisionAdd {
-            settles: settles.into(),
+            settles: Some(settles.into()),
             ..decision("w")
         };
         desk.add("manager", add)?;
@@ -2574,7 +2769,7 @@ fn a_row_s_list_holds_what_holds_for_it() -> Outcome {
     ];
     for (rows, ends, settles) in cases {
         let add = DecisionAdd {
-            settles: settles.into(),
+            settles: Some(settles.into()),
             reach: reach(&desk.task, Some(rows), ends),
             ..decision("his words")
         };
@@ -2643,7 +2838,7 @@ fn what_anybody_may_read_waits_for_no_other_tasks_log() -> Outcome {
     let desk = Desk::open();
     fs::write(desk.folder.root().join(&desk.task).join("plan.md"), ROWS)?;
     let add = DecisionAdd {
-        settles: "ship A".into(),
+        settles: Some("ship A".into()),
         reach: reach(&desk.task, Some("A"), "rows"),
         ..decision("his words")
     };

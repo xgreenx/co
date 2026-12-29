@@ -4,6 +4,7 @@
             "pullRequest": {
                 "headRefName": "bo/two-machines",
                 "baseRefName": "main",
+                "baseRepository": { "defaultBranchRef": { "name": "main" } },
                 "baseRef": {
                     "rules": {
                         "nodes": [

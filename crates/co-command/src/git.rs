@@ -3,7 +3,9 @@
 //! shim that stands before git.
 
 mod call;
+mod push;
 mod shim;
+mod ssh;
 
 use std::{
     collections::BTreeMap,
@@ -24,10 +26,27 @@ use co_store::publish::{
     CONFIG_VALUE,
 };
 
-pub use call::GitCall;
+pub use call::{
+    GitCall,
+    SignIn,
+};
+pub use push::{
+    Pinned,
+    PushWords,
+    Sent,
+    Would,
+};
 pub use shim::{
     GitShim,
     GitShimError,
+};
+pub use ssh::{
+    Places,
+    Projects,
+    SshAddress,
+    SshCheck,
+    SshError,
+    SshOrigins,
 };
 
 /// The variable that stops git asking at a terminal.

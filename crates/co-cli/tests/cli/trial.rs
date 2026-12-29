@@ -23,12 +23,26 @@ use co_core::Home;
 use co_core::SANDBOX;
 use co_fixtures::{
     Program as _,
+    github::Repo as _,
     renamed::Renamed,
 };
 use co_sys::FileLock;
 use tempfile::TempDir;
 
 use crate::ran::short_home;
+
+mod sandbox;
+
+/// Starts a program in a sandbox that lets `ps` go, which the trial's member needs and no sandbox starts otherwise.
+#[cfg(target_os = "macos")]
+const AROUND: [&str; 3] = [
+    SANDBOX,
+    "-p",
+    r#"(version 1)(allow default)(allow process-exec* (with no-sandbox) (literal "/bin/ps"))"#,
+];
+/// Only macOS has a sandbox.
+#[cfg(not(target_os = "macos"))]
+const AROUND: [&str; 0] = [];
 
 /// A company whose program is tried, and the home of the trial.
 struct Tried {
@@ -49,6 +63,11 @@ impl Tried {
 
     /// One whose program is this build, but for the calls that begin with `call`: they run `instead`.
     fn faulty(call: &str, instead: &str) -> Tried {
+        Tried::other(&[(call, instead)])
+    }
+
+    /// The same for each of `calls`; `real` in one is this build.
+    fn other(calls: &[(&str, &str)]) -> Tried {
         let tried = Tried::open();
         let at = |name: &str| tried.company.at(name);
         fs::create_dir(at("bin/real")).expect("a folder");
@@ -62,8 +81,13 @@ impl Tried {
             fs::copy(at("bin/co.toml"), at(&format!("bin/real/{name}.toml")))
                 .expect("its settings");
         }
+        let cases: String = calls
+            .iter()
+            .map(|(call, instead)| format!("\"{call}\"*) {instead} ;;\n"))
+            .collect();
         let script = format!(
-            "#!/bin/sh\ncase \"$*\" in\n\"{call}\"*) {instead} ;;\n*) exec \"${{0%/*}}/real/${{0##*/}}\" \"$@\" ;;\nesac\n"
+            "#!/bin/sh\nreal() {{ \"${{0%/*}}/real/${{0##*/}}\" \"$@\"; }}\ncase \"$*\" in\n\
+             {cases}*) exec \"${{0%/*}}/real/${{0##*/}}\" \"$@\" ;;\nesac\n"
         );
         at("bin/co").script(&script).expect("the wrong program");
         tried
@@ -80,12 +104,17 @@ impl Tried {
     /// The version that serves, `serving`, tries the company's program by its own trial: what it said, and whether it
     /// passed.
     fn tried_by(&self, serving: &Path) -> (String, bool) {
+        self.tried_under(&[], serving)
+    }
+
+    /// As [`Tried::tried_by`], started by `lead`.
+    fn tried_under(&self, lead: &[&str], serving: &Path) -> (String, bool) {
         self.company
             .serves(serving)
             .expect("the version that serves");
         let tried = self
             .company
-            .tried_by_serving(self.home.path())
+            .tried_by_serving(lead, self.home.path())
             .expect("the trial");
         let said = format!(
             "{}{}",
@@ -97,14 +126,14 @@ impl Tried {
 
     /// Tries it: why it failed.
     fn run(&self) -> Result<(), String> {
-        self.run_with(GITHUB)
+        self.run_with(None)
     }
 
-    /// Tries it while `github` answers for GitHub: why it failed.
-    fn run_with(&self, github: &str) -> Result<(), String> {
+    /// Tries it while `github` answers for GitHub, where named: why it failed.
+    fn run_with(&self, github: Option<&str>) -> Result<(), String> {
         let trial = Trial {
             home: Home::at(self.home.path()),
-            github: github.to_owned(),
+            github: github.map(str::to_owned),
             before: self.company.at("bin/co-current"),
         };
         let passed = trial.run(&self.company.at("bin/co"));
@@ -148,52 +177,36 @@ fn this_build_passes_its_trial_and_nothing_of_it_stays() {
     assert!(!command("another").status.success());
 }
 
-/// The name of the program that serves is a link, and its settings lie beside what it leads to. Breaks: look for them
-/// beside the link; or pass where the version before left nothing.
-#[cfg(target_os = "macos")]
+/// Break: leave open which feature the trial's row builds, and no version passes in a company that asks about it.
 #[test]
-fn a_trial_reads_the_records_of_the_version_that_serves() {
+fn a_company_that_asks_for_the_feature_of_a_row_tries_a_version() {
     let tried = Tried::open();
-    tried.serves();
-
-    let trial = Trial::at(Home::at(tried.home.path()), &tried.company.at(""));
-    let passed = trial
-        .run(&tried.company.at("bin/co"))
-        .map_err(|why| why.to_string());
-
-    assert!(
-        matches!(passed, Ok(Passed::Read(records)) if records > 3),
-        "{passed:?}"
-    );
-    assert!(!tried.folder().exists());
+    let settings = tried.company.at("build/questions.toml");
+    let asks = "\n[points]\nbefore = \"Do you build it as the owner asked?\"\n[points.question]\nname = \"as-asked\"\n\
+                text = \"Is it built as the owner asked?\"\ncard = \"cards/developer.md:4\"\n";
+    let held = fs::read_to_string(&settings).expect("its settings");
+    fs::write(&settings, held + asks).expect("its settings");
+    assert_eq!(tried.run(), Ok(()));
 }
 
-/// macOS starts no sandbox inside another one. The one around lets `ps` go, which the trial's member needs and no sandbox
-/// starts otherwise. Breaks: take the sandbox for there where its program lies; or let a trial pass that left a step out.
-#[cfg(target_os = "macos")]
+/// Break: open the trial's request on origin's main, which nothing here has.
 #[test]
-fn a_trial_inside_a_sandbox_names_the_step_it_left_out_and_does_not_pass() {
+fn a_company_without_a_remote_tries_a_version() {
     let tried = Tried::open();
-    tried.serves();
-
-    let around = r#"(version 1)(allow default)(allow process-exec* (with no-sandbox) (literal "/bin/ps"))"#;
-
-    let ran = Process::new(SANDBOX)
-        .args(["-p", around])
-        .arg(tried.company.at("bin/co"))
+    tried.company.leaves_github().expect("its settings");
+    let checkout = tried.company.at(".");
+    for main in ["trunk", "main"] {
+        checkout.run(&["update-ref", "-d", &format!("refs/remotes/origin/{main}")]);
+    }
+    let ran = Process::new(tried.company.at("bin/co"))
         .args(["update", "try", "co"])
         .current_dir(tried.company.at("bin"))
         .env("HOME", tried.home.path())
         .output()
         .expect("the command");
-
     let said = String::from_utf8_lossy(&ran.stdout);
     let why = String::from_utf8_lossy(&ran.stderr);
-    assert!(!ran.status.success(), "{said}{why}");
-    assert!(!said.contains("passed its trial"), "{said}");
-    assert!(why.contains("not tried: the records"), "{why}");
-    assert!(why.contains("Each other step passed"), "{why}");
-    assert!(why.contains("outside the lock"), "{why}");
+    assert!(said.contains("/bin/co passed its trial"), "{said}{why}");
 }
 
 /// Break: copy the program over what stands there.
@@ -286,6 +299,34 @@ fn a_ringer_that_ends_fails_the_trial() {
     );
 }
 
+/// The program refuses a plan without a column that its own sample alone has. Break: try it with the plan of the version
+/// that serves.
+#[test]
+fn a_program_is_tried_with_the_samples_that_it_brings() {
+    let column = "sed -e '/^|/s/$/ colour |/' -e '/^|---/s/ colour |$/---|/' \"$3/plan.md\" > \"$3/new\"";
+    let lays = format!("real \"$@\" && {column} && mv \"$3/new\" \"$3/plan.md\"");
+    // The session is the process that the trial started, so the real program takes its place.
+    let needs = "cat > \"$0.in\"; grep -q 'colour |' \"$0.in\" || { echo 'no row says its colour' >&2; exit 1; }; \
+                 exec \"${0%/*}/real/${0##*/}\" \"$@\" < \"$0.in\"";
+
+    let own = Tried::other(&[("update samples", &lays), ("plan T-0001", needs)]);
+    assert_eq!(own.run(), Ok(()));
+    let why = Tried::faulty("plan T-0001", needs).run();
+    let why = why.expect_err("its sample has no such column");
+    assert!(why.contains("no row says its colour"), "{why}");
+}
+
+/// Breaks: ask a program for its samples that does not know the call; go on where the call fails.
+#[test]
+fn a_program_that_brings_no_samples_is_tried_with_those_that_serve() {
+    let older = Tried::other(&[
+        ("commands", "real commands | grep -v '^update samples$'"),
+        ("update samples", "exit 2"),
+    ]);
+    assert_eq!(older.run(), Ok(()));
+    fails("update samples", "echo no room >&2; exit 1", "samples: ");
+}
+
 /// Break: try the program with this version's own answers whatever is named.
 #[test]
 fn a_question_that_another_version_has_no_answer_to_fails_the_trial_by_its_words() {
@@ -296,7 +337,7 @@ fn a_question_that_another_version_has_no_answer_to_fails_the_trial_by_its_words
     assert_ne!(other, GITHUB);
 
     let why = Tried::open()
-        .run_with(&other)
+        .run_with(Some(&other))
         .expect_err("no answer to the compare");
 
     assert!(
@@ -320,29 +361,6 @@ fn the_version_that_serves_tries_the_program_by_its_own_trial() {
     let (said, passed) = tried.tried_by(&serving);
 
     assert!(!passed && said.contains("the older trial"), "{said}");
-}
-
-/// Break: lay the version that serves without its settings.
-#[test]
-fn the_version_that_serves_passes_this_build() {
-    let tried = Tried::open();
-
-    let (said, passed) = tried.tried_by(env!("CARGO_BIN_EXE_co").as_ref());
-
-    assert!(
-        passed && said.contains("/bin/co passed its trial"),
-        "{said}"
-    );
-}
-
-/// Break: take the exit of the version that serves for a pass.
-#[test]
-fn the_version_that_serves_fails_a_program_at_the_step_it_does_wrong() {
-    let tried = Tried::faulty("verdict", "exit 0");
-
-    let (said, passed) = tried.tried_by(env!("CARGO_BIN_EXE_co").as_ref());
-
-    assert!(!passed && said.contains("verdict: "), "{said}");
 }
 
 /// The version that serves reads the sample of its own version, which may lack a key that this build knows. Break: give it

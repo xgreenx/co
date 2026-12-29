@@ -2,7 +2,10 @@
 //! without a trace of one that names what the page never shows.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     sync::{
         Arc,
         Mutex,
@@ -28,8 +31,8 @@ use co_core::{
 };
 use co_messages::{
     envelope::{
-        Kind,
         MessageId,
+        Sort,
     },
     members::{
         Reach,
@@ -108,6 +111,10 @@ impl Works for Fixed {
     fn repos(&self) -> Result<BTreeMap<TaskId, Vec<Repo>>, Refusal> {
         let repo = self.repo.lock().expect("the repo").parse().expect("a repo");
         Ok([(SHOWN.parse().expect("an id"), vec![repo])].into())
+    }
+
+    fn held(&self) -> Result<BTreeSet<Repo>, Refusal> {
+        Ok(BTreeSet::new())
     }
 }
 
@@ -245,11 +252,14 @@ impl Desk {
             answer: false,
             reply: None,
             asks_back: false,
+            acts: Vec::new(),
             files: Vec::new(),
             moved_from: None,
             follows: None,
             offer: false,
             wake: None,
+            about: None,
+            teller: None,
         };
         change(&mut sent);
         self.log(|_| vec![Record::Sent(sent)]);
@@ -317,8 +327,8 @@ fn a_message_shows_who_wrote_to_whom_and_no_word_of_it() {
     assert_eq!(
         read,
         [
-            (ask, "dev", "peer", Kind::Ask, None),
-            (answer, "peer", "dev", Kind::Answer, Some(ask))
+            (ask, "dev", "peer", Sort::Ask, None),
+            (answer, "peer", "dev", Sort::Answer, Some(ask))
         ]
     );
     assert_eq!(moves.messages[0].task, Some(SHOWN.parse().expect("an id")));

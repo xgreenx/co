@@ -26,9 +26,9 @@ impl Starting<'_> {
             ..
         } = self.common;
         let runs = Queue::home(&daemon.home).map(Some);
-        if let Some(runs) = self
-            .starts
-            .part("no member is told how its run ended", runs)
+        if let Some(runs) =
+            self.starts
+                .part("run_ends", "no member is told how its run ended", runs)
         {
             let staff = Arc::clone(staff);
             let over = RunsOver {
@@ -41,7 +41,6 @@ impl Starting<'_> {
             self.start(LeftBranches {
                 build: daemon.build.clone(),
                 runs: runs.clone(),
-                checkout: daemon.main.clone(),
                 runner: Arc::new(System::default()),
             })?;
             if let Some(heard) = hosted_heard {

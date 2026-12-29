@@ -150,14 +150,14 @@ fn every_duty_reads_what_the_version_before_remembered()
     before.read::<Checks<System>>();
     before.read::<ClosedPlaces>();
     before.read::<Conflicts<Gh>>();
-    before.read::<Costs>();
+    before.read::<Costs<Gh>>();
     before.read::<Crowded<Gh>>();
     before.read::<DailyLine<Kubectl>>();
     before.read::<Deploys<Gh, StoreStaffed>>();
     before.read::<DiskSpace<DiskOf>>();
     before.read::<DueReminders>();
     before.read::<GitHubCalls>();
-    before.read::<LastMerge<Gh, LiveOffers>>();
+    before.read::<LastMerge<LiveOffers>>();
     before.read::<LeadLast<Gh>>();
     before.read::<Leadless>();
     before.read::<LeftApprovalsDuty<FakeGitHub>>();

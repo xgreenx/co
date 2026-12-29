@@ -24,7 +24,6 @@ use std::{
 use co_core::{
     At,
     Build,
-    ChangeName,
     Clock,
     OneLine as _,
     PrState,
@@ -83,8 +82,10 @@ use co_store::{
     },
     task::{
         Helped,
+        Of,
         Task,
         Tasks as _,
+        Uncovered,
     },
 };
 use jiff::Timestamp;
@@ -108,6 +109,11 @@ use crate::{
         Rests,
         Taken,
     },
+    unsaid::{
+        KnowsYes,
+        Unasked,
+        Words,
+    },
 };
 
 mod last;
@@ -127,6 +133,8 @@ pub struct StageReads<G> {
     pub standings: Arc<OpenRequests>,
     /// Tells the commit of each merge.
     pub github: Arc<G>,
+    /// What the owner's decisions say of the requests that name them.
+    pub yes: Arc<dyn KnowsYes>,
     /// Which approves a request needs, and who is off the staff.
     pub settings: Settings,
     /// The settings, whose table of times each ask reads.
@@ -183,12 +191,14 @@ impl Told {
 /// What a task holds of one of its rows.
 pub(crate) trait OfRow {
     /// The requests that are for `row` and neither closed nor linked elsewhere since.
-    fn requests_of<'t>(&'t self, row: &str) -> impl Iterator<Item = &'t PullRequestRef>;
+    fn links_of<'t>(&'t self, row: &str) -> impl Iterator<Item = &'t PullRequestRef>;
 }
 
 impl OfRow for Task {
-    fn requests_of<'t>(&'t self, row: &str) -> impl Iterator<Item = &'t PullRequestRef> {
-        let shown = self.prs_of(row).iter().filter_map(ChangeName::pull_request);
+    fn links_of<'t>(&'t self, row: &str) -> impl Iterator<Item = &'t PullRequestRef> {
+        let shown = self
+            .requests_of(row, Of::Work)
+            .filter_map(|name| self.shown_by(name));
         shown.filter(|pr| {
             let settled = self.settled.get(*pr).map(|settled| settled.body.state);
             settled != Some(PrState::Closed)
@@ -207,11 +217,10 @@ impl Author<'_> {
     /// Whether `row` of `task` is theirs there and has no request yet.
     pub(crate) fn may_send(self, task: &Task, row: &Row) -> bool {
         let theirs = task.take_of(row).is_some_and(|take| {
-            let there = take.repos.is_empty()
-                || take.repos.iter().any(|one| one == self.repo.as_str());
+            let there = take.repos.is_empty() || take.repos.contains(self.repo);
             take.name == self.name && there
         });
-        theirs && task.requests_of(row.id()).next().is_none()
+        theirs && task.links_of(row.id()).next().is_none()
     }
 }
 
@@ -235,18 +244,19 @@ impl<'t> Resting<'t> {
                 name: &one.name,
                 repo: &one.repo,
             };
-            match &one.row {
-                Some(row) => drop(rows.insert((row.task.as_str(), row.row.as_str()))),
-                None => *unclear.entry(author).or_default() += 1,
+            if one.rows.is_empty() {
+                *unclear.entry(author).or_default() += 1;
             }
+            let own = one.rows.iter().map(|one| &one.row);
+            rows.extend(own.map(|row| (row.task.as_str(), row.row.as_str())));
         }
         for (author, branches) in unclear {
             let left = tasks.iter().filter(|task| task.open()).flat_map(|task| {
                 let left = waits.rows(&task.id).iter().filter(|row| {
-                    row.unfinished()
+                    row.open()
                         && author.may_send(task, row)
                         && Next::of(&waits.state(&task.id, row), &[], None) == Next::Write
-                        && !hold.is_some_and(|hold| hold.holds(&task.id, row.id()))
+                        && !hold.is_some_and(|hold| hold.stops(task, row))
                 });
                 left.map(|row| (task.id.as_str(), row.id()))
             });
@@ -304,7 +314,7 @@ impl OpenRow<'_> {
             .map(|member| self.task.names.get(member).map_or(member, String::as_str));
         let theirs = |row: &String| taker(row).is_some_and(|taker| Some(taker) == author);
         taker(self.row.id()).is_some_and(|own| Some(own) != author)
-            && self.task.rows_of(pr).iter().any(theirs)
+            && self.task.rows_of(pr, Of::Any).iter().any(theirs)
     }
 
     /// Its time by `times` and what it used of it at `now`, `plan` being its task's. One whose requests all merged used it
@@ -352,7 +362,7 @@ impl<G> StageReads<G> {
         let reviewed: Vec<Option<Reviewed>> = self.staff.read(|index, roster| {
             let gone = roster.gone(&set.limits);
             let of = |(pr, ..): &(&PullRequestRef, _, _)| {
-                Reviewed::of(pr, "", (index, roster), gone.clone(), &set.config)
+                Reviewed::of(pr, "", (index, roster), &gone, &set.config)
             };
             known.iter().map(of).collect()
         })?;
@@ -369,11 +379,27 @@ impl<G> StageReads<G> {
                 continue;
             }
             let Some(reviewed) = reviewed else { continue };
-            let left =
-                reviewed.left(&ci.head, &set.config, standing, &mut kept.carried());
+            let listed = standing.whole_files();
+            let words = Words {
+                yes: &Unasked {
+                    yes: &*self.yes,
+                    listed: listed.is_some(),
+                },
+                config: &set.config,
+            };
+            let diffs = || Ok(listed.flatten());
+            let at = (&ci.head, &words);
+            let left = reviewed.left(at, standing, diffs, &mut kept.carried());
             let lacks = match left {
                 Ok(Left::Changes) => Lacks::Changes,
                 Ok(Left::Reviews(groups)) => Lacks::Approves(groups),
+                Ok(Left::Word(unsaid)) => match unsaid.roles {
+                    // Its author names another decision, or leaves out what this one lacks.
+                    roles if roles.iter().any(Uncovered::is_denied) => Lacks::Changes,
+                    roles => Lacks::Approves(
+                        roles.iter().map(|one| vec![one.role.to_owned()]).collect(),
+                    ),
+                },
                 Ok(Left::Line(_)) => Lacks::Nothing,
                 Err(error) => {
                     told.fails(&format!("{pr}: {error}"));
@@ -433,9 +459,12 @@ impl<G: GitHub + Send + Sync + 'static> StageReads<G> {
         };
         let merges: BTreeSet<PullRequestRef> = self.staff.read(|index, _| {
             let open = index.tasks().filter(|task| task.open());
-            let linked =
-                open.flat_map(|task| task.pr_rows.keys().filter(|pr| task.merged(*pr)));
-            let linked = linked.filter_map(ChangeName::pull_request);
+            let linked = open.flat_map(|task| {
+                let merged = task
+                    .requests_with_rows(Of::Work)
+                    .filter(|(pr, _)| task.merged(*pr));
+                merged.filter_map(|(name, _)| task.shown_by(name))
+            });
             linked
                 .filter(|pr| pr.repo.as_str() == PROGRAM_REPOSITORY)
                 .cloned()
@@ -484,6 +513,54 @@ impl<G: Send + Sync> Serves for StageReads<G> {
     type Error = Refusal;
 
     fn serve(&self, ask: Ask) -> Result<Stages, Refusal> {
+        self.told(&ask, true)
+    }
+}
+
+impl<G> StageReads<G> {
+    /// How far each open row is, without its time: whoever asks what a member works on next reads none, and counting it
+    /// costs more than all the rest.
+    pub fn untimed(&self) -> Result<Stages, Refusal> {
+        self.told(&Ask { task: None }, false)
+    }
+
+    /// The time of each of `rows` and what it used of it by now: none where the table of times does not read, which `told`
+    /// then says.
+    fn used(
+        &self,
+        rows: &[OpenRow<'_>],
+        tasks: &[Arc<Task>],
+        waits: &Waits,
+        told: &mut Told,
+    ) -> Result<Vec<Option<TimeUsed>>, Refusal> {
+        let times = Times::of(&self.build).unwrap_or_else(|error| {
+            told.fails(&error);
+            None
+        });
+        let now = self.clock.now();
+        let takes = rows
+            .iter()
+            .filter_map(|one| one.task.row_takes.get(one.row.id()));
+        let first = takes.map(|take| Timestamp::from(take.at)).min();
+        let helped = Helped::of(tasks.iter().map(Arc::as_ref), first.unwrap_or(now));
+        let places = self.line.all_waits(now);
+        let used = self.staff.read(|_, roster| {
+            let rests = Rests {
+                roster,
+                helped: &helped,
+                runs: &self.runs,
+                places: &places,
+            };
+            let used = |one: &OpenRow| {
+                one.time(times.as_ref()?, waits.rows(&one.task.id), rests, now)
+            };
+            rows.iter().map(used).collect()
+        })?;
+        Ok(used)
+    }
+
+    /// How far the rows that `ask` names are, each with its time where `timed`.
+    fn told(&self, ask: &Ask, timed: bool) -> Result<Stages, Refusal> {
         let kept = self.standings.told();
         let (tasks, hold) = self
             .staff
@@ -515,8 +592,8 @@ impl<G: Send + Sync> Serves for StageReads<G> {
                 Ok(read) => drop(steps.insert(&task.id, read)),
                 Err(error) => told.fails(&error),
             }
-            for row in waits.rows(&task.id).iter().filter(|row| row.unfinished()) {
-                let requests: Vec<&PullRequestRef> = task.requests_of(row.id()).collect();
+            for row in waits.rows(&task.id).iter().filter(|row| row.open()) {
+                let requests: Vec<&PullRequestRef> = task.links_of(row.id()).collect();
                 let (done, going): (Vec<_>, Vec<_>) =
                     requests.iter().partition(|pr| task.merged(**pr));
                 merged.extend(done.into_iter().cloned());
@@ -533,29 +610,10 @@ impl<G: Send + Sync> Serves for StageReads<G> {
         self.open(&open, &kept, &waiting, &mut told)?;
         self.merged(&merged, &mut told);
 
-        let times = Times::of(&self.build).unwrap_or_else(|error| {
-            told.fails(&error);
-            None
-        });
-        let now = self.clock.now();
-        let takes = rows
-            .iter()
-            .filter_map(|one| one.task.row_takes.get(one.row.id()));
-        let first = takes.map(|take| Timestamp::from(take.at)).min();
-        let helped = Helped::of(tasks.iter().map(Arc::as_ref), first.unwrap_or(now));
-        let places = self.line.all_waits(now);
-        let used: Vec<Option<TimeUsed>> = self.staff.read(|_, roster| {
-            let rests = Rests {
-                roster,
-                helped: &helped,
-                runs: &self.runs,
-                places: &places,
-            };
-            let used = |one: &OpenRow| {
-                one.time(times.as_ref()?, waits.rows(&one.task.id), rests, now)
-            };
-            rows.iter().map(used).collect()
-        })?;
+        let used = match timed {
+            true => self.used(&rows, &tasks, &waits, &mut told)?,
+            false => vec![None; rows.len()],
+        };
 
         let designs_first = self.settings.now().limits.designs_first;
         let (mut rows_told, mut left_out) = (BTreeMap::new(), BTreeSet::new());
@@ -595,13 +653,11 @@ impl<G: Send + Sync> Serves for StageReads<G> {
             let steps = steps
                 .get(task.id.as_str())
                 .and_then(|steps| steps.of_row(row.id()));
-            // Its builder is done with a row that somebody looks at, whatever steps are open.
-            let to_do = steps.filter(|_| task.open_look(row.id()).is_none());
             let state = waits.state(&task.id, row);
-            let mut stood = Stood::of(&state, &requests, to_do, task.moved(row, prs));
+            let mut stood = Stood::of(&state, &requests, steps, task.moved(row, prs));
             // Its requests all merged, and a look saw that they do not do: it is as before its first one.
             if task.is_unmended(row.id(), prs.iter().copied()) {
-                stood.next = Next::of(&state, &[], to_do);
+                stood.next = Next::of(&state, &[], steps);
             }
             let designed_first = designs_first && row.is_designed_first();
             if designed_first && matches!(stood.next, Next::Begin(_)) {

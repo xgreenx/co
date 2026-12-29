@@ -1,2 +1,5 @@
-programs = []
+# `co run add` starts each command that `co change merge` finds for a project's tests, whether or not it stands here:
+# `cargo test`, `forge test`, `npm test`, `pnpm test`, `yarn test` and `bun run test`. What else it is to start stands in
+# `programs`, by its first words; so does another command that a row of `[[gate.merge.tested]]` in approvals.toml names.
+# programs = ["cargo clippy", "make check"]
 main = 1

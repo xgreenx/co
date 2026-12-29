@@ -14,9 +14,11 @@ use co_store::{
         Roster,
         Session,
         SessionError,
+        StartedPrograms,
     },
     store::ReadStore,
 };
+use co_sys::Process;
 
 use crate::Company;
 
@@ -38,7 +40,7 @@ impl Company<'_> {
             Some(_) => Session::from_env(self.env, None),
             None => {
                 let user = Company::user_home()?;
-                Session::of_process(&user)
+                Session::of_process(&user, self.started())
             }
         }?;
         Ok(self.session.get_or_init(|| session))
@@ -68,6 +70,18 @@ impl Company<'_> {
         })
     }
 
+    /// The programs started as members, as the store's daemon records them; none where no store stands, so none has a
+    /// member.
+    pub(crate) fn started(&self) -> Option<StartedPrograms> {
+        let state = self
+            .state_dir()
+            .inspect_err(
+                |error| tracing::debug!(%error, "co: no store names a started program"),
+            )
+            .ok()?;
+        Some(StartedPrograms::of(&state))
+    }
+
     /// Claude Code's records of its running sessions, under [`Company::user_home`].
     pub(crate) fn user_records() -> Result<SessionRecords, Refusal> {
         Ok(SessionRecords(Company::user_home()?.claude_sessions()))
@@ -92,18 +106,64 @@ impl Company<'_> {
     }
 
     /// Whether the manager or a team lead types the command, or somebody in a terminal outside every session. Beside a
-    /// `CO_STORE` folder a Claude Code session is neither.
+    /// `CO_STORE` folder a Claude Code session is neither, nor is a program started as a member of another store.
+    /// Of the processes that no session names, one that a sandbox of macOS holds is neither, whatever its environment
+    /// says. This tells sandboxed ones alone.
     pub(crate) fn is_lead_or_terminal(&self) -> Result<bool, Refusal> {
-        let session = match Session::of_process(&Company::user_home()?) {
+        let user = Company::user_home()?;
+        let session = match Session::of_process(&user, self.started()) {
             Ok(_) if self.copy_folder().is_some() => return Ok(false),
             Ok(session) => session,
-            Err(SessionError::NoClaude) => match Session::from_env(self.env, None) {
-                Ok(session) => session,
-                Err(_) => return Ok(true),
-            },
+            Err(SessionError::NoClaude) => {
+                if self.is_member_s(&user)? {
+                    return Ok(false);
+                }
+                match Session::from_env(self.env, None) {
+                    Ok(session) => session,
+                    Err(_) => return Ok(true),
+                }
+            }
             Err(error) => return Err(Refusal::of(error)),
         };
         Ok(Directory::leads(self.reader()?, &session)?)
+    }
+
+    /// Whether the command, which no session under `user` runs, is a member's all the same: a sandbox of macOS holds it, or a
+    /// program that somebody started as a member runs above it.
+    fn is_member_s(&self, user: &Home) -> Result<bool, Refusal> {
+        if Process(Pid::own().0).sandboxed() {
+            return Ok(true);
+        }
+        let own = self.reader().inspect_err(
+            |error| tracing::debug!(%error, "co: no store is the command's own"),
+        );
+        let own = own.ok().map(|store| store.root());
+        let chain = Pid::own().ancestors();
+        StartedPrograms::any(&user.state(), own, &chain)
+            .map_err(|e| Refusal::new(format!("cannot tell who runs as a member: {e}")))
+    }
+
+    /// The name of the manager for whom somebody types the command in a terminal, outside every session and every sandbox:
+    /// the one whose session the environment names, else the company's. None for a command of a member's, and where the
+    /// environment names the session of anybody else.
+    pub(crate) fn typed_for(&self) -> Result<Option<String>, Refusal> {
+        let user = Company::user_home()?;
+        match Session::of_process(&user, self.started()) {
+            Ok(_) => return Ok(None),
+            Err(SessionError::NoClaude) => {}
+            Err(error) => return Err(Refusal::of(error)),
+        }
+        if self.is_member_s(&user)? {
+            return Ok(None);
+        }
+        let directory = Directory::load(self.reader()?)?;
+        let manager = match Session::from_env(self.env, None) {
+            Ok(session) => directory
+                .member(&session)
+                .filter(|member| directory.is_manager(member)),
+            Err(_) => directory.manager(),
+        };
+        Ok(manager.map(|member| directory.label(member).to_owned()))
     }
 
     /// The name of the manager whose session runs the command, as `store`'s tasks and staff give it; none for anybody

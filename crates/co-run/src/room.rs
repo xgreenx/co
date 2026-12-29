@@ -16,15 +16,13 @@ use std::{
 
 use co_core::IfThere as _;
 use co_sys::{
+    Bytes,
     FreeSpace as _,
     Size,
 };
 use serde::Deserialize;
 
-use crate::{
-    lanes::Lane,
-    programs::GB,
-};
+use crate::lanes::Lane;
 
 /// How much of the disk the copies leave free, and when the output at each place goes.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -88,6 +86,8 @@ impl RoomError {
 pub(crate) struct Output {
     /// The folder it stands in.
     place: PathBuf,
+    /// Whether it serves one run alone: the whole folder is then emptied before that run and after it.
+    once: bool,
     least: u64,
     limits: Limits,
 }
@@ -97,11 +97,12 @@ impl Room {
     pub(crate) fn output(&self, place: &Path, lane: Lane, beside: bool) -> Output {
         let limits = match lane {
             Lane::Short => self.short,
-            Lane::Main | Lane::Away if beside => self.beside,
-            Lane::Main | Lane::Away => self.main,
+            Lane::Main | Lane::Away | Lane::Clippy if beside => self.beside,
+            Lane::Main | Lane::Away | Lane::Clippy => self.main,
         };
         Output {
             place: place.to_owned(),
+            once: false,
             least: self.least_gb,
             limits,
         }
@@ -109,6 +110,12 @@ impl Room {
 }
 
 impl Output {
+    /// The same for one run alone.
+    pub(crate) fn for_one_run(mut self) -> Output {
+        self.once = true;
+        self
+    }
+
     /// Its folder, cargo's `target-dir`.
     pub(crate) fn folder(&self) -> PathBuf {
         self.place.join("target")
@@ -121,11 +128,12 @@ impl Output {
         let folder = self.folder();
         let held = match self.limits.most_gb {
             Some(_) => {
-                Size::of(slice::from_ref(&folder)).map_err(RoomError::io(&folder))? / GB
+                Size::of(slice::from_ref(&folder)).map_err(RoomError::io(&folder))?
+                    / Bytes::GB
             }
             None => 0,
         };
-        if self.is_short()? || self.limits.most_gb.is_some_and(|most| held >= most) {
+        if self.is_cleared()? || self.limits.most_gb.is_some_and(|most| held >= most) {
             self.clear()?;
         }
         let free = self.free()?;
@@ -141,7 +149,7 @@ impl Output {
     /// Removes the output after a run where the disk is short: the next run at this place may be hours away.
     pub(crate) fn give_back(&self) {
         let given = self
-            .is_short()
+            .is_cleared()
             .and_then(|short| if short { self.clear() } else { Ok(()) });
         if let Err(error) = given {
             tracing::warn!(%error, "co run: the output of a run stays");
@@ -153,15 +161,19 @@ impl Output {
             .place
             .free_space()
             .map_err(RoomError::io(&self.place))?;
-        Ok(free / GB)
+        Ok(free / Bytes::GB)
     }
 
-    fn is_short(&self) -> Result<bool, RoomError> {
-        Ok(self.free()? < self.least.max(self.limits.clear_under_gb))
+    /// Whether nothing of it stays.
+    fn is_cleared(&self) -> Result<bool, RoomError> {
+        Ok(self.once || self.free()? < self.least.max(self.limits.clear_under_gb))
     }
 
     fn clear(&self) -> Result<(), RoomError> {
-        let folder = self.folder();
+        let folder = match self.once {
+            true => self.place.clone(),
+            false => self.folder(),
+        };
         if fs::remove_dir_all(&folder)
             .if_there()
             .map_err(RoomError::io(&folder))?
@@ -174,6 +186,6 @@ impl Output {
                 folder.display()
             );
         }
-        Ok(())
+        fs::create_dir_all(&self.place).map_err(RoomError::io(&self.place))
     }
 }

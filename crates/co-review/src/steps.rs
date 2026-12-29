@@ -4,7 +4,6 @@ use std::fmt;
 
 use co_core::{
     At,
-    MANAGER,
     Refusal,
     TEAM_LEAD,
     TaskId,
@@ -41,6 +40,11 @@ use crate::{
         Rewrite,
     },
 };
+
+/// What a row waits for no more once its last request merged, for whoever writes its steps.
+pub const ENDS_MERGED: &str = "A row is done at its last merge: no step `live:` holds it, and its tests show that it works. What takes \
+                               time is measured on a copy, in a step before the merge; what only time shows is a reminder, which \
+                               holds no row: `co remind add <YYYY-MM-DD> \"<what to see>\" --row <task>/<row>`.";
 
 /// A row whose steps hold more than one merge to come, so more than one request.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -98,7 +102,7 @@ impl Company<'_> {
         store.write(|write| {
             let points = self.stepped_row(write, row)?.points;
             let lines = self.step_lines(write, row, points, given)?;
-            let before = RowSteps::written(&*write, row.task.as_str())?;
+            let before = write.steps(row.task.as_str())?;
             let before = before.of_row(&row.row).cloned().unwrap_or_default();
             let steps = self.add_steps(write, row, &lines)?;
             Ok(Stepped {
@@ -176,8 +180,7 @@ impl Company<'_> {
         Ok(steps.of_row(&row.row).cloned().unwrap_or_default())
     }
 
-    /// Refused where a row of `points` has another number of steps than `list`, its last one lasts, or one of them holds a
-    /// credential.
+    /// Refused where a row of `points` has another number of steps than `list`, or one of them holds a credential.
     fn fits(
         &self,
         row: &Subtask,
@@ -187,19 +190,10 @@ impl Company<'_> {
         let wanted = StepList::wanted(points);
         if !wanted.contains(&list.iter().len()) {
             return Err(Refusal::new(format!(
-                "{} steps for {row}: a row of its size has {} to {}, the last of them how one sees that it works",
+                "{} steps for {row}: a row of its size has {} to {}",
                 list.iter().len(),
                 wanted.start(),
                 wanted.end()
-            )));
-        }
-        if let Some(step) = list.look()
-            && let Some(span) = step.lasts()
-        {
-            return Err(Refusal::new(format!(
-                "the last step of {row} takes `{span}`: {step}\nA row ends with one look at it live. Measure on a copy or a \
-                 trial daemon, in a step before the merge, and let the last step say what one look shows. What only time \
-                 shows is a reminder, which holds no row: `co remind add <YYYY-MM-DD> \"<what to see>\" --row {row}`"
             )));
         }
         list.iter()
@@ -207,7 +201,7 @@ impl Company<'_> {
     }
 
     /// The lines that hold `given` as the steps of `row`, a row of `points`.
-    fn step_lines(
+    pub(crate) fn step_lines(
         &self,
         write: &Write<'_>,
         row: &Subtask,
@@ -221,7 +215,7 @@ impl Company<'_> {
                 Ok(vec![StepRow::written(at, session, &row.row, list.clone())])
             }
             GivenSteps::From(from) => {
-                let held = RowSteps::written(write, from.task.as_str())?;
+                let held = write.steps(from.task.as_str())?;
                 let steps = held.of_row(&from.row).ok_or_else(|| {
                     Refusal::new(format!(
                         "{from} has no steps that {row} could take over"
@@ -263,14 +257,14 @@ impl Company<'_> {
         let wanted = StepList::wanted(first.points);
         let ids: Vec<String> = new.iter().map(|row| format!("`{}`", row.id())).collect();
         let example = match wanted.contains(&1) {
-            true => "- live: <how one sees that it works>",
+            true => "- merged: <what the pull request brings>",
             false => {
-                "- <what is done first>\n- merged: <what the pull request brings>\n- live: <how one sees that it works>"
+                "- <what is done first>\n- <what is done next>\n- merged: <what the pull request brings>"
             }
         };
         Some(Refusal::new(format!(
             "a new row comes with the steps in which it is built, and {} came without: write them into a file and add \
-             `--steps-file <the file>`. `{}` takes {} to {}, a line each:\n{example}\nWith a whole plan.md the row's name \
+             `--steps-file <the file>`. `{}` takes {} to {}, a line each:\n{example}\n{ENDS_MERGED}\nWith a whole plan.md the row's name \
              stands on a line above its steps, and in a file of features they are the row's `steps`. A row that had \
              another name takes its steps along: `- from {}/<the name before>` alone.",
             ids.join(", "),
@@ -353,7 +347,7 @@ impl Company<'_> {
         if lines.is_empty() {
             return Ok(Vec::new());
         }
-        let before = RowSteps::written(write, task.as_str())?;
+        let before = write.steps(task.as_str())?;
         let after = before.with(lines);
         Ok(before.lost_in(&after))
     }
@@ -378,7 +372,7 @@ impl Company<'_> {
             .map_err(Refusal::of)?;
         let staff = self.staff()?;
         let own = self.member_of(&task, &staff).unwrap_or(&self.session.id);
-        let leads = matches!(self.role(&task, &staff), Some(TEAM_LEAD | MANAGER));
+        let leads = self.leads(&task, &staff);
         if !leads && !row.owned_by(task.name_of(own, &staff)) {
             return Err(Refusal::new(format!(
                 "the steps of {named} are written by its owner or the {:#}: its owner cell reads '{}'.",

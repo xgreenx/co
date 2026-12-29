@@ -118,6 +118,7 @@ impl Takes for TaskFolder {
             name: name.to_owned(),
             row: "Shelf".to_owned(),
             repos: Vec::new(),
+            word: None,
             said: TakeSaid::default(),
         };
         self.append(&task, &session("local_developer"), taken.into(), None)?;

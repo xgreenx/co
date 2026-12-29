@@ -156,6 +156,7 @@ command = "hook"
 [[entry]]
 kind = "duty"
 trait = "Duty"
+name = "NAME"
 
 [[entry]]
 kind = "file-form"
@@ -565,12 +566,19 @@ impl Post {
         Post::of(&[(LIB, code), (TESTS, "")], vec![known])
     }
 
-    /// A page of the `scripts`, each a file with its text and the names in it, beside a browser's test of the text `test`.
-    /// A change of it changes the first.
-    pub(crate) fn page(scripts: &[(&'static str, &str, &[Name])], test: &str) -> Post {
+    /// A page of the `scripts`, each a file with its text and the names in it, beside a browser's test of the text `test`
+    /// and `more` files. A change of it changes the first.
+    pub(crate) fn page(
+        scripts: &[(&'static str, &str, &[Name])],
+        test: &str,
+        more: &[(&'static str, &str)],
+    ) -> Post {
         const SPEC: &str = "e2e/page.spec.ts";
         let texts = scripts.iter().map(|(file, text, _)| (*file, *text));
-        let files: Vec<_> = texts.chain([(SPEC, test)]).collect();
+        let files: Vec<_> = texts
+            .chain([(SPEC, test)])
+            .chain(more.iter().copied())
+            .collect();
         let known = scripts
             .iter()
             .map(|(file, text, names)| Known::of(file, text, names));

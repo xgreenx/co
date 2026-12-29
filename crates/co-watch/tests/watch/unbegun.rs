@@ -42,10 +42,12 @@ use co_messages::{
     messages::{
         mailroom::Mailroom,
         record::{
+            Matter,
             MessageId,
             Read,
             Record,
             Sent,
+            Teller,
             Wake,
         },
     },
@@ -214,6 +216,17 @@ impl Asks {
 
     /// The same, sent to `address`, which gave it to `to`.
     fn asks_at(&self, sender: &str, to: &[&str], address: &str, text: &str) {
+        self.asks_back(sender, (to, address), text, sender == WATCHER);
+    }
+
+    /// The same, answered by its reader's words where `in_words`.
+    fn asks_back(
+        &self,
+        sender: &str,
+        (to, address): (&[&str], &str),
+        text: &str,
+        in_words: bool,
+    ) {
         let room = &self.desk.duties.sends.room;
         let ask = Sent {
             id: room.read(Mailroom::next_id),
@@ -229,11 +242,14 @@ impl Asks {
             answer: false,
             reply: None,
             moved_from: None,
-            asks_back: sender == WATCHER,
+            asks_back: in_words,
+            acts: Vec::new(),
             files: Vec::new(),
             follows: None,
             offer: false,
             wake: None,
+            about: None,
+            teller: None,
         };
         room.add(vec![Record::Sent(ask)]).unwrap();
     }
@@ -266,8 +282,8 @@ impl Asks {
         });
     }
 
-    /// One turn at `now`: whom it told, how it reaches each, and the words.
-    fn turn(&mut self, now: &str) -> Vec<(String, Option<Wake>, String)> {
+    /// One turn at `now`: what it sent.
+    fn sends(&mut self, now: &str) -> Vec<Sent> {
         self.desk.at(now);
         let passed = Arc::clone(&self.desk.duties).turn(&mut self.duty);
         let Passed::Told(ids) = passed else {
@@ -275,7 +291,13 @@ impl Asks {
         };
         ids.into_iter()
             .map(|id| self.desk.room.logged(id))
-            .map(|sent| (sent.to.join(" "), sent.wake, sent.text))
+            .collect()
+    }
+
+    /// The same: whom it told, how it reaches each, and the words.
+    fn turn(&mut self, now: &str) -> Vec<(String, Option<Wake>, String)> {
+        let sent = self.sends(now).into_iter();
+        sent.map(|sent| (sent.to.join(" "), sent.wake, sent.text))
             .collect()
     }
 
@@ -553,6 +575,24 @@ fn an_ask_older_than_a_day_or_of_a_merged_request_neither_moves_nor_is_told() {
     }
 }
 
+/// Break: go by the only link of its text, and a question that mentions a merged request is told to nobody.
+#[test]
+fn a_question_that_mentions_a_merged_request_is_told() {
+    let mut asks = Asks::new();
+    let settled = PrSettled {
+        url: pull(URL).into(),
+        state: PrState::Merged,
+    };
+    asks.desk
+        .tasks
+        .append(TASK, &session(AUTHOR), Body::from(settled), None)
+        .unwrap();
+    let text = format!("Which port does {URL} use?");
+    asks.asks_back(AUTHOR, (&[ARCHITECT], ARCHITECT), &text, true);
+    asks.told("2026-12-18T10:00:00Z");
+    assert_eq!(asks.told("2026-12-18T10:10:00Z"), [AUTHOR]);
+}
+
 /// Breaks: tell each of more than ten; or leave their time running, and the next pass moves them.
 #[test]
 fn more_than_ten_at_once_are_one_word_to_a_team_lead_and_stay() {
@@ -579,6 +619,28 @@ fn more_than_ten_at_once_are_one_word_to_a_team_lead_and_stay() {
     assert_eq!(asks.told("2026-12-18T10:10:00Z"), [LEAD]);
     asks.told("2026-12-18T10:10:05Z");
     assert_eq!(asks.queues(), vec![holding(FIRST, AUTHOR, None); 11]);
+}
+
+/// Break: leave the ask out of the word to its asker, or out of those on a review.
+#[test]
+fn what_is_told_of_an_ask_names_the_duty_and_the_ask() {
+    for (text, words) in [
+        ("Which port does the drill use?".to_owned(), 1),
+        (review(), 2),
+    ] {
+        let mut asks = Asks::new();
+        asks.verdict(FIRST, "developer", &["developer"]);
+        let id = asks.desk.duties.sends.room.read(Mailroom::next_id);
+        asks.ask(AUTHOR, &[FIRST], &text);
+        asks.told("2026-12-18T10:00:00Z");
+        let sent = asks.sends("2026-12-18T10:10:00Z").into_iter();
+        let tellers: Vec<_> = sent.map(|sent| sent.teller).collect();
+        let teller = Teller {
+            duty: "unbegun".to_owned(),
+            of: Some(Matter::Message(id)),
+        };
+        assert_eq!(tellers, vec![Some(teller); words], "{text}");
+    }
 }
 
 /// Break: tell the member asked too, or move the question.

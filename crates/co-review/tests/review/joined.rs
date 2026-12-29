@@ -14,6 +14,7 @@ use co_fixtures::{
     tasks::{
         URL,
         linked,
+        numbered,
         pull,
         step,
     },
@@ -40,7 +41,7 @@ const LINKED: &str = pr!(23);
 /// B had an earlier request, which merged, and C one that others reviewed before it was joined. Breaks, each in turn: count
 /// a request's first row; count a row that left; spare the reviews of C; let the merged request keep B from sparing any;
 /// count the author's own review; count C's request once more as one that carries; count a row that came with the link, one
-/// that the link took, or one of them that left and came back; or count what was joined before `since`.
+/// that the link took, also where the request shows a change opened before it, or one of them that left and came back; or count what was joined before `since`.
 #[test]
 fn a_joined_piece_spares_the_reviews_and_the_run_of_a_request_of_its_own() -> Outcome {
     let desk = Desk::open()?;
@@ -72,7 +73,9 @@ fn a_joined_piece_spares_the_reviews_and_the_run_of_a_request_of_its_own() -> Ou
         desk.write_as("developer", of(URL, rows))?;
     }
     desk.write_as("developer", ends(JOINED, PrState::Closed))?;
-    desk.write_as("developer", linked(LINKED))?;
+    for body in numbered(LINKED) {
+        desk.write_as("developer", body)?;
+    }
     for rows in [&["X"][..], &["X", "Y"]] {
         let taken = Taken {
             role: "developer".to_owned(),
@@ -80,6 +83,7 @@ fn a_joined_piece_spares_the_reviews_and_the_run_of_a_request_of_its_own() -> Ou
             name: "dry-developer".to_owned(),
             row: rows.concat(),
             repos: Vec::new(),
+            word: None,
             said: TakeSaid::default(),
         };
         desk.write_as("developer", taken)?;

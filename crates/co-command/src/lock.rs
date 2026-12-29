@@ -17,6 +17,7 @@ use std::{
         PermissionsExt as _,
     },
     path::{
+        Component,
         Path,
         PathBuf,
     },
@@ -27,13 +28,18 @@ use std::{
 use co_core::{
     Home,
     IfThere as _,
+    OfPath as _,
     Replace as _,
 };
 use co_store::hooks::ReplaceAs as _;
-use regex::Regex;
+use regex::{
+    Regex,
+    RegexSet,
+};
 use serde::Deserialize;
 use thiserror::Error;
 
+pub mod packages;
 pub mod rules;
 pub mod writing;
 
@@ -69,6 +75,9 @@ pub struct Lock {
     /// one whose keys the lock closes. A command can set another value.
     #[serde(default)]
     pub vars: BTreeMap<Variable, OnePath>,
+    /// The variables that the commands of the whole lock alone start with; none of them stands in `vars` too.
+    #[serde(default)]
+    pub kept_vars: BTreeMap<Variable, OwnValue>,
     /// The lock of those that `who` leaves out: it closes reading alone, so they can still switch the lock off.
     pub readers: Option<Readers>,
     /// The ports of this machine that no locked command calls, beside 22, which none calls ever.
@@ -99,6 +108,12 @@ pub struct Variable(String);
 #[derive(Debug, Error, PartialEq, Eq)]
 #[error("`{0}` names no variable: capital letters, digits and `_` alone, a letter first")]
 pub struct NoVariable(String);
+
+impl fmt::Display for Variable {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
 
 impl TryFrom<String> for Variable {
     type Error = NoVariable;
@@ -164,18 +179,6 @@ impl LockedMembers {
     }
 }
 
-/// An error that names the path it is about.
-trait Of<T> {
-    /// It, with `path` before its reason.
-    fn of(self, path: &Path) -> io::Result<T>;
-}
-
-impl<T> Of<T> for io::Result<T> {
-    fn of(self, path: &Path) -> io::Result<T> {
-        self.map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))
-    }
-}
-
 /// The expression of folders at any depth, each with the `/` after it.
 const DEEP: &str = "(.*/)?";
 
@@ -200,6 +203,9 @@ pub enum LockedPathError {
          another, a name without a `*` first, and at its end no name that is `*` or `**`"
     )]
     Loose(String),
+    /// It holds the place of a member where none is filled in.
+    #[error("`{0}` holds `{OF_MEMBER}`, which a path of `[lock.kept_vars]` alone takes")]
+    OfMember(String),
     /// It holds a `**` in a list that names single places.
     #[error("`{0}` holds a `**`, which `places`, `kept` and `outside` alone take")]
     Deep(String),
@@ -215,6 +221,9 @@ impl FromStr for LockedPath {
         };
         if text.chars().any(|c| c.is_control() || "\"\\'".contains(c)) {
             return Err(LockedPathError::Misread(text.to_owned()));
+        }
+        if text.contains(OF_MEMBER) {
+            return Err(LockedPathError::OfMember(text.to_owned()));
         }
         let names: Vec<&str> = names.split('/').collect();
         let odd = |name: &&str| {
@@ -267,6 +276,98 @@ impl FromStr for OnePath {
 
     fn from_str(text: &str) -> Result<OnePath, LockedPathError> {
         text.parse::<LockedPath>()?.try_into()
+    }
+}
+
+/// The name in a path of `kept_vars` that stands for the member whose command starts.
+const OF_MEMBER: &str = "{member}";
+
+/// A value of `kept_vars`.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
+pub enum OwnValue {
+    /// A path, the same for each member.
+    Path(OnePath),
+    /// A path with a name of its own for each member: the id of the member's session in the app, which stays when a
+    /// conversation starts anew. A session outside the app has the conversation's, so each one another.
+    OfMember {
+        /// The folder that the member's name stands in.
+        above: OnePath,
+        /// What follows the name: nothing, or a `/` and more names.
+        below: String,
+    },
+    /// A word.
+    Word(String),
+}
+
+/// A text that is no value of `kept_vars`.
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum NoValue {
+    /// It begins as a path and is none.
+    #[error(transparent)]
+    Path(#[from] LockedPathError),
+    /// It has a brace beside the one place of the member.
+    #[error(
+        "`{0}` holds a brace beside `{OF_MEMBER}`, which stands once, as a whole name below a folder"
+    )]
+    Brace(String),
+    /// It is neither a path nor a word.
+    #[error(
+        "`{0}` is neither a path nor a plain word: letters, digits, `.`, `_` and `-`, a letter or a digit first"
+    )]
+    Word(String),
+}
+
+impl TryFrom<String> for OwnValue {
+    type Error = NoValue;
+
+    fn try_from(text: String) -> Result<OwnValue, NoValue> {
+        if !text.starts_with(['~', '/']) {
+            let plain = |c: char| c.is_ascii_alphanumeric() || "._-".contains(c);
+            return match text.starts_with(|c: char| c.is_ascii_alphanumeric())
+                && text.chars().all(plain)
+            {
+                true => Ok(OwnValue::Word(text)),
+                false => Err(NoValue::Word(text)),
+            };
+        }
+        let (above, below) = match text.split_once(&format!("/{OF_MEMBER}")) {
+            Some((above, below)) => (above, Some(below)),
+            None => (text.as_str(), None),
+        };
+        let rest = below.unwrap_or_default();
+        if above.contains(['{', '}'])
+            || rest.contains(['{', '}'])
+            || !(rest.is_empty() || rest.starts_with('/'))
+        {
+            return Err(NoValue::Brace(text));
+        }
+        let path = above.parse()?;
+        let Some(below) = below else {
+            return Ok(OwnValue::Path(path));
+        };
+        format!("{above}{below}").parse::<OnePath>()?;
+        Ok(OwnValue::OfMember {
+            above: path,
+            below: below.to_owned(),
+        })
+    }
+}
+
+impl OwnValue {
+    /// It as `run.sh` spells it, for `home`: neither a path nor a word can hold a quote, and the shell takes the id it put
+    /// into `$id` as text.
+    fn quoted(&self, home: &Path) -> String {
+        match self {
+            OwnValue::Path(OnePath(path)) => {
+                format!("'{}'", path.spelled(home).display())
+            }
+            OwnValue::OfMember {
+                above: OnePath(above),
+                below,
+            } => format!("'{}/'\"$id\"'{below}'", above.spelled(home).display()),
+            OwnValue::Word(word) => format!("'{word}'"),
+        }
     }
 }
 
@@ -324,6 +425,18 @@ impl LockedPath {
     fn anywhere(&self) -> Option<Vec<&str>> {
         let (_, names) = self.0.rsplit_once("/**/")?;
         (!names.contains('*')).then(|| names.split('/').collect())
+    }
+
+    /// The expression of all that no locked command removes for its sake. Below the start of one at any depth with a `*`
+    /// no folder is removed.
+    fn unremovable(&self, home: &Path) -> String {
+        let (fixed, names) = self.split(home);
+        let path = match self.anywhere() {
+            Some(names) => LockedPath::names(&names),
+            None if self.is_deep() => LockedPath::expression(&fixed, &[]),
+            None => LockedPath::expression(&fixed, &names),
+        };
+        format!("(?i){path}(/|$)")
     }
 
     /// Whether it is `path`, or a folder that `path` lies below.
@@ -577,10 +690,106 @@ impl Looked {
     }
 }
 
+/// What no locked command removes: each closed or kept path and all below it.
+pub struct Unremovable(RegexSet);
+
+impl Unremovable {
+    /// Whether `path` is one of them.
+    pub fn holds(&self, path: &Path) -> bool {
+        self.0.is_match(&path.to_string_lossy())
+    }
+}
+
+/// A link in a folder whose path holds none.
+trait Leads {
+    /// The path that its text `to` names. None where a `..` follows a name: what that climbs from is the end of the name,
+    /// which may be a link itself.
+    fn leads(&self, to: &Path) -> Option<PathBuf>;
+}
+
+impl Leads for Path {
+    fn leads(&self, to: &Path) -> Option<PathBuf> {
+        let climbs = |part: &Component<'_>| *part == Component::ParentDir;
+        let up = to.components().take_while(climbs).count();
+        let below: PathBuf = to.components().skip(up).collect();
+        let from = self.parent()?.ancestors().nth(up)?;
+        let plain = !below.components().any(|part| climbs(&part));
+        plain.then(|| from.join(below))
+    }
+}
+
 impl Lock {
     /// Whether no locked command writes to `path`, in `home`, or below it.
     pub fn keeps(&self, path: &Path, home: &Path) -> bool {
         self.kept.iter().any(|kept| kept.holds(path, home))
+    }
+
+    /// Whether no locked command can change what stands in `folder`, a folder in the real path `home`: neither the folder nor
+    /// the end of a link in it leads through another link, both are kept, and no file there has a second name.
+    pub fn keeps_whole(&self, folder: &Path, home: &Path) -> io::Result<bool> {
+        let straight = |path: &Path| -> io::Result<bool> {
+            let real = path.canonicalize().if_there().of(path)?;
+            Ok(real.is_some_and(|real| real == path) && self.keeps(path, home))
+        };
+        if !straight(folder)? {
+            return Ok(false);
+        }
+        let mut whole = true;
+        each_below(&[folder.to_owned()], |path, meta| {
+            let end = match meta.is_symlink() {
+                true => {
+                    let to = fs::read_link(&path).of(&path)?;
+                    let Some(end) = path.leads(&to) else {
+                        whole = false;
+                        return Ok(());
+                    };
+                    if !straight(&end)? {
+                        whole = false;
+                        return Ok(());
+                    }
+                    end.metadata().of(&end)?
+                }
+                false => meta,
+            };
+            whole &= end.is_dir() || end.nlink() == 1;
+            Ok(())
+        })?;
+        Ok(whole)
+    }
+
+    /// What no locked command removes in `home`, read once for many paths.
+    pub fn unremovable(&self, home: &Path) -> Result<Unremovable, regex::Error> {
+        let paths = self.places.iter().chain(&self.kept);
+        RegexSet::new(paths.map(|path| path.unremovable(home))).map(Unremovable)
+    }
+
+    /// The closed place that `folder`, by its path without links, lies in or holds; none where it is clear of all. It goes
+    /// through the names in the folder and follows no link: where one leads is closed by its own path.
+    pub fn closes(&self, folder: &Path, home: &Path) -> io::Result<Option<&LockedPath>> {
+        let lower = |path: &Path| PathBuf::from(path.to_string_lossy().to_lowercase());
+        let whole = lower(folder);
+        let holds = |place: &&LockedPath| {
+            // What is not there yet may come.
+            place.holds(folder, home) || lower(&place.split(home).0).starts_with(&whole)
+        };
+        if let Some(place) = self.places.iter().find(holds) {
+            return Ok(Some(place));
+        }
+        let mut folders = vec![folder.to_owned()];
+        while let Some(folder) = folders.pop() {
+            for entry in fs::read_dir(&folder).of(&folder)? {
+                let entry = entry.of(&folder)?;
+                let path = entry.path();
+                if let Some(place) = self.places.iter().find(|one| one.holds(&path, home))
+                {
+                    return Ok(Some(place));
+                }
+                if entry.file_type().of(&path)?.is_dir() {
+                    folders.push(path);
+                }
+            }
+        }
+        Ok(None)
     }
 
     /// Its closed and kept paths that name one thing each. Behind a `*` things come and go.
@@ -630,6 +839,15 @@ impl Lock {
             .find_map(|(at, port)| self.ports[..at].contains(port).then_some(port))
         {
             let why = format!("port {twice} stands twice in `[lock] ports`");
+            return Err(io::Error::new(io::ErrorKind::InvalidData, why));
+        }
+        if let Some(twice) = self
+            .kept_vars
+            .keys()
+            .find(|name| self.vars.contains_key(name))
+        {
+            let why =
+                format!("`{twice}` stands in `[lock.vars]` and in `[lock.kept_vars]`");
             return Err(io::Error::new(io::ErrorKind::InvalidData, why));
         }
         let mut said = Vec::new();
@@ -789,8 +1007,12 @@ impl LockFolder {
             let path = path.spelled(&self.home);
             format!("export {name}='{}'\n", path.display())
         });
+        let own = lock.kept_vars.iter().map(|(Variable(name), value)| {
+            format!("  export {name}={}\n", value.quoted(&self.home))
+        });
         let script = include_str!("lock/run.sh")
             .replace("@FOLDER@", &self.folder.to_string_lossy())
+            .replace("@OWN_VARS@\n", &own.collect::<String>())
             .replace("@VARS@\n", &vars.collect::<String>());
         [
             ("profile.sb", self.profile(lock), 0o600),
@@ -802,7 +1024,8 @@ impl LockFolder {
     }
 
     /// Lays the profile of `lock`, the sign and the script, which comes last: it asks for the other two. A lock whose
-    /// table says it is off is switched off; one that somebody switched off stays so.
+    /// table says it is off is switched off; one that somebody switched off stays so. A file that holds its text already
+    /// keeps its time, which [`LockFolder::changed_at`] tells.
     pub fn lay(&self, lock: &Lock) -> io::Result<()> {
         fs::create_dir_all(&self.folder)?;
         if !lock.on {
@@ -818,9 +1041,24 @@ impl LockFolder {
         }
         self.folder.join(STOOD).replace_with(stands.as_bytes())?;
         for (name, text, mode) in self.files(lock) {
-            self.folder.join(name).replace_as(text.as_bytes(), mode)?;
+            let file = self.folder.join(name);
+            let stands = fs::metadata(&file).if_there()?;
+            let kept = stands.is_some_and(|stands| stands.mode() & 0o7777 == mode)
+                && fs::read_to_string(&file).is_ok_and(|stands| stands == text);
+            if !kept {
+                file.replace_as(text.as_bytes(), mode)?;
+            }
         }
         Ok(())
+    }
+
+    /// When a file that co lays for `lock` changed last: what began before runs under another lock, or none.
+    pub fn changed_at(&self, lock: &Lock) -> io::Result<SystemTime> {
+        let mut last = SystemTime::UNIX_EPOCH;
+        for (name, ..) in self.files(lock) {
+            last = last.max(fs::metadata(self.folder.join(name))?.modified()?);
+        }
+        Ok(last)
     }
 
     /// The paths that stood when a lock was laid.

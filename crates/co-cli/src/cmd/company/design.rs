@@ -4,6 +4,7 @@ use std::{
     io::Write,
     path::Path,
     process::ExitCode,
+    time::Duration,
 };
 
 use clap::Args;
@@ -35,11 +36,14 @@ use crate::{
             Requests,
         },
     },
-    git_in::GitIn,
+    git_in::{
+        CHECKED,
+        GitIn,
+    },
 };
 
-/// The branch that a design goes into.
-const BASE: &str = "refs/remotes/origin/main";
+/// Where the folder of a design keeps the branch that it goes into.
+const BASE: &str = "refs/co/base";
 
 /// Open the design of a row (team lead, manager): a draft request with the row's goal alone in it, in the repository
 /// whose path rule in routing.toml names `designs/**`. `co` calls one free member of each role on it, an architect and a
@@ -103,6 +107,7 @@ impl DesignArgs {
             address: format!("https://github.com/{repo}.git"),
             github: &github,
             requests: &requests,
+            within: CHECKED,
         };
         let pr = opener.opened()?;
         co.opens_design(&design, &pr)?;
@@ -127,6 +132,8 @@ pub struct Opener<'a> {
     pub github: &'a dyn GitHub,
     /// What tells who sees the repository, and opens one.
     pub requests: &'a dyn Requests,
+    /// How long its push may take, which waits for the checks of its commit where it has some.
+    pub within: Duration,
 }
 
 impl Opener<'_> {
@@ -142,6 +149,8 @@ impl Opener<'_> {
             )));
         }
         let branch = design.branch();
+        let main = self.github.repo_default_branch(repo)?;
+        let main = format!("+refs/heads/{main}:{BASE}");
         let here = GitIn::of(self.folder, self.env);
         here.git(&["init", "--quiet"])?;
         here.git(&["remote", "add", "origin", &self.address])?;
@@ -162,7 +171,7 @@ impl Opener<'_> {
                 "--filter=blob:none",
                 "origin",
                 &format!("+refs/heads/{branch}:refs/heads/{branch}"),
-                &format!("+refs/heads/main:{BASE}"),
+                &main,
             ])?;
             if !self.is_goal_alone(&here, &branch)? {
                 return Err(Refusal::new(format!(
@@ -177,7 +186,7 @@ impl Opener<'_> {
                 "--depth=1",
                 "--filter=blob:none",
                 "origin",
-                &format!("+refs/heads/main:{BASE}"),
+                &main,
             ])?;
             self.push(&here, &branch)?;
         }
@@ -191,7 +200,6 @@ impl Opener<'_> {
                 "The goal of {} and, once it is ready, its design.",
                 design.row
             ),
-            alone: "a design takes no place among the changes.",
         })
     }
 
@@ -224,7 +232,9 @@ impl Opener<'_> {
         let commit = here.fed(&["commit-tree", tree.trim(), "-p", BASE], &message)?;
         let branch = format!("refs/heads/{branch}");
         here.git(&["update-ref", &branch, commit.trim()])?;
-        here.git(&["push", "--quiet", "origin", &format!("{branch}:{branch}")])
+        GitIn::of(here.folder, here.env)
+            .within(self.within)
+            .git(&["push", "--quiet", "origin", &format!("{branch}:{branch}")])
             .map(drop)
     }
 }

@@ -3,10 +3,15 @@
 
 use std::{
     collections::BTreeMap,
+    env::JoinPathsError,
     ffi::OsStr,
-    fs,
+    fs::{
+        self,
+        OpenOptions,
+    },
     io,
     num::NonZeroUsize,
+    os::unix::fs::OpenOptionsExt as _,
     path::{
         Path,
         PathBuf,
@@ -24,8 +29,10 @@ use co_core::{
     Repo,
     RunError,
     Sha,
-    System,
+    SteadyGit,
 };
+use co_sys::Behind;
+use flate2::read::GzDecoder;
 use serde::Deserialize;
 use toml::{
     Table,
@@ -34,9 +41,13 @@ use toml::{
 };
 
 use crate::{
+    builds::{
+        PastBuilds as _,
+        VariableName as _,
+    },
     cache::PORT,
     entry::What,
-    lanes::Lane,
+    folders::ProgramFolders,
     room::{
         Output,
         Room,
@@ -48,10 +59,12 @@ use crate::{
 
 /// The folder of the copies, beside the queue's.
 const FOLDER: &str = "copies";
-/// How far a run steps back from the programs of the machine's user.
-const NICE: u8 = 5;
-/// The same for a run beside the first one of its lane.
-const NICE_BESIDE: u8 = 15;
+/// How much further than the first run of its lane one beside it steps back.
+const FURTHER: u8 = 10;
+/// What cargo starts in the compiler's place: empty, it starts the compiler itself, whatever its settings name.
+const WRAPPER: &str = "RUSTC_WRAPPER";
+/// Where cargo keeps the packages that it fetched.
+const CARGO: &str = "CARGO_HOME";
 /// What the caller may have set for cargo that a copy's own settings say. A name of each kind stands with its `_`.
 const CALLERS: &[&str] = &[
     "CARGO_TARGET_DIR",
@@ -98,6 +111,19 @@ pub enum CopyError {
     /// The settings for cargo are none.
     #[error("the settings of cargo in `[copies]`: {0}")]
     Cargo(#[from] NotToml),
+    /// The folders of programs that a run of a commit looks in can't stand on PATH.
+    #[error("the folders of programs of a run of a commit: {0}")]
+    Path(#[from] JoinPathsError),
+    /// None of those folders holds the program.
+    #[error(
+        "`{program}` is in no folder of programs that a run of a commit looks in: {path}"
+    )]
+    NoProgram {
+        /// The program.
+        program: String,
+        /// The folders.
+        path: String,
+    },
 }
 
 impl CopyError {
@@ -115,6 +141,67 @@ pub struct Copies {
     folder: PathBuf,
     repo: Repo,
     building: Building,
+    carried: Option<Carried>,
+    own: Option<Own>,
+}
+
+/// What a run of a commit stands on in place of its caller's environment.
+#[derive(Clone, Debug, PartialEq)]
+struct Own {
+    home: PathBuf,
+    /// The folders where it looks for its programs, before those of macOS.
+    programs: Vec<PathBuf>,
+    /// Those where it does not look, each with why.
+    left_out: Vec<LeftOut>,
+}
+
+impl Own {
+    /// What the run gets of its caller's environment, with its own home and PATH.
+    fn env(&self) -> Result<Env, JoinPathsError> {
+        let env = Env::current().of_commit(&self.home, &self.programs)?;
+        Ok(env.real())
+    }
+}
+
+/// A folder of programs in which a run of a commit does not look.
+#[derive(Clone, Debug, PartialEq, thiserror::Error)]
+pub enum LeftOut {
+    /// It is not there.
+    #[error("{} is not there", .0.display())]
+    Gone(PathBuf),
+    /// A member's command could put another program there.
+    #[error("{} is not kept whole by the lock", .0.display())]
+    Open(PathBuf),
+}
+
+/// A program that the copy of a run of a commit gets.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Carried {
+    /// The variable by which the run finds it.
+    named: &'static str,
+    /// Its bytes, packed by gzip.
+    packed: &'static [u8],
+}
+
+/// A run's command, started behind the work of people.
+pub(crate) trait StepsBack: Sized {
+    /// The command of `words` for a run at `place` of its lane: one beside the first steps back further.
+    fn stepping_back(words: &[String], place: usize) -> Self;
+}
+
+impl StepsBack for process::Command {
+    fn stepping_back(words: &[String], place: usize) -> process::Command {
+        let further = if place > 1 { FURTHER } else { 0 }.to_string();
+        // `nice` stands last: where the program is not there, it ends as a shell does.
+        let mut starts = Behind::Awaited
+            .words()
+            .iter()
+            .copied()
+            .chain(["nice", "-n", &further]);
+        let mut command = process::Command::new(starts.next().unwrap_or("nice"));
+        command.args(starts).args(words);
+        command
+    }
 }
 
 /// The copy at one place of a lane. The run whose turn it is there has it for itself.
@@ -124,9 +211,15 @@ pub(crate) struct Copy {
     place: PathBuf,
     files: PathBuf,
     jobs: Option<NonZeroUsize>,
-    nice: u8,
+    /// Its place in the lane, from 1.
+    at: usize,
     building: Building,
+    carried: Option<Carried>,
     output: Output,
+    /// What a run of a commit stands on; none where a run takes its caller's environment.
+    own: Option<Own>,
+    /// The commit whose run has it for itself: no other run's files, git or build output are ever in it.
+    commit: Option<Sha>,
 }
 
 impl Copies {
@@ -136,6 +229,35 @@ impl Copies {
             folder: runs.folder().with_file_name(FOLDER),
             repo: repo.clone(),
             building,
+            carried: None,
+            own: None,
+        }
+    }
+
+    /// The same for a run of a commit, which takes no variable of its caller that names a program or its settings: its home
+    /// is `home`, and it looks for its programs in `programs` and the folders of macOS alone. Its log names those `left_out`.
+    pub fn standing_alone(
+        self,
+        home: PathBuf,
+        programs: Vec<PathBuf>,
+        left_out: Vec<LeftOut>,
+    ) -> Copies {
+        Copies {
+            own: Some(Own {
+                home,
+                programs,
+                left_out,
+            }),
+            ..self
+        }
+    }
+
+    /// The same, where a run of a commit gets the program `packed` by gzip in its emptied place, and finds it by the
+    /// variable `named`: a test that needs one takes none that a member built.
+    pub fn carrying(self, named: &'static str, packed: &'static [u8]) -> Copies {
+        Copies {
+            carried: Some(Carried { named, packed }),
+            ..self
         }
     }
 
@@ -144,26 +266,55 @@ impl Copies {
         self.building.env.get(PORT)?.parse().ok()
     }
 
-    pub(crate) fn at(&self, lane: Lane, place: usize) -> Copy {
-        let beside = place > 1;
-        let folder = self.folder.join(match beside {
-            true => format!("{lane}-{place}"),
-            false => lane.to_string(),
-        });
+    /// The one for `what` at `place` of its lane.
+    pub(crate) fn at(&self, what: &What, place: usize) -> Copy {
+        let (lane, beside) = (what.lane, place > 1);
+        let commit = what.commit.clone().filter(|_| what.of_commit);
+        let mut name = lane.to_string();
+        if beside {
+            name = format!("{name}-{place}");
+        }
+        if commit.is_some() {
+            name.push_str("-commit");
+        }
+        let folder = self.folder.join(name);
         let half = |jobs: NonZeroUsize| {
             NonZeroUsize::new(jobs.get() / 2).unwrap_or(NonZeroUsize::MIN)
         };
+        let output = self.building.room.output(&folder, lane, beside);
         Copy {
             files: folder.join("files").join(self.repo.to_string()),
-            output: self.building.room.output(&folder, lane, beside),
+            output: match commit {
+                Some(_) => output.for_one_run(),
+                None => output,
+            },
             place: folder,
             jobs: self
                 .building
                 .jobs
                 .map(|jobs| if beside { half(jobs) } else { jobs }),
-            nice: if beside { NICE_BESIDE } else { NICE },
+            at: place,
             building: self.building.clone(),
+            carried: self.carried.filter(|_| commit.is_some()),
+            own: self.own.clone(),
+            commit,
         }
+    }
+}
+
+impl Carried {
+    /// Lays it in `place`, where nothing lies, and gives its path.
+    fn lay(self, place: &Path) -> Result<PathBuf, CopyError> {
+        let path = place.join("carried");
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o755)
+            .open(&path)
+            .map_err(CopyError::io(&path))?;
+        io::copy(&mut GzDecoder::new(self.packed), &mut file)
+            .map_err(CopyError::io(&path))?;
+        Ok(path)
     }
 }
 
@@ -174,20 +325,85 @@ impl Copy {
         what: &What,
         tree: &Sha,
         words: &[String],
+        folders: &ProgramFolders,
     ) -> Result<process::Command, CopyError> {
+        let env = self.env(folders)?;
+        if let (Some(_), Some(program)) = (&self.own, what.command.first())
+            && !program.contains('/')
+            && env.which_real(program, &self.place).is_none()
+        {
+            let path = env.0.get(OsStr::new("PATH")).cloned().unwrap_or_default();
+            return Err(CopyError::NoProgram {
+                program: program.clone(),
+                path: path.to_string_lossy().into_owned(),
+            });
+        }
         self.output.make_room()?;
-        self.lay(&what.clone, tree)?;
+        match &self.commit {
+            Some(commit) => self.bring(&what.clone, commit),
+            None => self.lay(&what.clone, tree),
+        }?;
         self.set_cargo()?;
-        let mut command = process::Command::new("nice");
-        command.arg("-n").arg(self.nice.to_string()).args(words);
-        let env = Env::current().real().for_repo().0.into_iter();
-        let env = env.filter(|(name, _)| !Copy::is_callers(name));
+        let mut command = process::Command::stepping_back(words, self.at);
+        let env = env
+            .0
+            .into_iter()
+            .filter(|(name, _)| !name.is_among(CALLERS));
         command.env_clear().envs(env).envs(&self.building.env);
         if let Some(jobs) = self.jobs {
             command.env("RUST_TEST_THREADS", jobs.to_string());
         }
+        if self.commit.is_some() {
+            // The compiler's cache holds what other runs built, and cargo's folder the sources that they unpacked, which
+            // cargo compiles without another look at their checksums.
+            command
+                .env(WRAPPER, "")
+                .env(CARGO, self.place.join("cargo"));
+            // Its name is short: the path of a socket below it has room for about 100 characters.
+            let temporary = self.place.join("t");
+            fs::create_dir(&temporary).map_err(CopyError::io(&temporary))?;
+            command.env("TMPDIR", temporary);
+        }
+        if let Some(carried) = &self.carried {
+            command.env(carried.named, carried.lay(&self.place)?);
+        }
         command.current_dir(self.files.join(&what.folder));
         Ok(command)
+    }
+
+    /// What a run over it gets of its caller's environment, with the PATH where it finds its programs.
+    fn env(&self, folders: &ProgramFolders) -> Result<Env, JoinPathsError> {
+        let env = Env::current();
+        Ok(match &self.own {
+            Some(own) => own.env()?,
+            None => env.for_repo().real().with_programs(folders),
+        })
+    }
+
+    /// Where a run of a commit looks for its programs, and the names of its caller's variables that it does not get; none
+    /// for another run.
+    pub(crate) fn told(&self, command: &process::Command) -> Option<String> {
+        let own = self.own.as_ref()?;
+        let set: BTreeMap<_, _> = command.get_envs().collect();
+        let path = set.get(OsStr::new("PATH")).copied().flatten();
+        let left: Vec<String> = Env::current()
+            .0
+            .keys()
+            .filter(|name| !set.contains_key(name.as_os_str()))
+            .map(|name| name.to_string_lossy().into_owned())
+            .collect();
+        let left_out: String = own
+            .left_out
+            .iter()
+            .map(|folder| {
+                format!("it looks for none in a folder of `program_folders`: {folder}\n")
+            })
+            .collect();
+        Some(format!(
+            "it looks for its programs in {}\n{left_out}it does not get these variables of its caller: {}",
+            path.unwrap_or_default().to_string_lossy(),
+            left.join(", ")
+        ))
     }
 
     /// Its build output.
@@ -195,24 +411,15 @@ impl Copy {
         self.output
     }
 
-    fn is_callers(name: &OsStr) -> bool {
-        name.to_str().is_some_and(|name| {
-            let is = |callers: &&str| {
-                name == *callers || callers.ends_with('_') && name.starts_with(callers)
-            };
-            CALLERS.iter().any(is)
-        })
-    }
-
     /// Makes the copy hold the files of `tree`, a tree of `clone`, and no other. A file that is the same stays as it is,
     /// so cargo builds again only what changed.
     fn lay(&self, clone: &Path, tree: &Sha) -> Result<(), CopyError> {
         // A clone that is gone by now, or has the tree no more, says nothing of the copy.
-        Copy::git(
+        self.git(
             clone,
             &["rev-parse", "-q", "--verify", &format!("{tree}^{{tree}}")],
         )?;
-        let objects = Copy::git(
+        let objects = self.git(
             clone,
             &[
                 "rev-parse",
@@ -234,21 +441,11 @@ impl Copy {
 
     /// The same, with git's folder of objects at `objects`.
     fn fill(&self, objects: &str, tree: &Sha) -> Result<(), CopyError> {
-        fs::create_dir_all(&self.files).map_err(CopyError::io(&self.files))?;
         let own = self.files.join(".git");
         // A command writes there too, and git's settings, its attributes or a link to another repository can name a
         // program. The index names none: it alone stays, by which the same files stay.
         let index = fs::read(own.join("index")).ok();
-        match fs::symlink_metadata(&own)
-            .if_there()
-            .map_err(CopyError::io(&own))?
-        {
-            Some(at) if at.is_dir() => fs::remove_dir_all(&own),
-            Some(_) => fs::remove_file(&own),
-            None => Ok(()),
-        }
-        .map_err(CopyError::io(&own))?;
-        Copy::git(&self.files, &["init", "-q", "-b", "main", "--template="])?;
+        self.begin()?;
         if let Some(index) = index {
             let kept = own.join("index");
             fs::write(&kept, index).map_err(CopyError::io(&kept))?;
@@ -260,8 +457,46 @@ impl Copy {
         borrowed
             .replace_with(objects.as_bytes())
             .map_err(CopyError::io(&borrowed))?;
-        let commit =
-            self.own_git(&["commit-tree", "-m", "the files of a run", tree.as_str()])?;
+        self.hold(tree.as_str())
+    }
+
+    /// Makes the copy, an empty one, hold the files of `commit`. Git fetches it from `clone`, and so computes the id of each
+    /// object from what it holds: one that lies there under the id of another comes under its own, and the commit lacks it.
+    fn bring(&self, clone: &Path, commit: &Sha) -> Result<(), CopyError> {
+        self.begin()?;
+        let clone = clone.to_string_lossy();
+        self.own_git(&[
+            "fetch",
+            "--quiet",
+            "--no-tags",
+            "--no-recurse-submodules",
+            "--depth=1",
+            &clone,
+            commit.as_str(),
+        ])?;
+        self.hold(&format!("{commit}^{{tree}}"))
+    }
+
+    /// Gives the copy a new git, with nothing in it.
+    fn begin(&self) -> Result<(), CopyError> {
+        fs::create_dir_all(&self.files).map_err(CopyError::io(&self.files))?;
+        let own = self.files.join(".git");
+        match fs::symlink_metadata(&own)
+            .if_there()
+            .map_err(CopyError::io(&own))?
+        {
+            Some(at) if at.is_dir() => fs::remove_dir_all(&own),
+            Some(_) => fs::remove_file(&own),
+            None => Ok(()),
+        }
+        .map_err(CopyError::io(&own))?;
+        self.git(&self.files, &["init", "-q", "-b", "main", "--template="])?;
+        Ok(())
+    }
+
+    /// Lays the files of `tree`, which the copy's git reads, and no other, under a commit of its own.
+    fn hold(&self, tree: &str) -> Result<(), CopyError> {
+        let commit = self.own_git(&["commit-tree", "-m", "the files of a run", tree])?;
         let commit = commit.trim();
         self.own_git(&["clean", "-ffdxq"])?;
         // It writes a file again that a command changed, also where both trees hold the same one.
@@ -275,30 +510,23 @@ impl Copy {
     fn own_git(&self, args: &[&str]) -> Result<String, CopyError> {
         let git = format!("--git-dir={}", self.files.join(".git").display());
         let files = format!("--work-tree={}", self.files.display());
-        Copy::git(
+        self.git(
             &self.files,
             &[&[git.as_str(), files.as_str()], args].concat(),
         )
     }
 
-    /// What `git <args>` prints in `folder`. No hook that a command left there runs.
-    fn git(folder: &Path, args: &[&str]) -> Result<String, CopyError> {
-        let own = [
-            "-c",
-            "core.hooksPath=/dev/null",
-            "-c",
-            "core.fsmonitor=false",
-            "-c",
-            "user.name=co",
-            "-c",
-            "user.email=co@localhost",
-            "-c",
-            "commit.gpgSign=false",
-        ];
-        let env = Env::current().real().for_repo();
-        let done = System::default()
+    /// What `git <args>` prints in `folder`. No hook that a command left there runs. The one of a run of a commit reads no
+    /// settings of a user.
+    fn git(&self, folder: &Path, args: &[&str]) -> Result<String, CopyError> {
+        let own = ["-c", "user.name=co", "-c", "user.email=co@localhost"];
+        let env = match &self.own {
+            Some(own) => own.env()?.own_git(),
+            None => Env::current().real().for_repo(),
+        };
+        let done = SteadyGit::default()
             .run(
-                &Command::git(own.iter().chain(args), DEADLINE)
+                &Command::git([&own, args].concat(), DEADLINE)
                     .cwd(folder)
                     .env(env),
             )?

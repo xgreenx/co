@@ -1,9 +1,9 @@
 //! The layer table: every workspace crate names its layer, and depends only on crates of a lower layer; its tests
 //! also use the test drivers of a crate marked `harness`. Every crate takes the workspace's lints, which forbid
-//! `unsafe`, but the one marked `unsafe_allowed`. A library or binary that builds no test program holds no test. No
-//! two test programs share a name, and a crate's tests are one program but for those in [`APART`]. The crate below all
-//! others names the most lines its source may have. No item is shown to some modules of its crate alone,
-//! and an error becomes a refusal in one way.
+//! `unsafe`, but the one marked `unsafe_allowed`. A library or binary that builds no test program holds no test, and
+//! a library is checked once. No two test programs share a name, and a crate's tests are one program but for those in
+//! [`APART`]. The crate below all others names the most lines its source may have. No item is shown to some modules of
+//! its crate alone, and an error becomes a refusal in one way.
 
 use cargo_metadata::{
     DependencyKind,
@@ -12,10 +12,15 @@ use cargo_metadata::{
     Package,
     Target,
 };
+use co_core::MAC_TESTS;
 use serde::Deserialize;
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     error::Error,
+    ffi::OsStr,
     fs,
     path::{
         Path,
@@ -34,6 +39,51 @@ const APART: [&str; 4] = [
     "co-core: daemon_client",
     // A child another test starts holds a copy of the publisher's lock until it execs.
     "co-store: publish",
+];
+
+/// How a line names the branch `main` by hand.
+const MAIN: [&str; 3] = ["\"main\"", "origin/main", "heads/main"];
+
+/// The files that may, below `crates/`, by what they name so. The branch of the company's own repository is
+/// `co_core::company::MAIN`, the default branch of any other what `co_github::FoundRepo` finds.
+const NAMES_MAIN: [(&str, &[&str]); 6] = [
+    (
+        "what the branch of the company's own repository is called where its settings name none",
+        &["co-core/src/company.rs"],
+    ),
+    (
+        "the branch that `co` itself is built from",
+        &[
+            "co-cli/src/cmd/unreleased.rs",
+            "co-cli/src/cmd/update/live.rs",
+            "co-cli/src/cmd/update/next.rs",
+            "co-cli/src/provenance.rs",
+            "co-github/src/github/commit.rs",
+            "co-watch/src/fencetests.rs",
+            "co-watch/src/program.rs",
+        ],
+    ),
+    (
+        "Rust's own `main`",
+        &[
+            "co-callers/src/build.rs",
+            "co-callers/src/lints/uncalled.rs",
+            "co-callers/src/picks.rs",
+            "co-run/src/away/macos.rs",
+        ],
+    ),
+    (
+        "a folder or a repository that `co` makes",
+        &["co-cli/src/cmd/daemon/compiler.rs", "co-run/src/copies.rs"],
+    ),
+    (
+        "the key of a settings row that holds the branch",
+        &["co-cli/src/cmd/init.rs"],
+    ),
+    (
+        "a repository that a test makes",
+        &["co-fixtures/src/github.rs", "co-fixtures/src/knowledge.rs"],
+    ),
 ];
 
 /// A lint table: each tool's lints by name, each with its level, or its level and priority.
@@ -89,6 +139,19 @@ struct WorkspaceLints {
 #[derive(Deserialize)]
 struct SharedLints {
     lints: LintTable,
+}
+
+/// The part of a crate's `Cargo.toml` that says which programs cargo makes of its library.
+#[derive(Deserialize)]
+struct Targets {
+    lib: Option<Library>,
+}
+
+/// A crate's `[lib]`.
+#[derive(Deserialize)]
+struct Library {
+    /// Whether it holds benches: cargo takes it so where this is missing.
+    bench: Option<bool>,
 }
 
 /// A crate's `[package.metadata.co]`.
@@ -256,7 +319,7 @@ impl Workspace {
                 continue;
             };
             let mut lines = 0;
-            for file in Workspace::sources(package)? {
+            for file in Workspace::sources(package, "src")? {
                 lines += fs::read_to_string(file)?.lines().count();
             }
             if lines > most {
@@ -270,15 +333,16 @@ impl Workspace {
         Ok(found)
     }
 
-    /// The Rust files under the `src/` of `package`.
-    fn sources(package: &Package) -> Result<Vec<PathBuf>, Box<dyn Error>> {
+    /// The Rust files under the `folder` of `package`; none where it has no such folder.
+    fn sources(package: &Package, folder: &str) -> Result<Vec<PathBuf>, Box<dyn Error>> {
         let mut found = Vec::new();
         let mut folders = vec![
             package
                 .manifest_path
-                .with_file_name("src")
+                .with_file_name(folder)
                 .into_std_path_buf(),
         ];
+        folders.retain(|folder| folder.is_dir());
         while let Some(folder) = folders.pop() {
             for entry in fs::read_dir(&folder)? {
                 let path = entry?.path();
@@ -353,6 +417,88 @@ impl Workspace {
         Ok(found)
     }
 
+    /// The crates whose library does not say `bench = false`: with `--all-targets` cargo then checks all of it once more, as a
+    /// program of benches, which none of them has.
+    fn checked_twice(&self) -> Result<Vec<String>, Box<dyn Error>> {
+        let mut found = Vec::new();
+        for package in self.0.workspace_packages() {
+            if !package.targets.iter().any(Target::is_lib) {
+                continue;
+            }
+            let manifest = fs::read_to_string(&package.manifest_path)?;
+            let Targets { lib } = toml::from_str(&manifest)?;
+            if lib.is_none_or(|lib| lib.bench != Some(false)) {
+                found.push(package.name.to_string());
+            }
+        }
+        Ok(found)
+    }
+
+    /// Each test for macOS alone, or module of such, that stands in none of the [`MAC_TESTS`], as `<path>:<line>`.
+    fn mac_tests_elsewhere(&self) -> Result<Vec<String>, Box<dyn Error>> {
+        let mut found = Vec::new();
+        for package in self.0.workspace_packages() {
+            let tests = package.manifest_path.with_file_name("tests");
+            for path in Workspace::sources(package, "tests")? {
+                let modules = path.strip_prefix(&tests)?.with_extension("");
+                if modules.iter().any(Workspace::is_for_mac) {
+                    continue;
+                }
+                let shown = path.strip_prefix(&self.0.workspace_root)?.display();
+                let text = fs::read_to_string(&path)?;
+                let lines = Workspace::mac_tests(&text).into_iter();
+                found.extend(lines.map(|at| format!("{shown}:{at}")));
+            }
+        }
+        found.sort();
+        Ok(found)
+    }
+
+    /// Whether `module` is one of the [`MAC_TESTS`].
+    fn is_for_mac(module: &OsStr) -> bool {
+        MAC_TESTS.iter().any(|one| module == *one)
+    }
+
+    /// The lines of `text` that begin a test for macOS alone, a module of another name than the [`MAC_TESTS`] that only macOS
+    /// compiles, or a test inside one of the [`MAC_TESTS`] written in `text` itself: the Mac finds a program by its files.
+    fn mac_tests(text: &str) -> Vec<usize> {
+        let (mut mac, mut test) = (false, false);
+        let mut found = Vec::new();
+        // How far the module of the [`MAC_TESTS`] that is open here stands in.
+        let mut inside = None;
+        for (at, whole) in text.lines().enumerate() {
+            let line = whole.trim_start();
+            let indent = whole.len() - line.len();
+            if line == "}" && inside == Some(indent) {
+                inside = None;
+            }
+            if line.starts_with("#[") {
+                mac |= line.starts_with("#[cfg(")
+                    && line.contains("target_os = \"macos\"")
+                    && !line.contains("not(");
+                test |= line.starts_with("#[test]");
+                continue;
+            }
+            if line.starts_with("//") {
+                continue;
+            }
+            let item = line.strip_prefix("pub(crate) ").unwrap_or(line);
+            let module = item.strip_prefix("mod ").map(|name| {
+                let end = name.find([';', ' ']).unwrap_or(name.len());
+                OsStr::new(&name[..end])
+            });
+            let is_for_mac = module.map(Workspace::is_for_mac);
+            if mac && (test || is_for_mac == Some(false)) || test && inside.is_some() {
+                found.push(at + 1);
+            }
+            if is_for_mac == Some(true) && line.ends_with('{') {
+                inside = Some(indent);
+            }
+            (mac, test) = (false, false);
+        }
+        found
+    }
+
     /// Each line under the `src/` of `package` that `breaks` a rule, as `<path>:<line>`.
     fn lines_where(
         &self,
@@ -360,7 +506,7 @@ impl Workspace {
         breaks: impl Fn(&str) -> bool,
     ) -> Result<Vec<String>, Box<dyn Error>> {
         let mut found = Vec::new();
-        for path in Workspace::sources(package)? {
+        for path in Workspace::sources(package, "src")? {
             let shown = path.strip_prefix(&self.0.workspace_root)?.display();
             let text = fs::read_to_string(&path)?;
             let lines = text.lines().enumerate().filter(|(_, line)| breaks(line));
@@ -388,6 +534,89 @@ impl Workspace {
             open < 0
         });
         &given[..end.unwrap_or(given.len())]
+    }
+
+    /// Each line of a crate's source that switches a repository's hooks or programs off by itself.
+    fn own_switches(&self) -> Result<Vec<String>, Box<dyn Error>> {
+        let mut found = Vec::new();
+        for package in self.0.workspace_packages() {
+            found.extend(self.lines_where(package, |line| {
+                [
+                    "\"core.hooksPath=/",
+                    "\"core.fsmonitor=",
+                    "\"--attr-source=",
+                ]
+                .iter()
+                .any(|switch| line.contains(switch))
+            })?);
+        }
+        let shared = "crates/co-core/src/process/run.rs:";
+        found.retain(|line| !line.starts_with(shared));
+        Ok(found)
+    }
+
+    /// Each file of a crate's source that names the branch `main` by hand, but in a comment.
+    fn main_by_hand(&self) -> Result<BTreeSet<String>, Box<dyn Error>> {
+        let mut found = BTreeSet::new();
+        for package in self.0.workspace_packages() {
+            let lines = self.lines_where(package, |line| {
+                !line.trim_start().starts_with("//")
+                    && MAIN.iter().any(|named| line.contains(named))
+            })?;
+            let files = lines.iter().filter_map(|line| line.rsplit_once(':'));
+            found.extend(files.map(|(file, _)| file.to_owned()));
+        }
+        Ok(found)
+    }
+
+    /// The names of the fields of the log's line that `given`, what follows its opening bracket, writes.
+    fn log_fields(given: &str) -> BTreeSet<&str> {
+        // Its words come last, and only they and a field's value stand in quotes.
+        let (mut names, mut rest) = (BTreeSet::new(), given.trim_start());
+        while !rest.starts_with(['"', ')']) {
+            let (mut open, mut quoted) = (0, false);
+            let end = rest.find(|letter| {
+                quoted ^= letter == '"';
+                open += i32::from(!quoted && letter == '(');
+                open -= i32::from(!quoted && letter == ')');
+                open < 0 || open == 0 && !quoted && letter == ','
+            });
+            let (field, after) = rest.split_at(end.unwrap_or(rest.len()));
+            let name = field.split('=').next().unwrap_or(field);
+            names.insert(name.trim().trim_start_matches(['%', '?']));
+            rest = after.trim_start_matches(',').trim_start();
+            if rest.is_empty() {
+                break;
+            }
+        }
+        names
+    }
+
+    /// Each error line of `text` that has another before it with fields of the same names, by its line and those names.
+    fn alike_in(text: &str) -> Vec<String> {
+        let mut before = BTreeSet::new();
+        let lines = text.match_indices("tracing::error!(");
+        lines
+            .filter_map(|(at, written)| {
+                let names = Workspace::log_fields(&text[at + written.len()..]);
+                let line = text[..at].matches('\n').count() + 1;
+                let told = format!("{line}: {names:?}");
+                (!before.insert(names)).then_some(told)
+            })
+            .collect()
+    }
+
+    /// The same of each file of a crate's source.
+    fn errors_alike(&self) -> Result<Vec<String>, Box<dyn Error>> {
+        let mut found = Vec::new();
+        for package in self.0.workspace_packages() {
+            for path in Workspace::sources(package, "src")? {
+                let shown = path.strip_prefix(&self.0.workspace_root)?.display();
+                let alike = Workspace::alike_in(&fs::read_to_string(&path)?);
+                found.extend(alike.iter().map(|line| format!("{shown}:{line}")));
+            }
+        }
+        Ok(found)
     }
 
     /// Each line of a crate's source that makes a refusal of the bare words of a value by hand.
@@ -514,6 +743,13 @@ fn a_target_that_builds_no_test_program_holds_no_test() -> Result<(), Box<dyn Er
     Ok(())
 }
 
+/// Break: leave `bench = false` out of the `[lib]` of one crate.
+#[test]
+fn each_library_is_checked_once() -> Result<(), Box<dyn Error>> {
+    assert_eq!(Workspace::read()?.checked_twice()?, Vec::<String>::new());
+    Ok(())
+}
+
 /// An item is its module's own, its crate's (`pub(crate)`) or everybody's (`pub`).
 /// Break: write `pub(super)` before one item of any crate.
 #[test]
@@ -529,6 +765,20 @@ fn an_error_becomes_a_refusal_in_one_way() -> Result<(), Box<dyn Error>> {
         Workspace::read()?.refused_by_hand()?,
         Vec::<String>::new(),
         "write `impl Refuses for` the error where its words say enough, else a refusal that names what failed",
+    );
+    Ok(())
+}
+
+/// The look at a new version knows an error by its module and the names of its fields: of two alike, a new one hides behind
+/// one that came before.
+/// Break: take `holds_save` out of its line in `dockerkeep.rs`, and `power` out of another.
+#[test]
+fn two_errors_of_one_file_differ_in_the_names_of_their_fields()
+-> Result<(), Box<dyn Error>> {
+    assert_eq!(
+        Workspace::read()?.errors_alike()?,
+        Vec::<String>::new(),
+        "give each a field that names what is lost, such as `slack_door = \"shut\"`",
     );
     Ok(())
 }
@@ -572,5 +822,71 @@ fn a_test_in_a_library_without_a_test_program_is_named() -> Result<(), Box<dyn E
     )?;
     let workspace = Workspace::at(&root.path().join("Cargo.toml"))?;
     assert_eq!(workspace.unrun_tests()?, ["a/src/parts/mod.rs:1"]);
+    Ok(())
+}
+
+/// The daemon's Mac runs the tests of these modules alone, and no other system compiles a test for macOS. Break: write a test
+/// for macOS alone beside the others of its file.
+#[test]
+fn each_test_for_macos_alone_stands_where_it_is_run() -> Result<(), Box<dyn Error>> {
+    assert_eq!(
+        Workspace::read()?.mac_tests_elsewhere()?,
+        Vec::<String>::new(),
+        "move it to a module `macos` in a file of its own, or to `sandbox` where it starts one",
+    );
+    Ok(())
+}
+
+/// Breaks: read the attributes in one order alone; pass over a module of a file of its own, or a test inside a module `macos`
+/// of this file; or name what is no test, or runs elsewhere too.
+#[test]
+fn a_test_for_macos_alone_is_told_by_its_attributes() {
+    let mac = "#[cfg(target_os = \"macos\")]\n";
+    for (item, is_one) in [
+        (format!("{mac}#[test]\nfn lists() {{}}\n"), true),
+        (format!("#[test]\n{mac}fn lists() {{}}\n"), true),
+        (format!("{mac}mod speech;\n"), true),
+        (format!("{mac}pub(crate) mod speech {{\n"), true),
+        (format!("{mac}mod macos;\n"), false),
+        (format!("{mac}mod sandbox {{\n"), false),
+        (
+            "mod macos {\n    #[test]\n    fn lists() {}\n}\n".to_owned(),
+            true,
+        ),
+        (
+            "mod macos {\n    mod daemon;\n}\n#[test]\nfn lists() {}\n".to_owned(),
+            false,
+        ),
+        (
+            format!("{mac}use std::fs;\n#[test]\nfn lists() {{}}\n"),
+            false,
+        ),
+        (format!("{mac}fn helps() {{}}\n"), false),
+        (
+            "#[cfg(not(target_os = \"macos\"))]\n#[test]\nfn lists() {}\n".to_owned(),
+            false,
+        ),
+    ] {
+        assert_eq!(!Workspace::mac_tests(&item).is_empty(), is_one, "{item}");
+    }
+}
+
+/// Break: write `origin/main` in a file that reads a repository of anybody, or leave one in the list that names it no more.
+#[test]
+fn no_repository_s_default_branch_is_taken_for_main() -> Result<(), Box<dyn Error>> {
+    let files = NAMES_MAIN.iter().flat_map(|(_, files)| *files);
+    let named: BTreeSet<String> = files.map(|file| format!("crates/{file}")).collect();
+    assert_eq!(
+        Workspace::read()?.main_by_hand()?,
+        named,
+        "ask `co_github::FoundRepo` or `GitDir::origin_main` which branch is the default one",
+    );
+    Ok(())
+}
+
+/// `co_core::Command::STEADY` holds the switches, and `steady_git` runs with them. Break: write one beside a call of git.
+#[test]
+fn the_switches_of_a_steady_git_stand_in_one_list() -> Result<(), Box<dyn Error>> {
+    assert_eq!(Workspace::read()?.own_switches()?, Vec::<String>::new());
     Ok(())
 }

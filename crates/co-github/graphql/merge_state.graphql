@@ -1,8 +1,9 @@
 # Whether a PR's merge button works now: GitHub's merge state (CLEAN, UNSTABLE for a failing check, DIRTY for
 # conflicts, BEHIND its base, BLOCKED by a rule), its review decision, which says when the rule is an approval,
 # whether GitHub can rebase it onto its base, whether it is still open (OPEN, MERGED or CLOSED), its base branch
-# and the open PRs which that branch heads, the repo's default branch and the merge methods it allows, and whether it is
-# set to merge by itself. `co needs` and the owner watch ask this for many PRs in one query, one aliased `repository`
+# and the open PRs which that branch heads, the repo's default branch and the merge methods it allows, whether it is
+# set to merge by itself, when and as which commit it merged, and its reviews, whose last by each of the repo's people says who asks for
+# changes. `co needs` and the owner watch ask this for many PRs in one query, one aliased `repository`
 # per PR.
 fragment MergeState on PullRequest {
   mergeStateStatus
@@ -12,5 +13,10 @@ fragment MergeState on PullRequest {
   baseRefName
   baseRef { associatedPullRequests(states: OPEN, first: 30) { nodes { url isCrossRepository } } }
   autoMergeRequest { enabledAt }
+  mergedAt
+  mergeCommit { oid }
+  opinions: reviews(last: 100) {
+    nodes { fullDatabaseId state author { login __typename } authorAssociation submittedAt body }
+  }
   baseRepository { defaultBranchRef { name } rebaseMergeAllowed mergeCommitAllowed squashMergeAllowed }
 }

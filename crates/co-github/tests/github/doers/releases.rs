@@ -2,9 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use co_core::company::OWNER_LOGIN;
 use co_fixtures::github::{
     Answer,
+    OWNER_LOGIN,
     ScriptedGh,
 };
 use co_github::{
@@ -59,7 +59,7 @@ fn a_release_goes_out_as_it_was_read() {
     let company = Company::new(script.gh());
     let seen = company
         .doers()
-        .start(&publish(), &doer("owner"), &before(&OWNER_LOGIN));
+        .start(&publish(), &doer("owner"), &before(OWNER_LOGIN));
     let done = Seen::Done {
         link: Some("https://github.com/acme/site/releases/tag/v1.4.0".into()),
         by: None,
@@ -84,7 +84,7 @@ fn a_draft_that_changed_is_not_published() {
         let seen =
             company
                 .doers()
-                .start(&publish(), &doer("owner"), &before(&OWNER_LOGIN));
+                .start(&publish(), &doer("owner"), &before(OWNER_LOGIN));
         assert!(matches!(seen, Seen::NotDone { .. }), "{seen:?}");
         assert_eq!(script.writes(), 0);
     }
@@ -95,8 +95,6 @@ fn a_draft_that_changed_is_not_published() {
 fn a_release_that_went_out_with_another_file_is_not_done() {
     let script = ScriptedGh::new(&[release("Spring", false, "sha256:bb"), commit(HEAD)]);
     let company = Company::new(script.gh());
-    let seen = company
-        .doers()
-        .seen(&publish(), &before(&OWNER_LOGIN), None);
+    let seen = company.doers().seen(&publish(), &before(OWNER_LOGIN), None);
     assert!(matches!(seen, Seen::NotDone { .. }), "{seen:?}");
 }

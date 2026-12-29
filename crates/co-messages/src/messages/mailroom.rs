@@ -63,6 +63,7 @@ use co_github::{
 use co_store::{
     Need,
     by_id::ById,
+    order::Subtask,
     store::CURRENT,
 };
 use co_sys::{
@@ -71,6 +72,10 @@ use co_sys::{
 };
 
 use memchr::memmem::Finder;
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use sha2::{
     Digest,
     Sha256,
@@ -139,10 +144,7 @@ use crate::{
         Item,
         NotListed,
     },
-    envelope::{
-        Prompting,
-        Seq,
-    },
+    envelope::Seq,
     files::Sum,
     queue::ReviewAsk,
 };
@@ -545,23 +547,15 @@ impl Mailroom {
         Seq(self.index.records)
     }
 
-    /// Each recipient with unread messages that prompt it, by its key in the log, in the keys' order; each message
-    /// with whether it also summons a harness member's launcher.
-    pub fn due(&self) -> Vec<(String, Vec<Prompting>)> {
-        let mut due: Vec<(String, Vec<Prompting>)> = self
-            .index
-            .inboxes
-            .iter()
-            .map(|(member, inbox)| {
-                (
-                    member.clone(),
-                    inbox.prompting().collect::<Vec<Prompting>>(),
-                )
-            })
-            .filter(|(_, prompting)| !prompting.is_empty())
+    /// Each recipient with unread messages, by its key in the log, in the keys' order.
+    pub fn unread(&self) -> Vec<(&str, &Inbox)> {
+        let inboxes = self.index.inboxes.iter();
+        let mut unread: Vec<(&str, &Inbox)> = inboxes
+            .map(|(member, inbox)| (member.as_str(), inbox))
+            .filter(|(_, inbox)| inbox.unread().next().is_some())
             .collect();
-        due.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
-        due
+        unread.sort_unstable_by_key(|(member, _)| *member);
+        unread
     }
 
     /// Whether the owner's word `word` went out as a message.
@@ -703,7 +697,8 @@ impl Mailroom {
         prs.into_iter().cloned().collect()
     }
 
-    /// Whether the owner's list has or had a button that merges or approves `pr` at `head`.
+    /// Whether the owner's list has or had a button that merges or approves `pr` at `head`, but for one that the watcher
+    /// took off.
     pub fn was_offered(&self, pr: &PullRequestRef, head: &Sha) -> bool {
         self.index
             .offered
@@ -734,10 +729,10 @@ impl Mailroom {
         })
     }
 
-    /// The review `ask` can ask for: of the only pull request its text links. None for an open merge line, which that
+    /// The review `ask` asks for, by [`Sent::sole_verdict`]. None for an open merge line, which that
     /// pull request's merge answers.
     pub fn review_ask(&self, ask: &Sent) -> Option<ReviewAsk> {
-        let pr = PullRequestRef::sole_link(&ask.text)?;
+        let pr = ask.sole_verdict()?;
         if self.merge_lines(&pr).any(|line| line.id == ask.id) {
             return None;
         }
@@ -750,12 +745,14 @@ impl Mailroom {
     /// What [`Room::settle`](super::room::Room::settle) appends as GitHub read `pr` settled as `how` says at `at`: the
     /// settle when an ask is parked until `pr`, which returns it to its member's queue, or when it closed with an open
     /// merge line naming it, which that ends; the merge, which answers each such line; and the notice that tells each
-    /// line's author, of the newest line alone. Nothing when no ask waits on `pr`.
+    /// line's author, of the newest line alone, but for those of `asked`, whom another message tells that the head their
+    /// line named merged. Nothing when no ask waits on `pr`.
     pub(crate) fn settling(
         &self,
         pr: &PullRequestRef,
         at: At,
         how: Settling,
+        asked: &BTreeSet<String>,
     ) -> Vec<Record> {
         let closed = how == Settling::Closed;
         let lines: BTreeMap<&str, &MergeLine> = self
@@ -780,6 +777,7 @@ impl Mailroom {
                 return records;
             }
         };
+        lines.retain(|line| line.sha != merge.head || !asked.contains(&line.by));
         let notices =
             self.numbered(lines.into_iter().map(|line| line.merged(&merge, at)));
         records.push(Record::Merged(Merged {
@@ -1157,18 +1155,16 @@ impl Mailroom {
         queues
     }
 
-    /// Whether `member` owes `asker` an answer.
-    pub fn owes(&self, member: &str, asker: &str) -> bool {
-        let inbox = self.index.inboxes.get(member);
-        inbox.is_some_and(|inbox| inbox.open().any(|ask| ask.sent.sender == asker))
-    }
-
-    /// When `asker` sent the last ask that somebody owes it an answer to; none where nobody does.
-    pub fn awaits(&self, asker: &str) -> Option<At> {
+    /// The asks of `asker`'s that somebody owes it an answer to, one that its reader handed on among them as it was sent;
+    /// but for those that carry a question: it tells itself what it is about.
+    pub fn awaits(&self, asker: &str) -> BTreeSet<OpenAsk> {
         let open = self.index.inboxes.values().flat_map(Inbox::open);
-        open.filter(|ask| ask.sent.sender == asker)
-            .map(|ask| ask.sent.at)
-            .max()
+        open.filter(|ask| self.question_of(ask.sent.id).is_none())
+            .filter_map(|ask| match self.index.firsts.get(&ask.sent.id) {
+                Some(first) => (first.asker == asker).then(|| first.ask.clone()),
+                None => (ask.sent.sender == asker).then(|| OpenAsk::of(&ask.sent)),
+            })
+            .collect()
     }
 
     /// Each open ask with the member that owes its answer, by member.
@@ -1423,6 +1419,35 @@ impl Written {
     }
 }
 
+/// An ask that somebody owes its sender an answer to.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct OpenAsk {
+    /// The ask.
+    pub id: MessageId,
+    /// When it was sent.
+    pub at: At,
+    /// The row that waits for the answer; none where the ask tells none.
+    pub about: Option<Subtask>,
+}
+
+impl OpenAsk {
+    fn of(sent: &Sent) -> OpenAsk {
+        OpenAsk {
+            id: sent.id,
+            at: sent.at,
+            about: sent.about.clone(),
+        }
+    }
+}
+
+/// An ask as it was sent, before its reader handed it on.
+#[derive(Clone, Debug)]
+struct FirstAsk {
+    /// Who sent it.
+    asker: String,
+    ask: OpenAsk,
+}
+
 /// A message's line in the log, read alone: one read of its bytes, checked against the digest the fold took of them.
 #[derive(Debug)]
 pub struct Line {
@@ -1555,6 +1580,8 @@ struct Index {
     asked: HashSet<MessageId>,
     /// Each ask handed on, and the ask its hand logged: an answer to that one settles both.
     handed: HashMap<MessageId, MessageId>,
+    /// The ask that a chain of hands began with, by the last ask it was passed on as, until that one is resolved.
+    firsts: HashMap<MessageId, FirstAsk>,
     /// The members with asks parked until an event that has not come, by the event: an answer or a pull request's
     /// end. A park until a time waits for no line.
     waiting: HashMap<Until, Vec<String>>,
@@ -1642,6 +1669,7 @@ impl Index {
                 self.files
                     .extend(sent.files.iter().map(|file| file.sum.clone()));
                 if let Some(reply) = sent.reply {
+                    self.keeps_first(sent, reply);
                     let holder = sent.moved_from.as_ref().unwrap_or(&sent.sender);
                     self.inbox(holder).resolved(reply);
                 }
@@ -1750,12 +1778,20 @@ impl Index {
             Record::AwaitedDone(AwaitedDone { n, at, ending }) => {
                 self.list_changes += 1;
                 self.later.remove(n);
-                if let Some(Awaited {
-                    by, link: Some(pr), ..
-                }) = self.ends(*n, *at, EndedBy::Item(ending.clone()))
-                    && matches!(ending, Ending::Merged(_))
-                {
-                    self.merge_told.entry(pr).or_default().insert(by);
+                let item = self.ends(*n, *at, EndedBy::Item(ending.clone()));
+                match (item, ending) {
+                    (
+                        Some(Awaited {
+                            by, link: Some(pr), ..
+                        }),
+                        Ending::Merged(_),
+                    ) => {
+                        self.merge_told.entry(pr).or_default().insert(by);
+                    }
+                    (Some(item), Ending::Removed(by)) if by == WATCHER => {
+                        self.takes_back(item.button.as_ref());
+                    }
+                    _ => {}
                 }
                 self.presses.left(*n);
             }
@@ -1985,6 +2021,15 @@ impl Index {
                 .entry(pr.clone())
                 .or_default()
                 .insert(head.clone());
+        }
+    }
+
+    /// Forgets the head that `button` merges or approves, so that a merge at it may go onto the list anew.
+    fn takes_back(&mut self, button: Option<&Act>) {
+        if let Some(Act::Merge { pr, head, .. } | Act::Approve { pr, head }) = button
+            && let Some(heads) = self.offered.get_mut(pr)
+        {
+            heads.remove(head);
         }
     }
 

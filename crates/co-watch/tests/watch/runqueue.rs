@@ -26,14 +26,15 @@ use co_github::{
 use co_run::{
     Ci,
     Host,
-    Hosted,
     Lanes,
+    Runners,
+    Runs,
 };
 use co_watch::{
-    runners::Runners,
     runqueue::{
         Answer,
         Asked,
+        HeadJobs,
         Said,
     },
     runwatch::{
@@ -41,6 +42,11 @@ use co_watch::{
         Results,
     },
 };
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+use tempfile::TempDir;
 
 pub(crate) const REPO: &str = "ada/engine";
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -58,6 +64,7 @@ pub(crate) struct Case {
     pub(crate) github: FakeGitHub,
     pub(crate) repo: Repo,
     pub(crate) commit: Sha,
+    folder: TempDir,
 }
 
 impl Case {
@@ -66,7 +73,12 @@ impl Case {
             github: FakeGitHub::default(),
             repo: REPO.parse().expect("a repository"),
             commit: COMMIT.parse().expect("a commit"),
+            folder: TempDir::new().expect("a folder"),
         }
+    }
+
+    fn runs(&self) -> Runs {
+        Runs::at(self.folder.path()).expect("the queue's folder")
     }
 
     /// One more workflow run of the commit, with each job's name, attempt and conclusion; the jobs' ids are the run's
@@ -130,10 +142,12 @@ impl Case {
         let asked = Asked {
             ci: &ci,
             repo: &self.repo,
-            commit: &self.commit,
             command: &command,
+            runs: &self.runs(),
         };
-        asked.said(&self.github).expect("an answer")
+        let jobs =
+            HeadJobs::of(&self.github, &self.repo, &self.commit).expect("the jobs");
+        asked.said(&jobs, &self.github).expect("an answer")
     }
 
     fn link(&self, id: u64) -> RunRef {
@@ -299,6 +313,36 @@ fn a_whole_run_hears_which_jobs_failed() {
     assert_eq!(case.said(WHOLE), red);
 }
 
+/// Breaks: take a job that ran out of its time for one that somebody stopped; or let its log, which ends early, answer for
+/// tests by name.
+#[test]
+fn a_job_that_ran_out_of_its_time_is_red_for_a_whole_run_alone() {
+    let mut case = Case::new();
+    let (passed, cut_off) = (Some(Conclusion::Success), Some(Conclusion::TimedOut));
+    let failed = Some(Conclusion::Failure);
+    let jobs = [
+        ("Tests", 1, passed),
+        ("Lint", 1, cut_off.clone()),
+        ("ci", 1, failed.clone()),
+    ];
+    case.run(10, RunEvent::PullRequest, &jobs);
+    let red = |case: &Case, run: u64, job: &str| Said::Red {
+        run: case.link(run),
+        jobs: vec![job.to_owned()],
+    };
+    assert_eq!(case.said(WHOLE), red(&case, 10, "Lint"));
+
+    let mut case = Case::new();
+    let jobs = [("Tests", 1, cut_off), ("ci", 1, failed)];
+    case.run(20, RunEvent::PullRequest, &jobs);
+    case.log(
+        20,
+        "    PASS [   0.003s] (1/2) engine::suite turns::first\n",
+    );
+    assert_eq!(case.said("cargo test -p engine"), red(&case, 20, "Tests"));
+    assert_eq!(case.said(NAMED), Said::Silent(case.link(20)));
+}
+
 #[test]
 fn a_cancelled_run_gives_no_answer() {
     let mut case = Case::new();
@@ -325,6 +369,17 @@ fn the_newest_run_and_the_last_attempt_count() {
     assert_eq!(case.said(WHOLE), Said::Going(case.link(20)));
 }
 
+/// Each run is asked at once. Break: have one that GitHub does not tell of take the answer of a newer one.
+#[test]
+fn an_older_run_that_does_not_read_costs_no_answer() {
+    let mut case = Case::new();
+    let passed = [("ci", 1, Some(Conclusion::Success))];
+    case.run(10, RunEvent::PullRequest, &passed);
+    case.run(20, RunEvent::PullRequest, &passed);
+    case.github.attempts.remove(&(REPO.to_owned(), 10));
+    assert_eq!(case.said(WHOLE), case.passed(20));
+}
+
 /// Break: name every test, and a crate's hundreds fill the line.
 #[test]
 fn an_answer_names_the_first_tests_and_counts_the_rest() {
@@ -340,35 +395,17 @@ fn an_answer_names_the_first_tests_and_counts_the_rest() {
     assert_eq!(answer.to_string(), said);
 }
 
-/// The jobs of `macos.yml` that stand in for one another.
-pub(crate) const FIRST: &str = "Tests on macOS";
-const SECOND: &str = "Tests on macOS, second try";
-
-impl Case {
-    /// What the jobs on GitHub's Mac say of the tests that `command` picks.
-    fn pushed(&self, command: &str) -> Said {
-        let hosted: Hosted = toml::from_str(&format!(
-            "starts = []\nbranch = \"macos/\"\njobs = [\"{FIRST}\", \"{SECOND}\"]"
-        ))
-        .expect("settings");
-        let command: Vec<String> =
-            command.split_whitespace().map(str::to_owned).collect();
-        let of = (&self.repo, &self.commit);
-        Said::of_pushed(&hosted, of, &command, &self.github).expect("an answer")
-    }
-}
-
-/// Breaks: read a pull request's jobs; take a commit without a run for one that passed; say "on Linux";
-/// lose the count or the failed name on the way into the run's log.
+/// Breaks: take a commit without a run for one that passed; lose the count or the failed name on the way into the run's log.
 #[test]
-fn the_log_of_github_s_mac_says_how_the_picked_tests_ended() {
+fn the_log_of_github_says_how_the_picked_tests_ended() {
     let mut case = Case::new();
-    assert_eq!(case.pushed(NAMED), Said::Unseen);
-    case.run(7, RunEvent::Other, &[(FIRST, 1, Some(Conclusion::Failure))]);
+    assert_eq!(case.said(NAMED), Said::Unseen);
+    let failure = Some(Conclusion::Failure);
+    case.run(7, RunEvent::PullRequest, &[("Tests", 1, failure)]);
     case.log(7, LOG);
 
-    let Said::Answered(failed) = case.pushed(NAMED) else {
-        panic!("{:?}", case.pushed(NAMED));
+    let Said::Answered(failed) = case.said(NAMED) else {
+        panic!("{:?}", case.said(NAMED));
     };
     assert!(!failed.passed());
     let told = failed.ended().to_string();
@@ -377,14 +414,13 @@ fn the_log_of_github_s_mac_says_how_the_picked_tests_ended() {
         "{told}"
     );
 
-    let Said::Answered(answer) = case.pushed("cargo test --test suite brakes") else {
+    let Said::Answered(answer) = case.said("cargo test -p engine brakes") else {
         panic!("the tests that failed are not picked");
     };
     assert!(answer.passed());
     let counted = |answer: &Answer| {
         let log = answer.tests.as_ref().expect("its tests").to_string();
-        let log = JobLog(&log);
-        (log.tests_run(&Runners::default()), log.failed_tests())
+        (Runners::default().ran(&log), JobLog(&log).failed_tests())
     };
     assert_eq!(counted(&answer), (Some(1), BTreeSet::new()));
     assert_eq!(
@@ -393,41 +429,9 @@ fn the_log_of_github_s_mac_says_how_the_picked_tests_ended() {
     );
     // A test that the log lacks did not pass.
     assert!(matches!(
-        case.pushed("cargo test --test suite wings"),
+        case.said("cargo test -p engine wings"),
         Said::Silent(_)
     ));
-}
-
-/// Breaks: take the first try's end for the answer, though it had no machine; or the word of the last one.
-#[test]
-fn a_try_without_a_machine_leaves_the_answer_to_the_next() {
-    let mut case = Case::new();
-    case.run(
-        7,
-        RunEvent::Other,
-        &[(FIRST, 1, Some(Conclusion::Cancelled)), (SECOND, 1, None)],
-    );
-    let jobs = case.github.attempts.get_mut(&(REPO.to_owned(), 7));
-    let [first, second] = &mut jobs.expect("the jobs")[..] else {
-        panic!("two jobs");
-    };
-    (first.machine, second.machine) = (false, false);
-    assert_eq!(case.pushed(NAMED), Said::Going(case.link(7)));
-
-    // The first had a machine, so the second was skipped.
-    let mut case = Case::new();
-    case.run(
-        7,
-        RunEvent::Other,
-        &[
-            (FIRST, 1, Some(Conclusion::Failure)),
-            (SECOND, 1, Some(Conclusion::Skipped)),
-        ],
-    );
-    case.log(7, LOG);
-    let jobs = case.github.attempts.get_mut(&(REPO.to_owned(), 7));
-    jobs.expect("the jobs")[1].machine = false;
-    assert!(matches!(case.pushed(NAMED), Said::Answered(_)));
 }
 
 /// Breaks: read the first part's log alone; answer while a part runs or before it is there; or let a part that ended
@@ -475,6 +479,43 @@ const PARTS: [&str; 6] = [
     include_str!("parts/2.log"),
     include_str!("parts/3.log"),
 ];
+
+/// Breaks: ask GitHub again for the log of an ended job; keep one that GitHub told only in part, where a second test that
+/// failed is missing; or keep any for ever.
+#[test]
+fn the_log_of_an_ended_job_is_asked_for_once() {
+    let mut case = Case::new();
+    let failed = Some(Conclusion::Failure);
+    case.run(10, RunEvent::PullRequest, &[("Tests", 1, failed)]);
+    let asked = |case: &Case| {
+        let calls = case.github.take_calls();
+        calls.get("job_log").map_or(0, |logs| logs.calls)
+    };
+    let (first, _) = LOG.split_once('\n').expect("a line");
+    case.log(10, first);
+    assert!(matches!(case.said(NAMED), Said::Answered(answer) if answer.passed()));
+    assert_eq!(case.runs().job_log(10).expect("reads"), None, "a part");
+
+    case.log(
+        10,
+        &format!("{LOG}2026-12-17T10:00:01.0000000Z Cleaning up orphan processes\n"),
+    );
+    for asks in [2, 0] {
+        assert!(matches!(case.said(NAMED), Said::Answered(answer) if !answer.passed()));
+        assert_eq!(asked(&case), asks);
+    }
+    let brakes = case.said("cargo test -p engine brakes");
+    assert!(matches!(brakes, Said::Answered(answer) if answer.passed()));
+    assert_eq!(asked(&case), 0, "it is kept, for each test of it");
+
+    let now = Timestamp::now();
+    let sooner = now + SignedDuration::from_hours(23);
+    case.runs().drop_unheard(sooner.into()).expect("the folder");
+    assert!(case.runs().job_log(10).expect("reads").is_some());
+    let later = now + SignedDuration::from_hours(25);
+    case.runs().drop_unheard(later.into()).expect("the folder");
+    assert_eq!(case.runs().job_log(10).expect("reads"), None);
+}
 
 /// Breaks: look for the parts by another name than GitHub gives them; or read a line of their logs otherwise than it is.
 #[test]

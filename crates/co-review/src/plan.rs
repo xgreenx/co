@@ -30,7 +30,6 @@ use co_store::{
         Roster,
         Session,
     },
-    spec::COLUMNS,
     steps::{
         RowList,
         RowStep,
@@ -497,19 +496,15 @@ impl Planned {
         new.map(|row| row.id().to_owned()).collect()
     }
 
-    /// The ids of the open rows the write added or changed that say nothing of a feature, an empty cell or no column for
-    /// it: a row that builds none says so with `–`.
+    /// The ids of the open rows the write added or changed that say nothing of a feature: a row that builds none says so
+    /// with [`SERVES_NONE`](co_store::spec::SERVES_NONE).
     pub fn featureless(&self) -> Vec<String> {
         if self.file != HandFile::Plan {
             return Vec::new();
         }
         let (added, after) = (self.added(), Plan::from(self.after.as_str()));
-        let silent = |row: &Row| {
-            let line = after.lines().find(|line| line.text() == row.line);
-            line.is_none_or(|line| line.cell(COLUMNS[1]).is_none_or(str::is_empty))
-        };
         let rows = after.open_rows().into_iter();
-        rows.filter(|row| added.contains(&row.line) && silent(row))
+        rows.filter(|row| added.contains(&row.line) && row.names_no_feature)
             .map(|row| row.id().to_owned())
             .collect()
     }
@@ -545,12 +540,6 @@ impl Planned {
             let held = |same: &dyn Fn(&Row) -> bool| {
                 before.iter().any(|old| old.id() == id && same(old))
             };
-            let restated = !held(&|old| old.state == row.state);
-            if row.half_closed() && !row.half_done() && restated {
-                said.push(format!(
-                    "{id} stays open: write its state as `dropped` alone, and the rest into its text"
-                ));
-            }
             let nowhere =
                 |row: &Row| row.free_for().is_some() && row.names_none_of(&task.repos);
             if task.repos.len() > 1 && nowhere(&row) && !held(&nowhere) {
@@ -581,14 +570,9 @@ impl Planned {
         if self.file != HandFile::Plan {
             return Vec::new();
         }
-        let has = |task: &Task, repo: &Repo| {
-            task.repos
-                .iter()
-                .any(|own| own.eq_ignore_ascii_case(repo.as_str()))
-        };
         let known = tasks.iter().flat_map(|other| &other.repos);
-        let known = known.filter_map(|repo| repo.parse::<Repo>().ok());
-        let foreign: BTreeSet<Repo> = known.filter(|repo| !has(task, repo)).collect();
+        let foreign: BTreeSet<&Repo> =
+            known.filter(|repo| !task.repos.contains(repo)).collect();
         let (added, before) = (self.added(), Plan::from(self.before.as_str()).rows());
         let mut said = Vec::new();
         for row in Plan::from(self.after.as_str()).open_rows() {
@@ -605,7 +589,7 @@ impl Planned {
                 }
                 let mut having = tasks
                     .iter()
-                    .filter(|other| other.open() && has(other, repo));
+                    .filter(|other| other.open() && other.repos.contains(repo));
                 let holder = match (having.next(), having.next()) {
                     (Some(one), None) => format!("; {} has it", one.id),
                     _ => String::new(),
@@ -631,7 +615,8 @@ impl Planned {
     }
 
     /// For each member of `task` but `writer` that a row the write added or changed names in its owner cell, those
-    /// rows ([`Plan::changed_since`]), and whether one is new to it ([`Plan::new_to`]).
+    /// rows ([`Plan::changed_since`]), and whether one is new to it ([`Plan::new_to`]). Where none is, only what the member
+    /// builds by ([`RowChange::to_build`]).
     pub fn changed(&self, task: &Task, writer: Option<&str>) -> Vec<Changed> {
         let (before, after) = (
             Plan::from(self.before.as_str()),
@@ -646,10 +631,15 @@ impl Planned {
                 let named: Vec<RowChange> = named.cloned().collect();
                 let rows: Vec<Row> =
                     named.iter().map(|change| change.row.clone()).collect();
-                (!named.is_empty()).then(|| Changed {
+                let new = after.new_to(&before, &rows, name);
+                let rows = match new {
+                    true => named,
+                    false => named.into_iter().filter_map(RowChange::to_build).collect(),
+                };
+                (!rows.is_empty()).then(|| Changed {
                     member: member.clone(),
-                    new: after.new_to(&before, &rows, name),
-                    rows: named,
+                    new,
+                    rows,
                 })
             })
             .collect()

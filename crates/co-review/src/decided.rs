@@ -6,16 +6,21 @@ use std::{
 };
 
 use co_core::{
-    ARCHITECT,
     At,
+    ChangeName,
+    Changed,
+    Critical,
     DecisionId,
+    HeldBy,
     PullRequestRef,
     PushRef,
     Refusal,
     Repo,
-    SECURITY_AUDITOR,
+    Ruling,
     Sha,
     ShortSha as _,
+    Subject,
+    TaskId,
     Verdict,
     company::OWNER,
 };
@@ -37,7 +42,6 @@ use co_ledger::{
     },
 };
 use co_store::{
-    called::called,
     log::LogRow as _,
     stamp::UtcDay as _,
     store::{
@@ -45,17 +49,18 @@ use co_store::{
         Write,
     },
     task::{
+        LinkedRequest,
+        Of,
         Task,
         Tasks,
+        Uncovered,
+        WordAsked,
     },
 };
 
-use crate::{
-    company::{
-        Company,
-        CompanyError,
-    },
-    state::LastVerdict,
+use crate::company::{
+    Company,
+    CompanyError,
 };
 
 /// The owner's recorded yes to a merge that is theirs.
@@ -102,28 +107,54 @@ pub(crate) struct PushYes {
     pub(crate) names: bool,
 }
 
+/// What the owner's decision that a merge goes by says of it at a commit.
+pub(crate) enum Word {
+    /// It carries the merge: it links the request, or an architect and a security auditor say that its words cover the
+    /// change.
+    Covers(Yes),
+    /// These have yet to say whether it covers the change.
+    Unsaid(Vec<Uncovered>),
+    /// One of these says that it does not cover the change.
+    Denied(Vec<Uncovered>),
+    /// It holds no longer, or for something else.
+    Void(Refusal),
+}
+
 /// What a decision of the owner is asked to let through.
 enum Act<'a> {
-    /// The merge of a request.
-    Merge(&'a PullRequestRef),
+    /// The merge of a request, with the task that is about to link it.
+    Merge {
+        pr: &'a PullRequestRef,
+        linking: Option<&'a str>,
+    },
     /// A push of a task.
     Push { push: &'a PushRef, task: &'a str },
+    /// A change with a finding that is left as it is.
+    Leave {
+        change: &'a ChangeName,
+        repo: Repo,
+        task: &'a Task,
+    },
 }
 
 impl Act<'_> {
     /// The repository it is done in.
     fn repo(&self) -> &Repo {
         match self {
-            Act::Merge(pr) => &pr.repo,
+            Act::Merge { pr, .. } => &pr.repo,
             Act::Push { push, .. } => &push.repo,
+            Act::Leave { repo, .. } => repo,
         }
     }
 
     /// That `id` does not let it through, and `why`.
     fn refused(&self, id: DecisionId, why: impl fmt::Display) -> Refusal {
         Refusal::new(match self {
-            Act::Merge(pr) => format!("{pr} is not merged by {id}: {why}."),
+            Act::Merge { pr, .. } => format!("{pr} is not merged by {id}: {why}."),
             Act::Push { push, .. } => format!("{push} is not pushed by {id}: {why}."),
+            Act::Leave { change, .. } => {
+                format!("{id} leaves no finding on {change} as it is: {why}.")
+            }
         })
     }
 
@@ -338,17 +369,21 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         pr: &PullRequestRef,
         undone: Option<&PullRequestRef>,
     ) -> Result<Yes, CompanyError> {
-        let act = Act::Merge(pr);
+        self.yes_linking(id, (pr, None), undone)
+    }
+
+    /// The same, where the task `linking` counts as one that links `pr`.
+    fn yes_linking(
+        &self,
+        id: DecisionId,
+        (pr, linking): (&PullRequestRef, Option<&str>),
+        undone: Option<&PullRequestRef>,
+    ) -> Result<Yes, CompanyError> {
+        let act = Act::Merge { pr, linking };
         let ledger = Ledger::of(self.store.as_ref())?;
         let decision = act.recorded(&ledger, id)?;
-        let texts = [&decision.words, &decision.settles];
-        let about = |pr: &PullRequestRef| {
-            texts
-                .iter()
-                .any(|text| PullRequestRef::linked(text).any(|linked| linked == *pr))
-        };
-        let links = about(pr);
-        let reverts = undone.is_some_and(about);
+        let links = decision.links(pr);
+        let reverts = undone.is_some_and(|undone| decision.links(undone));
         if let Some(undone) = undone.filter(|_| !links && !reverts) {
             let why = format!("it links neither this request nor {undone}");
             return Err(act.refused(id, why).into());
@@ -370,6 +405,162 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         })
     }
 
+    /// Refused unless the owner's decision `id` holds now and speaks of `change` of `task`, so that a finding on it may stay
+    /// as it is: it links the request, for a single act too, or it is for the task or a row of the request. One for a whole
+    /// repository, a project or the company says nothing of a finding.
+    pub(crate) fn leaves(
+        &self,
+        task: &Task,
+        change: &ChangeName,
+        id: DecisionId,
+    ) -> Result<(), CompanyError> {
+        let repo = task.repo_of(change).ok_or_else(|| {
+            Refusal::new(format!("{change} has no repository in {}.", task.id))
+        })?;
+        let act = Act::Leave { change, repo, task };
+        let ledger = Ledger::of(self.store.as_ref())?;
+        let decision = act.recorded(&ledger, id)?;
+        let links = task.shown_by(change).is_some_and(|pr| decision.links(pr));
+        let level = decision.reach.as_ref().map(Reach::level);
+        if !links && !matches!(level, Some(Level::Task { .. })) {
+            let why = "it links no such request and is not for its task";
+            return Err(act.refused(id, why).into());
+        }
+        let used = match links {
+            true => Ok(()),
+            false => Err("it is for one act and does not link this request".to_owned()),
+        };
+        self.lets(&act, &ledger, decision, used)
+    }
+
+    /// What `member`, the author of `pr` of `task`, has to say before anybody is called for a merge that is the owner's
+    /// whatever the reviewers of its `files` say: the decision that it goes by. None once it is named, and where the merge
+    /// hangs on the lines it changes, unless the task asks the owner about each of its merges.
+    pub fn decision_to_name(
+        &self,
+        task: &Task,
+        (pr, member): (&PullRequestRef, &str),
+        files: &[String],
+    ) -> Option<String> {
+        let named = task.request(pr).and_then(LinkedRequest::decision);
+        if named.is_some()
+            || task.outside.contains_key(pr)
+            || task.self_reviewer(pr) != Some(member)
+        {
+            return None;
+        }
+        let changed: Vec<Changed<'_>> =
+            files.iter().map(|path| Changed::at(path)).collect();
+        let merge = &self.config.approvals.merge;
+        let ruling = match task.asks_owner(pr) {
+            true => Ruling::Owner(Critical::Task(task.id.clone())),
+            false => merge.ruling(&pr.repo, &changed, |_, _| true),
+        };
+        match ruling {
+            Ruling::Company
+            | Ruling::Owner(
+                Critical::Unlisted
+                | Critical::Path {
+                    why: HeldBy::Lines | HeldBy::Marked,
+                    ..
+                },
+            ) => None,
+            Ruling::Owner(why) => Some(format!(
+                "{OWNER} merges {pr}: {why}. Name the decision that it goes by, and an architect and a security auditor are \
+                 called by themselves: `co pr link {} {pr} --decision P-…`. Where none says it, the merge line puts it onto {OWNER}'s \
+                 list once the reviews are in.",
+                task.id
+            )),
+        }
+    }
+
+    /// What `role` is asked of the decision that `pr` of `task` names; none where it names none, or nobody is asked.
+    pub fn word_asked(
+        &self,
+        task: &Task,
+        pr: &PullRequestRef,
+        role: &str,
+    ) -> Result<Option<WordAsked>, CompanyError> {
+        let named = task.request(pr).and_then(LinkedRequest::decision);
+        match named.filter(|_| WordAsked::of(role)) {
+            Some(id) => Ok(self.asks_covers(pr, id)?.then_some(WordAsked(id))),
+            None => Ok(None),
+        }
+    }
+
+    /// What `verdict`, given on `pr` of `task`, leaves out of what its role is asked of the decision that `pr` names; none
+    /// where it says that the decision covers the change, or that it does not, and where nobody waits for the word: whoever
+    /// opened a request from outside merges it, and a change of `files` may be the company's to merge by what the approves at
+    /// the verdict's commit say, or by its lines.
+    pub fn word_unsaid(
+        &mut self,
+        task: &Task,
+        (pr, files): (&PullRequestRef, &[String]),
+        verdict: &Verdict,
+    ) -> Result<Option<WordAsked>, CompanyError> {
+        let checks = &verdict.checks;
+        if task.outside.contains_key(pr) {
+            return Ok(None);
+        }
+        let word = self.word_asked(task, pr, verdict.role.as_str())?;
+        let Some(WordAsked(id)) = word.filter(|WordAsked(id)| {
+            !Verdict::covers(checks, *id) && !Verdict::denies(checks, *id)
+        }) else {
+            return Ok(None);
+        };
+        let said =
+            task.turns(self.carry.as_mut())
+                .said(pr, verdict.sha.as_ref(), [task])?;
+        let changed: Vec<Changed<'_>> =
+            files.iter().map(|path| Changed::at(path)).collect();
+        // The paths alone do not tell it where it hangs on the lines: the calls read those, and whoever is asked hears it
+        // from them.
+        Ok(
+            match said.at_best(&self.config.approvals.merge, &pr.repo, &changed) {
+                Ruling::Company
+                | Ruling::Owner(Critical::Path {
+                    why: HeldBy::Lines | HeldBy::Marked,
+                    ..
+                }) => None,
+                Ruling::Owner(_) => Some(WordAsked(id)),
+            },
+        )
+    }
+
+    /// Refused where `pr` cannot merge by the owner's decision `id` once `task` links it, whoever names it.
+    pub fn may_decide(
+        &self,
+        task: &TaskId,
+        pr: &PullRequestRef,
+        id: DecisionId,
+    ) -> Result<(), CompanyError> {
+        self.yes_linking(id, (pr, Some(task.as_str())), None)
+            .map(drop)
+    }
+
+    /// Whether the merge of `pr` by the owner's decision `id` waits for those who say that its words cover the change:
+    /// where it holds for `pr` and does not link it.
+    pub fn asks_covers(
+        &self,
+        pr: &PullRequestRef,
+        id: DecisionId,
+    ) -> Result<bool, CompanyError> {
+        Ok(self.asks_word(pr, id)?.unwrap_or_default())
+    }
+
+    /// The same as [`Company::asks_covers`]; none where `id` does not let `pr` merge, whoever says what of it.
+    pub fn asks_word(
+        &self,
+        pr: &PullRequestRef,
+        id: DecisionId,
+    ) -> Result<Option<bool>, CompanyError> {
+        match self.yes_to(id, pr, None) {
+            Ok(yes) => Ok(Some(!yes.links)),
+            Err(CompanyError::Refused(_)) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
     /// Refused unless `decision` of `ledger` holds now and reaches `act`: for a task that links the request or is the
     /// push's own, the repository, a project that has it, or the company. `used` is what one that was used
     /// says to it.
@@ -389,11 +580,25 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }
         .map_err(|why| act.refused(decision.id, why))?;
         let reached = match (decision.reach.as_ref().map(Reach::level), act) {
-            (Some(Level::Task { task, .. }), Act::Merge(pr)) => {
-                store.load(task.as_str())?.prs.contains_key(*pr)
+            (Some(Level::Task { task, .. }), Act::Merge { pr, linking }) => {
+                *linking == Some(task.as_str())
+                    || store.load(task.as_str())?.prs.contains_key(*pr)
             }
             (Some(Level::Task { task: of, .. }), Act::Push { task, .. }) => {
                 of.as_str() == *task
+            }
+            (
+                Some(Level::Task { task, rows }),
+                Act::Leave {
+                    change, task: of, ..
+                },
+            ) => {
+                let own = of.rows_of(*change, Of::Any);
+                task.as_str() == of.id
+                    && (rows.is_empty()
+                        || rows
+                            .iter()
+                            .any(|row| own.iter().any(|id| row.to_string() == *id)))
             }
             (Some(Level::Repository(repo)), _) => repo == act.repo(),
             (Some(Level::Project(name)), _) => Projects::of(self.build)?
@@ -410,40 +615,69 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }
     }
 
-    /// What `reviews`, the last verdicts on a change, lack before the owner's decision `id`, which does not name the
-    /// change, lets `sha` of it through: an approve by an architect and one by a security auditor, neither its author, each
-    /// there and naming `id`. Both say that its words cover what the change does. A company without one of the two roles
-    /// asks the other alone. None where nothing is lacking.
+    /// What `on` of `task` lacks before the owner's decision `id`, which does not name it, lets `sha` of it through, as
+    /// [`Task::uncovered`] counts it, in words; none where nothing is lacking.
     pub(crate) fn uncovered(
         &self,
-        reviews: &[LastVerdict],
-        sha: &Sha,
-        id: DecisionId,
+        task: &Task,
+        on: &Subject,
+        (sha, id): (&Sha, DecisionId),
+        own: impl Fn(&str) -> bool,
     ) -> Option<String> {
-        let unnamed = |role: &str| {
-            let given = reviews
-                .iter()
-                .filter(|given| !given.beside && given.role == role);
-            let lacks: Option<Vec<String>> =
-                given.map(|given| given.lacks_name(sha, id)).collect();
-            let says = match lacks?.join(", ") {
-                nobody if nobody.is_empty() => "nobody reviewed it".to_owned(),
-                says => says,
-            };
-            Some(format!("{}: {says}", called(role)))
+        let lacks = task.uncovered(on, (sha, id), &self.config.roles, own);
+        (!lacks.is_empty()).then(|| Self::lacking((sha, id), &lacks))
+    }
+
+    /// That `lacks` say of `sha` that the owner's decision `id` covers it, in words.
+    pub(crate) fn lacking((sha, id): (&Sha, DecisionId), lacks: &[Uncovered]) -> String {
+        let lacks: Vec<String> = lacks.iter().map(Uncovered::to_string).collect();
+        format!(
+            "each of these approves {} with `--checks {}{id}`: {}",
+            sha.short_sha(),
+            Verdict::COVERS,
+            lacks.join("; ")
+        )
+    }
+
+    /// What the owner's decision `id` says of the merge of `part` as `on` of `task` merges at `sha`: `on` itself or one it
+    /// joins, or a revert of `undone`. Where it does not link the request, an architect and a security auditor, neither its
+    /// author, each say at `sha` that its words cover what the change does.
+    pub(crate) fn word(
+        &self,
+        task: &Task,
+        (on, sha): (&PullRequestRef, &Sha),
+        (id, part): (DecisionId, &PullRequestRef),
+        undone: Option<&PullRequestRef>,
+    ) -> Result<Word, CompanyError> {
+        let yes = match self.yes_to(id, part, undone) {
+            Ok(yes) => yes,
+            Err(CompanyError::Refused(why)) => return Ok(Word::Void(why)),
+            Err(error) => return Err(error),
         };
-        let asked = [ARCHITECT, SECURITY_AUDITOR]
-            .into_iter()
-            .filter(|role| self.config.roles.has(role));
-        let unnamed: Vec<String> = asked.filter_map(unnamed).collect();
-        (!unnamed.is_empty()).then(|| {
-            format!(
-                "each of these approves {} with `--checks {}{id}`: {}",
-                sha.short_sha(),
-                Verdict::COVERS,
-                unnamed.join("; ")
-            )
+        // A yes to a revert links the request or the one it takes back: `yes_to` refuses any other.
+        if yes.links || undone.is_some() {
+            return Ok(Word::Covers(yes));
+        }
+        let own = |member: &str| task.self_reviewer(on) == Some(member);
+        let lacks = task.uncovered(&on.into(), (sha, id), &self.config.roles, own);
+        Ok(match lacks.iter().any(Uncovered::is_denied) {
+            true => Word::Denied(lacks),
+            false if lacks.is_empty() => Word::Covers(yes),
+            false => Word::Unsaid(lacks),
         })
+    }
+
+    /// The decision that `pr` of `task` names and [`Company::word`] of it at `sha`; none where it names none.
+    pub(crate) fn named_word(
+        &self,
+        task: &Task,
+        pr: &PullRequestRef,
+        sha: &Sha,
+    ) -> Result<Option<(DecisionId, Word)>, CompanyError> {
+        let named = task.request(pr).and_then(LinkedRequest::decision);
+        named
+            .map(|id| Ok((id, self.word(task, (pr, sha), (id, pr), None)?)))
+            .transpose()
     }
 
     /// Refused unless the owner's decision `id` is recorded, holds now and reaches `push` of `task`: that task, its

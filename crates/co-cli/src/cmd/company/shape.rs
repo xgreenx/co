@@ -2,7 +2,7 @@
 
 use std::{
     env,
-    fs,
+    path::Path,
     process::ExitCode,
     time::Instant,
 };
@@ -15,6 +15,8 @@ use clap::{
 use co_core::{
     ARCHITECT,
     ChangeName,
+    Env,
+    Home,
     PullRequestRef,
     Refusal,
     ShapeAsked,
@@ -27,7 +29,10 @@ use co_github::{
     GitReads as _,
 };
 use co_messages::{
-    envelope::Kind,
+    envelope::{
+        AnsweredBy,
+        Kind,
+    },
     queue::QueueCheck,
 };
 use co_review::shape::{
@@ -35,9 +40,12 @@ use co_review::shape::{
     ShapeToml,
     Told,
 };
-use co_roles::roles::TaskPin;
+use co_roles::roles::AGENTS;
 use co_staff::{
-    agent::Folders,
+    agent::{
+        Folders,
+        Spent,
+    },
     architect::Architect,
 };
 use co_store::roster::Roster;
@@ -103,6 +111,66 @@ struct AskArgs {
     code: Option<PullRequestRef>,
 }
 
+/// An architect with an empty memory and the card of main's newest commit.
+pub(crate) struct FreshArchitect<'a> {
+    /// The company's main checkout.
+    pub(crate) main: &'a Path,
+    /// Whose claude it is.
+    pub(crate) home: &'a Home,
+    /// The environment of who starts it.
+    pub(crate) env: &'a Env,
+    /// How long it has, and what it may cost.
+    pub(crate) settings: &'a ShapeToml,
+}
+
+/// How its answer to one question ended.
+pub(crate) struct Ended {
+    /// How long it took.
+    pub(crate) seconds: u64,
+    /// What it answered; none where no answer came.
+    pub(crate) answer: Option<String>,
+    /// Why none came.
+    pub(crate) failed: Option<String>,
+    /// What it spent; none where claude did not say.
+    pub(crate) spent: Option<Spent>,
+}
+
+impl FreshArchitect<'_> {
+    /// Starts it in `folder`, the one it reads, with all it is told and asked, and waits for its end.
+    pub(crate) fn asked(&self, text: String, folder: &Path) -> Result<Ended, Refusal> {
+        let main = MainHead::of(self.env, self.main);
+        let card = main.file(&main.pin()?, &format!("{AGENTS}/{ARCHITECT}.md"))?;
+        let architect = Architect {
+            card,
+            text,
+            folder: Folders::of(&[folder.to_owned()], self.home).map_err(Refusal::of)?,
+            effort: self.settings.effort.clone(),
+            dollars: self.settings.dollars,
+            within: self.settings.within(),
+        };
+        let began = Instant::now();
+        let answered = architect.answer(&System::default(), self.home, self.env);
+        let seconds = began.elapsed().as_secs();
+        Ok(match answered {
+            Ok(answer) => Ended {
+                seconds,
+                answer: Some(answer.text),
+                failed: None,
+                spent: Some(answer.spent),
+            },
+            Err(error) => {
+                tracing::warn!(%error, "co shape: no answer came");
+                Ended {
+                    seconds,
+                    answer: None,
+                    failed: Some(error.to_string()),
+                    spent: error.spent().cloned(),
+                }
+            }
+        })
+    }
+}
+
 impl What {
     fn at(&self) -> &ShapedRow {
         match self {
@@ -150,8 +218,8 @@ impl Command for ShapeArgs {
                 let here = env::current_dir()
                     .map_err(|e| Refusal::new(format!("no working folder: {e}")))?;
                 let words = ask.body_file.as_ref().map(BodyFile::read).transpose()?;
-                let files = match &ask.code {
-                    None => Vec::new(),
+                let (head, files) = match &ask.code {
+                    None => (None, Vec::new()),
                     Some(url) => {
                         let github = place.github()?;
                         let pr =
@@ -164,12 +232,28 @@ impl Command for ShapeArgs {
                                 pr.head_sha.short_sha()
                             )));
                         }
-                        github.changed_files(&pr)?
+                        let base = pr.base_sha.as_ref().ok_or_else(|| {
+                            Refusal::new(format!(
+                                "GitHub tells no base commit of {url}: ask again."
+                            ))
+                        })?;
+                        let change =
+                            github.whole_compare(&url.repo, base, &pr.head_sha)?;
+                        if change.files.is_empty() {
+                            return Err(Refusal::new(format!(
+                                "{url} changes nothing beside its base."
+                            )));
+                        }
+                        (Some(pr.head_sha), change.files)
                     }
                 };
-                let looked = match (&words, &ask.code) {
-                    (_, Some(pr)) => Looked::Code { pr, files: &files },
-                    (words, None) => Looked::Words(words.as_deref().unwrap_or_default()),
+                let looked = match ask.code.as_ref().zip(head.as_ref()) {
+                    Some((pr, head)) => Looked::Code {
+                        pr,
+                        head,
+                        files: &files,
+                    },
+                    None => Looked::Words(words.as_deref().unwrap_or_default()),
                 };
                 if let Some(to) = &ask.to {
                     let staff = Roster::of(&**place.reader()?)?;
@@ -181,36 +265,14 @@ impl Command for ShapeArgs {
                     }
                 }
                 let posed = co.pose(&settings, id, row, looked)?;
-                let main = place.main_checkout()?;
-                let pin = MainHead::of(place.env(), &main).pin()?;
-                let card = TaskPin::new(&main, &pin.parse().map_err(Refusal::of)?)
-                    .card(ARCHITECT);
-                let card = fs::read_to_string(&card).map_err(|e| {
-                    Refusal::new(format!(
-                        "the architect's card of main's newest commit: {e}: {}. `co roles card` puts it there.",
-                        card.display()
-                    ))
-                })?;
-                let home = place.home()?;
-                let architect = Architect {
-                    card,
-                    text: posed.text,
-                    folder: Folders::of(&[here], home).map_err(Refusal::of)?,
-                    effort: settings.effort.clone(),
-                    dollars: settings.dollars,
-                    within: settings.within(),
-                };
-                let began = Instant::now();
-                let answered = architect.answer(&System::default(), home, place.env());
-                let seconds = began.elapsed().as_secs();
-                let spent = match &answered {
-                    Ok(answer) => Some(&answer.spent),
-                    Err(error) => {
-                        tracing::warn!(%error, "co shape: no answer came");
-                        error.spent()
-                    }
-                };
-                if let Some(spent) = spent {
+                let ended = FreshArchitect {
+                    main: &place.main_checkout()?,
+                    home: place.home()?,
+                    env: place.env(),
+                    settings: &settings,
+                }
+                .asked(posed.text, &here)?;
+                if let Some(spent) = &ended.spent {
                     // The answer is paid for: it is told and kept all the same.
                     if let Err(error) = place.add_job(&spent.job(place.now())) {
                         tracing::warn!(%error, "co shape: `co usage` does not count this job");
@@ -218,9 +280,11 @@ impl Command for ShapeArgs {
                 }
                 let asked = ShapeAsked {
                     row: posed.row,
-                    pr: ask.code.clone().map(ChangeName::from),
-                    seconds,
-                    answer: answered.ok().map(|answer| answer.text),
+                    pr: ask.code.clone().map(|code| ChangeName::from(code).into()),
+                    head,
+                    seconds: ended.seconds,
+                    answer: ended.answer,
+                    failed: ended.failed,
                 };
                 let asked = co.without_credentials(asked);
                 let told = Told {
@@ -233,9 +297,9 @@ impl Command for ShapeArgs {
                 co.note_shape(id, asked)?;
                 if let Some((to, shape)) = ask.to.as_deref().zip(words) {
                     let text = format!("{}\n\n---\n\n{told}", shape.trim_end());
-                    let sent = place.tell(to, text, Kind::Ask).map_err(|why| {
+                    let sent = place.tell(to, text, Kind::Ask(AnsweredBy::Words)).map_err(|why| {
                         Refusal::new(format!(
-                            "the answer is kept, the shape is not sent: {why}\nSend it by `co msg send {to}`."
+                            "the answer is kept, the shape is not sent: {why}\nSend it by `co msg send {to} --ask --body-file -`."
                         ))
                     })?;
                     out.print(format_args!("sent to {sent}\n"))?;

@@ -1,6 +1,6 @@
-//! The finished changes that go together into one request while they wait for a place: at most [`MOST`] that share no file,
-//! that are small together and none of which waits for another. One of them opens the request, the others put their commits
-//! into it, and the place goes to that request. A change stays by itself only by a team lead's word.
+//! The finished changes that go together into one request while they wait for a place: those that [`Piece::together`] lets, that
+//! share no file and none of which waits for another. One of them opens the request, the others put their commits
+//! into it, and the place goes to that request. A change stays by itself only by a team lead's word, and a version always.
 
 use std::collections::HashMap;
 
@@ -15,49 +15,21 @@ use serde::{
 };
 
 use super::Finished;
-use crate::duty::Tell;
-
-/// How many changes go into one request at most: more of them, and a finding on one holds too many others.
-const MOST: usize = 3;
-
-/// The folder of the workflows, whose files no join pushes.
-const WORKFLOWS: &str = ".github/workflows/";
-
-/// How many lines a change without points has at most to go in with others.
-const SMALL: u64 = 1500;
-
-/// How large a change is, by which others go in with it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Size {
-    /// The points of its rows together.
-    Points(u32),
-    /// The lines it changes, where no row of it has points; none where they are not known.
-    Lines(Option<u64>),
-}
-
-impl Size {
-    /// How many of the `most` points of one request it takes; none where it goes in by itself.
-    pub(crate) fn takes(self, most: u32) -> Option<u32> {
-        match self {
-            Size::Points(points) => (points <= most).then_some(points),
-            Size::Lines(lines) => lines.is_none_or(|lines| lines <= SMALL).then_some(0),
-        }
-    }
-
-    /// Whether it and `other` stay within the `most` points of one request.
-    pub(crate) fn goes_with(self, other: Size, most: u32) -> bool {
-        let both = self.takes(most).zip(other.takes(most));
-        both.is_some_and(|(one, other)| one + other <= most)
-    }
-}
+use crate::{
+    duty::Tell,
+    together::{
+        Counted,
+        Piece,
+    },
+};
 
 /// What the plans say of the finished changes in line.
 pub(crate) trait Plans {
     /// Whether one of the two waits for the other.
     fn in_order(&self, one: &Finished, other: &Finished) -> bool;
 
-    /// How large it is.
-    fn size(&self, one: &Finished) -> Size;
+    /// The rows that it is for, with their points as the plans have them now.
+    fn rows(&self, one: &Finished) -> Vec<Counted>;
 }
 
 /// The request that a finished change goes in with.
@@ -121,31 +93,36 @@ impl Finished {
         together.is_some_and(|together| together.into == branch)
     }
 
-    /// How many changes it is: itself, and those that its request took in.
-    fn brings(&self) -> usize {
-        1 + self.took
+    /// It as a part of one request, with those that its request took in.
+    pub(crate) fn piece(&self) -> Piece {
+        Piece {
+            changes: 1 + self.took,
+            rows: self.rows.clone(),
+            lines: self.lines,
+            workflow: Piece::has_workflow(&self.files),
+            alone: self.is_by_itself(),
+        }
+    }
+
+    /// Whether it goes in by itself: by a team lead's word, as a version, or as what mends the red main branch.
+    fn is_by_itself(&self) -> bool {
+        self.version || self.mends.is_some() || self.apart.is_some()
     }
 
     /// Whether it can take others in: a request, or a branch whose author opens one next. One whose place ran out holds no
     /// others up.
     fn can_open(&self) -> bool {
         let opens = self.works.is_none() || self.own.is_some() && !self.ran_out;
-        opens && self.apart.is_none() && self.mends.is_none()
+        opens && !self.is_by_itself()
     }
 
-    /// Whether it may go in with another: nothing else than its turn holds it, and what it changes is known. A join pushes
-    /// no file of a workflow, so whoever changes one opens a request of their own.
+    /// Whether it may go in with another: nothing else than its turn holds it, and what it changes is known.
     fn may_group(&self) -> bool {
-        self.waits()
-            && !self.files.iter().any(|file| file.starts_with(WORKFLOWS))
-            && self.mends.is_none()
-            && self.apart.is_none()
-            && !self.files.is_empty()
+        self.waits() && !self.unbuilt && !self.files.is_empty()
     }
 
-    /// Whether both can stand in one request: they are of one repository, share no file, and `plans` says that neither
-    /// waits for the other.
-    fn fits(&self, other: &Finished, plans: &impl Plans) -> bool {
+    /// Whether both are of one repository, share no file, and `plans` says that neither waits for the other.
+    fn is_beside(&self, other: &Finished, plans: &impl Plans) -> bool {
         self.repo == other.repo
             && !self.files.iter().any(|file| other.files.contains(file))
             && !plans.in_order(self, other)
@@ -159,38 +136,30 @@ impl Finished {
         parted: Vec<Parted>,
         plans: &impl Plans,
     ) -> Vec<Tell> {
-        let may_group = |one: &&Finished| one.repo == *repo && one.may_group();
-        let takes: HashMap<String, Option<u32>> = line
-            .iter()
-            .filter(may_group)
-            .map(|one| (one.tip.branch.clone(), plans.size(one).takes(most)))
+        let pieces = line.iter().filter(|one| one.repo == *repo);
+        let pieces: HashMap<String, Piece> = pieces
+            .map(|one| (one.tip.branch.clone(), one.piece()))
             .collect();
-        let points = |one: &Finished| takes.get(&one.tip.branch).copied().flatten();
+        let fits = |all: &[&Finished]| {
+            let pieces = all.iter().filter_map(|one| pieces.get(&one.tip.branch));
+            Piece::together(pieces, most).is_ok()
+        };
         for at in 0..line.len() {
             let one = &line[at];
-            if one.repo != *repo || !one.may_group() || one.together.is_some() {
+            let is_free = one.repo == *repo && one.may_group() && one.together.is_none();
+            if !is_free || !fits(&[one]) {
                 continue;
             }
-            let Some(own) = points(one) else { continue };
-            let fits_all = |opener: &Finished| {
-                let mut members = line.iter().filter(|other| {
-                    other.repo == *repo && other.goes_into(&opener.tip.branch)
-                });
-                members.all(|member| member.fits(one, plans))
-            };
-            let has_room = |opener: &&Finished| {
+            let takes = |opener: &&Finished| {
                 let members = line.iter().filter(|other| {
                     other.repo == *repo && other.goes_into(&opener.tip.branch)
                 });
-                let (brought, theirs) = members.fold((0, 0), |(brought, sum), member| {
-                    (brought + member.brings(), sum + points(member).unwrap_or(0))
-                });
-                opener.leads()
-                    && opener.may_group()
-                    && brought + one.brings() <= MOST
-                    && theirs + own <= most
+                let mut all: Vec<&Finished> = members.collect();
+                let apart = all.iter().all(|member| member.is_beside(one, plans));
+                all.push(one);
+                opener.leads() && opener.may_group() && apart && fits(&all)
             };
-            let group = line.iter().filter(has_room).find(|opener| fits_all(opener));
+            let group = line.iter().find(takes);
             if let Some(into) = group.map(|opener| opener.tip.branch.clone()) {
                 line[at].together = Some(Together::into(&into));
                 continue;
@@ -200,15 +169,14 @@ impl Finished {
                 *place != at
                     && other.may_group()
                     && other.together.is_none()
-                    && other.brings() + one.brings() <= MOST
-                    && points(other).is_some_and(|theirs| theirs + own <= most)
-                    && other.fits(one, plans)
+                    && other.is_beside(one, plans)
+                    && fits(&[other, one])
             };
             let Some((with, _)) = line.iter().enumerate().find(free) else {
                 continue;
             };
             let first = at.min(with);
-            // One that takes others in already as a draft needs nothing opened, and one that says it stands alone takes none.
+            // One that takes others in already as a draft needs nothing opened, and one that says it mends the main branch takes none.
             let opens = [first, at.max(with)]
                 .into_iter()
                 .min_by_key(|&place| (line[place].alone, line[place].own.is_none()))
@@ -247,7 +215,7 @@ impl Finished {
             if one.repo != *repo {
                 continue;
             }
-            let stays = one.apart.is_none() && one.mends.is_none();
+            let stays = !one.is_by_itself();
             if let Some(together) = one
                 .together
                 .take_if(|together| !stays || !openers.contains(&together.into))
@@ -342,7 +310,7 @@ impl Finished {
                 // Without a link there is nothing to do yet.
                 tells.push(match waits {
                     true => Tell::notice(to, text, Wake::Ride),
-                    false => Tell::ask(to, text, Wake::Now),
+                    false => Tell::act(to, text, Wake::Now),
                 });
             }
         }
@@ -360,7 +328,8 @@ impl Finished {
         };
         let alone = match self.alone {
             true => {
-                "\n- Take the line `Alone:` out of its text: a request that has one takes nothing in."
+                "\n- Take the line `Mends:` out of its text, since it mends no red run now: a request that has one takes \
+                 nothing in."
             }
             false => "",
         };

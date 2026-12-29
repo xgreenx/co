@@ -1,16 +1,19 @@
 //! How CI ended on a pull request, and what is left to do once it passed or a review came in after it.
 
-use crate::hook::{
-    left::{
-        Left,
-        Reviewed,
+use crate::{
+    hook::{
+        left::{
+            Left,
+            Reviewed,
+        },
+        linked::Linked,
+        logged::Untold,
+        notices::{
+            Teller,
+            told::Told,
+        },
     },
-    linked::Linked,
-    logged::Untold,
-    notices::{
-        Teller,
-        told::Told,
-    },
+    unsaid::Words,
 };
 use co_core::{
     PullRequestRef,
@@ -67,8 +70,9 @@ impl<G: GitHub> Teller<G> {
         said.and(passed).and(self.complete(pr, linked))
     }
 
-    /// Tells the member `linked` names that every review of `pr` is in and its merge line is left, where the checks that
-    /// its base's rules require passed, or all of them, or its head runs none: once for a head.
+    /// Tells the member `linked` names that every review of `pr` is in and its merge line is left, or who says that the
+    /// decision by which it is to merge does not cover it, where the checks that its base's rules require passed, or all of
+    /// them, or its head runs none: once for a head.
     pub(crate) fn complete(
         &mut self,
         pr: &PullRequestRef,
@@ -93,8 +97,25 @@ impl<G: GitHub> Teller<G> {
         if ci.draft {
             return Ok(());
         }
-        let Some(to) = self.merger(pr, linked, &ci.head)? else {
-            return Ok(());
+        let to = match self.left(pr, linked, &ci.head)? {
+            Some(Left::Line(to)) => to,
+            Some(Left::Word(unsaid)) => {
+                let Some(denied) = unsaid.denied() else {
+                    return Ok(());
+                };
+                let names = format!(
+                    "{} pr link {} {pr} --decision P-…",
+                    self.co.display(),
+                    linked.task
+                );
+                let told = Told::Denied {
+                    head: ci.head,
+                    denied,
+                    names,
+                };
+                return self.say(linked, &pr.to_string(), &told);
+            }
+            Some(Left::Changes | Left::Reviews(_)) | None => return Ok(()),
         };
         self.complete.complete(pr);
         // A request that a person outside the company opened is theirs to merge: what is left of ours is the App's
@@ -121,19 +142,19 @@ impl<G: GitHub> Teller<G> {
         )
     }
 
-    /// The member that takes the merge line of `pr` at `head`, by name; none where a review is still to come, no task
-    /// tells it, it is over, or its merge line was sent. Untold where the task or GitHub did not read.
-    fn merger(
+    /// What `pr` waits for at `head`; none where no task tells it, it is over, or its merge line was sent. Untold where the
+    /// task or GitHub did not read.
+    fn left(
         &self,
         pr: &PullRequestRef,
         linked: &Linked,
         head: &Sha,
-    ) -> Result<Option<String>, Untold> {
+    ) -> Result<Option<Left>, Untold> {
         let set = self.reads.settings.now();
         let config = &set.config;
         let reviewed = self.reads.staff.read(|index, roster| {
             let gone = roster.gone(&set.limits);
-            Reviewed::of(pr, &linked.to, (index, roster), gone, config)
+            Reviewed::of(pr, &linked.to, (index, roster), &gone, config)
         });
         let reviewed = reviewed.map_err(|e| {
             tracing::warn!(url = %pr, error = %e, "co watch.github: the task of its reviews was not read");
@@ -143,9 +164,14 @@ impl<G: GitHub> Teller<G> {
             return Ok(None);
         };
         let mut carry = self.carry();
-        match reviewed.left(head, config, &*self.github, &mut carry) {
-            Ok(Left::Line(to)) => Ok((!self.settles.lined(pr, head)).then_some(to)),
-            Ok(_) => Ok(None),
+        let words = Words {
+            yes: &*self.reads.yes,
+            config,
+        };
+        let diffs = || self.github.whole_files(pr);
+        match reviewed.left((head, &words), &*self.github, diffs, &mut carry) {
+            Ok(Left::Line(_)) if self.settles.lined(pr, head) => Ok(None),
+            Ok(left) => Ok(Some(left)),
             Err(e) => {
                 tracing::warn!(url = %pr, error = %e, "co watch.github: what it still needs was not read");
                 Err(Untold)

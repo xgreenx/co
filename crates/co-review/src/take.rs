@@ -18,7 +18,6 @@ use co_store::{
     called::called,
     large_row::LargeRow,
     roster::{
-        CLAUDE,
         Member,
         Roster,
         Session,
@@ -27,6 +26,7 @@ use co_store::{
 };
 
 use crate::{
+    company::AskedQuestions,
     last_row::Board,
     wanted::Wanted,
 };
@@ -61,6 +61,8 @@ pub(crate) struct Taking<'a> {
     /// The open tasks; none where it takes work that has begun, which only a person's hold and the question of a let-go
     /// stop.
     pub(crate) board: Option<&'a Board<'a>>,
+    /// What the write asked and read already.
+    pub(crate) asked: &'a AskedQuestions,
 }
 
 /// A task's answer to a take of one of its plan rows.
@@ -159,8 +161,17 @@ impl Takes for Task {
             .names
             .get(known)
             .map_or(member.name.as_str(), String::as_str);
+        if let Err(unknown) = row.stated() {
+            return Some(Refusal::new(format!(
+                "row {} of {} can't be taken: {unknown}. Its lead writes it anew: `co plan row {}/{} --set \"state=open\"`.",
+                row.id(),
+                self.id,
+                self.id,
+                row.id()
+            )));
+        }
         let begins = row.open() && row.cell().is_some_and(|cell| cell.begun_by(name));
-        if member.harness != CLAUDE && !begins {
+        if member.is_launched() && !begins {
             return Some(Refusal::new(format!(
                 "{name} works in {}, not in Claude Code, and takes only a row whose owner cell names it: `only {name}`.",
                 member.harness
@@ -209,8 +220,8 @@ impl Takes for Task {
             )));
         }
         let mut works = held.map(|_| self.repos_of(session)).unwrap_or_default();
-        for repo in &reach {
-            if !works.contains(&repo.as_str()) {
+        for repo in reach {
+            if !works.contains(&repo) {
                 works.push(repo);
             }
         }
@@ -244,7 +255,7 @@ impl Takes for Task {
         waits: &Waits,
         taker: &Taker<'_>,
     ) -> Refusal {
-        if taker.member.harness != CLAUDE || self.member_refusal(taker).is_some() {
+        if taker.member.is_launched() || self.member_refusal(taker).is_some() {
             return refused;
         }
         let free: Vec<String> = plan

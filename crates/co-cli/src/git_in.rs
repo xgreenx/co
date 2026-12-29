@@ -7,17 +7,20 @@ use std::{
 };
 
 use co_core::{
+    Ancestry,
     Command,
     CommandRunner as _,
     Done,
     Env,
     GitDir,
-    ORIGIN_MAIN,
     Refusal,
     Repo,
+    RunError,
     Sha,
     System,
     company::{
+        ORIGIN_MAIN,
+        main_fetched,
         main_ref,
         remote,
     },
@@ -27,6 +30,8 @@ use co_store::origin::Origin;
 
 /// How long one call of git may take.
 const CALL: Duration = Duration::from_secs(60);
+/// How long a push whose commit is checked first is waited for. The checks go on after it.
+pub(crate) const CHECKED: Duration = Duration::from_secs(2 * 60 * 60);
 
 /// git in one folder.
 pub(crate) struct GitIn<'a> {
@@ -55,7 +60,7 @@ impl<'a> GitIn<'a> {
 
     /// The repository that the folder's origin names.
     pub(crate) fn repository(&self) -> Result<Repo, Refusal> {
-        let ours = GitDir::of(self.folder).and_then(|git| git.origin());
+        let ours = GitDir::of(self.folder).and_then(|git| git.github_origin());
         ours.ok_or_else(|| {
             Refusal::new("the main checkout's origin is no repository on GitHub")
         })
@@ -68,14 +73,9 @@ impl<'a> GitIn<'a> {
             return self.commit(main_ref());
         }
         let address = self.address()?;
-        let fetch = [
-            "fetch",
-            "--quiet",
-            &address,
-            "+refs/heads/main:refs/remotes/origin/main",
-        ];
+        let fetch = ["fetch", "--quiet", &address, &main_fetched()];
         self.folder.fetches_main(|| self.git(&fetch).map(drop))?;
-        self.commit(ORIGIN_MAIN)
+        self.commit(&ORIGIN_MAIN)
     }
 
     /// The commit that `rev` names in the folder.
@@ -126,12 +126,21 @@ impl<'a> GitIn<'a> {
 
     /// git with `args` and `input`, ended however it ended.
     pub(crate) fn ended(&self, args: &[&str], input: &str) -> Result<Done, Refusal> {
+        self.runs(args, input)
+            .map_err(|e| Refusal::new(format!("git {}: {e}", args.join(" "))))
+    }
+
+    fn runs(&self, args: &[&str], input: &str) -> Result<Done, RunError> {
         let git = Command::git(args, self.within)
             .cwd(self.folder)
             .env(self.env.clone())
             .input(input);
-        System::default()
-            .run(&git)
-            .map_err(|e| Refusal::new(format!("git {}: {e}", args.join(" "))))
+        System::default().run(&git)
+    }
+}
+
+impl Ancestry for GitIn<'_> {
+    fn ran(&self, args: &[&str]) -> Result<Done, RunError> {
+        self.runs(args, "")
     }
 }

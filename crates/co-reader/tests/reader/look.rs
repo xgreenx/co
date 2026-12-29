@@ -2,7 +2,7 @@
 
 use co_fixtures::tasks::commit_id;
 use std::{
-    collections::BTreeMap,
+    error::Error,
     fs,
     path::{
         Path,
@@ -19,7 +19,10 @@ use co_core::{
     Env,
     PrState,
     System,
-    company::OWNER,
+    company::{
+        self,
+        OWNER,
+    },
 };
 use co_fixtures::{
     Program as _,
@@ -43,6 +46,9 @@ use co_ledger::decisions::{
     Ledger,
 };
 use co_reader::{
+    Looks as _,
+    Programs,
+    ReaderToml,
     Server,
     World,
 };
@@ -70,17 +76,19 @@ fn opened(member: bool) -> Head {
         author: Login::from("someone"),
         member,
         base: "main".to_owned(),
+        branch: "feature".to_owned(),
         deleted_base: None,
         asked: Vec::new(),
     }
 }
 
-/// A company with one repository, `o/tool`, whose origin/main holds `src/run.rs`, and a store with two decisions.
+/// A company with one repository, `o/tool`, whose origin/trunk holds `src/run.rs`, and a store with two decisions.
 struct Desk {
     suite: Suite,
     store: Store,
     github: FakeGitHub,
     approvals: Approvals,
+    programs: Programs,
     env: Env,
 }
 
@@ -137,16 +145,17 @@ impl Desk {
         let suite = Suite::open().expect("a folder");
         let clone = suite.root().join("tool");
         fs::create_dir_all(clone.join("src")).expect("a clone");
-        clone.run(&["init", "-q", "-b", "main"]);
+        clone.run(&["init", "-q", "-b", "trunk"]);
         fs::write(clone.join("src/run.rs"), "fn run() {\n    wait(30);\n}\n")
             .expect("a file");
         let long: String = (1..=300)
             .map(|at| format!("line {at} {} end-{at}\n", "x".repeat(400)))
             .collect();
         fs::write(clone.join("long.txt"), long).expect("a long file");
+        fs::write(clone.join("the clé.txt"), "turn it\n").expect("a file");
         clone.commit_paths(&["."], "run waits half a minute");
-        clone.run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
-        // The working tree is not what a member reads as main.
+        clone.holds_origins("trunk", "HEAD");
+        // The working tree is not what a member reads as the default branch.
         fs::write(clone.join("src/run.rs"), "fn run() { wait(99) }\n").expect("an edit");
         clone.run(&["commit", "-q", "-am", "not on main"]);
         let config = Config::load(&Build::compiled()).expect("the build files");
@@ -160,6 +169,7 @@ impl Desk {
             suite,
             github,
             approvals: config.approvals,
+            programs: Programs::default(),
             env: Env::current(),
         };
         desk.decide();
@@ -223,25 +233,39 @@ impl Desk {
         self.suite.root().join(path)
     }
 
-    /// What the server prints for `request`.
-    fn serve(&self, request: &str) -> Vec<u8> {
+    /// What `asks` gets of the clone of `o/tool`, and of a repository of this computer where the desk has it.
+    fn world<T>(&self, asks: impl FnOnce(&World<'_>) -> T) -> T {
         let runner = System::default();
-        let clones = BTreeMap::from([("o/tool".to_owned(), self.at("tool"))]);
-        let world = World {
-            clones,
+        let clones = [("o/tool", "tool"), ("this.computer/shop", "shop")]
+            .map(|(name, folder)| (name.to_owned(), self.at(folder)));
+        let places = [company::Place {
+            repo: "this.computer/shop".parse().expect("a repository"),
+            checkout: "shop".to_owned(),
+            main: "first".to_owned(),
+        }];
+        asks(&World {
+            clones: clones.into_iter().filter(|(_, at)| at.exists()).collect(),
             store: &self.store,
             github: &self.github,
             approvals: &self.approvals,
             closed: Build::compiled().closed_tasks().expect("notes.toml reads"),
+            places: &places,
             runner: &runner,
             co: self.co(),
+            programs: self.programs.clone(),
             env: self.env.clone(),
-        };
-        let mut out = Vec::new();
-        Server::new(&world)
-            .serve(request.as_bytes(), &mut out)
-            .expect("an answer");
-        out
+        })
+    }
+
+    /// What the server prints for `request`.
+    fn serve(&self, request: &str) -> Vec<u8> {
+        self.world(|world| {
+            let mut out = Vec::new();
+            Server::new(world)
+                .serve(request.as_bytes(), &mut out)
+                .expect("an answer");
+            out
+        })
     }
 
     fn refusal(&self, call: &str) -> String {
@@ -271,6 +295,8 @@ fn a_search_and_a_read_show_main_and_not_the_clone_s_working_tree() {
 
     let found = desk.answer(r#"{"name": "search", "arguments": {"text": "wait("}}"#);
     assert_eq!(found, "#1\no/tool:src/run.rs:2:    wait(30);\n");
+    let found = desk.answer(r#"{"name": "search", "arguments": {"text": "turn it"}}"#);
+    assert_eq!(found, "#1\no/tool:the clé.txt:1:turn it\n");
     let read =
         desk.answer(r#"{"name": "read", "arguments": {"repository": "tool", "path": "src/run.rs", "start": 2}}"#);
     assert!(
@@ -279,10 +305,44 @@ fn a_search_and_a_read_show_main_and_not_the_clone_s_working_tree() {
     );
     let folder = desk
         .answer(r#"{"name": "read", "arguments": {"repository": "o/tool", "path": ""}}"#);
-    assert_eq!(folder, "#1\nlong.txt\nsrc\n");
+    assert_eq!(folder, "#1\nlong.txt\nsrc\nthe clé.txt\n");
     let history = desk.answer(r#"{"name": "history", "arguments": {"repository": "tool", "changed": "wait(30)"}}"#);
     assert!(history.contains("run waits half a minute"), "{history}");
     assert!(!history.contains("not on main"), "{history}");
+}
+
+/// The settings name the default branch of a repository of this computer, which has no origin to ask. Break: read any branch
+/// `main`, or the one that the clone stands on.
+#[test]
+fn a_repository_of_this_computer_is_read_on_the_branch_that_the_settings_name() {
+    let desk = Desk::open();
+    let shop = desk.at("shop");
+    shop.init("first");
+    fs::write(shop.join("till.rs"), "fn opens() {}\n").expect("a file");
+    shop.commit_paths(&["."], "the till");
+    shop.run(&["checkout", "-q", "-b", "main"]);
+    fs::write(shop.join("till.rs"), "fn closes() {}\n").expect("a file");
+    shop.commit_paths(&["."], "aside");
+    let read = desk.answer(
+        r#"{"name": "read", "arguments": {"repository": "shop", "path": "till.rs"}}"#,
+    );
+    assert!(read.contains("fn opens() {}"), "{read}");
+    // The clone of `o/tool` has no origin to fetch from.
+    assert_eq!(desk.world(|world| world.fetch()), ["o/tool"]);
+}
+
+/// Break: fetch `main`.
+#[test]
+fn a_fetch_brings_the_default_branch_whatever_its_name() {
+    let desk = Desk::open();
+    let (clone, origin) = (desk.at("tool"), desk.at("origin"));
+    clone.copy_to(&origin);
+    fs::write(origin.join("src/run.rs"), "fn run() { wait(7) }\n").expect("a file");
+    origin.commit_paths(&["."], "sooner");
+    clone.run(&["remote", "add", "origin", &origin.display().to_string()]);
+    assert_eq!(desk.world(|world| world.fetch()), Vec::<String>::new());
+    let found = desk.answer(r#"{"name": "search", "arguments": {"text": "wait(7"}}"#);
+    assert_eq!(found, "#1\no/tool:src/run.rs:1:fn run() { wait(7) }\n");
 }
 
 #[test]
@@ -294,7 +354,10 @@ fn what_is_not_there_is_said_and_is_an_answer() {
     let read = desk.answer(
         r#"{"name": "read", "arguments": {"repository": "tool", "path": "src/gone.rs"}}"#,
     );
-    assert_eq!(read, "#1\nnone: o/tool has no src/gone.rs on main");
+    assert_eq!(
+        read,
+        "#1\nnone: o/tool has no src/gone.rs on its default branch"
+    );
 }
 
 #[test]
@@ -378,6 +441,45 @@ fn a_command_s_help_is_read_and_no_other_word_reaches_a_program() {
     }
 }
 
+/// Breaks: read no program of the company's; take the shipped row beside its own; leave the company's out of what a reader
+/// is told; or take a path for a name.
+#[test]
+fn a_company_names_the_programs_whose_help_is_read() -> Result<(), Box<dyn Error>> {
+    let folder = tempfile::tempdir()?;
+    let written = |rows: &str| {
+        let text = format!("model = \"m\"\ndollars = 1.0\n[repositories]\n{rows}");
+        fs::write(folder.path().join("reader.toml"), text)?;
+        Ok::<_, Box<dyn Error>>(ReaderToml::of(&Build::at(folder.path()))?.programs())
+    };
+    assert_eq!(written("")?, Programs::default());
+    assert_eq!(
+        Programs::default().to_string(),
+        "co, gh, git, cargo, kubectl, docker, forge, cast or anvil"
+    );
+
+    let mut desk = Desk::open();
+    desk.programs = written(
+        "[program.rustup]\nasks = \"short\"\nwords = 1\n[program.co]\nasks = \"short\"\nwords = 2\n",
+    )?;
+    let listed = desk.world(|world| world.list());
+    assert!(
+        listed.contains("cast, anvil or rustup, each with its"),
+        "{listed}"
+    );
+    let help = |command: &str| {
+        format!(r#"{{"name": "help", "arguments": {{"command": "{command}"}}}}"#)
+    };
+    assert_eq!(desk.answer(&help("co pr link")), "#1\nhelp of pr link -h\n");
+    desk.refusal(&help("co pr link again"));
+
+    for name in ["\"../rustup\"", "\"-rustup\"", "\"bin/rustup\"", "\"\""] {
+        let row = format!("[program.{name}]\nasks = \"help\"\nwords = 1\n");
+        let refused = written(&row).expect_err(name).to_string();
+        assert!(refused.contains("names no program"), "{refused}");
+    }
+    Ok(())
+}
+
 #[test]
 fn a_place_outside_and_an_answer_with_a_credential_are_refused() {
     let desk = Desk::open();
@@ -396,7 +498,7 @@ fn a_place_outside_and_an_answer_with_a_credential_are_refused() {
     let clone = desk.at("tool");
     fs::write(clone.join("key"), format!("{token}\n")).expect("a file");
     clone.commit_paths(&["."], "a key");
-    clone.run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    clone.holds_origins("trunk", "HEAD");
     let said = desk.refusal(
         r#"{"name": "read", "arguments": {"repository": "tool", "path": "key"}}"#,
     );
@@ -507,7 +609,8 @@ fn gh_s_help_is_read_while_its_login_is_closed() {
     let home = desk.at("home");
     fs::create_dir(&home).expect("a home");
     let gh = home.join("gh");
-    gh.script("#!/bin/sh\necho \"help of $*\"\n").expect("a gh");
+    gh.stand_in("#!/bin/sh\necho \"help of $*\"\n")
+        .expect("a gh");
     gh.login_closes(&home).expect("it closes");
     for (name, value) in [
         ("HOME", home.display().to_string()),

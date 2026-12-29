@@ -15,7 +15,10 @@ use co_fixtures::{
     pr,
     tasks::pull,
 };
-use co_review::company::Took;
+use co_review::{
+    at_rest::Moves,
+    company::Took,
+};
 use co_store::roster::{
     Change,
     Roster,
@@ -53,7 +56,7 @@ impl Desk {
         let roster = Roster::of(self.store())?;
         let co = self.co(key);
         let member = co.standing(&roster)?;
-        Ok(co.free_rows(member)?.to_string())
+        Ok(co.free_rows(member, &Moves::default())?.to_string())
     }
 }
 
@@ -80,8 +83,8 @@ fn the_rows_that_can_start_are_listed_for_their_role_alone() -> Outcome {
                 "any",
                 "open",
             ),
-            ("Later. bake more", "developer", "after Oven", "open"),
-            ("Held. bake less", "developer", "any", "parked (P-1)"),
+            ("Later. bake more", "developer", "Oven", "open"),
+            ("Held. bake less", "developer", "any", "held (P-1)"),
             ("Gone. bake none", "developer", "any", "done (live)"),
         ],
     )?;
@@ -154,12 +157,12 @@ fn a_row_that_waits_is_neither_listed_nor_taken_until_its_need_has_come() -> Out
             &[
                 mill,
                 oven,
-                ("Later. bake more", "developer", "after Oven", "open"),
+                ("Later. bake more", "developer", "Oven", "open"),
             ],
         )
     };
     let refused = || desk.co("dev-a").take(desk.id(), "Mill").refused();
-    rows("parked (P-1)")?;
+    rows("held (P-1)")?;
     assert!(
         refused().ends_with(&format!("\nNo row of {task} is free for a developer.")),
         "{}",
@@ -315,8 +318,8 @@ fn a_stop_leaves_the_review_of_a_request_from_outside_to_be_taken() -> Outcome {
     };
     let link = |n: u8| format!("https://github.com/ada/engine/pull/{n}");
     let rows = [
-        row("Theirs", &link(1), "ada/engine: none, a review"),
-        row("Unknown", &link(2), "ada/engine: none, a review"),
+        row("Theirs", &link(1), &format!("review {}", link(1))),
+        row("Unknown", &link(2), &format!("review {}", link(2))),
         row("Builds", &link(1), "ada/engine: src/a.rs"),
     ];
     let held = |except: &[&str]| -> Outcome<Desk> {

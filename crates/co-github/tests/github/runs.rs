@@ -1,22 +1,30 @@
 //! Workflow runs as Actions lists them: each row a run, and an answer of another shape an error.
 
+use std::convert::Infallible;
+
 use co_fixtures::github::{
     Answer,
     ScriptedGh,
 };
 use co_github::{
     ActionsRun,
+    BranchChecks,
     Conclusion,
+    Cut,
+    Ended,
     Gate,
     GitHub,
     GitHubError,
     Headline,
     JobAttempt,
     Landed,
+    LastCheck,
+    OpenPull,
     RunEvent,
     RunStand,
     RunStatus,
     Tested,
+    WorkflowRun,
 };
 
 use crate::{
@@ -227,21 +235,6 @@ mod jobs {
     use super::*;
 
     #[test]
-    fn a_read_github_refuses_keeps_its_words() {
-        let script = ScriptedGh::new(&[Answer {
-            stdout: String::new(),
-            stderr: "gh: HTTP 502".into(),
-            code: 1,
-            hang: None,
-        }]);
-        let jobs = script.gh().run_jobs(&repo("o/r"), 5);
-        assert!(
-            matches!(&jobs, Err(GitHubError::Failed { stderr, .. }) if stderr == "gh: HTTP 502"),
-            "{jobs:?}"
-        );
-    }
-
-    #[test]
     fn an_attempt_says_whether_it_had_a_machine_how_it_ended_and_when() {
         let script = ScriptedGh::new(&[Answer::ok(
             r#"{"jobs": [
@@ -356,6 +349,45 @@ mod jobs {
         }
     }
 
+    /// Breaks: take a job that ended neutral for a failed one; or one whose end nobody knows for passed.
+    #[test]
+    fn a_job_that_fails_nothing_leaves_its_gate_as_it_is() {
+        let job = |id, name: &str, conclusion| JobAttempt {
+            id,
+            name: name.to_owned(),
+            attempt: 1,
+            machine: true,
+            status: RunStatus::Completed,
+            conclusion: Some(conclusion),
+            started: None,
+            ended: None,
+        };
+        let tested = |how| {
+            let jobs = [job(1, "Notes", how), job(2, "ci", Conclusion::Success)];
+            Gate("ci").tested(1, &jobs)
+        };
+        let red = || Tested::Red("Notes".to_owned());
+        assert_eq!(tested(Conclusion::Failure), red());
+        assert_eq!(tested(Conclusion::Stale), red());
+        assert_eq!(tested(Conclusion::Other("new".to_owned())), red());
+        assert_eq!(tested(Conclusion::Neutral), Tested::Passed);
+
+        let script = ScriptedGh::new(&[Answer::ok(run("5", "1"))]);
+        let link = "https://github.com/o/r/actions/runs/5";
+        let link = link.parse().expect("a run");
+        let read = script.gh().workflow_run(&link, "ci.yml").expect("the run");
+        let run = WorkflowRun {
+            conclusion: Some(Conclusion::Failure),
+            ..read
+        };
+        let red = job(1, "Build", Conclusion::Failure);
+        let jobs = vec![red.clone(), job(2, "Notes", Conclusion::Neutral)];
+        let Ok(ended) = Gate("ci").ended(&run, || Ok::<_, Infallible>(jobs));
+        let failed = vec![red];
+        let unsaid = Vec::new();
+        assert_eq!(ended, Ended::Red { failed, unsaid });
+    }
+
     /// Break: keep the commit of the last pass, and what passed is named among what may have broken the branch.
     #[test]
     fn the_commits_merged_since_one_name_their_pull_requests() {
@@ -378,6 +410,69 @@ mod jobs {
         );
     }
 
+    /// The newest commit has no check yet, and those of the one before run, were cancelled or skipped. Breaks: take one of
+    /// these for a result; take an older result over a newer one; let one check that passed hide another of its name that
+    /// failed; count the commits of the request that the newest one merged; or go on at or behind a commit whose checks were
+    /// not all read.
+    #[test]
+    fn a_check_of_a_branch_is_told_by_the_newest_commit_with_a_result() {
+        let answer = include_str!("fixtures/branch-checks.json");
+        let script = ScriptedGh::new(&[Answer::ok(answer)]);
+        let checks = script.gh().branch_checks(&repo("o/r"), "trunk");
+        let BranchChecks { last, cut } = checks.expect("the checks");
+        let told = |check: &LastCheck| {
+            format!(
+                "{} {:?} {}",
+                check.name,
+                check.outcome,
+                &check.commit.as_str()[..1]
+            )
+        };
+        assert_eq!(
+            last.iter().map(told).collect::<Vec<_>>(),
+            ["lints Passed c", "tests Failed c", "sign-off Passed b"]
+        );
+        let commit = "a".repeat(40).parse().expect("a commit");
+        assert_eq!(cut, Some(Cut::Checks(commit)));
+        assert!(script.query(0).contains("history(first: 50)"));
+
+        let gone = r#"{"data": {"repository": {"ref": null}}}"#;
+        let script = ScriptedGh::new(&[Answer::ok(gone)]);
+        let refused = script.gh().branch_checks(&repo("o/r"), "trunk");
+        assert!(
+            matches!(&refused, Err(GitHubError::NoRef { refs, .. }) if refs == "trunk"),
+            "{refused:?}"
+        );
+    }
+
+    /// The newest commit merged a request whose commits took the places of the branch's own. Breaks: take what was read for
+    /// all of the branch; or take a branch without merges, of which as many were read as were asked for, for one that was cut.
+    #[test]
+    fn a_branch_hidden_behind_a_merged_request_is_cut() {
+        let commit = |own: &str, parent: &str| {
+            let (own, parent) = (own.repeat(40), parent.repeat(40));
+            format!(
+                r#"{{"oid": "{own}", "parents": {{"nodes": [{{"oid": "{parent}"}}]}}, "statusCheckRollup": null}}"#
+            )
+        };
+        let cut = |commits: &[String]| {
+            let nodes = commits.join(", ");
+            let answer = format!(
+                r#"{{"data": {{"repository": {{"ref": {{"target": {{"history": {{"nodes": [{nodes}]}}}}}}}}}}}}"#
+            );
+            let script = ScriptedGh::new(&[Answer::ok(&answer)]);
+            let checks = script.gh().branch_checks(&repo("o/r"), "trunk");
+            checks.expect("the checks").cut
+        };
+        let (tip, merge) = (commit("d", "c"), commit("c", "b"));
+        let last = "c".repeat(40).parse().expect("a commit");
+        assert_eq!(cut(&[tip.clone(), merge.clone()]), None);
+        assert_eq!(
+            cut(&[tip, merge, commit("1", "2")]),
+            Some(Cut::Commits(last))
+        );
+    }
+
     /// Break: date a merged one by its opening, or take a contributor for one of the repository's people.
     #[test]
     fn the_newest_pull_requests_say_their_state_and_who_opened_them() {
@@ -396,6 +491,55 @@ mod jobs {
                 "https://github.com/o/r/pull/12 Pay twice at most open 2026-12-20T10:00:00+00:00 true",
                 "https://github.com/o/r/pull/11 Name the fee merged 2026-12-19T10:00:00+00:00 false",
                 "https://github.com/o/r/pull/10 Old account merged 2026-12-02T10:00:00+00:00 false",
+            ]
+        );
+    }
+
+    /// Break: take an account that GitHub does not know for one without a repository.
+    #[test]
+    fn an_account_lists_its_repositories_and_one_that_is_not_there_none() {
+        let answer = r#"{"data":{"repositoryOwner":{"repositories":{"nodes":[{"nameWithOwner":"Acme/Site"},{"nameWithOwner":"acme/garden"}]}}}}"#;
+        let gone = r#"{"data":{"repositoryOwner":null}}"#;
+        let script = ScriptedGh::new(&[Answer::ok(answer), Answer::ok(gone)]);
+        let repos = script.gh().repositories("acme").expect("the repositories");
+        assert_eq!(repos, [repo("acme/site"), repo("acme/garden")]);
+        let refused = script.gh().repositories("nobody").expect_err("no account");
+        assert!(
+            refused.to_string().contains("the repositories of nobody"),
+            "{refused}"
+        );
+    }
+
+    /// The answer has the shape of one that GitHub gave, with other names. Break: take a fork's for the repository's own, a
+    /// draft for a ready one, the added lines for all, or a colleague's for ours.
+    #[test]
+    fn the_open_pull_requests_say_what_they_change_and_whose_they_are() {
+        let script = ScriptedGh::new(&[Answer::ok(include_str!("fixtures/open.json"))]);
+        let open = script.gh().open_pulls(&repo("o/r")).expect("the open ones");
+        let told = |one: &OpenPull| {
+            let OpenPull {
+                pr,
+                draft,
+                opened,
+                branch,
+                base,
+                fork,
+                ours,
+                lines,
+                files,
+                commits,
+                ..
+            } = one;
+            let commits = commits.len();
+            format!(
+                "{pr} {opened} {branch} to {base}, draft {draft}, fork {fork}, ours {ours}, {lines} lines, {files:?}, {commits}"
+            )
+        };
+        assert_eq!(
+            open.iter().map(told).collect::<Vec<_>>(),
+            [
+                r#"https://github.com/o/r/pull/14 2026-12-27T20:17:36+00:00 noon to main, draft false, fork false, ours true, 34 lines, ["changes/noon.md", "src/oven.rs"], 2"#,
+                "https://github.com/o/r/pull/12 2026-12-26T21:14:39+00:00 bread to noon, draft true, fork true, ours false, 8 lines, [], 1",
             ]
         );
     }
@@ -442,57 +586,17 @@ mod numbers {
     }
 }
 
-/// `Gh::run_file` reads the one file of a run's artifact, which `gh` unpacks into a folder.
-mod run_file {
-    use super::*;
-    use co_fixtures::Program as _;
-    use co_github::Gh;
-    use tempfile::TempDir;
-
-    /// The bytes of each file the script unpacks.
-    const BYTES: u64 = 8;
-
-    /// What `run_file` gives of an artifact that holds `files`, for a reader of at most `most` bytes.
-    fn read(files: &[&str], most: u64) -> Result<String, GitHubError> {
-        let folder = TempDir::new().expect("a temporary folder");
-        let gh = folder.path().join("gh");
-        let written: String = files
-            .iter()
-            .map(|name| format!("printf 12345678 > \"$9/{name}\"\n"))
-            .collect();
-        gh.script(&format!(
-            "#!/bin/sh\n[ \"$*\" = \"run download 5 --repo o/r --name report --dir $9\" ] || exit 1\n{written}"
-        ))
-        .expect("an executable script");
-        Gh::new(gh).run_file(
-            &"https://github.com/o/r/actions/runs/5"
-                .parse()
-                .expect("a run"),
-            "report",
-            most,
-        )
-    }
-
-    /// Break: read the first of several.
-    #[test]
-    fn an_artifact_of_one_file_is_read() {
-        assert_eq!(read(&["report.json"], BYTES).expect("the file"), "12345678");
-        for files in [&[][..], &["a.json", "b.json"]] {
-            let refused = read(files, BYTES);
-            assert!(
-                matches!(refused, Err(GitHubError::Shape { .. })),
-                "{refused:?}"
-            );
-        }
-    }
-
-    /// Break: compare with `>=`, or not at all.
-    #[test]
-    fn a_file_past_its_reader_s_most_is_refused() {
-        let refused = read(&["report.json"], BYTES - 1);
-        assert!(
-            matches!(refused, Err(GitHubError::TooLarge { bytes: BYTES, .. })),
-            "{refused:?}"
-        );
-    }
+/// GitHub's ci.yml runs with status=in_progress and per_page=1, keeping only the fields read by Gh.
+#[test]
+fn a_live_run_has_no_conclusion() {
+    let script = ScriptedGh::new(&[Answer::ok(include_str!("in_progress.json"))]);
+    let runs = script
+        .gh()
+        .runs(&repo("xgreenx/co"), "ci.yml", "pull_request", None)
+        .expect("the workflow runs");
+    let [run] = runs.as_slice() else {
+        panic!("expected the one recorded run");
+    };
+    assert_eq!(run.id, 52_397_343_991);
+    assert_eq!(run.conclusion, None);
 }

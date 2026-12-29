@@ -79,12 +79,6 @@ pub struct ToolInput {
 }
 
 impl ToolInput {
-    /// Whether Bash's command line marks messages read: `co msg inbox`, for each one it prints, or `co msg read`.
-    pub fn marks_read(&self) -> bool {
-        let marks = |line: &str| line.contains("msg inbox") || line.contains("msg read");
-        self.command.as_deref().is_some_and(marks)
-    }
-
     /// The words of `line`, split at blanks, quotes and shell operators.
     fn split(line: &str) -> impl Iterator<Item = &str> {
         line.split(|c: char| c.is_whitespace() || ";|&()<>'\"`".contains(c))
@@ -140,13 +134,6 @@ pub struct ToolResponse {
     pub background_task_id: Option<String>,
 }
 
-/// The message whose header `line` is, as `co msg` prints one: `<id> from <sender> to <members> at <time>`.
-fn message_id(line: &str) -> Option<MessageId> {
-    let (id, rest) = line.split_once(" from ")?;
-    let id = id.parse().ok()?;
-    (rest.contains(" to ") && rest.contains(" at ")).then_some(id)
-}
-
 /// A pull request as a link or a ref's path names it.
 static REQUEST: LazyLock<Regex> = pattern!(r"\b(?:pull|pr)/(\d+)\b");
 
@@ -179,7 +166,8 @@ impl ToolCall {
         requests
     }
 
-    /// The workflow runs that a call with `gh workflow run` in its command line started, by the links it printed.
+    /// The workflow runs that a call with `gh workflow run` in its command line started, by the links it printed. Each link counts, also one
+    /// that another command of the call printed: the output does not tell whose it is.
     pub fn started(&self) -> BTreeSet<RunRef> {
         let line = self.tool_input.command.as_deref();
         let printed = self
@@ -194,38 +182,41 @@ impl ToolCall {
             .collect()
     }
 
-    /// The line that names each message in the file the call's output went to, when the call marked messages read:
-    /// nothing brings them again, and the conversation holds the file's first lines alone. A file that does not read
-    /// is named without them.
-    pub fn messages_in_file(&self) -> Option<String> {
+    /// What it printed, from the file where the output went to one, or what the conversation reads of its failure; none
+    /// where that file does not read.
+    pub fn printed(&self) -> Option<String> {
+        let answer = self.tool_response.as_ref();
+        if let Some(file) =
+            answer.and_then(|answer| answer.persisted_output_path.as_deref())
+        {
+            let output = fs::read(file).inspect_err(|error| {
+                tracing::warn!(%file, %error, "co hook: a long output's file did not read");
+            });
+            return Some(String::from_utf8_lossy(&output.ok()?).into_owned());
+        }
+        let parts = [
+            answer.and_then(|answer| answer.stdout.as_deref()),
+            answer.and_then(|answer| answer.stderr.as_deref()),
+            self.error.as_deref(),
+        ];
+        Some(parts.into_iter().flatten().collect::<Vec<_>>().join("\n"))
+    }
+
+    /// The line that names each of `read`, the messages that `co msg` marked read in this call, where its output went to a
+    /// file: nothing brings them again, and the conversation holds the file's first lines alone.
+    pub fn messages_in_file(&self, read: &[MessageId]) -> Option<String> {
         let file = self
             .tool_response
             .as_ref()?
             .persisted_output_path
             .as_deref()?;
-        if !self.tool_input.marks_read() {
+        if read.is_empty() {
             return None;
         }
-        let ids = match fs::read(file) {
-            Ok(output) => {
-                let output = String::from_utf8_lossy(&output);
-                let ids: Vec<String> = output
-                    .lines()
-                    .filter_map(message_id)
-                    .map(|id| id.to_string())
-                    .collect();
-                if ids.is_empty() {
-                    return None;
-                }
-                format!("messages {}", ids.join(", "))
-            }
-            Err(error) => {
-                tracing::warn!(%file, %error, "co hook post: a long output's file did not read");
-                "the messages this call printed".to_owned()
-            }
-        };
+        let ids: Vec<String> = read.iter().map(MessageId::to_string).collect();
+        let ids = ids.join(", ");
         Some(format!(
-            "The file {file} holds {ids}, which count as read now, so nothing brings them again. Read them there before \
+            "The file {file} holds messages {ids}, which count as read now, so nothing brings them again. Read them there before \
              your next step."
         ))
     }

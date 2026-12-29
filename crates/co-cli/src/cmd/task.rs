@@ -2,10 +2,7 @@
 
 use std::{
     fmt,
-    io::{
-        self,
-        Write as _,
-    },
+    io,
     path::{
         Path,
         PathBuf,
@@ -27,6 +24,8 @@ use co_core::{
     Home,
     MANAGER,
     Refusal,
+    Repo,
+    StaffLimits,
     System,
     TaskId,
     company::OWNER,
@@ -298,10 +297,12 @@ impl NewArgs {
     /// Opens the task through `store` as the caller's, pinned to the commit named or to main's head fetched now, and
     /// returns it with its pin.
     fn write(self, company: &Company<'_>, store: &Store) -> Result<(Task, Pin), Refusal> {
-        // A program from before the goal opens its tasks without one; its title stands for the goal there.
-        let missing = self.goal.is_none();
-        let said = self.goal.as_deref().unwrap_or(&self.title);
-        let Some(goal) = Goal::said(said) else {
+        // An open task that takes a message keeps its own goal.
+        let said = self
+            .goal
+            .as_deref()
+            .or_else(|| self.into.is_some().then_some(self.title.as_str()));
+        let Some(goal) = said.and_then(Goal::said) else {
             return Err(Refusal::new(format!(
                 "a new task says what it is for, in the owner's words: {}",
                 self.again("--goal")
@@ -314,7 +315,7 @@ impl NewArgs {
             Some(pin) => pin,
             None => company.head_pin(&head)?,
         };
-        let mut co = company.acting(store)?;
+        let mut co = company.opening(store)?;
         let handed = |id| HandedFile::of(&company.state_dir()?).read()?.chatted(id);
         let chatted = self.slack.map(handed).transpose()?;
         let new = NewTask {
@@ -328,15 +329,6 @@ impl NewArgs {
             again: &again,
         };
         let task = co.new_task(&new, head.git(), &main)?;
-        if missing {
-            let id = &task.id;
-            writeln!(
-                io::stderr(),
-                "co task new: {id} has no goal, so its title stands for it. Write what it is for, in the owner's \
-                 words, on its Goal line: `co plan {id} intake.md --body-file <the intake with it>`"
-            )
-            .ok();
-        }
         Ok((task, pin))
     }
 
@@ -358,6 +350,7 @@ impl NewArgs {
                 self.pin.as_ref().map(|pin| pin.commit().to_string()),
             ),
             ("--slack", self.slack.as_ref().map(ToString::to_string)),
+            ("--into", self.into.clone()),
         ];
         for (name, value) in given {
             if let Some(value) = value.filter(|_| name != flag) {
@@ -414,11 +407,7 @@ pub enum ReposAction {
 impl ReposArgs {
     /// Writes the change through `store` as the caller's, refused unless it manages the task, and returns the task's
     /// repos after it.
-    fn write(
-        &self,
-        company: &Company<'_>,
-        store: &Store,
-    ) -> Result<Vec<String>, Refusal> {
+    fn write(&self, company: &Company<'_>, store: &Store) -> Result<Vec<Repo>, Refusal> {
         let mut co = company.acting(store)?;
         let task = match self.action {
             ReposAction::Add => co.add_repos(self.id.as_str(), &self.repos),
@@ -455,10 +444,15 @@ struct QuietTask {
 
 impl Quieted {
     /// Every open task of `store`, at its clock's now.
-    fn read(store: &ReadStore, listed: &[Item]) -> Result<Quieted, Refusal> {
+    fn read(
+        store: &ReadStore,
+        limits: &StaffLimits,
+        listed: &[Item],
+    ) -> Result<Quieted, Refusal> {
         let refused = |e: &dyn fmt::Display| Refusal::new(format!("co task quiet: {e}"));
         let index = store.index().map_err(|e| refused(&e))?;
         let roster = Roster::of(store).map_err(|e| refused(&e))?;
+        let gone = roster.gone(limits);
         let (now, stops) = (store.now(), Stops::from(&roster));
         let mut tasks = Vec::new();
         for task in index.open() {
@@ -479,7 +473,7 @@ impl Quieted {
             };
             tasks.push(QuietTask {
                 id: task.id.clone(),
-                lead: task.standing_lead(&roster).unwrap_or(MANAGER).to_owned(),
+                lead: task.lead(&gone).unwrap_or(MANAGER).to_owned(),
                 asking: kept.asking(&stops, now),
             });
         }
@@ -752,7 +746,8 @@ impl Command for TaskArgs {
                 let printed = {
                     let listed =
                         daemon::ask::<ListRoute>(ctx.company.daemon()?, &(), LIST)?;
-                    Quieted::read(ctx.company.reader()?, &listed)?
+                    let limits = ctx.company.build().limits().map_err(Refusal::of)?;
+                    Quieted::read(ctx.company.reader()?, &limits, &listed)?
                 };
                 ctx.out
                     .write_all(printed.to_string().as_bytes())

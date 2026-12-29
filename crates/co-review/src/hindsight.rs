@@ -10,7 +10,6 @@ use co_core::{
     Decision,
     PullRequestRef,
     RoleKey,
-    Subject,
 };
 use co_store::task::Task;
 use jiff::{
@@ -53,7 +52,8 @@ pub struct RunsOf<'a> {
 }
 
 impl RunsOf<'_> {
-    /// Whether a run for the row named `row`, or for none, that was added at `added` is one of this row.
+    /// Whether a run for the row named `row`, or for none, that was added at `added` belongs to this row. A run belongs to one
+    /// row alone; how long each row waited for it is another question, which the clock of the running rows answers.
     pub fn takes_in(&self, row: Option<&str>, added: Timestamp) -> bool {
         match row {
             Some(row) => row == self.row && added >= self.since,
@@ -213,14 +213,14 @@ impl Work<'_> {
         for event in &task.events {
             let at = Timestamp::from(event.at);
             if let Body::PrSettled(end) = &event.body
-                && let Some(pr) = end.url.pull_request()
+                && let Some(pr) = end.url.of(task).link()
             {
                 settled.insert(pr, at);
             }
             let Body::Verdict(verdict) = &event.body else {
                 continue
             };
-            let Subject::PullRequest(pr) = &verdict.subject else {
+            let Some(pr) = verdict.subject.of(task).link() else {
                 continue;
             };
             let member = task.member_id(&event.session);

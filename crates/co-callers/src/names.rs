@@ -6,19 +6,27 @@ use std::collections::{
     BTreeSet,
 };
 
+use co_core::RunError;
 use co_facts::{
     Given,
+    SerdeCase,
     Shape,
     ShapeField,
     ShapeVariant,
 };
 use heck::ToSnakeCase as _;
+use toml::Value;
 
 use crate::{
     Place,
-    cases::{
-        ClapCase,
-        SerdeCase,
+    cases::ClapCase,
+    manifests::{
+        Cargos as _,
+        MANIFEST,
+    },
+    texts::{
+        Files,
+        MOST_TEXT,
     },
 };
 
@@ -86,6 +94,53 @@ pub(crate) struct Names {
     paths: BTreeMap<String, BTreeSet<Type>>,
 }
 
+/// The manifests of a commit, each by the folder that it stands in, with the `/` behind it: they name the programs whose code
+/// says no name.
+#[derive(Debug, Default)]
+pub(crate) struct Programs(BTreeMap<String, Value>);
+
+impl Programs {
+    /// Those of the commit whose `files` these are.
+    pub(crate) fn of(files: &Files<'_>) -> Result<Programs, RunError> {
+        let folder = |path: &str| {
+            let folder = path.strip_suffix(MANIFEST)?;
+            (folder.is_empty() || folder.ends_with('/')).then(|| folder.to_owned())
+        };
+        let mut paths = files.paths()?;
+        paths.retain(|path| folder(path).is_some());
+        let texts = files.texts_within(paths.iter().map(String::as_str), MOST_TEXT)?;
+        let manifests = texts.unwrap_or_default().into_iter();
+        let manifests = manifests.filter_map(|(path, text)| {
+            let manifest = Value::Table(text.parse().ok()?);
+            manifest.name()?;
+            Some((folder(&path)?, manifest))
+        });
+        Ok(Programs(manifests.collect()))
+    }
+
+    /// The name of the program that the code of `file` is of: that which its first file is, else the only one that the manifest
+    /// names, else its package's.
+    fn of_file<'p>(&'p self, file: &'p str) -> Option<&'p str> {
+        let holds = self.0.iter().filter_map(|(folder, manifest)| {
+            Some((file.strip_prefix(folder.as_str())?, manifest))
+        });
+        let (below, manifest) = holds.min_by_key(|(below, _)| below.len())?;
+        let told = manifest.get("bin").and_then(Value::as_array);
+        let told = told.map(Vec::as_slice).unwrap_or_default();
+        let is_first =
+            |one: &&Value| one.get("path").and_then(Value::as_str) == Some(below);
+        let named = |one: &'p Value| one.get("name")?.as_str();
+        let own = told.iter().find(is_first).and_then(named);
+        let own =
+            own.or_else(|| below.strip_prefix("src/bin/")?.split(['/', '.']).next());
+        let only = match told {
+            [one] => named(one),
+            _ => None,
+        };
+        own.or(only).or_else(|| manifest.name())
+    }
+}
+
 /// The most bytes that the ways down to the types of all programs take: each way on which a type is met is one, so types
 /// that hold each other many times over have no end of them.
 const MOST: usize = 4 * 1024 * 1024;
@@ -111,10 +166,13 @@ const WRITTEN: [&str; 5] = [
 
 impl Names {
     /// Those of `shapes`.
-    pub(crate) fn of<'s>(shapes: impl IntoIterator<Item = &'s Shape>) -> Names {
+    pub(crate) fn of<'s>(
+        shapes: impl IntoIterator<Item = &'s Shape>,
+        programs: &Programs,
+    ) -> Names {
         let mut names = Names::default();
         for shape in shapes {
-            names.take(shape);
+            names.take(shape, programs);
         }
         names
     }
@@ -399,8 +457,8 @@ impl Name {
 }
 
 impl Names {
-    /// Takes in what the type `shape` declares.
-    fn take(&mut self, shape: &Shape) {
+    /// Takes in what the type `shape` declares, which may name none of the `programs`.
+    fn take(&mut self, shape: &Shape, programs: &Programs) {
         let derives = |wanted: &str| shape.derives.iter().any(|one| one == wanted);
         let of = Type {
             name: shape.name.clone(),
@@ -412,16 +470,9 @@ impl Names {
         same.insert(of.clone());
         let command = shape.given.within("command");
         if derives("Parser") {
-            // clap names a program that names itself nowhere by its package.
-            let folder = of.file.split_once("src/").map(|(folder, _)| folder);
-            let package =
-                folder.and_then(|folder| folder.trim_end_matches('/').rsplit('/').next());
-            let name = command.text("name");
-            self.programs.insert(
-                of.clone(),
-                name.unwrap_or_else(|| package.unwrap_or_default())
-                    .to_owned(),
-            );
+            let name = command.text("name").or_else(|| programs.of_file(&of.file));
+            self.programs
+                .insert(of.clone(), name.unwrap_or_default().to_owned());
         }
         let case = command.clap_case().unwrap_or_default();
         if !shape.is_enum && (derives("Parser") || derives("Args")) {

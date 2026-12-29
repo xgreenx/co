@@ -1,9 +1,12 @@
 //! `co pr link`, `merge`, `tag` and `diff` as `co` takes them on its command line: what each prints and
 //! writes.
 
-use co_fixtures::github::APP_LOGIN;
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    error::Error,
     fs::{
         self,
         Permissions,
@@ -20,19 +23,21 @@ use std::{
         Mutex,
         atomic::{
             AtomicBool,
+            AtomicUsize,
             Ordering,
         },
     },
+    time::Duration,
 };
 
 use clap::Parser;
-use co_callers::{
-    Index,
-    NoIndex,
-    Shelf,
-    Why,
+use co_cli::cmd::{
+    company::{
+        MergeArgs,
+        Reached,
+    },
+    run::start::QUEUED,
 };
-use co_cli::cmd::company::MergeArgs;
 use co_command::ghapp::handed::{
     Handed,
     Secret,
@@ -44,11 +49,22 @@ use co_core::{
     Build,
     ChangeName,
     Created,
+    Fix,
     Home,
+    LintsPassed,
+    NamesChange as _,
     PrLinked,
     PrRow,
     PrSettled,
     PrState,
+    PullRequestRef,
+    RunError,
+    Severity,
+    Tags,
+    Trigger,
+    UnreadFiles,
+    Verdict,
+    company::OWNER,
     daemon::{
         Request,
         Route as _,
@@ -58,7 +74,10 @@ use co_core::{
 use co_fixtures::{
     Program,
     account,
-    github::Repo,
+    github::{
+        APP_LOGIN,
+        Repo,
+    },
     name,
     store::{
         git,
@@ -70,6 +89,8 @@ use co_fixtures::{
         URL,
         pull,
         session,
+        subject,
+        verdict_of,
     },
 };
 use co_github::{
@@ -77,11 +98,20 @@ use co_github::{
     GitHubReadRoute,
     Read,
 };
+use co_ledger::decisions::{
+    Decision,
+    Ends,
+    Level,
+    Reach,
+    Wanted,
+};
 use co_lints::{
     Find,
     Found,
+    Gap,
     LintName,
     Linted,
+    Origin,
 };
 use co_messages::{
     envelope::{
@@ -89,14 +119,25 @@ use co_messages::{
         Outgoing,
         SendRoute,
         SentTo,
+        StandsRoute,
     },
     messages::record::MergeLine,
+    question::{
+        self,
+        ChangeRoute,
+        Placed,
+        RaisedRoute,
+    },
     queue::{
         Item,
         OpenRoute,
     },
 };
 use co_review::{
+    at_rest::{
+        Moves,
+        MovesRoute,
+    },
     merge::{
         FilesRoute,
         MergeRequest,
@@ -107,18 +148,29 @@ use co_review::{
         StateRoute,
     },
 };
+use co_run::{
+    Lane,
+    OfPush,
+    Runs,
+    Target,
+    What,
+};
 use co_store::{
     log::LogRow as _,
+    raised::TaskQuestions,
     roster::{
         Change,
         FOLDER,
     },
+    spec::FeatureName,
     store::{
         StoreError,
         Writer,
     },
     task::{
+        LinkedRequest,
         NoCarry,
+        Of,
         Task,
         Tasks,
     },
@@ -127,14 +179,29 @@ use co_watch::{
     crowded::{
         CrowdAsk,
         CrowdRoute,
+        FitsAsk,
+        FitsRoute,
+        NewDraft,
+        NoDraftRoute,
+        PlaceRoute,
         ThroughRoute,
     },
     lints::{
         LintAsk,
         LintRoute,
     },
+    turns::{
+        self,
+        TurnRoute,
+        Wait,
+    },
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
 };
 use serde::{
+    Deserialize,
     Serialize,
     de::IgnoredAny,
 };
@@ -142,10 +209,12 @@ use serde_json::value::RawValue;
 use tempfile::TempDir;
 
 use crate::{
+    decided::Decides as _,
     ran::{
         Ran,
         short_home,
     },
+    settings::settings,
     stand_in::{
         Answer,
         StandIn,
@@ -200,6 +269,8 @@ pub(crate) struct Case {
     pub(crate) program: PathBuf,
     /// Each message the daemon took, in order.
     sent: Arc<Mutex<Vec<Outgoing>>>,
+    /// Each change of a point that was put to the owner through the daemon.
+    put: Arc<Mutex<Vec<question::Change>>>,
     /// Whether the daemon hands out a token of the App, and reads GitHub for what takes the owner's login.
     hands: Arc<AtomicBool>,
 }
@@ -223,6 +294,7 @@ impl Case {
             tools: TempDir::new().expect("a tools folder"),
             program: env!("CARGO_BIN_EXE_co").into(),
             sent: Arc::default(),
+            put: Arc::default(),
             hands: Arc::default(),
         }
     }
@@ -243,7 +315,27 @@ impl Case {
         };
         let (sent, hands) = (Arc::clone(&self.sent), Arc::clone(&self.hands));
         let gh = self.tools.path().join("gh");
+        let put = Arc::clone(&self.put);
         stand_in.serve(move |asked: Request<Box<RawValue>>| {
+            if asked.route == ChangeRoute::NAME {
+                let change = serde_json::from_str(asked.ask.get()).expect("a change");
+                put.lock().expect("the changes").push(change);
+                return Answer::of(&Placed {
+                    id: "Q-0007".parse().expect("an id"),
+                    to: OWNER.to_owned(),
+                    members: Vec::new(),
+                    item: Some(1),
+                });
+            }
+            if asked.route == StandsRoute::NAME {
+                return Answer::of(&None::<String>);
+            }
+            if asked.route == RaisedRoute::NAME {
+                return Answer::of(&TaskQuestions::default());
+            }
+            if asked.route == MovesRoute::NAME {
+                return Answer::of(&Moves::default());
+            }
             if asked.route == TokenRoute::NAME && hands.load(Ordering::Relaxed) {
                 return Answer::of(&Handed::Token(Secret("a-token".to_owned())));
             }
@@ -255,15 +347,7 @@ impl Case {
                 Err(why) => Answer::refused(&why.to_string()),
                 Ok(Some(outgoing)) if asked.route == SendRoute::NAME => {
                     sent.lock().expect("the messages").push(outgoing);
-                    Answer::of(&SentTo {
-                        id: "M-0001".parse().expect("an id"),
-                        to: Vec::new(),
-                        unopened: Vec::new(),
-                        passed_over: Vec::new(),
-                        draft: None,
-                        question: None,
-                        line: None,
-                    })
+                    Answer::of(&sent_to_nobody())
                 }
                 Ok(_) => Answer::of(&Vec::<Item>::new()),
             }
@@ -360,7 +444,7 @@ impl Case {
     fn gh(&self, head: &str, base: &str) {
         let author = Author {
             login: APP_LOGIN,
-            is_bot: false,
+            is_bot: true,
         };
         self.gh_by(head, base, &author);
     }
@@ -400,7 +484,7 @@ impl Case {
         let repository = r#"{"default_branch":"main"}"#;
         // Where a request stands: its checks and its look in one answer, as each asks for its part.
         let stands = format!(
-            r#"{{"data":{{"p0":{{"pullRequest":{{"title":"One","headRefName":"{BRANCH}","baseRefName":"main","isCrossRepository":false,"author":{{"login":"ada","__typename":"User"}},"authorAssociation":"MEMBER","isDraft":false,"head":{{"nodes":[{{"commit":{{"oid":"{head}","checkSuites":{{"nodes":[]}},"statusCheckRollup":null}}}}]}},"mergeStateStatus":"UNKNOWN","reviewDecision":null,"canBeRebased":true,"state":"OPEN","baseRepository":{{"defaultBranchRef":{{"name":"main"}},"rebaseMergeAllowed":true,"mergeCommitAllowed":true,"squashMergeAllowed":true}},"commits":{{"nodes":[]}},"comments":{{"nodes":[]}},"reviews":{{"nodes":[]}},"baseRefOid":"{base}","newest":{{"nodes":[{{"commit":{{"oid":"{head}","parents":{{"nodes":[]}}}}}}]}}}}}}}}}}"#
+            r#"{{"data":{{"p0":{{"pullRequest":{{"title":"One","headRefName":"{BRANCH}","baseRefName":"main","isCrossRepository":false,"author":{{"login":"ada","__typename":"User"}},"authorAssociation":"MEMBER","isDraft":false,"head":{{"nodes":[{{"commit":{{"oid":"{head}","checkSuites":{{"nodes":[]}},"statusCheckRollup":null}}}}]}},"opinions":{{"nodes":[]}},"mergeStateStatus":"UNKNOWN","reviewDecision":null,"canBeRebased":true,"state":"OPEN","baseRepository":{{"defaultBranchRef":{{"name":"main"}},"rebaseMergeAllowed":true,"mergeCommitAllowed":true,"squashMergeAllowed":true}},"commits":{{"nodes":[]}},"comments":{{"nodes":[]}},"reviews":{{"nodes":[]}},"body":"","baseRefOid":"{base}","newest":{{"nodes":[{{"commit":{{"oid":"{head}","parents":{{"nodes":[]}}}}}}]}}}}}}}}}}"#
         );
         let script = [
             "#!/bin/sh".to_owned(),
@@ -500,6 +584,323 @@ fn a_link_from_the_prs_branch_reads_the_pr_and_the_checkout_and_links_it() {
     );
 }
 
+impl Case {
+    /// It in a company whose build folder holds `text` as `file`, with that company's folder.
+    fn set(mut self, file: &str, text: &str) -> Result<(Case, TempDir), Box<dyn Error>> {
+        let company = TempDir::new()?;
+        let copied = Command::new("cp")
+            .arg("-R")
+            .args([
+                Build::compiled().path().join("."),
+                company.path().join("build"),
+            ])
+            .status()?;
+        assert!(copied.success());
+        fs::write(company.path().join("build").join(file), text)?;
+        fs::create_dir(company.path().join("bin"))?;
+        let program = company.path().join("bin/co-test");
+        program.copy_of(&self.program)?;
+        fs::write(company.path().join("bin/co-test.toml"), settings("company"))?;
+        company.path().init("main");
+        company.path().commit_paths(&["build"], "settings");
+        self.program = program;
+        Ok((self, company))
+    }
+
+    /// It in a company whose lint of free functions keeps a request a draft.
+    fn refusing(self) -> (Case, TempDir) {
+        let rule = "[lint.free-function]\nmode = \"refuse\"\n";
+        self.set("lints.toml", rule).expect("a company")
+    }
+}
+
+/// A company whose program asks about the points of the owner, before the code and in a request, with its folder: the row
+/// `Lock`, whose owner cell is `owner`, builds P-0001.1, "One key opens all".
+fn of_a_point(owner: &str) -> Result<(Case, TempDir), Box<dyn Error>> {
+    let questions = "author = \"Answer.\"\nasked_at_once = { small = 3, large = 5, lines = 100 }\n[points]\nbefore = \"As he asked?\"\n[points.question]\n\
+                     name = \"as-asked\"\ntext = \"As the owner asked?\"\ncard = \"cards/developer.md:4\"\n";
+    let (case, company) = Case::new().set("questions.toml", questions)?;
+    let plan = "| task | owner | feature | state |\n|---|---|---|---|\n\
+                | Lock: one key | dry-developer | Keys | open |\n"
+        .replace("dry-developer", owner);
+    fs::write(case.folder.root().join(&case.task).join("plan.md"), plan)?;
+    let keys = FeatureName {
+        task: Some(case.task.parse()?),
+        name: "Keys".to_owned(),
+    };
+    let decision = Decision {
+        id: "P-0001".parse()?,
+        at: "2026-12-01T10:00:00+00:00".parse()?,
+        said: "2026-12-01".parse()?,
+        words: "One key opens all.".to_owned(),
+        settles: "One key.".to_owned(),
+        task: Some(case.task.clone()),
+        source: "chat:1".parse()?,
+        supersedes: None,
+        reach: None,
+        keeps: None,
+        wanted: Some(Wanted::Features(vec![keys.clone()])),
+        parts: BTreeMap::from([(keys, "One key opens all".to_owned())]),
+        named: Vec::new(),
+        word: None,
+        by: None,
+        asked: None,
+    };
+    let decisions = case.folder.root().join("decisions");
+    fs::create_dir_all(&decisions)?;
+    fs::write(
+        decisions.join("events.jsonl"),
+        decision.log_line().line()? + "\n",
+    )?;
+    Ok((case, company))
+}
+
+impl Case {
+    /// Two developers are standing members, who take rows and review each other.
+    fn hires_developers(&self) -> Result<(), Box<dyn Error>> {
+        self.hires(&["developer", "peer"])
+    }
+
+    /// The developers `keys` are standing members, each under the session `local_<key>` and the name `dry-<key>`.
+    fn hires(&self, keys: &[&str]) -> Result<(), Box<dyn Error>> {
+        let hired = |key: &&str| -> Result<String, Box<dyn Error>> {
+            let hired = Change::Hired {
+                at: "2026-12-17T10:00:00+00:00".parse()?,
+                session: format!("local_{key}"),
+                name: format!("dry-{key}"),
+                role: "developer".to_owned(),
+                harness: "claude".to_owned(),
+            };
+            Ok(hired.line()?)
+        };
+        let hired = keys.iter().map(hired).collect::<Result<Vec<_>, _>>()?;
+        self.folder
+            .store()
+            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(hired.clone()))?;
+        Ok(())
+    }
+}
+
+/// Breaks: link a request whose free row builds a point that nobody answered; keep no answer; or leave out the question that
+/// a changed point puts to the owner.
+#[test]
+fn a_link_takes_a_free_row_once_its_points_are_answered() -> Result<(), Box<dyn Error>> {
+    let (case, _company) = of_a_point("free (developer)")?;
+    case.hires_developers()?;
+    let checkout = Checkout::on(BRANCH);
+    let head = checkout.commit("a.txt", "one\n");
+    let author = Author {
+        login: "lin",
+        is_bot: false,
+    };
+    case.gh_by(&head, &"b".repeat(40), &author);
+    let link = |more: &[&str]| {
+        let words =
+            [&["pr", "link", &case.task, NEW, "--row", "Lock"][..], more].concat();
+        case.co("developer", &words, &checkout.path())
+    };
+
+    let refused = link(&[]);
+    assert_ne!(refused.code, Some(0), "{}", refused.out);
+    for said in [
+        "As he asked?",
+        "One key opens all",
+        "--point \"P-0001.1=<answer>\"",
+    ] {
+        assert!(refused.err.contains(said), "{said}: {}", refused.err);
+    }
+    let request: PullRequestRef = NEW.parse()?;
+    assert!(!case.task().prs.contains_key(&request), "nothing is linked");
+
+    let linked = link(&[
+        "--point",
+        "P-0001.1=changed: Two keys; why: one door is old",
+    ]);
+    assert_eq!(linked.code, Some(0), "{}{}", linked.out, linked.err);
+    assert!(linked.out.contains("which is yours now"), "{}", linked.out);
+    let rests = "Row Lock rests until he answers";
+    assert!(linked.out.contains(rests), "{}", linked.out);
+    let kept = case.task().points;
+    let kept: Vec<String> = kept["Lock"]
+        .values()
+        .map(|said| said.answered.to_string())
+        .collect();
+    assert_eq!(kept, ["P-0001.1=changed: Two keys; why: one door is old"]);
+    Ok(())
+}
+
+/// Breaks: open a change whose free row builds a point that nobody answered; or drop the answer that comes with it.
+#[test]
+fn a_change_takes_a_free_row_once_its_points_are_answered() -> Result<(), Box<dyn Error>>
+{
+    let (case, _company) = of_a_point("free (developer)")?;
+    case.hires_developers()?;
+    let checkout = Checkout::on("main");
+    checkout.commit("a.txt", "one\n");
+    let at = checkout.path();
+    at.run(&["switch", "-q", "-c", BRANCH]);
+    let origin = format!("https://github.com/{REPO}");
+    at.run(&["remote", "add", "origin", &origin]);
+    at.holds_origins("main", "main");
+    checkout.commit("b.txt", "two\n");
+    let said = case.tools.path().join("text.md");
+    fs::write(&said, "One key opens all.\n")?;
+    let said = said.display().to_string();
+    let open = |more: &[&str]| {
+        let words = [
+            "change",
+            "open",
+            &case.task,
+            "--row",
+            "Lock",
+            "--body-file",
+            &said,
+        ];
+        case.co("developer", &[&words[..], more].concat(), &at)
+    };
+
+    let refused = open(&[]);
+    assert_ne!(refused.code, Some(0), "{}", refused.out);
+    let missing = "--point \"P-0001.1=<answer>\"";
+    assert!(refused.err.contains(missing), "{}", refused.err);
+    assert!(case.task().changes.is_empty(), "nothing is opened");
+
+    let opened = open(&["--point", "P-0001.1=as asked"]);
+    assert_eq!(opened.code, Some(0), "{}{}", opened.out, opened.err);
+    assert!(opened.out.contains("which is yours now"), "{}", opened.out);
+    assert!(case.task().points.contains_key("Lock"));
+    Ok(())
+}
+
+/// Breaks: record a changed point without asking the owner; tell its lead nothing, or without the question's number; or
+/// tell the author that answered it.
+#[test]
+fn a_changed_point_is_put_to_the_owner_and_told_to_the_lead() -> Result<(), Box<dyn Error>>
+{
+    let (case, company) = of_a_point("dry-developer")?;
+    let checkout = Checkout::on(BRANCH);
+    let head = checkout.commit("a.txt", "one\n");
+    let author = Author {
+        login: "lin",
+        is_bot: false,
+    };
+    case.gh_by(&head, &"b".repeat(40), &author);
+    let answers = company.path().join("answers.json");
+    fs::write(
+        &answers,
+        r#"{"answers": [{"set": "points", "place": 1, "question": "as-asked",
+            "changed": {"proposed": "Two keys", "why": "one door is old"}}]}"#,
+    )?;
+    let link = |more: &[&str]| {
+        let words = [&["pr", "link", &case.task, NEW][..], more].concat();
+        case.co("developer", &words, &checkout.path())
+    };
+
+    let first = link(&["--row", "Lock"]);
+    assert!(
+        first.out.contains("One key opens all"),
+        "{}{}",
+        first.out,
+        first.err
+    );
+    let answered = link(&["--answers", &answers.display().to_string()]);
+    assert_eq!(answered.code, Some(0), "{}", answered.err);
+    let put = case.put.lock().expect("the changes").clone();
+    let [change] = &put[..] else {
+        panic!("one question to the owner: {put:?}");
+    };
+    assert_eq!(change.about.to_string(), format!("{}/Lock", case.task));
+    assert_eq!(
+        (change.proposed.as_str(), change.why.as_str()),
+        ("Two keys", "one door is old")
+    );
+    let told = "Q-0007: P-0001.1";
+    let heard = case.inbox("team-lead");
+    assert_eq!(
+        heard.iter().filter(|text| text.contains(told)).count(),
+        1,
+        "{heard:?}"
+    );
+    assert!(answered.out.contains(told), "{}", answered.out);
+    assert!(
+        !case
+            .inbox("developer")
+            .iter()
+            .any(|text| text.contains(told))
+    );
+    Ok(())
+}
+
+/// Breaks: leave out the question that a take, or a later answer of the row, puts to the owner.
+#[test]
+fn a_take_and_a_later_answer_put_a_changed_point_to_the_owner()
+-> Result<(), Box<dyn Error>> {
+    let (case, _company) = of_a_point("free (developer)")?;
+    case.hires_developers()?;
+    let folder = TempDir::new()?;
+    let put = || -> Vec<String> {
+        let put = case.put.lock().expect("the changes");
+        put.iter().map(|change| change.proposed.clone()).collect()
+    };
+    let two = "P-0001.1=changed: Two keys; why: one door is old";
+    let took = case.co(
+        "developer",
+        &["take", &case.task, "Lock", "--point", two],
+        folder.path(),
+    );
+    assert_eq!(took.code, Some(0), "{}{}", took.out, took.err);
+    assert_eq!(put(), ["Two keys"]);
+    let rests = "Row Lock rests until he answers";
+    assert!(took.out.contains(rests), "{}", took.out);
+
+    let three = "P-0001.1=changed: Three keys; why: two doors are old";
+    let anew = case.co(
+        "developer",
+        &["point", &case.task, "Lock", three],
+        folder.path(),
+    );
+    assert_eq!(anew.code, Some(0), "{}{}", anew.out, anew.err);
+    assert_eq!(put(), ["Two keys", "Three keys"]);
+    assert!(anew.out.contains(rests), "{}", anew.out);
+    Ok(())
+}
+
+/// Break: hand in a draft that says nothing of a point.
+#[test]
+fn a_draft_that_leaves_out_a_point_of_the_owner_is_not_handed_in()
+-> Result<(), Box<dyn Error>> {
+    let (case, company) = of_a_point("dry-developer")?;
+    let checkout = Checkout::on(BRANCH);
+    let head = checkout.commit("a.txt", "one\n");
+    let author = Author {
+        login: "lin",
+        is_bot: false,
+    };
+    case.gh_by(&head, &"b".repeat(40), &author);
+    let linked = case.co(
+        "developer",
+        &["pr", "link", &case.task, NEW, "--row", "Lock"],
+        &checkout.path(),
+    );
+    assert_eq!(linked.code, Some(0), "{}{}", linked.out, linked.err);
+    let draft = company.path().join("draft.md");
+    fs::write(&draft, "One lock with one key.\n")?;
+    let draft = draft.display().to_string();
+    let handed = case.co(
+        "developer",
+        &["pr", "propose", NEW, "--body-file", &draft],
+        &checkout.path(),
+    );
+    assert_ne!(handed.code, Some(0), "{}", handed.out);
+    assert!(
+        handed.err.contains("does not say how it builds each point"),
+        "{}",
+        handed.err
+    );
+    assert!(handed.err.contains("One key opens all"), "{}", handed.err);
+    Ok(())
+}
+
 /// Breaks: drop the words of the first link, or of a later one; let a later one's row stand in place of the request's rows;
 /// or take how to look without what that has to show.
 #[test]
@@ -550,7 +951,7 @@ fn a_link_takes_how_to_see_each_row_live() {
         said("Lock", "co costs", "a line"),
     ];
     assert_eq!(looks(), of_both);
-    let mut rows = case.task().rows_of(&pull(NEW)).to_vec();
+    let mut rows = case.task().rows_of(&pull(NEW), Of::Any).to_vec();
     rows.sort();
     assert_eq!(rows, ["Door", "Lock"]);
 }
@@ -588,7 +989,7 @@ fn a_link_of_a_repair_takes_the_rows_of_the_merged_request_and_tells_its_author(
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
     let mends = format!("{NEW} mends {FIRST}, and is for Lights as that was.\n");
     assert!(ran.out.contains(&mends), "{}", ran.out);
-    assert_eq!(case.task().rows_of(&pull(NEW)), ["Lights"]);
+    assert_eq!(case.task().rows_of(&pull(NEW), Of::Any), ["Lights"]);
     let told = [format!(
         "{NEW} mends your {FIRST}, for Lights of {}.",
         case.task
@@ -597,6 +998,74 @@ fn a_link_of_a_repair_takes_the_rows_of_the_merged_request_and_tells_its_author(
     let again = case.co("developer", &words, &checkout.path());
     assert_eq!(again.code, Some(0), "{}", again.err);
     assert_eq!(case.inbox("peer"), told, "once");
+}
+
+/// Breaks, each in turn: leave the decision out of a first link; go on with the whole link where the request is linked
+/// already, which a lead does from a folder without its branch; drop the decision that comes with a look; link the
+/// request before its decision is refused; refuse a first link one that is for its task alone; or take one for another.
+#[test]
+fn a_link_names_the_decision_that_a_request_is_to_merge_by() -> Result<(), Box<dyn Error>>
+{
+    let case = Case::new();
+    let of = |task: &str| -> Result<Reach, Box<dyn Error>> {
+        let level = Level::Task {
+            task: task.parse()?,
+            rows: Vec::new(),
+        };
+        Ok(Reach::of(level, Ends::Task)?)
+    };
+    let company = Reach::of(Level::Company, Ends::Replaced)?;
+    let manager = session("local_manager");
+    let another = case.folder.create("The shop", &manager).id;
+    case.folder.root().decided_for(vec![
+        ("P-0001", of(&case.task)?),
+        ("P-0002", company),
+        ("P-0003", of(&another)?),
+    ])?;
+    let checkout = Checkout::on(BRANCH);
+    let head = checkout.commit("a.txt", "one\n");
+    case.gh(&head, &"b".repeat(40));
+    let elsewhere = Checkout::on("main");
+    let link = |key: &str, id: &str, at: &Checkout| {
+        let words = ["pr", "link", &case.task, NEW, "--decision", id];
+        case.co(key, &words, &at.path())
+    };
+    let named = || {
+        case.task()
+            .request(&pull(NEW))
+            .and_then(LinkedRequest::decision)
+    };
+
+    for (id, why) in [
+        ("P-0009", "nobody recorded it"),
+        ("P-0003", "it holds for something else"),
+    ] {
+        let refused = link("developer", id, &checkout);
+        assert_eq!(refused.code, Some(1), "{}", refused.out);
+        let why = format!("by {id}: {why}");
+        assert!(refused.err.contains(&why), "{}", refused.err);
+        assert!(!case.task().prs.contains_key(&pull(NEW)), "no link");
+    }
+    let first = link("developer", "P-0001", &checkout);
+    assert_eq!(first.code, Some(0), "{}", first.err);
+    assert_eq!(named(), Some("P-0001".parse()?));
+    let lead = link("team-lead", "P-0002", &elsewhere);
+    assert_eq!(lead.code, Some(0), "{}", lead.err);
+    assert_eq!(lead.out, format!("{NEW} is to merge by P-0002.\n"));
+    assert_eq!(named(), Some("P-0002".parse()?));
+
+    let look = ["--look", "the door", "--shows", "it opens"];
+    let words = ["pr", "link", &case.task, NEW, "--decision", "P-0001"];
+    let both = case.co("developer", &[&words[..], &look].concat(), &checkout.path());
+    assert!(both.out.contains("is to merge by P-0001"), "{}", both.out);
+    assert_eq!(named(), Some("P-0001".parse()?));
+
+    let words = ["pr", "link", &case.task, NEW, "--decision", "P-0002"];
+    let row = [&words[..], &["--row", "Nowhere"]].concat();
+    let row = case.co("developer", &row, &checkout.path());
+    assert_eq!(row.code, Some(1), "{}", row.out);
+    assert!(row.err.contains("Nowhere"), "{}", row.err);
+    Ok(())
 }
 
 /// Each link prints it, the second of the same PR too. Break: leave the question to the push.
@@ -680,17 +1149,20 @@ fn a_first_link_that_routes_a_task_says_so_and_tells_its_team_lead_once() {
 #[test]
 fn a_link_for_a_members_last_row_tells_its_team_lead() {
     let case = Case::new();
-    let hired = Change::Hired {
-        at: "2026-12-17T10:00:00+00:00".parse().expect("a moment"),
-        session: "local_developer".into(),
-        name: "dry-developer".into(),
-        role: "developer".into(),
-        harness: "claude".into(),
-    };
-    let line = hired.line().expect("a roster line");
+    // The second one is there to review what the first one links.
+    let lines = ["developer", "second"].map(|key| {
+        let hired = Change::Hired {
+            at: "2026-12-17T10:00:00+00:00".parse().expect("a moment"),
+            session: format!("local_{key}"),
+            name: format!("dry-{key}"),
+            role: "developer".into(),
+            harness: "claude".into(),
+        };
+        hired.line().expect("a roster line")
+    });
     let store = case.folder.store();
     store
-        .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line.clone()]))
+        .log(FOLDER, "staff", |_| Ok::<_, StoreError>(lines.to_vec()))
         .expect("the staff's log");
     let plan =
         "| task | owner | state |\n|---|---|---|\n| A. lock | dry-developer | open |\n";
@@ -704,13 +1176,12 @@ fn a_link_for_a_members_last_row_tells_its_team_lead() {
         &checkout.path(),
     );
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
-    let took = format!("{}: dry-developer took row A.", case.task);
     let last = format!(
         "{}: dry-developer owns 1 open row and has 2 open pull requests; no other row waits for them. Free rows that \
          fit: none.",
         case.task
     );
-    assert_eq!(case.inbox("team-lead"), [took, last]);
+    assert_eq!(case.inbox("team-lead"), [last]);
     assert_eq!(
         (case.inbox("developer"), case.inbox("manager")),
         (vec![], vec![])
@@ -793,7 +1264,7 @@ fn a_pr_taken_from_a_member_is_told_to_both() {
         .map(|message| {
             (
                 message.address.as_str(),
-                message.kind,
+                message.kind.clone(),
                 message.text.as_str(),
             )
         })
@@ -875,12 +1346,15 @@ fn a_help_prints_as_it_stands_and_names_its_time() {
     assert_eq!(case.task().helps.len(), 1);
 }
 
-/// `diff` runs through the same `pr` arm: the PR's change read from its clone. Break: print nothing for `diff`.
+/// `diff` runs through the same `pr` arm: the PR's change read from its clone. Breaks: print nothing for `diff`; read no
+/// marks of the base.
 #[test]
 fn a_diff_prints_the_prs_change_from_its_clone() {
     let case = Case::new();
     let checkout = Checkout::on(BRANCH);
+    checkout.commit(".gitattributes", "made.json linguist-generated\n");
     let base = checkout.commit("a.txt", "one\n");
+    checkout.commit("made.json", "[1]\n");
     let head = checkout.commit("a.txt", "two\n");
     case.gh(&head, &base);
     let clone = checkout.path().display().to_string();
@@ -890,20 +1364,52 @@ fn a_diff_prints_the_prs_change_from_its_clone() {
         case.home.path(),
     );
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
-    let read =
-        format!("base: main {base}\nhead: {head}\nmerge base: {base}\nfiles:\na.txt\n\n");
+    let read = format!(
+        "base: main {base}\nhead: {head}\nmerge base: {base}\nfiles:\na.txt\nmade.json\n\
+         generated, by .gitattributes of the default branch; their text is left out:\nmade.json, 4 bytes\n\n"
+    );
     assert!(ran.out.starts_with(&read), "{}", ran.out);
     assert!(ran.out.contains("-one\n+two\n"), "{}", ran.out);
+    assert!(!ran.out.contains("[1]"), "{}", ran.out);
 }
 
-/// Breaks: lint no request in `co pr diff`, or every one: the outside request then lacks what the build of its head finds,
-/// or the App's has it; or leave out that the build is still to come, or why there is none.
+/// Breaks: look for the commits in the folder alone; or write to it.
 #[test]
-fn a_diff_of_a_request_from_outside_ends_with_what_the_lint_finds() {
+fn a_diff_reads_in_any_folder_by_the_daemons_copy() -> Result<(), Box<dyn Error>> {
     let case = Case::new();
     let checkout = Checkout::on(BRANCH);
-    let base = checkout.commit("a.rs", "struct Row;\n");
-    let head = checkout.commit("a.rs", "struct Row;\nfn next(row: &Row) {}\n");
+    let base = checkout.commit("a.txt", "one\n");
+    let head = checkout.commit("a.txt", "two\n");
+    case.gh(&head, &base);
+    let id = StoreId::of(case.folder.root())?;
+    let copies = Home::at(case.home.path())
+        .state_dir(&id)
+        .join("copies/callers");
+    let copy = copies.join(format!("{}.git", pull(NEW).repo));
+    let copy = copy.to_str().ok_or("a path")?;
+    let checkout = checkout.path();
+    let path = checkout.to_str().ok_or("a path")?;
+    git(
+        &checkout,
+        &["clone", "-q", "--bare", "--no-local", path, copy],
+    );
+    let folder = tempfile::tempdir()?;
+    let ran = case.co("developer", &["pr", "diff", NEW], folder.path());
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+    assert!(ran.out.contains("-one\n+two\n"), "{}", ran.out);
+    assert!(fs::read_dir(folder.path())?.next().is_none());
+    Ok(())
+}
+
+/// Breaks: end no request's diff with what the lints say, not that of another app's, or that of our App's too; leave out what
+/// they did not read, what somebody looks at by hand, or that nobody tells; say that they looked at a change that they do not
+/// read; or try the guards of a stranger's contracts here.
+#[test]
+fn a_diff_of_a_request_from_outside_ends_with_what_the_lints_say() {
+    let (case, _company) = Case::alone().refusing();
+    let checkout = Checkout::on(BRANCH);
+    let base = checkout.commit("a.sol", "contract A {}\n");
+    let head = checkout.commit("a.sol", "contract A { uint a; }\n");
     let clone = checkout.path().display().to_string();
     let read = |author: Author<'_>| {
         case.gh_by(&head, &base, &author);
@@ -919,69 +1425,87 @@ fn a_diff_of_a_request_from_outside_ends_with_what_the_lint_finds() {
         login: "stranger",
         is_bot: false,
     };
-    let early = read(stranger);
-    assert!(early.contains("once nothing of ours waits"), "{early}");
-    let id = StoreId::of(case.folder.root()).expect("the store");
-    let state = Home::at(case.home.path()).state_dir(&id);
-    let shelf = Shelf::of(&state, &pull(NEW).repo);
-    let why = Why::Hindered("error: the code does not compile here".to_owned());
-    let commit = head.parse().expect("a commit");
-    shelf
-        .keep_none(&commit, None, NoIndex::Never(why))
-        .expect("kept");
-    let unbuilt = read(stranger);
-    let why = "to post with your review:\n- the lints of Rust did not look: error: the code does not compile here";
-    assert!(unbuilt.contains(why), "{unbuilt}");
-    for (commit, finds) in [
-        (&base, ""),
+    let unheard = read(stranger);
+    assert!(
+        unheard.contains("the lints did not read this request: "),
+        "{unheard}"
+    );
+
+    let lint: LintName = "free-function".parse().expect("a lint's name");
+    let looked = Linted {
+        looks: [(lint.clone(), BTreeMap::new())].into(),
+        ..Linted::default()
+    };
+    let mut found = looked.clone();
+    found.finds.push(Found {
+        lint,
+        file: "a.sol".to_owned(),
+        find: Find {
+            line: 1,
+            key: "a".to_owned(),
+            says: "a stands apart".to_owned(),
+        },
+    });
+    found.by_hand.push("the guards: not checked".to_owned());
+    let unread = missed(Gap::Tool("the system starts no sandbox here".to_owned()));
+    let says = Arc::new(Mutex::new(Linted::default()));
+    let told = Arc::clone(&says);
+    let head_asked = head.clone();
+    let stand_in = StandIn {
+        home: case.home.path(),
+        tasks: case.folder.root(),
+    };
+    stand_in.serve(move |asked: Request<Box<RawValue>>| {
+        if asked.route != LintRoute::NAME {
+            return Answer::refused("no word");
+        }
+        let ask: LintAsk = serde_json::from_str(asked.ask.get()).expect("a change");
+        assert_eq!(ask.head.as_str(), head_asked);
+        assert_eq!(ask.pr.expect("the request").to_string(), NEW);
+        Answer::of(&*told.lock().expect("the answer"))
+    });
+    let to_post = "to post with your review:\n- ";
+    for (linted, ends) in [
+        (Linted::default(), None),
+        (looked, Some("the lints find nothing in what".to_owned())),
         (
-            &head,
-            r#"{"file":"a.rs","line":2,"lint":"free-function","key":"next","says":"fn next belongs on Row"}"#,
+            found,
+            Some(format!(
+                "{to_post}a.sol:1: a stands apart\nlook at these by hand, which no lint tries:\n- the guards: not checked\n"
+            )),
+        ),
+        (
+            unread,
+            Some(format!(
+                "{to_post}`a/c.rs`: the system starts no sandbox here"
+            )),
         ),
     ] {
-        let index = format!(
-            r#"{{"commit":"{commit}","items":[],
-                "lints":{{"finds":[{finds}],"stored":[],"copies":[],"uncalled":[]}}}}"#
+        *says.lock().expect("the answer") = linted;
+        let outside = read(stranger);
+        assert_eq!(outside.contains("the lints"), ends.is_some(), "{outside}");
+        assert!(outside.contains(&ends.unwrap_or_default()), "{outside}");
+        assert!(
+            !outside.contains("the guards of the contracts"),
+            "{outside}"
         );
-        let index = Index::read(index.as_bytes()).expect("an index");
-        shelf.keep(&index, None).expect("kept");
     }
-    let outside = read(stranger);
-    let found = "- a.rs:2: fn next belongs on Row";
-    assert!(outside.contains(found), "{outside}");
-    let ours = read(Author {
-        login: APP_LOGIN,
+    let of_an_app = read(Author {
+        login: "dependabot[bot]",
         is_bot: true,
     });
-    assert!(ours.contains("+fn next(row: &Row) {}"), "{ours}");
+    assert!(of_an_app.contains(to_post), "{of_an_app}");
+    // The App of the company that the settings name.
+    let app = || Author {
+        login: "app/lin-app",
+        is_bot: true,
+    };
+    let ours = read(app());
+    assert!(ours.contains("+contract A { uint a; }"), "{ours}");
     assert!(!ours.contains("the lint"), "{ours}");
-}
-
-/// Break: lint a request from outside that adds no Rust, and its diff ends with a line on free functions that it can't
-/// have.
-#[test]
-fn a_diff_of_a_request_from_outside_without_rust_says_nothing_of_the_lint() {
-    let case = Case::new();
-    let checkout = Checkout::on(BRANCH);
-    let base = checkout.commit("a.py", "def row():\n    pass\n");
-    let head = checkout.commit("a.py", "def next_row():\n    pass\n");
-    case.gh_by(
-        &head,
-        &base,
-        &Author {
-            login: "stranger",
-            is_bot: false,
-        },
-    );
-    let clone = checkout.path().display().to_string();
-    let ran = case.co(
-        "developer",
-        &["pr", "diff", NEW, "--clone", &clone],
-        case.home.path(),
-    );
-    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
-    assert!(ran.out.contains("+def next_row():"), "{}", ran.out);
-    assert!(!ran.out.contains("the lint"), "{}", ran.out);
+    says.lock().expect("the answer").origin = Origin::Outside;
+    let of_a_fork = read(app());
+    assert!(of_a_fork.contains(to_post), "{of_a_fork}");
 }
 
 /// Break: start gh without the empty settings: it ends at the login that it may not read, and each command here fails.
@@ -995,7 +1519,7 @@ fn a_request_is_linked_read_and_judged_while_gh_s_login_is_closed() {
     case.login_closes();
     let clone = checkout.path().display().to_string();
     let review = case.tools.path().join("review.json");
-    let held = r#"{"decision": "approve", "read": "whole", "findings": [], "components": [{"name": "a", "held": true, "why": "it holds"}]}"#;
+    let held = r#"{"decision": "approve", "read": "whole", "findings": [], "components": [{"name": "a", "held": true, "why": "it holds", "shown": ["a.rs:1"]}]}"#;
     fs::write(&review, held).expect("a review");
     let review = review.display().to_string();
     let calls: [(&str, &[&str]); 4] = [
@@ -1113,11 +1637,38 @@ fn a_state_the_daemon_keeps_is_printed_without_github() {
     assert!(!printed(None).1, "GitHub is asked");
 }
 
-/// What the settings check finds at a request's merge stands in its state; nothing does where the daemon tells none.
-/// Break: leave it out.
+/// Several links have a block each, and none stands for the request of the folder's branch. Breaks: ask of the first alone;
+/// or end at the one that is not told.
 #[test]
-fn a_state_has_what_the_settings_check_finds_at_the_merge() {
-    let printed = |found: Option<&str>| {
+fn a_state_tells_of_each_link_and_without_one_of_the_branch_s_own() {
+    let case = Case::alone();
+    case.gh(&"a".repeat(40), &"b".repeat(40));
+    let home = case.home.path();
+    let stands =
+        |args: &[&str]| case.co("developer", &[&["pr", "state"], args].concat(), home);
+
+    let both = stands(&[SHOP, NEW]);
+    let blocks: Vec<&str> = both
+        .out
+        .split("\n\n")
+        .filter_map(|block| block.lines().next())
+        .collect();
+    assert_eq!(both.code, Some(0), "{}", both.err);
+    assert_eq!(blocks, [format!("{SHOP}: open"), format!("{NEW}: open")]);
+
+    assert_eq!(
+        stands(&[]).code,
+        Some(1),
+        "no request of this folder's branch"
+    );
+}
+
+/// What the settings check finds at a request's merge stands in its state, and so does its place in line; nothing does
+/// where the daemon tells none.
+/// Break: leave one out.
+#[test]
+fn a_state_has_what_the_settings_check_finds_and_the_place_in_line() {
+    let printed = |found: Option<&str>, place: Option<&str>| {
         let case = Case::alone();
         let kept = Remembered {
             text: format!("{NEW}: open\n"),
@@ -1125,6 +1676,7 @@ fn a_state_has_what_the_settings_check_finds_at_the_merge() {
             head: None,
         };
         let (kept, found) = (Some(kept), found.map(str::to_owned));
+        let place = place.map(str::to_owned);
         let stand_in = StandIn {
             home: case.home.path(),
             tasks: case.folder.root(),
@@ -1133,17 +1685,20 @@ fn a_state_has_what_the_settings_check_finds_at_the_merge() {
             move |asked: Request<IgnoredAny>| match asked.route.as_str() {
                 StateRoute::NAME => Answer::of(&kept),
                 FilesRoute::NAME => Answer::of(&found),
+                PlaceRoute::NAME => Answer::of(&place),
                 _ => Answer::of(&Vec::<Item>::new()),
             },
         );
         case.co("developer", &["pr", "state", NEW], case.home.path())
             .out
     };
-    let bare = printed(None);
+    let bare = printed(None, None);
     assert_eq!(
-        printed(Some("a stale command")),
+        printed(Some("a stale command"), None),
         format!("{bare}a stale command\n")
     );
+    let waits = "it waits in line for a place, 1 before it";
+    assert_eq!(printed(None, Some(waits)), format!("{bare}{waits}\n"));
 }
 
 /// Right after a push the daemon, and GitHub where the daemon keeps nothing, may still tell of the head before: the
@@ -1194,7 +1749,7 @@ fn a_state_after_a_push_names_the_new_head_and_not_the_one_before() {
         "{NEW}: open\nhead: {after}, pushed just now\nnot told yet at this head: "
     );
     let kept = format!("{NEW}: open\nas GitHub told it at 2026-12-17T10:00:00+00:00\n");
-    let asked = format!("{NEW}: open\nhead: {after} into main\n");
+    let asked = format!("{NEW}: open\ntitle: One\nhead: {after}, {BRANCH} into main\n");
     for (keeps, told) in [(true, kept), (false, asked)] {
         let pushed = printed(&before, &after, keeps);
         assert!(pushed.starts_with(&new), "{pushed}");
@@ -1239,14 +1794,13 @@ impl Merging {
 }
 
 /// The merge line `id` for `url` at `sha`.
-fn line(id: &str, url: &str, sha: &str, joint: bool) -> MergeLine {
+fn line(id: &str, url: &str, sha: &str) -> MergeLine {
     MergeLine {
         id: id.parse().expect("an id"),
         by: "local_developer".to_owned(),
         pr: url.parse().expect("a PR"),
         sha: sha.to_owned(),
         tested_on: None,
-        joint,
         unnamed: None,
         by_itself: None,
         what: None,
@@ -1256,27 +1810,26 @@ fn line(id: &str, url: &str, sha: &str, joint: bool) -> MergeLine {
 /// Break: end at the first id that is no merge line, and the good ones do not merge; take a short sha, and the head
 /// that merges is not the one its author named; keep a PR two lines name twice, and its second merge fails.
 #[test]
-fn each_merge_line_gives_its_link_its_head_and_whether_it_is_joint() {
+fn each_merge_line_gives_its_link_and_its_head() {
     let head = "a".repeat(40);
-    let request = |url: &str, joint| MergeRequest {
+    let request = |url: &str| MergeRequest {
         pr: url.parse().expect("a PR"),
         sha: head.parse().expect("a sha"),
-        joint,
         unnamed: None,
         read: None,
         decision: None,
         reverts: None,
     };
     let lines = [
-        line("M-0001", URL, &head, false),
-        line("M-0002", FIRST, &head, true),
-        line("M-0003", URL, &head, false),
-        line("M-0004", NEW, "abc1234", false),
+        line("M-0001", URL, &head),
+        line("M-0002", FIRST, &head),
+        line("M-0003", URL, &head),
+        line("M-0004", NEW, "abc1234"),
     ];
     let args = Merging::of(&["--re", "M-0009", "M-0001", "M-0002", "M-0003", "M-0004"])
         .expect("merge lines");
     let (requests, refused) = args.requests(&lines);
-    assert_eq!(requests, [request(URL, false), request(FIRST, true)]);
+    assert_eq!(requests, [request(URL), request(FIRST)]);
     let refused: Vec<String> = refused.iter().map(ToString::to_string).collect();
     let [unknown, short] = refused.as_slice() else {
         panic!("{refused:?}");
@@ -1284,16 +1837,15 @@ fn each_merge_line_gives_its_link_its_head_and_whether_it_is_joint() {
     assert!(unknown.starts_with("M-0009 is no merge line"), "{unknown}");
     assert!(short.starts_with("M-0004 names no full commit"), "{short}");
 
-    let args =
-        Merging::of(&[URL, "--at", &head, "--joint"]).expect("a PR without a line");
-    assert_eq!(args.requests(&[]).0, [request(URL, true)]);
+    let args = Merging::of(&[URL, "--at", &head]).expect("a PR without a line");
+    assert_eq!(args.requests(&[]).0, [request(URL)]);
 
     let decision = "P-0003".parse().ok();
     let args =
         Merging::of(&["--re", "M-0001", "--decision", "P-0003"]).expect("a merge line");
     let said = MergeRequest {
         decision,
-        ..request(URL, false)
+        ..request(URL)
     };
     assert_eq!(args.requests(&lines).0, slice::from_ref(&said));
     let args = Merging::of(&[URL, "--at", &head, "--decision", "P-0003"])
@@ -1311,32 +1863,13 @@ fn each_merge_line_gives_its_link_its_head_and_whether_it_is_joint() {
     );
 }
 
-/// Breaks: merge a joint request named by its link as the repository's method has it; take the mark of a line at another
-/// head, or of another request.
-#[test]
-fn a_link_merges_as_the_line_at_its_head_says() {
-    let (head, other) = ("a".repeat(40), "b".repeat(40));
-    let args = Merging::of(&[URL, "--at", &head]).expect("a link");
-    for (line, joint) in [
-        (line("M-0001", URL, &head, true), true),
-        (line("M-0001", URL, &head, false), false),
-        (line("M-0001", URL, &other, true), false),
-        (line("M-0001", FIRST, &head, true), false),
-    ] {
-        let (requests, refused) = args.requests(slice::from_ref(&line));
-        assert!(refused.is_empty(), "{refused:?}");
-        assert_eq!(requests.len(), 1);
-        assert_eq!(requests[0].joint, joint, "{line:?}");
-    }
-}
-
 /// Break: compare what two lines of one merge leave out, and the pull request merges twice.
 #[test]
 fn two_lines_of_one_merge_leave_out_only_the_run_neither_names() {
     let head = "a".repeat(40);
     let leaving = |id: &str, runs: Option<&[&str]>| MergeLine {
         unnamed: runs.map(|runs| runs.iter().map(|&run| run.to_owned()).collect()),
-        ..line(id, URL, &head, false)
+        ..line(id, URL, &head)
     };
     let lines = [
         leaving("M-0001", None),
@@ -1352,28 +1885,6 @@ fn two_lines_of_one_merge_leave_out_only_the_run_neither_names() {
     assert_eq!(request.unnamed, Some(vec!["npm test".to_owned()]));
 }
 
-/// Break: take the flag beside a line, and a line sent without the mark merges by the repository's method.
-#[test]
-fn a_joint_flag_beside_a_merge_line_is_refused_with_where_the_mark_goes() {
-    let lines = [line("M-0001", URL, &"a".repeat(40), false)];
-    let args =
-        Merging::of(&["--re", "M-0001", "--joint"]).expect("a merge line and the flag");
-    let (requests, refused) = args.requests(&lines);
-    assert_eq!(requests, []);
-    let [refusal] = refused.as_slice() else {
-        panic!("{refused:?}");
-    };
-    let refusal = refusal.to_string();
-    assert!(
-        refusal.contains("a merge line carries the mark itself"),
-        "{refusal}"
-    );
-    assert!(
-        refusal.contains("`co pr merge <PR link> --at <head> --joint`"),
-        "{refusal}"
-    );
-}
-
 /// Break: leave it to the parser, and it names two arguments that don't go together but not which of them to leave out.
 #[test]
 fn a_link_beside_a_merge_line_is_refused_with_what_to_leave_out() {
@@ -1385,7 +1896,7 @@ fn a_link_beside_a_merge_line_is_refused_with_what_to_leave_out() {
         &["--re", "M-0001", "--at", &head],
     ] {
         let args = Merging::of(words).expect("words that parse");
-        let (requests, refused) = args.requests(&[line("M-0001", URL, &head, false)]);
+        let (requests, refused) = args.requests(&[line("M-0001", URL, &head)]);
         assert_eq!(requests, [], "{words:?}");
         let refused: Vec<String> = refused.iter().map(ToString::to_string).collect();
         assert!(
@@ -1401,13 +1912,7 @@ fn a_link_beside_a_merge_line_is_refused_with_what_to_leave_out() {
 #[test]
 fn a_merge_names_its_lines_or_one_pr_at_its_head() {
     let head = "a".repeat(40);
-    for words in [
-        &[][..],
-        &[URL],
-        &["--at", &head],
-        &["--joint"],
-        &["--re", "no-line"],
-    ] {
+    for words in [&[][..], &[URL], &["--at", &head], &["--re", "no-line"]] {
         assert!(Merging::of(words).is_err(), "{words:?}");
     }
 }
@@ -1415,7 +1920,7 @@ fn a_merge_names_its_lines_or_one_pr_at_its_head() {
 /// A request as GitHub lists it among the open ones of its repository.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Listed<'a> {
+pub(crate) struct Listed<'a> {
     number: u64,
     title: &'a str,
     body: &'a str,
@@ -1471,7 +1976,7 @@ struct Changed<'a> {
 
 impl<'a> Listed<'a> {
     /// The request `number` from `branch`, which changes `path`.
-    fn of(number: u64, branch: &'a str, path: &'a str) -> Listed<'a> {
+    pub(crate) fn of(number: u64, branch: &'a str, path: &'a str) -> Listed<'a> {
         Listed {
             number,
             title: "Keep the order",
@@ -1503,6 +2008,57 @@ impl<'a> Listed<'a> {
             },
         }
     }
+
+    /// Puts a `gh` into `tools` that notes its calls in `calls`, lists the open requests `listed`, tells [`URL`] with the
+    /// commit and the state given, and keeps the text of each it edits.
+    pub(crate) fn told_by_gh(
+        tools: &Path,
+        calls: &Path,
+        listed: &[Listed<'_>],
+        (head, state): (&str, &str),
+    ) {
+        let open = tools.join("open.json");
+        fs::write(&open, Joining::answer(listed)).expect("the open requests");
+        let viewed = Viewed {
+            url: URL,
+            head_ref_oid: head,
+            base_ref_name: "main",
+            base_ref_oid: head,
+            author: Author {
+                login: APP_LOGIN,
+                is_bot: true,
+            },
+            changed_files: 1,
+            state,
+            head_ref_name: Joining::THEIRS,
+            is_cross_repository: false,
+            is_draft: false,
+            maintainer_can_modify: false,
+        };
+        let script = [
+            "#!/bin/sh".to_owned(),
+            format!("printf '%s\\n' \"$*\" | head -1 >> '{}'", calls.display()),
+            "case \"$*\" in".to_owned(),
+            format!(
+                "\"pr view \"*) echo '{}' ;;",
+                serde_json::to_string(&viewed).expect("a PR")
+            ),
+            format!("*headRefName*) cat '{}' ;;", open.display()),
+            format!(
+                "\"pr edit \"*) cat > '{}'; for next in '{}'/*; do [ ! -e \"$next\" ] || mv \"$next\" '{}'; break; done ;;",
+                tools.join("body").display(),
+                tools.join(Joining::AFTER).display(),
+                open.display()
+            ),
+            "\"pr close \"*|\"pr create \"*) ;;".to_owned(),
+            "*) echo \"no stand-in for gh $*\" >&2; exit 1 ;;".to_owned(),
+            "esac\n".to_owned(),
+        ];
+        tools
+            .join("gh")
+            .stand_in(&script.join("\n"))
+            .expect("the stand-in gh");
+    }
 }
 
 /// An origin whose `theirs` is the branch of [`URL`], and a checkout of it on [`BRANCH`].
@@ -1515,6 +2071,9 @@ struct Joining {
 impl Joining {
     /// The branch of the request that takes the other in.
     const THEIRS: &'static str = "theirs";
+    /// The folder of the answers that the stand-in `gh` lists after each edit of a text, one an edit in the order of their
+    /// names; where none is left, the list stays.
+    const AFTER: &'static str = "after";
 
     /// With `theirs` changing `their_file` and the checkout's branch `own_file`, and a stand-in `gh` that lists the open
     /// requests `listed`, tells [`URL`] as `state` and keeps the text of each it edits.
@@ -1541,59 +2100,44 @@ impl Joining {
         folder.run(&["checkout", "--quiet", "-b", BRANCH, "main"]);
         checkout.commit(own_file, "own\n");
         folder.run(&["push", "--quiet", "origin", "main", Self::THEIRS]);
-        let open = case.tools.path().join("open.json");
-        let nodes = serde_json::to_string(listed).expect("the requests");
-        let answer = format!(
-            r#"{{"data":{{"repository":{{"pullRequests":{{"nodes":{nodes}}}}}}}}}"#
+        Listed::told_by_gh(
+            case.tools.path(),
+            &case.calls(),
+            listed,
+            (&folder.head(), state),
         );
-        fs::write(&open, answer).expect("the open requests");
-        let head = folder.head();
-        let viewed = Viewed {
-            url: URL,
-            head_ref_oid: &head,
-            base_ref_name: "main",
-            base_ref_oid: &head,
-            author: Author {
-                login: APP_LOGIN,
-                is_bot: true,
-            },
-            changed_files: 1,
-            state,
-            head_ref_name: Self::THEIRS,
-            is_cross_repository: false,
-            is_draft: false,
-            maintainer_can_modify: false,
-        };
-        let script = [
-            "#!/bin/sh".to_owned(),
-            format!(
-                "printf '%s\\n' \"$*\" | head -1 >> '{}'",
-                case.calls().display()
-            ),
-            "case \"$*\" in".to_owned(),
-            format!(
-                "\"pr view \"*) echo '{}' ;;",
-                serde_json::to_string(&viewed).expect("a PR")
-            ),
-            format!("*headRefName*) cat '{}' ;;", open.display()),
-            format!(
-                "\"pr edit \"*) cat > '{}' ;;",
-                case.tools.path().join("body").display()
-            ),
-            "\"pr close \"*|\"pr create \"*) ;;".to_owned(),
-            "*) echo \"no stand-in for gh $*\" >&2; exit 1 ;;".to_owned(),
-            "esac\n".to_owned(),
-        ];
-        case.tools
-            .path()
-            .join("gh")
-            .script(&script.join("\n"))
-            .expect("the stand-in gh");
         Joining {
             case,
             origin,
             checkout,
         }
+    }
+
+    /// GitHub's answer that lists the open requests `listed`.
+    fn answer(listed: &[Listed<'_>]) -> String {
+        let nodes = serde_json::to_string(listed).expect("the requests");
+        format!(r#"{{"data":{{"repository":{{"pullRequests":{{"nodes":{nodes}}}}}}}}}"#)
+    }
+
+    /// After each edit of the text of [`URL`] it reads as the next of `texts`.
+    fn others_write(&self, texts: &[&str]) {
+        let after = self.case.tools.path().join(Self::AFTER);
+        fs::create_dir(&after).expect("a folder");
+        for (at, body) in texts.iter().enumerate() {
+            let theirs = Listed {
+                body,
+                ..Listed::of(9, Self::THEIRS, "b.txt")
+            };
+            fs::write(after.join(at.to_string()), Self::answer(&[theirs]))
+                .expect("their text");
+        }
+    }
+
+    /// How often a join edited a text.
+    fn edits(&self) -> usize {
+        let calls = self.case.gh_calls();
+        let edits = calls.iter().filter(|call| call.starts_with("pr edit"));
+        edits.count()
     }
 
     /// The team lead linked `url` for the row `Bread`.
@@ -1646,6 +2190,19 @@ impl Joining {
         .expect("the plan");
     }
 
+    /// Has `git push` say what its checks ended with, and `change` the list of open requests right after it.
+    fn once_pushed(&self, change: &str) {
+        let tools = self.case.tools.path();
+        let path = std::env::var("PATH").expect("a PATH");
+        let script = format!(
+            "#!/bin/sh\nPATH='{path}' git \"$@\" || exit\nif [ \"$1\" = push ]; then echo '**Pushed: all of it**' >&2; {change} \
+             '{open}'; fi\n",
+            open = tools.join("open.json").display()
+        );
+        let git = tools.join("git");
+        git.script(&script).expect("the stand-in git");
+    }
+
     fn joins(&self) -> Ran {
         self.joins_with(&[])
     }
@@ -1661,6 +2218,29 @@ impl Joining {
             .path()
             .run(&["log", "--no-merges", "--format=%s", Self::THEIRS])
     }
+}
+
+/// Breaks: leave the text as it was; write to a request that is open no more; or take a call that gives no reason.
+#[test]
+fn a_request_says_by_a_command_why_it_keeps_apart() {
+    let listed = [Listed::of(9, Joining::THEIRS, "b.txt")];
+    let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+    let says = |more: &[&str]| {
+        let call = [&["pr", "says"], more].concat();
+        joining
+            .case
+            .co("team-lead", &call, &joining.checkout.path())
+    };
+    let body = joining.case.tools.path().join("body");
+    assert_ne!(says(&[URL]).code, Some(0));
+    let gone = says(&["https://github.com/ada/engine/pull/99", "--waits", "a gap"]);
+    assert!(gone.err.contains("is not open"), "{}", gone.err);
+    assert!(!body.exists(), "nothing is written");
+
+    let ran = says(&[URL, "--waits", "none is near"]);
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+    let text = fs::read_to_string(&body).expect("the text");
+    assert_eq!(text, "Why it is.\n\nWaits: none is near\n");
 }
 
 /// The base moved after the other branch began, and the own branch began from there.
@@ -1731,8 +2311,86 @@ fn a_join_into_a_request_that_merges_within_minutes_asks_once_more() {
     assert_eq!(joining.theirs(), after);
 }
 
-/// Breaks: refuse a large one; push nothing; leave out the piece in the text; tell the author nothing; leave the row behind;
-/// or leave the own request open.
+/// What the daemon answers a message that rang nobody.
+fn sent_to_nobody() -> SentTo {
+    SentTo {
+        id: "M-0001".parse().expect("an id"),
+        to: Vec::new(),
+        unopened: Vec::new(),
+        passed_over: Vec::new(),
+        draft: None,
+        question: None,
+        line: None,
+    }
+}
+
+/// Breaks: push what does not go together; ask of another branch, of no row or of nothing that it changes; or leave out the
+/// lead's reason, there or for the author.
+#[test]
+fn a_join_asks_whether_both_go_together() {
+    let listed = [Listed::of(9, Joining::THEIRS, "b.txt")];
+    let mut joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+    joining.plans();
+    joining.case.home = short_home();
+    let row = format!("{}/Bread", joining.case.task);
+    let fits = FitsAsk {
+        into: pull(URL),
+        branch: BRANCH.to_owned(),
+        own: None,
+        files: vec!["c.txt".to_owned()],
+        lines: Some(1),
+        rows: vec![row.parse().expect("a row")],
+        because: None,
+    };
+    let stand_in = StandIn {
+        home: joining.case.home.path(),
+        tasks: joining.case.folder.root(),
+    };
+    let sent = Arc::clone(&joining.case.sent);
+    stand_in.serve(
+        move |asked: Request<Box<RawValue>>| match asked.route.as_str() {
+            OpenRoute::NAME => Answer::of(&Vec::<Item>::new()),
+            ThroughRoute::NAME => Answer::of(&None::<String>),
+            FitsRoute::NAME => {
+                let ask: FitsAsk = serde_json::from_str(asked.ask.get()).expect("an ask");
+                let why = ask.because.is_none().then_some("both are too large");
+                let because = None;
+                assert_eq!(FitsAsk { because, ..ask }, fits);
+                Answer::of(&why)
+            }
+            SendRoute::NAME => {
+                let one = serde_json::from_str(asked.ask.get()).expect("a message");
+                sent.lock().expect("the messages").push(one);
+                Answer::of(&sent_to_nobody())
+            }
+            other => Answer::refused(other),
+        },
+    );
+    let before = joining.theirs();
+    let ran = joining.joins_with(&["--row", "Bread"]);
+    assert_eq!(ran.code, Some(1), "{}", ran.out);
+    assert!(
+        ran.err.contains("nothing is joined: both are too large")
+            && ran.err.contains("--because"),
+        "{}",
+        ran.err
+    );
+    assert_eq!(joining.theirs(), before);
+    let because = "each build waits for it";
+    let ran = joining.joins_with(&["--row", "Bread", "--because", because]);
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    assert!(!ran.out.contains("not checked"), "{}", ran.out);
+    assert_ne!(joining.theirs(), before);
+    let told = joining.case.inbox("developer");
+    assert!(
+        matches!(told.as_slice(), [one] if one.contains(because)),
+        "{told:?} {}",
+        ran.err
+    );
+}
+
+/// Breaks: refuse a large one; push nothing; leave out the piece in the text; tell the author nothing, or by a notice that
+/// wakes nobody; leave the row behind; or leave the own request open.
 #[test]
 fn a_join_puts_the_commits_onto_the_other_branch_and_closes_the_own_request() {
     let why = format!("Why it is. Follows {NEW}\nand {NEW}5");
@@ -1752,6 +2410,7 @@ fn a_join_puts_the_commits_onto_the_other_branch_and_closes_the_own_request() {
         "{}",
         ran.out
     );
+    assert!(ran.out.contains("was not checked"), "{}", ran.out);
     let mut theirs: Vec<String> = joining.theirs().lines().map(str::to_owned).collect();
     theirs.sort();
     assert_eq!(theirs, ["a.txt", "b.txt", "c.txt"]);
@@ -1766,13 +2425,20 @@ fn a_join_puts_the_commits_onto_the_other_branch_and_closes_the_own_request() {
         matches!(told.as_slice(), [one] if one.contains("- c.txt") && one.contains(NEW)),
         "{told:?}"
     );
+    let sent = joining.case.sent.lock().expect("the messages");
+    let to_author = sent.iter().filter(|one| one.address == "local_developer");
+    let kinds: Vec<&Kind> = to_author.map(|one| &one.kind).collect();
+    assert_eq!(kinds, [&Kind::Prompt], "it wakes an author who sits idle");
+    drop(sent);
     assert!(
         ran.out.contains(&format!("{URL} is for Bread too now")),
         "{}",
         ran.out
     );
     let task = joining.case.task();
-    assert_eq!(task.rows_of(&pull(URL)), ["Bread"]);
+    assert_eq!(task.rows_of(&pull(URL), Of::Any), ["Bread"]);
+    let went = task.went_into.get(&pull(NEW));
+    assert_eq!(went, Some(&pull(URL).into()));
     let closed = format!("pr close {NEW} --comment Joined into {URL}.");
     assert!(
         joining.case.gh_calls().contains(&closed),
@@ -1781,6 +2447,78 @@ fn a_join_puts_the_commits_onto_the_other_branch_and_closes_the_own_request() {
     );
     let trees = joining.checkout.path().run(&["worktree", "list"]);
     assert_eq!(trees.lines().count(), 1, "{trees}");
+}
+
+/// Somebody writes into the text while the join pushes. Breaks: write the line into the text that was read before the push;
+/// or write once more while GitHub answers with the text from before the write.
+#[test]
+fn a_join_keeps_what_others_wrote_into_the_text_while_it_pushed() {
+    let listed = [Listed::of(9, Joining::THEIRS, "b.txt")];
+    let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+    joining.plans();
+    joining.links_for_a_row(URL);
+    let tools = joining.case.tools.path();
+    let theirs = Listed {
+        body: "Why it is.\n\nWords of another part.",
+        ..Listed::of(9, Joining::THEIRS, "b.txt")
+    };
+    let meanwhile = tools.join("meanwhile.json");
+    fs::write(&meanwhile, Joining::answer(&[theirs])).expect("their words");
+    let path = std::env::var("PATH").expect("a PATH");
+    let script = format!(
+        "#!/bin/sh\nif [ \"$1\" = push ]; then mv '{}' '{}'; fi\nPATH='{path}' exec git \"$@\"\n",
+        meanwhile.display(),
+        tools.join("open.json").display()
+    );
+    tools.join("git").script(&script).expect("the stand-in git");
+    let ran = joining.joins_with(&["--row", "Bread"]);
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+    assert!(!meanwhile.exists(), "their words came while it pushed");
+    let body = fs::read_to_string(tools.join("body")).expect("the text");
+    assert_eq!(
+        body,
+        format!(
+            "Why it is.\n\nWords of another part.\n\n**Joined**\n\n- c.txt, from the branch `{BRANCH}`\n"
+        )
+    );
+    assert_eq!(joining.edits(), 1);
+}
+
+/// Another join read the text before this one wrote, and wrote after it. Breaks: write once and look no more; write the
+/// line into the text that this one had read; or write again where the line stands.
+#[test]
+fn a_join_whose_line_another_one_wrote_over_writes_it_beside_theirs() {
+    let listed = [Listed::of(9, Joining::THEIRS, "b.txt")];
+    let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+    joining.plans();
+    joining.links_for_a_row(URL);
+    let tools = joining.case.tools.path();
+    let other = "Why it is.\n\n**Joined**\n\n- d.txt, from the branch `other`";
+    let both = format!("{other}\n- c.txt, from the branch `{BRANCH}`\n");
+    joining.others_write(&[other, &both]);
+    let ran = joining.joins_with(&["--row", "Bread"]);
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+    let body = fs::read_to_string(tools.join("body")).expect("the text");
+    assert_eq!(body, both);
+    assert_eq!(joining.edits(), 2);
+}
+
+/// Breaks: write for as long as others do; or say nothing of a line that is not there.
+#[test]
+fn a_join_whose_line_is_written_over_each_time_says_so() {
+    let listed = [Listed::of(9, Joining::THEIRS, "b.txt")];
+    let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+    joining.plans();
+    joining.links_for_a_row(URL);
+    joining.others_write(&["One.", "Two.", "Three.", "Four."]);
+    let ran = joining.joins_with(&["--row", "Bread"]);
+    assert_eq!(ran.code, Some(0), "the commits stand there: {}", ran.err);
+    assert!(
+        ran.err.contains("others wrote over it 3 times"),
+        "{}",
+        ran.err
+    );
+    assert_eq!(joining.edits(), 3);
 }
 
 /// Break: start the gh that edits or closes a request without the empty settings.
@@ -1848,10 +2586,13 @@ fn a_row_of_another_task_keeps_the_request_it_went_into() {
         let store = case.folder.store();
         let row_s = store.load(&other).expect("the row's task");
         let into: ChangeName = pull(URL).into();
-        assert_eq!(row_s.prs_of("Crumb"), slice::from_ref(&into));
+        assert!(row_s.requests_of("Crumb", Of::Work).eq([&into]));
         assert!(row_s.prs.is_empty(), "the request stays with its own task");
         assert_eq!(row_s.merged(&into), !open);
-        assert_eq!(case.task().rows_of(&into), <[String; 0]>::default());
+        assert_eq!(
+            case.task().rows_of(&into, Of::Any),
+            <[String; 0]>::default()
+        );
     }
 }
 
@@ -1937,18 +2678,134 @@ fn a_row_named_beside_a_request_is_refused_with_the_rows_it_brings() {
     assert_eq!(joining.theirs().lines().count(), 2, "{}", joining.theirs());
 }
 
-/// Break: join a request whose text says why it stands alone.
+/// Break: join a request that mends a red run.
 #[test]
-fn a_request_that_stands_alone_takes_nothing_in() {
+fn a_request_that_mends_a_red_run_takes_nothing_in() {
     let theirs = Listed {
-        body: "Alone: main is red",
+        body: "Mends: https://github.com/ada/company/actions/runs/7",
         ..Listed::of(9, Joining::THEIRS, "b.txt")
     };
     let joining = Joining::of("b.txt", "c.txt", &[theirs], "OPEN");
     let ran = joining.joins();
     assert_ne!(ran.code, Some(0), "{}", ran.out);
-    assert!(ran.err.contains("says why it stands alone"), "{}", ran.err);
+    assert!(ran.err.contains("takes nothing in"), "{}", ran.err);
     assert_eq!(joining.theirs().lines().count(), 2, "{}", joining.theirs());
+}
+
+/// Break: join a request with a grave finding open, which no reader of the other one would see.
+#[test]
+fn a_request_with_a_grave_finding_open_is_not_joined() {
+    let listed = [
+        Listed::of(9, Joining::THEIRS, "b.txt"),
+        Listed::of(31, BRANCH, "c.txt"),
+    ];
+    let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+    joining.links_for_a_row(NEW);
+    let judged = Verdict {
+        subject: subject(NEW).into(),
+        findings: vec![Tags {
+            place: "c.txt:1".into(),
+            severity: Some(Severity::Medium),
+            trigger: Trigger::Realistic,
+            fix: Fix::Small,
+            rule: "none".into(),
+            text: "The oven stays on.".to_owned(),
+        }],
+        ..verdict_of("developer", co_core::Decision::Approve)
+    };
+    let (peer, task) = (session("local_peer"), &joining.case.task);
+    joining
+        .case
+        .folder
+        .append(task, &peer, judged.into(), None)
+        .expect("the verdict");
+    let ran = joining.joins();
+    assert_eq!(ran.code, Some(1), "{}", ran.out);
+    let says = format!("nothing is joined: {NEW} has 1 open finding");
+    assert!(ran.err.contains(&says), "{}", ran.err);
+    assert_eq!(joining.theirs().lines().count(), 2, "{}", joining.theirs());
+}
+
+/// The team lead, and then the request's author, bring the branch of the other one. Breaks: refuse their row; or let a member
+/// who is neither name it.
+#[test]
+fn a_join_is_for_the_row_of_the_member_whose_branch_goes_in() {
+    for (key, row, goes) in [
+        ("team-lead", "Butter", true),
+        ("developer", "Bread", true),
+        ("peer", "Bread", false),
+    ] {
+        let listed = [Listed::of(9, Joining::THEIRS, "b.txt")];
+        let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+        joining.plans();
+        let call = ["pr", "join", URL, "--row", row];
+        let ran = joining.case.co(key, &call, &joining.checkout.path());
+        assert_eq!(ran.code == Some(0), goes, "{key}: {}{}", ran.out, ran.err);
+        let into: ChangeName = pull(URL).into();
+        let task = joining.case.task();
+        let rows = task.rows_of(&into, Of::Any);
+        assert_eq!(rows.contains(&row.to_owned()), goes, "{key}: {rows:?}");
+    }
+}
+
+/// Break: take the caller's own row for a branch that stands in the clone of another member.
+#[test]
+fn a_join_from_another_member_s_clone_asks_for_its_row() {
+    let listed = [Listed::of(9, Joining::THEIRS, "b.txt")];
+    let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+    joining.plans();
+    let work = Home::at(joining.case.home.path()).work();
+    let clone = work.join("dry-developer/co");
+    let parent = clone.parent().expect("a folder");
+    fs::create_dir_all(parent).expect("the member's folder");
+    fs::rename(joining.checkout.path(), &clone).expect("their clone");
+    let ran = joining.case.co("team-lead", &["pr", "join", URL], &clone);
+    assert_eq!(ran.code, Some(1), "{}", ran.out);
+    let says = "this folder is dry-developer's: run it again with `--row` for each row that the branch is for, of Butter";
+    assert!(ran.err.contains(says), "{}", ran.err);
+    assert_eq!(joining.theirs().lines().count(), 2, "{}", joining.theirs());
+}
+
+/// Breaks: take the caller's only row for the branch of a member whose rows are all done, or who is on no task; or ask for one
+/// in a folder that is no member's, or in the clone of the caller, who is on no task.
+#[test]
+fn a_join_from_the_clone_of_a_member_without_a_row_asks_for_one() {
+    for (key, folder, asks, rows) in [
+        ("team-lead", "dry-developer", true, &[][..]),
+        ("team-lead", "dry-baker", true, &[]),
+        ("team-lead", "tries", false, &["Bread"]),
+        ("baker", "dry-baker", false, &[]),
+    ] {
+        let listed = [Listed::of(9, Joining::THEIRS, "b.txt")];
+        let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+        joining.plans();
+        joining
+            .case
+            .hires(&["developer", "baker"])
+            .expect("the staff");
+        let plan = joining.case.folder.root().join(&joining.case.task);
+        let plan = plan.join("plan.md");
+        let text = fs::read_to_string(&plan).expect("the plan");
+        let done = text.replace("b.rs | | open", "b.rs | | done");
+        assert_ne!(done, text);
+        fs::write(&plan, done).expect("the plan");
+        let work = Home::at(joining.case.home.path()).work().join(folder);
+        fs::create_dir_all(&work).expect("the folder");
+        let clone = work.join("co");
+        fs::rename(joining.checkout.path(), &clone).expect("the clone");
+        let ran = joining.case.co(key, &["pr", "join", URL], &clone);
+        let says = format!("this folder is {folder}'s, who has no open row in");
+        assert_eq!(
+            ran.err.contains(&says),
+            asks,
+            "{key}, {folder}: {}",
+            ran.err
+        );
+        assert_eq!(ran.code != Some(0), asks, "{key}, {folder}: {}", ran.err);
+        let into: ChangeName = pull(URL).into();
+        let is_for = joining.case.task().rows_of(&into, Of::Any).to_vec();
+        assert_eq!(is_for, rows, "{key}, {folder}");
+    }
 }
 
 /// Break: join a request that no open task of ours links, such as a person's, and it holds commits nobody asked for.
@@ -2000,7 +2857,7 @@ fn a_merged_request_is_for_the_rows_named_too_and_nothing_else_moves() {
     let ran = joining.joins_with(&["--row", "Bread"]);
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
     assert_eq!(ran.out, format!("{URL} merged and is for Bread too now\n"));
-    assert_eq!(joining.case.task().rows_of(&pull(URL)), ["Bread"]);
+    assert_eq!(joining.case.task().rows_of(&pull(URL), Of::Any), ["Bread"]);
     assert_eq!(joining.theirs().lines().count(), 2, "{}", joining.theirs());
     let calls = joining.case.gh_calls();
     let writes =
@@ -2025,7 +2882,7 @@ fn a_request_that_is_not_open_is_for_no_row_but_an_own_one_of_a_linked_merge() {
     for (state, url, more, says) in cases {
         let joining = Joining::of("b.txt", "c.txt", &[], state);
         joining.plans();
-        let before = joining.case.task().rows_of(&pull(url)).to_vec();
+        let before = joining.case.task().rows_of(&pull(url), Of::Any).to_vec();
         let call = [&["pr", "join", url], more].concat();
         let ran = joining
             .case
@@ -2033,7 +2890,7 @@ fn a_request_that_is_not_open_is_for_no_row_but_an_own_one_of_a_linked_merge() {
         assert_ne!(ran.code, Some(0), "{state} {more:?}: {}", ran.out);
         assert!(ran.err.contains(says), "{state} {more:?}: {}", ran.err);
         assert_eq!(
-            joining.case.task().rows_of(&pull(url)),
+            joining.case.task().rows_of(&pull(url), Of::Any),
             before,
             "{state} {more:?}"
         );
@@ -2067,6 +2924,223 @@ fn a_join_whose_last_look_fails_says_what_stands_and_what_is_left() {
     );
 }
 
+/// A push is checked first, by a run that reads the folder it came from. Breaks: push from the folder that goes with the
+/// join; write the text before the commits stand there; name none of them in the text once they do; or leave a row that it
+/// found by itself out of the call that ends it.
+#[test]
+fn a_join_whose_push_is_checked_first_is_ended_by_the_next_one() {
+    let listed = [Listed::of(9, Joining::THEIRS, "b.txt")];
+    let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+    joining.plans();
+    joining.links_for_a_row(URL);
+    let tools = joining.case.tools.path();
+    let (git, asked) = (tools.join("git"), tools.join("asked"));
+    let path = std::env::var("PATH").expect("a PATH");
+    let script = format!(
+        "#!/bin/sh\nif [ \"$1\" = push ]; then pwd -P > '{asked}'; echo \"$4\" >> '{asked}'; echo 'co: not pushed yet: \
+         run 7 checks it' >&2; exit 75; fi\nPATH='{path}' exec git \"$@\"\n",
+        asked = asked.display()
+    );
+    git.script(&script).expect("the stand-in git");
+    let ran = joining.joins_with(&["--because", "both are small"]);
+    assert_eq!((ran.code, ran.err.as_str()), (Some(75), ""), "{}", ran.out);
+    for part in ["run 7 checks it", "1 commit for the branch"] {
+        assert!(ran.out.contains(part), "{part}: {}", ran.out);
+    }
+    let call = ran.out.lines().last().expect("the call that ends it");
+    let more = call.strip_prefix(&format!("co pr join {URL} "));
+    let more = shlex::split(more.expect(call)).expect("words");
+    assert_eq!(more, ["--row", "Bread", "--because", "both are small"]);
+    let body = tools.join("body");
+    assert!(!body.exists(), "nothing is written yet");
+    let asked = fs::read_to_string(&asked).expect("the push");
+    let (from, sends) = asked.trim().split_once('\n').expect("its folder and words");
+    let folder = joining.checkout.path();
+    let own = folder.canonicalize().expect("the clone");
+    assert_eq!(Path::new(from), own);
+
+    fs::remove_file(&git).expect("the own git again");
+    folder.run(&["push", "--quiet", "origin", sends]);
+    let ran = joining.joins_with(&Vec::from_iter(more.iter().map(String::as_str)));
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+    let line = format!("**Joined**\n\n- c.txt, from the branch `{BRANCH}`\n");
+    let body = fs::read_to_string(&body).expect("the text");
+    assert!(body.ends_with(&line), "{body}");
+}
+
+/// Breaks: hide what the push said of its checks; leave out how a call that is cut off is ended; or write over what the author
+/// wrote in the text during the checks.
+#[test]
+fn a_join_waits_for_the_checks_of_its_push_and_ends_in_the_same_call() {
+    let listed = [Listed {
+        body: "An old text",
+        ..Listed::of(9, Joining::THEIRS, "b.txt")
+    }];
+    let joining = Joining::of("b.txt", "Cargo.toml", &listed, "OPEN");
+    joining.plans();
+    joining.once_pushed("sed -i.old 's/An old text/A newer text/'");
+    let ran = joining.joins_with(&["--row", "Bread"]);
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+    let again = format!("co pr join {URL} --row Bread");
+    let parts = [
+        &again,
+        "**Pushed: all of it**",
+        "1 commit put onto the branch of",
+    ];
+    let places = parts.map(|part| ran.out.find(part));
+    assert!(places.is_sorted() && places[0].is_some(), "{}", ran.out);
+    let body = fs::read_to_string(joining.case.tools.path().join("body"));
+    let body = body.expect("the text");
+    assert!(body.starts_with("A newer text\n"), "{body}");
+    assert_eq!(joining.theirs().lines().count(), 3, "{}", joining.theirs());
+}
+
+/// Break: remove the branch of a join whose push still waits for its checks, which read the commit from there.
+#[test]
+fn a_join_whose_push_waits_keeps_its_branch() {
+    let listed = [
+        Listed::of(9, Joining::THEIRS, "b.txt"),
+        Listed::of(31, BRANCH, "c.txt"),
+    ];
+    let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+    let path = std::env::var("PATH").expect("a PATH");
+    let git = format!(
+        "#!/bin/sh\n[ \"$1\" = push ] && exit {QUEUED}\nPATH='{path}' exec git \"$@\"\n"
+    );
+    let stands_in = joining.case.tools.path().join("git");
+    stands_in.script(&git).expect("the stand-in git");
+    let ran = joining.joins();
+    assert_eq!(ran.code, Some(QUEUED.into()), "{}", ran.err);
+    let held = format!("refs/heads/co-join/{}", pull(URL).number);
+    let head = joining.checkout.path().run(&["rev-parse", &held]);
+    assert!(ran.out.contains(head.trim()), "{}", ran.out);
+}
+
+/// Breaks: leave the branch of a join whose push is over; or remove that of another join whose push goes on.
+#[test]
+fn a_join_that_goes_on_removes_the_branch_of_what_was_pushed() {
+    let listed = [
+        Listed::of(9, Joining::THEIRS, "b.txt"),
+        Listed::of(31, BRANCH, "c.txt"),
+    ];
+    let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+    let folder = joining.checkout.path();
+    let held = format!("refs/heads/co-join/{}", pull(URL).number);
+    let goes_on_with = |commit: &str| {
+        folder.run(&["update-ref", &held, commit]);
+        let ran = joining.joins();
+        assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+        folder.run(&["for-each-ref", "--format=%(refname)", &held])
+    };
+    goes_on_with("main");
+    let pushed = joining.origin.path().run(&["rev-parse", Joining::THEIRS]);
+    assert_eq!(goes_on_with(pushed.trim()).trim(), "");
+    folder.run(&["checkout", "--quiet", "-b", "other"]);
+    joining.checkout.commit("d.txt", "other\n");
+    let other = folder.head();
+    folder.run(&["checkout", "--quiet", BRANCH]);
+    assert_eq!(goes_on_with(&other).trim(), held);
+}
+
+/// Break: end a join with an error of git while the checks of its push go on, or wait for a message about one without checks.
+#[test]
+fn a_join_that_waited_too_long_for_checks_is_ended_by_the_next_one() {
+    let late = || {
+        Err(RunError::Timeout {
+            program: "git".to_owned(),
+            deadline: Duration::from_secs(9),
+        })
+    };
+    let waits = Reached::of(late(), true).expect("the checks go on");
+    let Reached::Waits(said) = waits else {
+        panic!("{waits:?}");
+    };
+    assert!(said.contains("waited 9s"), "{said}");
+    Reached::of(late(), false).expect_err("nothing goes on");
+}
+
+/// Break: write the text as it was read before the checks into a request that the list has no more.
+#[test]
+fn a_join_whose_request_left_the_list_during_the_checks_writes_nothing() {
+    let listed = [
+        Listed::of(9, Joining::THEIRS, "b.txt"),
+        Listed::of(31, BRANCH, "Cargo.toml"),
+    ];
+    let joining = Joining::of("b.txt", "Cargo.toml", &listed, "OPEN");
+    joining
+        .once_pushed(r#"echo '{"data":{"repository":{"pullRequests":{"nodes":[]}}}}' >"#);
+    let ran = joining.joins();
+    assert_ne!(ran.code, Some(0), "{}", ran.out);
+    assert!(ran.err.contains("is open no more"), "{}", ran.err);
+    let calls = joining.case.gh_calls();
+    let writes =
+        |call: &String| call.starts_with("pr edit") || call.starts_with("pr close");
+    assert!(!calls.iter().any(writes), "{calls:?}");
+}
+
+/// Breaks: put a join in the place of a push to that branch which is still being checked; or let one to another branch hold
+/// it.
+#[test]
+fn a_join_waits_for_the_push_to_that_branch_that_is_being_checked() {
+    let listed = [Listed::of(9, Joining::THEIRS, "b.txt")];
+    let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+    joining.plans();
+    let runs = Runs::home(&Home::at(joining.case.home.path())).expect("the queue");
+    let pushes = |branch: &str| {
+        let target = Target {
+            remote: "origin".to_owned(),
+            refs: BTreeSet::from([format!("refs/heads/{branch}")]),
+        };
+        let what = What {
+            repo: Some(pull(URL).repo),
+            lane: Lane::Away,
+            push: Some(OfPush::Sends(target)),
+            ..What::of("ada", joining.checkout.path(), ["git", "push"])
+        };
+        runs.add(what, Timestamp::now().into()).expect("a push")
+    };
+    let _other = pushes("another");
+    let theirs = pushes(Joining::THEIRS);
+    let before = joining.theirs();
+    let ran = joining.joins_with(&["--row", "Bread"]);
+    assert_eq!(ran.code, Some(1), "{}", ran.out);
+    let says = format!("run {} of ada still checks a push", theirs.id());
+    assert!(ran.err.contains(&says), "{}", ran.err);
+    assert_eq!(joining.theirs(), before);
+    drop(theirs);
+    let ran = joining.joins_with(&["--row", "Bread"]);
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+}
+
+/// Breaks: refuse a caller without a row once the commits stand there, or go on where the branch brought nothing.
+#[test]
+fn a_join_for_no_row_goes_on_with_what_its_branch_brought() {
+    let listed = [Listed::of(9, Joining::THEIRS, "b.txt")];
+    let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+    let folder = joining.checkout.path();
+    folder.run(&[
+        "push",
+        "--quiet",
+        "origin",
+        &format!("+{BRANCH}:{}", Joining::THEIRS),
+    ]);
+    let ran = joining.joins();
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+    let body = joining.case.tools.path().join("body");
+    let text = fs::read_to_string(&body).expect("the text");
+    assert!(text.contains("- c.txt, from the branch"), "{text}");
+    fs::remove_file(&body).expect("the text goes");
+    folder.run(&["checkout", "--quiet", "-b", "empty", "main"]);
+    let ran = joining.joins();
+    assert_eq!(ran.code, Some(1), "{}", ran.out);
+    assert!(
+        ran.err.contains("has every commit of this folder's branch"),
+        "{}",
+        ran.err
+    );
+    assert!(!body.exists(), "nothing is written");
+}
+
 /// Break: refuse the second run, as the other branch has the commits by then, and the own request stays open for good.
 #[test]
 fn a_join_that_broke_off_after_its_push_is_ended_by_the_next_one() {
@@ -2076,13 +3150,13 @@ fn a_join_that_broke_off_after_its_push_is_ended_by_the_next_one() {
     ];
     let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
     let gh = joining.case.tools.path().join("gh");
-    let script = fs::read_to_string(&gh).expect("the stand-in gh");
+    let script = gh.text().expect("the stand-in gh");
     let broken = script.replace("\"pr view \"*) echo", "\"pr view \"*) exit 1; echo");
     assert_ne!(script, broken);
-    gh.script(&broken).expect("one that does not answer");
+    gh.stand_in(&broken).expect("one that does not answer");
     assert_ne!(joining.joins().code, Some(0));
     assert_eq!(joining.theirs().lines().count(), 3, "the push went through");
-    gh.script(&script).expect("one that answers");
+    gh.stand_in(&script).expect("one that answers");
     let ran = joining.joins();
     let calls = joining.case.gh_calls();
     assert!(
@@ -2092,30 +3166,71 @@ fn a_join_that_broke_off_after_its_push_is_ended_by_the_next_one() {
     );
 }
 
-/// Breaks: push what conflicts, or leave the folder it was tried in behind.
+/// Breaks: push what conflicts, leave the folder it was tried in behind, or name a file as git puts it in quotes.
 #[test]
 fn a_join_that_conflicts_pushes_nothing_and_names_the_files() {
     let joining = Joining::of(
-        "b.txt",
-        "b.txt",
-        &[Listed::of(9, Joining::THEIRS, "b.txt")],
+        "clé.txt",
+        "clé.txt",
+        &[Listed::of(9, Joining::THEIRS, "clé.txt")],
         "OPEN",
     );
     let ran = joining.joins();
     assert_ne!(ran.code, Some(0), "{}", ran.out);
-    assert!(ran.err.contains("the same lines of b.txt"), "{}", ran.err);
+    assert!(ran.err.contains("the same lines of clé.txt"), "{}", ran.err);
     assert_eq!(joining.theirs().lines().count(), 2, "{}", joining.theirs());
     assert!(joining.case.inbox("developer").is_empty());
     let trees = joining.checkout.path().run(&["worktree", "list"]);
     assert_eq!(trees.lines().count(), 1, "{trees}");
 }
 
+/// Break: hand `gh pr ready --undo` to gh where the daemon has no place for one more draft.
+#[test]
+fn a_ready_request_goes_back_to_a_draft_only_where_one_more_may_be() {
+    let joining = Joining::of("b.txt", "c.txt", &[], "OPEN");
+    let home = short_home();
+    let stand_in = StandIn {
+        home: home.path(),
+        tasks: joining.case.folder.root(),
+    };
+    let asks = Arc::new(AtomicUsize::new(0));
+    let asked_before = Arc::clone(&asks);
+    stand_in.serve(move |asked: Request<NewDraft>| {
+        assert_eq!(asked.route, NoDraftRoute::NAME);
+        assert_eq!(asked.ask, NewDraft::Back(pull(URL)));
+        let first = asked_before.fetch_add(1, Ordering::Relaxed) == 0;
+        Answer::of(&first.then(|| "There are three.".to_owned()))
+    });
+    let case = Case {
+        home,
+        ..joining.case
+    };
+    let undo = ["gh-app", "gh", "pr", "ready", "--undo=1", URL];
+    let ran = case.co("developer", &undo, &joining.checkout.path());
+    assert!(ran.err.contains("There are three."), "{}", ran.err);
+    assert_ne!(ran.code, Some(0));
+    // gh itself is not run: the stand-in's home has no key of an App, which is asked for once a call may pass.
+    let ran = case.co("developer", &undo, &joining.checkout.path());
+    assert!(ran.err.contains("no App token"), "{}", ran.err);
+    assert_eq!(asks.load(Ordering::Relaxed), 2);
+}
+
 /// The stand-in for `gh` asks the daemon before it opens one. Breaks: ask about a draft not at all; leave out the text; or
-/// read the changed files or the branch from another folder than the call's.
+/// read the changed files or the branch from another folder than the call's; name a file as git quotes it, or a renamed one by its
+/// old name; or count the lines of some files alone.
 #[test]
 fn a_further_request_is_opened_once_the_daemon_finds_no_crowd() {
     let joining = Joining::of("b.txt", "c.txt", &[], "OPEN");
     joining.checkout.path().run(&["fetch", "--quiet", "origin"]);
+    joining.checkout.path().holds_origins("main", "main");
+    let odd = "gr\u{fc}n \"1\".txt";
+    joining.checkout.commit(odd, "one\ntwo\n");
+    for renames in [
+        &["mv", "a.txt", "moved.txt"][..],
+        &["commit", "--quiet", "-m", "a name"],
+    ] {
+        joining.checkout.path().run(renames);
+    }
     let at = |name: &str| {
         joining
             .checkout
@@ -2142,14 +3257,15 @@ fn a_further_request_is_opened_once_the_daemon_finds_no_crowd() {
             draft,
             ..
         } = asked.ask;
-        assert_eq!((own, files), (None, vec!["c.txt".to_owned()]));
-        assert_eq!(lines, Some(1));
+        let changed = ["c.txt", odd, "moved.txt"].map(str::to_owned);
+        assert_eq!((own, files), (None, changed.to_vec()));
+        assert_eq!(lines, Some(3));
         assert_eq!(
             tip.map(|tip| (tip.branch, tip.head.to_string())),
             Some(stands.clone())
         );
         let refused = format!("There are five. A draft: {draft}.");
-        Answer::of(&(!text.contains("Alone:")).then_some(refused))
+        Answer::of(&(!text.contains("Mends:")).then_some(refused))
     });
     let case = Case {
         home,
@@ -2170,7 +3286,7 @@ fn a_further_request_is_opened_once_the_daemon_finds_no_crowd() {
         assert!(ran.err.contains(says), "{}", ran.err);
     }
     // gh itself is not run: the stand-in's home has no key of an App, which is asked for once a call may pass.
-    let ran = opens(&["Alone: main is red"]);
+    let ran = opens(&["Mends: main is red"]);
     assert!(
         ran.err.contains("no App token") && !ran.err.contains("not looked at"),
         "{}",
@@ -2178,8 +3294,139 @@ fn a_further_request_is_opened_once_the_daemon_finds_no_crowd() {
     );
 }
 
-/// Breaks: pass the lint by at `gh pr ready`; pass a head whose build is on its way; hold one whose build failed for a cause
-/// that may pass; refuse for a file that alone does not read; or refuse where the daemon has
+/// The open requests are counted from any folder, and a closed one that is opened again is one more. Breaks: let a call go on
+/// from a folder that is no clone; let `gh pr reopen` or `gh pr revert` go on; or count what was closed as a draft for one that is ready, or
+/// leave out its text or its branch.
+#[test]
+fn one_more_is_counted_outside_a_clone_and_when_it_is_opened_again() {
+    let joining = Joining::of("b.txt", "c.txt", &[], "CLOSED");
+    let gh = joining.case.tools.path().join("gh");
+    let script = gh.text().expect("the stand-in gh");
+    let text = r#"{"created_at":"2026-12-17T09:00:00Z","body":"Why it was closed"}"#;
+    let told = format!("in\n*/issues/*) echo '{text}' ;;\n\"pr view");
+    let with_text = script.replacen("in\n\"pr view", &told, 1);
+    assert_ne!(with_text, script);
+    gh.stand_in(&with_text).expect("the stand-in gh");
+    let home = short_home();
+    let stand_in = StandIn {
+        home: home.path(),
+        tasks: joining.case.folder.root(),
+    };
+    stand_in.serve(|asked: Request<CrowdAsk>| {
+        let ask = asked.ask;
+        assert_eq!((ask.own, ask.files), (None, Vec::new()));
+        let branch = ask.tip.map(|tip| tip.branch);
+        let (draft, text) = (ask.draft, ask.text);
+        Answer::of(&Some(format!(
+            "There are three. A draft: {draft}. On {branch:?}: {text}."
+        )))
+    });
+    let case = Case {
+        home,
+        ..joining.case
+    };
+    let nowhere = TempDir::new().expect("a folder that is no clone");
+    let create = [
+        "gh-app",
+        "gh",
+        "pr",
+        "create",
+        "--draft",
+        "--title",
+        "x",
+        "-R",
+        REPO,
+        "--body",
+        "Why it is",
+    ];
+    let reopen = ["gh-app", "gh", "pr", "reopen", URL, "-R", REPO];
+    let revert = ["gh-app", "gh", "pr", "revert", URL, "--draft", "-R", REPO];
+    for (call, says) in [
+        (
+            &create[..],
+            "There are three. A draft: true. On None: Why it is.",
+        ),
+        (
+            &reopen,
+            "There are three. A draft: false. On Some(\"theirs\"): Why it was closed.",
+        ),
+        (&revert, "There are three. A draft: true. On None: ."),
+    ] {
+        let ran = case.co("developer", call, nowhere.path());
+        assert!(ran.err.contains(says), "{call:?}: {}", ran.err);
+    }
+
+    let closed_draft = with_text.replacen(r#""isDraft":false"#, r#""isDraft":true"#, 1);
+    assert_ne!(closed_draft, with_text);
+    gh.stand_in(&closed_draft).expect("the stand-in gh");
+    let ran = case.co("developer", &reopen, nowhere.path());
+    assert!(ran.err.contains("A draft: true. On Some"), "{}", ran.err);
+}
+
+/// What the shim asks the daemon at `gh pr ready`.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ReadyAsk {
+    Lint(LintAsk),
+    Turn(turns::Head),
+    Crowd(Box<CrowdAsk>),
+}
+
+/// What the lint of a function's place says of a change whose `a/c.rs` it did not read, for `gap`.
+fn missed(gap: Gap) -> Linted {
+    let mut linted = Linted::default();
+    let lint = "free-function".parse().expect("a lint's name");
+    linted.miss(lint, "a/c.rs", gap);
+    linted
+}
+
+/// Breaks: refuse a draft that is not built before the daemon hears of it, so that its author asks again; or leave out
+/// that its build is what it waits for.
+#[test]
+fn a_draft_that_is_not_built_is_put_in_line() {
+    let joining = Joining::of("b.txt", "c.txt", &[], "OPEN");
+    let home = short_home();
+    let stand_in = StandIn {
+        home: home.path(),
+        tasks: joining.case.folder.root(),
+    };
+    stand_in.serve(move |asked: Request<ReadyAsk>| match asked.ask {
+        ReadyAsk::Lint(ask) => {
+            assert!(URL.contains(ask.repo.as_str()), "{}", ask.repo);
+            Answer::of(&missed(Gap::NotYet("its build has not come".to_owned())))
+        }
+        ReadyAsk::Turn(of) => {
+            assert_eq!(of.name.to_string(), URL);
+            Answer::of(&Some(Wait {
+                begun: false,
+                before: 0,
+                takes: Some(SignedDuration::ZERO),
+                own: None,
+            }))
+        }
+        ReadyAsk::Crowd(ask) => {
+            assert!(ask.unbuilt);
+            assert_eq!(ask.own.map(|own| own.to_string()), Some(URL.to_owned()));
+            Answer::of(&Some("It waits in line"))
+        }
+    });
+    let case = Case {
+        home,
+        ..joining.case
+    };
+    let (case, _company) = case.refusing();
+    let call = ["gh-app", "gh", "pr", "ready", URL];
+    let said = case.co("developer", &call, &joining.checkout.path()).err;
+    assert!(
+        said.contains(
+            "stays a draft: the lints did not read `a/c.rs`: its build has not come; its build is next. It waits in line"
+        ),
+        "{said}"
+    );
+}
+
+/// Breaks: pass the lint by at `gh pr ready`; pass a head whose build is on its way, or keep how long it takes to itself; let one through whose file
+/// a lint can't read, or name the way past it where the change is why; or refuse where the daemon has
 /// no word of it.
 #[test]
 fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
@@ -2193,7 +3440,7 @@ fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
     let lint: LintName = "free-function".parse().expect("a lint's name");
     let mut answers = vec![
         Linted {
-            read: [lint.clone()].into(),
+            looks: [(lint.clone(), BTreeMap::new())].into(),
             finds: vec![Found {
                 lint,
                 file: "a/b.rs".to_owned(),
@@ -2203,29 +3450,35 @@ fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
                     says: "fn next belongs on Row".to_owned(),
                 },
             }],
-            waits: false,
-            unbuilt: false,
-            unread: Vec::new(),
-        },
-        Linted {
-            waits: true,
-            unbuilt: true,
             ..Linted::default()
         },
-        Linted {
-            waits: true,
-            unread: vec!["the disk is full".to_owned()],
-            ..Linted::default()
-        },
-        Linted {
-            unread: vec!["a/c.rs does not read".to_owned()],
-            ..Linted::default()
-        },
+        missed(Gap::NotYet("its build has not come".to_owned())),
+        missed(Gap::Tool("a crate can't be fetched".to_owned())),
+        missed(Gap::Base("a type is missing there".to_owned())),
+        missed(Gap::Author("it does not read".to_owned())),
     ]
     .into_iter();
-    stand_in.serve(move |asked: Request<LintAsk>| {
-        assert_eq!(asked.route, LintRoute::NAME);
-        assert_eq!(asked.ask.head.as_str(), head);
+    let wait = Wait {
+        begun: false,
+        before: 2,
+        takes: Some(SignedDuration::from_secs(8 * 60)),
+        own: None,
+    };
+    stand_in.serve(move |asked: Request<Box<RawValue>>| {
+        let ask = asked.ask.get();
+        if asked.route == TurnRoute::NAME {
+            let of: turns::Head = serde_json::from_str(ask).expect("a head");
+            assert_eq!(
+                (of.name.to_string().as_str(), of.sha.as_str()),
+                (URL, &*head)
+            );
+            return Answer::of(&Some(&wait));
+        }
+        if asked.route != LintRoute::NAME {
+            return Answer::refused("no word");
+        }
+        let change: LintAsk = serde_json::from_str(ask).expect("a change");
+        assert_eq!(change.head.as_str(), head);
         answers
             .next()
             .map_or_else(|| Answer::refused("no word"), |answer| Answer::of(&answer))
@@ -2234,28 +3487,304 @@ fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
         home,
         ..joining.case
     };
+    let (case, _company) = case.refusing();
     let ready = || {
         let call = ["gh-app", "gh", "pr", "ready", URL];
         case.co("developer", &call, &joining.checkout.path()).err
     };
-    let held = "stays a draft until each of these is mended:\n- a/b.rs:2: fn next belongs on Row";
+    let held = "stays a draft: the lints refuse:\n- free-function, a/b.rs:2: fn next belongs on Row\n\
+                Where a lint is wrong,";
     let said = ready();
     assert!(said.contains(held), "{said}");
     let said = ready();
     assert!(
-        said.contains("stays a draft: the lints of Rust have not looked"),
+        said.contains("stays a draft: the lints did not read `a/c.rs`")
+            && said.contains("not come; 2 builds stand before its own and take about 8 minutes. Send the command again once"),
         "{said}"
     );
-    for passes in ["a build that failed for now", "a file that does not read"] {
+    for why in ["a crate can't be fetched", "a type is missing there"] {
         let said = ready();
         assert!(
-            !said.contains("stays a draft") && said.contains("no App token"),
-            "{passes}: {said}"
+            said.contains("stays a draft: the lints did not read `a/c.rs`: ")
+                && said.contains(why)
+                && said.contains("`co pr pass")
+                && said.contains("Then run `gh pr ready"),
+            "{said}"
         );
     }
+    let said = ready();
+    assert!(
+        said.contains("the lints did not read `a/c.rs`: it does not read")
+            && !said.contains("co pr pass"),
+        "{said}"
+    );
     let said = ready();
     assert!(
         said.contains("did not look at it") && said.contains("no App token"),
         "{said}"
     );
+}
+
+/// Break: refuse a draft for a file that its team lead let pass.
+#[test]
+fn a_file_let_pass_keeps_no_draft() {
+    let joining = Joining::of("b.txt", "c.txt", &[], "OPEN");
+    joining.links_for_a_row(URL);
+    let home = short_home();
+    let stand_in = StandIn {
+        home: home.path(),
+        tasks: joining.case.folder.root(),
+    };
+    stand_in.serve(|asked: Request<Box<RawValue>>| {
+        match asked.route == LintRoute::NAME {
+            true => Answer::of(&missed(Gap::Tool("a crate can't be fetched".to_owned()))),
+            false => Answer::refused("no word"),
+        }
+    });
+    let case = Case {
+        home,
+        ..joining.case
+    };
+    let (case, _company) = case.refusing();
+    let is_kept = || {
+        let call = ["gh-app", "gh", "pr", "ready", URL];
+        let said = case.co("developer", &call, &joining.checkout.path()).err;
+        said.contains("the lints did not read `a/c.rs`")
+    };
+    assert!(is_kept());
+    let lints = ["free-function".to_owned()].into();
+    let passed = LintsPassed {
+        url: pull(URL).into(),
+        sha: None,
+        files: UnreadFiles([("a/c.rs".to_owned(), lints)].into()),
+        because: "the crate comes tomorrow".to_owned(),
+    };
+    let lead = session("local_team-lead");
+    case.folder
+        .append(&case.task, &lead, passed.into(), None)
+        .expect("a pass");
+    assert!(!is_kept());
+}
+
+/// Breaks: say that the tool keeps no file of a request from outside, so that its team lead can let none pass; or let it pass
+/// at each later push too.
+#[test]
+fn a_team_lead_lets_a_file_of_a_stranger_s_request_pass() {
+    let (case, _company) = Case::alone().refusing();
+    case.linked(NEW);
+    let stranger = Author {
+        login: "stranger",
+        is_bot: false,
+    };
+    case.gh_by(&"a".repeat(40), &"b".repeat(40), &stranger);
+    let stand_in = StandIn {
+        home: case.home.path(),
+        tasks: case.folder.root(),
+    };
+    stand_in.serve(|asked: Request<Box<RawValue>>| {
+        match asked.route == LintRoute::NAME {
+            true => Answer::of(&Linted {
+                origin: Origin::Outside,
+                ..missed(Gap::Tool("a crate can't be fetched".to_owned()))
+            }),
+            false => Answer::of(&Vec::<Item>::new()),
+        }
+    });
+    let why = "the crate comes tomorrow";
+    let call = ["pr", "pass", NEW, "--file", "a/c.rs", "--because", why];
+    let ran = case.co("team-lead", &call, case.home.path());
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let waits = format!("{NEW} waits no longer for a/c.rs by free-function\n");
+    assert_eq!(ran.out, waits);
+    let tasks = case.folder.store().tasks().expect("the tasks");
+    let passes = |head: &str| {
+        let head = head.repeat(40).parse().expect("a commit");
+        let passed = tasks.lints_passed(&pull(NEW), &head);
+        passed.0.contains_key("a/c.rs")
+    };
+    assert!(passes("a") && !passes("c"), "at this commit alone");
+}
+
+/// Break: tell the author at each approve, complete or not.
+#[test]
+fn the_author_of_a_branch_hears_once_when_its_last_review_is_in() {
+    let case = Case::new();
+    let checkout = Checkout::on("main");
+    checkout.commit("a.txt", "one\n");
+    let at = checkout.path();
+    at.run(&["switch", "-q", "-c", BRANCH]);
+    let origin = format!("https://github.com/{REPO}");
+    at.run(&["remote", "add", "origin", &origin]);
+    at.holds_origins("main", "main");
+    let head = checkout.commit("b.txt", "two\n");
+    case.gh(&head, &"b".repeat(40));
+    let said = case.tools.path().join("text.md");
+    fs::write(&said, "The brakes hold on a wet road.\n").expect("the text");
+    let said = said.display().to_string();
+    let words = ["change", "open", &case.task, "--body-file", &said];
+    let ran = case.co("developer", &words, &at);
+    assert!(
+        ran.out
+            .contains("It needs the approve of: developer, team-lead."),
+        "{}",
+        ran.out
+    );
+
+    let review = case.tools.path().join("review.json");
+    let held = r#"{"decision": "approve", "read": "whole", "findings": [], "components": [{"name": "the brakes", "held": true, "why": "tried", "shown": ["a.rs:1"]}]}"#;
+    fs::write(&review, held).expect("a review");
+    let review = review.display().to_string();
+    let in_now = format!("{}: every review of C-0001 is in.", case.task);
+    let heard_after = |key: &str| {
+        let words = [
+            "verdict",
+            &case.task,
+            "C-0001",
+            "--sha",
+            &head,
+            "--findings",
+            &review,
+        ];
+        let ran = case.co(key, &words, &at);
+        assert_eq!(ran.code, Some(0), "{}\n{}", ran.out, ran.err);
+        let heard = case.inbox("developer");
+        heard.into_iter().filter(|text| *text == in_now).count()
+    };
+    assert_eq!(heard_after("developer"), 0);
+    assert_eq!(heard_after("team-lead"), 0);
+    assert_eq!(heard_after("peer"), 1);
+}
+
+/// A change starts where its branch left the main branch that `origin` names, so commits that a local `main` holds alone are
+/// read with it. Breaks: look for the local one first; or for `origin/main` before the one that `origin` names.
+#[test]
+fn a_change_holds_the_commits_that_origin_lacks() {
+    let case = Case::new();
+    let checkout = Checkout::on("main");
+    let at = checkout.path();
+    checkout.commit("a.txt", "one\n");
+    at.run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    let base = checkout.commit("a.txt", "two\n");
+    at.run(&["update-ref", "refs/remotes/origin/trunk", "HEAD"]);
+    let trunk = "refs/remotes/origin/trunk";
+    at.run(&["symbolic-ref", "refs/remotes/origin/HEAD", trunk]);
+    checkout.commit("own.txt", "mine\n");
+    at.run(&["switch", "-q", "-c", BRANCH]);
+    let origin = format!("https://github.com/{REPO}");
+    at.run(&["remote", "add", "origin", &origin]);
+    checkout.commit("b.txt", "two\n");
+    let said = case.tools.path().join("text.md");
+    fs::write(&said, "The brakes hold on a wet road.\n").expect("the text");
+    let said = said.display().to_string();
+    let words = ["change", "open", &case.task, "--body-file", &said];
+    let ran = case.co("developer", &words, &at);
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let read = case.co("team-lead", &["pr", "diff", "C-0001"], &at).out;
+    let sides = format!("merge base: {base}\nfiles:\nb.txt\nown.txt\n");
+    assert!(read.contains(&sides), "{read}");
+}
+
+/// A change is opened, judged and approved with no request and no question to GitHub, and a link takes its verdicts over.
+/// Breaks: take an approve at another commit than its head; ask GitHub for a number; print all of it, or nothing of what it
+/// is for, to who read it before; or link the request beside the change.
+#[test]
+fn a_branch_is_reviewed_as_a_change_before_a_request_shows_it() {
+    let case = Case::new();
+    let checkout = Checkout::on("main");
+    checkout.commit("a.txt", "one\n");
+    let at = checkout.path();
+    at.run(&["switch", "-q", "-c", BRANCH]);
+    let origin = format!("https://github.com/{REPO}");
+    at.run(&["remote", "add", "origin", &origin]);
+    at.holds_origins("main", "main");
+    // Longer than what is added to it later, so that this is read alone.
+    let text = "two\n".repeat(400);
+    let first = checkout.commit("b.txt", &text);
+    case.gh(&first, &"b".repeat(40));
+    let said = case.tools.path().join("text.md");
+    fs::write(&said, "The brakes hold on a wet road.\n").expect("the text");
+    let said = said.display().to_string();
+    let open = || {
+        let words = ["change", "open", &case.task, "--body-file", &said];
+        case.co("developer", &words, &at)
+    };
+
+    let ran = open();
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let named = format!("C-0001 is branch {BRANCH} at {}.\n", &first[..7]);
+    assert!(ran.out.starts_with(&named), "{}", ran.out);
+    assert!(ran.out.contains("It needs the approve of: "), "{}", ran.out);
+
+    let review = case.tools.path().join("review.json");
+    let held = r#"{"decision": "approve", "read": "whole", "findings": [], "components": [{"name": "the brakes", "held": true, "why": "tried", "shown": ["a.rs:1"]}]}"#;
+    fs::write(&review, held).expect("a review");
+    let review = review.display().to_string();
+    let judge = |sha: &str, given: &[&str]| {
+        let words = ["verdict", &case.task, "C-0001", "--sha", sha];
+        case.co("team-lead", &[&words[..], given].concat(), &at)
+    };
+    let approve = |sha: &str| judge(sha, &["--findings", &review]);
+    let untyped = judge(&first, &["approve"]);
+    let shows = "(`co pr diff C-0001` prints the change)";
+    assert!(untyped.err.contains(shows), "{}", untyped.err);
+    let read = |given: &[&str]| {
+        let words = [&["pr", "diff", "C-0001"], given].concat();
+        let ran = case.co("team-lead", &words, &at);
+        assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+        ran.out
+    };
+    let whole = read(&[]);
+    let from = at.run(&["rev-parse", "main"]);
+    let from = from.trim();
+    let sides = format!(
+        "base: the main branch {from}\nhead: {first}\nmerge base: {from}\nfiles:\nb.txt\n"
+    );
+    assert!(whole.contains(&sides), "{whole}");
+    assert!(whole.contains("\n+two\n"), "{whole}");
+    assert!(
+        whole.starts_with("you read it as team-lead; files: 1, "),
+        "{whole}"
+    );
+    let ran = approve(&first);
+    assert_eq!(ran.code, Some(0), "{}\n{}", ran.out, ran.err);
+    let second = checkout.commit("b.txt", &format!("{text}three\n"));
+    let ran = open();
+    let moved = format!(
+        "C-0001, branch {BRANCH}, stands at {} now, no longer at {}: it is read again there.\n",
+        &second[..7],
+        &first[..7]
+    );
+    assert!(ran.out.starts_with(&moved), "{}\n{}", ran.out, ran.err);
+    let old = approve(&first);
+    assert_eq!(old.code, Some(1), "{}", old.out);
+    assert!(old.err.contains(&second[..7]), "{}", old.err);
+    let since = read(&["--since"]);
+    assert!(since.contains(&format!("since: {first}, ")), "{since}");
+    assert!(
+        since.contains(" two\n+three\n") && !since.contains("+two"),
+        "{since}"
+    );
+    let ran = approve(&second);
+    assert_eq!(ran.code, Some(0), "{}\n{}", ran.out, ran.err);
+    let ran = case.co("team-lead", &["pr", "diff", "C-0002"], &at);
+    assert!(
+        ran.err.contains("C-0002 is no change of any task."),
+        "{}",
+        ran.err
+    );
+    assert_eq!(case.gh_calls(), Vec::<String>::new());
+
+    let ours = Author {
+        login: APP_LOGIN,
+        is_bot: true,
+    };
+    case.gh_by(&second, &"b".repeat(40), &ours);
+    let ran = case.co("developer", &["pr", "link", &case.task, NEW], &at);
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let shown = format!("{NEW} shows C-0001 from now on: ");
+    assert!(ran.out.starts_with(&shown), "{}", ran.out);
+    let task = case.task();
+    let decided = task.thread(&pull(NEW).subject());
+    let decided: Vec<_> = decided.iter().filter_map(|entry| entry.verdict()).collect();
+    assert_eq!(decided.len(), 2);
 }

@@ -32,6 +32,7 @@ use co_store::{
     },
     task::{
         NoCarry,
+        Of,
         Task,
         Who,
     },
@@ -187,7 +188,12 @@ impl Reasons {
             .filter(|run| run.ended.is_none())
         {
             let Some(owner) = &run.owner else { continue };
-            if run.what.as_ref().is_some_and(|what| what.holds) {
+            // Nobody waits for the end of a hold or of a hint.
+            if run
+                .what
+                .as_ref()
+                .is_some_and(|what| what.holds || what.hint)
+            {
                 continue;
             }
             let wait = run.what.as_ref().map(|what| Wait {
@@ -218,7 +224,7 @@ impl Reasons {
 
     /// Counts the rows that `plan`, an open task's, says are taken and have something left to do.
     pub(crate) fn rows(&mut self, plan: &Plan) {
-        let rows = plan.unfinished();
+        let rows = plan.open_rows();
         let taken = rows.iter().filter_map(|row| match row.cell() {
             Some(OwnerCell::Took { by, .. }) => by.parse().ok(),
             _ => None,
@@ -241,7 +247,7 @@ impl Reasons {
             let Some(name) = reader.member(by) else {
                 continue
             };
-            let rows = task.rows_of(pr);
+            let rows = task.rows_of(pr, Of::Any);
             let shown = |what, since, whom| {
                 let link = pr.to_string();
                 let mut texts = vec![link.as_str()];

@@ -2,7 +2,10 @@
 //! member each caller runs as, and the closed tasks each member still owes its answer on.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fmt,
     path::Path,
     sync::{
@@ -51,6 +54,10 @@ use crate::{
         OwnersBlocker,
     },
     msg::{
+        acted::{
+            Acts,
+            OwedAct,
+        },
         awaited::Blockers,
         traffic::Works,
     },
@@ -279,18 +286,33 @@ impl Owing for KeptStaff {
         })
         .collect()
     }
+
+    fn acts(&self, owed: &[OwedAct]) -> Result<Acts, Refusal> {
+        self.read(|index, _| Acts::of(index, owed))
+    }
 }
 
 impl Works for KeptStaff {
-    /// A task whose id is none, or a repository that is no `owner/name`, is left out.
+    /// A task whose id is none is left out.
     fn repos(&self) -> Result<BTreeMap<TaskId, Vec<Repo>>, Refusal> {
         self.read(|index, _| {
-            let of = |task: &Task| {
-                let repos = task.repos.iter().filter_map(|repo| repo.parse().ok());
-                Some((task.id.parse().ok()?, repos.collect()))
-            };
+            let of = |task: &Task| Some((task.id.parse().ok()?, task.repos.clone()));
             index.tasks().filter_map(of).collect()
         })
+    }
+
+    fn held(&self) -> Result<BTreeSet<Repo>, Refusal> {
+        let tasks: Vec<Arc<Task>> = self.read(|index, _| {
+            let held = |task: &Arc<Task>| task.open() && !task.row_takes.is_empty();
+            index.shared().into_iter().filter(held).collect()
+        })?;
+        let mut repos = BTreeSet::new();
+        for task in tasks {
+            let rows = self.store.plan(&task.id).map_err(Refusal::of)?.open_rows();
+            let taken = rows.iter().filter_map(|row| task.take_of(row));
+            repos.extend(taken.flat_map(|take| take.repos.iter().cloned()));
+        }
+        Ok(repos)
     }
 }
 

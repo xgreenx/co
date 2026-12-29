@@ -15,6 +15,7 @@ use co_core::{
     CommandRunner,
     Done,
     Env,
+    Live,
     RunError,
     System,
 };
@@ -26,6 +27,9 @@ use co_reader::{
 };
 
 use crate::caught::Caught;
+
+/// A model with a price.
+const MODEL: &str = "claude-opus-5-6";
 
 /// A `claude` whose answer in fields is `fields`, keeping the command lines it was given.
 #[derive(Default)]
@@ -70,12 +74,12 @@ fn read(comment: &str, fields: &str) -> Result<String, ReportError> {
             ..Claude::default()
         }),
         program: PathBuf::from("claude"),
-        model: "a-model".to_owned(),
         env: Env::default(),
         folder: PathBuf::from("/"),
+        prices: Live::default(),
     };
     reader
-        .read(&told, &lists)
+        .read(&told, &lists, MODEL)
         .map(|summary| summary.to_string())
 }
 
@@ -248,16 +252,16 @@ fn the_session_has_no_tool_and_no_settings() -> Result<(), ReportError> {
     let reader = ReportReader {
         runner: claude.clone(),
         program: PathBuf::from("claude"),
-        model: "a-model".to_owned(),
         env: Env::default(),
         folder: PathBuf::from("/"),
+        prices: Live::default(),
     };
     let told = Told {
         body: "body".to_owned(),
         comment: None,
     };
 
-    reader.read(&told, &[])?;
+    reader.read(&told, &[], MODEL)?;
 
     let seen = claude.seen.lock().expect("an unpoisoned list");
     let given = |flag: &str| {
@@ -267,6 +271,7 @@ fn the_session_has_no_tool_and_no_settings() -> Result<(), ReportError> {
             .map(|pair| pair[1].clone())
     };
     assert_eq!(given("--tools"), Some(String::new()));
+    assert_eq!(given("--max-budget-usd").as_deref(), Some("0.15"));
     assert_eq!(given("--setting-sources"), Some(String::new()));
     assert!(seen[0].iter().any(|flag| flag == "--strict-mcp-config"));
     assert!(
@@ -286,16 +291,16 @@ fn a_reports_at_sign_is_escaped() -> Result<(), Box<dyn Error>> {
     let reader = ReportReader {
         runner: Arc::new(System::default()),
         program: claude.program(),
-        model: "a-model".to_owned(),
         env: claude.env(),
         folder: PathBuf::from("/"),
+        prices: Live::default(),
     };
     let told = Told {
         body: "body".to_owned(),
         comment: Some("ask @ada".to_owned()),
     };
 
-    reader.read(&told, &[])?;
+    reader.read(&told, &[], MODEL)?;
 
     claude.escaped("ada")?;
     Ok(())

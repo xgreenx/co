@@ -2,7 +2,10 @@
 
 use std::{
     ffi::OsStr,
-    fs,
+    fs::{
+        self,
+        File,
+    },
     io,
     path::{
         Path,
@@ -17,19 +20,24 @@ use crate::{
     package::Manifest,
 };
 use co_core::{
+    At,
     Command,
     CommandRunner,
+    Done,
     Env,
     GitDir,
+    Home,
     NotASha,
-    ORIGIN_MAIN,
     Refusal,
     Refuses,
     Repo,
     RunError,
     Sha,
+    SteadyGit,
     System,
+    company::places,
 };
+use jiff::Timestamp;
 
 /// How long git has for each step.
 pub(crate) const DEADLINE: Duration = Duration::from_secs(120);
@@ -60,6 +68,14 @@ pub enum TreeError {
     /// Git did not answer.
     #[error(transparent)]
     Git(#[from] RunError),
+    /// The clone holds no such commit.
+    #[error("{clone} holds no commit {commit}")]
+    NoCommit {
+        /// Its checkout.
+        clone: PathBuf,
+        /// The commit.
+        commit: Sha,
+    },
     /// Git printed no id.
     #[error("git named no tree: {0}")]
     Id(#[from] NotASha),
@@ -76,12 +92,7 @@ impl What {
         let (Some(commit), Some(tree)) = (&self.commit, &self.tree) else {
             return Ok(None);
         };
-        let of = Files::git(
-            &self.clone,
-            None,
-            &["rev-parse", "--verify", &format!("{commit}^{{tree}}")],
-        )?;
-        Ok((of.trim() == tree.as_str()).then_some(commit))
+        Ok(Files::are_of(&self.clone, commit, tree)?.then_some(commit))
     }
 
     /// The clone's files that git does not know yet and that go with a run all the same: all but those it ignores and those
@@ -111,27 +122,37 @@ impl Files {
         }
     }
 
-    /// The files of the clone `folder` is in. The clone's own index stays as it is.
-    pub fn of(folder: &Path) -> Result<Files, TreeError> {
+    /// The tree of the files that stand in the checkout `clone` now. The clone's own index stays as it is.
+    pub fn tree_in(clone: &Path) -> Result<Sha, TreeError> {
+        let spare = tempfile::tempdir()?;
+        let index = spare.path().join("index");
+        let own = Files::git(clone, None, &["rev-parse", "--git-path", "index"])?;
+        let own = clone.join(own.trim());
+        if own.exists() {
+            // A copy keeps what git knows of unchanged files, so it reads only the others. By the index's time git tells
+            // which files may have been edited in the second after it looked, so the copy keeps that too.
+            fs::copy(&own, &index)?;
+            let written = fs::metadata(&own)?.modified()?;
+            File::options()
+                .write(true)
+                .open(&index)?
+                .set_modified(written)?;
+        }
+        Files::git(clone, Some(index.as_os_str()), &["add", "-A"])?;
+        let tree = Files::git(clone, Some(index.as_os_str()), &["write-tree"])?;
+        Ok(tree.trim().parse()?)
+    }
+
+    /// The files of the clone `folder` is in, whose repository may stand below `home`.
+    pub fn of(folder: &Path, home: &Home) -> Result<Files, TreeError> {
         let git =
             GitDir::of(folder).ok_or_else(|| TreeError::NoClone(folder.to_owned()))?;
         let clone = git.checkout().to_owned();
-        let spare = tempfile::tempdir()?;
-        let index = spare.path().join("index");
-        let own = Files::git(&clone, None, &["rev-parse", "--git-path", "index"])?;
-        let own = clone.join(own.trim());
-        if own.exists() {
-            // A copy keeps what git knows of unchanged files, so it reads only the others.
-            fs::copy(&own, &index)?;
-        }
-        Files::git(&clone, Some(index.as_os_str()), &["add", "-A"])?;
-        let tree = Files::git(&clone, Some(index.as_os_str()), &["write-tree"])?
-            .trim()
-            .parse()?;
+        let tree = Files::tree_in(&clone)?;
         let within = Files::git(folder, None, &["rev-parse", "--show-prefix"])?;
         Ok(Files {
             folder: PathBuf::from(within.trim_end_matches(['\n', '/'])),
-            repo: git.origin(),
+            repo: git.repository(places(), home),
             commit: Files::git(&clone, None, &["rev-parse", "--verify", "HEAD^{commit}"])
                 .ok()
                 .and_then(|id| id.trim().parse().ok()),
@@ -140,10 +161,45 @@ impl Files {
         })
     }
 
-    /// The path from the clone's top of each file that origin's main, as last fetched, holds otherwise or not at all; of
-    /// every file in a clone that has no such main.
+    /// The files of `commit` in the clone `folder` is in, a clone of `repo`, whatever lies in its folders: it reads git's
+    /// objects alone, and starts no program that the clone's settings or attributes name.
+    pub fn at(
+        folder: &Path,
+        repo: Option<Repo>,
+        commit: &Sha,
+    ) -> Result<Files, TreeError> {
+        let git =
+            GitDir::of(folder).ok_or_else(|| TreeError::NoClone(folder.to_owned()))?;
+        let clone = git.checkout().to_owned();
+        let named = format!("{commit}^{{commit}}");
+        let held = Files::asked(&clone, &["rev-parse", "--quiet", "--verify", &named])?;
+        if held.code == Some(1) {
+            return Err(TreeError::NoCommit {
+                clone,
+                commit: commit.clone(),
+            });
+        }
+        held.checked()?;
+        let tree = format!("{commit}^{{tree}}");
+        let tree = Files::asked(&clone, &["rev-parse", "--verify", &tree])?.checked()?;
+        let within = Files::asked(folder, &["rev-parse", "--show-prefix"])?.checked()?;
+        let within = String::from_utf8_lossy(&within.stdout).into_owned();
+        Ok(Files {
+            folder: PathBuf::from(within.trim_end_matches(['\n', '/'])),
+            repo,
+            commit: Some(commit.clone()),
+            clone,
+            tree: String::from_utf8_lossy(&tree.stdout).trim().parse()?,
+        })
+    }
+
+    /// The path from the clone's top of each file that origin's default branch, as last fetched, holds otherwise or not at
+    /// all; of every file in a clone that knows no such branch.
     pub fn changed(&self) -> Result<Vec<PathBuf>, TreeError> {
         let tree = self.tree.as_str();
+        let main = GitDir::of(&self.clone).and_then(|clone| clone.origin_main());
+        // git resolves no empty name.
+        let main = main.map(|main| main.in_clone()).unwrap_or_default();
         let changed = [
             "diff-tree",
             "-r",
@@ -151,7 +207,7 @@ impl Files {
             "--name-only",
             "--no-renames",
             "--diff-filter=d",
-            ORIGIN_MAIN,
+            &main,
             tree,
         ];
         let named = Files::git(&self.clone, None, &changed).or_else(|_| {
@@ -164,12 +220,66 @@ impl Files {
         Ok(named.split_terminator('\0').map(PathBuf::from).collect())
     }
 
+    /// When its commit was made; before every moment where it has none, or where that lies after `now`.
+    pub fn committed_at(&self, now: Timestamp) -> Result<At, TreeError> {
+        let Some(commit) = &self.commit else {
+            return Ok(Timestamp::MIN.into());
+        };
+        let shown = ["show", "-s", "--format=%ct", commit.as_str()];
+        let shown = Files::git(&self.clone, None, &shown)?;
+        let second = shown.trim().parse().ok();
+        let made = second.and_then(|second| Timestamp::from_second(second).ok());
+        let made = made.filter(|made| *made <= now);
+        Ok(made.unwrap_or(Timestamp::MIN).into())
+    }
+
+    /// Whether the files are those of its commit.
+    pub fn is_committed(&self) -> Result<bool, TreeError> {
+        let commit = self.commit.as_ref();
+        commit.map_or(Ok(false), |commit| {
+            Files::are_of(&self.clone, commit, &self.tree)
+        })
+    }
+
+    /// Whether the files of `tree` are those of `commit`, both in `clone`.
+    fn are_of(clone: &Path, commit: &Sha, tree: &Sha) -> Result<bool, TreeError> {
+        let of = format!("{commit}^{{tree}}");
+        let of = Files::asked(clone, &["rev-parse", "--verify", &of])?.checked()?;
+        Ok(String::from_utf8_lossy(&of.stdout).trim() == tree.as_str())
+    }
+
+    /// What git answers in `folder` for a read of the clone's objects alone.
+    fn asked(folder: &Path, args: &[&str]) -> Result<Done, RunError> {
+        let env = Env::current().real().for_repo();
+        SteadyGit::default().run(&Command::git(args, DEADLINE).cwd(folder).env(env))
+    }
+
     /// Whether `command` has cargo build what the folder it is asked in belongs to.
     fn cargo_here(command: &[String]) -> bool {
         let elsewhere = command
             .iter()
             .any(|word| word.starts_with("--manifest-path"));
         command.first().is_some_and(|program| program == "cargo") && !elsewhere
+    }
+
+    /// Whether `command` is of another project than the one at the clone's top: it names one, or starts in the folder of a
+    /// cargo workspace or a Foundry project of its own.
+    pub fn is_apart(&self, command: &[String]) -> bool {
+        let names = |word: &String| {
+            let option = word.split_once('=').map_or(word.as_str(), |(own, _)| own);
+            ["--manifest-path", "--root"].contains(&option)
+        };
+        let own = |folder: &Path| {
+            let folder = self.clone.join(folder);
+            let is_workspace =
+                Manifest::of(&folder).is_some_and(|own| own.is_workspace());
+            is_workspace || folder.join("foundry.toml").is_file()
+        };
+        let mut below = self
+            .folder
+            .ancestors()
+            .filter(|folder| !folder.as_os_str().is_empty());
+        command.iter().any(names) || below.any(own)
     }
 
     /// Refuses a `cargo` command in a folder of the clone that no package holds.
@@ -184,6 +294,38 @@ impl Files {
             "{} is in no package: ask in the folder of its `Cargo.toml`",
             self.clone.join(&self.folder).display()
         )))
+    }
+
+    /// The first of `paths`, from the clone's top, that `tree` holds, with the id of its text.
+    pub(crate) fn first_of(
+        clone: &Path,
+        tree: &Sha,
+        paths: &[PathBuf],
+    ) -> Result<Option<(PathBuf, Sha)>, TreeError> {
+        let names: Vec<_> = paths.iter().map(|path| path.to_string_lossy()).collect();
+        let mut list = vec!["ls-tree", "-z", tree.as_str(), "--"];
+        list.extend(names.iter().map(|name| name.as_ref()));
+        let listed = Files::git(clone, None, &list)?;
+        // `<mode> blob <id>\t<path>`; a folder of that name is a `tree`, a link a blob of mode 120000.
+        let held = listed.split_terminator('\0').filter_map(|entry| {
+            let (about, path) = entry.split_once('\t')?;
+            let id = about
+                .strip_prefix("100644 blob ")
+                .or_else(|| about.strip_prefix("100755 blob "))?;
+            Some((Path::new(path), id))
+        });
+        let held: Vec<_> = held.collect();
+        let first = paths
+            .iter()
+            .find_map(|path| held.iter().find(|(name, _)| name == path));
+        first
+            .map(|(path, id)| Ok((path.to_path_buf(), id.parse()?)))
+            .transpose()
+    }
+
+    /// The text `blob` of the clone.
+    pub(crate) fn text(clone: &Path, blob: &Sha) -> Result<String, TreeError> {
+        Files::git(clone, None, &["cat-file", "blob", blob.as_str()])
     }
 
     fn git(

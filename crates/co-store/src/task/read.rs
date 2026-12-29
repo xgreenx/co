@@ -10,10 +10,15 @@ use std::{
 };
 
 use co_core::{
+    ChangeOpened,
     Event,
     EventError,
+    NamesChange,
     Refuses,
+    Repo,
+    Sha,
     Subject,
+    UnreadFiles,
     json_lines,
 };
 use thiserror::Error;
@@ -24,7 +29,15 @@ use super::{
     TaskFile,
 };
 use crate::{
+    order::{
+        OrderError,
+        Orders,
+    },
     plan::Plan,
+    steps::{
+        RowSteps,
+        StepsError,
+    },
     store::{
         CURRENT,
         StoreError,
@@ -97,6 +110,16 @@ impl Listing {
         self.tasks.iter().map(|task| &**task)
     }
 
+    /// Whether `member` wrote a part of `pr`, by a row of any of them.
+    pub fn has_written(&self, pr: &impl NamesChange, member: &str) -> bool {
+        self.iter().any(|task| task.has_written(pr, member))
+    }
+
+    /// Whether any of them asks the owner about each of its merges.
+    pub fn asks_owner(&self) -> bool {
+        self.iter().any(|task| !task.merges_without_owner())
+    }
+
     /// The task that links a PR or holds verdicts on `subject`: the first open one, else the first closed one, since a
     /// PR only closed tasks hold may link to a new task.
     pub fn task_of(&self, subject: &Subject) -> Option<&Task> {
@@ -106,6 +129,19 @@ impl Listing {
             return Some(first);
         }
         Some(holding.find(|task| task.open()).unwrap_or(first))
+    }
+
+    /// The files of `change` that its merge at `head` waits for no lint at, with these lints.
+    pub fn lints_passed(&self, change: &impl NamesChange, head: &Sha) -> UnreadFiles {
+        let task = self.task_of(&change.subject());
+        let passed = task.and_then(|task| task.lints_passed.get(change));
+        passed.map(|passed| passed.at(head)).unwrap_or_default()
+    }
+
+    /// The open change of the branch `branch` of `repo`, with the open task that holds it; none where there is none.
+    pub fn opened_on(&self, repo: &Repo, branch: &str) -> Option<(&Task, &ChangeOpened)> {
+        let mut open = self.iter().filter(|task| task.open());
+        open.find_map(|task| Some((task, task.opened_on(repo, branch)?)))
     }
 }
 
@@ -187,6 +223,17 @@ pub trait Tasks {
         )))
     }
 
+    /// The steps of a task's rows with the marks of its members alone, without a last line cut short; none where the file
+    /// is missing.
+    fn steps(&self, task_id: &str) -> Result<Arc<RowSteps>, StepsError> {
+        RowSteps::read(self, task_id).map(Arc::new)
+    }
+
+    /// The orders that work is offered in.
+    fn orders(&self) -> Result<Arc<Orders>, OrderError> {
+        Orders::read(self).map(Arc::new)
+    }
+
     /// The text of the file spelt `path`, empty when it is missing.
     fn text_at(&self, path: &str) -> Result<String, StoreError> {
         let data = self.read(path)?.unwrap_or_default();
@@ -194,12 +241,12 @@ pub trait Tasks {
     }
 
     /// A task log's events, a line cut short at its end, as a write cut off leaves it, among them.
-    fn events(&self, task_id: &str) -> Result<Vec<Event>, LoadError> {
+    fn events(&self, task_id: &str) -> Result<Vec<Arc<Event>>, LoadError> {
         self.events_of(self.log(self.spelt(task_id)?)?)
     }
 
     /// The events of `files`, one file's after another's.
-    fn events_of(&self, files: Vec<LogFile>) -> Result<Vec<Event>, LoadError> {
+    fn events_of(&self, files: Vec<LogFile>) -> Result<Vec<Arc<Event>>, LoadError> {
         let mut events = Vec::new();
         for LogFile { path, data } in files {
             events.extend(self.events_in(path, &data)?);
@@ -208,12 +255,12 @@ pub trait Tasks {
     }
 
     /// The events `data`, the log at `path`, holds.
-    fn events_in(&self, path: String, data: &[u8]) -> Result<Vec<Event>, LoadError> {
+    fn events_in(&self, path: String, data: &[u8]) -> Result<Vec<Arc<Event>>, LoadError> {
         let text = String::from_utf8_lossy(data);
         let mut events = Vec::new();
         for (line, text) in (1..).zip(json_lines(&text)) {
             match Event::from_json(text) {
-                Ok(event) => events.extend(event),
+                Ok(event) => events.extend(event.map(Arc::new)),
                 Err(source) => {
                     let place = self.place();
                     return Err(LoadError::Line {
@@ -230,6 +277,11 @@ pub trait Tasks {
 
     /// The task its log folds to.
     fn load(&self, task_id: &str) -> Result<Task, LoadError> {
+        self.load_log(task_id)
+    }
+
+    /// The same, by a read of the whole log.
+    fn load_log(&self, task_id: &str) -> Result<Task, LoadError> {
         let files = self.log(self.spelt(task_id)?)?;
         if files.is_empty() {
             return Err(self.no_task(task_id));
@@ -244,12 +296,24 @@ pub trait Tasks {
     }
 
     /// The task that `events`, the log of `task_id`, fold to.
-    fn fold(&self, task_id: &str, events: Vec<Event>) -> Result<Task, LoadError> {
-        Task::fold(task_id, events).map_err(|source| LoadError::Fold {
+    fn fold(&self, task_id: &str, events: Vec<Arc<Event>>) -> Result<Task, LoadError> {
+        Task::fold(task_id, events).map_err(|source| self.unfolded(task_id, source))
+    }
+
+    /// `task` with `events`, the next ones of its log.
+    fn grown(&self, task: Task, events: Vec<Arc<Event>>) -> Result<Task, LoadError> {
+        let id = task.id.clone();
+        task.grown(events)
+            .map_err(|source| self.unfolded(&id, source))
+    }
+
+    /// That the log of `task_id` folds to no task.
+    fn unfolded(&self, task_id: &str, source: TaskError) -> LoadError {
+        LoadError::Fold {
             place: self.place(),
             path: format!("{task_id}/{CURRENT}"),
             source,
-        })
+        }
     }
 
     /// Every task folder's task, in id order, and why each one that does not load does not.
@@ -264,6 +328,7 @@ pub trait Tasks {
                 }
             }
         }
+        Task::tell_writers(&mut listing.tasks);
         Ok(listing)
     }
 

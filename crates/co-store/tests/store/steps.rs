@@ -24,15 +24,17 @@ use co_fixtures::{
     },
 };
 use co_store::{
-    Next,
     Requested,
+    RowState,
+    Stood,
     steps::{
         GivenSteps,
         RowSteps,
         StepRow,
-        StepText,
+        Steps,
         StepsError,
     },
+    task::Tasks as _,
 };
 use jiff::SignedDuration;
 
@@ -129,6 +131,9 @@ fn a_draft_is_written_until_the_steps_before_its_merge_are_done() {
     let task = folder.create("Menu", &session("local_manager")).id;
     let file = folder.root().join(&task).join("steps.jsonl");
     let draft = requests(&[Requested::Draft]);
+    let writes_by = |steps: Option<&Steps>| {
+        Stood::of(&RowState::Taken("ada"), &draft, steps, None).writes(&draft, steps)
+    };
     let writes = |steps: &str, done: &[&str]| {
         let mut lines = vec![line(
             "Menu",
@@ -141,14 +146,14 @@ fn a_draft_is_written_until_the_steps_before_its_merge_are_done() {
         fs::write(&file, format!("{}\n", lines.join("\n"))).expect("the steps");
         let rows =
             RowSteps::of(folder.store().reading().as_ref(), &task).expect("they read");
-        Next::Finish.writes(&draft, rows.of_row("Menu"))
+        writes_by(rows.of_row("Menu"))
     };
     let whole = r#""draw it","request: the page","merged: the page","print it","live: a guest pays""#;
     assert!(writes(whole, &[]));
     assert!(!writes(whole, &["draw it"]));
     assert!(writes(r#""draw it","see it""#, &[]));
     assert!(!writes(r#""draw it","see it""#, &["draw it"]));
-    assert!(Next::Finish.writes(&draft, None));
+    assert!(writes_by(None));
 }
 
 /// A task whose row `Menu` is built in steps that `co` marks by itself.
@@ -220,6 +225,7 @@ impl Seen {
             seen: seen.map(str::to_owned),
             parts: Vec::new(),
             met: Vec::new(),
+            beside: None,
         })
     }
 }
@@ -248,6 +254,8 @@ fn a_look_that_works_marks_the_live_step_once() {
     let looked = |found| LookEnded {
         row: "Menu".to_owned(),
         found,
+        shown: Vec::new(),
+        unsaid: Vec::new(),
     };
     let seen = Seen::new();
     let written =
@@ -363,8 +371,7 @@ fn a_row_that_moved_keeps_its_steps_and_what_co_saw_of_it() {
     store
         .write(|write| write.add_task_rows(&seen.task, slice::from_ref(&mark), "steps"))
         .expect("a mark");
-    let held =
-        RowSteps::written(store.reading().as_ref(), &seen.task).expect("they read");
+    let held = store.steps(&seen.task).expect("they read");
     let lines = StepRow::moved(
         AT.parse().expect("a time"),
         "local_b",
@@ -444,47 +451,4 @@ fn a_row_from_a_task_that_does_not_load_keeps_its_steps() {
         (of("Menu").as_deref(), of("Fee").as_deref()),
         (Some("1 of 1"), Some("0 of 1"))
     );
-}
-
-/// Breaks: take a limit, a rate, a date or the moment between two events for a time that has to pass; or miss one.
-#[test]
-fn a_step_that_lasts_names_its_time() {
-    for (text, span) in [
-        (
-            "live: programs and processor an hour before and after",
-            Some("an hour"),
-        ),
-        (
-            "live: the same half hour again, with the seconds",
-            Some("the same half hour"),
-        ),
-        ("Live: two days, two numbers, no hand", Some("two days")),
-        (
-            "live: ten minutes with one page open cost under 3 %",
-            Some("ten minutes"),
-        ),
-        (
-            "live: under 3 % of a core over ten minutes, before 38 %",
-            Some("ten minutes"),
-        ),
-        ("live: the day's count is below 90", Some("the day's")),
-        ("Count the same ten starts again a day later", Some("a day")),
-        (
-            "live: the first hour of a new version is told",
-            Some("the first hour"),
-        ),
-        ("live: it answers within an hour", None),
-        ("live: the walk costs under a second an hour", None),
-        ("live: a version serves in ten minutes", None),
-        (
-            "live: the second member is asked ten minutes after the first",
-            None,
-        ),
-        ("live: a run passed for the commit of the day", None),
-        ("the limit is two hours; live: a run passed", None),
-        ("live: a guest reads it", None),
-    ] {
-        let step: StepText = text.parse().expect("a step");
-        assert_eq!(step.lasts(), span, "{text}");
-    }
 }

@@ -3,10 +3,14 @@
 
 use std::{
     cmp::Reverse,
+    collections::BTreeSet,
     fmt,
+    slice,
 };
 
 use co_core::{
+    Conclusion,
+    PullRequestRef,
     Refuses,
     Repo,
     Sha,
@@ -17,6 +21,7 @@ use super::{
     GitHub,
     actions::{
         ActionsRun,
+        Landed,
         RunEvent,
     },
     error::GitHubError,
@@ -34,6 +39,8 @@ const CHECKS: Checks = Checks {
     path: ".github/workflows/ci.yml",
     gate: Gate("ci"),
 };
+/// The check that says on a request how the browsers' tests ended, which the gate waits for on main alone.
+const BROWSERS: &str = "browsers";
 
 /// Why a commit is not proven.
 #[derive(Debug, Error)]
@@ -57,9 +64,37 @@ pub enum CommitError {
     /// Its checks have not passed.
     #[error("{0} has no run of {checks} on main that ended in success, the newest: {1}", checks = CHECKS.path)]
     Unchecked(Commit, String),
+    /// Nor do those before its merge prove it, and why not.
+    #[error(
+        "{0} has no run of {checks} on main that ended in success, the newest: {1}; nor do the checks before its merge prove it: {2}",
+        checks = CHECKS.path
+    )]
+    Unproven(Commit, String, String),
 }
 
 impl Refuses for CommitError {}
+
+/// On what a commit of main is proven.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Proof {
+    /// Its checks passed on main.
+    Main,
+    /// They have not ended there, and passed on the same files at the head of the request that brought it.
+    Request(PullRequestRef),
+}
+
+impl fmt::Display for Proof {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Proof::Main => write!(f, "every check passed there"),
+            Proof::Request(pr) => write!(
+                f,
+                "the checks there have not ended, but every one passed before the merge on the same files, at the head of \
+                 {pr}"
+            ),
+        }
+    }
+}
 
 /// A workflow whose run checks a commit.
 struct Checks {
@@ -78,6 +113,15 @@ pub struct Commit {
     pub rev: Sha,
 }
 
+/// Commits of a main branch, by how their checks stand.
+#[derive(Debug, Default)]
+pub struct Checked {
+    /// Those that passed.
+    pub passed: BTreeSet<Sha>,
+    /// Those whose checks have not ended.
+    pub under_way: BTreeSet<Sha>,
+}
+
 /// What a workflow's runs say of the files they tested.
 #[derive(Debug, PartialEq, Eq)]
 enum Outcome {
@@ -85,11 +129,35 @@ enum Outcome {
     Passed,
     /// This job failed.
     Red(String),
-    /// Neither, and how the newest run stands: it waits, runs, or a job got no machine; `none` where there is no run.
-    Open(String),
+    /// Neither.
+    Open {
+        /// How the newest run stands: it waits, runs, or a job got no machine; `none` where there is no run.
+        newest: String,
+        /// Whether that one is over.
+        ended: bool,
+    },
 }
 
 impl Commit {
+    /// The file of the workflow whose run checks a commit, as GitHub's events name it.
+    pub const CHECKS: &'static str = "ci.yml";
+
+    /// How the checks of the newest commits of `repo`'s main stand. [`Commit::prove`] says of one for sure that it passed.
+    pub fn checked_on_main(
+        repo: &Repo,
+        github: &(impl GitHub + ?Sized),
+    ) -> Result<Checked, GitHubError> {
+        let mut checked = Checked::default();
+        for run in github.runs(repo, Commit::CHECKS, "push", Some(MAIN))? {
+            match run.conclusion {
+                Some(Conclusion::Success) => checked.passed.insert(run.head),
+                None => checked.under_way.insert(run.head),
+                Some(_) => false,
+            };
+        }
+        Ok(checked)
+    }
+
     /// Its repository's address.
     pub fn url(&self) -> String {
         format!("https://github.com/{}", self.repo)
@@ -97,6 +165,17 @@ impl Commit {
 
     /// Refused unless GitHub says that the commit is on its repository's main and that its checks passed.
     pub fn prove(&self, github: &(impl GitHub + ?Sized)) -> Result<(), CommitError> {
+        match self.on_main(github)? {
+            Outcome::Passed => Ok(()),
+            Outcome::Red(job) => Err(CommitError::Red(self.clone(), job)),
+            Outcome::Open { newest, .. } => {
+                Err(CommitError::Unchecked(self.clone(), newest))
+            }
+        }
+    }
+
+    /// What its checks on main say; refused where the commit is not there.
+    fn on_main(&self, github: &(impl GitHub + ?Sized)) -> Result<Outcome, CommitError> {
         let unread = |error| CommitError::Unread {
             commit: self.clone(),
             error: Box::new(error),
@@ -108,11 +187,69 @@ impl Commit {
             return Err(CommitError::OffMain(self.clone()));
         }
         let runs = github.head_runs(&self.repo, &self.rev).map_err(unread)?;
-        match self.outcome(&runs, github).map_err(unread)? {
-            Outcome::Passed => Ok(()),
-            Outcome::Red(job) => Err(CommitError::Red(self.clone(), job)),
-            Outcome::Open(newest) => Err(CommitError::Unchecked(self.clone(), newest)),
+        self.outcome(&runs, github).map_err(unread)
+    }
+
+    /// The same, but that a commit whose checks on main have not ended is also proven by those that passed on its very files
+    /// before the merge, at the head of the request that brought it. A red job on main, or checks that ended there without
+    /// having passed, refuse it whatever passed before.
+    pub fn prove_early(
+        &self,
+        github: &(impl GitHub + ?Sized),
+    ) -> Result<Proof, CommitError> {
+        let newest = match self.on_main(github)? {
+            Outcome::Passed => return Ok(Proof::Main),
+            Outcome::Red(job) => return Err(CommitError::Red(self.clone(), job)),
+            Outcome::Open {
+                newest,
+                ended: true,
+            } => return Err(CommitError::Unchecked(self.clone(), newest)),
+            Outcome::Open { newest, .. } => newest,
+        };
+        let unread = |error| CommitError::Unread {
+            commit: self.clone(),
+            error: Box::new(error),
+        };
+        let landed = |rev: &Sha| -> Result<Option<Landed>, CommitError> {
+            let merged = github.merged(&self.repo, rev, None).map_err(unread)?;
+            Ok(merged.into_iter().next().filter(|one| one.commit == *rev))
+        };
+        let Some(Landed {
+            tree,
+            parent: Some(parent),
+            pr: Some(pr),
+            ..
+        }) = landed(&self.rev)?
+        else {
+            return Err(CommitError::Unchecked(self.clone(), newest));
+        };
+        let unproven =
+            |why: String| CommitError::Unproven(self.clone(), newest.clone(), why);
+        let checks = github.checks(slice::from_ref(&pr)).map_err(unread)?;
+        let Some(ci) = checks.whole().map_err(unread)?.remove(&pr) else {
+            return Err(unproven(format!("GitHub does not tell the checks of {pr}")));
+        };
+        let missing = [CHECKS.gate.0, BROWSERS]
+            .into_iter()
+            .find(|name| !ci.has_passed(name));
+        if let Some(name) = missing {
+            return Err(unproven(format!(
+                "`{name}` has not passed at the head of {pr}"
+            )));
         }
+        // GitHub tests a request as merged into main: that is its head alone where the head holds main's last commit.
+        if !github
+            .contains(&self.repo, &parent, ci.head.as_str())
+            .map_err(unread)?
+        {
+            return Err(unproven(format!(
+                "the head of {pr} lacks {parent}, the commit before it on main"
+            )));
+        }
+        if landed(&ci.head)?.is_none_or(|head| head.tree != tree) {
+            return Err(unproven(format!("{pr} had other files at its head")));
+        }
+        Ok(Proof::Request(pr))
     }
 
     /// What [`CHECKS`] say of this commit's files, from the newest of their `runs` on main back: the first that passed or
@@ -131,9 +268,10 @@ impl Commit {
                 Tested::NoMachine if run.completed() => NO_MACHINE.to_owned(),
                 Tested::NoMachine | Tested::Open => run.state(),
             };
-            newest.get_or_insert(stands);
+            newest.get_or_insert((stands, run.completed()));
         }
-        Ok(Outcome::Open(newest.unwrap_or_else(|| "none".to_owned())))
+        let (newest, ended) = newest.unwrap_or_else(|| ("none".to_owned(), false));
+        Ok(Outcome::Open { newest, ended })
     }
 }
 

@@ -26,7 +26,9 @@ use super::{
     Build,
     ConfigError,
     Group,
+    Positions,
     ROUTING,
+    Switches,
 };
 
 /// A triage question.
@@ -62,7 +64,7 @@ fn holds_for(rule: &str, repo: &str) -> bool {
 }
 
 /// A rule giving the PRs that change some paths of a repo an importance.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct PathRule {
     /// The repo, or `*` for every repo.
     pub repo: String,
@@ -102,6 +104,29 @@ impl ScopeRule {
     }
 }
 
+/// A rule naming the texts and settings of a repo: a change of them alone needs none of the reviews that every other
+/// change needs.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextsRule {
+    /// The repo, or `*` for every repo.
+    pub repo: String,
+    /// The paths.
+    pub globs: Globs,
+}
+
+impl TextsRule {
+    /// Whether the rule covers `path` of `repo`.
+    fn matches(&self, repo: &str, path: &str) -> bool {
+        holds_for(&self.repo, repo) && self.globs.holds(path)
+    }
+}
+
+impl fmt::Display for TextsRule {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} in {}", self.globs.globs.join(", "), self.repo)
+    }
+}
+
 impl fmt::Display for PathRule {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{} in {}", self.importance, self.repo)
@@ -113,8 +138,10 @@ impl fmt::Display for PathRule {
 pub struct Routing {
     /// The triage questions.
     pub questions: Vec<Question>,
-    /// The review groups every PR needs.
+    /// The review groups every PR needs, but for one of texts alone: [`Routing::always_for`] names those of a change.
     pub always: Vec<Group>,
+    /// The texts and settings whose change alone needs none of them.
+    pub texts: Vec<TextsRule>,
     /// Each importance's review groups.
     pub importance: IndexMap<String, Vec<Group>>,
     /// The path rules.
@@ -234,12 +261,64 @@ impl Default for ForWhom {
     }
 }
 
+impl Switches for Routing {
+    fn switches(&self) -> Positions {
+        let Routing {
+            asks_split,
+            asks_steps,
+            next_piece,
+            news,
+            fresh_start,
+            named_rows_free,
+            reviewers_called,
+            questions: _,
+            always: _,
+            texts: _,
+            importance: _,
+            paths: _,
+            scopes: _,
+            rounds: _,
+            next: _,
+            topic: _,
+            calls_at_once: _,
+            allowance: _,
+        } = self;
+        [
+            ("asks_split", *asks_split),
+            ("asks_steps", *asks_steps),
+            ("next_piece", next_piece.is_anybody()),
+            ("news", news.is_anybody()),
+            ("fresh_start", fresh_start.is_anybody()),
+            ("named_rows_free", named_rows_free.is_some()),
+            ("reviewers_called", reviewers_called.is_some()),
+        ]
+        .map(|(key, is_on)| (key.to_owned(), is_on.into()))
+        .into()
+    }
+}
+
 impl ForWhom {
+    /// Whether it names anybody.
+    pub fn is_anybody(&self) -> bool {
+        match self {
+            ForWhom::Members(names) => !names.is_empty(),
+            ForWhom::Every(Every::All) => true,
+        }
+    }
+
     /// Whether it is on for the member called `name`, whose role is `role`.
     pub fn serves(&self, name: &str, role: &str) -> bool {
         match self {
             ForWhom::Members(names) => names.iter().any(|one| one == name || one == role),
             ForWhom::Every(Every::All) => true,
+        }
+    }
+
+    /// The names and roles that it lists; none where it is on for every member.
+    pub fn listed(&self) -> &[String] {
+        match self {
+            ForWhom::Members(names) => names,
+            ForWhom::Every(Every::All) => &[],
         }
     }
 }
@@ -296,10 +375,21 @@ impl Routing {
         groups.flatten().any(|reviewer| reviewer == role)
     }
 
+    /// The review groups that a PR of `repo` changing `files` needs whatever a path rule asks: none where each of them is
+    /// a text or a setting. No file stands for a list that may be cut short, so that one needs them.
+    pub(crate) fn always_for(&self, repo: &str, files: &[String]) -> &[Group] {
+        let is_text =
+            |file: &String| self.texts.iter().any(|rule| rule.matches(repo, file));
+        match !files.is_empty() && files.iter().all(is_text) {
+            true => &[],
+            false => &self.always,
+        }
+    }
+
     /// The review groups a PR of `repo` changing `files` needs.
     pub fn review_groups(&self, repo: &str, files: &[String]) -> Vec<Group> {
         let groups: IndexSet<&Group> = self
-            .always
+            .always_for(repo, files)
             .iter()
             .chain(self.path_groups(repo, files))
             .collect();
@@ -386,9 +476,18 @@ struct Review {
     always: Vec<Group>,
     importance: IndexMap<String, Vec<Group>>,
     #[serde(default)]
+    texts: Vec<TextsRow>,
+    #[serde(default)]
     path: Vec<PathRow>,
     #[serde(default)]
     scope: Vec<ScopeRow>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TextsRow {
+    repo: String,
+    globs: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -429,22 +528,27 @@ impl TryFrom<RoutingFile> for Routing {
     type Error = ConfigError;
 
     fn try_from(raw: RoutingFile) -> Result<Routing, ConfigError> {
-        let paths = raw
-            .review
-            .path
-            .into_iter()
-            .map(|p| {
-                let globs = Globs::new(p.globs).map_err(|source| ConfigError::Glob {
-                    place: "a review path".to_owned(),
-                    source,
-                })?;
-                Ok(PathRule {
-                    repo: p.repo.to_lowercase(),
-                    globs,
-                    importance: p.importance,
-                })
+        let globs = |place: &str, globs| {
+            Globs::new(globs).map_err(|source| ConfigError::Glob {
+                place: place.to_owned(),
+                source,
             })
-            .collect::<Result<_, ConfigError>>()?;
+        };
+        let paths = raw.review.path.into_iter().map(|row| {
+            Ok(PathRule {
+                repo: row.repo.to_lowercase(),
+                globs: globs("a review path", row.globs)?,
+                importance: row.importance,
+            })
+        });
+        let paths = paths.collect::<Result<_, ConfigError>>()?;
+        let texts = raw.review.texts.into_iter().map(|row| {
+            Ok(TextsRule {
+                repo: row.repo.to_lowercase(),
+                globs: globs("review.texts", row.globs)?,
+            })
+        });
+        let texts = texts.collect::<Result<_, ConfigError>>()?;
         let scopes = raw.review.scope.into_iter().map(|row| ScopeRule {
             repo: row.repo.to_lowercase(),
             scope: row.scope,
@@ -453,6 +557,7 @@ impl TryFrom<RoutingFile> for Routing {
         Ok(Routing {
             questions: raw.triage.question,
             always: raw.review.always,
+            texts,
             importance: raw.review.importance,
             paths,
             scopes: scopes.collect(),

@@ -15,18 +15,31 @@ use std::{
 use co_core::{
     Blocker,
     Body,
+    ChangeId,
+    ChangeName,
     Created,
+    NamesChange as _,
+    PrJoined,
+    TakeSaid,
+    Taken,
 };
 use co_fixtures::{
+    orders::Orders as _,
     store::GitStore,
     tasks::{
+        AT,
+        REPO,
         TaskFolder,
+        URL,
         blocker,
+        pull,
         session,
     },
 };
 use co_store::{
     log::LogRow,
+    order::Change,
+    steps::StepRow,
     store::{
         Hand,
         Handed,
@@ -40,14 +53,15 @@ use co_store::{
     task::{
         LoadError,
         NoCarry,
+        Task,
         TaskFile,
-        Tasks as _,
+        Tasks,
     },
 };
 
 type Outcome<T = ()> = Result<T, Box<dyn std::error::Error>>;
 /// Reads of the task named and counts what it read.
-type Read = fn(&Write<'_>, &str) -> usize;
+type Read = fn(&dyn Tasks, &str) -> usize;
 /// What another writer does just before a write arrives.
 type Meanwhile = Box<dyn FnOnce(&Store) + Send>;
 
@@ -155,12 +169,13 @@ fn a_write_that_is_handed_over_lands_in_one_commit_of_the_applier() -> Outcome {
     Ok(())
 }
 
-/// Breaks: note no file that the store's index or its kept plan answers for; or look at the files before the lock.
+/// Breaks: note no file that the store's index, its kept plan, steps or orders answer for; or look at the files before the
+/// lock.
 #[test]
 fn a_write_is_decided_anew_where_a_file_it_read_moved() -> Outcome {
     let folder = Arc::new(TaskFolder::open());
     let task = folder.create("a task", &session("local_a")).id;
-    let reads: [(&str, Read); 4] = [
+    let reads: [(&str, Read); 6] = [
         ("load", |write, task| {
             write.load(task).map_or(0, |task| task.events.len())
         }),
@@ -173,6 +188,14 @@ fn a_write_is_decided_anew_where_a_file_it_read_moved() -> Outcome {
         }),
         ("plan", |write, task| {
             write.plan(task).map_or(0, |plan| plan.rows().len())
+        }),
+        ("steps", |write, task| {
+            let steps = write.steps(task).expect("the steps");
+            usize::from(steps.of_row("Menu").is_some())
+        }),
+        ("orders", |write, _| {
+            let orders = write.orders().expect("the orders");
+            usize::from(format!("{orders:?}").contains("Menu"))
         }),
     ];
     for (number, (name, read)) in reads.into_iter().enumerate() {
@@ -192,29 +215,41 @@ fn a_write_is_decided_anew_where_a_file_it_read_moved() -> Outcome {
                     };
                     store.write(write).expect("another plan");
                 }
+                "steps" => {
+                    let list = Vec::from(["draw it".parse().expect("a step")]);
+                    let list = list.try_into().expect("steps");
+                    let at = AT.parse().expect("a moment");
+                    let line = [StepRow::written(at, "local_b", "Menu", list)];
+                    store
+                        .write(|write| write.add_task_rows(&moved, &line, "steps"))
+                        .expect("other steps");
+                }
+                "orders" => store.order_rows(&moved, &["Menu"]),
                 _ => store
                     .block(&other, &moved, &format!("b-{number}"))
                     .expect("another event"),
             }) as Meanwhile],
         );
         let store = Store::folder(folder.root()).handing(applier.clone());
+        // A store that runs on keeps what it read: the write goes by that.
+        read(&store, &task);
         let mut seen = Vec::new();
         store.write(|write| {
             seen.push(read(write, &task));
             write.add_rows(&[Line { text: "decided" }], "said")
         })?;
-        let file = if name == "plan" {
-            "plan.md"
-        } else {
-            "events.jsonl"
-        };
-        let stale = Hand::Moved(format!("{task}/{file}"));
+        let stale = Hand::Moved(match name {
+            "plan" => format!("{task}/plan.md"),
+            "steps" => format!("{task}/steps.jsonl"),
+            "orders" => Change::path(),
+            _ => format!("{task}/events.jsonl"),
+        });
         assert_eq!(applier.made(), [stale, Hand::Kept], "{name}");
         assert_eq!(seen.len(), 2, "{name}");
         assert!(name == "plan" || seen[1] == seen[0] + 1, "{name}: {seen:?}");
     }
     let lines = folder.store().read_log("gripes")?;
-    assert_eq!(lines.lines().count(), 4, "each decision landed once");
+    assert_eq!(lines.lines().count(), 6, "each decision landed once");
     Ok(())
 }
 
@@ -273,6 +308,48 @@ fn two_new_tasks_never_get_one_number() -> Outcome {
     assert_eq!(task.id, "T-0002");
     assert_eq!(folder.store().load("T-0001")?.title, "theirs");
     assert_eq!(folder.store().load("T-0002")?.title, "ours");
+    Ok(())
+}
+
+/// Break: tell the other tasks of who wrote a part of their change only once the write that joins it has ended.
+#[test]
+fn a_write_that_joins_a_row_tells_the_other_task_who_wrote_it() -> Outcome {
+    let folder = TaskFolder::open();
+    folder.staffed();
+    let by = session("local_late");
+    let mut writer = Writer {
+        session: &by,
+        routing: folder.routing(),
+        carry: &mut NoCarry,
+    };
+    let taken = Taken {
+        role: "developer".to_owned(),
+        member: "local_late".to_owned(),
+        name: "late".to_owned(),
+        row: "Roof".to_owned(),
+        repos: vec![REPO.to_owned()],
+        word: None,
+        said: TakeSaid::default(),
+    };
+    let joined = PrJoined {
+        url: pull(URL).into(),
+        rows: vec!["Roof".to_owned()],
+    };
+    let listing = folder.store().write(|write| {
+        let created = Created {
+            title: "another".into(),
+            repos: vec![REPO.to_owned()],
+            differs: None,
+        };
+        let task = write.create(created, "", writer.again(), folder.build())?;
+        for body in [Body::from(taken.clone()), joined.clone().into()] {
+            write.append(&task.id, body, writer.again(), None)?;
+        }
+        Ok::<_, LoadError>(write.tasks()?)
+    })?;
+    let first = listing.tasks.first().ok_or("a first task")?;
+    let writers = first.written_elsewhere.get(&pull(URL).name());
+    assert!(writers.is_some_and(|writers| writers.contains("local_late")));
     Ok(())
 }
 
@@ -347,7 +424,7 @@ fn a_write_that_nobody_takes_changes_nothing() -> Outcome {
 
 /// Breaks: take a path with a line end, which begins a command of its own in git's stream; one that climbs out, or is
 /// hidden; one in capitals, which some disks find as another; a file that co makes from others; an older part of a log;
-/// a log's text put whole; a text for a task without its log; or half a line.
+/// a file among a task's threads that is no Markdown, or in capitals that name no change; a change's name elsewhere; a log's text put whole; a text for a task without its log; or half a line.
 #[test]
 fn a_payload_changes_no_file_that_a_command_does_not_write() -> Outcome {
     let folder = TaskFolder::open();
@@ -370,6 +447,10 @@ fn a_payload_changes_no_file_that_a_command_does_not_write() -> Outcome {
         payload(r#"["T-0001/events-0001.jsonl","{}\n"]"#, "", ""),
         payload(r#"["T-0001/events-9999.jsonl","{}\n"]"#, "", ""),
         payload(r#"["T-0001/answers.jsonl","{}\n"]"#, "", ""),
+        payload(r#"["T-0001/threads/ada-app-1.txt","x\n"]"#, "", ""),
+        payload(r#"["T-0001/threads/ada-app-1","x\n"]"#, "", ""),
+        payload(r#"["T-0001/threads/C-one.md","x\n"]"#, "", ""),
+        payload(r#"["T-0001/C-0001.md","x\n"]"#, "", ""),
         payload(r#"["messages/0001.jsonl","{}\n"]"#, "", ""),
         payload(r#"["T-0001/intake.md","mine"]"#, "", ""),
         payload(r#"["gripes/events.jsonl","{}"]"#, "", ""),
@@ -390,8 +471,16 @@ fn a_payload_changes_no_file_that_a_command_does_not_write() -> Outcome {
         matches!(taken, Err(Wrong::Shape(NotOurs::Path(_)))),
         "{taken:?}"
     );
-    let good = payload(r#"["gripes/events.jsonl","{}\n"]"#, "", "\"said\"");
-    assert_eq!(applier.take(&good, |_| Ok::<_, Wrong>(()))?, Hand::Kept);
+    let change: ChangeId = "C-0001".parse()?;
+    let thread = Task::thread_path(&ChangeName::from(change));
+    let good = [
+        payload(&format!(r#"["T-0001/{thread}","x\n"]"#), "", "\"said\""),
+        payload(r#"["T-0001/threads/ada-app-1.md","x\n"]"#, "", "\"said\""),
+        payload(r#"["gripes/events.jsonl","{}\n"]"#, "", "\"said\""),
+    ];
+    for handed in good {
+        assert_eq!(applier.take(&handed, |_| Ok::<_, Wrong>(()))?, Hand::Kept);
+    }
     Ok(())
 }
 

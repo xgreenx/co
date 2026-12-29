@@ -13,10 +13,7 @@ use co_core::{
     RoleSettings,
 };
 use co_staff::{
-    profile::{
-        Profile,
-        UNUSED_TOOLS,
-    },
+    profile::Profile,
     servers::WakeServers,
 };
 
@@ -52,10 +49,42 @@ fn a_developers_wake_names_only_its_own_folder_and_loads_no_server_or_unused_too
     assert!(flags.contains(&OsString::from("--strict-mcp-config")));
     assert_eq!(
         flags[0],
-        OsString::from(format!("--disallowedTools={}", UNUSED_TOOLS.join(",")))
+        OsString::from(
+            "--disallowedTools=Artifact,ArtifactComments,ArtifactData,DesignSync,CronCreate,CronDelete,CronList,\
+             ScheduleWakeup,RemoteTrigger,PushNotification,SendUserFile,NotebookEdit,LSP,Skill,SearchPlugins,\
+             SuggestPluginInstall,SuggestSkills,ListPlugins,ListSkills,SearchSkills,AskUserQuestion,EnterPlanMode,\
+             ExitPlanMode"
+        )
     );
-    for tool in ["Artifact", "Skill", "AskUserQuestion"] {
-        assert!(UNUSED_TOOLS.contains(&tool), "{tool}");
+}
+
+/// Breaks: have the company's list replace the shipped one whole; leave a tool out that it takes back; or take two names for
+/// one.
+#[test]
+fn a_company_takes_a_tool_back_and_adds_one() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let written = |rows: &str| {
+        fs::write(
+            folder.path().join("wake.toml"),
+            format!("[unused_tools]\n{rows}"),
+        )
+        .expect("a file");
+        WakeServers::of(&Build::at(folder.path()))
+    };
+    let shipped = WakeServers::default();
+    let mut expected = shipped.unused_tools();
+    assert!(expected.contains(&"Skill"), "{expected:?}");
+    expected.retain(|tool| *tool != "Skill");
+    expected.push("WebSearch");
+
+    let own = written("Skill = false\nWebSearch = true\n").expect("the tools");
+    assert_eq!(own.unused_tools(), expected);
+
+    for name in ["\"Skill,Bash\"", "\"--print\"", "\"Skill Bash\""] {
+        let refused = written(&format!("{name} = true\n"))
+            .expect_err(name)
+            .to_string();
+        assert!(refused.contains("is no tool's name"), "{refused}");
     }
 }
 

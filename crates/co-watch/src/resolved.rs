@@ -23,6 +23,7 @@ use co_core::{
     MANAGER,
     PrState,
     Refusal,
+    StaffLimits,
     TaskId,
 };
 use co_messages::{
@@ -56,10 +57,12 @@ use co_store::{
         TellsQuestions as _,
     },
     roster::{
+        Absent,
         Hold,
         Roster,
         RosterError,
     },
+    settings::Settings,
     steps::Listed,
     store::{
         ReadStore,
@@ -84,6 +87,9 @@ use crate::duty::{
     STORE_REST,
     Tell,
 };
+
+/// The duty's name.
+pub const NAME: &str = "resolved";
 
 /// How long the duty sleeps where nothing it hears of brings a pass.
 const PACE: Duration = Duration::from_secs(60 * 60);
@@ -120,6 +126,9 @@ pub trait Offering: Send + 'static {
 
     /// Whether a row without steps is offered to nobody.
     fn asks_steps(&self) -> bool;
+
+    /// Whether a row that does not say which features it serves is offered to nobody.
+    fn asks_feature(&self) -> Result<bool, Refusal>;
 }
 
 /// The duty: one pass at each change of an open task's plan.
@@ -128,6 +137,8 @@ pub struct Resolved<O> {
     pub store: Arc<ReadStore>,
     /// The kept task index shared across the daemon.
     pub staff: Arc<KeptStaff>,
+    /// The settings, which say who is off.
+    pub settings: Settings,
     /// Counts the changes of the store.
     pub room: Arc<Room>,
     /// Who hears of a free row.
@@ -185,6 +196,8 @@ enum Mark {
     Unpointed,
     /// It is free and has no steps where they are asked for, so nobody is offered it.
     Stepless,
+    /// It is free and does not say which features it serves where that is asked, so nobody is offered it.
+    Featureless,
 }
 
 impl ResolvedTold {
@@ -263,6 +276,8 @@ struct Look {
     /// The orders their work is offered in.
     orders: Orders,
     roster: Arc<Roster>,
+    /// Who runs no task.
+    gone: Absent,
     waits: Waits,
     /// The open tasks' questions, with their answers.
     questions: TaskQuestions,
@@ -270,14 +285,17 @@ struct Look {
     parked: Vec<Needed>,
     /// The rows with steps; none where a row is offered without them too.
     listed: Option<Listed>,
+    /// Whether a row that does not say which features it serves is offered to nobody.
+    asks_feature: bool,
 }
 
 impl Look {
     fn of(
         store: &ReadStore,
         staff: &KeptStaff,
+        limits: &StaffLimits,
         room: &Room,
-        asks_steps: bool,
+        offers: &impl Offering,
     ) -> Result<Look, ResolvedError> {
         let tasks = staff.read(|index, _| index.shared())?;
         let open: Vec<TaskId> = tasks
@@ -288,11 +306,15 @@ impl Look {
         let questions = room.of(&open).map_err(ResolvedError::Questions)?;
         let needs: Vec<Need> = room.read(|mailroom| mailroom.needs().cloned().collect());
         let waits = Waits::with(&tasks, |id| store.plan(id), &questions, &needs)?;
+        let roster = store.roster()?;
         Ok(Look {
             parked: needs.into_iter().map(|need| waits.alone(need)).collect(),
             orders: Orders::of(store)?,
-            roster: store.roster()?,
-            listed: asks_steps
+            gone: roster.gone(limits),
+            roster,
+            asks_feature: offers.asks_feature()?,
+            listed: offers
+                .asks_steps()
                 .then(|| Listed::of(store, tasks.iter().map(|task| &**task))),
             tasks,
             waits,
@@ -309,10 +331,7 @@ impl Look {
 
     /// The unfinished rows of `task`.
     fn rows(&self, task: &Task) -> impl Iterator<Item = &Row> {
-        self.waits
-            .rows(&task.id)
-            .iter()
-            .filter(|row| row.unfinished())
+        self.waits.rows(&task.id).iter().filter(|row| row.open())
     }
 
     /// How each row stands. No row of a paused task can be begun.
@@ -342,16 +361,17 @@ impl Look {
         let Some(hold) = &self.roster.hold else {
             return;
         };
-        for (task, rows) in marks {
-            let before = before.and_then(|before| before.get(task));
-            rows.retain(|id, mark| {
-                let was = before.and_then(|rows| rows.get(id));
-                let held = hold.holds(task, id);
-                if let Some(was) = was.filter(|_| held) {
-                    mark.clone_from(was);
-                }
-                !held || was.is_some()
-            });
+        for task in self.open() {
+            let Some(marks) = marks.get_mut(&task.id) else {
+                continue;
+            };
+            let before = before.and_then(|before| before.get(&task.id));
+            for row in self.rows(task).filter(|row| hold.stops(task, row)) {
+                match before.and_then(|rows| rows.get(row.id())) {
+                    Some(was) => marks.insert(row.id().to_owned(), was.clone()),
+                    None => marks.remove(row.id()),
+                };
+            }
         }
     }
 
@@ -377,6 +397,13 @@ impl Look {
                 if row.free_for().is_some() && !self.has_steps(task, row) =>
             {
                 Mark::Stepless
+            }
+            RowState::Ready(Some(_))
+                if row.free_for().is_some()
+                    && self.asks_feature
+                    && row.names_no_feature =>
+            {
+                Mark::Featureless
             }
             RowState::Ready(Some(cell)) => Mark::Ready(cell.to_string()),
             RowState::Ready(None)
@@ -457,7 +484,7 @@ impl Look {
                 };
                 let hold = self.roster.hold.as_ref();
                 let stopped = task.paused.is_some()
-                    || hold.is_some_and(|hold| hold.holds(&task.id, row.id()));
+                    || hold.is_some_and(|hold| hold.stops(task, row));
                 let one = Stuck {
                     task: task.id.clone(),
                     row: row.id().to_owned(),
@@ -480,10 +507,10 @@ impl Look {
             "These rows are held for nothing whose end `co` can see, so nobody hears when one may go on. Name the row, \
              request, release, run or question that each waits for, or write `open` as its state.{rows}"
         );
-        (!rows.is_empty()).then(|| Tell::ask(MANAGER, text, Wake::Now))
+        (!rows.is_empty()).then(|| Tell::act(MANAGER, text, Wake::Now))
     }
 
-    /// The open tasks that have no open row, so that nobody can begin work on them. Those the owner paused, and every one
+    /// The open tasks that have no unfinished row, so that nobody can begin work on them. Those the owner paused, and every one
     /// under the owner's hold, are none until they go on, but for those `told` before.
     fn bare(&self, told: &BTreeSet<String>) -> BTreeSet<String> {
         let held = |task: &Task| self.roster.hold.is_some() || task.paused.is_some();
@@ -525,14 +552,14 @@ impl Look {
                 one.state,
                 one.ended.join("\n")
             );
-            Some(Tell::ask(self.lead(task), text, Wake::Now))
+            Some(Tell::act(self.lead(task), text, Wake::Now))
         };
         lapsed.filter_map(ask).collect()
     }
 
     /// Who hears of `task`'s rows.
     fn lead<'t>(&self, task: &'t Task) -> &'t str {
-        task.standing_lead(&self.roster).unwrap_or(MANAGER)
+        task.lead(&self.gone).unwrap_or(MANAGER)
     }
 
     /// Each end of a row that `task`'s log has, oldest first, with the member who ended it.
@@ -650,6 +677,7 @@ impl Look {
         let (mut tells, mut free) = (Vec::new(), Vec::new());
         let mut unpointed: BTreeMap<&str, Vec<String>> = BTreeMap::new();
         let mut stepless: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+        let mut featureless: BTreeMap<&str, Vec<String>> = BTreeMap::new();
         for task in self.open() {
             let goes_on = task.paused.is_none() && paused.contains(&task.id);
             for row in self.rows(task) {
@@ -679,6 +707,10 @@ impl Look {
                             "- `co plan steps {}/{id} --body-file -`",
                             task.id
                         ));
+                    }
+                    (was, Mark::Featureless) if was != Some(&Mark::Featureless) => {
+                        let rows = featureless.entry(self.lead(task)).or_default();
+                        rows.push(format!("- {} `{id}`", task.id));
                     }
                     (Some(Mark::Waits), Mark::Held | Mark::Taken(_) | Mark::Ready(_)) => {
                         tells.extend(self.opened(task, row));
@@ -717,15 +749,23 @@ impl Look {
                 Points::SCALE.map(|number| number.to_string()).join(", "),
                 rows.join("\n")
             );
-            tells.push(Tell::ask(lead, text, Wake::Now));
+            tells.push(Tell::act(lead, text, Wake::Now));
         }
         for (lead, rows) in stepless {
             let text = format!(
                 "These free rows have no steps, and nobody is offered one before it has: write how each is built, a line \
-                 a step, the last how one sees that it works.\n{}",
+                 a step, the last its merge.\n{}",
                 rows.join("\n")
             );
-            tells.push(Tell::ask(lead, text, Wake::Now));
+            tells.push(Tell::act(lead, text, Wake::Now));
+        }
+        for (lead, rows) in featureless {
+            let text = format!(
+                "These free rows do not say which feature they serve, and nobody is offered one before it does: write it into \
+                 the cell `feature` with `co plan`, or `none` where the row builds nothing of the owner's.\n{}",
+                rows.join("\n")
+            );
+            tells.push(Tell::act(lead, text, Wake::Now));
         }
         if free.is_empty() {
             return Ok(tells);
@@ -802,7 +842,7 @@ impl Look {
                  give the row up as well.",
                 rows.join(", ")
             );
-            Some(Tell::ask(self.lead(task), text, Wake::Now))
+            Some(Tell::act(self.lead(task), text, Wake::Now))
         };
         grouped.into_iter().filter_map(ask).collect()
     }
@@ -874,7 +914,7 @@ impl Look {
 
 impl<O: Offering> Duty for Resolved<O> {
     const REST: Duration = STORE_REST;
-    const NAME: &'static str = "resolved";
+    const NAME: &'static str = NAME;
     const EVERY: Duration = PACE;
     type Told = ResolvedTold;
     type Error = ResolvedError;
@@ -897,8 +937,9 @@ impl<O: Offering> Duty for Resolved<O> {
         let look = Look::of(
             &self.store,
             &self.staff,
+            &self.settings.now().limits,
             &self.room,
-            self.offers.asks_steps(),
+            &self.offers,
         )?;
         self.room.meet(&look.parked, now.into())?;
         let (mut marks, never, lapsed) = (look.marks(), look.never(), look.lapsed());

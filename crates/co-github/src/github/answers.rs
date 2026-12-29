@@ -116,6 +116,12 @@ impl Unread {
         self.0.get(pr)
     }
 
+    /// Why the first was not read that neither waits for its turn nor for a limit that is used up.
+    pub fn fault(&self) -> Option<&GitHubError> {
+        let mut errors = self.0.values().map(|error| &**error);
+        errors.find(|error| !error.limited() && !matches!(error, GitHubError::Unasked))
+    }
+
     /// Those it holds.
     pub fn prs(&self) -> impl Iterator<Item = &PullRequestRef> {
         self.0.keys()

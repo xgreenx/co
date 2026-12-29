@@ -46,6 +46,7 @@ use co_github::{
     ByPr,
     GitHub,
     GitHubError,
+    KeptCarry,
     MergeState,
     MergeStatus,
     Part as Worker,
@@ -80,6 +81,8 @@ use crate::{
     standings::{
         OpenRequests,
         PERIOD,
+        ReadChecks,
+        Reader,
         SOON,
         Standing,
         Told,
@@ -113,16 +116,87 @@ impl<T> From<Option<T>> for Heard<T> {
     }
 }
 
+/// What GitHub said of one thing, and when it was asked.
+#[derive(Clone, Debug)]
+struct Asked<T> {
+    heard: Heard<T>,
+    at: Timestamp,
+    /// Whether an event had just moved it then: the answer may be older than the event.
+    lagging: bool,
+}
+
+impl<T> Default for Asked<T> {
+    fn default() -> Asked<T> {
+        Asked {
+            heard: Heard::Unasked,
+            at: Timestamp::MIN,
+            lagging: false,
+        }
+    }
+}
+
+impl<T> Asked<T> {
+    /// Nothing, as an event moved it.
+    fn moved() -> Asked<T> {
+        Asked {
+            lagging: true,
+            ..Asked::default()
+        }
+    }
+
+    /// Whether it was asked and is as old as [`PERIOD`] at `now`.
+    fn old(&self, now: Timestamp) -> bool {
+        !matches!(self.heard, Heard::Unasked) && age(self.at, now) >= PERIOD
+    }
+
+    /// Whether it is what GitHub said, not right after an event, and `follows` has it stand at its age at `now`.
+    fn stands(&self, now: Timestamp, follows: impl FnOnce(Duration) -> bool) -> bool {
+        !self.lagging
+            && matches!(self.heard, Heard::Said(_))
+            && follows(age(self.at, now))
+    }
+
+    /// Takes it out once it is old at `now`, unless it stands by `follows`.
+    fn renew(&mut self, now: Timestamp, follows: impl FnOnce(Duration) -> bool) {
+        if self.old(now) && !self.stands(now, follows) {
+            *self = Asked::default();
+        }
+    }
+}
+
+/// Whether the owner merges a request.
+#[derive(Clone, Debug)]
+struct Ruled {
+    /// What its approves say.
+    said: Said,
+    /// The error where a limit was used up.
+    owners: Result<bool, Arc<GitHubError>>,
+    at: Timestamp,
+}
+
 /// What was read of a request.
 #[derive(Clone, Debug, Default)]
 struct Known {
-    /// When the first of it was.
-    read: Timestamp,
-    state: Heard<MergeState>,
-    activity: Heard<Activity>,
-    open: Heard<PrState>,
-    /// Whether the owner merges it, by what its approves say; the error where a limit was used up.
-    owners: Vec<(Said, Result<bool, Arc<GitHubError>>)>,
+    state: Asked<MergeState>,
+    activity: Asked<Activity>,
+    open: Asked<PrState>,
+    /// Kept for [`PERIOD`]: who merges it hangs on the merge table and on other repositories too, of which no event names it.
+    owners: Vec<Ruled>,
+}
+
+impl Known {
+    /// Whether nothing of it is left.
+    fn is_empty(&self) -> bool {
+        matches!(
+            (&self.state.heard, &self.activity.heard, &self.open.heard),
+            (Heard::Unasked, Heard::Unasked, Heard::Unasked)
+        ) && self.owners.is_empty()
+    }
+}
+
+/// How long before `now` it was `at`.
+fn age(at: Timestamp, now: Timestamp) -> Duration {
+    now.duration_since(at).unsigned_abs()
 }
 
 /// What was read of GitHub.
@@ -170,6 +244,10 @@ pub struct WaitingSources {
     pub settings: Settings,
     /// GitHub.
     pub github: Arc<dyn GitHub + Send + Sync>,
+    /// What hears whether a repository's events come here.
+    pub carry: Arc<KeptCarry>,
+    /// The checks at each request's head.
+    pub checks: Box<Reader>,
 }
 
 /// What a look reads.
@@ -181,6 +259,10 @@ pub struct Outside<'r> {
     pub merge: &'r MergeTable,
     /// GitHub.
     pub github: &'r (dyn GitHub + Sync),
+    /// The checks at each request's head.
+    pub checks: &'r (dyn Fn(&[PullRequestRef]) -> ReadChecks + Sync),
+    /// Whether an answer about a repository that was asked for this long ago stands until an event moves it.
+    pub follows: &'r (dyn Fn(&Repo, Duration) -> bool + Sync),
 }
 
 impl Waiting {
@@ -225,6 +307,7 @@ impl Waiting {
             &Reads {
                 store,
                 github: &look,
+                carried: self.requests.told().carried(),
             },
             now.into(),
         )
@@ -242,6 +325,8 @@ impl Waiting {
                         store: &sources.store,
                         merge: &set.config.approvals.merge,
                         github: &*sources.github,
+                        checks: &*sources.checks,
+                        follows: &|repo, age| sources.carry.follows(repo, age),
                     };
                     let looked = panic::catch_unwind(AssertUnwindSafe(|| {
                         Worker::here().does(|| self.look(outside))
@@ -266,15 +351,17 @@ impl Waiting {
     pub fn look(&self, outside: Outside<'_>) -> Result<(), NeedsError> {
         let now = outside.store.now();
         self.failed.store(true, Ordering::SeqCst);
-        self.forget(now);
+        self.forget(outside, now);
         let look = Look {
             kept: self,
             source: Source::GitHub(outside),
             now,
         };
+        let told = self.requests.told();
         let reads = Reads {
             store: outside.store,
             github: &look,
+            carried: told.carried(),
         };
         Needs::of(&reads, now.into())?;
         let memory = Arc::new(self.memory().clone());
@@ -285,7 +372,7 @@ impl Waiting {
 
     /// How long after the start of a look the next one is due that nothing calls for.
     pub fn rest(&self) -> Duration {
-        let working = |known: &Known| matches!(&known.state, Heard::Said(state) if state.status == MergeStatus::Unknown);
+        let working = |known: &Known| matches!(&known.state.heard, Heard::Said(state) if state.status == MergeStatus::Unknown);
         if self.memory().requests.values().any(working) {
             SOON
         } else if self.failed.load(Ordering::SeqCst) || self.moved.lock().whole().found {
@@ -295,31 +382,72 @@ impl Waiting {
         }
     }
 
-    /// Takes out what an event moved and what is older than [`PERIOD`] at `now`.
-    fn forget(&self, now: Timestamp) {
-        let old = |read: Timestamp, long: Duration| {
-            now.duration_since(read).unsigned_abs() >= long
-        };
-        let mut moved = self.moved.lock().whole();
+    /// Takes out what an event moved, and what is older than [`PERIOD`] at `now` where not each change of it is announced.
+    fn forget(&self, outside: Outside<'_>, now: Timestamp) {
         let Moved {
             named,
             repos,
             found,
-        } = mem::take(&mut *moved);
+        } = mem::take(&mut *self.moved.lock().whole());
         let mut memory = self.memory();
-        memory
-            .requests
-            .retain(|pr, known| !named.contains(pr) && !old(known.read, PERIOD));
+        for pr in &named {
+            let moved = Known {
+                state: Asked::moved(),
+                activity: Asked::moved(),
+                open: Asked::moved(),
+                owners: Vec::new(),
+            };
+            memory.requests.insert(pr.clone(), moved);
+        }
         for (pr, known) in &mut memory.requests {
             if repos.contains(&pr.repo) {
-                known.state = Heard::Unasked;
+                known.state = Asked::moved();
             }
         }
         if let Some((_, read)) = &mut memory.searches {
             // The last ones stand until new ones came: none is taken out.
             match found {
-                true if old(*read, SEARCHES) => *read = Timestamp::MIN,
-                found => moved.found = found,
+                true if age(*read, now) >= SEARCHES => *read = Timestamp::MIN,
+                found => self.moved.lock().whole().found |= found,
+            }
+        }
+        drop(memory);
+        let settled = self.settled(outside, now);
+        self.memory().requests.retain(|pr, known| {
+            let follows = |age| (outside.follows)(&pr.repo, age);
+            known
+                .state
+                .renew(now, |age| settled.contains(pr) && follows(age));
+            known.activity.renew(now, follows);
+            known.open.renew(now, follows);
+            known.owners.retain(|ruled| age(ruled.at, now) < PERIOD);
+            // What this look asks of one that an event moved keeps that it was moved.
+            named.contains(pr) || repos.contains(&pr.repo) || !known.is_empty()
+        });
+    }
+
+    /// The requests with an old merge state at whose heads every check ended.
+    fn settled(&self, outside: Outside<'_>, now: Timestamp) -> BTreeSet<PullRequestRef> {
+        let old = |(pr, known): (&PullRequestRef, &Known)| {
+            let state = &known.state;
+            let stands = state.old(now)
+                && state.stands(now, |age| (outside.follows)(&pr.repo, age));
+            stands.then(|| pr.clone())
+        };
+        let old: Vec<PullRequestRef> =
+            self.memory().requests.iter().filter_map(old).collect();
+        if old.is_empty() {
+            return BTreeSet::new();
+        }
+        match (outside.checks)(&old) {
+            Ok(checks) => {
+                let (checks, _) = checks.apart();
+                let ended = checks.into_iter().filter(|(_, ci)| ci.ended());
+                ended.map(|(pr, _)| pr).collect()
+            }
+            Err(error) => {
+                tracing::warn!(%error, "co_watch::waiting: no checks, so the merge states are read again");
+                BTreeSet::new()
             }
         }
     }
@@ -345,7 +473,7 @@ impl Hears for Waiting {
         let mut moved = self.moved.lock().whole();
         moved.repos.insert(event.repo.clone());
         moved.named.extend(event.request());
-        let searched = |account: &&str| account.eq_ignore_ascii_case(event.repo.owner());
+        let searched = |account: &&str| event.repo.is_of(account);
         moved.found |= self.accounts.iter().any(searched)
             && !matches!(
                 event.kind,
@@ -405,13 +533,13 @@ impl Look<'_> {
         standing.and_then(Standing::told).map(held)
     }
 
-    /// What `held` finds for each of `prs`, and where this look asks, what `read` tells of the others, kept by `keep`.
+    /// What `held` finds for each of `prs`, and where this look asks, what `read` tells of the others, kept where `keeps` says.
     fn each<T: Clone>(
         &self,
         prs: &[PullRequestRef],
         held: impl Fn(&PullRequestRef, Option<&Known>) -> Heard<T>,
         read: impl FnOnce(&dyn GitHub, &[PullRequestRef]) -> Result<Answers<T>, GitHubError>,
-        keep: impl Fn(&mut Known, Heard<T>),
+        keeps: impl Fn(&mut Known) -> &mut Asked<T>,
     ) -> Result<Answers<T>, GitHubError> {
         let mut told = ByPr::default();
         let mut unread = Unread::default();
@@ -442,11 +570,14 @@ impl Look<'_> {
             let (news, lacking) =
                 Answers::past_limit(read(outside.github, &missing), &missing)?.apart();
             for pr in &missing {
-                let one = match lacking.why(pr) {
+                let heard = match lacking.why(pr) {
                     Some(error) => Heard::Unread(Arc::clone(error)),
                     None => news.get(pr).cloned().into(),
                 };
-                self.keep(pr, |known| keep(known, one));
+                self.keep(pr, |known| {
+                    let one = keeps(known);
+                    (one.heard, one.at) = (heard, self.now);
+                });
             }
             told.extend(news);
             unread.extend(lacking);
@@ -456,11 +587,7 @@ impl Look<'_> {
 
     fn keep(&self, pr: &PullRequestRef, keep: impl FnOnce(&mut Known)) {
         let mut memory = self.kept.memory();
-        let known = memory.requests.entry(pr.clone()).or_insert_with(|| Known {
-            read: self.now,
-            ..Known::default()
-        });
-        keep(known);
+        keep(memory.requests.entry(pr.clone()).or_default());
     }
 }
 
@@ -470,8 +597,7 @@ impl Tells for Look<'_> {
         let Some(outside) = self.asks() else {
             return held.map(|(searches, _)| searches).ok_or(NeedsError::Untold);
         };
-        let young =
-            |read: &Timestamp| self.now.duration_since(*read).unsigned_abs() < PERIOD;
+        let young = |read: &Timestamp| age(*read, self.now) < PERIOD;
         if let Some((searches, _)) = held.filter(|(_, read)| young(read)) {
             return Ok(searches);
         }
@@ -487,7 +613,9 @@ impl Tells for Look<'_> {
     ) -> Result<Answers<MergeState>, GitHubError> {
         let requests = self.kept.requests.told();
         let held = |pr: &PullRequestRef, known: Option<&Known>| {
-            let known = known.map(|known| known.state.clone()).unwrap_or_default();
+            let known = known
+                .map(|known| known.state.heard.clone())
+                .unwrap_or_default();
             if let Some(state) =
                 self.standing(&requests, pr, &known, |(state, _)| state.clone())
             {
@@ -506,7 +634,7 @@ impl Tells for Look<'_> {
             prs,
             held,
             |github, prs| github.merge_states(prs),
-            |known, one| known.state = one,
+            |known| &mut known.state,
         )
     }
 
@@ -514,7 +642,7 @@ impl Tells for Look<'_> {
         let requests = self.kept.requests.told();
         let held = |pr: &PullRequestRef, known: Option<&Known>| {
             let known = known
-                .map(|known| known.activity.clone())
+                .map(|known| known.activity.heard.clone())
                 .unwrap_or_default();
             let there =
                 self.standing(&requests, pr, &known, |(_, activity)| activity.clone());
@@ -524,19 +652,21 @@ impl Tells for Look<'_> {
             prs,
             held,
             |github, prs| github.activity(prs),
-            |known, one| known.activity = one,
+            |known| &mut known.activity,
         )
     }
 
     fn pr_states(&self, prs: &[PullRequestRef]) -> Result<Answers<PrState>, GitHubError> {
         let held = |_: &PullRequestRef, known: Option<&Known>| {
-            known.map(|known| known.open.clone()).unwrap_or_default()
+            known
+                .map(|known| known.open.heard.clone())
+                .unwrap_or_default()
         };
         self.each(
             prs,
             held,
             |github, prs| github.pr_states(prs),
-            |known, one| known.open = one,
+            |known| &mut known.open,
         )
     }
 
@@ -549,8 +679,8 @@ impl Tells for Look<'_> {
         let held = self.remembers(|memory| {
             let mut owners = memory.requests.get(pr)?.owners.iter();
             owners
-                .find(|(by, _)| by == said)
-                .map(|(_, owners)| owners.clone())
+                .find(|ruled| ruled.said == *said)
+                .map(|ruled| ruled.owners.clone())
         });
         let outside = match (self.asks(), held) {
             (_, Some(Ok(owners))) => return Ok(owners),
@@ -562,14 +692,26 @@ impl Tells for Look<'_> {
             table: outside.merge,
             github: outside.github,
         };
-        let owners = match judge.ruling(pr, said, &NoReviews) {
+        let requests = self.kept.requests.told();
+        let listed = requests
+            .fresh(pr, self.now)
+            .and_then(|(standing, _)| standing.whole_files());
+        let ruling = match listed {
+            Some(files) => judge.over(pr, said, files, &NoReviews),
+            None => judge.ruling(pr, said, &NoReviews),
+        };
+        let owners = match ruling {
             Ok(ruling) => Ok(ruling != Ruling::Company),
             Err(error) if error.limited() => Err(Arc::new(error)),
             Err(error) => return Err(error),
         };
         self.keep(pr, |known| {
-            known.owners.retain(|(by, _)| by != said);
-            known.owners.push((said.clone(), owners.clone()));
+            known.owners.retain(|ruled| ruled.said != *said);
+            known.owners.push(Ruled {
+                said: said.clone(),
+                owners: owners.clone(),
+                at: self.now,
+            });
         });
         owners.map_err(GitHubError::Kept)
     }

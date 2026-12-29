@@ -56,8 +56,6 @@ enum Need<'l> {
     Changes(Vec<String>),
     /// The end of a failed check.
     Mend,
-    /// The word of its author, who finished it as a draft.
-    Ready,
     /// What nobody can say here: it is held, or its reviews are not read yet.
     Unknown,
     /// A review that the reader may give, by its positions.
@@ -117,9 +115,6 @@ impl<'l> Need<'l> {
         if checks == Some(Checks::Failing) {
             return Need::Mend;
         }
-        if one.draft {
-            return Need::Ready;
-        }
         let Some(Followed { seats, .. }) = followed else {
             return Need::Unknown;
         };
@@ -159,7 +154,7 @@ impl fmt::Display for Help<'_> {
         let offer = |f: &mut fmt::Formatter<'_>, what: &str| match author {
             Some(author) if !own => write!(
                 f,
-                " Offer to {what}: `co msg send {author} --body-file -`, and push it on the yes."
+                " Offer to {what}: `co msg send {author} --ask --body-file -`, and push it on the yes."
             ),
             _ => Ok(()),
         };
@@ -179,9 +174,6 @@ impl fmt::Display for Help<'_> {
             Need::Mend => {
                 write!(f, " has a failed check: `co pr state {pr}`.")?;
                 offer(f, "mend it")?;
-            }
-            Need::Ready => {
-                f.write_str(" is a finished draft and needs its author's `gh pr ready`.")?
             }
             Need::Unknown => write!(
                 f,

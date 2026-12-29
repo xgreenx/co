@@ -26,8 +26,10 @@ use clap::Args;
 use co_core::{
     Build,
     ConfigError,
+    Positions,
     Refusal,
     Refuses,
+    Switches,
     pattern,
 };
 use jiff::SignedDuration;
@@ -83,6 +85,7 @@ mod number;
 mod pattern;
 mod rule;
 mod sleep;
+mod sought;
 mod told;
 mod transcript;
 mod trigger;
@@ -146,6 +149,14 @@ pub enum TableError {
         "{TABLE}: the rule {0} says a file, which only a call or a company message can bring"
     )]
     Unheard(String),
+    /// A rule holds an expression that cannot be built, such as one that is too large.
+    #[error("{TABLE}: the rule {rule} never fires by one of its expressions: {why}")]
+    Unbuilt {
+        /// The rule's name.
+        rule: String,
+        /// Why it is not built.
+        why: regex::Error,
+    },
 }
 
 impl Refuses for TableError {}
@@ -174,6 +185,17 @@ pub struct LongRun {
     pub(crate) say: String,
 }
 
+impl Switches for Table {
+    fn switches(&self) -> Positions {
+        let Table {
+            long_run,
+            tried: _,
+            rule: _,
+        } = self;
+        vec![("long_run".to_owned(), long_run.is_some().into())]
+    }
+}
+
 impl Table {
     /// The table of the build folder.
     pub fn of(build: &Build) -> Result<Table, TableError> {
@@ -185,6 +207,20 @@ impl Table {
             Some(rule) => Err(TableError::Unheard(rule.name.as_str().to_owned())),
             None => Ok(table),
         }
+    }
+
+    /// Builds each expression of each rule. A hook builds one only for a text that can hold it, so a table's check asks
+    /// this beside [`Table::of`].
+    pub fn builds(&self) -> Result<(), TableError> {
+        for rule in &self.rule {
+            for pattern in rule.when.iter().filter_map(Trigger::pattern) {
+                pattern.builds().map_err(|why| TableError::Unbuilt {
+                    rule: rule.name.as_str().to_owned(),
+                    why,
+                })?;
+            }
+        }
+        Ok(())
     }
 
     /// Each rule's first fire in `lines` of the transcript, in the order their facts reach the conversation. A line

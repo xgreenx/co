@@ -1,6 +1,7 @@
 //! What each version of co costs while it runs: the daemon by part and the commands by name, kept on disk for each stretch
-//! of eight minutes that a version serves. A version's first full stretch is set against those of the versions before, and
-//! whoever changed a part that costs clearly more hears of it with both numbers.
+//! of eight minutes that a version serves. A version's first full stretch is set against each of the versions before, and
+//! whoever changed a part that costs clearly more hears of it with both numbers. Once it has a few, the middle of them is set
+//! against the middle of those before: a rise that stays shows there, though it is below the dearest stretch before.
 
 mod compared;
 mod ran;
@@ -24,8 +25,11 @@ use co_core::{
     Home,
     IfThere as _,
     Refusal,
+    Sha,
+    company::PROGRAM_REPOSITORY,
 };
 use co_github::{
+    GitHub,
     Part,
     Work,
 };
@@ -48,8 +52,12 @@ pub use compared::{
 pub use ran::Ran;
 pub use table::Table;
 
-use self::ran::Times;
+use self::{
+    compared::Brought,
+    ran::Times,
+};
 use crate::{
+    broughtby::BroughtBy as _,
     checks::Worked,
     duty::{
         Duty,
@@ -77,6 +85,11 @@ const KEPT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// With how many versions before it a version is compared. What a part does only now and then falls into some stretches and
 /// not into others, so against one version alone nearly every version seems to cost more somewhere.
 const EARLIER: usize = 3;
+/// How many stretches of a version tell by their middle what it costs all the time: forty minutes of it.
+const STEADY: usize = 5;
+
+/// How far before a version's first full stretch the last times are looked for that a part ran which seldom does.
+const BACK: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 /// What something cost.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -103,6 +116,17 @@ impl Cost {
     /// All its processor time, in microseconds.
     pub fn core_us(&self) -> u64 {
         self.own_us + self.children_us
+    }
+
+    /// It without what `other`, a part of it, cost.
+    fn without(self, other: Cost) -> Cost {
+        Cost {
+            turns: self.turns.saturating_sub(other.turns),
+            own_us: self.own_us.saturating_sub(other.own_us),
+            children_us: self.children_us.saturating_sub(other.children_us),
+            read: self.read.saturating_sub(other.read),
+            programs: self.programs.saturating_sub(other.programs),
+        }
     }
 }
 
@@ -162,6 +186,11 @@ impl Stretch {
         u128::from(self.served_ms) > LONGEST.as_millis()
     }
 
+    /// Whether it is as long as those that are compared.
+    fn is_comparable(&self) -> bool {
+        self.is_full() && !self.is_long()
+    }
+
     /// How many times as much a stretch at its pace has: a stretch can last longer, since nothing is written down under the
     /// owner's hold.
     fn times(&self) -> f64 {
@@ -174,6 +203,18 @@ impl Stretch {
             Costed::Whole => self.whole,
             Costed::Part(part) => self.parts.get(part).copied().unwrap_or_default(),
             Costed::Command(_) => Cost::default(),
+        }
+    }
+
+    /// What of the whole daemon's cost belongs to none of its parts.
+    fn unnamed(&self) -> Cost {
+        let named = self.parts.values().fold(Cost::default(), |mut all, part| {
+            all += *part;
+            all
+        });
+        Cost {
+            turns: 0,
+            ..self.whole.without(named)
         }
     }
 
@@ -291,8 +332,56 @@ impl Stretches {
         }
     }
 
-    /// The first full stretch of `version` against those of the last [`EARLIER`] versions before it that have one, or of as
-    /// many as there are; none without any. One that lasted too long is passed over. No other stretch is read.
+    /// For each of `parts` the last [`EARLIER`] of `stretches`, the newest first, in which it ran, or as many as there are; none
+    /// for a part that ran in none. Only a stretch as long as those compared counts. No more are read than it takes.
+    fn ran_in<'k>(
+        &self,
+        mut parts: BTreeSet<String>,
+        stretches: impl IntoIterator<Item = &'k Kept>,
+    ) -> Result<BTreeMap<String, Vec<Stretch>>, StateError> {
+        let mut ran: BTreeMap<String, Vec<Stretch>> = BTreeMap::new();
+        for stretch in stretches {
+            if parts.is_empty() {
+                break;
+            }
+            let file = self.file(stretch)?;
+            let stretch = file.state();
+            if !stretch.is_comparable() {
+                continue;
+            }
+            parts.retain(|part| {
+                if !stretch.parts.contains_key(part) {
+                    return true;
+                }
+                let times = ran.entry(part.clone()).or_default();
+                times.push(stretch.clone());
+                times.len() < EARLIER
+            });
+        }
+        Ok(ran)
+    }
+
+    /// The first [`STEADY`] stretches of `version` that can be compared; none while it has fewer.
+    pub(crate) fn steady(
+        &self,
+        version: &str,
+    ) -> Result<Option<Vec<Stretch>>, StateError> {
+        let mut found = Vec::new();
+        for stretch in self.kept()?.iter().filter(|one| one.version == version) {
+            let file = self.file(stretch)?;
+            if file.state().is_comparable() {
+                found.push(file.state().clone());
+            }
+            if found.len() == STEADY {
+                return Ok(Some(found));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The first full stretch of `version` against each one of the last [`EARLIER`] versions before it whose first can be
+    /// compared, or of as many as there are; none without any. One that lasted too long is passed over. The stretches of
+    /// other versions are read only for a part that costs enough to be told and that one of those before lacks.
     pub fn compared(&self, version: &str) -> Result<Option<Compared>, StateError> {
         let kept = self.kept()?;
         let first = |stretches: &mut dyn Iterator<Item = &Kept>| {
@@ -305,21 +394,44 @@ impl Stretches {
             return Ok(None);
         };
         let mut looked = BTreeSet::from([version]);
-        let before = || kept.iter().filter(|stretch| stretch.began < now.began);
+        let began = now.began;
+        let before = || kept.iter().filter(|stretch| stretch.began < began);
+        let mut versions = 0;
         let mut found = Vec::new();
         for earlier in before().rev() {
-            if looked.insert(&earlier.version)
-                && let Some(before) = first(
-                    &mut before().filter(|stretch| stretch.version == earlier.version),
-                )?
-            {
-                found.push(before);
-                if found.len() == EARLIER {
-                    break;
+            if !looked.insert(&earlier.version) {
+                continue;
+            }
+            let mut own = before().filter(|stretch| stretch.version == earlier.version);
+            let Some(begun) = first(&mut own)? else {
+                continue;
+            };
+            found.push(begun);
+            for later in own {
+                let file = self.file(later)?;
+                if file.state().is_comparable() {
+                    found.push(file.state().clone());
                 }
             }
+            versions += 1;
+            if versions == EARLIER {
+                break;
+            }
         }
-        Ok((!found.is_empty()).then_some(Compared { before: found, now }))
+        if found.is_empty() {
+            return Ok(None);
+        }
+        let mut compared = Compared {
+            before: found,
+            now,
+            seldom: BTreeMap::new(),
+        };
+        let week = before().rev().take_while(|stretch| {
+            Duration::try_from(began.duration_since(stretch.began))
+                .is_ok_and(|ago| ago <= BACK)
+        });
+        compared.seldom = self.ran_in(compared.lacked(), week)?;
+        Ok(Some(compared))
     }
 }
 
@@ -369,7 +481,9 @@ pub struct Serving {
 }
 
 /// The duty: one pass a minute, which writes down what was counted since the last.
-pub struct Costs {
+pub struct Costs<G> {
+    /// Tells the requests of the program's commits.
+    github: Arc<G>,
     /// The stretches.
     stretches: Stretches,
     /// The commands' times.
@@ -389,21 +503,28 @@ pub struct Costs {
     due: bool,
 }
 
-/// What the duty keeps between passes: the versions whose first full stretch was compared and is still on disk.
+/// What the duty keeps between passes: versions of which a stretch is still on disk.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CostsTold {
+    /// Those whose first full stretch was compared.
     compared: BTreeSet<String>,
+    /// Those of which the middle stretch was.
+    #[serde(default)]
+    steady: BTreeSet<String>,
 }
 
-impl Costs {
-    /// The duty of the program `serving`, which starts at `until` and keeps its stretches under `home`.
+impl<G: GitHub> Costs<G> {
+    /// The duty of the program `serving`, which starts at `until` and keeps its stretches under `home`; `github` tells the
+    /// requests of its commits.
     pub fn of(
+        github: Arc<G>,
         home: &Home,
         serving: Serving,
         staff: Arc<KeptStaff>,
         until: Timestamp,
-    ) -> Costs {
+    ) -> Costs<G> {
         Costs {
+            github,
             stretches: Stretches::of(home),
             ran: Ran::of(home),
             serving,
@@ -441,6 +562,29 @@ impl Costs {
             version: self.serving.version.clone(),
         };
         Ok(self.stretches.file(&new)?)
+    }
+
+    /// The requests that came since the last version before the one `compared`, with their files.
+    fn brought(&self, compared: &Compared) -> Result<Vec<Brought>, Refusal> {
+        let program = self.serving.program.as_deref();
+        let arrived = compared.brought(program).map_err(Refusal::of)?;
+        if arrived.is_empty() {
+            return Ok(Vec::new());
+        }
+        let commits: Vec<Sha> = arrived.iter().map(|one| one.commit.clone()).collect();
+        let repo = PROGRAM_REPOSITORY.parse()?;
+        let by = self
+            .github
+            .brought_by(&repo, commits)
+            .map_err(Refusal::of)?;
+        let named = arrived.into_iter().filter_map(|one| {
+            let pr = by.get(&one.commit)?.clone();
+            Some(Brought {
+                pr,
+                files: one.files,
+            })
+        });
+        Ok(named.collect())
     }
 
     /// Writes down what was counted until `now`; whether that stretch is full.
@@ -483,7 +627,7 @@ impl Costs {
     }
 }
 
-impl Duty for Costs {
+impl<G: GitHub + Send + Sync + 'static> Duty for Costs<G> {
     const NAME: &'static str = "costs";
     const EVERY: Duration = EVERY;
     type Told = CostsTold;
@@ -495,25 +639,40 @@ impl Duty for Costs {
         now: Timestamp,
     ) -> Result<Vec<Tell>, CostsError> {
         self.due |= self.write(now)?;
-        if !self.due || told.compared.contains(&self.serving.version) {
+        let version = &self.serving.version;
+        if !self.due || told.steady.contains(version) {
             return Ok(Vec::new());
         }
-        let version = &self.serving.version;
-        let Some(compared) = self.stretches.compared(version)? else {
+        let is_first = !told.compared.contains(version);
+        let steady = self.stretches.steady(version)?;
+        let compared = match is_first || steady.is_some() {
+            true => self.stretches.compared(version)?,
+            false => None,
+        };
+        let Some(compared) = compared else {
             self.due = false;
             return Ok(Vec::new());
         };
-        let brought = compared
-            .brought(self.serving.program.as_deref())
-            .unwrap_or_else(|error| {
-                tracing::warn!(%error, "costs: a team lead hears of them all, since no request is known");
-                Vec::new()
-            });
-        let tells = compared.tells(&brought, &self.staff)?;
+        let mut tells = Vec::new();
+        if is_first {
+            let brought = self
+                .brought(&compared)
+                .unwrap_or_else(|error| {
+                    tracing::warn!(%error, "costs: a team lead hears of them all, since no request is known");
+                    Vec::new()
+                });
+            tells = compared.tells(&brought, &self.staff)?;
+        }
+        tells.extend(steady.as_deref().and_then(|own| compared.rise(own)));
         let kept = self.stretches.kept()?;
-        told.compared.insert(self.serving.version.clone());
-        told.compared
-            .retain(|version| kept.iter().any(|stretch| stretch.version == *version));
+        told.compared.insert(version.clone());
+        if steady.is_some() {
+            told.steady.insert(version.clone());
+        }
+        for versions in [&mut told.compared, &mut told.steady] {
+            versions
+                .retain(|version| kept.iter().any(|stretch| stretch.version == *version));
+        }
         self.due = false;
         Ok(tells)
     }

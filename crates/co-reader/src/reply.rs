@@ -2,7 +2,10 @@
 //! a text and names the lines that show it, and code checks both before the text may leave.
 
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     io::{
         self,
         Write as _,
@@ -141,12 +144,16 @@ pub enum ReplyError {
     },
 }
 
+/// What stands in place of the version of a repository that can't be read.
+const OUT: &str = "can't be read now";
+
 /// What the session is given.
 #[derive(Serialize)]
 struct Given<'q> {
     question: String,
     thread: Vec<Earlier>,
-    repositories: BTreeSet<&'q str>,
+    /// Each repository's version.
+    repositories: BTreeMap<&'q str, String>,
     pages: Vec<&'q str>,
 }
 
@@ -176,11 +183,14 @@ struct Shown {
 impl<'q> Asking<'q> {
     fn given<'s>(&'s self, shelf: &'s Shelf) -> Given<'s> {
         let newest = self.thread.len().saturating_sub(THREAD);
-        let repositories: BTreeSet<&str> = shelf
+        let out = shelf
+            .out
+            .iter()
+            .map(|(repo, _)| (repo.as_str(), OUT.to_owned()));
+        let read = shelf
             .files
             .iter()
-            .map(|files| files.source.repository.as_str())
-            .collect();
+            .map(|files| (files.repository.as_str(), files.version.to_string()));
         Given {
             question: cut(self.question),
             thread: self.thread[newest..]
@@ -190,7 +200,7 @@ impl<'q> Asking<'q> {
                     text: cut(&said.text),
                 })
                 .collect(),
-            repositories,
+            repositories: out.chain(read).collect(),
             pages: shelf.pages.iter().map(|page| page.name.as_str()).collect(),
         }
     }
@@ -275,7 +285,7 @@ impl Answerer {
         let prompt = format!("{PROMPT}\n{}", asking.rules);
         let bounds = Bounds {
             schema: SCHEMA,
-            dollars: &asking.dollars.to_string(),
+            dollars: Some(&asking.dollars.to_string()),
             looks: Some(servers),
         };
         self.paid(prompt.trim_end(), &bounds)

@@ -1,33 +1,66 @@
 //! What a change brings by the lints. A program is compiled before the change and after it, in one folder, and each test
 //! reads the two indexes.
 
-use crate::compiled::{
-    Outcome,
-    Program,
+use crate::{
+    compiled::{
+        Outcome,
+        Program,
+    },
+    scriptlints::Place,
 };
-use co_callers::Index;
+use co_callers::{
+    Asked,
+    Brought,
+    Index,
+    NoIndex,
+    Readers,
+    Shelf,
+    Unseen,
+    Uses,
+    Why,
+};
+use co_core::{
+    Globs,
+    Sha,
+    ShortSha as _,
+    System,
+};
+use co_fixtures::{
+    github::Repo as _,
+    logs::Warnings,
+};
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     sync::LazyLock,
 };
+use tracing::Level;
 
 /// A crate of another repository, by the traits and the derives of the real one.
-const SERDE: &str = "pub use serde_derive::{Deserialize, Serialize};
+pub(crate) const SERDE: &str = "pub use serde_derive::{Deserialize, Serialize};
 
 pub trait Serialize {}
 pub trait Deserialize {}
 ";
 
-const SERDE_DERIVE: &str = "use proc_macro::{TokenStream, TokenTree};
+pub(crate) const SERDE_DERIVE: &str = "use proc_macro::{TokenStream, TokenTree};
 
 fn derived(of: &str, item: TokenStream) -> TokenStream {
-    let mut words = item.into_iter().filter_map(|word| match word {
-        TokenTree::Ident(word) => Some(word.to_string()),
-        _ => None,
-    });
-    words.find(|word| word == \"struct\" || word == \"enum\");
+    let mut words = item.into_iter();
+    let is_kind = |word: &TokenTree| {
+        matches!(word, TokenTree::Ident(word) if [\"struct\", \"enum\"].contains(&word.to_string().as_str()))
+    };
+    words.find(is_kind);
     let name = words.next().unwrap();
-    let code = format!(\"#[automatically_derived] impl ::serde::{of} for {name} {{}}\");
+    // Its parameters, none of which has a bound.
+    let is = |word: &TokenTree, mark| matches!(word, TokenTree::Punct(word) if word.as_char() == mark);
+    let given: TokenStream = match words.next() {
+        Some(word) if is(&word, '<') => words.take_while(|word| !is(word, '>')).collect(),
+        _ => TokenStream::new(),
+    };
+    let code = format!(\"#[automatically_derived] impl<{given}> ::serde::{of} for {name}<{given}> {{}}\");
     code.parse().unwrap()
 }
 
@@ -39,6 +72,23 @@ pub fn serialize(item: TokenStream) -> TokenStream {
 #[proc_macro_derive(Deserialize, attributes(serde))]
 pub fn deserialize(item: TokenStream) -> TokenStream {
     derived(\"Deserialize\", item)
+}
+";
+
+/// Another one, by the places of the real one's sockets.
+const TOKIO: &str = "pub mod net {
+    pub mod tcp {
+        pub struct TcpStream;
+        impl TcpStream {
+            pub fn connect(_: &str) {}
+        }
+    }
+    pub mod unix {
+        pub struct UnixStream;
+        impl UnixStream {
+            pub fn connect(_: &str) {}
+        }
+    }
 }
 ";
 
@@ -149,6 +199,68 @@ macro_rules! handed {
 
 const BEFORE: &str = "
 #[derive(serde::Serialize, serde::Deserialize)]
+pub enum Fewer {
+    Kept,
+    Old,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub enum Caught {
+    Kept,
+    Old,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub enum Renamed {
+    Old,
+    Long { had: u8 },
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Loses {
+    pub had: u8,
+    pub must: u8,
+    pub may: Option<u8>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Moves {
+    pub old: Option<u8>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Reads {
+    pub old: u8,
+    pub turned: u8,
+    pub stays: u8,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Follows {
+    pub old: Option<u8>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Needs {
+    pub may: Option<u8>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Cased {
+    pub had: u8,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Parted {
+    pub must: u8,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(from = \"u8\", into = \"u8\")]
+pub struct Another {
+    pub had: u8,
+}
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Stored {
     pub had: u8,
 }
@@ -160,6 +272,13 @@ pub struct Strict {
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Shut {
+    pub had: u8,
+    pub gone: Option<u8>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Kinds {
     Had,
 }
@@ -168,9 +287,108 @@ pub enum Kinds {
 pub struct Written {
     pub had: u8,
 }
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Spelled {
+    pub user_id: u8,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub enum Tagged {
+    One { had: u8 },
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+pub enum Loose {
+    Kept(u8),
+    Gone(bool),
+    Old(String),
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub enum Fielded {
+    One { two_words: Option<u8> },
+    #[serde(rename_all = \"UPPERCASE\")]
+    Two { two_words: Option<u8> },
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Beside {
+    #[serde(flatten)]
+    pub part: Cased,
+}
 ";
 
 const AFTER: &str = "
+#[derive(serde::Serialize, serde::Deserialize)]
+pub enum Fewer {
+    Kept,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub enum Caught {
+    Kept,
+    #[serde(other)]
+    Any,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub enum Renamed {
+    #[serde(rename = \"Old\")]
+    New,
+    #[serde(alias = \"Long\")]
+    Short { had: u8, may: Option<u8> },
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Loses {
+    pub had: u8,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Moves {
+    pub new: Option<u8>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Reads {
+    #[serde(rename(serialize = \"new\", deserialize = \"old\"))]
+    pub new: u8,
+    #[serde(rename(deserialize = \"turned\", serialize = \"back\"))]
+    pub back: u8,
+    #[serde(rename = \"stays\")]
+    pub kept: u8,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Follows {
+    #[serde(alias = \"old\")]
+    pub new: Option<u8>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Needs {
+    pub may: u8,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = \"UPPERCASE\")]
+pub struct Cased {
+    pub had: u8,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Parted {
+    #[serde(flatten)]
+    pub part: Cased,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(from = \"u8\", into = \"u8\")]
+pub struct Another {
+    pub other: u8,
+}
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Stored {
     pub had: u8,
@@ -188,6 +406,12 @@ pub struct Strict {
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Shut {
+    pub had: u8,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Kinds {
     Had,
     New { with: u8 },
@@ -196,6 +420,41 @@ pub enum Kinds {
 #[derive(serde::Serialize)]
 pub struct Written {
     pub had: u8,
+    pub must: u8,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Spelled {
+    #[serde(rename = \"userId\")]
+    pub user_id: u8,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(tag = \"kind\")]
+pub enum Tagged {
+    One { had: u8 },
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+pub enum Loose {
+    Kept(u8),
+    #[serde(alias = \"Old\")]
+    New(String),
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all_fields = \"camelCase\")]
+pub enum Fielded {
+    One { two_words: Option<u8> },
+    #[serde(rename_all = \"UPPERCASE\")]
+    Two { two_words: Option<u8> },
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Beside {
+    #[serde(flatten)]
+    pub piece: Cased,
     pub must: u8,
 }
 
@@ -209,6 +468,7 @@ pub fn makes(_oven: Oven) -> Bun {
 }
 
 pub fn plain(text: &str, all: Vec<Oven>) -> usize {
+    let _ = std::process::Command::new(text).spawn();
     text.len() + all.len()
 }
 
@@ -230,6 +490,186 @@ pub fn asks(oven: &dyn Heats, buns: &[Bun]) {
 
 pub fn asks_by_a_closure(buns: &[Bun]) -> usize {
     buns.iter().map(|bun| Oven.heat(bun)).filter(|hot| *hot).count()
+}
+
+pub fn asks_or_fails(buns: &[Bun]) -> std::io::Result<()> {
+    for _bun in buns {
+        if buns.len() > 9 {
+            return Ok(());
+        }
+        std::process::Command::new(\"gas\").status()?;
+    }
+    Ok(())
+}
+
+pub fn asks_and_keeps(buns: &[Bun]) -> bool {
+    let mut last = false;
+    for bun in buns {
+        last = Oven.heat(bun);
+        for at in 0..2 {
+            if cool(at) {
+                break;
+            }
+        }
+    }
+    last
+}
+
+pub fn asks_with_its_own_part(buns: &[Bun]) {
+    for bun in buns {
+        let mut part = cool(1);
+        part = part && cool(3);
+        Pan::warmer(bun, part);
+    }
+}
+
+pub fn asks_twice_on_a_line(buns: &[Bun]) {
+    for bun in buns {
+        Pan::heats_twice(bun);
+    }
+}
+
+pub async fn asks_and_waits(buns: &[Bun]) {
+    for bun in buns {
+        Pan::boil(bun).await;
+    }
+}
+
+pub fn asks_ahead(buns: &[Bun]) -> Vec<(impl Future, impl Future, impl Future)> {
+    buns.iter().map(|bun| (Pan::boil(bun), Pan::simmer(bun), Pan::stew(bun))).collect()
+}
+
+pub fn asks_or_says_why(buns: &[Bun]) -> Result<(), u8> {
+    for bun in buns {
+        if !Oven.heat(bun) {
+            return Err(1);
+        }
+    }
+    Ok(())
+}
+
+pub fn asks_by_a_socket(names: &[String]) {
+    for name in names {
+        tokio::net::unix::UnixStream::connect(name);
+    }
+    for name in names {
+        tokio::net::tcp::TcpStream::connect(name);
+    }
+}
+
+pub fn asks_until(buns: &[Bun]) {
+    for bun in buns {
+        if Oven.heat(bun) {
+            break;
+        }
+    }
+}
+
+pub fn asks_for_one(buns: &[Bun]) -> bool {
+    for bun in buns {
+        if Oven.heat(bun) {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn asks_in_its_answer(buns: &[Bun]) -> bool {
+    for bun in buns {
+        if cool(1) {
+            continue;
+        }
+        return match cool(2) {
+            true => false,
+            false => Oven.heat(bun),
+        };
+    }
+    false
+}
+
+pub fn asks_after_the_last(buns: &[Bun]) -> bool {
+    let mut last = false;
+    for bun in buns {
+        last = Pan::warmer(bun, last);
+    }
+    last
+}
+
+pub fn asks_for_a_reason(buns: &[Bun]) {
+    // The oven takes one at a time.
+    for bun in buns {
+        // The oven takes one at a time.
+        Oven.heat(bun);
+    }
+}
+
+pub fn asks_what_may_be_kept(buns: &[Bun]) {
+    for bun in buns {
+        Pan::kept_by_an_end(bun);
+        Pan::kept_by_a_branch(bun);
+        Pan::kept_by_a_closure(bun);
+        Pan::kept_by_a_loop(bun, 0);
+    }
+}
+
+struct Pan;
+
+impl Pan {
+    async fn boil(bun: &Bun) -> bool {
+        Oven.heat(bun)
+    }
+
+    fn simmer(bun: &Bun) -> impl Future<Output = bool> {
+        Pan::boil(bun)
+    }
+
+    fn stew(bun: &Bun) -> std::pin::Pin<Box<dyn Future<Output = bool> + '_>> {
+        Box::pin(Pan::boil(bun))
+    }
+
+    fn warmer(bun: &Bun, last: bool) -> bool {
+        Oven.heat(bun) || last
+    }
+
+    fn heats_twice(bun: &Bun) -> [bool; 2] {
+        [cool(1) && Oven.heat(bun), Oven.heat(bun)]
+    }
+
+    fn kept_by_an_end(bun: &Bun) -> bool {
+        if cool(1) {
+            return true;
+        }
+        Oven.heat(bun)
+    }
+
+    fn kept_by_a_branch(bun: &Bun) -> bool {
+        match cool(1) {
+            true => true,
+            false => cool(2) || Oven.heat(bun),
+        }
+    }
+
+    fn kept_by_a_closure(bun: &Bun) -> bool {
+        Some(true).unwrap_or_else(|| Oven.heat(bun))
+    }
+
+    fn kept_by_a_loop(bun: &Bun, times: u8) {
+        for _ in 0..times {
+            Oven.heat(bun);
+        }
+    }
+}
+
+pub fn asks_before_its_closure(buns: &[Bun]) {
+    static LOW: u8 = 1;
+    let is_raw = |_: &Bun| cool(1);
+    Oven.heat(&Bun);
+    for bun in buns {
+        is_raw(bun);
+    }
+    for _bun in buns {
+        cool(LOW);
+    }
 }
 
 pub fn asks_nobody(buns: &[Bun], bun: &Bun) {
@@ -276,6 +716,52 @@ const BLOCK: &str = "    let mut sum = first + 1;
     sum -= second * 10;
 ";
 
+/// A trait whose methods have long signatures.
+const LONG_HEADS: &str = "
+pub trait Bakes {
+    fn mixes(
+        first: i64,
+        second: i64,
+        third: i64,
+        fourth: i64,
+    ) -> i64;
+    fn rests(
+        first: i64,
+        second: i64,
+        third: i64,
+        fourth: i64,
+    ) -> i64;
+    fn kneads(first: i64, second: i64, third: i64) -> i64;
+}
+";
+
+/// A type of that trait, which does its own in one method.
+const BAKES: &str = "
+pub struct NAME;
+
+impl Bakes for NAME {
+    fn mixes(
+        first: i64,
+        second: i64,
+        third: i64,
+        fourth: i64,
+    ) -> i64 {
+        first + second + third + fourth
+    }
+    fn rests(
+        first: i64,
+        second: i64,
+        third: i64,
+        fourth: i64,
+    ) -> i64 {
+        first * second * third * fourth
+    }
+    fn kneads(first: i64, second: i64, third: i64) -> i64 {
+        KNEADS
+    }
+}
+";
+
 /// A library that the program uses through another.
 const COAL: &str = "pub fn burns() {}\n";
 
@@ -295,7 +781,7 @@ pub fn warm() {
 fn hold() {}
 ";
 
-const MANIFEST: &str =
+pub(crate) const MANIFEST: &str =
     "[package]\nname = \"NAME\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
 
 /// The indexes before the change and after it.
@@ -306,11 +792,14 @@ fn compiled() -> Outcome<[Index; 2]> {
     let count = |name: &str| {
         format!("pub fn {name}(first: i64, second: i64) -> i64 {{\n{BLOCK}    sum\n}}\n")
     };
-    let of = |text: &str| format!("pub mod count;\npub mod more;\n{STOOD}{text}");
+    let third = count("third");
+    let of = |text: &str| format!("pub mod count;\npub mod also;\n{third}{STOOD}{text}");
+    let bakes =
+        |name: &str, kneads: &str| BAKES.replace("NAME", name).replace("KNEADS", kneads);
     let program = Program::of(&[
         (
             "Cargo.toml",
-            "[package]\nname = \"top\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[workspace]\nmembers = [\"oven\", \"shop\", \"tray\", \"rack\", \"coal\"]\nexclude = [\"serde\", \"serde_derive\"]\nresolver = \"3\"\n",
+            "[package]\nname = \"top\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[workspace]\nmembers = [\"oven\", \"shop\", \"tray\", \"rack\", \"coal\"]\nexclude = [\"serde\", \"serde_derive\", \"tokio\"]\nresolver = \"3\"\n",
         ),
         (
             "serde/Cargo.toml",
@@ -320,6 +809,8 @@ fn compiled() -> Outcome<[Index; 2]> {
             ),
         ),
         ("serde/src/lib.rs", SERDE),
+        ("tokio/Cargo.toml", &package("tokio", "")),
+        ("tokio/src/lib.rs", TOKIO),
         (
             "serde_derive/Cargo.toml",
             &package("serde_derive", "[lib]\nproc-macro = true\n"),
@@ -337,7 +828,7 @@ fn compiled() -> Outcome<[Index; 2]> {
             "shop/Cargo.toml",
             &package(
                 "shop",
-                "[dependencies]\noven = { path = \"../oven\" }\nserde = { path = \"../serde\" }\n",
+                "[dependencies]\noven = { path = \"../oven\" }\nserde = { path = \"../serde\" }\ntokio = { path = \"../tokio\" }\n",
             ),
         ),
         ("coal/Cargo.toml", &package("coal", "")),
@@ -357,8 +848,14 @@ fn compiled() -> Outcome<[Index; 2]> {
             "rack/src/lib.rs",
             "pub fn holds() {\n    tray::warm();\n}\n",
         ),
-        ("shop/src/count.rs", &count("one")),
-        ("shop/src/more.rs", ""),
+        (
+            "shop/src/count.rs",
+            &(count("one")
+                + LONG_HEADS
+                + &bakes("Rye", "first")
+                + &bakes("Crumb", "third")),
+        ),
+        ("shop/src/also.rs", ""),
         (
             "shop/src/main.rs",
             "fn main() {\n    shop::stood(&oven::Oven);\n}\n",
@@ -367,7 +864,13 @@ fn compiled() -> Outcome<[Index; 2]> {
     ])?;
     let before = program.indexed()?;
     program.write("shop/src/lib.rs", &of(AFTER))?;
-    program.write("shop/src/more.rs", &count("other"))?;
+    program.write(
+        "shop/src/also.rs",
+        &(count("other")
+            + "use crate::count::Bakes;\n"
+            + &bakes("Oat", "second")
+            + &bakes("Crumb", "third")),
+    )?;
     program.write("oven/src/lib.rs", &[OVEN, COOLS].concat())?;
     program.write("tray/src/lib.rs", &format!("{TRAY}pub fn cool() {{}}\n"))?;
     program.write("coal/src/lib.rs", &format!("{COAL}pub fn ash() {{}}\n"))?;
@@ -378,7 +881,7 @@ fn compiled() -> Outcome<[Index; 2]> {
 /// What `lint` finds in the change, a sentence each.
 fn brings(lint: &str) -> Vec<String> {
     let [before, after] = &*TWO;
-    let touched = BTreeSet::from(["shop/src/lib.rs", "shop/src/more.rs"]);
+    let touched = BTreeSet::from(["shop/src/lib.rs", "shop/src/also.rs"]);
     let finds = after
         .brings(before, &touched)
         .expect("our clippy made both");
@@ -398,22 +901,47 @@ fn a_new_function_that_belongs_on_a_type_is_named() {
     );
 }
 
-/// Breaks: ask about a field that may be missing, about any where the version before takes what it does not know, about a
-/// type that is written alone, or twice about a new kind and its field.
+/// Breaks: ask about a new kind, about a field that may be missing or is not missed, about what only the version before can't
+/// read, about a type that is written alone or as another type, about a field that is stored under its old name, about what
+/// may stand in a flat field or the name of that field, or about a kind that is told by its form alone. Or miss a name that
+/// is read no more, or a new field beside a flat one that stays.
 #[test]
 fn a_change_of_a_stored_form_is_named_by_its_type() {
+    let brought = brings("stored-form");
+    let breaks: Vec<&str> = brought
+        .iter()
+        .filter_map(|says| says.split(": ").next())
+        .collect();
     assert_eq!(
-        brings("stored-form"),
+        breaks,
         [
-            "`Stored` got the required field `must`",
-            "`Strict` got the field `may`, which the version before refuses",
-            "`Kinds` got the kind `New`",
+            "`Fewer` reads the kind `Old` no more",
+            "`Moves` reads what stood as `old` no more",
+            "`Needs` needs `may`, which a stored one may lack",
+            "`Cased` needs `HAD`, which a stored one may lack, and reads what stood as `had` no more",
+            "`Stored` needs `must`, which a stored one may lack",
+            "`Shut` refuses `gone`, which a stored one may have",
+            "`Spelled` needs `userId`, which a stored one may lack, and reads what stood as `user_id` no more",
+            "`Tagged` tells its kinds apart in another way",
+            "`Fielded` reads what stood as `One.two_words` no more",
         ]
+    );
+    let unprovable = brings("stored-unprovable");
+    assert_eq!(unprovable.len(), 1, "{unprovable:?}");
+    let beside = "`Beside` needs `must`, which a stored one may lack: ";
+    assert!(unprovable[0].starts_with(beside), "{unprovable:?}");
+    assert_eq!(
+        brought[2],
+        "`Needs` needs `may`, which a stored one may lack: give `may` `#[serde(default)]`, or lay a `Needs` of the version \
+         before in `tests/stored/shop.Needs.json`, and let a test read it by the program's own reader and say what comes out"
     );
 }
 
-/// Breaks: leave out what asks in another crate or by its trait, or a closure that runs for each item; or take a range, a
-/// list in the code, an `Option` or a loop that passes its items over for one.
+/// Breaks: leave out what asks in another crate or by its trait, a closure that runs for each item, or a loop that an error
+/// alone ends, that ends before it asks, that only keeps the answer, that gives the ask a variable of its own, whose inner loop
+/// ends below the ask, whose function asks both behind a condition and without one, or that has a comment above it. Or take a range, a list in the code, an `Option` or a
+/// loop that passes its items over for one; ask where nothing waits for the answer, whatever future it is, where the socket is one of this machine, where it ends the loop or goes into the
+/// next ask, where the answer may be there already or a loop inside asks, or where a closure or a `static` is used whose function asks.
 #[test]
 fn a_loop_that_asks_for_each_item_is_named_with_the_way_to_what_asks() {
     assert_eq!(
@@ -421,6 +949,26 @@ fn a_loop_that_asks_for_each_item_is_named_with_the_way_to_what_asks() {
         [
             "a loop in `asks` calls `heat` once for each item, which asks through `Command::status`",
             "a loop in `asks_by_a_closure` calls `heat` once for each item, which asks through `Command::status`",
+            "a loop in `asks_or_fails` calls `status` once for each item",
+            "a loop in `asks_and_keeps` calls `heat` once for each item, which asks through `Command::status`",
+            "a loop in `asks_with_its_own_part` calls `warmer` once for each item, which asks through `heat` > `Command::status`",
+            "a loop in `asks_twice_on_a_line` calls `heats_twice` once for each item, which asks through `heat` > `Command::status`",
+            "a loop in `asks_and_waits` calls `boil` once for each item, which asks through `heat` > `Command::status`",
+            "a loop in `asks_or_says_why` calls `heat` once for each item, which asks through `Command::status`",
+            "a loop in `asks_by_a_socket` calls `connect` once for each item",
+            "a loop in `asks_for_a_reason` calls `heat` once for each item, which asks through `Command::status`",
+        ]
+    );
+}
+
+/// Break: name what starts one through another function.
+#[test]
+fn a_function_that_starts_a_program_itself_is_named() {
+    assert_eq!(
+        brings("program-start"),
+        [
+            "`plain` starts a program by `Command::spawn`",
+            "`asks_or_fails` starts a program by `Command::status`",
         ]
     );
 }
@@ -435,12 +983,14 @@ fn a_block_that_stands_too_deep_is_named_once() {
     assert_eq!(brings("nested-too-deep"), [""; 0]);
 }
 
-/// Breaks: name the block that stood too, or one of fewer lines.
+/// The block stands in a file that the change leaves alone and in one that it touches elsewhere. Breaks: name one of the two
+/// alone; name the block that stood too, or one of fewer lines; or count the
+/// signatures that a trait gives, of single methods or of a whole `impl`.
 #[test]
-fn a_block_that_the_change_copies_is_named_with_the_other_one() {
+fn a_block_that_the_change_copies_is_named_with_each_other_one() {
     assert_eq!(
         brings("copied-block"),
-        ["11 lines stand at shop/src/count.rs:2 too"]
+        ["11 lines stand at shop/src/count.rs:2 and shop/src/lib.rs:4 too"]
     );
 }
 
@@ -476,6 +1026,107 @@ fn what_nothing_outside_tests_calls_is_named() {
     );
 }
 
+/// Breaks: name a build script as a file that no compiler read, below the repository's folder or beside another language
+/// too; read it and leave out what the lints find there, a block that it has from a crate or a type that it stores; or tell what stands in the
+/// build script of a package that is no member.
+#[test]
+fn a_build_script_is_read() -> Outcome {
+    const SCRIPT: &str = "struct Cup(u8);\n\nfn main() {\n    Cup(1);\n}\n";
+    const EMPTIES: &str = "\nfn empties(cup: &Cup) -> bool {\n    cup.0 == 0\n}\n";
+    let sums: String = (1..13)
+        .map(|n| format!("    let b{n} = a * {n} + {n};\n    drop(b{n});\n"))
+        .collect();
+    let package = |name: &str, more: &str| MANIFEST.replace("NAME", name) + more;
+    let fired = |fields: &str| {
+        format!(
+            "\n#[derive(serde::Serialize, serde::Deserialize)]\nstruct Fired {{ {fields} }}\n"
+        )
+    };
+    let program = Program::below(
+        "kiln",
+        &[
+            (
+                "kiln/Cargo.toml",
+                &package(
+                    "kiln",
+                    "[dependencies]\ncopied = { path = \"copied\" }\n\n\
+                 [build-dependencies]\nserde = { path = \"serde\" }\n\n\
+                 [workspace]\nexclude = [\"copied\", \"serde\", \"serde_derive\"]\n",
+                ),
+            ),
+            (
+                "kiln/src/lib.rs",
+                &format!("pub fn first(a: u32) {{\n{sums}}}\n"),
+            ),
+            ("kiln/build.rs", &format!("{SCRIPT}{}", fired("heat: u32"))),
+            (
+                "kiln/serde/Cargo.toml",
+                &package(
+                    "serde",
+                    "[dependencies]\nserde_derive = { path = \"../serde_derive\" }\n",
+                ),
+            ),
+            ("kiln/serde/src/lib.rs", SERDE),
+            (
+                "kiln/serde_derive/Cargo.toml",
+                &package("serde_derive", "[lib]\nproc-macro = true\n"),
+            ),
+            ("kiln/serde_derive/src/lib.rs", SERDE_DERIVE),
+            ("kiln/copied/Cargo.toml", &package("copied", "")),
+            ("kiln/copied/src/lib.rs", ""),
+            ("kiln/copied/build.rs", SCRIPT),
+            ("package.json", "{}"),
+            ("page.ts", "1\n"),
+        ],
+    )?;
+    let place = Place::that_writes(
+        "{\"symbols\":[],\"files\":[],\"finds\":[],\"unread\":[],\"broken\":[]}",
+    )?;
+    let base = program.indexed_with(place.path())?;
+    let copied = SCRIPT.replace("Cup(1);", "empties(&Cup(1));") + EMPTIES;
+    program.write("kiln/copied/build.rs", &copied)?;
+    let a_block = format!("{copied}\nconst _: fn(u32) = |a| {{\n{sums}}};\n");
+    let refired = fired("heat: u32, at: u32");
+    program.write("kiln/build.rs", &format!("{a_block}{refired}"))?;
+    let head = program.indexed_with(place.path())?;
+
+    let state = tempfile::tempdir()?;
+    let shelf = Shelf::of(state.path(), &"a/kiln".parse()?);
+    shelf.keep(&base, None)?;
+    shelf.keep(&head, None)?;
+    let asked = Asked {
+        clone: program.path(),
+        base: base.commit().clone(),
+        head: head.commit().clone(),
+    };
+    let brings = |touched: &[&str]| -> Outcome<_> {
+        let touched = touched.iter().copied().collect();
+        let brought = shelf.brings(&asked, &touched, &System::default())?;
+        let Brought::Looked { finds, unread, .. } = brought else {
+            return Err(format!("{brought:?}").into());
+        };
+        let finds: Vec<_> = finds
+            .into_iter()
+            .map(|find| (find.file, find.lint, find.line))
+            .collect();
+        Ok((finds, unread))
+    };
+    let (finds, unread) = brings(&["kiln/build.rs"])?;
+    assert_eq!(unread, BTreeMap::new());
+    let of = |lint: &str, line| ("kiln/build.rs".to_owned(), lint.to_owned(), line);
+    assert_eq!(
+        finds,
+        [
+            of("free-function", 7),
+            of("copied-block", 12),
+            of("stored-form", 39)
+        ]
+    );
+    let (finds, _) = brings(&["kiln/copied/build.rs"])?;
+    assert_eq!(finds, [], "it is no member");
+    Ok(())
+}
+
 /// Break: tell what stands in a file that the change leaves alone.
 #[test]
 fn a_file_that_the_change_leaves_alone_brings_nothing() {
@@ -507,7 +1158,384 @@ fn what_a_lint_says_is_cut() -> Outcome {
     let [find] = finds.as_slice() else {
         return Err(format!("one find: {finds:?}").into());
     };
-    assert_eq!(find.says, format!("[2K{}", "a".repeat(997)));
+    assert_eq!(find.says, format!("[2K {}", "a".repeat(996)));
     assert_eq!(find.key.len(), 1000);
+    Ok(())
+}
+
+/// What the lints say of a change that they looked at.
+struct Seen {
+    /// Each find by its lint and its key.
+    finds: Vec<(String, String)>,
+    unread: BTreeMap<String, Unseen>,
+    before: BTreeMap<String, String>,
+    fault: Option<String>,
+}
+
+impl Seen {
+    fn of(brought: Brought) -> Outcome<Seen> {
+        match brought {
+            Brought::Looked {
+                finds,
+                unread,
+                before,
+                fault,
+            } => Ok(Seen {
+                finds: finds
+                    .into_iter()
+                    .map(|find| (find.lint, find.key))
+                    .collect(),
+                unread,
+                before,
+                fault,
+            }),
+            other => Err(format!("{other:?}").into()),
+        }
+    }
+}
+
+/// A function `name` with a block that stands too deep.
+fn deep(name: &str) -> String {
+    let (opens, ends) = ("if a { ".repeat(6), "} ".repeat(6));
+    format!("pub fn {name}(a: bool) {{ {opens}drop(a); {ends}}}\n")
+}
+
+/// Breaks: find nothing where the code does not compile; take what stood there for new, also in a file for another system or
+/// in one that the change leaves alone, whichever of the two commits does not compile; or say that the lints which need
+/// types saw it.
+#[test]
+fn what_needs_no_types_is_found_where_the_code_does_not_compile() -> Outcome {
+    let copied =
+        format!("pub fn apart(first: i64, second: i64) -> i64 {{\n{BLOCK}    sum\n}}\n");
+    let whole = format!(
+        "#[cfg(windows)]\nmod apart;\nmod left;\n{}{copied}",
+        deep("old")
+    );
+    let program = Program::of(&[
+        (
+            "Cargo.toml",
+            "[package]\nname = \"kiln\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        ),
+        ("src/lib.rs", &whole),
+        ("src/apart.rs", &format!("{}{copied}", deep("there"))),
+        ("src/left.rs", "pub fn idle() {}\n"),
+        ("src/bin/fires.rs", "fn main() {}\n"),
+    ])?;
+    let compiles = program.indexed()?;
+    let broken = format!("{whole}{}pub fn lost(a: Gone) {{}}\n", deep("new"));
+    program.write("src/lib.rs", &broken)?;
+    let breaks = program.indexed()?;
+
+    let state = tempfile::tempdir()?;
+    let shelf = Shelf::of(state.path(), &"a/kiln".parse()?);
+    let brought = |base: &Index, head: &Index| -> Outcome<_> {
+        shelf.keep(base, None)?;
+        shelf.keep(head, Some(base.commit()))?;
+        let asked = Asked {
+            clone: program.path(),
+            base: base.commit().clone(),
+            head: head.commit().clone(),
+        };
+        let touched = BTreeSet::from(["src/lib.rs", "src/apart.rs"]);
+        let brought = shelf.brings(&asked, &touched, &System::default())?;
+        let seen = Seen::of(brought)?;
+        Ok((seen.finds, seen.unread, seen.before, seen.fault))
+    };
+    let both = ["src/apart.rs", "src/lib.rs"]
+        .map(|file| (file.to_owned(), Unseen::ByTypes))
+        .into();
+    let (finds, unread, before, fault) = brought(&compiles, &breaks)?;
+    let deep = ["nested-deep", "nested-too-deep"];
+    assert_eq!(finds, deep.map(|lint| (lint.to_owned(), "new".to_owned())));
+    assert_eq!(unread, both);
+    assert_eq!(before, BTreeMap::new());
+    assert!(fault.is_some_and(|why| why.contains("`Gone`")));
+    let (finds, unread, before, fault) = brought(&breaks, &compiles)?;
+    assert_eq!(finds, []);
+    assert_eq!(unread, both);
+    assert!(before.keys().eq(both.keys()), "{before:?}");
+    let commit = breaks.commit().short_sha();
+    for why in before.values() {
+        assert!(why.contains(commit) && why.contains("`Gone`"), "{why}");
+    }
+    assert_eq!(fault, None);
+    Ok(())
+}
+
+/// Breaks: find nothing in the first code of a repository; take a file for new that stood there unread; blame nobody for what
+/// of it can't be read; or say that the names it takes away are not known.
+#[test]
+fn the_first_code_of_a_repository_is_all_new() -> Outcome {
+    let settings =
+        "[package]\nname = \"kiln\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
+    let program = Program::of(&[("Cargo.toml", settings), ("src/lib.rs", "")])?;
+    let clone = program.path();
+    for file in ["Cargo.toml", "Cargo.lock"] {
+        std::fs::remove_file(clone.join(file))?;
+    }
+    std::fs::remove_dir_all(clone.join("src"))?;
+    program.write("README.md", "")?;
+    program.write("stray.rs", &deep("stood"))?;
+    let base: Sha = clone.commit_all("no code").parse()?;
+    let nothing = Readers::nothing_at(clone, &base, &System::default());
+    assert_eq!(nothing, Some(Why::NoCode));
+
+    program.write("Cargo.toml", settings)?;
+    let text = format!("#[path = \"../stray.rs\"]\nmod stray;\n{}", deep("new"));
+    program.write("src/lib.rs", &text)?;
+    program.write("stray.rs", &format!("{}\n", deep("stood")))?;
+    program.lock()?;
+    let head = program.indexed()?;
+    program.write("src/lib.rs", &format!("{text}pub fn lost(a: Gone) {{}}\n"))?;
+    let breaks = program.indexed()?;
+
+    let state = tempfile::tempdir()?;
+    let shelf = Shelf::of(state.path(), &"a/kiln".parse()?);
+    shelf.keep_none(&base, None, NoIndex::Never(Why::NoCode))?;
+    let brought = |head: &Index| -> Outcome<_> {
+        shelf.keep(head, Some(&base))?;
+        let asked = Asked {
+            clone,
+            base: base.clone(),
+            head: head.commit().clone(),
+        };
+        let touched = BTreeSet::from(["src/lib.rs", "stray.rs"]);
+        let brought = shelf.brings(&asked, &touched, &System::default())?;
+        let mut seen = Seen::of(brought)?;
+        assert_eq!(seen.before, BTreeMap::new());
+        assert_eq!(seen.unread.get("stray.rs"), Some(&Unseen::ByAll));
+        seen.finds.retain(|(lint, _)| lint.starts_with("nested"));
+        let is_unread = seen.unread.contains_key("src/lib.rs");
+        Ok((seen.finds, is_unread, seen.fault))
+    };
+    let new = ["nested-deep", "nested-too-deep"]
+        .map(|lint| (lint.to_owned(), "new".to_owned()));
+    assert_eq!(brought(&head)?, (new.to_vec(), false, None));
+    let (finds, is_unread, fault) = brought(&breaks)?;
+    assert_eq!((finds, is_unread), (new.to_vec(), true));
+    assert!(fault.is_some_and(|why| why.contains("`Gone`")));
+
+    let uses = Uses {
+        clone,
+        base: &base,
+        head: head.commit(),
+        beside: &[],
+        past: &Globs::new(Vec::new())?,
+        why_none: None,
+    };
+    let found = shelf.uses(&uses, &System::default())?;
+    assert_eq!(found.not_known, None);
+    assert_eq!(found.read, ["src/lib.rs"]);
+    Ok(())
+}
+
+/// Breaks: read every file by one edition, or miss the one that a package takes from its workspace: a name of an old edition
+/// is a word of a later one.
+#[test]
+fn each_file_is_parsed_by_the_edition_of_its_package() -> Outcome {
+    let member = |name: &str, edition: &str| {
+        format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n{edition}\n")
+    };
+    let program = Program::of(&[
+        (
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"old\", \"own\", \"shared\"]\nresolver = \"2\"\n\n[workspace.package]\nedition = \"2021\"\n",
+        ),
+        ("old/Cargo.toml", &member("old", "")),
+        ("old/src/lib.rs", "pub fn lost(a: Gone) {}\n"),
+        ("own/Cargo.toml", &member("own", "edition = \"2024\"")),
+        ("own/src/lib.rs", ""),
+        (
+            "shared/Cargo.toml",
+            &member("shared", "edition.workspace = true"),
+        ),
+        ("shared/src/lib.rs", ""),
+    ])?;
+    let before = program.indexed()?;
+    let files = [
+        ("old/src/a.rs", "async"),
+        ("own/src/a.rs", "gen"),
+        ("shared/src/a.rs", "gen"),
+        ("shared/src/b.rs", "async"),
+    ];
+    for (file, name) in files {
+        program.write(file, &deep(name))?;
+    }
+    let touched = files.iter().map(|(file, _)| *file).collect();
+    let finds = program.indexed()?.brings(&before, &touched);
+    let found = finds.expect("our clippy made both").into_iter();
+    let found: BTreeSet<_> = found.map(|find| find.file).collect();
+    let own = ["old/src/a.rs", "shared/src/a.rs"].map(str::to_owned);
+    assert_eq!(found, own.into());
+    Ok(())
+}
+
+/// Break: give no index of what compiles, where the manifests are more than is read for the rest.
+#[test]
+fn manifests_that_take_too_much_leave_what_compiles() -> Outcome {
+    let program = Program::of(&[
+        (
+            "Cargo.toml",
+            "[package]\nname = \"kiln\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        ),
+        ("src/lib.rs", "pub fn fires() {}\n"),
+        ("src/apart.rs", "pub fn apart() {}\n"),
+    ])?;
+    let long = "#".repeat(8 << 20);
+    for one in 0..9 {
+        program.write(&format!("held/{one}/Cargo.toml"), &long)?;
+    }
+    let index = String::from_utf8(program.indexed()?.written()?)?;
+    assert!(index.contains("fires"), "{index}");
+    assert!(
+        index.contains("its manifests take more than 64 MB"),
+        "{index}"
+    );
+    Ok(())
+}
+
+/// The function `name`, of twelve lines.
+fn long(name: &str) -> String {
+    let lines = (0..10)
+        .map(|n| format!("    let part{n} = price(rows[{n}], {n}) * share({n});\n"));
+    format!("fn {name}() {{\n{}}}\n", lines.collect::<String>())
+}
+
+/// Breaks: give each of many equal blocks a list of the others; or leave out how many more there are.
+#[test]
+fn equal_blocks_share_one_list_of_their_places() -> Outcome {
+    const TIMES: usize = 300;
+    let manifest = "[package]\nname = \"top\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[workspace]\n";
+    let program = Program::of(&[
+        ("Cargo.toml", manifest),
+        ("src/lib.rs", ""),
+        ("src/apart.rs", ""),
+    ])?;
+    let before = program.indexed()?;
+    program.write("src/apart.rs", &long("same").repeat(TIMES))?;
+    let after = program.indexed()?;
+    let written = String::from_utf8(after.written()?)?;
+    let copies = written.split_once(r#""copies":"#).ok_or("no copies")?.1;
+    let places = copies.matches(r#""file":"src/apart.rs""#).count();
+    assert_eq!(places, 2 * TIMES, "each block, and its place in the list");
+    let finds = after.brings(&before, &BTreeSet::from(["src/apart.rs"]));
+    let finds = finds.ok_or("our clippy made both")?.into_iter();
+    let says: Vec<String> = finds
+        .filter(|find| find.lint == "copied-block")
+        .map(|find| find.says)
+        .collect();
+    let [says] = says.as_slice() else {
+        return Err(format!("one question: {says:?}").into());
+    };
+    let first = "12 lines stand at src/apart.rs:13, src/apart.rs:25, ";
+    assert!(says.starts_with(first), "{says}");
+    let told = says.split(';').next().unwrap_or_default();
+    assert!(told.ends_with(" and 287 more too"), "{says}");
+    Ok(())
+}
+
+/// Breaks: pass over each block between two files that shared one before; ask about a shared block that an edit cuts in two or
+/// changes in both files; or ask where one went.
+#[test]
+fn a_second_block_between_two_files_is_asked_about() -> Outcome {
+    let body = |calls: &[&str]| {
+        let lines = calls.iter().flat_map(|call| {
+            (0..12).map(move |n| {
+                format!("    let part{n} = {call}(rows[{n}], {n}) * share({n});\n")
+            })
+        });
+        lines.collect::<String>()
+    };
+    let function =
+        |name: &str, calls: &[&str]| format!("fn {name}() {{\n{}}}\n", body(calls));
+    let first = function("first", &["price", "cost"]);
+    let second = function("second", &["weigh"]);
+    // In another order than in the first file, or they were one block.
+    let other = format!("{second}{first}");
+    let manifest = "[package]\nname = \"top\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[workspace]\n";
+    let program = Program::of(&[
+        ("Cargo.toml", manifest),
+        ("src/lib.rs", ""),
+        ("src/one.rs", &first),
+        ("src/other.rs", &other),
+    ])?;
+    let before = program.indexed()?;
+    let asked = |one: &str, other: &str| -> Outcome<Vec<String>> {
+        program.write("src/one.rs", one)?;
+        program.write("src/other.rs", other)?;
+        let finds = program
+            .indexed()?
+            .brings(&before, &BTreeSet::from(["src/one.rs"]));
+        let finds = finds.ok_or("our clippy made both")?.into_iter();
+        let copied = finds.filter(|find| find.lint == "copied-block");
+        Ok(copied.map(|find| find.says).collect())
+    };
+    assert_eq!(
+        asked(&format!("{first}{second}"), &other)?,
+        ["14 lines stand at src/other.rs:1 too"]
+    );
+    let none: [&str; 0] = [];
+    let cut = first.replacen("cost(rows[0], 0)", "cost(rows[0], 7)", 1);
+    assert_ne!(cut, first);
+    assert_eq!(asked(&cut, &other)?, none, "cut in two");
+    let edited = function("first", &["price", "charge"]);
+    assert_eq!(asked(&edited, &edited)?, none, "edited in both");
+    assert_eq!(asked(&second, &other)?, none, "another in its place");
+    Ok(())
+}
+
+/// Break: count what each two files share, asked or not: thousands of small files that are alike would take minutes and all
+/// memory.
+#[test]
+fn only_the_files_of_a_new_block_are_asked_what_they_share() -> Outcome {
+    const FILES: usize = 30;
+    let manifest = "[package]\nname = \"top\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[workspace]\n";
+    let program = Program::of(&[("Cargo.toml", manifest), ("src/lib.rs", "")])?;
+    let (same, fresh) = (long("same"), long("fresh").replace("price", "weigh"));
+    for one in 1..FILES {
+        program.write(&format!("src/like/{one}.rs"), &same)?;
+    }
+    // In another order than in the first file, or they were one block.
+    program.write("src/other.rs", &format!("{fresh}{same}"))?;
+    program.write("src/one.rs", &same)?;
+    let before = program.indexed()?;
+    program.write("src/one.rs", &format!("{same}{fresh}"))?;
+    let after = program.indexed()?;
+    let (finds, traced) = Warnings::at(Level::TRACE, || {
+        after.brings(&before, &BTreeSet::from(["src/one.rs"]))
+    });
+    let finds = finds.ok_or("our clippy made both")?.into_iter();
+    let copied = finds.filter(|find| find.lint == "copied-block");
+    let says: Vec<String> = copied.map(|find| find.says).collect();
+    assert_eq!(says, ["12 lines stand at src/other.rs:1 too"]);
+    let counted = traced
+        .lines()
+        .filter(|line| line.contains("what two files share is counted"));
+    let (of_the_two, of_others): (Vec<&str>, Vec<&str>) =
+        counted.partition(|line| !line.contains("src/like/"));
+    assert!(!of_the_two.is_empty(), "the counts are told: {traced}");
+    assert_eq!(of_others, [""; 0]);
+    Ok(())
+}
+
+/// Breaks: take a block for a new copy where the other file stood before the change, and nobody had read it then; or miss a
+/// copy of one that was read.
+#[test]
+fn a_copy_of_what_nobody_had_read_is_none() -> Outcome {
+    let index = |known: &str, copies: &str| {
+        let commit = "a".repeat(40);
+        let text = format!(
+            r#"{{"commit":"{commit}","items":[],"files":["src/lib.rs"{known}],
+                "lints":{{"finds":[],"stored":[],"copies":[{copies}],"uncalled":[]}}}}"#
+        );
+        Index::read(text.as_bytes())
+    };
+    let copy = r#"{"mark":7,"stands":[{"file":"src/apart.rs","line":3},{"file":"src/lib.rs","line":1}],
+        "blocks":[{"file":"src/lib.rs","first":1,"lines":12}]}"#;
+    let after = index("", copy)?;
+    let touched = BTreeSet::from(["src/lib.rs"]);
+    let count = |before: &Index| after.brings(before, &touched).map(|finds| finds.len());
+    assert_eq!(count(&index("", "")?), Some(0));
+    assert_eq!(count(&index(r#","src/apart.rs""#, "")?), Some(1));
     Ok(())
 }

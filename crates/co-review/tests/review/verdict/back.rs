@@ -1,9 +1,5 @@
 //! The files that bring a request back to its reviewer: asked of each approve, offered by co, kept with the verdict.
 
-use co_core::{
-    Globs,
-    PathRule,
-};
 use jiff::Timestamp;
 
 use super::*;
@@ -137,7 +133,7 @@ fn a_list_that_names_no_file_is_refused() -> Outcome {
         (r#"["a[b"]"#, "error parsing glob"),
     ] {
         let path = bench.folder.suite().root().join("back.json");
-        let held = r#"[{"name": "n", "held": true, "why": "w"}]"#;
+        let held = r#"[{"name": "n", "held": true, "why": "w", "shown": ["a.txt:1"]}]"#;
         let text = format!(
             r#"{{"decision": "approve", "read": "whole", "findings": [], "components": {held}, "back": {globs}}}"#
         );

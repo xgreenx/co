@@ -3,15 +3,20 @@
 //! other.
 
 use std::{
+    cell::Cell,
     collections::BTreeSet,
     error::Error,
+    fmt,
     fs,
     io,
     panic::{
         self,
         AssertUnwindSafe,
     },
-    path::PathBuf,
+    path::{
+        Path,
+        PathBuf,
+    },
     sync::{
         Arc,
         atomic::{
@@ -39,6 +44,8 @@ use co_core::{
     Clock,
     ConfigError,
     Home,
+    IfThere as _,
+    Live,
     MANAGER,
     Refusal,
     TEAM_LEAD,
@@ -53,7 +60,12 @@ use co_messages::{
     envelope::MessageId,
     messages::{
         mailroom::MailroomError,
-        record::Wake,
+        record::{
+            Matter,
+            Sent,
+            Teller,
+            Wake,
+        },
     },
     msg::notices::{
         NoticeError,
@@ -89,6 +101,7 @@ use crate::{
     tried::{
         Failing,
         Tried,
+        TryKey,
     },
     watcher::Input,
 };
@@ -109,6 +122,8 @@ pub(crate) const ON_CALL: &str = "on-call";
 const STOP: Input = Input::Stopped("duties");
 /// The folder of the duties' records in the daemon's state.
 const RECORDS: &str = "watch-told";
+/// How the name of the file ends that keeps what a duty can't do.
+const FAILING: &str = ".failing.json";
 
 /// A message a duty's pass names. The daemon logs it from the watcher with the address as `co msg send` resolves it,
 /// so a role with standing members reaches one free member and `manager` every manager.
@@ -118,12 +133,14 @@ pub struct Tell {
     pub address: String,
     /// What it says.
     pub text: String,
-    /// A notice asks no answer; any other message waits on one.
+    /// A notice asks nothing of its reader; any other message asks them to act.
     pub notice: bool,
     /// Whether it stays in its reader's queue as an ask until they answer it or the duty takes it back.
     pub owed: bool,
     /// When it reaches its recipients, as the duty that names it decides.
     pub wake: Wake,
+    /// The one thing that it is of.
+    pub of: Option<Matter>,
 }
 
 impl Tell {
@@ -139,6 +156,7 @@ impl Tell {
             notice: true,
             owed: false,
             wake,
+            of: None,
         }
     }
 
@@ -147,18 +165,20 @@ impl Tell {
         [MANAGER, TEAM_LEAD].map(|address| Tell::notice(address, text, Wake::Now))
     }
 
-    /// A message to `address` that waits on an answer, reaching it as `wake` says.
-    pub fn ask(address: impl Into<String>, text: impl Into<String>, wake: Wake) -> Tell {
+    /// A message that `address` acts on, reaching it as `wake` says. It leaves its reader's queue once read: the duty sees
+    /// by its own source whether they acted.
+    pub fn act(address: impl Into<String>, text: impl Into<String>, wake: Wake) -> Tell {
         Tell {
             address: address.into(),
             text: text.into(),
             notice: false,
             owed: false,
             wake,
+            of: None,
         }
     }
 
-    /// [`Tell::ask`], held in its reader's queue until they answer it or the duty takes it back.
+    /// [`Tell::act`], held in its reader's queue until they answer it or the duty takes it back.
     pub(crate) fn owed(
         address: impl Into<String>,
         text: impl Into<String>,
@@ -166,21 +186,35 @@ impl Tell {
     ) -> Tell {
         Tell {
             owed: true,
-            ..Tell::ask(address, text, wake)
+            ..Tell::act(address, text, wake)
         }
     }
 
-    /// Logs it by `sends`, to `address` with `text`.
-    fn log(
+    /// This message, of the one thing `of`.
+    pub fn of(self, of: Matter) -> Tell {
+        Tell {
+            of: Some(of),
+            ..self
+        }
+    }
+
+    /// Logs it by `sends` as `D` tells it, to `address` with `text`.
+    fn log<D: Duty>(
         &self,
         sends: &WatcherSends,
         address: &str,
         text: &str,
     ) -> Result<MessageId, NoticeError> {
-        match self.owed {
-            true => sends.ask(address, text, self.wake),
-            false => sends.send(address, text, self.notice, self.wake),
-        }
+        let teller = Teller {
+            duty: D::NAME.to_owned(),
+            of: self.of.clone(),
+        };
+        sends.tell(address, text, self.wake, |sent| Sent {
+            notice: self.notice,
+            asks_back: self.owed,
+            teller: Some(teller.clone()),
+            ..sent
+        })
     }
 }
 
@@ -370,6 +404,51 @@ impl<T: Serialize + PartialEq + Clone> Record<T> {
     }
 }
 
+thread_local! {
+    /// The duty whose turn this thread takes.
+    static TURNING: Cell<Option<&'static str>> = const { Cell::new(None) };
+}
+
+/// The duty whose turn this thread takes; none between turns, and on a thread of anything else.
+pub fn turning() -> Option<&'static str> {
+    TURNING.get()
+}
+
+/// A turn, for as long as it goes on.
+struct Turning;
+
+impl Turning {
+    fn of(duty: &'static str) -> Turning {
+        TURNING.set(Some(duty));
+        Turning
+    }
+}
+
+impl Drop for Turning {
+    fn drop(&mut self) {
+        TURNING.set(None);
+    }
+}
+
+/// What a duty can't do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fails {
+    /// The duty's name.
+    pub duty: String,
+    /// What the duty knows it by, [`Tried::key`] as text.
+    pub key: String,
+    /// What it is, as [`Tried::what`] names it.
+    pub what: String,
+    /// Since when.
+    pub since: Timestamp,
+}
+
+impl fmt::Display for Fails {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}, {}", self.duty, self.what)
+    }
+}
+
 /// Where the duties keep their records, one `<name>.json` each.
 #[derive(Debug, Clone)]
 pub struct Records {
@@ -380,9 +459,41 @@ pub struct Records {
 impl Records {
     /// The records of the daemon of store `id` in `home`'s state.
     pub fn of(home: &Home, id: &StoreId) -> Records {
+        Records::in_state(&home.state_dir(id))
+    }
+
+    /// The records of the daemon whose state is `state`.
+    pub fn in_state(state: &Path) -> Records {
         Records {
-            folder: home.state_dir(id).join(RECORDS),
+            folder: state.join(RECORDS),
         }
+    }
+
+    /// All that the duties can't do now, each since when.
+    pub fn fails(&self) -> Result<Vec<Fails>, StateError> {
+        let unread = |error| StateError::Read {
+            path: self.folder.clone(),
+            error,
+        };
+        let Some(files) = fs::read_dir(&self.folder).if_there().map_err(unread)? else {
+            return Ok(Vec::new());
+        };
+        let mut fails = Vec::new();
+        for file in files {
+            let file = file.map_err(unread)?;
+            let name = file.file_name();
+            let duty = name.to_str().and_then(|name| name.strip_suffix(FAILING));
+            let Some(duty) = duty else { continue };
+            let failing = StateFile::<Failing>::open(file.path())?;
+            fails.extend(failing.state().all().map(|thing| Fails {
+                duty: duty.to_owned(),
+                key: thing.key.to_owned(),
+                what: thing.what.to_owned(),
+                since: thing.since,
+            }));
+        }
+        fails.sort_by(|a, b| (&a.duty, &a.key).cmp(&(&b.duty, &b.key)));
+        Ok(fails)
     }
 
     /// What duty `D` keeps, as its last whole pass saved it, for a command that only reads it; its default before one.
@@ -402,7 +513,7 @@ impl Records {
 
     /// What duty `D` can't do, beside its record.
     fn failing<D: Duty>(&self) -> Result<StateFile<Failing>, StateError> {
-        StateFile::open(self.folder.join(format!("{}.failing.json", D::NAME)))
+        StateFile::open(self.folder.join(format!("{}{FAILING}", D::NAME)))
     }
 
     /// Duty `D`'s record as a pass starts from it: its own once a pass saved one, else the default.
@@ -489,6 +600,7 @@ impl Duties {
     /// duty's thread goes on. A failed turn is logged; one that has failed for an hour is told to a team lead, and what
     /// the pass tried of its own to that thing's address.
     pub fn turn<D: Duty>(&self, duty: &mut D) -> Passed {
+        let _turning = Turning::of(D::NAME);
         let before = Used::so_far();
         let passed = panic::catch_unwind(AssertUnwindSafe(|| self.pass(duty)))
             .unwrap_or(Err(TurnError::Panicked));
@@ -503,6 +615,7 @@ impl Duties {
             "duties: what a turn asked of the system"
         );
         let whole = |failed| Tried {
+            key: TryKey::TURN,
             what: format!("the daemon's duty `{}`", D::NAME),
             to: TEAM_LEAD.to_owned(),
             failed,
@@ -514,7 +627,7 @@ impl Duties {
                 (passed, own.chain([whole(None)]).collect())
             }
             Err(error) => {
-                tracing::warn!(%error, "duties: the turn of {} failed; what it told stands", D::NAME);
+                tracing::warn!(duty = D::NAME, %error, "duties: the turn of {} failed; what it told stands", D::NAME);
                 (Passed::Failed, vec![whole(Some(error.to_string()))])
             }
         };
@@ -546,7 +659,7 @@ impl Duties {
 
     /// Sends `tell`, to a team lead where its address can't be reached.
     fn tell_or_lead<D: Duty>(&self, tell: &Tell) -> Result<(), NoticeError> {
-        let Err(error) = tell.log(&self.sends, &tell.address, &tell.text) else {
+        let Err(error) = tell.log::<D>(&self.sends, &tell.address, &tell.text) else {
             return Ok(());
         };
         if tell.address == TEAM_LEAD {
@@ -557,7 +670,7 @@ impl Duties {
             "**{} can't be reached: {error}.** For them:\n\n{}",
             tell.address, tell.text
         );
-        tell.log(&self.sends, TEAM_LEAD, &text).map(drop)
+        tell.log::<D>(&self.sends, TEAM_LEAD, &text).map(drop)
     }
 
     fn pass<D: Duty>(&self, duty: &mut D) -> Result<Passed, TurnError> {
@@ -583,7 +696,7 @@ impl Duties {
                 posted.push(out);
                 continue;
             }
-            sent.push(tell.log(&self.sends, &tell.address, &tell.text)?);
+            sent.push(tell.log::<D>(&self.sends, &tell.address, &tell.text)?);
             posted.push(out);
             record
                 .posted(&posted, &earlier)
@@ -623,26 +736,8 @@ impl Running {
         mut duty: D,
     ) -> io::Result<()> {
         let duties = Arc::clone(duties);
-        let (bell, heard) = mpsc::channel();
-        let paths = duty.follows();
-        let kernel = if paths.is_empty() {
-            None
-        } else {
-            Some(Kernel::start(bell.clone())?)
-        };
-        for path in &paths {
-            if let Some(Err(error)) = kernel.as_ref().map(|kernel| kernel.follow(path)) {
-                tracing::warn!(%error, "duties: no change there brings {} a pass", D::NAME);
-            }
-        }
-        match duty.news() {
-            Ok(Some(news)) => self.hear(news, bell.clone(), D::NAME)?,
-            Ok(None) => {}
-            Err(error) => {
-                tracing::warn!(%error, "duties: no news there brings {} a pass", D::NAME)
-            }
-        }
-        self.bells.push(bell);
+        let (ear, heard) = self.ear();
+        let kernel = ear.hears(&duty)?;
         tracing::debug!(duty = D::NAME, "duties: one starts");
         let thread = thread::Builder::new()
             .name(format!("co duty {}", D::NAME))
@@ -660,20 +755,142 @@ impl Running {
         Ok(())
     }
 
-    /// Rings `bell` at each of `news`, on a thread of its own, which ends at the first news after the duty stopped, or
+    /// Starts the thread of the duty that `make` makes of `part` as it stands. A change of `part` has the duty made anew
+    /// once its turn has ended, and its next turn begin; where `make` makes none, the duty rests until the next change.
+    pub fn start_live<T, D>(
+        &mut self,
+        duties: &Arc<Duties>,
+        part: &Live<T>,
+        make: impl Fn(&T) -> Option<D> + Send + 'static,
+    ) -> io::Result<()>
+    where
+        T: Send + Sync + 'static,
+        D: Duty,
+    {
+        let duties = Arc::clone(duties);
+        let (ear, heard) = self.ear();
+        let bell = ear.bell.clone();
+        part.on_change(move || {
+            if bell.send(Input::News).is_err() {
+                tracing::debug!("duties: the thread of {} had ended", D::NAME);
+            }
+        });
+        let part = part.clone();
+        let mut of = part.now();
+        let mut made = Made::of(make(&of), &ear);
+        let thread = thread::Builder::new()
+            .name(format!("co duty {}", D::NAME))
+            .spawn(move || {
+                loop {
+                    let now = part.now();
+                    if !Arc::ptr_eq(&of, &now) {
+                        made = Made::of(make(&now), &ear);
+                        of = now;
+                    }
+                    let wait = match &mut made.duty {
+                        Some(duty) => {
+                            let passed = Part::here().does(|| duties.turn(duty));
+                            passed.wait(duty.every(duties.clock.now()))
+                        }
+                        None => D::EVERY,
+                    };
+                    if heard.stopped_within(wait, D::REST) {
+                        break;
+                    }
+                }
+            })?;
+        self.threads.push(thread);
+        Ok(())
+    }
+
+    /// What a duty's thread waits on, and what rings it. The duties' stop rings it too.
+    fn ear(&mut self) -> (Ear, Receiver<Input>) {
+        let (bell, heard) = mpsc::channel();
+        self.bells.push(bell.clone());
+        let stopped = Arc::clone(&self.stopped);
+        (Ear { bell, stopped }, heard)
+    }
+
+    /// Stops each duty at its next wait, and waits for its thread to end.
+    #[cfg(feature = "test-helpers")]
+    pub fn stop(mut self) {
+        self.ring();
+        for thread in self.threads.drain(..) {
+            if thread.join().is_err() {
+                tracing::error!("duties: a duty's thread panicked outside its turns");
+            }
+        }
+    }
+}
+
+/// A duty made of its settings, with what follows its paths until the next one is made.
+struct Made<D> {
+    duty: Option<D>,
+    _kernel: Option<Kernel>,
+}
+
+impl<D: Duty> Made<D> {
+    /// `duty`, whose changes and news ring `ear`; without them it keeps to its pace.
+    fn of(duty: Option<D>, ear: &Ear) -> Made<D> {
+        if duty.is_some() {
+            tracing::debug!(duty = D::NAME, "duties: one starts");
+        }
+        let kernel = duty.as_ref().and_then(|duty| {
+            ear.hears(duty)
+                .inspect_err(|error| {
+                    tracing::warn!(duty = D::NAME, %error, "duties: nothing brings {} a pass before its time", D::NAME)
+                })
+                .ok()?
+        });
+        Made {
+            duty,
+            _kernel: kernel,
+        }
+    }
+}
+
+/// What rings a duty's thread.
+struct Ear {
+    bell: Sender<Input>,
+    /// [`Running::stopped`].
+    stopped: Arc<AtomicBool>,
+}
+
+impl Ear {
+    /// Hears of the changes of what `duty` follows, for as long as the answer is kept, and of its news. A path that is
+    /// not followed and news that is not heard are logged.
+    fn hears<D: Duty>(&self, duty: &D) -> io::Result<Option<Kernel>> {
+        let paths = duty.follows();
+        let kernel = if paths.is_empty() {
+            None
+        } else {
+            Some(Kernel::start(self.bell.clone())?)
+        };
+        for path in &paths {
+            if let Some(Err(error)) = kernel.as_ref().map(|kernel| kernel.follow(path)) {
+                tracing::warn!(duty = D::NAME, %error, "duties: no change there brings {} a pass", D::NAME);
+            }
+        }
+        match duty.news() {
+            Ok(Some(news)) => self.hear(news, D::NAME)?,
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(duty = D::NAME, %error, "duties: no news there brings {} a pass", D::NAME)
+            }
+        }
+        Ok(kernel)
+    }
+
+    /// Rings the bell at each of `news`, on a thread of its own, which ends at the first news after the duty stopped, or
     /// with the news: a warning unless the duties were told to stop.
-    fn hear(
-        &self,
-        mut news: Box<dyn News>,
-        bell: Sender<Input>,
-        duty: &'static str,
-    ) -> io::Result<()> {
+    fn hear(&self, mut news: Box<dyn News>, duty: &'static str) -> io::Result<()> {
+        let bell = self.bell.clone();
         let stopped = Arc::clone(&self.stopped);
         let hearing = move || {
             loop {
                 if let Err(error) = Part::here().does(|| news.wait()) {
                     if !stopped.load(Ordering::Acquire) {
-                        tracing::warn!(%error, "duties: the news of {duty} is heard no more");
+                        tracing::warn!(duty, %error, "duties: the news of {duty} is heard no more");
                     }
                     break;
                 }
@@ -686,17 +903,6 @@ impl Running {
             .name(format!("co news {duty}"))
             .spawn(hearing)
             .map(drop)
-    }
-
-    /// Stops each duty at its next wait, and waits for its thread to end.
-    #[cfg(feature = "test-helpers")]
-    pub fn stop(mut self) {
-        self.ring();
-        for thread in self.threads.drain(..) {
-            if thread.join().is_err() {
-                tracing::error!("duties: a duty's thread panicked outside its turns");
-            }
-        }
     }
 }
 

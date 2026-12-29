@@ -12,6 +12,7 @@ layer = 4
 
 [lib]
 test = false
+bench = false
 
 [dependencies]
 co-core.workspace = true
@@ -21,6 +22,8 @@ co-ledger.workspace = true
 co-store.workspace = true
 # co-usage: a reading's tokens and dollars, as `co usage` counts a session's jobs.
 co-usage.workspace = true
+# indexmap: the programs are named in the order of their file.
+indexmap.workspace = true
 # jiff: the day a list is of.
 jiff = { workspace = true, features = ["serde"] }
 # regex: the handles and addresses a visitor's report names, which its summary may not repeat; the words that announce
@@ -32,6 +35,8 @@ serde_json = { workspace = true, features = ["raw_value"] }
 # tempfile: what one question may draw on, a file its session's look-ups read.
 tempfile.workspace = true
 thiserror.workspace = true
+# toml: the programs whose help everybody may read, a file of this crate.
+toml.workspace = true
 tracing.workspace = true
 # unicode-normalization: a wide or ornate letter as the plain one, before a leaving text is judged.
 unicode-normalization.workspace = true
@@ -39,7 +44,6 @@ unicode-normalization.workspace = true
 [dev-dependencies]
 co-fixtures = { workspace = true, features = ["test-helpers"] }
 tempfile.workspace = true
-toml.workspace = true
 
 [lints]
 workspace = true

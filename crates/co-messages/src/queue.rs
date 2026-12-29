@@ -19,6 +19,7 @@ use co_core::{
 };
 use co_store::{
     called::called,
+    order::Subtask,
     roster::Directory,
     stamp::UtcDay as _,
 };
@@ -34,6 +35,7 @@ use serde::{
 
 use crate::{
     envelope::{
+        AnsweredBy,
         MessageId,
         SentTo,
     },
@@ -46,6 +48,11 @@ use crate::{
             Wake,
         },
         self_merges::StartedMerge,
+    },
+    msg::acted::{
+        Acts,
+        Named,
+        OwedAct,
     },
 };
 
@@ -63,6 +70,9 @@ pub enum Item {
         at: At,
         /// The review that answers it, when one pull request's does.
         review: Option<ReviewAsk>,
+        /// What it names that the member has not written on yet, once it wrote on another part of it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        left: Vec<Named>,
     },
     /// A message to the member that it has not read: reading it clears the item.
     Unread {
@@ -123,11 +133,14 @@ pub struct ReviewAsk {
     pub sender: String,
 }
 
-/// Where the daemon reads which closed tasks a member owes its answer on what it learned.
+/// Where the daemon reads what the tasks say of the asks and the answers a member owes.
 pub trait Owing: Send + Sync {
     /// The closed tasks whose close left the member with session `member` owing its
     /// answer on what it learned, not given since.
     fn learned(&self, member: &str) -> Result<Vec<TaskId>, Refusal>;
+
+    /// What came of what `owed` wait for.
+    fn acts(&self, owed: &[OwedAct]) -> Result<Acts, Refusal>;
 }
 
 /// How the caller resolves one ask of its own queue. The daemon refuses to hand on or park an ask that is not the
@@ -146,12 +159,15 @@ pub enum Resolve {
         /// An acknowledgement: it closes the ask and rides with the asker's next wake instead of prompting it.
         #[serde(default)]
         notice: bool,
-        /// The answer asks one back, so it waits in the asker's queue; any other closes as it is read.
-        #[serde(default)]
-        ask: bool,
+        /// What answers what it asks back, so it waits in the asker's queue; any other closes as it is read.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ask: Option<AnsweredBy>,
         /// The files that go with it, stored before; only an answer to the owner carries any.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         files: Vec<Picked>,
+        /// With `ask`: the row of the caller's that waits for what it asks back.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        about: Option<Subtask>,
     },
     /// Hand the ask on to another member of the staff, as a new ask in that member's queue.
     Hand {

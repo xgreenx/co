@@ -41,6 +41,7 @@ use co_core::{
     HOST_SESSION,
     Home,
     MANAGER,
+    StartsAlone as _,
 };
 use co_session::summon::Summon;
 use co_store::{
@@ -137,8 +138,6 @@ impl WakeEnv {
     }
 }
 
-/// How long a wake runs before it is stopped.
-pub const WAKE_DEADLINE: Duration = Duration::from_secs(4 * 3600);
 /// The flags that summarize a wake's thinking: hidden ones, which a claude release may drop, or drop the value of.
 pub const THINKING: [&str; 2] = ["--thinking-display", "summarized"];
 
@@ -359,7 +358,7 @@ impl Resume {
             .new_session();
         let window = self.compaction(None).map(|compaction| compaction.window);
         WakeEnv::of(wake.member, window, self.env.iter().cloned()).apply(&mut command);
-        let mut claude = Claude(command.spawn().map_err(cannot)?);
+        let mut claude = Claude(command.start_alone().map_err(cannot)?);
         if let Err(e) = launched(claude.0.id()) {
             claude.stop();
             return Err(cannot(e));

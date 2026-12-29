@@ -83,15 +83,13 @@ use co_session::{
     conversation::Reads,
     cuts,
     session::SessionId,
+    summon::WAKE_LIMIT,
     transcript::Transcript,
 };
 use co_staff::{
     doorbell::Doorbell,
     servers::WakeServers,
-    wake::{
-        Resume,
-        WAKE_DEADLINE,
-    },
+    wake::Resume,
 };
 use co_store::{
     raised::{
@@ -182,7 +180,7 @@ impl Ring {
             settings,
             servers,
             env: std::env::vars_os().collect(),
-            deadline: WAKE_DEADLINE,
+            deadline: WAKE_LIMIT.unsigned_abs(),
         };
         let given = resume.settings.as_ref();
         let given = given.map(|settings| settings.display().to_string());
@@ -361,7 +359,7 @@ impl Read<'_> {
             questions: &**questions,
             stages: &**stages,
         };
-        let due = fresh.due(store, tells, *allowance, work);
+        let due = fresh.due(store, tells, (*allowance, None), work);
         due.inspect_err(|error| tracing::warn!(%error, "co_cli::cmd::msg::ring: who begins anew did not read"))
             .unwrap_or_default()
             .into_iter()
@@ -406,6 +404,13 @@ impl Staffed for Read<'_> {
         };
         let last = last.map(ToString::to_string);
         running.after(last.as_deref()).parse().ok()
+    }
+
+    fn takes_work(&self, session: &CompanySession) -> bool {
+        self.roster.as_ref().is_some_and(|roster| {
+            let member = roster.by_session(session.as_str());
+            member.is_some_and(|member| roster.rest_of(&member.name).is_none())
+        })
     }
 
     fn begins_empty(&self, session: &CompanySession) -> bool {

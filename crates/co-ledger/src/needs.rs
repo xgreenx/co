@@ -12,7 +12,6 @@ mod store;
 
 pub use item::{
     Asked,
-    Blocked,
     Item,
     Owner,
     Priority,
@@ -34,6 +33,7 @@ use co_core::{
     company::{
         APP_LOGIN,
         BLOCKING_LABEL,
+        LOGINS,
         OWNER_LOGIN,
     },
     pattern,
@@ -42,8 +42,10 @@ use co_github::{
     Activity,
     Answers,
     Beside as _,
+    Carried,
     GitHub,
     GitHubError,
+    Login,
     MergeState,
     SearchKind,
 };
@@ -93,14 +95,23 @@ use crate::{
 pub(crate) static ANSWERED: LazyLock<Regex> =
     pattern!(r"(?m)^- \*\*Answer(?: \([^)\n]*\))?(?:\*\*:|:\*\*)[ \t]*\S");
 
-/// The search for open PRs that request the owner's review, in person or through a team.
-pub static REVIEW_REQUESTED: LazyLock<String> =
-    LazyLock::new(|| format!("--review-requested={OWNER_LOGIN}"));
+/// The search for open PRs that request the owner's review, in person or through a team; none where the company names no
+/// login of theirs.
+pub static REVIEW_REQUESTED: LazyLock<Option<String>> = LazyLock::new(|| {
+    OWNER_LOGIN
+        .get()
+        .map(|owner| format!("--review-requested={owner}"))
+});
 /// The search for open PRs GitHub reports approved.
 const APPROVED: &str = "--review=approved";
-/// Whom the company's PRs open from: one search each; none for an App the company does not have.
-static OURS: [fn() -> Option<&'static str>; 2] =
-    [|| Some(&OWNER_LOGIN), || APP_LOGIN.get()];
+/// Whom the company's PRs open from, as a search names each: one search for one.
+static OURS: LazyLock<Vec<String>> = LazyLock::new(|| {
+    let accounts = OWNER_LOGIN.get().into_iter().chain(APP_LOGIN.get());
+    let accounts = accounts.chain(LOGINS.iter().copied());
+    accounts
+        .map(|login| Login::from(login).searched())
+        .collect()
+});
 /// How long a gripe may stand open before the owner hears of it.
 const GRIPES_REST: SignedDuration = SignedDuration::from_hours(7 * 24);
 /// Every command that needs a message reads all of them; archiving the read and answered ones is due over this.
@@ -142,6 +153,8 @@ pub struct Reads<'r> {
     pub store: &'r ReadStore,
     /// What GitHub says, asked from several threads at once.
     pub github: &'r (dyn Tells + Sync),
+    /// Which verdicts of earlier commits count, as GitHub last told.
+    pub carried: &'r Carried,
 }
 
 /// Tells what GitHub says of the open PRs and issues that can wait on the owner.
@@ -207,7 +220,7 @@ type Prs = Vec<(PullRequestRef, Item)>;
 #[derive(Clone, Debug, Default)]
 pub struct Searches {
     /// The company's open PRs, one list for each search of [`OURS`], in its order.
-    ours: [Prs; OURS.len()],
+    ours: Vec<Prs>,
     /// Open PRs GitHub reports approved.
     approved: Prs,
     /// Open PRs that request the owner's review.
@@ -239,29 +252,32 @@ impl Searches {
         let prs = &prs;
         let blocking = format!("--label={BLOCKING_LABEL}");
         thread::scope(|scope| {
-            let ours = OURS.map(|login| {
-                login()
-                    .map(|login| scope.beside(move || prs(&format!("--author={login}"))))
-            });
+            let ours: Vec<_> = OURS
+                .iter()
+                .map(|login| scope.beside(move || prs(&format!("--author={login}"))))
+                .collect();
             // A search without an account would be one of all of GitHub: only those by the owner's login run then.
             let owned = !accounts.is_empty();
             let approved = owned.then(|| scope.beside(|| prs(APPROVED)));
-            let review = scope.beside(|| prs(&REVIEW_REQUESTED));
+            let review = REVIEW_REQUESTED
+                .as_deref()
+                .map(|search| scope.beside(move || prs(search)));
             let blocking = match owned {
                 true => found(SearchKind::Issues, &blocking),
                 false => Ok(Vec::new()),
             };
-            let [first, second] =
-                ours.map(|search| search.map(ScopedAnswer::joined).transpose());
-            let [first, second] =
-                [first?.unwrap_or_default(), second?.unwrap_or_default()];
+            // Each is waited for before the first error leaves.
+            let ours: Vec<_> = ours.into_iter().map(ScopedAnswer::joined).collect();
             Ok(Searches {
-                ours: [first, second],
+                ours: ours.into_iter().collect::<Result<_, _>>()?,
                 approved: approved
                     .map(ScopedAnswer::joined)
                     .transpose()?
                     .unwrap_or_default(),
-                review: review.joined()?,
+                review: review
+                    .map(ScopedAnswer::joined)
+                    .transpose()?
+                    .unwrap_or_default(),
                 blocking: blocking?,
             })
         })
@@ -286,7 +302,7 @@ impl Needs {
         let searches = reads.github.searches()?;
         let every = reads.store.tasks()?;
         let company = Company::of(now, searches.ours.into_iter().flatten(), &every);
-        let at_merge = company.at_merge();
+        let at_merge = company.at_merge(reads.carried);
         let approved = company.approved(searches.approved);
         let asked: Vec<PullRequestRef> = at_merge
             .prs

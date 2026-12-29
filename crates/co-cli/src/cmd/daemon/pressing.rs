@@ -23,25 +23,27 @@ use co_core::{
     Acts,
     ActsError,
     Build,
+    ChangeName,
     Config,
     Env,
     Home,
+    Live,
     PullRequestRef,
     Refusal,
     Sha,
     SystemClock,
     TEAM_LEAD,
+    UnreadFiles,
     WATCHER,
     company::REPOSITORY,
-    daemon::{
-        Handler,
-        Serves as _,
-    },
+    daemon::Handler,
 };
 use co_github::{
     Act,
+    Approval,
     AskAgain,
     Carry,
+    Copies,
     FileDiff,
     Gh,
     Known,
@@ -50,10 +52,8 @@ use co_github::{
     Part,
     SecondLook,
 };
-use co_ledger::stages::{
-    Ask,
-    Stages,
-};
+use co_ledger::stages::Stages;
+use co_lints::Gap;
 use co_messages::{
     button::{
         Buttons,
@@ -104,8 +104,10 @@ use co_review::{
     },
     company::Company,
     holds::{
+        HeadLints,
         Holds,
         TellsStages,
+        Untold,
     },
     state::Kept,
 };
@@ -120,8 +122,15 @@ use co_store::{
     task::Tasks as _,
 };
 use co_watch::{
+    appapprovals::{
+        AppApprovals,
+        ApprovalNews,
+        Looked as Approved,
+        Rounds,
+    },
     event::GitHubEvent,
     leftapprovals::LeftApprovalsDuty,
+    lints::HeadLooks,
     mergelooks::{
         LooksAtMerges,
         MergeLooks,
@@ -139,11 +148,14 @@ use co_watch::{
     },
     stages::StageReads,
     standings::OpenRequests,
+    state::StateError,
+    turns::TurnServed,
 };
 
 use super::{
     Daemon,
     copies::CopyUse,
+    headtests::HeadRuns,
     serves::Serves,
 };
 use crate::{
@@ -166,12 +178,15 @@ pub struct LiveLooks {
     build: Build,
     store: Arc<Store>,
     known: Known,
-    second_look: SecondLook,
+    second_look: Live<SecondLook>,
     room: Arc<Room>,
     staff: Arc<dyn Staff>,
     stages: LiveStages,
+    pub(crate) lints: HeadLooks,
     /// The copies in which git says what a new commit brings, apart from those that another duty fetches anew.
     mirrors: Mirrors,
+    /// The copies in which the head of a request is read.
+    copies: Arc<Copies>,
     /// The main checkout.
     main: PathBuf,
     /// The home whose skills the check of the company's settings knows.
@@ -200,9 +215,23 @@ pub(crate) struct ReadStages<'r, G>(pub(crate) &'r StageReads<G>);
 
 impl<G: Send + Sync> TellsStages for ReadStages<'_, G> {
     fn stages(&self) -> Option<Stages> {
-        let told = self.0.serve(Ask { task: None });
+        let told = self.0.untimed();
         told.inspect_err(|error| tracing::debug!(%error, "co daemon: the tasks' logs alone say who is at work"))
             .ok()
+    }
+}
+
+/// What the daemon's own lints said.
+struct Looked<'l>(&'l HeadLooks);
+
+impl HeadLints for Looked<'_> {
+    fn stops(
+        &self,
+        change: &ChangeName,
+        head: &Sha,
+        passed: &UnreadFiles,
+    ) -> Result<Option<Gap>, Refusal> {
+        Ok(self.0.stops(change, head, passed))
     }
 }
 
@@ -235,8 +264,16 @@ impl LiveLooks {
             session: Session::watcher(),
             carry: Box::new(Some(self.carry())),
             holds: Box::new(RoomHolds(self)),
+            lints: Box::new(Looked(&self.lints)),
+            tests: Box::new(HeadRuns {
+                set,
+                main: &self.main,
+                home: &self.home,
+                copies: &self.copies,
+            }),
             questions: Box::new(&*self.room),
             stages: Box::new(&self.stages),
+            moves: Box::new(Untold),
         }
     }
 
@@ -248,13 +285,13 @@ impl LiveLooks {
     /// Which approves count at a head.
     fn carry(&self) -> Carry<'_> {
         Carry::new(&*self.github, self.known.clone(), Carry::monotonic())
-            .looking(self.second_look.clone())
+            .looking(SecondLook::clone(&self.second_look.now()))
     }
 
     /// What the buttons do. A sentence that can't be read is left out; the act stays what it is.
     fn buttons(&self) -> Buttons {
         Buttons::of(&self.build).unwrap_or_else(|error| {
-            tracing::error!(%error, "co daemon: the page's buttons say nothing of what they do");
+            tracing::error!(%error, sentences = "unread", "co daemon: the page's buttons say nothing of what they do");
             Buttons::default()
         })
     }
@@ -270,10 +307,21 @@ impl Judges for LiveLooks {
             env: &env,
             staff: &*self.store,
         };
+        let acts = Acts::installed(&self.build).map_err(Refusal::of)?;
         let set = self.settings.now();
-        Ok(self
-            .company(&set)
-            .whose(&*self.github, &self.buttons(), &files, line)?)
+        Ok(self.company(&set).whose(
+            &*self.github,
+            (&self.buttons(), acts.approves_as_owner()),
+            &files,
+            line,
+        )?)
+    }
+}
+
+impl Rounds for LiveLooks {
+    fn approval(&self, pr: &PullRequestRef) -> Result<Approval, Refusal> {
+        let set = self.settings.now();
+        Ok(self.company(&set).approval(&*self.github, pr)?)
     }
 }
 
@@ -589,7 +637,7 @@ impl Daemon {
             return None;
         }
         self.pressing((room, standings), github, &staff)
-            .inspect_err(|error| tracing::error!(%error, "co daemon: the page's buttons take no press"))
+            .inspect_err(|error| tracing::error!(%error, presses = "refused", "co daemon: the page's buttons take no press"))
             .ok()
     }
 
@@ -606,11 +654,13 @@ impl Daemon {
             build: self.build.clone(),
             store: Arc::clone(&self.store),
             known: self.known.clone().for_merges(),
-            second_look: self.carry.second_look().clone(),
+            second_look: self.parts.second_look.clone(),
             room: Arc::clone(room),
             staff,
             stages: self.stages.clone(),
+            lints: self.head_looks.clone(),
             mirrors: self.mirrors(CopyUse::Presses),
+            copies: Arc::clone(&self.linter.copies),
             main: self.main.clone(),
             home: self.home.clone(),
         }
@@ -621,12 +671,13 @@ impl Daemon {
         &self,
         room: &Arc<Room>,
         staff: &Arc<KeptStaff>,
-    ) -> MergeLooks<LiveLines> {
+    ) -> Result<MergeLooks<LiveLines>, StateError> {
         let judge = LiveLines {
             looks: self.looks(room, &self.github(), Arc::clone(staff) as _),
             kept: None,
         };
         MergeLooks::of(
+            self.home.state_dir(&self.id).join("merge-looks.json"),
             judge,
             Arc::clone(room),
             Arc::clone(staff),
@@ -634,13 +685,14 @@ impl Daemon {
         )
     }
 
-    /// What merges complete merge lines by themselves, with what the routes `news` hear.
+    /// What merges complete merge lines by themselves, with what the routes `news` hear. One that waits for its index alone
+    /// has that built first by `turns`.
     pub fn self_merging(
         &self,
         room: &Arc<Room>,
         staff: &Arc<KeptStaff>,
         sending: Sending,
-        (news, kept): (OfferNews, MergeLooks<LiveLines>),
+        (news, kept, turns): (OfferNews, MergeLooks<LiveLines>, Arc<TurnServed>),
     ) -> Result<SelfMerging<Gh, LiveLines, CompanyDoers>, ActsError> {
         let github = self.github();
         let folder = self.home.state_dir(&self.id);
@@ -661,9 +713,39 @@ impl Daemon {
             acts: Acts::installed(&self.build)?,
             again: AskAgain::default(),
             github,
+            turns,
             news,
             judged: Judged::default(),
         })
+    }
+
+    /// What gives the App's approvals and takes them back; none where the company has no App.
+    pub fn app_approvals(
+        &self,
+        room: &Arc<Room>,
+        staff: &Arc<KeptStaff>,
+        news: ApprovalNews,
+    ) -> Result<Option<AppApprovals<Gh, CompanyDoers, LiveLooks>>, ActsError> {
+        if !Acts::app_named(&self.build)? {
+            return Ok(None);
+        }
+        let github = self.github();
+        let folder = self.home.state_dir(&self.id);
+        Ok(Some(AppApprovals {
+            staff: Arc::clone(staff),
+            settings: self.settings.clone(),
+            acting: CompanyDoers::installed(
+                &github,
+                &self.build,
+                &self.settings,
+                &self.home,
+                &folder,
+            )?,
+            rounds: self.looks(room, &github, Arc::clone(staff) as _),
+            github,
+            news,
+            looked: Approved::default(),
+        }))
     }
 
     /// What takes back an approval that a dead run left; none where the company approves in no repository.

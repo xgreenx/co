@@ -99,9 +99,9 @@ fn moved(marks: Marks, part: Part) -> Marks {
         Part::Disk => moved.disk += 1,
         Part::Deploys => moved.deploys += 1,
         Part::Runs => moved.runs += 1,
-        // The table alone shows a look at GitHub, a served merge and who waits for a place, by `page.stream`, and the page
+        // The table alone shows a look at GitHub, a served merge, a seat and who waits for a place, by `page.stream`, and the page
         // nothing of a chat.
-        Part::Looks | Part::Served | Part::Line | Part::Chat => {}
+        Part::Looks | Part::Served | Part::Line | Part::Seats | Part::Chat => {}
     }
     moved
 }

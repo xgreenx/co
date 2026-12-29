@@ -45,11 +45,15 @@ use co_store::{
         TaskQuestions,
         TellsQuestions as _,
     },
-    roster::Roster,
+    roster::{
+        Absent,
+        Roster,
+    },
     store::ReadStore,
     task::{
         Clock,
         Helped,
+        Of,
         Task,
         Tasks as _,
     },
@@ -247,7 +251,7 @@ impl Look {
             return false;
         };
         let hold = self.roster.hold.as_ref();
-        let held = hold.is_some_and(|hold| hold.holds(&task.id, row.id()));
+        let held = hold.is_some_and(|hold| hold.stops(task, row));
         let waits = self.waits.wait(&task.id, row).is_some();
         let asks = |stands: &Stands| matches!(stands, Stands::Open { asker, .. } if asker == session);
         let asks = self
@@ -255,7 +259,7 @@ impl Look {
             .asked(&task.id)
             .any(|raised| asks(&raised.stands));
         let merged = task.merged_rows(None).contains_key(row.id())
-            && task.open_requests_of(row.id()).next().is_none();
+            && task.open_requests_of(row.id(), Of::Work).next().is_none();
         task.paused.is_none() && !(held || waits || asks || merged)
     }
 }
@@ -307,7 +311,7 @@ impl Duty for Overtime {
             let rows = look.waits.rows(&task.id);
             // Rows taken together have one time, and one question.
             let mut takes: BTreeMap<Vec<&str>, Vec<&Row>> = BTreeMap::new();
-            for row in rows.iter().filter(|row| row.unfinished()) {
+            for row in rows.iter().filter(|row| row.open()) {
                 takes
                     .entry(task.taken_with(row.id()))
                     .or_default()
@@ -342,9 +346,9 @@ impl Duty for Overtime {
                 let gone = if used >= whole {
                     Gone::All
                 } else if used + used >= whole
-                    && !own
-                        .iter()
-                        .any(|row| task.open_requests_of(row.id()).next().is_some())
+                    && !own.iter().any(|row| {
+                        task.open_requests_of(row.id(), Of::Work).next().is_some()
+                    })
                 {
                     Gone::Half
                 } else {
@@ -388,8 +392,8 @@ impl Duty for Overtime {
             }
         }
         told.asked = Some(asked);
-        let (lead, over) =
-            Overtime::unanswered(&mut told.unanswered, &all, &look.roster, now);
+        let gone = look.roster.gone(&self.sends.settings.now().limits);
+        let (lead, over) = Overtime::unanswered(&mut told.unanswered, &all, &gone, now);
         tells.extend(lead);
         for text in over {
             self.sends.take_back(&text)?;
@@ -413,13 +417,13 @@ impl Overtime {
     fn unanswered(
         unanswered: &mut BTreeMap<String, Unanswered>,
         tasks: &[Arc<Task>],
-        roster: &Roster,
+        gone: &Absent,
         now: Timestamp,
     ) -> (Vec<Tell>, Vec<String>) {
         let mut tells = Vec::new();
         let mut over = Vec::new();
         unanswered.retain(|_, waits| {
-            let waiting = Overtime::waits(waits, tasks, roster, now, &mut tells);
+            let waiting = Overtime::waits(waits, tasks, gone, now, &mut tells);
             if !waiting {
                 over.push(std::mem::take(&mut waits.text));
             }
@@ -432,7 +436,7 @@ impl Overtime {
     fn waits(
         waits: &mut Unanswered,
         tasks: &[Arc<Task>],
-        roster: &Roster,
+        gone: &Absent,
         now: Timestamp,
         tells: &mut Vec<Tell>,
     ) -> bool {
@@ -458,7 +462,7 @@ impl Overtime {
         }
         if !waits.lead && now.duration_since(waits.at) >= ANSWER_WITHIN {
             waits.lead = true;
-            let lead = task.standing_lead(roster).unwrap_or(MANAGER);
+            let lead = task.lead(gone).unwrap_or(MANAGER);
             let rows = waits.rows.join(", ");
             let text = format!(
                 "co asked {} at {} why {rows} of {} ran over its time, and the row's talk holds no answer yet.",

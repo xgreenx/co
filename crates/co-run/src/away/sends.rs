@@ -1,6 +1,12 @@
 //! A run that goes to another machine at its turn.
 
 use std::{
+    cell::{
+        LazyCell,
+        RefCell,
+    },
+    collections::BTreeSet,
+    fmt,
     io::Write,
     path::Path,
     sync::Arc,
@@ -16,12 +22,15 @@ use co_core::{
 
 use super::{
     Away,
+    Ended,
     Goes,
     Job,
     Leaves,
     Look,
     Machine,
+    Offers,
     Parcel,
+    Part,
     Search,
     Stays,
     Tests,
@@ -29,18 +38,22 @@ use super::{
         Git,
         Objects,
     },
-    hosted::{
-        Branch,
-        Host,
-    },
+    hosted::Branch,
+    machine::Opened,
 };
-use crate::entry::What;
+use crate::{
+    entry::What,
+    report::Tested,
+    runners::Runners,
+};
 
 /// All it takes to send a run: what may leave is asked again at the turn, since a branch can be hidden, or what was public
 /// taken back, while the run waits.
 pub struct Sends<'a> {
     /// The settings.
     pub leaves: Leaves,
+    /// By which the tests of a run are counted.
+    pub runners: Runners,
     /// Where strangers read the repositories: [`GITHUB`](super::GITHUB).
     pub github: &'a str,
     /// The search before a push.
@@ -75,8 +88,7 @@ impl Sends<'_> {
         let machine = self.machine.as_ref().map_err(Stays::clone);
         // GitHub's machines answer also while the other one is silent.
         if let Err(why) = &machine
-            && what.github != Some(Host::Linux)
-            && !self.hosts(what)?
+            && what.github.is_none()
         {
             return Err(why.clone());
         }
@@ -86,13 +98,14 @@ impl Sends<'_> {
     fn away(&self) -> Away<'_> {
         Away {
             leaves: &self.leaves,
+            runners: &self.runners,
             github: self.github,
             search: self.search,
             runner: &*self.runner,
         }
     }
 
-    /// Whether a test that `what` picks starts a sandbox, so that GitHub's macOS machines run it.
+    /// Whether a test that `what` picks starts a sandbox, so that no run that a session holds can pass it.
     pub fn hosts(&self, what: &What) -> Result<bool, Stays> {
         self.away().hosts(what)
     }
@@ -114,10 +127,7 @@ impl Sends<'_> {
             &job.commit,
         )?;
         let push = || {
-            let git = Git {
-                clone: &what.clone,
-                runner: &*self.runner,
-            };
+            let git = Git::of(&what.clone, &*self.runner);
             // The lease says that no such branch is there yet.
             let lease = format!("--force-with-lease={name}:");
             let to = format!("{}:{name}", job.commit);
@@ -128,56 +138,232 @@ impl Sends<'_> {
         ended
     }
 
-    /// Runs run `id`, which is `what`, added at `since`, over there and gives its exit code. `waits` stands while it waits for a place.
+    /// Has the other machine do `runs`, which were added at `since` on the files of one commit, by one job. Each gets what it
+    /// came to, or why it stays. `waits` stands while the job waits for a place.
     pub(crate) fn run(
         &self,
-        (id, what): (u64, &What),
+        runs: &mut [Sent<'_>],
         since: At,
         waits: &Path,
-        log: &mut impl Write,
-    ) -> Result<i32, Stays> {
-        let (machine, job) = self.job(what, since, None)?;
-        if let Some(branch) = self.leaves.branch(&job) {
-            return self.hosted((id, what), branch.of(&job.commit), &job, log);
-        }
-        let machine = machine?;
-        let runner = &*self.runner;
-        let git = Git {
-            clone: &what.clone,
-            runner,
-        };
-        let objects = Objects::of(&git)?;
-        // Its difference where one from the commit that the machine has may go, else all files.
-        let files = |held: Option<&Sha>| match held.zip(job.shown.as_ref()) {
-            Some((held, main)) if objects.compares(held, &job.commit, main)? => objects
-                .difference(held, &job.commit)
-                .map(Parcel::Difference),
-            _ => objects.archive(&job.commit).map(Parcel::Tar),
-        };
-        thread::scope(|both| {
-            // Looked up while the job runs: it takes seconds, and the line stands at the end.
-            let unbuilt = both.spawn(|| job.unbuilt(&what.clone, runner));
-            let code = machine.run(&job, files, waits, log)?;
-            let told = match unbuilt.join() {
-                Ok(Ok(files)) if files.is_empty() => return Ok(code),
-                Ok(Ok(files)) => {
-                    let files: Vec<String> = files.into_iter().collect();
-                    format!(
-                        "away: this change touches files with code for macOS alone, which nothing built there: {}",
-                        files.join(", ")
-                    )
-                }
-                Ok(Err(why)) => format!(
-                    "away: whether code for macOS alone changed is not known: {why}"
-                ),
-                Err(_) => {
-                    "away: whether code for macOS alone changed is not known".to_owned()
+    ) -> Result<Vec<Result<Came, Stays>>, Stays> {
+        // Nothing goes over by it before all is asked below. A run for GitHub's machines needs none.
+        let machine = self.machine.as_ref().ok();
+        let machine =
+            machine.filter(|_| runs.iter().any(|run| run.what.github.is_none()));
+        let opened = machine.map(Machine::call);
+        // One ask to GitHub is for all of them.
+        let look = runs.first().and_then(|run| {
+            let several = runs.len() > 1;
+            let repo = run.what.repo.as_ref().filter(|_| several)?;
+            self.look(&run.what.clone, repo)
+        });
+        let mut ends = Vec::new();
+        let (mut jobs, mut together) = (Vec::<Job>::new(), Vec::new());
+        for run in runs.iter_mut() {
+            let job = match self.job(run.what, since, look.clone()) {
+                Ok((_, job)) => job,
+                Err(why @ Stays::Shut(_)) => return Err(why),
+                Err(why) => {
+                    ends.push(Some(Err(why)));
+                    continue;
                 }
             };
-            if let Err(error) = writeln!(log, "{told}") {
+            if let Some(branch) = self.leaves.branch(&job) {
+                let name = branch.of(&job.commit);
+                let code = self.hosted((run.id, run.what), name, &job, &mut run.log);
+                ends.push(Some(code.map(|code| Came {
+                    code,
+                    tested: None,
+                    patch: None,
+                })));
+                continue;
+            }
+            if jobs.first().is_some_and(|first| !job.goes_with(first)) {
+                ends.push(Some(Err(Stays::here(
+                    "its files are others than those of the job that it goes with",
+                ))));
+                continue;
+            }
+            ends.push(None);
+            jobs.push(job);
+            together.push(run);
+        }
+        let mut came = match jobs.is_empty() {
+            true => Vec::new(),
+            false => self.together(opened, &jobs, &mut together, waits)?,
+        }
+        .into_iter();
+        let ends = ends.into_iter();
+        Ok(ends
+            .map(|end| {
+                end.or_else(|| came.next())
+                    .unwrap_or_else(|| Err(Stays::lost()))
+            })
+            .collect())
+    }
+
+    /// The one call for `jobs`, `opened` where there was a machine, each that of the run of `runs` at its place.
+    fn together(
+        &self,
+        opened: Option<Result<Opened<'_>, Stays>>,
+        jobs: &[Job],
+        runs: &mut [&mut Sent<'_>],
+        waits: &Path,
+    ) -> Result<Vec<Result<Came, Stays>>, Stays> {
+        let machine = self.machine.as_ref().map_err(Stays::clone)?;
+        let (Some(job), Some(clone)) = (
+            Job::of_all(jobs),
+            runs.first().map(|run| run.what.clone.as_path()),
+        ) else {
+            return Ok(Vec::new());
+        };
+        let opened = opened.unwrap_or_else(|| machine.call())?;
+        let runner = &*self.runner;
+        let git = Git::of(clone, runner);
+        let objects = Objects::of(&git)?;
+        // The commit, or the tree of its merge, whose files went over.
+        let ran = RefCell::new(job.commit.clone());
+        // Its difference where one from the commit that the machine has may go, else all files.
+        let files = |held: Option<&Sha>| {
+            if let Some((held, main)) = held.zip(job.shown.as_ref())
+                && objects.compares(held, &job.commit, main)?
+            {
+                let (goes, joins) = objects.joined(held, &job.commit)?;
+                if let Some(difference) = objects.difference(held, &goes)? {
+                    ran.replace(goes);
+                    return Ok(Parcel::Difference(difference, joins));
+                }
+            }
+            ran.replace(job.commit.clone());
+            objects.archive(&job.commit).map(Parcel::Tar)
+        };
+        let whats: Vec<&What> = runs.iter().map(|run| run.what).collect();
+        thread::scope(|beside| {
+            // Looked up while the job runs: it takes seconds, and the lines stand at the end.
+            let unbuilt =
+                beside.spawn(|| Unbuilt(job.unbuilt(clone, runner)).to_string());
+            let left_out = beside.spawn(|| {
+                let tests = whats.iter().map(|what| {
+                    LeftOut(job.left_out(&what.command, clone, runner)).to_string()
+                });
+                tests.collect::<Vec<_>>()
+            });
+            let mut offers: Vec<Offers> =
+                runs.iter().map(|run| Offers::of(run.what)).collect();
+            let mut parts: Vec<Part<'_>> = runs
+                .iter_mut()
+                .zip(jobs)
+                .zip(&mut offers)
+                .map(|((run, job), offers)| Part {
+                    command: &job.command,
+                    log: &mut *run.log,
+                    offers,
+                })
+                .collect();
+            let ends = opened.run(&job, files, waits, &mut parts)?;
+            let unbuilt = unbuilt.join().unwrap_or_else(|_| {
+                "away: whether code for macOS alone changed is not known".to_owned()
+            });
+            let left_out = left_out.join().unwrap_or_else(|_| {
+                let line =
+                    "away: which tests for macOS alone this run left out is not known";
+                vec![line.to_owned(); runs.len()]
+            });
+            // The runs went over the same files, so one that failed asks for all.
+            let differs = LazyCell::new(|| objects.differs(&job.commit, &ran.borrow()));
+            let told = ends.into_iter().zip(runs).zip(offers).zip(left_out);
+            Ok(told
+                .map(|(((end, run), offers), left_out)| {
+                    let Ended { code, tested } = end?;
+                    let failed = code != 0;
+                    let patch = failed.then(|| {
+                        offers.patch_if_kept(&git, (&job.commit, &differs), run.what)
+                    });
+                    run.tell([&left_out, &unbuilt]);
+                    Ok(Came {
+                        code,
+                        tested,
+                        patch: patch.flatten(),
+                    })
+                })
+                .collect())
+        })
+    }
+}
+
+/// A run that goes to another machine.
+pub(crate) struct Sent<'a> {
+    /// Its number.
+    pub(crate) id: u64,
+    /// What was asked.
+    pub(crate) what: &'a What,
+    /// Its output.
+    pub(crate) log: &'a mut dyn Write,
+}
+
+impl Sent<'_> {
+    /// Writes each of `lines` that says something at the end of its output.
+    fn tell(&mut self, lines: [&str; 2]) {
+        for line in lines.into_iter().filter(|line| !line.is_empty()) {
+            if let Err(error) = writeln!(self.log, "{line}") {
                 tracing::warn!(%error, "co run: a line of the log is not written");
             }
-            Ok(code)
-        })
+        }
+    }
+}
+
+/// What a run on another machine came to.
+pub(crate) struct Came {
+    /// Its exit code.
+    pub(crate) code: i32,
+    /// What is known of its tests; none where the machine does not tell it.
+    pub(crate) tested: Option<Tested>,
+    /// Where that is a failure, the patch of what the compiler offers to rewrite by itself.
+    pub(crate) patch: Option<String>,
+}
+
+/// The tests for macOS alone that a run left out, as its log tells of them; nothing where it left none out.
+struct LeftOut(Result<BTreeSet<String>, Stays>);
+
+impl fmt::Display for LeftOut {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.0 {
+            Ok(tests) if tests.is_empty() => Ok(()),
+            Ok(tests) => {
+                let tests: Vec<&str> = tests.iter().map(String::as_str).collect();
+                write!(
+                    f,
+                    "away: tests for macOS alone, which this run left out: {}; `--mac macos` runs them",
+                    tests.join(", ")
+                )
+            }
+            Err(why) => write!(
+                f,
+                "away: which tests for macOS alone this run left out is not known: {why}"
+            ),
+        }
+    }
+}
+
+/// The files with code for macOS alone that a job did not build, as its log tells of them; nothing where there are none.
+struct Unbuilt(Result<BTreeSet<String>, Stays>);
+
+impl fmt::Display for Unbuilt {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.0 {
+            Ok(files) if files.is_empty() => Ok(()),
+            Ok(files) => {
+                let files: Vec<&str> = files.iter().map(String::as_str).collect();
+                write!(
+                    f,
+                    "away: this change touches files with code for macOS alone, which nothing built there: {}",
+                    files.join(", ")
+                )
+            }
+            Err(why) => write!(
+                f,
+                "away: whether code for macOS alone changed is not known: {why}"
+            ),
+        }
     }
 }

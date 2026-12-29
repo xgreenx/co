@@ -17,6 +17,7 @@ mod log;
 mod look;
 mod rules;
 mod run;
+mod unpressed;
 mod users;
 
 pub use log::{
@@ -36,8 +37,17 @@ pub use look::{
 pub use rules::{
     Cache,
     DiskRules,
+    KeepError,
 };
 pub use run::Run;
+pub use unpressed::{
+    ByItself,
+    CameTo,
+    Closes,
+    FreesItself,
+    IsClosed,
+    Unpressed,
+};
 pub use users::{
     Container,
     Open,

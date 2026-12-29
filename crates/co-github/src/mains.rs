@@ -1,6 +1,9 @@
 //! The main branches whose checks are watched: the `[[main]]` rows of `runs.toml`.
 
-use std::collections::BTreeMap;
+use std::collections::{
+    BTreeMap,
+    BTreeSet,
+};
 
 use co_core::{
     Build,
@@ -26,21 +29,36 @@ const RUNS: &str = "runs.toml";
 pub struct MainRow {
     /// The repository.
     pub repo: Repo,
-    /// Its main branch.
-    pub branch: String,
+    /// What rows of an older form name. It decides nothing: GitHub names the default branch.
+    #[serde(default)]
+    branch: Option<String>,
     /// The job that passes when the tests did, by its workflow file.
     pub workflows: BTreeMap<String, String>,
+    /// The checks that a request into the default branch must pass, in place of those that its rules at GitHub require; those of
+    /// GitHub where none is named.
+    #[serde(default)]
+    pub required: Vec<String>,
     /// How long a red branch waits for its repair before the team lead hears again, such as `30m`.
     pub repair: SignedDuration,
+    /// The way back where a commit of the branch serves before its checks have ended: who brought a failure reads it.
+    #[serde(default)]
+    pub back: Option<String>,
     /// Whether `co pr merge` merges nothing onto the branch while it is red, but what mends it.
     #[serde(default)]
     pub stops_merges: bool,
-    /// How many of its pull requests are ready or finished drafts at most, before no further one is opened.
+    /// How many of its pull requests are ready at most, before no further one is opened.
     #[serde(default = "MainRow::most_ready")]
     pub most_ready: usize,
+    /// How many of its drafts are open at most beside those, before a further change goes into one of them.
+    #[serde(default = "MainRow::most_drafts")]
+    pub most_drafts: usize,
     /// How many points the rows of one request have together at most, where several finished changes go into it.
     #[serde(default = "MainRow::most_points")]
     pub most_points: u32,
+    /// Whether a member hears ahead of a conflict: the author of a request that it conflicts with a ready one, and whoever takes
+    /// a row which ready one to begin on top of. One that another stands on merges by a merge commit where it may.
+    #[serde(default)]
+    pub conflicts_ahead: bool,
 }
 
 /// The file's `[[main]]` rows; its others are the run watch's.
@@ -51,8 +69,16 @@ struct MainRows {
 }
 
 impl MainRow {
-    /// `rows`, refused where one stops merges and names no check that could turn red.
+    /// `rows`, refused where two are of one repository, and where one stops merges and names no check that could turn red.
     pub fn judged(rows: Vec<MainRow>) -> Result<Vec<MainRow>, ConfigError> {
+        let mut named = BTreeSet::new();
+        if let Some(row) = rows.iter().find(|row| !named.insert(&row.repo)) {
+            return Err(ConfigError::Twice {
+                place: format!("{RUNS}: [[main]]"),
+                named: row.repo.to_string(),
+                why: "each row stands for the default branch, whatever `branch` it says, so one holds all of it",
+            });
+        }
         match rows
             .iter()
             .find(|row| row.stops_merges && row.workflows.is_empty())
@@ -75,8 +101,9 @@ impl MainRow {
         if !self.stops_merges {
             return Ok(None);
         }
+        let branch = github.repo_default_branch(&self.repo)?;
         for (workflow, gate) in &self.workflows {
-            let runs = github.runs(&self.repo, workflow, "push", Some(&self.branch))?;
+            let runs = github.runs(&self.repo, workflow, "push", Some(&branch))?;
             let jobs = |run| github.job_attempts(&self.repo, run);
             let red = |ended: Ended| ended.red(|_| false);
             if let Some((run, Some(_))) = Gate(gate).newest(runs, jobs, red)? {
@@ -91,6 +118,11 @@ impl MainRow {
         5
     }
 
+    /// Where a row names no number of drafts, and for a repository without a row.
+    pub const fn most_drafts() -> usize {
+        3
+    }
+
     /// Where a row names no number of points, and for a repository without a row.
     pub const fn most_points() -> u32 {
         8
@@ -100,6 +132,15 @@ impl MainRow {
     pub fn all(build: &Build) -> Result<Vec<MainRow>, ConfigError> {
         let file: MainRows = build.read_if_there(RUNS)?.unwrap_or_default();
         MainRow::judged(file.main)
+    }
+
+    /// The repositories whose members hear ahead of a conflict, by the rows in `build`.
+    pub fn told_ahead(build: &Build) -> Result<BTreeSet<Repo>, ConfigError> {
+        let rows = MainRow::all(build)?.into_iter();
+        Ok(rows
+            .filter(|row| row.conflicts_ahead)
+            .map(|row| row.repo)
+            .collect())
     }
 
     /// The rows in `text`, a runs file's.

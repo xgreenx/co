@@ -68,6 +68,11 @@ performance = [["performance-engineer"]]
 deployability = [["release-operator"]]
 gate = [["security-auditor"], ["architect"]]
 
+# A change of these alone needs none of `always`.
+[[review.texts]]
+repo = "ada/company"
+globs = ["texts/**"]
+
 [[review.path]]
 repo = "*"
 globs = [".github/workflows/**"]

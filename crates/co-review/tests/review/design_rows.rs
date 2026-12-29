@@ -64,7 +64,7 @@ const HEAD: &str =
     "| row | owner | files | after | points | state |\n|---|---|---|---|---|---|\n";
 /// The plan: a row to design, one that waits for it and for another, and that other.
 const PLAN: &str = "| Menu. dishes | free (developer) | a.rs | | 13 | open |\n\
-                    | Fee. a price | free (developer) | b.rs | Menu, Door | 2 | waiting |\n\
+                    | Fee. a price | free (developer) | b.rs | Menu, Door | 2 | open |\n\
                     | Door. red | free (developer) | c.rs | | 1 | open |\n";
 /// The rows of the design.
 const ROWS: &str = "| List: one list | free (developer) | a.rs | Door | 3 | open |\n\
@@ -114,6 +114,7 @@ impl Case {
             },
             at: None,
             by: String::new(),
+            base: "main".to_owned(),
             branch: "design".to_owned(),
             fork: false,
             head: commit_id("ee"),
@@ -166,7 +167,7 @@ fn the_rows_of_a_design_take_the_place_of_its_row() -> Outcome {
             "| Menu. dishes | free (developer) | a.rs | | 13 | dropped |",
             "| List: one list | free (developer) | a.rs | Door | 3 | open |",
             "| Page: it shows the list | free (developer) | p.rs | List | 5 | open |",
-            "| Fee. a price | free (developer) | b.rs | List, Page, Door | 2 | waiting |",
+            "| Fee. a price | free (developer) | b.rs | List, Page, Door | 2 | open |",
             "| Door. red | free (developer) | c.rs | | 1 | open |",
         ]
     );
@@ -288,7 +289,7 @@ fn a_row_of_another_plan_that_waits_for_it_is_named() -> Outcome {
     let plan = case.desk.path("plan.md");
     let plans = plan.parent().and_then(Path::parent).ok_or("the tasks")?;
     let waits = format!(
-        "{HEAD}| Sign: it hangs | free (developer) | s.rs | {} Menu | 1 | waiting |\n",
+        "{HEAD}| Sign: it hangs | free (developer) | s.rs | {} Menu | 1 | open |\n",
         case.desk.task
     );
     fs::write(plans.join(&other).join("plan.md"), waits)?;
@@ -468,7 +469,7 @@ fn a_person_s_tag_of_a_design_stands_whatever_its_rows_name() -> Outcome {
         desk.co("manager")
             .tag_by_content(&github, &pull(DESIGN), &head)?;
         let task = desk.store().load(&desk.task)?;
-        let tags = &task.tags[&pull(DESIGN)];
+        let tags = task.tags.get(&pull(DESIGN)).ok_or("no tags")?;
         assert!(tags.iter().any(|tag| tag == "secrets"), "{files}");
         let called = task.called_by_content(&pull(DESIGN), "secrets");
         assert_eq!(called, None, "{files}");

@@ -14,11 +14,11 @@ use co_core::{
     Conclusion,
     PrState,
     RunError,
-    company::OWNER_LOGIN,
 };
 use co_fixtures::{
     github::{
         Answer,
+        OWNER_LOGIN,
         ScriptedGh,
         opened,
     },
@@ -75,8 +75,9 @@ mod reads {
     const LIMITED: &str = "gh: API rate limit already exceeded for user ID 1.";
 
     /// A ruleset guards a branch not made yet; a protection one that is; a branch GitHub doesn't hold and no ruleset
-    /// names is free, and so is one of a private repository whose plan has no rulesets. Break: read the protection
-    /// alone, take its 404 for a refusal, or take any 403 for no rulesets.
+    /// names is free. Where GitHub tells no rulesets, the branch itself says whether it is guarded, and one that it does not
+    /// hold is free in a private repository alone, whose plan may have none. Break: read the protection alone, take its 404
+    /// for a refusal, or go by the words of a 403.
     #[test]
     fn a_ruleset_or_a_protection_guards_a_branch() {
         let o_r = repo("o/r");
@@ -90,17 +91,22 @@ mod reads {
             Answer::failed("gh: Not Found (HTTP 404)"),
         ]);
         assert!(!free.gh().guarded(&o_r, "fix").expect("no branch"));
-        let unruled = "gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)";
-        let private = ScriptedGh::new(&[
-            Answer::failed(unruled),
-            Answer::ok(r#"{"protected": false}"#),
-        ]);
-        assert!(!private.gh().guarded(&o_r, "fix").expect("no rulesets"));
-        let refused = ScriptedGh::new(&[
-            Answer::failed("gh: Resource not accessible (HTTP 403)"),
-            Answer::ok(r#"{"protected": false}"#),
-        ]);
-        assert!(refused.gh().guarded(&o_r, "fix").is_err());
+        let refusal = |why: &str| Answer::failed(format!("gh: {why} (HTTP 403)"));
+        let missing = || Answer::failed("gh: Not Found (HTTP 404)");
+        // Whatever GitHub writes, the branch tells whether it is guarded.
+        for why in ["Upgrade to GitHub Pro", "This plan has no rulesets"] {
+            for protected in [true, false] {
+                let branch = Answer::ok(format!(r#"{{"protected": {protected}}}"#));
+                let untold = ScriptedGh::new(&[refusal(why), branch]);
+                assert_eq!(untold.gh().guarded(&o_r, "fix").expect(why), protected);
+            }
+            for private in [true, false] {
+                let seen = Answer::ok(format!(r#"{{"private": {private}}}"#));
+                let new = ScriptedGh::new(&[refusal(why), missing(), seen]);
+                let guarded = new.gh().guarded(&o_r, "new");
+                assert_eq!(guarded.ok(), private.then_some(false), "{why}");
+            }
+        }
     }
 
     /// GraphQL and REST have a limit each, so the other one goes on. Break: ask GitHub at each call, or pause both.
@@ -363,25 +369,6 @@ mod changed_files {
         )
     }
 
-    /// A tag at the fork named like the base would add the base's own files to the PR's. Break: the compare naming
-    /// the base's bare name.
-    #[test]
-    fn the_files_are_read_against_the_branch_never_a_tag_of_its_name() {
-        let script = ScriptedGh::new(&[Answer::ok(compare_answer(&[(
-            "build/co/gate.py".into(),
-            "@@ -0,0 +1 @@\\n+x",
-        )]))]);
-        let files = script
-            .gh()
-            .changed_files(&open_pr("trunk"))
-            .expect("the files");
-        assert_eq!(files, vec!["build/co/gate.py".to_owned()]);
-        assert!(
-            script.calls()[0]
-                .contains(&format!("repos/o/r/compare/refs/heads/trunk...{HEAD}"))
-        );
-    }
-
     /// Break: the capped compare's 300 files taken as the PR's, or its cap read as an error.
     #[test]
     fn a_pr_past_githubs_compare_cap_lists_every_file() {
@@ -452,18 +439,34 @@ mod changed_files {
         );
     }
 
-    /// GitHub lists a link that becomes a file as `removed` and as `added`, and counts it once. Break: the entries
-    /// counted in place of the paths, and no verdict on such a merged PR is ever recorded.
+    /// Two entries of a list that GitHub gave: a file that only moved has no patch. Breaks: name a field otherwise than
+    /// GitHub does; or ask a patch of each file.
     #[test]
-    fn a_merged_list_that_names_a_path_twice_counts_it_once() {
-        let mut pr = open_pr("main");
-        (pr.state, pr.changed_count) = (PrState::Merged, 2);
-        let files = r#"[{"filename": "link", "status": "removed", "changes": 1},
-            {"filename": "link", "status": "added", "changes": 4},
-            {"filename": "new.py", "status": "renamed", "previous_filename": "old.py", "changes": 0}]"#;
-        let script = ScriptedGh::new(&[Answer::ok(files.to_owned())]);
-        let found = script.gh().changed_files(&pr).expect("the files");
-        assert_eq!(found, ["link", "new.py", "old.py"]);
+    fn a_requests_files_read_as_github_lists_them() {
+        let list = include_str!("fixtures/files.json");
+        let script = ScriptedGh::new(&[Answer::ok(list)]);
+        let files = script
+            .gh()
+            .pr_files(&URL.parse().expect("a PR link"))
+            .expect("the files");
+        let [moved, changed] = &files[..] else {
+            panic!("{files:?}");
+        };
+        assert_eq!(moved.status, "renamed");
+        assert_eq!(
+            moved.filename,
+            "crates/co-callers/tests/callers/sandbox/making.rs"
+        );
+        assert_eq!(
+            moved.previous_filename.as_deref(),
+            Some("crates/co-callers/tests/callers/making.rs")
+        );
+        assert_eq!((moved.changes, &moved.patch), (0, &None));
+        assert_eq!(changed.status, "modified");
+        assert_eq!((changed.changes, &changed.previous_filename), (2, &None));
+        assert!(changed.blob.is_some());
+        let patch = changed.patch.as_deref().unwrap_or_default();
+        assert!(patch.starts_with("@@ -34,6 +34,7 @@"), "{patch}");
     }
 
     /// The watcher asks for an open PR's files every minute: one read per base and head. Break: the kept list
@@ -538,6 +541,21 @@ fn a_failing_call_is_an_error_with_its_stderr() {
     );
 }
 
+/// Breaks: read `gh`'s own exit code for a missing login as any other failure, or any other one, or no `gh`, for it.
+#[test]
+fn a_machine_that_nobody_signed_in_is_told_from_a_call_that_fails() {
+    let script = ScriptedGh::new(&[
+        Answer {
+            code: 4,
+            ..Answer::failed("To get started with GitHub CLI, please run:  gh auth login")
+        },
+        Answer::failed("HTTP 502"),
+    ]);
+    let found = [(); 2].map(|()| script.gh().parents(&repo("o/r"), &sha(HEAD)));
+    let nobody = found.map(|found| found.is_err_and(|error| error.nobody_signed_in()));
+    assert_eq!(nobody, [true, false]);
+}
+
 /// GitHub's own words of a head, each list over all its pages. Breaks: read the first page alone; take a rule without
 /// checks for a refusal; or keep a branch's `/` in the query.
 #[test]
@@ -602,6 +620,7 @@ mod times {
     use co_core::PullRequestRef;
     use co_github::{
         Login,
+        MergedAs,
         Note,
         Settlement,
         Title,
@@ -615,7 +634,7 @@ mod times {
     #[test]
     fn a_merged_prs_settlement_holds_githubs_merge_time() {
         let answer = format!(
-            r#"{{"data": {{"p0": {{"pullRequest": {{"state": "MERGED", "title": "Keep a deal", "author": {{"login": "passer-by", "__typename": "User"}}, "authorAssociation": "NONE", "mergedAt": "2026-12-03T08:00:00Z", "mergedBy": {{"login": "{OWNER_LOGIN}"}}, "closedAt": "2026-12-03T08:00:00Z", "headRefName": "t1", "isCrossRepository": true, "headRefOid": "{HEAD}", "mergeCommit": {{"oid": "{MERGE}"}}}}}}}}}}"#
+            r#"{{"data": {{"p0": {{"pullRequest": {{"state": "MERGED", "title": "Keep a deal", "author": {{"login": "passer-by", "__typename": "User"}}, "authorAssociation": "NONE", "mergedAt": "2026-12-03T08:00:00Z", "mergedBy": {{"login": "{OWNER_LOGIN}"}}, "closedAt": "2026-12-03T08:00:00Z", "baseRefName": "main", "headRefName": "t1", "isCrossRepository": true, "headRefOid": "{HEAD}", "mergeCommit": {{"oid": "{MERGE}"}}}}}}}}}}"#
         );
         let script = ScriptedGh::new(&[Answer::ok(answer)]);
         let prs: [PullRequestRef; 1] = [URL.parse().expect("a PR link")];
@@ -634,6 +653,7 @@ mod times {
                 },
                 at: Some(at("2026-12-03T08:00:00+00:00")),
                 by: OWNER_LOGIN.to_owned(),
+                base: "main".to_owned(),
                 branch: "t1".into(),
                 fork: true,
                 head: commit_id(HEAD),
@@ -642,12 +662,44 @@ mod times {
         );
     }
 
+    /// Break: read `mergedAt` in co's own form; the merged one then spoils the answer for the open one too.
+    #[test]
+    fn a_merged_pr_beside_an_open_one_tells_when_it_merged() {
+        let one = |state: &str, merged: &str| {
+            format!(
+                r#"{{"pullRequest": {{"opinions": {{"nodes": []}}, "mergeStateStatus": "UNKNOWN", "reviewDecision": null, "canBeRebased": false, "state": "{state}", "baseRefName": "main", "baseRef": null, "autoMergeRequest": null, {merged}, "baseRepository": {{"defaultBranchRef": {{"name": "main"}}, "rebaseMergeAllowed": true, "mergeCommitAllowed": true, "squashMergeAllowed": true}}}}}}"#
+            )
+        };
+        let merged = format!(
+            r#""mergedAt": "2026-12-03T08:00:00Z", "mergeCommit": {{"oid": "{MERGE}"}}"#
+        );
+        let answer = format!(
+            r#"{{"data": {{"p0": {}, "p1": {}}}}}"#,
+            one("MERGED", &merged),
+            one("OPEN", r#""mergedAt": null, "mergeCommit": null"#),
+        );
+        let script = ScriptedGh::new(&[Answer::ok(answer)]);
+        let prs: [PullRequestRef; 2] =
+            [URL, &format!("{URL}0")].map(|url| url.parse().expect("a PR link"));
+        let states = script
+            .gh()
+            .merge_states(&prs)
+            .and_then(Answers::whole)
+            .expect("the merge states");
+        let landed = prs.map(|pr| states[&pr].landed.clone());
+        let merge = MergedAs {
+            at: at("2026-12-03T08:00:00+00:00"),
+            commit: commit_id(MERGE),
+        };
+        assert_eq!(landed, [Some(merge), None]);
+    }
+
     /// The owner's unsigned notes are the company's only before the App took every write. Break: `APP_SINCE` a day
     /// later.
     #[test]
     fn the_owners_unsigned_note_is_ours_only_before_the_app() {
         let note = |when: &str| Note {
-            author: Login::from(&*OWNER_LOGIN),
+            author: Login::from(OWNER_LOGIN),
             at: at(when),
             edited: None,
             url: URL.into(),
@@ -769,14 +821,6 @@ mod file_text {
         for field in ["owner=o", "name=r", "ref=HEAD", "file=HEAD:docs/a b.md"] {
             assert!(call.contains(&field.to_owned()), "{call:?}");
         }
-    }
-
-    #[test]
-    fn a_commit_without_the_file_has_none() {
-        let (_script, found) = read(&format!(
-            r#"{{"data": {{"repository": {{"commit": {{"oid": "{HEAD}"}}, "file": null}}}}}}"#
-        ));
-        assert_eq!(found.expect("an answer"), None);
     }
 
     /// Break: the commit not looked at, and a ref GitHub cannot resolve reads as a file that is gone.

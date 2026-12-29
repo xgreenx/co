@@ -1,4 +1,4 @@
-//! `co look`: the last look at a row whose work is merged.
+//! `co look`: what is said of a row once its work is merged.
 
 use std::process::ExitCode;
 
@@ -7,20 +7,18 @@ use clap::{
     Subcommand,
 };
 use co_core::{
-    Found,
     Refusal,
-    SeenOnce,
     TaskId,
 };
-use co_messages::queue::QueueCheck;
-use co_review::{
-    last_look::{
-        OpenLooks,
-        Settled,
-    },
-    look::OneLine,
+use co_messages::{
+    envelope::Kind,
+    queue::QueueCheck,
 };
-use jiff::Timestamp;
+use co_review::last_look::{
+    BuiltBeside,
+    Failed,
+};
+use co_store::order::Subtask;
 
 use super::Post;
 use crate::{
@@ -31,34 +29,29 @@ use crate::{
     cmd::msg::Print,
 };
 
-/// Look whether a row whose work is merged works live, for a member who never took it. It works: the row is over. It does
-/// not: anybody of its role may take it, before all others. With nothing after it: each open look, the oldest first, with
-/// who has it and what it waits for.
+/// Say of a row whose work is merged that it does not work, that more is to come, or which other rows were built with it. A
+/// row is done at its last merge, and nobody is asked to look at it.
 #[derive(Debug, Args)]
 pub struct LookArgs {
     #[command(subcommand)]
-    what: Option<What>,
+    what: What,
 }
 
-/// What is said of a look.
+/// What is said of a merged row.
 #[derive(Debug, Subcommand)]
 enum What {
-    /// Take the look at a row: it is yours until you say what you saw.
-    Take(LookedRow),
-    /// It works. Refused while a request of the row is open.
-    Works(Saying),
-    /// It does not work: the row is free again, with what you saw for whoever takes it.
+    /// A done row does not work: it is free again before all others, with what you saw for whoever takes it.
     Fails(Saying),
-    /// More is to come in a row that you built: nobody looks at what is merged before the next merge.
+    /// More is to come in a row that you built: what is merged of it does not end it.
     Later(Saying),
-    /// What there is to see has not happened yet: you are free of the look, and somebody at rest gets it once it can be
-    /// seen, after a day where that is an event.
-    Waits(Waiting),
+    /// The merged requests of a row that you built hold others too, which wait for it: those end with them, and nobody begins
+    /// them.
+    Built(Beside),
 }
 
-/// The row a look is at.
+/// The row that something is said of.
 #[derive(Debug, Args)]
-struct LookedRow {
+struct MergedRow {
     /// The task.
     id: TaskId,
     /// The row's short name, the first word of its first cell.
@@ -69,63 +62,37 @@ struct LookedRow {
 #[derive(Debug, Args)]
 struct Saying {
     #[command(flatten)]
-    at: LookedRow,
-    /// In one line: what you ran or looked at, where, and what it showed; with `later`, what comes.
+    at: MergedRow,
+    /// In one line: what you ran, where, and what it showed; with `later`, what comes.
     said: String,
 }
 
-/// What a look waits for, and when that can be seen.
+/// A row and the others that its requests built too.
 #[derive(Debug, Args)]
-struct Waiting {
+struct Beside {
     #[command(flatten)]
-    looked: LookedRow,
-    /// In one line: what has to happen first.
-    said: OneLine,
-    /// When it can be seen, within a week: `2026-12-26T20:00Z`.
-    #[arg(long, value_name = "TIME", conflicts_with = "event")]
-    at: Option<Timestamp>,
-    /// What has to happen first, where nobody knows the hour.
-    #[arg(long, value_name = "WHAT")]
-    event: Option<OneLine>,
-}
-
-impl Waiting {
-    /// When it can be seen; refused with the command where nothing says so.
-    fn seen(&self) -> Result<SeenOnce, Refusal> {
-        match (self.at, &self.event) {
-            (Some(at), _) => Ok(SeenOnce::At(at.into())),
-            (None, Some(event)) => Ok(SeenOnce::Event(event.as_ref().to_owned())),
-            (None, None) => {
-                let LookedRow { id, row } = &self.looked;
-                Err(Refusal::new(format!(
-                    "say when it can be seen: `co look waits {id} {row} \"<for what>\" --at <time>`, or `--event \"<what \
-                     has to happen>\"` where nobody knows the hour."
-                )))
-            }
-        }
-    }
+    at: MergedRow,
+    /// Each that is built whole, by its task: T-0001/Menu
+    #[arg(required = true)]
+    built: Vec<Subtask>,
 }
 
 impl What {
-    fn at(&self) -> &LookedRow {
+    fn at(&self) -> &MergedRow {
         match self {
-            What::Take(at) => at,
-            What::Works(saying) | What::Fails(saying) | What::Later(saying) => &saying.at,
-            What::Waits(waiting) => &waiting.looked,
+            What::Fails(saying) | What::Later(saying) => &saying.at,
+            What::Built(beside) => &beside.at,
         }
     }
 }
 
 impl Command for LookArgs {
     fn queue(&self) -> QueueCheck {
-        match self.what {
-            Some(_) => QueueCheck::Forward,
-            None => QueueCheck::Read,
-        }
+        QueueCheck::Forward
     }
 
     fn about(&self) -> Option<About> {
-        let at = self.what.as_ref()?.at();
+        let at = self.what.at();
         Some(About::default().rows([&at.row]).within(&at.id))
     }
 
@@ -135,40 +102,10 @@ impl Command for LookArgs {
         checked: Checked<Self>,
     ) -> Result<ExitCode, Refusal> {
         let place = &ctx.company;
-        let Some(what) = self.what else {
-            let closed = place.build.closed_tasks();
-            let closed = closed.map_err(|e| Refusal::new(format!("co look: {e}")))?;
-            let looks =
-                OpenLooks::of(place.reader()?, |task| closed.named(&task.id).is_some())?;
-            ctx.out.print(looks)?;
-            return Ok(ExitCode::SUCCESS);
-        };
         let store = place.store(&checked)?;
         let mut co = place.acting(store)?;
         let out = &mut *ctx.out;
-        let settled = match what {
-            What::Take(LookedRow { id, row }) => {
-                let (_, row) = co.take_look(&id, &row)?;
-                let row = row.id();
-                out.print(format_args!(
-                    "You have the look at row {row} of {id}. `co look works {id} {row} \"<what it showed>\"` ends the look, \
-                     `co look fails` opens it again, and `co look waits` says what has to happen first.\n"
-                ))?;
-                return Ok(ExitCode::SUCCESS);
-            }
-            What::Waits(waiting) => {
-                let seen = waiting.seen()?;
-                let Waiting {
-                    looked: at, said, ..
-                } = waiting;
-                let (_, row) = co.look_waits(&at.id, &at.row, said.as_ref(), seen)?;
-                out.print(format_args!(
-                    "Noted: the look at row {} of {} waits, and you are free of it. Somebody at rest gets it then.\n",
-                    row.id(),
-                    at.id
-                ))?;
-                return Ok(ExitCode::SUCCESS);
-            }
+        match self.what {
             What::Later(Saying { at, said }) => {
                 let (_, row) = co.look_later(&at.id, &at.row, &said)?;
                 out.print(format_args!(
@@ -176,33 +113,41 @@ impl Command for LookArgs {
                     row.id(),
                     at.id
                 ))?;
-                return Ok(ExitCode::SUCCESS);
             }
-            What::Works(Saying { at, said }) => {
-                (co.settle_look(&at.id, &at.row, Found::Works(said))?, at.id)
+            What::Built(Beside { at, built }) => {
+                let over = co.look_built(&at.id, &at.row, &built)?;
+                let roster = co.store.roster()?;
+                for BuiltBeside { row, meant, closed } in &over {
+                    out.print(closed)?;
+                    let mut post = Post { place, out };
+                    let ended = post.rows_ended(&mut co, &row.task, closed);
+                    Post::landed(ended, format!("the messages that {row} is done"));
+                    let meant = meant.iter().filter_map(|name| roster.member(name));
+                    for member in meant.filter(|one| one.session != co.session.id) {
+                        let text = format!(
+                            "{row}, which was meant for you, is done: {} built it with {}/{}. There is nothing for you to do.",
+                            closed.results.join(", "),
+                            at.id,
+                            at.row
+                        );
+                        let told = post.tell(&member.session, text, Kind::Notice);
+                        Post::landed(told, format!("the word to {}", member.name));
+                    }
+                }
             }
-            What::Fails(Saying { at, said }) => {
-                (co.settle_look(&at.id, &at.row, Found::Fails(said))?, at.id)
+            What::Fails(Saying { at: MergedRow { id, row }, said }) => {
+                match co.look_fails(&id, &row, &said)? {
+                    Failed::Freed(row) => out.print(format_args!(
+                        "Row {} of {id} is open again and stands before all others; whoever takes it reads what you saw. Its team \
+                         lead and the manager hear of it.\n",
+                        row.id()
+                    ))?,
+                    Failed::Broken(row) => out.print(format_args!(
+                        "Noted: row {} of {id} does not work. {id} is closed: its team lead and the manager hear of it.\n",
+                        row.id()
+                    ))?,
+                }
             }
-        };
-        match settled {
-            (Settled::Closed(closed), id) => {
-                out.print(&closed)?;
-                let ended = Post { place, out }.rows_ended(&mut co, &id, &closed);
-                Post::landed(ended, format!("the messages that rows of {id} are done"));
-            }
-            (Settled::Seen { row }, id) => out.print(format_args!(
-                "Noted: row {} of {id} works. It was done at its last merge.\n",
-                row.id()
-            ))?,
-            (Settled::Broken { row }, id) => out.print(format_args!(
-                "Noted: row {} of {id} does not work. {id} is closed, so tell its team lead, who opens a task for the mend.\n",
-                row.id()
-            ))?,
-            (Settled::Freed { task: _, row }, id) => out.print(format_args!(
-                "Row {} of {id} is open again and stands before all others; whoever takes it reads what you saw.\n",
-                row.id()
-            ))?,
         }
         Ok(ExitCode::SUCCESS)
     }

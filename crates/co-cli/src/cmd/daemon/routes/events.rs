@@ -69,6 +69,8 @@ use crate::{
         daemon::{
             Daemon,
             common::Common,
+            moving::Moving,
+            own_runs::OwnRuns,
             present::{
                 AtLimits,
                 Present,
@@ -119,8 +121,8 @@ impl KnownChecks for LastChecks {
 
 impl Common<'_> {
     /// The handlers of GitHub's events, which tell `arrived`, `presses` and `buttons` of each, of the PRs they change,
-    /// of a wake's end, of the pinned versions, of the titles of the requests the page lists, and of the page's state, for
-    /// which `beside` tells the topics of other handlers.
+    /// of a wake's end, of the titles of the requests the page lists, and of the page's state, for which `beside` tells
+    /// the topics of other handlers.
     pub fn events(
         &self,
         arrived: SyncSender<()>,
@@ -134,7 +136,7 @@ impl Common<'_> {
         let staff = self.staff.clone();
         let checks = self.checks.clone();
         self.follow_requests(checks.clone(), presses.clone())?;
-        self.follow_waiting()?;
+        self.follow_waiting(checks.clone())?;
         let route = self.daemon.notices(
             &self.room,
             staff.clone(),
@@ -153,6 +155,7 @@ impl Common<'_> {
             store: Arc::clone(store.reading()),
             standings: self.standings.clone(),
             github: self.github.clone(),
+            yes: self.daemon.yes(),
             settings: self.daemon.settings.clone(),
             build: self.daemon.build.clone(),
             room: self.room.clone(),
@@ -182,13 +185,17 @@ impl Common<'_> {
             settings: self.daemon.settings.clone(),
             build: self.daemon.build.clone(),
             store: Arc::clone(store.reading()),
-            room: self.room.clone(),
             stages: Arc::clone(&stages),
+            moving: Moving {
+                room: self.room.clone(),
+                runs: Arc::new(OwnRuns::of(home.clone())),
+            },
         });
         let table = Arc::new(WorkTable {
             talk: Arc::new(self.talk()),
             seen: Arc::clone(&self.seen),
             stages: stages.clone(),
+            reviews: Arc::new(self.board.clone()),
         });
         let queue = Runs::home(home)
             .inspect_err(|error| tracing::error!(%error, "co daemon: the page shows no run of this machine"))
@@ -208,7 +215,7 @@ impl Common<'_> {
             publish_logs: Logs::of(home, id),
             told: Arc::default(),
         };
-        // The carry first: those after it read a PR's base as they hear of it.
+        // The carry first, then the PRs, which move the checks that are kept: those after them read both as they hear of it.
         let mut hears: Vec<Arc<dyn Hears>> = vec![
             self.carry.clone(),
             prs.clone(),
@@ -219,9 +226,11 @@ impl Common<'_> {
             self.conflicts.clone(),
             self.indexes.clone(),
             self.train.clone(),
+            self.proven.clone(),
             self.main.clone(),
             Arc::new(self.offers.clone()),
             Arc::new(self.merges.clone()),
+            Arc::new(self.approvals.clone()),
             Arc::new(self.merge_looks.clone()),
             Arc::new(self.calls.clone()),
             self.crowd.pulls.clone(),
@@ -282,7 +291,6 @@ impl Common<'_> {
             }),
             table,
             Arc::new(streams),
-            self.versions.clone(),
             Arc::new(wakes),
             Arc::new(titles),
             crews,
@@ -312,12 +320,15 @@ impl Common<'_> {
         })
     }
 
-    /// Has the thread of what waits on the owner read it from now on.
-    fn follow_waiting(&self) -> Result<(), Refusal> {
+    /// Has the thread of what waits on the owner read it from now on, the checks through `checks`.
+    fn follow_waiting(&self, checks: Arc<HeadChecks<Gh>>) -> Result<(), Refusal> {
+        let clock = self.clock.clone();
         let sources = WaitingSources {
             store: Arc::clone(self.daemon.store.reading()),
             settings: self.daemon.settings.clone(),
             github: self.github.clone(),
+            carry: self.carry.clone(),
+            checks: Box::new(move |prs| checks.read(prs, clock.now())),
         };
         let started = Arc::clone(&self.waiting).follow(sources);
         started.map_err(|error| {

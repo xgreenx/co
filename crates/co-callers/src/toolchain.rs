@@ -11,22 +11,30 @@ use std::{
     process,
 };
 
-/// A version of the compiler for which there is a clippy of ours, in `clippy/<version>`. The clippy links the compiler
-/// itself, so it reads code with this version alone, whatever version the project names.
+/// A version of the compiler that this program builds with. A clippy of ours, in `clippy/<version>`, links the compiler
+/// itself, so it reads code with its own version alone, whatever version the project names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Compiler {
     /// Rust 1.100.1.
     V1_100_1,
+    /// Rust 1.101.0.
+    V1_101_0,
 }
 
 impl Compiler {
     /// The one that reads the projects.
     pub const SERVES: Compiler = Compiler::V1_100_1;
 
+    /// Those that build a version of co: the one that reads the projects, and the next one. One commit of co moves its
+    /// `rust-toolchain.toml`, the folder of its clippy and [`Compiler::SERVES`] to the next one together: a build takes the
+    /// clippy from the folder of the compiler that the commit names.
+    pub const KNOWN: [Compiler; 2] = [Compiler::SERVES, Compiler::V1_101_0];
+
     /// Its number, by which rustup and the folder of its clippy name it.
     pub const fn version(self) -> &'static str {
         match self {
             Compiler::V1_100_1 => "1.100.1",
+            Compiler::V1_101_0 => "1.101.0",
         }
     }
 
@@ -39,6 +47,9 @@ impl Compiler {
 
 /// The variable that names the clippy, by which cargo's wrapper knows whom it hands over to.
 pub const CLIPPY: &str = "CO_CLIPPY";
+
+/// The variable that names the clippy which co's own tests read code with, as they are built.
+pub const TESTED_CLIPPY: &str = "TESTED_CLIPPY";
 
 /// Hands over to the clippy where cargo called this program in the compiler's place; none where somebody else called it.
 /// The clippy links libraries of the compiler, and the system tells nobody where they are whom a program of its own

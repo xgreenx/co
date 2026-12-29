@@ -2,7 +2,10 @@
 //! stand, and the words of the code.
 
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     hash::{
         DefaultHasher,
         Hash as _,
@@ -16,6 +19,7 @@ use co_facts::{
     LeftOut,
     Piece,
     Run,
+    Said,
 };
 use rustc_ast::{
     ast::{
@@ -52,6 +56,7 @@ use rustc_lexer::{
 };
 use rustc_middle::ty::TyCtxt;
 use rustc_parse::lexer::StripTokens;
+use rustc_session::Session;
 use rustc_span::{
     Ident,
     SourceFile,
@@ -59,7 +64,10 @@ use rustc_span::{
     sym,
 };
 
-use crate::facts::Reads as _;
+use crate::{
+    facts::Lines as _,
+    says::Worded as _,
+};
 
 /// The attributes that the compiler and `tracing` read. Any other hands the function, or the module around it, to a
 /// framework or to a macro, which wants it free.
@@ -97,20 +105,7 @@ impl<'tcx> Reading<'tcx> for TyCtxt<'tcx> {
             .definitions()
             .filter(|id| self.def_kind(*id) == DefKind::Mod);
         let map = self.sess.source_map();
-        let mut written = Written {
-            tcx: self,
-            within: String::new(),
-            function: None,
-            level: 0,
-            is_handed: false,
-            for_tests: false,
-            items: BTreeSet::new(),
-            handed: BTreeSet::new(),
-            named: BTreeSet::new(),
-            finds: Vec::new(),
-            runs: Vec::new(),
-            files: Vec::new(),
-        };
+        let mut written = Written::of(self.sess);
         let mut read = BTreeSet::new();
         for module in modules.chain([CRATE_DEF_ID]) {
             let (module, _) = self.hir_get_module(LocalModId::new_unchecked(module));
@@ -128,7 +123,7 @@ impl<'tcx> Reading<'tcx> for TyCtxt<'tcx> {
 
 /// What the files read so far hold.
 pub(crate) struct Written<'tcx> {
-    tcx: TyCtxt<'tcx>,
+    sess: &'tcx Session,
     /// The type or trait around, with `::` behind it.
     within: String,
     /// The function around.
@@ -141,8 +136,9 @@ pub(crate) struct Written<'tcx> {
     for_tests: bool,
     /// The items.
     items: BTreeSet<LeftOut>,
-    /// The places of the functions that an attribute hands to a framework or a macro, by file and line.
-    pub(crate) handed: BTreeSet<(String, u32)>,
+    /// The functions that an attribute hands to a framework or a macro, by file and line, each with its texts: those of its
+    /// attributes too, which no compiled function holds.
+    pub(crate) handed: BTreeMap<(String, u32), Vec<Said>>,
     /// The names that a macro outside a function gets, as in `entrypoint!(process)`: it wants such a function free.
     pub(crate) named: BTreeSet<String>,
     /// The blocks that stand too deep.
@@ -153,7 +149,71 @@ pub(crate) struct Written<'tcx> {
     pub(crate) files: Vec<String>,
 }
 
-impl Written<'_> {
+/// A statement or an item, as [`Written::run`] takes it in.
+struct Whole {
+    /// All of it.
+    span: Span,
+    /// The methods in it whose signatures a trait gives: all of each, and its body.
+    given: Vec<(Span, Span)>,
+}
+
+impl Whole {
+    /// One whose author chose all of it.
+    fn of(span: Span) -> Whole {
+        Whole {
+            span,
+            given: Vec::new(),
+        }
+    }
+
+    /// `item` of an `impl` of a trait.
+    fn of_trait(item: &AssocItem) -> Whole {
+        let body = match &item.kind {
+            AssocItemKind::Fn(method) => method.body.as_ref(),
+            _ => None,
+        };
+        Whole {
+            span: item.span,
+            given: body
+                .into_iter()
+                .map(|body| (item.span, body.span))
+                .collect(),
+        }
+    }
+
+    /// `item` of a file.
+    fn of_file(item: &Item) -> Whole {
+        let methods = match &item.kind {
+            ItemKind::Impl(of) if of.of_trait.is_some() => of.items.as_slice(),
+            _ => &[],
+        };
+        let methods = methods.iter().map(|method| Whole::of_trait(method));
+        Whole {
+            span: item.span,
+            given: methods.flat_map(|method| method.given).collect(),
+        }
+    }
+}
+
+impl<'tcx> Written<'tcx> {
+    /// Nothing is read so far.
+    pub(crate) fn of(sess: &'tcx Session) -> Written<'tcx> {
+        Written {
+            sess,
+            within: String::new(),
+            function: None,
+            level: 0,
+            is_handed: false,
+            for_tests: false,
+            items: BTreeSet::new(),
+            handed: BTreeMap::new(),
+            named: BTreeSet::new(),
+            finds: Vec::new(),
+            runs: Vec::new(),
+            files: Vec::new(),
+        }
+    }
+
     /// The items whose names stand at none of the places `known`, a file and a line each.
     pub(crate) fn left_out(&self, known: &BTreeSet<(&str, u32)>) -> Vec<LeftOut> {
         let items = self.items.iter();
@@ -163,42 +223,52 @@ impl Written<'_> {
             .collect()
     }
 
-    /// Takes in what `file` holds. One that is no whole file of code, such as a piece that a build script wrote, holds
-    /// nothing to tell of.
-    fn read(&mut self, file: &SourceFile) {
+    /// Takes in what `file` holds, and says whether it is code. One that is no whole file of it, such as a piece that a build
+    /// script wrote, holds nothing to tell of.
+    pub(crate) fn read(&mut self, file: &SourceFile) -> bool {
         let Some(text) = &file.src else {
-            return;
+            return false;
         };
         let parser = rustc_parse::new_parser_from_source_str(
-            &self.tcx.sess.psess,
+            &self.sess.psess,
             file.name.clone(),
             text.to_string(),
             StripTokens::ShebangAndFrontmatter,
         );
+        // The parser goes on behind an error that it tells, and leaves out what stands there.
+        let before = self.sess.dcx().err_count();
         let mut parser = match parser {
             Ok(parser) => parser,
-            Err(errors) => return errors.into_iter().for_each(|error| error.cancel()),
+            Err(errors) => {
+                errors.into_iter().for_each(|error| error.cancel());
+                return false;
+            }
         };
         match parser.parse_crate_mod() {
+            Err(error) => {
+                error.cancel();
+                false
+            }
+            Ok(_) if self.sess.dcx().err_count() > before => false,
             Ok(code) => {
                 self.run(
                     code.items
                         .iter()
                         .filter(|item| !matches!(item.kind, ItemKind::Use(..)))
-                        .map(|item| item.span),
+                        .map(|item| Whole::of_file(item)),
                 );
                 visit::walk_crate(self, &code);
+                true
             }
-            Err(error) => error.cancel(),
         }
     }
 
     fn add(&mut self, name: Ident, span: Span, attributes: &AttrVec) {
-        let (file, line, _) = self.tcx.lines(name.span);
-        let (_, first, last) = self.tcx.lines(span);
+        let (file, line, _) = self.sess.lines(name.span);
+        let (_, first, last) = self.sess.lines(span);
         let first = attributes
             .iter()
-            .map(|one| self.tcx.lines(one.span).1)
+            .map(|one| self.sess.lines(one.span).1)
             .fold(first, u32::min);
         if self.is_handed
             || !attributes.iter().all(|one| {
@@ -206,7 +276,14 @@ impl Written<'_> {
                     || one.is_doc_comment()
             })
         {
-            self.handed.insert((file.clone(), line));
+            let map = self.sess.source_map();
+            let own = attributes.iter().filter(|one| !one.is_doc_comment());
+            let own = own.map(|one| one.span).chain([span]);
+            let texts = own.filter_map(|span| map.span_to_snippet(span).ok());
+            self.handed.insert(
+                (file.clone(), line),
+                texts.flat_map(|text| text.said()).collect(),
+            );
         }
         // What stands inside of a function is part of that one.
         if self.function.is_some() {
@@ -237,17 +314,29 @@ impl Written<'_> {
     }
 
     /// Takes in the pieces of one list.
-    fn run(&mut self, spans: impl Iterator<Item = Span>) {
+    fn run(&mut self, wholes: impl Iterator<Item = Whole>) {
         let mut file = String::new();
-        let pieces: Vec<Piece> = spans
-            .filter_map(|span| {
-                let text = self.tcx.sess.source_map().span_to_snippet(span).ok()?;
-                let (of, first, last) = self.tcx.lines(span);
+        let pieces: Vec<Piece> = wholes
+            .filter_map(|Whole { span, given }| {
+                let text = self.sess.source_map().span_to_snippet(span).ok()?;
+                let (of, first, last) = self.sess.lines(span);
                 file = of;
+                let heads = given.iter().map(|(whole, body)| {
+                    let (_, first, last) = self.sess.lines(*whole);
+                    let (_, begins, _) = self.sess.lines(*body);
+                    (begins + 1).saturating_sub(first).min(last - first)
+                });
+                let head = heads.sum();
+                let from = |at: Span| (at.lo() - span.lo()).0 as usize;
+                let is_given = |at: usize| {
+                    let mut given = given.iter();
+                    given.any(|(whole, body)| (from(*whole)..from(*body)).contains(&at))
+                };
                 let mut hasher = DefaultHasher::new();
                 let mut words = 0;
                 let mut at = 0;
                 for token in rustc_lexer::tokenize(&text, FrontmatterAllowed::No) {
+                    let is_own = !is_given(at);
                     let word = text.get(at..at + token.len as usize).unwrap_or_default();
                     at += token.len as usize;
                     // A formatter adds a comma behind the last of a list that it breaks into lines.
@@ -259,12 +348,13 @@ impl Written<'_> {
                             | TokenKind::Comma
                     ) {
                         word.hash(&mut hasher);
-                        words += 1;
+                        words += u32::from(is_own);
                     }
                 }
                 Some(Piece {
                     first,
                     last,
+                    head,
                     words,
                     mark: hasher.finish(),
                 })
@@ -297,7 +387,7 @@ impl<'ast> Visitor<'ast> for Written<'_> {
             ItemKind::Trait(of) => {
                 if let Some(name) = item.kind.ident() {
                     self.add(name, item.span, &item.attrs);
-                    self.run(of.items.iter().map(|item| item.span));
+                    self.run(of.items.iter().map(|item| Whole::of(item.span)));
                     self.within(name.to_string(), |written| {
                         visit::walk_item(written, item)
                     });
@@ -305,12 +395,15 @@ impl<'ast> Visitor<'ast> for Written<'_> {
             }
             ItemKind::Impl(of) => {
                 let name = self
-                    .tcx
                     .sess
                     .source_map()
                     .span_to_snippet(of.self_ty.span)
                     .unwrap_or_default();
-                self.run(of.items.iter().map(|item| item.span));
+                let is_of_trait = of.of_trait.is_some();
+                self.run(of.items.iter().map(|item| match is_of_trait {
+                    true => Whole::of_trait(item),
+                    false => Whole::of(item.span),
+                }));
                 let around = self.for_tests;
                 self.for_tests |= item.attrs.for_tests();
                 self.within(name, |written| visit::walk_item(written, item));
@@ -362,13 +455,13 @@ impl<'ast> Visitor<'ast> for Written<'_> {
             .stmts
             .iter()
             .filter(|one| !matches!(one.kind, StmtKind::Empty));
-        self.run(statements.map(|one| one.span));
+        self.run(statements.map(|one| Whole::of(one.span)));
         self.deeper(|written| {
             for (lint, bound) in DEEP {
                 // Of blocks in one another past the bound the outermost is named.
                 if written.level == bound + 1 {
                     let of = written.function.as_deref().unwrap_or("a constant");
-                    let (file, line, _) = written.tcx.lines(block.span);
+                    let (file, line, _) = written.sess.lines(block.span);
                     written.finds.push(Find {
                         file,
                         line,

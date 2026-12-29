@@ -2,6 +2,7 @@
 //! `webhook`, the server for GitHub's webhook deliveries.
 
 use clap::Subcommand;
+use co_command::ghapp::AppConfig;
 use co_core::{
     Refusal,
     daemon,
@@ -35,7 +36,6 @@ use co_watch::{
     hook::{
         Deadlines,
         Listener,
-        PORT,
         Secret,
     },
     next::{
@@ -95,7 +95,7 @@ pub enum WatchArgs {
         #[arg(long)]
         day: bool,
     },
-    /// Listen on 127.0.0.1:18795, behind a tunnel at /github, for the GitHub App's webhook deliveries, and
+    /// Listen on the port of 127.0.0.1 that `port` of app.toml names, 18795 without it, behind a tunnel at /github, for the GitHub App's webhook deliveries, and
     /// hand each signed one to the co daemon.
     Webhook,
 }
@@ -130,19 +130,21 @@ impl Company<'_> {
     /// it.
     fn webhook(&self) -> Result<ExitCode, Refusal> {
         Job::Webhook.begin(self.build());
-        let secret = Secret::read(&self.home()?.watcher().join(WEBHOOK_SECRET))
+        let secret = Secret::read(&self.records_home()?.watcher().join(WEBHOOK_SECRET))
             .map_err(|e| Refusal::new(format!("co webhook: {e}")))?;
         let daemon = self.socket()?.clone();
-        let stopped = Listener::new(secret, daemon, Deadlines::default()).listen();
+        let port = AppConfig::port(self.build()).map_err(Refusal::of)?;
+        let stopped = Listener::new(secret, daemon, Deadlines::default()).listen(port);
         Err(Refusal::new(format!(
-            "co webhook: 127.0.0.1:{PORT}: {stopped}"
+            "co webhook: 127.0.0.1:{port}: {stopped}"
         )))
     }
 
     /// Prints the newest version's last full eight minutes, or its first while that goes on, what joining spared, and what
     /// came of each lint's finds.
     fn costs(&self, out: &mut dyn Write) -> Result<ExitCode, Refusal> {
-        let stretches = Stretches::of(self.home()?);
+        let home = self.records_home()?;
+        let stretches = Stretches::of(&home);
         let Some(stretch) = stretches.newest()? else {
             return Err(Refusal::new(
                 "co costs: the daemon wrote no eight minutes down yet",
@@ -158,7 +160,7 @@ impl Company<'_> {
         if !joined.0.is_empty() {
             out.print(format_args!("\njoined in the last seven days\n{joined}"))?;
         }
-        let daemon = self.home()?.state_dir(&StoreId::of(reader.root())?);
+        let daemon = home.state_dir(&StoreId::of(reader.root())?);
         let waits = Waited::kept(daemon.join(Waited::FILE)).map_err(Refusal::of)?;
         let waits = waits
             .iter()
@@ -181,7 +183,7 @@ impl Company<'_> {
     /// Prints what the daemon of this store wrote down of its calls.
     fn print_github(&self, day: bool, out: &mut dyn Write) -> Result<ExitCode, Refusal> {
         let id = StoreId::of(self.reader()?.root())?;
-        let log = CallLog::of(&Records::of(self.home()?, &id));
+        let log = CallLog::of(&Records::of(&self.records_home()?, &id));
         let report = Report::of(&log, day, Timestamp::now()).map_err(|error| {
             Refusal::new(format!(
                 "co github: the daemon's calls do not read: {error}"
@@ -211,10 +213,15 @@ impl Company<'_> {
         }
         let ledger =
             Ledger::of(&**self.reader()?).map_err(|error| refused(error.to_string()))?;
+        let limits = self
+            .build()
+            .limits()
+            .map_err(|error| refused(error.to_string()))?;
         let reads = Reads {
             ledger: Some(&ledger),
             store: self.reader()?,
             staff: None,
+            limits: &limits,
             told: None,
             conflicts: Some(&ConflictsTold::default()),
             holds: &|_| Ok(Vec::new()),

@@ -20,6 +20,7 @@ use co_store::{
     roster::Directory,
     task::{
         Given,
+        Listing,
         Task,
         Tasks as _,
     },
@@ -114,7 +115,7 @@ impl Missed for Task {
         let mut found = Vec::new();
         for (place, no) in given.iter().enumerate() {
             let at = Timestamp::from(no.at);
-            let Some(pr) = no.body.subject.pull_request() else {
+            let Some(pr) = no.body.subject.of(self).link() else {
                 continue;
             };
             if at < since
@@ -126,7 +127,7 @@ impl Missed for Task {
             }
             let before = given[..place].iter().rev().find(|mine| {
                 self.member_id(mine.session) == own
-                    && mine.body.subject == no.body.subject
+                    && mine.body.subject.of(self).link() == Some(pr)
                     && mine.body.role == no.body.role
             });
             if before.is_none_or(|mine| {
@@ -199,18 +200,19 @@ impl Company<'_> {
 
     /// Records in `task_id` what this session's member says of what its reviews had missed by its last verdict, before
     /// its next one. Refused while it has not said it of each. Where it owes nothing, the answers are those of a command
-    /// sent again, and nothing is written.
+    /// sent again, and nothing is written. The tasks as they were read for it come back.
     pub fn judge_reviews(
         &mut self,
         task_id: &TaskId,
         answers: &[MetAnswer],
-    ) -> Result<(), CompanyError> {
+    ) -> Result<Listing, CompanyError> {
         let directory = Directory::load(self.store)?;
         let own = directory
             .member(&self.session)
             .unwrap_or(&self.session.id)
             .to_owned();
-        let tasks = self.store.tasks()?.tasks;
+        let listing = self.store.tasks()?;
+        let tasks = &listing.tasks;
         let last = tasks.iter().filter_map(|task| {
             let mut given = task.verdicts().rev();
             given
@@ -218,11 +220,11 @@ impl Company<'_> {
                 .map(|given| given.at)
         });
         let Some(last) = last.max() else {
-            return Ok(())
+            return Ok(listing)
         };
-        let owed = self.owed(&tasks, &own, last.into())?;
+        let owed = self.owed(tasks, &own, last.into())?;
         if owed.is_empty() {
-            return Ok(());
+            return Ok(listing);
         }
         let asked = Asked::of(owed, answers)?;
         if !asked.answered() {
@@ -238,12 +240,13 @@ impl Company<'_> {
             let speaker = Speaker {
                 by: directory.label(&own),
                 row: None,
-                tasks: &tasks,
+                tasks,
                 waits: "no verdict is recorded yet.",
             };
             let met = self.said(write, &speaker, asked.clone())?;
             self.append(write, task_id.as_str(), ReviewsJudged { met }.into(), None)?;
-            Ok(())
-        })
+            Ok::<_, CompanyError>(())
+        })?;
+        Ok(listing)
     }
 }

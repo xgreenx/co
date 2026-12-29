@@ -6,6 +6,7 @@
 extern crate rustc_abi;
 extern crate rustc_ast;
 extern crate rustc_attr_ir;
+extern crate rustc_data_structures;
 extern crate rustc_driver;
 extern crate rustc_hir;
 extern crate rustc_interface;
@@ -16,11 +17,15 @@ extern crate rustc_session;
 extern crate rustc_span;
 
 mod facts;
+mod forms;
+mod kept;
 mod lints;
 mod loops;
 mod opens;
+mod parses;
 mod says;
 mod shapes;
+mod words;
 mod written;
 
 use std::{
@@ -47,7 +52,10 @@ use rustc_session::{
 };
 use rustc_span::Symbol;
 
-use crate::facts::Reads as _;
+use crate::{
+    facts::Reads as _,
+    parses::Parses,
+};
 
 rustc_driver::override_c_allocator_in_binary!();
 
@@ -128,6 +136,14 @@ fn main() -> ExitCode {
         {
             words.remove(1);
         }
+        if words.get(1).is_some_and(|word| word == co_facts::PARSES) {
+            let mut parses = match Parses::asked() {
+                Ok(parses) => parses,
+                Err(error) => early.early_fatal(format!("no files to parse: {error}")),
+            };
+            rustc_driver::run_compiler(&parses.words(), &mut parses);
+            return ExitCode::SUCCESS;
+        }
         let given = |option: &str| {
             words
                 .iter()
@@ -141,9 +157,12 @@ fn main() -> ExitCode {
             rustc_driver::run_compiler(&words, &mut Plain);
         } else {
             words.extend(["--cfg", "clippy"].map(str::to_owned));
-            if env::var_os(REFUSES).is_some() {
-                words.extend(["-D", "warnings"].map(str::to_owned));
-            }
+            // A crate that denies a lint is read all the same, since its own compiler may not know that lint.
+            let lints = match env::var_os(REFUSES) {
+                Some(_) => ["-D", "warnings"],
+                None => ["--cap-lints", "warn"],
+            };
+            words.extend(lints.map(str::to_owned));
             rustc_driver::run_compiler(&words, &mut Clippy);
         }
         ExitCode::SUCCESS

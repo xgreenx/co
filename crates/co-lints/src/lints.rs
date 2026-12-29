@@ -8,11 +8,15 @@ use std::collections::{
 use co_core::{
     Build,
     ConfigError,
-    Globs,
+    Positions,
     Refuses,
-    Repo,
+    SwitchPosition,
+    Switches,
 };
-use serde::Deserialize;
+use serde::{
+    Deserialize,
+    de::IgnoredAny,
+};
 use thiserror::Error;
 
 use crate::{
@@ -29,14 +33,12 @@ use crate::{
 
 /// The settings' name in the build folder.
 const LINTS: &str = "lints.toml";
-/// The lint for code that nobody uses: it has to know where a repository's programs start.
-const UNUSED_CODE: &str = "unused-code";
-/// The lint for a setter that changes what a check read before something was stored under it.
-pub(crate) const LOOSENED_CHECK: &str = "loosened-check";
-/// The lint for the classic holes of a contract.
-pub(crate) const CONTRACT_HOLE: &str = "contract-hole";
-/// The lint for a check of a contract that no test misses.
-pub(crate) const UNTESTED_GUARD: &str = "untested-guard";
+/// The names of lints that are gone: settings that still name one read, and it is off.
+const GONE: [&str; 1] = ["loosened-check"];
+/// How the names of Rust's files end.
+const RUST: &[&str] = &[".rs"];
+/// How the names of contracts end.
+const CONTRACTS: &[&str] = &[".sol"];
 
 /// A lint: what it is called, what the author of a change is asked at each place it finds, and how it finds them.
 #[derive(Debug)]
@@ -49,8 +51,11 @@ pub struct Lint {
     pub starts: LintMode,
     /// How the names of the files end whose text it reads.
     pub reads: &'static [&'static str],
-    /// Whether it asks about Rust, which our clippy reads as it compiles.
-    pub in_rust: bool,
+    /// How the names of the files end that a compiler reads for it.
+    pub compiled: &'static [&'static str],
+    /// Whether it asks that compiler for types or for what a name means. One that does not finds the same where the
+    /// compiler's parser alone read the file.
+    pub needs_types: bool,
     /// How it finds places.
     pub finds: Finds,
 }
@@ -82,13 +87,37 @@ pub enum LintMode {
 }
 
 impl Lint {
+    /// Rust, and what [`Script::READS`].
+    const RUST_AND_SCRIPTS: &'static [&'static str] = &[
+        ".rs", ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs",
+    ];
+    /// What [`Script::READS`], and contracts.
+    const SCRIPTS_AND_CONTRACTS: &'static [&'static str] = &[
+        ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".sol",
+    ];
+    /// How a block that stands too deep comes up.
+    const OUT_OF_DEPTH: &'static str = "Which of the three takes a level away: to go on early, as by `continue`, `?` or \
+                                `let … else`; a closure, named before the block, that holds the inner part; or a trait \
+                                whose method holds it? Many arguments are no reason to leave it: a closure takes what \
+                                stands around it by itself.";
     /// What a change adds or leaves behind without a caller outside tests. Whoever holds an index of who calls whom finds it.
     pub const NO_CALLER: Lint = Lint {
         name: "no-caller",
         question: "Who calls it? Else take it out.",
         starts: LintMode::Told,
         reads: &[],
-        in_rust: true,
+        compiled: RUST,
+        needs_types: true,
+        finds: Finds::InChange,
+    };
+    /// A check of a contract that no test misses. Whoever runs the tests without it finds it.
+    pub const UNTESTED_GUARD: Lint = Lint {
+        name: "untested-guard",
+        question: "With this guard off, every test still passes. Do you add a test, or is it right so? You decide.",
+        starts: LintMode::Told,
+        reads: CONTRACTS,
+        compiled: &[],
+        needs_types: false,
         finds: Finds::InChange,
     };
     /// Every lint.
@@ -96,50 +125,77 @@ impl Lint {
         Lint {
             name: "free-function",
             question: "Why is this no method of its first parameter's type?",
-            starts: LintMode::Refuse,
+            starts: LintMode::Told,
             reads: &[],
-            in_rust: true,
+            compiled: RUST,
+            needs_types: true,
             finds: Finds::InChange,
         },
         Lint {
             name: "branches-on-one-value",
             question: "Would a table or a `switch` say it once, with all its cases at one look?",
             starts: LintMode::Told,
-            reads: Script::READS,
-            in_rust: false,
-            finds: Finds::InFile(Script::chains_added),
+            reads: &[],
+            compiled: Script::READS,
+            needs_types: false,
+            finds: Finds::InChange,
+        },
+        Lint {
+            name: "repeated-branches",
+            question: "Can one function give all that a case has, so that a new case is added at one place?",
+            starts: LintMode::Told,
+            reads: &[],
+            compiled: CONTRACTS,
+            needs_types: false,
+            finds: Finds::InChange,
+        },
+        Lint {
+            name: "flags-for-one-state",
+            question: "Can one value with a name for each state say it, so that no two hold at once?",
+            starts: LintMode::Told,
+            reads: &[],
+            compiled: Lint::SCRIPTS_AND_CONTRACTS,
+            needs_types: true,
+            finds: Finds::InChange,
+        },
+        Lint {
+            name: "loop-in-loop",
+            question: "Can a map or a set, made once, take the inner loop's place?",
+            starts: LintMode::Told,
+            reads: &[],
+            compiled: Lint::SCRIPTS_AND_CONTRACTS,
+            needs_types: false,
+            finds: Finds::InChange,
         },
         Lint {
             name: "value-written-twice",
             question: "Which one goes, or why may they differ?",
             starts: LintMode::Told,
             reads: Script::READS,
-            in_rust: false,
+            compiled: CONTRACTS,
+            needs_types: false,
             finds: Finds::InTree(|tree| {
                 let [project, before] = tree.projects();
                 project.new_doubles(before)
             }),
         },
         Lint {
-            name: UNUSED_CODE,
-            question: "Who uses it? Else take it out.",
+            name: "unused-code",
+            question: "Who uses it? Else take it out. A module that somebody has whole, as by `import * as` handed on, by \
+                       `import()` or by its file's name, is not looked through.",
             starts: LintMode::Told,
-            reads: Script::READS,
-            in_rust: false,
-            finds: Finds::InTree(|tree| {
-                let unused = tree.entries.map(|entries| {
-                    let [project, before] = tree.projects();
-                    project.newly_unused(before, entries)
-                });
-                unused.unwrap_or_default()
-            }),
+            reads: &[],
+            compiled: Lint::SCRIPTS_AND_CONTRACTS,
+            needs_types: true,
+            finds: Finds::InChange,
         },
         Lint {
             name: "copied-block",
             question: "Which one goes?",
             starts: LintMode::Told,
             reads: Tongue::ENDINGS,
-            in_rust: true,
+            compiled: &[".rs", ".sol"],
+            needs_types: false,
             finds: Finds::InTree(|tree| tree.copied()),
         },
         Lint {
@@ -147,39 +203,53 @@ impl Lint {
             question: "Which part of it can stand alone?",
             starts: LintMode::Told,
             reads: Script::READS,
-            in_rust: false,
+            compiled: &[],
+            needs_types: false,
             finds: Finds::InFile(|file| file.growth().map_err(|why| why.to_string())),
         },
         Lint {
             name: "untested-solidity",
             question: "Which test sees it?",
             starts: LintMode::Told,
-            reads: &[".sol"],
-            in_rust: false,
+            reads: CONTRACTS,
+            compiled: &[],
+            needs_types: false,
             finds: Finds::InTree(|tree| tree.untested()),
         },
         Lint {
             name: "nested-deep",
-            question: "Can the inner part be a function of its own, or an early return take a level away?",
+            question: Lint::OUT_OF_DEPTH,
             starts: LintMode::Told,
             reads: &[],
-            in_rust: true,
+            compiled: RUST,
+            needs_types: false,
             finds: Finds::InChange,
         },
         Lint {
             name: "nested-too-deep",
-            question: "Which part becomes a function of its own?",
+            question: Lint::OUT_OF_DEPTH,
             starts: LintMode::Told,
             reads: &[],
-            in_rust: true,
+            compiled: RUST,
+            needs_types: false,
             finds: Finds::InChange,
         },
         Lint {
             name: "stored-form",
-            question: "Does this read what the version before wrote, and that version what this one writes?",
+            question: "Does this read what the version before wrote?",
             starts: LintMode::Told,
             reads: &[],
-            in_rust: true,
+            compiled: RUST,
+            needs_types: true,
+            finds: Finds::InChange,
+        },
+        Lint {
+            name: "stored-unprovable",
+            question: "No test can show that this reads what the version before wrote. How do you know that it does?",
+            starts: LintMode::Told,
+            reads: &[],
+            compiled: RUST,
+            needs_types: true,
             finds: Finds::InChange,
         },
         Lint {
@@ -187,38 +257,53 @@ impl Lint {
             question: "Can one ask give all, or can they run side by side?",
             starts: LintMode::Told,
             reads: &[],
-            in_rust: true,
+            compiled: Lint::RUST_AND_SCRIPTS,
+            needs_types: true,
             finds: Finds::InChange,
         },
         Lint {
-            name: LOOSENED_CHECK,
-            question: "This setter changes what that check read. Does the check still hold, and where?",
+            name: "words-decide",
+            question: "Is there a code, a typed field or a parser that says this? If none, put the words with the reason into one \
+                       `Wording`.",
             starts: LintMode::Told,
-            reads: &[".sol"],
-            in_rust: false,
+            reads: &[],
+            compiled: RUST,
+            needs_types: true,
             finds: Finds::InChange,
         },
         Lint {
-            name: CONTRACT_HOLE,
+            name: "program-start",
+            question: "Two programs that start at once on macOS can hold each other's pipes. Does this one wait its turn?",
+            starts: LintMode::Off,
+            reads: &[],
+            compiled: RUST,
+            needs_types: true,
+            finds: Finds::InChange,
+        },
+        Lint {
+            name: "contract-hole",
             question: "What keeps somebody from using this against the contract or its users?",
             starts: LintMode::Told,
-            reads: &[".sol"],
-            in_rust: false,
+            reads: &[],
+            compiled: CONTRACTS,
+            needs_types: true,
             finds: Finds::InChange,
         },
         Lint {
-            name: UNTESTED_GUARD,
-            question: "Without this guard every test passes. Which test do you add, or why can the guard go?",
+            name: "open-list-loop",
+            question: "What keeps somebody from making the list so long that this call runs out of gas?",
             starts: LintMode::Told,
-            reads: &[".sol"],
-            in_rust: false,
+            reads: &[],
+            compiled: CONTRACTS,
+            needs_types: true,
             finds: Finds::InChange,
         },
+        Lint::UNTESTED_GUARD,
         Lint::NO_CALLER,
     ];
 
     /// The lint called `name`; none where there is none, as of a later version.
-    fn called(name: &str) -> Option<&'static Lint> {
+    pub(crate) fn called(name: &str) -> Option<&'static Lint> {
         Lint::ALL.iter().find(|lint| lint.name == name)
     }
 
@@ -247,19 +332,24 @@ impl Lint {
         finds.collect()
     }
 
-    /// Whether `path` is one of Rust.
-    pub fn is_rust(path: &str) -> bool {
-        path.ends_with(".rs")
+    /// Its name.
+    pub fn name(&self) -> LintName {
+        LintName::fixed(self.name)
+    }
+
+    /// Whether a compiler reads the file at `path` for it.
+    pub fn reads_compiled(&self, path: &str) -> bool {
+        self.compiled.iter().any(|end| path.ends_with(end))
     }
 
     /// Whether it reads the text of the file at `path`.
-    fn reads_text(&self, path: &str) -> bool {
+    pub(crate) fn reads_text(&self, path: &str) -> bool {
         self.reads.iter().any(|end| path.ends_with(end))
     }
 
     /// Whether it asks about the file at `path`.
     pub fn reads(&self, path: &str) -> bool {
-        self.in_rust && Lint::is_rust(path) || self.reads_text(path)
+        self.reads_compiled(path) || self.reads_text(path)
     }
 
     /// What those of `lints` that read one file at a time find in `file`, and the first word of one that can't read it.
@@ -287,18 +377,18 @@ impl Lint {
 }
 
 /// `lints.toml`: what each lint does in a company.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Settings {
-    /// Whether the authors of changes are asked. Where they are not, those lints alone run that refuse from the start.
+    /// Whether the authors of changes are asked. Where they are not, no lint runs.
     #[serde(default = "Settings::asked")]
     asked: bool,
     /// By the lint's name. One that is not named does what it starts with.
     #[serde(default)]
     lint: BTreeMap<LintName, OfLint>,
-    /// By the version of solc, the sha256 of each file that may be it, in hex: one for each kind of machine.
-    #[serde(default)]
-    solc: BTreeMap<String, Vec<String>>,
+    /// The sums of compilers, which versions up to 0.9 ask for: nothing reads them.
+    #[serde(default, rename = "solc")]
+    _solc: IgnoredAny,
 }
 
 impl Settings {
@@ -307,17 +397,24 @@ impl Settings {
     }
 }
 
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            asked: Settings::asked(),
+            lint: BTreeMap::new(),
+            _solc: IgnoredAny,
+        }
+    }
+}
+
 /// What the settings say of one lint.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct OfLint {
     /// What it does; none for what it starts with.
     mode: Option<LintMode>,
     /// The words of its question; none for its own.
     question: Option<String>,
-    /// For the lint of unused code: by repository, the files where its programs start, its tests and settings among them.
-    #[serde(default)]
-    entries: BTreeMap<Repo, Globs>,
 }
 
 /// What runs over a repository.
@@ -325,10 +422,6 @@ struct OfLint {
 pub struct OverTree {
     /// The lints.
     pub lints: BTreeSet<LintName>,
-    /// The files where its programs start; none where the settings name none.
-    pub entries: Option<Globs>,
-    /// Each lint that the settings give nothing to look with, and what they lack.
-    pub lacks: BTreeMap<LintName, String>,
 }
 
 /// Settings that can't be followed.
@@ -337,9 +430,6 @@ pub enum LintsError {
     /// The file does not parse.
     #[error(transparent)]
     Config(#[from] ConfigError),
-    /// Only the lint of unused code asks where programs start.
-    #[error("{LINTS}: `entries` stands at {0}, and {UNUSED_CODE} alone reads it")]
-    Entries(LintName),
     /// No lint has this name.
     #[error("{LINTS}: there is no lint {0}")]
     NoLint(LintName),
@@ -347,35 +437,43 @@ pub enum LintsError {
 
 impl Refuses for LintsError {}
 
-/// What each lint does, by a company's settings. Without them, or where they ask nobody, those alone run that refuse from
-/// the start.
-#[derive(Debug)]
+/// What each lint does, by a company's settings: what it starts with where they are not there, and nothing where they ask
+/// nobody.
+#[derive(Clone, Debug, PartialEq)]
 pub struct LintRules(Option<Settings>);
+
+impl Switches for LintRules {
+    fn switches(&self) -> Positions {
+        let LintRules(settings) = self;
+        let asked = ("asked".to_owned(), settings.is_some().into());
+        let lints = Lint::ALL.iter().map(|lint| {
+            let stands = match self.of_lint(lint) {
+                // One switch keeps them all from asking.
+                LintMode::Off if settings.is_none() => SwitchPosition::Told,
+                LintMode::Off => SwitchPosition::Off,
+                LintMode::Told => SwitchPosition::Told,
+                LintMode::Ask | LintMode::Refuse => SwitchPosition::On,
+            };
+            (format!("lint.{}.mode", lint.name), stands)
+        });
+        let gone = settings.iter().flat_map(|settings| settings.lint.keys());
+        let gone = gone.filter(|name| GONE.contains(&name.as_str()));
+        let gone = gone.map(|name| (format!("lint.{name}.mode"), SwitchPosition::Off));
+        [asked].into_iter().chain(lints).chain(gone).collect()
+    }
+}
 
 impl LintRules {
     /// Those of the build folder.
     pub fn of(build: &Build) -> Result<LintRules, LintsError> {
-        let settings = build.read_if_there::<Settings>(LINTS)?;
-        let mut lints = settings.iter().flat_map(|settings| &settings.lint);
-        let odd = lints
-            .find(|(name, of)| !of.entries.is_empty() && name.as_str() != UNUSED_CODE);
-        if let Some((name, _)) = odd {
-            return Err(LintsError::Entries(name.clone()));
-        }
-        let mut named = settings.iter().flat_map(|settings| settings.lint.keys());
-        match named.find(|name| Lint::called(name.as_str()).is_none()) {
+        let settings = build.read_if_there::<Settings>(LINTS)?.unwrap_or_default();
+        let mut named = settings.lint.keys();
+        match named.find(|name| {
+            !GONE.contains(&name.as_str()) && Lint::called(name.as_str()).is_none()
+        }) {
             Some(name) => Err(LintsError::NoLint(name.clone())),
-            None => Ok(LintRules(settings.filter(|settings| settings.asked))),
+            None => Ok(LintRules(settings.asked.then_some(settings))),
         }
-    }
-
-    /// The sha256 of each file that may be solc `version`; empty where the settings name none.
-    pub(crate) fn solc(&self, version: &str) -> &[String] {
-        let sums = self
-            .0
-            .as_ref()
-            .and_then(|settings| settings.solc.get(version));
-        sums.map_or(&[], Vec::as_slice)
     }
 
     /// Whether the author of a change is asked about what they find.
@@ -402,9 +500,24 @@ impl LintRules {
         by_text.any(|lint| lint.reads_text(path) && self.of_lint(lint) != LintMode::Off)
     }
 
-    /// The lints that are not off and ask about Rust.
-    pub fn in_rust(&self) -> impl Iterator<Item = &'static Lint> {
-        let asks = |lint: &&Lint| lint.in_rust && self.of_lint(lint) != LintMode::Off;
+    /// The lints that are not off and that read the text of the file at `path`.
+    pub fn of_text(&self, path: &str) -> impl Iterator<Item = LintName> {
+        let on = |lint: &&Lint| {
+            !matches!(lint.finds, Finds::InChange)
+                && lint.reads_text(path)
+                && self.of_lint(lint) != LintMode::Off
+        };
+        Lint::ALL
+            .iter()
+            .filter(on)
+            .map(|lint| LintName::fixed(lint.name))
+    }
+
+    /// The lints that are not off and that a compiler reads files for.
+    pub fn compiled(&self) -> impl Iterator<Item = &'static Lint> {
+        let asks = |lint: &&Lint| {
+            !lint.compiled.is_empty() && self.of_lint(lint) != LintMode::Off
+        };
         Lint::ALL.iter().filter(asks)
     }
 
@@ -417,38 +530,17 @@ impl LintRules {
         Lint::ALL.iter().any(|lint| does(self.of_lint(lint)))
     }
 
-    /// What runs over the repository `repo` where a change touches the files at `paths`: the lints that are not off and
-    /// read one of them. That of unused code runs only where the settings name the files that its programs start in.
-    pub fn over_tree(&self, repo: &Repo, paths: &[&str]) -> OverTree {
-        let settings = self.0.as_ref();
-        let unused = settings.and_then(|settings| settings.lint.get(UNUSED_CODE));
-        let entries = unused.and_then(|of| of.entries.get(repo)).cloned();
-        let mut over = OverTree {
-            entries,
-            ..OverTree::default()
-        };
-        for lint in Lint::ALL {
-            if !matches!(lint.finds, Finds::InTree(_))
-                || self.of_lint(lint) == LintMode::Off
-                || !paths.iter().any(|path| lint.reads_text(path))
-            {
-                continue;
-            }
-            let name = LintName::fixed(lint.name);
-            match lint.name == UNUSED_CODE && over.entries.is_none() {
-                true => {
-                    let why = format!(
-                        "code that nobody uses was not looked for: `[lint.{UNUSED_CODE}.entries]` of {LINTS} names no \
-                         file where a program of {repo} starts"
-                    );
-                    over.lacks.insert(name, why);
-                }
-                false => {
-                    over.lints.insert(name);
-                }
-            }
+    /// What runs over a repository where a change touches the files at `paths`: the lints that are not off and read one of
+    /// them.
+    pub fn over_tree(&self, paths: &[&str]) -> OverTree {
+        let on = Lint::ALL.iter().filter(|lint| {
+            matches!(lint.finds, Finds::InTree(_))
+                && self.of_lint(lint) != LintMode::Off
+                && paths.iter().any(|path| lint.reads_text(path))
+        });
+        OverTree {
+            lints: on.map(|lint| LintName::fixed(lint.name)).collect(),
         }
-        over
     }
 
     /// The lints that an approve waits for and that are not among those that `looked`.
@@ -463,6 +555,11 @@ impl LintRules {
         Lint::called(name).map_or(LintMode::Off, |lint| self.of_lint(lint))
     }
 
+    /// Whether a find of the lint called `name` keeps a request a draft.
+    pub fn refuses(&self, name: &LintName) -> bool {
+        self.mode(name.as_str()) == LintMode::Refuse
+    }
+
     fn of_lint(&self, lint: &Lint) -> LintMode {
         match &self.0 {
             Some(settings) => settings
@@ -470,7 +567,6 @@ impl LintRules {
                 .get(lint.name)
                 .and_then(|of| of.mode)
                 .unwrap_or(lint.starts),
-            None if lint.starts == LintMode::Refuse => LintMode::Refuse,
             None => LintMode::Off,
         }
     }

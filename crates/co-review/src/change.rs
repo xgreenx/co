@@ -2,6 +2,10 @@
 //! left its base, and the tree diff `co pr diff` prints and whose size caps a since-read.
 
 use std::{
+    collections::{
+        BTreeSet,
+        HashSet,
+    },
     fmt,
     fs,
     io,
@@ -13,11 +17,15 @@ use std::{
 };
 
 use co_core::{
+    Ancestry,
+    At,
     Command,
     CommandRunner,
     Done,
     Env,
+    Fork,
     GitDir,
+    Holds,
     Refuses,
     Repo,
     RoleKey,
@@ -26,15 +34,14 @@ use co_core::{
     System,
 };
 use co_github::{
-    Ancestry,
-    Fork,
+    GitHub,
     GitHubError,
-    Holds,
     Merging,
     PullRequest,
     Source,
 };
 use co_store::called::called;
+use jiff::Timestamp;
 use tempfile::TempDir;
 use thiserror::Error;
 
@@ -64,6 +71,14 @@ const PATHSPEC_SWITCHES: [&str; 4] = [
 /// Why the clone gives no answer.
 #[derive(Debug, Error)]
 pub enum ChangeError {
+    /// Git told no time of a commit.
+    #[error("git tells no time of {commit}: {source}")]
+    Time {
+        /// The commit as named.
+        commit: String,
+        /// Why it reads as none.
+        source: jiff::Error,
+    },
     /// The clone lacks a commit.
     #[error("{} has no commit {commit}: fetch it first", .clone.display())]
     Missing {
@@ -104,14 +119,9 @@ pub enum ChangeError {
 /// Why a since-read cannot be measured.
 #[derive(Debug, Error)]
 pub enum SinceError {
-    /// The clone lacks a commit the read names.
-    #[error("{why}: {fetch}")]
-    Unfetched {
-        /// What the clone said.
-        why: ChangeError,
-        /// The fetch that brings every commit the read names.
-        fetch: Box<Fetch>,
-    },
+    /// A commit that the reviewer's last verdict read is not among those at hand.
+    #[error("the commits at hand lack {0}, which that verdict read")]
+    Lacking(String),
     /// The PR's head does not descend from the reviewer's last head.
     #[error("{since}, the head of your last {} verdict, is no ancestor of {head}: read the whole change", called(.role.as_str()))]
     Unrelated {
@@ -130,6 +140,15 @@ pub enum SinceError {
         /// The commit of the base branch GitHub last compared the PR with.
         base_sha: Sha,
     },
+    /// The PR's base took in commits that the head of the reviewer's last verdict holds: beside it now, that head changes
+    /// other lines.
+    #[error("the PR's base {base_sha} took in commits of the head of your last {} verdict: read the whole change", called(.role.as_str()))]
+    MovedBase {
+        /// The reviewer's role.
+        role: RoleKey,
+        /// The commit of the base branch GitHub last compared the PR with.
+        base_sha: Sha,
+    },
     /// A git that failed or ran past its deadline.
     #[error(transparent)]
     Change(ChangeError),
@@ -137,10 +156,11 @@ pub enum SinceError {
 
 impl Refuses for ChangeError {}
 
-/// The fetch that brings commits a read needs into the clone.
+/// The fetch that brings commits of a repository into the clone, whatever that is a clone of.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Fetch {
     clone: PathBuf,
+    repo: Repo,
     commits: Vec<String>,
 }
 
@@ -148,8 +168,9 @@ impl fmt::Display for Fetch {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "`git -C {} fetch origin {}`",
+            "`git -C {} fetch https://github.com/{}.git {}`",
             self.clone.display(),
+            self.repo,
             self.commits.join(" ")
         )
     }
@@ -170,25 +191,13 @@ pub struct SinceRead<'a> {
     pub read_on: Option<&'a Sha>,
 }
 
-impl SinceRead<'_> {
-    /// `why` as this read's refusal: a commit the clone lacks names the fetch that brings every one it reads.
-    fn refusal(&self, clone: &Checkout, why: ChangeError) -> SinceError {
+impl SinceError {
+    /// `why` as a since-read's refusal.
+    fn of(why: ChangeError) -> SinceError {
         match why {
-            ChangeError::Missing { .. } | ChangeError::NoMergeBase { .. } => {
-                SinceError::Unfetched {
-                    why,
-                    fetch: Box::new(
-                        clone.fetch(
-                            [self.since, self.head, self.base_sha]
-                                .into_iter()
-                                .chain(
-                                    self.read_on
-                                        .filter(|read_on| *read_on != self.base_sha),
-                                )
-                                .map(Sha::as_str),
-                        ),
-                    ),
-                }
+            ChangeError::Missing { commit, .. } => SinceError::Lacking(commit),
+            ChangeError::NoMergeBase { base, head, .. } => {
+                SinceError::Lacking(format!("the commit where {base} and {head} part"))
             }
             other => SinceError::Change(other),
         }
@@ -202,9 +211,51 @@ pub struct Step {
     /// The base's commit the step leaves out; none where it starts at the reviewer's last head.
     pub merged: Option<String>,
     /// The paths it changes, as [`Checkout::files`] lists them.
-    pub files: String,
+    pub files: Vec<String>,
+    /// Those of them whose text [`Step::diff`] leaves out.
+    pub generated: Vec<Generated>,
     /// Its tree diff.
     pub diff: Vec<u8>,
+}
+
+/// A changed file that a program wrote, as the default branch marks it: a reader sees its name and size alone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Generated {
+    /// Its path.
+    pub path: String,
+    /// Its size after the change; none where the change deletes it.
+    pub bytes: Option<u64>,
+}
+
+impl fmt::Display for Generated {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.bytes {
+            Some(bytes) => write!(f, "{}, {bytes} bytes", self.path),
+            None => write!(f, "{}, deleted", self.path),
+        }
+    }
+}
+
+impl Generated {
+    /// The lines that name `files` in place of their text; none where there are none.
+    pub(crate) fn told(files: &[Generated]) -> Vec<String> {
+        if files.is_empty() {
+            return Vec::new();
+        }
+        [
+            "generated, by .gitattributes of the default branch; their text is left out:"
+                .to_owned(),
+        ]
+        .into_iter()
+        .chain(files.iter().map(Generated::to_string))
+        .collect()
+    }
+}
+
+/// A tree diff, and the files whose text it leaves out.
+pub(crate) struct Patch {
+    pub(crate) generated: Vec<Generated>,
+    pub(crate) diff: Vec<u8>,
 }
 
 impl Step {
@@ -222,20 +273,57 @@ impl Step {
 pub struct Measure {
     /// The change the read reads.
     pub step: Step,
-    /// The bytes of the tree diff from where the PR's head left its base to that head.
+    /// The bytes of the tree diff from where the PR's head left its base to that head, without generated files.
     pub whole: usize,
 }
+
+/// The attribute by which a repository says that a program writes a file; GitHub folds such a file in a request.
+const GENERATED: &str = "linguist-generated";
+/// A change of more generated files than this shows them all: git takes each that it leaves out as an argument.
+const MOST_LEFT_OUT: usize = 1000;
+
+/// How many commits a fetch beside a clone is told of.
+const LENT: &str = "--count=64";
 
 /// A member's clone of a PR's repository.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Checkout {
     path: PathBuf,
+    /// The commit whose `.gitattributes` say which files are generated; without one, none is.
+    marks: Option<Sha>,
 }
 
 impl Checkout {
     /// The clone at `path`.
     pub fn at(path: impl Into<PathBuf>) -> Checkout {
-        Checkout { path: path.into() }
+        Checkout {
+            path: path.into(),
+            marks: None,
+        }
+    }
+
+    /// The clone, with the files that `marks`, a commit of the default branch, calls generated left out of each diff.
+    pub fn marked(self, marks: Option<Sha>) -> Checkout {
+        Checkout { marks, ..self }
+    }
+
+    /// The clone for a request into the branch `base` of `repo`, which GitHub compared with `tip`: `tip` marks the
+    /// generated files where `base` is the default branch. Any other branch marks none, since the request's author may
+    /// have written it.
+    pub fn marked_for(
+        self,
+        github: &impl GitHub,
+        repo: &Repo,
+        (base, tip): (&str, Option<&Sha>),
+    ) -> Checkout {
+        let marks = tip.filter(|_| match github.repo_default_branch(repo) {
+            Ok(trunk) => trunk == base,
+            Err(error) => {
+                tracing::warn!(%repo, %error, "generated files are shown: the default branch is not known");
+                false
+            }
+        });
+        self.marked(marks.cloned())
     }
 
     /// The clone's folder.
@@ -243,14 +331,16 @@ impl Checkout {
         &self.path
     }
 
-    /// The paths `start..head` changes, one a line, unquoted, renames as a deletion and an addition.
-    pub fn files(&self, start: &str, head: &str) -> Result<String, ChangeError> {
+    /// Every path that `start..head` changes, renames as a deletion and an addition, whatever the clone's settings or a
+    /// `.gitmodules` leave out of a diff.
+    pub fn files(&self, start: &str, head: &str) -> Result<Vec<String>, ChangeError> {
         let args = [
-            "-c",
-            "core.quotePath=false",
-            "diff",
+            "diff-tree",
+            "-r",
+            "-z",
             "--name-only",
             "--no-renames",
+            "--ignore-submodules=none",
             start,
             head,
         ];
@@ -261,13 +351,30 @@ impl Checkout {
                 stderr: done.said(),
             });
         }
-        Ok(String::from_utf8_lossy(&done.stdout).into_owned())
+        let listed = String::from_utf8_lossy(&done.stdout);
+        Ok(listed.split_terminator('\0').map(str::to_owned).collect())
     }
 
-    /// The fetch that brings `commits` here.
-    pub fn fetch<'c>(&self, commits: impl IntoIterator<Item = &'c str>) -> Fetch {
+    /// `files` as a reader sees them, one a line; a name that would break its line stands in quotes.
+    pub(crate) fn listed(files: &[String]) -> String {
+        let lines = files
+            .iter()
+            .map(|path| match path.contains(char::is_control) {
+                true => format!("{path:?}\n"),
+                false => format!("{path}\n"),
+            });
+        lines.collect()
+    }
+
+    /// The fetch that brings `commits` of `repo` here.
+    pub fn fetch<'c>(
+        &self,
+        repo: &Repo,
+        commits: impl IntoIterator<Item = &'c str>,
+    ) -> Fetch {
         Fetch {
             clone: self.path.clone(),
+            repo: repo.clone(),
             commits: commits.into_iter().map(str::to_owned).collect(),
         }
     }
@@ -288,6 +395,31 @@ impl Checkout {
         Ok(String::from_utf8_lossy(&done.stdout).trim().to_owned())
     }
 
+    /// The tree of files that `commit` holds.
+    pub(crate) fn tree(&self, commit: &str) -> Result<String, ChangeError> {
+        let named = format!("{commit}^{{tree}}");
+        let env = Env::current().real().for_repo();
+        let done =
+            self.git(&["rev-parse", "--verify", "--end-of-options", &named], env)?;
+        Ok(String::from_utf8_lossy(&done.checked()?.stdout)
+            .trim()
+            .to_owned())
+    }
+
+    /// When `commit` was made.
+    pub(crate) fn committed(&self, commit: &str) -> Result<At, ChangeError> {
+        let env = Env::current().real().for_repo();
+        let args = ["log", "-1", "--format=%cI", "--end-of-options", commit];
+        let done = self.git(&args, env)?.checked()?;
+        let said = String::from_utf8_lossy(&done.stdout);
+        let made: Timestamp =
+            said.trim().parse().map_err(|source| ChangeError::Time {
+                commit: commit.to_owned(),
+                source,
+            })?;
+        Ok(At::from(made))
+    }
+
     /// Where `head` left `base`'s branch, as GitHub diffs a PR: a base tip ahead of it shows none of its own commits.
     pub fn merge_base(&self, base: &str, head: &str) -> Result<String, ChangeError> {
         match self.fork(base, head)? {
@@ -305,6 +437,19 @@ impl Checkout {
         Ok(self.holds(newer, older)? == Holds::Yes)
     }
 
+    /// Whether a file of `commit` holds the last word of the path `name`, such as a test's.
+    pub(crate) fn has_word(&self, commit: &str, name: &str) -> Result<bool, ChangeError> {
+        let word = name.rsplit("::").next().unwrap_or(name);
+        let args = ["grep", "-qwF", "-e", word, commit, "--"];
+        let done = self.git(&args, Env::current().real().for_repo())?;
+        // Nothing found is no failure, and git writes nothing then.
+        if done.code == Some(1) && done.stderr.is_empty() {
+            return Ok(false);
+        }
+        done.checked()?;
+        Ok(true)
+    }
+
     /// What `pr` changed from `since` to its head, without what it only merged from its base, for a reviewer that read the
     /// change up to there.
     pub fn since(&self, since: &Sha, pr: &PullRequest) -> Result<String, ChangeError> {
@@ -318,29 +463,35 @@ impl Checkout {
             .left_out(&pr.base)
             .map(|line| format!("{line}\n"))
             .unwrap_or_default();
+        let generated: String = Generated::told(&step.generated)
+            .into_iter()
+            .map(|line| format!("{line}\n"))
+            .collect();
         let diff = String::from_utf8_lossy(&step.diff);
         Ok(format!(
-            "since: {since}\nhead: {head}\n{merged}files:\n{}\n{diff}\n",
-            step.files
+            "since: {since}\nhead: {head}\n{merged}files:\n{}{generated}\n{diff}\n",
+            Checkout::listed(&step.files)
         ))
     }
 
     /// `base..head` at its real paths, from a [`Borrowed`] repository, so every member measures one size.
     pub fn tree_diff(&self, base: &str, head: &str) -> Result<Vec<u8>, ChangeError> {
-        self.resolved_diff(&[self.resolve(base)?, self.resolve(head)?])
+        Ok(self
+            .patch(&[self.resolve(base)?, self.resolve(head)?])?
+            .diff)
     }
 
-    /// [`Checkout::tree_diff`] of two commits as [`Checkout::resolve`] names them.
-    pub(crate) fn resolved_diff(
-        &self,
-        commits: &[String; 2],
-    ) -> Result<Vec<u8>, ChangeError> {
+    /// The patch between two commits as [`Checkout::resolve`] names them.
+    pub(crate) fn patch(&self, commits: &[String; 2]) -> Result<Patch, ChangeError> {
         self.bring(&commits[0], &commits[1])?.checked()?;
-        self.borrowed()?.checkout().copy_diff(commits)
+        self.borrowed()?
+            .checkout()
+            .marked(self.marks.clone())
+            .copy_patch(commits)
     }
 
     /// Whether it holds each of `commits`, asked once for all.
-    fn holds_all(&self, commits: &[&Sha]) -> bool {
+    pub fn holds_all(&self, commits: &[&Sha]) -> bool {
         let named: Vec<String> = commits
             .iter()
             .map(|commit| format!("{commit}^{{commit}}"))
@@ -376,6 +527,12 @@ impl Checkout {
         self.git(&numstat, Checkout::literal())
     }
 
+    /// Whether it is a clone of `repo`, by its origin.
+    fn is_of(&self, repo: &Repo) -> bool {
+        let origin = GitDir::of(&self.path).and_then(|git| git.github_origin());
+        origin.as_ref() == Some(repo)
+    }
+
     /// A bare repository that borrows this clone's objects.
     fn borrowed(&self) -> Result<Borrowed, ChangeError> {
         let env = Checkout::literal();
@@ -396,25 +553,59 @@ impl Checkout {
             "--object-format={}",
             String::from_utf8_lossy(&format.stdout).trim()
         );
-        let borrowed = Borrowed {
-            root: tempfile::Builder::new().prefix("co-diff-").tempdir()?,
-        };
-        let repo = borrowed.path();
-        let init = [
-            "init",
-            "-q",
-            "--bare",
-            "--template=",
-            &format,
-            &repo.to_string_lossy(),
-        ];
-        System::default()
-            .run(&Command::git(init, DEADLINE).env(unconfigured()))?
-            .checked()?;
-        fs::create_dir_all(repo.join("objects/info"))?;
-        fs::write(repo.join("objects/info/alternates"), format!("{objects}\n"))?;
-        Merging::prepare(&repo)?;
+        let borrowed = Borrowed::empty(&[&format])?;
+        let info = borrowed.path().join("objects/info");
+        fs::create_dir_all(&info)?;
+        fs::write(info.join("alternates"), format!("{objects}\n"))?;
         Ok(borrowed)
+    }
+
+    /// A repository over this one into which `source` brought `commits` of `repo`.
+    fn beside(
+        &self,
+        source: &Source,
+        repo: &Repo,
+        commits: &[&Sha],
+    ) -> Result<Borrowed, ChangeError> {
+        let borrowed = self.borrowed()?;
+        if let Err(error) = self.lend(&borrowed) {
+            tracing::warn!(%error, "a fetch brings the whole history again");
+        }
+        source.bring(repo, commits, &borrowed.path())?;
+        Ok(borrowed)
+    }
+
+    /// Names its newest commits in `borrowed`, so that a fetch there brings only what they lack: git is kept from asking
+    /// the lender itself, whose settings could name a program for that. A shallow one names none, since what stands before
+    /// its commits is missing.
+    fn lend(&self, borrowed: &Borrowed) -> Result<(), ChangeError> {
+        let shallow = self.git(
+            &["rev-parse", "--is-shallow-repository"],
+            Checkout::literal(),
+        )?;
+        if shallow.checked()?.stdout.trim_ascii() != b"false" {
+            return Ok(());
+        }
+        let newest = [
+            "for-each-ref",
+            "--sort=-committerdate",
+            LENT,
+            "--format=create refs/lent/%(objectname) %(objectname)",
+            "refs/heads",
+            "refs/remotes",
+        ];
+        let named = self.git(&newest, Checkout::literal())?.checked()?.stdout;
+        // Two branches may stand at one commit.
+        let named: BTreeSet<&[u8]> =
+            named.split_inclusive(|byte| *byte == b'\n').collect();
+        let named: Vec<u8> = named.into_iter().flatten().copied().collect();
+        let path = borrowed.path();
+        let update = Command::git(["update-ref", "--stdin"], DEADLINE)
+            .cwd(&path)
+            .env(unconfigured())
+            .input(named);
+        System::default().run(&update)?.checked()?;
+        Ok(())
     }
 
     /// The change from `since` to `head`. `start` is the base's commit `head` holds: where `since` lacks it, the step
@@ -427,18 +618,25 @@ impl Checkout {
                 && self.bring(start, head)?.succeeded()
                 && self.bring(since, head)?.succeeded()
             {
-                let repo = borrowed.checkout();
+                let repo = borrowed.checkout().marked(self.marks.clone());
+                let files = repo.files(&tree, head)?;
+                let Patch { generated, diff } =
+                    repo.copy_patch(&[tree, head.to_owned()])?;
                 return Ok(Step {
                     merged: Some(start.to_owned()),
-                    files: repo.files(&tree, head)?,
-                    diff: repo.copy_diff(&[tree, head.to_owned()])?,
+                    files,
+                    generated,
+                    diff,
                 });
             }
         }
+        let Patch { generated, diff } =
+            self.patch(&[self.resolve(since)?, self.resolve(head)?])?;
         Ok(Step {
             merged: None,
             files: self.files(since, head)?,
-            diff: self.tree_diff(since, head)?,
+            generated,
+            diff,
         })
     }
 
@@ -473,15 +671,14 @@ impl Checkout {
     /// the PR's head does not descend from the reviewer's last one.
     pub fn measure(&self, read: &SinceRead) -> Result<Measure, SinceError> {
         for commit in [read.since, read.head] {
-            self.resolve(commit.as_str())
-                .map_err(|why| read.refusal(self, why))?;
+            self.resolve(commit.as_str()).map_err(SinceError::of)?;
         }
         let tip = self
             .resolve(read.base_sha.as_str())
-            .map_err(|why| read.refusal(self, why))?;
+            .map_err(SinceError::of)?;
         let start = self
             .merge_base(&tip, read.head.as_str())
-            .map_err(|why| read.refusal(self, why))?;
+            .map_err(SinceError::of)?;
         if !self
             .ancestor(read.since.as_str(), read.head.as_str())
             .map_err(SinceError::Change)?
@@ -492,17 +689,20 @@ impl Checkout {
                 head: read.head.clone(),
             });
         }
-        let held = match read.read_on {
-            Some(read_on) => {
-                let read_on = self
-                    .resolve(read_on.as_str())
-                    .map_err(|why| read.refusal(self, why))?;
-                self.ancestor(&read_on, &tip).map_err(SinceError::Change)?
-            }
-            None => false,
+        let other = || SinceError::OtherBase {
+            role: read.role.clone(),
+            base_sha: read.base_sha.clone(),
         };
-        if !held {
-            return Err(SinceError::OtherBase {
+        let read_on = read.read_on.ok_or_else(other)?;
+        let read_on = self.resolve(read_on.as_str()).map_err(SinceError::of)?;
+        if !self.ancestor(&read_on, &tip).map_err(SinceError::Change)? {
+            return Err(other());
+        }
+        // Where the base took in what the head read then holds, the step shows none of what the change does to that.
+        let left = |base: &str| self.merge_base(base, read.since.as_str());
+        let (then, now) = (left(&read_on), left(&tip));
+        if then.map_err(SinceError::of)? != now.map_err(SinceError::of)? {
+            return Err(SinceError::MovedBase {
                 role: read.role.clone(),
                 base_sha: read.base_sha.clone(),
             });
@@ -517,18 +717,117 @@ impl Checkout {
         Ok(Measure { step, whole })
     }
 
-    /// [`DIFF`] of `revs` here, under no setting of the caller's, so every member's git prints the same bytes.
-    fn copy_diff(&self, revs: &[String]) -> Result<Vec<u8>, ChangeError> {
-        let args = DIFF.into_iter().chain(revs.iter().map(String::as_str));
-        let command = Command::git(args, DEADLINE)
+    /// [`DIFF`] of `revs` here without the text of generated files.
+    fn copy_patch(&self, revs: &[String; 2]) -> Result<Patch, ChangeError> {
+        let generated = match &self.marks {
+            Some(marks) => self.generated(marks, revs)?,
+            None => Vec::new(),
+        };
+        let left_out: Vec<String> = generated
+            .iter()
+            .map(|file| format!(":(top,exclude,literal){}", file.path))
+            .collect();
+        let args: Vec<&str> = DIFF
+            .into_iter()
+            .chain(revs.iter().map(String::as_str))
+            .chain(["--"])
+            .chain(left_out.iter().map(String::as_str))
+            .collect();
+        let diff = self.plain(&args, Vec::new())?;
+        Ok(Patch { generated, diff })
+    }
+
+    /// The files between `revs` that the `.gitattributes` of `marks` call generated. A path that is no UTF-8 is none, nor
+    /// is a submodule, which has no size, nor one that is a folder on the other side: git would leave out what lies below too.
+    fn generated(
+        &self,
+        marks: &Sha,
+        [from, to]: &[String; 2],
+    ) -> Result<Vec<Generated>, ChangeError> {
+        let listed = [
+            "diff",
+            "--raw",
+            "-z",
+            "--no-renames",
+            "--no-abbrev",
+            from,
+            to,
+        ];
+        let listed = self.plain(&listed, Vec::new())?;
+        // Each file is two words: `:<mode> <mode> <blob> <blob> <status>` and its path.
+        let words: Vec<&[u8]> = listed.split(|byte| *byte == 0).collect();
+        let words = words.as_chunks::<2>().0;
+        let folders: HashSet<&[u8]> = words
+            .iter()
+            .flat_map(|[_, path]| {
+                let ends = path.iter().enumerate().filter(|(_, byte)| **byte == b'/');
+                ends.map(|(end, _)| &path[..end])
+            })
+            .collect();
+        let changed: Vec<(&str, &str)> = words
+            .iter()
+            .filter(|[_, path]| !folders.contains(path))
+            .filter_map(|[change, path]| {
+                let blob = str::from_utf8(change).ok()?.split(' ').nth(3)?;
+                Some((str::from_utf8(path).ok()?, blob))
+            })
+            .collect();
+        let paths: String = changed
+            .iter()
+            .map(|(path, _)| format!("{path}\0"))
+            .collect();
+        let source = format!("--source={marks}");
+        let told = self.plain(
+            &["check-attr", &source, "-z", "--stdin", GENERATED],
+            paths.into_bytes(),
+        )?;
+        let told: Vec<&[u8]> = told.split(|byte| *byte == 0).collect();
+        // Each file is three words, in the order asked: its path, the attribute and its value.
+        let marked: Vec<(&str, &str)> = changed
+            .into_iter()
+            .zip(told.as_chunks::<3>().0)
+            .filter(|(_, [_, _, value])| [&b"set"[..], b"true"].contains(value))
+            .map(|(file, _)| file)
+            .collect();
+        if marked.is_empty() || marked.len() > MOST_LEFT_OUT {
+            return Ok(Vec::new());
+        }
+        let blobs: String = marked.iter().map(|(_, blob)| format!("{blob}\n")).collect();
+        let sizes = self.plain(
+            &["cat-file", "--batch-check=%(objectsize)"],
+            blobs.into_bytes(),
+        )?;
+        let sizes = String::from_utf8_lossy(&sizes);
+        Ok(marked
+            .into_iter()
+            .zip(sizes.lines())
+            .filter_map(|((path, blob), size)| {
+                let bytes = size.parse().ok();
+                let deleted = blob.bytes().all(|digit| digit == b'0');
+                (deleted || bytes.is_some()).then(|| Generated {
+                    path: path.to_owned(),
+                    bytes,
+                })
+            })
+            .collect())
+    }
+
+    /// What git prints here to `args` with `input`, under no setting of the caller's, so every member's git prints the
+    /// same bytes.
+    fn plain(&self, args: &[&str], input: Vec<u8>) -> Result<Vec<u8>, ChangeError> {
+        let command = Command::git(args.iter().copied(), DEADLINE)
             .cwd(&self.path)
-            .env(unconfigured());
+            .env(unconfigured())
+            .input(input);
         Ok(System::default().run(&command)?.checked()?.stdout)
     }
 
+    /// git here, each commit read as it is, whatever `git replace` names in its place.
     fn git(&self, args: &[&str], env: Env) -> Result<Done, RunError> {
         let path = self.path.to_string_lossy();
-        let args = ["-C", &path].into_iter().chain(args.iter().copied());
+        let args = ["--no-replace-objects", "-C", &path]
+            .into_iter()
+            .chain(args.iter().copied());
         System::default().run(&Command::git(args, DEADLINE).env(env))
     }
 }
@@ -546,6 +845,25 @@ struct Borrowed {
 }
 
 impl Borrowed {
+    /// One that holds nothing and borrows from nowhere, made with the further `options` of `git init`.
+    fn empty(options: &[&str]) -> Result<Borrowed, ChangeError> {
+        let borrowed = Borrowed {
+            root: tempfile::Builder::new().prefix("co-diff-").tempdir()?,
+        };
+        let repo = borrowed.path();
+        let folder = repo.to_string_lossy();
+        let init = ["init", "-q", "--bare", "--template="]
+            .iter()
+            .chain(options)
+            .copied()
+            .chain([&*folder]);
+        System::default()
+            .run(&Command::git(init, DEADLINE).env(unconfigured()))?
+            .checked()?;
+        Merging::prepare(&repo)?;
+        Ok(borrowed)
+    }
+
     fn path(&self) -> PathBuf {
         self.root.path().join("objects.git")
     }
@@ -567,25 +885,91 @@ impl AtHand {
     /// borrows the clone's objects and into which `source` brings them: nothing is written to the clone, and no setting
     /// of it says where they come from. The clone again where that fails, since its refusal names what it lacks.
     pub fn of(clone: Checkout, source: &Source, repo: &Repo, commits: &[&Sha]) -> AtHand {
-        let same = || {
-            GitDir::of(clone.path())
-                .and_then(|git| git.origin())
-                .as_ref()
-                == Some(repo)
-        };
-        let brought = || -> Result<Borrowed, ChangeError> {
-            let borrowed = clone.borrowed()?;
-            source.bring(repo, commits, &borrowed.path())?;
-            Ok(borrowed)
-        };
-        let borrowed = (!clone.holds_all(commits) && same()).then(brought).and_then(|brought| {
-            brought
-                .inspect_err(|error| tracing::warn!(%error, "what the clone lacks was not fetched"))
-                .ok()
-        });
+        let borrowed = (!clone.holds_all(commits) && clone.is_of(repo))
+            .then(|| clone.beside(source, repo, commits))
+            .and_then(|brought| {
+                brought
+                    .inspect_err(|error| tracing::warn!(%error, "what the clone lacks was not fetched"))
+                    .ok()
+            });
         AtHand {
             checkout: borrowed.as_ref().map_or(clone, Borrowed::checkout),
             _borrowed: borrowed,
+        }
+    }
+
+    /// `clone` where it holds `commits`, whatever it is a clone of. Where it lacks one, `source` brings them beside the clone
+    /// of `repo` that stands there, else beside `kept`, a copy of `repo`; with neither, all their history. Nothing is
+    /// written to the clone. Refused where they are not brought.
+    pub fn anywhere(
+        clone: Checkout,
+        kept: Option<Checkout>,
+        source: &Source,
+        repo: &Repo,
+        commits: &[&Sha],
+    ) -> Result<AtHand, ChangeError> {
+        if clone.holds_all(commits) {
+            return Ok(AtHand::whole(clone));
+        }
+        if clone.is_of(repo) {
+            return AtHand::over(&clone, source, repo, commits);
+        }
+        if let Some(kept) = kept {
+            return AtHand::of_copy(kept, source, repo, commits);
+        }
+        let borrowed = Borrowed::empty(&[])?;
+        source.bring(repo, commits, &borrowed.path())?;
+        Ok(AtHand {
+            checkout: borrowed.checkout(),
+            _borrowed: Some(borrowed),
+        })
+    }
+
+    /// The same for `copy`, a copy of `repo` that names no origin; refused where `source` does not bring what it lacks.
+    pub fn of_copy(
+        copy: Checkout,
+        source: &Source,
+        repo: &Repo,
+        commits: &[&Sha],
+    ) -> Result<AtHand, ChangeError> {
+        match copy.holds_all(commits) {
+            true => Ok(AtHand::whole(copy)),
+            false => AtHand::over(&copy, source, repo, commits),
+        }
+    }
+
+    /// `clone`, which holds all.
+    fn whole(clone: Checkout) -> AtHand {
+        AtHand {
+            checkout: clone,
+            _borrowed: None,
+        }
+    }
+
+    /// What `source` brings beside `clone`, which lacks one of `commits`.
+    fn over(
+        clone: &Checkout,
+        source: &Source,
+        repo: &Repo,
+        commits: &[&Sha],
+    ) -> Result<AtHand, ChangeError> {
+        let borrowed = clone.beside(source, repo, commits)?;
+        Ok(AtHand {
+            checkout: borrowed.checkout(),
+            _borrowed: Some(borrowed),
+        })
+    }
+
+    /// The same, for a request as [`Checkout::marked_for`] takes it.
+    pub fn marked_for(
+        self,
+        github: &impl GitHub,
+        repo: &Repo,
+        into: (&str, Option<&Sha>),
+    ) -> AtHand {
+        AtHand {
+            checkout: self.checkout.marked_for(github, repo, into),
+            ..self
         }
     }
 

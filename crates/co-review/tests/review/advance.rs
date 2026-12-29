@@ -27,6 +27,7 @@ use co_fixtures::{
     pr,
     tasks::{
         URL,
+        numbered,
         pull,
         subject,
         verdict_of,
@@ -197,6 +198,8 @@ fn a_linked_pr_waits_at_triage_for_the_routes_agreement_and_leaves_discovery_the
         judged: &[],
         clone: None,
         taken: None,
+        reading: &[],
+        tasks: None,
     })?;
     assert_eq!(agreed.step(), Step::Execution);
     assert_eq!(desk.step_of(&task_id)?, Step::Execution);
@@ -275,8 +278,8 @@ fn the_last_pr_reported_merged_moves_a_task_whose_others_it_records_settled() ->
 }
 
 /// A merge with an open plan row stays at execution until the row closes, and
-/// A plan without a state column holds a merge while a row has an owner. Break: drop the open-row test, and the
-/// open release row lets the merge move the task.
+/// A plan without a state column holds a merge while a row has an owner. Breaks: drop the open-row test, and the
+/// open release row lets the merge move the task; or take a row for open that is dropped with a note behind it.
 #[test]
 fn a_merge_with_an_open_plan_row_stays_at_execution_until_the_row_closes() -> Outcome {
     let merged = states(&[(URL, PrState::Merged)]);
@@ -292,7 +295,7 @@ fn a_merge_with_an_open_plan_row_stays_at_execution_until_the_row_closes() -> Ou
             ),
             [
                 "| A. Change | dry-developer | `build/co/` | done |",
-                "| B. Release | dry-developer | the tag | dropped |",
+                "| B. Release | dry-developer | the tag | dropped (it moved) |",
             ],
         ),
         (
@@ -404,7 +407,7 @@ fn a_quiet_task_closes_at_its_merge_owing_the_managers_answer_and_one_sent_back_
         desk.link(&desk.task, OTHER)?;
         if sent_back {
             let changes = Verdict {
-                subject: subject(OTHER),
+                subject: subject(OTHER).into(),
                 ..verdict_of("architect", Decision::Changes)
             };
             desk.write_as("architect", changes)?;
@@ -438,6 +441,35 @@ fn a_quiet_task_closes_at_its_merge_owing_the_managers_answer_and_one_sent_back_
         .advance(&desk.task, &states(&[(URL, PrState::Merged)]))?;
     desk.nothing_from(&["manager"])?;
     assert_eq!(desk.step_of(&desk.task)?, Step::Done);
+    Ok(())
+}
+
+/// A change opened at learning, or shown there by its request, moves the task back to execution. Breaks: look for a link
+/// alone; or for the opening alone.
+#[test]
+fn a_change_opened_or_shown_at_learning_moves_the_task_back() -> Outcome {
+    for shown_later in [false, true] {
+        let desk = Desk::open()?;
+        let [opened, shown] = numbered(OTHER);
+        let (before, after) = match shown_later {
+            true => (Some(opened), shown),
+            false => (None, opened),
+        };
+        if let Some(body) = before {
+            desk.write_as("developer", body)?;
+        }
+        for step in [Step::Knowledge, Step::Learning] {
+            desk.co("manager").step(&desk.task, step, "")?;
+        }
+        desk.write_as("developer", after)?;
+        let task = desk.co("manager").advance(&desk.task, &Seen::default())?;
+        assert_eq!(task.step(), Step::Execution, "shown later: {shown_later}");
+        let steps = desk.steps(&desk.task)?;
+        assert_eq!(
+            steps.last(),
+            Some(&("execution".to_owned(), "auto: C-0001 linked".to_owned()))
+        );
+    }
     Ok(())
 }
 
@@ -498,7 +530,7 @@ fn a_task_that_went_back_names_anew_who_owes_an_answer() -> Outcome {
         Step::Execution
     );
     let changes = Verdict {
-        subject: subject(OTHER),
+        subject: subject(OTHER).into(),
         ..verdict_of("architect", Decision::Changes)
     };
     desk.write_as("architect", changes)?;
@@ -606,6 +638,22 @@ fn a_settled_pr_open_again_counts_again() -> Outcome {
             settled,
             "{state}"
         );
+    }
+    Ok(())
+}
+
+/// Closed, opened again unseen, then merged. Break: ask only whether an end is recorded, and the task keeps the close.
+#[test]
+fn a_merge_is_recorded_over_a_close() -> Outcome {
+    let desk = Desk::open()?;
+    desk.link(&desk.task, OTHER)?;
+    for state in [PrState::Closed, PrState::Merged] {
+        let task = desk
+            .co("manager")
+            .advance(&desk.task, &states(&[(URL, state), (OTHER, PrState::Open)]))?;
+        let settled: Vec<PrState> =
+            task.settled.values().map(|end| end.body.state).collect();
+        assert_eq!(settled, [state]);
     }
     Ok(())
 }

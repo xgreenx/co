@@ -76,7 +76,6 @@ use crate::{
         record::{
             Awaited,
             Record,
-            Sent,
             Wake,
         },
     },
@@ -278,7 +277,7 @@ impl Listing {
 
 impl Placed {
     /// Of the question `id`, which `item` of the owner's list asks.
-    fn with_the_owner(id: QuestionId, item: u32) -> Placed {
+    pub(crate) fn with_the_owner(id: QuestionId, item: u32) -> Placed {
         Placed {
             id,
             to: OWNER_WORD.to_owned(),
@@ -340,13 +339,14 @@ impl Questioning {
             let line = format!(
                 "{id}, a question of {about}, is on {OWNER}'s list: {what} `co answer {id} --take-back` takes it off."
             );
-            let carrying = Sent {
-                id: mailroom.next_id(),
+            let carrying = WatcherNotice {
+                address: MANAGER.to_owned(),
                 to: others,
-                notice: true,
-                wake: Some(Wake::Ride),
-                ..self.message(by.into(), MANAGER, line, at)
-            };
+                text: line,
+                at,
+                wake: Wake::Ride,
+            }
+            .sent(mailroom.next_id());
             let (listed, item) = listing.records(mailroom, &question, by, at)?;
             let placed = Placed::with_the_owner(question.id, item);
             let asked = Asked {
@@ -541,14 +541,16 @@ impl Questioning {
     ) -> Result<Answered, Refusal> {
         // Written anew since the owner answered, the item no longer says what they read; their sentence does.
         let read = item.mark().is_ok_and(|stands| stands == *mark);
+        let pressed = read && said.typed().is_some();
+        let chose = item.chosen(text).filter(|_| pressed).cloned();
         let choices = item
             .details
             .map(|details| details.choices)
             .unwrap_or_default();
         let settled = Settled::of(&choices, text);
-        let settles = said.typed().map(|typed| match settled.then {
+        let settles = said.typed().map(|typed| match settled.choice {
             _ if !read => said.sentence.one_line(),
-            Some(then) => then.to_owned(),
+            Some(choice) => choice.then.clone(),
             None => format!(
                 "{} {OWNER}: {}",
                 item.what,
@@ -572,7 +574,8 @@ impl Questioning {
             how: How::Owner {
                 word: said.id,
                 settles,
-                replaces: settled.replaces.filter(|_| read && said.typed().is_some()),
+                replaces: settled.replaces().filter(|_| pressed),
+                chose,
                 words: said.typed().map(|_| text.clone()),
             },
         };

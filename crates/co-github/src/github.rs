@@ -4,18 +4,20 @@
 pub mod actions;
 pub mod acts;
 pub mod again;
-pub mod ancestry;
 pub mod answers;
 pub(crate) mod api;
 mod asks;
 pub mod beside;
+pub mod blocked;
 pub mod by_daemon;
 pub mod checkout;
 pub mod commit;
+pub(crate) mod company_approval;
 pub mod connection;
-mod copied;
+pub(crate) mod copied;
 pub mod counts;
 pub mod error;
+pub mod forks;
 pub mod gate;
 pub mod gh;
 mod graphql;
@@ -27,7 +29,7 @@ pub mod merging;
 pub mod mirror;
 pub mod object;
 pub mod pause;
-mod process;
+pub(crate) mod process;
 pub mod pull_request;
 mod rate;
 pub mod reader;
@@ -41,6 +43,7 @@ pub mod work;
 use std::{
     collections::{
         BTreeMap,
+        BTreeSet,
         HashMap,
     },
     path::Path,
@@ -71,6 +74,7 @@ use crate::github::{
     error::GitHubError,
     pull_request::{
         Activity,
+        BranchChecks,
         Ci,
         Compare,
         FileDiff,
@@ -100,6 +104,9 @@ pub type Result<T, E = GitHubError> = std::result::Result<T, E>;
 
 /// Each PR's answer.
 pub type ByPr<T> = BTreeMap<PullRequestRef, T>;
+
+/// How many commits one query of [`GitHub::known`] asks about.
+pub const MOST_KNOWN: usize = 100;
 
 /// GitHub's pull requests, repositories, checks and runs. Each read answers now; an
 /// open PR's file list may be kept for its last base and head. A read of many PRs fails where none of them was read.
@@ -165,6 +172,9 @@ pub trait GitHub: Sync {
     fn whole_compare(&self, repo: &Repo, base: &Sha, head: &Sha) -> Result<Compare> {
         self.compare(repo, base.as_str(), head.as_str())
     }
+    /// Those of `commits` that GitHub holds for `repo`: also what stands in a fork alone, and what a later push or a closed
+    /// PR left behind. [`MOST_KNOWN`] are asked about at a time; one that it does not tell is an error.
+    fn known(&self, repo: &Repo, commits: &BTreeSet<Sha>) -> Result<BTreeSet<Sha>>;
     /// Whether `head`'s history holds commit `ancestor`.
     fn contains(&self, repo: &Repo, ancestor: &Sha, head: &str) -> Result<bool>;
     /// How many commits `head` has that `base` lacks.
@@ -216,12 +226,15 @@ pub trait GitHub: Sync {
     -> Result<Vec<Landed>>;
     /// The newest pull requests of `repo` that the account `author` opened, in any state, up to [`Opened::MOST`].
     fn opened_by(&self, repo: &Repo, author: &str) -> Result<Vec<Opened>>;
+    /// How each check of the branch `branch` last ended, at the newest of its own commits that the check says something
+    /// of, among the last 50 behind its tip. One that says nothing of them is left out.
+    fn branch_checks(&self, repo: &Repo, branch: &str) -> Result<BranchChecks>;
     /// The open and merged pull requests of `repo` that changed last, up to a hundred.
     fn newest(&self, repo: &Repo) -> Result<Vec<Headline>>;
+    /// The repositories of the account `owner` that are not archived, up to a hundred, the one pushed to last first.
+    fn repositories(&self, owner: &str) -> Result<Vec<Repo>>;
     /// The open pull requests of `repo`, up to a hundred, the one that changed last first.
     fn open_pulls(&self, repo: &Repo) -> Result<Vec<OpenPull>>;
-    /// The text of the one file a run kept as its artifact `name`; one of more than `most` bytes is an error.
-    fn run_file(&self, run: &RunRef, name: &str, most: u64) -> Result<String>;
     /// The annotations of a check run.
     fn annotations(&self, repo: &Repo, check_run: u64) -> Result<Vec<Annotation>>;
     /// The text of each file of `paths` at a ref, by its path; None where the ref's commit has no such file.

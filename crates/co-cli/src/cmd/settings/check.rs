@@ -7,6 +7,7 @@ use std::{
     },
     fmt,
     fs,
+    io,
     path::{
         Path,
         PathBuf,
@@ -14,7 +15,6 @@ use std::{
     sync::LazyLock,
 };
 
-use clap::CommandFactory as _;
 use co_command::{
     laid::{
         Installed,
@@ -29,22 +29,48 @@ use co_command::{
     },
 };
 use co_core::{
+    Acts,
     Build,
     Compaction,
     Config,
+    ConfigError,
     Env,
+    GitDir,
     Home,
     IfThere as _,
+    ORIGIN_UNTOLD,
     Refusal,
+    Routing,
     SettingsStamp,
-    company::Settings,
+    company::{
+        OWNER,
+        Settings,
+    },
     pattern,
 };
-use co_github::Mirror;
+use co_disk::DiskRules;
+use co_github::{
+    Mirror,
+    Searched as _,
+};
 use co_ledger::Guide;
+use co_memory::{
+    Model,
+    SearchFiles,
+};
+use co_reader::ReaderToml;
 use co_roles::roles::Templates;
+use co_run::{
+    Lanes,
+    RECORDER,
+};
+use co_slack::SlackSettings;
 use co_store::hooks::HookFolder;
-use co_usage::tokens::PriceList;
+use co_usage::{
+    Prices,
+    prices::Unpriced,
+};
+use co_watch::unreleased::Unreleased;
 use co_web::{
     WebPage,
     sample,
@@ -69,6 +95,11 @@ use super::{
 use crate::{
     Cli,
     cmd::{
+        compiles::{
+            FILE as COMPILES,
+            Machine,
+            Refused,
+        },
         hook::{
             settings::{
                 Printed,
@@ -92,28 +123,16 @@ use crate::{
 
 /// The company's own table, and the ones beside the settings that a program of co reads.
 const COMPANY: &str = "company.toml";
-const TABLES: [&str; 3] = [COMPANY, "web.toml", FILE];
+const TABLES: [&str; 4] = [COMPANY, "web.toml", FILE, COMPILES];
 /// The folders of a checkout whose files the check reads, beside those that its settings name.
 const FOLDERS: [&str; 3] = ["build", "docs", "personality"];
-/// The most bytes of the documents that a role's text points at, together: each session reads them at its start.
-const DOCUMENTS: usize = 19_000;
-/// The most bytes of one rule.
-const RULE: usize = 420;
 
 /// A blank of a brief that nothing filled in; other words with a `$` are shell.
 static UNFILLED: LazyLock<Regex> = pattern!(
     r"\$\{?(?:key|title|card|task|name|manager|reports|runs|pin|about|part|position|pr|lens)\b"
 );
-/// A document that a template names.
-static DOCUMENT: LazyLock<Regex> = pattern!(r"`(docs/[\w.-]+\.md)`");
-/// A step of the flow's table, and one of the short flow.
-static STEP: LazyLock<Regex> = pattern!(r"(?m)^\| (\d+) \| \*\*([^*]+)\*\*");
-static SHORT_STEP: LazyLock<Regex> = pattern!(r"(?m)^(\d+)\. \*\*([^*]+)\*\*");
 /// The line of a file that a fault names, `:12:`: lines above it that come or go move it.
 static LINE: LazyLock<Regex> = pattern!(r":\d+:");
-/// The title of a decision, and of its rule.
-static DECISION: LazyLock<Regex> = pattern!(r"(?m)^- \*\*(D-\d{3}) .*$");
-
 /// What a check found.
 #[derive(Debug, Default)]
 pub struct Found {
@@ -125,6 +144,23 @@ pub struct Found {
     strangers: Vec<String>,
     /// What is wrong in the skills of the home: none of the checkout's, so no fault of it.
     skills: Vec<String>,
+}
+
+/// A model whose price co does not know, in the row of the settings that names it.
+struct NoPrice<'a> {
+    row: String,
+    model: &'a str,
+}
+
+impl fmt::Display for NoPrice<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let NoPrice { row, model } = self;
+        write!(
+            f,
+            "{row} is {model}, a model whose price co does not know: write it into build/prices.toml as {}",
+            Prices::name(model)
+        )
+    }
 }
 
 impl Found {
@@ -152,15 +188,26 @@ impl Found {
             }
         };
         found.tables(&build, expected.as_ref())?;
+        found.unreleased(&build);
         found.members(&build, expected.as_ref(), staff);
+        found.guards(&build);
+        found.recorder(&build);
+        found.programs(&build);
+        found.started(&root, &build);
+        found.judges(&build);
+        found.recall(&build, home);
         found.company(&root, &build, env);
         found.texts(&root, &build);
         found.page(&root, env);
         found.lock(&build, home);
+        found.compiles(&build, home);
+        found.keeps(&build, home);
+        found.program_folders(&build, home);
         found.commands(&root, expected.as_ref(), &home.claude_skills());
         match Checkout::of(&root, home, env) {
             Ok(checkout) => {
                 found.briefs(&checkout);
+                found.role_models(&build, &checkout);
                 let unmet = expected
                     .map(|expected| expected.unmet(&checkout))
                     .unwrap_or_default();
@@ -198,16 +245,13 @@ impl Found {
 
     /// Whether the check reads one of `paths` of the checkout whose settings are `build`.
     pub fn reads(build: &Build, paths: &[String]) -> bool {
-        let texts = build.read::<Expected>(FILE).map(|expected| expected.texts);
-        let texts = texts.unwrap_or_default();
+        let expected = build.read::<Expected>(FILE).ok();
+        let named = expected.iter().flat_map(Expected::places);
         let places = FOLDERS
             .into_iter()
             .chain([SETTINGS])
             .chain(Laid::ALL.map(Laid::path));
-        let places: Vec<&Path> = places
-            .chain(texts.iter().map(String::as_str))
-            .map(Path::new)
-            .collect();
+        let places: Vec<&Path> = places.chain(named).map(Path::new).collect();
         paths.iter().any(|path| {
             places
                 .iter()
@@ -311,9 +355,24 @@ impl Found {
         Ok(())
     }
 
+    /// Each switch that is off has its entry in `unreleased.toml`, and each entry a switch that is off, where the company has
+    /// that file.
+    fn unreleased(&mut self, build: &Build) {
+        let file = format!("build/{}", Unreleased::FILE);
+        // A file that does not read is told among the tables.
+        let Ok(Some(unreleased)) = Unreleased::of(build) else {
+            return;
+        };
+        let (switched, _) = Setting::switched(build);
+        let faults = unreleased.faults(&switched).into_iter();
+        self.wrong
+            .extend(faults.map(|fault| format!("{file}: {fault}")));
+    }
+
     /// Tells each member that `limits.toml` or a `[[limits]]` line names and `staff` lacks, and each in `limits.toml`
-    /// who left; a line may name one who left for a case of the past. None of it is wrong, but a word of the lock that is
-    /// no role either: one spelled wrong locks a member who stands outside, or frees one it holds.
+    /// who left; a line may name one who left for a case of the past. None of it is wrong, but a word of the lock or of a list
+    /// in `routing.toml` that is no role either: one spelled wrong locks a member who stands outside, frees one that the lock
+    /// holds, or leaves out one whom the list is for.
     fn members(&mut self, build: &Build, expected: Option<&Expected>, staff: &StaffRoll) {
         let StaffRoll::Known { now, left } = staff else {
             self.told.push(format!(
@@ -335,20 +394,177 @@ impl Found {
         self.strangers = staff.strangers(build, expected).unwrap_or_default();
         self.told.extend(self.strangers.iter().cloned());
         // A table that does not read is told where the tables are.
-        let (Ok(shell), Ok(roles)) = (ShellToml::of(build), build.roles()) else {
+        let Ok(roles) = build.roles() else {
             return;
         };
-        let listed = shell.lock.iter().flat_map(|lock| lock.who.listed());
-        for name in listed.filter(|name| !roles.has(name) && !now.contains(*name)) {
+        let (shell, routing) = (ShellToml::of(build), Routing::load(build));
+        let locked = shell.iter().flat_map(|shell| &shell.lock);
+        let locked = locked.flat_map(|lock| lock.who.listed());
+        let locked = locked.map(|name| (format!("build/{SHELL}: [lock]"), name));
+        let served = routing.iter().flat_map(|routing| {
+            [
+                ("next_piece", &routing.next_piece),
+                ("news", &routing.news),
+                ("fresh_start", &routing.fresh_start),
+            ]
+        });
+        let served = served.flat_map(|(key, whom)| {
+            let place = format!("build/{}: {key}", Setting::Routing);
+            let names = whom.listed().iter();
+            names.map(move |name| (place.clone(), name))
+        });
+        let unknown = locked
+            .chain(served)
+            .filter(|(_, name)| !roles.has(name) && !now.contains(*name));
+        for (place, name) in unknown {
             match left.contains(name) {
                 true => self
                     .told
-                    .push(format!("build/{SHELL}: [lock] names {name}, who has left the staff")),
+                    .push(format!("{place} names {name}, who has left the staff")),
                 false => self.wrong.push(format!(
-                    "build/{SHELL}: [lock] names {name}, neither a role nor a member of the staff"
+                    "{place} names {name}, neither a role nor a member of the staff"
                 )),
             }
         }
+    }
+
+    /// The folders in which the company's own programs find others are ones that nobody else writes.
+    fn programs(&mut self, build: &Build) {
+        // A file that does not read is told where the files are.
+        let Ok(acts) = Acts::of(&build.path().join("acts"), build) else {
+            return;
+        };
+        let what = format!("build/{}: `path` of `[program]`", Setting::Acts);
+        for folder in acts.program().path.iter().flatten() {
+            if let Some(None) = self.hold(&what, folder.ready()) {
+                self.told.push(format!(
+                    "{what}: {} is not there, so it is passed over",
+                    folder.as_ref().display()
+                ));
+            }
+        }
+    }
+
+    /// Each program of `[start]` can be started: no command of co has its name, and its row holds nothing that is never
+    /// read. Each guard of `[guard]` is met by one of them or of those that co ships. A program without a stand-in is told
+    /// where the company has stand-ins.
+    fn started(&mut self, root: &Path, build: &Build) {
+        // A file that does not read is told where the files are.
+        let Ok(lanes) = Lanes::of(build) else {
+            return;
+        };
+        self.wrong.extend(lanes.idle_guards().map(|name| {
+            format!(
+                "build/{}: `[guard.{name}]` guards nothing: no program that co starts has this file name in small letters",
+                Setting::Lanes
+            )
+        }));
+        let what = format!("build/{}: `[start.", Setting::Lanes);
+        let builds = root.join("bin/builds");
+        for (name, row) in lanes.own_programs() {
+            let name = name.to_string();
+            if Cli::has(&name) {
+                self.wrong.push(format!(
+                    "{what}{name}]` is never read: `co {name}` is a command of co"
+                ));
+            }
+            if row.is_here_unread() {
+                self.wrong.push(format!(
+                    "{what}{name}]`: `here` is never read, since co starts its own copy of that program"
+                ));
+            }
+            let stand_in = builds.join(&name);
+            if builds.is_dir() && !stand_in.exists() {
+                self.told.push(format!(
+                    "{what}{name}]` has no stand-in, so {name} typed alone starts past co: link {} to that of cargo",
+                    stand_in.display()
+                ));
+            }
+        }
+    }
+
+    /// The models whose sessions the company's settings pay for have a price: without one, nothing ends a session that
+    /// costs too much.
+    fn judges(&mut self, build: &Build) {
+        // A file that does not read is told where the files are.
+        let Ok(prices) = Prices::of(build) else {
+            return;
+        };
+        let reader = build.read_if_there::<ReaderToml>(Setting::Reader.file());
+        let slack = build.read_if_there::<SlackSettings>(Setting::Slack.file());
+        let models = [
+            (
+                Setting::Reader,
+                reader.ok().flatten().map(|file| file.model),
+            ),
+            (
+                Setting::Slack,
+                slack.ok().flatten().map(|file| file.answers.model),
+            ),
+        ];
+        for (file, model) in models {
+            if let Some(model) = model.filter(|model| !prices.lists(model)) {
+                self.wrong.push(format!(
+                    "build/{file}: {}",
+                    Unpriced(Prices::name(&model).to_owned())
+                ));
+            }
+        }
+    }
+
+    /// Tells each role whose model has no price: what its members spend counts for nothing until it has one.
+    fn role_models(&mut self, build: &Build, checkout: &Checkout) {
+        // A table that does not read is told where the tables are.
+        let prices = Prices::of(build).unwrap_or_default();
+        let roles = checkout.catalog.roles.values();
+        let unknown = roles
+            .filter_map(|role| Some((role, role.model_id()?)))
+            .filter(|(_, model)| !prices.lists(model));
+        self.told.extend(unknown.map(|(role, model)| {
+            let row = format!(
+                "build/{}: the `model` of `[role.{}]`",
+                Build::ROLES,
+                role.key
+            );
+            NoPrice { row, model }.to_string()
+        }));
+    }
+
+    /// The model that `co recall` searches by is one it can run, where its files are there.
+    fn recall(&mut self, build: &Build, home: &Home) {
+        // A file that does not read is told where the files are.
+        let Ok(model) = Model::of(build) else {
+            return;
+        };
+        let files = SearchFiles::of(model, home, home.path());
+        if files.stands() {
+            self.hold("build/memory.toml", files.check());
+        }
+    }
+
+    /// Each role and repository that `[leaves]` of `lanes.toml` guards is one it can guard: one spelled wrong lets the changes
+    /// go that it was to keep.
+    fn guards(&mut self, build: &Build) {
+        // A table that does not read is told where the tables are.
+        let (Ok(lanes), Ok(roles)) = (Lanes::of(build), build.roles()) else {
+            return;
+        };
+        let idle = lanes.leaving().map(|leaves| leaves.idle_guards(&roles));
+        let idle = idle.into_iter().flatten();
+        self.wrong
+            .extend(idle.map(|name| format!("build/lanes.toml: `guarded` names {name}")));
+    }
+
+    /// The queue and the other machine start the program that `[record]` of `lanes.toml` needs.
+    fn recorder(&mut self, build: &Build) {
+        // A table that does not read is told where the tables are.
+        let Ok(lanes) = Lanes::of(build) else {
+            return;
+        };
+        let lacking = lanes.without_recorder().into_iter();
+        self.wrong.extend(lacking.map(|list| {
+            format!("build/lanes.toml: `[record]` needs `{RECORDER}`, which {list} lacks")
+        }));
     }
 
     /// The hooks of the sessions and the files co lays are what co prints for the company of the checkout.
@@ -360,13 +576,16 @@ impl Found {
         else {
             return;
         };
+        // A table that does not read is told where the tables are.
+        let prices = Prices::of(build).unwrap_or_default();
         let unknown = company
             .models()
             .into_iter()
-            .filter(|(_, model)| !PriceList::lists(model));
-        // A new model may serve before co knows its price: it is told, and holds no settings back.
+            .filter(|(_, model)| !prices.lists(model));
+        // A new model may serve before its price is known: it is told, and holds no settings back.
         self.told.extend(unknown.map(|(key, model)| {
-            format!("{what}: `{key}` of `models` under `[claude]` is {model}, a model whose price co does not know")
+            let row = format!("{what}: `{key}` of `models` under `[claude]`");
+            NoPrice { row, model }.to_string()
         }));
         // Settings that do not load are told where the lines are asked.
         if let Ok(config) = Config::load(build) {
@@ -375,12 +594,35 @@ impl Found {
                 SecretValue::none_in(&company.claude_env, &config.approvals),
             );
         }
-        if let Some(places) = self.hold(&what, Places::of(&company)) {
+        let folders = ShellToml::folders(build);
+        if let Some(places) = self.hold(&what, Places::of(&company, folders.below_home()))
+        {
             self.laid(root, &places, env);
+        }
+        // The clone can know an old name, so this holds no settings back.
+        let clone = GitDir::of(root).filter(|_| company.remote);
+        let main = clone.as_ref().map(GitDir::origin_main);
+        if let Some(None) = main {
+            self.told.push(format!(
+                "{what}: co takes {} for the company's main branch, and {ORIGIN_UNTOLD}",
+                company.main
+            ));
+        }
+        if let Some(main) = main.flatten().filter(|main| main.name != company.main) {
+            self.told.push(format!(
+                "{what}: co takes {} for the company's main branch, and origin's default branch is {1}: write \
+                 `main = \"{1}\"` under `[company]`, or run `git remote set-head origin -a` if it was renamed since",
+                company.main, main.name
+            ));
         }
         let text = self.hold(SETTINGS, fs::read_to_string(root.join(SETTINGS)));
         if let Some(text) = &text {
             self.stamp(text);
+        }
+        if company.owner_login.is_none() {
+            self.told.push(format!(
+                "{what}: no `login` under `[owner]`, so no comment, review or merge on GitHub counts as {OWNER}'s"
+            ));
         }
         let hooks = text.and_then(|text| {
             self.hold(SETTINGS, serde_json::from_str::<Standings>(&text))
@@ -506,6 +748,83 @@ impl Found {
         }
     }
 
+    /// Each folder that a build gets is one that it may have; one that is not installed is told.
+    fn compiles(&mut self, build: &Build, home: &Home) {
+        let what = format!("build/{COMPILES}");
+        let Some(table) = self.hold(&what, Machine::of(build)) else {
+            return;
+        };
+        let given = match table.given(build, home) {
+            // Under the lock nobody looks into its places; the daemon, which gives the folders, does.
+            Err(ConfigError::Read { source, .. })
+                if source.kind() == io::ErrorKind::PermissionDenied =>
+            {
+                self.told
+                    .push(format!("the folders of {what} are not checked: {source}"));
+                return;
+            }
+            given => given,
+        };
+        let Some(given) = self.hold(&what, given) else {
+            return;
+        };
+        for refused in given.refused {
+            let said = format!("{what}: {refused}");
+            match refused {
+                // What a machine has installed is no state of the checkout.
+                Refused::Gone(_) | Refused::NoFolder(_) | Refused::Io(..) => {
+                    self.told.push(said);
+                }
+                _ => self.wrong.push(said),
+            }
+        }
+    }
+
+    /// What the disk's settings keep is there. What is not is told: another machine may hold it.
+    fn keeps(&mut self, build: &Build, home: &Home) {
+        // Whether the table reads is told with the others.
+        let Ok(rules) = DiskRules::of(build) else {
+            return;
+        };
+        if let Some(told) = rules.told_of_keep(home.path()) {
+            self.told.push(format!("build/{}: {told}", DiskRules::FILE));
+        }
+    }
+
+    /// Each folder where the settings look for programs is kept by their lock, where they have one, and is there. One that is
+    /// not there is told: another machine may hold it.
+    fn program_folders(&mut self, build: &Build, home: &Home) {
+        // Whether the table reads is told with the others; no line names the usual folders.
+        let Ok(ShellToml {
+            program_folders: Some(folders),
+            lock,
+            ..
+        }) = ShellToml::of(build)
+        else {
+            return;
+        };
+        if let Some(lock) = lock {
+            let open = folders
+                .within(home.path())
+                .filter(|folder| !lock.keeps(folder, home.path()));
+            self.wrong.extend(open.map(|folder| {
+                format!(
+                    "build/{SHELL}: `program_folders` names {}, which `kept` of `[lock]` does not hold",
+                    folder.display()
+                )
+            }));
+        }
+        let gone = folders
+            .within(home.path())
+            .filter(|folder| !folder.is_dir());
+        self.told.extend(gone.map(|folder| {
+            format!(
+                "build/{SHELL}: `program_folders` names {}, and no folder is there: no program is found in it",
+                folder.display()
+            )
+        }));
+    }
+
     /// The lock of macOS stands in `home` as `[lock]` of the checkout's `shell.toml` has it. What differs is told: a
     /// change of the table is laid after it merged. What reads all the same in a closed place is no state of the checkout:
     /// `co lock check` looks for it. A table that does not read is told with the others. The table and the rules
@@ -551,8 +870,12 @@ impl Found {
     /// Each `co` command and option that the texts `expected` names, and the skills below `skills`, name is one of this
     /// program's.
     fn commands(&mut self, root: &Path, expected: Option<&Expected>, skills: &Path) {
-        let cli = Cli::command();
+        let cli = Cli::of_company(&Build::at(root.join("build")));
         let places = expected.map_or(&[][..], |expected| expected.texts.as_slice());
+        let unasked = expected.into_iter().flat_map(Expected::unasked);
+        self.told.extend(unasked.map(|(kind, what)| {
+            format!("build/{FILE}: it has no `[[{kind}]]`, so nobody asks {what}")
+        }));
         if expected.is_some() && places.is_empty() {
             self.told.push(format!(
                 "build/{FILE}: `texts` names none, so no text's commands are asked"
@@ -570,7 +893,7 @@ impl Found {
         self.skills.extend(unknown.iter().map(ToString::to_string));
     }
 
-    /// What `co recall` searches is there, and the short texts hold the long ones' steps and decisions and stay short.
+    /// What `co recall` searches is there, and so are the documents that the templates name.
     fn texts(&mut self, root: &Path, build: &Build) {
         let missing = self
             .hold("build/recall.toml", Guide::missing(build))
@@ -581,93 +904,8 @@ impl Found {
                 .map(|place| format!("build/recall.toml: {place} holds no text")),
         );
 
-        let mut documents = BTreeSet::new();
-        for template in ["agent.md", "contractor.md"] {
-            let text = fs::read_to_string(build.path().join("templates").join(template))
-                .unwrap_or_default();
-            documents.extend(
-                DOCUMENT
-                    .captures_iter(&text)
-                    .map(|found| found[1].to_owned()),
-            );
-        }
-        let mut size = 0;
-        for document in documents {
-            size += self
-                .hold(&document, fs::read(root.join(&document)))
-                .map_or(0, |text| text.len());
-        }
-        if size >= DOCUMENTS {
-            let why = format!(
-                "the documents it points at have {size} bytes together, and {DOCUMENTS} are too many"
-            );
-            self.wrong.push(format!("build/templates/agent.md: {why}"));
-        }
-        self.same(
-            root,
-            ["docs/flow.md", "docs/flow-steps.md"],
-            [&STEP, &SHORT_STEP],
-        );
-        self.same(
-            root,
-            ["docs/decisions.md", "docs/rules.md"],
-            [&DECISION, &DECISION],
-        );
-        let rules = fs::read_to_string(root.join("docs/rules.md")).unwrap_or_default();
-        let long = DECISION
-            .captures_iter(&rules)
-            .filter(|rule| rule[0].len() >= RULE);
-        self.wrong.extend(
-            long.map(|rule| {
-                format!("docs/rules.md: {} has {RULE} bytes or more", &rule[1])
-            }),
-        );
-    }
-
-    /// The `short` text has what the `long` one has, in its order. A company with neither has nothing to hold.
-    fn same(
-        &mut self,
-        root: &Path,
-        [long, short]: [&str; 2],
-        [in_long, in_short]: [&Regex; 2],
-    ) {
-        if !root.join(long).is_file() && !root.join(short).is_file() {
-            return;
-        }
-        let mut each = |file: &str, pattern: &Regex| -> Vec<String> {
-            let text = self
-                .hold(file, fs::read_to_string(root.join(file)))
-                .unwrap_or_default();
-            let found = pattern.captures_iter(&text);
-            found
-                .map(|found| {
-                    found
-                        .iter()
-                        .skip(1)
-                        .flatten()
-                        .map(|part| part.as_str())
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                })
-                .collect()
-        };
-        let (all, listed) = (each(long, in_long), each(short, in_short));
-        if all.is_empty() {
-            self.wrong
-                .push(format!("{long}: nothing in it reads as {short} lists it"));
-        } else if all != listed {
-            let odd = all
-                .iter()
-                .filter(|one| !listed.contains(one))
-                .chain(listed.iter().filter(|one| !all.contains(one)));
-            let odd: Vec<&str> = odd.map(String::as_str).collect();
-            let what = if odd.is_empty() {
-                "the order, or one twice".to_owned()
-            } else {
-                odd.join(", ")
-            };
-            self.wrong
-                .push(format!("{short}: it differs from {long} in {what}"));
+        for document in Templates::of(build).documents() {
+            self.hold(&document, root.read_within(&document));
         }
     }
 

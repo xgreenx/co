@@ -29,8 +29,13 @@ const AGREED: &str =
 
 /// What the author of `url` is told, where the shop's file is `text` at the head of its pull request.
 fn told(url: &str, text: &str) -> Result<Vec<String>, ConsentError> {
+    told_of(&["src/till.rs", LICENCES], url, text)
+}
+
+/// The same, where the shop's pull request changes `files`.
+fn told_of(files: &[&str], url: &str, text: &str) -> Result<Vec<String>, ConsentError> {
     let mut github = FakeGitHub::new();
-    github.add(SHOP, HEAD, &["src/till.rs", LICENCES]);
+    github.add(SHOP, HEAD, files);
     for (at, text) in [("refs/pull/4/head", text), ("HEAD", AGREED)] {
         let file = ("ada/shop".into(), LICENCES.into(), at.into());
         github.texts.insert(file, text.into());
@@ -60,6 +65,19 @@ fn a_crate_s_new_version_and_a_list_in_another_order_need_no_yes() {
     let text = "# The licences.\naccepted = [\"MIT\", \"ISC\"]\n\n[mit]\ncrates = [\"till 0.2.0\"]\n";
 
     assert_eq!(told(SHOP, text).expect("no question"), Vec::<String>::new());
+}
+
+/// The pull request stands on a commit from before an entry went. Breaks: read the list of a pull request that leaves
+/// its file alone; take a file of the same name in another folder for it.
+#[test]
+fn a_pull_request_that_leaves_the_file_alone_needs_no_yes() {
+    let older = "accepted = [\"ISC\", \"MIT\", \"Zlib\"]\n";
+    let files = ["src/till.rs", "till/licences.toml"];
+
+    assert_eq!(
+        told_of(&files, SHOP, older).expect("no question"),
+        Vec::<String>::new()
+    );
 }
 
 /// Break: take a file without the list for one with no entry, and a renamed key asks nobody.
