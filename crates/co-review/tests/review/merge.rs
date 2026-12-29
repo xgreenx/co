@@ -10,6 +10,7 @@ use std::{
         BTreeMap,
         VecDeque,
     },
+    fs,
     mem,
     path::Path,
     slice,
@@ -81,6 +82,7 @@ use co_github::{
     MergeState,
     MergeStatus,
     Note,
+    OpenPull,
     PR_FILES,
     ReviewDecision,
     ReviewState,
@@ -114,6 +116,7 @@ use co_store::{
     },
 };
 use serde_json::value::RawValue;
+use tempfile::TempDir;
 
 use crate::fixture::{
     Desk,
@@ -1832,52 +1835,52 @@ fn a_refused_merge_tells_whether_the_lints_alone_kept_it() -> Outcome {
     Ok(())
 }
 
-/// Breaks: let another member than the team lead pass a file, or one that no fault of the tool keeps; take a pass without a
+/// Breaks: let another member than the team lead pass a file, or one that no such fault keeps; take a pass without a
 /// reason; or ask nothing of the store at the merge.
 #[test]
 fn a_file_that_the_tool_can_not_read_keeps_a_merge_until_a_team_lead_lets_it_pass()
 -> Outcome {
-    let desk = Desk::open()?.approved(URL)?;
-    desk.lints
-        .0
-        .replace(Some(Gap::Tool("no such crate".to_owned())));
-    let merge = || {
-        let github = github();
-        let merge = Merge {
-            desk: &desk,
-            github: &github,
-            read: Some(LATER.parse()?),
+    for gap in [Gap::Tool, Gap::Base] {
+        let desk = Desk::open()?.approved(URL)?;
+        desk.lints.0.replace(Some(gap("no such crate".to_owned())));
+        let merge = || {
+            let github = github();
+            let merge = Merge {
+                desk: &desk,
+                github: &github,
+                read: Some(LATER.parse()?),
+            };
+            merge.by("team-lead")
         };
-        merge.by("team-lead")
-    };
-    let refused = merge()?.expect_err("nothing read it");
-    assert!(refused.contains("co pr pass"), "{refused}");
+        let refused = merge()?.expect_err("nothing read it");
+        assert!(refused.contains("co pr pass"), "{refused}");
 
-    let lints = |lint: &str| [lint.to_owned()].into();
-    let unread = UnreadFiles([("a.rs".to_owned(), lints("free-function"))].into());
-    let pass = |file: &str, because: &str| LintsPass {
-        change: URL.parse().expect("a pull request"),
-        sha: None,
-        files: vec![file.to_owned()],
-        because: because.to_owned(),
-    };
-    let why = "the crate comes tomorrow";
-    for (key, pass) in [
-        ("developer", pass("a.rs", why)),
-        ("team-lead", pass("b.rs", why)),
-        ("team-lead", pass("a.rs", " ")),
-    ] {
-        assert!(
-            desk.co(key).pass_lints(&pass, &unread).is_err(),
-            "{key}: {pass:?}"
-        );
+        let lints = |lint: &str| [lint.to_owned()].into();
+        let unread = UnreadFiles([("a.rs".to_owned(), lints("free-function"))].into());
+        let pass = |file: &str, because: &str| LintsPass {
+            change: URL.parse().expect("a pull request"),
+            sha: None,
+            files: vec![file.to_owned()],
+            because: because.to_owned(),
+        };
+        let why = "the crate comes tomorrow";
+        for (key, pass) in [
+            ("developer", pass("a.rs", why)),
+            ("team-lead", pass("b.rs", why)),
+            ("team-lead", pass("a.rs", " ")),
+        ] {
+            assert!(
+                desk.co(key).pass_lints(&pass, &unread).is_err(),
+                "{key}: {pass:?}"
+            );
+        }
+        assert!(merge()?.is_err());
+        let passed = desk
+            .co("team-lead")
+            .pass_lints(&pass("a.rs", why), &unread)?;
+        assert_eq!(passed, unread);
+        assert!(merge()?.is_ok());
     }
-    assert!(merge()?.is_err());
-    let passed = desk
-        .co("team-lead")
-        .pass_lints(&pass("a.rs", why), &unread)?;
-    assert_eq!(passed, unread);
-    assert!(merge()?.is_ok());
     Ok(())
 }
 
@@ -2243,6 +2246,15 @@ impl Desk {
         parts: &[&str],
         methods: MergeMethods,
     ) -> Outcome<Result<MergeMethod, String>> {
+        self.lands_on(joining(parts)?, methods)
+    }
+
+    /// The same where GitHub stands as `github`.
+    fn lands_on(
+        &self,
+        mut github: FakeGitHub,
+        methods: MergeMethods,
+    ) -> Outcome<Result<MergeMethod, String>> {
         let request = MergeRequest {
             pr: URL.parse()?,
             sha: HEAD.parse()?,
@@ -2251,7 +2263,6 @@ impl Desk {
             decision: None,
             reverts: None,
         };
-        let mut github = joining(parts)?;
         github
             .merge_state
             .get_mut(URL)
@@ -2290,6 +2301,7 @@ fn a_joint_request_merges_by_a_merge_commit_where_its_repository_allows_one() ->
     let joint = MergeWay {
         method: AskedMethod::Merge,
         joint: Joint::Whole,
+        above: None,
     };
     assert_eq!(told(&|_| ())?, joint, "its merge line");
     let squashed = told(&|github| {
@@ -2387,6 +2399,7 @@ fn a_request_with_rows_of_two_tasks_merges_by_a_merge_commit() -> Outcome {
     let joint = |method| MergeWay {
         method,
         joint: Joint::Whole,
+        above: None,
     };
     assert_eq!(told(true)?, joint(AskedMethod::Merge), "its merge line");
     let none_allowed = joint(by_the_settings.method);
@@ -2398,6 +2411,77 @@ fn a_request_with_rows_of_two_tasks_merges_by_a_merge_commit() -> Outcome {
         .way(&github, &pull(URL), &commit_id(HEAD));
     let why = line.err().ok_or("a method")?.to_string();
     assert!(why.contains("shows no merge state"), "{why}");
+    Ok(())
+}
+
+/// Breaks: squash the request below another, and the approves of that one count no more; take one onto the main branch, or one
+/// beside a fork's branch of the same name, or one from a fork, for one above; do it in a repository whose settings don't ask for it, or where no
+/// merge commit is allowed; or let its merge line tell another method, or not for which request.
+#[test]
+fn a_request_below_another_merges_by_a_merge_commit_where_the_settings_ask() -> Outcome {
+    let at = TempDir::new()?;
+    let row = |ahead: bool| {
+        format!(
+            "[[main]]\nrepo = \"{REPO}\"\nworkflows = {{}}\nrepair = \"30m\"\nconflicts_ahead = {ahead}\n"
+        )
+    };
+    let desk = Desk::open()?.approved(URL)?.with_settings(
+        at.path(),
+        "runs.toml",
+        &row(false),
+    )?;
+    let open = |link: &str, branch: &str, base: &str, fork: bool| OpenPull {
+        pr: pull(link),
+        title: String::new(),
+        body: String::new(),
+        draft: true,
+        opened: AT.parse().expect("a time"),
+        branch: branch.to_owned(),
+        base: base.to_owned(),
+        fork,
+        ours: true,
+        lines: 1,
+        files: Vec::new(),
+        commits: Vec::new(),
+    };
+    let judged = |base: &str, forks: [bool; 2], merge: bool| -> Outcome<_> {
+        let github = || -> Outcome<FakeGitHub> {
+            let mut github = joining(&[])?;
+            let state = github.merge_state.get_mut(URL).ok_or("PR 9")?;
+            state.methods = allowed(merge);
+            let both = vec![
+                open(URL, "below", "main", forks[0]),
+                open(pr!(10), "above", base, forks[1]),
+            ];
+            github.open_in.insert(REPO.to_owned(), both);
+            Ok(github)
+        };
+        let co = desk.co("developer");
+        let way = co.way(&github()?, &pull(URL), &HEAD.parse()?)?;
+        Ok((desk.lands_on(github()?, allowed(merge))?, way))
+    };
+    let by_the_settings = judged("below", [false; 2], true)?;
+    assert!(by_the_settings.0.is_ok(), "{by_the_settings:?}");
+    assert_ne!(by_the_settings.0, Ok(MergeMethod::Merge));
+    fs::write(at.path().join("runs.toml"), row(true))?;
+    let below = MergeWay {
+        method: AskedMethod::Merge,
+        joint: Joint::No,
+        above: Some(pull(pr!(10))),
+    };
+    assert_eq!(
+        judged("below", [false; 2], true)?,
+        (Ok(MergeMethod::Merge), below)
+    );
+    for (base, forks, merge) in [
+        ("main", [false; 2], true),
+        ("below", [true, false], true),
+        ("below", [false, true], true),
+        ("below", [false; 2], false),
+    ] {
+        let judged = judged(base, forks, merge)?;
+        assert_eq!(judged, by_the_settings, "{base}, {forks:?}, {merge}");
+    }
     Ok(())
 }
 

@@ -88,7 +88,7 @@ impl Home {
     ) -> Result<Output, Box<dyn Error>> {
         let tools = self.home.path().canonicalize()?.join("tools");
         fs::create_dir_all(&tools)?;
-        tools.join("gh").script(&format!("#!/bin/sh\n{gh}\n"))?;
+        tools.join("gh").stand_in(&format!("#!/bin/sh\n{gh}\n"))?;
         let path = format!("PATH={}:{}", tools.display(), env::var("PATH")?);
         let words = [&path, env!("CARGO_BIN_EXE_co")];
         let words: Vec<&str> = words.into_iter().chain(args.iter().copied()).collect();

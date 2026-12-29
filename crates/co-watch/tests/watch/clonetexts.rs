@@ -125,7 +125,8 @@ fn the_texts_of_a_clone_are_parsed_in_the_sandbox() {
     assert_eq!(linted.origin, Origin::NotKnown);
     assert!(!clone.pack(&clone.texts.0.head).exists());
     let state = clone.case.asks().state;
-    assert!(!state.join("texts/copy.git").exists());
+    let copies = fs::read_dir(state.join("texts")).expect("a folder");
+    assert_eq!(copies.count(), 0);
     let again = served.serve(clone.texts).expect("an answer");
     assert_eq!(again, TextsRead::Unknown);
 }

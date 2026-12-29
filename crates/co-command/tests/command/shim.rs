@@ -65,7 +65,7 @@ impl Judge {
         let dir = tempfile::tempdir().expect("a folder");
         let gh = dir.path().join("gh");
         let aliases = r"mm: pr merge\nm: mm\nsh: '!gh pr merge 9'\nv: pr view\nself: self\npr zz: pr view\npr lock: pr view\nrepo autolink zz: pr view\nok: pr review -a\nfirst: pr \$1\nopen: pr ready\n";
-        gh.script(&format!(
+        gh.stand_in(&format!(
             "#!/bin/sh\n[ -z \"$GH_CONFIG_DIR$XDG_CONFIG_HOME\" ] || exit 0\n[ \"$1 $2\" = 'alias list' ] && printf \"{aliases}\"\n"
         ))
         .expect("the fake gh");

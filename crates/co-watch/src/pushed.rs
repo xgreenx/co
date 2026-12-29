@@ -7,7 +7,6 @@ use std::{
         BTreeSet,
     },
     fmt,
-    fs,
     io,
     ops::ControlFlow,
     panic::{
@@ -43,7 +42,6 @@ use co_core::{
     Build,
     CommandRunner,
     ConfigError,
-    IfThere as _,
     Repo,
     Sha,
     System,
@@ -89,7 +87,7 @@ use crate::{
 
 /// The folder of what the pushes hand over, below that of the members, and of the copies that the daemon makes of it, below
 /// its own.
-const PUSHED: &str = "pushed";
+pub(crate) const PUSHED: &str = "pushed";
 /// How long the daemon holds an answer back for its looks and a build: then the push asks again.
 const WAITS: Duration = Duration::from_secs(60);
 /// How long the fetch of our branches may take: with the question to GitHub before it, it ends within [`WAITS`].
@@ -225,18 +223,13 @@ pub struct PushBuilds {
 }
 
 impl PushBuilds {
-    /// Those below `state`, of what stands below `members`. What an earlier daemon copied goes, and so does what was handed over
-    /// before any push that still waits.
+    /// Those below `state`, of what stands below `members`. What was handed over before any
+    /// push that still waits goes.
     pub fn of(
         (state, members): (PathBuf, PathBuf),
         compiler: Arc<dyn Compiles>,
         news: Arc<IndexNews>,
     ) -> PushBuilds {
-        let copies = state.join(PUSHED);
-        if let Err(error) = fs::remove_dir_all(&copies).if_there() {
-            let copies = copies.display();
-            tracing::warn!(%copies, %error, "the copies of earlier pushes stay");
-        }
         Pointed::let_old_go(&members, PUSHED, (Pushed::LONGEST, Timestamp::now()));
         PushBuilds {
             state,
@@ -338,10 +331,10 @@ impl PushBuilds {
         if !job.is_last(branch, &self.jobs.lock().whole()) {
             return Ok(Looked::replaced());
         }
-        let git_dir = self.state.join(PUSHED).join(format!("{}.git", branch.1));
-        let copy = pushed
-            .handed()
-            .copied(&self.members, git_dir, &System::default())?;
+        let copy =
+            pushed
+                .handed()
+                .copied(&self.members, &self.state, &System::default())?;
         self.compiler.yields(repo);
         let at = (Place::Branch(branch.1), Pace::Awaited);
         let made = self.compiler.index(repo, at, &copy.git_dir, head);

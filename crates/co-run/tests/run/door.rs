@@ -112,7 +112,9 @@ impl Door {
                 offers: &mut Offers::default(),
             }],
         );
-        let ended = ended.and_then(|mut ends| ends.remove(0));
+        let ended = ended
+            .and_then(|mut ends| ends.remove(0))
+            .map(|end| end.code);
         Ok((ended, String::from_utf8(log)?))
     }
 }

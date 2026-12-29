@@ -1783,7 +1783,7 @@ impl ScriptedGh {
             }
         }
         at("gh".into())
-            .script(SCRIPT)
+            .stand_in(SCRIPT)
             .expect("an executable script");
         Self { dir }
     }

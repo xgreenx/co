@@ -995,7 +995,7 @@ fn a_ready_request_becomes_no_fourth_draft() {
     assert_eq!(back(&three, 12), None, "it is one of the three");
 }
 
-/// Break: go by what GitHub told before, and a draft that was opened a moment ago counts for nobody.
+/// Break: go by what GitHub told before, and a draft that was opened a moment ago counts for nobody, or for no version.
 #[test]
 fn a_draft_opened_a_moment_ago_counts() {
     let crowding = Crowding::new(vec![drafts(3, "a.rs"), drafts(4, "b.rs")]);
@@ -1003,6 +1003,10 @@ fn a_draft_opened_a_moment_ago_counts() {
         assert_eq!(crowding.judge.drafted(&["d.rs"], ""), None);
         let calls = crowding.github.take_calls();
         assert!(calls.contains_key("open_pulls"), "{calls:?}");
+        let version = NewDraft::Version(REPO.parse().expect("a repository"));
+        assert_eq!(crowding.judge.0.serve(version).expect("an answer"), None);
+        let calls = crowding.github.take_calls();
+        assert!(calls.contains_key("open_pulls"), "a version: {calls:?}");
     }
 }
 

@@ -135,7 +135,7 @@ impl Company {
         );
         let tools = self.at("tools");
         fs::create_dir(&tools).expect("a folder");
-        tools.join("gh").script(&script).expect("the stand-in gh");
+        tools.join("gh").stand_in(&script).expect("the stand-in gh");
     }
 
     /// Takes each message, and names an empty queue to every other ask.

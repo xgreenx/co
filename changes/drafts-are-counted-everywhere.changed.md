@@ -1,0 +1,1 @@
+- **The limit of three open drafts holds in every repository,** also in one whose main branch `co` does not watch and that no task of the caller names.

@@ -48,6 +48,7 @@ use co_run::{
     RunsError,
     Seen,
     State,
+    Tested,
 };
 use co_sys::Load;
 use jiff::{
@@ -175,20 +176,32 @@ impl RunEnds {
         }
     }
 
-    /// How many tests the run tells of in its `log`. One that passed and should have told it says that it did not, since it
-    /// may have run none.
+    /// How many tests ran, as the machine that did the run told it, else as its `log` does. One that passed
+    /// and should have told it says that it did not, since it may have run none.
     fn ran(&self, entry: &Entry, end: &End, log: &JobLog<'_>) -> String {
-        let runners = Runners::of(&self.build).unwrap_or_else(|error| {
-            tracing::warn!(%error, "co_watch::runends::RunEnds::ran: the runners of tests do not read");
-            Runners::default()
-        });
-        match log.tests_run(&runners) {
+        let passed = *end == End::Passed;
+        let ran = match entry.tested {
+            Some(Tested::Ran(tests)) => Some(tests),
+            Some(Tested::Unknown) if passed => {
+                return ", how many tests ran is not known".to_owned();
+            }
+            Some(Tested::Unknown | Tested::Nothing) => return String::new(),
+            None => {
+                let runners = Runners::of(&self.build).unwrap_or_else(|error| {
+                    tracing::warn!(%error, "co_watch::runends::RunEnds::ran: the runners of tests do not read");
+                    Runners::default()
+                });
+                let ran = log.tests_run(&runners);
+                if ran.is_none() && passed && runners.run_by(&entry.what.command) {
+                    return ", its output does not tell how many tests ran".to_owned();
+                }
+                ran
+            }
+        };
+        match ran {
             Some(0) => ", no test ran".to_owned(),
             Some(1) => ", 1 test ran".to_owned(),
             Some(tests) => format!(", {tests} tests ran"),
-            None if *end == End::Passed && runners.run_by(&entry.what.command) => {
-                ", its output does not tell how many tests ran".to_owned()
-            }
             None => String::new(),
         }
     }

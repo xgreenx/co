@@ -46,10 +46,15 @@ const WRITTEN: &str = r#"
                         "kind":"Lit",
                         "line":4,
                         "required":true,
-                        "flat":"lamp::Rest"
+                        "flat":"lamp::Rest",
+                        "of":{"Own":{"path":"lamp::Rest","of":[]}},
+                        "may_go":true
                     }
                 ],
-                "kinds":[{"writes":"Lit","reads":["Lit"]}]
+                "kinds":[{"writes":"Lit","reads":["Lit"]}],
+                "reads_as":"Text",
+                "writes_as":{"Maybe":{"Number":"u8"}},
+                "is_half":true
             }
         ],
         "kept":{

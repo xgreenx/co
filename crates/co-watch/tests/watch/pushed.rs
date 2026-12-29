@@ -180,8 +180,18 @@ fn a_commit_is_built_once_in_the_folder_of_its_branch() {
     assert_eq!(of_head.count(), 1);
 }
 
+/// Break: take away, as a daemon starts, the copy in which the push of the one before is still built.
+#[test]
+fn a_daemon_that_starts_leaves_the_copies_of_the_pushes_before() {
+    let desk = Desk::new();
+    let copy = desk.state.path().join("pushed/1-a.git");
+    fs::create_dir_all(&copy).expect("a folder");
+    drop(Clone::starts(&desk));
+    assert!(copy.exists());
+}
+
 /// The push waits for its answer, and one build goes on in a repository at a time. Break: begin a main branch, the head of a
-/// request or what a command asked for there while a push is built.
+/// request or what a command asked for there while a push is built; or take away the copy that it is built from.
 #[test]
 fn nothing_else_begins_in_a_repository_while_a_push_is_built() {
     let clone = Clone::new();
@@ -208,6 +218,8 @@ fn nothing_else_begins_in_a_repository_while_a_push_is_built() {
         compiler.begun(|places| !places.is_empty());
         duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
         assert_eq!(compiler.asked().len(), 1, "the push alone");
+        let copies = fs::read_dir(clone.desk.state.path().join("pushed"));
+        assert_eq!(copies.expect("a folder").count(), 1, "that of the push");
         compiler.halts(None);
         push.join().expect("no panic");
     });

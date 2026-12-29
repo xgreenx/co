@@ -586,6 +586,7 @@ impl Runs {
             cleared: None,
             ended: None,
             end: None,
+            tested: None,
             tells: None,
             finds: None,
         };

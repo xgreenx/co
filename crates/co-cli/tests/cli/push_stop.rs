@@ -146,7 +146,7 @@ impl Case {
              *pulls*head=ada%3Abrakes*) echo '[{{\"html_url\":\"{BRAKES}\"}}]' ;;\n\
              *pulls*) echo '[]' ;;\n*) echo \"no stand-in for gh $*\" >&2; exit 1 ;;\nesac\n"
         );
-        case.path("bin/gh").script(&gh).expect("the stand-in gh");
+        case.path("bin/gh").stand_in(&gh).expect("the stand-in gh");
         // It sends and commits nothing, and answers each question as the real one, the next on PATH.
         let git = "#!/bin/sh\ncase \" $* \" in\n*' push '* | *' commit '*) exit 0 ;;\nesac\n\
                    PATH=${PATH#*:} exec git \"$@\"\n";
@@ -354,7 +354,9 @@ const FAILS: &str =
 #[test]
 fn an_error_of_github_refuses_the_push_of_a_member_whose_own_work_is_held() {
     let case = Case::new();
-    case.path("bin/gh").script(FAILS).expect("a gh that fails");
+    case.path("bin/gh")
+        .stand_in(FAILS)
+        .expect("a gh that fails");
     case.holds_but(&["Brakes"]);
     let push = ["push", "origin", "lights"];
     let row = format!("your one open row, Lights of {}", case.task);
@@ -384,7 +386,9 @@ fn an_error_of_github_refuses_the_push_of_a_member_whose_own_work_is_held() {
 #[test]
 fn github_is_not_asked_where_nothing_there_is_held() {
     let case = Case::new();
-    case.path("bin/gh").script(FAILS).expect("a gh that fails");
+    case.path("bin/gh")
+        .stand_in(FAILS)
+        .expect("a gh that fails");
     let push = ["push", "origin", "lights"];
     assert_eq!(case.goes("grace", &push), "", "nothing is stopped");
     case.holds(BTreeSet::from([case.task.clone()]));
