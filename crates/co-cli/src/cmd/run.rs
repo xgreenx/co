@@ -1424,7 +1424,7 @@ impl AddArgs {
             sent => sent,
         };
         let is_here =
-            lane != Lane::Away || matches!(goes, Goes::Here(_)) && what.server.is_none();
+            lane.is_here() || matches!(goes, Goes::Here(_)) && what.server.is_none();
         if is_here && let Some(lacks) = queue.lacks(&what) {
             return Err(Refusal::new(format!("not queued: {lacks}")));
         }
@@ -1825,7 +1825,7 @@ impl TurnArgs {
                 tracing::warn!(%error, "co run: programs of ended runs stay");
             }
             // The other machine may have sent it back, and the toolchain may have gone while it waited.
-            if turn.lane() != Lane::Away
+            if turn.lane().is_here()
                 && let Some(lacks) = queue.lacks(&what)
             {
                 turn.unstarted(lacks.to_string(), &SystemClock)?;

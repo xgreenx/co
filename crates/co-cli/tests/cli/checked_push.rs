@@ -65,6 +65,7 @@ use crate::{
         Case,
         ENGINE,
         Engine as _,
+        TOOLCHAINS,
         TWO_TESTS,
     },
     stand_in::{
@@ -350,6 +351,67 @@ fn a_push_asks_this_machine_for_its_clippy() {
         clippy.contains(&"cargo clippy --locked".to_owned()),
         "{clippy:?}"
     );
+}
+
+/// Breaks: drop what one machine found where the other one is silent, or what the lints refuse; or hold the push where nothing
+/// that ended failed.
+#[test]
+fn what_failed_holds_a_push_whose_other_checks_no_machine_takes() {
+    let pushes = Pushes::with(&format!("{CHECKS}\nclippy = \"here\""));
+    let lanes = pushes.company.at("build/lanes.toml");
+    let settings = fs::read_to_string(&lanes).expect("the settings");
+    fs::write(&lanes, format!("push_waits = \"1s\"\n{settings}")).expect("the settings");
+    pushes.checks("exit 75");
+    let mut told = 0;
+    let stand_in = StandIn {
+        home: pushes.case.home.path(),
+        tasks: pushes.case.folder.root(),
+    };
+    stand_in.serve(move |_: Request<Pushed>| {
+        told += 1;
+        let said = match told {
+            1 => ["warning: unused `bulb`\n  --> src/bulb.rs:9:1\n".to_owned()].into(),
+            _ => Default::default(),
+        };
+        Answer::of(&Looked::Said(Remarks {
+            said,
+            ..Remarks::default()
+        }))
+    });
+    pushes.waits(&["push", "origin", "lights"]);
+    let tells = pushes.tells(1);
+    assert!(tells.starts_with("**Not pushed: "), "{tells}");
+    assert!(
+        tells.contains("src/bulb.rs:9:1 error: unused `bulb`"),
+        "{tells}"
+    );
+    assert_eq!(pushes.tip(LIGHTS), "");
+
+    let clean = pushes.commits("bulb");
+    pushes.waits(&["push", "origin", "lights"]);
+    let tells = pushes.tells(4);
+    assert!(tells.contains("took none of its checks for 1s"), "{tells}");
+    assert_eq!(pushes.tip(LIGHTS), clean);
+}
+
+/// The daemon builds with a toolchain of its own. Breaks: ask for the repository's as the check is queued, or as its turn comes.
+#[test]
+fn a_push_asks_for_its_clippy_whose_toolchain_is_not_here() {
+    let pushes = Pushes::with(&format!("{CHECKS}\nclippy = \"here\""));
+    pushes.case.locks(&pushes.company, true, TOOLCHAINS);
+    let names = "[toolchain]\nchannel = \"1.2.3\"\n";
+    fs::write(pushes.clone().join("rust-toolchain.toml"), names).expect("a file");
+    let clone = pushes.clone();
+    clone.commit_paths(&["rust-toolchain.toml"], "another toolchain");
+    let stand_in = StandIn {
+        home: pushes.case.home.path(),
+        tasks: pushes.case.folder.root(),
+    };
+    stand_in.serve(|_: Request<Pushed>| Answer::of(&Looked::Said(Remarks::default())));
+    pushes.waits(&["push", "origin", "lights"]);
+    let tells = pushes.tells(1);
+    assert!(tells.starts_with("**Pushed: "), "{tells}");
+    assert_eq!(pushes.tip(LIGHTS), clone.head());
 }
 
 impl Pushes {

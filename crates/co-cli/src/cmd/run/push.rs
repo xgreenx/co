@@ -95,8 +95,6 @@ use catch_up::CatchUp;
 
 /// Why the checks of a push never run on this machine.
 const THERE: &str = "a push is checked on the other machine";
-/// How long the other machine may take none of the checks before the commit goes without them.
-const SILENT: Duration = Duration::from_secs(15 * 60);
 /// How often a look at the checks comes without news: a process that dies changes no file.
 const LOOK: Duration = Duration::from_secs(30);
 /// How long the push itself may take, its hook's search with it.
@@ -642,13 +640,7 @@ impl PushRun<'_, '_, '_> {
                     }
                 }
             }
-            let Some(ended) = self.ended(&runs)? else {
-                let why = format!(
-                    "the other machine took none of its checks for {} minutes",
-                    SILENT.as_secs() / 60
-                );
-                return Ok(Checks::Cleared(Cleared::Unchecked(why), asked));
-            };
+            let (ended, is_silent) = self.ended(&runs)?;
             for seen in ended {
                 if seen.state != State::Ended(End::Passed) {
                     failed.push_str(&self.failed(&seen));
@@ -663,6 +655,13 @@ impl PushRun<'_, '_, '_> {
             }
             if !failed.is_empty() {
                 return Ok(Checks::Failed(failed));
+            }
+            if is_silent {
+                let why = format!(
+                    "the other machine took none of its checks for {:#}",
+                    self.lanes.push_waits()
+                );
+                return Ok(Checks::Cleared(Cleared::Unchecked(why), asked));
             }
         }
         let cleared = match untold {
@@ -729,8 +728,9 @@ impl PushRun<'_, '_, '_> {
         Ok(jobs)
     }
 
-    /// `runs`, with those that their jobs do too, once each is over; none where the other machine takes none of them for [`SILENT`], and they are out then.
-    fn ended(&self, runs: &[u64]) -> Result<Option<Vec<Seen>>, Refusal> {
+    /// Those of `runs` that ended, with those that their jobs do too, once each is over; and whether the other machine took
+    /// none of the rest for [`Lanes::push_waits`], which are out then.
+    fn ended(&self, runs: &[u64]) -> Result<(Vec<Seen>, bool), Refusal> {
         let (inputs, heard) = mpsc::channel();
         let unheard = |error: &dyn fmt::Display| {
             Refusal::new(format!("the queue is not followed: {error}"))
@@ -746,27 +746,31 @@ impl PushRun<'_, '_, '_> {
                 .iter()
                 .map(|id| queue.one(*id))
                 .collect::<Result<_, _>>()?;
-            if seen.iter().all(|seen| !seen.state.open()) {
-                let mut checks = Vec::new();
-                for seen in seen {
-                    let carried = queue.carried(&seen.entry)?;
-                    checks.push(seen);
-                    checks.extend(carried);
-                }
-                return Ok(Some(checks));
-            }
-            if silence.lasts(&seen, Instant::now()) >= SILENT {
+            let (open, over): (Vec<Seen>, Vec<Seen>) =
+                seen.into_iter().partition(|seen| seen.state.open());
+            let is_silent = silence.lasts(&open, Instant::now())
+                >= self.lanes.push_waits().unsigned_abs();
+            if is_silent {
                 let out = Out {
                     by: self.what.owner.clone(),
                     why: "the other machine is silent".to_owned(),
                     at: SystemClock.now().into(),
                 };
-                for seen in seen.iter().filter(|seen| seen.state.open()) {
+                for seen in &open {
                     queue.take_out_open(seen.entry.id, &out)?;
                 }
-                return Ok(None);
             }
-            match heard.recv_timeout(LOOK) {
+            if is_silent || open.is_empty() {
+                let mut checks = Vec::new();
+                for seen in over {
+                    let carried = queue.carried(&seen.entry)?;
+                    checks.push(seen);
+                    checks.extend(carried);
+                }
+                return Ok((checks, is_silent && !open.is_empty()));
+            }
+            let next = LOOK.min(self.lanes.push_waits().unsigned_abs());
+            match heard.recv_timeout(next) {
                 Ok(_) | Err(RecvTimeoutError::Timeout) => {}
                 Err(error @ RecvTimeoutError::Disconnected) => {
                     return Err(unheard(&error))

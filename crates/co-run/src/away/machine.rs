@@ -342,6 +342,7 @@ impl Machine {
                     log: Log::of(&mut *part.log, self.kept),
                     offers: &mut *part.offers,
                     ran: Ran::default(),
+                    has_begun: false,
                     ending: None,
                     told: VecDeque::new(),
                 })
@@ -622,6 +623,8 @@ struct Heeded<'a> {
     log: Log<'a>,
     offers: &'a mut Offers,
     ran: Ran,
+    /// Whether it began, in a job of several commands.
+    has_begun: bool,
     /// How it ended, in a job of several commands; none before.
     ending: Option<Ending>,
     /// The last [`TOLD`] of the lines that a reader got.
@@ -679,6 +682,9 @@ impl Heard<'_> {
         let part = match self.each.as_ref().and_then(|each| each.read(line)) {
             Some(Mark::Begins(at)) => {
                 self.at = at;
+                if let Some(part) = self.parts.get_mut(at) {
+                    part.has_begun = true;
+                }
                 self.say(begun);
                 return;
             }
@@ -751,17 +757,30 @@ impl Heard<'_> {
             let told = self.parts.into_iter().map(|part| part.told(code, None));
             return Ok(Some(told.collect()));
         }
-        let ends = self.parts.iter().map(|part| part.ending);
-        let ends: Vec<Ending> = ends.collect::<Option<_>>().ok_or_else(|| self.lost())?;
+        let is_cut = self
+            .parts
+            .iter()
+            .any(|part| part.has_begun && part.ending.is_none());
+        let is_whole = self.parts.iter().all(|part| part.ending.is_some());
+        let mut endings = self.parts.iter().filter_map(|part| part.ending);
+        let all_passed = endings.all(|end| end.code == 0);
         // A script that failed otherwise than by a command's end tells nothing of them.
-        if ends.iter().all(|end| end.code == 0) != (code == 0) {
+        let is_known = match code {
+            0 => is_whole && all_passed,
+            _ => is_cut || is_whole && !all_passed,
+        };
+        if !is_known {
             return Err(self.lost());
         }
-        let told = self.parts.into_iter().zip(ends);
-        Ok(Some(
-            told.map(|(part, end)| part.told(end.code, Some(end.took)))
-                .collect(),
-        ))
+        let told = self.parts.into_iter().map(|part| match part.ending {
+            Some(end) => part.told(end.code, Some(end.took)),
+            // The machine ended the job in it, as it does past its time.
+            None if part.has_begun => part.told(code, None),
+            None => Err(Stays::Here(format!(
+                "it was not reached: the machine ended the job with {code} in a command before it"
+            ))),
+        });
+        Ok(Some(told.collect()))
     }
 }
 

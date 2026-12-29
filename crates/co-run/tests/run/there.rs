@@ -63,6 +63,14 @@ impl Bench {
         )
     }
 
+    /// What keeps in `mark` the words by which a job of several commands marks each of them.
+    fn marks(&self) -> String {
+        format!(
+            "commit=$(sed -n '1s/.*\"commit\":\"\\([0-9a-f]*\\)\".*/\\1/p' '{}')\nmark=\"each on $commit:\"",
+            self.folder().join("sent").display()
+        )
+    }
+
     /// A run of Clippy that carries one of [`TEST`], for the other machine alone, and what that one says of them both: the first
     /// passes, the second fails with 7.
     fn carrying(&self) -> Outcome<(What, String)> {
@@ -74,12 +82,11 @@ impl Bench {
             carries: vec![alone(self.run(&TEST)?)],
             ..alone(self.run(&["cargo", "clippy", "--workspace"])?)
         };
-        let sent = self.folder().join("sent");
         let says = format!(
-            "commit=$(sed -n '1s/.*\"commit\":\"\\([0-9a-f]*\\)\".*/\\1/p' '{}')\nmark=\"each on $commit:\"\n{STARTED}\n\
+            "{}\n{STARTED}\n\
          echo \"$mark 1 begins\"\necho 'of clippy'\necho \"$mark 1 ended 0 3\"\n\
          echo \"$mark 2 begins\"\n{PASSED}\necho \"$mark 2 ended 7 5\"\n{}",
-            sent.display(),
+            self.marks(),
             ends(1)
         );
         Ok((what, says))
@@ -1194,6 +1201,46 @@ fn runs_that_go_together_take_one_place_and_end_each_by_itself() -> Outcome {
         other.contains("3 passed") && !other.contains("of clippy"),
         "{other}"
     );
+    Ok(())
+}
+
+/// Breaks: count a job that the machine ended past its time as lost, and it begins anew; give each run the job's code; or say
+/// nothing of a command that it did not reach.
+#[test]
+fn a_job_ended_past_its_time_fails_in_the_command_under_way() -> Outcome {
+    let (queue, bench) = (Queue::new(), Bench::open()?);
+    let (what, _) = bench.carrying()?;
+    let [test] = &what.carries[..] else {
+        return Err("one run goes along".into());
+    };
+    let what = What {
+        carries: vec![test.clone(), test.clone()],
+        ..what.clone()
+    };
+    let call = format!(
+        "{}\n{}\n{STARTED}\necho \"$mark 1 begins\"\necho \"$mark 1 ended 0 3\"\necho \"$mark 2 begins\"\necho 'of the test'\n{}",
+        bench.hears("none"),
+        bench.marks(),
+        ends(124)
+    );
+    let id = queue.sent_by(&bench, what, &call)?;
+    assert_eq!(
+        queue.ended(id),
+        State::Ended(End::Passed),
+        "{}",
+        queue.output(id)
+    );
+    let first = queue.runs.one(id)?.entry;
+    let [second, third] = &queue.runs.carried(&first)?[..] else {
+        return Err(queue.output(id).into());
+    };
+    assert_eq!(second.state, State::Ended(End::Failed(Some(124))));
+    let State::Ended(End::Unstarted(_)) = &third.state else {
+        return Err(format!("{:?}", third.state).into());
+    };
+    let said = queue.output(third.entry.id);
+    assert!(said.contains("it was not reached: "), "{said}");
+    assert_eq!(first.losses, 0);
     Ok(())
 }
 

@@ -413,7 +413,7 @@ impl Full {
     fn answers(&self) -> Option<String> {
         let takes = |left: usize| left.checked_sub(1);
         self.places
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, takes)
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, takes)
             .is_err()
             .then(|| self.why.clone())
     }

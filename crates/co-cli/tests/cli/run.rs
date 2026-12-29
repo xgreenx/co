@@ -120,7 +120,7 @@ pub(crate) struct Case {
 const STABLE: &str = "stable";
 
 /// rustup's folder of toolchains, as the lock names it.
-const TOOLCHAINS: &str = "~/.rustup/toolchains";
+pub(crate) const TOOLCHAINS: &str = "~/.rustup/toolchains";
 
 /// The toolchain that a repository's settings name for its format.
 const FORMAT: &str = "nightly-2026-08-10";
@@ -317,7 +317,7 @@ impl Case {
     }
 
     /// Has the company's lock, where it is `on`, close `kept` to its developers.
-    fn locks(&self, company: &Renamed, on: bool, kept: &str) {
+    pub(crate) fn locks(&self, company: &Renamed, on: bool, kept: &str) {
         let lock = format!(
             "[lock]\non = {on}\nwho = {{ all-but = [\"team-lead\"] }}\nplaces = []\nkept = [\"{kept}\"]\n"
         );

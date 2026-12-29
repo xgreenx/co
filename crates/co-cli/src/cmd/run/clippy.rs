@@ -2,6 +2,7 @@
 
 use std::{
     io::Write,
+    thread,
     time::{
         Duration,
         Instant,
@@ -33,6 +34,9 @@ use crate::cmd::callers::Here;
 
 /// How long a push waits for the build of its commit: past the longest that one takes, with one before it.
 const LONGEST: Duration = Duration::from_secs(15 * 60);
+
+/// The least time between two asks for one build.
+const PAUSE: Duration = Duration::from_secs(2);
 
 /// Asks the daemon of the queue's company.
 pub(crate) struct AsksDaemon<'q, 'c, 'e>(pub(crate) &'q Queue<'c, 'e>);
@@ -67,6 +71,7 @@ impl AsksDaemon<'_, '_, '_> {
         let began = Instant::now();
         let mut is_handed = false;
         loop {
+            let asked = Instant::now();
             let looked = ask::<ClippyRoute>(company.daemon()?, pushed, Pushed::DEADLINE);
             match looked.map_err(Refusal::of)? {
                 Looked::Said(remarks) => return Ok(remarks),
@@ -90,7 +95,8 @@ impl AsksDaemon<'_, '_, '_> {
                         LONGEST.as_secs() / 60
                     )));
                 }
-                Looked::UnderWay => {}
+                // One that waits beside too many others is answered at once.
+                Looked::UnderWay => thread::sleep(PAUSE.saturating_sub(asked.elapsed())),
             }
         }
     }

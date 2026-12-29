@@ -81,6 +81,8 @@ pub struct Lanes {
     quiet: Quietly,
     /// When a run without output is ended; never without it.
     silent: Option<Silent>,
+    /// How long the other machine may take none of a push's checks before the commit goes without them.
+    push_waits: Option<SignedDuration>,
     /// How old what each test ran may get before it is recorded anew.
     record: Option<Renewal>,
     #[serde(default)]
@@ -101,6 +103,7 @@ impl Switches for Lanes {
             mac: _,
             copies: _,
             quiet: _,
+            push_waits: _,
             record: _,
             repo: _,
         } = self;
@@ -693,6 +696,11 @@ impl Lanes {
     /// How long a run of `command` may say nothing before it is ended; none for as long as it needs.
     pub fn silence(&self, command: &[String]) -> Option<SignedDuration> {
         self.silent.as_ref()?.of(command)
+    }
+
+    /// How long the other machine may take none of a push's checks; 15 minutes where the settings say nothing.
+    pub fn push_waits(&self) -> SignedDuration {
+        self.push_waits.unwrap_or(SignedDuration::from_mins(15))
     }
 
     /// How old what each test ran may get.
