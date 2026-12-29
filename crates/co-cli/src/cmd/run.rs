@@ -528,7 +528,8 @@ impl<'c, 'e> Queue<'c, 'e> {
     }
 
     /// The refusal of `files` where a commit of a request from a stranger's fork is in them: nothing of such a one is
-    /// built before the owner lets it. Of a closed request `look` knows the head alone.
+    /// built before the owner lets it. A commit that a branch of the repository holds is ours, whatever request lists it
+    /// too. Of a closed request `look` knows the head alone.
     fn stranger(
         &self,
         files: &Files,
@@ -537,7 +538,16 @@ impl<'c, 'e> Queue<'c, 'e> {
         let (Some(repo), Some(commit)) = (&files.repo, &files.commit) else {
             return Ok(None);
         };
-        let own = files.beyond_main(commit)?;
+        let mut own = files.beyond_main(commit)?;
+        if own.is_empty() {
+            return Ok(None);
+        }
+        match look.map(|look| look.beyond_branches(&files.clone, commit)) {
+            Some(Ok(beyond)) => own = beyond,
+            Some(Err(why @ Stays::Shut(_))) => return Err(Refusal::of(why)),
+            // Nothing says what the branches hold, so each commit is looked for.
+            None | Some(Err(_)) => {}
+        }
         if own.is_empty() {
             return Ok(None);
         }

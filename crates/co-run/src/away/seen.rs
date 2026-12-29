@@ -17,6 +17,7 @@ use co_core::{
     Env,
     Repo,
     Sha,
+    SteadyGit,
     Wording,
 };
 
@@ -116,14 +117,23 @@ impl Look {
         came.unwrap_or_else(|| Err(Stays::Shut("GitHub does not answer".to_owned())))
     }
 
-    /// The numbers of the pull requests, closed ones too, whose head is one of `commits` and of no branch of the repository.
+    /// `commit` and those before it that no branch of the repository holds: who may write there alone makes a branch, and
+    /// anybody a pull request of its commits. A branch whose head `clone` lacks counts for nothing.
+    pub fn beyond_branches(
+        &self,
+        clone: &Path,
+        commit: &Sha,
+    ) -> Result<BTreeSet<Sha>, Stays> {
+        let shown = self.came()?;
+        let heads = shown.branches().map(|(_, head)| head.clone()).collect();
+        Git::of(clone, &SteadyGit::default()).beyond(commit, &heads)
+    }
+
+    /// The numbers of the pull requests, closed ones too, whose head is one of `commits`.
     pub fn requests(&self, commits: &BTreeSet<Sha>) -> Result<Vec<u64>, Stays> {
         let shown = self.came()?;
-        let branches: BTreeSet<&Sha> = shown.branches().map(|(_, head)| head).collect();
-        let theirs = shown
-            .requests()
-            .filter(|(_, head)| commits.contains(*head) && !branches.contains(head));
-        Ok(theirs.map(|(number, _)| number).collect())
+        let headed = shown.requests().filter(|(_, head)| commits.contains(*head));
+        Ok(headed.map(|(number, _)| number).collect())
     }
 }
 

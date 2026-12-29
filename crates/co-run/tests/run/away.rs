@@ -481,8 +481,9 @@ impl CommandRunner for Calls {
     }
 }
 
-/// Breaks: ask GitHub again what the look has asked, or ask it for a run that no machine takes; or leave out a request that is
-/// closed, or take one of a branch of the repository for a stranger's.
+/// Breaks: ask GitHub again what the look has asked, or ask it for a run that no machine takes; leave out a request that is
+/// closed; take a commit that a branch of the repository holds, at its head or below, for a stranger's where a request lists it
+/// too; or take a stranger's on top of it for one of ours.
 #[test]
 fn a_look_that_began_early_is_the_one_question_to_github() -> Outcome {
     let bench = Bench::open()?;
@@ -518,18 +519,31 @@ fn a_look_that_began_early_is_the_one_question_to_github() -> Outcome {
     let nowhere = sends(Err(Stays::Here("there is no other machine".to_owned())))?;
     assert!(nowhere.look(&bench.clone, &repo).is_none());
 
-    // A request that was closed keeps its ref; the head of one from a branch of the repository is that branch's too.
-    let head = bench.commit(&[("more.txt", "more\n")])?;
+    // A request that was closed keeps its ref.
     let to = bench.shown().display().to_string();
-    bench.git(&["push", "-q", "--no-verify", &to, "HEAD:refs/pull/7/head"])?;
-    let requests = |heads: BTreeSet<Sha>| -> Outcome<Vec<u64>> {
-        let look = there.look(&bench.clone, &repo).ok_or("no look")?;
-        Ok(look.requests(&heads)?)
+    let asks = |number: u64| {
+        let head = format!("HEAD:refs/pull/{number}/head");
+        bench.git(&["push", "-q", "--no-verify", &to, &head])
     };
-    assert_eq!(requests(BTreeSet::from([head.clone()]))?, [7]);
-    assert!(requests(BTreeSet::new())?.is_empty());
+    let own = || -> Outcome<(BTreeSet<Sha>, Vec<u64>)> {
+        let look = there.look(&bench.clone, &repo).ok_or("no look")?;
+        let own = look.beyond_branches(&bench.clone, &bench.head()?)?;
+        let requests = look.requests(&own)?;
+        Ok((own, requests))
+    };
+    let first = bench.commit(&[("more.txt", "first\n")])?;
+    asks(7)?;
+    assert_eq!(own()?, ([first].into(), vec![7]));
     bench.push("work/one")?;
-    assert!(requests(BTreeSet::from([head]))?.is_empty());
+    assert_eq!(own()?, ([].into(), vec![]), "the head of a branch");
+    let second = bench.commit(&[("more.txt", "second\n")])?;
+    assert_eq!(own()?, ([second].into(), vec![]), "on top of the branch");
+    bench.push("work/one")?;
+    let third = bench.commit(&[("more.txt", "third\n")])?;
+    assert_eq!(own()?, ([third.clone()].into(), vec![]), "below its head");
+    asks(8)?;
+    let fourth = bench.commit(&[("more.txt", "fourth\n")])?;
+    assert_eq!(own()?, ([third, fourth].into(), vec![8]), "a stranger's");
     Ok(())
 }
 
