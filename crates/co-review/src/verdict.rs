@@ -888,7 +888,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 
     /// Whether `member` wrote a part of `pr`, which `task` links: a row of another task that went into it counts too.
-    fn wrote(
+    fn has_part_in(
         &self,
         task: &Task,
         pr: &impl NamesChange,
@@ -912,7 +912,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     ) -> Result<bool, CompanyError> {
         let staff = self.store.as_ref().roster()?;
         let writer = self.member_of(task, &staff).unwrap_or(&self.session.id);
-        if self.wrote(task, pr, writer)? {
+        if self.has_part_in(task, pr, writer)? {
             return Ok(false);
         }
         self.is_typed_in(role, &staff)
@@ -981,7 +981,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }
         let staff = self.store.as_ref().roster()?;
         let writer = self.member_of(task, &staff).unwrap_or(&self.session.id);
-        Ok(self.wrote(task, change, writer)? && self.is_typed_in(role, &staff)?)
+        Ok(self.has_part_in(task, change, writer)? && self.is_typed_in(role, &staff)?)
     }
 
     /// Why this session's review of `pr`, a draft, is not recorded; none for whoever wrote a part of it, whose own
@@ -995,7 +995,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let task = self.store.as_ref().load(task_id)?;
         let staff = self.store.as_ref().roster()?;
         let writer = self.member_of(&task, &staff).unwrap_or(&self.session.id);
-        if on_behalf.is_none() && self.wrote(&task, pr, writer)? {
+        if on_behalf.is_none() && self.has_part_in(&task, pr, writer)? {
             return Ok(None);
         }
         Ok(Some(Refusal::new(format!(
@@ -1015,7 +1015,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         if task.self_reviewer(pr) == Some(writer) {
             return Ok(None);
         }
-        if self.wrote(task, pr, writer)? {
+        if self.has_part_in(task, pr, writer)? {
             return Ok(Some("wrote a part of it".to_owned()));
         }
         let Some(member) = staff.by_session(writer) else {
