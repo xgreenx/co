@@ -147,6 +147,24 @@ pub enum ReplyError {
     },
 }
 
+impl ReplyError {
+    /// Whether the session answered and a check kept its answer back.
+    pub fn is_held_back(&self) -> bool {
+        matches!(self, ReplyError::Unproved { .. } | ReplyError::Stays { .. })
+    }
+
+    /// What the session cost; none where it never said.
+    pub fn spent(&self) -> Option<&Tokens> {
+        match self {
+            ReplyError::Unserved { spent }
+            | ReplyError::Unproved { spent }
+            | ReplyError::Stays { spent, .. } => Some(spent),
+            ReplyError::Unanswered { spent, .. } => spent.as_ref(),
+            ReplyError::Shelf(_) | ReplyError::Json(_) | ReplyError::Run(_) => None,
+        }
+    }
+}
+
 /// What stands in place of the version of a repository that can't be read.
 const OUT: &str = "can't be read now";
 
@@ -233,11 +251,13 @@ impl<'q> Asking<'q> {
                 let mut seen = BTreeSet::new();
                 proofs.retain(|proof| seen.insert(proof.clone()));
                 let looked_up = heard.answered.values().map(String::as_str);
+                let files = shelf.files.iter();
+                let sites = self.sites.beside(files.map(|of| of.repository.as_str()));
                 match Leaving::of(
                     &written.text,
                     proofs,
                     looked_up,
-                    self.sites,
+                    &sites,
                     self.approvals,
                 ) {
                     Ok(leaving) => Reply::Told(leaving),
@@ -254,15 +274,15 @@ impl Answerer {
     pub fn reply(&self, asking: &Asking<'_>) -> Result<Replied, ReplyError> {
         let shelf = asking.shelf.open_to(asking.level);
         // The session's tool server reads the shelf from here; the file goes with `file`.
-        let mut file = NamedTempFile::new_in(&self.home)?;
+        let mut file = NamedTempFile::new_in(&self.folder)?;
         serde_json::to_writer(&mut file, &shelf)?;
         file.flush()?;
         let mut server = asking.server.to_vec();
         server.push(file.path().display().to_string());
         let command =
             Command::new(self.replying(asking, &served(&server)?), asking.within)
-                .env(self.key.session(&self.env, &self.home))
-                .cwd(&self.home)
+                .env(self.payer.session(&self.env))
+                .cwd(&self.folder)
                 .input(input(&asking.given(&shelf))?);
         let done = self.runner.run(&command)?;
         let heard = Heard::<Written>::of(&done.stdout)?;

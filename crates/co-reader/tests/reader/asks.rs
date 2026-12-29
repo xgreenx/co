@@ -28,6 +28,7 @@ use co_reader::{
     Ask,
     AskError,
     NoApiKey,
+    Payer,
     Written,
 };
 use co_usage::{
@@ -111,8 +112,11 @@ fn sort_at(
         runner: Arc::<Claude>::clone(&claude),
         program: PathBuf::from("claude"),
         model: model.to_owned(),
-        key: KEY.parse().expect("a key"),
-        home: PathBuf::from("/answers"),
+        payer: Payer::Key {
+            key: KEY.parse().expect("a key"),
+            home: PathBuf::from("/answers"),
+        },
+        folder: PathBuf::from("/answers"),
         env: Env::default(),
     };
     let sorted = answerer.sort(written, &prices);
@@ -256,8 +260,11 @@ fn the_sorting_costs_what_its_tokens_cost_on_its_model() {
         runner: Arc::<Claude>::clone(&claude),
         program: PathBuf::from("claude"),
         model: "a-model".to_owned(),
-        key: KEY.parse().expect("a key"),
-        home: PathBuf::from("/answers"),
+        payer: Payer::Key {
+            key: KEY.parse().expect("a key"),
+            home: PathBuf::from("/answers"),
+        },
+        folder: PathBuf::from("/answers"),
         env: Env::default(),
     };
     let refused = answerer.sort(alone("The login fails"), &Prices::default());
@@ -281,8 +288,11 @@ fn the_key_is_the_session_s_only_sign_in_and_its_home_the_folder_given() -> io::
         runner: Arc::new(System::default()),
         program: claude.program(),
         model: MODEL.to_owned(),
-        key: KEY.parse().expect("a key"),
-        home: home.path().to_owned(),
+        payer: Payer::Key {
+            key: KEY.parse().expect("a key"),
+            home: home.path().to_owned(),
+        },
+        folder: home.path().to_owned(),
         env,
     };
 
@@ -317,6 +327,54 @@ fn the_key_is_the_session_s_only_sign_in_and_its_home_the_folder_given() -> io::
             "{foreign}: {given:?}"
         );
     }
+    Ok(())
+}
+
+/// Breaks: hand the caller's key on, or start the session with `--bare`, which takes no sign-in but a key.
+#[test]
+fn a_caller_pays_by_their_own_sign_in_and_no_key() -> io::Result<()> {
+    let printed = r#"{"total_cost_usd":0,"structured_output":{"kind":"question"}}"#;
+    let claude = Caught::printing(printed)?;
+    let folder = tempfile::tempdir()?;
+    let mut env = claude.env();
+    env.0.insert("HOME".into(), "/home/the-user".into());
+    env.0.insert("ANTHROPIC_API_KEY".into(), KEY.into());
+    let shown = Arc::new(Claude {
+        answer: r#"{"kind":"question"}"#,
+        seen: Mutex::default(),
+    });
+    let runners: [Arc<dyn CommandRunner + Send + Sync>; 2] =
+        [Arc::new(System::default()), Arc::<Claude>::clone(&shown)];
+    for runner in runners {
+        let answerer = Answerer {
+            runner,
+            program: claude.program(),
+            model: MODEL.to_owned(),
+            payer: Payer::Caller,
+            folder: folder.path().to_owned(),
+            env: env.clone(),
+        };
+        let sorted = answerer.sort(alone("The login fails"), &Prices::default());
+        assert_eq!(sorted.expect("a kind"), Ask::Question);
+    }
+
+    let given = claude.environment()?;
+    assert!(
+        given.contains(&"HOME=/home/the-user".to_owned()),
+        "{given:?}"
+    );
+    assert!(
+        !given
+            .iter()
+            .any(|line| line.contains("ANTHROPIC_API_KEY") || line.contains(KEY)),
+        "{given:?}"
+    );
+    let seen = shown.seen.lock().expect("an unpoisoned list");
+    assert!(
+        !seen[0].argv.iter().any(|word| word == "--bare"),
+        "{:?}",
+        seen[0].argv
+    );
     Ok(())
 }
 

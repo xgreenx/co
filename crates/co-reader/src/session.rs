@@ -146,11 +146,11 @@ impl ApiKey {
         folder.join(API_KEY).replace_with(self.0.as_bytes())
     }
 
-    /// The environment of a session this key pays for: [`bare`] of `caller`, at home in `home`, a folder without a
+    /// The environment of a session this key pays for: [`Bare::bare`] of `caller`, at home in `home`, a folder without a
     /// sign-in, so that a refused key ends the session. It writes nowhere else, and claude leaves out the
     /// calls that no answer needs: telemetry, error reports and the look for a newer version. [`Headless`] leaves these on
     /// for the sessions of the company's own.
-    pub(crate) fn session(&self, caller: &Env, home: &Path) -> Env {
+    fn session(&self, caller: &Env, home: &Path) -> Env {
         let mut env = caller.bare();
         env.0.remove(&OsString::from("USER"));
         for name in ["HOME", "CLAUDE_CONFIG_DIR", "TMPDIR", "CLAUDE_CODE_TMPDIR"] {
@@ -163,6 +163,38 @@ impl ApiKey {
         env.0
             .insert("ANTHROPIC_API_KEY".into(), self.0.clone().into());
         env
+    }
+}
+
+/// Who pays for a session, and by that where it is at home.
+#[derive(Clone, Debug)]
+pub enum Payer {
+    /// An API account.
+    Key {
+        /// Its key.
+        key: ApiKey,
+        /// The sessions' home, which holds no sign-in.
+        home: PathBuf,
+    },
+    /// Whoever calls, by their own sign-in to Claude.
+    Caller,
+}
+
+impl Payer {
+    /// The flags of claude that go with it: `--bare` takes no sign-in but the key.
+    pub(crate) fn flags(&self) -> &'static [&'static str] {
+        match self {
+            Payer::Key { .. } => &["--bare"],
+            Payer::Caller => &[],
+        }
+    }
+
+    /// The environment of a session it pays for, out of `caller`'s.
+    pub(crate) fn session(&self, caller: &Env) -> Env {
+        match self {
+            Payer::Key { key, home } => key.session(caller, home),
+            Payer::Caller => caller.bare().signed_in(),
+        }
     }
 }
 

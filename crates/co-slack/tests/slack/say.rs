@@ -159,6 +159,16 @@ fn plain(text: &str) -> Text {
     }
 }
 
+/// What stands below a post in a channel.
+fn named() -> Text {
+    plain("In a channel I read only messages that name me.")
+}
+
+/// The small lines alone that stand below a post.
+fn below(notes: Vec<Text>) -> Block {
+    Block::Context { elements: notes }
+}
+
 /// What Slack gets once `say` ran against an application that is alone with the company.
 fn sent(say: impl FnOnce(&Slack)) -> Post {
     let slack = MadeUp::with(&[INFO, USERS, (MEMBERS, OURS), POSTED]);
@@ -211,9 +221,7 @@ fn an_answer_stands_in_its_thread_with_its_places_and_says_who_wrote_it() {
             text: "<https://github.com/ada/shop/pull/7|ada/shop#7>".to_owned(),
         },
     ];
-    let notice = vec![plain(
-        "Written by an AI. Please check it before you rely on it.",
-    )];
+    let notice = plain("Written by an AI. Please check it before you rely on it.");
     let expected = Post {
         channel: "C0SHOP".to_owned(),
         thread_ts: Some("1760000000.000100".to_owned()),
@@ -222,8 +230,8 @@ fn an_answer_stands_in_its_thread_with_its_places_and_says_who_wrote_it() {
             Block::RichText {
                 elements: vec![said],
             },
-            Block::Context { elements: links },
-            Block::Context { elements: notice },
+            below(links),
+            below(vec![notice, named()]),
         ],
         unfurl_links: false,
         unfurl_media: false,
@@ -270,7 +278,10 @@ fn lists_and_bold_words_go_out_in_slack_s_own_form() {
             vec![section(&[("Pay", false)]), section(&[("Wait", false)])],
         ),
     ];
-    assert_eq!(post.blocks, [Block::RichText { elements }]);
+    assert_eq!(
+        post.blocks,
+        [Block::RichText { elements }, below(vec![named()])]
+    );
     assert_eq!(
         post.text,
         "Two fees:\n- The network's: small\n- ours\n\nIn steps:\n2. Pay\n3. Wait"
@@ -295,7 +306,10 @@ fn a_list_far_down_stands_no_deeper_than_slack_is_asked_for() {
         })
         .collect();
     elements.push(section(&[("\n", false), ("still 4", false)]));
-    assert_eq!(post.blocks, [Block::RichText { elements }]);
+    assert_eq!(
+        post.blocks,
+        [Block::RichText { elements }, below(vec![named()])]
+    );
 }
 
 /// Break: give a post up once Slack refuses its form.
@@ -359,6 +373,37 @@ fn a_text_stays_where_a_guest_came_in_and_the_guest_reads_one_line_alone() {
         texts,
         ["It is so.", "I answer only in the company's own channels."]
     );
+    // Whoever is turned away is not asked to name it again.
+    assert_eq!(posts[0].blocks[1..], [below(vec![named()])]);
+    assert_eq!(posts[1].blocks.len(), 1);
+}
+
+/// Break: say it where the application reads each message.
+#[test]
+fn a_direct_message_and_news_to_one_person_ask_for_no_name() {
+    let direct = r#"{"ok":true,"channel":{"id":"D0ADA","is_im":true,"user":"U0ADA"}}"#;
+    let slack = MadeUp::with(&[
+        (
+            "conversations.info?channel=D0ADA",
+            &[Reply(200, "", direct)],
+        ),
+        USERS,
+        POSTED,
+    ]);
+    let spot = Spot {
+        conversation: "T0EXAMPLE/D0ADA".parse().expect("a direct message"),
+        ..spot()
+    };
+    slack.slack().say(&spot, &line()).expect("said");
+    let person: SlackPerson = "T0EXAMPLE/U0ADA".parse().expect("a person");
+    slack.slack().tell(&person, "news", &line()).expect("told");
+    let mut posts = iter::repeat_with(|| slack.heard())
+        .filter(|request| request.line.ends_with("chat.postMessage"))
+        .map(|request| -> Post { serde_json::from_str(&request.body).expect("a post") });
+    for way in ["said", "told"] {
+        let post = posts.next().expect("a post");
+        assert_eq!(post.blocks.len(), 1, "{way}: {post:?}");
+    }
 }
 
 #[test]

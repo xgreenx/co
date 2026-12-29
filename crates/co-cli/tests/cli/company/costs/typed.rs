@@ -354,6 +354,8 @@ pub(super) const ASKS: &[Asks] = &[
         &["question.ask"],
     ),
     asks("manager", "page list", &["sign_in.list"]),
+    asks("developer", "slack ask --file /dev/stdin", &["slack.basis"])
+        .given("[[question]]\ntext = \"Why?\"\n"),
     asks("developer", "docker done $TASK", &["docker.done"]),
     asks("developer", "aws session test", &["aws.session"]),
     asks("developer", "gh-app git-credential get", &["gh.token"]).given(LOGIN),
