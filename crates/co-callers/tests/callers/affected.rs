@@ -789,7 +789,7 @@ fn a_test_that_starts_its_own_program_runs_the_test_that_it_names() -> Outcome {
 
 /// Breaks: leave out a test that starts its own program with a name that no text holds, or that a helper of another crate
 /// starts; or pick one that names itself, that starts another program, that a record tells of, of whose program no test
-/// reaches the change, that cargo does not run in the folder, or that the change takes away.
+/// reaches the change, or that cargo does not run in the folder.
 #[test]
 fn a_test_that_starts_its_own_program_by_no_name_may_run_each_test_there() -> Outcome {
     let base = starting_itself()?;
@@ -805,19 +805,6 @@ fn a_test_that_starts_its_own_program_by_no_name_may_run_each_test_there() -> Ou
     assert_eq!(kept.unnamed(), [""; 0], "in another workspace");
     let made = Change(KIT_LIB, "drop(7)", "drop(27)");
     assert_eq!(base.affected(&made)?.unnamed(), [""; 0]);
-
-    let clone = base.program.path();
-    let lib = fs::read_to_string(clone.join(KIT_LIB))?;
-    base.program
-        .write(KIT_LIB, &lib.replace("    10\n", "    30\n"))?;
-    let goes = "#[test]\nfn nothing_names_it() {\n    assert!(runs(&[\"inner\", \"by_a_call\"].join(\"::\")));\n}\n";
-    assert!(AGAIN.contains(goes));
-    base.program
-        .write("shop/tests/again.rs", &AGAIN.replace(goes, ""))?;
-    let without: Sha = clone.commit_all("a test goes").parse()?;
-    assert_eq!(base.affected_by(&without)?.unnamed(), unnamed[..1]);
-    base.program.write(KIT_LIB, &lib)?;
-    base.program.write("shop/tests/again.rs", AGAIN)?;
 
     base.record_of("shop::again", &[("nothing_names_it", &["pub fn chooses("])])?;
     assert_eq!(base.affected(&alone)?.unnamed(), unnamed[..1]);

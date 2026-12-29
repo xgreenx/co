@@ -249,9 +249,9 @@ impl Tests {
         let pieces = after.map_or(links, |after| &after.links).pieces.iter();
         let unnamed = pieces.filter(|piece| piece.starts_unnamed);
         let unnamed = unnamed.filter_map(Piece::as_test);
-        let unnamed =
-            unnamed.filter(|test| affected.known.contains(test) && !recorded(test));
-        affected.picked.starts_with(unnamed);
+        affected
+            .picked
+            .starts_with(unnamed.filter(|test| !recorded(test)));
         Ok(affected)
     }
 }
