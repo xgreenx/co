@@ -10,7 +10,7 @@ A rented machine (Ubuntu 24.04) that runs the builds and tests of public reposit
 | `host/door.py` | all that the queue's key can start: hands one job in, twelve at once, and gives its answer back; further calls wait in a row |
 | `host/job.py`, `units/build-job*` | one job for each connection, each as a user made for it |
 | `host/machine.py` | a virtual machine from a throwaway copy of an image |
-| `host/base.py`, `units/build-base@*` | looks every 15 minutes: tries a repository's image anew once `main` or `guest/` has changed, and each day; tries it before a job gets it |
+| `host/base.py`, `units/build-base@*` | looks every 15 minutes: tries a repository's image anew once `main` or `guest/` has changed, and each day, for which alone it waits for no other image; tries it before a job gets it |
 | `host/stranger.py`, `units/build-stranger*` | makes the images of public projects without a recipe, as a user that can write no other image |
 | `guest/` | what goes into an image: the tools (`tools.sh`), `main` built, and the program that runs the job |
 | `end_test.py` | what a job makes of its own end, with a stand-in for qemu: `python3 -I server/end_test.py` |
