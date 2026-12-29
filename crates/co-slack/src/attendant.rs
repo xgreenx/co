@@ -651,7 +651,12 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         if !self.step(&message, ChatStep::Passed, now)? {
             return Ok(None);
         }
-        let after = before.iter().map(|remark| heard.at(remark.time)).collect();
+        let after: Vec<_> = before.iter().map(|remark| heard.at(remark.time)).collect();
+        // Slack still shows a message that was forgotten here alone, and what was said after it may repeat it.
+        let before = match after.iter().any(|message| self.book().forgot(message)) {
+            true => Vec::new(),
+            false => before,
+        };
         let said = before.into_iter().filter_map(|remark| {
             let by = match remark.by {
                 Speaker::Own => Before::Application,

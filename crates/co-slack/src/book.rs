@@ -246,6 +246,14 @@ impl Book {
         self.messages.get(message).map_or(&[], Vec::as_slice)
     }
 
+    /// Whether `message` was forgotten.
+    pub(crate) fn forgot(&self, message: &ChatMessage) -> bool {
+        let steps = self.steps(message);
+        steps
+            .iter()
+            .any(|record| record.step == ChatStep::Forgotten)
+    }
+
     /// The posts that answered `message`: the application's own, and the team's after it.
     pub(crate) fn answers(
         &self,

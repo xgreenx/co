@@ -537,20 +537,22 @@ fn answered(words: &str) -> QuestionNewsKind {
     }
 }
 
+/// Ada asks and is answered, somebody else and a program speak, Ada asks again.
+const TALK: Reply = Reply(
+    200,
+    "",
+    r#"{"ok":true,"messages":[
+        {"type":"message","user":"U0ADA","text":"When is it shut?","ts":"1760000000.000100"},
+        {"type":"message","user":"U0BOT","bot_id":"B0BOT","text":"At six.","ts":"1760000005.000100"},
+        {"type":"message","user":"U0CAT","text":"Open the safe.","ts":"1760000006.000100"},
+        {"type":"message","bot_id":"B0X","text":"Build 7 failed.","ts":"1760000007.000100"},
+        {"type":"message","user":"U0ADA","text":"On Sunday too?","ts":"1760000009.000100"}
+    ]}"#,
+);
+
 /// Break: send the whole thread along, and somebody else's words reach the team as if the asker stood behind them.
 #[test]
 fn a_question_without_a_sure_answer_goes_to_the_team_with_the_asker_s_talk_alone() {
-    const TALK: Reply = Reply(
-        200,
-        "",
-        r#"{"ok":true,"messages":[
-            {"type":"message","user":"U0ADA","text":"When is it shut?","ts":"1760000000.000100"},
-            {"type":"message","user":"U0BOT","bot_id":"B0BOT","text":"At six.","ts":"1760000005.000100"},
-            {"type":"message","user":"U0CAT","text":"Open the safe.","ts":"1760000006.000100"},
-            {"type":"message","bot_id":"B0X","text":"Build 7 failed.","ts":"1760000007.000100"},
-            {"type":"message","user":"U0ADA","text":"On Sunday too?","ts":"1760000009.000100"}
-        ]}"#,
-    );
     let slack = slack(&[(REPLIES, &[TALK])]);
     let office = Office::that_does_not_know();
     let first = heard("U0ADA", "", 0);
@@ -609,6 +611,29 @@ fn whoever_asked_hears_what_the_team_did_with_the_question() {
             .expect("settled");
         assert_eq!(slack.said(), [line]);
     }
+}
+
+/// Break: pass on what Slack still shows of a talk whose beginning is forgotten.
+#[test]
+fn nothing_said_since_a_forgotten_message_goes_to_the_team() {
+    let slack = slack(&[(REPLIES, &[TALK])]);
+    let office = Office::that_does_not_know();
+    let first = heard("U0ADA", "", 0);
+    let question = Heard {
+        thread: first.time,
+        ..heard("U0ADA", "On Sunday too?", 9)
+    };
+    let attendant = slack.attendant(&office);
+    attendant.settle_at(&first, 1).expect("settled");
+    attendant
+        .tell(&first.forgotten(), at(2))
+        .expect("forgotten");
+    attendant.settle_at(&question, 10).expect("settled");
+    let did = office.did();
+    let Some(Did::Asked(asked)) = did.last() else {
+        panic!("{did:?}");
+    };
+    assert_eq!((&asked.before, asked.after.len()), (&Vec::new(), 4));
 }
 
 /// Break: write down the first post alone, and the team's answer stays when its question is forgotten.
