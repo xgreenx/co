@@ -191,8 +191,11 @@ impl Desk {
             None => (what, None),
         };
         self.work().commit_paths(&["."], subject);
+        let commit = commit_id(&self.work().head());
         let landed = Brought {
-            commit: commit_id(&self.work().head()),
+            tree: commit.clone(),
+            parent: None,
+            commit,
             pr: number.map(|number| PullRequestRef {
                 repo: REPO.parse().expect("a repository"),
                 number,
