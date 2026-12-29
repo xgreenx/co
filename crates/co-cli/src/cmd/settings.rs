@@ -90,7 +90,10 @@ use co_review::{
     },
     shape::ShapeToml,
 };
-use co_run::Lanes;
+use co_run::{
+    Lanes,
+    Runners,
+};
 use co_shown::{
     PageFile,
     PageList,
@@ -112,7 +115,6 @@ use co_watch::{
     deploys::DeployRow,
     hook::IssueWatch,
     pace::Budget,
-    runners::Runners,
     unreleased::{
         Switched,
         Unreleased,

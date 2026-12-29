@@ -33,6 +33,7 @@ mod quiet;
 mod reader;
 mod report;
 mod room;
+mod runners;
 mod runs;
 mod silent;
 mod tree;
@@ -154,9 +155,11 @@ pub use reader::{
 };
 pub use report::{
     Report,
+    Reports,
     Tested,
 };
 pub use room::RoomError;
+pub use runners::Runners;
 pub use runs::{
     GRACE,
     HostedEnd,

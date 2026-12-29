@@ -48,6 +48,10 @@ static FORGE: LazyLock<Regex> = pattern!(
 static JUNIT: LazyLock<Regex> = pattern!(
     r#"^<\?xml [^>]*\?>\s*<testsuites [^>]*\btests="([0-9]+)" skipped="([0-9]+)""#
 );
+/// What a report in the form of JUnit holds as it was printed; all else in it is escaped.
+static PRINTED: LazyLock<Regex> = pattern!(r"(?s)<!\[CDATA\[.*?\]\]>|<!--.*?-->");
+/// A test of such a report, or that it was skipped. A file has suites within suites, whose own sums count a test twice.
+static CASE: LazyLock<Regex> = pattern!(r"<(?:testcase|(skipped))[\s/>]");
 /// The code of nextest for a run that picked no test. By any other one its report may lie where the project's own settings put
 /// it.
 const NO_TESTS: i32 = 4;
@@ -81,6 +85,101 @@ impl Tested {
     }
 }
 
+/// The form of a report that a program of the settings writes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum Form {
+    /// That of JUnit, in XML.
+    Junit,
+    /// That of jest, in JSON.
+    Jest,
+}
+
+/// `report` of a runner in the settings: the form, and the words that make the program write it, with [`PLACE`] for the
+/// file.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Written {
+    form: Form,
+    words: Vec<String>,
+}
+
+/// How the words of the settings name the report's file.
+const PLACE: &str = "{report}";
+/// The words behind which a command names the program that it starts.
+const STARTS: [&str; 3] = ["npx", "exec", "-m"];
+
+/// A test program that the settings name, and how it writes its report.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Reporter {
+    name: Vec<String>,
+    written: Written,
+}
+
+impl Reporter {
+    /// Of the program `name`, with its word for tests where it does other things too.
+    pub(crate) fn of(name: &str, written: Written) -> Reporter {
+        Reporter {
+            name: name.split_whitespace().map(str::to_owned).collect(),
+            written,
+        }
+    }
+
+    /// Whether its words say where the file goes.
+    pub(crate) fn has_place(&self) -> bool {
+        self.written.words.iter().any(|word| word.contains(PLACE))
+    }
+
+    /// Whether `command` starts it by itself.
+    fn is_started_by(&self, command: &[String]) -> bool {
+        let Some((first, rest)) = self.name.split_first() else {
+            return false;
+        };
+        let own = command.iter().take_while(|word| *word != "--").count();
+        let is_start =
+            |at: &usize| *at == 0 || STARTS.contains(&command[at - 1].as_str());
+        (0..own).filter(is_start).any(|at| {
+            let program = command[at].rsplit('/').next();
+            program == Some(first) && command[at + 1..own].starts_with(rest)
+        })
+    }
+
+    /// Puts its words into `command`, before what that hands on behind `--`, with `file` for the report's file.
+    fn asked_of(&self, command: &mut Vec<String>, file: &str) {
+        let end = command.iter().position(|word| word == "--");
+        let end = end.unwrap_or(command.len());
+        let words = self.written.words.iter();
+        let words = words.map(|word| word.replace(PLACE, file));
+        command.splice(end..end, words);
+    }
+}
+
+/// The test programs that the settings name and that write a report.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Reports(Vec<Reporter>);
+
+impl Reports {
+    pub(crate) fn of(reporters: impl Iterator<Item = Reporter>) -> Reports {
+        Reports(reporters.collect())
+    }
+
+    /// The one that `command` starts by itself; none for a program that is known without the settings, or for a
+    /// script, which may start it several times.
+    fn started(&self, command: &[String]) -> Option<&Reporter> {
+        if Program::of(command).is_some() || Report::is_script(command) {
+            return None;
+        }
+        let mut reporters = self.0.iter();
+        reporters.find(|reporter| reporter.is_started_by(command))
+    }
+
+    /// The program that `command` starts by itself and that tells its tests.
+    fn program(&self, command: &[String]) -> Option<Program> {
+        let named = || Some(Program::Named(self.started(command)?.written.form));
+        Program::of(command).or_else(named)
+    }
+}
+
 /// A test program, as the script is told of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Program {
@@ -91,15 +190,19 @@ pub(crate) enum Program {
     Playwright,
     /// A forge that runs once for each of several words.
     Turn,
+    /// One of the settings, by the form of its report.
+    Named(Form),
 }
 
 impl Program {
-    const ALL: [Program; 5] = [
+    const ALL: [Program; 7] = [
         Program::Nextest,
         Program::Cargo,
         Program::Forge,
         Program::Playwright,
         Program::Turn,
+        Program::Named(Form::Junit),
+        Program::Named(Form::Jest),
     ];
 
     fn name(self) -> &'static str {
@@ -109,6 +212,8 @@ impl Program {
             Program::Forge => "forge",
             Program::Playwright => "playwright",
             Program::Turn => "turn",
+            Program::Named(Form::Junit) => "junit",
+            Program::Named(Form::Jest) => "jest",
         }
     }
 
@@ -136,7 +241,10 @@ impl Program {
         match self {
             Program::Cargo => Some(&CARGO),
             Program::Forge => Some(&FORGE),
-            Program::Nextest | Program::Playwright | Program::Turn => None,
+            Program::Nextest
+            | Program::Playwright
+            | Program::Turn
+            | Program::Named(_) => None,
         }
     }
 }
@@ -182,35 +290,42 @@ impl Report {
         own.first().is_some_and(|word| word == "bash")
     }
 
-    /// Whether the script stands around `command`, so that each test program it starts is told.
-    fn covers(command: &[String]) -> bool {
+    /// Whether the script stands around `command`, so that each test program it starts is told, one of `reports` too.
+    fn covers(command: &[String], reports: &Reports) -> bool {
         let own = &command[Report::own(command)..];
         let first = own.first().map(String::as_str);
-        matches!(first, Some("bash" | "cargo" | "forge")) || Program::of(own).is_some()
+        matches!(first, Some("bash" | "cargo" | "forge"))
+            || reports.program(own).is_some()
     }
 
-    /// Whether `command` starts a program that is known, or none at all.
-    fn is_told(command: &[String]) -> bool {
+    /// Whether `command` starts a program that is known or one of `reports`, or none at all.
+    fn is_told(command: &[String], reports: &Reports) -> bool {
         let own = &command[Report::own(command)..];
         let mut words = own.iter().skip(1).map(String::as_str);
         let does = words.find(|word| !word.starts_with('+'));
-        Program::of(own).is_some() || does.is_some_and(|word| UNTESTED.contains(&word))
+        reports.program(own).is_some()
+            || does.is_some_and(|word| UNTESTED.contains(&word))
     }
 
-    /// The call that runs `command` and tells of its tests; `command` itself where it may start a program of another kind.
-    pub fn command(&self, mut command: Vec<String>) -> Vec<String> {
-        if !Report::covers(&command) {
+    /// The call that runs `command` and tells of its tests, by `reports` where they name its program; `command` itself where it
+    /// may start a program of another kind.
+    pub fn command(&self, mut command: Vec<String>, reports: &Reports) -> Vec<String> {
+        if !Report::covers(&command, reports) {
             return command;
         }
-        let own = command.split_off(Report::own(&command));
+        let mut own = command.split_off(Report::own(&command));
         let builds = own.iter().any(|word| word == "cargo");
         let kind = if builds { "builds" } else { "job" };
         let call = |kind: &str| {
             ["bash", "-c", SCRIPT, "report", &self.0, kind].map(str::to_owned)
         };
         command.extend(call(kind));
-        if let Some(program) = Program::of(&own) {
+        if let Some(program) = reports.program(&own) {
             command.extend(call(program.name()));
+        }
+        if let Some(reporter) = reports.started(&own) {
+            // The script puts the file's place there.
+            reporter.asked_of(&mut own, &format!("{}file", self.0));
         }
         command.extend(own);
         command
@@ -245,7 +360,7 @@ enum Unread {
     Packed(#[from] io::Error),
     #[error("it does not read: {0}")]
     Json(#[from] serde_json::Error),
-    #[error("it does not begin as one of nextest")]
+    #[error("it is none in the form of JUnit")]
     Junit,
 }
 
@@ -298,6 +413,16 @@ struct PageStats {
     flaky: u64,
 }
 
+/// What jest reports, and vitest in the same form.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Suites {
+    num_passed_tests: u64,
+    num_failed_tests: u64,
+    /// The files with a failure, also one that stopped its tests before the first.
+    num_failed_test_suites: u64,
+}
+
 /// A test program that has begun and not ended.
 #[derive(Debug)]
 struct Started {
@@ -325,10 +450,10 @@ pub(crate) struct Tests {
 }
 
 impl Tests {
-    pub(crate) fn of(command: &[String]) -> Tests {
-        let covered = Report::covers(command);
+    pub(crate) fn of(command: &[String], reports: &Reports) -> Tests {
+        let covered = Report::covers(command, reports);
         // A program that is known tells of itself once it starts.
-        let begins = match Report::is_told(command) {
+        let begins = match Report::is_told(command, reports) {
             true => Tested::Nothing,
             false => Tested::Unknown,
         };
@@ -415,6 +540,8 @@ impl Tests {
             Program::Cargo | Program::Forge => Ok(now.told),
             Program::Nextest => Tests::nextest(code, report),
             Program::Playwright => self.pages(code, report),
+            Program::Named(Form::Junit) => Tests::junit(report),
+            Program::Named(Form::Jest) => self.suites(report),
             Program::Turn => {
                 let Some(turns) = &mut self.turns else {
                     return lines;
@@ -457,6 +584,40 @@ impl Tests {
         let sums = JUNIT.captures(&report).ok_or(Unread::Junit)?;
         let sum = |at: usize| sums[at].parse::<u64>().map_err(|_| Unread::Junit);
         Ok(Some(sum(1)?.saturating_sub(sum(2)?)))
+    }
+
+    /// The same of a report in the form of JUnit.
+    fn junit(report: Result<Option<Vec<u8>>, Unread>) -> Result<Option<u64>, Unread> {
+        let Some(report) = report? else {
+            return Ok(None);
+        };
+        let report = String::from_utf8_lossy(&report);
+        let report = PRINTED.replace_all(&report, "");
+        if !report.contains("<testsuite") {
+            return Err(Unread::Junit);
+        }
+        let (mut tests, mut skipped) = (0_u64, 0);
+        for case in CASE.captures_iter(&report) {
+            match case.get(1) {
+                Some(_) => skipped += 1,
+                None => tests += 1,
+            }
+        }
+        Ok(Some(tests.saturating_sub(skipped)))
+    }
+
+    /// The same of one in the form of jest, with whether a file stopped it.
+    fn suites(
+        &mut self,
+        report: Result<Option<Vec<u8>>, Unread>,
+    ) -> Result<Option<u64>, Unread> {
+        let Some(report) = report? else {
+            return Ok(None);
+        };
+        let suites: Suites = serde_json::from_slice(&report)?;
+        self.broke |= suites.num_failed_test_suites > 0;
+        let ran = suites.num_passed_tests;
+        Ok(Some(ran.saturating_add(suites.num_failed_tests)))
     }
 
     /// The same of Playwright, with what else it says of them.

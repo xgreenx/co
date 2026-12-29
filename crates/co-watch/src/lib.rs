@@ -96,7 +96,6 @@ pub mod rowfree;
 pub mod rowruns;
 mod rowtimes;
 pub mod runends;
-pub mod runners;
 pub mod runqueue;
 pub mod runsover;
 pub mod runwatch;

@@ -27,10 +27,10 @@ use co_run::{
     Ci,
     Host,
     Lanes,
+    Runners,
     Runs,
 };
 use co_watch::{
-    runners::Runners,
     runqueue::{
         Answer,
         Asked,

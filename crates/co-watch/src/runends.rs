@@ -44,6 +44,7 @@ use co_run::{
     Joins,
     Lane,
     Reading,
+    Runners,
     Runs,
     RunsError,
     Seen,
@@ -68,7 +69,6 @@ use crate::{
     },
     lints::TriedGuards,
     listed::FirstFew,
-    runners::Runners,
     runwatch::JobLog,
 };
 

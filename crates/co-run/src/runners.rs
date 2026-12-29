@@ -1,4 +1,4 @@
-//! `tests.toml`: how the runners of tests print how many ran.
+//! `tests.toml`: how the runners of tests tell how many ran.
 
 use co_core::{
     Build,
@@ -6,6 +6,12 @@ use co_core::{
 };
 use regex::Regex;
 use serde::Deserialize;
+
+use crate::report::{
+    Reporter,
+    Reports,
+    Written,
+};
 
 /// The settings' name in the build folder.
 const FILE: &str = "tests.toml";
@@ -26,6 +32,8 @@ pub struct Runners {
 struct Runner {
     name: String,
     counts: Counts,
+    /// How it reports its tests, where a run on another machine starts it itself.
+    reporter: Option<Reporter>,
 }
 
 /// How its output tells the number of tests.
@@ -45,6 +53,7 @@ struct Row {
     summary: Option<String>,
     number: Option<String>,
     each: Option<String>,
+    report: Option<Written>,
 }
 
 /// Why a row tells no number of tests.
@@ -54,6 +63,10 @@ enum RowError {
     Neither(String),
     #[error("the `number` of the runner {0:?} has no group that holds the number")]
     NoGroup(String),
+    #[error(
+        "no word of the `report` of the runner {0:?} holds `{{report}}`, the place of its file"
+    )]
+    NoPlace(String),
     #[error(transparent)]
     Pattern(#[from] regex::Error),
 }
@@ -67,6 +80,7 @@ impl TryFrom<Row> for Runner {
             summary,
             number,
             each,
+            report,
         } = row;
         let counts = match (summary, number, each) {
             (Some(summary), Some(number), None) => {
@@ -82,7 +96,18 @@ impl TryFrom<Row> for Runner {
             (None, None, Some(each)) => Counts::Each(Regex::new(&each)?),
             _ => return Err(RowError::Neither(name)),
         };
-        Ok(Runner { name, counts })
+        let reporter = report.map(|written| Reporter::of(&name, written));
+        if reporter
+            .as_ref()
+            .is_some_and(|reporter| !reporter.has_place())
+        {
+            return Err(RowError::NoPlace(name));
+        }
+        Ok(Runner {
+            name,
+            counts,
+            reporter,
+        })
     }
 }
 
@@ -107,15 +132,21 @@ impl Runners {
         Ok(build.read_if_there(FILE)?.unwrap_or_default())
     }
 
+    /// How those that write a report do so.
+    pub fn reports(&self) -> Reports {
+        let reporters = self.runner.iter();
+        Reports::of(reporters.filter_map(|runner| runner.reporter.clone()))
+    }
+
     /// How many tests `line` of a run's output tells of; none where no runner prints such a line.
-    pub(crate) fn told(&self, line: &str) -> Option<u64> {
+    pub fn told(&self, line: &str) -> Option<u64> {
         self.runner
             .iter()
             .find_map(|runner| runner.counts.told(line))
     }
 
     /// Whether `command` runs tests: a word of it is `test` or the name of a runner.
-    pub(crate) fn run_by(&self, command: &[String]) -> bool {
+    pub fn run_by(&self, command: &[String]) -> bool {
         let named = |word: &String| {
             let program = word.rsplit('/').next().unwrap_or(word);
             program == "test" || self.runner.iter().any(|runner| runner.name == program)
