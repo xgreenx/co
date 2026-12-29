@@ -525,6 +525,12 @@ impl Turn {
         Ok(self.runs.write(&self.entry)?)
     }
 
+    /// Writes that the request which this push joins commits into took them no more, or did not read.
+    pub fn leaves_out(&mut self) -> Result<(), TurnError> {
+        self.entry.left_out = true;
+        Ok(self.runs.write(&self.entry)?)
+    }
+
     /// Writes what the checks of this push found up to now: who waits for it prints that before the next ones end.
     pub fn found(&mut self, finds: Option<String>) -> Result<(), TurnError> {
         if self.entry.finds == finds {

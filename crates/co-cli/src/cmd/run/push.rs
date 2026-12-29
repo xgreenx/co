@@ -579,6 +579,7 @@ impl Queue<'_, '_> {
             return push.ends(turn, false, (not_pushed, finds));
         };
         if let Some(why) = push.is_left_out() {
+            turn.leaves_out()?;
             let not_pushed = format!("**Not pushed: {push}.** {why}");
             return push.ends(turn, false, (not_pushed, finds));
         }

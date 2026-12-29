@@ -1495,6 +1495,31 @@ fn a_draft_held_back_at_its_place_gives_it_to_the_next_in_line() {
     assert!(next.contains("is free for your branch `oven`"), "{next}");
 }
 
+/// Breaks: have its author mark a draft themself whose branch gets a push as its place comes; mark it before that push is
+/// over; or keep the place from the next in line meanwhile.
+#[test]
+fn a_draft_not_built_as_its_place_comes_is_marked_by_a_later_look() {
+    let mut crowding = Crowding::drafted(&[open(5, "a.rs"), open(12, "b.rs")]);
+    assert!(crowding.asks_ready(false).is_some());
+    assert_eq!(crowding.told(), []);
+    crowding.stand(Stands::Unbuilt);
+    crowding.has(vec![open(5, "a.rs"), draft()]);
+    assert_eq!(crowding.told(), []);
+    assert_eq!(crowding.marked(), []);
+    let oven = crowding
+        .judge
+        .refused_at(None, &["d.rs"], "", tip("oven", "d"));
+    assert_eq!(oven, None, "it keeps nobody from the place");
+
+    crowding.stand(Stands::Free);
+    let told = crowding.told();
+    assert!(
+        told.len() == 1 && told[0].1.contains("is ready for its reviewers"),
+        "{told:?}"
+    );
+    assert_eq!(crowding.marked(), [pull(URL)]);
+}
+
 /// Break: lose the line where the version before kept it, which knew no draft that waits for its build.
 #[test]
 fn a_line_of_the_version_before_is_read() {
