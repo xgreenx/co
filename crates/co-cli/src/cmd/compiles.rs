@@ -1,17 +1,26 @@
-//! `build/compiles.toml`: what of this machine the builds of the indexes start and read in their sandbox.
+//! `build/compiles.toml`: what of this machine the builds of the indexes start and read in their sandbox, the features that
+//! they read each repository with, and how much one may take.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fs,
     io,
+    num::NonZeroU64,
     path::{
         Path,
         PathBuf,
     },
+    time::Duration,
 };
 
 use co_callers::{
+    Feature,
     Lent,
+    Limits,
+    ReadBy,
     Started,
 };
 use co_command::lock::{
@@ -24,7 +33,9 @@ use co_core::{
     ConfigError,
     Home,
     IfThere as _,
+    Repo,
 };
+use jiff::SignedDuration;
 use serde::Deserialize;
 
 use super::hook::shelltoml::ShellToml;
@@ -32,7 +43,8 @@ use super::hook::shelltoml::ShellToml;
 /// The table in the build folder.
 pub const FILE: &str = "compiles.toml";
 
-/// The folders that a build gets beside the toolchain. Without the file there is none.
+/// The folders that a build gets beside the toolchain, and how it reads the code. Without the file there is no folder, no
+/// feature and no limit but the usual ones.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Machine {
@@ -42,6 +54,51 @@ pub struct Machine {
     /// Those of files, each by the variable that tells a build where it is.
     #[serde(default)]
     reads: BTreeMap<Variable, LockedPath>,
+    /// The features of each repository that are on beside those that cargo has on by itself.
+    #[serde(default)]
+    features: BTreeMap<Repo, BTreeSet<Feature>>,
+    /// How much one build may take.
+    #[serde(default)]
+    limits: Most,
+}
+
+/// The limits of the table.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "Written")]
+struct Most(Limits);
+
+/// The limits as they are written.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Written {
+    /// The time for one language's part of the code, such as `30m`: all of it takes three times that at the most.
+    part: Option<SignedDuration>,
+    /// How many MB the facts of its crates take together.
+    facts_mb: Option<NonZeroU64>,
+}
+
+/// A time that no build can be given.
+#[derive(Debug, thiserror::Error)]
+#[error("`part` is {0:#}: a build takes a minute at the least and a day at the most")]
+struct NoPartTime(SignedDuration);
+
+impl TryFrom<Written> for Most {
+    type Error = NoPartTime;
+
+    fn try_from(written: Written) -> Result<Most, NoPartTime> {
+        let mut limits = Limits::USUAL;
+        if let Some(part) = written.part {
+            let may_be = SignedDuration::from_mins(1)..=SignedDuration::from_hours(24);
+            limits.part = Duration::try_from(part)
+                .ok()
+                .filter(|_| may_be.contains(&part))
+                .ok_or(NoPartTime(part))?;
+        }
+        if let Some(facts_mb) = written.facts_mb {
+            limits.facts_mb = facts_mb.get();
+        }
+        Ok(Most(limits))
+    }
 }
 
 /// Why a build gets one of them not.
@@ -79,18 +136,6 @@ pub enum Refused {
     Io(LockedPath, io::Error),
 }
 
-/// The variables that the sandbox sets.
-const SET: [&str; 6] = [
-    "HOME",
-    "MACOSX_DEPLOYMENT_TARGET",
-    "PATH",
-    "RUSTC",
-    "SDKROOT",
-    "TMPDIR",
-];
-/// How the names of others begin by which cargo, rustup, the compiler or the system's loader changes what it does.
-const LEADS: [&str; 4] = ["CARGO", "DYLD_", "RUSTC_", "RUSTUP_"];
-
 /// Those that a build gets, and why it lacks others.
 #[derive(Debug, Default)]
 pub struct Given {
@@ -127,6 +172,14 @@ impl Machine {
         Ok(build.read_if_there(FILE)?.unwrap_or_default())
     }
 
+    /// How the code of `repo` is read.
+    pub(crate) fn read_by(&self, repo: &Repo) -> ReadBy {
+        ReadBy {
+            features: self.features.get(repo).cloned().unwrap_or_default(),
+            limits: self.limits.0,
+        }
+    }
+
     /// What a build that begins now gets, as the folders and the lock of `build` stand in `home`.
     pub fn given(&self, build: &Build, home: &Home) -> Result<Given, ConfigError> {
         let mut given = Given::default();
@@ -152,9 +205,7 @@ impl Machine {
         }
         for (variable, path) in &self.reads {
             let name = variable.to_string();
-            if SET.contains(&name.as_str())
-                || LEADS.iter().any(|lead| name.starts_with(lead))
-            {
+            if Lent::is_taken(&name) {
                 given.refused.push(Refused::Taken(variable.clone()));
                 continue;
             }

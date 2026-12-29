@@ -6,13 +6,17 @@ use crate::{
     Started,
     compiled::Message,
     fence::{
+        self,
         Bounds,
         Fence,
         FenceError,
         May,
         Runs,
     },
-    toolchain::Compiler,
+    toolchain::{
+        CLIPPY,
+        Compiler,
+    },
 };
 use co_core::{
     Command,
@@ -22,6 +26,7 @@ use co_core::{
     RunError,
     Wording,
 };
+use co_facts::MAKER;
 use co_sys::{
     OpenedFile as _,
     PlainFile as _,
@@ -59,6 +64,15 @@ const NOT_PERMITTED: Wording = Wording::new(
 
 /// How long rustc may take to say where it lies.
 const ASK: Duration = Duration::from_secs(60);
+
+/// The variables that name the parts of the toolchain, beside those of every fence: the SDK, cargo's own folder, and the
+/// programs.
+const VARIABLES: [&str; 5] = ["SDKROOT", "CARGO_HOME", "CARGO", "RUSTC", "RUSTDOC"];
+/// The one that names the oldest macOS to build for. A build script that compiles C asks `xcrun` where it is not set, for
+/// tens of seconds in the fence.
+const OLDEST: &str = "MACOSX_DEPLOYMENT_TARGET";
+/// How the names of others begin by which cargo, rustup, the compiler or the system's loader changes what it does.
+const LEADS: [&str; 4] = ["CARGO", "DYLD_", "RUSTC_", "RUSTUP_"];
 
 /// How many bytes of a project's settings of cargo are read.
 const MOST_SETTINGS: u64 = 1024 * 1024;
@@ -128,9 +142,8 @@ struct Linker {
     /// The folder of its programs.
     programs: PathBuf,
     sdk: PathBuf,
-    /// The variable that names the oldest macOS to build for, and its value. A build script that compiles C asks `xcrun`
-    /// where it is not set, for tens of seconds in the fence.
-    oldest: (String, String),
+    /// The value of [`OLDEST`].
+    oldest: String,
 }
 
 impl Linker {
@@ -151,11 +164,11 @@ impl Linker {
         let rustc = toolchain.program("rustc");
         // It says `MACOSX_DEPLOYMENT_TARGET=11.0`, with the number it builds for itself.
         let oldest = asked(&[&rustc.to_string_lossy(), "--print", "deployment-target"])?;
-        let (name, value) = oldest.split_once('=').unwrap_or((&oldest, ""));
+        let (_, value) = oldest.split_once('=').unwrap_or_default();
         Ok(Linker {
             programs: compiler.parent().unwrap_or(&compiler).to_owned(),
             sdk: PathBuf::from(asked(&[xcrun, "--show-sdk-path"])?),
-            oldest: (name.to_owned(), value.to_owned()),
+            oldest: value.to_owned(),
         })
     }
 }
@@ -280,6 +293,17 @@ pub(crate) struct Fenced {
     reads: Vec<Lent>,
 }
 
+impl Lent {
+    /// Whether the sandbox, cargo or the system reads the variable `name`, so that no folder may take it.
+    pub fn is_taken(name: &str) -> bool {
+        let mut set = fence::VARIABLES
+            .iter()
+            .chain(&VARIABLES)
+            .chain([&OLDEST, &CLIPPY, &MAKER]);
+        set.any(|own| *own == name) || LEADS.iter().any(|lead| name.starts_with(lead))
+    }
+}
+
 impl Fencing<'_> {
     /// Its fence. Cargo sets `variables` for what it starts there.
     pub(crate) fn stand(
@@ -360,16 +384,16 @@ impl Fenced {
         env.0
             .extend(read.map(|one| ((&one.variable).into(), (&one.folder).into())));
         let set = [
-            ("SDKROOT", self.linker.sdk.clone()),
-            ("CARGO_HOME", self.store.clone()),
-            ("CARGO", self.toolchain.program("cargo")),
-            ("RUSTC", self.toolchain.program("rustc")),
-            ("RUSTDOC", self.toolchain.program("rustdoc")),
+            self.linker.sdk.clone(),
+            self.store.clone(),
+            self.toolchain.program("cargo"),
+            self.toolchain.program("rustc"),
+            self.toolchain.program("rustdoc"),
         ];
+        let set = VARIABLES.into_iter().zip(set);
         env.0
             .extend(set.map(|(name, path)| (name.into(), path.into())));
-        let (name, value) = &self.linker.oldest;
-        env.0.insert(name.into(), value.into());
+        env.0.insert(OLDEST.into(), (&self.linker.oldest).into());
         env
     }
 

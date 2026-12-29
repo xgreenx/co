@@ -37,12 +37,15 @@ use co_callers::{
     Caller,
     Changed,
     Compiler,
+    Feature,
     Found,
     Index,
     Lent,
+    Limits,
     NoPart,
     Opened,
     Reaches,
+    ReadBy,
     Readers,
     ScriptPrograms,
     Shelf,
@@ -85,6 +88,7 @@ use co_review::{
     answers::Callers,
     change::Checkout,
 };
+use jiff::SignedDuration;
 
 use crate::{
     Checked,
@@ -197,9 +201,18 @@ pub struct MakeArgs {
     /// The folder of the compiler that reads the code, by its path without links; without it rustup says where that lies.
     #[arg(long)]
     toolchain: Option<PathBuf>,
-    /// How long it may take, in seconds.
-    #[arg(long, default_value_t = 90 * 60)]
-    longest: u64,
+    /// A feature that is on beside those that cargo has on by itself: its name, or `<package>/<name>`.
+    #[arg(long)]
+    feature: Vec<Feature>,
+    /// How long one language's part of the code may take, such as `30m`.
+    #[arg(long, value_parser = part, default_value = "30m")]
+    part: Duration,
+    /// How many MB the facts of its crates may take together.
+    #[arg(long, default_value_t = Limits::USUAL.facts_mb)]
+    facts_mb: u64,
+    /// How long it may take, in seconds; without it as long as three parts.
+    #[arg(long)]
+    longest: Option<u64>,
 }
 
 /// Follows the change of a pull request in the clone that the caller stands in, by the daemon's indexes alone: what a
@@ -575,6 +588,12 @@ impl KeepArgs {
     }
 }
 
+/// The time that `text` tells, such as `30m`.
+fn part(text: &str) -> Result<Duration, jiff::Error> {
+    let told: SignedDuration = text.parse()?;
+    Duration::try_from(told)
+}
+
 impl MakeArgs {
     /// Writes what came of it: the index, or why there is none, which may pass where this machine lacks the network or the
     /// program that would read the code. A build that was stopped writes nothing.
@@ -600,7 +619,17 @@ impl MakeArgs {
         let laid = tempfile::tempdir().map_err(refused(&env::temp_dir()))?;
         let beside = laid.path().canonicalize().map_err(refused(laid.path()))?;
         let clippy = Carried::OURS.serves(&Env::current(), &program, &beside)?;
+        let limits = self.limits();
+        let bounds = Bounds {
+            time: limits.part,
+            ..Bounds::default()
+        };
+        let read_by = ReadBy {
+            features: self.feature.iter().cloned().collect(),
+            limits,
+        };
         let build = Compiling {
+            read_by: &read_by,
             clone: Path::new("."),
             folder: &self.folder.canonicalize().map_err(refused(&self.folder))?,
             program: &program,
@@ -609,8 +638,8 @@ impl MakeArgs {
             toolchain: self.toolchain.as_deref(),
             typescript: &ScriptPrograms::place(ctx.company.home()?.path()),
             whose: match self.others {
-                true => Whose::Others(Bounds::default()),
-                false => Whose::Fenced(Bounds::default()),
+                true => Whose::Others(bounds),
+                false => Whose::Fenced(bounds),
             },
             opened: Opened {
                 starts: &self.starts,
@@ -642,10 +671,18 @@ impl MakeArgs {
         Ok(ExitCode::SUCCESS)
     }
 
+    fn limits(&self) -> Limits {
+        Limits {
+            part: self.part,
+            facts_mb: self.facts_mb,
+        }
+    }
+
     /// Has this program end once it took too long, whoever waits for it. What it left running in the sandbox is ended before
     /// the next build there.
     fn ends_in_time(&self) -> io::Result<()> {
-        let longest = Duration::from_secs(self.longest);
+        let longest = self.longest.map(Duration::from_secs);
+        let longest = longest.unwrap_or_else(|| self.limits().whole());
         let wait = move || {
             let (never, ended) = mpsc::channel::<()>();
             ended.recv_timeout(longest).ok();

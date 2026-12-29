@@ -124,7 +124,6 @@ use super::{
     Daemon,
     compiler::{
         Carried as Lints,
-        LONGEST,
         OwnCompiler,
     },
     copies::CopyUse,
@@ -438,7 +437,7 @@ impl<'d> Common<'d> {
                 here: daemon.here(),
                 env: Env::current(),
                 laying: Mutex::default(),
-                longest: LONGEST,
+                longest: None,
                 most: Bounds::default().folder,
             }),
             hosted: hosted.map(Arc::new),

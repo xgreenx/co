@@ -467,7 +467,7 @@ impl Waiting<'_> {
             }
             let is_due = match request.shelf(self.state).note(&request.head)? {
                 None => true,
-                Some(note) if note.is_due(now) => true,
+                Some(note) if note.is_due(now, shelf.read_by().limits) => true,
                 // It may hold code of the branch that it left.
                 Some(note) if note.is_untouched_elsewhere(request.base.name()) => true,
                 // What fails with its base is no reason to compile a stranger's again.

@@ -21,6 +21,7 @@ use co_callers::{
     Readers,
     Shelf,
     Switched,
+    USUAL,
     Whose,
 };
 use co_core::{
@@ -305,6 +306,7 @@ impl Built for Asked<'_> {
             clippy: nowhere,
             compiler: Compiler::SERVES,
             toolchain: None,
+            read_by: &USUAL,
             typescript: nowhere,
             whose: Whose::Ours,
             opened: Opened::default(),

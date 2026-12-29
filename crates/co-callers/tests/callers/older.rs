@@ -27,6 +27,7 @@ use co_callers::{
     Index,
     MAKER,
     NoIndex,
+    ReadBy,
     Reading,
     Shelf,
     Why,
@@ -413,4 +414,40 @@ fn a_repository_is_new_until_something_of_it_was_read() {
     let newest = "c".repeat(40).parse().expect("a commit");
     case.shelf.keep_main(&newest).expect("kept");
     assert!(!is_new(&case.shelf), "an earlier commit was read");
+}
+
+/// Breaks: compare a head read with one set of features to a base read with another; answer nothing until both are read anew;
+/// take an index that was read with other features for one's own; or keep the features from the requests of strangers.
+#[test]
+fn an_index_of_other_features_answers_until_its_commit_is_read_again() {
+    let mut case = Case::new();
+    let plain = case.shelf.clone();
+    let read_by = ReadBy {
+        features: ["more".parse().expect("a feature")].into(),
+        ..ReadBy::default()
+    };
+    plain.keep_settings(&read_by).expect("kept");
+    let repo = "a/post".parse().expect("a repository");
+    case.shelf = Shelf::of(case.state.path(), &repo);
+    assert_eq!(case.shelf.read_by(), &read_by);
+    assert_eq!(case.shelf.stranger_s(8).read_by(), &read_by);
+
+    let now = Timestamp::UNIX_EPOCH;
+    for commit in [&case.base, &case.head, &case.main] {
+        assert!(case.shelf.is_due(commit, None, now).expect("a look"));
+        assert!(!case.shelf.takes(&plain, commit, now).expect("a look"));
+    }
+    assert!(case.answers(), "both by the features before");
+    case.keep(&case.head);
+    case.drop_rest();
+    assert!(case.answers(), "the base is not read anew");
+    case.keep(&case.base);
+    case.keep(&case.main);
+    case.drop_rest();
+    assert!(case.answers());
+    let folder = case.folder().names();
+    let of_head = folder
+        .iter()
+        .filter(|name| name.starts_with(case.head.as_str()) && name.ends_with(".gz"));
+    assert_eq!(of_head.count(), 1, "{folder:?}");
 }

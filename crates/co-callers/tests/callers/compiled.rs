@@ -28,13 +28,17 @@ use co_callers::{
     Changed,
     CompileError,
     Compiler,
+    Feature,
     Index,
+    Limits,
     NoPart,
     NoWorkspace,
     Opened,
     Reaches,
+    ReadBy,
     Readers,
     Shelf,
+    USUAL,
     Whose,
 };
 use co_core::{
@@ -631,6 +635,7 @@ impl Program {
             clippy: &crate::CLIPPY,
             compiler: Compiler::SERVES,
             toolchain: None,
+            read_by: &USUAL,
             typescript: crate::NOWHERE.as_ref(),
             whose: Whose::Ours,
             opened: Opened::default(),
@@ -1637,16 +1642,24 @@ fn facts_beyond_what_a_program_may_read_end_the_build() -> Outcome {
     let folder = tempfile::tempdir()?;
     let large = folder.path().join("large-clippy");
     clippy_that(
-        "dd if=/dev/null of=\"$facts\" bs=1 seek=300000000 count=0",
+        "dd if=/dev/null of=\"$facts\" bs=1 seek=3000000 count=0",
         &large,
     )?;
+    let read_by = ReadBy {
+        limits: Limits {
+            facts_mb: 2,
+            ..Limits::USUAL
+        },
+        ..ReadBy::default()
+    };
     let build = Build {
         clippy: &large,
+        read_by: &read_by,
         ..program.build()
     };
     let refused = build.run(&commit, &System::default()).map(drop);
     let refused = refused.expect_err("it reads no such file");
-    assert!(matches!(refused, CompileError::TooMuch), "{refused:?}");
+    assert!(matches!(refused, CompileError::TooMuch(_)), "{refused:?}");
     assert!(refused.lies_in_commit(), "another try reads as much");
     Ok(())
 }
@@ -2836,6 +2849,7 @@ fn without_a_sandbox_nothing_compiles_that_belongs_in_a_fence() -> Outcome {
             clippy: &crate::CLIPPY,
             compiler: Compiler::SERVES,
             toolchain: None,
+            read_by: &USUAL,
             typescript: crate::NOWHERE.as_ref(),
             whose: whose(Bounds::default()),
             opened: Opened::default(),
@@ -3058,4 +3072,77 @@ fn a_function_that_unread_code_names_has_a_caller() -> Outcome {
         ["nothing outside tests calls the new `alone`"]
     );
     Ok(())
+}
+
+/// Breaks: read the code as if no feature were on that the settings turn on; have one on in a package that it does not name;
+/// call a program not read that it lets cargo compile; or say nothing of one that no package has.
+#[test]
+fn the_code_behind_a_feature_of_the_settings_is_read() -> Outcome {
+    let one = "[package]\nname = \"one\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[features]\nmore = []\nrest = []\n\n[[bin]]\nname = \"late\"\nrequired-features = [\"more\"]\n";
+    let two = "[package]\nname = \"two\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[features]\nmore = []\nrest = []\n";
+    let hidden = |name: &str| {
+        format!(
+            "#[cfg(feature = \"more\")]\npub fn {name}_more() {{}}\n#[cfg(feature = \"rest\")]\npub fn {name}_rest() {{}}\n"
+        )
+    };
+    let program = Program::of(&[
+        (
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"one\", \"two\"]\nresolver = \"3\"\n",
+        ),
+        ("one/Cargo.toml", one),
+        ("one/src/lib.rs", &hidden("one")),
+        ("one/src/bin/late.rs", "fn main() {}\n"),
+        ("two/Cargo.toml", two),
+        ("two/src/lib.rs", &hidden("two")),
+    ])?;
+    let commit: Sha = program.path().commit_all("the program").parse()?;
+    let told = |features: &[&str]| -> Outcome<String> {
+        let features = features.iter().map(|one| one.parse());
+        let read_by = ReadBy {
+            features: features.collect::<Result<_, _>>()?,
+            ..ReadBy::default()
+        };
+        let build = Build {
+            read_by: &read_by,
+            ..program.build()
+        };
+        let index =
+            Readers::of(build, program.kept()).index(&commit, &System::default())?;
+        Ok(String::from_utf8(index.written()?)?)
+    };
+    let late = "`one/src/bin/late.rs` was not read";
+    // The words between the name of a function and the list of its callers.
+    let is_read = |index: &str, name: &str| -> Outcome<bool> {
+        let of = index.split(&format!(r#""name":"{name}""#)).nth(1);
+        let about = of.and_then(|of| of.split(r#""callers""#).next());
+        Ok(!about.ok_or("no such function")?.contains(r#""off":true"#))
+    };
+    let plain = told(&[])?;
+    for name in ["one_more", "one_rest", "two_more", "two_rest"] {
+        assert!(!is_read(&plain, name)?, "{name}: {plain}");
+    }
+    assert!(plain.contains(late), "{plain}");
+    let index = told(&["more", "two/rest", "nobody"])?;
+    for name in ["one_more", "two_more", "two_rest"] {
+        assert!(is_read(&index, name)?, "{name}: {index}");
+    }
+    assert!(!is_read(&index, "one_rest")?, "{index}");
+    assert!(!index.contains(late), "{index}");
+    let gap = "No package has the feature `nobody`, which the settings turn on.";
+    assert!(index.contains(gap), "{index}");
+    assert!(!index.contains("feature `more`"), "{index}");
+    Ok(())
+}
+
+/// Breaks: take a text for a feature that cargo would read as a word of its own or as several.
+#[test]
+fn a_feature_is_a_name_or_a_package_and_a_name() {
+    for name in ["more", "a-package/more", "with_std+1.0"] {
+        let feature = name.parse::<Feature>().expect("a feature");
+        assert_eq!(feature.to_string(), name);
+    }
+    for text in ["", "--all", "a,b", "a b", "/more", "a/", "a/b/c"] {
+        assert!(text.parse::<Feature>().is_err(), "{text:?}");
+    }
 }

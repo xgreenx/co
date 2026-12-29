@@ -45,6 +45,7 @@ mod parts;
 mod picks;
 mod ran;
 mod reaches;
+mod read_by;
 mod reader;
 mod remarks;
 mod rules;
@@ -132,6 +133,13 @@ pub use reaches::{
     Trace,
     WIDE,
     Way,
+};
+pub use read_by::{
+    Feature,
+    Limits,
+    NoFeature,
+    ReadBy,
+    USUAL,
 };
 pub use reader::{
     NoPart,
