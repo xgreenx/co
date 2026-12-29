@@ -1555,29 +1555,34 @@ fn waits(quiet: u64, first: u64, longest: u64) -> Waits {
 /// No silence begins in a test that waits this long for one.
 const NEVER: u64 = 600_000;
 
-/// Breaks: ask no more after an ask that failed, or once more at the event after one that ended.
+/// Breaks: ask no more after an ask that failed; ask at each event while they fail, without a wait; or once more at the
+/// event after one that ended.
 #[test]
-fn an_ask_that_reached_no_github_runs_again_at_each_event_until_one_ends() {
+fn an_ask_that_reached_no_github_runs_again_after_a_wait_until_one_ends() {
     let key = Key::new();
     let github = Deliveries::of(&[(1, "missed", 2, 503)]);
     let (app, asked) = github.app(&key, 10);
     *github.down.borrow_mut() = 2;
-    let (arriving, arrived) = mpsc::channel();
+    let (arriving, arrived) = mpsc::sync_channel(1);
     let (_missing, missed) = mpsc::sync_channel(1);
-    for _ in 0..4 {
-        arriving.send(()).expect("an event");
-    }
-    drop(arriving);
+    let (_open, never) = mpsc::channel::<()>();
+    // Events come all the time, for ten waits.
+    let events = thread::spawn(move || {
+        for _ in 0..200 {
+            let _ = arriving.try_send(());
+            let _ = never.recv_timeout(Duration::from_millis(2));
+        }
+    });
+    let start = Instant::now();
 
-    app.follow(&asked, &Signals { arrived, missed }, waits(NEVER, 10, 10));
+    app.follow(&asked, &Signals { arrived, missed }, waits(NEVER, 20, 40));
 
+    events.join().expect("the events end");
     assert_eq!(*github.asked.borrow(), [1]);
     assert_eq!(*github.down.borrow(), 0);
-    assert_eq!(
-        github.asks.borrow().len(),
-        1,
-        "the event after the ask that ended asks nothing"
-    );
+    let asks = github.asks.borrow();
+    assert_eq!(asks.len(), 1, "no event after the ask that ended asks");
+    assert!(asks[0] - start >= Duration::from_millis(60), "{asks:?}");
 }
 
 /// Break: ask at each word of missed events, and a hundred of them are a hundred asks; ask once for good, and the event

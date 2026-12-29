@@ -48,7 +48,7 @@ pub struct Waits {
     /// How long no delivery comes before that is a silence, in which GitHub is asked. Each further ask of a silence waits
     /// as long as it lasted by then, up to the longest wait.
     pub quiet: Duration,
-    /// The first after a word of missed events, by whose end GitHub lists the attempts nobody answered as failed. Each
+    /// The first after a word of missed events, or after the delivery that follows a failed ask, by whose end GitHub lists the attempts nobody answered as failed. Each
     /// further ask waits twice the wait before it. The ask after a silence waits for it too.
     pub first: Duration,
     /// The longest; once nothing was missed for that long, the next wait is the first again.
@@ -67,7 +67,7 @@ impl Waits {
 
 /// What the App waits on to ask for failed deliveries again.
 pub struct Signals {
-    /// Each delivery that reached the listener, taken or missed, at which a failed ask runs again.
+    /// Each delivery that reached the listener, taken or missed, after which a failed ask runs again.
     pub arrived: Receiver<()>,
     /// Each word of the listener's that it may have missed some, on a channel of one place, sent before `arrived` tells
     /// of it.
@@ -142,11 +142,13 @@ impl Asked {
 impl<H: Http, C: Clock> App<H, C> {
     /// [`App::redeliver`] now, and again after each word of missed events, one ask at a time at `waits`: what is missed
     /// while an ask waits or runs makes one more after it. It asks in a silence too, and once more after the first
-    /// delivery that ends one, as GitHub may still wait for the last attempts of it. An ask that failed runs again at
-    /// each delivery until one ends without an error: a delivery shows that GitHub is reached. Returns once nobody can
+    /// delivery that ends one, as GitHub may still wait for the last attempts of it. A delivery after
+    /// an ask that failed makes one more too, at the same waits: it shows that GitHub is reached. Returns once nobody can
     /// tell of any.
     pub fn follow(&self, asked: &Asked, signals: &Signals, waits: Waits) {
         let mut failed = !self.ask(asked, Why::Start);
+        // Whether a delivery came since the ask that failed.
+        let mut reached = false;
         let mut came = Instant::now();
         // How long no delivery came by the next ask of a silence.
         let mut silence = waits.quiet;
@@ -155,16 +157,24 @@ impl<H: Http, C: Clock> App<H, C> {
         let mut due: Option<(Instant, Why)> = None;
         loop {
             let now = Instant::now();
-            if due.is_none() && signals.missed.try_recv().is_ok() {
-                if now >= calm {
-                    wait = waits.first;
+            if due.is_none() {
+                let missed = signals.missed.try_recv().is_ok();
+                let why = match missed {
+                    true => Some(Why::Missed),
+                    false => reached.then_some(Why::Failed),
+                };
+                if let Some(why) = why {
+                    if now >= calm {
+                        wait = waits.first;
+                    }
+                    due = Some((now + wait, why));
+                    wait = (wait * 2).min(waits.longest);
                 }
-                due = Some((now + wait, Why::Missed));
-                wait = (wait * 2).min(waits.longest);
             }
             if let Some((_, why)) = due.filter(|(at, _)| *at <= now) {
                 due = None;
                 failed = !self.ask(asked, why);
+                reached = false;
                 calm = Instant::now() + waits.longest;
                 continue;
             }
@@ -172,6 +182,7 @@ impl<H: Http, C: Clock> App<H, C> {
             if quiet <= now {
                 silence += silence.min(waits.longest);
                 failed = !self.ask(asked, Why::Silence);
+                reached = false;
                 continue;
             }
             let next = due.map_or(quiet, |(at, _)| at.min(quiet));
@@ -182,9 +193,7 @@ impl<H: Http, C: Clock> App<H, C> {
                         silence = waits.quiet;
                         due = Some((came + waits.first, Why::SilenceEnded));
                     }
-                    if failed {
-                        failed = !self.ask(asked, Why::Failed);
-                    }
+                    reached = failed;
                 }
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,
@@ -206,7 +215,7 @@ impl<H: Http, C: Clock> App<H, C> {
                 tracing::warn!(
                     %error,
                     ?why,
-                    "GitHub was not asked for the events whose delivery failed; the next event asks again"
+                    "GitHub was not asked for the events whose delivery failed; one more ask follows the next event"
                 );
             })
             .is_ok()
