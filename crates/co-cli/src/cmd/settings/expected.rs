@@ -7,10 +7,7 @@ use std::{
         BTreeSet,
     },
     fmt,
-    path::{
-        Path,
-        PathBuf,
-    },
+    path::Path,
 };
 
 use co_core::{
@@ -26,20 +23,19 @@ use co_roles::roles::{
     Templates,
 };
 use regex::Regex;
-use serde::Deserialize;
+use serde::{
+    Deserialize,
+    de::IgnoredAny,
+};
 
 use super::checkout::{
     Checkout,
-    HOME,
     Tables as _,
 };
-use crate::cmd::hook::{
-    call::{
-        ToolCall,
-        ToolInput,
-        ToolResponse,
-    },
-    closed::Refused,
+use crate::cmd::hook::call::{
+    ToolCall,
+    ToolInput,
+    ToolResponse,
 };
 
 /// The file, in `build/`.
@@ -59,7 +55,9 @@ pub(crate) struct Expected {
     pub(crate) texts: Vec<String>,
     text: Lines<TextLine>,
     trigger: Lines<TriggerLine>,
-    closed: Lines<ClosedLine>,
+    /// Shell lines, which co judges no more: a file may hold them still, for the version before.
+    #[serde(default, rename = "closed")]
+    _closed: IgnoredAny,
     credential: Lines<CredentialLine>,
     groups: Lines<GroupsLine>,
     merge: Lines<MergeLine>,
@@ -143,27 +141,6 @@ struct TriggerLine {
     fires: Vec<String>,
     /// How the path of the file ends that the first rule brings.
     file: Option<String>,
-}
-
-/// `[[closed]]`: shell lines that a `Read` rule of `.claude/settings.json` refuses, or that run.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ClosedLine {
-    why: String,
-    lines: Lines<String>,
-    /// The folder they are typed in; without it the checkout.
-    folder: Option<String>,
-    gives: Gate,
-}
-
-/// What becomes of a shell line.
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-enum Gate {
-    /// It runs.
-    Runs,
-    /// A rule that holds one of these words refuses it.
-    RefusedBy(Vec<String>),
 }
 
 /// `[[credential]]`: texts that `approvals.toml` takes for a secret, or lets pass.
@@ -522,7 +499,6 @@ impl Expected {
         let mut unmet = Vec::new();
         self.text.ask(checkout, &mut unmet);
         self.trigger.ask(checkout, &mut unmet);
-        self.closed.ask(checkout, &mut unmet);
         self.credential.ask(checkout, &mut unmet);
         self.groups.ask(checkout, &mut unmet);
         self.merge.ask(checkout, &mut unmet);
@@ -875,38 +851,6 @@ fn listed<T: AsRef<str>>(names: &[T]) -> String {
             .map(AsRef::as_ref)
             .collect::<Vec<_>>()
             .join(", "),
-    }
-}
-
-impl Asked for ClosedLine {
-    const KIND: &'static str = "closed";
-
-    fn why(&self) -> &str {
-        &self.why
-    }
-
-    fn unmet(&self, checkout: &Checkout) -> Result<Vec<String>, String> {
-        let folder = match &self.folder {
-            Some(folder) => PathBuf::from(checkout.filled(folder, "")?),
-            None => checkout.root.clone(),
-        };
-        let mut unmet = Vec::new();
-        for line in &self.lines.0 {
-            let refused = checkout.closed.refused(line, &folder, Path::new(HOME));
-            let said = match (&self.gives, &refused) {
-                (Gate::Runs, None) => continue,
-                (Gate::RefusedBy(words), Some(Refused::Names(named)))
-                    if words.iter().any(|word| named.rule.contains(word)) =>
-                {
-                    continue;
-                }
-                (_, None) => "it runs".to_owned(),
-                (_, Some(Refused::Names(named))) => format!("{} refuses it", named.rule),
-                (_, Some(_)) => "it is refused, and by no rule".to_owned(),
-            };
-            unmet.push(format!("{line:?}: {said}"));
-        }
-        Ok(unmet)
     }
 }
 

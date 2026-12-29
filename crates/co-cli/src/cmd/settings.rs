@@ -145,7 +145,7 @@ use crate::{
             StateCopies,
         },
         hook::{
-            closed::SETTINGS,
+            settings::SETTINGS,
             shelltoml::ShellToml,
             triggers::Table,
             unlisted::AsksToml,

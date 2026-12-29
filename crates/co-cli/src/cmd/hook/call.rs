@@ -5,7 +5,6 @@ use std::{
     collections::BTreeSet,
     ffi::OsStr,
     fs,
-    iter,
     mem,
     path::{
         Path,
@@ -14,7 +13,6 @@ use std::{
     sync::LazyLock,
 };
 
-use co_command::shim::GhCall;
 use co_core::{
     RunRef,
     pattern,
@@ -24,16 +22,6 @@ use regex::Regex;
 use serde::{
     Deserialize,
     Serialize,
-};
-
-use co_usage::shell::{
-    Ran,
-    Then,
-};
-
-use super::{
-    closed::Deeds as _,
-    heard::Inner,
 };
 
 /// The tool call in Claude Code's PostToolUse input: the tool, what it was given and what it answered, the fields
@@ -92,10 +80,36 @@ pub struct ToolInput {
 }
 
 impl ToolInput {
-    /// The words of Bash's command line, split at blanks, quotes and shell operators.
+    /// The words of `line`, split at blanks, quotes and shell operators.
+    pub(crate) fn split(line: &str) -> impl Iterator<Item = &str> {
+        line.split(|c: char| c.is_whitespace() || ";|&()<>'\"`".contains(c))
+    }
+
+    /// The words of Bash's command line.
     fn words(&self) -> impl Iterator<Item = &str> {
-        self.command.as_deref().into_iter().flat_map(|line| {
-            line.split(|c: char| c.is_whitespace() || ";|&()<>'\"`".contains(c))
+        self.command.iter().flat_map(|line| ToolInput::split(line))
+    }
+
+    /// Bash's command line before the first text that it hands a command with `<<`.
+    fn before_text(&self) -> Option<&str> {
+        self.command.as_deref()?.split("<<").next()
+    }
+
+    /// The words of the command line before the first text that it hands a command with `<<`.
+    pub(crate) fn typed(&self) -> impl Iterator<Item = &str> {
+        self.before_text().into_iter().flat_map(ToolInput::split)
+    }
+
+    /// Those of [`ToolInput::typed`] that a command is given: all but the program that starts each one.
+    pub(crate) fn arguments(&self) -> impl Iterator<Item = &str> {
+        let commands = self
+            .before_text()
+            .into_iter()
+            .flat_map(|line| line.split([';', '|', '&', '(', '`', '\n']));
+        commands.flat_map(|command| {
+            ToolInput::split(command)
+                .filter(|word| !word.is_empty())
+                .skip(1)
         })
     }
 }
@@ -124,8 +138,8 @@ pub struct ToolResponse {
 /// A pull request as a link or a ref's path names it.
 static REQUEST: LazyLock<Regex> = pattern!(r"\b(?:pull|pr)/(\d+)\b");
 
-/// The options of `gh pr` whose value is a number and names no pull request.
-const COUNTS: [&str; 4] = ["-L", "--limit", "-i", "--interval"];
+/// The options of `gh pr` and `co pr` with a value behind them that is no pull request's number.
+const VALUED: [&str; 6] = ["-R", "--repo", "-L", "--limit", "-i", "--interval"];
 
 /// The tools that write a file whole or in part.
 const WRITES: [&str; 3] = ["Write", "Edit", "MultiEdit"];
@@ -135,83 +149,68 @@ const CREATED: &str = "File created successfully at";
 
 impl ToolCall {
     /// The numbers of the pull requests Bash's command line names: each in a link, a `pull/<n>` or `pr/<n>` path, and
-    /// each number that `gh pr`, `co pr` or `co verdict` takes, itself or from a loop around it. A message that names one is
-    /// no work on it, and neither is a heredoc's text.
+    /// each number that stands behind `gh pr`, `co pr` or `co verdict` itself, not one in a variable. A message that names one
+    /// is no work on it, and neither is a heredoc's text.
     pub fn requests(&self) -> BTreeSet<u64> {
-        let Some(line) = self.tool_input.command.as_deref() else {
+        let words: Vec<&str> = self.tool_input.typed().collect();
+        if words
+            .windows(2)
+            .any(|two| two[0].rsplit('/').next() == Some("co") && two[1] == "msg")
+        {
             return BTreeSet::new();
-        };
-        let line = Ran::with_variables(line, "");
-        let line = Ran::with_loops(&line).unwrap_or(line);
-        let commands: Vec<Ran> = Ran::all(&line)
-            .into_iter()
-            .filter(|ran| !(ran.program == "co" && ran.verb() == Some("msg")))
+        }
+        let mut requests: BTreeSet<u64> = words
+            .iter()
+            .flat_map(|word| REQUEST.captures_iter(word))
+            .filter_map(|found| found[1].parse().ok())
             .collect();
-        let words = || {
-            commands
-                .iter()
-                .flat_map(|ran| iter::once(&ran.program).chain(&ran.args))
-        };
-        let named = |word: &String| {
-            let numbers = REQUEST
-                .captures_iter(word)
-                .filter_map(|found| found[1].parse().ok());
-            numbers.collect::<Vec<u64>>()
-        };
-        let mut requests: BTreeSet<u64> = words().flat_map(named).collect();
-        requests.extend(commands.iter().flat_map(ToolCall::taken_by));
+        requests.extend(
+            self.tool_input
+                .before_text()
+                .map_or_else(Vec::new, ToolCall::taken),
+        );
         requests
     }
 
-    /// The numbers of pull requests that `ran` takes: those behind the `pr` of `gh` or `co`, or the `verdict` of `co`, that
-    /// are no value of an option which takes a count.
-    fn taken_by(ran: &Ran) -> Vec<u64> {
-        let on_requests: &[&str] = match ran.program.as_str() {
-            "gh" => &["pr"],
-            "co" => &["pr", "verdict"],
-            _ => return Vec::new(),
-        };
-        let mut args = ran.args.iter().map(String::as_str);
-        let mut before = None;
-        let mut command = args.by_ref().filter(|arg| {
-            // `-R` may stand before the command, with the repository behind it.
-            let value = matches!(before.replace(*arg), Some("-R" | "--repo"));
-            !value && !arg.starts_with('-')
-        });
-        if !command
-            .next()
-            .is_some_and(|word| on_requests.contains(&word))
-        {
-            return Vec::new();
+    /// The numbers that `gh pr`, `co pr` and `co verdict` take in `line`.
+    fn taken(line: &str) -> Vec<u64> {
+        let mut taken = Vec::new();
+        for command in line.split([';', '|', '&', '(', '`', '\n']) {
+            let mut words = ToolInput::split(command).filter(|word| !word.is_empty());
+            let Some(program) = words.find_map(|word| {
+                let name = word.rsplit('/').next();
+                name.filter(|name| matches!(*name, "gh" | "co"))
+            }) else {
+                continue;
+            };
+            let mut valued = false;
+            let mut args = words.filter(|arg| {
+                !mem::replace(&mut valued, VALUED.contains(arg)) && !arg.starts_with('-')
+            });
+            let on_requests = match args.next() {
+                Some("pr") => true,
+                Some("verdict") => program == "co",
+                _ => false,
+            };
+            if on_requests {
+                taken.extend(args.filter_map(|arg| arg.parse::<u64>().ok()));
+            }
         }
-        let mut counts = false;
-        let taken = args.filter(|arg| !mem::replace(&mut counts, COUNTS.contains(arg)));
-        // A loop's words stand as a list in braces.
         taken
-            .flat_map(|arg| arg.trim_matches(['{', '}']).split(','))
-            .filter_map(|number| number.parse().ok())
-            .collect()
     }
 
-    /// The workflow runs that a call which ran `gh workflow run` started, by the links it printed. Each link counts, also one
-    /// that another command of the call printed: the output does not tell whose it is.
-    pub fn started(&self) -> BTreeSet<RunRef> {
-        let is_start = |ran: &Ran| {
-            ran.program == "gh"
-                && GhCall::of(&ran.args).is_ok_and(GhCall::starts_workflow)
-        };
-        let starts = |line: &str| {
-            Inner::all(line).iter().any(|Inner { ran, .. }| {
-                is_start(ran) || ran.started_by().as_ref().is_some_and(is_start)
-            })
-        };
-        let line = self.tool_input.command.as_deref();
+    /// Whether the command line speaks of a workflow.
+    pub fn names_workflow(&self) -> bool {
+        self.tool_input.words().any(|word| word == "workflow")
+    }
+
+    /// The workflow runs whose links the call printed.
+    pub fn runs(&self) -> BTreeSet<RunRef> {
         let printed = self
             .tool_response
             .as_ref()
             .and_then(|answer| answer.stdout.as_deref());
         printed
-            .filter(|_| line.is_some_and(starts))
             .into_iter()
             .flat_map(str::split_whitespace)
             .filter_map(|word| word.parse().ok())
@@ -300,8 +299,8 @@ impl ToolCall {
             || self.diffs_rust()
     }
 
-    /// Whether the call showed the conversation the skill `file`: a Read of it, a `cat` whose output stays in the
-    /// result, or the Skill tool loading its folder. Paths compare by their last two parts, the folder and the file,
+    /// Whether the call showed the conversation the skill `file`: a Read of it, a `cat` whose
+    /// output goes nowhere else, or the Skill tool loading its folder. Paths compare by their last two parts, the folder and the file,
     /// as `~`, `$HOME` and an absolute path all name it.
     pub fn reads_skill(&self, file: &Path) -> bool {
         let tail = |path: &Path| {
@@ -326,13 +325,17 @@ impl ToolCall {
                     .is_some_and(|skill| Some(skill) == folder)
             }
             _ if self.went_to_a_file() => false,
-            _ => given.command.as_deref().map(Ran::all).is_some_and(|ran| {
-                let shown = |ran: &Ran| {
-                    ran.program == "cat" && ran.into.is_empty() && ran.then != Then::Pipe
-                };
-                ran.iter()
-                    .any(|ran| shown(ran) && ran.args.iter().any(|arg| named(arg)))
-            }),
+            _ => {
+                // What goes to standard error, or runs only where the command before it failed, sends no output of `cat` away.
+                let line = given.command.as_deref().unwrap_or_default();
+                let line = line.replace("2>&1", " ").replace("2>", " ");
+                let line = line.replace("||", ";").replace("&&", ";");
+                line.split([';', '\n']).any(|part| {
+                    !part.contains(['|', '>'])
+                        && ToolInput::split(part).any(|word| word == "cat")
+                        && ToolInput::split(part).any(named)
+                })
+            }
         }
     }
 

@@ -2,10 +2,7 @@
 //! `co hook failed`'s line beside a cut output. The settings `co hook settings` prints.
 
 use std::{
-    collections::{
-        BTreeMap,
-        BTreeSet,
-    },
+    collections::BTreeMap,
     error::Error,
     fs,
     io::Write as _,
@@ -258,7 +255,7 @@ fn a_command_names_the_requests_it_works_on() {
             "co verdict T-0001 https://github.com/acme/site/pull/7 approve --sha abc",
             &[7],
         ),
-        ("for n in 7 8; do gh pr checks $n; done", &[7, 8]),
+        ("for n in 7 8; do gh pr checks $n; done", &[]),
         (
             "co msg send dev-1 --body-file - <<'E'\nRead https://github.com/acme/site/pull/202\nE",
             &[],
@@ -273,12 +270,12 @@ fn a_command_names_the_requests_it_works_on() {
         ("gh pr view 12 | tail -n 40", &[12]),
         ("gh pr list --limit 40 -R acme/site", &[]),
         ("gh -R acme/site pr checks 12 --watch -i 30", &[12]),
-        ("for n in 7 8; do gh pr checks $n | head -40; done", &[7, 8]),
+        ("timeout 60 gh pr checks 12", &[12]),
         (
             "for run in 9001 9002; do gh run view $run; done; gh pr diff 12",
             &[12],
         ),
-        ("n=12; gh pr view $n; co run out 40122; echo pr 5", &[12]),
+        ("gh pr view 12; co run out 40122; echo pr 5", &[12]),
     ];
     for (command, requests) in cases {
         assert_eq!(
@@ -287,41 +284,6 @@ fn a_command_names_the_requests_it_works_on() {
             "{command}"
         );
     }
-}
-
-/// Breaks: take a link that any command prints for a run it started; go by the words where they are text; or pass over a
-/// start inside quotes, in a shell of its own or with the repository first.
-#[test]
-fn a_command_that_starts_a_workflow_names_its_run_by_the_link_it_printed() {
-    let link = "https://github.com/acme/site/actions/runs/7";
-    let started = BTreeSet::from([link.parse().expect("a run's link")]);
-    let start = "gh workflow run deploy.yml -R acme/site -f stage=test";
-    assert_eq!(shell(start, &format!("{link}\n")).started(), started);
-    let after = format!("cd site && {start}; echo done");
-    assert_eq!(
-        shell(&after, &format!("Started: {link}\ndone\n")).started(),
-        started
-    );
-    for command in [
-        format!("url=\"$({start})\"; echo \"$url\""),
-        format!("bash -c '{start}'"),
-        format!("{start} > /dev/null; gh run list -R acme/site"),
-        format!("bash <<'E'\n{start}\nE"),
-        format!("GH_DEBUG=1 timeout 60 {start}"),
-        "gh workflow -R acme/site run deploy.yml".to_owned(),
-    ] {
-        assert_eq!(shell(&command, link).started(), started, "{command}");
-    }
-    for command in [
-        "gh run list -R acme/site",
-        "gh workflow view deploy.yml",
-        "echo 'gh workflow run deploy.yml'; gh run list -R acme/site",
-        "rg 'gh workflow run' docs",
-        "cat > note.md <<'E'\ngh workflow run deploy.yml\nE\ncat note.md",
-    ] {
-        assert_eq!(shell(command, link).started(), BTreeSet::new(), "{command}");
-    }
-    assert_eq!(shell(start, "").started(), BTreeSet::new());
 }
 
 /// Each way a call touches Rust counts, and none of the others does. Break: leave Bash's output unread, and
