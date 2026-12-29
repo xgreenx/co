@@ -4,6 +4,7 @@ use std::{
     borrow::Cow,
     fmt,
     iter,
+    str,
 };
 
 use base64::{
@@ -13,6 +14,7 @@ use base64::{
 };
 use co_core::{
     Approvals,
+    AsSeen as _,
     attached::{
         FileKind,
         FileName,
@@ -90,6 +92,19 @@ impl From<FileBytes> for String {
 }
 
 impl FileBytes {
+    /// They as a text without what a reader does not see, where that alone keeps them from being one: a build's log is
+    /// full of the codes that colour it.
+    fn readable(self) -> FileBytes {
+        let shown = match FileKind::of(&self.0) {
+            FileKind::Other => str::from_utf8(&self.0).map(str::shown),
+            _ => return self,
+        };
+        match shown {
+            Ok(text) if !text.trim().is_empty() => FileBytes(text.into_bytes()),
+            _ => self,
+        }
+    }
+
     /// The text they are, with `room` bytes of it at most: its beginning and, for the most part, its end, where a log
     /// says what went wrong.
     fn within(&self, room: usize) -> Cow<'_, str> {
@@ -163,9 +178,10 @@ pub enum FileContent {
 }
 
 impl FileContent {
-    /// The file of `bytes`, where a session may read it. A text with a credential, by the patterns of `approvals`, stays
+    /// The file of `bytes`, where a session may read it, a log without its colours. A text with a credential, by the patterns of `approvals`, stays
     /// out as a whole.
     pub fn of(bytes: FileBytes, approvals: &Approvals) -> FileContent {
+        let bytes = bytes.readable();
         let kind = FileKind::of(&bytes.0);
         let why = match kind {
             FileKind::Other => Some(LeftOut::Kind),
