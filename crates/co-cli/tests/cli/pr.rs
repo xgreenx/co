@@ -31,9 +31,12 @@ use std::{
 };
 
 use clap::Parser;
-use co_cli::cmd::company::{
-    MergeArgs,
-    Reached,
+use co_cli::cmd::{
+    company::{
+        MergeArgs,
+        Reached,
+    },
+    run::start::QUEUED,
 };
 use co_command::ghapp::handed::{
     Handed,
@@ -1960,7 +1963,7 @@ fn a_merge_names_its_lines_or_one_pr_at_its_head() {
 /// A request as GitHub lists it among the open ones of its repository.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Listed<'a> {
+pub(crate) struct Listed<'a> {
     number: u64,
     title: &'a str,
     body: &'a str,
@@ -2016,7 +2019,7 @@ struct Changed<'a> {
 
 impl<'a> Listed<'a> {
     /// The request `number` from `branch`, which changes `path`.
-    fn of(number: u64, branch: &'a str, path: &'a str) -> Listed<'a> {
+    pub(crate) fn of(number: u64, branch: &'a str, path: &'a str) -> Listed<'a> {
         Listed {
             number,
             title: "Keep the order",
@@ -2047,6 +2050,56 @@ impl<'a> Listed<'a> {
                 }],
             },
         }
+    }
+
+    /// Puts a `gh` into `tools` that notes its calls in `calls`, lists the open requests `listed`, tells [`URL`] with the
+    /// commit and the state given, and keeps the text of each it edits.
+    pub(crate) fn told_by_gh(
+        tools: &Path,
+        calls: &Path,
+        listed: &[Listed<'_>],
+        (head, state): (&str, &str),
+    ) {
+        let open = tools.join("open.json");
+        let nodes = serde_json::to_string(listed).expect("the requests");
+        let answer = format!(
+            r#"{{"data":{{"repository":{{"pullRequests":{{"nodes":{nodes}}}}}}}}}"#
+        );
+        fs::write(&open, answer).expect("the open requests");
+        let viewed = Viewed {
+            url: URL,
+            head_ref_oid: head,
+            base_ref_name: "main",
+            base_ref_oid: head,
+            author: Author {
+                login: APP_LOGIN,
+                is_bot: true,
+            },
+            changed_files: 1,
+            state,
+            head_ref_name: Joining::THEIRS,
+            is_cross_repository: false,
+            is_draft: false,
+            maintainer_can_modify: false,
+        };
+        let script = [
+            "#!/bin/sh".to_owned(),
+            format!("printf '%s\\n' \"$*\" | head -1 >> '{}'", calls.display()),
+            "case \"$*\" in".to_owned(),
+            format!(
+                "\"pr view \"*) echo '{}' ;;",
+                serde_json::to_string(&viewed).expect("a PR")
+            ),
+            format!("*headRefName*) cat '{}' ;;", open.display()),
+            format!("\"pr edit \"*) cat > '{}' ;;", tools.join("body").display()),
+            "\"pr close \"*|\"pr create \"*) ;;".to_owned(),
+            "*) echo \"no stand-in for gh $*\" >&2; exit 1 ;;".to_owned(),
+            "esac\n".to_owned(),
+        ];
+        tools
+            .join("gh")
+            .script(&script.join("\n"))
+            .expect("the stand-in gh");
     }
 }
 
@@ -2086,54 +2139,12 @@ impl Joining {
         folder.run(&["checkout", "--quiet", "-b", BRANCH, "main"]);
         checkout.commit(own_file, "own\n");
         folder.run(&["push", "--quiet", "origin", "main", Self::THEIRS]);
-        let open = case.tools.path().join("open.json");
-        let nodes = serde_json::to_string(listed).expect("the requests");
-        let answer = format!(
-            r#"{{"data":{{"repository":{{"pullRequests":{{"nodes":{nodes}}}}}}}}}"#
+        Listed::told_by_gh(
+            case.tools.path(),
+            &case.calls(),
+            listed,
+            (&folder.head(), state),
         );
-        fs::write(&open, answer).expect("the open requests");
-        let head = folder.head();
-        let viewed = Viewed {
-            url: URL,
-            head_ref_oid: &head,
-            base_ref_name: "main",
-            base_ref_oid: &head,
-            author: Author {
-                login: APP_LOGIN,
-                is_bot: true,
-            },
-            changed_files: 1,
-            state,
-            head_ref_name: Self::THEIRS,
-            is_cross_repository: false,
-            is_draft: false,
-            maintainer_can_modify: false,
-        };
-        let script = [
-            "#!/bin/sh".to_owned(),
-            format!(
-                "printf '%s\\n' \"$*\" | head -1 >> '{}'",
-                case.calls().display()
-            ),
-            "case \"$*\" in".to_owned(),
-            format!(
-                "\"pr view \"*) echo '{}' ;;",
-                serde_json::to_string(&viewed).expect("a PR")
-            ),
-            format!("*headRefName*) cat '{}' ;;", open.display()),
-            format!(
-                "\"pr edit \"*) cat > '{}' ;;",
-                case.tools.path().join("body").display()
-            ),
-            "\"pr close \"*|\"pr create \"*) ;;".to_owned(),
-            "*) echo \"no stand-in for gh $*\" >&2; exit 1 ;;".to_owned(),
-            "esac\n".to_owned(),
-        ];
-        case.tools
-            .path()
-            .join("gh")
-            .script(&script.join("\n"))
-            .expect("the stand-in gh");
         Joining {
             case,
             origin,
@@ -2883,6 +2894,53 @@ fn a_join_waits_for_the_checks_of_its_push_and_ends_in_the_same_call() {
     let body = body.expect("the text");
     assert!(body.starts_with("A newer text\n"), "{body}");
     assert_eq!(joining.theirs().lines().count(), 3, "{}", joining.theirs());
+}
+
+/// Break: remove the branch of a join whose push still waits for its checks, which read the commit from there.
+#[test]
+fn a_join_whose_push_waits_keeps_its_branch() {
+    let listed = [
+        Listed::of(9, Joining::THEIRS, "b.txt"),
+        Listed::of(31, BRANCH, "c.txt"),
+    ];
+    let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+    let path = std::env::var("PATH").expect("a PATH");
+    let git = format!(
+        "#!/bin/sh\n[ \"$1\" = push ] && exit {QUEUED}\nPATH='{path}' exec git \"$@\"\n"
+    );
+    let stands_in = joining.case.tools.path().join("git");
+    stands_in.script(&git).expect("the stand-in git");
+    let ran = joining.joins();
+    assert_eq!(ran.code, Some(QUEUED.into()), "{}", ran.err);
+    let held = format!("refs/heads/co-join/{}", pull(URL).number);
+    let head = joining.checkout.path().run(&["rev-parse", &held]);
+    assert!(ran.out.contains(head.trim()), "{}", ran.out);
+}
+
+/// Breaks: leave the branch of a join whose push is over; or remove that of another join whose push goes on.
+#[test]
+fn a_join_that_goes_on_removes_the_branch_of_what_was_pushed() {
+    let listed = [
+        Listed::of(9, Joining::THEIRS, "b.txt"),
+        Listed::of(31, BRANCH, "c.txt"),
+    ];
+    let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+    let folder = joining.checkout.path();
+    let held = format!("refs/heads/co-join/{}", pull(URL).number);
+    let goes_on_with = |commit: &str| {
+        folder.run(&["update-ref", &held, commit]);
+        let ran = joining.joins();
+        assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+        folder.run(&["for-each-ref", "--format=%(refname)", &held])
+    };
+    goes_on_with("main");
+    let pushed = joining.origin.path().run(&["rev-parse", Joining::THEIRS]);
+    assert_eq!(goes_on_with(pushed.trim()).trim(), "");
+    folder.run(&["checkout", "--quiet", "-b", "other"]);
+    joining.checkout.commit("d.txt", "other\n");
+    let other = folder.head();
+    folder.run(&["checkout", "--quiet", BRANCH]);
+    assert_eq!(goes_on_with(&other).trim(), held);
 }
 
 /// Break: end a join with an error of git while the checks of its push go on, or wait for a message about one without checks.
