@@ -276,7 +276,7 @@ impl Company<'_, Store> {
             return Err(no(why));
         }
         if let Some(checks) = state.owed_checks() {
-            return Err(no(checks));
+            return Err(no(checks.to_string()));
         }
         // GitHub lets nobody approve their own request, and an outside author's stays with a person.
         if !state.standing.ci.opener.is_app() {

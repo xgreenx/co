@@ -28,14 +28,13 @@ use co_core::{
     Build,
     Clock as _,
     Sha,
+    StartsAlone as _,
     System,
     SystemClock,
 };
 use co_fixtures::{
     Program as _,
-    TELLS_LEVEL,
     github::Repo as _,
-    level_behind,
 };
 use co_run::{
     Copies,
@@ -48,10 +47,7 @@ use co_run::{
     State,
     What,
 };
-use co_sys::{
-    Behind,
-    FileLock,
-};
+use co_sys::FileLock;
 use flate2::{
     Compression,
     write::GzEncoder,
@@ -235,11 +231,31 @@ fn the_copy_of_a_commit_s_run_goes_once_its_run_is_gone() -> Outcome {
     Ok(())
 }
 
-/// Break: start a run beside the builds that somebody waits for, over a copy or in its clone.
+/// The words of a shell that print how a program of it stands among those of this machine: its niceness, and on macOS its
+/// base priority, 31 without a class and 20 in the class `utility`. `ps` tells the current priority alone, which the kernel
+/// lowers for a while where many programs want the processor. So the system's Perl asks the kernel, by `proc_info` (336) of
+/// a pid (2): for the handles of its threads (6), then for what the first one is (5), where `pth_priority` stands
+/// behind two times and six numbers.
+const TELLS_LEVEL: &str = if cfg!(target_os = "macos") {
+    r#"/usr/bin/perl -e 'my ($threads, $thread) = ("\0" x 8, "\0" x 112);
+        syscall(336, 2, $$ + 0, 6, 0, $threads, 8) == 8 or die "no threads: $!";
+        syscall(336, 2, $$ + 0, 5, unpack("Q", $threads), $thread, 112) == 112 or die "no thread: $!";
+        print((unpack("QQi7", $thread))[8], " ", getpriority(0, 0), "\n")'"#
+} else {
+    "nice"
+};
+
+/// Break: start a run in the class `utility` or with a niceness: over a copy, in its clone, or beside the first of its lane.
 #[test]
-fn a_run_goes_behind_the_build_that_somebody_waits_for() -> Outcome {
+fn a_run_has_the_priority_of_what_starts_it() -> Outcome {
     let (queue, lanes) = Machine::copying()?;
     queue.clone().commit_all("a change");
+    let plain = Process::new("sh")
+        .args(["-c", TELLS_LEVEL])
+        .output_alone()?;
+    // Two empty answers would be alike.
+    assert!(plain.status.success(), "no priority is told: {plain:?}");
+    let plain = String::from_utf8(plain.stdout)?;
     let said = queue.path("said");
     let script = format!("{TELLS_LEVEL} > '{}'", said.display());
     let what = What {
@@ -250,21 +266,9 @@ fn a_run_goes_behind_the_build_that_somebody_waits_for() -> Outcome {
         .copies(&"acme/tool".parse()?, Lane::Main, &queue.runs)
         .ok_or("no copies")?;
     queue.passes(what, copies)?;
-    let level = level_behind(Behind::Awaited.words());
-    assert_eq!(fs::read_to_string(&said)?.trim(), level);
+    assert_eq!(fs::read_to_string(&said)?, plain, "over a copy");
     fs::remove_file(&said)?;
-    let in_the_clone = queue.add(queue.what(&["sh", "-c", &script]));
-    assert_eq!(queue.ended(in_the_clone), State::Ended(End::Passed));
-    assert_eq!(fs::read_to_string(&said)?.trim(), level, "in the clone");
-    Ok(())
-}
 
-/// Break: let a run beside the first of its lane take as much of the processor as that one.
-#[test]
-fn a_run_beside_the_first_of_its_lane_goes_behind_it() -> Outcome {
-    let queue = Machine::new();
-    let said = queue.path("said");
-    let script = format!("{TELLS_LEVEL} > '{}'", said.display());
     let first = queue.add_of_two(queue.apart("first"));
     queue.started("first");
     let beside = queue.add_of_two(What {
@@ -276,8 +280,11 @@ fn a_run_beside_the_first_of_its_lane_goes_behind_it() -> Outcome {
     queue.go("first");
     assert_eq!(queue.ended(first), State::Ended(End::Passed));
     assert_eq!(ended_beside, State::Ended(End::Passed));
-    let behind = [Behind::Awaited.words(), &["nice", "-n", "10"]].concat();
-    assert_eq!(fs::read_to_string(&said)?.trim(), level_behind(&behind));
+    assert_eq!(
+        fs::read_to_string(&said)?,
+        plain,
+        "in its clone, beside another"
+    );
     Ok(())
 }
 

@@ -47,6 +47,7 @@ pub struct LacksTold {
 /// One thing that its reader knows of.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 struct Known {
+    /// Its fault, without what changes while that stands.
     why: String,
     /// The commit, where a new one that has the same fault is news.
     at: Option<String>,
@@ -104,7 +105,7 @@ impl Awaits {
         let of_the_commit =
             matches!(lack.mover, Mover::Author(Does::Mend | Does::HandIn));
         Known {
-            why: lack.why.clone(),
+            why: lack.fault.clone(),
             at: self
                 .head
                 .as_ref()

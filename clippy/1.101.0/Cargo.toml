@@ -10,6 +10,12 @@ rust-version = "1.101"
 license = "FSL-1.1-ALv2"
 publish = false
 
+# The next build compiles again only what a change of ours reaches.
+[profile.release]
+codegen-units = 256
+incremental = true
+lto = "off"
+
 [package.metadata.rust-analyzer]
 rustc_private = true
 

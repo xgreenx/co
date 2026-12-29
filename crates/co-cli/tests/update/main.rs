@@ -192,7 +192,6 @@ use co_core::{
 use co_fixtures::{
     Prepared,
     Program,
-    TELLS_LEVEL,
     daemon::Played,
     github::{
         FakeGitHub,
@@ -200,7 +199,6 @@ use co_fixtures::{
         ci_at,
         opened,
     },
-    level_behind,
     renamed::Renamed,
     settings::settings,
     staff::hired,
@@ -259,7 +257,6 @@ use co_store::{
     origin::NAMED,
     store::Store,
 };
-use co_sys::Behind;
 use co_watch::{
     duty::Records,
     fencetests,
@@ -306,7 +303,6 @@ mod sandbox;
 const CARGO: &str = r#"#!/bin/sh
 echo build >> "$BUILDS"
 echo "$PWD $*" > "$SETTINGS.argv"
-sh -c "$TELLS_LEVEL" > "$SETTINGS.level"
 [ -z "$SLOW" ] || sleep "$SLOW"
 out="${CARGO_TARGET_DIR:-target}/${CARGO_BUILD_TARGET:+$CARGO_BUILD_TARGET/}release"
 [ "$1" != install ] || out=$CARGO_INSTALL_ROOT/bin
@@ -592,7 +588,6 @@ impl Checkout {
             ("LAUNCHES", launches.clone().into_os_string()),
             ("SETTINGS", folder.path().join("settings").into_os_string()),
             ("LAID", folder.path().join("laid").into_os_string()),
-            ("TELLS_LEVEL", TELLS_LEVEL.into()),
         ] {
             env.0.insert(OsString::from(name), value);
         }
@@ -848,13 +843,6 @@ impl Checkout {
     /// Where the last build ran, and its arguments.
     fn built_with(&self) -> String {
         fs::read_to_string(self._folder.path().join("settings.argv")).expect("a build")
-    }
-
-    /// How the last build stood among the programs of this machine.
-    fn level(&self) -> String {
-        let level = self._folder.path().join("settings.level");
-        let level = fs::read_to_string(level).expect("a build");
-        level.trim().to_owned()
     }
 
     /// The settings the last build was given.
@@ -1337,14 +1325,6 @@ fn an_update_builds_past_the_stand_in_of_cargo() {
 
     assert_eq!(ran.result, Ok(()), "{}", ran.err);
     assert_eq!(checkout.builds(), 1);
-}
-
-/// Break: build beside what somebody waits for.
-#[test]
-fn an_update_builds_behind_what_somebody_waits_for() {
-    let checkout = Checkout::open();
-    assert_eq!(checkout.update(&[]).result, Ok(()));
-    assert_eq!(checkout.level(), level_behind(Behind::Awaited.words()));
 }
 
 /// The program that serves lays git's hooks at each update, one that builds nothing too, so a hook that went missing
@@ -3438,15 +3418,12 @@ fn a_slip_in_a_switch_is_told() {
     let sample = Sample::copied();
     let build = Build::at(sample.0.path());
     let unsaid = |setting: Setting| setting.unsaid(&build).expect("the file reads");
-    let slips = [
-        (
-            Setting::Routing,
-            "asks_split = false",
-            "ask_split = true",
-            "asks_split",
-        ),
-        (Setting::Shell, "closed = false", "close = true", "closed"),
-    ];
+    let slips = [(
+        Setting::Routing,
+        "asks_split = false",
+        "ask_split = true",
+        "asks_split",
+    )];
     for (setting, line, slip, switch) in slips {
         let mut left_out = unsaid(setting);
         assert!(!left_out.iter().any(|key| key == switch), "{setting}");
@@ -3481,7 +3458,7 @@ fn a_slip_in_a_switch_is_told() {
         unsaid(Setting::Page),
         ["site.sign_in.providers", "speech", "stumbles"]
     );
-    let shell = "closed = false\nrefuse_crashed = false\n[lock]\non = false\nwho = { only = [\"one\"] }\nplaces = []\n";
+    let shell = "[lock]\non = false\nwho = { only = [\"one\"] }\nplaces = []\n";
     fs::write(sample.0.path().join(Setting::Shell.file()), shell).expect("the file");
     assert_eq!(unsaid(Setting::Shell), Vec::<String>::new());
 

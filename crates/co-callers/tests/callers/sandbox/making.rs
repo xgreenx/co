@@ -123,7 +123,7 @@ fn main() {
 }
 "#;
 
-const FETCH: &str = "set -eu\ncd \"$(dirname \"$0\")/$1\"\nrm -rf source\ngit init --quiet source\necho brought > source/brought\n";
+const FETCH: &str = "set -eu\ncd \"$(dirname \"$0\")/$1\"\n[ ! -e source/brought ] || exit 0\nrm -rf source\ngit init --quiet source\necho brought > source/brought\n";
 
 /// A repository of the form of co's own, and the folder of one of its versions.
 struct Version {
@@ -242,8 +242,8 @@ fn a_version_is_built_and_its_build_script_reaches_nothing_beside_it() -> Outcom
 }
 
 /// Two versions in the folders of one build, and the first one again. Breaks: begin with nothing that was compiled; give the
-/// program of the version before; or keep what a build left beside its output, a setting of cargo among it, or what another
-/// compiler built.
+/// program of the version before; bring clippy's source again, which cargo then compiles again; or keep what
+/// a build left beside its output, a setting of cargo among it, or what another compiler built.
 #[test]
 fn the_next_version_takes_what_the_one_before_compiled() -> Outcome {
     let mut version =
@@ -259,6 +259,11 @@ fn the_next_version_takes_what_the_one_before_compiled() -> Outcome {
     for file in left {
         program.put(file, "no setting")?;
     }
+    let sources = version.kept.path().join("clippy/code/clippy");
+    let brought = sources
+        .join(Compiler::SERVES.version())
+        .join("source/brought");
+    fs::write(&brought, "by the first")?;
     let (at, older) = (version.clone.path(), version.commit.clone());
     at.put(
         "crates/co-cli/src/main.rs",
@@ -269,6 +274,7 @@ fn the_next_version_takes_what_the_one_before_compiled() -> Outcome {
     assert_ne!(first, second);
     let stays = left.map(|file| program.join(file).exists());
     assert_eq!(stays, [true, false, false, false], "{left:?}");
+    assert_eq!(fs::read_to_string(&brought)?, "by the first");
     version.commit = older;
     program.put("compiler", "1.0.0")?;
     // It names its commit, or it is not taken.

@@ -120,15 +120,23 @@ impl<G: GitHub> Teller<G> {
         };
         self.complete.complete(pr);
         // A request that a person outside the company opened is theirs to merge: what is left of ours is the App's
-        // approve, which its merger gives. A bot's, such as Dependabot's, is ours to merge.
-        if !ci.opener.opened_outside(ci.opener.is_bot()) {
+        // approve, which its merger gives. A bot's, such as Dependabot's, is ours to merge: whoever linked it sends the line.
+        // The author of one of ours hears that by the judgement of the open requests.
+        let left = if ci.opener.opened_outside(ci.opener.is_bot()) {
+            format!(
+                "Every review is in. Left: the App's approve, which {to} gives with `gh pr review {pr} --approve`; {}, its \
+                 author, merges it.",
+                ci.opener
+            )
+        } else if ci.ours() {
             return Ok(());
-        }
-        let left = format!(
-            "Every review is in. Left: the App's approve, which {to} gives with `gh pr review {pr} --approve`; {}, its \
-             author, merges it.",
-            ci.opener
-        );
+        } else {
+            format!(
+                "Every review is in. Left: `{} msg send {to} --merge {pr} --sha {} --body-file -`.",
+                self.co.display(),
+                ci.head
+            )
+        };
         self.say(
             linked,
             &pr.to_string(),

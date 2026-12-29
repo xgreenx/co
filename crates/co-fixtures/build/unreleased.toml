@@ -47,22 +47,6 @@ by = "team-lead"
 switch = { file = "lints.toml", key = "asked" }
 
 [[feature]]
-name = "closed places"
-does = "refuses a command that names a path which `.claude/settings.json` closes"
-why = "nobody has tried yet which commands of the company's own work it refuses"
-needs = "the closed paths, each with what to do instead"
-by = "manager"
-switch = { file = "shell.toml", key = "closed" }
-
-[[feature]]
-name = "checks that crash"
-does = "refuses a command whose check crashes"
-why = "a fault in a check would stop every command of the company"
-needs = "weeks in which no check crashed"
-by = "manager"
-switch = { file = "shell.toml", key = "refuse_crashed" }
-
-[[feature]]
 name = "room made by itself"
 does = "removes what can be built again once the disk has too little free, without a press"
 why = "nobody has read yet what it would remove on the company's machine"

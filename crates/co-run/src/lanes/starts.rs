@@ -118,8 +118,6 @@ pub struct Start {
     #[serde(default)]
     aliases: BTreeMap<String, String>,
     #[serde(default)]
-    spelled: Vec<Starter>,
-    #[serde(default)]
     valued: Vec<String>,
 }
 
@@ -368,21 +366,6 @@ impl Lanes {
         let shipped = SHIPPED.start.iter();
         self.own_programs()
             .chain(shipped.filter(|(name, _)| !self.start.contains_key(*name)))
-    }
-
-    /// `command`, typed in a shell, as the list of what the queue starts names it, where the queue alone starts it: with the
-    /// words of `start`, the long name of its command, and what a row says of its options. A program without a row is taken
-    /// as it is typed.
-    pub fn queued_as(&self, command: Vec<String>) -> Option<Vec<String>> {
-        let rows: Vec<(&ProgramName, &Start)> = self.programs_started().collect();
-        let read = rows.into_iter().filter_map(|(name, row)| {
-            let mut starters = iter::once(&row.start).chain(&row.spelled);
-            let own = starters.find_map(|starter| command.strip_prefix(&*starter.0))?;
-            Some(self.started(name.borrow())?.asked(own).judged())
-        });
-        let mut read: Vec<Vec<String>> = read.collect();
-        read.push(command.clone());
-        read.into_iter().find(|command| self.queued_only(command))
     }
 
     /// The names of `[guard]` in the settings that no started program goes by, so that they guard nothing.

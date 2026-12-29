@@ -38,6 +38,8 @@ use crate::{
     },
 };
 
+/// The settings in a company's main checkout.
+pub(crate) const SETTINGS: &str = ".claude/settings.json";
 /// Each hook of a session but [`COMPACT`], the one place that names its event.
 const LINES: [Line; 9] = [
     Line::on(Event::SessionStart, "shims", 30),
