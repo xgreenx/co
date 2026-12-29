@@ -1823,6 +1823,31 @@ fn no_commit_of_another_branch_is_built_in_main_s_folder() {
     );
 }
 
+/// Break: compare a request that stands on another one with that one's branch. A text on top of code then has no index, also once
+/// the other is merged and the request goes into main.
+#[test]
+fn a_text_on_a_branch_with_code_is_built_and_stays_read_when_it_goes_into_main() {
+    let desk = Desk::new();
+    let (origin, first) = desk.main_of("o/r");
+    desk.project(&["o/r"]);
+    let below = Desk::head(&origin, 2);
+    origin.run(&["branch", "below", below.as_str()]);
+    origin.run(&["checkout", "--quiet", "below"]);
+    let head = Desk::texts(&origin, "wider");
+    let mut duty = desk.duty(FakeGitHub::new(), &[]);
+    for (minutes, into) in [(0, "below"), (1, "trunk")] {
+        duty.reviewed = Arc::new(Open(vec![UnderReview {
+            base: ReviewBase::Branch(into.to_owned()),
+            ..desk.request(&head)
+        }]));
+        duty.pass(&mut KeepsNothing, Desk::at(minutes))
+            .expect("a pass");
+        assert!(desk.shelf().holds(&head).expect("a look"), "{into}");
+    }
+    let made = |commit: &Sha| ("o/r".to_owned(), commit.to_string());
+    assert_eq!(desk.compiler.asked(), [made(&first), made(&head)]);
+}
+
 /// Break: end the pass at the first repository that does not answer.
 #[test]
 fn a_repository_that_does_not_come_keeps_no_other_back() {

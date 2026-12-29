@@ -216,7 +216,7 @@ impl Common<'_> {
                 state: self.daemon.linter.state.clone(),
                 waiting: AtomicUsize::default(),
                 members: self.daemon.home.members_dir(&self.daemon.id),
-                reviewed: Arc::clone(&self.standings) as Arc<dyn Reviewed>,
+                reviewed: Arc::clone(&self.open_changes) as Arc<dyn Reviewed>,
                 news: Arc::clone(&self.indexes),
             }),
             self.turns.clone(),
