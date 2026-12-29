@@ -141,7 +141,7 @@ fn compared(entries: &[(&str, Option<&str>)]) -> String {
 #[test]
 fn a_head_names_each_user_asked_to_review_it_and_when_last() {
     let pr = format!(
-        r#"{{"headRefOid": "{HEAD}", "additions": 10, "deletions": 2, "changedFiles": 3, "state": "OPEN", "isDraft": false, "isCrossRepository": true, "author": null, "authorAssociation": "MEMBER", "baseRefName": "main", "timelineItems": {{"nodes": [{{"oldBase": "t010-reqwatch"}}]}}, "reviewRequests": {{"nodes": [{{"requestedReviewer": {{"login": "{OWNER_LOGIN}"}}}}, {{"requestedReviewer": {{"login": "cy"}}}}, {{"requestedReviewer": {{}}}}, {{"requestedReviewer": null}}]}}, "requests": {{"nodes": [{{"createdAt": "2026-12-03T10:06:27Z", "requestedReviewer": {{"login": "{OWNER_LOGIN}"}}}}, {{"createdAt": "2026-12-22T04:17:31Z", "requestedReviewer": {{"login": "{OWNER_LOGIN}"}}}}, {{"createdAt": "2026-12-22T05:00:00Z", "requestedReviewer": {{"login": "bo"}}}}, {{"createdAt": "2026-12-22T05:00:01Z", "requestedReviewer": {{}}}}, {{"createdAt": "2026-12-22T05:00:02Z", "requestedReviewer": null}}]}}}}"#
+        r#"{{"headRefOid": "{HEAD}", "additions": 10, "deletions": 2, "changedFiles": 3, "state": "OPEN", "isDraft": false, "headRefName": "feature", "isCrossRepository": true, "author": null, "authorAssociation": "MEMBER", "baseRefName": "main", "timelineItems": {{"nodes": [{{"oldBase": "t010-reqwatch"}}]}}, "reviewRequests": {{"nodes": [{{"requestedReviewer": {{"login": "{OWNER_LOGIN}"}}}}, {{"requestedReviewer": {{"login": "cy"}}}}, {{"requestedReviewer": {{}}}}, {{"requestedReviewer": null}}]}}, "requests": {{"nodes": [{{"createdAt": "2026-12-03T10:06:27Z", "requestedReviewer": {{"login": "{OWNER_LOGIN}"}}}}, {{"createdAt": "2026-12-22T04:17:31Z", "requestedReviewer": {{"login": "{OWNER_LOGIN}"}}}}, {{"createdAt": "2026-12-22T05:00:00Z", "requestedReviewer": {{"login": "bo"}}}}, {{"createdAt": "2026-12-22T05:00:01Z", "requestedReviewer": {{}}}}, {{"createdAt": "2026-12-22T05:00:02Z", "requestedReviewer": null}}]}}}}"#
     );
     let script = ScriptedGh::new(&[Answer::ok(format!(
         r#"{{"data": {{"p0": {{"pullRequest": {pr}}}}}}}"#
@@ -162,6 +162,7 @@ fn a_head_names_each_user_asked_to_review_it_and_when_last() {
         author: Login::ghost(),
         member: true,
         base: "main".into(),
+        branch: "feature".to_owned(),
         deleted_base: Some("t010-reqwatch".into()),
         asked: vec![
             Asked {

@@ -36,6 +36,7 @@ use co_callers::{
     MainBranch,
     NOT_KNOWN,
     NoIndex,
+    SHOWN,
     Shelf,
     Why,
 };
@@ -347,6 +348,7 @@ impl Case {
             name: URL.parse().expect("a pull request"),
             head: head.clone(),
             base: ReviewBase::Branch(TRUNK.to_owned()),
+            below: None,
             ours: true,
             draft: false,
             pushed: None,
@@ -827,6 +829,30 @@ fn a_package_that_nobody_knows_is_looked_at_by_hand() {
     let build = case.root().join("off");
     fs::create_dir_all(&build).expect("a folder");
     let mode = "[lint.ask-in-loop]\nmode = \"off\"\n";
+    fs::write(build.join("lints.toml"), mode).expect("the settings");
+    off.build = Build::at(build);
+    assert_eq!(case.said_by(&off, &head).by_hand(), None);
+}
+
+/// Breaks: ask about it, or say nothing of it; or tell of it where the lint is off.
+#[test]
+fn a_change_of_stored_data_that_a_test_shows_is_looked_at_by_hand() {
+    let case = Case::new();
+    let head = case.push(NEXT.file, "pub fn next(row: &Row) {}\n");
+    let shown = Found {
+        lint: SHOWN,
+        line: 1,
+        says: "`Row` needs `n`: shown by `old`",
+        ..NEXT
+    };
+    case.built(&head, &[shown]);
+    let told = case.said_by(&case.asks(), &head).by_hand();
+    let line = format!("- {}:1: `Row` needs `n`: shown by `old`\n", NEXT.file);
+    assert_eq!(told, Some(line));
+    let mut off = case.asks();
+    let build = case.root().join("off");
+    fs::create_dir_all(&build).expect("a folder");
+    let mode = "[lint.stored-form]\nmode = \"off\"\n";
     fs::write(build.join("lints.toml"), mode).expect("the settings");
     off.build = Build::at(build);
     assert_eq!(case.said_by(&off, &head).by_hand(), None);
@@ -1721,6 +1747,7 @@ fn heads_from_outside_have_their_own_time_of_a_pass_and_take_turns() {
         name: of(number).into(),
         head: head.clone(),
         base: ReviewBase::Branch(TRUNK.to_owned()),
+        below: None,
         ours,
         draft: false,
         pushed: None,

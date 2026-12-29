@@ -372,6 +372,7 @@ impl MergesOne for FakeGitHub {
             },
             at: None,
             by: String::new(),
+            base: "main".to_owned(),
             branch: "oven".to_owned(),
             fork: false,
             head: commit_id(HEAD),

@@ -558,6 +558,8 @@ impl Told {
             head: ci.head.clone(),
             base: ReviewBase::Branch(ci.base.clone()),
             ours: !ci.cross && ci.opener.opened_by_us(),
+            below: (!ci.cross && ci.opener.opened_by_us() && ci.into_default)
+                .then(|| ci.branch.clone()),
             draft: ci.draft,
             pushed: activity
                 .and_then(|kept| kept.told.pushed)

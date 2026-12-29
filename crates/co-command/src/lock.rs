@@ -604,6 +604,36 @@ impl Lock {
         self.kept.iter().any(|kept| kept.holds(path, home))
     }
 
+    /// Whether no locked command can change what stands in `folder`, a folder in the real path `home`: neither the folder nor
+    /// the end of a link in it leads through another link, both are kept, and no file there has a second name.
+    pub fn keeps_whole(&self, folder: &Path, home: &Path) -> io::Result<bool> {
+        let straight = |path: &Path| -> io::Result<bool> {
+            let real = path.canonicalize().if_there().of(path)?;
+            Ok(real.is_some_and(|real| real == path) && self.keeps(path, home))
+        };
+        if !straight(folder)? {
+            return Ok(false);
+        }
+        let mut whole = true;
+        each_below(&[folder.to_owned()], |path, meta| {
+            let end = match meta.is_symlink() {
+                true => {
+                    let end = fs::read_link(&path).of(&path)?;
+                    let end = path.with_file_name(end);
+                    if !straight(&end)? {
+                        whole = false;
+                        return Ok(());
+                    }
+                    end.metadata().of(&end)?
+                }
+                false => meta,
+            };
+            whole &= end.is_dir() || end.nlink() == 1;
+            Ok(())
+        })?;
+        Ok(whole)
+    }
+
     /// What no locked command removes in `home`, read once for many paths.
     pub fn unremovable(&self, home: &Path) -> Result<Unremovable, regex::Error> {
         let paths = self.places.iter().chain(&self.kept);
