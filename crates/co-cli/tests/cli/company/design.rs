@@ -4,6 +4,7 @@ use std::{
     fs,
     path::Path,
     sync::Mutex,
+    time::Duration,
 };
 
 use co_cli::cmd::{
@@ -46,6 +47,8 @@ const CLOSED: &str = "https://github.com/acme/designs/pull/6";
 #[derive(Default)]
 struct Opening {
     down: bool,
+    /// How long the push may take; a minute without it.
+    within: Option<Duration>,
     seen_by: Option<&'static str>,
     opened: Mutex<Vec<String>>,
 }
@@ -99,6 +102,7 @@ fn opens(
         address: origin.display().to_string(),
         github,
         requests,
+        within: requests.within.unwrap_or(Duration::from_secs(60)),
     };
     opener.opened()
 }
@@ -126,6 +130,23 @@ fn a_design_goes_to_no_repository_that_strangers_see() {
         let pushed = origin.run(&["branch", "--list", BRANCH]);
         assert_eq!(!pushed.is_empty(), may, "{seen_by}: {pushed}");
     }
+}
+
+/// Break: give the push, which waits for its checks, the time of any other call of git.
+#[test]
+fn the_push_of_a_design_has_a_time_of_its_own() {
+    let root = tempfile::tempdir().expect("a folder");
+    let origin = root.path().join("origin");
+    origin.init(TRUNK);
+    fs::write(origin.join("README.md"), "kept\n").expect("a file");
+    origin.commit_all("first");
+    let requests = Opening {
+        within: Some(Duration::from_nanos(1)),
+        ..Opening::default()
+    };
+    let late = opens(&origin, &FakeGitHub::new(), &requests);
+    let why = late.expect_err("the push is given up on").to_string();
+    assert!(why.contains("ran past 1ns"), "{why}");
 }
 
 /// Breaks: put another file into the commit or lose one; open the request as no draft; push a second commit where the call

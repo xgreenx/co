@@ -89,6 +89,7 @@ use crate::{
     mends,
     parts::Parts,
     programs::KIND,
+    reader,
     turn::{
         Turn,
         TurnError,
@@ -503,7 +504,7 @@ impl Runs {
         Ok(String::from_utf8_lossy(&bytes).into_owned())
     }
 
-    fn own(path: &Path) -> Result<File, RunsError> {
+    pub(crate) fn own(path: &Path) -> Result<File, RunsError> {
         File::options()
             .create(true)
             .truncate(false)
@@ -585,6 +586,7 @@ impl Runs {
             ended: None,
             end: None,
             tells: None,
+            finds: None,
         };
         self.write(&entry)?;
         Ok(Place { entry, lock, log })
@@ -655,6 +657,8 @@ impl Runs {
             "log",
             mends::KIND,
             "waits",
+            reader::READS,
+            reader::PRINTED,
             "build",
             "out",
             "next",
