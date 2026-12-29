@@ -45,20 +45,18 @@ static LEFT: LazyLock<Regex> =
 /// A line of `FETCH_HEAD`: a commit, and the branch it came from.
 static CAME: LazyLock<Regex> = pattern!(r"^(\w+)\t.*branch '([^']+)' of ");
 
-/// What a log says of a commit that git made in the clone.
+/// What a log says of a commit that git made in the clone, before the commit's own words. A `git pull` that rebases writes
+/// the options and the branch that it was called with.
 static MADE: LazyLock<Regex> = pattern!(
-    r"^(commit|cherry-pick|revert|rebase( -i)? \((pick|reword|edit|squash|fixup|continue)\))[ :]"
+    r"^(?:commit(?: \([a-z-]+\))?|cherry-pick|revert|(?:rebase|pull)(?: .*)? \((?:pick|reword|edit|squash|fixup|continue)\)): (.*)$"
 );
 /// What it says of a merge that git made there.
 const MERGED: Wording = Wording::new(
     ": Merge made by",
     "a log of git has a commit and a text, and no field for how it came",
 );
-/// What it says where git took a commit that was there.
-const TAKEN: Wording = Wording::new(
-    ": fast-forward",
-    "a log of git has a commit and a text, and no field for how it came",
-);
+/// What it says in their place where git took a commit that was there.
+const TAKEN: &str = "fast-forward";
 
 /// The message of a commit that no branch holds.
 const MESSAGE: &str = "Changes\n";
@@ -297,7 +295,7 @@ impl Git<'_> {
         let log = String::from_utf8_lossy(&log.stdout);
         let made = log.lines().filter_map(|line| line.split_once(' '));
         let made = made.filter(|(_, how)| {
-            (MADE.is_match(how) && !TAKEN.is_in(how)) || MERGED.is_in(how)
+            MADE.captures(how).is_some_and(|made| &made[1] != TAKEN) || MERGED.is_in(how)
         });
         made.map(|(commit, _)| Git::id(commit)).collect()
     }
