@@ -253,8 +253,9 @@ fn a_members_gh_write_runs_with_the_apps_token_alone() {
     );
 }
 
-/// Breaks: take a flag's value for `--draft`; take a draft for a ready one, or a dry run or a pull request made a draft
-/// again for an opening; or read no alias.
+/// Breaks: take a flag's value for `--draft` or `--help`; take a draft for a ready one, or a dry run for an opening; read a
+/// flag that is given twice by its first value; take a value of `--undo` for none; leave out what a revert opens; or read no
+/// alias.
 #[test]
 fn a_call_opens_a_pull_request_to_its_reviewers() {
     let judge = Judge::new();
@@ -284,6 +285,7 @@ fn a_call_opens_a_pull_request_to_its_reviewers() {
         "pr create -t -d",
         "pr create -tbad -b d",
         "pr create --draft=false",
+        "pr create --draft --draft=false",
     ] {
         assert_eq!(kind(line), Some(OpeningKind::Created), "{line}");
     }
@@ -292,6 +294,8 @@ fn a_call_opens_a_pull_request_to_its_reviewers() {
         ("pr ready".to_owned(), None),
         ("pr ready 9".to_owned(), Some("9")),
         (format!("pr ready {link}"), Some(link)),
+        ("pr ready 9 --undo=0".to_owned(), Some("9")),
+        ("pr ready 9 --undo --undo=false".to_owned(), Some("9")),
         ("open 9".to_owned(), Some("9")),
     ] {
         let named = named.map(str::to_owned);
@@ -302,6 +306,7 @@ fn a_call_opens_a_pull_request_to_its_reviewers() {
         "pr reopen -c text 9",
         "pr reopen --comment text 9",
         "pr reopen 9 -c text",
+        "pr reopen 9 -c --help",
     ] {
         let reopened = OpeningKind::Reopened("9".to_owned());
         assert_eq!(kind(line), Some(reopened), "{line}");
@@ -311,6 +316,8 @@ fn a_call_opens_a_pull_request_to_its_reviewers() {
         "pr create -d",
         "pr create -fd -t x",
         "pr create --draft=true",
+        "pr create --draft --title --help",
+        "pr create --draft --dry-run --dry-run=false",
     ] {
         assert_eq!(kind(line), Some(OpeningKind::Drafted), "{line}");
     }
@@ -318,15 +325,29 @@ fn a_call_opens_a_pull_request_to_its_reviewers() {
         ("pr ready 9 --undo", Some("9")),
         ("pr ready --undo=true 9", Some("9")),
         ("pr ready --undo", None),
+        ("pr ready 9 --undo=1", Some("9")),
+        ("pr ready 9 --undo=t", Some("9")),
+        ("pr ready 9 --undo=TRUE", Some("9")),
     ] {
         let back = OpeningKind::BackToDraft(named.map(str::to_owned));
         assert_eq!(kind(line), Some(back), "{line}");
+    }
+    for (line, draft) in [
+        ("pr revert 9 --draft", true),
+        ("pr revert -d 9", true),
+        ("pr revert 9 -t x --draft=1", true),
+        ("pr revert 9", false),
+        ("pr revert 9 --title --draft", false),
+    ] {
+        let reverted = OpeningKind::Reverted { draft };
+        assert_eq!(kind(line), Some(reverted), "{line}");
     }
     for line in [
         "pr create --dry-run",
         "pr create --dry-run --draft",
         "pr create -w",
         "pr create --help",
+        "pr revert 9 --help",
         "pr edit 9 --title x",
         "issue create --title x",
     ] {
@@ -377,6 +398,8 @@ fn an_api_call_opens_a_pull_request_too() {
     assert_eq!(opens(&post, ""), api(Some("acme/shop")));
     let again = "query=mutation { reopenPullRequest(input: {pullRequestId: 1}) { clientMutationId } }";
     assert_eq!(opens(&["api", "graphql", "-f", again], ""), api(None));
+    let revert = "query=mutation { revertPullRequest(input: {pullRequestId: 1, draft: true}) { clientMutationId } }";
+    assert_eq!(opens(&["api", "graphql", "-f", revert], ""), api(None));
     let edit = ["api", "-X", "PATCH", "repos/Acme/shop/pulls/9"];
     let field = [&edit[..], &["-f", "state=open"]].concat();
     assert_eq!(opens(&field, ""), api(Some("acme/shop")));
