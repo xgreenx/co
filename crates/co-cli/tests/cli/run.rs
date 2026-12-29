@@ -134,6 +134,10 @@ pub(crate) struct Case {
     pub(crate) task: String,
 }
 
+/// What a stand-in for `gh` answers of a repository's open requests, by the first words of the question: there are none.
+const NONE_OPEN: &str = r#"*"The open pull requests of a repository"*)
+echo '{"data":{"repository":{"pullRequests":{"nodes":[]}}}}'; exit ;;"#;
+
 /// The toolchain rustup names for each folder in these cases.
 const STABLE: &str = "stable";
 
@@ -175,6 +179,11 @@ impl Case {
             case.path("journal").display()
         );
         case.path("bin/cargo").script(&cargo).expect("a program");
+        case.path("bin/gh")
+            .script(&format!(
+                "#!/bin/sh\ncase \"$*\" in\n{NONE_OPEN}\nesac\nexit 1\n"
+            ))
+            .expect("a program");
         case.toolchains();
         case
     }
@@ -569,6 +578,7 @@ impl Case {
                 "*\"actions/jobs/10/logs\"*) printf '%s' '{}' ;;",
                 log.unwrap_or_default()
             ),
+            NONE_OPEN.to_owned(),
             "*) echo \"no stand-in for gh $*\" >&2; exit 1 ;;".to_owned(),
             "esac\n".to_owned(),
         ]
@@ -1495,7 +1505,7 @@ fn a_stranger_s_commit_starts_by_the_manager_alone() {
         let answer = format!(
             r#"{{"data":{{"repository":{{"pullRequests":{{"nodes":[{{"number":7,"title":"One","body":"","isDraft":false,
             "createdAt":"2026-12-20T10:00:00Z","headRefName":"one","baseRefName":"main","isCrossRepository":{fork},
-            "author":{{"login":"somebody"}},"additions":1,"deletions":0,"files":{{"nodes":[]}},
+            "author":{{"login":"somebody","__typename":"User"}},"additions":1,"deletions":0,"files":{{"nodes":[]}},
             "commits":{{"nodes":[{{"commit":{{"oid":"{strangers}"}}}}]}}}}]}}}}}}}}"#
         );
         case.path("bin/gh")

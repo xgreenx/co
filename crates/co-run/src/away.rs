@@ -284,11 +284,11 @@ pub struct Job {
 }
 
 impl Job {
-    /// The branch whose folder there `what` builds in: `main` for its files as they are at GitHub alone, since each new
-    /// branch begins with a copy of that folder.
-    fn line(what: &What, main: &Sha) -> String {
+    /// The branch whose folder there `what` builds in with the files of `commit`: that of `main` for GitHub's own `main`
+    /// alone, since each new branch begins with a copy of it.
+    fn line(what: &What, commit: &Sha, main: &Sha) -> String {
         match &what.branch {
-            _ if what.of_commit && what.commit.as_ref() == Some(main) => MAIN.to_owned(),
+            _ if commit == main => MAIN.to_owned(),
             Some(branch) if branch != MAIN => branch.clone(),
             Some(_) => "main-edited".to_owned(),
             None => "no-branch".to_owned(),
@@ -480,7 +480,7 @@ impl Away<'_> {
                 // found by it.
                 commit: git.commit_now(&goes, &tree)?,
                 tree,
-                branch: Job::line(what, &files.shown.main),
+                branch: Job::line(what, &goes, &files.shown.main),
                 command,
                 hosted: what.github,
                 runners: self.runners.clone(),
@@ -507,8 +507,8 @@ impl Away<'_> {
         Ok(Job {
             repo: repo.clone(),
             tree: git.tree_of(&commit)?,
+            branch: Job::line(what, &commit, &files.shown.main),
             commit,
-            branch: Job::line(what, &files.shown.main),
             command,
             hosted: None,
             runners: self.runners.clone(),

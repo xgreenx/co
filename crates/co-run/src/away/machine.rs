@@ -85,8 +85,8 @@ static WAITS: LazyLock<Regex> = pattern!(r"^waits ([0-9]{1,4})$");
 /// The machine's first line of a job and its last. Both hold one word, new for each job, that the job never sees: it could
 /// print an end of its own.
 static STARTED: LazyLock<Regex> = pattern!(r"^started [0-9]+ ([0-9a-f]{32})$");
-/// Its word that it does not take a call, ever or for now, and why.
-static UNTAKEN: LazyLock<Regex> = pattern!(r"^refused(?<now> for now)?: (?<why>.*)$");
+/// Its word that it does not take a call, and why.
+static UNTAKEN: LazyLock<Regex> = pattern!(r"^refused: (?<why>.*)$");
 static ENDED: LazyLock<Regex> = pattern!(r"^ended ([0-9a-f]{32}) ([0-9]{1,3}) [0-9]+$");
 
 /// The program that brings a job's files to the machine and has it run there.
@@ -236,17 +236,16 @@ impl Machine {
         Stays::Shut("the other machine is closed or silent".to_owned())
     }
 
-    /// Why `line` in the place of a job's start sends the run elsewhere: a job that is refused is refused again, but for one
-    /// that waits for its image.
+    /// Why `line` in the place of a job's start sends the run elsewhere: a job that is refused is refused again.
     fn untaken(line: &str) -> Stays {
-        let Some(refused) = UNTAKEN.captures(line) else {
-            return Machine::closed();
-        };
-        let why = refused["why"].shown();
-        match refused.name("now") {
-            Some(_) => Stays::Shut(format!("the other machine is not ready: {why}")),
-            None => Stays::Here(format!("the other machine refuses the job: {why}")),
-        }
+        UNTAKEN
+            .captures(line)
+            .map_or_else(Machine::closed, |refused| {
+                Stays::Here(format!(
+                    "the other machine refuses the job: {}",
+                    refused["why"].shown()
+                ))
+            })
     }
 }
 
