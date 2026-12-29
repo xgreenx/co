@@ -141,16 +141,19 @@ fn a_mark_that_no_reader_sees_hides_nothing() {
         "Look at evil**.ex**ample for more.",
         "Its hash is 4b825dc642**cb6eb9a0**60e54b.",
         "Ask &#64;somebody about it.",
+        "The key is 4Nd1mBQtrM&#8203;JVYVfKf2PJ.",
         "Ask \\@somebody about it.",
     ] {
         assert_eq!(stays(text), Some(Stays::Unshown), "{text}");
     }
     let secret = format!("The key is gh**p_{}**.", "a1".repeat(18));
     assert_eq!(stays(&secret), Some(Stays::Secret));
-    assert_eq!(
-        stays("[the page](https://shop.example/pay)"),
-        Some(Stays::Link)
-    );
+    for link in [
+        "[the page](https://shop.example/pay)",
+        "It is so.\n\n[page]: pay",
+    ] {
+        assert_eq!(stays(link), Some(Stays::Link), "{link}");
+    }
 }
 
 #[test]

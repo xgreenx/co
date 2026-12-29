@@ -171,7 +171,7 @@ impl Leaving {
         {
             return Err(Stays::Secret);
         }
-        if plain.iter().any(|plain| LINK.is_match(plain)) {
+        if Layout::hides_a_line(text) || plain.iter().any(|plain| LINK.is_match(plain)) {
             return Err(Stays::Link);
         }
         let known: BTreeSet<String> = looked_up

@@ -17,7 +17,7 @@ Answer with a `kind`:
 How `text` reads:
 
 - The answer comes first, in one sentence, then only what the reader needs to act on it. A few lines, as a rule under 60 words, and nothing left out that would change what they do. Where they ask for more, in the question or after a short answer in the thread, up to 150 words.
-- Two marks show: `- ` before each point of a list, on a line of its own, and `**` around the few words that matter most. No heading, no table and no code.
+- Three marks show: `- ` before each point of a list and `1. ` before each step, on a line of its own, and `**` around the few words that matter most. No heading, no table and no code.
 - Plain words, for somebody who does not read code. Explain what the product does, not how the code is written.
 - Where the look-ups show only a part, tell that part and say what they do not show.
 - Where it rests on `the newest code`, say that it may not have reached the users yet.

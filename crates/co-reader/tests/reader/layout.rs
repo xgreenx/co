@@ -97,6 +97,17 @@ fn a_heading_is_a_bold_line_and_a_second_paragraph_stays_in_its_point() {
 }
 
 #[test]
+fn a_line_after_a_deeper_list_stands_by_itself_and_a_list_begins_at_one() {
+    let layout = Layout::from("0. Zero\n   - in it\n\n   after it");
+    let pieces = [
+        list(Some(1), 0, &["Zero"]),
+        list(None, 1, &["in it"]),
+        Piece::Paragraph(vec![run("after it", PLAIN)]),
+    ];
+    assert_eq!(layout.pieces(), pieces);
+}
+
+#[test]
 fn what_is_no_mark_stays_as_it_was_written() {
     for text in [
         "2 * 3 * 4 is snake_case_name, 5 < 6 & <!channel> \\ too.",

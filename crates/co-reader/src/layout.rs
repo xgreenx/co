@@ -2,6 +2,7 @@
 
 use std::fmt;
 
+use co_core::AsSeen as _;
 use pulldown_cmark::{
     Event,
     Parser,
@@ -52,6 +53,12 @@ pub struct Layout {
 }
 
 impl Layout {
+    /// Whether `text` holds a line that Markdown takes for the address of a link, and shows nowhere.
+    pub fn hides_a_line(text: &str) -> bool {
+        let parser = Parser::new(text);
+        parser.reference_definitions().iter().next().is_some()
+    }
+
     /// Its pieces, in their order.
     pub fn pieces(&self) -> &[Piece] {
         &self.pieces
@@ -79,18 +86,20 @@ impl Layout {
         });
     }
 
-    /// Adds `line` to the point that stands last.
-    fn go_on(&mut self, line: Vec<Run>) {
-        let Some(Piece::List { points, .. }) = self.pieces.last_mut() else {
+    /// Adds `line` to the point that stands last, or as a paragraph where that is a point of a deeper list.
+    fn go_on(&mut self, line: Vec<Run>, at: usize) {
+        let point = match self.pieces.last_mut() {
+            Some(Piece::List { depth, points, .. }) if *depth == at => points.last_mut(),
+            _ => None,
+        };
+        let Some(point) = point else {
             return self.pieces.push(Piece::Paragraph(line));
         };
-        if let Some(point) = points.last_mut() {
-            point.push(Run {
-                text: "\n".to_owned(),
-                look: Look::default(),
-            });
-            point.extend(line);
-        }
+        point.push(Run {
+            text: "\n".to_owned(),
+            look: Look::default(),
+        });
+        point.extend(line);
     }
 }
 
@@ -192,7 +201,8 @@ impl Reading {
             Event::Start(Tag::List(number)) => {
                 self.end_line();
                 self.lists.push(Level {
-                    number,
+                    // Slack's own lists begin at 1.
+                    number: number.map(|number| number.max(1)),
                     begun: false,
                 });
             }
@@ -219,18 +229,17 @@ impl Reading {
         }
     }
 
+    /// Adds `text` to the line, without what a reader does not see: Markdown writes such a character as `&#8203;` too.
     fn say(&mut self, text: &str, code: bool) {
+        let text = text.shown();
         let look = Look {
             bold: self.bold > 0,
             italic: self.italic > 0,
             code,
         };
         match self.line.last_mut() {
-            Some(run) if run.look == look => run.text.push_str(text),
-            _ => self.line.push(Run {
-                text: text.to_owned(),
-                look,
-            }),
+            Some(run) if run.look == look => run.text.push_str(&text),
+            _ => self.line.push(Run { text, look }),
         }
     }
 
@@ -247,7 +256,7 @@ impl Reading {
         let depth = self.lists.len().saturating_sub(1);
         match self.lists.last_mut() {
             None => self.layout.pieces.push(Piece::Paragraph(line)),
-            Some(level) if level.begun => self.layout.go_on(line),
+            Some(level) if level.begun => self.layout.go_on(line, depth),
             Some(level) => {
                 level.begun = true;
                 self.layout.point(line, level.number, depth);
