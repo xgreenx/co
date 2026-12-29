@@ -91,7 +91,10 @@ use crate::{
         Places,
     },
     programs::NAMED,
-    push::Cleared,
+    push::{
+        Cleared,
+        Unsent,
+    },
     quiet::Quiet,
     report::Tested,
     runners::Runners,
@@ -525,10 +528,10 @@ impl Turn {
         Ok(self.runs.write(&self.entry)?)
     }
 
-    /// Writes that the request which this push joins commits into took them no more, or did not read.
-    pub fn leaves_out(&mut self) -> Result<(), TurnError> {
-        self.entry.left_out = true;
-        Ok(self.runs.write(&self.entry)?)
+    /// The same, whose push sends nothing, by `why`. Its end writes that down.
+    pub fn unsent(mut self, why: Unsent) -> Turn {
+        self.entry.unsent = Some(why);
+        self
     }
 
     /// Writes what the checks of this push found up to now: who waits for it prints that before the next ones end.

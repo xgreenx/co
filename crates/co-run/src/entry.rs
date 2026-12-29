@@ -45,6 +45,7 @@ use crate::{
         Cleared,
         JoinedInto,
         OfPush,
+        Unsent,
     },
     report::Tested,
 };
@@ -314,9 +315,9 @@ pub struct Entry {
     /// What lets its commit go to the remote, once a push knows it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cleared: Option<Cleared>,
-    /// Whether its checks passed and the request that it joins commits into took them no more, or did not read.
-    #[serde(default)]
-    pub left_out: bool,
+    /// Why its push sent nothing, once that is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unsent: Option<Unsent>,
     /// When it ended.
     pub ended: Option<At>,
     /// How it ended.

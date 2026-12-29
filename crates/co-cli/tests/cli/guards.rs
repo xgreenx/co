@@ -199,7 +199,7 @@ fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
         quiet: false,
         slow_server: None,
         cleared: None,
-        left_out: false,
+        unsent: None,
         tested: None,
         tells: None,
         finds: None,
