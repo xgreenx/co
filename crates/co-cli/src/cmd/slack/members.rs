@@ -479,6 +479,7 @@ impl Answer<DropRoute> for Members {
             }
             handed.drop_task(id, now)
         })??;
+        self.tasks.tend();
         self.announced();
         Ok(())
     }
@@ -502,13 +503,13 @@ impl Answer<ForgetRoute> for Members {
             .collect::<Result<_, _>>()
             .map_err(Refusal::of)?;
         let now = self.tasks.clock.now().into();
-        let mut quoted = self
+        let quoted = self
             .tasks
             .file
             .change(|handed| handed.forget(messages, now))?;
         self.announced();
         let room = &self.tasks.now.room;
-        quoted.retain(|id| room.read(|mailroom| mailroom.sent_chat(*id)));
-        Ok(quoted)
+        let sent = |id: &ChatTaskId| room.read(|mailroom| mailroom.sent_chat(*id));
+        Ok(quoted.into_iter().filter(sent).collect())
     }
 }
