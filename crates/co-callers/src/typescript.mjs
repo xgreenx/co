@@ -443,22 +443,53 @@ const keeper = (at) => {
   return `${above?.getStart?.() ?? 0}`
 }
 
-/** What `node` sets to `true` or `false`: `loading = false` and React's `setLoading(false)`. */
-const setTo = (tree, node) => {
-  if (!ast.isExpressionStatement(node)) return undefined
-  const does = bare(node.expression)
-  const truth = (value) => (value?.kind === SyntaxKind.TrueKeyword ? true : value?.kind === SyntaxKind.FalseKeyword ? false : undefined)
-  if (ast.isBinaryExpression(does) && does.operatorToken.kind === SyntaxKind.EqualsToken) {
-    const name = named(bare(does.left))
-    const to = truth(bare(does.right))
-    return to !== undefined && name && isFlag(name) ? { flag: text(tree, bare(does.left)), in: holder(tree, bare(does.left)), to } : undefined
-  }
-  if (!ast.isCallExpression(does) || !ast.isIdentifier(does.expression)) return undefined
-  const to = truth(does.arguments[0])
-  const pair = to !== undefined && symbols.get(does.expression)?.declarations?.[0]?.resolve()
+/** What `node` gives a value to, and that value: `loading = …`, `let loading = …` and React's `setLoading(…)`. */
+const givenBy = (node) => {
+  if (ast.isVariableDeclaration(node)) return node.initializer && ast.isIdentifier(node.name) ? { to: node.name, value: node.initializer } : undefined
+  if (ast.isBinaryExpression(node)) return node.operatorToken.kind === SyntaxKind.EqualsToken ? { to: bare(node.left), value: node.right } : undefined
+  if (!ast.isCallExpression(node) || !ast.isIdentifier(node.expression) || !node.arguments.length) return undefined
+  const pair = meaning(node.expression)?.declarations?.[0]?.resolve()
   const first = pair && pair.kind === SyntaxKind.BindingElement && pair.parent.elements[0]
   // `const [, setOpen] = …` leaves the flag without a name.
-  return first?.name && first !== pair && startsAsFlag(first) ? { flag: first.name.text, in: keeper(first), to } : undefined
+  return first?.name && first !== pair && startsAsFlag(first) ? { to: first.name, value: node.arguments[0] } : undefined
+}
+/** The flag that `node`, a statement, sets to `true` or `false`. */
+const setTo = (tree, node) => {
+  const set = givenBy(bare(node.expression))
+  const kind = set && bare(set.value).kind
+  const name = (kind === SyntaxKind.TrueKeyword || kind === SyntaxKind.FalseKeyword) && named(set.to)
+  return name && isFlag(name) ? { flag: set.to, in: holder(tree, set.to), to: kind === SyntaxKind.TrueKeyword } : undefined
+}
+
+/** What tells a name from another one: what it means, else its letters. */
+const identity = (name) => meaning(name)?.id ?? name.text
+/** The names that `value` is worked out of, through each `const` on the way. */
+const sources = (value) => {
+  const [found, passed] = [new Set(), new Set()]
+  const visit = (node) => {
+    if (ast.isCallExpression(node) && ast.isIdentifier(node.expression) && isLibrary(meaning(node.expression) ?? {})) return node.arguments.forEach(visit)
+    if (ast.isPropertyAccessExpression(node) && !named(bare(node.expression))) visit(node.expression)
+    const name = named(node)
+    if (!name) return node.forEachChild(visit)
+    if (name.text === 'undefined' || passed.has(identity(name))) return
+    passed.add(identity(name))
+    const at = meaning(name)?.declarations?.[0]?.resolve()
+    if (at && ast.isVariableDeclaration(at) && at.parent.flags & 2 && at.initializer) visit(at.initializer)
+    else found.add(identity(name))
+  }
+  visit(value)
+  return found
+}
+/** Those of `flags` that stand for one state: one worked out of another and of something besides them is a result, and what it
+ * comes from may hold beside it. */
+const ofOneState = (flags) => {
+  const own = new Set(flags.map((one) => identity(named(one))))
+  const isResult = (flag) =>
+    (values.get(identity(named(flag))) ?? []).some((value) => {
+      const from = [...sources(value)].filter((one) => one !== identity(named(flag)))
+      return from.some((one) => own.has(one)) && from.some((one) => !own.has(one))
+    })
+  return own.size > 1 ? flags.filter((one) => !isResult(one)) : flags
 }
 
 /** The flags that stand together for one state, by the place where the code shows it. */
@@ -472,7 +503,7 @@ function* together(tree, all) {
     const asks = steps.map((step) => ({ step, ...about(asked(step)) })).filter((one) => one.on)
     for (const on of new Set(asks.map((one) => one.on))) {
       const run = asks.filter((one) => one.on === on)
-      if (run.length > 1) yield { at: run[0].step, in: on, names: run.flatMap((one) => one.own.map((flag) => text(tree, flag))), how: 'asked one after the other' }
+      if (run.length > 1) yield { at: run[0].step, in: on, flags: run.flatMap((one) => one.own), how: 'asked one after the other' }
     }
   }
   for (const node of all) {
@@ -482,12 +513,12 @@ function* together(tree, all) {
         const condition = inner && (ast.isConditionalExpression(inner) ? inner.condition : ast.isBinaryExpression(inner) && inner.operatorToken.kind === SyntaxKind.AmpersandAmpersandToken ? inner.left : undefined)
         return condition ? (flags(condition) ?? []) : []
       })
-      for (const on of new Set(shown.map((one) => holder(tree, one)))) yield { at: node, in: on, names: shown.filter((one) => holder(tree, one) === on).map((one) => text(tree, one)), how: 'shown side by side' }
+      for (const on of new Set(shown.map((one) => holder(tree, one)))) yield { at: node, in: on, flags: shown.filter((one) => holder(tree, one) === on), how: 'shown side by side' }
     }
     const sets = (node.statements ?? []).map((one) => ast.isExpressionStatement(one) && setTo(tree, one)).filter(Boolean)
     for (const on of new Set(sets.map((one) => one.in))) {
       const own = sets.filter((one) => one.in === on)
-      if (new Set(own.map((one) => one.to)).size > 1) yield { at: node.statements[0], in: on, names: own.map((one) => one.flag), how: 'set against each other' }
+      if (new Set(own.map((one) => one.to)).size > 1) yield { at: node.statements[0], in: on, flags: own.map((one) => one.flag), how: 'set against each other' }
     }
   }
 }
@@ -495,7 +526,8 @@ function* together(tree, all) {
 /** Two flags or more that together stand for one state. */
 const states = ({ file, tree, all }) => {
   const groups = []
-  for (const one of together(tree, all)) {
+  for (const { flags, ...shown } of together(tree, all)) {
+    const one = { ...shown, names: ofOneState(flags).map((flag) => text(tree, flag)) }
     if (new Set(one.names).size < 2) continue
     const met = groups.filter((group) => group.in === one.in && one.names.some((name) => group.names.has(name)))
     const group = met.shift() ?? { in: one.in, names: new Set(), hows: new Set(), at: one.at }
@@ -539,8 +571,16 @@ const isRepeated = (node, flag) => {
 /** Each variable that is set, by its symbol, and whether loops alone set it, by `||=`: it is then a sign of its own, and several
  * such signs can hold at once. */
 const gathered = new Map()
+/** Each value that a name is given, by what tells the name. */
+const values = new Map()
 for (const { all } of trees)
   for (const node of all) {
+    const set = givenBy(node)
+    const to = set && named(set.to)
+    if (to) {
+      if (!values.has(identity(to))) values.set(identity(to), [])
+      values.get(identity(to)).push(set.value)
+    }
     if (!ast.isBinaryExpression(node) || !SETS.has(node.operatorToken.kind) || !ast.isIdentifier(bare(node.left))) continue
     const symbol = means(node.left)
     const flag = symbol?.declarations?.[0]?.resolve()
