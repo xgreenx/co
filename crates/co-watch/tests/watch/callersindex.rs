@@ -241,7 +241,9 @@ struct Given {
     let_go: Vec<String>,
     /// The repositories whose builds alone it was last told to keep, with their requests.
     kept: Option<BTreeMap<Repo, Option<BTreeSet<Place>>>>,
-    /// The same, as it was when each build began.
+    /// The requests whose runs it was last told to keep, of each repository.
+    runs_kept: BTreeMap<Repo, BTreeSet<u64>>,
+    /// What it was told to keep of the builds, as it was when each began.
     kept_at: Vec<Option<BTreeMap<Repo, Option<BTreeSet<Place>>>>>,
 }
 
@@ -471,6 +473,12 @@ impl Compiles for Noted {
 
     fn keep_only(&self, open: &BTreeMap<Repo, Option<BTreeSet<Place>>>) {
         self.set(|given| given.kept = Some(open.clone()));
+    }
+
+    fn keep_runs_of(&self, repo: &Repo, open: &BTreeSet<u64>) {
+        self.set(|given| {
+            given.runs_kept.insert(repo.clone(), open.clone());
+        });
     }
 }
 
@@ -3566,6 +3574,23 @@ fn what_a_request_left_that_ends_during_a_build_goes_before_the_next_one() {
     let (ours, ended) = (Place::Request(7), Place::Stranger(8));
     let expected = [vec![ours, ended], vec![ours, ended], vec![ours]].map(Some);
     assert_eq!(open.collect::<Vec<_>>(), expected);
+}
+
+/// A request of ours builds at the place of its branch. Break: go by the places, and what its runs compiled goes while it is
+/// open.
+#[test]
+fn what_the_runs_of_a_request_of_ours_compiled_stays_while_it_is_open() {
+    let two = Two::new();
+    let of_branch = UnderReview {
+        branch: Some("a-branch".to_owned()),
+        ..two.ours.clone()
+    };
+    let (repo, number) = (of_branch.name.repo().clone(), of_branch.name.number());
+    let mut duty = two.desk.duty(FakeGitHub::new(), &[]);
+    duty.reviewed = Arc::new(Open(vec![of_branch]));
+    duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
+    let given = two.desk.compiler.0.lock().expect("it");
+    assert_eq!(given.runs_kept.get(&repo), Some(&[number].into()));
 }
 
 /// Breaks: begin after a restart with the build that it cut; or forget the order while the requests are not known yet.

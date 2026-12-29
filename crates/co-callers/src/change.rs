@@ -85,6 +85,13 @@ impl<'d> Change<'d> {
         files.retain(|_, hunks| !hunks.gone);
         Change { files }
     }
+
+    /// Whether it adds the `line` of `file`.
+    pub(crate) fn adds(&self, file: &str, line: u32) -> bool {
+        let hunks = self.files.get(file).into_iter();
+        let mut parts = hunks.flat_map(|hunks| &hunks.parts);
+        parts.any(|part| part.new.contains(&line))
+    }
 }
 
 /// A name in the head of a file's diff.

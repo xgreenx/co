@@ -1376,6 +1376,35 @@ fn a_diff_prints_the_prs_change_from_its_clone() {
     assert!(!ran.out.contains("[1]"), "{}", ran.out);
 }
 
+/// Breaks: print the change in place of the files; name a file that is not there; show three lines around a change; or leave
+/// out what `co pr diff` prints beside it.
+#[test]
+fn a_diff_is_written_to_files_as_a_reviewer_reads_it() -> Result<(), Box<dyn Error>> {
+    let case = Case::new();
+    let checkout = Checkout::on(BRANCH);
+    let code = |last: &str| {
+        let steps: String = (0..20).map(|step| format!("    step({step});\n")).collect();
+        format!("fn run() {{\n{steps}    {last}();\n}}\n")
+    };
+    let base = checkout.commit("a.rs", &code("one"));
+    let head = checkout.commit("a.rs", &code("two"));
+    case.gh(&head, &base);
+    let clone = checkout.path().display().to_string();
+    let words = ["pr", "diff", NEW, "--clone", &clone, "--into", "read"];
+    let folder = tempfile::tempdir()?;
+    let ran = case.co("developer", &words, folder.path());
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+    let parts = ran.out.lines().map(fs::read_to_string);
+    let parts = parts.collect::<Result<Vec<String>, _>>()?;
+    let first = parts.first().ok_or("a part")?;
+    assert!(first.contains(&format!("head: {head}")), "{first}");
+    assert!(first.contains("     step(0);"), "{first}");
+    assert!(first.contains("-    one();\n+    two();"), "{first}");
+    assert!(first.contains("not known here"), "{first}");
+    assert!(parts.concat().contains("### a.rs"), "{}", ran.out);
+    Ok(())
+}
+
 /// Breaks: look for the commits in the folder alone; or write to it.
 #[test]
 fn a_diff_reads_in_any_folder_by_the_daemons_copy() -> Result<(), Box<dyn Error>> {

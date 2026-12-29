@@ -323,6 +323,11 @@ impl ReviewForm {
             .join(format!("{repo}-{}{position}.json", request.number))
     }
 
+    /// The folder beside the form at `path` in which the change lies as its reviewer reads it.
+    pub fn text(path: &Path) -> PathBuf {
+        path.with_extension("")
+    }
+
     /// This form, which nobody filled in and which asks `to_answer`, with what `old` holds of an earlier head and still stands
     /// after `moved`. The decision, what was read and the checks are asked again.
     pub fn keeping(

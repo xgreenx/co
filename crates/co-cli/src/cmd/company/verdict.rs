@@ -495,6 +495,7 @@ impl Given {
                     since: false,
                     on_behalf: self.said.on_behalf.as_deref(),
                 })?
+                .to_string()
             }
         })
     }

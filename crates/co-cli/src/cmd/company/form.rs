@@ -40,6 +40,7 @@ use co_review::{
         Live,
         Reads,
     },
+    reading::Reading,
 };
 use co_store::{
     roster::Roster,
@@ -93,6 +94,11 @@ impl<'p> Forms<'p> {
     /// Where the form of the review of `pr` lies.
     fn path(&self, pr: &PullRequestRef) -> PathBuf {
         ReviewForm::path(&self.folder, pr, self.on_behalf.as_deref())
+    }
+
+    /// The folder in which the change of `pr` lies as its reviewer reads it.
+    pub fn text(&self, pr: &PullRequestRef) -> PathBuf {
+        ReviewForm::text(&self.path(pr))
     }
 
     /// The form of the review of `pr` at its head, with what is filled in already: one of an earlier head is brought to it.
@@ -273,6 +279,13 @@ impl HandIn {
             Refusal::new(format!(
                 "the verdict is recorded, and its form {} stays: {e}",
                 path.display()
+            ))
+        })?;
+        let text = ReviewForm::text(&path);
+        Reading::remove(&text).map_err(|e| {
+            Refusal::new(format!(
+                "the verdict is recorded, and the text of the change in {} stays: {e}",
+                text.display()
             ))
         })
     }

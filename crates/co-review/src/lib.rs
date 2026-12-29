@@ -77,6 +77,7 @@ pub mod pr_row;
 pub mod press;
 pub mod program;
 pub mod push;
+pub mod reading;
 pub mod round;
 pub mod scope;
 pub mod sets;

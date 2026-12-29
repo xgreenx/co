@@ -164,6 +164,7 @@ pub(crate) fn index(ways: Vec<Way>) -> Index {
     Index(Answer::Reaches(Reaches {
         index: commit_id(HEAD),
         source: Source::Run,
+        named: Vec::new(),
         gaps: Vec::new(),
         changed: vec![Changed {
             name: "net::go".to_owned(),
@@ -444,6 +445,7 @@ pub(crate) fn reaches(changed: &[(&str, &[Way])]) -> Index {
     Index(Answer::Reaches(Reaches {
         index: commit_id(HEAD),
         source: Source::Run,
+        named: Vec::new(),
         gaps: Vec::new(),
         changed: changed.collect(),
     }))

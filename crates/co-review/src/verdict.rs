@@ -398,7 +398,7 @@ impl Since<'_> {
         }
         Ok(SinceBase {
             sha: since,
-            step: measured.step,
+            step: measured.shown.unwrap_or(measured.step),
         })
     }
 }
