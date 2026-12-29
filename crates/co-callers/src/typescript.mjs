@@ -893,9 +893,8 @@ const givenOf = (loop, node) =>
     .map(meaning)
     .filter((symbol) => symbol && isInside(loop, symbol))
     .map(({ id }) => id)
-/** Whether what `node` asks may end `loop`, or decides what it asks next. */
-const isStep = (loop, node) => {
-  const all = partsOf(loop)
+/** Whether what `node` asks may end `loop`. */
+const mayEnd = (loop, node) => {
   const ends = (one) => {
     if (ast.isReturnStatement(one)) return true
     if (!ast.isBreakStatement(one)) return false
@@ -904,8 +903,11 @@ const isStep = (loop, node) => {
     while (above !== loop && !ast.isIterationStatement(above, false) && !ast.isSwitchStatement(above)) above = above.parent
     return above === loop
   }
-  if (all.some((one) => one.end >= node.end && ends(one))) return true
-  const carried = all.filter((one) => ast.isBinaryExpression(one) && one.operatorToken.kind === SyntaxKind.EqualsToken).map((one) => means(one.left)?.id)
+  return partsOf(loop).some((one) => one.end >= node.end && ends(one))
+}
+/** Whether `node` is given what a turn of `loop` before set. */
+const isCarried = (loop, node) => {
+  const carried = partsOf(loop).filter((one) => ast.isBinaryExpression(one) && one.operatorToken.kind === SyntaxKind.EqualsToken).map((one) => means(one.left)?.id)
   return partsOf(node).some((one) => ast.isIdentifier(one) && meaning(one) && carried.includes(meaning(one).id) && !isInside(loop, meaning(one)))
 }
 
@@ -949,7 +951,7 @@ const askers = (calls, meant) => {
 
 /** Those of a loop's `calls` that could ask for all items at once. A read of an item that the turn then sends has to stand right before
  * that, so neither of the two is among them, though the one that sends may read what it did. A call that reads and sends by itself is,
- * unless such a read stands above it. */
+ * unless such a read stands above it; one that takes what the turn before gave is not. */
 const atOnce = (calls) => {
   const inTurn = new Set()
   const next = new Map()
@@ -958,7 +960,7 @@ const atOnce = (calls) => {
     if (send && one.by?.is && !one.sends) inTurn.add(one).add(send)
     if (one.sends) for (const of of one.given) next.set(of, one)
   }
-  return calls.filter((one) => one.by && !inTurn.has(one))
+  return calls.filter((one) => one.by && !one.carried && !inTurn.has(one))
 }
 
 /** A request to a server that a loop waits for before it sends the next, by itself or through functions that send it; and each
@@ -977,9 +979,9 @@ const requests = () => {
       if (!by && !sends) continue
       const [loop] = around(node)
       // A method of a list waits for nothing that it calls.
-      if (!loop || ast.isCallExpression(loop) || !isWaited(loop, node) || isStep(loop, node)) continue
+      if (!loop || ast.isCallExpression(loop) || !isWaited(loop, node) || mayEnd(loop, node)) continue
       if (!turns.has(loop)) turns.set(loop, [])
-      turns.get(loop).push({ loop, node, name: asks ? asks.name : symbol?.name, by, sends, given: givenOf(loop, node) })
+      turns.get(loop).push({ loop, node, name: asks ? asks.name : symbol?.name, by, sends, given: givenOf(loop, node), carried: isCarried(loop, node) })
     }
     const loops = new Map()
     const untold = new Map()

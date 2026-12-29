@@ -194,6 +194,26 @@ fn a_row_for_a_part_of_a_package_is_refused() -> Outcome {
     Ok(())
 }
 
+/// Breaks: take a call for an ask in one language and for a write in the other, and tell nobody.
+#[test]
+fn a_row_that_names_a_call_as_an_ask_and_as_a_write_is_refused() -> Outcome {
+    for kind in ["package", "module"] {
+        let rules = format!(
+            "[[{kind}]]\nname = \"crab\"\ncalls = [\"ask\", \"dig\"]\nsends = [\"write\", \"dig\"]\n"
+        );
+        let station = Station::of(&[
+            ("callers.toml", &rules),
+            ("package.json", "{}"),
+            ("page.ts", "1\n"),
+        ])?;
+        let refused = station.scripts(Place::that_writes(TOLD)?.path());
+        let told = refused.expect_err("no index").to_string();
+        let twice = "`dig` of `crab` stands in `calls` and in `sends`";
+        assert!(told.contains(twice), "{told}");
+    }
+    Ok(())
+}
+
 /// Breaks: hold the text of all scripts at once, however much that is; or that of the pages.
 #[test]
 fn scripts_and_pages_of_too_much_text_are_not_read() -> Outcome {

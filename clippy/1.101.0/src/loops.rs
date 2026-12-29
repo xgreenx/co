@@ -1,12 +1,9 @@
 //! The loops over items, by whom they call for each.
 
-use std::{
-    collections::{
-        BTreeMap,
-        BTreeSet,
-        HashSet,
-    },
-    ops::RangeInclusive,
+use std::collections::{
+    BTreeMap,
+    BTreeSet,
+    HashSet,
 };
 
 use clippy_utils::{
@@ -45,6 +42,7 @@ use rustc_middle::ty::{
     TypeckResults,
 };
 use rustc_span::{
+    BytePos,
     Span,
     Symbol,
     sym,
@@ -52,6 +50,7 @@ use rustc_span::{
 
 use crate::facts::{
     Body,
+    InTurn,
     Reads as _,
     Runs,
     Turn,
@@ -268,7 +267,11 @@ impl<'tcx> Repeats<'tcx> for &'tcx Expr<'tcx> {
 /// A call in a loop.
 struct Call {
     name: Symbol,
+    /// Where its name stands.
+    at: Span,
     line: u32,
+    /// Where it ends, with all that it is given.
+    ends: BytePos,
     /// Whether it gives what somebody has to wait for.
     is_future: bool,
     /// The variables that it is given.
@@ -287,8 +290,8 @@ struct Round<'tcx> {
     set: HashSet<HirId>,
     /// The last line at which it may end the loop.
     ends: Option<u32>,
-    /// The lines on which it deals with an error, up to its sleep before it tries again.
-    tries_again: Vec<RangeInclusive<u32>>,
+    /// Where it deals with an error, up to its sleep before it tries again.
+    tries_again: Vec<Span>,
     /// Whether it waits for anything.
     waits: bool,
 }
@@ -323,35 +326,43 @@ impl<'tcx> Round<'tcx> {
         }
     }
 
-    /// The variables that each run has anew and that the call `used` is given, by a number for each.
-    fn given(&self, used: &Used) -> Vec<u32> {
-        let same = self
-            .calls
+    /// The calls at the place of `used`.
+    fn same(&self, used: &Used) -> impl Iterator<Item = &Call> {
+        self.calls
             .iter()
-            .filter(|call| used.is_of(call.name.as_str(), call.line));
-        let given: BTreeSet<u32> = same
+            .filter(|call| used.is_of(call.name.as_str(), call.line))
+    }
+
+    /// What the loop does with the call `used`.
+    fn place(&self, used: &Used) -> InTurn {
+        let given: BTreeSet<u32> = self
+            .same(used)
             .flat_map(|call| call.given.intersection(&self.made))
             .map(|of| of.local_id.as_u32())
             .collect();
-        given.into_iter().collect()
+        InTurn {
+            ends: self.same(used).map(|call| call.ends.0).max(),
+            given: given.into_iter().collect(),
+            carried: self.same(used).any(|call| {
+                let mut set = call.given.intersection(&self.set);
+                set.any(|of| !self.made.contains(of))
+            }),
+        }
     }
 
-    /// Whether the loop may be asked about the call `used`: it waits for it, neither ends by its answer nor hands the
-    /// answer to the next one, and makes it in no pause between two tries.
+    /// Whether the loop may be asked about the call `used`: it waits for it, does not end by its answer, and makes it in no
+    /// pause between two tries.
     fn asks_about(&self, used: &Used) -> bool {
         let line = used.line();
-        let is_carried = |call: &Call| {
-            call.given
-                .iter()
-                .any(|of| self.set.contains(of) && !self.made.contains(of))
+        // What the error is of may stand on the first line of the pause.
+        let is_in = |pause: &Span| {
+            let (_, first, last) = self.tcx.lines(*pause);
+            (first..=last).contains(&line)
+                && self.same(used).all(|call| pause.contains(call.at))
         };
-        let mut same = self
-            .calls
-            .iter()
-            .filter(|call| used.is_of(call.name.as_str(), call.line));
         self.ends.is_none_or(|end| end < line)
-            && !self.tries_again.iter().any(|lines| lines.contains(&line))
-            && !same.any(|call| call.is_future && !self.waits || is_carried(call))
+            && !self.tries_again.iter().any(is_in)
+            && !self.same(used).any(|call| call.is_future && !self.waits)
     }
 }
 
@@ -397,7 +408,9 @@ impl<'tcx> Visitor<'tcx> for Round<'tcx> {
             self.waits |= called.as_str() == "block_on";
             self.calls.push(Call {
                 name: called,
+                at: name.source_callsite(),
                 line: self.tcx.lines(name).1,
+                ends: expr.span.source_callsite().hi(),
                 is_future: future.is_some_and(|future| {
                     implements_trait_with_env(self.tcx, here, gives, future, None, &[])
                 }),
@@ -407,13 +420,12 @@ impl<'tcx> Visitor<'tcx> for Round<'tcx> {
         let before = self.calls.len();
         intravisit::walk_expr(self, expr);
         for runs in expr.on_errors() {
-            let (_, first, last) = self.tcx.lines(runs.span);
+            let runs = runs.span.source_callsite();
             let inside = self.calls.iter().skip(before);
-            let sleeps = inside.filter(|call| {
-                call.name.as_str() == "sleep" && (first..=last).contains(&call.line)
-            });
-            let last = sleeps.map(|call| call.line).max();
-            self.tries_again.extend(last.map(|last| first..=last));
+            let sleeps = inside
+                .filter(|call| call.name.as_str() == "sleep" && runs.contains(call.at));
+            let last = sleeps.map(|call| call.at.hi()).max();
+            self.tries_again.extend(last.map(|last| runs.with_hi(last)));
         }
     }
 }
@@ -489,8 +501,8 @@ impl<'tcx> Visitor<'tcx> for Loops<'_, 'tcx> {
                 .filter(|call| call.is_called() && round.asks_about(call));
             let calls: BTreeMap<_, _> = calls
                 .map(|call| {
-                    let given = round.given(&call);
-                    (call, given)
+                    let place = round.place(&call);
+                    (call, place)
                 })
                 .collect();
             if !calls.is_empty() {
