@@ -705,8 +705,9 @@ fn the_author_and_a_reviewer_of_its_position_answer_each_for_their_own_findings(
     Ok(())
 }
 
-/// Breaks: let any decision leave a finding as it is; or ask for its repair though the owner's decision for this task
-/// leaves it.
+/// Breaks: let a decision for the whole repository or the company leave a finding as it is, though it says nothing of the
+/// request; refuse one for a single act that links it; or ask for the repair though the owner's decision for this task leaves
+/// it.
 #[test]
 fn a_finding_is_left_as_it_is_by_a_decision_that_reaches_the_request() -> Outcome {
     let bench = Bench::shipped()?;
@@ -717,11 +718,19 @@ fn a_finding_is_left_as_it_is_by_a_decision_that_reaches_the_request() -> Outcom
         };
         Ok(Reach::of(level, Ends::Task)?)
     };
+    let company = |ends| Reach::of(Level::Company, ends);
+    let repo = Level::Repository(pull(URL).repo);
+    let named = format!("the finding on {URL} stays");
     bench.folder.store().root().decide(
         &bench.task,
         &[
             ("P-0001", "it stays", Some(whole(&bench.task)?)),
             ("P-0002", "it stays", Some(whole("T-0009")?)),
+            ("P-0003", "it stays", Some(Reach::of(repo, Ends::Replaced)?)),
+            ("P-0004", "it stays", Some(company(Ends::Replaced)?)),
+            ("P-0005", "it stays", Some(company(Ends::Used)?)),
+            ("P-0006", &named, Some(company(Ends::Used)?)),
+            ("P-0007", &named, Some(company(Ends::Replaced)?)),
         ],
     )?;
     let gives = |doc: &Doc<'_>| -> Outcome<String> {
@@ -738,12 +747,16 @@ fn a_finding_is_left_as_it_is_by_a_decision_that_reaches_the_request() -> Outcom
             ..OPEN
         }])
     };
+    for id in ["P-0006", "P-0007"] {
+        assert_eq!(gives(&Doc::of("changes", &[KEPT]))?, "", "{id}");
+        assert_eq!(gives(&left_by(id))?, "", "{id}");
+    }
     assert_eq!(gives(&Doc::of("changes", &[KEPT]))?, "");
-    let refused = gives(&left_by("P-0002"))?;
-    assert!(
-        refused.starts_with("P-0002 leaves no finding on"),
-        "{refused}"
-    );
+    for id in ["P-0002", "P-0003", "P-0004", "P-0005"] {
+        let refused = gives(&left_by(id))?;
+        let start = format!("{id} leaves no finding on");
+        assert!(refused.starts_with(&start), "{refused}");
+    }
     assert_eq!(gives(&left_by("P-0001"))?, "");
     let task = bench.load()?;
     assert!(task.open_findings(&pull(URL)).is_empty());

@@ -102,6 +102,7 @@ use co_core::{
     DecisionId,
     OneLine as _,
     PointId,
+    PullRequestRef,
     Refusal,
     Refuses,
     TaskId,
@@ -188,6 +189,14 @@ pub struct Decision {
 }
 
 impl Decision {
+    /// Whether the owner's words or the line they settle link `pr`.
+    pub fn links(&self, pr: &PullRequestRef) -> bool {
+        let texts = [&self.words, &self.settles];
+        texts
+            .iter()
+            .any(|text| PullRequestRef::linked(text).any(|linked| linked == *pr))
+    }
+
     /// The features it asks for now, each a point with its number and the part of the owner's words it answers, by
     /// number.
     pub fn points(&self) -> Vec<Point<'_>> {
