@@ -2755,13 +2755,14 @@ fn an_open_request_that_no_task_links_is_told_as_not_known_to_be_ours() {
     // A look at GitHub, which shows the request at `head` or not the repository, and the `owned` ones of the account; how
     // many lists of requests and of repositories it was asked for.
     let whys = Mutex::new(Vec::new());
+    let with_a_request = Mutex::new(vec!["indexer", "other"]);
     let asked = |head: Option<&str>, owned: Option<Vec<Repo>>| {
         let mut github = github(ci(HEAD, RollupState::Success, &[]));
         let here = [ASIDE, URL].map(|url| open_at(&pull(url), HEAD));
         github
             .open_in
             .insert(pull(URL).repo.to_string(), here.into());
-        for name in ["indexer", "other"] {
+        for name in with_a_request.lock().expect("no panic").iter() {
             let one = pull(&format!("https://github.com/{}/pull/1", labs(name)));
             let open = vec![open_at(&one, HEAD)];
             github.open_in.insert(one.repo.to_string(), open);
@@ -2877,6 +2878,7 @@ fn an_open_request_that_no_task_links_is_told_as_not_known_to_be_ours() {
     standings.hear(&pushed);
     assert_eq!(asked(None, owned()), [1, 0]);
     desk.folder.clock().pass(Duration::from_secs(5 * 60));
+    with_a_request.lock().expect("no panic").push("later");
     let [lists, _] = asked(Some(MERGED), owned());
     assert_eq!(lists, 4, "each is old");
     let all = standings.repositories();
