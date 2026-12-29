@@ -58,10 +58,13 @@ use thiserror::Error;
 use crate::ProgramFolders;
 
 /// The program a toolchain builds with, in its folder `bin`.
-const CARGO: &str = "cargo";
+pub(crate) const CARGO: &str = "cargo";
+
+/// The program that knows which toolchain a folder asks for.
+pub const RUSTUP: &str = "rustup";
 
 /// Foundry's program that builds and tests contracts.
-const FORGE: &str = "forge";
+pub(crate) const FORGE: &str = "forge";
 
 /// The words that have `cp` clone folders without copying their bytes, where the file system can.
 #[cfg(target_os = "macos")]
@@ -291,6 +294,12 @@ impl KeptPrograms {
     /// rustup's folder of toolchains under `home`.
     pub fn toolchains_of(home: &Home) -> PathBuf {
         home.path().join(".rustup").join("toolchains")
+    }
+
+    /// rustup, in the first folder of programs that holds it.
+    pub fn rustup(&self) -> Option<PathBuf> {
+        let folder = self.folders.holding(RUSTUP, &self.home).next();
+        folder.map(|folder| folder.join(RUSTUP))
     }
 
     /// The toolchain of `folder`, or the `named` one, as [`Toolchain::of`] has it from `rustup`.
