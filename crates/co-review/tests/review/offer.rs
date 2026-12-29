@@ -736,6 +736,15 @@ fn a_manager_merges_what_they_judge_without_a_decision_and_a_team_lead_does_not(
     Ok(())
 }
 
+/// Break: let a manager judge a merge of a task whose every merge the owner decides.
+#[test]
+fn a_task_that_asks_the_owner_asks_them_where_a_manager_judges_too() -> Outcome {
+    let desk = Desk::asking()?.judged_by_a_manager(REPO)?;
+    let details = desk.offer(&titled(github())?)?.details;
+    assert!(format!("{details:?}").contains("asks you about every pull request"));
+    Ok(())
+}
+
 /// Breaks: let anybody but a manager ask the owner; leave the reason out of what the owner reads; let the manager merge
 /// what the owner decides; or go on asking the owner once it is taken back.
 #[test]
