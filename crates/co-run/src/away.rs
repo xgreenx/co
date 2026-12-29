@@ -437,8 +437,9 @@ impl Away<'_> {
             Whole::acts_as_main(&git, &files.shown.main, &goes)?;
             return Ok(Job {
                 repo: repo.clone(),
-                // A commit of its own: a request's checks stand on the one that GitHub shows.
-                commit: git.commit(&goes, &git.tree_of(&goes)?)?,
+                // A commit of its own: a request's checks stand on the one that GitHub shows, and its branch and its end are
+                // found by it.
+                commit: git.commit_now(&goes, &git.tree_of(&goes)?)?,
                 shown: None,
                 command,
                 hosted: what.github,

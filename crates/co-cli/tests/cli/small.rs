@@ -532,6 +532,7 @@ impl Office {
             clone: None,
             taken: None,
             reading: &[],
+            tasks: None,
         });
         Ok(judged.map(drop))
     }

@@ -4,6 +4,7 @@
 
 use std::{
     cell::Cell,
+    collections::BTreeMap,
     env,
     ffi::OsString,
     fs,
@@ -34,6 +35,7 @@ use co_core::{
     Globs,
     Group,
     Joined,
+    Left,
     MANAGER,
     PathRule,
     PrJoined,
@@ -317,6 +319,7 @@ impl Bench {
             clone: None,
             taken: None,
             reading: &[],
+            tasks: None,
         }
     }
 
@@ -510,6 +513,67 @@ fn who_took_a_row_that_the_request_carries_fills_no_review_seat() -> Outcome {
         Some(Decision::Approve),
         "a take after the merge is of what comes next"
     );
+    Ok(())
+}
+
+/// Breaks, each in turn: forget who took a row once they let go of it, and their approve fills the developer's seat for
+/// their own code; take the session that wrote the line for them, where `co` gave the row back; or count a row that they
+/// took after the merge.
+#[test]
+fn who_let_go_of_a_row_that_the_request_carries_fills_no_review_seat() -> Outcome {
+    let bench = Bench::seated(&[])?;
+    bench.limits("")?;
+    let takes = |who: &str| {
+        bench.by_manager(Taken {
+            role: "developer".to_owned(),
+            member: format!("local_{who}"),
+            name: who.to_owned(),
+            row: "Menu".to_owned(),
+            repos: vec![REPO.to_owned()],
+            word: None,
+            said: TakeSaid::default(),
+        })
+    };
+    let given_back = |who: &str| {
+        bench.by_manager(Left {
+            name: who.to_owned(),
+            row: "Menu".to_owned(),
+            waits: Vec::new(),
+            branch: None,
+            done: String::new(),
+            left: String::new(),
+            tried: String::new(),
+            known: String::new(),
+            changes: String::new(),
+            because: Some("nothing came of it for a day".to_owned()),
+            back: None,
+            handed_on: BTreeMap::new().into(),
+        })
+    };
+    let stands = |who: &str| bench.ballot(HEAD, &format!("local_{who}"), "developer");
+    for who in ["dev-7", "dev-8"] {
+        bench.hire(&format!("local_{who}"), who, "developer", CLAUDE)?;
+    }
+    takes("dev-7")?;
+    bench.by_manager(PrRow {
+        url: pull(URL).into(),
+        row: "Menu".to_owned(),
+        beside: Vec::new(),
+    })?;
+    given_back("dev-7")?;
+    let task = bench.verdict("dev-7", bench.approve())?;
+    let given = task.on_pr().pop().ok_or("no verdict")?;
+    assert_eq!(given.beside.as_deref(), Some("wrote a part of it"));
+    assert_eq!(stands("dev-7")?, None);
+
+    bench.verdict("dev-8", bench.approve())?;
+    bench.by_manager(PrSettled {
+        url: pull(URL).into(),
+        state: PrState::Merged,
+    })?;
+    takes("dev-8")?;
+    given_back("dev-8")?;
+    assert_eq!(stands("dev-8")?, Some(Decision::Approve));
     Ok(())
 }
 
@@ -1131,6 +1195,40 @@ fn a_seat_judges_each_of_its_findings_and_approves_over_no_serious_one() -> Outc
             ..bench.ask()
         },
     )?;
+    Ok(())
+}
+
+/// Break: ask only a review as typed fields for the open findings, and a plain approve of a role that `reviews.toml` does not
+/// list, or of a member in another harness, leaves a serious one open.
+#[test]
+fn a_plain_approve_answers_for_the_open_findings_too() -> Outcome {
+    for (seats, harness) in [(&[][..], CLAUDE), (&["developer"][..], "codex")] {
+        let bench = Bench::seated(seats)?;
+        bench.hire("local_peer", "dev-x", "developer", harness)?;
+        let gives = |doc: &Doc<'_>| -> Outcome<String> {
+            let typed = bench.typed(doc)?;
+            let asked = Judgment {
+                typed: Some(&typed),
+                ..bench.ask()
+            };
+            Ok(bench.verdict("peer", asked).refused())
+        };
+        let stands = || bench.ballot(HEAD, "local_peer", "developer");
+        assert_eq!(gives(&Doc::of("changes", &[KEPT]))?, "");
+
+        let refused = bench.verdict("peer", bench.approve()).refused();
+        assert!(
+            refused.starts_with("approve with open finding(s) of a medium or high")
+                && refused.contains("--findings"),
+            "{harness}: {refused}"
+        );
+        assert_eq!(stands()?, Some(Decision::Changes), "{harness}");
+
+        assert_eq!(gives(&Doc::of("approve", &[SMALL]).after(&[FIXED]))?, "");
+        assert_eq!(bench.load()?.open_findings(&pull(URL)).len(), 1);
+        bench.verdict("peer", bench.approve())?;
+        assert_eq!(stands()?, Some(Decision::Approve), "{harness}");
+    }
     Ok(())
 }
 

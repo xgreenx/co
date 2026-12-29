@@ -35,11 +35,18 @@ use super::{
 };
 use crate::cmd::msg::Print as _;
 
-/// The folder that the tests are built in, in that of the versions. The other files of a call have its name.
-fn folder(tested: Tested) -> &'static str {
-    match tested {
-        Tested::Fenced => "fence-tests",
-        Tested::All => "whole-suite",
+/// Where a call keeps what it makes of its tests.
+trait Kept {
+    /// The folder that they are built in, in that of the versions. The other files of the call have its name.
+    fn folder(self) -> &'static str;
+}
+
+impl Kept for Tested {
+    fn folder(self) -> &'static str {
+        match self {
+            Tested::Fenced => "fence-tests",
+            Tested::All => "whole-suite",
+        }
     }
 }
 
@@ -47,21 +54,21 @@ impl Way<'_> {
     /// Where a call writes how far it came, in the update's folder `builds`: the daemon follows it.
     pub(crate) fn tests_end(builds: &Path, tested: Tested) -> PathBuf {
         Proofs::folder_in(builds)
-            .join(folder(tested))
+            .join(tested.folder())
             .with_extension("json")
     }
 
     /// What a call says that the daemon starts.
     pub(crate) fn tests_log(builds: &Path, tested: Tested) -> PathBuf {
         Proofs::folder_in(builds)
-            .join(folder(tested))
+            .join(tested.folder())
             .with_extension("log")
     }
 
     /// Runs the tests `tested` of their newest commit and writes what came of them, unless they ran at it already or another
     /// call goes on.
     pub fn tests(&self, tested: Tested, out: &mut dyn Write) -> Result<(), Refusal> {
-        let lock = self.folder().join(folder(tested)).with_extension("lock");
+        let lock = self.folder().join(tested.folder()).with_extension("lock");
         let unlocked = |e| Refusal::new(format!("{}: {e}", lock.display()));
         fs::create_dir_all(self.folder()).map_err(unlocked)?;
         let Some(_lock) = FileLock::try_open(&lock).map_err(unlocked)? else {
@@ -104,7 +111,7 @@ impl Way<'_> {
         out: &mut dyn Write,
     ) -> Result<Option<End>, Refusal> {
         let named = self.stands()?.named;
-        let folder = self.folder().join(folder(tested));
+        let folder = self.folder().join(tested.folder());
         let apart = |wanted: Wanted| Wanted {
             folder: folder.clone(),
             ..wanted

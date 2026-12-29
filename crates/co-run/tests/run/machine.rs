@@ -5,6 +5,7 @@ use std::{
     fs,
     path::PathBuf,
     process::Command,
+    slice,
     time::{
         Duration,
         Instant,
@@ -238,19 +239,25 @@ fn a_job_whose_own_script_fails_fails_each_command_that_never_began() -> Outcome
     let said = ["cp: no space".to_owned(), "no folder for it".to_owned()];
     let passed = [marks("1 begins"), PASSED.to_owned(), marks("1 ended 0 2")];
     let fault = "away: ended with 2 before it began, in the script of the other machine; its last lines: ";
-    let before = [&[started.clone()], &said[..], &[ended(2)]].concat();
+    let before = [slice::from_ref(&started), &said[..], &[ended(2)]].concat();
     let (ends, logs) = bench.both(&before, 2)?;
     assert_eq!(ends, Ok(vec![Ok(2), Ok(2)]));
     for log in &logs {
         let why = format!("{fault}{} / {}\n", said[0], said[1]);
         assert!(log.ends_with(&why), "{log}");
     }
-    let between = [&[started.clone()], &passed[..], &said[..], &[ended(2)]].concat();
+    let between = [
+        slice::from_ref(&started),
+        &passed[..],
+        &said[..],
+        &[ended(2)],
+    ]
+    .concat();
     let (ends, [first, second]) = bench.both(&between, 2)?;
     assert_eq!(ends, Ok(vec![Ok(0), Ok(2)]));
     assert!(!first.contains(fault), "{first}");
     assert!(second.contains(fault), "{second}");
-    let not_now = [&[started.clone()], &said[..], &[ended(75)]].concat();
+    let not_now = [slice::from_ref(&started), &said[..], &[ended(75)]].concat();
     let (ends, _) = bench.both(&not_now, 75)?;
     assert_eq!(ends, Err(Stays::Lost(said.to_vec())));
     let broken = [&[started], &said[..]].concat();

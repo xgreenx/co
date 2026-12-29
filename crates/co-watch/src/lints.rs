@@ -10,6 +10,7 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
+    convert::Infallible,
     fmt,
     io,
     path::{
@@ -28,6 +29,7 @@ use co_callers::{
     Brought,
     Files,
     IN_LOOP,
+    NO_BASE,
     NOT_KNOWN,
     SHOWN,
     STORED,
@@ -57,7 +59,6 @@ use co_github::{
     Copies,
     GitHub,
     GitHubError,
-    TellsCompares as _,
     github::pull_request::{
         Compare,
         PullRequest,
@@ -235,6 +236,9 @@ pub enum LintError {
     /// What the build of a head from outside gave does not read.
     #[error(transparent)]
     Shelf(#[from] ShelfError),
+    /// Nobody told which requests the change stands on.
+    #[error("which open requests it stands on is not known: {0}")]
+    Below(String),
 }
 
 /// What an index tells of a change, as the lints' own finds.
@@ -367,7 +371,7 @@ impl Linter {
             None => shelf,
         };
         let rules = LintRules::of(&self.build)?;
-        let mut linted =
+        let linted =
             self.copies
                 .reading(repo, (base, head), |clone, start, compare| {
                     let asked = Asked {
@@ -377,7 +381,9 @@ impl Linter {
                     };
                     if origin.is_ours() {
                         let by = (&rules, &self.reader, (&shelf, &built));
-                        return Linter::of_ours(by, &asked, compare);
+                        return Linter::of_ours(by, &asked, compare, || {
+                            Ok(ask.below(open))
+                        });
                     }
                     let mut linted =
                         self.read_fenced(&rules, clone, (start, head), compare.sides())?;
@@ -394,20 +400,17 @@ impl Linter {
                     linted.leave_guards(&rules, &touched, &Linter::no_tests(origin));
                     Ok::<Linted, LintError>(linted)
                 })??;
-        // It parses the texts here, outside of the fence.
-        if origin.is_ours() {
-            self.without_below(&rules, ask, open, &mut linted)?;
-        }
         Ok(linted)
     }
 
-    /// Reads the files of `linted` anew in which a lint that reads one file at a time found something, where the change of
-    /// `ask` stands on that of another request of ours: one of the `open` ones, whose head this one holds.
+    /// Reads the files of `linted` anew in which a lint that reads one file at a time found something, where `asked` holds
+    /// one of the commits that `below` tells: the last ones of other requests of ours, where that is asked. The texts are
+    /// parsed outside of the fence.
     fn without_below(
-        &self,
-        rules: &LintRules,
-        ask: &LintAsk,
-        open: &[UnderReview],
+        (rules, reader): (&LintRules, &Reader),
+        asked: &Asked<'_>,
+        compare: &Compare,
+        below: impl FnOnce() -> Result<BTreeSet<Sha>, LintError>,
         linted: &mut Linted,
     ) -> Result<(), LintError> {
         let by_text = rules.by_text();
@@ -421,60 +424,46 @@ impl Linter {
         if files.is_empty() {
             return Ok(());
         }
-        // Only a ready one was let go by the lints: a merge of this one would bring what they still ask there.
-        let is_own = |one: &&UnderReview| one.name.pull_request() == ask.pr.as_ref();
-        let is_draft = open.iter().find(is_own).is_some_and(|own| own.draft);
-        let others = open
-            .iter()
-            .filter(|other| ask.may_stand_on(other) && (is_draft || !other.draft));
-        let below: Vec<&Sha> = others
-            .filter(|other| {
-                let held = self.copies.holds(&ask.repo, &ask.head, &other.head);
-                held.unwrap_or_else(|error| {
-                    tracing::warn!(name = %other.name, %error, "lints: whether a change stands on this one is not known");
-                    false
-                })
-            })
-            .map(|other| &other.head)
-            .collect();
+        let runner = System::default();
+        let mut below = below()?;
         if below.is_empty() {
             return Ok(());
         }
-        let read = |clone: &Path, start: &Sha, compare: &Compare| {
-            let runner = System::default();
-            let texts = |commit, paths: &mut dyn Iterator<Item = &str>| {
-                Files {
-                    clone,
-                    commit,
-                    runner: &runner,
-                }
-                .texts(paths)
-            };
-            let sides = compare.sides().filter(|(_, new)| files.contains(*new));
-            let sides: Vec<(&str, &str)> = sides.collect();
-            let mut under: BTreeMap<&str, Vec<String>> = BTreeMap::new();
-            for commit in &below {
-                let mut told = texts(commit, &mut sides.iter().map(|(_, new)| *new))?;
-                for (_, new) in &sides {
-                    under.entry(new).or_default().extend(told.remove(*new));
-                }
+        // One of the same commit brings nothing that this change does not, and what its start holds is no part of it.
+        let since: BTreeSet<Sha> = asked.commits(&runner)?.into_iter().collect();
+        below.retain(|commit| *commit != asked.head && since.contains(commit));
+        if below.is_empty() {
+            return Ok(());
+        }
+        let texts = |commit, paths: &mut dyn Iterator<Item = &str>| {
+            Files {
+                clone: asked.clone,
+                commit,
+                runner: &runner,
             }
-            let before = texts(start, &mut sides.iter().map(|(old, _)| *old))?;
-            let after = texts(&ask.head, &mut sides.iter().map(|(_, new)| *new))?;
-            let edited: Vec<Edited<'_>> = sides
-                .iter()
-                .map(|(old, new)| Edited {
-                    path: new,
-                    before: before.get(*old).map(String::as_str),
-                    after: after.get(*new).map(String::as_str),
-                    below: under.get(new).map_or(&[], Vec::as_slice),
-                })
-                .collect();
-            Ok::<_, LintError>(self.reader.added(&edited, by_text.clone())?)
+            .texts(paths)
         };
-        let added = self
-            .copies
-            .reading(&ask.repo, (&ask.base, &ask.head), read)??;
+        let sides = compare.sides().filter(|(_, new)| files.contains(*new));
+        let sides: Vec<(&str, &str)> = sides.collect();
+        let mut under: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+        for commit in &below {
+            let mut told = texts(commit, &mut sides.iter().map(|(_, new)| *new))?;
+            for (_, new) in &sides {
+                under.entry(new).or_default().extend(told.remove(*new));
+            }
+        }
+        let before = texts(&asked.base, &mut sides.iter().map(|(old, _)| *old))?;
+        let after = texts(&asked.head, &mut sides.iter().map(|(_, new)| *new))?;
+        let edited: Vec<Edited<'_>> = sides
+            .iter()
+            .map(|(old, new)| Edited {
+                path: new,
+                before: before.get(*old).map(String::as_str),
+                after: after.get(*new).map(String::as_str),
+                below: under.get(new).map_or(&[], Vec::as_slice),
+            })
+            .collect();
+        let added = reader.added(&edited, by_text.clone())?;
         // Of a file that does not read this time the first answer stands.
         let unread: BTreeSet<&str> =
             added.unread.iter().map(|(path, _)| path.as_str()).collect();
@@ -494,15 +483,18 @@ impl Linter {
     }
 
     /// What the lints of `rules` say of `asked`, a change of ours to the files of `compare`: `reader` parses their texts, and the
-    /// indexes on `shelf` tell the rest, as its build is `built`.
+    /// indexes on `shelf` tell the rest, as its build is `built`. What a function grew by in another request that it stands on is
+    /// asked about there alone: `below` tells the last commits of those that may be.
     pub fn of_ours(
         (rules, reader, (shelf, built)): (&LintRules, &Reader, (&Shelf, &HeadBuild)),
         asked: &Asked<'_>,
         compare: &Compare,
+        below: impl FnOnce() -> Result<BTreeSet<Sha>, LintError>,
     ) -> Result<Linted, LintError> {
         let ends = (&asked.base, &asked.head);
         let mut linted =
             Linter::read((rules, reader), asked.clone, ends, compare.sides())?;
+        Linter::without_below((rules, reader), asked, compare, below, &mut linted)?;
         let touched = compare.sides().map(|(_, path)| path).collect();
         let by = (shelf, rules, (Origin::Ours, built));
         Linter::by_compiler(by, asked, &touched, &mut linted);
@@ -678,7 +670,10 @@ impl Linter {
                 }
                 return;
             }
-            Ok(Brought::NotYet) => match built {
+            Ok(Brought::NoBase) if !matches!(built, HeadBuild::Pointed) => {
+                Gap::Tool(format!("the compiler's lints did not look: {NO_BASE}"))
+            }
+            Ok(Brought::NotYet | Brought::NoBase) => match built {
                 HeadBuild::Soon => Gap::NotYet(NOT_YET.to_owned()),
                 HeadBuild::Last => Gap::NotYet(LAST.to_owned()),
                 HeadBuild::Pointed => Gap::NotYet(POINTED.to_owned()),
@@ -810,13 +805,14 @@ pub struct LintAsk {
 }
 
 impl LintAsk {
-    /// Whether its change may hold that of `other`, a request of ours: not its own, nor one at the same commit.
-    fn may_stand_on(&self, other: &UnderReview) -> bool {
-        let named = other.name.pull_request();
-        named.is_some_and(|named| named.repo == self.repo)
-            && named != self.pr.as_ref()
-            && other.ours
-            && other.head != self.head
+    /// The last commits of the other ones among the `open` that its change may stand on.
+    fn below(&self, open: &[UnderReview]) -> BTreeSet<Sha> {
+        let is_own = |one: &UnderReview| one.name.pull_request() == self.pr.as_ref();
+        let is_draft = open
+            .iter()
+            .find(|one| is_own(one))
+            .is_some_and(|own| own.draft);
+        UnderReview::below(open, is_own, is_draft)
     }
 
     /// Its request or change among the `open` ones. A change that no request shows is known by its last commit.
@@ -845,6 +841,47 @@ impl LintAsk {
             head: opened.head.clone(),
             pr: None,
         }
+    }
+}
+
+/// Where a commit is about to be pushed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PushedTo {
+    /// The repository.
+    pub repo: Repo,
+    /// The refs that it sets there.
+    pub refs: BTreeSet<String>,
+}
+
+/// `pr.below`: the last commits of the open requests that a commit about to be pushed may stand on; none while nobody read
+/// which are open.
+pub struct BelowRoute;
+
+impl Route for BelowRoute {
+    const NAME: &'static str = "pr.below";
+    type Ask = PushedTo;
+    type Answer = Option<BTreeSet<Sha>>;
+    const WRITES: bool = false;
+}
+
+/// Answers [`BelowRoute`].
+pub struct BelowServed(pub Arc<dyn Reviewed>);
+
+impl Serves for BelowServed {
+    type Route = BelowRoute;
+    type Error = Infallible;
+
+    fn serve(&self, pushed: PushedTo) -> Result<Option<BTreeSet<Sha>>, Infallible> {
+        let is_own = |one: &UnderReview| {
+            let own = one.branch.as_ref();
+            own.is_some_and(|own| pushed.refs.contains(&format!("refs/heads/{own}")))
+        };
+        let open = self.0.under_review(&pushed.repo);
+        Ok(open.map(|open| {
+            // A branch without a request gets a draft.
+            let is_draft = open.iter().filter(|one| is_own(one)).all(|own| own.draft);
+            UnderReview::below(&open, is_own, is_draft)
+        }))
     }
 }
 

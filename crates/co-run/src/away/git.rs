@@ -82,15 +82,17 @@ pub(crate) struct Change {
 
 impl Ancestry for Git<'_> {
     fn ran(&self, args: &[&str]) -> Result<Done, RunError> {
-        self.runner.run(&self.command(args, None))
+        self.runner.run(&self.command(args, &[]))
     }
 }
 
 impl Git<'_> {
-    fn command(&self, words: &[&str], more: Option<(&str, &OsStr)>) -> Command<'_> {
+    fn command(&self, words: &[&str], more: &[(&str, &OsStr)]) -> Command<'_> {
         let mut env = Env::current().real().for_repo();
-        env.0
-            .extend(more.map(|(name, value)| (name.into(), value.into())));
+        env.0.extend(
+            more.iter()
+                .map(|&(name, value)| (name.into(), value.into())),
+        );
         let settings = [
             "--no-replace-objects",
             "-c",
@@ -107,7 +109,7 @@ impl Git<'_> {
         &self,
         words: &[&str],
         input: &str,
-        more: Option<(&str, &OsStr)>,
+        more: &[(&str, &OsStr)],
     ) -> Result<Done, Stays> {
         let done = self.runner.run(&self.command(words, more).input(input));
         done.map_err(Stays::unread)
@@ -126,12 +128,12 @@ impl Git<'_> {
 
     /// What it says to `words` with `input` on its standard input.
     fn told(&self, words: &[&str], input: &str) -> Result<String, Stays> {
-        Git::text(self.run(words, input, None)?)
+        Git::text(self.run(words, input, &[])?)
     }
 
     /// What it says to `words`; nothing where it ends with 1, by which it says that there is nothing.
     pub(crate) fn or_none(&self, words: &[&str]) -> Result<String, Stays> {
-        let done = self.run(words, "", None)?;
+        let done = self.run(words, "", &[])?;
         match done.code {
             Some(1) => Ok(String::new()),
             _ => Git::text(done),
@@ -186,11 +188,11 @@ impl Git<'_> {
     /// demand would fetch each other one by itself.
     fn but_for(&self, name: &str, heads: &BTreeSet<Sha>) -> Result<String, Stays> {
         let asked: String = heads.iter().map(|head| format!("{head}\n")).collect();
-        let here = Some(("GIT_NO_LAZY_FETCH", OsStr::new("1")));
+        let here = [("GIT_NO_LAZY_FETCH", OsStr::new("1"))];
         let told = Git::text(self.run(
             &["cat-file", "--batch-check=%(objectname)"],
             &asked,
-            here,
+            &here,
         )?)?;
         // Of one that it lacks it says `<id> missing`.
         let held = told.lines().filter(|line| !line.contains(' '));
@@ -244,7 +246,7 @@ impl Git<'_> {
             stood.extend(self.kept(rebase)?.map(|name| name.trim().to_owned()));
         }
         // In a clone that never stood on a commit git has no log to read, and says so by an error.
-        let log = match self.run(&["reflog", "exists", "HEAD"], "", None)?.code {
+        let log = match self.run(&["reflog", "exists", "HEAD"], "", &[])?.code {
             Some(1) => String::new(),
             _ => self.read(&["log", "-g", "--date=unix", "--format=%gd %gs", "HEAD"])?,
         };
@@ -293,13 +295,13 @@ impl Git<'_> {
 
     /// Puts `patch` into the clone's files, or into none of them. False where one no longer fits.
     pub(crate) fn applies(&self, patch: &str) -> Result<bool, Stays> {
-        let done = self.run(&["apply", "--whitespace=nowarn"], patch, None)?;
+        let done = self.run(&["apply", "--whitespace=nowarn"], patch, &[])?;
         Ok(done.succeeded())
     }
 
     /// Whether the clone's files hold what `patch` puts into them.
     pub(crate) fn has_applied(&self, patch: &str) -> Result<bool, Stays> {
-        let done = self.run(&["apply", "--reverse", "--check"], patch, None)?;
+        let done = self.run(&["apply", "--reverse", "--check"], patch, &[])?;
         Ok(done.succeeded())
     }
 
@@ -373,7 +375,7 @@ impl Git<'_> {
         ids: impl IntoIterator<Item = &'i str>,
     ) -> Result<Vec<Vec<u8>>, Stays> {
         let asked: String = ids.into_iter().map(|id| format!("{id}\n")).collect();
-        let done = self.run(&["cat-file", "--batch"], &asked, None)?.checked();
+        let done = self.run(&["cat-file", "--batch"], &asked, &[])?.checked();
         let told = done.map_err(|error| {
             Stays::Here(format!("git does not read the files: {error}"))
         })?;
@@ -440,15 +442,40 @@ impl Git<'_> {
         let folder = tempfile::tempdir()
             .map_err(|error| Stays::Here(format!("no index for the files: {error}")))?;
         let index = folder.path().join("index");
-        let index = Some(("GIT_INDEX_FILE", index.as_os_str()));
-        let on = |words: &[&str], input: &str| Git::text(self.run(words, input, index)?);
+        let index = [("GIT_INDEX_FILE", index.as_os_str())];
+        let on = |words: &[&str], input: &str| Git::text(self.run(words, input, &index)?);
         on(&["read-tree", tree.as_str()], "")?;
         on(&[&["update-index"], words].concat(), input)?;
         Git::id(&on(&["write-tree"], "")?)
     }
 
-    /// A commit of `tree` on `base` that no branch holds.
+    /// A commit of `tree` on `base` that no branch holds, made now: another one at each second.
+    pub(crate) fn commit_now(&self, base: &Sha, tree: &Sha) -> Result<Sha, Stays> {
+        self.committed(base, tree, &[])
+    }
+
+    /// The commit of `tree` on `base`, that no branch holds and that has the date of `base`: the same one whenever it is made.
     pub(crate) fn commit(&self, base: &Sha, tree: &Sha) -> Result<Sha, Stays> {
+        let shown = [
+            "show",
+            "-s",
+            "--no-show-signature",
+            "--format=@%ct +0000",
+            base.as_str(),
+        ];
+        let date = self.read(&shown)?;
+        let date = OsStr::new(date.trim());
+        let dates = ["GIT_AUTHOR_DATE", "GIT_COMMITTER_DATE"].map(|name| (name, date));
+        self.committed(base, tree, &dates)
+    }
+
+    /// A commit of `tree` on `base`, made with `more` in git's environment.
+    fn committed(
+        &self,
+        base: &Sha,
+        tree: &Sha,
+        more: &[(&str, &OsStr)],
+    ) -> Result<Sha, Stays> {
         let words = [
             "commit-tree",
             "--no-gpg-sign",
@@ -458,7 +485,7 @@ impl Git<'_> {
             "Changes",
             tree.as_str(),
         ];
-        Git::id(&self.read(&words)?)
+        Git::id(&Git::text(self.run(&words, "", more)?)?)
     }
 }
 

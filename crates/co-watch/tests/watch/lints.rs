@@ -109,6 +109,7 @@ use co_watch::{
         READ,
     },
     lints::{
+        BelowServed,
         HeadBuild,
         HeadLooks,
         LintAsk,
@@ -116,6 +117,7 @@ use co_watch::{
         Lints,
         LintsServed,
         LintsTold,
+        PushedTo,
         StopsAsk,
         ToDraft,
     },
@@ -1103,6 +1105,49 @@ fn what_a_request_below_adds_is_asked_about_there_alone() {
     let both = [own, other(7, &below, true)].map(draft);
     *case.open.0.lock().expect("the requests") = Some(both.to_vec());
     assert_eq!(case.says(&head).finds, [], "both are drafts");
+}
+
+/// Breaks: take the last push of the branch itself, or a stranger's request for one below; take a draft for
+/// one where a ready request is pushed to; or say none while the open ones are not known.
+#[test]
+fn a_push_is_told_the_requests_that_its_branch_may_stand_on() {
+    let request = |number: u64, branch: &str, ours: bool, draft: bool| UnderReview {
+        name: format!("https://github.com/{REPO}/pull/{number}")
+            .parse()
+            .expect("a pull request"),
+        head: commit_id(&number.to_string()),
+        base: ReviewBase::Branch(TRUNK.to_owned()),
+        below: None,
+        ours,
+        branch: ours.then(|| branch.to_owned()),
+        draft,
+        pushed: None,
+    };
+    let open = Arc::new(Open::default());
+    let served = BelowServed(Arc::clone(&open) as Arc<dyn Reviewed>);
+    let told = |branches: &[&str]| {
+        let refs = branches.iter().map(|one| format!("refs/heads/{one}"));
+        let pushed = PushedTo {
+            repo: REPO.parse().expect("a repository"),
+            refs: refs.collect(),
+        };
+        served.serve(pushed).expect("an answer")
+    };
+    assert_eq!(told(&["new"]), None);
+    let all = vec![
+        request(1, "ready", true, false),
+        request(2, "draft", true, true),
+        request(3, "strange", false, false),
+    ];
+    *open.0.lock().expect("the requests") = Some(all);
+    let heads = |numbers: &[u64]| {
+        let heads = numbers.iter().map(|one| commit_id(&one.to_string()));
+        Some(heads.collect::<BTreeSet<Sha>>())
+    };
+    assert_eq!(told(&["new"]), heads(&[1, 2]));
+    assert_eq!(told(&["draft"]), heads(&[1]));
+    assert_eq!(told(&["ready"]), heads(&[]));
+    assert_eq!(told(&["draft", "ready"]), heads(&[]));
 }
 
 /// Breaks: ask for a member's clone where the index of the head holds what the lints find in its contracts; or tell a find

@@ -69,7 +69,8 @@ pub(crate) struct Shop {
     task: String,
     /// Where the changes of the tasks count.
     pub(crate) room: Arc<Room>,
-    requests: Arc<OpenRequests>,
+    /// What GitHub told.
+    pub(crate) requests: Arc<OpenRequests>,
     /// What tells the open changes.
     pub(crate) open: Arc<OpenChanges>,
 }
@@ -109,8 +110,8 @@ impl Shop {
         self.looks_at(FakeGitHub::new());
     }
 
-    fn looks_at(&self, github: FakeGitHub) -> RequestSources {
-        let github = Arc::new(github);
+    pub(crate) fn looks_at(&self, github: impl Into<Arc<FakeGitHub>>) -> RequestSources {
+        let github = github.into();
         let reading = Arc::clone(&github);
         let known = self.tasks.suite().root().join("known");
         let looks = RequestSources {

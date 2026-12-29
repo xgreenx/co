@@ -1,5 +1,5 @@
 //! What `git push` has checked before it sends a branch: a run of the queue starts the checks of the commit on the other
-//! machine, waits for them, and pushes that commit once they passed.
+//! machine, waits for them, and pushes that commit once they passed. The call waits for that run and prints its end.
 
 use std::{
     ffi::OsString,
@@ -51,6 +51,7 @@ use co_run::{
     Lanes,
     OfPush,
     Out,
+    Reader,
     Seen,
     Silence,
     Starts,
@@ -89,8 +90,10 @@ use crate::{
     },
 };
 
+mod awaited;
 mod catch_up;
 
+use awaited::Awaited;
 use catch_up::CatchUp;
 
 /// Why the checks of a push never run on this machine.
@@ -99,6 +102,12 @@ const THERE: &str = "a push is checked on the other machine";
 const LOOK: Duration = Duration::from_secs(30);
 /// How long the push itself may take, its hook's search with it.
 const PUSH: Duration = Duration::from_secs(600);
+/// What a push says of its wait.
+const WAITS: &str = "This call ends once it is pushed or refused, and prints all that was found. Cut off, it loses nothing: a \
+                     message tells the end then. Keep the clone until it is over.";
+/// The same of a push that another member started, who alone gets that message.
+const WAITS_ALONG: &str = "This call ends once it is pushed or refused, and prints all that was found. Cut off, it hears \
+                           no more of it: push again.";
 /// How many places of one failed check its message names.
 const PLACES: usize = 40;
 
@@ -235,13 +244,17 @@ impl Pushing<'_, '_> {
             let same = old.entry.what.commit.as_ref() == Some(commit)
                 && old.entry.target() == Some(&checking.target);
             if same {
+                let id = old.entry.id;
+                let caller = queue.company.caller(queue.company.reader()?)?;
+                let is_own = old.entry.what.owner == caller;
+                let reader = is_own.then(|| queue.runs.reader(id)).transpose()?;
+                let waits = if is_own { WAITS } else { WAITS_ALONG };
                 self.says(&format!(
-                    "co: not pushed yet: run {} checks {} since {}. A message tells you when it is pushed.\n",
-                    old.entry.id,
+                    "co: not pushed yet: run {id} checks {} since {}. {waits}\n",
                     commit.short_sha(),
                     old.entry.added
                 ));
-                return Ok(Next::Ends(ExitCode::from(QUEUED)));
+                return Ok(Next::Ends(self.waits(&queue, id, reader)));
             }
         }
         let remote = match &words.remote {
@@ -269,13 +282,28 @@ impl Pushing<'_, '_> {
         }
         // Nothing refuses it from here on, so the one under way goes only for one that starts.
         self.unsent(&queue.replaced(&under_way, &checking)?);
-        let id = queue.start(sends)?;
+        let place = queue.runs.add(sends, SystemClock.now().into())?;
+        // It reads along before the run begins, so no message is ahead of it.
+        let reader = queue.runs.reader(place.id())?;
+        let id = Queue::begun(place)?;
         self.says(&format!(
-            "co: not pushed yet: run {id} checks {}. A message tells you when it is pushed, or what failed. Go on, and keep \
-             the clone until then.\n",
+            "co: not pushed yet: run {id} checks {}. {WAITS}\n",
             commit.short_sha()
         ));
-        Ok(Next::Ends(ExitCode::from(QUEUED)))
+        Ok(Next::Ends(self.waits(&queue, id, Some(reader))))
+    }
+
+    /// The exit code of a push that run `id` makes, once that is over; [`QUEUED`] where its end cannot be waited for.
+    fn waits(&self, queue: &Queue<'_, '_>, id: u64, reader: Option<Reader>) -> ExitCode {
+        let runs = &queue.runs;
+        let later = match reader {
+            Some(_) => "a message tells the end",
+            None => "`git push` again tells the end",
+        };
+        Awaited { runs, id, reader }.ends().unwrap_or_else(|why| {
+            self.says(&format!("co: {later} of run {id}: {why}\n"));
+            ExitCode::from(QUEUED)
+        })
     }
 
     /// Each ref of `sent` with what is sent there, a branch by its commit, and what a forced one must still hold there.
@@ -522,31 +550,33 @@ impl Queue<'_, '_> {
             what: &what,
             to: target,
         };
-        let (cleared, asked) = match push.checks() {
-            Ok(Checks::Cleared(cleared, asked)) => (cleared, asked),
-            Ok(Checks::Failed(failed)) => {
-                return push.ends(turn, false, &push.not_pushed(&failed))
-            }
-            Err(why) => {
-                return push.ends(turn, false, &push.not_pushed(&format!("- {why}\n")))
-            }
+        let Checked {
+            cleared,
+            mut finds,
+            is_built_here,
+        } = push.checks().unwrap_or_else(|why| Checked {
+            cleared: None,
+            finds: vec![format!("- {why}")],
+            is_built_here: false,
+        });
+        // The clone still knows what its branch held before.
+        finds.extend(push.reached(is_built_here && cleared.is_none()));
+        let Some(cleared) = cleared else {
+            let not_pushed = format!(
+                "**Not pushed: {push}.** Mend what its checks found, commit and `git push` again."
+            );
+            return push.ends(turn, false, (not_pushed, finds));
         };
         turn.clears(cleared.clone())?;
-        // The clone still knows what its branch held before.
-        let reached = push.reached();
         match push.sent() {
-            Ok(()) => {
-                let pushed = push.pushed(&cleared);
-                push.ends(turn, true, &format!("{pushed}{asked}{reached}"))
-            }
-            Err(why) => push.ends(
-                turn,
-                false,
-                &format!(
+            Ok(()) => push.ends(turn, true, (push.pushed(&cleared), finds)),
+            Err(why) => {
+                let not_pushed = format!(
                     "**Not pushed: {push}.** Its checks are over, and git or a rule refused the push. `git push` again starts \
                      no check anew where they passed:\n\n{why}"
-                ),
-            ),
+                );
+                push.ends(turn, false, (not_pushed, finds))
+            }
         }
     }
 }
@@ -561,11 +591,13 @@ struct PushRun<'a, 'c, 'e> {
 }
 
 /// What the checks of a push came to.
-enum Checks {
-    /// The commit may go. What the lints ask its author all the same, below the words of the push.
-    Cleared(Cleared, String),
-    /// These failed, each with its places.
-    Failed(String),
+struct Checked {
+    /// What lets the commit go; none where one of them failed.
+    cleared: Option<Cleared>,
+    /// What they found, in their order: each that failed with its places, and what the lints refuse and ask.
+    finds: Vec<String>,
+    /// Whether a check was to build it on this machine, which tells the ways to what it changes.
+    is_built_here: bool,
 }
 
 /// What it pushes, and where.
@@ -581,8 +613,8 @@ impl fmt::Display for PushRun<'_, '_, '_> {
 }
 
 impl PushRun<'_, '_, '_> {
-    /// Runs the checks step by step, those of one step whatever becomes of the others.
-    fn checks(&self) -> Result<Checks, Refusal> {
+    /// Runs the checks step by step, each whatever becomes of the others: their author mends all that they find at once.
+    fn checks(&self) -> Result<Checked, Refusal> {
         let commit = self.what.commit.clone();
         let commit = commit.ok_or_else(|| Refusal::new("the push is of no commit"))?;
         let files = Files::at(&self.what.clone, self.what.repo.clone(), &commit)?;
@@ -600,7 +632,9 @@ impl PushRun<'_, '_, '_> {
             heads: HeadAsk::default(),
         };
         let mut cleared = Cleared::Nothing;
-        let (mut untold, mut asked) = (None, String::new());
+        let (mut untold, mut silent) = (None, None);
+        let (mut finds, mut has_failed) = (Vec::new(), false);
+        let mut builds_here = false;
         for step in steps {
             let (mut whats, mut failed) = (Vec::new(), String::new());
             for command in step {
@@ -630,8 +664,14 @@ impl PushRun<'_, '_, '_> {
                 }
             }
             let is_built_here = whats.iter().any(|what| what.lane == Lane::Clippy);
+            builds_here |= is_built_here;
+            // An error holds the push as a failed check does, and hides nothing of what was found.
+            let jobs = self.jobs(whats).unwrap_or_else(|why| {
+                let _ = writeln!(failed, "- no check of this step started: {why}");
+                Vec::new()
+            });
             let mut runs = Vec::new();
-            for what in self.jobs(whats)? {
+            for what in jobs {
                 let words = what.said();
                 match self.queue.start(what) {
                     Ok(run) => runs.push(run),
@@ -640,73 +680,91 @@ impl PushRun<'_, '_, '_> {
                     }
                 }
             }
-            let (ended, is_silent) = self.ended(&runs)?;
+            let (ended, is_silent) = self.ended(&runs).unwrap_or_else(|why| {
+                let _ = writeln!(
+                    failed,
+                    "- how the checks of this step ended is not known: {why}"
+                );
+                (Vec::new(), false)
+            });
             for seen in ended {
                 if seen.state != State::Ended(End::Passed) {
                     failed.push_str(&self.failed(&seen));
                 }
             }
+            has_failed |= !failed.is_empty();
+            finds.extend(Some(failed).filter(|failed| !failed.is_empty()));
             if is_built_here {
-                let finds = self.finds();
-                if let Some(refused) = finds.refused {
-                    let _ = write!(failed, "\nThe lints refuse:\n\n{refused}");
-                }
-                asked = finds.asked;
-            }
-            if !failed.is_empty() {
-                return Ok(Checks::Failed(failed));
+                let Finds { refused, asked } = self.finds();
+                has_failed |= refused.is_some();
+                let refused =
+                    refused.map(|refused| format!("**The lints refuse:**\n\n{refused}"));
+                finds.extend(refused);
+                finds.extend(Some(asked).filter(|asked| !asked.is_empty()));
             }
             if is_silent {
-                let why = format!(
+                // It takes none of the later ones either.
+                silent = Some(format!(
                     "the other machine took none of its checks for {:#}",
                     self.lanes.push_waits()
-                );
-                return Ok(Checks::Cleared(Cleared::Unchecked(why), asked));
+                ));
+                break;
             }
         }
-        let cleared = match untold {
-            Some(why) => Cleared::Unchecked(format!("no test ran: {why}")),
-            None => cleared,
-        };
-        Ok(Checks::Cleared(cleared, asked))
+        let unchecked =
+            silent.or_else(|| untold.map(|why| format!("no test ran: {why}")));
+        if has_failed {
+            finds.extend(unchecked.map(|why| format!("Not all was checked: {why}")));
+            return Ok(Checked {
+                cleared: None,
+                finds,
+                is_built_here: builds_here,
+            });
+        }
+        Ok(Checked {
+            cleared: Some(unchecked.map_or(cleared, Cleared::Unchecked)),
+            finds,
+            is_built_here: builds_here,
+        })
     }
 
-    /// What the lints find by the build that Clippy made of the commit here. What they ask stands below the words of the push.
-    /// A fault of theirs holds no push: the request stays a draft until they looked.
+    /// What the lints find by the build that Clippy made of the commit here. A fault of theirs holds no push: the request stays a
+    /// draft until they looked.
     fn finds(&self) -> Finds {
         let built = Built::of(self.queue.company, self.what);
         let finds = built.and_then(|built| match built {
-            Some(built) => built.finds(),
+            Some(built) => built.finds(self.to),
             None => Ok(Finds::default()),
         });
         match finds {
             Ok(finds) if finds.asked.is_empty() => finds,
             Ok(Finds { refused, asked }) => Finds {
                 refused,
-                asked: format!("\n\n**The lints ask:**\n\n{asked}"),
+                asked: format!("**The lints ask:**\n\n{asked}"),
             },
             Err(why) => Finds {
                 refused: None,
-                asked: format!("\n\nThe lints did not look: {why}"),
+                asked: format!("The lints did not look: {why}"),
             },
         }
     }
 
-    /// What reaches the code that it changes, with the question that goes with it; empty where nothing does.
-    fn reached(&self) -> String {
+    /// What reaches the code that it changes, with the question that goes with it; none where nothing does. Where a check
+    /// failed, the commit may have no build that tells it, which is said where one was `due`.
+    fn reached(&self, due: bool) -> Option<String> {
         let built = Built::of(self.queue.company, self.what);
         let reached = built.and_then(|built| match built {
             Some(built) => built.reached(self.to),
+            None if due => Err(Refusal::new("this commit has no build here")),
             None => Ok(None),
         });
         match reached {
-            Ok(Some(reached)) => format!(
-                "\n\n**Is all done that hangs on this change?** These ways lead to what it changes. Look at each, and push what is \
+            Ok(reached) => reached.map(|reached| format!(
+                "**Is all done that hangs on this change?** These ways lead to what it changes. Look at each, and push what is \
                  missing:\n\n{reached}"
-            ),
-            Ok(None) => String::new(),
+            )),
             Err(why) => {
-                format!("\n\nWhat reaches the code that it changes is not known: {why}")
+                Some(format!("What reaches the code that it changes is not known: {why}"))
             }
         }
     }
@@ -746,10 +804,10 @@ impl PushRun<'_, '_, '_> {
                 .iter()
                 .map(|id| queue.one(*id))
                 .collect::<Result<_, _>>()?;
+            let is_silent = silence.lasts(&seen, Instant::now())
+                >= self.lanes.push_waits().unsigned_abs();
             let (open, over): (Vec<Seen>, Vec<Seen>) =
                 seen.into_iter().partition(|seen| seen.state.open());
-            let is_silent = silence.lasts(&open, Instant::now())
-                >= self.lanes.push_waits().unsigned_abs();
             if is_silent {
                 let out = Out {
                     by: self.what.owner.clone(),
@@ -811,12 +869,6 @@ impl PushRun<'_, '_, '_> {
         said
     }
 
-    fn not_pushed(&self, failed: &str) -> String {
-        format!(
-            "**Not pushed: {self}.** Mend this, commit and `git push` again:\n\n{failed}"
-        )
-    }
-
     fn pushed(&self, cleared: &Cleared) -> String {
         let mut how = match cleared {
             Cleared::Passed => "each check passed".to_owned(),
@@ -860,11 +912,30 @@ impl PushRun<'_, '_, '_> {
         }
     }
 
-    /// Ends the run, whose owner reads `text`.
-    fn ends(&self, turn: Turn, passed: bool, text: &str) -> Result<ExitCode, Refusal> {
-        io::Write::write_all(&mut io::stdout(), format!("{text}\n").as_bytes())
-            .map_err(|error| Refusal::new(format!("the run's log: {error}")))?;
-        turn.telling(text.to_owned()).worked(passed, &SystemClock)?;
+    /// Ends the run, whose owner reads `text` of its end and what was found. The text says where all of that stands: a pipe
+    /// may have cut it off.
+    fn ends(
+        &self,
+        turn: Turn,
+        passed: bool,
+        (text, finds): (String, Vec<String>),
+    ) -> Result<ExitCode, Refusal> {
+        let finds = finds.iter().map(|find| find.trim_end());
+        let finds = finds.collect::<Vec<_>>().join("\n\n");
+        let text = match finds.is_empty() {
+            true => text,
+            false => {
+                let log = self.queue.runs.log(self.id);
+                format!("{text}\n\nAll that was found: {}", log.display())
+            }
+        };
+        io::Write::write_all(
+            &mut io::stdout(),
+            format!("{finds}\n\n{text}\n").as_bytes(),
+        )
+        .map_err(|error| Refusal::new(format!("the run's log: {error}")))?;
+        let finds = Some(finds).filter(|finds| !finds.is_empty());
+        turn.telling(text, finds).worked(passed, &SystemClock)?;
         Ok(ExitCode::SUCCESS)
     }
 }

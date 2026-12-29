@@ -126,7 +126,7 @@ fn the_texts_of_a_clone_are_parsed_in_the_sandbox() {
     assert!(!clone.pack(&clone.texts.0.head).exists());
     let state = clone.case.asks().state;
     assert!(!state.join("texts/copy.git").exists());
-    let again = served.serve(clone.texts.clone()).expect("an answer");
+    let again = served.serve(clone.texts).expect("an answer");
     assert_eq!(again, TextsRead::Unknown);
 }
 
