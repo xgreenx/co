@@ -98,10 +98,12 @@ const CRASH: &str = r#"echo "resume=$1" >> "$HOME/starts"
 exit 3
 "#;
 
-/// A CLI whose plan refuses its first turn. Its second one keeps what the launcher's record says meanwhile.
+/// A CLI whose plan refuses its first turn. Its second one keeps what the launcher's record says meanwhile. The launcher puts a
+/// new file in the record's place as the turn starts: `cp` of Linux copies nothing of a file that is replaced so, and `cat`
+/// reads the one it opened to its end.
 const REFUSED: &str = r#"echo "started ${1:-c-1}"
 [ -e "$HOME/record.json" ] || { : > "$HOME/record.json"; echo "ended limited"; exit 1; }
-cp "$HOME/../record.json" "$HOME/record.json"
+cat "$HOME/../record.json" > "$HOME/record.json"
 cat > /dev/null
 echo "ended done"
 "#;

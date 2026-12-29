@@ -192,7 +192,6 @@ use co_core::{
 use co_fixtures::{
     Prepared,
     Program,
-    TELLS_LEVEL,
     daemon::Played,
     github::{
         FakeGitHub,
@@ -200,7 +199,6 @@ use co_fixtures::{
         ci_at,
         opened,
     },
-    level_behind,
     renamed::Renamed,
     settings::settings,
     staff::hired,
@@ -259,7 +257,6 @@ use co_store::{
     origin::NAMED,
     store::Store,
 };
-use co_sys::Behind;
 use co_watch::{
     duty::Records,
     fencetests,
@@ -306,7 +303,6 @@ mod sandbox;
 const CARGO: &str = r#"#!/bin/sh
 echo build >> "$BUILDS"
 echo "$PWD $*" > "$SETTINGS.argv"
-sh -c "$TELLS_LEVEL" > "$SETTINGS.level"
 [ -z "$SLOW" ] || sleep "$SLOW"
 out="${CARGO_TARGET_DIR:-target}/${CARGO_BUILD_TARGET:+$CARGO_BUILD_TARGET/}release"
 [ "$1" != install ] || out=$CARGO_INSTALL_ROOT/bin
@@ -592,7 +588,6 @@ impl Checkout {
             ("LAUNCHES", launches.clone().into_os_string()),
             ("SETTINGS", folder.path().join("settings").into_os_string()),
             ("LAID", folder.path().join("laid").into_os_string()),
-            ("TELLS_LEVEL", TELLS_LEVEL.into()),
         ] {
             env.0.insert(OsString::from(name), value);
         }
@@ -848,13 +843,6 @@ impl Checkout {
     /// Where the last build ran, and its arguments.
     fn built_with(&self) -> String {
         fs::read_to_string(self._folder.path().join("settings.argv")).expect("a build")
-    }
-
-    /// How the last build stood among the programs of this machine.
-    fn level(&self) -> String {
-        let level = self._folder.path().join("settings.level");
-        let level = fs::read_to_string(level).expect("a build");
-        level.trim().to_owned()
     }
 
     /// The settings the last build was given.
@@ -1337,14 +1325,6 @@ fn an_update_builds_past_the_stand_in_of_cargo() {
 
     assert_eq!(ran.result, Ok(()), "{}", ran.err);
     assert_eq!(checkout.builds(), 1);
-}
-
-/// Break: build beside what somebody waits for.
-#[test]
-fn an_update_builds_behind_what_somebody_waits_for() {
-    let checkout = Checkout::open();
-    assert_eq!(checkout.update(&[]).result, Ok(()));
-    assert_eq!(checkout.level(), level_behind(Behind::Awaited.words()));
 }
 
 /// The program that serves lays git's hooks at each update, one that builds nothing too, so a hook that went missing
@@ -5318,6 +5298,8 @@ struct ByMachine {
     checking: Vec<usize>,
     /// The places of those that GitHub's list of the newest runs lacks: the runs of the commit alone tell.
     old: Vec<usize>,
+    /// Whether GitHub refuses that list.
+    refused: bool,
     /// Whether the checks that went on failed meanwhile.
     fell: AtomicBool,
     /// Why builds were ended that went on.
@@ -5932,6 +5914,10 @@ impl ByMachine {
         let asked = [repo, "ci.yml", "push", "main"].map(str::to_owned);
         let known = github.workflow_runs.get_mut().expect("its runs");
         known.insert(asked, runs.collect());
+        if self.refused {
+            let gone = github.gone_workflows.get_mut().expect("what is gone");
+            gone.insert("ci.yml".to_owned());
+        }
     }
 
     /// The commits that were built since the last look.
@@ -6372,15 +6358,19 @@ fn tests_of_a_fence_that_did_not_run_are_tried_again() {
     assert_eq!(versions.here.taken(), [versions.commits[2].clone()]);
 }
 
-/// Breaks: build a commit that did not pass its checks; build where the settings do not say so.
+/// Breaks: build a commit that did not pass its checks; build where the settings do not say so; or stop there at a list of
+/// runs that nothing needs.
 #[test]
 fn a_commit_is_built_once_its_checks_passed_and_where_the_settings_say_so() {
     let mut versions = Versions::without_releases([true, false, false]);
     let settings = versions.checkout.root.join("build/version.toml");
     let held = fs::read_to_string(&settings).expect("the settings");
     fs::write(&settings, held.replace("here = true\n", "")).expect("the settings");
+    versions.here.refused = true;
     assert_eq!(versions.end(), End::Newest);
     fs::write(&settings, held).expect("the settings");
+    assert!(matches!(versions.end(), End::Missed(_)));
+    versions.here.refused = false;
     versions.here.passed = vec![false; 3];
     assert_eq!(versions.end(), End::Newest);
     assert_eq!(versions.here.taken(), [""; 0]);

@@ -208,7 +208,8 @@ fn a_request_is_handed_in_by_its_form_alone() -> Result<(), Box<dyn Error>> {
 }
 
 /// Breaks: write the form's text over one that was edited on GitHub since; send a merge line twice; or keep the first line
-/// where its author changed what the merge waits for, who merges it or what it is good for, at the same head.
+/// where its author changed what the merge waits for, who merges it or what it is good for, at the same head; or keep the
+/// first review or how to see the row live where its author changed that, or write one of them twice.
 #[test]
 fn a_second_call_hands_in_what_changed_in_the_form() -> Result<(), Box<dyn Error>> {
     let case = Case::new();
@@ -280,6 +281,22 @@ fn a_second_call_hands_in_what_changed_in_the_form() -> Result<(), Box<dyn Error
             .last()
             .is_some_and(|(_, text)| text.contains("no page at all."))
     );
+
+    let reviews = || case.task().verdicts().count();
+    let first = reviews();
+    writes(&[("it has a limit", "it has a limit of a second")])?;
+    for call in ["changed", "handed in"] {
+        hand();
+        assert_eq!(reviews(), first + 1, "{call}");
+    }
+    writes(&[("co costs", "co costs --all")])?;
+    for call in ["changed", "handed in"] {
+        hand();
+        let task = case.task();
+        let look = task.look_of("Lock").ok_or("nobody said how to see it")?;
+        assert_eq!(look.how, "co costs --all", "{call}");
+    }
+    assert_eq!(reviews(), first + 1, "the review is the same");
     Ok(())
 }
 

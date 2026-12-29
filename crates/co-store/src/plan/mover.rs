@@ -82,6 +82,9 @@ pub struct Lack {
     pub mover: Mover,
     /// What it is, in words.
     pub why: String,
+    /// The part of `why` that stays the same as long as it is the same lack: which checks still run is no part of a
+    /// failed one.
+    pub fault: String,
     /// Whether a merge by hand waits for it that neither the owner's list nor an offer to the managers tells of.
     pub unoffered: bool,
 }

@@ -1,6 +1,6 @@
 #!/bin/bash
 # What files.sh lays, what send.sh sends, what it makes of each end of a run, and what run.sh begins a folder with, with stand-ins
-# for ssh, rsync and bwrap.
+# for ssh, rsync, bwrap and systemd-run.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d)
@@ -171,6 +171,7 @@ exec 7>&- 8<&-
 if command -v flock > /dev/null; then
   cat > "$tmp/bin/bwrap" <<'WRAP'
 #!/bin/bash
+echo "$*" > "${0%/*}/../fence"
 while [ "$1" != /usr/local/bin/build-repositories ]; do
   [ "$1" != --bind ] || cd "$2"
   shift
@@ -178,9 +179,19 @@ done
 shift 2
 exec "$@"
 WRAP
-  chmod +x "$tmp/bin/bwrap"
+  # It notes the limits it is asked for, and refuses while $tmp/limitless stands.
+  cat > "$tmp/bin/systemd-run" <<WRAP
+#!/bin/bash
+[ ! -e "$tmp/limitless" ] || { echo "Failed to connect to bus" >&2; echo "No medium found" >&2; exit 1; }
+limits=
+while [[ \$1 == -* ]]; do [ "\$1" != -p ] || { limits+="\$2 "; shift; }; shift; done
+echo "\$limits" > "$tmp/limits"
+exec "\$@"
+WRAP
+  chmod +x "$tmp/bin/bwrap" "$tmp/bin/systemd-run"
   mkdir "$tmp/work"
-  sed "s|/home/dev/work|$tmp/work|; s|flock -w 60|flock -w 0.1|" "$here/run.sh" > "$tmp/run.sh"
+  sed "s|/home/dev/work|$tmp/work|; s|flock -w 60|flock -w 0.1|; s|\"/sys/fs/cgroup.*memory.events\"|$tmp/events|" \
+    "$here/run.sh" > "$tmp/run.sh"
   # runs <branch> <command>...: brings the files of $tmp/bring, as send.sh does, and prints what the command says. The third
   # time that it hears `waits 1`, the lock that this script holds goes.
   mkdir -p "$tmp/bring/real"
@@ -237,9 +248,29 @@ WRAP
   echo more > "$tmp/bring/other/file"
   is "a run after a killed git" "$(runs one cat other/file)" more
   # Its files did not come: the folder may be broken, so none begins with it before a run began there again.
-  { echo 3; printf '%s\0' ada/loom one true; } | bash "$tmp/run.sh" > /dev/null 2>&1 && fails "a run without its files passed"
+  { echo 3; printf '%s\0' ada/loom one true; } | PATH="$tmp/bin:$PATH" bash "$tmp/run.sh" > /dev/null 2>&1 && fails "a run without its files passed"
   is "what one begins with after a broken run" "$(adds five)" "main one one three three "
   is "what the broken one finds again" "$(adds one)" "main one one "
   is "what one begins with after that" "$(adds six)" "main one one one "
+  is "the limits of a run" "$(cat "$tmp/limits")" "MemoryMax=40% MemorySwapMax=0 OOMPolicy=continue "
+  fence=$(cat "$tmp/fence")
+  [[ $fence == *"--ro-bind /sys /sys "* && $fence == *"--tmpfs /run/user "* ]] || fails "a run can change its limit: $fence"
+  # ends <event>...: the code of a run that fails while these come to it
+  ends() {
+    local event code=0
+    printf 'oom 1\noom_kill 1\n' > "$tmp/events"
+    for event in "$@"; do echo "s/^$event 1/$event 2/"; done > "$tmp/come"
+    runs one bash -c "sed -i -f '$tmp/come' '$tmp/events'; exit 137" > /dev/null
+    wait $! || code=$?
+    echo "$code"
+  }
+  is "a run that fails by itself" "$(ends)" 137
+  is "a run that met its limit" "$(ends oom oom_kill)" 253
+  is "a run that the others left no memory" "$(ends oom_kill)" 255
+  touch "$tmp/limitless"
+  code=0
+  said=$({ echo 3; printf '%s\0' ada/loom one true; } | PATH="$tmp/bin:$PATH" bash "$tmp/run.sh") || code=$?
+  is "a run without a limit of its own" "$code $said" \
+    "2 refused: a run gets no memory limit of its own: Failed to connect to bus No medium found"
 fi
 echo "the files, the words, the ends of a run and the folder it begins with"

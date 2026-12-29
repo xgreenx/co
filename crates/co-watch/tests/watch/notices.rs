@@ -4127,8 +4127,8 @@ fn what_is_left_of_a_lead_s_own_request_is_the_next_lead_s() {
     assert_eq!(watched.next(), (LEAD.0.to_owned(), text, wake));
 }
 
-/// A request that a person outside the company opened is theirs to merge, and a bot's is ours, as our own: of these the
-/// judgement of the open requests tells. Break: take a bot or the App for such an author.
+/// A request that a person outside the company opened is theirs to merge, and a bot's is ours. Breaks: take a bot or the App
+/// for such an author; tell of our own, whose author hears it by the judgement of the open requests; or of a bot's nobody.
 #[test]
 fn a_request_from_outside_whose_reviews_are_in_is_left_to_the_app_s_approve() {
     let own = ci(RollupState::Success, &[]).opener.to_string();
@@ -4150,6 +4150,15 @@ fn a_request_from_outside_whose_reviews_are_in_is_left_to_the_app_s_approve() {
         watched.event(Kind::PullRequestReview, Some(9));
         if opener == OUTSIDER {
             assert_eq!(watched.next(), watched.completed());
+        } else if opener != own {
+            let line = format!(
+                "{}: {URL} at 0123456: Every review is in. Left: `{} msg send dry-team-lead --merge {URL} --sha {} --body-file -`.",
+                watched.task,
+                watched.ground.home.co().display(),
+                commit_id(HEAD)
+            );
+            let told = ("local_developer".to_owned(), line, Wake::Now);
+            assert_eq!(watched.next(), told);
         }
         assert_eq!(watched.next(), watched.reviewed(), "{opener}");
     }

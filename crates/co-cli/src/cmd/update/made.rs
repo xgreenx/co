@@ -49,7 +49,6 @@ use super::{
         Pin,
     },
     proofs::Versions,
-    stepsback::StepsBack,
 };
 
 impl Update<'_> {
@@ -179,7 +178,7 @@ impl Update<'_> {
         let (argv, folder) = self
             .cargo(&words, &folder)
             .map_err(|e| failed(format!("{e}; {CURRENT} still serves")))?;
-        let done = StepsBack::of(&System::default())
+        let done = System::default()
             .run(&Command::new(argv, BUILD).cwd(&folder).env(env))
             .map_err(|e| {
                 failed(format!("cargo does not run ({e}); {CURRENT} still serves"))

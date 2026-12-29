@@ -59,17 +59,31 @@ fn a_run_reads_no_file_that_the_sandbox_of_whoever_adds_it_closes() {
     }
 }
 
-/// Breaks: queue it with `--mac` where a sandbox holds whoever adds it, as its run would be; or queue it nowhere.
+/// Breaks: queue it with `--mac` where a sandbox holds whoever adds it, as its run would be; queue it nowhere; or queue it
+/// for a member where another machine takes the rest.
 #[test]
 fn a_test_that_starts_a_sandbox_is_queued_outside_of_one_alone() {
-    let (_company, case) = Case::with_a_door();
+    let (company, case) = Case::with_a_door();
     let words = ["add", "--mac", "macos", "--", "cargo", "test", "stays_shut"];
     let add = || case.command(&case.path("clone"), "ada", &words);
-    let held = add().in_sandbox("(version 1)(allow default)").output();
-    let held = held.expect("co runs");
-    let said = String::from_utf8_lossy(&held.stderr);
-    assert!(!held.status.success(), "{said}");
-    assert!(said.contains("co msg send manager"), "{said}");
+    let refused = |mut add: Command, why: &str| {
+        let ran = add.output().expect("co runs");
+        let said = String::from_utf8_lossy(&ran.stderr);
+        assert!(!ran.status.success(), "{said}");
+        assert!(said.contains(why), "{said}");
+        assert!(said.contains("co msg send manager"), "{said}");
+    };
+    let held = || add().in_sandbox("(version 1)(allow default)");
+    for add in [held(), add()] {
+        refused(add, "what cannot run on Linux is the chef's");
+    }
+
+    let lanes = company.at("build/lanes.toml");
+    let settings = fs::read_to_string(&lanes).expect("the settings");
+    let machine = "machine = \"work/other\"\n";
+    assert!(settings.contains(machine), "{settings}");
+    fs::write(&lanes, settings.replacen(machine, "", 1)).expect("the settings");
+    refused(held(), "a test of it starts a sandbox");
     assert!(add().status().expect("co runs").success());
     case.ended(1);
 }
