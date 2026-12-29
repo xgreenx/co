@@ -212,7 +212,8 @@ pub struct Finished {
     /// Whether its author asked to have its draft ready, which is then marked so for them once it has a place.
     #[serde(default)]
     pub asked: bool,
-    /// Whether its last commit waits for the build that the lints read: it wants no place until then.
+    /// Whether its last commit waits for the build that the lints read, or a push to its branch is still checked: it wants
+    /// no place until then.
     #[serde(default)]
     pub unbuilt: bool,
     /// Whether its author heard that how it stands could not be read.
@@ -371,6 +372,12 @@ impl Finished {
     /// Whether it waits for a place that its author has not heard of.
     fn waits(&self) -> bool {
         self.told.is_none() && self.works.is_none()
+    }
+
+    /// Whether it takes a place of its own before those behind it: one that waits for its author, for its build or for the
+    /// request of another takes none.
+    fn wants_place(&self) -> bool {
+        self.works.is_none() && !self.unbuilt && !self.follows()
     }
 
     /// Whether its place in line, which waits for its author to ask again, has run out.
@@ -685,8 +692,7 @@ impl Places<'_> {
         let is_own = |one: &Finished| Some(one.tip.branch.as_str()) == branch;
         let line = line.iter().filter(|one| {
             one.repo == *self.repo
-                && (!one.follows() || is_own(one))
-                && (one.works.is_none() && !one.unbuilt || is_own(one))
+                && (one.wants_place() || is_own(one))
                 && !one.missed(self.now)
         });
         let line: Vec<&Finished> = line.collect();
@@ -834,9 +840,7 @@ impl PlaceLine {
             let at = at.unwrap_or(line.len());
             let before = line.iter().enumerate().filter(|(place, one)| {
                 one.repo == finished.repo
-                    && one.works.is_none()
-                    && !one.unbuilt
-                    && !one.follows()
+                    && one.wants_place()
                     && (*place < at || one.told.is_some())
             });
             let before = before.count();
@@ -982,10 +986,10 @@ impl PlaceLine {
             let mut one = line.remove(at);
             one.first = Some(first);
             let at = one.before(line).unwrap_or(at);
-            let before = line.iter().take(at).filter(|other| {
-                other.repo == one.repo && other.works.is_none() && !other.follows()
-            });
-            let before = before.count();
+            let ahead = line.iter().take(at);
+            let before = ahead
+                .filter(|other| other.repo == one.repo && other.wants_place())
+                .count();
             line.insert(at, one);
             Ok(before)
         })?;
@@ -1072,7 +1076,7 @@ impl PlaceLine {
                     first.unwrap_or_default()
                 ));
             }
-            if !one.follows() && !one.unbuilt {
+            if one.wants_place() {
                 before.push(one);
             }
         }
@@ -1133,13 +1137,19 @@ impl PlaceLine {
 
     /// The last commit of `change` is not built, or a push to its branch is still checked: it waits for that in line, and
     /// whoever is next gets its place. Where that push brings more than the base, it stands first once its author asks again.
-    pub(crate) fn waits_for_build(&self, change: &Finished) {
+    /// Answers whether it does: one whose branch moved on meanwhile keeps its place, which its author is to hear of.
+    pub(crate) fn waits_for_build(&self, change: &Finished) -> bool {
+        let mut waits = false;
         self.of_same_head(change, |one| {
+            waits = true;
             one.told = None;
             one.ran_out = true;
             one.unbuilt = true;
         });
-        self.bell.ring();
+        if waits {
+            self.bell.ring();
+        }
+        waits
     }
 
     /// How `change` stands could not be read. Answers whether its author is to hear of it: once for each time that they ask.
@@ -1257,10 +1267,7 @@ impl PlaceLine {
             let parted = Finished::part(line, places.repo);
             for at in 0..line.len() {
                 let Some(one) = line.get(at).filter(|one| {
-                    one.repo == *places.repo
-                        && one.waits()
-                        && !one.unbuilt
-                        && !one.follows()
+                    one.repo == *places.repo && one.waits() && one.wants_place()
                 }) else {
                     continue;
                 };

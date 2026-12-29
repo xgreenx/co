@@ -218,7 +218,7 @@ impl<G: GitHub> Crowd<G> {
     }
 
     /// Marks the draft of `one`, which has one of the `most` places, ready at `now`, and says what its author hears: how to do
-    /// it themself where that failed, and nothing where it waits for its build again.
+    /// it themself where that failed or its branch moved on meanwhile, and nothing where it waits for its build again.
     fn mark(&self, one: &Finished, most: usize, now: Timestamp) -> Option<Tell> {
         let own = one.own.as_ref()?;
         let marked = match self.marks.stands(own, &one.tip.head) {
@@ -229,8 +229,8 @@ impl<G: GitHub> Crowd<G> {
             Ok(Stands::Free) => self.marks.ready(own),
             // It goes on with the look that finds it built.
             Ok(Stands::Unbuilt) => {
-                self.line.waits_for_build(one);
-                return None;
+                let waits = self.line.waits_for_build(one);
+                return (!waits).then(|| one.call(most));
             }
             Err(error) => Err(error),
         };
