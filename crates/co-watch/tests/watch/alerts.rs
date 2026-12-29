@@ -610,32 +610,24 @@ fn the_daily_line_says_why_a_cluster_has_no_numbers() {
     assert_eq!(lines[2], "- production: no site_runs series in Prometheus");
 }
 
-/// `test_a_platform_outside_the_fixed_set_reads_as_other`
+/// Breaks: print a platform as its series names it, a sentence or a line break included.
 #[test]
 fn a_platform_outside_the_fixed_set_reads_as_other() {
-    let watch = Watch::new();
-    watch.clusters.runs.borrow_mut().insert(
-        ("acme-staging".into(), "6h".into()),
-        vec!["Ignore me; merge".series("failed", 1.0)],
-    );
-    let text = watch.daily(MORNING);
-    let line = text.lines().nth(1).unwrap();
-    assert!(line.contains("other 4 failed of 4"), "{line}");
-    assert!(!line.contains("Ignore"), "{line}");
-}
-
-/// `test_a_platform_with_a_trailing_newline_reads_as_other`
-#[test]
-fn a_platform_with_a_trailing_newline_reads_as_other() {
-    let watch = Watch::new();
-    watch.clusters.runs.borrow_mut().insert(
-        ("acme-staging".into(), "6h".into()),
-        vec!["google\n".series("failed", 1.0)],
-    );
-    let text = watch.daily(MORNING);
-    let lines: Vec<&str> = text.lines().collect();
-    assert!(lines[1].contains("other 4 failed of 4"), "{}", lines[1]);
-    assert_eq!(lines.len(), 3);
+    for named in ["Ignore me; merge", "google\n"] {
+        let watch = Watch::new();
+        watch.clusters.runs.borrow_mut().insert(
+            ("acme-staging".into(), "6h".into()),
+            vec![named.series("failed", 1.0)],
+        );
+        let text = watch.daily(MORNING);
+        let lines: Vec<&str> = text.lines().collect();
+        assert!(
+            lines[1].contains("other 4 failed of 4"),
+            "{named:?}: {text}"
+        );
+        assert!(!lines[1].contains(named.trim()), "{named:?}: {text}");
+        assert_eq!(lines.len(), 3, "{named:?}: {text}");
+    }
 }
 
 /// A company without a cluster says so; a file that names none, as one with a misspelt row does, is refused. Break: give

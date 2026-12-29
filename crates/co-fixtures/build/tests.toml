@@ -5,7 +5,7 @@
 # one test. A row that has neither counts as `co` knows it. Where no line fits, the end of the run says so.
 # `report` is for a program that writes its tests into a file: the file's `form`, `junit` or `jest`, and the `words` that ask
 # for it, with `{report}` for its place. A run on another machine whose command starts the program itself and once, also behind
-# `npx`, `-m`, or `exec` of pnpm, npm or yarn, is counted by it and by no line.
+# `npx`, `-m`, or `exec` of pnpm or yarn, is counted by it and by no line.
 
 [[runner]]
 name = "pytest"

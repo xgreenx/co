@@ -90,13 +90,35 @@ test('flags that one chain asks for stand for one state', () => {
   assert.deepEqual(flags("export const shown = (account: { first: boolean; open: boolean }) => (account.first ? 'first' : account.open ? 'open' : 'hidden')\n"), [
     'a.tsx:1 `account.first`, `account.open` are asked one after the other',
   ])
-  const why = "export const why = (codes: number[], status?: number) => {\n  let late = false\n  let poor = false\n  for (const code of codes) {\n    late ||= code === 1\n    poor ||= code === 2\n  }\n  return late ? 'late' : status ? `http-${status}` : poor ? 'poor' : 'other'\n}\n"
+  const why = "export const why = (codes: number[], status?: number) => {\n  let late = false\n  let poor = false\n  for (const code of codes) {\n    late = code === 1\n    poor = code === 2\n  }\n  return late ? 'late' : status ? `http-${status}` : poor ? 'poor' : 'other'\n}\n"
   assert.deepEqual(flags(why), ['a.tsx:8 `late`, `poor` are asked one after the other'])
   const state = "import { useState } from 'react'\nexport function Card() {\n  const [loading, setLoading] = useState(false)\n  const [failed, setFailed] = useState(false)\n  const fail = () => {\n    setLoading(false)\n    setFailed(true)\n  }\n  return <p onClick={fail}>{loading && 'wait'}{failed && 'again'}</p>\n}\n"
   assert.deepEqual(flags(state), ['a.tsx:6 `loading`, `failed` are set against each other and shown side by side'])
   const two = 'export const both = (a: { on: boolean; off: boolean }, b: { up: boolean }) =>'
   for (const chain of ['a.on ? 1 : b.up ? 2 : 3', 'a.on || b.up ? 1 : a.off ? 2 : 3', 'a.on ? 1 : !a.on && b.up ? 2 : 3', 'a.on ? 1 : !a.on ? 2 : 3'])
     assert.deepEqual(flags(`${two} (${chain})\n`), [], chain)
+})
+
+// Breaks: take signs that a loop gathers for one state; or leave out flags that something else sets too, that no loop gathers, or that stand beside such signs.
+test('signs that a loop gathers are no state', () => {
+  const why = (sets) => `export const why = (error: { name: string; cause?: any }, codes: number[], status?: number) => {\n  let late = false\n  let poor = false\n  ${sets}\n  return late ? 'late' : status ? 'http' : poor ? 'poor' : 'other'\n}\n`
+  const signs = "late ||= cause.name === 'Late'; poor ||= cause.name === 'Poor'"
+  const chain = `for (let cause = error; cause; cause = cause.cause) { ${signs} }`
+  for (const gathers of [
+    chain,
+    `let cause = error; while (cause) { ${signs}; cause = cause.cause }`,
+    'for (const code of codes) { late ||= code === 1; if (code > 1) poor ||= code === 2 }',
+    'codes.forEach((code) => { late ||= code === 1; poor ||= code === 2 })',
+  ])
+    assert.deepEqual(flags(why(gathers)), [], gathers)
+  for (const sets of [
+    `${chain}\n  if (status) { late = false; poor = true }`,
+    "late ||= error.name === 'Late'; poor ||= error.name === 'Poor'",
+    'const hear = (code: number) => { late ||= code === 1; poor ||= code === 2 }; hear(codes[0])',
+  ])
+    assert.equal(flags(why(sets)).length, 1, sets)
+  const beside = `export const why = (codes: number[], page: { shut: boolean; idle: boolean }) => {\n  let late = false\n  for (const code of codes) late ||= code === 1\n  return late ? 'late' : page.shut ? 'shut' : page.idle ? 'idle' : 'other'\n}\n`
+  assert.deepEqual(flags(beside), ['a.tsx:4 `page.shut`, `page.idle` are asked one after the other'])
 })
 
 // Break: end at a flag that has no name.

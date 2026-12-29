@@ -134,24 +134,6 @@ fn a_refused_head_leaves_the_folder_as_it_was() {
     assert_eq!(fixture.head(), older, "nothing was committed");
 }
 
-/// Break: compare only commits that come after the mark, and a branch set back to an older commit passes.
-#[test]
-fn a_branch_set_back_to_an_older_commit_stops() {
-    let fixture = GitStore::open();
-    let store = fixture.store();
-    store.remind("{\"n\": 1}").expect("the first write");
-    let older = fixture.head();
-    store.remind("{\"n\": 2}").expect("the second write");
-    fixture.beside(&["reset", "-q", "--hard", &older]);
-
-    let refused = store.remind("{\"n\": 3}");
-
-    assert!(
-        matches!(refused, Err(StoreError::Foreign { .. })),
-        "{refused:?}"
-    );
-}
-
 /// Break: compare against a mark that is no commit, and a store whose mark was lost never writes again.
 #[test]
 fn a_mark_that_names_no_commit_takes_the_head() {
@@ -170,7 +152,8 @@ fn a_mark_that_names_no_commit_takes_the_head() {
     );
 }
 
-/// Break: keep the refusal once the manager moved the mark, and the store stays shut.
+/// Breaks: compare only commits that come after the mark, and a branch set back to an older commit passes; or keep the
+/// refusal once the manager moved the mark, and the store stays shut.
 #[test]
 fn the_manager_keeps_a_head_by_moving_the_mark() {
     let fixture = GitStore::open();
@@ -179,7 +162,11 @@ fn the_manager_keeps_a_head_by_moving_the_mark() {
     let older = fixture.head();
     store.remind("{\"n\": 2}").expect("the second write");
     fixture.beside(&["reset", "-q", "--hard", &older]);
-    assert!(store.remind("{\"n\": 3}").is_err());
+    let refused = store.remind("{\"n\": 3}");
+    assert!(
+        matches!(refused, Err(StoreError::Foreign { .. })),
+        "{refused:?}"
+    );
 
     fixture.git(&["update-ref", MARK, &older]);
 

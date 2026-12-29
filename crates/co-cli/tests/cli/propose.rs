@@ -681,8 +681,8 @@ fn a_brief_that_a_card_holds_is_not_looked_for_among_the_templates() -> Outcome 
     Ok(())
 }
 
-/// A role's prompt, its brief, the company's rules and the lines the live triggers say are what members read; a file
-/// that is missing leaves the others.
+/// A role's prompt, its brief, the documents that this and the cards name, and the lines the live triggers say are what
+/// members read; a file that is missing leaves the others.
 #[test]
 fn members_read_their_prompts_the_rules_and_the_live_triggers() -> Outcome {
     let checkout = tempfile::tempdir()?;
@@ -696,6 +696,12 @@ fn members_read_their_prompts_the_rules_and_the_live_triggers() -> Outcome {
         "# Developer\n\nPush the branch once.\n",
     )?;
     write("docs/rules.md", "- Push nothing on a Friday.\n")?;
+    write(
+        "build/templates/agent.md",
+        "Read `docs/rules.md` and `docs/gone.md`.\n",
+    )?;
+    write("build/templates/brief/developer.md", "Read `START.md`.\n")?;
+    write("START.md", "Read the plan first.\n")?;
     let rule = |name: &str, live: bool| {
         format!(
             "[[rule]]\nname = \"{name}\"\nwhen = [{{ call = \"git push\" }}]\n\
@@ -719,6 +725,9 @@ fn members_read_their_prompts_the_rules_and_the_live_triggers() -> Outcome {
             "  docs/rules.md:1: - Push nothing on a Friday.",
         ]
     );
+    let start = told.nearest("plan", &[]);
+    let start: Vec<&str> = start.lines().map(|line| line.place.as_str()).collect();
+    assert_eq!(start, ["START.md:1"]);
     Ok(())
 }
 

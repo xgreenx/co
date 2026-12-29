@@ -137,7 +137,8 @@ impl Reporter {
     }
 
     /// Whether `command` starts it by itself, and certainly once: one that starts it in each of several packages hands each the
-    /// same file, which would hold the last report alone. Behind any other words its text is counted.
+    /// same file, which would hold the last report alone, and `npm exec` keeps the options before `--` for itself. Behind any
+    /// other words its text is counted.
     fn is_started_by(&self, command: &[String]) -> bool {
         let name: Vec<&str> = self.name.iter().map(String::as_str).collect();
         let own = command.iter().take_while(|word| *word != "--").count();
@@ -145,7 +146,7 @@ impl Reporter {
         let behind = match words.as_slice() {
             ["npx", started @ ..]
             | [_, "-m", started @ ..]
-            | ["pnpm" | "npm" | "yarn", "exec", started @ ..]
+            | ["pnpm" | "yarn", "exec", started @ ..]
             | ["pnpm", "-C", _, "exec", started @ ..] => started,
             _ => &[],
         };
