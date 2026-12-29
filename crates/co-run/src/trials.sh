@@ -14,7 +14,7 @@ for word in "${after[@]:after[0]+1}"; do
   [ "$word" != --no-fail-fast ] || word=--fail-fast
   early+=("$word")
   # nextest.sh hands the words from here on to the list of the tests too.
-  [ "$word" != --no-tests=pass ] || [ ! -e "$laid/likely.toml" ] || early+=("--tool-config-file=co:$laid/likely.toml")
+  [[ $word != --no-tests=* || ! -e $laid/likely.toml ]] || early+=("--tool-config-file=co:$laid/likely.toml")
 done
 if [ "$first" = first ]; then
   # No line of a test reads as an answer.
