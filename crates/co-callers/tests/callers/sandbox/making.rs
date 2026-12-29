@@ -242,7 +242,8 @@ fn a_version_is_built_and_its_build_script_reaches_nothing_beside_it() -> Outcom
 }
 
 /// Two versions in the folders of one build, and the first one again. Breaks: begin with nothing that was compiled; give the
-/// program of the version before; or keep what a build left beside its output, a setting of cargo among it.
+/// program of the version before; or keep what a build left beside its output, a setting of cargo among it, or what another
+/// compiler built.
 #[test]
 fn the_next_version_takes_what_the_one_before_compiled() -> Outcome {
     let mut version =
@@ -269,8 +270,10 @@ fn the_next_version_takes_what_the_one_before_compiled() -> Outcome {
     let stays = left.map(|file| program.join(file).exists());
     assert_eq!(stays, [true, false, false, false], "{left:?}");
     version.commit = older;
+    program.put("compiler", "1.0.0")?;
     // It names its commit, or it is not taken.
     version.made()??;
+    assert!(!program.join("target/kept").exists());
     Ok(())
 }
 

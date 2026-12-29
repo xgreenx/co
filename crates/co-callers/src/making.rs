@@ -83,6 +83,8 @@ const PROFILE: &str = "work";
 const CODE: &str = "code";
 const TARGET: &str = "target";
 const STORE: &str = "store";
+/// Beside them, the compiler that they are of.
+const BUILT_BY: &str = "compiler";
 /// Where what cargo compiled lies while the tests of a commit run.
 const ASIDE: &str = "aside";
 /// What stays of cargo's own folder: the packages, and none of its settings.
@@ -242,18 +244,24 @@ impl Making<'_> {
     }
 
     /// The build's folder, by its path without links, with nothing running in its fence. Of what a build before left there
-    /// stay the checkout, what cargo compiled and its packages.
+    /// stay the checkout, what cargo compiled and its packages, and nothing where that was another compiler's.
     pub(crate) fn begun(&self) -> Result<PathBuf, MakeError> {
         fs::create_dir_all(self.folder).map_err(io_at(self.folder))?;
         let folder = self.folder.canonicalize().map_err(io_at(self.folder))?;
         LeftIn(&folder).end()?;
+        let (built_by, compiler) = (folder.join(BUILT_BY), self.compiler.version());
+        let before = fs::read_to_string(&built_by).if_there();
+        if before.map_err(io_at(&built_by))?.as_deref() != Some(compiler) {
+            folder.keep_only(&[]).map_err(io_at(&folder))?;
+            fs::write(&built_by, compiler).map_err(io_at(&built_by))?;
+        }
         let (target, aside) = (folder.join(TARGET), folder.join(ASIDE));
         if aside.exists() {
             target.leave().map_err(io_at(&target))?;
             fs::rename(&aside, &target).map_err(io_at(&aside))?;
         }
         folder
-            .keep_only(&[CODE, TARGET, STORE])
+            .keep_only(&[CODE, TARGET, STORE, BUILT_BY])
             .map_err(io_at(&folder))?;
         let store = folder.join(STORE);
         store.keep_only(&PACKAGES).map_err(io_at(&store))?;
