@@ -128,8 +128,8 @@ const NAME_AND_ADDRESS: Grows = grows(
 /// Claude Code's input for `co hook post` after a call of the shell.
 const POST: &str = r#"{"session_id":"claude-developer","hook_event_name":"PostToolUse","tool_name":"Bash","tool_use_id":"toolu_1","cwd":"/tmp","transcript_path":"$TRANSCRIPT","tool_input":{"command":"ls"},"tool_response":{"stdout":"a"}}"#;
 const PROMPT: &str = r#"{"session_id":"claude-developer","hook_event_name":"UserPromptSubmit","transcript_path":"$TRANSCRIPT","prompt":"go on"}"#;
-const WRITE: &str = r#"{"session_id":"claude-developer","hook_event_name":"PreToolUse","tool_name":"Bash","cwd":"/tmp","transcript_path":"$TRANSCRIPT","tool_input":{"command":"ls"}}"#;
-const BUILDS: &str = r#"{"session_id":"claude-developer","hook_event_name":"PreToolUse","tool_name":"Bash","cwd":"/tmp","transcript_path":"$TRANSCRIPT","tool_input":{"command":"cargo test --workspace"}}"#;
+/// A file tool's write into a memory folder, the one call for which the hook reads a setting.
+const WRITE: &str = r#"{"session_id":"claude-developer","hook_event_name":"PreToolUse","tool_name":"Write","cwd":"/tmp","transcript_path":"$TRANSCRIPT","tool_input":{"file_path":"~/.claude/projects/a/memory/b.md","content":"a"}}"#;
 const FAILED: &str = r#"{"session_id":"claude-developer","hook_event_name":"PostToolUseFailure","tool_name":"Bash","cwd":"/tmp","transcript_path":"$TRANSCRIPT","tool_input":{"command":"ls"},"error":"Exit code 1\nno"}"#;
 const START: &str = r#"{"session_id":"claude-developer","hook_event_name":"SessionStart","source":"startup"}"#;
 const STOP: &str = r#"{"session_id":"claude-developer","hook_event_name":"Stop","stop_hook_active":false,"transcript_path":"$TRANSCRIPT"}"#;
@@ -142,7 +142,6 @@ const PUSHED: &str = "refs/heads/the-page $HEAD refs/heads/the-page 000000000000
 pub(super) const TYPED: &[Typed] = &[
     typed("developer", "hook post").given(POST),
     typed("developer", "hook write").given(WRITE),
-    typed("developer", "hook write").given(BUILDS),
     typed("developer", "hook prompt").given(PROMPT),
     typed("developer", "hook failed").given(FAILED),
     typed("developer", "hook stop").given(STOP),

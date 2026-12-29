@@ -1994,3 +1994,32 @@ fn each_path_of_the_table_has_its_rule() -> Outcome {
     );
     Ok(())
 }
+
+/// Breaks, each in turn: tell of a rule below a place, or of one for another tool; pass one for a path that is kept alone, or
+/// one above a place, which leaves the rest of the folder open; or tell twice of a path that has a rule as a file and one as
+/// a folder.
+#[test]
+fn a_read_rule_that_no_place_covers_is_named() -> Outcome {
+    let home = Home::open()?;
+    let mut lock: Lock = toml::from_str(TABLE)?;
+    lock.places.push("~/work/**/*.seal".parse()?);
+    let rules: ToolRules = toml::from_str(
+        r#"[permissions]
+        deny = [
+            "Read(~/keys/shut/**)", "Read(~/keys/shut/login)", "Read(~/tool-a/**)", "Read(~/tool*)",
+            "Read(~/work/**/*.seal)", "Edit(~/work/plan)", "Bash(cat ~/work/plan)",
+            "Read(~/keys/**)", "Read(~/seals)", "Read(~/seals/**)", "Read(~/settings.json)",
+        ]"#,
+    )?;
+
+    let unplaced = rules.unplaced(&lock, &HomeFolder::at(&home.folder));
+
+    let told = |path| {
+        format!(
+            "{path} has a `Read` rule and is in no `places` of the lock: a command reads it. Add it there, unless a program that a command starts needs it"
+        )
+    };
+    let named: Vec<String> = unplaced.iter().map(ToString::to_string).collect();
+    assert_eq!(named, ["~/keys", "~/seals", "~/settings.json"].map(told));
+    Ok(())
+}
