@@ -1339,7 +1339,10 @@ impl CommandRunner for Hides {
 }
 
 /// GitHub, which hides a repository from a stranger and says this to the clone's own git.
-struct SignsIn(&'static str);
+pub(crate) struct SignsIn(pub(crate) &'static str);
+
+/// What the clone's git says of a repository out of reach of the program that signs in, which speaks first.
+pub(crate) const NO_ACCESS: &str = "helper: 422, the repository is not accessible\nfatal: could not read Username for 'https://github.com'";
 
 impl CommandRunner for SignsIn {
     fn run(&self, command: &co_core::Command) -> Result<Done, RunError> {
@@ -1426,12 +1429,11 @@ fn a_private_repository_goes_to_our_machine_and_nowhere_else() -> Outcome {
             "{stays:?}"
         );
     }
-    let fails = SignsIn(
-        "helper: the service restarts\nfatal: could not read Username for 'https://github.com'",
-    );
-    let stays = bench.asks(&Finds, &fails, |away| away.job(&unread, added, None))?;
+    let stays = bench.asks(&Finds, &SignsIn(NO_ACCESS), |away| {
+        away.job(&unread, added, None)
+    })?;
     assert!(
-        matches!(&stays, Err(Stays::Shut(why)) if why.ends_with("helper: the service restarts")),
+        matches!(&stays, Err(Stays::Unsigned(why)) if why == "helper: 422, the repository is not accessible"),
         "{stays:?}"
     );
 

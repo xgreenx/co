@@ -159,6 +159,8 @@ const THERE: &str = "CO_RUN_TEST_THERE";
 const CALLED: &str = "CO_RUN_TEST_CALLED";
 /// Set where GitHub tells the repository to nobody who does not sign in.
 const HIDDEN: &str = "CO_RUN_TEST_HIDDEN";
+/// Set where the program that signs in to GitHub fails too.
+const UNSIGNED: &str = "CO_RUN_TEST_UNSIGNED";
 /// How many places the main lane has; one where it is not set.
 const PLACES: &str = "CO_RUN_TEST_PLACES";
 /// How many places the lane of the other machine has; one where it is not set.
@@ -301,6 +303,9 @@ fn a_run() {
                     github,
                     search: &away::Finds,
                     runner: match std::env::var_os(HIDDEN) {
+                        Some(_) if std::env::var_os(UNSIGNED).is_some() => {
+                            Arc::new(away::SignsIn(away::NO_ACCESS))
+                        }
                         Some(_) => Arc::new(away::Hides),
                         None => Arc::new(away::AfterCall::of(std::env::var_os(CALLED))),
                     },
@@ -1061,6 +1066,7 @@ fn a_started_run_whose_file_names_no_place_has_the_first() {
         finds: None,
         shut: None,
         losses: 0,
+        unsigned: 0,
         ..machine.runs.one(first).expect("the run").entry
     };
     let file = serde_json::to_vec(&entry).expect("a document");

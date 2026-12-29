@@ -1670,8 +1670,9 @@ impl Listed<'_> {
     /// What its file tells of its tests, once it ran; nothing where it started no test program. Where the file lacks it, the
     /// output is not read for the number: a list may hold every run there was.
     fn tests(&self) -> Option<String> {
-        let State::Ended(End::Passed | End::Failed(_) | End::Over(_) | End::Silent(_)) =
-            self.seen.state
+        let State::Ended(
+            End::Passed | End::Failed(_) | End::Over(_) | End::Silent(_) | End::Cut(_),
+        ) = self.seen.state
         else {
             return None;
         };

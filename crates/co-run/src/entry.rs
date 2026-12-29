@@ -322,6 +322,9 @@ pub struct Entry {
     /// How many tries in a row the other machine began and gave no end of.
     #[serde(default)]
     pub losses: u8,
+    /// How many tries in a row the program that signs in to GitHub failed at.
+    #[serde(default)]
+    pub unsigned: u8,
     /// What lets its commit go to the remote, once a push knows it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cleared: Option<Cleared>,
@@ -432,6 +435,29 @@ pub enum End {
     Over(SignedDuration),
     /// It said nothing for this long, so it was ended.
     Silent(SignedDuration),
+    /// The other machine ended it at this limit of its own.
+    Cut(Limit),
+}
+
+/// What a run may take of the other machine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Limit {
+    /// Its memory.
+    Memory,
+    /// Its time.
+    Time,
+}
+
+impl fmt::Display for Limit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Limit::Memory => "ended by the other machine, whose memory it used up",
+            Limit::Time => {
+                "ended by the other machine, at the longest time that a run may take there"
+            }
+        })
+    }
 }
 
 impl End {
@@ -452,7 +478,7 @@ impl End {
     /// Whether it ran and failed: one that said nothing for too long, or went on past its time, too.
     pub fn failed(&self) -> bool {
         match self {
-            End::Failed(_) | End::Over(_) | End::Silent(_) => true,
+            End::Failed(_) | End::Over(_) | End::Silent(_) | End::Cut(_) => true,
             End::Passed
             | End::Moved
             | End::Unstarted(_)
@@ -483,6 +509,7 @@ impl fmt::Display for End {
                 "ended after {part:#}, the longest that a run may go alone: split it, and others run between the parts"
             ),
             End::Silent(after) => write!(f, "ended: it said nothing for {after:#}"),
+            End::Cut(limit) => limit.fmt(f),
         }
     }
 }

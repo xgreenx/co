@@ -20,6 +20,7 @@ use std::{
 use co_run::{
     Ended,
     Job,
+    Limit,
     Machine,
     Offers,
     Part,
@@ -510,24 +511,17 @@ fn a_run_waits_for_its_place_longer_than_a_machine_has_to_open() -> Outcome {
     Ok(())
 }
 
-/// Breaks: call the machine lost, also where the job was cut in the middle of a line; or hear those words from a job that came to
-/// its end.
+/// Breaks: call a run that the machine ended at a limit lost, failed by its own code, or one for this machine; or take the
+/// machine's word for it from the job.
 #[test]
-fn a_job_that_the_machine_gives_up_runs_here_for_its_reason() -> Outcome {
+fn a_job_ended_at_a_limit_says_which() -> Outcome {
     let bench = Bench::cargo()?;
-    for why in [
-        "the build server's image lacks what these files need",
-        "the build server's machine ran out of memory",
-    ] {
-        assert_eq!(bench.says(&[STARTED, why], 70)?.0, here(why));
-        let cut = format!("test shop::opens ... {why}");
-        assert_eq!(bench.says(&[STARTED, &cut], 70)?.0, here(why));
-        let red = [
-            STARTED,
-            why,
-            "test result: FAILED. 1 passed; 1 failed",
-            &ended(101),
-        ];
+    for (name, limit) in [("memory", Limit::Memory), ("time", Limit::Time)] {
+        let told = format!("ended {WORD} {name} 9");
+        let cut = [STARTED, "test shop::opens ... ", &told];
+        assert_eq!(bench.says(&cut, 252)?.0, Err(Stays::Cut(limit)));
+        let forged = format!("ended {} {name} 9", "0".repeat(32));
+        let red = [STARTED, &forged, "error: it broke", &ended(101)];
         assert_eq!(bench.says(&red, 101)?.0, Ok(101));
     }
     Ok(())
@@ -535,37 +529,15 @@ fn a_job_that_the_machine_gives_up_runs_here_for_its_reason() -> Outcome {
 
 #[test]
 fn what_the_machine_cannot_answer_runs_here() -> Outcome {
-    let lacks = || here("the other machine lacks a dependency of this commit");
     let none = || here("no test ran on the other machine's Linux");
     let cargo = Bench::cargo()?;
     let empty = tested("test result: ok. 0 passed; 0 failed; 9 filtered out");
     assert_eq!(cargo.says(&[STARTED, &empty, &ended(0)], 0)?.0, none());
-    let lacking = format!("report on {COMMIT}: lacks");
-    assert_eq!(
-        cargo.says(&[STARTED, &lacking, &ended(101)], 101)?.0,
-        lacks()
-    );
-    let offline = "error: no matching package, as you are offline";
-    assert_eq!(
-        cargo.says(&[STARTED, offline, &ended(101)], 101)?.0,
-        Ok(101)
-    );
-    let unknown = "error: no such command: `deny`";
-    assert_eq!(
-        cargo.says(&[STARTED, unknown, &ended(101)], 101)?.0,
-        lacks()
-    );
     let absent = ["just: No such file or directory", &ended(127)];
     assert_eq!(
         cargo.says(&[STARTED, absent[0], absent[1]], 127)?.0,
         here("the other machine lacks a program of it")
     );
-    let red = tested("test result: FAILED. 41 passed; 1 failed");
-    let red = [STARTED, &lacking, &red, &ended(101)];
-    assert_eq!(cargo.says(&red, 101)?.0, Ok(101));
-    let forge = Bench::running(&["env", "-C", "solidity", "forge", "test"])?;
-    let missing = "Error: error sending request for url (https://a.b)";
-    assert_eq!(forge.says(&[STARTED, missing, &ended(1)], 1)?.0, lacks());
     Ok(())
 }
 

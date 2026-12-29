@@ -310,8 +310,6 @@ pub(crate) enum Mark<'l> {
     Ended(i32),
     /// What follows is of so many words in turn.
     Turns(usize),
-    /// The build needs a package that is not there.
-    Lacks,
 }
 
 impl Report {
@@ -358,12 +356,10 @@ impl Report {
             return command;
         }
         let mut own = command.split_off(Report::own(&command));
-        let builds = own.iter().any(|word| word == "cargo");
-        let kind = if builds { "builds" } else { "job" };
         let call = |kind: &str| {
             ["bash", "-c", SCRIPT, "report", &self.0, kind].map(str::to_owned)
         };
-        command.extend(call(kind));
+        command.extend(call("job"));
         if let Some(program) = runners.program(&own) {
             command.extend(call(program.name()));
         }
@@ -386,7 +382,6 @@ impl Report {
             ("report", Some(piece)) => Mark::Piece(piece),
             ("ended", Some(code)) => Mark::Ended(code.parse().ok()?),
             ("turns", Some(many)) => Mark::Turns(many.parse().ok()?),
-            ("lacks", None) => Mark::Lacks,
             _ => return None,
         };
         words.next().is_none().then_some(mark)
@@ -488,8 +483,6 @@ pub(crate) struct Tests {
     /// Of the programs that ended; none where the command says nothing of any.
     tested: Option<Tested>,
     turns: Option<Turns>,
-    /// Whether cargo says that a package is missing.
-    pub(crate) lacks: bool,
     /// Whether a program reports what stopped it beside its tests.
     pub(crate) broke: bool,
     /// Whether the browser tests ended without a report, so that they never began.
@@ -512,7 +505,6 @@ impl Tests {
             // A script may start a program that nobody told of here, whose words alone tell it.
             tested: (covered && !Report::is_script(command)).then_some(begins),
             turns: None,
-            lacks: false,
             broke: false,
             unstarted: false,
         }
@@ -559,10 +551,6 @@ impl Tests {
             Mark::Ended(code) => self.ends(Some(code)),
             Mark::Turns(many) => {
                 self.turns = Some(Turns::of(many));
-                Vec::new()
-            }
-            Mark::Lacks => {
-                self.lacks = true;
                 Vec::new()
             }
         }

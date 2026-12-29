@@ -26,6 +26,7 @@ use co_run::{
     Host,
     Lane,
     Lanes,
+    Limit,
     Out,
     State,
     Tested,
@@ -44,6 +45,7 @@ use super::{
     SAYS,
     TAKES,
     THERE,
+    UNSIGNED,
     away::{
         Bench,
         EVERY,
@@ -438,6 +440,41 @@ fn a_run_that_the_other_machine_loses_again_and_again_ends() -> Outcome {
     for what in [single, together] {
         bench.lost_again_and_again(what)?;
     }
+    Ok(())
+}
+
+/// Breaks: try a run for the other machine alone without end where the program that signs in has no access for good; or end it at
+/// its first failure, which may pass.
+#[test]
+fn a_run_whose_sign_in_fails_again_and_again_ends() -> Outcome {
+    let queue = Queue::new();
+    let bench = Bench::with(&format!("{SETTINGS}here = []\n"))?;
+    let what = What {
+        server: Some("a push".to_owned()),
+        ..bench.run(&TEST)?
+    };
+    for pipe in ["news.up", "news.go"] {
+        queue.pipe(pipe);
+    }
+    let fails = [(HIDDEN, bench.folder()), (UNSIGNED, bench.folder())];
+    let id = queue.sent_with(&bench, what, "exit 9", &fails)?;
+    for tries in [1, 2] {
+        queue.started("news");
+        assert_eq!(
+            queue.runs.one(id)?.entry.unsigned,
+            tries,
+            "{}",
+            queue.output(id)
+        );
+        // Any run that is added has the first tried once more.
+        queue.add(queue.what(&["true"]));
+        queue.go("news");
+    }
+    let why = "git's sign-in to GitHub failed: helper: 422, the repository is not accessible, 3 times in a row";
+    assert_eq!(
+        queue.ended(id),
+        State::Ended(End::Unstarted(why.to_owned()))
+    );
     Ok(())
 }
 
@@ -1092,7 +1129,7 @@ fn runs_that_go_together_take_one_place_and_end_each_by_itself() -> Outcome {
 /// Breaks: count a job that the machine ended past its time as lost, and it begins anew; give each run the job's code; or say
 /// nothing of a command that it did not reach.
 #[test]
-fn a_job_ended_past_its_time_fails_in_the_command_under_way() -> Outcome {
+fn a_job_ended_past_its_time_ends_in_the_command_under_way() -> Outcome {
     let (queue, bench) = (Queue::new(), Bench::open()?);
     let (what, _) = bench.carrying()?;
     let [test] = &what.carries[..] else {
@@ -1106,7 +1143,8 @@ fn a_job_ended_past_its_time_fails_in_the_command_under_way() -> Outcome {
         "{}\n{}\n{STARTED}\necho \"$mark 1 begins\"\necho \"$mark 1 ended 0 3\"\necho \"$mark 2 begins\"\necho 'of the test'\n{}",
         bench.hears(),
         Bench::marks(),
-        ends(124)
+        "echo 'ended 0123456789abcdef0123456789abcdef time 9'
+exit 252"
     );
     let id = queue.sent_by(&bench, what, &call)?;
     assert_eq!(
@@ -1119,7 +1157,7 @@ fn a_job_ended_past_its_time_fails_in_the_command_under_way() -> Outcome {
     let [second, third] = &queue.runs.carried(&first)?[..] else {
         return Err(queue.output(id).into());
     };
-    assert_eq!(second.state, State::Ended(End::Failed(Some(124))));
+    assert_eq!(second.state, State::Ended(End::Cut(Limit::Time)));
     let State::Ended(End::Unstarted(_)) = &third.state else {
         return Err(format!("{:?}", third.state).into());
     };

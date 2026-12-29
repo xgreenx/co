@@ -32,7 +32,10 @@ use serde::{
 
 use crate::{
     each::Each,
-    entry::What,
+    entry::{
+        Limit,
+        What,
+    },
     lanes::NamedTests,
     report::Report,
     runners::Runners,
@@ -213,7 +216,9 @@ impl Goes {
             Err(Stays::Amiss(why)) => Goes::Not(why.clone()),
             Err(Stays::Here(why)) if what.server.is_some() => Goes::Not(why.clone()),
             Err(Stays::Here(why) | Stays::Shut(why)) => Goes::Here(why.clone()),
-            Err(lost @ Stays::Lost(_)) => Goes::Here(lost.to_string()),
+            Err(ended @ (Stays::Unsigned(_) | Stays::Lost(_) | Stays::Cut(_))) => {
+                Goes::Here(ended.to_string())
+            }
         }
     }
 }
@@ -230,9 +235,15 @@ pub enum Stays {
     /// Nobody can tell now; a later look may.
     #[error("{0}")]
     Shut(String),
+    /// The program that signs in to GitHub failed, and said this. It may for now, or for good.
+    #[error("git's sign-in to GitHub failed: {0}")]
+    Unsigned(String),
     /// The other machine began it and gave no end; these are the last lines that it said. A later try may end.
     #[error("the other machine was lost before the end")]
     Lost(Vec<String>),
+    /// The other machine ended it at this limit, as it would again.
+    #[error("it was {0}")]
+    Cut(Limit),
 }
 
 impl Refuses for Stays {}
@@ -254,7 +265,11 @@ impl Stays {
                 told.push(format!("the files did not all go over: {error}"));
                 Stays::Lost(told)
             }
-            Stays::Here(_) | Stays::Amiss(_) | Stays::Shut(_) => self,
+            Stays::Here(_)
+            | Stays::Amiss(_)
+            | Stays::Shut(_)
+            | Stays::Unsigned(_)
+            | Stays::Cut(_) => self,
         }
     }
 

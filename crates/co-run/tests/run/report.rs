@@ -431,42 +431,6 @@ fn a_script_whose_program_is_not_told_of_leaves_its_tests_open() -> Outcome {
     Ok(())
 }
 
-/// Breaks: tell of a missing package by a word that a build printed; send a broken manifest or a stale lock file to this
-/// machine; ask where the build passed; or leave the lock file that cargo writes for the next command.
-#[test]
-fn what_a_build_lacks_is_asked_of_cargo() -> Outcome {
-    let lacks = here("the other machine lacks a dependency of this commit");
-    for (reads, resolves, builds, end, asks) in [
-        (0, 0, 101, ended(101, Tested::Nothing), true),
-        (101, 101, 101, ended(101, Tested::Nothing), false),
-        (0, 101, 101, lacks, true),
-        (0, 101, 0, ended(0, Tested::Nothing), false),
-    ] {
-        let cargo = format!(
-            "case \"$*\" in\n  *' --manifest-path=one/Cargo.toml') ;;\n  check*) echo offline; exit {builds} ;;\n  *) exit 9 ;;\nesac\n\
-             case \"$*\" in\n  locate-project*) echo \"$PWD/Cargo.toml\" ;;\n  *--no-deps*) exit {reads} ;;\n  \
-             *'--filter-platform one-of-them'*) echo new > Cargo.lock; touch asked; exit {resolves} ;;\n  *) exit {builds} ;;\nesac"
-        );
-        let programs =
-            Programs::of(&[("cargo", &cargo), ("rustc", "echo 'host: one-of-them'")])?;
-        let lock = programs.folder().join("Cargo.lock");
-        fs::write(&lock, "its own")?;
-        let command = [
-            "cargo",
-            "check",
-            "--locked",
-            "--manifest-path",
-            "one/Cargo.toml",
-        ];
-        let (told, log) = programs.tells(&command)?;
-        let case = format!("{reads} {resolves} {builds}: {log}");
-        assert_eq!(told, end, "{case}");
-        assert_eq!(programs.folder().join("asked").exists(), asks, "{case}");
-        assert_eq!(fs::read_to_string(&lock)?, "its own", "{case}");
-    }
-    Ok(())
-}
-
 /// Breaks: unpack a report without an end; let one that is not whole change how the run ended, or stand for none; or take a
 /// line that a test prints for one of the machine.
 #[test]
