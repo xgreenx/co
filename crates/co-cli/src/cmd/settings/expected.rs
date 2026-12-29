@@ -21,7 +21,10 @@ use co_core::{
     Ruling,
     Work,
 };
-use co_roles::roles::Role;
+use co_roles::roles::{
+    Role,
+    Templates,
+};
 use regex::Regex;
 use serde::Deserialize;
 
@@ -29,7 +32,6 @@ use super::checkout::{
     Checkout,
     HOME,
     Tables as _,
-    Within as _,
 };
 use crate::cmd::hook::{
     call::{
@@ -43,7 +45,8 @@ use crate::cmd::hook::{
 /// The file, in `build/`.
 pub(crate) const FILE: &str = "expected.toml";
 
-/// The lines of each kind. A kind that is missing, empty or unknown is refused, so nobody empties the file unseen.
+/// The lines of each kind. A kind that is missing, empty or unknown is refused, so nobody empties the file unseen; only
+/// `size` and `same` may be missing, for a company without short texts.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Expected {
@@ -62,6 +65,10 @@ pub(crate) struct Expected {
     merge: Lines<MergeLine>,
     limits: Lines<LimitsLine>,
     name: Lines<NameLine>,
+    /// Without one no length is asked.
+    size: Option<Lines<SizeLine>>,
+    /// Without one no two texts are compared.
+    same: Option<Lines<SameLine>>,
 }
 
 /// The lines of one kind, or the cases of a line: one at least, or nothing would be asked.
@@ -271,6 +278,173 @@ struct NameLine {
     held: bool,
 }
 
+/// `[[size]]`: how long texts may be.
+#[derive(Debug, Deserialize)]
+#[serde(try_from = "SizeRow")]
+struct SizeLine {
+    why: String,
+    of: Measured,
+    most: Most,
+}
+
+/// A `[[size]]` as it is written.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SizeRow {
+    why: String,
+    of: Measured,
+    together: Option<usize>,
+    each: Option<Each>,
+}
+
+/// The texts that a `[[size]]` measures.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum Measured {
+    /// These files of the checkout.
+    File(Lines<String>),
+    /// The documents that the agent files' templates name.
+    NamedByTemplates,
+}
+
+/// The most bytes that a `[[size]]` allows.
+#[derive(Debug)]
+enum Most {
+    /// All its texts together.
+    Together(usize),
+    /// Each part that a pattern finds in one of them.
+    Each(Each),
+}
+
+/// `each` of a `[[size]]`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Each {
+    like: Parts,
+    most: usize,
+}
+
+impl TryFrom<SizeRow> for SizeLine {
+    type Error = &'static str;
+
+    fn try_from(row: SizeRow) -> Result<Self, Self::Error> {
+        let SizeRow {
+            why,
+            of,
+            together,
+            each,
+        } = row;
+        let most = match (together, each) {
+            (Some(most), None) => Most::Together(most),
+            (None, Some(each)) => Most::Each(each),
+            _ => {
+                return Err(
+                    "a size has either `together`, the most bytes of its texts, or `each`, the most of a part",
+                );
+            }
+        };
+        Ok(SizeLine { why, of, most })
+    }
+}
+
+/// `[[same]]`: a short text that has each part of a long one, in its order.
+#[derive(Debug, Deserialize)]
+#[serde(try_from = "SameRow")]
+struct SameLine {
+    why: String,
+    long: Listed,
+    short: Listed,
+}
+
+/// A `[[same]]` as it is written.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SameRow {
+    why: String,
+    long: Listed,
+    short: Listed,
+}
+
+/// A text of the checkout and the parts it lists.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Listed {
+    file: String,
+    like: Parts,
+}
+
+impl TryFrom<SameRow> for SameLine {
+    type Error = &'static str;
+
+    fn try_from(row: SameRow) -> Result<Self, Self::Error> {
+        let SameRow { why, long, short } = row;
+        if long.like.groups() != short.like.groups() {
+            return Err(
+                "the patterns of `long` and `short` have as many groups, since these are compared",
+            );
+        }
+        Ok(SameLine { why, long, short })
+    }
+}
+
+/// A pattern that finds the parts of a text, each named by what its groups hold.
+#[derive(Debug, Deserialize)]
+#[serde(try_from = "String")]
+struct Parts(Regex);
+
+/// Why a pattern names no parts.
+#[derive(Debug, thiserror::Error)]
+enum NoParts {
+    /// It is no pattern.
+    #[error(transparent)]
+    Unread(#[from] regex::Error),
+    /// Nothing would tell one part from another.
+    #[error("{0:?} has no group, `(…)`, that names what it finds")]
+    Unnamed(String),
+}
+
+impl TryFrom<String> for Parts {
+    type Error = NoParts;
+
+    fn try_from(pattern: String) -> Result<Self, Self::Error> {
+        let parts = Parts(Regex::new(&pattern)?);
+        match parts.groups() {
+            0 => Err(NoParts::Unnamed(pattern)),
+            _ => Ok(parts),
+        }
+    }
+}
+
+/// A part of a text.
+struct Part<'t> {
+    /// What the groups of its pattern hold.
+    name: String,
+    /// All that the pattern found.
+    text: &'t str,
+}
+
+impl Parts {
+    /// How many groups its pattern has.
+    fn groups(&self) -> usize {
+        self.0.captures_len() - 1
+    }
+
+    /// Each part of `text`, the file `file`, in its order; none at all is a fault.
+    fn of<'t>(&self, file: &str, text: &'t str) -> Result<Vec<Part<'t>>, String> {
+        let found = self.0.captures_iter(text).map(|found| {
+            let text = found.get(0).map_or("", |all| all.as_str());
+            let named = found.iter().skip(1).flatten().map(|group| group.as_str());
+            let name = named.collect::<Vec<_>>().join(" ");
+            Part { name, text }
+        });
+        let parts: Vec<Part<'t>> = found.collect();
+        match parts.is_empty() {
+            true => Err(format!("nothing in {file} is like {:?}", self.0.as_str())),
+            false => Ok(parts),
+        }
+    }
+}
+
 /// What is wrong with one line.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Unmet {
@@ -306,6 +480,39 @@ impl Expected {
             .collect()
     }
 
+    /// The kinds that may be missing and are, each with what nobody asks then.
+    pub(crate) fn unasked(&self) -> impl Iterator<Item = (&'static str, &'static str)> {
+        let size = (SizeLine::KIND, "how long a text is");
+        let same = (
+            SameLine::KIND,
+            "whether a short text has what a long one has",
+        );
+        [
+            self.size.is_none().then_some(size),
+            self.same.is_none().then_some(same),
+        ]
+        .into_iter()
+        .flatten()
+    }
+
+    /// The files and folders of the checkout that its lines name, but for the tables of `build/`.
+    pub(crate) fn places(&self) -> impl Iterator<Item = &str> {
+        let texts = self.text.0.iter().filter_map(|line| match &line.of {
+            Texts::File(files) => Some(&files.0),
+            Texts::Brief(_) | Texts::EveryBrief | Texts::Review(_) => None,
+            Texts::TablesBut(_) => None,
+        });
+        let sizes = self.size.iter().flat_map(|lines| &lines.0);
+        let sizes = sizes.filter_map(|line| match &line.of {
+            Measured::File(files) => Some(&files.0),
+            Measured::NamedByTemplates => None,
+        });
+        let same = self.same.iter().flat_map(|lines| &lines.0);
+        let same = same.flat_map(|line| [&line.long.file, &line.short.file]);
+        let files = texts.chain(sizes).flatten().chain(same);
+        self.texts.iter().chain(files).map(String::as_str)
+    }
+
     /// Every line that `checkout` answers otherwise.
     pub(crate) fn unmet(&self, checkout: &Checkout) -> Vec<Unmet> {
         let mut unmet = Vec::new();
@@ -317,6 +524,12 @@ impl Expected {
         self.merge.ask(checkout, &mut unmet);
         self.limits.ask(checkout, &mut unmet);
         self.name.ask(checkout, &mut unmet);
+        if let Some(size) = &self.size {
+            size.ask(checkout, &mut unmet);
+        }
+        if let Some(same) = &self.same {
+            same.ask(checkout, &mut unmet);
+        }
         unmet
     }
 }
@@ -371,13 +584,7 @@ impl TextLine {
             Texts::File(files) => files
                 .0
                 .iter()
-                .map(|file| {
-                    let text = checkout
-                        .root
-                        .read_within(file)
-                        .map_err(|e| format!("{file}: {e}"))?;
-                    Ok((file.clone(), text, String::new()))
-                })
+                .map(|file| Ok((file.clone(), checkout.file(file)?, String::new())))
                 .collect(),
             Texts::TablesBut(names) => {
                 let folder = checkout.build.path();
@@ -389,10 +596,7 @@ impl TextLine {
                 }
                 let asked = tables.difference(names).map(|table| {
                     let file = format!("build/{table}");
-                    let text = checkout
-                        .root
-                        .read_within(&file)
-                        .map_err(|e| format!("{file}: {e}"))?;
+                    let text = checkout.file(&file)?;
                     Ok((file, text, String::new()))
                 });
                 asked.collect()
@@ -464,6 +668,89 @@ impl Asked for TextLine {
             }
         }
         Ok(unmet)
+    }
+}
+
+impl Asked for SizeLine {
+    const KIND: &'static str = "size";
+
+    fn why(&self) -> &str {
+        &self.why
+    }
+
+    fn unmet(&self, checkout: &Checkout) -> Result<Vec<String>, String> {
+        let named;
+        let files: Vec<&String> = match &self.of {
+            Measured::File(files) => files.0.iter().collect(),
+            Measured::NamedByTemplates => {
+                named = Templates::of(&checkout.build).documents();
+                named.iter().collect()
+            }
+        };
+        let texts = files
+            .into_iter()
+            .map(|file| Ok((file, checkout.file(file)?)));
+        let texts: Vec<(&String, String)> = texts.collect::<Result<_, String>>()?;
+        let mut unmet = Vec::new();
+        match &self.most {
+            Most::Together(most) => {
+                let size: usize = texts.iter().map(|(_, text)| text.len()).sum();
+                if size > *most {
+                    let files: Vec<&str> =
+                        texts.iter().map(|(file, _)| file.as_str()).collect();
+                    let files = files.join(", ");
+                    unmet.push(format!(
+                        "{files}: {size} bytes together, {most} at the most"
+                    ));
+                }
+            }
+            Most::Each(Each { like, most }) => {
+                for (file, text) in &texts {
+                    let parts = like.of(file, text)?;
+                    let long = parts.iter().filter(|part| part.text.len() > *most);
+                    unmet.extend(long.map(|Part { name, text }| {
+                        format!(
+                            "{file}: {name} has {} bytes, {most} at the most",
+                            text.len()
+                        )
+                    }));
+                }
+            }
+        }
+        Ok(unmet)
+    }
+}
+
+impl Asked for SameLine {
+    const KIND: &'static str = "same";
+
+    fn why(&self) -> &str {
+        &self.why
+    }
+
+    fn unmet(&self, checkout: &Checkout) -> Result<Vec<String>, String> {
+        let names = |Listed { file, like }: &Listed| {
+            let text = checkout.file(file)?;
+            let parts = like.of(file, &text)?.into_iter();
+            Ok::<Vec<String>, String>(parts.map(|part| part.name).collect())
+        };
+        let (long, short) = (names(&self.long)?, names(&self.short)?);
+        if long == short {
+            return Ok(Vec::new());
+        }
+        let odd = long
+            .iter()
+            .filter(|one| !short.contains(one))
+            .chain(short.iter().filter(|one| !long.contains(one)));
+        let odd: Vec<&str> = odd.map(String::as_str).collect();
+        let what = match odd.is_empty() {
+            true => "the order, or one twice".to_owned(),
+            false => odd.join(", "),
+        };
+        Ok(vec![format!(
+            "{}: it differs from {} in {what}",
+            self.short.file, self.long.file
+        )])
     }
 }
 

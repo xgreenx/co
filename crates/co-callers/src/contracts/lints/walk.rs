@@ -39,13 +39,6 @@ pub(crate) struct Field {
     pub(crate) keyed: bool,
 }
 
-impl Field {
-    /// Whether a change of one can change the other.
-    pub(crate) fn overlaps(&self, other: &Field) -> bool {
-        self.path.starts_with(&other.path) || other.path.starts_with(&self.path)
-    }
-}
-
 /// What a value comes from.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub(crate) enum Origin {
@@ -115,19 +108,12 @@ pub(crate) struct Write {
     pub(crate) by: Origins,
 }
 
-/// A condition without which the call reverts.
-#[derive(Debug)]
-pub(crate) struct Check {
-    pub(crate) on: Origins,
-    /// Where it stands in the project; for one in a library, where the project calls that.
-    pub(crate) at: Option<Place>,
-}
-
 /// What a call does.
 #[derive(Debug, Default)]
 pub(crate) struct Seen {
     pub(crate) writes: Vec<Write>,
-    pub(crate) checks: Vec<Check>,
+    /// What each condition looks at without which the call reverts.
+    pub(crate) checks: Vec<Origins>,
     /// Holes, each with where it stands in the project, and what the caller picked in it.
     pub(crate) holes: BTreeSet<(Place, Hole, Vec<Origin>)>,
     /// The loops that end where a list in storage does.
@@ -348,7 +334,6 @@ impl<'w, 't> Walk<'w, 't> {
                 }
             }
             Statement::If {
-                src,
                 condition,
                 true_body,
                 false_body,
@@ -356,7 +341,7 @@ impl<'w, 't> Walk<'w, 't> {
                 let on = self.condition(condition);
                 let refuses = |body: &Statement| body.reverts();
                 if refuses(true_body) || false_body.as_deref().is_some_and(refuses) {
-                    self.check(&on, *src);
+                    self.check(&on);
                 }
                 self.under(&on, |walk| {
                     walk.statement(true_body);
@@ -474,11 +459,10 @@ impl<'w, 't> Walk<'w, 't> {
         on
     }
 
-    pub(crate) fn check(&mut self, on: &Origins, at: Place) {
+    pub(crate) fn check(&mut self, on: &Origins) {
         let on: Origins = on.union(&self.control).cloned().collect();
         self.notes(on.len());
-        let at = self.here(at);
-        self.seen.checks.push(Check { on, at });
+        self.seen.checks.push(on);
     }
 
     /// What `expression` comes from.

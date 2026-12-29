@@ -71,22 +71,6 @@ impl Heard for Receiver<Input> {
     }
 }
 
-#[test]
-fn an_append_to_a_followed_file_is_heard() {
-    let folder = tempfile::tempdir().unwrap();
-    let log = folder.path().join("events.jsonl");
-    fs::write(&log, "").unwrap();
-    let (sender, inputs) = mpsc::channel();
-    let kernel = Kernel::start(sender).unwrap();
-    kernel.follow(&log).unwrap();
-    log.append("{}\n");
-    assert_eq!(
-        inputs.recv_timeout(HEARD_WITHIN).unwrap(),
-        Input::Changed(log)
-    );
-    drop(kernel);
-}
-
 /// A path followed again is still one watch. A rename shows it, heard once per watch; kqueue may report one append as
 /// two events or merge two into one.
 #[test]

@@ -85,6 +85,7 @@ use co_run::{
     GRACE,
     Host,
     InTurn,
+    KeptPrograms,
     Lane,
     Lanes,
     OfPush,
@@ -96,6 +97,7 @@ use co_run::{
     Place,
     Places,
     ProgramFolders,
+    Programs,
     Reach,
     Runs,
     RunsError,
@@ -257,6 +259,7 @@ fn a_run() {
         main: of(PLACES),
         away: of(AWAY_PLACES),
     };
+    let programs = without_copies(&held);
     while turn
         .wait(places, &stop, &news, &SystemClock)
         .expect("a turn")
@@ -303,13 +306,20 @@ fn a_run() {
             _ => std::env::var_os(script)
                 .map_or(Starts::Folder, |script| Starts::Script(script.into())),
         };
-        let Some(back) = turn
-            .run(starts, &ProgramFolders::default(), &SystemClock)
-            .expect("an end")
+        let Some(back) = turn.run(starts, &programs, &SystemClock).expect("an end")
         else {
             break;
         };
         turn = back;
+    }
+}
+
+/// The programs of the PATH alone: `home` holds neither rustup nor Foundry, whose programs have copies.
+fn without_copies(home: &Path) -> Programs<'static> {
+    Programs {
+        kept: KeptPrograms::of(&Home::at(home), home, ProgramFolders::default()),
+        lays: &|kept| unreachable!("a copy of {kept}"),
+        cargo_home: None,
     }
 }
 

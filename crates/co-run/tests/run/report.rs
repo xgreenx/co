@@ -499,9 +499,10 @@ fn a_report_that_does_not_read_leaves_the_number_unknown() -> Outcome {
     Ok(())
 }
 
-/// Break: hand each start the same file, so that the last package's report stands for all.
+/// Breaks: hand each start the same file, so that the last package's report stands for all; or hand npm the words for a
+/// report, which it keeps for itself.
 #[test]
-fn a_program_that_starts_in_each_package_is_counted_by_its_text() -> Outcome {
+fn a_program_that_starts_in_each_package_or_by_npm_is_counted_by_its_text() -> Outcome {
     let packages =
         "for tests in 3 1; do echo \"      Tests  $tests passed ($tests)\"; done";
     for command in [
@@ -511,8 +512,9 @@ fn a_program_that_starts_in_each_package_is_counted_by_its_text() -> Outcome {
         "pnpm recursive exec vitest run",
         "yarn workspaces foreach -A exec vitest run",
         "lerna exec vitest run",
+        "npm exec vitest run",
     ] {
-        let names = ["pnpm", "yarn", "lerna"];
+        let names = ["pnpm", "yarn", "lerna", "npm"];
         let programs = Programs::of(&names.map(|name| (name, packages)))?;
         let words: Vec<&str> = command.split(' ').collect();
         let (end, log) = programs.tells(&words)?;

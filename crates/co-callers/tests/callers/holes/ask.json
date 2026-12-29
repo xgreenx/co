@@ -1,5 +1,5 @@
 {
   "language": "Solidity",
-  "sources": { "src/Checks.sol": { "urls": ["Checks.sol"] }, "src/Holes.sol": { "urls": ["Holes.sol"] } },
+  "sources": { "src/Holes.sol": { "urls": ["Holes.sol"] } },
   "settings": { "outputSelection": { "*": { "": ["ast"] } } }
 }

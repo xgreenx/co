@@ -38,6 +38,7 @@ use co_messages::{
         Kind,
         MergeAsk,
         MessageId,
+        OVERDUE,
         Outgoing,
         SendRoute,
         SentTo,
@@ -143,10 +144,8 @@ pub struct Send {
     /// The message; - reads standard input.
     #[arg(long)]
     pub body_file: BodyFile,
-    /// An FYI: it needs no answer, so it never keeps the recipient busy nor stays an open ask, and it rides with the
-    /// recipient's next prompt. Unread for 30 minutes, it wakes a recipient whose session is down. With `--re`, an acknowledgement: it closes the ask and rides with the asker's next
-    /// wake; an answer that unblocks the asker goes without it, and prompts.
-    #[arg(long)]
+    /// An FYI, which needs no answer.
+    #[arg(long, help = Send::notice_help())]
     pub notice: bool,
     /// A review sent to `reviewer` may go to a free performance engineer when no reviewer is free.
     #[arg(long)]
@@ -205,6 +204,17 @@ pub struct Send {
 }
 
 impl Send {
+    /// What `--notice` does, as its help says it.
+    fn notice_help() -> String {
+        format!(
+            "An FYI: it needs no answer, so it never keeps the recipient busy nor stays an open ask, and it rides with the \
+             recipient's next prompt. Unread for {} minutes, it wakes a recipient whose session is down. With `--re`, an \
+             acknowledgement: it closes the ask and rides with the asker's next wake; an answer that unblocks the asker \
+             goes without it, and prompts",
+            OVERDUE.as_secs() / 60
+        )
+    }
+
     /// How it meets the caller's queue.
     pub fn queue(&self) -> QueueCheck {
         QueueCheck::Resolve

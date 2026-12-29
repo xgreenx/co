@@ -306,9 +306,6 @@ struct ReasonRow {
     why: String,
 }
 
-/// The table of `[gate.merge]` that a person reads and `co` does not.
-const BY_HAND: &str = "admin_code";
-
 /// The paths of each repo the owner merges, or leaves to the company.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
@@ -362,7 +359,7 @@ impl MergeTable {
         files: &[Changed<'_>],
         said: impl Fn(&str, &str) -> bool,
     ) -> Ruling {
-        if let Some(key) = self.rulings.others.keys().find(|key| *key != BY_HAND) {
+        if let Some(key) = self.rulings.others.keys().next() {
             return Ruling::Owner(Critical::UnknownKey(key.clone()));
         }
         let unread = self.rulings.asked.iter().find_map(|row| match &row.named {

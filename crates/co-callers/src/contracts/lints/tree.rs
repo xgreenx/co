@@ -335,7 +335,6 @@ pub(crate) enum Statement {
     },
     #[serde(rename = "IfStatement")]
     If {
-        src: Place,
         condition: Expression,
         true_body: Box<Statement>,
         false_body: Option<Box<Statement>>,

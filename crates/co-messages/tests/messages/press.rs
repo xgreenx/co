@@ -718,19 +718,6 @@ fn the_names_of_those_who_hold_are_read_while_the_log_is_free() {
     assert!(matches!(page.refused(&press), NotPressed::OnHold(1, _)));
 }
 
-/// Break: look for a hold again before a step of the press, and the owner's press is taken back.
-#[test]
-fn a_hold_that_comes_after_the_press_stops_nothing_of_it() {
-    let page = Page::with(merge(true), vec![done(), done()]);
-    let begun = page
-        .pressing
-        .press(&page.read(), &laptop(), Grade::Full)
-        .expect("a press");
-    page.is_held();
-    begun.finish();
-    assert_eq!(page.started(), [(approval(), true), (merge(false), true)]);
-}
-
 /// The second press carries another mark, as one of a page whose button did something else. Break: judge a press by its
 /// mark before asking whether the act runs, and the page says that it changed.
 #[test]

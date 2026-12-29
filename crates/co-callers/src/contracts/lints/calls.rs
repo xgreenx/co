@@ -60,7 +60,7 @@ impl<'t> Walk<'_, 't> {
         if kind.calls("require") || kind.calls("assert") {
             if let (Some(on), Some(condition)) = (given.first(), call.arguments.first()) {
                 self.condition(condition);
-                self.check(on, call.src);
+                self.check(on);
             }
             return Origins::new();
         }
