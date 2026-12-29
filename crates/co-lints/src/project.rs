@@ -18,7 +18,6 @@ use crate::{
         Script,
         Stands as _,
     },
-    tree::Tree,
 };
 
 /// A value that the text itself holds, under a name of the file.
