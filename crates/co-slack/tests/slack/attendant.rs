@@ -180,7 +180,7 @@ fn a_task_goes_to_the_team_with_whoever_gave_it() {
         .attendant(&office)
         .settle_at(&task, 1)
         .expect("settled");
-    assert_eq!(slack.said(), ["Taken as a task: “Task: paint the door”."]);
+    assert_eq!(slack.said(), ["Taken as a task."]);
     let handed = ChatTask {
         message: task.message(),
         thread: task.message(),
@@ -303,7 +303,7 @@ fn words_on_their_way_to_the_team_go_there_again() {
         "{:?}",
         office.did()
     );
-    assert_eq!(slack.said(), ["Taken as a task: “Please paint the door”."]);
+    assert_eq!(slack.said(), ["Taken as a task."]);
 }
 
 /// Break: post an answer whose step the record refused.
@@ -353,10 +353,7 @@ fn past_a_limit_one_line_an_hour_says_so_and_a_named_task_still_arrives() {
     assert_eq!(ask("U0ADA", "Two?", 2), ["At six."]);
     assert_eq!(ask("U0ADA", "Three?", 3), [hourly]);
     assert_eq!(ask("U0ADA", "Four?", 4), [""; 0]);
-    assert_eq!(
-        ask("U0ADA", "Task: paint", 5),
-        ["Taken as a task: “Task: paint”."]
-    );
+    assert_eq!(ask("U0ADA", "Task: paint", 5), ["Taken as a task."]);
     // Three of five are for everybody; the other two are kept for those who give tasks.
     assert_eq!(ask("U0CAT", "One?", 6), ["At six."]);
     assert_eq!(ask("U0CAT", "Two?", 7), [daily]);
@@ -441,10 +438,7 @@ fn what_is_too_old_is_asked_for_again() {
     let away = "I was away. Please ask again if you still want to know.";
     assert_eq!(question.told_as(Ask::Question, 3_700), [away]);
     let task = heard("U0ADA", "Task: paint", 0);
-    assert_eq!(
-        task.told_as(Ask::Task, 86_000),
-        ["Taken as a task: “Task: paint”."]
-    );
+    assert_eq!(task.told_as(Ask::Task, 86_000), ["Taken as a task."]);
     let stale = "I was away. Is this task still wanted? Then please send it again.";
     assert_eq!(task.told_as(Ask::Task, 87_000), [stale]);
 }
@@ -468,10 +462,7 @@ fn a_direct_message_answers_those_who_give_tasks_alone() {
         conversation: "T0EXAMPLE/D0ADA".parse().expect("a direct message"),
         ..heard(user, "Task: paint", 0)
     };
-    assert_eq!(
-        direct("U0ADA").told_as(Ask::Task, 1),
-        ["Taken as a task: “Task: paint”."]
-    );
+    assert_eq!(direct("U0ADA").told_as(Ask::Task, 1), ["Taken as a task."]);
     assert_eq!(
         direct("U0CAT").told_as(Ask::Task, 1),
         ["Please ask me in a channel."]

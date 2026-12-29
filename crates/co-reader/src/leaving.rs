@@ -22,6 +22,8 @@ use regex::{
 use thiserror::Error;
 use unicode_normalization::UnicodeNormalization as _;
 
+use crate::layout::Layout;
+
 /// The most characters of a text that leaves.
 const MOST: usize = 3_000;
 
@@ -136,14 +138,15 @@ pub enum Stays {
 /// A text that may leave. Only [`Leaving::of`] and the program's own words make one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Leaving {
-    text: String,
+    layout: Layout,
     proofs: Vec<Proof>,
 }
 
 impl Leaving {
     /// `text` with the `proofs` of it, where nothing in it has to stay. What it names has to stand in `looked_up`, what
     /// the look-ups found: neither what somebody wrote in a chat nor a look-up that found nothing shows a name. The
-    /// text leaves without the characters that a reader does not see, which could part a word.
+    /// text leaves without the characters that a reader does not see, which could part a word, and its Markdown as the
+    /// look of the words: both the text as written and what its reader sees are judged, since a mark parts a word too.
     pub fn of<'s>(
         text: &str,
         proofs: Vec<Proof>,
@@ -155,25 +158,29 @@ impl Leaving {
         if text.is_empty() || text.chars().count() > MOST {
             return Err(Stays::Length);
         }
-        let plain = folded(text);
-        if [text, &plain]
-            .iter()
+        let layout = Layout::from(text);
+        let seen = layout.to_string();
+        if seen.is_empty() {
+            return Err(Stays::Length);
+        }
+        let plain = [folded(text), folded(&seen)];
+        if [text, &seen]
+            .into_iter()
+            .chain(plain.iter().map(String::as_str))
             .any(|text| approvals.note_secret(text).is_some())
         {
             return Err(Stays::Secret);
         }
-        if LINK.is_match(&plain) {
+        if plain.iter().any(|plain| LINK.is_match(plain)) {
             return Err(Stays::Link);
         }
         let known: BTreeSet<String> = looked_up
             .into_iter()
             .flat_map(|found| Leaving::named(&folded(found)))
             .collect();
-        match Leaving::named(&plain).is_subset(&known) {
-            true => Ok(Leaving {
-                text: text.to_owned(),
-                proofs,
-            }),
+        let is_shown = |plain: &String| Leaving::named(plain).is_subset(&known);
+        match plain.iter().all(is_shown) {
+            true => Ok(Leaving { layout, proofs }),
             false => Err(Stays::Unshown),
         }
     }
@@ -220,9 +227,14 @@ impl Leaving {
         }
     }
 
-    /// The text.
-    pub fn text(&self) -> &str {
-        &self.text
+    /// The text as its reader sees it.
+    pub fn text(&self) -> String {
+        self.layout.to_string()
+    }
+
+    /// Its paragraphs and lists.
+    pub fn layout(&self) -> &Layout {
+        &self.layout
     }
 
     /// The places that prove it, each to be shown as a link of its own.
@@ -235,7 +247,7 @@ impl From<&'static str> for Leaving {
     /// The program's own words.
     fn from(text: &'static str) -> Leaving {
         Leaving {
-            text: text.to_owned(),
+            layout: Layout::from(text),
             proofs: Vec::new(),
         }
     }

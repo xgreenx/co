@@ -105,7 +105,7 @@ impl Bounds<'_> {
     /// Refuses `answer` where something in it has to stay.
     pub fn allow(&self, answer: &TeamAnswer) -> Result<(), AnswerStays> {
         let leaving = Leaving::of(&answer.words, Vec::new(), [], self.approvals)?;
-        let text = leaving.text();
+        let text = &leaving.text();
         if let Some(record) = RECORD.find(text) {
             return Err(AnswerStays::Record(record.as_str().to_owned()));
         }
