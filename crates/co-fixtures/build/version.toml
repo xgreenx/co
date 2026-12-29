@@ -3,10 +3,11 @@
 # `look`, in the main checkout once it serves.
 # `passed`, once the look is over, with the commit in `CO_COMMIT` and the number in `CO_VERSION`, which is unset where this
 # machine built the version: one that fails is told of and stops nothing.
-# `log` names the daemon's log in the work folder: `file`, `after`, how long it is read after an install, `before`, how
-# long before it a fault has to be missing to count as new, a warning by its words without the fields after them and an
-# error by its whole line, and `starts`, parts of the faults that each start brings.
-# A new fault stops the look until `co version <number> --seen "<why>"` answers it.
+# `log` names the daemon's log in the work folder: `file`; `after`, how long the faults after an install are read; and
+# `before`, how long before it a fault has to be missing to count as new. The daemon writes its faults down by itself,
+# and the log tells of the time before a version that does.
+# A duty that fails, an error, a panic or a state file that does not read stops the look, where it is new, until
+# `co version <number> --seen "<why>"` answers it. A new warning is printed and stops nothing.
 # A known one with a new cause, or that comes far more often than before, is printed and stops nothing.
 # Before `trial`, `co version` itself lets a released program serve a manager and two members on a store of its own, in
 # `~/.cache/co-trial`, which it keeps where a step fails.

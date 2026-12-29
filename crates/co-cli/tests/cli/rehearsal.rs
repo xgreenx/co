@@ -12,6 +12,7 @@ use std::{
         BufReader,
     },
     os::unix::fs::{
+        MetadataExt as _,
         PermissionsExt as _,
         symlink,
     },
@@ -34,6 +35,10 @@ use co_cli::{
         Daemon,
         copies::CopyUse,
     },
+    happened::{
+        Happened,
+        What,
+    },
     unwound::Unwound,
 };
 use co_command::ghapp::{
@@ -54,6 +59,7 @@ use co_core::{
         Reply,
         Restart,
         Route as _,
+        StoreId,
     },
 };
 use co_fixtures::{
@@ -80,6 +86,11 @@ use co_store::task::Step;
 use co_sys::{
     Process,
     Used,
+};
+use co_watch::duty::Records;
+use jiff::{
+    SignedDuration,
+    Timestamp,
 };
 use serde_json::value::to_raw_value;
 use tempfile::TempDir;
@@ -145,6 +156,37 @@ impl Lab {
 
     fn build(&self) -> Build {
         Build::at(self.main().join("build"))
+    }
+
+    /// The program in the checkout, with the company's settings beside it.
+    fn program(&self) -> PathBuf {
+        let bin = self.main().join("bin");
+        fs::create_dir(&bin).expect("a folder of programs");
+        let program = bin.join(format!("co-{}", "0123456789".repeat(4)));
+        let built = env!("CARGO_BIN_EXE_co");
+        // The build may lie on another disk, where no link reaches.
+        fs::hard_link(built, &program)
+            .or_else(|_| fs::copy(built, &program).map(drop))
+            .expect("the program");
+        // Beside a program the sample's settings are refused.
+        let sample = fs::read_to_string(self.build().path().join("company.toml"));
+        let settings = sample
+            .expect("the settings")
+            .replace("\nsample = true\n", "\n");
+        fs::write(program.with_added_extension("toml"), settings).expect("its settings");
+        program
+    }
+
+    /// The rehearsal of `copy` under `home` by `program`.
+    fn rehearses(&self, program: &Path, home: &Path) -> Command {
+        let mut command = Command::new(program);
+        command
+            .args(["daemon", "--rehearse", "--tasks"])
+            .arg(self.copy.root())
+            .current_dir(self.main())
+            .env("HOME", home)
+            .env("RUST_LOG", "error");
+        command
     }
 
     /// The rehearsal of `copy` under `home`, or why there is none.
@@ -311,6 +353,110 @@ fn the_duties_run_over_the_copy_and_start_no_gh() {
 
     assert!(ran, "the run watch kept no record within {DEADLINE:?}");
     assert_eq!(fs::read_to_string(&called).unwrap_or_default(), "");
+}
+
+/// Breaks: make the state's folder one that other users can read; or begin to write only once the settings are read.
+#[test]
+fn a_first_daemon_makes_a_state_folder_of_its_user_s_alone_and_writes_before_its_settings()
+ {
+    let lab = Lab::open();
+    let program = lab.program();
+    // The home of the company's checkout, which a rehearsal is refused.
+    let home = lab.company.path();
+    let refused = lab.rehearses(&program, home).output().expect("a start");
+    let refused = String::from_utf8_lossy(&refused.stderr);
+    assert!(refused.contains("the home that"), "{refused}");
+    let id = StoreId::of(lab.copy.root()).expect("the copy's id");
+    let state = Home::at(home).state_dir(&id);
+    let mode = fs::metadata(&state)
+        .expect("its state")
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o700);
+    let happened = Happened::all(&state).expect("what happened");
+    let whats: Vec<&What> = happened.iter().map(|one| &one.what).collect();
+    assert_eq!(whats, [&What::Begins]);
+}
+
+/// The program itself writes down what happens to it, from before its duties begin. Breaks: write down only what the log lets
+/// through; forget what stood in the file, or keep what is older than two days; leave out whose turn a warning or a state that
+/// did not read is of; leave out the state; let a second start, which is refused, lay another file in its place.
+#[test]
+fn a_daemon_writes_down_what_happens_whatever_its_log_lets_through() {
+    let lab = Lab::open();
+    let program = lab.program();
+    let daemon = lab
+        .rehearsing(lab.copy.root(), lab.home.path())
+        .expect("a rehearsal");
+    let folder = daemon.folder();
+    let state = folder.parent().expect("the daemon's state");
+    let records = Records::in_state(state);
+    fs::create_dir_all(&records.folder).expect("the records' folder");
+    let record = records.folder.join("runs.json");
+    fs::write(&record, "{").expect("a record that does not read");
+    let hour = SignedDuration::from_hours(1);
+    let [old, late] = [50, 40].map(|hours| Happened {
+        at: Timestamp::now() - hour * hours,
+        what: What::Begins,
+    });
+    let lines = [&old, &late].map(|one| serde_json::to_string(one).expect("a line"));
+    fs::write(state.join("happened.jsonl"), lines.join("\n") + "\n")
+        .expect("what happened before");
+    let mut kept = Restart::of(&records.folder, DEADLINE).expect("a watch on it");
+    let log = lab.company.path().join("log");
+    let mut serving = lab
+        .rehearses(&program, lab.home.path())
+        .stderr(fs::File::create(&log).expect("a log"))
+        .spawn()
+        .expect("a daemon");
+    let failing = |records: &Records| {
+        let fails = records.fails().unwrap_or_default();
+        fails.iter().any(|fails| fails.duty == "runs")
+    };
+    while !failing(&records) && kept.wait() {}
+    let fails = failing(&records);
+    let written = || fs::metadata(state.join("happened.jsonl")).map(|file| file.ino());
+    let own = written().expect("its file");
+    let second = lab.rehearses(&program, lab.home.path()).output();
+    let second = second.expect("a second start");
+    let after = written().expect("its file");
+    serving.kill().expect("the daemon stops");
+    serving.wait().expect("its end");
+
+    let log = fs::read_to_string(log).expect("the log");
+    assert!(
+        fails,
+        "the run watch did not fail within {DEADLINE:?}: {log}"
+    );
+    assert!(!log.contains("WARN"), "{log}");
+    let refused = String::from_utf8_lossy(&second.stderr);
+    assert!(
+        refused.contains("another co daemon writes this mailroom"),
+        "{refused}"
+    );
+    assert_eq!(after, own, "the first one writes on in this file");
+    let happened = Happened::all(state).expect("what happened");
+    let begun = happened.iter().filter(|one| one.what == What::Begins);
+    assert_eq!(begun.count(), 2, "{happened:?}");
+    assert_eq!(happened[0], late);
+    assert_eq!(happened[1].what, What::Begins, "{happened:?}");
+    let unread = What::Unread {
+        path: record,
+        duty: Some("runs".to_owned()),
+    };
+    assert!(
+        happened.iter().any(|one| one.what == unread),
+        "{happened:?}"
+    );
+    let warned = happened.iter().any(|one| match &one.what {
+        What::Warning(words) => {
+            words.module == "co_watch::duty"
+                && words.duty.as_deref() == Some("runs")
+                && words.cause.is_some()
+        }
+        _ => false,
+    });
+    assert!(warned, "{happened:?}");
 }
 
 /// Names the test's daemon child that logs what each turn asked for.

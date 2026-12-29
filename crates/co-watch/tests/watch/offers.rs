@@ -263,6 +263,7 @@ impl Desk {
             offer: false,
             wake: None,
             about: None,
+            teller: None,
         }));
     }
 

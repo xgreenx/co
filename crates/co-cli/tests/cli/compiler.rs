@@ -236,8 +236,8 @@ fn a_full_disk_gets_back_what_every_build_left() -> Outcome {
     Ok(())
 }
 
-/// How a script in the compiler's place ends without an answer.
-const FAILS: &str = "{ echo 'it wrote too much'; exit 1; }";
+/// How a script in the compiler's place fails.
+const FAILS: &str = r#"{ printf '{"failed":"it wrote too much"}' > "$came"; exit 1; }"#;
 
 /// The most that a folder holds in these tests.
 const MOST: u64 = 5_000_000;
@@ -1168,8 +1168,8 @@ printf '"index"' > "$5"
     Ok(())
 }
 
-/// Breaks: try a stranger's code again that ended this program, or never one that lacked the network; take a line of its
-/// log for the reason; or hide the signal that ended it.
+/// Breaks: try a stranger's code again that ended this program, or never one that lacked the network; take any line of its
+/// log for the reason, however it reads; or hide the signal that ended it.
 #[test]
 fn a_stranger_s_build_is_tried_again_for_the_network_alone() -> Outcome {
     let world = tempfile::tempdir()?;
@@ -1190,18 +1190,18 @@ fn a_stranger_s_build_is_tried_again_for_the_network_alone() -> Outcome {
     let theirs = Place::Stranger(8);
     let no_network = made(r#"printf '{"not-now":"no network"}' > "$came""#, theirs)?;
     assert_eq!(no_network, Unmade::ForNow(said("no network")));
-    let broke = "echo it broke >&2; exit 1";
+    let broke =
+        r#"printf '{"failed":"it broke"}' > "$came"; echo another word >&2; exit 1"#;
     assert_eq!(made(broke, theirs)?, Unmade::ByCommit(said("it broke")));
     assert_eq!(
         made(broke, Place::Request(7))?,
         Unmade::ForNow(said("it broke"))
     );
-    let step =
-        "echo '2026-12-27T22:01:13Z  INFO co_callers::fence: a fenced step ended' >&2";
+    let step = "echo 'co: a fenced step ended, or any other line' >&2";
     for (end, why) in [
         ("kill -9 $$", "signal 9 ended the build"),
         ("exit 1", "the build ended without a word"),
-        ("echo it broke >&2; exit 1", "it broke"),
+        (broke, "it broke"),
     ] {
         let made = made(&format!("{step}; {end}"), Place::Main)?;
         assert_eq!(made, Unmade::ForNow(said(why)));

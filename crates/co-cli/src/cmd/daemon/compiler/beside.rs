@@ -88,6 +88,8 @@ pub enum Came {
     Never(String),
     /// Something else stood in the way, which may pass.
     NotNow(String),
+    /// The build failed, and why. Another try of a stranger's code may end this program the same way.
+    Failed(String),
 }
 
 /// The files of the build in one folder, by the name that the folder bears while it does not build.
@@ -159,6 +161,8 @@ impl Beside {
                 }
                 Came::Never(why) => Err(Unmade::ByCommit(why)),
                 Came::NotNow(why) => Err(Unmade::ForNow(why)),
+                Came::Failed(why) if asked.others => Err(Unmade::ByCommit(why)),
+                Came::Failed(why) => Err(Unmade::ForNow(why)),
             })
         });
         // One that does not read is built again.
