@@ -24,6 +24,7 @@ use co_messages::traffic::{
 };
 use co_shown::Line;
 use co_store::{
+    Movers,
     OwnerCell,
     Plan,
     raised::{
@@ -50,6 +51,7 @@ use crate::{
         Reader,
     },
     runs::TestRuns,
+    tasks::Next,
 };
 
 /// Why a member stands still.
@@ -233,13 +235,14 @@ impl Reasons {
     }
 
     /// Counts the open requests of `task`, whose checks stand as `tests` has them, and its open blockers and
-    /// `questions`.
+    /// `questions`. Whose move a request waits for `movers` tell.
     pub(crate) fn task(
         &mut self,
         task: &Task,
         questions: &TaskQuestions,
         tests: &TestRuns,
         reader: &Reader,
+        movers: &dyn Movers,
     ) {
         let mut carry = NoCarry;
         let mut turns = task.turns(&mut carry);
@@ -263,12 +266,14 @@ impl Reasons {
             }
             let Ok(turn) = turns.turn(pr);
             let Some(turn) = turn else { continue };
-            let wait = match turn.who {
-                Who::Reviewers => {
+            let judged = movers.mover(pr).map(|last| last.mover);
+            let wait = match Next::of(judged.as_ref(), &turn.who) {
+                Some(Next::Reviewers) => {
                     // Where nobody is there to review, the turn names the author.
                     let whom = turn
                         .notify
                         .iter()
+                        .filter(|_| matches!(turn.who, Who::Reviewers))
                         .filter_map(|session| reader.member(session));
                     shown(
                         WaitsFor::Review,
@@ -276,8 +281,8 @@ impl Reasons {
                         whom.filter(|whom| *whom != name).collect(),
                     )
                 }
-                Who::Merge => shown(WaitsFor::Merge, turn.since, Vec::new()),
-                Who::Author | Who::Settled(_) => continue,
+                Some(Next::Merge) => shown(WaitsFor::Merge, turn.since, Vec::new()),
+                Some(Next::Author) | None => continue,
             };
             self.others.entry(name).or_default().take(wait);
         }

@@ -381,6 +381,8 @@ impl<G, J, A> SelfMerging<G, J, A> {
         now: Timestamp,
     ) -> Vec<String> {
         let last = self.judged.reads.remove(&line.pr);
+        // The author of a linked request, and who merges it, hear by the judgement of the open requests.
+        let heard = subject.line().is_some();
         let mut read = Read {
             subject,
             again: now + WHOLE,
@@ -392,11 +394,14 @@ impl<G, J, A> SelfMerging<G, J, A> {
         let why = match looked {
             Ok(Standing::ByHand) => {
                 read.events = false;
-                // The line itself rang nobody.
-                vec![format!(
-                    "its repository is not in `[gate.merge.self]` (a {} merges it)",
-                    called(MANAGER)
-                )]
+                match heard {
+                    true => Vec::new(),
+                    // The line itself rang nobody.
+                    false => vec![format!(
+                        "its repository is not in `[gate.merge.self]` (a {} merges it)",
+                        called(MANAGER)
+                    )],
+                }
             }
             Ok(Standing::Waits | Standing::Merges(_)) => Vec::new(),
             Ok(Standing::Runs) => {
@@ -425,13 +430,20 @@ impl<G, J, A> SelfMerging<G, J, A> {
                 Vec::new()
             }
             Ok(Standing::Left {
-                why, base, bond, ..
+                why,
+                readers,
+                base,
+                bond,
+                ..
             }) => {
                 read.base = base;
                 if bond {
                     read.again = now + AGAIN;
                 }
-                why
+                match heard {
+                    true => readers.into_keys().collect(),
+                    false => why,
+                }
             }
             Err(error) => {
                 tracing::warn!(%error, pr = %line.pr, "co_watch::selfmerge: a merge line was not judged");

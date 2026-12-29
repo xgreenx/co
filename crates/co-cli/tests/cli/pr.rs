@@ -1631,6 +1631,7 @@ fn a_state_the_daemon_keeps_is_printed_without_github() {
         (ran.out, case.gh_calls().is_empty())
     };
     let kept = Remembered {
+        next: None,
         text: format!("{NEW}: open\n"),
         at: "2026-12-17T10:00:00+00:00".parse().expect("a moment"),
         head: None,
@@ -1674,6 +1675,7 @@ fn a_state_has_what_the_settings_check_finds_and_the_place_in_line() {
     let printed = |found: Option<&str>, place: Option<&str>| {
         let case = Case::alone();
         let kept = Remembered {
+            next: None,
             text: format!("{NEW}: open\n"),
             at: "2026-12-17T10:00:00+00:00".parse().expect("a moment"),
             head: None,
@@ -1727,6 +1729,7 @@ fn a_state_after_a_push_names_the_new_head_and_not_the_one_before() {
         let branch = format!("refs/remotes/origin/{BRANCH}");
         git(&clone, &["update-ref", &branch, pushed]);
         let kept = keeps.then(|| Remembered {
+            next: None,
             text: format!("{NEW}: open\n"),
             at: "2026-12-17T10:00:00+00:00".parse().expect("a moment"),
             head: Some(Head {

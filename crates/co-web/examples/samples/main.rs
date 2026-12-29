@@ -22,10 +22,13 @@ mod traffic;
 mod waits;
 mod wishes;
 
-use co_fixtures::tasks::{
-    commit_id,
-    pull,
-    subject,
+use co_fixtures::{
+    movers::FoundLast,
+    tasks::{
+        commit_id,
+        pull,
+        subject,
+    },
 };
 use std::{
     collections::{
@@ -924,6 +927,7 @@ impl Company {
             kept: self.staff(),
             store: Arc::clone(self.store().reading()),
             questions: room.clone(),
+            movers: Arc::new(FoundLast::of(None)),
             runs: Arc::new(Told::<RunsRoute>(runs::sample()?)),
             messages: Arc::new(Told::<TrafficRoute>(traffic::sample()?)),
             clock: Arc::new(Hand::at(NOW)?),
@@ -941,6 +945,7 @@ impl Company {
             written: Arc::default(),
             store: Arc::clone(self.store().reading()),
             ledger: self.ledger(),
+            movers: Arc::new(FoundLast::of(None)),
         };
         Ok(route.serve(())?)
     }

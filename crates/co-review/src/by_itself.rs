@@ -48,9 +48,15 @@ use co_messages::{
         Standing,
     },
 };
-use co_store::task::{
-    Listing,
-    Tasks as _,
+use co_store::{
+    Comes,
+    Does,
+    Lack,
+    Mover,
+    task::{
+        Listing,
+        Tasks as _,
+    },
 };
 use thiserror::Error;
 
@@ -138,7 +144,7 @@ pub enum Leaves {
     Moved(Stop),
     /// The owner merges it.
     #[error("{0}")]
-    Owner(Refusal),
+    Owner(Refusal, Mover),
     /// The merge table leaves it to a manager, who judges whether it needs the owner.
     #[error("{0}")]
     Manager(Refusal),
@@ -275,7 +281,10 @@ impl Leaves {
 
     /// What it is, and who clears it.
     fn told(&self) -> String {
-        format!("{self} ({})", self.clears())
+        match self.clears() {
+            Some(how) => format!("{self} ({how})"),
+            None => format!("{self} ({})", self.mover()),
+        }
     }
 
     /// Whether the line was sent before its request is through: a review is missing or asks for changes, or a push came
@@ -328,68 +337,47 @@ impl Leaves {
             | Leaves::Running
             | Leaves::Unsettled
             | Leaves::Moved(_)
-            | Leaves::Owner(_)
+            | Leaves::Owner(..)
             | Leaves::Method(_)
             | Leaves::Headless(_)
             | Leaves::Faulty(_) => false,
         }
     }
 
+    /// It, with who clears it.
+    fn lack(&self) -> Lack {
+        Lack {
+            mover: self.mover(),
+            why: self.to_string(),
+        }
+    }
+
     /// Who clears it.
-    fn clears(&self) -> &'static str {
+    fn mover(&self) -> Mover {
         match self {
             Leaves::Unlinked
             | Leaves::NoLine
-            | Leaves::NoWord
             | Leaves::NoCommit(_)
-            | Leaves::Closed(_)
-            | Leaves::Circle(_)
-            | Leaves::Moved(_)
-            | Leaves::Headless(_) => "its author clears it",
-            Leaves::Stop(stop) => match stop.kind {
-                StopKind::ForGood
-                | StopKind::Conflict
-                | StopKind::Rule
-                | StopKind::Veto { by_rule: true }
-                | StopKind::Denied
-                | StopKind::Draft
-                | StopKind::Lints
-                | StopKind::Bond(Compares::Author)
-                | StopKind::Run
-                | StopKind::Beside => "its author clears it",
-                StopKind::Held => "whose word ends the hold lets it go",
-                StopKind::Unread => "it passes",
-                StopKind::Review | StopKind::Bond(Compares::Reviewer(_)) => {
-                    "a reviewer clears it"
-                }
-                StopKind::Company
-                | StopKind::Veto { by_rule: false }
-                | StopKind::Owners(_)
-                | StopKind::ToRead
-                | StopKind::Checks => "read it, then merge by hand or have it cleared",
-                StopKind::Approval => "the approval clears it",
-            },
-            Leaves::Owner(_) => "the owner merges it",
-            Leaves::Manager(_) => "a manager merges it",
-            Leaves::Decided(_) => "a manager merges it by that",
-            Leaves::Faulty(_) => {
-                "its author clears it, or a version of co that takes it, which merges it as it starts"
+            | Leaves::Moved(_) => Mover::Author(Does::HandIn),
+            Leaves::Closed(_) | Leaves::Circle(_) | Leaves::Headless(_) => {
+                Mover::Author(Does::Clear)
             }
-            Leaves::Red { .. } | Leaves::Unsaid { .. } => {
-                "a run that passes there clears it"
-            }
-            Leaves::RedCheck { .. } => "a commit there that passes it clears it",
-            Leaves::UnsaidChecks(_) => {
-                "a run on a push to that branch clears it: where the checks run on pull requests alone, have their workflow run on \
-                 pushes there too, or name one that does in a [[main]] row of runs.toml"
-            }
-            Leaves::CutChecks { .. } | Leaves::CutCommits { .. } => {
-                "a [[main]] row in runs.toml that names a workflow clears it"
-            }
-            Leaves::After(_) | Leaves::Work(_) | Leaves::Unsettled | Leaves::Running => {
-                "it passes"
-            }
-            Leaves::Joint
+            Leaves::Faulty(_) => Mover::Author(Does::Mend),
+            Leaves::Stop(stop) => stop.mover(),
+            Leaves::Owner(_, mover) => mover.clone(),
+            Leaves::Manager(_) | Leaves::Decided(_) => Mover::Manager,
+            Leaves::Red { .. }
+            | Leaves::RedCheck { .. }
+            | Leaves::Unsaid { .. }
+            | Leaves::UnsaidChecks(_)
+            | Leaves::CutChecks { .. }
+            | Leaves::CutCommits { .. } => Mover::Nobody(Comes::Base),
+            Leaves::After(pr) => Mover::Nobody(Comes::Other(pr.clone())),
+            Leaves::Work(_) => Mover::Nobody(Comes::Lift),
+            Leaves::Unsettled => Mover::Nobody(Comes::GitHub),
+            Leaves::Running => Mover::Nobody(Comes::Checks),
+            Leaves::NoWord
+            | Leaves::Joint
             | Leaves::Method(_)
             | Leaves::ByHand(_)
             | Leaves::Fork
@@ -397,7 +385,40 @@ impl Leaves {
             | Leaves::Person { .. }
             | Leaves::Stranger { .. }
             | Leaves::Unwatched(_)
-            | Leaves::Unchecked => "it merges by hand",
+            | Leaves::Unchecked => Mover::Merger,
+        }
+    }
+
+    /// How it is cleared, where that says more than who does it.
+    fn clears(&self) -> Option<&'static str> {
+        match self {
+            // Another line of its author's clears it.
+            Leaves::NoWord => Some("its author clears it"),
+            Leaves::Stop(stop) => match stop.kind {
+                StopKind::Company
+                | StopKind::Veto { by_rule: false }
+                | StopKind::Owners(_)
+                | StopKind::ToRead
+                | StopKind::Checks => {
+                    Some("read it, then merge by hand or have it cleared")
+                }
+                StopKind::Approval => Some("the approval clears it"),
+                _ => None,
+            },
+            Leaves::Owner(..) => Some("the owner merges it"),
+            Leaves::Decided(_) => Some("a manager merges it by that"),
+            Leaves::Faulty(_) => Some(
+                "its author clears it, or a version of co that takes it, which merges it as it starts",
+            ),
+            Leaves::RedCheck { .. } => Some("a commit there that passes it clears it"),
+            Leaves::UnsaidChecks(_) => Some(
+                "a run on a push to that branch clears it: where the checks run on pull requests alone, have their workflow run on \
+                 pushes there too, or name one that does in a [[main]] row of runs.toml",
+            ),
+            Leaves::CutChecks { .. } | Leaves::CutCommits { .. } => {
+                Some("a [[main]] row in runs.toml that names a workflow clears it")
+            }
+            _ => None,
         }
     }
 
@@ -557,6 +578,11 @@ pub struct Found {
     pub leaves: Vec<Leaves>,
     /// The merge that nothing keeps back once `leaves` is empty; none where it was not read as far.
     pub merge: Option<Complete>,
+    /// All that it lacks at its newest commit too, with who clears each: where the line is at an older one, or missing,
+    /// `leaves` alone tell less.
+    pub lacks: Vec<Lack>,
+    /// Its newest commit; none where it was not read as far.
+    pub head: Option<Sha>,
 }
 
 impl Found {
@@ -564,9 +590,16 @@ impl Found {
     fn short(line: Option<MergeLine>, leaves: Vec<Leaves>) -> Found {
         Found {
             line,
+            lacks: leaves.iter().map(Leaves::lack).collect(),
             leaves,
             merge: None,
+            head: None,
         }
+    }
+
+    /// Whose move it waits for.
+    pub fn mover(&self) -> Mover {
+        Mover::first(self.lacks.iter().map(|lack| lack.mover.clone()))
     }
 
     /// Where the line stands for a person who merges it; none where it has no line, or nothing but time and events keeps
@@ -687,6 +720,14 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let request = Self::request(&line, sha);
         let (judged, act) = self.judged(github, by, &request, &state)?;
         leaves.extend(judged);
+        // A line at an earlier head says nothing of what the newest one lacks.
+        let newest = match leaves.iter().any(|why| matches!(why, Leaves::Moved(_))) {
+            true => {
+                let newest = Self::request(&line, state.standing.ci.head.clone());
+                self.judged(github, by, &newest, &state)?.0
+            }
+            false => Vec::new(),
+        };
         if own {
             leaves.retain(|why| !matches!(why, Leaves::ByHand(_)));
         }
@@ -697,6 +738,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 Err(left) => leaves.push(left),
             }
         }
+        let lacks = leaves.iter().chain(&newest).map(Leaves::lack).collect();
         let subject = pr.into();
         let thread = task.thread(&subject);
         let last = thread.iter().rfind(|entry| entry.verdict().is_some());
@@ -712,6 +754,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             line: Some(line),
             leaves,
             merge,
+            lacks,
+            head: Some(state.standing.ci.head),
         })
     }
 
@@ -723,18 +767,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         by: &Judging<'_, impl MergeLines, impl HeadFiles>,
         pr: &PullRequestRef,
     ) -> Result<Found, CompanyError> {
-        let Found {
-            line,
-            mut leaves,
-            merge,
-        } = self.by_itself(github, by, pr)?;
-        if line.is_some() {
-            return Ok(Found {
-                line,
-                leaves,
-                merge,
-            });
+        let found = self.by_itself(github, by, pr)?;
+        if found.line.is_some() {
+            return Ok(found);
         }
+        let mut leaves = found.leaves;
         let listing = self.store.as_ref().tasks()?;
         if listing.task_of(&pr.into()).is_some() {
             leaves.extend(self.all_stopped(&listing, pr)?);
@@ -753,7 +790,17 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             Leaves::files(by.files, &request, self.only_settings(by.files, pr, &state))?
                 .err(),
         );
-        Ok(Found::short(None, leaves))
+        let mut found = Found::short(None, leaves);
+        let ci = state.standing.ci;
+        if !ci.ours() {
+            // Nobody but us hands a request in, so one from outside waits for whoever merges it.
+            let lines = found.lacks.iter_mut();
+            lines
+                .filter(|lack| lack.mover == Mover::Author(Does::HandIn))
+                .for_each(|lack| lack.mover = Mover::Merger);
+        }
+        found.head = Some(ci.head);
+        Ok(found)
     }
 
     /// The owner's stop, while it holds the merge of `pr`, by the tasks of `listing`.
@@ -839,9 +886,19 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             Ruling::Owner(why) => {
                 let listing = self.store.as_ref().tasks()?;
                 let task = self.linking(&listing, pr)?;
-                leaves.push(match self.named_word(task, pr, &request.sha)? {
+                let why = Refusal::new(why.whose_merge(pr));
+                let word = self.named_word(task, pr, &request.sha)?;
+                leaves.push(match word {
                     Some((id, Word::Covers(_))) => Leaves::Decided(id),
-                    _ => Leaves::Owner(Refusal::new(why.whose_merge(pr))),
+                    Some((_, Word::Unsaid(lacks))) => {
+                        let roles = lacks.iter().map(|one| vec![one.role.to_owned()]);
+                        Leaves::Owner(why, Mover::Reviewers(roles.collect()))
+                    }
+                    // Its author names another decision, or leaves out what this one lacks.
+                    Some((_, Word::Denied(_))) => {
+                        Leaves::Owner(why, Mover::Author(Does::Answer))
+                    }
+                    Some((_, Word::Void(_))) | None => Leaves::Owner(why, Mover::Owner),
                 });
             }
         }

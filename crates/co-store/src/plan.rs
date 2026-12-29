@@ -1,6 +1,7 @@
 //! The rows of a task's `plan.md` tables: each row's label, owner cell and state.
 
 mod label;
+mod mover;
 mod one_row;
 mod owner;
 mod plain;
@@ -46,6 +47,14 @@ pub use label::{
     Label,
     unmarked,
 };
+pub use mover::{
+    Comes,
+    Does,
+    Lack,
+    LastMover,
+    Mover,
+    Movers,
+};
 pub use one_row::{
     NewCell,
     NewCellError,
@@ -68,7 +77,6 @@ pub use shares::{
     ShareError,
 };
 pub use stage::{
-    Lacks,
     Next,
     OwnerWords,
     Requested,

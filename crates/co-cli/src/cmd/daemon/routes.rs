@@ -125,6 +125,7 @@ impl Common<'_> {
             build: self.daemon.build.clone(),
             written: Arc::clone(&self.written),
             ledger: Arc::clone(&self.ledger),
+            movers: Arc::new(self.merge_looks.clone()),
         }
     }
 

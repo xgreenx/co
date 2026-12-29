@@ -31,12 +31,10 @@ use co_shown::{
     Screens,
 };
 use co_store::{
+    Movers,
     raised::TellsQuestions,
     store::ReadStore,
-    task::{
-        Task,
-        Tasks as _,
-    },
+    task::Tasks as _,
 };
 use serde::{
     Deserialize,
@@ -111,6 +109,8 @@ pub struct Crews<S, R, M> {
     pub store: Arc<ReadStore>,
     /// The questions asked in the tasks.
     pub questions: Arc<dyn TellsQuestions + Send + Sync>,
+    /// Whose move each open request waits for.
+    pub movers: Arc<dyn Movers>,
     /// Which tests go on or wait.
     pub runs: Arc<R>,
     /// Who waits for whose answer.
@@ -165,21 +165,19 @@ where
             TestRuns::none(self.clock.now())
         });
         let mut reasons = Reasons::default();
-        let open = self.kept.read(|index, _| {
-            let open: Vec<&Task> = index.tasks().filter(|task| task.open()).collect();
-            for task in &open {
-                reasons.task(task, &questions, &tests, &reader);
-            }
-            open.iter().map(|task| task.id.clone()).collect::<Vec<_>>()
-        })?;
+        let mut open = self.kept.read(|index, _| index.shared())?;
+        open.retain(|task| task.open());
+        // The files and whose move the requests wait for are read once the staff is free again.
+        for task in &open {
+            reasons.task(task, &questions, &tests, &reader, &*self.movers);
+        }
         reasons.queued(&tests);
         reasons.asked(self.asks());
-        // The files are read once the staff is free again.
-        for task in open {
-            match self.store.plan(task.as_str()) {
+        for task in &open {
+            match self.store.plan(task.id.as_str()) {
                 Ok(plan) => reasons.rows(&plan),
                 Err(error) => {
-                    tracing::warn!(%task, %error, "page.members: a plan is not read")
+                    tracing::warn!(task = %task.id, %error, "page.members: a plan is not read")
                 }
             }
         }

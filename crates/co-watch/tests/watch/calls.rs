@@ -69,6 +69,7 @@ use co_fixtures::{
         app,
         ci_at,
     },
+    movers::FoundLast,
     settings::{
         configured,
         settings,
@@ -127,7 +128,11 @@ use co_messages::{
     msg::acted::AskedAct,
     send::Sending,
 };
-use co_store::roster::Change;
+use co_store::{
+    Does,
+    Mover,
+    roster::Change,
+};
 use co_watch::{
     calls::{
         CallBoard,
@@ -293,6 +298,8 @@ pub(crate) struct Seats {
     pub(crate) desk: Desk,
     rows: Rows,
     pub(crate) duty: Calls<FakeGitHub, Rows>,
+    /// Whose move each request waits for.
+    movers: Arc<FoundLast>,
 }
 
 impl Seats {
@@ -379,7 +386,12 @@ impl Seats {
             seed: 0,
             looked: Looked::default(),
         };
-        let seats = Seats { desk, rows, duty };
+        let seats = Seats {
+            desk,
+            rows,
+            duty,
+            movers: Arc::new(FoundLast::of(None)),
+        };
         seats.is(AUTHOR, "developer", Presence::Working);
         seats.is(LEAD, "team-lead", Presence::Idle);
         seats.is(MANAGER, "manager", Presence::Idle);
@@ -546,6 +558,7 @@ impl Seats {
             board: self.duty.board.clone(),
             sends: self.desk.duties.sends.clone(),
             news: self.duty.news.clone(),
+            movers: self.movers.clone(),
         }
     }
 
@@ -1518,6 +1531,9 @@ fn the_first_take_gets_the_seat() {
             .contains("waits for no review"),
         "before a look"
     );
+    seats.movers.finds(Some(Mover::Author(Does::Solve)));
+    let why = seats.take(FIRST, Some(URL)).expect_err("no seat");
+    assert!(why.ends_with(&Mover::Author(Does::Solve).step()), "{why}");
     seats.called();
     let nothing = "no review waits that you can take: you hear of the next one";
     assert_eq!(seats.take(ARCHITECT, None).unwrap_err(), nothing);

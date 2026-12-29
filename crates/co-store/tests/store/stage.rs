@@ -1,9 +1,10 @@
 //! How far a row is, by its state and its requests.
 
 use co_core::PullRequestRef;
-use co_github::Checks;
 use co_store::{
-    Lacks,
+    Comes,
+    Does,
+    Mover,
     Need,
     Needed,
     Next,
@@ -31,8 +32,8 @@ pub(crate) fn requests(stands: &[Requested]) -> Vec<RowRequest> {
     stands.iter().map(of).collect()
 }
 
-fn open(checks: Checks, lacks: Lacks) -> Requested {
-    Requested::Open { checks, lacks }
+fn open(mover: Mover) -> Requested {
+    Requested::Open(mover)
 }
 
 fn needed(name: &str, stands: Stands) -> Needed {
@@ -42,8 +43,8 @@ fn needed(name: &str, stands: Stands) -> Needed {
     }
 }
 
-fn lead() -> Lacks {
-    Lacks::Approves(vec![vec!["team-lead".to_owned()]])
+fn lead() -> Mover {
+    Mover::Reviewers(vec![vec!["team-lead".to_owned()]])
 }
 
 /// Each way a taken row's requests can stand, and the two words of it that people read. Breaks, each red here: read a
@@ -70,39 +71,64 @@ fn a_taken_row_is_as_far_as_its_requests() {
             "the request that took it in",
         ),
         (
-            vec![open(Checks::Failing, lead())],
+            vec![open(Mover::Author(Does::Mend))],
             Stage::Working,
             "a check failed",
         ),
         (
-            vec![open(Checks::Passing, Lacks::Changes)],
+            vec![open(Mover::Author(Does::Answer))],
             Stage::InReview,
             "makes the changes that a reviewer asked for",
         ),
         (
-            vec![open(Checks::Pending, lead())],
+            vec![open(lead())],
             Stage::InReview,
             "waits for the approval of a team-lead",
         ),
         (
-            vec![open(Checks::Passing, Lacks::Approves(vec![]))],
+            vec![open(Mover::Reviewers(vec![]))],
             Stage::InReview,
             "waits for a reviewer to approve",
         ),
         (
-            vec![open(Checks::Pending, Lacks::Nothing)],
+            vec![open(Mover::Nobody(Comes::Checks))],
             Stage::InReview,
             "checks still run",
         ),
         (
-            vec![open(Checks::Passing, Lacks::Nothing)],
+            vec![open(Mover::Nobody(Comes::Merge))],
             Stage::ReadyToMerge,
             "is approved, is merged next",
         ),
         (
-            vec![open(Checks::None, Lacks::Nothing)],
+            vec![open(Mover::Owner)],
             Stage::ReadyToMerge,
             "is approved, is merged next",
+        ),
+        (
+            vec![open(Mover::Author(Does::Solve))],
+            Stage::Working,
+            "conflicts with the branch it goes into",
+        ),
+        (
+            vec![open(Mover::Author(Does::HandIn))],
+            Stage::InReview,
+            "its member hands it in",
+        ),
+        (
+            vec![open(Mover::Lead)],
+            Stage::InReview,
+            "waits for the approval of a team-lead",
+        ),
+        (
+            vec![open(Mover::Holder)],
+            Stage::Waiting,
+            "is held by a member",
+        ),
+        (
+            vec![open(Mover::Nobody(Comes::Base))],
+            Stage::Waiting,
+            "waits for a run that passes",
         ),
         (
             vec![Requested::Merged(Served::Lacking)],
@@ -131,7 +157,7 @@ fn a_taken_row_is_as_far_as_its_requests() {
 fn the_request_furthest_behind_says_the_stage() {
     let live = Requested::Merged(Served::Held);
     let untold = Requested::Merged(Served::Untold);
-    let ready = open(Checks::Passing, Lacks::Nothing);
+    let ready = open(Mover::Nobody(Comes::Merge));
     for (stands, stage) in [
         (
             vec![
@@ -145,14 +171,8 @@ fn the_request_furthest_behind_says_the_stage() {
         (vec![live.clone(), Requested::Draft], Stage::Working),
         (vec![live, ready.clone()], Stage::ReadyToMerge),
         (vec![Requested::Draft, ready.clone()], Stage::ReadyToMerge),
-        (
-            vec![ready.clone(), open(Checks::Passing, lead())],
-            Stage::InReview,
-        ),
-        (
-            vec![ready, open(Checks::Failing, Lacks::Nothing)],
-            Stage::Working,
-        ),
+        (vec![ready.clone(), open(lead())], Stage::InReview),
+        (vec![ready, open(Mover::Author(Does::Mend))], Stage::Working),
     ] {
         let taken = RowState::Taken("ada");
         assert_eq!(
@@ -382,10 +402,10 @@ fn a_member_writes_where_nobody_else_is_awaited() {
     };
     for (stands, writes) in [
         (vec![], true),
-        (vec![open(Checks::Failing, lead())], true),
-        (vec![open(Checks::Passing, Lacks::Changes)], true),
+        (vec![open(Mover::Author(Does::Mend))], true),
+        (vec![open(Mover::Author(Does::Answer))], true),
         (vec![Requested::Draft], true),
-        (vec![open(Checks::Pending, lead()), Requested::Draft], true),
+        (vec![open(lead()), Requested::Draft], true),
         (
             vec![Requested::Merged(Served::Lacking), Requested::Draft],
             true,
@@ -393,9 +413,9 @@ fn a_member_writes_where_nobody_else_is_awaited() {
         (vec![Requested::InLine, Requested::Draft], true),
         (vec![Requested::InLine], false),
         (vec![Requested::TakenIn { draft: false }], false),
-        (vec![open(Checks::Pending, lead())], false),
-        (vec![open(Checks::Pending, Lacks::Nothing)], false),
-        (vec![open(Checks::Passing, Lacks::Nothing)], false),
+        (vec![open(lead())], false),
+        (vec![open(Mover::Nobody(Comes::Checks))], false),
+        (vec![open(Mover::Nobody(Comes::Merge))], false),
         (vec![Requested::Merged(Served::Lacking)], false),
         (vec![Requested::Merged(Served::Untold)], false),
         (vec![Requested::Merged(Served::Held)], false),

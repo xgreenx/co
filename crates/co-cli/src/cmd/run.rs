@@ -1517,7 +1517,11 @@ impl ListArgs {
         if !self.ids.is_empty() {
             let named = self.ids.iter().map(|id| queue.runs.one(*id));
             let named = named.collect::<Result<Vec<_>, _>>()?;
-            return lines(&named, &|push| queue.runs.checks_of(push));
+            let mut told = lines(&named, &|push| queue.runs.checks_of(push))?;
+            if named.iter().any(|seen| seen.state.open()) {
+                told.push_str("A message tells the owner of a run its end: nobody asks for it here.\n");
+            }
+            return Ok(told);
         }
         let mut seen = match self.all {
             true => queue.runs.all(),

@@ -27,16 +27,20 @@ use co_core::{
     PrState,
     PullRequestRef,
     Refusal,
+    ShortSha as _,
+    StaffLimits,
     UnreadFiles,
     Whole as _,
 };
 use co_fixtures::{
     clock::Hands,
     pr,
+    settings::settings,
     tasks::{
         HEAD,
         TaskFolder,
         URL,
+        commit_id,
         linked,
         pull,
         session,
@@ -65,6 +69,10 @@ use co_messages::{
     queue::MergeLook,
 };
 use co_store::{
+    Comes,
+    Does,
+    Lack,
+    Mover,
     log::LogRow as _,
     roster::{
         Change,
@@ -78,9 +86,13 @@ use co_watch::{
         GitHubEvent,
         PrChange,
     },
-    firstlooks::FirstLooks,
+    firstlooks::{
+        FirstLooks,
+        LacksTold,
+    },
     hook::Kind,
     mergelooks::{
+        Awaits,
         HearsComplete as _,
         HearsLints as _,
         LooksAtMerges,
@@ -106,6 +118,8 @@ thread_local! {
 /// A look that began.
 struct Look {
     pr: PullRequestRef,
+    /// How many requests were read in one go for it; none where it was looked at alone.
+    ahead: usize,
     /// Closes once the look's thread ended.
     ended: Receiver<()>,
 }
@@ -117,18 +131,46 @@ impl Look {
     }
 }
 
+/// What a judge says in `text`: it waits for its author.
+fn judged(text: &str) -> Awaits {
+    lacking(text, &[(Mover::Author(Does::Mend), text)])
+}
+
+/// What a judge says in `text` of a request at [`HEAD`] whose line rang nobody: it lacks each of `lacks`.
+fn lacking(text: &str, lacks: &[(Mover, &str)]) -> Awaits {
+    let lack = |(mover, why): &(Mover, &str)| Lack {
+        mover: mover.clone(),
+        why: (*why).to_owned(),
+    };
+    Awaits {
+        text: text.to_owned(),
+        mover: Mover::first(lacks.iter().map(|(mover, _)| mover.clone())),
+        lacks: lacks.iter().map(lack).collect(),
+        head: Some(commit_id(HEAD)),
+        silent: true,
+    }
+}
+
 /// GitHub's judge, who tells of each look that began and gives what the test sends for it.
 struct Judge {
     began: Mutex<Sender<Look>>,
-    says: Mutex<Receiver<Result<String, Refusal>>>,
+    says: Mutex<Receiver<Result<Awaits, Refusal>>>,
 }
 
 impl LooksAtMerges for Judge {
-    fn look(&self, pr: &PullRequestRef) -> Result<String, Refusal> {
+    /// How many requests were asked for in one go.
+    type Ahead = usize;
+
+    fn ahead(&self, prs: &[PullRequestRef]) -> usize {
+        prs.len()
+    }
+
+    fn look(&self, pr: &PullRequestRef, ahead: &usize) -> Result<Awaits, Refusal> {
         let (looks, ended) = mpsc::channel();
         LOOKS.set(Some(looks));
         let look = Look {
             pr: pr.clone(),
+            ahead: *ahead,
             ended,
         };
         self.began
@@ -152,7 +194,7 @@ struct Desk {
     clock: Hands,
     looks: MergeLooks<Judge>,
     began: Receiver<Look>,
-    says: Sender<Result<String, Refusal>>,
+    says: Sender<Result<Awaits, Refusal>>,
 }
 
 impl Desk {
@@ -197,9 +239,7 @@ impl Desk {
     }
 
     fn says(&self, text: &str) {
-        self.says
-            .send(Ok(text.to_owned()))
-            .expect("the judge listens");
+        self.says.send(Ok(judged(text))).expect("the judge listens");
     }
 
     /// Its author's merge line, which lets `first` merge before.
@@ -543,7 +583,7 @@ fn a_look_that_failed_is_made_again_and_the_duty_s_words_are_kept() {
         assert_eq!(desk.ask().map(|look| look.text), Err(why));
         assert_eq!(desk.looked(), 1);
     }
-    let found = desk.looks.keeps(&pull(URL), || Ok((7, "first".to_owned())));
+    let found = desk.looks.keeps(&pull(URL), || Ok((7, judged("first"))));
     assert_eq!(found, Ok(7));
     assert_eq!(desk.told(), ("first".to_owned(), false));
     assert_eq!(desk.looked(), 0);
@@ -573,6 +613,33 @@ fn the_next_daemon_answers_the_first_ask_from_the_words_of_the_one_before() {
     assert_eq!(kept(), "{}");
 }
 
+/// Breaks: refuse the file that a daemon of an earlier version left, or tell of a mover that it did not know.
+#[test]
+fn the_mover_is_told_with_the_words_and_by_the_next_daemon_too() {
+    let desk = Desk::judged();
+    let mover = |desk: &Desk| desk.ask().expect("a judgement").mover;
+    let author = Some(Mover::Author(Does::Mend));
+    assert_eq!(mover(&desk), author);
+    let desk = desk.anew();
+    assert_eq!(mover(&desk), author);
+    desk.says("second");
+    desk.began.recv().expect("a look beside").ends();
+
+    let path = desk.tasks.suite().root().join("merge-looks.json");
+    let kept = fs::read_to_string(&path).expect("the kept words");
+    let earlier = kept.replace(r#""mover":{"author":"mend"},"#, "");
+    assert_ne!(
+        earlier, kept,
+        "the words of an earlier version name no mover"
+    );
+    fs::write(path, earlier).expect("the words");
+    let desk = desk.anew();
+    let look = desk.ask().expect("a judgement");
+    assert_eq!((look.text.as_str(), look.mover), ("second", None));
+    desk.says("third");
+    desk.began.recv().expect("a look beside").ends();
+}
+
 /// Breaks: have whoever asks first of a request that the daemon never judged wait for GitHub; judge it at each event; or
 /// judge one that ended.
 #[test]
@@ -598,8 +665,18 @@ impl Desk {
     fn first_looks(&self) -> FirstLooks<Judge> {
         FirstLooks {
             looks: self.looks.clone(),
-            room: Arc::clone(&self.room),
+            staff: Arc::new(KeptStaff::of(Arc::clone(self.tasks.shared().reading()))),
+            settings: settings(StaffLimits::default()),
         }
+    }
+
+    /// What the duty tells once the judge finds that the request `awaits`: to whom, and what.
+    fn hears(&self, told: &mut LacksTold, awaits: Awaits) -> Vec<(String, String)> {
+        self.says.send(Ok(awaits)).expect("the judge listens");
+        self.looks.linted(&pull(URL));
+        let pass = self.first_looks().pass(told, self.clock.now());
+        let told = pass.expect("a pass").into_iter();
+        told.map(|tell| (tell.address, tell.text)).collect()
     }
 
     /// The requests that the next pass of the duty judges, for which the judge says `says`, one after the other.
@@ -607,15 +684,17 @@ impl Desk {
         for text in says {
             self.says(text);
         }
-        let pass = self.first_looks().pass(&mut (), self.clock.now());
+        let pass = self
+            .first_looks()
+            .pass(&mut LacksTold::default(), self.clock.now());
         assert!(pass.expect("a pass").is_empty(), "it tells nobody");
         let judged = self.began.try_iter().map(|look| look.pr).collect();
         (self, judged)
     }
 }
 
-/// Breaks: leave a linked request to its first event or to whoever asks; judge one again at each change of a task, or after
-/// a start of the daemon; or miss one that is linked later.
+/// Breaks: leave a linked request to its first event or to whoever asks; judge one again at each change of a task; miss one
+/// that is linked later, or what happened while no daemon ran.
 #[test]
 fn a_linked_request_is_judged_once_before_any_event_and_before_anybody_asks() {
     let (desk, judged) = Desk::open().judges_ahead(&["first"]);
@@ -630,8 +709,65 @@ fn a_linked_request_is_judged_once_before_any_event_and_before_anybody_asks() {
     let look = desk.looks.ask(OTHER).expect("a judgement");
     assert_eq!((look.text.as_str(), look.old), ("other", false));
 
-    let (_, judged) = desk.anew().judges_ahead(&[]);
-    assert_eq!(judged, []);
+    let (desk, judged) = desk.anew().judges_ahead(&["first", "other"]);
+    assert_eq!(judged, [pull(URL), pull(OTHER)]);
+    assert_eq!(desk.judges_ahead(&[]).1, []);
+}
+
+/// Breaks: leave a request that changed to whoever asks; ask GitHub for each of several alone; or judge the others too.
+#[test]
+fn the_duty_judges_anew_what_an_event_made_old_and_asks_once_for_all() {
+    let desk = Desk::open();
+    desk.tasks
+        .append("T-0001", &session("local_developer"), linked(OTHER), None)
+        .expect("a link");
+    let (desk, _) = desk.judges_ahead(&["first", "other"]);
+    let mut news = desk
+        .first_looks()
+        .news()
+        .expect("the news")
+        .expect("a source");
+    news.wait().expect("the first look");
+    desk.looks.linted(&pull(OTHER));
+    news.wait().expect("a look at what changed");
+    let (desk, judged) = desk.judges_ahead(&["mended"]);
+    assert_eq!(judged, [pull(OTHER)]);
+    for (url, text) in [(URL, "first"), (OTHER, "mended")] {
+        let look = desk.looks.ask(url).expect("a judgement");
+        assert_eq!((look.text.as_str(), look.old), (text, false));
+    }
+    let ended = event(Kind::PullRequest, Some(7), Some(PrChange::State));
+    desk.looks.hear(&ended);
+    ["first", "other"]
+        .into_iter()
+        .for_each(|text| desk.says(text));
+    let pass = desk
+        .first_looks()
+        .pass(&mut LacksTold::default(), desk.clock.now());
+    pass.expect("a pass");
+    let asked: Vec<usize> = desk.began.try_iter().map(|look| look.ahead).collect();
+    assert_eq!(asked, [2, 2]);
+}
+
+/// Break: judge one anew by its events alone, and a round of reviews that ended by time keeps its author waiting.
+#[test]
+fn a_request_that_waits_for_its_reviewers_is_judged_again_though_nothing_happens() {
+    for (mover, minutes) in [
+        (Mover::Reviewers(Vec::new()), 10),
+        (Mover::Author(Does::Mend), 60),
+    ] {
+        let desk = Desk::open();
+        let waits = lacking("first", &[(mover, "first")]);
+        desk.says.send(Ok(waits)).expect("the judge listens");
+        let (desk, _) = desk.judges_ahead(&[]);
+        let again = desk.clock.now() + SignedDuration::from_mins(minutes);
+        assert_eq!(desk.first_looks().next(desk.clock.now()), Some(again));
+        desk.clock.pass(SignedDuration::from_mins(minutes - 1));
+        let (desk, early) = desk.judges_ahead(&[]);
+        assert_eq!(early, []);
+        desk.clock.pass(SignedDuration::from_mins(1));
+        assert_eq!(desk.judges_ahead(&["second"]).1, [pull(URL)]);
+    }
 }
 
 /// Breaks: judge a request that merged by another task's word; one whose task is done; or one again whose judgement failed.
@@ -664,6 +800,98 @@ fn a_request_that_ended_or_failed_is_not_judged_ahead() {
     let (desk, judged) = desk.judges_ahead(&[]);
     assert_eq!(judged, [pull(URL)]);
     assert_eq!(desk.judges_ahead(&[]).1, []);
+}
+
+/// Breaks, each in turn: tell what stood before the first pass; tell one thing twice while it stands, or keep it to itself
+/// when it comes back or at a new commit; tell of what another duty tells or what passes; or leave out what else there is.
+#[test]
+fn an_author_hears_once_of_each_thing_that_they_clear() {
+    let desk = Desk::open();
+    let mut told = LacksTold::default();
+    let failed = (Mover::Author(Does::Mend), "these checks failed: tests");
+    let base = (Mover::Author(Does::Clear), "it goes into another branch");
+    let hold = (Mover::Holder, "dry-architect holds it");
+    let nothing = Vec::<(String, String)>::new();
+    let to_author = |text: String| vec![("local_developer".to_owned(), text)];
+    let short = commit_id(HEAD).short_sha().to_string();
+
+    assert_eq!(
+        desk.hears(&mut told, lacking("", &[failed.clone()])),
+        nothing
+    );
+    assert_eq!(
+        desk.hears(&mut told, lacking("", &[failed.clone()])),
+        nothing
+    );
+    let both = lacking("", &[failed.clone(), base.clone(), hold.clone()]);
+    assert_eq!(
+        desk.hears(&mut told, both),
+        to_author(format!(
+            "{URL} at {short} waits for you:\n- {}\nBeside that:\n- {}\n- {}",
+            base.1, failed.1, hold.1
+        ))
+    );
+    let runs = (Mover::Nobody(Comes::Checks), "its checks still run");
+    assert_eq!(desk.hears(&mut told, lacking("", &[runs])), nothing);
+    let again = to_author(format!("{URL} at {short} waits for you:\n- {}", failed.1));
+    assert_eq!(desk.hears(&mut told, lacking("", &[failed.clone()])), again);
+    let newer = Awaits {
+        head: Some(commit_id("89abcdef0123")),
+        ..lacking("", &[failed])
+    };
+    assert_eq!(desk.hears(&mut told, newer).len(), 1);
+    for mover in [
+        Mover::Author(Does::Solve),
+        Mover::Author(Does::Answer),
+        Mover::Author(Does::Finish),
+        Mover::Reviewers(Vec::new()),
+        Mover::Lead,
+        Mover::Manager,
+        Mover::Owner,
+        Mover::Nobody(Comes::Merge),
+    ] {
+        let told = desk.hears(&mut told, lacking("", &[(mover.clone(), "it waits")]));
+        assert_eq!(told, nothing, "{mover:?}");
+    }
+}
+
+/// Breaks: ask for the hand-in while a review is missing; for a clean draft; or leave who merges by hand to find out alone,
+/// or ask them where the line did already.
+#[test]
+fn a_request_is_handed_in_and_merged_by_hand_once_nothing_else_is_missing() {
+    let desk = Desk::open();
+    let mut told = LacksTold::default();
+    desk.hears(&mut told, lacking("", &[]));
+    let line = (Mover::Author(Does::HandIn), "it has no merge line");
+    let review = (Mover::Reviewers(Vec::new()), "no approval");
+    let nothing = Vec::<(String, String)>::new();
+    let early = lacking("", &[line.clone(), review.clone()]);
+    assert_eq!(desk.hears(&mut told, early), nothing);
+    let draft = lacking(
+        "",
+        &[line.clone(), (Mover::Author(Does::Finish), "a draft")],
+    );
+    assert_eq!(desk.hears(&mut told, draft), nothing);
+    let [(to, text)] = &desk.hears(&mut told, lacking("", &[line]))[..] else {
+        panic!("one message");
+    };
+    assert_eq!(to, "local_developer");
+    assert!(text.contains(&format!("`co pr hand {URL}`")), "{text}");
+
+    let by_hand = (Mover::Merger, "bo wrote on it");
+    let reviewed = lacking("", &[by_hand.clone(), review]);
+    assert_eq!(desk.hears(&mut told, reviewed), nothing);
+    let asked = Awaits {
+        silent: false,
+        ..lacking("", &[by_hand.clone()])
+    };
+    assert_eq!(desk.hears(&mut told, asked), nothing);
+    let [(to, text)] = &desk.hears(&mut told, lacking("", &[by_hand]))[..] else {
+        panic!("one message");
+    };
+    assert_ne!(to, "local_developer");
+    let command = format!("`co pr merge {URL} --at {}`", commit_id(HEAD));
+    assert!(text.contains(&command), "{text}");
 }
 
 /// Break: go through the linked requests once an hour alone.

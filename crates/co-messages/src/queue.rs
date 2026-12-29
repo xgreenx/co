@@ -18,6 +18,7 @@ use co_core::{
     daemon::Route,
 };
 use co_store::{
+    Mover,
     called::called,
     order::Subtask,
     roster::Directory,
@@ -297,6 +298,8 @@ impl Route for MergeLookRoute {
 pub struct MergeLook {
     /// What keeps it from merging by itself, in words.
     pub text: String,
+    /// Whose move it waits for; none where a daemon of an earlier version judged it, which did not tell.
+    pub mover: Option<Mover>,
     /// When it was judged.
     pub at: At,
     /// Whether something of it changed since, or that was long ago: it is judged anew by now.

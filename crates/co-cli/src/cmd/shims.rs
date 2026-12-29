@@ -658,9 +658,9 @@ impl RealGh<'_> {
                 if let Some(push) = pushes.first() {
                     let (pr, id) = (&own.reference, push.entry.id);
                     return Ok(Some(format!(
-                        "{pr} stays a draft: run {id} of {} still checks a push to its branch. Run `gh pr ready {pr}` again \
-                         once it is over, `co run list {id}` shows it",
-                        push.entry.what.owner
+                        "{pr} stays a draft: run {id} of {owner} still checks a push to its branch. A message tells {owner} \
+                         its end: run `gh pr ready {pr}` again then",
+                        owner = push.entry.what.owner
                     )));
                 }
                 let rules = self.company.lint_rules()?;
