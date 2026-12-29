@@ -841,9 +841,11 @@ fn comment_note(author: &str, text: &str) -> Note {
 
 /// A PR's conversation is its issue's comments, through every page, each the note the activity query makes of it.
 /// Break: the PR's review comments read, the pages after the first dropped, a bot, an outsider or a blank text read as a
-/// person of the repo asking, or the owner's own words taken for an agent's by how they begin.
+/// person of the repo asking, the owner's own words taken for an agent's by how they begin, or the company's own line
+/// taken for the owner's.
 #[test]
 fn a_conversation_reads_each_comment_through_every_page_as_a_note() {
+    let line = format!("Approved at {} by the company agent.", "0a1b2c3d".repeat(5));
     let lines = [
         comment("bo", "User", "COLLABORATOR", "Why this order?"),
         comment("github-actions[bot]", "Bot", "NONE", " "),
@@ -853,6 +855,7 @@ fn a_conversation_reads_each_comment_through_every_page_as_a_note() {
             "OWNER",
             "Answered by the developer agent: see the diff.",
         ),
+        comment(OWNER_LOGIN, "User", "OWNER", &line),
     ];
     let script = ScriptedGh::new(&[Answer::ok(format!("[{}]", lines.join(", ")))]);
 
@@ -871,9 +874,14 @@ fn a_conversation_reads_each_comment_through_every_page_as_a_note() {
         OWNER_LOGIN,
         "Answered by the developer agent: see the diff.",
     );
-    assert_eq!(notes, [comment_note("bo", "Why this order?"), bot, owner]);
+    let company = Note {
+        agent: true,
+        ..comment_note(OWNER_LOGIN, &line)
+    };
+    let bo = comment_note("bo", "Why this order?");
+    assert_eq!(notes, [bo, bot, owner, company]);
     let asks: Vec<bool> = notes.iter().map(Note::asks).collect();
-    assert_eq!(asks, [true, false, true]);
+    assert_eq!(asks, [true, false, true, false]);
     let calls = script.calls();
     let route = "repos/acme/tools/issues/114/comments?per_page=100".to_owned();
     assert!(
