@@ -65,7 +65,7 @@ use crate::{
 };
 
 /// The program that knows which toolchain a folder asks for.
-const RUSTUP: &str = "rustup";
+pub(crate) const RUSTUP: &str = "rustup";
 
 /// The programs co starts with their own words.
 #[derive(Debug, Subcommand)]

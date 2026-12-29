@@ -17,7 +17,7 @@ use crate::run::Case;
 /// A `rustfmt` that takes the files after `--`: it writes each run of spaces as one, names the files it changed, and
 /// refuses one with `BROKEN`. It knows the one setting `max_width`. It notes its other words, and whether the settings stand in its folder.
 const RUSTFMT: &str = r#"#!/bin/sh
-if [ "$1" = --help=config ]; then
+if [ "$2" = --help=config ]; then
   printf '      max_width <unsigned integer> Default: 100\n          Maximum width of each line\n'
   exit
 fi
@@ -270,7 +270,7 @@ fn a_repository_that_our_settings_name_nowhere_is_formatted_by_its_own() {
     let said = clone.commits(&["-a"]);
     assert_eq!(said, "co: formatted for this commit: b.rs\n");
     assert_eq!(clone.committed("b.rs"), "b file\n");
-    let told = "rustfmt -l --config skip_children=true with settings\n";
+    let told = "rustfmt +stable -l --config skip_children=true with settings\n";
     assert_eq!(clone.case.journal(), told);
 
     clone.writes(
@@ -291,6 +291,28 @@ fn a_repository_that_our_settings_name_nowhere_is_formatted_by_its_own() {
     named.writes("b.rs", "b  file\n");
     let said = named.commits(&["-a"]);
     assert_eq!(said, "co: formatted for this commit: b.rs\n");
+}
+
+/// Breaks: start the rustfmt of whatever toolchain rustup names for the folder; or say nothing of it.
+#[test]
+fn a_toolchain_that_is_none_of_rustup_s_own_formats_nothing() {
+    let clone = Clone::open("");
+    let named = clone.folder.join("tools/bin/cargo");
+    clone
+        .case
+        .path(".cargo/bin/rustup")
+        .script(&format!("#!/bin/sh\necho '{}'\n", named.display()))
+        .expect("a rustup");
+    clone.has("clone/tools/bin/cargo", "the clone's", 0);
+    clone.writes("b.rs", "b  file\n");
+    let said = clone.commits(&["-a"]);
+    assert!(
+        said.contains("keeps its format: rustup names ")
+            && said.contains("tools/bin/cargo"),
+        "{said}"
+    );
+    assert_eq!(clone.committed("b.rs"), "b  file\n");
+    assert_eq!(clone.case.journal(), "", "no program was started");
 }
 
 /// Breaks: format Solidity wherever a `foundry.toml` stands, or where a workflow only names the command or writes with it;

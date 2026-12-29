@@ -20,12 +20,15 @@ use co_core::{
     CommandRunner as _,
     Done,
     Env,
+    Home,
     Refusal,
     System,
 };
 use co_run::{
+    KeptPrograms,
     PastBuilds as _,
     ProgramFolders,
+    Toolchain,
 };
 use serde::{
     Deserialize,
@@ -33,6 +36,7 @@ use serde::{
 };
 
 use super::workflow::SolidityCheck;
+use crate::cmd::run::start::RUSTUP;
 
 /// How long one of them has for the files of a commit.
 const TIMEOUT: Duration = Duration::from_secs(60);
@@ -184,6 +188,9 @@ pub(crate) struct Formatters<'a> {
     /// The toolchain whose rustfmt formats, whatever the settings; none for the one that the repository builds with, where
     /// a `rustfmt.toml` stands.
     toolchain: Option<&'a str>,
+    /// The user's home and the folders of programs in it, which hold rustup.
+    home: &'a Home,
+    folders: &'a ProgramFolders,
 }
 
 impl<'a> Formatters<'a> {
@@ -202,14 +209,17 @@ impl<'a> Formatters<'a> {
         ":(glob).github/workflows/*",
     ];
 
-    /// Those with the variables of `env`, looked for in `folders` too.
+    /// Those with the variables of `env`, looked for in the `folders` of `home` too.
     pub(crate) fn new(
-        (env, folders): (&Env, &ProgramFolders),
+        env: &Env,
+        (home, folders): (&'a Home, &'a ProgramFolders),
         toolchain: Option<&'a str>,
     ) -> Formatters<'a> {
         Formatters {
             env: env.clone().without_builds().with_programs(folders),
             toolchain,
+            home,
+            folders,
         }
     }
 
@@ -289,11 +299,20 @@ impl<'a> Formatters<'a> {
         settings: &Path,
         files: &[String],
     ) -> Result<Formatted, Refusal> {
-        if self.toolchain.is_none()
-            && let Some(why) = self.passes_over(&root.join(settings))?
-        {
-            return Ok(Formatted::not(why));
-        }
+        let toolchain = match self.toolchain {
+            Some(named) => named.to_owned(),
+            None => {
+                let folder = root.join(settings);
+                let own = match self.toolchain_of(&folder) {
+                    Ok(own) => own.to_string(),
+                    Err(why) => return Ok(Formatted::not(why)),
+                };
+                if let Some(why) = self.passes_over(&folder, &own)? {
+                    return Ok(Formatted::not(why));
+                }
+                own
+            }
+        };
         let mut folders: BTreeMap<&Path, Vec<&String>> = BTreeMap::new();
         for file in files {
             let folder = Path::new(file).parent().unwrap_or(Path::new(""));
@@ -306,17 +325,38 @@ impl<'a> Formatters<'a> {
         }
         let mut formatted = Formatted::default();
         for (edition, files) in editions {
-            let one = self.rustfmt(root, settings, edition.as_deref(), &files)?;
+            let one =
+                self.rustfmt((root, settings), &toolchain, edition.as_deref(), &files)?;
             formatted.files.extend(one.files);
             formatted.why = formatted.why.or(one.why);
         }
         Ok(formatted)
     }
 
-    /// What to say where the settings in `folder` hold one that the rustfmt of the folder's own toolchain does not know: it
-    /// would lay the files out without it. None where it knows them all.
-    fn passes_over(&self, folder: &Path) -> Result<Option<String>, Refusal> {
-        let words = ["rustfmt", "--help=config"].map(str::to_owned);
+    /// The toolchain that the repository names for `folder`, one of rustup's own; else why none of its programs is started.
+    fn toolchain_of(&self, folder: &Path) -> Result<Toolchain, String> {
+        let home = self.home.path();
+        let holding = self.folders.holding(RUSTUP, home).next();
+        let rustup = holding
+            .map(|folder| folder.join(RUSTUP))
+            .ok_or("no folder of programs below the home holds rustup")?;
+        let toolchains = KeptPrograms::toolchains_of(self.home);
+        Toolchain::of(&rustup, &toolchains, (folder, None))
+            .map_err(|error| error.to_string())
+    }
+
+    /// What to say where the settings in `folder` hold one that the rustfmt of `toolchain` does not know: it would lay the
+    /// files out without it. None where it knows them all.
+    fn passes_over(
+        &self,
+        folder: &Path,
+        toolchain: &str,
+    ) -> Result<Option<String>, Refusal> {
+        let words = [
+            "rustfmt".to_owned(),
+            format!("+{toolchain}"),
+            "--help=config".to_owned(),
+        ];
         let told = self.starts(folder, words)?;
         if !told.succeeded() {
             return Ok(Some(Formatted::first_lines(&told)));
@@ -353,20 +393,20 @@ impl<'a> Formatters<'a> {
         Ok(System::default().run(&command)?)
     }
 
-    /// Has rustfmt format `files` of the folder `root` by `edition`, and none of the modules that one names in files of
+    /// Has the rustfmt of `toolchain` format `files` of the folder `root` by `edition`, and none of the modules that one names in files of
     /// their own.
     fn rustfmt(
         &self,
-        root: &Path,
-        settings: &Path,
+        (root, settings): (&Path, &Path),
+        toolchain: &str,
         edition: Option<&str>,
         files: &[&String],
     ) -> Result<Formatted, Refusal> {
-        let toolchain = self.toolchain.map(|name| format!("+{name}"));
+        let toolchain = format!("+{toolchain}");
         let edition = edition.map(|edition| ["--edition", edition]);
         let words = ["rustfmt"]
             .into_iter()
-            .chain(toolchain.as_deref())
+            .chain([toolchain.as_str()])
             .chain(["-l", "--config", "skip_children=true"])
             .chain(edition.into_iter().flatten())
             .chain(["--"])

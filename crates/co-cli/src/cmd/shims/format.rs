@@ -84,7 +84,8 @@ pub(crate) struct Format<'a> {
     there: GitCall,
     root: PathBuf,
     toolchain: Option<String>,
-    /// Where the formatters are looked for.
+    /// The home and the folders in it where the formatters are looked for.
+    home: Home,
     folders: ProgramFolders,
 }
 
@@ -122,6 +123,7 @@ impl<'a> Format<'a> {
             there,
             root: root.into(),
             toolchain,
+            home: home.clone(),
             folders: ShellToml::folders(build),
         }))
     }
@@ -151,7 +153,11 @@ impl<'a> Format<'a> {
     }
 
     fn formatters(&self) -> Formatters<'_> {
-        Formatters::new((self.git.env, &self.folders), self.toolchain.as_deref())
+        Formatters::new(
+            self.git.env,
+            (&self.home, &self.folders),
+            self.toolchain.as_deref(),
+        )
     }
 
     /// Formats `files` where they stand.
