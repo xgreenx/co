@@ -5722,15 +5722,7 @@ impl Versions {
     /// How far one call of the daemon came.
     fn once(&self) -> End {
         self.go("next").expect("an answer");
-        let file = self
-            .checkout
-            ._folder
-            .path()
-            .join("co-update/versions/next.json");
-        let last = fs::read(file).expect("the last call");
-        serde_json::from_slice::<LastCall>(&last)
-            .expect("its end")
-            .end
+        self.told().expect("the last call")
     }
 
     /// The branches of origin that a version's request may have.
@@ -6980,26 +6972,14 @@ fn a_call_of_the_daemon_writes_what_stopped_it() {
     versions.by_itself = true;
     versions.approved = true;
     versions.faulty = true;
-    let file = versions
-        .checkout
-        ._folder
-        .path()
-        .join("co-update/versions/next.json");
-    let ends = || {
-        versions.go("next").expect("an answer");
-        let last = fs::read(&file).expect("the last call");
-        serde_json::from_slice::<LastCall>(&last)
-            .expect("its end")
-            .end
-    };
     let away = versions.origin.with_extension("away");
     fs::rename(&versions.origin, &away).expect("no origin");
-    let missed = ends();
+    let missed = versions.once();
     fs::rename(&away, &versions.origin).expect("the origin again");
-    let stopped = ends();
+    let stopped = versions.once();
 
     assert!(matches!(&missed, End::Missed(_)), "{missed:?}");
-    for stopped in [stopped, ends()] {
+    for stopped in [stopped, versions.once()] {
         assert!(
             matches!(&stopped, End::Stopped(why) if why.contains("a take is not refused")),
             "{stopped:?}"
@@ -7015,19 +6995,7 @@ fn a_version_stops_where_no_draft_more_may_be_open() {
     versions.by_itself = true;
     let why = "acme/company has 3 drafts: 5, 6, 7";
     versions.full = Some(why.to_owned());
-    let file = versions
-        .checkout
-        ._folder
-        .path()
-        .join("co-update/versions/next.json");
-    let ends = |versions: &Versions| {
-        versions.go("next").expect("an answer");
-        let last = fs::read(&file).expect("the last call");
-        serde_json::from_slice::<LastCall>(&last)
-            .expect("its end")
-            .end
-    };
-    let stopped = ends(&versions);
+    let stopped = versions.once();
     assert!(
         matches!(&stopped, End::Stopped(said) if said.contains(why)),
         "{stopped:?}"
@@ -7036,7 +7004,7 @@ fn a_version_stops_where_no_draft_more_may_be_open() {
     assert!(versions.tried.lock().whole().is_empty(), "no trial ran");
 
     versions.full = None;
-    let opened = ends(&versions);
+    let opened = versions.once();
     assert!(matches!(&opened, End::Opened(_)), "{opened:?}");
 }
 
@@ -7046,24 +7014,12 @@ fn a_call_of_the_daemon_merges_nothing_and_writes_how_far_it_came() {
     let mut versions = Versions::open("");
     versions.by_itself = true;
     versions.approved = true;
-    let file = versions
-        .checkout
-        ._folder
-        .path()
-        .join("co-update/versions/next.json");
-    let ends = |versions: &Versions| {
-        versions.go("next").expect("an answer");
-        let last = fs::read(&file).expect("the last call");
-        serde_json::from_slice::<LastCall>(&last)
-            .expect("its end")
-            .end
-    };
-    let opened = ends(&versions);
-    let waits = ends(&versions);
+    let opened = versions.once();
+    let waits = versions.once();
     let stood = versions.branches();
     versions.merged(1);
-    let live = ends(&versions);
-    let newest = ends(&versions);
+    let live = versions.once();
+    let newest = versions.once();
 
     assert!(
         matches!(&opened, End::Opened(opened) if opened.pr == Origin::link(1)),

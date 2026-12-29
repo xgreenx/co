@@ -18,6 +18,7 @@ use co_fixtures::{
     level_behind,
 };
 use co_run::{
+    Copies,
     Lane,
     Lanes,
     Places,
@@ -40,15 +41,46 @@ use super::{
     away::Outcome,
 };
 
+impl Machine {
+    /// One whose runs of `acme/tool` go over a copy, with its lanes.
+    fn copying() -> Outcome<(Machine, Lanes)> {
+        let machine = Machine::new();
+        fs::write(
+            machine.path("lanes.toml"),
+            "programs = [\"sh\"]\n\n[repo.\"acme/tool\"]\ncopy = true\n",
+        )?;
+        let lanes = Lanes::of(&Build::at(machine.folder.path()))?;
+        Ok((machine, lanes))
+    }
+
+    /// Has `what` run over one of `copies` to its end, which has to be a pass.
+    fn passes(&self, what: What, copies: Copies) -> Outcome {
+        let place = self.runs.add(what, SystemClock.now().into())?;
+        let id = place.id();
+        let (mut turn, _log) = place.taken(&self.runs)?;
+        let (stop, news) = (
+            FileStop(self.folder.path().into()),
+            Told(self.folder.path().into()),
+        );
+        let places = Places {
+            main: NonZeroUsize::MIN,
+            away: NonZeroUsize::MIN,
+        };
+        assert!(turn.wait(places, &stop, &news, &SystemClock)?);
+        turn.run(
+            Starts::Copy(Box::new(copies)),
+            &ProgramFolders::default(),
+            &SystemClock,
+        )?;
+        assert_eq!(self.runs.one(id)?.state, State::Ended(End::Passed));
+        Ok(())
+    }
+}
+
 /// Breaks: lay no program where the run of a commit looks for it; leave it there; or give one to a run over the lane's copy.
 #[test]
 fn a_run_of_a_commit_alone_finds_the_program_that_goes_with_it() -> Outcome {
-    let queue = Machine::new();
-    fs::write(
-        queue.path("lanes.toml"),
-        "programs = [\"sh\"]\n\n[repo.\"acme/tool\"]\ncopy = true\n",
-    )?;
-    let lanes = Lanes::of(&Build::at(queue.folder.path()))?;
+    let (queue, lanes) = Machine::copying()?;
     let mut packed = GzEncoder::new(Vec::new(), Compression::default());
     packed.write_all(b"#!/bin/sh\necho carried\n")?;
     let packed: &'static [u8] = Vec::leak(packed.finish()?);
@@ -70,24 +102,7 @@ fn a_run_of_a_commit_alone_finds_the_program_that_goes_with_it() -> Outcome {
             .copies(&"acme/tool".parse()?, Lane::Main, &queue.runs)
             .ok_or("no copies")?
             .carrying("CARRIED", packed);
-        let place = queue.runs.add(what, SystemClock.now().into())?;
-        let id = place.id();
-        let (mut turn, _log) = place.taken(&queue.runs)?;
-        let (stop, news) = (
-            FileStop(queue.folder.path().into()),
-            Told(queue.folder.path().into()),
-        );
-        let places = Places {
-            main: NonZeroUsize::MIN,
-            away: NonZeroUsize::MIN,
-        };
-        assert!(turn.wait(places, &stop, &news, &SystemClock)?);
-        turn.run(
-            Starts::Copy(Box::new(copies)),
-            &ProgramFolders::default(),
-            &SystemClock,
-        )?;
-        assert_eq!(queue.runs.one(id)?.state, State::Ended(End::Passed));
+        queue.passes(what, copies)?;
         assert_eq!(fs::read_to_string(&said)?, says);
         let at = fs::read_to_string(queue.path("said.at"))?;
         assert!(!fs::exists(at.trim())?, "{at}");
@@ -99,12 +114,7 @@ fn a_run_of_a_commit_alone_finds_the_program_that_goes_with_it() -> Outcome {
 /// Break: start a run beside the builds that somebody waits for.
 #[test]
 fn a_run_goes_behind_the_build_that_somebody_waits_for() -> Outcome {
-    let queue = Machine::new();
-    fs::write(
-        queue.path("lanes.toml"),
-        "programs = [\"sh\"]\n\n[repo.\"acme/tool\"]\ncopy = true\n",
-    )?;
-    let lanes = Lanes::of(&Build::at(queue.folder.path()))?;
+    let (queue, lanes) = Machine::copying()?;
     queue.clone().commit_all("a change");
     let said = queue.path("said");
     let script = format!("{TELLS_LEVEL} > '{}'", said.display());
@@ -115,24 +125,7 @@ fn a_run_goes_behind_the_build_that_somebody_waits_for() -> Outcome {
     let copies = lanes
         .copies(&"acme/tool".parse()?, Lane::Main, &queue.runs)
         .ok_or("no copies")?;
-    let place = queue.runs.add(what, SystemClock.now().into())?;
-    let id = place.id();
-    let (mut turn, _log) = place.taken(&queue.runs)?;
-    let (stop, news) = (
-        FileStop(queue.folder.path().into()),
-        Told(queue.folder.path().into()),
-    );
-    let places = Places {
-        main: NonZeroUsize::MIN,
-        away: NonZeroUsize::MIN,
-    };
-    assert!(turn.wait(places, &stop, &news, &SystemClock)?);
-    turn.run(
-        Starts::Copy(Box::new(copies)),
-        &ProgramFolders::default(),
-        &SystemClock,
-    )?;
-    assert_eq!(queue.runs.one(id)?.state, State::Ended(End::Passed));
+    queue.passes(what, copies)?;
     let level = level_behind(Behind::Awaited.words());
     assert_eq!(fs::read_to_string(&said)?.trim(), level);
     Ok(())

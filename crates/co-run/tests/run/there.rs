@@ -62,6 +62,70 @@ impl Bench {
             "read -r order; echo \"$order\" > '{sent}'\ncase $order in *'\"send\":\"diff\"'*) echo 'base {base}'; esac\ncat >> '{sent}'"
         )
     }
+
+    /// A run of Clippy that carries one of [`TEST`], for the other machine alone, and what that one says of them both: the first
+    /// passes, the second fails with 7.
+    fn carrying(&self) -> Outcome<(What, String)> {
+        let alone = |what: What| What {
+            server: Some("a push".to_owned()),
+            ..what
+        };
+        let what = What {
+            carries: vec![alone(self.run(&TEST)?)],
+            ..alone(self.run(&["cargo", "clippy", "--workspace"])?)
+        };
+        let sent = self.folder().join("sent");
+        let says = format!(
+            "commit=$(sed -n '1s/.*\"commit\":\"\\([0-9a-f]*\\)\".*/\\1/p' '{}')\nmark=\"each on $commit:\"\n{STARTED}\n\
+         echo \"$mark 1 begins\"\necho 'of clippy'\necho \"$mark 1 ended 0 3\"\n\
+         echo \"$mark 2 begins\"\n{PASSED}\necho \"$mark 2 ended 7 5\"\n{}",
+            sent.display(),
+            ends(1)
+        );
+        Ok((what, says))
+    }
+
+    /// Has the other machine lose `what` until its third loss in a row ends it.
+    fn lost_again_and_again(&self, what: What) -> Outcome {
+        let queue = Queue::new();
+        let closed = self.folder().join("closed");
+        let call = format!(
+            "[ -e '{}' ] && exit 255\n{}\n{STARTED}\necho 'the image lacks its compiler'\nexit 75",
+            closed.display(),
+            self.hears("none")
+        );
+        for pipe in ["news.up", "news.go"] {
+            queue.pipe(pipe);
+        }
+        let id = queue.sent_by(self, what, &call)?;
+        let losses = || -> Outcome<u8> {
+            queue.started("news");
+            Ok(queue.runs.one(id)?.entry.losses)
+        };
+        // Any run that is added has the first tried once more.
+        let again = || {
+            queue.add(queue.what(&["true"]));
+            queue.go("news");
+        };
+        assert_eq!(losses()?, 1);
+        for (is_closed, lost) in [(false, 2), (true, 0), (false, 1), (false, 2)] {
+            match is_closed {
+                true => fs::write(&closed, "")?,
+                false if closed.exists() => fs::remove_file(&closed)?,
+                false => {}
+            }
+            again();
+            assert_eq!(losses()?, lost, "{}", queue.output(id));
+        }
+        again();
+        let why = "the other machine began it 3 times and gave no end; its last lines: the image lacks its compiler";
+        let end = State::Ended(End::Unstarted(why.to_owned()));
+        assert_eq!(queue.ended(id), end);
+        for seen in queue.runs.carried(&queue.runs.one(id)?.entry)?.iter() {
+            assert_eq!(seen.state, end);
+        }
+        Ok(())
+    }
 }
 
 /// The line and the exit code by which a job ends with `code`.
@@ -264,54 +328,13 @@ fn a_run_for_the_other_machine_alone_that_may_not_go_ends() -> Outcome {
 #[test]
 fn a_run_that_the_other_machine_loses_again_and_again_ends() -> Outcome {
     let bench = Bench::open()?;
-    let (together, _) = carrying(&bench)?;
+    let (together, _) = bench.carrying()?;
     let single = What {
         carries: Vec::new(),
         ..together.clone()
     };
     for what in [single, together] {
-        lost_again_and_again(&bench, what)?;
-    }
-    Ok(())
-}
-
-fn lost_again_and_again(bench: &Bench, what: What) -> Outcome {
-    let queue = Queue::new();
-    let closed = bench.folder().join("closed");
-    let call = format!(
-        "[ -e '{}' ] && exit 255\n{}\n{STARTED}\necho 'the image lacks its compiler'\nexit 75",
-        closed.display(),
-        bench.hears("none")
-    );
-    for pipe in ["news.up", "news.go"] {
-        queue.pipe(pipe);
-    }
-    let id = queue.sent_by(bench, what, &call)?;
-    let losses = || -> Outcome<u8> {
-        queue.started("news");
-        Ok(queue.runs.one(id)?.entry.losses)
-    };
-    // Any run that is added has the first tried once more.
-    let again = || {
-        queue.add(queue.what(&["true"]));
-        queue.go("news");
-    };
-    assert_eq!(losses()?, 1);
-    for (is_closed, lost) in [(false, 2), (true, 0), (false, 1), (false, 2)] {
-        match is_closed {
-            true => fs::write(&closed, "")?,
-            false if closed.exists() => fs::remove_file(&closed)?,
-            false => {}
-        }
-        again();
-        assert_eq!(losses()?, lost, "{}", queue.output(id));
-    }
-    again();
-    let why = "the other machine began it 3 times and gave no end; its last lines: the image lacks its compiler";
-    let end = State::Ended(End::Unstarted(why.to_owned()));
-    assert_eq!(queue.ended(id), end);
-    for seen in queue.runs.carried(&queue.runs.one(id)?.entry)?.iter() {
-        assert_eq!(seen.state, end);
+        bench.lost_again_and_again(what)?;
     }
     Ok(())
 }
@@ -1134,33 +1157,11 @@ fn clippy_alone_is_asked_for_its_words_as_data() -> Outcome {
     Ok(())
 }
 
-/// A run of Clippy that carries one of [`TEST`], for the other machine alone, and what that one says of them both: the first
-/// passes, the second fails with 7.
-fn carrying(bench: &Bench) -> Outcome<(What, String)> {
-    let alone = |what: What| What {
-        server: Some("a push".to_owned()),
-        ..what
-    };
-    let what = What {
-        carries: vec![alone(bench.run(&TEST)?)],
-        ..alone(bench.run(&["cargo", "clippy", "--workspace"])?)
-    };
-    let sent = bench.folder().join("sent");
-    let says = format!(
-        "commit=$(sed -n '1s/.*\"commit\":\"\\([0-9a-f]*\\)\".*/\\1/p' '{}')\nmark=\"each on $commit:\"\n{STARTED}\n\
-         echo \"$mark 1 begins\"\necho 'of clippy'\necho \"$mark 1 ended 0 3\"\n\
-         echo \"$mark 2 begins\"\n{PASSED}\necho \"$mark 2 ended 7 5\"\n{}",
-        sent.display(),
-        ends(1)
-    );
-    Ok((what, says))
-}
-
 /// Breaks: ask for a place for each; send a job for each; give both the job's own end; or mix their logs.
 #[test]
 fn runs_that_go_together_take_one_place_and_end_each_by_itself() -> Outcome {
     let (queue, bench) = (Queue::new(), Bench::open()?);
-    let (what, says) = carrying(&bench)?;
+    let (what, says) = bench.carrying()?;
     let jobs = bench.folder().join("jobs");
     let call = format!(
         "echo job >> '{}'\n{}\n{says}",
@@ -1200,7 +1201,7 @@ fn runs_that_go_together_take_one_place_and_end_each_by_itself() -> Outcome {
 #[test]
 fn runs_that_go_together_wait_together_for_a_closed_machine() -> Outcome {
     let (queue, bench) = (Queue::new(), Bench::open()?);
-    let (what, says) = carrying(&bench)?;
+    let (what, says) = bench.carrying()?;
     let tried = bench.folder().join("tried");
     let call = format!(
         "if [ ! -e '{0}' ]; then touch '{0}'; exit 255; fi\n{1}\n{says}",
@@ -1244,7 +1245,7 @@ fn runs_that_go_together_wait_together_for_a_closed_machine() -> Outcome {
 #[test]
 fn a_run_on_other_files_than_its_job_s_is_not_run() -> Outcome {
     let (queue, bench) = (Queue::new(), Bench::open()?);
-    let (what, _) = carrying(&bench)?;
+    let (what, _) = bench.carrying()?;
     bench.commit(&[("kept.txt", "another\n")])?;
     let other = What {
         server: Some("a push".to_owned()),
@@ -1279,7 +1280,7 @@ fn a_run_taken_out_takes_those_of_its_job_along() -> Outcome {
     let (queue, bench) = (Queue::new(), Bench::open()?);
     let line = bench.folder().join("line");
     mkfifo(&line, Mode::S_IRWXU)?;
-    let (what, _) = carrying(&bench)?;
+    let (what, _) = bench.carrying()?;
     let call = format!(
         "exec 3> '{}'\necho up >&3\necho 'base none'\n{STARTED}\nexec sleep 60",
         line.display()
