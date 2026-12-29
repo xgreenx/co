@@ -141,11 +141,11 @@ impl fmt::Display for TookRow {
 
 /// What a member did for rows in its conversation.
 #[derive(Debug, Default)]
-struct WorkedOn {
+pub(crate) struct WorkedOn {
     /// Each row that it wrote something for, with when it last did; none that it let go, whose account went with it.
-    rows: BTreeMap<Subtask, At>,
+    pub(crate) rows: BTreeMap<Subtask, At>,
     /// The last piece that it took after it had worked on another.
-    next: Option<TookRow>,
+    pub(crate) next: Option<TookRow>,
 }
 
 impl WorkedOn {
@@ -413,6 +413,11 @@ impl Due {
     /// What tells the member to write how far it came.
     pub fn asks_summary(&self) -> String {
         let over = &self.over;
+        if self.is_summed() {
+            return format!(
+                "You {over}, and a summary of each row stands. End your turn now: `co` clears this conversation by itself."
+            );
+        }
         let next = match over {
             Over::Took(_) => {
                 "which begins in an empty conversation: do nothing for it in this one"
@@ -463,8 +468,7 @@ impl Due {
         }
         let next = match over {
             Over::Took(took) => format!(
-                " Begin with row `{row}` of {task}: `co plan steps {task}/{row}` prints its steps, `co decision list {task} \
-                 --row {row}` what was decided of it.",
+                " Begin with row `{row}` of {task}: `co take {task} {row}` prints what it is, what was decided of it and its steps.",
                 row = took.row.row,
                 task = took.row.task
             ),
@@ -620,7 +624,7 @@ impl FreshStart<'_> {
 
     /// What each of them did for rows since its conversation began, by session, as `tasks` tell; of `one` alone, where that
     /// names a session.
-    fn worked_in(
+    pub(crate) fn worked_in(
         &self,
         tasks: &[Arc<Task>],
         one: Option<&str>,
@@ -640,18 +644,6 @@ impl FreshStart<'_> {
         worked.collect()
     }
 
-    /// The next piece that each of them took after it had worked on another in its conversation, by session.
-    pub(crate) fn took_in(
-        &self,
-        tasks: &[Arc<Task>],
-        one: Option<&str>,
-    ) -> BTreeMap<String, TookRow> {
-        let worked = self.worked_in(tasks, one).into_iter();
-        worked
-            .filter_map(|(session, worked)| Some((session, worked.next?)))
-            .collect()
-    }
-
     /// Those whose conversation is over, by session, and by what: the next piece they took, the row they ended last, or
     /// enough reviews; of `one` alone, where that names a session.
     fn over(
@@ -664,8 +656,12 @@ impl FreshStart<'_> {
         let mut over: BTreeMap<String, Over> = rows
             .map(|(session, ended)| (session, Over::Row(ended)))
             .collect();
-        let took = self.took_in(&listing.tasks, one).into_iter();
-        over.extend(took.map(|(session, took)| (session, Over::Took(took))));
+        let worked = self.worked_in(&listing.tasks, one).into_iter();
+        over.extend(
+            worked.filter_map(|(session, worked)| {
+                Some((session, Over::Took(worked.next?)))
+            }),
+        );
         let Some(rule) = self.reviews else {
             return Ok(over);
         };
@@ -758,33 +754,7 @@ impl FreshStart<'_> {
             let Some(member) = roster.by_session(&session).filter(|_| !keeps) else {
                 continue;
             };
-            let worked = self.worked_in(&listing.tasks, Some(&session));
-            let worked = worked.into_values().next().unwrap_or_default();
-            let since = roster.running.get(&session).map(|running| running.since);
-            let mut unsummed = Vec::new();
-            let mut summed = None;
-            for (row, wrote) in worked.rows {
-                let task = listing
-                    .tasks
-                    .iter()
-                    .find(|task| task.id == row.task.as_str());
-                let Some(task) = task else { continue };
-                // Whoever has it now writes of it.
-                if !store.plan(&task.id)?.rows().iter().any(|one| {
-                    one.id() == row.row
-                        && task.take_of(one).is_some_and(|take| {
-                            task.names.get(task.member_id(&session)) == Some(&take.name)
-                        })
-                }) {
-                    continue;
-                }
-                match task.summaries.get(&row.row) {
-                    Some(summary) if summary.at >= wrote && Some(summary.at) >= since => {
-                        summed = summed.max(Some(summary.at));
-                    }
-                    _ => unsummed.push(row),
-                }
-            }
+            let (unsummed, summed) = self.summed_in(store, &listing.tasks, &session)?;
             let open = board.open_rows(member);
             let one = Due {
                 over,
@@ -797,6 +767,45 @@ impl FreshStart<'_> {
             due.insert(session, one);
         }
         Ok(due)
+    }
+
+    /// The rows that `session` worked on in its conversation and has still, without a summary of what it did last, and when it
+    /// wrote the newest of the others.
+    fn summed_in(
+        &self,
+        store: &ReadStore,
+        tasks: &[Arc<Task>],
+        session: &str,
+    ) -> Result<(Vec<Subtask>, Option<At>), CompanyError> {
+        let since = self
+            .roster
+            .running
+            .get(session)
+            .map(|running| running.since);
+        let worked = self.worked_in(tasks, Some(session)).remove(session);
+        let mut unsummed = Vec::new();
+        let mut summed = None;
+        for (row, wrote) in worked.unwrap_or_default().rows {
+            let Some(task) = tasks.iter().find(|task| task.id == row.task.as_str())
+            else {
+                continue;
+            };
+            let own = task.names.get(task.member_id(session));
+            let plan = store.plan(&task.id)?;
+            let rows = plan.rows();
+            let planned = rows.iter().find(|one| one.id() == row.row);
+            let take = planned.and_then(|one| task.take_of(one));
+            // Whoever has it now writes of it.
+            if !take.is_some_and(|take| own == Some(&take.name)) {
+                continue;
+            }
+            let last = task.summaries.get(&row.row).map(|summary| summary.at);
+            match last.filter(|at| *at >= wrote && Some(*at) >= since) {
+                Some(at) => summed = summed.max(Some(at)),
+                None => unsummed.push(row),
+            }
+        }
+        Ok((unsummed, summed))
     }
 
     /// Whether `session`, whose conversation ended by an ended row or else (`between_rows`), still writes a row on

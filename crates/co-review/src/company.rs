@@ -195,6 +195,9 @@ pub struct Took {
     pub joined: Vec<Row>,
     /// Why it gave none of these, which the member named too.
     pub gone: Vec<Refusal>,
+    /// Whether they are the next piece of a member who worked on another in its conversation, so that an empty one begins
+    /// for them.
+    pub anew: bool,
 }
 
 impl Took {
@@ -1090,21 +1093,22 @@ impl Company<'_> {
         self.write_with_questions(|co, write, asked| {
             let open = Open::of(write)?;
             let questions = asked.for_tasks(write.question_tasks(open.tasks())?)?;
-            let ended = co
-                .fresh_start(&roster, None)
-                .ended_in(&write.tasks()?.tasks, Some(&member.session))
+            let listing = write.tasks()?;
+            let fresh = co.fresh_start(&roster, None);
+            let ended = fresh
+                .ended_in(&listing.tasks, Some(&member.session))
                 .remove(&member.session);
+            let worked = fresh
+                .worked_in(&listing.tasks, Some(&member.session))
+                .remove(&member.session)
+                .filter(|_| wanted.said.joins.is_none())
+                .unwrap_or_default();
             let known = Known {
                 questions,
                 stages: stages.clone(),
             };
             let board = co.board_of(write, open, &roster, known)?;
-            let took = co
-                .fresh_start(&roster, None)
-                .took_in(&write.tasks()?.tasks, Some(&member.session))
-                .remove(&member.session)
-                .filter(|_| wanted.said.joins.is_none());
-            if let Some(took) = took {
+            if let Some(took) = &worked.next {
                 return Err(Refusal::new(format!(
                     "you took {took} and begin it in an empty conversation: take the next row there."
                 ))
@@ -1129,7 +1133,9 @@ impl Company<'_> {
                 board: Some(&board),
                 asked,
             };
-            co.take_in(write, task_id, &taking)
+            let took = co.take_in(write, task_id, &taking)?;
+            let anew = wanted.said.joins.is_none() && !worked.rows.is_empty();
+            Ok(Took { anew, ..took })
         })
     }
 
@@ -1279,6 +1285,7 @@ impl Company<'_> {
                 let before =
                     rows().fold(hand, |sum, row| sum.without(task_id.as_str(), row));
                 if wanted.said.mend.is_none()
+                    && joins.is_none()
                     && let Some(refusal) =
                         rows().find_map(|row| before.refuses(&task, row))
                 {
@@ -1398,7 +1405,30 @@ impl Company<'_> {
             row,
             joined: rows,
             gone,
+            anew: false,
         })
+    }
+
+    /// The open row of `task_id` that `named` gives, where this session's member has it already: as a take of it alone.
+    pub fn has_taken(
+        &self,
+        task_id: &TaskId,
+        named: &str,
+    ) -> Result<Option<Took>, CompanyError> {
+        let words: Vec<&str> = named.split_whitespace().collect();
+        let store = self.store;
+        let task = store.load(task_id.as_str())?;
+        let [row] = &store.plan(task_id.as_str())?.named(&words)[..] else {
+            return Ok(None);
+        };
+        let own = !row.ended() && self.its_builder(&task, row).is_ok();
+        Ok(own.then(|| Took {
+            task: Task::clone(&task),
+            row: row.clone(),
+            joined: Vec::new(),
+            gone: Vec::new(),
+            anew: false,
+        }))
     }
 
     /// Opens the task `new`, which this session manages. Only the manager of an open task opens one; an empty store takes

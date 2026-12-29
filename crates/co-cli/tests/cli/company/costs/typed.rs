@@ -197,7 +197,9 @@ pub(super) const TYPED: &[Typed] = &[
         0,
         "the staff's log, which names who asks",
     )]),
-    typed("developer", "take $TASK Bar").may(&[PLANS, STAMPS]),
+    typed("developer", "take $TASK Bar")
+        .may(&[PLANS, STAMPS])
+        .then(&[NAMED]),
     // It ends with 1: the row builds no point of the owner.
     typed("developer", "point $TASK Bar 'P-0001.1=as asked' || [ $? = 1 ]").may(&[NAMED]),
     typed(
@@ -303,14 +305,16 @@ pub(super) const TYPED: &[Typed] = &[
         "git tells whether the clone holds Rust",
     )]),
     typed("developer", "github"),
-    typed("developer", "take T-0003 Bar").may(&[PLANS, STAMPS]),
+    typed("developer", "take T-0003 Bar")
+        .may(&[PLANS, STAMPS])
+        .then(&[NAMED]),
     typed(
         "developer",
         "leave --why w --done d --left l --tried t --known k --changes none --no-clone T-0003/Bar 'Which docs?'",
     )
     .may(&[PLANS])
     .then(&[NAMED]),
-    typed("developer", "summary T-0003 Bar --body-file -").may(&[PLANS]),
+    typed("developer", "summary T-0003 Bar --body-file -").may(&[NAMED]),
     typed("manager", "task keep-back $TASK").may(&[NAMED, VERDICTS]),
     typed("manager", "task merges $TASK off").may(&[NAMED]),
     typed("manager", "staff quiet on").may(&[LOGS, STAMPS]),

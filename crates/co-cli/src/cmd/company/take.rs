@@ -39,7 +39,6 @@ use co_review::{
     decided::WholeTask,
     design::Behind,
     free::FreeRoute,
-    fresh::Over,
     wanted::Wanted,
 };
 use co_store::{
@@ -81,7 +80,7 @@ use crate::{
 };
 
 /// Take an open plan row whose owner cell reads `free (<your role>)` or names you; with no row, list the free ones
-/// you can take now.
+/// you can take now. With one that you have, print again what its take said.
 #[derive(Debug, Args)]
 pub struct TakeArgs {
     /// The task.
@@ -168,20 +167,31 @@ impl Command for TakeArgs {
             )));
         }
         let roster = Roster::of(&**store)?;
+        let said = TakeSaid {
+            alone,
+            because,
+            whole,
+            mend,
+            joins,
+        };
         let now: Vec<PointId> = points.iter().map(|said| said.point).collect();
+        let alone_named = row.join(" ");
+        let taken =
+            match with.is_empty() && said == TakeSaid::default() && points.is_empty() {
+                true => co.has_taken(&id, &alone_named)?,
+                false => None,
+            };
+        let again = taken.is_some();
         let wanted = Wanted {
-            rows: [row.join(" ")].into_iter().chain(with).collect(),
-            said: TakeSaid {
-                alone,
-                because,
-                whole,
-                mend,
-                joins,
-            },
+            rows: [alone_named].into_iter().chain(with).collect(),
+            said,
             points,
             moves: ask::<MovesRoute>(place.daemon()?, &(), ANSWER)?,
         };
-        let took = co.take(&id, wanted)?;
+        let took = match taken {
+            Some(taken) => taken,
+            None => co.take(&id, wanted)?,
+        };
         for gone in &took.gone {
             out.print(format_args!("Left out: {}\n", gone.reason()))?;
         }
@@ -193,9 +203,21 @@ impl Command for TakeArgs {
             };
             post.puts_points(&mut co, &id, row.id())?;
         }
+        let taker = task.member_of(&co.session).unwrap_or(&co.session.id);
+        let what = format!("the message that {} row {} is taken", task.id, row.id());
+        if took.anew {
+            let rows: Vec<&str> =
+                [row].into_iter().chain(&took.joined).map(Row::id).collect();
+            out.print(format_args!("{id}: {} is yours.\n", rows.join(", ")))?;
+            let session = &co.session.id;
+            if let Some(due) = co.due_fresh(&roster, Some(session))?.remove(session) {
+                out.print(format_args!("{}\n", due.asks_summary()))?;
+            }
+            Post::landed(Post { place, out }.taken(&co, &took, taker), what);
+            return Ok(ExitCode::SUCCESS);
+        }
         let questions = Question::open(store, &[task])?;
         let asked = TellsQuestions::of(place, slice::from_ref(&id)).ok();
-        let taker = task.member_of(&co.session).unwrap_or(&co.session.id);
         out.print(BeforeCode {
             taker,
             task,
@@ -260,16 +282,6 @@ impl Command for TakeArgs {
                 out.print(format_args!("{}\n", called::row(&row.line)))?;
             }
         }
-        let session = &co.session.id;
-        let due = co.due_fresh(&roster, Some(session))?.remove(session);
-        if let Some(due) = due.filter(|due| matches!(due.over, Over::Took(_))) {
-            match due.is_summed() {
-                true => out.print(format_args!(
-                    "It begins in an empty conversation: end your turn now, and `co` clears this one.\n"
-                ))?,
-                false => out.print(format_args!("{}\n", due.asks_summary()))?,
-            }
-        }
         let begun = NamedFiles::of(task, [row].into_iter().chain(&took.joined), taker);
         if !begun.files.is_empty() {
             match ask::<AlsoChangedRoute>(place.daemon()?, &begun, ANSWER) {
@@ -290,8 +302,9 @@ impl Command for TakeArgs {
                 row.id()
             ))?;
         }
-        let what = format!("the message that {} row {} is taken", task.id, row.id());
-        Post::landed(Post { place, out }.taken(&co, &took, taker), what);
+        if !again {
+            Post::landed(Post { place, out }.taken(&co, &took, taker), what);
+        }
         Ok(ExitCode::SUCCESS)
     }
 }
