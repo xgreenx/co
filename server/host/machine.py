@@ -30,7 +30,7 @@ class Order:
     word: str
     command: list[str]
     files: int
-    # `tar`: the whole commit; `diff`: `git diff --binary --full-index` against the image's main.
+    # `tar`: the whole commit; `diff`: `git diff --binary --full-index` against the image's main; `main`: the pack of a new main.
     kind: str = "tar"
 
 

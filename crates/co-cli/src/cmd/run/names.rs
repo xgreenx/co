@@ -30,6 +30,7 @@ impl Search for NameSearch {
                 names.push(clone, "away", &push)
             }
             Readers::Machine => names.change(clone, base.as_str(), commit.as_str()),
+            Readers::Within => names.secrets(clone, base.as_str(), commit.as_str()),
         };
         let finds = finds.map_err(|error| error.to_string())?;
         Ok((!finds.is_empty()).then(|| finds.to_string()))
