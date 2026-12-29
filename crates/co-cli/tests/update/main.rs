@@ -5312,6 +5312,8 @@ struct ByMachine {
     checking: Vec<usize>,
     /// The places of those that GitHub's list of the newest runs lacks: the runs of the commit alone tell.
     old: Vec<usize>,
+    /// Whether GitHub refuses that list.
+    refused: bool,
     /// Whether the checks that went on failed meanwhile.
     fell: AtomicBool,
     /// Why builds were ended that went on.
@@ -5873,6 +5875,10 @@ impl ByMachine {
         let asked = [repo, "ci.yml", "push", "main"].map(str::to_owned);
         let known = github.workflow_runs.get_mut().expect("its runs");
         known.insert(asked, runs.collect());
+        if self.refused {
+            let gone = github.gone_workflows.get_mut().expect("what is gone");
+            gone.insert("ci.yml".to_owned());
+        }
     }
 
     /// The commits that were built since the last look.
@@ -6313,15 +6319,19 @@ fn tests_of_a_fence_that_did_not_run_are_tried_again() {
     assert_eq!(versions.here.taken(), [versions.commits[2].clone()]);
 }
 
-/// Breaks: build a commit that did not pass its checks; build where the settings do not say so.
+/// Breaks: build a commit that did not pass its checks; build where the settings do not say so; or stop there at a list of
+/// runs that nothing needs.
 #[test]
 fn a_commit_is_built_once_its_checks_passed_and_where_the_settings_say_so() {
     let mut versions = Versions::without_releases([true, false, false]);
     let settings = versions.checkout.root.join("build/version.toml");
     let held = fs::read_to_string(&settings).expect("the settings");
     fs::write(&settings, held.replace("here = true\n", "")).expect("the settings");
+    versions.here.refused = true;
     assert_eq!(versions.end(), End::Newest);
     fs::write(&settings, held).expect("the settings");
+    assert!(matches!(versions.end(), End::Missed(_)));
+    versions.here.refused = false;
     versions.here.passed = vec![false; 3];
     assert_eq!(versions.end(), End::Newest);
     assert_eq!(versions.here.taken(), [""; 0]);

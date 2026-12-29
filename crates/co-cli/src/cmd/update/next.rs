@@ -30,7 +30,6 @@ use co_core::{
 };
 use co_github::{
     Answers,
-    Checked,
     Commit,
     Standing,
 };
@@ -51,6 +50,7 @@ use serde::{
 
 use super::{
     fetch::Version,
+    own::OnMain,
     proofs::Proofs,
     version::{
         At as _,
@@ -196,7 +196,7 @@ impl Way<'_> {
     ) -> Result<End, Halt> {
         let lock = self.locks(KNOWN_LOCK).at(Stage::Checks)?;
         let mut known = self.known().at(Stage::Checks)?;
-        let checked = self.checked(&stands.named.repo).at(Stage::Checks)?;
+        let checked = self.checked(&stands.named.repo);
         // First, for the other forgets a version that the serving one holds.
         self.leaves_faulty((&stands.named, &checked), &mut known)
             .at(Stage::Checks)?;
@@ -291,7 +291,7 @@ impl Way<'_> {
     pub(crate) fn next_own(&self) -> Result<Option<(Commit, Out)>, Refusal> {
         let stands = self.stands()?;
         let lock = self.locks(KNOWN_LOCK)?;
-        let checked = self.checked(&stands.named.repo)?;
+        let checked = self.checked(&stands.named.repo);
         let comes = self.newest((&stands.named, &checked), &mut self.known()?)?;
         drop(lock);
         Ok(match comes {
@@ -303,7 +303,7 @@ impl Way<'_> {
     /// Leaves the version after `named` whose build failed, once its checks passed.
     fn leaves_faulty(
         &self,
-        (named, checked): (&Commit, &Checked),
+        (named, checked): (&Commit, &OnMain<'_>),
         known: &mut Known,
     ) -> Result<(), Refusal> {
         let Some((rev, why)) = self.proven_faulty(named, checked)? else {
@@ -664,7 +664,7 @@ impl Way<'_> {
     /// comes, and one whose checks failed never does. One whose request was closed is left from then on.
     fn newest(
         &self,
-        (named, checked): (&Commit, &Checked),
+        (named, checked): (&Commit, &OnMain<'_>),
         known: &mut Known,
     ) -> Result<Comes, Refusal> {
         let main = self.main();
@@ -740,8 +740,8 @@ impl Way<'_> {
             return Ok(Comes::Out(Out { commit, version }));
         }
         let own = match self.builds_here()? {
-            true => checked.to_build(&without).cloned(),
-            false => None,
+            true if !without.is_empty() => checked.read()?.to_build(&without).cloned(),
+            _ => None,
         };
         Ok(match own {
             Some(rev) => Comes::Own(Out {
