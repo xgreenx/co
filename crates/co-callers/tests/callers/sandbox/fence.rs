@@ -1108,10 +1108,15 @@ fn code_of_others_that_does_not_compile_is_told_in_our_words() -> Outcome {
     Ok(())
 }
 
-/// Breaks: let the watch pass over the time; tell that the next build would end so too.
+/// Breaks: let the watch pass over the time; limit what the processors do for a program to the time of the build, which four
+/// threads use up in a quarter of it; tell that the next build would end so too.
 #[test]
 fn a_build_that_never_ends_is_ended() -> Outcome {
-    let project = Project::whose_script_is_compiled("loop {}")?;
+    let busy = "for _ in 0..3 {
+        std::thread::spawn(|| loop {});
+    }
+    loop {}";
+    let project = Project::whose_script_is_compiled(busy)?;
     let began = Instant::now();
     let looks = Looks::at(&project);
     let bounds = Bounds {
