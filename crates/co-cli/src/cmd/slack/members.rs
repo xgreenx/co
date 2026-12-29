@@ -1,6 +1,7 @@
 //! What a member does in the chat: `co slack say`, `co slack drop` and `co slack forget`.
 
 use std::{
+    collections::BTreeSet,
     fmt,
     process::ExitCode,
     str::FromStr,
@@ -509,7 +510,16 @@ impl Answer<ForgetRoute> for Members {
             .change(|handed| handed.forget(messages, now))?;
         self.announced();
         let room = &self.tasks.now.room;
-        let sent = |id: &ChatTaskId| room.read(|mailroom| mailroom.sent_chat(*id));
-        Ok(quoted.into_iter().filter(sent).collect())
+        let quoted: BTreeSet<ChatTaskId> = quoted
+            .into_iter()
+            .filter(|(id, since)| {
+                let id = id.to_string();
+                room.read(|mailroom| {
+                    !mailroom.traffic().sent_since(&id, *since).is_empty()
+                })
+            })
+            .map(|(id, _)| id)
+            .collect();
+        Ok(quoted.into_iter().collect())
     }
 }

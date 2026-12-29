@@ -1,7 +1,6 @@
 //! What people handed to the team in a chat and what each was answered, in a file of the daemon's own.
 
 use std::{
-    collections::BTreeSet,
     fs,
     io::{
         self,
@@ -499,23 +498,20 @@ impl Handed {
     }
 
     /// Lets go of the words of each of `messages` and has the application forget it. Answers the numbers under which its
-    /// words went on to the team, each once: those of an addition go out with its task again.
+    /// words may have gone on to the team, each with the time from which its messages hold them: an addition goes under
+    /// its own number, and under its task's each time that comes again.
     pub fn forget(
         &mut self,
         messages: impl IntoIterator<Item = ChatMessage>,
         now: At,
-    ) -> BTreeSet<ChatTaskId> {
-        let mut passed_on = BTreeSet::new();
+    ) -> Vec<(ChatTaskId, At)> {
+        let mut passed_on = Vec::new();
         for message in messages {
-            let tasks = self
-                .given
-                .iter()
-                .filter(|given| {
-                    given.message == message
-                        && given.answer == Handover::Added { id: None }
-                })
-                .filter_map(|given| self.task_of(given));
-            passed_on.extend(tasks);
+            let added = self.given.iter().filter(|given| {
+                given.message == message && given.answer == Handover::Added { id: None }
+            });
+            passed_on
+                .extend(added.filter_map(|given| Some((self.task_of(given)?, given.at))));
             for given in self
                 .given
                 .iter_mut()
@@ -523,7 +519,7 @@ impl Handed {
             {
                 given.words = None;
                 if matches!(given.answer, Handover::Taken | Handover::Added { .. }) {
-                    passed_on.insert(given.id);
+                    passed_on.push((given.id, given.at));
                 }
             }
             for question in self
@@ -536,13 +532,13 @@ impl Handed {
                     question.end = Some(QuestionEnd::Forgotten);
                 }
                 if question.answer == Asked::Taken {
-                    passed_on.insert(question.id);
+                    passed_on.push((question.id, question.at));
                 }
             }
             for question in &mut self.asked {
                 let said = question.said.as_mut();
                 if said.is_some_and(|said| said.forget(&message)) {
-                    passed_on.insert(question.id);
+                    passed_on.push((question.id, question.at));
                 }
             }
             // An answer that the application did not hear yet is not said.

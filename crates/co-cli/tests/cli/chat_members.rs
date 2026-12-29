@@ -23,6 +23,7 @@ use co_core::{
     KeptBack,
     PrLinked,
     PullRequestRef,
+    Refusal,
     Released,
 };
 use co_fixtures::tasks::{
@@ -47,6 +48,7 @@ use co_slack::{
     TaskNewsKind,
 };
 use co_store::task::Step;
+use jiff::SignedDuration;
 
 use crate::chat_tasks::{
     ADA,
@@ -279,14 +281,36 @@ fn a_task_the_manager_drops_ends_and_its_thread_hears_it() -> Outcome {
     Ok(())
 }
 
-/// Break: name an addition's own number alone, though its task goes out with it again.
+/// Breaks: name an addition's own number alone, though its task came again with it; or name the task before that.
 #[test]
-fn a_forgotten_addition_names_its_task_too() -> Outcome {
-    let desk = Desk::open()?;
-    desk.tasks().hand(&words(ADA, 2, 1, "In blue"))?;
-    let link = "https://acme.slack.com/archives/C0TEAM/p1766000002000100".parse()?;
-    let quoted = Answer::<ForgetRoute>::answer(&desk.members, &member(MANAGER)?, link)?;
-    assert_eq!(quoted, ["S-0001".parse()?, "S-0002".parse()?]);
+fn a_forgotten_addition_names_its_task_once_that_brought_it() -> Outcome {
+    let quoted = |comes_again: bool| -> Outcome<Vec<ChatTaskId>> {
+        let desk = Desk::open()?;
+        desk.office.clock.on(SignedDuration::from_mins(1));
+        desk.tasks().hand(&words(ADA, 2, 1, "In blue"))?;
+        if comes_again {
+            let task = BTreeSet::from(["S-0001".parse()?]);
+            let at = desk.office.clock.now().into();
+            desk.tasks()
+                .now
+                .room
+                .append(
+                    |mailroom| Ok::<_, Refusal>((mailroom.marks_chats(&task, at), ())),
+                    |_, ()| (),
+                )
+                .map_err(|e| e.or(|e| Refusal::new(e.to_string())))?;
+            desk.tasks().deliver()?;
+        }
+        let link = "https://acme.slack.com/archives/C0TEAM/p1766000002000100".parse()?;
+        let manager = member(MANAGER)?;
+        Ok(Answer::<ForgetRoute>::answer(
+            &desk.members,
+            &manager,
+            link,
+        )?)
+    };
+    assert_eq!(quoted(false)?, ["S-0002".parse()?]);
+    assert_eq!(quoted(true)?, ["S-0001".parse()?, "S-0002".parse()?]);
     Ok(())
 }
 
