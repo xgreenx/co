@@ -221,11 +221,6 @@ pub struct RequestAt<'r> {
     pub rows: (&'r TaskId, &'r [String]),
 }
 
-/// `text`, where it says something.
-fn told(text: Option<String>) -> Option<String> {
-    text.filter(|text| !text.trim().is_empty())
-}
-
 impl AuthorAnswer {
     /// `put` with an empty answer in the field that its set takes.
     fn blank(put: &AuthorPut) -> AuthorAnswer {
@@ -248,6 +243,7 @@ impl AuthorAnswer {
 
     /// It without its empty fields.
     fn said(self) -> AuthorAnswer {
+        let told = |text: Option<String>| text.filter(|text| !text.trim().is_empty());
         AuthorAnswer {
             shown: told(self.shown),
             cannot: told(self.cannot),

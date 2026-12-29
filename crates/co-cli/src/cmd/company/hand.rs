@@ -26,6 +26,7 @@ use co_github::{
     OpenPull,
     PullRequest,
 };
+use co_lints::Linted;
 use co_messages::queue::{
     LastMergeLinesRoute,
     QueueCheck,
@@ -193,6 +194,8 @@ struct HandsIn<'c, 'a> {
     form: RequestForm,
     filled: Request,
     opened: Opened,
+    /// What the lints say of its head; none where they did not look.
+    linted: Option<Linted>,
     folder: PathBuf,
 }
 
@@ -272,7 +275,15 @@ impl Command for HandArgs {
         let (task, rows) = self.rows(&co, old.as_ref())?;
 
         let head = &opened.read.head_sha;
-        let linted = place.linted(&opened.read)?;
+        // What they refuse holds the request a draft at the last step all the same.
+        let linted = match place.linted(&opened.read) {
+            Ok(linted) => linted,
+            Err(why) => {
+                ctx.out
+                    .print(format_args!("the lints did not look at it: {why}\n"))?;
+                None
+            }
+        };
         let followed = InClone::now(place);
         let callers: &dyn Callers = followed.as_ref().map_or(&NoCallers, |clone| clone);
         let at = AskedAt {
@@ -345,6 +356,7 @@ impl Command for HandArgs {
             form,
             filled,
             opened,
+            linted,
             folder,
         };
         Step::go(&mut hands_in)?;
@@ -371,10 +383,9 @@ impl HandsIn<'_, '_> {
         }
         let followed = InClone::now(place);
         let callers: &dyn Callers = followed.as_ref().map_or(&NoCallers, |clone| clone);
-        let linted = place.linted(&self.opened.read)?;
         let github = place.github()?.with_reserve();
         let waits =
-            co.stays_draft(&github, &self.opened.read, callers, linted.as_ref())?;
+            co.stays_draft(&github, &self.opened.read, callers, self.linted.as_ref())?;
         Ok(waits.is_none())
     }
 
