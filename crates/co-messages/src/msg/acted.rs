@@ -295,6 +295,8 @@ pub enum Why {
     GivenUp,
     /// The member of this name took the row.
     TakenBy(String),
+    /// Whoever it was asked of holds the row already.
+    Held,
 }
 
 impl fmt::Display for Why {
@@ -305,6 +307,7 @@ impl fmt::Display for Why {
             Why::Ended => f.write_str("it ended"),
             Why::GivenUp => f.write_str("it was given up"),
             Why::TakenBy(name) => write!(f, "{name} took it"),
+            Why::Held => f.write_str("it was taken before"),
         }
     }
 }
@@ -319,30 +322,47 @@ pub struct Missed {
 }
 
 impl Missed {
-    /// `act`, asked of `reader`, where `index` holds that it can't come any more.
-    fn of(index: &Index, act: &AskedAct, reader: &str) -> Option<Missed> {
+    /// What became of the request that `change` names, once it merged or closed.
+    fn settled(index: &Index, change: &ChangeName) -> Option<Why> {
+        index.tasks().find_map(|task| {
+            let names = Named::names_of(task, change);
+            let mut states = names.iter().filter_map(|name| task.settled.get(name));
+            states.find_map(|settled| match settled.body.state {
+                PrState::Merged => Some(Why::Merged),
+                PrState::Closed => Some(Why::Closed),
+                PrState::Open => None,
+            })
+        })
+    }
+
+    /// `act`, one of those that `owed` waits for, where `index` holds that it can't come any more.
+    fn of(index: &Index, act: &AskedAct, owed: &OwedAct) -> Option<Missed> {
         let why = match act {
-            AskedAct::Verdict(change) => index.tasks().find_map(|task| {
-                let names = Named::names_of(task, change);
-                let mut states = names.iter().filter_map(|name| task.settled.get(name));
-                states.find_map(|settled| match settled.body.state {
-                    PrState::Merged => Some(Why::Merged),
-                    PrState::Closed => Some(Why::Closed),
-                    PrState::Open => None,
-                })
-            })?,
-            AskedAct::Link(Named::Request(_)) => return None,
+            AskedAct::Verdict(change) | AskedAct::Link(Named::Request(change)) => {
+                Missed::settled(index, change)?
+            }
             AskedAct::Take(row)
             | AskedAct::End(row)
             | AskedAct::Link(Named::Row(row)) => {
                 let task = index.task(&row.task)?;
-                let last = *task.row_events.get(&row.row)?.last()?;
-                let last = task.events.get(last)?;
+                let events = task.row_events.get(&row.row)?.iter().rev();
+                let mut events = events.filter_map(|&event| task.events.get(event));
+                // A look at an ended row leaves it ended.
+                let last =
+                    events.find(|event| !matches!(event.body, Body::LookEnded(_)))?;
+                let holds = |member: &str| task.member_id(member) == owed.member;
                 match (&last.body, act) {
                     (Body::Finished(end), _) if end.dropped.is_some() => Why::GivenUp,
                     (Body::Finished(_), _) => Why::Ended,
-                    (Body::Taken(taken), AskedAct::Take(_))
-                        if task.member_id(&taken.member) != reader =>
+                    (Body::Taken(taken), AskedAct::Take(_)) if holds(&taken.member) => {
+                        Why::Held
+                    }
+                    (Body::Taken(taken), AskedAct::Take(_)) => {
+                        Why::TakenBy(taken.name.clone())
+                    }
+                    // Whoever holds a request may link a row to it that somebody else held before the ask.
+                    (Body::Taken(taken), AskedAct::Link(_))
+                        if !holds(&taken.member) && last.at >= owed.since =>
                     {
                         Why::TakenBy(taken.name.clone())
                     }
@@ -400,9 +420,7 @@ impl Acts {
                 Owes::Acts(acts) => acts.as_slice(),
                 Owes::Any(_) => &[],
             };
-            let missed = acts
-                .iter()
-                .filter_map(|act| Missed::of(index, act, &owed.member));
+            let missed = acts.iter().filter_map(|act| Missed::of(index, act, owed));
             missed.map(|missed| (owed.member.clone(), missed))
         });
         Acts {

@@ -231,6 +231,9 @@ pub struct Note {
     /// For the head of a request that touches no code, what the request went into as that was found: a branch, or the commit
     /// that a change was opened from. An older version kept none.
     pub into: Option<String>,
+    /// What else requests with that head went into as the same was found.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub also_into: BTreeSet<String>,
     /// What the commit gave.
     pub reading: Reading,
 }
@@ -263,9 +266,11 @@ impl Note {
         matches!(&self.reading, Reading::None(why) if why.is_untouched())
     }
 
-    /// Whether that was found as its request went into something else than `into`.
+    /// Whether that was found, and never as a request of it went into `into`.
     pub fn is_untouched_elsewhere(&self, into: &str) -> bool {
-        self.is_untouched() && self.into.as_deref() != Some(into)
+        self.is_untouched()
+            && self.into.as_deref() != Some(into)
+            && !self.also_into.contains(into)
     }
 
     /// Whether that was found by another commit than `base`, which it is asked about now: it tells nothing then. A commit
@@ -650,7 +655,7 @@ impl Shelf {
             remarks: None,
             ..index.clone()
         };
-        self.write((index.commit(), base), None, reading, index.written())
+        self.write((index.commit(), base), reading, index.written())
     }
 
     /// Keeps what `own` holds of `commit`; false where a build at `now` tells more of it, its list of tests too.
@@ -696,35 +701,56 @@ impl Shelf {
         base: Option<&Sha>,
         why: NoIndex,
     ) -> Result<(), ShelfError> {
-        self.write((commit, base), None, Reading::None(why), Ok(Vec::new()))
+        self.write((commit, base), Reading::None(why), Ok(Vec::new()))
     }
 
-    /// Keeps that `head`, compared with `base`, touches no code, as its request goes into `into`.
+    /// Keeps that `head`, compared with `base`, touches no code, as its request goes into `into`, beside what else that was
+    /// found for.
     pub fn keep_untouched(
         &self,
         head: &Sha,
         base: Option<&Sha>,
         into: String,
     ) -> Result<(), ShelfError> {
-        let reading = Reading::None(NoIndex::Never(Why::Untouched));
-        self.write((head, base), Some(into), reading, Ok(Vec::new()))
+        let before = self.note(head)?.filter(Note::is_untouched);
+        let mut also_into: BTreeSet<String> = before
+            .into_iter()
+            .flat_map(|note| note.also_into.into_iter().chain(note.into))
+            .collect();
+        also_into.remove(&into);
+        let note = Note {
+            base: base.cloned(),
+            into: Some(into),
+            also_into,
+            reading: Reading::None(NoIndex::Never(Why::Untouched)),
+        };
+        self.write_note(head, note, Ok(Vec::new()))
     }
 
     fn write(
         &self,
         (commit, base): (&Sha, Option<&Sha>),
-        into: Option<String>,
         reading: Reading,
+        index: serde_json::Result<Vec<u8>>,
+    ) -> Result<(), ShelfError> {
+        let note = Note {
+            base: base.cloned(),
+            into: None,
+            also_into: BTreeSet::new(),
+            reading,
+        };
+        self.write_note(commit, note, index)
+    }
+
+    fn write_note(
+        &self,
+        commit: &Sha,
+        note: Note,
         index: serde_json::Result<Vec<u8>>,
     ) -> Result<(), ShelfError> {
         self.folder.make_own().map_err(failed(&self.folder))?;
         let path = self.path(commit);
-        let note = Written::V1(Note {
-            base: base.cloned(),
-            into,
-            reading,
-        });
-        let mut bytes = serde_json::to_vec(&note).map_err(garbled(&path))?;
+        let mut bytes = serde_json::to_vec(&Written::V1(note)).map_err(garbled(&path))?;
         bytes.push(b'\n');
         bytes.extend(index.map_err(garbled(&path))?);
         path.pack(&bytes)
@@ -913,7 +939,7 @@ impl Shelf {
             return Ok(change.found(Read::Not(&why), runner)?);
         };
         let bases = shelf.bases();
-        let before = match bases.read(change.base)? {
+        let before = match bases.read_base(change.base)? {
             None => bases.before(&asked, runner)?,
             before => before,
         };
@@ -1093,7 +1119,7 @@ impl Shelf {
         };
         let bases = shelf.bases();
         let mut never = None;
-        let base = match bases.read(&asked.base)? {
+        let base = match bases.read_base(&asked.base)? {
             None => {
                 let reading = bases.note(&asked.base)?.map(|note| note.reading);
                 if let Some(Reading::None(why)) = reading {
@@ -1156,16 +1182,19 @@ impl Shelf {
             }
         }
         // What the base lacks for a cause that may pass is no reason to blame the change for the same.
-        let Some((
-            base,
-            Reading::Index {
-                unread: before,
-                again: None,
-                ..
-            },
-        )) = before
-        else {
-            return Ok(None);
+        let (base, before) = match before {
+            Some((
+                base,
+                Reading::Index {
+                    unread,
+                    again: None,
+                    ..
+                },
+            )) => (base, unread),
+            Some((base, Reading::None(NoIndex::Never(Why::NoCode)))) => {
+                (base, BTreeMap::new())
+            }
+            _ => return Ok(None),
         };
         Ok(match head.reading {
             Reading::None(NoIndex::Never(Why::Hindered(why))) => Some(why),
@@ -1230,7 +1259,8 @@ impl Shelf {
             return Ok(Some(Vec::new()));
         }
         let shelf = self.serving(&asked.head, Some(&asked.base))?;
-        let sides = (shelf.read(&asked.head)?, shelf.bases().read(&asked.base)?);
+        let base = shelf.bases().read_base(&asked.base)?;
+        let sides = (shelf.read(&asked.head)?, base);
         let (Some(head), Some(base)) = sides else {
             return Ok(None);
         };
@@ -1416,7 +1446,18 @@ impl Shelf {
         self.or_none(self.read_whole(commit))
     }
 
-    /// The same, or why its file does not read.
+    /// That of `base`, the commit where a change began: one without code has an index that holds nothing, so that all code
+    /// of the change is new.
+    fn read_base(&self, base: &Sha) -> Result<Option<Index>, ShelfError> {
+        if let Some(index) = self.read(base)? {
+            return Ok(Some(index));
+        }
+        let reading = self.note(base)?.map(|note| note.reading);
+        let is_empty = reading == Some(Reading::None(NoIndex::Never(Why::NoCode)));
+        Ok(is_empty.then(|| Index::of_no_code(base.clone())))
+    }
+
+    /// The same as [`Shelf::read`], or why its file does not read.
     fn read_whole(&self, commit: &Sha) -> Result<Option<Index>, ShelfError> {
         let path = self.path(commit);
         let Some(mut file) = path.unpacked()? else {
@@ -1839,24 +1880,19 @@ impl Nearest {
             left_out.retain(|_, test| test.as_ref().is_none_or(|one| !run.contains(one)));
             known.extend(run);
         }
-        let mut untold = before.untold;
-        untold.extend(after.untold);
         let named_by_none: BTreeSet<String> =
             before.unread.into_iter().chain(after.unread).collect();
-        let mut affected = Affected {
+        Ok(Affected {
             picked,
             known,
             left_out,
-            untold,
             unread: straight
                 .unread
                 .into_iter()
                 .filter(|file| named_by_none.contains(file))
                 .collect(),
             ..straight
-        };
-        affected.settle_untold();
-        Ok(affected)
+        })
     }
 }
 
@@ -1890,8 +1926,6 @@ impl Since {
     ) -> Result<Affected, RunError> {
         let after = self.of_main.picked(&self.clone, (tree, None), runner)?;
         let of_main = self.before.picked.clone().or(after.picked);
-        let mut untold = self.before.untold.clone();
-        untold.extend(after.untold);
         let Some(tests) = &self.own else {
             let ids = |commit| {
                 let files = Files {
@@ -1906,29 +1940,19 @@ impl Since {
             let unread: BTreeSet<String> = unread
                 .filter(|file| was.get(file) != now.get(file))
                 .collect();
-            let mut affected = Affected {
+            return Ok(Affected {
                 picked: of_main,
                 unread: unread.into_iter().collect(),
-                untold,
                 ..after
-            };
-            affected.settle_untold();
-            return Ok(affected);
+            });
         };
-        let mut own = tests.picked(&self.clone, tree, (None, None), runner)?;
+        let own = tests.picked(&self.clone, tree, (None, None), runner)?;
         let mut known = self.before.known.clone();
         known.extend(after.known);
-        if let Picked::Some { tests, .. } = &of_main {
-            let can: BTreeSet<&Test> = tests.iter().chain(&untold).collect();
-            own.untold
-                .retain(|test| can.contains(test) || !known.contains(test));
-        }
         let mut picked = own.picked.and(of_main, &known);
         if let Picked::Unlisted(no_list) = &mut picked {
             no_list.lacks = tests.lacks.first().cloned();
         }
-        let mut affected = Affected { picked, ..own };
-        affected.settle_untold();
-        Ok(affected)
+        Ok(Affected { picked, ..own })
     }
 }

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="1" failures="0" skipped="0" tests="1" time="0.073" timestamp="2026-12-29T09:36:14.815752+00:00" hostname="d2892232cb52"><testcase classname="" name="bad.test_bad" time="0.000"><error message="collection failure">ImportError while importing test module '/w/bad/test_bad.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.14/importlib/__init__.py:88: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+bad/test_bad.py:1: in &lt;module&gt;
+    import nothing_there
+E   ModuleNotFoundError: No module named 'nothing_there'</error></testcase></testsuite></testsuites>

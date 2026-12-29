@@ -1,0 +1,1 @@
+{"names":["tests::one","tests::two"],"all":9,"trials":[{"name":"it goes","tree":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","tests":["tests::one"],"untold":["tests::starts_its_own"]},{"name":"it stops","tree":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","tests":["tests::two"]}]}

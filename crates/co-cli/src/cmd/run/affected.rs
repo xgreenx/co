@@ -20,7 +20,6 @@ use co_core::{
 use co_run::{
     Files,
     NamedTests,
-    OwnStarts,
     PickedTests,
 };
 use co_watch::pointed::{
@@ -53,12 +52,7 @@ pub(crate) enum Choice {
     /// Every one that it names.
     All(String),
     /// These.
-    Some {
-        picked: PickedTests,
-        /// Those of which it is not known whether they can notice the change, since each starts its own program.
-        untold: BTreeSet<String>,
-        said: String,
-    },
+    Some { picked: PickedTests, said: String },
     /// None, since none can notice the change.
     Nothing(String),
     /// None, since only the list of its files would tell which, and there is no whole one.
@@ -284,9 +278,6 @@ impl Choice {
                 commit.short_sha()
             )));
         }
-        let untold = affected.untold.into_iter();
-        let untold = untold.filter(|test| named.picks(&test.program, &test.name));
-        let untold: BTreeSet<String> = untold.map(|test| test.name).collect();
         let others: String = others
             .iter()
             .map(|(root, many)| {
@@ -305,15 +296,11 @@ impl Choice {
                  run for it: `co callers tests` names them\n"
             ),
         };
-        let started = match untold.is_empty() {
-            true => String::new(),
-            false => format!("not known, and not run: {}\n", OwnStarts(&untold)),
-        };
         let unknown = match beyond.len() {
-            0 => format!("{started}{unread}{others}"),
+            0 => format!("{unread}{others}"),
             many => format!(
                 "not known of {many} more, which are not compiled where the index was made, and they do not run: \
-                 `co callers tests` names them\n{started}{unread}{others}"
+                 `co callers tests` names them\n{unread}{others}"
             ),
         };
         let of = match named.whole_crates() && named.packages.is_empty() {
@@ -360,7 +347,6 @@ impl Choice {
         let said: String = said.map(|line| format!("{line}\n")).collect();
         Ok(Choice::Some {
             picked,
-            untold,
             said: said + &unknown,
         })
     }

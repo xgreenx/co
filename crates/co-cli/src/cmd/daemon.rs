@@ -1311,6 +1311,7 @@ impl Daemon {
             mint: self.serves.app(&self.build),
             build: self.build.clone(),
             installed: Installed { identify },
+            counts: self.asked.clone(),
         }
     }
 

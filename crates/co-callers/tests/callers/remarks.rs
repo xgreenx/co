@@ -223,8 +223,9 @@ fn what_stands_behind_a_broken_crate_is_no_clean_one() -> Outcome {
     Ok(())
 }
 
-/// Breaks: refuse a commit for what a check at its root never looks at, or leave that out; or hold it for clean where the
-/// workspace at its root has a warning, or was not read and another one was.
+/// Breaks: refuse a commit for what a check at its root never looks at, or leave out a warning or an error there; tell of
+/// another workspace that cargo can't read; or hold the commit for clean where the workspace at its root has a warning, or
+/// was not read and another one was.
 #[test]
 fn another_workspace_of_a_commit_refuses_nothing() -> Outcome {
     let program = Program::of(&FILES)?;
@@ -243,7 +244,7 @@ fn another_workspace_of_a_commit_refuses_nothing() -> Outcome {
         told.beside.len() == 1 && of_tool.count() == 1
     };
     let told = program.told()?;
-    assert!(told.is_clean() && beside(&told, "`tool/`: "), "{told:?}");
+    assert!(told.is_clean() && told.beside.is_empty(), "{told:?}");
 
     program.write("tool/Cargo.toml", &tool(""))?;
     program.write(
@@ -253,6 +254,12 @@ fn another_workspace_of_a_commit_refuses_nothing() -> Outcome {
     let told = program.told()?;
     let is_told = beside(&told, "needless_return");
     assert!(told.is_clean() && is_told, "{told:?}");
+
+    program.write("tool/src/lib.rs", "pub fn turns() -> u32 {\n    none\n}\n")?;
+    let told = program.told()?;
+    let is_told = told.beside.iter().any(|text| text.contains("error[E0425]"));
+    assert!(told.is_clean() && is_told, "{told:?}");
+    program.write("tool/src/lib.rs", warned)?;
 
     program.write("cup/src/lib.rs", &warned.replace("turns", "fills"))?;
     let told = program.told()?;
@@ -265,6 +272,30 @@ fn another_workspace_of_a_commit_refuses_nothing() -> Outcome {
     program.write("Cargo.toml", &FILES[0].1.replace("\"cup\"", "\"none\""))?;
     let told = program.told()?;
     assert!(!told.unread.is_empty() && !told.is_clean(), "{told:?}");
+    Ok(())
+}
+
+/// Break: hold a commit without a workspace at its root for clean where cargo can't read one of its workspaces.
+#[test]
+fn without_a_workspace_at_the_root_each_one_counts() -> Outcome {
+    let package = |name: &str| {
+        format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n")
+    };
+    let program = Program::below(
+        "cup",
+        &[
+            ("cup/Cargo.toml", &package("cup")),
+            ("cup/src/lib.rs", "pub fn fills() {}\n"),
+        ],
+    )?;
+    assert!(program.told()?.is_clean());
+    let brought = "\n[dependencies]\nbrought = { path = \"source/brought\" }\n";
+    program.write("tool/Cargo.toml", &(package("tool") + brought))?;
+    program.write("tool/src/lib.rs", "pub fn turns() {}\n")?;
+    program.write("tool/Cargo.lock", "version = 4\n")?;
+    let told = program.told()?;
+    let unread: Vec<_> = told.unread.iter().map(|text| &text[..8]).collect();
+    assert_eq!(unread, ["`tool/`:"], "{told:?}");
     Ok(())
 }
 

@@ -9,6 +9,8 @@ use co_core::{
     CompanySession,
     Decision,
     Finished,
+    Found,
+    LookEnded,
     PrJoined,
     PrLinked,
     PrSettled,
@@ -472,7 +474,22 @@ fn an_act_that_can_t_come_any_more_ends_the_ask_and_its_sender_reads_why() {
         }
     };
     type Comes = Box<dyn Fn(&Asks)>;
-    let cases: [(AskedAct, Comes, String); 6] = [
+    let cases: [(AskedAct, Comes, String); 9] = [
+        (
+            AskedAct::Link(Named::Request(pull(URL).into())),
+            Box::new(settled(PrState::Merged)),
+            format!("the link of {URL}: it merged"),
+        ),
+        (
+            AskedAct::Link(Named::Request(pull(URL).into())),
+            Box::new(settled(PrState::Closed)),
+            format!("the link of {URL}: it closed unmerged"),
+        ),
+        (
+            AskedAct::Link(Named::Row(menu())),
+            Box::new(|asks| asks.takes(OTHER)),
+            format!("the link of {TASK}/Menu: dry-architect took it"),
+        ),
         (
             verdict(URL),
             Box::new(settled(PrState::Merged)),
@@ -515,16 +532,47 @@ fn an_act_that_can_t_come_any_more_ends_the_ask_and_its_sender_reads_why() {
     }
 }
 
-/// Break: wait for the end of a row that ended before it was asked for.
+/// Breaks: wait for the end of a row that ended before it was asked for; or take the look at it for what became of it.
 #[test]
 fn an_ask_for_an_end_that_came_before_it_ends_at_once() {
+    for is_seen in [false, true] {
+        let mut asks = Asks::new();
+        asks.ends(OTHER, None);
+        if is_seen {
+            let seen = LookEnded {
+                row: "Menu".into(),
+                found: Found::Works("it rings".into()),
+                shown: Vec::new(),
+                unsaid: Vec::new(),
+            };
+            asks.writes(READER, seen);
+        }
+        asks.at(LATER);
+        let ask = asks.wants(&[AskedAct::End(menu())]);
+        assert_eq!(asks.open(), [], "{is_seen}");
+        let said = format!("dry-peer {ask} without the end of {TASK}/Menu: it ended");
+        assert_eq!(asks.marks(LEAD), [said]);
+    }
+}
+
+/// Breaks: wait for the take of a row that its reader held before the ask; or end the ask to link a row that somebody else
+/// held by then, which whoever holds the request may do.
+#[test]
+fn an_ask_about_a_row_that_was_taken_before_it_ends_only_where_its_act_can_t_come() {
     let mut asks = Asks::new();
-    asks.ends(OTHER, None);
+    asks.takes(READER);
     asks.at(LATER);
-    let ask = asks.wants(&[AskedAct::End(menu())]);
+    let ask = asks.wants(&[AskedAct::Take(menu())]);
     assert_eq!(asks.open(), []);
-    let said = format!("dry-peer {ask} without the end of {TASK}/Menu: it ended");
+    let said =
+        format!("dry-peer {ask} without the take of {TASK}/Menu: it was taken before");
     assert_eq!(asks.marks(LEAD), [said]);
+
+    let mut asks = Asks::new();
+    asks.takes(OTHER);
+    asks.at(LATER);
+    let ask = asks.wants(&[AskedAct::Link(Named::Row(menu()))]);
+    assert_eq!(asks.open(), [ask]);
 }
 
 /// Break: count a link alone, and not one that shows a change opened before it.

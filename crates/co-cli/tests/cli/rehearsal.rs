@@ -270,6 +270,7 @@ fn a_rehearsal_hands_out_no_token() {
     let wanted = Wanted::Repo {
         repo: "ada/company".to_owned(),
         scope: Scope::Talk,
+        call: None,
     };
     let ask = to_raw_value(&wanted).expect("an ask");
     let Reply::Answer(answer) = tokens.handle(&caller, TokenRoute::NAME, &ask) else {

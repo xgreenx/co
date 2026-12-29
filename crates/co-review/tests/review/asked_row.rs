@@ -36,6 +36,23 @@ impl Desk {
     }
 }
 
+/// Breaks: take a mistyped row for one that waits; or a row that ended for one that no plan has.
+#[test]
+fn an_act_on_a_row_that_no_plan_has_is_told() -> Outcome {
+    let desk = Desk::open()?;
+    desk.hire("dev-row", "developer", "claude")?;
+    desk.plan(&[("A", "free (developer)", "any", "done")])?;
+    let asked = |row: &str| -> Outcome<AskedRow> {
+        let acts = [AskedAct::End(row.parse()?)];
+        Ok(desk.co("dev-row").asked_row(None, &acts, "Is it over?")?)
+    };
+    assert_eq!(asked(&format!("{}/A", desk.task))?, AskedRow::NoneHeld);
+    for row in [format!("{}/Aa", desk.task), "T-0999/A".to_owned()] {
+        assert_eq!(asked(&row)?, AskedRow::Unplanned(row.parse()?));
+    }
+    Ok(())
+}
+
 /// Breaks: read a step before the one above it; read the text before the acts; take a row that the sender does not hold, one that it holds no more, or one
 /// of two; or guess where nothing tells the row.
 #[test]

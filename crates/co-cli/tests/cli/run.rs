@@ -74,12 +74,15 @@ use co_messages::{
 };
 use co_run::{
     Adder,
+    End,
+    Entry,
     Kept,
     KeptPrograms,
     ProgramFolders,
     Readers,
     Runs,
     Search as _,
+    Tested,
 };
 use co_store::{
     log::LogRow as _,
@@ -611,6 +614,56 @@ fn a_list_of_numbers_tells_of_these_runs_alone() {
     );
     let said = case.refused("ada", &["list", "1", "9"]);
     assert!(said.contains("the queue has no run 9"), "{said}");
+}
+
+/// Breaks: list the end of a run alone; take a number that is not known for none; ask for one where no test program
+/// started, or of a run that never began.
+#[test]
+fn a_listed_run_says_how_many_tests_ran() {
+    let case = Case::new();
+    let file = Home::at(case.home.path()).work().join("runs/1.json");
+    case.passes(
+        "ada",
+        &["add", "--", "cargo", "test", "-p", "engine", "a_name"],
+    );
+    case.ended(1);
+    let ended: Entry =
+        serde_json::from_slice(&fs::read(&file).expect("its file")).expect("a run");
+    let test = ended.what.command.clone();
+    let check = ["cargo", "check"].map(str::to_owned).to_vec();
+    let unkept = ", how many tests ran is not known here, its output may tell";
+    let failed = || End::Failed(Some(1));
+    for (command, end, tested, told) in [
+        (&test, End::Passed, None, unkept),
+        (&test, failed(), None, unkept),
+        (&check, End::Passed, None, ""),
+        (&test, End::Moved, None, ""),
+        (&test, End::Passed, Some(Tested::Ran(0)), ", no test ran"),
+        (&test, End::Passed, Some(Tested::Ran(1)), ", 1 test ran"),
+        (&test, failed(), Some(Tested::Ran(52)), ", 52 tests ran"),
+        (
+            &test,
+            End::Passed,
+            Some(Tested::Unknown),
+            ", how many tests ran is not known",
+        ),
+        (&test, End::Passed, Some(Tested::Nothing), ""),
+    ] {
+        let mut entry = ended.clone();
+        entry.what.command.clone_from(command);
+        let head = format!("1 {end} ");
+        entry.end = Some(end);
+        entry.tested = tested;
+        fs::write(&file, serde_json::to_string(&entry).expect("a document"))
+            .expect("its file");
+        let listed = case.passes("ada", &["list", "1"]);
+        let (minutes, _) = listed
+            .strip_prefix(&head)
+            .and_then(|rest| rest.split_once(", short lane, ada, clone"))
+            .unwrap_or_else(|| panic!("{head:?}: {listed}"));
+        let (_, tests) = minutes.split_once(" min").expect("its minutes");
+        assert_eq!(tests, told, "{listed}");
+    }
 }
 
 #[test]
@@ -3737,54 +3790,6 @@ fn a_run_of_more_tests_than_an_argument_holds_starts() {
     );
     assert!(said.contains("then 1 trial"), "{said}");
     case.ended(1);
-}
-
-/// Breaks: say nothing of a test that starts its own program where nothing tells what that runs, in the answer to a run or
-/// in the table of its trials.
-#[test]
-fn a_run_names_the_tests_that_start_their_own_program() {
-    let (company, case) = Case::scripted("away = \"away\"");
-    company
-        .at("away")
-        .script("#!/bin/sh\nexit 0\n")
-        .expect("a script");
-    let clone = case.path("clone");
-    let commit = clone.lays_the_engine();
-    clone.holds_origins("main", &commit);
-    let of_two = r#""uses":[1],"by_trait":[],"means":0,"stands_for":null,"reads":[]"#;
-    let unnamed = format!(r#"{of_two},"starts_unnamed":true"#);
-    let index = TWO_TESTS
-        .replace("COMMIT", &commit)
-        .replace(r#"[["src/mac.rs","it_wakes"]]"#, "[]")
-        .replace(of_two, &unnamed);
-    case.keeps(&index);
-
-    let less = ENGINE.replace("    1", "    3");
-    fs::write(clone.join("src/lib.rs"), less).expect("a file");
-    let patch = clone.run(&["diff"]) + "\n";
-    let every = ["add", "--", "cargo", "test", "--workspace"];
-    let said = case.passes("ada", &every);
-    let starts = "`reads_two` starts its own program, and nothing tells what that runs";
-    let line = format!("not known, and not run: {starts}\n");
-    assert!(said.contains(&line), "{said}");
-    case.ended(1);
-    clone.run(&["checkout", "--quiet", "--", "src/lib.rs"]);
-
-    let folder = case.path("trials");
-    fs::create_dir(&folder).expect("a folder");
-    fs::write(folder.join("one is one.patch"), patch).expect("a file");
-    let folder = folder.display().to_string();
-    let trials = [&["add", "--trials", &folder][..], &every[1..]].concat();
-    case.passes("ada", &trials);
-    case.ended(2);
-    let runs = Runs::home(&Home::at(case.home.path())).expect("the queue");
-    let picked = runs.one(2).expect("the run").entry.what.picked;
-    let tried = picked
-        .as_ref()
-        .and_then(|picked| picked.tried("trials: 1\n1 held 0\n"));
-    let table = tried.expect("trials").to_string();
-    let row = format!("| one is one | not known: {starts}; no test fell |\n");
-    assert!(table.ends_with(&row), "{table}");
 }
 
 /// Breaks: try every test at a commit without a list; read a trial of files that nobody committed, or against another commit; take one that does not apply for a

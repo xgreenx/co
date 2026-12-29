@@ -523,7 +523,8 @@ fn a_merge_by_a_method_its_repository_does_not_take_is_stopped() -> Outcome {
     Ok(())
 }
 
-/// Break: refuse the owner's merge of a request that joins another where the repository allows no merge commit.
+/// Breaks: refuse the owner's merge of a request that joins another where the repository allows no merge commit; or keep from
+/// them that the other does not count as merged.
 #[test]
 fn a_merge_that_joins_another_takes_the_method_of_its_repository() -> Outcome {
     let desk = Desk::open()?;
@@ -537,7 +538,11 @@ fn a_merge_that_joins_another_takes_the_method_of_its_repository() -> Outcome {
     assert_eq!(how(&github)?, MergeMethod::Merge);
     let state = github.merge_state.get_mut(URL).ok_or("the merge state")?;
     state.methods = allowed(false);
-    assert_ne!(how(&github)?, MergeMethod::Merge);
+    let own = how(&github)?;
+    assert_ne!(own, MergeMethod::Merge);
+    let look = desk.ready(&github, &merge(own, false)?)?;
+    let said = format!("{look:?}");
+    assert!(said.contains("counts as merged with it"), "{said}");
     Ok(())
 }
 

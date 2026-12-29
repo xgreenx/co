@@ -163,7 +163,8 @@ const settingsFor = (file) => {
   const { refers } = settingsOf(outer)
   const holder = [outer, ...refers].find((one) => settingsOf(one).holds.has(whole(file)))
   if (holder) return [holder]
-  const above = refers.filter((one) => !path.posix.relative(path.posix.dirname(one), file).startsWith('..'))
+  const isBelow = (folder) => folder === '.' || file.startsWith(`${folder}/`)
+  const above = refers.filter((one) => isBelow(path.posix.dirname(one)))
   return [...new Set([outer, ...above, ...holdersOf(file)])]
 }
 const resolvers = new Map()

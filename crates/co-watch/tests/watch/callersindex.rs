@@ -287,6 +287,17 @@ impl Noted {
         drop(self.1.wait_while(given, more).expect("it"));
     }
 
+    /// Waits until it was asked for a build of `commit`.
+    pub(crate) fn begins(&self, commit: &Sha) {
+        let given = self.0.lock().expect("it");
+        let is_to_come =
+            |given: &mut Given| given.asked.iter().all(|(_, one)| one != commit.as_str());
+        let long = Duration::from_secs(10);
+        let waited = self.1.wait_timeout_while(given, long, is_to_come);
+        let (_given, waited) = waited.expect("it");
+        assert!(!waited.timed_out(), "no build of {commit}");
+    }
+
     pub(crate) fn asked(&self) -> Vec<(String, String)> {
         self.0.lock().expect("it").asked.clone()
     }
@@ -481,7 +492,7 @@ impl Desk {
     }
 
     /// The project `o/r`, whose main branch has an index, and a head that begins from there.
-    fn head_beside_main(&self) -> (PathBuf, Sha) {
+    pub(crate) fn head_beside_main(&self) -> (PathBuf, Sha) {
         let (origin, main) = self.main_of("o/r");
         self.project(&["o/r"]);
         let index = Index::read(Desk::index(&main, "").as_bytes()).expect("an index");
@@ -499,7 +510,7 @@ impl Desk {
     }
 
     /// Makes `repos` those of a project.
-    fn project(&self, repos: &[&str]) {
+    pub(crate) fn project(&self, repos: &[&str]) {
         let build = self.state.path().join("build");
         fs::create_dir_all(&build).expect("a folder");
         fs::write(build.join("projects.toml"), format!("shop = {repos:?}\n"))
@@ -1128,7 +1139,7 @@ fn a_head_without_an_index_has_no_traces_and_is_not_fetched() {
 }
 
 /// Requests that nobody read yet, as after the start of the daemon.
-struct Unread(Option<Repo>);
+pub(crate) struct Unread(pub(crate) Option<Repo>);
 
 impl Reviewed for Unread {
     /// The one that it is told of.
@@ -2405,6 +2416,39 @@ fn a_head_of_texts_is_looked_at_again_once_its_request_goes_into_another_branch(
         let note = shelf.note(&head).expect("a look").expect("it is read");
         assert_eq!(note.base, Some(first));
     }
+}
+
+/// Break: keep that a head touches no code for the last branch alone, and each of two open requests with it is due for ever.
+#[test]
+fn a_head_of_texts_that_goes_into_two_branches_is_looked_at_once_for_each() {
+    let desk = Desk::new();
+    let (origin, _) = desk.main_of("o/r");
+    desk.project(&["o/r"]);
+    let main = Desk::merged(&origin, 3);
+    origin.run(&["branch", "newer", main.as_str()]);
+    let head = Desk::texts(&origin, "wider");
+    origin.run(&["update-ref", "refs/pull/8/head", head.as_str()]);
+    let into = |number: u32, branch: &str| UnderReview {
+        name: format!("https://github.com/o/r/pull/{number}")
+            .parse()
+            .expect("a request"),
+        base: ReviewBase::Branch(branch.to_owned()),
+        ..desk.request(&head)
+    };
+    let mut duty = desk.duty(FakeGitHub::new(), &[]);
+    duty.reviewed = Arc::new(Open(vec![into(7, "trunk"), into(8, "newer")]));
+    let mut pass = |minutes| {
+        duty.pass(&mut KeepsNothing, Desk::at(minutes))
+            .expect("a pass");
+        Yard::ends(&duty);
+    };
+    pass(0);
+    let note = desk.shelf().note(&head).expect("a look");
+    let note = note.expect("it is looked at");
+    for branch in ["trunk", "newer"] {
+        assert!(!note.is_untouched_elsewhere(branch), "{branch}: {note:?}");
+    }
+    assert!(note.is_untouched_elsewhere("older"), "{note:?}");
 }
 
 /// Break: compare a request that stands on another one with that one's branch. A text on top of code then has no index, also once
