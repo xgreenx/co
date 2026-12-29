@@ -103,13 +103,16 @@ pub use session::{
     Reader,
 };
 pub use source::{
+    LiveBy,
     SlackLevel,
+    SlackOpen,
     SlackRevision,
     SlackSource,
 };
 pub use sources::{
     Files,
     Page,
+    ReadVersion,
     Request,
     Shelf,
     ShelfLooks,

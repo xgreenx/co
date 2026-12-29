@@ -17,12 +17,14 @@ name = "leads"
 may = "write"
 people = [{ id = "T0EXAMPLE/U0ADA", name = "Ada" }]
 
-# What an answer may draw on, `.` for the whole repository; `work` is for the direct messages of those who give tasks.
+# What an answer may draw on: each repository once, with the paths that are open, `.` for all of it, and to whom; `work`
+# is for the direct messages of those who give tasks. In place of `main`, `at` can name the version that users have, by the
+# workflow whose runs deploy it: `at = { live = { workflow = "deploy.yml", event = "workflow_dispatch" } }`. A private
+# repository needs `private = true`.
 [[source]]
 repository = "acme/site"
-paths = ["docs"]
 at = "main"
-level = "company"
+open = [{ paths = ["docs"], level = "company" }]
 
 # What answering may cost.
 [limits]

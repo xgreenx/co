@@ -26,6 +26,7 @@ use co_core::{
 };
 use co_reader::{
     SlackLevel,
+    SlackRevision,
     SlackSource,
 };
 use jiff::fmt::serde::unsigned_duration;
@@ -253,6 +254,10 @@ enum Unusable {
     Closed(Repo),
     #[error("{path:?} of the source {repository} is no path in it")]
     Path { repository: Repo, path: PathBuf },
+    #[error(
+        "the source {0} is read as it is live, so it can't tell of its pull requests: a merged one may not be live"
+    )]
+    Requests(Repo),
     #[error("limits: kept_for_writers is more than day")]
     Kept,
     #[error("limits: dollars_an_answer is no price")]
@@ -322,15 +327,28 @@ impl TryFrom<SlackFile> for SlackSettings {
                 return Err(Unusable::Twice(id.to_string()));
             }
         }
+        let mut listed = BTreeSet::new();
         for source in &file.source {
-            if source.paths.is_empty() {
-                return Err(Unusable::Closed(source.repository.clone()));
+            let repository = &source.repository;
+            if !listed.insert(repository) {
+                return Err(Unusable::Twice(repository.to_string()));
             }
-            if let Some(path) = source.stray() {
-                return Err(Unusable::Path {
-                    repository: source.repository.clone(),
-                    path: path.to_owned(),
-                });
+            if source.open.is_empty() {
+                return Err(Unusable::Closed(repository.clone()));
+            }
+            for open in &source.open {
+                if open.requests && source.at != SlackRevision::Main {
+                    return Err(Unusable::Requests(repository.clone()));
+                }
+                if open.paths.is_empty() {
+                    return Err(Unusable::Closed(repository.clone()));
+                }
+                if let Some(path) = open.stray() {
+                    return Err(Unusable::Path {
+                        repository: repository.clone(),
+                        path: path.to_owned(),
+                    });
+                }
             }
         }
         let limits = file.limits;

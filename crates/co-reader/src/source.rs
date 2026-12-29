@@ -1,4 +1,5 @@
-//! A source of the settings: the files of one repository that answers may draw on, and whose questions they answer.
+//! A source of the settings: a repository that answers may draw on, at which version, and whose questions its files
+//! answer.
 
 use std::path::{
     Component,
@@ -12,24 +13,35 @@ use serde::{
     Serialize,
 };
 
-/// Files of one repository that an answer may draw on.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// A repository that an answer may draw on.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SlackSource {
     /// The repository.
     pub repository: Repo,
-    /// The files and folders, `.` for all of it.
-    pub paths: Vec<PathBuf>,
     /// The version that is read.
     pub at: SlackRevision,
-    /// Whose questions it answers.
+    /// Whether it is private: only then somebody signs in to fetch it.
+    #[serde(default)]
+    pub private: bool,
+    /// What of it is open.
+    pub open: Vec<SlackOpen>,
+}
+
+/// Files of a repository that are open to the questions of one level.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SlackOpen {
+    /// The files and folders, `.` for all of it.
+    pub paths: Vec<PathBuf>,
+    /// Whose questions they answer.
     pub level: SlackLevel,
     /// Whether the repository's pull requests may be told of too.
     #[serde(default)]
     pub requests: bool,
 }
 
-impl SlackSource {
+impl SlackOpen {
     /// Whether `path` is one of its files.
     pub fn holds(&self, path: &Path) -> bool {
         inside(path)
@@ -57,13 +69,23 @@ fn inside(path: &Path) -> bool {
 }
 
 /// The version of a repository that is read.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SlackRevision {
     /// Its main branch.
     Main,
-    /// What its users have now.
-    Live,
+    /// What its users have now, by the workflow that brings it to them.
+    Live(LiveBy),
+}
+
+/// The workflow whose runs bring a repository's code to its users: each deploys the commit that it runs on.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LiveBy {
+    /// Its file's name.
+    pub workflow: String,
+    /// The event whose runs deploy, such as `workflow_dispatch`.
+    pub event: String,
 }
 
 /// Whose questions a source answers, each with what stands before it.

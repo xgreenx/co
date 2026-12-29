@@ -13,6 +13,7 @@ use co_core::{
     Config,
     Env,
     PrState,
+    Repo,
     System,
 };
 use co_fixtures::{
@@ -23,12 +24,13 @@ use co_reader::{
     Files,
     Leaving,
     Page,
+    ReadVersion,
     Request,
     Server,
     Shelf,
     ShelfLooks,
     SlackLevel,
-    SlackSource,
+    SlackOpen,
     Stays,
 };
 use serde::Deserialize;
@@ -45,24 +47,26 @@ struct Desk {
     approvals: Approvals,
 }
 
-/// A source as the settings write it.
+/// The open paths of each repository.
 #[derive(Deserialize)]
 struct Sources {
-    source: Vec<SlackSource>,
+    source: Vec<Opened>,
+}
+
+#[derive(Deserialize)]
+struct Opened {
+    repository: Repo,
+    paths: Vec<PathBuf>,
 }
 
 const SOURCES: &str = r#"
 [[source]]
 repository = "ada/shop"
 paths = ["docs", "src/pay.rs"]
-at = "live"
-level = "company"
 
 [[source]]
 repository = "ada/tool"
 paths = ["."]
-at = "main"
-level = "company"
 "#;
 
 const FILES: [(&str, &str); 5] = [
@@ -120,7 +124,13 @@ impl Desk {
                 .expect("a later text");
             clone.run(&["commit", "-q", "-am", "later than the commit that is read"]);
             files.push(Files {
-                source,
+                repository: source.repository,
+                open: SlackOpen {
+                    paths: source.paths,
+                    level: SlackLevel::Company,
+                    requests: false,
+                },
+                version: ReadVersion::Main,
                 git_dir: clone.join(".git"),
                 commit,
             });
@@ -133,6 +143,7 @@ impl Desk {
         };
         let shelf = Shelf {
             files,
+            out: Vec::new(),
             requests: vec![
                 request(
                     "https://github.com/ada/shop/pull/8",

@@ -51,6 +51,7 @@ use co_fixtures::{
 };
 use co_github::{
     Association,
+    Conclusion,
     Counts,
     FetchLogin,
     GitHub,
@@ -59,12 +60,17 @@ use co_github::{
     Mirrors,
     Part,
     Source,
+    WorkflowRun,
 };
 use co_reader::{
     Page,
+    ReadVersion,
     SlackLevel,
 };
-use jiff::Timestamp;
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 use tempfile::TempDir;
 
 /// The settings but for their sources.
@@ -91,6 +97,15 @@ answer_within = "3m"
 model = "a-model"
 "#;
 
+impl Company {
+    /// GitHub tells of `runs` as those of `acme/site`'s workflow that deploys, the newest first.
+    fn deploys(&self, runs: Vec<WorkflowRun>) {
+        let asked = ["acme/site", "deploy.yml", "workflow_dispatch", TRUNK];
+        let mut known = self.github.workflow_runs.lock().whole();
+        known.insert(asked.map(str::to_owned), runs);
+    }
+}
+
 /// A clock the test sets.
 struct Hands(Mutex<Timestamp>);
 
@@ -109,6 +124,7 @@ impl Clock for Hands {
 /// A company's checkout, and a GitHub of folders.
 struct Company<G = FakeGitHub> {
     folder: TempDir,
+    github: Arc<G>,
     shelf: TellsShelf<G>,
     tasks: Arc<Tasks>,
     clock: Arc<Hands>,
@@ -166,21 +182,22 @@ impl<G: GitHub + Send + Sync> Company<G> {
         let main = folder.path().join("company");
         fs::create_dir_all(&main)?;
         main.init("main");
-        let sources = ShelfSources {
-            copies: Mirrors {
-                folder: folder.path().join("copies"),
-                source: Source {
-                    address: format!(
-                        "file://{}/",
-                        folder.path().join("github").display()
-                    ),
-                    protocol: "file",
-                    login: FetchLogin::Nobody,
-                    checkouts: Default::default(),
-                },
-                forks: Arc::default(),
+        // A copy that nobody signs in for and one that somebody does come from two folders, as if each saw only its own.
+        let copies = |host: &str| Mirrors {
+            folder: folder.path().join("copies"),
+            source: Source {
+                address: format!("file://{}/", folder.path().join(host).display()),
+                protocol: "file",
+                login: FetchLogin::Nobody,
+                checkouts: Default::default(),
             },
-            github: Arc::new(github),
+            forks: Arc::default(),
+        };
+        let github = Arc::new(github);
+        let sources = ShelfSources {
+            copies: copies("github"),
+            signed: copies("private"),
+            github: Arc::clone(&github),
             pages: vec![Arc::new(ToldPages {
                 env: Env::current(),
                 main: main.clone(),
@@ -197,6 +214,7 @@ impl<G: GitHub + Send + Sync> Company<G> {
                 Arc::clone(&clock) as Arc<dyn Clock + Send + Sync>,
             ),
             folder,
+            github,
             tasks,
             clock,
         };
@@ -208,8 +226,8 @@ impl<G: GitHub + Send + Sync> Company<G> {
     fn opens(&self, repositories: &[&str]) -> Result<(), Box<dyn Error>> {
         let source = |repository: &&str| {
             format!(
-                "[[source]]\nrepository = \"{repository}\"\npaths = [\"docs\"]\nat = \"main\"\nlevel = \"company\"\n\
-                 requests = true\n"
+                "[[source]]\nrepository = \"{repository}\"\nat = \"main\"\n\
+                 open = [{{ paths = [\"docs\"], level = \"company\", requests = true }}]\n"
             )
         };
         let sources: String = repositories.iter().map(source).collect();
@@ -226,10 +244,15 @@ impl<G: GitHub + Send + Sync> Company<G> {
 
     /// GitHub has `repository`, with one commit; its id.
     fn hosts(&self, repository: &str) -> Result<String, Box<dyn Error>> {
+        self.hosts_in("github", repository)
+    }
+
+    /// The same, in the folder `host`: `private` is what only a fetch that signs in sees.
+    fn hosts_in(&self, host: &str, repository: &str) -> Result<String, Box<dyn Error>> {
         let at: PathBuf = self
             .folder
             .path()
-            .join("github")
+            .join(host)
             .join(format!("{repository}.git"));
         fs::create_dir_all(&at)?;
         at.init(TRUNK);
@@ -243,7 +266,7 @@ impl<G: GitHub + Send + Sync> Company<G> {
         let files = shelf.files.iter();
         Ok([
             files
-                .map(|of| format!("{} {}", of.source.repository, of.commit))
+                .map(|of| format!("{} {}", of.repository, of.commit))
                 .collect(),
             shelf
                 .requests
@@ -328,20 +351,130 @@ fn a_merge_in_a_source_is_told_once_the_shelf_is_old() -> Result<(), Box<dyn Err
     Ok(())
 }
 
-/// Break: read a live source from its main branch.
+/// The end of a line that opens the docs of a source at its live version.
+const LIVE: &str =
+    r#"at = { live = { workflow = "deploy.yml", event = "workflow_dispatch" } }"#;
+
+/// A line that opens the docs of `repository`, with `rest`.
+fn docs_of(repository: &str, rest: &str) -> String {
+    format!(
+        "[[source]]\nrepository = \"{repository}\"\nopen = [{{ paths = [\"docs\"], level = \"company\" }}]\n{rest}\n"
+    )
+}
+
+/// A run of the workflow that deploys, on `head`, which began `hour` hours after [`AT`].
+fn deploy(
+    head: &str,
+    hour: i64,
+    conclusion: Option<Conclusion>,
+) -> Result<WorkflowRun, Box<dyn Error>> {
+    let began = AT.parse::<Timestamp>()? + SignedDuration::from_hours(hour);
+    Ok(WorkflowRun {
+        id: hour.unsigned_abs(),
+        workflow: "deploy.yml".to_owned(),
+        head: head.parse()?,
+        head_repo: "acme/site".to_owned(),
+        url: String::new(),
+        started: began.into(),
+        changed: began.into(),
+        conclusion,
+        attempt: 1,
+    })
+}
+
+/// Breaks, each in turn: read a live source from its main branch; take the run that began last, however it ended; or the
+/// first that succeeded; or say nothing of a later one that failed.
 #[test]
-fn a_live_source_stays_out() -> Result<(), Box<dyn Error>> {
+fn a_live_source_is_read_at_the_commit_that_was_deployed_last()
+-> Result<(), Box<dyn Error>> {
     let company = Company::that_opens(&["acme/shop"])?;
     let shop = format!("acme/shop {}", company.hosts("acme/shop")?);
-    company.hosts("acme/site")?;
-    let source = |repository: &str, at: &str| {
-        format!(
-            "[[source]]\nrepository = \"{repository}\"\npaths = [\"docs\"]\nat = \"{at}\"\nlevel = \"company\"\n"
-        )
+    let first = company.hosts("acme/site")?;
+    let site = company.folder.path().join("github/acme/site.git");
+    commits(&site, "docs/fees.md", "A fee is paid twice.")?;
+    let live = site.head();
+    commits(&site, "docs/fees.md", "A fee is paid never.")?;
+    let merged = site.head();
+    company.deploys(vec![
+        deploy(&merged, 4, None)?,
+        deploy(&merged, 3, Some(Conclusion::Failure))?,
+        deploy(&live, 2, Some(Conclusion::Success))?,
+        deploy(&first, 1, Some(Conclusion::Success))?,
+    ]);
+    let sources = [
+        docs_of("acme/site", LIVE),
+        docs_of("acme/shop", "at = \"main\""),
+    ];
+    company.merges(SETTINGS, &format!("{LIMITS}{}", sources.concat()))?;
+    assert_eq!(company.told()?[0], [format!("acme/site {live}"), shop]);
+    assert!(unsettled(&company)?);
+
+    // The one that is live runs again, and GitHub shows only that.
+    company.deploys(vec![
+        deploy(&merged, 5, None)?,
+        deploy(&live, 2, Some(Conclusion::Success))?,
+    ]);
+    company.clock.on(PERIOD);
+    assert!(unsettled(&company)?);
+    company.deploys(vec![
+        deploy(&merged, 5, Some(Conclusion::Success))?,
+        deploy(&live, 2, Some(Conclusion::Success))?,
+    ]);
+    company.clock.on(PERIOD);
+    assert!(!unsettled(&company)?);
+    Ok(())
+}
+
+/// Whether a later deployment of the first source, a live one, has not succeeded.
+fn unsettled(company: &Company) -> Result<bool, Box<dyn Error>> {
+    match company.shelf.serve(())?.files.first().map(|of| &of.version) {
+        Some(ReadVersion::Live { unsettled, .. }) => Ok(*unsettled),
+        version => Err(format!("not live: {version:?}").into()),
+    }
+}
+
+/// Breaks, each in turn: read main where no run succeeded; or a deployed commit that main never held.
+#[test]
+fn a_live_source_stays_out_while_its_live_commit_is_not_known()
+-> Result<(), Box<dyn Error>> {
+    let company = Company::that_opens(&["acme/shop"])?;
+    let shop = format!("acme/shop {}", company.hosts("acme/shop")?);
+    let live = company.hosts("acme/site")?;
+    let sources = [
+        docs_of("acme/site", LIVE),
+        docs_of("acme/shop", "at = \"main\""),
+    ];
+    company.merges(SETTINGS, &format!("{LIMITS}{}", sources.concat()))?;
+    for runs in [
+        vec![],
+        vec![deploy(&live, 1, Some(Conclusion::Failure))?],
+        vec![deploy(&"b".repeat(40), 1, Some(Conclusion::Success))?],
+    ] {
+        company.deploys(runs);
+        assert_eq!(company.told()?[0], slice::from_ref(&shop));
+        let out = company.shelf.serve(())?.out;
+        assert_eq!(out, [("acme/site".parse()?, SlackLevel::Company)]);
+        company.clock.on(LACKING);
+    }
+    company.deploys(vec![deploy(&live, 1, Some(Conclusion::Success))?]);
+    assert_eq!(company.told()?[0], [format!("acme/site {live}"), shop]);
+    Ok(())
+}
+
+/// Breaks, each in turn: sign in for a repository that the settings do not call private; or for none.
+#[test]
+fn only_a_source_listed_as_private_is_fetched_with_a_sign_in()
+-> Result<(), Box<dyn Error>> {
+    let company = Company::that_opens(&[])?;
+    let site = company.hosts_in("private", "acme/site")?;
+    let opens = |rest: &str| {
+        let source = docs_of("acme/site", &format!("at = \"main\"\n{rest}"));
+        company.merges(SETTINGS, &format!("{LIMITS}{source}"))
     };
-    let sources = [source("acme/site", "live"), source("acme/shop", "main")].concat();
-    company.merges(SETTINGS, &format!("{LIMITS}{sources}"))?;
-    assert_eq!(company.told()?[0], [shop]);
+    opens("")?;
+    assert_eq!(company.told()?[0], [""; 0]);
+    opens("private = true")?;
+    assert_eq!(company.told()?[0], [format!("acme/site {site}")]);
     Ok(())
 }
 

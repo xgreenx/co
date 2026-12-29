@@ -11,9 +11,10 @@ use co_core::{
     SlackPerson,
 };
 use co_reader::{
+    LiveBy,
     SlackLevel,
+    SlackOpen,
     SlackRevision,
-    SlackSource,
 };
 use co_slack::{
     SlackChannel,
@@ -49,9 +50,8 @@ may = "none"
 
 [[source]]
 repository = "example/site"
-paths = ["docs", "src/shop"]
-at = "live"
-level = "company"
+at = { live = { workflow = "deploy.yml", event = "workflow_dispatch" } }
+open = [{ paths = ["docs", "src/shop"], level = "company" }]
 
 [limits]
 person_an_hour = 10
@@ -251,12 +251,22 @@ fn everybody_can_never_be_given_the_right_to_give_tasks() {
 
 #[test]
 fn a_source_opens_the_paths_it_names_and_no_way_out_of_them() {
-    let source = &with("").sources[0];
+    let settings = with("");
+    let source = &settings.sources[0];
+    let open = &source.open[0];
     assert_eq!(
-        (source.at, source.level, source.requests),
-        (SlackRevision::Live, SlackLevel::Company, false)
+        (&source.at, open.level, open.requests, source.private),
+        (
+            &SlackRevision::Live(LiveBy {
+                workflow: "deploy.yml".to_owned(),
+                event: "workflow_dispatch".to_owned()
+            }),
+            SlackLevel::Company,
+            false,
+            false
+        )
     );
-    for (path, open) in [
+    for (path, held) in [
         ("docs/linking.md", true),
         ("src/shop/till.rs", true),
         ("src/shopkeeper.rs", false),
@@ -265,18 +275,18 @@ fn a_source_opens_the_paths_it_names_and_no_way_out_of_them() {
         ("/docs/linking.md", false),
         ("", false),
     ] {
-        assert_eq!(source.holds(Path::new(path)), open, "{path}");
+        assert_eq!(open.holds(Path::new(path)), held, "{path}");
     }
-    let written = serde_json::to_string(source).expect("it writes");
+    let written = serde_json::to_string(open).expect("it writes");
     assert_eq!(
-        &serde_json::from_str::<SlackSource>(&written).expect("it reads"),
-        source
+        &serde_json::from_str::<SlackOpen>(&written).expect("it reads"),
+        open
     );
     let whole: SlackSettings = SETTINGS
         .replace(r#"["docs", "src/shop"]"#, r#"["."]"#)
         .parse()
         .expect("they read");
-    assert!(whole.sources[0].holds(Path::new("src/shopkeeper.rs")));
+    assert!(whole.sources[0].open[0].holds(Path::new("src/shopkeeper.rs")));
 }
 
 #[test]
@@ -338,6 +348,26 @@ fn settings_nobody_can_go_by_are_refused_with_the_line_to_mend() {
             r#""src/shop""#,
             r#""/shop""#,
             r#""/shop" of the source example/site is no path in it"#,
+        ),
+        (
+            r#"{ live = { workflow = "deploy.yml", event = "workflow_dispatch" } }"#,
+            r#""live""#,
+            "invalid type: unit variant, expected newtype variant",
+        ),
+        (
+            r#"level = "company" }"#,
+            r#"level = "company", requests = true }"#,
+            "the source example/site is read as it is live, so it can't tell of its pull requests",
+        ),
+        (
+            "[limits]",
+            "[[source]]\nrepository = \"example/site\"\nat = \"main\"\nopen = []\n[limits]",
+            "example/site has two lines",
+        ),
+        (
+            r#"[{ paths = ["docs", "src/shop"], level = "company" }]"#,
+            "[]",
+            "the source example/site opens no path",
         ),
         (
             "kept_for_writers = 20",
