@@ -144,8 +144,8 @@ pub use github::{
         Reach,
     },
     counts::{
-        Asked,
         Counted,
+        CountedCall,
         Counts,
         Limit,
         Limits,

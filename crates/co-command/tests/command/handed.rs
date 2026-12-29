@@ -31,7 +31,7 @@ use co_core::daemon::{
     Route as _,
     Unanswered,
 };
-use co_github::Asked;
+use co_github::CountedCall;
 use serde_json::value::{
     RawValue,
     to_raw_value,
@@ -123,7 +123,7 @@ impl Mint for &Own {
 fn the_daemon_hands_the_token_and_the_key_is_not_touched() {
     let daemon = Hands::new(Some(Handed::Token(Secret("handed".to_owned()))));
     let own = Own::default();
-    let call = Asked::by(&["pr", "view"]);
+    let call = CountedCall::by(&["pr", "view"]);
     let app = ByDaemon {
         daemon: Some(&daemon),
         own: &own,

@@ -12,7 +12,7 @@ use co_fixtures::github::{
     ScriptedGh,
 };
 use co_github::{
-    Asked,
+    CountedCall,
     Counts,
     Gh,
     GitHub as _,
@@ -352,7 +352,8 @@ fn a_member_whose_gh_asks_most_is_named_and_hears_of_it() {
     lab.duty = GitHubCalls::new(lab.counts.clone(), github, log(lab.folder.path()));
     let asks = |part: Part, times: usize| {
         for _ in 0..times {
-            let asked = Asked::by(&["api", "graphql", "query=query Mine { viewer }"]);
+            let asked =
+                CountedCall::by(&["api", "graphql", "query=query Mine { viewer }"]);
             lab.counts.begins("o", part.clone(), asked);
         }
     };

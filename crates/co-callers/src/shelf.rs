@@ -653,7 +653,7 @@ impl Shelf {
             remarks: None,
             ..index.clone()
         };
-        self.write((index.commit(), base), None, reading, index.written())
+        self.write((index.commit(), base), reading, index.written())
     }
 
     /// Keeps what `own` holds of `commit`; false where a build at `now` tells more of it, its list of tests too.

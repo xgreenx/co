@@ -13,7 +13,7 @@ use co_core::daemon::{
     Unanswered,
     ask,
 };
-use co_github::Asked;
+use co_github::CountedCall;
 use serde::{
     Deserialize,
     Serialize,
@@ -64,7 +64,7 @@ pub enum Wanted {
         scope: Scope,
         /// What the call asks with it, where it is one of gh.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        call: Option<Asked>,
+        call: Option<CountedCall>,
     },
     /// One that reads every repository of `account` and writes nothing.
     Account {
@@ -74,7 +74,7 @@ pub enum Wanted {
         age: Age,
         /// What the call asks with it, where it is one of gh.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        call: Option<Asked>,
+        call: Option<CountedCall>,
     },
 }
 
@@ -158,7 +158,7 @@ pub struct ByDaemon<D, M> {
     pub own: M,
     /// What the one call of gh asks that the tokens are for, which the daemon counts for its member; none for any other
     /// use of them.
-    pub call: Option<Asked>,
+    pub call: Option<CountedCall>,
 }
 
 impl<D: Daemon, M: Mint> ByDaemon<D, M> {

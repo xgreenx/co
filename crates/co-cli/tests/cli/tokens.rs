@@ -38,7 +38,7 @@ use co_core::{
     },
 };
 use co_github::{
-    Asked,
+    CountedCall,
     Counts,
     Payer,
 };
@@ -177,8 +177,8 @@ fn a_member_s_co_gets_the_token_it_asks_for() {
 /// from no limit.
 #[test]
 fn a_call_that_a_token_is_for_is_counted_for_its_member() {
-    let view = Asked::by(&["pr", "view"]);
-    let comment = Asked::by(&["pr", "comment"]);
+    let view = CountedCall::by(&["pr", "view"]);
+    let comment = CountedCall::by(&["pr", "comment"]);
     let calls = |callers: Roster| {
         let desk = Desk::new(callers);
         let reads = Wanted::Account {

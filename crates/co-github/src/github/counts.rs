@@ -50,7 +50,7 @@ impl Counts {
         self.adds(
             payer,
             Part::here(),
-            Asked::by(args),
+            CountedCall::by(args),
             answer.as_ref().is_err_and(GitHubError::limited),
         );
     }
@@ -60,18 +60,18 @@ impl Counts {
         self.adds(
             Payer::Holder,
             Part::here(),
-            Asked::by(args),
+            CountedCall::by(args),
             RATE_LIMIT.is_in(&printed.to_lowercase()),
         );
     }
 
     /// Counts `asked`, which `part` is about to ask with the App's token on `account`. How it ends is not heard.
-    pub fn begins(&self, account: &str, part: Part, asked: Asked) {
+    pub fn begins(&self, account: &str, part: Part, asked: CountedCall) {
         self.adds(Payer::of(Some(account)), part, asked, false);
     }
 
-    fn adds(&self, payer: Payer, part: Part, asked: Asked, refused: bool) {
-        let Asked { quota, route } = asked;
+    fn adds(&self, payer: Payer, part: Part, asked: CountedCall, refused: bool) {
+        let CountedCall { quota, route } = asked;
         let asked = Counted {
             payer,
             quota,
@@ -91,7 +91,7 @@ impl Counts {
 
     /// Counts one more page of the list `gh <args>`, asked for `payer`, whose first [`Counts::note`] counts.
     pub(crate) fn turns(&self, payer: Payer, args: &[&str]) {
-        self.adds(payer, Part::here(), Asked::by(args), false);
+        self.adds(payer, Part::here(), CountedCall::by(args), false);
     }
 
     /// Notes what the head of an answer to the App on `account`, or to the login `gh` holds, said.
@@ -107,17 +107,17 @@ impl Counts {
 
 /// What one call asks of GitHub, and which limit it takes from.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Asked {
+pub struct CountedCall {
     /// The limit.
     pub quota: Quota,
     /// What it asks, without its values.
     pub route: Route,
 }
 
-impl Asked {
+impl CountedCall {
     /// That of `gh <args>`: `api <route>`, `api -X <method> <route>`, `api graphql query=<text>` or `<command> <verb>`.
-    pub fn by(args: &[&str]) -> Asked {
-        Asked {
+    pub fn by(args: &[&str]) -> CountedCall {
+        CountedCall {
             quota: Quota::of(args),
             route: Route::of(args),
         }

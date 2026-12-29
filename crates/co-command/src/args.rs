@@ -6,7 +6,7 @@ use std::{
 };
 
 use co_core::pattern;
-use co_github::Asked;
+use co_github::CountedCall;
 use percent_encoding::percent_decode_str;
 use regex::Regex;
 
@@ -133,7 +133,7 @@ impl ApiArgs<'_> {
     }
 
     /// What it asks of GitHub, as it is counted; None where it names no route.
-    pub(crate) fn asked(self) -> Option<Asked> {
+    pub(crate) fn asked(self) -> Option<CountedCall> {
         let route = self.route()?;
         let query = self.words().find_map(|Flag { name, value }| {
             let is_field =
@@ -141,11 +141,11 @@ impl ApiArgs<'_> {
             value.filter(|value| is_field && value.starts_with("query="))
         });
         Some(match (route.as_str(), query, self.method()) {
-            ("graphql", Some(query), _) => Asked::by(&["api", "graphql", &query]),
+            ("graphql", Some(query), _) => CountedCall::by(&["api", "graphql", &query]),
             (route, _, Some(method)) if route != "graphql" && method != "GET" => {
-                Asked::by(&["api", "-X", &method, route])
+                CountedCall::by(&["api", "-X", &method, route])
             }
-            (route, ..) => Asked::by(&["api", route]),
+            (route, ..) => CountedCall::by(&["api", route]),
         })
     }
 
