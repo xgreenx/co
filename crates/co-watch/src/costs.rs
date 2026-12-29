@@ -1,5 +1,5 @@
 //! What each version of co costs while it runs: the daemon by part and the commands by name, kept on disk for each stretch
-//! of eight minutes that a version serves. A version's first full stretch is set against those of the versions before, and
+//! of eight minutes that a version serves. A version's first full stretch is set against each of the versions before, and
 //! whoever changed a part that costs clearly more hears of it with both numbers.
 
 mod compared;
@@ -183,6 +183,11 @@ impl Stretch {
         u128::from(self.served_ms) > LONGEST.as_millis()
     }
 
+    /// Whether it is as long as those that are compared.
+    fn is_comparable(&self) -> bool {
+        self.is_full() && !self.is_long()
+    }
+
     /// How many times as much a stretch at its pace has: a stretch can last longer, since nothing is written down under the
     /// owner's hold.
     fn times(&self) -> f64 {
@@ -338,7 +343,7 @@ impl Stretches {
             }
             let file = self.file(stretch)?;
             let stretch = file.state();
-            if !stretch.is_full() || stretch.is_long() {
+            if !stretch.is_comparable() {
                 continue;
             }
             parts.retain(|part| {
@@ -353,9 +358,9 @@ impl Stretches {
         Ok(ran)
     }
 
-    /// The first full stretch of `version` against those of the last [`EARLIER`] versions before it that have one, or of as
-    /// many as there are; none without any. One that lasted too long is passed over. Another stretch is read only for a part
-    /// that costs enough to be told and did not run in each of those before.
+    /// The first full stretch of `version` against each one of the last [`EARLIER`] versions before it whose first can be
+    /// compared, or of as many as there are; none without any. One that lasted too long is passed over. The stretches of
+    /// other versions are read only for a part that costs enough to be told and that one of those before lacks.
     pub fn compared(&self, version: &str) -> Result<Option<Compared>, StateError> {
         let kept = self.kept()?;
         let first = |stretches: &mut dyn Iterator<Item = &Kept>| {
@@ -370,17 +375,26 @@ impl Stretches {
         let mut looked = BTreeSet::from([version]);
         let began = now.began;
         let before = || kept.iter().filter(|stretch| stretch.began < began);
+        let mut versions = 0;
         let mut found = Vec::new();
         for earlier in before().rev() {
-            if looked.insert(&earlier.version)
-                && let Some(before) = first(
-                    &mut before().filter(|stretch| stretch.version == earlier.version),
-                )?
-            {
-                found.push(before);
-                if found.len() == EARLIER {
-                    break;
+            if !looked.insert(&earlier.version) {
+                continue;
+            }
+            let mut own = before().filter(|stretch| stretch.version == earlier.version);
+            let Some(begun) = first(&mut own)? else {
+                continue;
+            };
+            found.push(begun);
+            for later in own {
+                let file = self.file(later)?;
+                if file.state().is_comparable() {
+                    found.push(file.state().clone());
                 }
+            }
+            versions += 1;
+            if versions == EARLIER {
+                break;
             }
         }
         if found.is_empty() {
