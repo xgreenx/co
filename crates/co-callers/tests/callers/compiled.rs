@@ -2196,8 +2196,9 @@ impl CommandRunner for Reworded {
     }
 }
 
-/// Runs what the system runs, but that something ends each compiler: cargo tells that in its own words alone.
-struct Killed;
+/// Runs what the system runs, but that something ends each compiler: cargo tells that in its own words alone, after these
+/// messages.
+struct Killed(&'static str);
 
 impl CommandRunner for Killed {
     fn run(&self, command: &co_core::Command) -> Result<Done, RunError> {
@@ -2208,7 +2209,11 @@ impl CommandRunner for Killed {
             program: "cargo".to_owned(),
             code: Some(101),
             signal: None,
-            stdout: b"{\"reason\":\"build-finished\",\"success\":false}\n".to_vec(),
+            stdout: format!(
+                "{}{{\"reason\":\"build-finished\",\"success\":false}}\n",
+                self.0
+            )
+            .into_bytes(),
             stderr: b"error: non `shop` (lib)\n".to_vec(),
         })
     }
@@ -2260,14 +2265,19 @@ fn whose_fault_it_is_goes_by_no_sentence_of_cargo() -> Outcome {
     Ok(())
 }
 
-/// Break: hold a commit for one that does not compile where something ended the compiler, and never read it again.
+/// Breaks: hold a commit for one that does not compile where something ended the compiler, and never read it again; or do so
+/// where another package's build script was compiled by then and had not run.
 #[test]
 fn a_compiler_that_something_ended_is_started_again() -> Outcome {
     let program = Program::new()?;
     let commit = program.path().commit_all("the program").parse()?;
-    let made = program.build().run(&commit, &Killed).map(drop);
-    let refused = made.expect_err("nothing was compiled");
-    assert!(!refused.lies_in_commit(), "{refused}");
+    let unrun = r#"{"reason":"compiler-artifact","package_id":"path+file:///away/aside#aside@0.1.0","target":{"name":"build-script-build","kind":["custom-build"],"src_path":"/away/aside/build.rs"},"profile":{"test":false}}
+"#;
+    for messages in ["", unrun] {
+        let made = program.build().run(&commit, &Killed(messages)).map(drop);
+        let refused = made.expect_err("nothing was compiled");
+        assert!(!refused.lies_in_commit(), "{messages}: {refused}");
+    }
     program.build().run(&commit, &System::default())?;
     Ok(())
 }
