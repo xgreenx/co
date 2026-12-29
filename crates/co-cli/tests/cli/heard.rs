@@ -79,6 +79,8 @@ fn a_call_hears_the_words_of_one_line() {
         "bash -s <<'EOF'\ngit push --force\nEOF",
         "docker run -i alpine sh <<'EOF'\ngit push --force\nEOF",
         "rg push docs && git push --force",
+        "echo \"$(git push --force)\" > out",
+        "git commit -m \"$(git push --force)\"",
     ] {
         assert!(Heard::call(&ran(command, "")).fires(&push), "{command}");
     }
@@ -97,11 +99,29 @@ fn a_call_hears_the_words_of_one_line() {
         "git log | grep -E 'git push --force'",
         "git grep 'git push --force' main -- docs",
         "git commit -m 'no git push --force'",
+        "git log --grep='git push --force'",
+        "gh pr comment 1 --body=\"git push --force\"",
+        "bash -s <<'EOF'\ngit commit -m 'git push --force'\nEOF",
         "echo 'git push --force' >> note.md",
         "cat > note.md <<'EOF'\ngit push --force\nEOF",
         "python3 - <<'EOF'\nprint('git push --force')\nEOF",
     ] {
         assert!(!Heard::call(&ran(command, "")).fires(&push), "{command}");
+    }
+    for (command, words) in [
+        ("sed -i '' 's/a/b/' /w/app.toml", ["sed -i", "app.toml"]),
+        ("git grep -O push docs/flow", ["git grep", "docs/flow"]),
+        (
+            "psql shop <<'EOF'\nEXPLAIN ANALYZE SELECT 1\nEOF",
+            ["psql", "shop"],
+        ),
+        (
+            "psql shop <<'EOF'\nEXPLAIN ANALYZE SELECT 1\nEOF",
+            ["explain analyze", "select 1"],
+        ),
+    ] {
+        let heard = Heard::call(&ran(command, ""));
+        assert!(heard.fires(&event(On::Call, &words)), "{command}");
     }
     let mut unsent = event(On::Answer, &["no member"]);
     unsent.command = event(On::Call, &["co msg send"]).has;
@@ -205,7 +225,8 @@ fn a_missed_event_says_why() {
 
 /// An answer counts with the words of the command that gave it and without the words it must not hold, a failed call's
 /// too; what a call that speaks prints is no answer. Breaks: hear what `co msg`
-/// prints; take a path or a pattern that holds the command for the command; or miss one that runs inside quotes.
+/// prints; take a path or a pattern that holds the command for the command; miss one that runs inside quotes; or read those
+/// without an end.
 #[test]
 fn an_answer_is_heard_with_the_words_of_its_command() {
     let mut refused = event(On::Answer, &["[remote rejected]", "workflow"]);
@@ -213,11 +234,26 @@ fn an_answer_is_heard_with_the_words_of_its_command() {
     refused.lacks = vec!["dry run".to_owned()];
     let text = "! [remote  rejected]\n main (refusing to update Workflow x)";
     assert!(Heard::call(&ran("git push 2>&1 | tail -3", text)).fires(&refused));
-    for command in ["echo \"$(git push 2>&1)\"", "echo $(echo \"`git push`\")"] {
+    for command in [
+        "echo \"$(git push 2>&1)\"",
+        "echo $(echo \"`git push`\")",
+        "bash -s <<'EOF'\ngit push\nEOF",
+        "ssh box <<'EOF'\ngit push\nEOF",
+    ] {
         assert!(
             Heard::call(&ran(command, text)).fires(&refused),
             "{command}"
         );
+    }
+    // Read without a bound, the last one takes minutes or the whole stack.
+    for deep in [5, 3_000] {
+        let command = [
+            "echo \"$(".repeat(deep),
+            "git push".to_owned(),
+            ")\"".repeat(deep),
+        ];
+        let heard = Heard::call(&ran(&command.concat(), text));
+        assert!(heard.fires(&refused), "{deep} inside one another");
     }
     let mut failed = ran("git push", "");
     failed.tool_response = None;

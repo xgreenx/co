@@ -84,7 +84,7 @@ const LEADS: [char; 7] = ['=', '@', ':', ',', '<', '>', '('];
 /// The programs that change or remove each file they name.
 const CHANGERS: [&str; 6] = ["mv", "rm", "rmdir", "touch", "truncate", "unlink"];
 /// The programs that take the text of a message as an option.
-const SPEAKERS: [&str; 3] = ["co", "gh", "git"];
+pub(crate) const SPEAKERS: [&str; 3] = ["co", "gh", "git"];
 /// The programs whose first bare argument is a pattern, each with its short options that take a value.
 const SEARCHERS: [(&str, &str); 4] = [
     ("egrep", "ABCDdefm"),
@@ -95,7 +95,7 @@ const SEARCHERS: [(&str, &str); 4] = [
 /// Output sent into commands, as in `ls > >(cat)`: they read it as from a pipe.
 static INTO_COMMANDS: LazyLock<Regex> = pattern!(r"(^|[^\d&>])1?>>?\s+>\(");
 /// The short options of `git grep` that take the next word as their value; `-O` takes one in its own word alone.
-const GIT_GREP_VALUED: &str = "ABCefm";
+pub(crate) const GIT_GREP_VALUED: &str = "ABCefm";
 /// The long options of these searchers that take a value.
 const VALUED: [&str; 12] = [
     "--after-context",
@@ -172,10 +172,10 @@ const FOLDERS: [&str; 3] = ["--cd", "--directory", "-C"];
 /// What `git log` and its like search the changes for.
 const SEARCHES: [&str; 3] = ["-G", "-S", "--grep"];
 /// The programs that print what they are given.
-const PRINTERS: [&str; 2] = ["echo", "printf"];
+pub(crate) const PRINTERS: [&str; 2] = ["echo", "printf"];
 /// How deep the commands inside a line are read, each inside another. Below that every word counts, whatever it stands
 /// in: each level can take twice the time of the one above it.
-const DEEPEST: usize = 6;
+pub(crate) const DEEPEST: usize = 6;
 /// The most words that one word's lists are read as.
 const MOST: usize = 256;
 /// And the most text they are together, in bytes. A list in a longer word is data, such as JSON.
@@ -2712,12 +2712,16 @@ enum Within {
 }
 
 impl Text {
-    /// Each line that `line` runs inside its quotes or backticks, where [`Ran::all`] reads no command.
-    pub(crate) fn hidden(line: &str) -> Vec<&str> {
+    /// Each line that `line` runs inside its quotes or backticks, where [`Ran::all`] reads no command, at most `deep` commands
+    /// inside one another.
+    pub(crate) fn hidden(line: &str, deep: usize) -> Vec<&str> {
+        let Some(deeper) = deep.checked_sub(1) else {
+            return Vec::new();
+        };
         let each = Text::Line.inner(line).into_iter();
         each.flat_map(|inner| match inner.hidden {
             true => vec![inner.line],
-            false => Text::hidden(inner.line),
+            false => Text::hidden(inner.line, deeper),
         })
         .collect()
     }
