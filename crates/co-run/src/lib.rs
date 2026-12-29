@@ -151,6 +151,7 @@ pub use picked::{
 };
 pub use pinned::{
     Lacking,
+    OtherRust,
     Pinned,
 };
 pub use push::{
