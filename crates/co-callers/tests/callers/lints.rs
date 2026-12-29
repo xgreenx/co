@@ -22,6 +22,10 @@ use std::{
         BTreeSet,
     },
     sync::LazyLock,
+    time::{
+        Duration,
+        Instant,
+    },
 };
 
 /// A crate of another repository, by the traits and the derives of the real one.
@@ -1368,6 +1372,33 @@ fn a_second_block_between_two_files_is_asked_about() -> Outcome {
     let edited = function("first", &["price", "charge"]);
     assert_eq!(asked(&edited, &edited)?, none, "edited in both");
     assert_eq!(asked(&second, &other)?, none, "another in its place");
+    Ok(())
+}
+
+/// Break: count what each two files share, asked or not: many small files that are alike would take minutes and all memory.
+#[test]
+fn a_new_block_among_many_equal_files_is_found_at_once() -> Outcome {
+    const FILES: usize = 3000;
+    let manifest = "[package]\nname = \"top\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[workspace]\n";
+    let program = Program::of(&[("Cargo.toml", manifest), ("src/lib.rs", "")])?;
+    let (same, fresh) = (long("same"), long("fresh").replace("price", "weigh"));
+    for one in 1..FILES {
+        program.write(&format!("src/like/{one}.rs"), &same)?;
+    }
+    // In another order than in the first file, or they were one block.
+    program.write("src/other.rs", &format!("{fresh}{same}"))?;
+    program.write("src/one.rs", &same)?;
+    let before = program.indexed()?;
+    program.write("src/one.rs", &format!("{same}{fresh}"))?;
+    let after = program.indexed()?;
+    let began = Instant::now();
+    let finds = after.brings(&before, &BTreeSet::from(["src/one.rs"]));
+    let took = began.elapsed();
+    let finds = finds.ok_or("our clippy made both")?.into_iter();
+    let copied = finds.filter(|find| find.lint == "copied-block");
+    let says: Vec<String> = copied.map(|find| find.says).collect();
+    assert_eq!(says, ["12 lines stand at src/other.rs:1 too"]);
+    assert!(took < Duration::from_secs(2), "{took:?}");
     Ok(())
 }
 
