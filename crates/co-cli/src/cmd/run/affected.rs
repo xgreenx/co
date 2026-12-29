@@ -176,6 +176,12 @@ impl Choice {
                 picked.ok_or_else(|| Choice::no_list(&base))?
             }
         };
+        // Ahead of a file that no list has: whether the change reaches that one is not known either.
+        let (mut tests, whole) = match affected.picked {
+            Picked::All(why) => return Err(Refusal::new(why)),
+            Picked::Unlisted(no_list) => return Ok(Choice::Unlisted(no_list)),
+            Picked::Some { tests, whole } => (tests, whole),
+        };
         let all = affected.known.len();
         let programs = affected.known.iter().map(|test| test.program.as_str());
         if let Some(lacking) = named.lacking(programs) {
@@ -184,11 +190,6 @@ impl Choice {
         let since = match asks.trial {
             true => format!("the commit {}", commit.short_sha()),
             false => format!("main at {}", affected.since.short_sha()),
-        };
-        let (mut tests, whole) = match affected.picked {
-            Picked::All(why) => return Err(Refusal::new(why)),
-            Picked::Unlisted(what) => return Ok(Choice::Unlisted(what)),
-            Picked::Some { tests, whole } => (tests, whole),
         };
         let reached = tests.len();
         tests.retain(|test| named.picks(&test.program, &test.name));
