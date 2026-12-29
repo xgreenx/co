@@ -374,6 +374,31 @@ fn a_loop_that_has_to_ask_in_turn_is_no_find() -> Outcome {
     Ok(())
 }
 
+/// Breaks: walk through the code of an error once more for each error around it, which doubles the work with each.
+#[test]
+fn errors_inside_of_errors_are_read_once() -> Outcome {
+    const DEEP: usize = 40;
+    let on_errors = "if let Err(low) = is_fine(*one) {\n".repeat(DEEP);
+    let ends = "}\n".repeat(DEEP);
+    let loops = [
+        "fn is_fine(one: u8) -> Result<(), u8> { Err(one) }\n",
+        "pub fn deep(all: &[u8]) {\nfor one in all {\n",
+        &on_errors,
+        "gull::ask(low);\nstd::thread::sleep(std::time::Duration::ZERO);\n",
+        &ends,
+        "gull::ask(*one);\n}\n}\n",
+    ]
+    .concat();
+    let rules = "[[package]]\nname = \"gull\"\ncalls = [\"ask\"]\n";
+    let line = u32::try_from(2 * DEEP)? + 6;
+    let says = "a loop in `deep` calls `ask` once for each item".to_owned();
+    assert_eq!(
+        brought(&loops, Some(rules))?,
+        [(IN_LOOP.to_owned(), line, says)]
+    );
+    Ok(())
+}
+
 /// `gull` leads to a socket by a feature that the first workspace alone switches on. Breaks: judge a crate by the lock of
 /// another workspace, or by one in its own folder.
 #[test]

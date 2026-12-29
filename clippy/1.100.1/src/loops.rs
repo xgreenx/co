@@ -384,13 +384,6 @@ impl<'tcx> Visitor<'tcx> for Round<'tcx> {
         if expr.leaves() {
             self.ends = self.ends.max(Some(line));
         }
-        for runs in expr.on_errors() {
-            let first = self.tcx.lines(runs.span).1;
-            let calls = Round::of(self.tcx, self.typeck, runs).calls;
-            let sleeps = calls.iter().filter(|call| call.name.as_str() == "sleep");
-            let last = sleeps.map(|call| call.line).max();
-            self.tries_again.extend(last.map(|last| first..=last));
-        }
         if let Some((of, name)) = expr.calls(self.typeck) {
             let mut given = Variables {
                 typeck: self.typeck,
@@ -411,7 +404,17 @@ impl<'tcx> Visitor<'tcx> for Round<'tcx> {
                 given: given.found,
             });
         }
+        let before = self.calls.len();
         intravisit::walk_expr(self, expr);
+        for runs in expr.on_errors() {
+            let (_, first, last) = self.tcx.lines(runs.span);
+            let inside = self.calls.iter().skip(before);
+            let sleeps = inside.filter(|call| {
+                call.name.as_str() == "sleep" && (first..=last).contains(&call.line)
+            });
+            let last = sleeps.map(|call| call.line).max();
+            self.tries_again.extend(last.map(|last| first..=last));
+        }
     }
 }
 
