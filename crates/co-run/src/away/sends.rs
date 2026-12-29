@@ -196,7 +196,7 @@ impl Sends<'_> {
     /// The one call for `jobs`, `opened` where there was a machine, each that of the run of `runs` at its place.
     fn together(
         &self,
-        opened: Option<Result<Opened, Stays>>,
+        opened: Option<Result<Opened<'_>, Stays>>,
         jobs: &[Job],
         runs: &mut [&mut Sent<'_>],
         waits: &Path,
@@ -251,7 +251,7 @@ impl Sends<'_> {
                     offers,
                 })
                 .collect();
-            let ends = machine.run_by(opened, &job, files, waits, &mut parts)?;
+            let ends = opened.run(&job, files, waits, &mut parts)?;
             let unbuilt = unbuilt.join().unwrap_or_else(|_| {
                 "away: whether code for macOS alone changed is not known".to_owned()
             });
