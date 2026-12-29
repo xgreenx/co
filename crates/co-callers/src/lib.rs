@@ -164,7 +164,6 @@ pub use suites::{
     Suite,
     SuiteError,
     Suites,
-    Tested,
 };
 pub use tests::{
     Affected,

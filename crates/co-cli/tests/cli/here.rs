@@ -11,7 +11,6 @@ use std::{
 use co_callers::{
     Compiler,
     MakeError,
-    Tested,
 };
 use co_cli::cmd::{
     daemon::compiler::Carried,
@@ -95,7 +94,7 @@ impl Main {
         let keeps = began("program");
         // The tests of the commit read their code with the same clippy as its program carries.
         fs::remove_dir_all(folder.join(if keeps { "program" } else { "clippy" }))?;
-        here.tests(commit, Tested::Fenced, folder)
+        here.tests(commit, folder)
             .map(drop)
             .expect_err("another compiler");
         assert_eq!((began("tests"), began("clippy")), (keeps, !keeps));

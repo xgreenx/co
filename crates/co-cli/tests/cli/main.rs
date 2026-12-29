@@ -25,8 +25,6 @@ mod contentseats;
 mod context;
 mod costs;
 mod cut;
-#[cfg(target_os = "macos")]
-mod daemon;
 mod decided;
 mod deciding;
 mod desk;
@@ -57,6 +55,10 @@ mod listening;
 mod live;
 mod long_run;
 mod look;
+#[cfg(target_os = "macos")]
+mod macos {
+    mod daemon;
+}
 mod member;
 mod merged;
 mod msg;

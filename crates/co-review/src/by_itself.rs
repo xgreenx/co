@@ -482,6 +482,9 @@ impl Leaves {
             Files::Elsewhere if only => Err(Leaves::Unchecked),
             Files::Elsewhere => Ok(None),
             Files::Faulty(why) => Err(Leaves::Faulty(why)),
+            Files::Conflicts(why) => {
+                Err(Leaves::Stop(Stop::new(StopKind::Conflict, why)))
+            }
         })
     }
 

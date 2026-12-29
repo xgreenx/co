@@ -13,7 +13,6 @@ use co_callers::{
     Making,
     Outside,
     Results,
-    Tested,
 };
 use co_core::{
     Command,
@@ -81,18 +80,13 @@ impl Here<'_> {
         })
     }
 
-    /// Runs the tests of `commit` that `tested` names: their programs are built in a fence and started outside of it, with the
+    /// Runs the tests of `commit` that macOS alone runs: their programs are built in one and started outside of it, with the
     /// clippy that the commit's program would carry. `scripts` is the folder of `node` and TypeScript.
-    pub fn tests(
-        &self,
-        commit: &Sha,
-        tested: Tested,
-        scripts: &Path,
-    ) -> Result<Results, Refusal> {
+    pub fn tests(&self, commit: &Sha, scripts: &Path) -> Result<Results, Refusal> {
         let packed = self.clippy(commit)?;
         let folder = self.folder.join("tests");
         let making = self.making(commit, &folder, &self.runner);
-        let laid = making.lay(making.suites(&packed, tested)?)?;
+        let laid = making.lay(making.suites(&packed)?)?;
         let results = laid.run(Outside {
             compiler: &self.toolchain.join("bin"),
             scripts,

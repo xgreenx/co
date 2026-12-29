@@ -12,7 +12,6 @@ use co_callers::{
     Compiler,
     Making,
     Outside,
-    Tested,
 };
 use co_core::System;
 use co_fixtures::github::Repo as _;
@@ -60,7 +59,7 @@ fn neither() {
 "#;
 
 /// Breaks: build with cargo outside the fence; leave out the programs that a test starts, or the clippy; start what the build
-/// wrote; name the crates of these tests anywhere; or leave out of the whole suite a test that starts no sandbox.
+/// wrote; or name the crates of these tests anywhere.
 #[test]
 fn the_tests_of_a_commit_are_built_in_the_fence_and_run_outside() -> Outcome {
     let clone = tempfile::tempdir()?;
@@ -108,18 +107,13 @@ fn the_tests_of_a_commit_are_built_in_the_fence_and_run_outside() -> Outcome {
         bounds: Bounds::default(),
         runner: &System::default(),
     };
-    let packed = packed.finish()?;
-    let others = ["shop all neither", "shop all sandboxed::never"];
-    for (tested, red) in [(Tested::Fenced, &[][..]), (Tested::All, &others)] {
-        let suites = making.suites(&packed, tested)?;
-        let results = making.lay(suites)?.run(Outside {
-            compiler: &toolchain.join("bin"),
-            scripts: scripts.path(),
-            runner: &System::default(),
-        })?;
-        assert!(results.said.contains("1 passed"), "{}", results.said);
-        let fell: Vec<&String> = results.red.iter().collect();
-        assert_eq!(fell, red, "{}", results.said);
-    }
+    let suites = making.suites(&packed.finish()?)?;
+    let results = making.lay(suites)?.run(Outside {
+        compiler: &toolchain.join("bin"),
+        scripts: scripts.path(),
+        runner: &System::default(),
+    })?;
+    assert!(results.said.contains("1 passed"), "{}", results.said);
+    assert!(results.red.is_empty(), "{}", results.said);
     Ok(())
 }

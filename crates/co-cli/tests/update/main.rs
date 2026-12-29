@@ -45,7 +45,6 @@ use std::{
         ExitCode,
         Stdio,
     },
-    slice,
     sync::{
         Arc,
         LazyLock,
@@ -76,7 +75,6 @@ use co_callers::{
     FencedError,
     MakeError,
     Results,
-    Tested,
 };
 use co_cli::{
     Cli,
@@ -5316,7 +5314,7 @@ struct ByMachine {
     fails: Mutex<Vec<Unbuilt>>,
     /// The commits that were built.
     built: Mutex<Vec<String>>,
-    /// What comes of the tests that start a fence.
+    /// What comes of the tests for macOS alone.
     results: Results,
     /// Whether a call had a build start that did not begin yet.
     starts: Mutex<bool>,
@@ -5701,7 +5699,7 @@ impl Versions {
         match does {
             Does::Goes => {}
             Does::Builds => return way.builds_own(out),
-            Does::Tests(tested) => return way.tests(tested, out),
+            Does::Tests => return way.tests_fence(out),
         }
         // The daemon calls no other.
         let by_itself = self.by_itself && to == "next";
@@ -5714,7 +5712,6 @@ impl Versions {
             by_itself,
             builds: false,
             fence_tests: false,
-            whole_suite: false,
         };
         if by_itself {
             way.reports(&args, out)
@@ -5862,30 +5859,25 @@ enum Does {
     Goes,
     /// It builds one here.
     Builds,
-    /// It runs tests of `co`.
-    Tests(Tested),
+    /// It runs the tests for macOS alone.
+    Tests,
 }
 
 impl Versions {
     /// How far a call that runs the tests of a fence came; none where nothing was written.
     fn fences(&self) -> Option<fencetests::End> {
-        self.runs(Tested::Fenced, "fence-tests.json")
-    }
-
-    /// The same of one that runs `tested` and writes its end to `file`.
-    fn runs(&self, tested: Tested, file: &str) -> Option<fencetests::End> {
-        self.calls("next", (None, None), Does::Tests(tested), &mut io::stderr())
+        self.calls("next", (None, None), Does::Tests, &mut io::stderr())
             .expect("a call");
         let folder = self.checkout._folder.path().join("co-update/versions");
-        let last = fencetests::LastCall::read(&folder.join(file));
+        let last = fencetests::LastCall::read(&folder.join("fence-tests.json"));
         last.expect("its end").map(|last| last.end)
     }
 }
 
-/// A version waits for its program and for the tests that start a fence, so those two go at once where the lane has a place
-/// for each. Breaks: give both one clone; or give the whole suite one of its own, which then takes the memory of a build.
+/// A version waits for its program and for the tests that macOS alone runs, so those two go at once where the lane has a place
+/// for each. Break: give both one clone.
 #[test]
-fn a_version_is_built_beside_the_tests_that_start_a_fence() {
+fn a_version_is_built_beside_the_tests_of_macos_alone() {
     let folder = tempfile::tempdir().expect("a folder");
     let versions = folder.path().join("versions");
     let queue = Runs::at(folder.path().join("runs")).expect("the queue");
@@ -5898,17 +5890,13 @@ fn a_version_is_built_beside_the_tests_that_start_a_fence() {
         folder: versions.join(folder),
     };
     let two = NonZeroUsize::new(2).expect("two places");
-    let suite = Work::Tests(Tested::All).run(&wanted("whole-suite"));
-    let fenced = Work::Tests(Tested::Fenced).run(&wanted("fence-tests"));
-    for (ahead, goes) in [(fenced, true), (suite, false)] {
-        let now = || SystemClock.now().into();
-        let ahead = queue.add(ahead, now()).expect("a place");
-        let build = Work::Build.run(&wanted("own/build"));
-        let build = queue.add(build, now()).expect("a place");
-        let standing = queue.standing(build.entry(), two, &mut Over::default());
-        let is_first = matches!(standing.expect("a look"), Standing::First(_));
-        assert_eq!(is_first, goes, "{}", ahead.entry().what.said());
-    }
+    let now = || SystemClock.now().into();
+    let tests = Work::Tests.run(&wanted("fence-tests"));
+    let _tests = queue.add(tests, now()).expect("a place");
+    let build = Work::Build.run(&wanted("own/build"));
+    let build = queue.add(build, now()).expect("a place");
+    let standing = queue.standing(build.entry(), two, &mut Over::default());
+    assert!(matches!(standing.expect("a look"), Standing::First(_)));
 }
 
 impl Builds for Versions {
@@ -5955,7 +5943,6 @@ impl Builds for Versions {
 
     fn tests(
         &self,
-        _: Tested,
         wanted: &mut Wanted,
         newer: &dyn Fn(&Commit) -> Result<Option<Wanted>, Refusal>,
     ) -> Result<Results, Unbuilt> {
@@ -6099,50 +6086,6 @@ fn the_tests_of_a_fence_run_once_at_the_newest_commit_that_passed() {
         versions.commits[1],
         "the later ones did not pass"
     );
-}
-
-/// Breaks: run the whole suite where no version has a number; at the newest state of main; at the number that sorts last as
-/// text; at one that GitHub does not say passed on main; or twice at one version.
-#[test]
-fn the_whole_suite_runs_once_at_the_newest_numbered_version() {
-    let versions = Versions::without_releases([true; 3]);
-    let program = versions.checkout._folder.path().join("program");
-    let whole = || versions.runs(Tested::All, "whole-suite.json");
-    for tag in program.run(&["tag"]).lines() {
-        program.run(&["tag", "-d", tag]);
-    }
-    program.run(&["tag", &versions.state_of(2), &versions.commits[2]]);
-    assert_eq!(whole(), None);
-    assert_eq!(versions.here.taken(), [""; 0]);
-
-    // The higher number is on the commit that sorts first.
-    let mut numbered = [&versions.commits[0], &versions.commits[1]];
-    numbered.sort();
-    let [highest, lower] = numbered;
-    program.run(&["tag", "0.9.0", lower]);
-    program.run(&["tag", "0.10.0", highest]);
-    let end = whole();
-    let Some(fencetests::End::Ran { commit, .. }) = end else {
-        panic!("{end:?}")
-    };
-    assert_eq!(commit.as_str(), highest);
-    assert_eq!(versions.here.taken(), slice::from_ref(highest));
-    whole();
-    assert_eq!(
-        versions.here.taken(),
-        [""; 0],
-        "it ran at this version before"
-    );
-
-    fs::write(program.join("co"), "five").expect("a file");
-    let unproved = program.commit_all("five");
-    program.run(&["tag", "0.11.0", &unproved]);
-    let end = whole();
-    assert!(
-        matches!(end, Some(fencetests::End::NotRun { .. })),
-        "GitHub says nothing of it: {end:?}"
-    );
-    assert_eq!(versions.here.taken(), [""; 0]);
 }
 
 /// Breaks: take a build that did not come for tests that passed, or for ones that ran; or leave the commit for good.

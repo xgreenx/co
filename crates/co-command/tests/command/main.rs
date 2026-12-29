@@ -10,11 +10,13 @@ mod ghapp;
 mod git;
 mod handed;
 mod laid;
-mod lock;
 mod lock_vars;
 mod names;
 mod packages;
 mod public;
 mod push;
 mod reads;
+mod sandbox {
+    mod lock;
+}
 mod shim;

@@ -426,11 +426,7 @@ fn a_request_that_comes_during_a_build_goes_before_the_next_change_of_a_clone() 
     for pointed in [&clone.pointed, &next] {
         clone.hands_over(pointed);
     }
-    let [first, second] = {
-        let mut heads = [&clone.pointed.head, &next.head];
-        heads.sort();
-        heads
-    };
+    let [first, second] = [&clone.pointed.head, &next.head];
     let (origin, main) = clone.desk.main_of("p/q");
     let comes = UnderReview {
         name: "https://github.com/p/q/pull/7".parse().expect("a request"),
@@ -510,11 +506,7 @@ fn a_change_whose_build_was_stopped_goes_on_before_the_next() {
     for pointed in [&clone.pointed, &next] {
         clone.hands_over(pointed);
     }
-    let [first, second] = {
-        let mut both = [&clone.pointed, &next];
-        both.sort_by_key(|one| (&one.base, &one.head));
-        both
-    };
+    let [first, second] = [&clone.pointed, &next];
     let at = |left| (Place::Pointed { left }, Pace::Awaited);
     compiler.stops_pointed();
     assert!(clone.passes());
@@ -774,7 +766,7 @@ fn whoever_points_at_a_change_hears_of_the_end_of_its_build() {
 }
 
 /// Breaks: say of a change that waits that it is built now; count one that was handed over later among those before it, or leave
-/// out the one that is built.
+/// out the one that is built; or build them in the order of their names.
 #[test]
 fn a_change_that_waits_is_told_how_many_builds_go_before_it() {
     let clone = Clone::new();
@@ -788,8 +780,9 @@ fn a_change_that_waits_is_told_how_many_builds_go_before_it() {
         })
         .collect();
     changes.sort_by(|one, other| one.head.as_str().cmp(other.head.as_str()));
-    // By its name it would go first.
-    let [late, line @ ..] = &changes[..] else {
+    // By their names each would go before those that were handed over earlier.
+    changes.reverse();
+    let [line @ .., late] = &changes[..] else {
         panic!("no change");
     };
     line.iter().for_each(|one| clone.hands_over(one));

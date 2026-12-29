@@ -28,7 +28,6 @@ use co_callers::{
     LeftIn,
     MakeError,
     Results,
-    Tested,
 };
 use co_core::{
     Env,
@@ -86,10 +85,8 @@ use crate::{
 const FOLDER: &str = "build";
 /// The words by which the queue names a build.
 const WORDS: [&str; 5] = ["co", "version", "next", "--by-itself", "--builds"];
-/// Those by which it names a run of the tests that start a fence.
-const FENCE_TESTS: [&str; 5] = ["co", "version", "next", "--by-itself", "--fence-tests"];
-/// Those by which it names a run of the whole suite.
-const WHOLE_SUITE: [&str; 5] = ["co", "version", "next", "--by-itself", "--whole-suite"];
+/// Those by which it names a run of the tests that macOS alone runs.
+const TESTS: [&str; 5] = ["co", "version", "next", "--by-itself", "--fence-tests"];
 /// What a build holds until its end, in the folder of the versions, and what it says, beside it.
 const LOCK: &str = "build.lock";
 const LOG: &str = "build.log";
@@ -141,8 +138,8 @@ pub struct Wanted {
 pub enum Work {
     /// It builds the program.
     Build,
-    /// It runs these tests.
-    Tests(Tested),
+    /// It runs the tests that macOS alone runs.
+    Tests,
 }
 
 impl Work {
@@ -150,18 +147,15 @@ impl Work {
     fn words(self) -> &'static [&'static str] {
         match self {
             Work::Build => &WORDS,
-            Work::Tests(Tested::Fenced) => &FENCE_TESTS,
-            Work::Tests(Tested::All) => &WHOLE_SUITE,
+            Work::Tests => &TESTS,
         }
     }
 
-    /// Its run at the commit of `wanted`. The queue starts no two runs of one clone at once: a build and the whole suite take
-    /// the memory of the machine in turn, and the tests that start a fence, which a version waits for as it does for its
-    /// build, go beside either.
+    /// Its run at the commit of `wanted`. The queue starts no two runs of one clone at once, and the tests go beside a build.
     pub fn run(self, wanted: &Wanted) -> What {
         let clone = match self {
-            Work::Build | Work::Tests(Tested::All) => &wanted.history,
-            Work::Tests(Tested::Fenced) => &wanted.folder,
+            Work::Build => &wanted.history,
+            Work::Tests => &wanted.folder,
         };
         What::by_itself(
             (&wanted.commit.repo, clone, &wanted.commit.rev),
@@ -210,10 +204,9 @@ pub trait Builds {
         newer: &dyn Fn(&Commit) -> Result<Option<Wanted>, Refusal>,
     ) -> Result<Built, Unbuilt>;
 
-    /// What came of the tests of `wanted` that `tested` names. `newer` as with [`Builds::build`].
+    /// What came of the tests of `wanted` that macOS alone runs. `newer` as with [`Builds::build`].
     fn tests(
         &self,
-        tested: Tested,
         wanted: &mut Wanted,
         newer: &dyn Fn(&Commit) -> Result<Option<Wanted>, Refusal>,
     ) -> Result<Results, Unbuilt>;
@@ -355,12 +348,11 @@ impl Builds for InQueue<'_, '_, '_> {
 
     fn tests(
         &self,
-        tested: Tested,
         wanted: &mut Wanted,
         newer: &dyn Fn(&Commit) -> Result<Option<Wanted>, Refusal>,
     ) -> Result<Results, Unbuilt> {
-        self.at(Work::Tests(tested), wanted, newer, |here, commit| {
-            Ok(here.tests(commit, tested, &self.scripts)?)
+        self.at(Work::Tests, wanted, newer, |here, commit| {
+            Ok(here.tests(commit, &self.scripts)?)
         })
     }
 }
