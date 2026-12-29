@@ -603,11 +603,6 @@ impl Linter {
     ) -> Result<Linted, LintError> {
         let rules = LintRules::of(&self.build)?;
         let compare = Compare::listed(clone, ends, &System::default())?;
-        let asked = Asked {
-            clone,
-            base: ends.0.clone(),
-            head: ends.1.clone(),
-        };
         let made = Written::of(clone, (Some(ends.0), ends.1), compare.sides())?;
         let mut linted =
             self.read_fenced(&rules, clone, ends, (compare.sides(), &made))?;
