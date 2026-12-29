@@ -620,6 +620,44 @@ fn a_change_is_built_from_each_commit_that_it_is_asked_from() -> Outcome {
     Ok(())
 }
 
+/// Break: hand over no start whose index is there without the list of its tests, though the daemon would make that.
+#[test]
+fn a_start_with_an_index_and_no_list_of_its_tests_is_handed_over_once() -> Outcome {
+    let world = World::new()?;
+    world.freshened()?;
+    let base = world.base.clone();
+    let tasks = world.folder.path().join("tasks");
+    let members = Home::at(world.folder.path()).members_dir(&StoreId::of(&tasks)?);
+    let pack = members.join(format!("pointed/acme/station/{base}-{base}.pack"));
+    let shelf = Shelf::of(&world.state()?, &"acme/station".parse()?).pointed();
+    let behind = format!(r#"{{"commit":"{base}","items":[],"files":[]}}"#);
+    shelf.keep(&Index::read(behind.as_bytes())?, None)?;
+    let builds = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&builds);
+    StandIn {
+        home: world.folder.path(),
+        tasks: &tasks,
+    }
+    .serve(move |_: Request<PointAsk>| {
+        if fs::remove_file(&pack).is_ok() {
+            count.fetch_add(1, Ordering::Relaxed);
+            let index = format!(
+                r#"{{"commit":"{base}","items":[],"files":[],"tests":{{"commit":"{base}","left_out":[],"lacks":["`yard` is gone"],
+                    "scripts":{{}},"links":{{"packages":{{}},"pieces":[]}}}}}}"#
+            );
+            let index = Index::read(index.as_bytes()).expect("an index");
+            shelf.keep(&index, None).expect("kept");
+        }
+        Answer::of(&Pointing::Rests)
+    });
+    for _ in 0..2 {
+        let told = world.co(&["tests"])?;
+        assert!(told.stdout.contains("`yard` is gone"), "{told}");
+        assert_eq!(builds.load(Ordering::Relaxed), 1);
+    }
+    Ok(())
+}
+
 /// Breaks: have a change without code wait for its turn to be built, behind the builds of others; hand it over from one
 /// command; or keep the tests from it, which may read a text.
 #[test]

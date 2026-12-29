@@ -135,6 +135,7 @@ impl Draft {
             name: "https://github.com/acme/station/pull/7".parse()?,
             head: self.head.clone(),
             base: ReviewBase::Branch("main".to_owned()),
+            below: None,
             ours: true,
             branch: None,
             draft: true,

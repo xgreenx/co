@@ -164,6 +164,7 @@ impl OpenChanges {
             name: ReviewName::Change(place.repo.clone(), one.change),
             head: one.head.clone(),
             base: ReviewBase::Commit(one.base.clone()),
+            below: None,
             ours: true,
             branch: None,
             draft: false,

@@ -73,6 +73,7 @@ impl Case {
             name: URL.parse().expect("a pull request"),
             head: head.clone(),
             base: ReviewBase::Branch("main".to_owned()),
+            below: None,
             ours: true,
             branch: None,
             draft: false,

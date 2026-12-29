@@ -39,6 +39,7 @@ pub(crate) struct HeadRaw {
     author: Option<Author>,
     author_association: Association,
     base_ref_name: String,
+    head_ref_name: String,
     timeline_items: Nodes<BaseMove>,
     review_requests: Nodes<ReviewRequest>,
     requests: Nodes<RequestedAt>,
@@ -108,6 +109,7 @@ impl From<HeadRaw> for Head {
             author: raw.author.map_or_else(Login::ghost, |author| author.login),
             member: raw.author_association.inside(),
             base: raw.base_ref_name,
+            branch: raw.head_ref_name,
             deleted_base: raw
                 .timeline_items
                 .nodes

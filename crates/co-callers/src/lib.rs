@@ -88,6 +88,8 @@ pub use index::{
 pub use lints::{
     IN_LOOP,
     NOT_KNOWN,
+    SHOWN,
+    STORED,
 };
 pub use making::{
     MakeError,

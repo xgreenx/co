@@ -25,6 +25,7 @@ mod sandbox;
 mod scriptlints;
 mod sent;
 mod solidity;
+mod stored;
 mod suites;
 mod uses;
 mod versions;

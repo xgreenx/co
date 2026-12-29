@@ -546,6 +546,7 @@ impl Told {
                 base: ReviewBase::Branch(ci.base.clone()),
                 ours,
                 branch: ours.then(|| ci.branch.clone()),
+                below: (ours && ci.into_default).then(|| ci.branch.clone()),
                 draft: ci.draft,
                 pushed: activity
                     .and_then(|kept| kept.told.pushed)

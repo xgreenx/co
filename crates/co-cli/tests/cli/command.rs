@@ -1361,6 +1361,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "run hand ./vendor.sh",
                 "run list",
                 "run out 1 --because answered",
+                "run mend 1",
                 "run hold --front measurement --because quiet",
                 "run turn {}",
                 "run again https://github.com/ada/company/actions/runs/7",

@@ -230,6 +230,11 @@ impl Note {
         }
     }
 
+    /// Whether its index stays as it is at `now`, until another try.
+    fn is_put_off(&self, now: Timestamp) -> bool {
+        matches!(&self.reading, Reading::Index { again: Some(again), .. } if *again > now)
+    }
+
     /// Whether it was not read for something that may pass, and another try comes.
     fn is_tried_again(&self) -> bool {
         matches!(self.reading, Reading::None(NoIndex::NotNow { .. }))
@@ -518,6 +523,29 @@ impl Shelf {
         Ok(self
             .note(commit)?
             .is_none_or(|note| note.is_due(now) || note.is_untouched_since_another(base)))
+    }
+
+    /// Which of the commits of a change from `base` to `head` a build at `now` tells more of, the base first. One that a change
+    /// starts from is asked for alone, as both: it is built again where it has no list of its tests, as behind another commit,
+    /// but not before the next try of one that is put off.
+    pub fn due<'c>(
+        &self,
+        (base, head): (&'c Sha, &'c Sha),
+        now: Timestamp,
+    ) -> Result<Vec<&'c Sha>, ShelfError> {
+        if base == head {
+            let is_put_off = self.note(head)?.is_some_and(|note| note.is_put_off(now));
+            let is_due = self.is_due(head, None, now)?
+                || (!is_put_off && self.lacks_tests(head)?);
+            return Ok(is_due.then_some(head).into_iter().collect());
+        }
+        let mut due = Vec::new();
+        for commit in [base, head] {
+            if self.is_due(commit, None, now)? {
+                due.push(commit);
+            }
+        }
+        Ok(due)
     }
 
     /// What `commit` gave; none where nobody read it yet.
@@ -1141,7 +1169,7 @@ impl Shelf {
     }
 
     /// Whether the code of `commit` was compiled and its index is here without the list of its tests.
-    pub fn lacks_tests(&self, commit: &Sha) -> Result<bool, ShelfError> {
+    fn lacks_tests(&self, commit: &Sha) -> Result<bool, ShelfError> {
         let is_compiled = self
             .read(commit)?
             .is_some_and(|index| index.files.is_some());

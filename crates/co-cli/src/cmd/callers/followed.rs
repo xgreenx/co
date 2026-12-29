@@ -198,8 +198,8 @@ impl Company<'_> {
         waits: bool,
     ) -> Result<Option<Pointing>, Refusal> {
         let shelf = Shelf::of(&self.state_dir()?, &pointed.repo).pointed();
-        let is_due = |commit| shelf.is_due(commit, None, Timestamp::now());
-        if !is_due(&pointed.base)? && !is_due(&pointed.head)? {
+        let ends = (&pointed.base, &pointed.head);
+        if shelf.due(ends, Timestamp::now())?.is_empty() {
             return Ok(Some(Pointing::Rests));
         }
         let stands = |waits| {

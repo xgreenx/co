@@ -14,19 +14,27 @@ use co_core::{
     company::Place,
 };
 use co_fixtures::{
-    github::FakeGitHub,
+    github::{
+        FakeGitHub,
+        REPO,
+        TRUNK,
+        ci_at,
+    },
     settings::settings,
     tasks::{
         TaskFolder,
         commit_id,
+        linked,
         session,
     },
 };
 use co_github::{
     Carry,
+    Ci,
     GitHub as _,
     KeptCarry,
     Known,
+    Login,
 };
 use co_messages::{
     members::KeptStaff,
@@ -98,7 +106,11 @@ impl Shop {
 
     /// The daemon looks at GitHub, where nothing is.
     pub(crate) fn looks(&self) {
-        let github = Arc::new(FakeGitHub::new());
+        self.looks_at(FakeGitHub::new());
+    }
+
+    fn looks_at(&self, github: FakeGitHub) {
+        let github = Arc::new(github);
         let reading = Arc::clone(&github);
         let known = self.tasks.suite().root().join("known");
         let looks = RequestSources {
@@ -155,6 +167,7 @@ fn a_change_is_told_at_its_newest_head_until_it_is_merged() {
         name: ReviewName::Change(Shop::repo(), ChangeId::after(0)),
         head: second,
         base: ReviewBase::Commit(commit_id("a")),
+        below: None,
         ours: true,
         branch: None,
         draft: false,
@@ -167,6 +180,45 @@ fn a_change_is_told_at_its_newest_head_until_it_is_merged() {
     };
     shop.write(merged.into());
     assert_eq!(shop.told(), []);
+}
+
+/// Breaks: let a branch stand on a request that a stranger opened, on one from a fork, or on one that goes into the branch of
+/// another.
+#[test]
+fn a_branch_stands_only_on_one_of_ours_that_goes_into_the_default_branch() {
+    let shop = Shop::new();
+    let mut github = FakeGitHub::new();
+    let onto = |base: &str| ci_at("d", None, "wheels", base);
+    let cases = [
+        (onto(TRUNK), Some("wheels".to_owned())),
+        (onto("frames"), None),
+        (
+            Ci {
+                opener: Login::from("passer-by"),
+                ..onto(TRUNK)
+            },
+            None,
+        ),
+        (
+            Ci {
+                cross: true,
+                ..onto(TRUNK)
+            },
+            None,
+        ),
+    ];
+    for (number, (ci, _)) in (1..).zip(&cases) {
+        let request = format!("https://github.com/{REPO}/pull/{number}");
+        shop.write(linked(&request));
+        github.ci.insert(request, ci.clone());
+    }
+    shop.looks_at(github);
+    let told = shop
+        .requests
+        .under_review(&REPO.parse().expect("a repository"));
+    let below = told.expect("a look").into_iter().map(|one| one.below);
+    let expected = cases.map(|(_, below)| below);
+    assert_eq!(below.collect::<Vec<_>>(), expected);
 }
 
 /// What the builds left of a repository that is not named is removed. Break: name the repositories of this computer while

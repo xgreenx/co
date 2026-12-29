@@ -136,6 +136,8 @@ pub struct UnderReview {
     pub ours: bool,
     /// The branch of ours that it goes from; none for a stranger's, and for a change of this computer.
     pub branch: Option<String>,
+    /// Its own branch where another request may stand on it: one of ours that goes into the default branch.
+    pub below: Option<String>,
     /// Whether it is a draft.
     pub draft: bool,
     /// When we last pushed to it, as far as it is known.
@@ -1003,12 +1005,7 @@ impl<G: GitHub> CallersIndex<G> {
             repo: &pointed.repo,
             is_used: false,
         };
-        for commit in pointed.commits() {
-            // It is asked for its tests alone, and was built behind another commit, so its list was not kept.
-            let lacks_tests = pointed.is_start() && shelf.lacks_tests(commit)?;
-            if !lacks_tests && !shelf.is_due(commit, None, now)? {
-                continue;
-            }
+        for commit in shelf.due((&pointed.base, &pointed.head), now)? {
             if let Some(nothing) = Readers::nothing_at(&copied.git_dir, commit, &git) {
                 shelf.keep_none(commit, None, NoIndex::Never(nothing))?;
                 continue;
