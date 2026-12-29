@@ -29,6 +29,8 @@ use co_core::{
     At,
     Clock as _,
     Home,
+    Pid,
+    Proc,
     Sha,
     SystemClock,
     daemon::{
@@ -65,8 +67,17 @@ use jiff::{
     Timestamp,
 };
 use nix::{
-    sys::stat::Mode,
-    unistd::mkfifo,
+    sys::{
+        signal::{
+            Signal,
+            kill,
+        },
+        stat::Mode,
+    },
+    unistd::{
+        self,
+        mkfifo,
+    },
 };
 
 use crate::{
@@ -289,6 +300,23 @@ impl Pushes {
             pipe.display()
         ));
         pipe
+    }
+
+    /// Ends the last push that waits, with each process that descends from it.
+    fn cut_off(&self) {
+        let mut call = self.waiting.borrow_mut().pop().expect("the call");
+        let own = Pid(call.id().try_into().expect("a process"));
+        let descends = |one: &Proc| {
+            let mut above = one.pid.ancestors().into_iter().skip(1);
+            above.any(|above| above.pid == own)
+        };
+        let below: Vec<Proc> = Proc::every().into_iter().filter(descends).collect();
+        for one in below {
+            // One may have ended by itself since.
+            kill(unistd::Pid::from_raw(one.pid.0), Signal::SIGKILL).ok();
+        }
+        call.kill().expect("it is cut off");
+        call.wait().expect("it is gone");
     }
 
     /// Waits until a command that [`Pushes::halts`] stops is there.
@@ -623,10 +651,15 @@ fn a_push_waits_for_its_end_and_prints_all_that_was_found() {
         "co: the push waits for run 4, `cargo test --workspace`",
         "src/lamp.rs:3:7 error: unused `lamp`",
         "**Not pushed: ",
+        "\n\nAll that was found: ",
     ];
     let places =
         parts.map(|part| said.find(part).unwrap_or_else(|| panic!("{part}: {said}")));
     assert!(places.is_sorted(), "{places:?}: {said}");
+    assert!(!said.contains("What reaches the code"), "{said}");
+    let (_, log) = said.trim_end().rsplit_once(": ").expect("its last line");
+    let log = fs::read_to_string(log).expect("the output");
+    assert!(log.contains(parts[3]), "{log}");
     assert_eq!(pushes.tip(LIGHTS), "");
 
     pushes.checks("exit 0");
@@ -641,7 +674,34 @@ fn a_push_waits_for_its_end_and_prints_all_that_was_found() {
     }
 }
 
-/// A session ends a command that takes too long. Breaks: end the run with the call; take the end for read by it; or start the
+/// Break: tell the error of a later step alone, and its author mends what the earlier one found after the next push.
+#[test]
+fn an_error_in_a_later_step_hides_nothing_that_was_found() {
+    let pushes = Pushes::new();
+    let goes_on = pushes.halts("--workspace");
+    pushes.checks(&format!(
+        "case \"$*\" in *clippy*) printf 'error: unused `lamp`\\n  --> src/lamp.rs:3:7\\n'; exit 101;; *--workspace*) echo up > \
+         '{}'; read code < '{}'; exit $code;; esac",
+        pushes.case.path("asked").display(),
+        goes_on.display()
+    ));
+    pushes.waits(&["push", "origin", "lights"]);
+    pushes.halted();
+    let lost = pushes.runs().folder().join("4.json");
+    fs::remove_file(&lost).expect("the run of the later check");
+    let tells = pushes.tells(1);
+    fs::write(goes_on, "0\n").expect("the later check ends");
+    assert!(tells.starts_with("**Not pushed: "), "{tells}");
+    for part in [
+        "src/lamp.rs:3:7 error: unused `lamp`",
+        "how the checks of this step ended is not known: ",
+    ] {
+        assert!(tells.contains(part), "{part}: {tells}");
+    }
+    assert_eq!(pushes.tip(LIGHTS), "");
+}
+
+/// A session ends a command with each process that descends from it. Breaks: end the run with the call; take the end for read by it; or start the
 /// checks anew for a second call.
 #[test]
 fn a_push_whose_call_is_cut_off_goes_on_and_a_message_tells_its_end() {
@@ -651,15 +711,11 @@ fn a_push_whose_call_is_cut_off_goes_on_and_a_message_tells_its_end() {
     pushes.halted();
     let reading = || pushes.runs().reading(1).expect("who reads it");
     assert_eq!(reading(), Reading::Waits);
-    let mut call = pushes.waiting.borrow_mut().pop().expect("the call");
-    call.kill().expect("it is cut off");
-    call.wait().expect("it is gone");
+    pushes.cut_off();
     assert_eq!(reading(), Reading::Nobody);
     let said = pushes.waits(&["push", "origin", "lights"]);
     assert!(said.contains("run 1 checks "), "{said}");
-    let mut call = pushes.waiting.borrow_mut().pop().expect("the call");
-    call.kill().expect("it is cut off");
-    call.wait().expect("it is gone");
+    pushes.cut_off();
     fs::write(goes_on, "0\n").expect("it passes");
     let tells = pushes.tells(1);
     assert!(tells.starts_with("**Pushed: "), "{tells}");

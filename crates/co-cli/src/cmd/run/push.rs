@@ -540,12 +540,17 @@ impl Queue<'_, '_> {
             what: &what,
             to: target,
         };
-        let (cleared, mut finds) = match push.checks() {
-            Ok(Checked { cleared, finds }) => (cleared, finds),
-            Err(why) => (None, vec![format!("- {why}")]),
-        };
+        let Checked {
+            cleared,
+            mut finds,
+            is_built_here,
+        } = push.checks().unwrap_or_else(|why| Checked {
+            cleared: None,
+            finds: vec![format!("- {why}")],
+            is_built_here: false,
+        });
         // The clone still knows what its branch held before.
-        finds.extend(push.reached(cleared.is_some()));
+        finds.extend(push.reached(is_built_here && cleared.is_none()));
         let Some(cleared) = cleared else {
             let not_pushed = format!(
                 "**Not pushed: {push}.** Mend what its checks found, commit and `git push` again."
@@ -581,6 +586,8 @@ struct Checked {
     cleared: Option<Cleared>,
     /// What they found, in their order: each that failed with its places, and what the lints refuse and ask.
     finds: Vec<String>,
+    /// Whether a check was to build it on this machine, which tells the ways to what it changes.
+    is_built_here: bool,
 }
 
 /// What it pushes, and where.
@@ -617,6 +624,7 @@ impl PushRun<'_, '_, '_> {
         let mut cleared = Cleared::Nothing;
         let (mut untold, mut silent) = (None, None);
         let (mut finds, mut has_failed) = (Vec::new(), false);
+        let mut builds_here = false;
         for step in steps {
             let (mut whats, mut failed) = (Vec::new(), String::new());
             for command in step {
@@ -646,8 +654,14 @@ impl PushRun<'_, '_, '_> {
                 }
             }
             let is_built_here = whats.iter().any(|what| what.lane == Lane::Clippy);
+            builds_here |= is_built_here;
+            // An error holds the push as a failed check does, and hides nothing of what was found.
+            let jobs = self.jobs(whats).unwrap_or_else(|why| {
+                let _ = writeln!(failed, "- no check of this step started: {why}");
+                Vec::new()
+            });
             let mut runs = Vec::new();
-            for what in self.jobs(whats)? {
+            for what in jobs {
                 let words = what.said();
                 match self.queue.start(what) {
                     Ok(run) => runs.push(run),
@@ -656,7 +670,13 @@ impl PushRun<'_, '_, '_> {
                     }
                 }
             }
-            let (ended, is_silent) = self.ended(&runs)?;
+            let (ended, is_silent) = self.ended(&runs).unwrap_or_else(|why| {
+                let _ = writeln!(
+                    failed,
+                    "- how the checks of this step ended is not known: {why}"
+                );
+                (Vec::new(), false)
+            });
             for seen in ended {
                 if seen.state != State::Ended(End::Passed) {
                     failed.push_str(&self.failed(&seen));
@@ -688,11 +708,13 @@ impl PushRun<'_, '_, '_> {
             return Ok(Checked {
                 cleared: None,
                 finds,
+                is_built_here: builds_here,
             });
         }
         Ok(Checked {
             cleared: Some(unchecked.map_or(cleared, Cleared::Unchecked)),
             finds,
+            is_built_here: builds_here,
         })
     }
 
@@ -718,13 +740,13 @@ impl PushRun<'_, '_, '_> {
     }
 
     /// What reaches the code that it changes, with the question that goes with it; none where nothing does. Where a check
-    /// failed, the commit may have no build that tells it.
-    fn reached(&self, is_cleared: bool) -> Option<String> {
+    /// failed, the commit may have no build that tells it, which is said where one was `due`.
+    fn reached(&self, due: bool) -> Option<String> {
         let built = Built::of(self.queue.company, self.what);
         let reached = built.and_then(|built| match built {
             Some(built) => built.reached(self.to),
-            None if is_cleared => Ok(None),
-            None => Err(Refusal::new("this commit has no build here")),
+            None if due => Err(Refusal::new("this commit has no build here")),
+            None => Ok(None),
         });
         match reached {
             Ok(reached) => reached.map(|reached| format!(
@@ -880,7 +902,8 @@ impl PushRun<'_, '_, '_> {
         }
     }
 
-    /// Ends the run, whose owner reads `text` of its end and what was found.
+    /// Ends the run, whose owner reads `text` of its end and what was found. The text says where all of that stands: a pipe
+    /// may have cut it off.
     fn ends(
         &self,
         turn: Turn,
@@ -889,6 +912,13 @@ impl PushRun<'_, '_, '_> {
     ) -> Result<ExitCode, Refusal> {
         let finds = finds.iter().map(|find| find.trim_end());
         let finds = finds.collect::<Vec<_>>().join("\n\n");
+        let text = match finds.is_empty() {
+            true => text,
+            false => {
+                let log = self.queue.runs.log(self.id);
+                format!("{text}\n\nAll that was found: {}", log.display())
+            }
+        };
         io::Write::write_all(
             &mut io::stdout(),
             format!("{finds}\n\n{text}\n").as_bytes(),

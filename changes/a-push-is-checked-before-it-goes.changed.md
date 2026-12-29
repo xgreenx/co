@@ -3,7 +3,8 @@
   Clippy found, what the lints found, each test that failed, the ways to the changed code, and whether the commit was pushed.
   All checks run, also where the first one fails. It succeeds only once the commit is pushed, so `git push && gh pr create`
   works.
-- **A push that is cut off goes on,** and a message tells its end. Nobody who read the end in the call gets that message.
+- **A push that is cut off goes on,** also where a session ends its call with all that descends from it, and a message tells
+  its end. Nobody who read the end in the call gets that message.
 - **`co pr join` waits for the checks of its push too,** and then ends the join in the same call.
 - **A newer push takes the place of the one under way,** and names each branch that nothing sends any more.
 - **A forced push that was checked overwrites no commit that came to the branch meanwhile.**
