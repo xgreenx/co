@@ -232,6 +232,7 @@ fn where_the_daemon_answers_no_token_the_key_s_reader_mints() {
     let app = ByDaemon {
         daemon: Some(&refuses),
         own: &closed,
+        call: None,
     };
     let error = app
         .token("ada/company", Scope::Push)
