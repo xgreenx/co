@@ -1359,6 +1359,32 @@ fn on_another_machine_the_checks_of_a_push_go_before_every_run_by_hand() {
     assert_eq!(turns(&[], &[&long, &by_hand, &short])[1..], own);
 }
 
+/// Break: count the check of a push among the long runs, which let three short ones go before them. The fourth one here would
+/// then let a long run go first.
+#[test]
+fn no_short_run_waits_for_the_check_of_a_push_as_for_a_long_one() {
+    let machine = Machine::new();
+    let add = |is_short, push| {
+        let what = What {
+            push,
+            ..machine.suite("Ada", is_short)
+        };
+        let place = machine.runs.add(what, SystemClock.now().into());
+        place.expect("a place")
+    };
+    let check = add(false, Some(OfPush::Checks(1)));
+    let short = [(); 4].map(|()| add(true, None));
+    assert_eq!(
+        short.each_ref().map(|place| place.entry().passes),
+        [Some(0); 4]
+    );
+    let long = add(false, None);
+    let waiting = short.iter().chain([&check, &long]).map(Place::entry);
+    let turns = Parts::of(&[]).fair([], waiting);
+    let turns: Vec<u64> = turns.into_iter().map(|entry| entry.id).collect();
+    assert_eq!(turns, [1, 2, 3, 4, 5, 6]);
+}
+
 /// Break: put the check of a push first that waits by a program which orders it as any other run. It waits for the run by hand
 /// here, which would wait for it.
 #[test]

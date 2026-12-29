@@ -333,7 +333,7 @@ impl Entry {
 
     /// Whether short runs go before it on another machine.
     pub(crate) fn is_long(&self) -> bool {
-        self.passes.is_none() && self.what.is_awaited()
+        self.passes.is_none() && self.what.is_awaited() && !self.takes_next_place()
     }
 
     /// How long it took, where it is one of `what` that went its usual way to an end of its own.
