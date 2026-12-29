@@ -514,38 +514,17 @@ impl Noted {
     }
 }
 
-/// Runs what the system runs, on a machine that reaches the registry of crates or does not.
-struct Reaches(bool);
-
-impl CommandRunner for Reaches {
-    fn run(&self, command: &Told) -> Result<Done, RunError> {
-        match command.argv().first().is_some_and(|name| name == "curl") {
-            true => Ok(Done {
-                program: "curl".to_owned(),
-                code: Some(if self.0 { 0 } else { 6 }),
-                signal: None,
-                stdout: Vec::new(),
-                stderr: Vec::new(),
-            }),
-            false => System::default().run(command),
-        }
-    }
-}
-
-/// Breaks: take a package that nobody can have for a network that fails, which is tried again and again; or a network that
-/// fails for a package.
+/// Breaks: take a package that did not come for one that never does; or hide which part of the code it kept away.
 #[test]
-fn a_package_that_does_not_come_is_the_network_s_fault_where_that_fails() -> Outcome {
+fn a_package_that_does_not_come_may_come_at_another_try() -> Outcome {
     let manifest = "[package]\nname = \"theirs\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\ncfg-if = \"=99.0.0\"\n";
     let lock = "version = 4\n\n[[package]]\nname = \"cfg-if\"\nversion = \"99.0.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"baf1de4339761588bc0619e3cbc0120ee582ebb74b53b4efbf79117bd2da40fd\"\n\n[[package]]\nname = \"theirs\"\nversion = \"0.1.0\"\ndependencies = [\"cfg-if\"]\n";
     let project = Project::of(&[("Cargo.toml", manifest), ("Cargo.lock", lock)])?;
     let commit = project.clone.path().commit_all("the project");
     let whose = Whose::Others(Bounds::default());
-    for (reaches, says) in [(true, "is not to be had"), (false, "has no network now")] {
-        let (told, is_final) = project.lacks(&commit, whose, &Reaches(reaches))?;
-        assert!(told.contains(says), "{told}");
-        assert_eq!(is_final, reaches, "{told}");
-    }
+    let (told, is_final) = project.lacks(&commit, whose, &System::default())?;
+    assert!(told.contains("is not to be had"), "{told}");
+    assert!(!is_final, "{told}");
     Ok(())
 }
 

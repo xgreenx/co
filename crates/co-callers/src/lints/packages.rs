@@ -151,15 +151,18 @@ impl<'p> Packages<'p> {
 }
 
 /// A `Cargo.lock`.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, PartialEq, Eq, Deserialize)]
 pub(crate) struct Lock {
     #[serde(default)]
     package: Vec<Locked>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, PartialEq, Eq, Deserialize)]
 struct Locked {
     name: String,
+    version: String,
+    /// Where it comes from; none of one in the repository.
+    source: Option<String>,
     /// Each by its name, with its version behind a space where the lock has several.
     #[serde(default)]
     dependencies: Vec<String>,

@@ -129,6 +129,9 @@ const BEFORE: [&str; 3] = ["missing.json", "heads", "branches"];
 const STRANGERS: &str = "strangers";
 /// The folder of what the commits gave that somebody pointed at.
 const POINTED: &str = "pointed";
+/// How often a commit is tried whose build something ended that may pass, and how long it is left alone after the first try.
+pub const TRIES: u32 = 5;
+const FIRST_WAIT: Duration = Duration::from_secs(60 * 60);
 /// Why the lints compare a head with nothing.
 pub const NO_BASE: &str = "no commit before the branch has an index to compare it with";
 
@@ -234,8 +237,21 @@ pub struct Note {
     /// What else requests with that head went into as the same was found.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub also_into: BTreeSet<String>,
+    /// How many tries, one after the other, something ended that may pass.
+    #[serde(default)]
+    pub tries: u32,
     /// What the commit gave.
     pub reading: Reading,
+}
+
+impl Reading {
+    /// Whether another try is to come.
+    fn waits(&self) -> bool {
+        matches!(
+            self,
+            Reading::None(NoIndex::NotNow { .. }) | Reading::Index { again: Some(_), .. }
+        )
+    }
 }
 
 impl Note {
@@ -680,17 +696,33 @@ impl Shelf {
         self.holds(commit)
     }
 
-    /// Leaves the kept index of `commit` as it is, to be made again at `again`; false where none is kept.
+    /// How many tries at `commit`, one after the other, something ended that may pass.
+    fn tries(&self, commit: &Sha) -> Result<u32, ShelfError> {
+        Ok(self.note(commit)?.map_or(0, |note| note.tries))
+    }
+
+    /// When `commit` is tried again after one more try that failed at `now`: each wait is twice the one before; never after the
+    /// last of [`TRIES`].
+    pub fn next_try(
+        &self,
+        commit: &Sha,
+        now: Timestamp,
+    ) -> Result<Option<Timestamp>, ShelfError> {
+        let before = self.tries(commit)?;
+        Ok((before + 1 < TRIES).then(|| now + FIRST_WAIT * (1 << before)))
+    }
+
+    /// Leaves the kept index of `commit` as it is, to be made again at `again`, where that is given; false where none is kept.
     pub fn put_off(
         &self,
         commit: &Sha,
         base: Option<&Sha>,
-        again: Timestamp,
+        again: Option<Timestamp>,
     ) -> Result<bool, ShelfError> {
         let Some(index) = self.read(commit)? else {
             return Ok(false);
         };
-        self.keep_until(&index.waits_on(), base, Some(again))?;
+        self.keep_until(&index.waits_on(), base, again)?;
         Ok(true)
     }
 
@@ -722,6 +754,7 @@ impl Shelf {
             base: base.cloned(),
             into: Some(into),
             also_into,
+            tries: 0,
             reading: Reading::None(NoIndex::Never(Why::Untouched)),
         };
         self.write_note(head, note, Ok(Vec::new()))
@@ -733,10 +766,15 @@ impl Shelf {
         reading: Reading,
         index: serde_json::Result<Vec<u8>>,
     ) -> Result<(), ShelfError> {
+        let tries = match reading.waits() {
+            true => self.tries(commit)?.saturating_add(1),
+            false => 0,
+        };
         let note = Note {
             base: base.cloned(),
             into: None,
             also_into: BTreeSet::new(),
+            tries,
             reading,
         };
         self.write_note(commit, note, index)
