@@ -15,7 +15,7 @@ use co_github::{
     Counts,
     Gh,
     GitHub as _,
-    Part,
+    Reason,
 };
 use co_watch::{
     duty::{
@@ -169,9 +169,7 @@ fn the_hour_says_why_a_part_asked() {
     for why in ["words on it", "a check", "words on it"] {
         lab.asks("round", move |github| {
             let pull = "https://github.com/o/r/pull/7".parse().expect("a PR link");
-            Part::here()
-                .because(why)
-                .does(|| github.heads(&[pull]).is_ok())
+            Reason::of(why).does(|| github.heads(&[pull]).is_ok())
         });
     }
     lab.heads("round");

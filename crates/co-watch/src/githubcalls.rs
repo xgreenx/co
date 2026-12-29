@@ -35,6 +35,7 @@ use co_github::{
     Part,
     Payer,
     Quota,
+    Reason,
     Route,
     Times,
 };
@@ -120,8 +121,10 @@ pub struct Call {
     /// The limit they took from.
     pub quota: Quota,
     /// The part.
-    #[serde(flatten)]
     pub part: Part,
+    /// Why it asked, where it says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<Reason>,
     /// The route.
     pub route: Route,
     /// How many.
@@ -252,6 +255,7 @@ impl GitHubCalls {
                 payer,
                 quota,
                 part,
+                why,
                 route,
             },
             times,
@@ -260,6 +264,7 @@ impl GitHubCalls {
             payers.entry(payer).or_default().push(Call {
                 quota,
                 part,
+                why,
                 route,
                 times,
             });
@@ -453,14 +458,14 @@ struct Sums(BTreeMap<Part, BTreeMap<Route, Times>>);
 
 /// The calls of the parts that say why they ask, by part, route and reason.
 #[derive(Default)]
-struct Reasons<'c>(BTreeMap<Part, BTreeMap<&'c Route, BTreeMap<&'c str, u64>>>);
+struct Reasons<'c>(BTreeMap<&'c Part, BTreeMap<&'c Route, BTreeMap<&'c Reason, u64>>>);
 
 impl<'c> Reasons<'c> {
     fn of(calls: impl IntoIterator<Item = &'c Call>) -> Reasons<'c> {
         let mut reasons = Reasons::default();
         for call in calls {
-            if let Some(why) = call.part.why() {
-                let routes = reasons.0.entry(call.part.whole()).or_default();
+            if let Some(why) = &call.why {
+                let routes = reasons.0.entry(&call.part).or_default();
                 let whys = routes.entry(&call.route).or_default();
                 *whys.entry(why).or_default() += call.times.calls;
             }
@@ -489,7 +494,7 @@ impl Sums {
         for call in calls {
             let times = sums
                 .0
-                .entry(call.part.whole())
+                .entry(call.part.clone())
                 .or_default()
                 .entry(call.route.clone())
                 .or_default();

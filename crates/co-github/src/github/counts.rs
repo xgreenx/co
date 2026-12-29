@@ -68,6 +68,7 @@ impl Counts {
             payer,
             quota: Quota::of(args),
             part: Part::here(),
+            why: Reason::here(),
             route: Route::of(args),
         };
         let mut counts = self.calls.lock().whole();
@@ -105,8 +106,10 @@ pub struct Counted {
     /// Which of its limits.
     pub quota: Quota,
     /// The part that asked.
-    #[serde(flatten)]
     pub part: Part,
+    /// Why it asked, where it says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<Reason>,
     /// What it asked.
     pub route: Route,
 }
@@ -114,52 +117,27 @@ pub struct Counted {
 thread_local! {
     /// The part that this thread works for, where its name does not say it.
     static PART: RefCell<Option<Part>> = const { RefCell::new(None) };
+    /// Why that part asks what it asks now, where it says so.
+    static WHY: RefCell<Option<Reason>> = const { RefCell::new(None) };
 }
 
 /// A part of the program: `duty calls`, `route next`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-pub struct Part {
-    #[serde(rename = "part")]
-    name: String,
-    /// Why it asks what it asks now, where it says so.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    why: Option<String>,
-}
+#[serde(transparent)]
+pub struct Part(String);
 
 /// Does the work it is given, on another thread than the one that made it, and counts it for that one's part.
 type Counting = Box<dyn FnOnce(&mut dyn FnMut()) + Send>;
 
 impl Part {
-    fn named(name: String) -> Part {
-        Part { name, why: None }
-    }
-
     /// The part that answers the daemon's route `name`.
     pub fn route(name: &str) -> Part {
-        Part::named(format!("route {name}"))
+        Part(format!("route {name}"))
     }
 
     /// What the member `name` reads.
     pub fn member(name: &str) -> Part {
-        Part::named(format!("member {name}"))
-    }
-
-    /// The same part, whose calls are counted as made for `why`.
-    pub fn because(self, why: impl fmt::Display) -> Part {
-        Part {
-            why: Some(why.to_string()),
-            ..self
-        }
-    }
-
-    /// Why it asks, where it says so.
-    pub fn why(&self) -> Option<&str> {
-        self.why.as_deref()
-    }
-
-    /// The part, for whatever it asks.
-    pub fn whole(&self) -> Part {
-        Part::named(self.name.clone())
+        Part(format!("member {name}"))
     }
 
     /// The part that runs here: the one the thread works for, else by the thread's name.
@@ -172,7 +150,7 @@ impl Part {
     pub(crate) fn of_thread() -> Part {
         let thread = thread::current();
         let name = thread.name().unwrap_or("unnamed");
-        Part::named(name.strip_prefix("co ").unwrap_or(name).to_owned())
+        Part(name.strip_prefix("co ").unwrap_or(name).to_owned())
     }
 
     /// What `work` answers, its calls on this thread counted for this part.
@@ -182,8 +160,8 @@ impl Part {
 
     /// What counts, for the part that runs here, the work of a thread beside this one.
     pub fn counts_beside() -> Counting {
-        let part = Part::here();
-        Box::new(move |work| part.goes_on(work))
+        let asker = Asker::here();
+        Box::new(move |work| asker.goes_on(work))
     }
 
     /// The part that the rest of this thread's time counts for: the one that its name says, else the one it works for.
@@ -200,20 +178,77 @@ impl Part {
     }
 
     fn works<T>(self, turns: u64, work: impl FnOnce() -> T) -> T {
-        let whole = self.whole();
-        let before = PART.replace(Some(self));
+        let before = PART.replace(Some(self.clone()));
+        let why = WHY.take();
         // A part inside another is on the outer one's time.
-        let working = before.is_none().then(|| Working::begins(whole, turns));
+        let working = before.is_none().then(|| Working::begins(self, turns));
         let answer = work();
         drop(working);
+        WHY.set(why);
         PART.set(before);
         answer
     }
 }
 
+/// Why a part of the program asks GitHub: `a check`, `a push to its base`.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Reason(String);
+
+impl Reason {
+    /// The reason that reads as `why`.
+    pub fn of(why: impl fmt::Display) -> Reason {
+        Reason(why.to_string())
+    }
+
+    /// The reason of what this thread asks now, where its part says one.
+    pub fn here() -> Option<Reason> {
+        WHY.with_borrow(Option::clone)
+    }
+
+    /// What `work` answers, the calls of this thread's part in it counted as made for this reason.
+    pub fn does<T>(self, work: impl FnOnce() -> T) -> T {
+        let before = WHY.replace(Some(self));
+        let answer = work();
+        WHY.set(before);
+        answer
+    }
+}
+
+impl fmt::Display for Reason {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// Who asks on a thread, and why, for the threads beside it.
+pub(crate) struct Asker {
+    part: Part,
+    why: Option<Reason>,
+}
+
+impl Asker {
+    /// Who asks on this thread.
+    pub(crate) fn here() -> Asker {
+        Asker {
+            part: Part::here(),
+            why: Reason::here(),
+        }
+    }
+
+    /// [`Part::goes_on`] for its part, with its reason.
+    pub(crate) fn goes_on<T>(self, work: impl FnOnce() -> T) -> T {
+        let Asker { part, why } = self;
+        part.goes_on(|| match why {
+            Some(why) => why.does(work),
+            None => work(),
+        })
+    }
+}
+
 impl fmt::Display for Part {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.name)
+        f.write_str(&self.0)
     }
 }
 

@@ -5,7 +5,7 @@ use std::{
     fmt,
 };
 
-use co_github::Part;
+use co_github::Reason;
 
 /// What has a look ask GitHub about a request, a task or a repository.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -92,6 +92,6 @@ impl fmt::Display for Whys {
 impl Whys {
     /// What `ask` answers, each of its calls counted with these reasons.
     pub(crate) fn ask<T>(&self, ask: impl FnOnce() -> T) -> T {
-        Part::here().because(self).does(ask)
+        Reason::of(self).does(ask)
     }
 }

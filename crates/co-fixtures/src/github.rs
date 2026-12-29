@@ -79,11 +79,11 @@ use co_github::{
     OpenPull,
     Opened,
     PR_FILES,
-    Part,
     PinState,
     PostId,
     PrText,
     PullRequest,
+    Reason,
     RollupState,
     RunStand,
     SearchHit,
@@ -642,7 +642,9 @@ impl FakeGitHub {
         let called = called.entry(read).or_default();
         called.calls += 1;
         called.items += items;
-        called.whys.extend(Part::here().why().map(str::to_owned));
+        called
+            .whys
+            .extend(Reason::here().map(|why| why.to_string()));
     }
 
     /// How often `asked` was read.

@@ -99,7 +99,7 @@ use co_github::{
     MergeStatus,
     OpenPull,
     Outcome,
-    Part,
+    Reason,
     RollupState,
     Tips,
     carry::FRESH,
@@ -2490,7 +2490,8 @@ impl Carries for AskedFor {
     type Error = Infallible;
 
     fn heads(&mut self, _: &PullRequestRef, _: &Sha) -> Result<Vec<Sha>, Infallible> {
-        self.0 = Some(Part::here().why().unwrap_or("no reason").to_owned());
+        self.0 =
+            Some(Reason::here().map_or("no reason".to_owned(), |why| why.to_string()));
         Ok(Vec::new())
     }
 
