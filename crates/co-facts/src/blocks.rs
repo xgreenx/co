@@ -81,6 +81,9 @@ pub struct Blocks<'b> {
 }
 
 impl<'b> Block<'b> {
+    /// How many words a block that stands twice has at least: no index knows of a shorter one.
+    pub const WORDS: usize = 50;
+
     /// Whether it lies in `outer`, a block of the same file.
     fn is_in(&self, outer: &Block<'_>) -> bool {
         outer.first <= self.first && self.first + self.lines <= outer.first + outer.lines

@@ -192,6 +192,67 @@ fn a_commit_that_github_holds_for_nobody_is_a_stranger_s_but_for_the_clone_s_own
     assert_eq!(case.stranger(true), None, "a branch holds it");
 }
 
+/// Breaks: start what a stranger pushed over where the runs stay on this machine.
+#[test]
+fn a_commit_of_nobody_s_is_a_stranger_s_without_another_machine_too() {
+    let mut case = Case::new();
+    let pushed_over = case.commits("pushed over");
+    case.github.known.insert(pushed_over.clone());
+    case.fetched();
+    let nobodys = Some(Stranger::Nobodys(pushed_over));
+    assert_eq!(case.stranger(false), nobodys);
+}
+
+/// Breaks: refuse the checkout of a release whose branch is gone, by a tag that is a commit's name or has a text of its own.
+#[test]
+fn a_commit_that_a_tag_holds_is_no_stranger_s() {
+    for words in [&["tag", "v1"][..], &["tag", "-a", "v1", "-m", "The first."]] {
+        let mut case = Case::new();
+        let released = case.commits("released");
+        case.github.known.insert(released.clone());
+        case.fetched();
+        let nobodys = Some(Stranger::Nobodys(released));
+        assert_eq!(case.stranger(true), nobodys, "before {words:?}");
+        case.clone().run(words);
+        let to = case.shown().display().to_string();
+        case.clone()
+            .run(&["push", "-q", "--no-verify", &to, "refs/tags/v1"]);
+        assert_eq!(case.stranger(true), None, "after {words:?}");
+    }
+}
+
+/// Breaks: count what `git pull --rebase` made in the clone for a stranger's, or a commit whose own words speak of a fast-forward; or
+/// take one that a pull only fetched for one that was made there.
+#[test]
+fn what_a_pull_rebased_was_made_in_the_clone_and_what_it_fetched_was_not() {
+    let mut case = Case::new();
+    let clone = case.clone();
+    let from = case.shown().display().to_string();
+    let pull = ["pull", "-q", "--rebase", &from, "main"];
+    let fetched = case.commits("a colleague's");
+    case.shows("refs/heads/main");
+    clone.run(&["reset", "-q", "--hard", "HEAD~1"]);
+    case.fetched();
+    clone.run(&pull);
+    case.github.known.insert(fetched.clone());
+    let main = |to: &str| case.shown().run(&["update-ref", "refs/heads/main", to]);
+    main("refs/heads/main~1");
+    let nobodys = Some(Stranger::Nobodys(fetched.clone()));
+    assert_eq!(case.stranger(true), nobodys, "a pull fetched it");
+    main(fetched.as_str());
+
+    clone.run(&["reset", "-q", "--hard", "HEAD~1"]);
+    fs::write(clone.join("side.md"), "side").expect("a file");
+    let own = clone.commit_all("mend: fast-forward of a clone");
+    case.github.known.insert(own.parse().expect("a commit"));
+    assert_eq!(case.stranger(true), None, "its words speak of one");
+    clone.run(&pull);
+    let rebased = clone.head();
+    assert_ne!(rebased, own);
+    case.github.known.insert(rebased.parse().expect("a commit"));
+    assert_eq!(case.stranger(true), None, "a pull made it");
+}
+
 /// Breaks: refuse the commits of a merged request of ours whose branch is gone, in a clone that did not make them; let those of a
 /// stranger's go; or refuse one of ours for a stranger's request that lists it too.
 #[test]
@@ -216,4 +277,13 @@ fn a_request_that_github_names_for_a_commit_says_whose_it_is() {
             .insert(commit.clone(), carriers.clone());
         assert_eq!(case.stranger(true), is, "{carriers:?}");
     }
+    // An open request of a fork lists it too.
+    case.lists(&commit, true);
+    case.github
+        .carriers
+        .insert(commit.clone(), vec![of(7, false), of(9, true)]);
+    assert_eq!(case.stranger(true), None, "ours by a merged one");
+    case.github.carriers.insert(commit, vec![of(7, false)]);
+    let theirs = Some(Stranger::Request(Case::request(7)));
+    assert_eq!(case.stranger(true), theirs);
 }

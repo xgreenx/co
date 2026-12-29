@@ -43,6 +43,7 @@ pub use find::{
     Origin,
 };
 pub use lints::{
+    Bounds,
     Finds,
     Lint,
     LintMode,

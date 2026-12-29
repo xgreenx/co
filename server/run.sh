@@ -14,6 +14,14 @@
 # It exits with the command's code. 253 says that the kernel ended a process of the run for want of memory, 252 that the time was
 # over; a command's own 252, 253 and 255, which is ssh's own, become 254.
 set -euo pipefail
+# It starts itself anew under a memory limit of its own, so a run that takes too much ends no other. Two at their limit still fit
+# into what the user may take. At the limit the kernel ends one process, and systemd leaves the others alone.
+if [ "${1:-}" != limited ]; then
+  export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+  limited=(systemd-run --user --scope -q -p "MemoryMax=${LARGEST:-40%}" -p MemorySwapMax=0 -p OOMPolicy=continue)
+  why=$("${limited[@]}" true 2>&1 < /dev/null) || { echo "refused: a run gets no memory limit of its own: ${why//$'\n'/ }"; exit 2; }
+  exec "${limited[@]}" "$BASH" "$0" limited
+fi
 words=()
 read -r count
 while [ "${#words[@]}" -lt "$count" ]; do
@@ -84,7 +92,7 @@ git clean -ffdq || true
 # processes go with the run.
 exec 3<&0
 longest=${LONGEST:-1800}
-killed() { # how many processes of this connection the kernel ended for want of memory
+killed() { # how many processes of this run the kernel ended for want of memory
   local group
   group=$(sed -n 's/^0:://p' /proc/self/cgroup)
   sed -n 's/^oom_kill //p' "/sys/fs/cgroup$group/memory.events" 2> /dev/null || true

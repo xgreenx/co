@@ -12,6 +12,7 @@ use co_core::{
     UnreadFiles,
 };
 use co_lints::{
+    Bounds,
     Edited,
     Find,
     Finds,
@@ -98,20 +99,61 @@ fn the_settings_say_what_a_lint_does() {
     );
 }
 
+/// Breaks: keep a bound of the settings from the lints; take one at a lint that does not count by it, or one below which no
+/// copy is known; or let `lines` move what `words` bounds.
+#[test]
+fn the_settings_bound_the_lints_that_count() {
+    let usual = Bounds::default();
+    assert_eq!((usual.lines, usual.words), (200, 50));
+    let bounds = |text: &str| rules(text).map(|rules| rules.bounds());
+    assert_eq!(bounds("[lint.copied-block]\nmode = \"ask\"\n"), Ok(usual));
+    assert_eq!(
+        bounds("[lint.growing-function]\nlines = 80\n"),
+        Ok(Bounds { lines: 80, ..usual })
+    );
+    assert_eq!(
+        bounds("[lint.copied-block]\nwords = 50\n"),
+        Ok(Bounds { words: 50, ..usual })
+    );
+    assert_eq!(
+        bounds("[lint.copied-block]\nwords = 120\n"),
+        Ok(Bounds {
+            words: 120,
+            ..usual
+        })
+    );
+    for (text, why) in [
+        (
+            "[lint.copied-block]\nwords = 49\n",
+            "`words` of [lint.copied-block] is 49, and the least is 50",
+        ),
+        (
+            "[lint.copied-block]\nlines = 80\n",
+            "`lines` is a key of [lint.growing-function] alone, and it stands at [lint.copied-block]",
+        ),
+        (
+            "[lint.nested-deep]\nwords = 80\n",
+            "`words` is a key of [lint.copied-block] alone, and it stands at [lint.nested-deep]",
+        ),
+    ] {
+        assert_eq!(bounds(text), Err(format!("lints.toml: {why}")), "{text}");
+    }
+}
+
 /// Breaks: hand a lint a file of another language; or let one that can't read a file keep the finds of another back.
 #[test]
 fn a_lint_reads_its_own_files_and_keeps_no_other_back() {
-    fn first(_: &Edited<'_>) -> Result<Vec<Find>, String> {
+    fn first(_: &Edited<'_>, _: Bounds) -> Result<Vec<Find>, String> {
         Ok(vec![Find {
             line: 1,
             key: "first".to_owned(),
             says: "the first line".to_owned(),
         }])
     }
-    fn none(_: &Edited<'_>) -> Result<Vec<Find>, String> {
+    fn none(_: &Edited<'_>, _: Bounds) -> Result<Vec<Find>, String> {
         Err("line 1: no code".to_owned())
     }
-    let lint = |name, finds: fn(&Edited<'_>) -> _, reads| Lint {
+    let lint = |name, finds: fn(&Edited<'_>, Bounds) -> _, reads| Lint {
         name,
         question: "Why?",
         starts: LintMode::Told,
@@ -131,7 +173,7 @@ fn a_lint_reads_its_own_files_and_keeps_no_other_back() {
         after: Some("let a;"),
         below: &[],
     };
-    let (found, unread) = Lint::in_file(lints.iter(), &file);
+    let (found, unread) = Lint::in_file(lints.iter(), Bounds::default(), &file);
     let found: Vec<String> = found
         .iter()
         .map(|found| format!("{} {found}", found.lint))

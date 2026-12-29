@@ -17,6 +17,7 @@ use co_fixtures::store::{
     repository,
 };
 use co_lints::{
+    Bounds,
     Edited,
     LintRules,
     Program,
@@ -49,6 +50,7 @@ fn a_text_that_nests_deep_ends_no_caller() {
         .added(
             &files,
             ["growing-function".parse().expect("a lint's name")].into(),
+            Bounds::default(),
         )
         .expect("the change is read")
         .linted();

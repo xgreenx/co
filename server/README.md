@@ -7,7 +7,7 @@ A rented machine (Ubuntu 24.04) that runs builds and tests, each in a folder tha
 | `files.sh` | on the machine that asks: lays the files of a git tree and its submodules into a folder |
 | `send.sh` | on the machine that asks: brings files there, starts the command, prints what it says and ends with its code |
 | `run.sh` | on the server, as `/usr/local/bin/build-run`: takes the branch's folder, waits for the files, runs the command |
-| `test.sh` | what the three do, with stand-ins for ssh, rsync and, on Linux, bwrap |
+| `test.sh` | what the three do, with stand-ins for ssh, rsync and, on Linux, bwrap and systemd-run |
 
 ## A run
 
@@ -27,7 +27,7 @@ It prints `waits 1` each minute while another run has the folder, `started 1 <wo
 - **A new branch** begins with a copy of the folder that its repository used last, of those in which nothing runs and whose last run got as far as its command. Every folder is built at the path `/home/dev/checkout`, so what one has built counts in its copy.
 - **One run at a time** in a folder; a second one waits. Other branches go beside it.
 - **Old folders** stay until something of yours removes them. `<branch>.lock` has the time of the last run; take that lock first, then remove `<branch>`, `<branch>.made` and `<branch>.names`.
-- **Limits:** 30 minutes, and the memory that the user `dev` may take. `/tmp` is the run's own, in memory.
+- **Limits:** 30 minutes, and 40 % of the machine's memory for each run, so one that takes too much ends alone. `/tmp` is the run's own, in memory.
 - **The exit code** is the command's, with 254 for its 252, 253 and 255. `ended <word> memory <seconds>` or `ended <word> time <seconds>` says that this limit ended the run.
 - **What comes back** is the log and the exit code. What the command writes stays there.
 - **The log is strangers' text.** Take terminal escapes out before anybody reads it.
@@ -35,7 +35,7 @@ It prints `waits 1` each minute while another run has the folder, `started 1 <wo
 ## Setting it up
 
 - **A user `dev`** without sudo, whom one key opens. Give it a name and an email in git's settings: each run commits its files. `BUILD_SERVER`, the folder that `send.sh` reads, holds that key as `run-key`, the server's `address` and its `known_hosts`, where the server is named `build-server`.
-- **`run.sh`** as `/usr/local/bin/build-run`, with `bubblewrap`, `git` and `rsync`. Ubuntu keeps `bwrap` from working without root until `kernel.apparmor_restrict_unprivileged_userns` is 0.
+- **`run.sh`** as `/usr/local/bin/build-run`, with `bubblewrap`, `git`, `rsync` and systemd 253 or later. `dev` needs a systemd manager of its own, which `dbus-user-session` and `loginctl enable-linger dev` bring; without it each run is refused. Ubuntu keeps `bwrap` from working without root until `kernel.apparmor_restrict_unprivileged_userns` is 0.
 - **`/usr/local/bin/build-repositories <owner>/<name> <command>`**, a script of your own: it sets what a repository needs, such as its version of Node, brings its packages, and starts the command. `MADE` names a folder for its notes, which stays as long as the branch's.
 - **From outside** let in port 22 alone: tests start servers there.
 

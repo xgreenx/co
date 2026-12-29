@@ -9,6 +9,7 @@ use co_facts::{
     Opened,
     Opens,
     Paths,
+    Taker,
 };
 use rustc_ast::ast::LitKind;
 use rustc_hir::{
@@ -47,48 +48,6 @@ use crate::{
     },
 };
 
-/// The functions that take another one and run it later, by their crate.
-const TAKES: [(Opened, &str, &[&str]); 7] = [
-    (
-        Opened::Route,
-        "axum",
-        &[
-            "any",
-            "connect",
-            "delete",
-            "fallback",
-            "from_fn",
-            "from_fn_with_state",
-            "get",
-            "head",
-            "on",
-            "options",
-            "patch",
-            "post",
-            "put",
-            "trace",
-        ],
-    ),
-    (Opened::Route, "actix_web", &["default_service", "to"]),
-    (Opened::Route, "jsonrpsee", REGISTERS),
-    (Opened::Route, "jsonrpsee_core", REGISTERS),
-    (Opened::Route, "jsonrpsee_server", REGISTERS),
-    (
-        Opened::Task,
-        "tokio",
-        &["spawn", "spawn_blocking", "spawn_local", "spawn_on"],
-    ),
-    (Opened::Task, "std", &["spawn"]),
-];
-/// Those of a jsonrpsee module, whose first argument is the method's name.
-const REGISTERS: &[&str] = &[
-    "register_async_method",
-    "register_blocking_method",
-    "register_method",
-    "register_subscription",
-];
-/// The names of axum's functions that are no method of HTTP.
-const NO_METHOD: [&str; 5] = ["any", "fallback", "from_fn", "from_fn_with_state", "on"];
 /// The macros by which actix-web and its like hand a path to the function below.
 const METHODS: [&str; 10] = [
     "connect", "delete", "get", "head", "options", "patch", "post", "put", "route",
@@ -244,6 +203,7 @@ impl<'tcx> Opening<'tcx> for TyCtxt<'tcx> {
                 body.visit_body(self.hir_body_owned_by(owner));
             }
         }
+        let mut told = BTreeSet::new();
         let opens = found.into_iter().map(|(by, open)| Opens {
             by: by
                 .into_iter()
@@ -253,7 +213,8 @@ impl<'tcx> Opening<'tcx> for TyCtxt<'tcx> {
             name: open.name,
             path: open.path,
         });
-        opens.collect()
+        // Two calls that say the same of a function are one.
+        opens.filter(|open| told.insert(open.clone())).collect()
     }
 
     fn text_in(self, id: DefId) -> Option<String> {
@@ -355,7 +316,7 @@ impl<'tcx> Opening<'tcx> for TyCtxt<'tcx> {
     }
 }
 
-/// Reads what the code hands to a server, starts beside itself or gives to clap.
+/// Reads what the code hands to a function of another crate or gives to clap.
 struct Hands<'a, 'tcx> {
     tcx: TyCtxt<'tcx>,
     typeck: &'tcx TypeckResults<'tcx>,
@@ -425,6 +386,24 @@ impl<'tcx> Hands<'_, 'tcx> {
         }
     }
 
+    /// Whether the crate of `id` is one of the language itself.
+    fn is_of_language(&self, id: DefId) -> bool {
+        Taker::LANGUAGE.contains(&self.tcx.crate_name(id.krate).as_str())
+    }
+
+    /// Whether the function `id` may keep what it is handed for later: those of the language do not, but for a thread's.
+    fn runs_later(&self, id: DefId) -> bool {
+        let is_thread_s = || {
+            let path = self.tcx.def_path(id).data;
+            path.first()
+                .and_then(|module| module.data.get_opt_name())
+                .is_some_and(|module| module.as_str() == "thread")
+        };
+        !self.is_of_language(id)
+            || Taker::OF_THREADS.contains(&self.tcx.item_name(id).as_str())
+                && is_thread_s()
+    }
+
     /// The path that the nearest `route` around `expr` gives before it.
     fn path_around(&self, expr: &'tcx Expr<'tcx>) -> Option<String> {
         let mut inner = expr.hir_id;
@@ -460,16 +439,14 @@ impl<'tcx> Hands<'_, 'tcx> {
             };
             return self.found.push((vec![self.item.to_def_id()], open));
         }
-        let Some((to, _, _)) = TAKES
-            .iter()
-            .find(|(_, takes, names)| *takes == of && names.contains(&name))
-        else {
+        if id.is_local() || !self.runs_later(id) {
             return;
-        };
+        }
         let handed = given.iter().rev().filter_map(|given| self.handed(given));
         let (mut by, mut closure) = (Vec::new(), false);
         for one in handed {
             match one {
+                Handed::Function(id) if self.is_of_language(id) => {}
                 Handed::Function(id) => by.push(id),
                 Handed::Closure => closure = true,
             }
@@ -478,20 +455,14 @@ impl<'tcx> Hands<'_, 'tcx> {
         if by.is_empty() {
             return;
         }
-        let path = match (*to, of) {
-            (Opened::Route, "axum" | "actix_web") => self.path_around(expr),
-            (Opened::Route, _) => given.first().and_then(|first| self.text(first)),
-            _ => None,
-        };
-        let is_method = of == "axum" && !NO_METHOD.contains(&name);
-        let shown = path.as_ref().map(|path| match is_method {
-            true => format!("{} {path}", name.to_uppercase()),
-            false => path.clone(),
-        });
         let open = Open {
-            to: *to,
-            name: shown,
-            path,
+            to: Opened::Taker(Taker {
+                package: of.to_owned(),
+                name: name.to_owned(),
+                first: given.first().and_then(|first| self.value(first)),
+            }),
+            name: None,
+            path: self.path_around(expr),
         };
         self.found.push((by, open));
     }
