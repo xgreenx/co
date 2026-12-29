@@ -885,6 +885,37 @@ fn the_requests_of_a_commit_are_those_of_its_repository() {
     );
 }
 
+/// The answer is one that GitHub gave of two merged pull requests, under other names: of each, a commit of its branch and the
+/// one that its squash made. Breaks: ask for or read a field by another name than GitHub's; or take a fork's for ours once
+/// it is merged.
+#[test]
+fn the_requests_of_a_merged_commit_read_as_github_gives_them() {
+    let given = include_str!("fixtures/carriers.json");
+    let of_a_branch = [
+        "edf169b38b2adc54451bce494a3a3a5514040afa",
+        "b04b2988591c79793d964ebdac2b50e88eccc648",
+    ];
+    let of_a_fork = [
+        "8b297a45ba455941a7110e52aa7e8e9c636b6506",
+        "a0f67858ee643b8bac0ca823f0bfe9fef8dcfc3e",
+    ];
+    let carried = |commits: [&str; 2], number: u64, ours: bool| {
+        let pr = reference(&format!("https://github.com/acme/tools/pull/{number}"));
+        commits.map(|commit| {
+            let pr = pr.clone();
+            (sha(commit), vec![Carrier { pr, ours }])
+        })
+    };
+    let expected: BTreeMap<Sha, Vec<Carrier>> = carried(of_a_branch, 4051, true)
+        .into_iter()
+        .chain(carried(of_a_fork, 4057, false))
+        .collect();
+    let asked = expected.keys().cloned().collect();
+    let script = ScriptedGh::new(&[Answer::ok(given)]);
+    let told = script.gh().carriers(&repo("acme/tools"), &asked);
+    assert_eq!(told.expect("an answer"), expected);
+}
+
 /// Breaks: ask about more commits in one query than it takes, drop what an earlier query told, or pass over a commit that a
 /// later one leaves out.
 #[test]
