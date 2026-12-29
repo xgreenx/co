@@ -505,7 +505,7 @@ impl Desk {
     }
 
     /// The commit that has `size` give `n`.
-    fn merged(origin: &Path, n: u32) -> Sha {
+    pub(crate) fn merged(origin: &Path, n: u32) -> Sha {
         let text = format!("fn size() {{\n    {n};\n}}\n");
         fs::write(origin.join("src/lib.rs"), text).expect("written");
         let origin = origin.to_owned();
@@ -2644,7 +2644,17 @@ impl NewVersion {
         // The new head took the ref of request 7.
         let origin = two.desk.state.path().join("origin/p/q.git");
         origin.run(&["update-ref", "refs/pull/7/head", two.ours.head.as_str()]);
-        let folder = two.desk.state.path().join("indexes/p/q");
+        NewVersion::made_before(&two.desk, "p/q");
+        NewVersion {
+            open: vec![two.draft.clone(), two.ours.clone(), fresh.clone()],
+            fresh: fresh.head,
+            queue,
+        }
+    }
+
+    /// Has the indexes of `repo` be those that the version before made.
+    fn made_before(desk: &Desk, repo: &str) {
+        let folder = desk.state.path().join(format!("indexes/{repo}"));
         for file in fs::read_dir(&folder).expect("the folder") {
             let name = file.expect("a file").file_name();
             let name = name.to_str().expect("a name");
@@ -2653,11 +2663,6 @@ impl NewVersion {
                 folder.join(name.replace(MAKER, "before")),
             )
             .expect("renamed");
-        }
-        NewVersion {
-            open: vec![two.draft.clone(), two.ours.clone(), fresh.clone()],
-            fresh: fresh.head,
-            queue,
         }
     }
 
@@ -2704,6 +2709,20 @@ fn a_main_branch_never_read_goes_before_what_is_only_built_again() {
         }
         assert_eq!(version.pass(), ["main", "fresh", "new", "again"]);
     }
+}
+
+/// Break: take the main branch for read since the version before read it, and every push and request there is compared with
+/// nothing until the last head of any other repository is built again.
+#[test]
+fn a_main_branch_that_only_the_version_before_read_goes_first_too() {
+    let version = NewVersion::new();
+    let two = &version.queue.two;
+    let shelf = Shelf::of(two.desk.state.path(), two.draft.name.repo());
+    let index = Index::read(Desk::index(&two.mains[0], "").as_bytes());
+    shelf.keep(&index.expect("an index"), None).expect("kept");
+    shelf.keep_main(&two.mains[0]).expect("kept");
+    NewVersion::made_before(&two.desk, "a/b");
+    assert_eq!(version.pass(), ["main", "fresh", "new", "again"]);
 }
 
 /// Break: build a main branch first at each start that ends the daemon each time, and nothing is built again.
