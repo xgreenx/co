@@ -151,7 +151,9 @@ pub use pinned::{
 };
 pub use push::{
     Cleared,
+    JoinedInto,
     OfPush,
+    OnlyWhile,
     Silence,
     Target,
 };

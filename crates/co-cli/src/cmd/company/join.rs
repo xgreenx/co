@@ -46,12 +46,15 @@ use co_review::{
         JoinedRows,
     },
 };
-use co_run::Lanes;
+use co_run::{
+    JoinedInto,
+    Lanes,
+    OnlyWhile,
+};
 use co_store::order::Subtask;
 use co_watch::crowded::{
     FitsAsk,
     FitsRoute,
-    ThroughRoute,
 };
 
 use super::Post;
@@ -73,6 +76,10 @@ use crate::{
     },
     git_in::CHECKED,
 };
+
+mod taking;
+
+pub(crate) use taking::Taking;
 
 /// The most a call of git or gh may take.
 const CALL: Duration = Duration::from_secs(120);
@@ -209,15 +216,9 @@ impl Command for JoinArgs {
         let goes_on = |brought: &[String]| {
             own.is_some() || !row.is_empty() || along.is_empty() && !brought.is_empty()
         };
-        // It saves time alone: where the daemon does not tell, the join goes on.
-        let starts_anew = || {
-            let told = place
-                .daemon()
-                .and_then(|daemon| Ok(ask::<ThroughRoute>(daemon, &url, ANSWER)?));
-            told.unwrap_or_else(|why| {
-                tracing::debug!(%why, "co pr join: how far the request is was not told");
-                None
-            })
+        let taking = Taking {
+            company: place,
+            request: &url,
         };
         let brings = || {
             let changed = here.changed(&into.base)?;
@@ -244,7 +245,15 @@ impl Command for JoinArgs {
             .then(|| JoinArgs::again(&url, rows, because.as_deref()))
             .transpose()?;
         let mut unchecked = None;
-        let joined = here.join(&into, is_checked, goes_on, || {
+        let joins = JoinedInto {
+            request: url.clone(),
+            only: match (into.draft, anew) {
+                (true, _) => OnlyWhile::Draft,
+                (false, true) => OnlyWhile::Open,
+                (false, false) => OnlyWhile::Unhurried,
+            },
+        };
+        let joined = here.join((&into, &joins), is_checked, goes_on, || {
             // Made from the branch as it stands there, this one would lack those commits and take their place.
             let under_way = Queue::of(place)?.runs.pushing_to(&url.repo, &into.branch)?;
             if let Some(push) = under_way.first() {
@@ -269,21 +278,16 @@ impl Command for JoinArgs {
                 }
                 Err(why) => unchecked = Some(why),
             }
-            match (!anew).then(starts_anew).flatten() {
-                None => {
-                    if let Some(again) = &again {
-                        ctx.out.print(format_args!(
-                            "The push waits for its checks. If this call is cut off, run this here once a message says that it is \
-                             pushed:\n{again}\n"
-                        ))?;
-                    }
-                    Ok(())
-                }
-                Some(through) => Err(Refusal::new(format!(
-                    "nothing is joined: {url} merges within minutes, and a join starts {through} anew. Ask for a place of \
-                     your own with `gh pr create`: one comes free once it merged. To join all the same, add --anew"
-                ))),
+            if let Some(why) = (!anew).then(|| taking.merges_soon()).flatten() {
+                return Err(Refusal::new(format!("nothing is joined: {why}")));
             }
+            if let Some(again) = &again {
+                ctx.out.print(format_args!(
+                    "The push waits for its checks. If this call is cut off, run this here once a message says that it is \
+                     pushed:\n{again}\n"
+                ))?;
+            }
+            Ok(())
         })?;
         if let Reached::Waits(said) = &joined.reached {
             ctx.out.print(format_args!(
@@ -537,7 +541,7 @@ impl Tools<'_> {
     /// brought or is refused. Nothing is pushed where `checks` refuses it.
     fn join(
         &self,
-        into: &OpenPull,
+        (into, joins): (&OpenPull, &JoinedInto),
         is_checked: bool,
         goes_on: impl FnOnce(&[String]) -> bool,
         checks: impl FnOnce() -> Result<(), Refusal>,
@@ -607,7 +611,7 @@ impl Tools<'_> {
         let head = head?;
         // The run that checks a commit takes none that no branch holds.
         self.git(&["update-ref", &Self::branch_for(into), &head])?;
-        let reached = self.pushes(into, &head, is_checked);
+        let reached = self.pushes((into, joins), &head, is_checked);
         if !matches!(reached, Ok(Reached::Waits(_))) {
             self.drops_branch(into, &head);
         }
@@ -645,15 +649,15 @@ impl Tools<'_> {
     /// this folder, which outlives the call.
     fn pushes(
         &self,
-        into: &OpenPull,
+        (into, joins): (&OpenPull, &JoinedInto),
         head: &str,
         is_checked: bool,
-    ) -> Result<Reached, RunError> {
+    ) -> Result<Reached, Refusal> {
         let most = if is_checked { CHECKED } else { CALL };
         let to = format!("{head}:refs/heads/{}", into.branch);
         let push = Run::git(["push", "--quiet", "origin", &to], most);
-        let command = push.env(self.env.clone()).cwd(self.folder);
-        Reached::of(System::default().run(&command), is_checked)
+        let command = push.env(Taking::tells(self.env, joins)?).cwd(self.folder);
+        Ok(Reached::of(System::default().run(&command), is_checked)?)
     }
 }
 

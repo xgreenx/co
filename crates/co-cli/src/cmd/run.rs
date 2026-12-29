@@ -1332,6 +1332,7 @@ impl AddArgs {
             carried_by: None,
             picked,
             push: self.push.map(|push| OfPush::Checks(push.run)),
+            joins: None,
             adder: Adder { role, sends },
         };
         // Its answer takes the longest, so all else goes on beside it. What fails here is told where the answer is read.

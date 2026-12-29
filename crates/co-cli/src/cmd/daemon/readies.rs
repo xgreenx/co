@@ -16,6 +16,7 @@ use co_core::{
     Build,
     Env,
     Globs,
+    Home,
     PullRequestRef,
     Refusal,
     Sha,
@@ -35,6 +36,7 @@ use co_review::{
     answers::Callers,
     company::Company,
 };
+use co_run::Runs;
 use co_store::{
     settings::Settings,
     store::ReadStore,
@@ -75,6 +77,8 @@ pub struct Readies {
     pub settings: Settings,
     /// Their folder, which says what each lint does.
     pub build: Build,
+    /// Whose queue tells which pushes are still checked.
+    pub home: Home,
     /// The company's checkout.
     pub main: PathBuf,
     /// Whether it serves the company: a copy or a rehearsal marks nothing on GitHub.
@@ -98,6 +102,7 @@ impl Readies {
             store: Arc::clone(daemon.store.reading()),
             settings: daemon.settings.clone(),
             build: daemon.build.clone(),
+            home: daemon.home.clone(),
             main: daemon.main.clone(),
             acts: daemon.serves == Serves::Company,
         }
@@ -161,6 +166,11 @@ impl Marks for Readies {
                 head.short_sha(),
                 read.head_sha.short_sha()
             )));
+        }
+        // Its push goes out within minutes, and the next look finds another last commit.
+        let runs = Runs::home(&self.home)?;
+        if !runs.pushing_to(&pr.repo, &read.head_branch)?.is_empty() {
+            return Ok(Stands::Unbuilt);
         }
         let rules = LintRules::of(&self.build).map_err(Refusal::of)?;
         // Lints that did not look found nothing out: the draft waits for the next look.

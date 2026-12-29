@@ -151,6 +151,7 @@ use co_review::{
 use co_run::{
     Lane,
     OfPush,
+    Place,
     Runs,
     Target,
     What,
@@ -1977,6 +1978,14 @@ struct Changed<'a> {
 }
 
 impl<'a> Listed<'a> {
+    /// It as a draft.
+    pub(crate) fn drafted(self) -> Listed<'a> {
+        Listed {
+            is_draft: true,
+            ..self
+        }
+    }
+
     /// The request `number` from `branch`, which changes `path`.
     pub(crate) fn of(number: u64, branch: &'a str, path: &'a str) -> Listed<'a> {
         Listed {
@@ -2011,6 +2020,11 @@ impl<'a> Listed<'a> {
         }
     }
 
+    /// Has the stand-in `gh` that reads `open` list the open requests `listed` from now on.
+    pub(crate) fn told_in(open: &Path, listed: &[Listed<'_>]) {
+        fs::write(open, Joining::answer(listed)).expect("the open requests");
+    }
+
     /// Puts a `gh` into `tools` that notes its calls in `calls`, lists the open requests `listed`, tells [`URL`] with the
     /// commit and the state given, and keeps the text of each it edits.
     pub(crate) fn told_by_gh(
@@ -2020,7 +2034,7 @@ impl<'a> Listed<'a> {
         (head, state): (&str, &str),
     ) {
         let open = tools.join("open.json");
-        fs::write(&open, Joining::answer(listed)).expect("the open requests");
+        Listed::told_in(&open, listed);
         let viewed = Viewed {
             url: URL,
             head_ref_oid: head,
@@ -2203,6 +2217,21 @@ impl Joining {
         );
         let git = tools.join("git");
         git.script(&script).expect("the stand-in git");
+    }
+
+    /// A run of `runs` that has a commit checked for a push of ada to `branch`.
+    fn pushes_to(&self, runs: &Runs, branch: &str) -> Place {
+        let target = Target {
+            remote: "origin".to_owned(),
+            refs: BTreeSet::from([format!("refs/heads/{branch}")]),
+        };
+        let what = What {
+            repo: Some(pull(URL).repo),
+            lane: Lane::Away,
+            push: Some(OfPush::Sends(target)),
+            ..What::of("ada", self.checkout.path(), ["git", "push"])
+        };
+        runs.add(what, Timestamp::now().into()).expect("a push")
     }
 
     fn joins(&self) -> Ran {
@@ -3080,6 +3109,30 @@ fn a_join_whose_request_left_the_list_during_the_checks_writes_nothing() {
     assert!(!calls.iter().any(writes), "{calls:?}");
 }
 
+/// Breaks: open a request to its reviewers while the commits of a push to its branch are checked, or let one to another branch
+/// hold it.
+#[test]
+fn a_request_stays_a_draft_while_a_push_to_its_branch_is_checked() {
+    let joining = Joining::of("b.txt", "c.txt", &[], "OPEN");
+    let runs = Runs::home(&Home::at(joining.case.home.path())).expect("the queue");
+    let _other = joining.pushes_to(&runs, "another");
+    let theirs = joining.pushes_to(&runs, Joining::THEIRS);
+    let ready = || {
+        let call = ["gh-app", "gh", "pr", "ready", URL];
+        joining
+            .case
+            .co("developer", &call, &joining.checkout.path())
+    };
+    let said = ready().err;
+    let id = theirs.id();
+    let says =
+        format!("{URL} stays a draft: run {id} of ada still checks a push to its branch");
+    assert!(said.contains(&says), "{said}");
+    drop(theirs);
+    let said = ready().err;
+    assert!(!said.contains("still checks a push"), "{said}");
+}
+
 /// Breaks: put a join in the place of a push to that branch which is still being checked; or let one to another branch hold
 /// it.
 #[test]
@@ -3088,21 +3141,8 @@ fn a_join_waits_for_the_push_to_that_branch_that_is_being_checked() {
     let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
     joining.plans();
     let runs = Runs::home(&Home::at(joining.case.home.path())).expect("the queue");
-    let pushes = |branch: &str| {
-        let target = Target {
-            remote: "origin".to_owned(),
-            refs: BTreeSet::from([format!("refs/heads/{branch}")]),
-        };
-        let what = What {
-            repo: Some(pull(URL).repo),
-            lane: Lane::Away,
-            push: Some(OfPush::Sends(target)),
-            ..What::of("ada", joining.checkout.path(), ["git", "push"])
-        };
-        runs.add(what, Timestamp::now().into()).expect("a push")
-    };
-    let _other = pushes("another");
-    let theirs = pushes(Joining::THEIRS);
+    let _other = joining.pushes_to(&runs, "another");
+    let theirs = joining.pushes_to(&runs, Joining::THEIRS);
     let before = joining.theirs();
     let ran = joining.joins_with(&["--row", "Bread"]);
     assert_eq!(ran.code, Some(1), "{}", ran.out);

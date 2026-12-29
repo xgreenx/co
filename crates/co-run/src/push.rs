@@ -11,6 +11,7 @@ use std::{
 
 use co_core::{
     At,
+    PullRequestRef,
     Repo,
     Sha,
 };
@@ -43,6 +44,27 @@ pub enum OfPush {
     Sends(Target),
     /// It is one of the checks that this run waits for.
     Checks(u64),
+}
+
+/// The open request whose branch a push joins commits into.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JoinedInto {
+    /// The request.
+    pub request: PullRequestRef,
+    /// How it has to stand as the push goes out.
+    pub only: OnlyWhile,
+}
+
+/// How a request has to stand for a join to go into it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum OnlyWhile {
+    /// A draft: its author marked nothing ready yet.
+    Draft,
+    /// Open, and not about to merge.
+    Unhurried,
+    /// Open, though it merges within minutes.
+    Open,
 }
 
 /// Where a push goes.

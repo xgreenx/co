@@ -228,7 +228,9 @@ impl<G: GitHub> Crowd<G> {
                 return Some(one.is_held(&why));
             }
             Ok(Stands::Free) => self.marks.ready(own),
-            Ok(Stands::Unbuilt) => Err(Refusal::new("its last commit is not built")),
+            Ok(Stands::Unbuilt) => Err(Refusal::new(
+                "its last commit is not built, or a push to its branch is still checked",
+            )),
             Err(error) => Err(error),
         };
         Some(match marked {
