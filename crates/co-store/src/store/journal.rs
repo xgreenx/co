@@ -2,7 +2,7 @@
 //! the commit of people's own edits and a write taken back. A reader that keeps what it read reads again once the file
 //! changed, and one that waits for any change hears each write as the file grows. It lives in the store's own git
 //! folder, out of every commit, or in the root of a store with no git; past [`JOURNAL_LIMIT`] bytes the next write
-//! starts it anew.
+//! starts it anew. A journal that takes no line is taken away, and there is none until the next write.
 
 use std::{
     collections::BTreeSet,
@@ -31,7 +31,7 @@ pub const JOURNAL: &str = "co-written";
 pub const JOURNAL_LIMIT: u64 = 1024 * 1024;
 
 impl ReadStore {
-    /// How the journal stands, which every write changes; none before the first.
+    /// How the journal stands, which every write changes; none before the first, and none after a write that it did not take.
     pub fn written(&self) -> Result<Option<FileStamp>, StoreError> {
         let Some(path) = self.journal()? else {
             return Ok(None);
