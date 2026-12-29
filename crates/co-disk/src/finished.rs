@@ -293,6 +293,17 @@ struct Checkout {
     head: Sha,
 }
 
+/// Which folder was judged.
+struct Of<'c> {
+    /// The folder that its owner has it in, by whose name they are known.
+    owner: String,
+    /// Its path from the home on.
+    name: String,
+    path: &'c Path,
+    /// What it is where git tells.
+    checkout: Option<&'c Checkout>,
+}
+
 /// What GitHub says of one repository's commits.
 struct Told {
     heads: Heads,
@@ -376,13 +387,13 @@ impl Finished<'_> {
                 Ok(Folder::Stays(why)) => Ok(Judged::Stays(why)),
                 Ok(Folder::GivenUp(checkout)) => {
                     let judged = self.given_up(&path, checkout.as_ref(), (&empty, &lent));
-                    self.settle(
-                        &mut round,
-                        (owner, name, &path),
-                        checkout.as_ref(),
-                        judged,
-                        log,
-                    );
+                    let of = Of {
+                        owner,
+                        name,
+                        path: &path,
+                        checkout: checkout.as_ref(),
+                    };
+                    self.settle(&mut round, of, judged, log);
                     continue;
                 }
                 Ok(Folder::Plain) => match self.plain(&path, asked.get(&name)) {
@@ -399,7 +410,13 @@ impl Finished<'_> {
                     }
                 },
             };
-            self.settle(&mut round, (owner, name, &path), None, judged, log);
+            let of = Of {
+                owner,
+                name,
+                path: &path,
+                checkout: None,
+            };
+            self.settle(&mut round, of, judged, log);
         }
         let told = self.told(checkouts.iter().map(|(_, checkout)| checkout));
         let states = self.states(checkouts.iter().map(|(_, one)| one), &told);
@@ -410,19 +427,27 @@ impl Finished<'_> {
                     self.judged(&checkout, told, states, (&empty, &lent))
                 }
             };
-            let of = (owner, checkout.name.clone(), checkout.top.as_path());
-            self.settle(&mut round, of, Some(&checkout), judged, log);
+            let of = Of {
+                owner,
+                name: checkout.name.clone(),
+                path: &checkout.top,
+                checkout: Some(&checkout),
+            };
+            self.settle(&mut round, of, judged, log);
         }
         Ok(round)
     }
 
-    /// Writes down in `round` what was `judged` of the folder of `owner` with this name and path, and deletes it where it
-    /// goes and there is a `log`.
+    /// Writes down in `round` what was `judged` of a folder, and deletes it where it goes and there is a `log`.
     fn settle(
         &self,
         round: &mut Round,
-        (owner, name, path): (String, String, &Path),
-        checkout: Option<&Checkout>,
+        Of {
+            owner,
+            name,
+            path,
+            checkout,
+        }: Of<'_>,
         judged: Result<Judged, Unread>,
         log: Option<&RunLog>,
     ) {
@@ -703,20 +728,18 @@ impl Finished<'_> {
         Ok(self.unless_used(&checkout.top, why)?)
     }
 
-    /// Whether the commit of `checkout` stands on the main branch: as GitHub has it, where the clone holds that, or as the
+    /// Whether the commit of `checkout` stands on the default branch: as GitHub has it, where the clone holds that, or as the
     /// clone last heard of it.
     fn is_on_main(
         checkout: &Checkout,
         told: &Told,
         lent: &LentRepo<'_>,
     ) -> Result<bool, Unread> {
-        let refs = RefFiles(&checkout.common);
-        let heard = ["main", "master"]
-            .map(|main| refs.commit(&format!("refs/remotes/origin/{main}")));
-        let mains = heard
-            .into_iter()
-            .flatten()
-            .chain(told.heads.main().cloned());
+        let heard = checkout
+            .git
+            .origin_main()
+            .and_then(|main| RefFiles(&checkout.common).commit(&main.in_clone()));
+        let mains = heard.into_iter().chain(told.heads.main().cloned());
         let mains: String = mains.map(|main| format!("^{main}\n")).collect();
         let asked = format!("{}\n{mains}", checkout.head);
         let words = ["rev-list", "--ignore-missing", "--max-count=1", "--stdin"];
