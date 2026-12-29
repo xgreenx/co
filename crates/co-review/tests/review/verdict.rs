@@ -38,6 +38,7 @@ use co_core::{
     PathRule,
     PrLinked,
     PrRow,
+    PrSettled,
     PrState,
     PullRequestRef,
     Scope,
@@ -451,6 +452,63 @@ fn a_member_that_takes_no_reviews_fills_no_review_seat() -> Outcome {
             "{who}"
         );
     }
+    Ok(())
+}
+
+/// Breaks: read the author and the hand-overs alone, and the approve of who took a joined row fills the developer's seat;
+/// or keep the one it gave before its row went in.
+#[test]
+fn who_took_a_row_that_the_request_carries_fills_no_review_seat() -> Outcome {
+    let bench = Bench::seated(&[])?;
+    bench.limits("")?;
+    let takes = |who: &str, row: &str| {
+        bench.by_manager(Taken {
+            role: "developer".to_owned(),
+            member: format!("local_{who}"),
+            name: who.to_owned(),
+            row: row.to_owned(),
+            repos: vec![REPO.to_owned()],
+            word: None,
+            said: TakeSaid::default(),
+        })
+    };
+    let approves = |who: &str| -> Outcome<_> {
+        let task = bench.verdict(who, bench.approve())?;
+        let given = task.on_pr().pop().ok_or("no verdict")?;
+        Ok(given.beside)
+    };
+    let stands = |who: &str| bench.ballot(HEAD, &format!("local_{who}"), "developer");
+    for who in ["dev-7", "dev-8"] {
+        bench.hire(&format!("local_{who}"), who, "developer", CLAUDE)?;
+    }
+    takes("dev-7", "Menu")?;
+    takes("dev-8", "Other")?;
+    assert_eq!(approves("dev-7")?, None);
+    assert_eq!(stands("dev-7")?, Some(Decision::Approve));
+
+    bench.by_manager(PrRow {
+        url: pull(URL).into(),
+        row: "Menu".to_owned(),
+        beside: vec!["Head".to_owned()],
+    })?;
+    assert_eq!(stands("dev-7")?, None, "given before the row went in");
+    assert_eq!(approves("dev-7")?.as_deref(), Some("wrote a part of it"));
+    assert_eq!(stands("dev-7")?, None);
+    let reviewer = bench.load()?.is_reviewer(&pull(URL), "local_dev-7");
+    assert!(!reviewer, "it may go on with the request as its author");
+    assert_eq!(approves("dev-8")?, None, "its row is in another request");
+    assert_eq!(stands("dev-8")?, Some(Decision::Approve));
+
+    bench.by_manager(PrSettled {
+        url: pull(URL).into(),
+        state: PrState::Merged,
+    })?;
+    takes("dev-8", "Menu")?;
+    assert_eq!(
+        stands("dev-8")?,
+        Some(Decision::Approve),
+        "a take after the merge is of what comes next"
+    );
     Ok(())
 }
 
