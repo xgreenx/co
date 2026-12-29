@@ -16,6 +16,7 @@ use serde_json::value::{
 };
 use std::{
     fmt,
+    sync::Arc,
     time::Duration,
 };
 
@@ -230,7 +231,7 @@ pub trait Serves: Send + Sync {
     ) -> Result<<Self::Route as Route>::Answer, Self::Error>;
 }
 
-impl<S: Serves> Serves for std::sync::Arc<S> {
+impl<S: Serves> Serves for Arc<S> {
     type Route = S::Route;
     type Error = S::Error;
 

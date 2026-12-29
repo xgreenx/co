@@ -6,6 +6,7 @@ use std::{
     fmt,
     fs,
     io,
+    panic,
     path::{
         Path,
         PathBuf,
@@ -56,6 +57,7 @@ use serde::{
     Serialize,
     de::IgnoredAny,
 };
+use toml::de::Error as NotToml;
 
 use super::{
     application::Answers,
@@ -179,9 +181,9 @@ struct Sheet {
 }
 
 impl FromStr for Questions {
-    type Err = toml::de::Error;
+    type Err = NotToml;
 
-    fn from_str(text: &str) -> Result<Questions, toml::de::Error> {
+    fn from_str(text: &str) -> Result<Questions, NotToml> {
         toml::from_str(text)
     }
 }
@@ -313,9 +315,8 @@ impl Basis {
                     .collect();
                 for one in running {
                     tried.push(
-                        one.join().unwrap_or_else(|panicked| {
-                            std::panic::resume_unwind(panicked)
-                        }),
+                        one.join()
+                            .unwrap_or_else(|panicked| panic::resume_unwind(panicked)),
                     );
                 }
             });
