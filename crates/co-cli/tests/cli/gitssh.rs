@@ -189,6 +189,12 @@ fn no_other_host_user_or_port_is_reached() -> Outcome {
         ("GIT_CONFIG_KEY_0", instead.to_owned()),
         ("GIT_CONFIG_VALUE_0", format!("ssh://{HOST}/")),
     ]);
+    far.stops(&["fetch", "far"], refused)?;
+    far.vars.truncate(1);
+    let named =
+        format!("[url \"ssh://git@other.example/\"]\n\tinsteadOf = ssh://{HOST}/\n");
+    fs::write(far.office.path("named"), named)?;
+    far.vars.push(("GIT_CONFIG_GLOBAL", far.at("named")));
     far.stops(&["fetch", "far"], refused)
 }
 
@@ -289,7 +295,12 @@ fn the_person_s_own_ssh_command_starts_in_place_of_ssh() -> Outcome {
         Ok(())
     };
     starts(&["fetch", "-q", "far"])?;
-    starts(&["-c", "alias.again=!git fetch -q far", "again"])?;
+    // git puts its own folder first on the PATH of an alias.
+    let again = format!(
+        "alias.again=!'{}' fetch -q far",
+        far.at("main/bin/shims/git")
+    );
+    starts(&["-c", &again, "again"])?;
     far.stops(
         &["ls-remote", "git@other.example:a"],
         "git reaches by ssh only",
