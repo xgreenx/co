@@ -1,5 +1,6 @@
 //! The parts of a request: the rows of members that it carries, and the other requests that its head holds. One with parts of
-//! several members, or that joins another request, is a joint one: a person merges it, by a merge commit.
+//! several members, or that joins another request, is a joint one: a person merges it, by a merge commit where the repository
+//! allows one.
 
 use std::{
     collections::BTreeSet,
@@ -120,10 +121,7 @@ impl State {
     }
 
     /// Whether its head joins another request.
-    pub(crate) fn joins_others(
-        &self,
-        github: &impl GitHub,
-    ) -> Result<bool, CompanyError> {
+    fn joins_others(&self, github: &impl GitHub) -> Result<bool, CompanyError> {
         let standing = &self.standing;
         let linked = self.joins.of(github, &standing.pr, &standing.ci.head)?;
         Ok(!linked.joined.is_empty())
