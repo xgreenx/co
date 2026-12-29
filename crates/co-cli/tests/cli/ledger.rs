@@ -1687,9 +1687,10 @@ fn recall_reads_docs_decisions_meetings_and_with_all_threads() -> Outcome {
     Ok(())
 }
 
-/// Breaks: refuse the search for one thread that does not read; or leave that thread out in silence.
+/// Breaks: refuse the search for one place that does not read; leave that place out in silence; or say that recall has no
+/// answer, though it did not look everywhere.
 #[test]
-fn recall_all_names_the_threads_that_do_not_read() -> Outcome {
+fn recall_all_names_the_places_that_do_not_read() -> Outcome {
     let desk = Desk::open();
     let threads = desk.folder.root().join(&desk.task).join("threads");
     fs::create_dir_all(&threads)?;
@@ -1706,8 +1707,17 @@ fn recall_all_names_the_threads_that_do_not_read() -> Outcome {
     );
     let unread = format!("\nnot searched: {}/threads/pr-8.md: ", desk.task);
     assert!(all.contains(&unread), "{all}");
+    assert!(!all.contains(NONE_FITS), "{all}");
     let own = desk.recall(&["board on Friday"], false)?;
     assert!(!own.contains("not searched"), "{own}");
+    let meetings = desk.folder.root().join(&desk.task).join("meetings.md");
+    fs::write(&meetings, "closed")?;
+    fs::set_permissions(&meetings, Permissions::from_mode(0o000))?;
+    let own = desk.recall(&["board on Friday"], false)?;
+    assert!(
+        own.contains(&format!("not searched: {}/meetings.md: ", desk.task)),
+        "{own}"
+    );
     Ok(())
 }
 

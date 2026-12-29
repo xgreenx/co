@@ -121,7 +121,9 @@ use std::{
         BTreeSet,
         HashSet,
     },
+    fmt,
     fs,
+    io,
     ops::Deref,
     path::PathBuf,
     process::ExitCode,
@@ -254,6 +256,9 @@ const RECORDS: usize = 5;
 /// What ends every answer to a question: how well the records match does not tell whether one of them answers.
 const NONE_FITS: &str = "\nNone of these fits? Then recall has no answer: look in the code and the verdicts, or ask \
 your team lead.\n";
+/// The same where a place was not searched.
+const NOT_ALL_SEARCHED: &str = "\nNone of these fits? The answer may stand in what was not searched, above. Else look in the \
+                                code and the verdicts, or ask your team lead.\n";
 
 /// What a `recall --all` that matched nothing adds: the daemon holds the mail and shows a member only its
 /// own, so a quote relayed to others is not searched.
@@ -589,8 +594,8 @@ impl Office<'_> {
 
     /// The units recall searches, in the order ties keep: `docs/decisions.md`, each task's files, each task's
     /// meetings, the company's own texts, then with `mail` the messages, the store's own and then each of `mail` it does
-    /// not hold, and each task's review threads, with those that do not read. A task whose texts stay with its members gives
-    /// none to any other caller.
+    /// not hold, and each task's review threads. A place that does not read is named in place of its records. A task whose
+    /// texts stay with its members gives none to any other caller.
     fn units(
         &self,
         staffed: &Staffed,
@@ -607,35 +612,41 @@ impl Office<'_> {
             .iter()
             .map(|task| (task.id.as_str(), task.title.as_str()))
             .collect();
-        let mut units = match self.decisions_md.is_file() {
-            true => {
-                Unit::of_decisions_md(&fs::read_to_string(&self.decisions_md).map_err(
-                    |e| Refusal::new(format!("{}: {e}", self.decisions_md.display())),
-                )?)
-            }
-            false => Vec::new(),
-        };
+        let mut searched = Searched::default();
+        if self.decisions_md.is_file() {
+            let text = fs::read_to_string(&self.decisions_md);
+            searched.takes(self.decisions_md.display(), text, |text| {
+                Unit::of_decisions_md(&text)
+            });
+        }
         for (names, task) in [&TASK_FILES[..], &[TaskFile::Meetings]]
             .into_iter()
             .flat_map(|names| tasks.iter().map(move |task| (names, task)))
         {
             for &file in names {
-                units.extend(Unit::of_file(
-                    task,
-                    titles.get(task.as_str()).copied().unwrap_or_default(),
-                    file,
-                    &self.store.text(task.as_str(), file)?,
-                ));
+                let title = titles.get(task.as_str()).copied().unwrap_or_default();
+                let text = self.store.text(task.as_str(), file);
+                searched.takes(format!("{task}/{file}"), text, |text| {
+                    Unit::of_file(task, title, file, &text)
+                });
             }
         }
-        units.extend(Guide::all(self.build)?.iter().flat_map(Unit::of_guide));
-        let mut unread = Vec::new();
+        searched.takes(
+            "the company's own texts",
+            Guide::all(self.build),
+            |guides| guides.iter().flat_map(Unit::of_guide).collect(),
+        );
         if let Some(mail) = mail {
-            let logged = Unit::of_messages(&self.store.read_log(MESSAGES)?)?;
-            let held: HashSet<String> =
-                logged.iter().map(|unit| unit.file.clone()).collect();
-            units.extend(logged);
-            units.extend(
+            let before = searched.units.len();
+            let log = self.store.read_log(MESSAGES).map_err(Refusal::from);
+            let logged =
+                log.and_then(|log| Unit::of_messages(&log).map_err(Refusal::from));
+            searched.takes(MESSAGES, logged, |logged| logged);
+            let held: HashSet<String> = searched.units[before..]
+                .iter()
+                .map(|unit| unit.file.clone())
+                .collect();
+            searched.units.extend(
                 mail.iter()
                     .flat_map(|received| {
                         let envelope = &received.message.envelope;
@@ -650,45 +661,44 @@ impl Office<'_> {
                     .filter(|unit| !held.contains(&unit.file)),
             );
             for task in &tasks {
-                self.threads(task, &mut units, &mut unread);
+                self.threads(task, &mut searched);
             }
         }
-        Ok(Searched { units, unread })
+        Ok(searched)
     }
 
-    /// Adds the review threads of `task` to `units`, in the order of their names, and to `unread` a line for each that
-    /// does not read.
-    fn threads(&self, task: &TaskId, units: &mut Vec<Unit>, unread: &mut Vec<String>) {
+    /// Adds the review threads of `task` to `searched`, in the order of their names.
+    fn threads(&self, task: &TaskId, searched: &mut Searched) {
         let place = format!("{task}/threads");
-        let entries = match fs::read_dir(self.store.root().join(&place)).if_there() {
-            Ok(entries) => entries,
-            Err(error) => return unread.push(format!("{place}: {error}")),
+        let entries = fs::read_dir(self.store.root().join(&place)).if_there();
+        let names = entries.and_then(|entries| {
+            let names = entries
+                .into_iter()
+                .flatten()
+                .map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned()));
+            names.collect::<io::Result<Vec<String>>>()
+        });
+        let mut names = match names {
+            Ok(names) => names,
+            Err(error) => return searched.misses(place, error),
         };
-        let mut names = Vec::new();
-        for entry in entries.into_iter().flatten() {
-            match entry {
-                Ok(entry) => names.push(entry.file_name().to_string_lossy().into_owned()),
-                Err(error) => unread.push(format!("{place}: {error}")),
-            }
-        }
         names.retain(|name| name.ends_with(".md"));
         names.sort();
         for name in names {
-            match self.store.text_at(&format!("{place}/{name}")) {
-                Ok(text) => units.extend(Unit::of_thread(task, &name, &text)),
-                Err(error) => unread.push(format!("{place}/{name}: {error}")),
-            }
+            let at = format!("{place}/{name}");
+            let text = self.store.text_at(&at);
+            searched.takes(at, text, |text| Unit::of_thread(task, &name, &text));
         }
     }
 
     /// The `limit` best of the records the caller may read, with `mail` its messages among them, and where older answers
-    /// stand when none of the owner's words is among them. Before those stands each review thread that did not read.
+    /// stand when none of the owner's words is among them.
     fn recalled(
         &self,
         recall: &Recall,
         mail: Option<&[Received]>,
         limit: usize,
-    ) -> Result<(Hits, String), Refusal> {
+    ) -> Result<Recalled, Refusal> {
         let staffed = Staffed::of(self.store, self.build)?;
         let Searched { units, unread } = self.units(&staffed, mail)?;
         let ledger =
@@ -698,16 +708,48 @@ impl Office<'_> {
             true => self.older(&staffed)?,
             false => String::new(),
         };
-        let unread = unread.iter().map(|one| format!("not searched: {one}\n"));
-        Ok((hits, unread.collect::<String>() + &older))
+        Ok(Recalled {
+            hits,
+            unread,
+            older,
+        })
     }
 }
 
 /// What recall searches.
+#[derive(Default)]
 struct Searched {
     units: Vec<Unit>,
-    /// The review threads that do not read, each with why.
+    /// A line for each place that does not read, with why.
     unread: Vec<String>,
+}
+
+impl Searched {
+    /// Adds the units `of` what was `read` at `place`; where it does not read, the place and why.
+    fn takes<T>(
+        &mut self,
+        place: impl fmt::Display,
+        read: Result<T, impl fmt::Display>,
+        of: impl FnOnce(T) -> Vec<Unit>,
+    ) {
+        match read {
+            Ok(read) => self.units.extend(of(read)),
+            Err(error) => self.misses(place, error),
+        }
+    }
+
+    fn misses(&mut self, place: impl fmt::Display, why: impl fmt::Display) {
+        self.unread.push(format!("not searched: {place}: {why}\n"));
+    }
+}
+
+/// What a search found.
+struct Recalled {
+    hits: Hits,
+    /// A line for each place that did not read.
+    unread: Vec<String>,
+    /// Where older answers stand.
+    older: String,
 }
 
 impl RecallArgs {
@@ -743,14 +785,21 @@ impl RecallArgs {
             let hits = office.recalled(&recall, mail.as_deref(), self.limit);
             (hits, notes.joined())
         });
-        let (hits, older) = hits?;
-        let mut printed = notes.nearest + &hits.to_string() + &older;
+        let Recalled {
+            hits,
+            unread,
+            older,
+        } = hits?;
+        let mut printed = notes.nearest + &hits.to_string() + &unread.concat() + &older;
         if self.all && hits.is_empty() {
             printed.push_str(OWN_MAIL_ONLY);
         }
         printed.push_str(&notes.rest);
         if hits.asks() {
-            printed.push_str(NONE_FITS);
+            printed.push_str(match unread.is_empty() {
+                true => NONE_FITS,
+                false => NOT_ALL_SEARCHED,
+            });
         }
         Ok(printed)
     }
