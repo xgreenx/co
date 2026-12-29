@@ -1104,8 +1104,10 @@ pub struct OpenRequests {
     moved: Mutex<MovedRepos>,
     /// How many events came.
     heard: AtomicU64,
-    /// How many times somebody had a request read anew.
+    /// How many times somebody had a request read anew, or more repositories listed.
     asked: AtomicU64,
+    /// The repositories of ours that somebody works in, by the duty that keeps where members work.
+    worked: Mutex<BTreeSet<Repo>>,
 }
 
 /// What the thread of [`OpenRequests`] reads.
@@ -1131,6 +1133,7 @@ impl OpenRequests {
             moved: Mutex::default(),
             heard: AtomicU64::default(),
             asked: AtomicU64::default(),
+            worked: Mutex::default(),
         }
     }
 
@@ -1155,6 +1158,26 @@ impl OpenRequests {
         self.moved.lock().whole().ask(pr);
         self.asked.fetch_add(1, Ordering::SeqCst);
         self.room.wake();
+    }
+
+    /// Has the open requests of each of `repos`, and of the projects, listed from now on: soon, where one is new.
+    pub(crate) fn work_goes_on_in(&self, repos: BTreeSet<Repo>) {
+        let last = mem::replace(&mut *self.worked.lock().whole(), repos.clone());
+        if !repos.is_subset(&last) {
+            self.asked.fetch_add(1, Ordering::SeqCst);
+            self.room.wake();
+        }
+    }
+
+    /// Each open request of `repo`; none while they are not known.
+    pub(crate) fn open_in(&self, repo: &Repo) -> Option<Vec<UnderReview>> {
+        let told = self.told();
+        let is_unlisted =
+            self.worked.lock().whole().contains(repo) && !told.listed.knows(repo);
+        match is_unlisted {
+            true => None,
+            false => told.under_review(repo),
+        }
     }
 
     /// Looks at GitHub by `looks` from now on, on a thread of its own, and runs `looked` after each.
@@ -1283,7 +1306,8 @@ impl OpenRequests {
         }
     }
 
-    /// Has GitHub list the open requests of each repository of a project, where one may have come or gone.
+    /// Has GitHub list the open requests of each repository of a project, and of each other one of ours that somebody works in,
+    /// where one may have come or gone.
     pub fn list_open(&self, looks: &RequestSources) {
         let projects = match Projects::if_there(&looks.settings.now().build) {
             Ok(projects) => projects.unwrap_or_default(),
@@ -1293,11 +1317,14 @@ impl OpenRequests {
             }
         };
         let mut told = Told::clone(&self.told());
+        let worked = self.worked.lock().whole().clone();
         let follows = |repo: &Repo, age| looks.carry.follows(repo, age);
-        if told
-            .listed
-            .ask(&*looks.github, &projects, follows, looks.store.now())
-        {
+        if told.listed.ask(
+            &*looks.github,
+            (&projects, worked),
+            follows,
+            looks.store.now(),
+        ) {
             self.tell(told);
         } else {
             *self.told.lock().whole() = Arc::new(told);
