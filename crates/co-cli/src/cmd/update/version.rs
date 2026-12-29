@@ -24,7 +24,10 @@ use std::{
 };
 
 use clap::Args;
-use co_callers::ScriptPrograms;
+use co_callers::{
+    ScriptPrograms,
+    Tested,
+};
 use co_core::{
     Build,
     Clock as _,
@@ -70,6 +73,7 @@ use co_watch::{
 use jiff::{
     SignedDuration,
     Timestamp,
+    civil::Time,
 };
 use serde::{
     Deserialize,
@@ -195,6 +199,9 @@ pub struct VersionArgs {
     /// passed, and brings no version.
     #[arg(long, hide = true, requires = "by_itself", conflicts_with = "builds")]
     pub fence_tests: bool,
+    /// With `next --by-itself`, as the daemon calls it: runs all tests of the newest numbered version, and brings none.
+    #[arg(long, hide = true, requires = "by_itself", conflicts_with_all = ["builds", "fence_tests"])]
+    pub whole_suite: bool,
     /// The row of a task that its request is for, such as T-0001/Menu: the call that opens the request links it there, with
     /// its caller as the author, and prints the questions on it.
     #[arg(long)]
@@ -367,6 +374,9 @@ pub struct ByDaemon {
     /// Whether this machine builds the newest commit whose checks passed, where GitHub has no program of it.
     #[serde(default)]
     pub here: bool,
+    /// The time of the day in UTC from which this machine runs the whole suite of `co`, once for each numbered version;
+    /// without it only the tests that start a fence run here.
+    pub whole_suite: Option<Time>,
 }
 
 /// The log that a look reads.
@@ -550,7 +560,9 @@ impl CliCommand for VersionArgs {
         if self.builds {
             way.builds_own(ctx.out)?;
         } else if self.fence_tests {
-            way.tests_fence(ctx.out)?;
+            way.tests(Tested::Fenced, ctx.out)?;
+        } else if self.whole_suite {
+            way.tests(Tested::All, ctx.out)?;
         } else if self.by_itself {
             way.reports(&self, ctx.out)?;
         } else {
