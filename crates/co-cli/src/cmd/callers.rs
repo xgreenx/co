@@ -76,6 +76,7 @@ use co_core::{
     company::places,
 };
 use co_github::{
+    AS_GITHUB_DIFFS,
     LineCounts,
     PullRequest,
 };
@@ -386,7 +387,9 @@ impl Here {
         {
             return Ok(before);
         }
-        let list = ["diff", "--numstat", "-M", before.as_str(), landed.as_str()];
+        let list = ["--no-replace-objects", "diff-tree", "-r", "--numstat"];
+        let ends = [before.as_str(), landed.as_str()];
+        let list = [&list[..], &AS_GITHUB_DIFFS, &ends].concat();
         let changed = self.ran(&list)?.checked()?.stdout;
         let changed = String::from_utf8_lossy(&changed);
         // A line a file: how many lines it adds, how many it removes and its name, with `-` for each number of a binary file.

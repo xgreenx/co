@@ -14,7 +14,7 @@ pub mod checkout;
 pub mod commit;
 pub(crate) mod company_approval;
 pub mod connection;
-mod copied;
+pub(crate) mod copied;
 pub mod counts;
 pub mod error;
 pub mod forks;

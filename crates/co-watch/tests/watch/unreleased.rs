@@ -154,9 +154,8 @@ fn an_entry_without_a_reason_is_refused() {
     assert!(why.contains("it says nothing"), "{why}");
 }
 
-/// Breaks: keep silent of an entry whose switch is on; of a switch that is off without one; or of an entry that names no switch
-/// of its file; ask an entry for a switch that tells; call a trial's switch a fault, on or off; or refuse the entry of a file
-/// that is not there.
+/// Breaks: keep silent of an entry whose switch is on, or of a switch that is off without one; ask an entry for a switch
+/// that tells; call a trial's switch a fault, on or off; or refuse the entry of a file that is not there.
 #[test]
 fn an_entry_and_its_switch_say_the_same() {
     let desk = Desk::new();
@@ -182,10 +181,25 @@ fn an_entry_and_its_switch_say_the_same() {
             "`lint.stored-form.mode` of lints.toml is off, and no entry says why, what it needs and who turns it on",
         ]
     );
+}
+
+/// Breaks: refuse the entry of a switch that this program no longer has, which the version before asks for; keep silent of
+/// it; or take a switch that stands, or the file that is not there, for a gone one.
+#[test]
+fn an_entry_whose_switch_is_gone_is_told_and_no_fault() {
+    let desk = Desk::new();
+    let unreleased = desk.unreleased(ENTRIES);
+    let without = switched(&[(LINTS, &[STANDS[1]])]);
+    assert_eq!(unreleased.faults(&without), Vec::<String>::new());
     assert_eq!(
-        faults(&[STANDS[1]]),
-        ["unused code: lints.toml has no switch `lint.unused-code.mode`"]
+        unreleased.gone(&without),
+        [
+            "unused code: lints.toml has no switch `lint.unused-code.mode`: take its entry out"
+        ]
     );
+    for with in [switched(&[(LINTS, &STANDS)]), switched(&[])] {
+        assert_eq!(unreleased.gone(&with), Vec::<String>::new());
+    }
 }
 
 /// Breaks: take the switch of one file for that of another with the same key; or name one that has its entry.

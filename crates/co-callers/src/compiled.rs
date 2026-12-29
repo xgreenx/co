@@ -1648,7 +1648,10 @@ impl Build<'_> {
             };
             return Err(CompileError::Run(Refused::of(refused, Fault::Commit)));
         }
-        so_far.copy.hand_on(folder, LOCK, MOST_LOCK)?;
+        // Cargo writes it to the workspace's root, which a package below another folder may name.
+        if let Some(root) = workspace.within(&workspace.folder) {
+            so_far.copy.hand_on(root, LOCK, MOST_LOCK)?;
+        }
         let others = self.whose.is_others();
         let mut read = Read {
             folder: workspace.folder.clone(),
