@@ -63,6 +63,8 @@ impl<H: Handler> Handler for Arrivals<H> {
 pub struct Misses<G> {
     /// Where each is announced.
     pub missing: SyncSender<()>,
+    /// Where it is announced as each event is, after `missing`: a missed delivery reached the listener too.
+    pub arrived: SyncSender<()>,
     /// What keeps answers by the events that come.
     pub carry: Arc<KeptCarry>,
     /// The checks that stand longer where events come.
@@ -78,6 +80,7 @@ impl<G: Send + Sync> Serves for Misses<G> {
         self.checks.missed();
         // A full channel already says so; a closed one has nobody waiting.
         let _ = self.missing.try_send(());
+        let _ = self.arrived.try_send(());
         Ok(())
     }
 }

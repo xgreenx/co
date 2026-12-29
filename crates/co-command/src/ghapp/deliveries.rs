@@ -1,6 +1,6 @@
 //! The App's webhook deliveries: GitHub sends each event once and lists for three days whether the attempt was taken;
-//! an event whose attempt failed comes again only when GitHub is asked for another: at the daemon's start, and once the
-//! listener took none for a while.
+//! an event whose attempt failed comes again only when GitHub is asked for another: at the daemon's start, once the
+//! listener says that it missed some, and once none came for a while.
 
 use std::{
     collections::HashSet,
@@ -14,8 +14,10 @@ use std::{
         Receiver,
         RecvTimeoutError,
     },
-    thread,
-    time::Duration,
+    time::{
+        Duration,
+        Instant,
+    },
 };
 
 use co_core::{
@@ -43,8 +45,11 @@ const ANSWERED: SignedDuration = SignedDuration::from_secs(10);
 /// The waits before GitHub is asked for what the listener may have missed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Waits {
-    /// The first, by whose end GitHub lists the attempts nobody answered as failed. Each further ask waits twice the
-    /// wait before it.
+    /// How long no delivery comes before that is a silence, in which GitHub is asked. Each further ask of a silence waits
+    /// as long as it lasted by then, up to the longest wait.
+    pub quiet: Duration,
+    /// The first after a word of missed events, by whose end GitHub lists the attempts nobody answered as failed. Each
+    /// further ask waits twice the wait before it. The ask after a silence waits for it too.
     pub first: Duration,
     /// The longest; once nothing was missed for that long, the next wait is the first again.
     pub longest: Duration,
@@ -52,8 +57,9 @@ pub struct Waits {
 
 impl Waits {
     /// The daemon's: a missed event comes ten minutes late at the most, for six asks an hour while the listener keeps
-    /// missing some.
+    /// missing some, or while a silence lasts.
     pub const DAEMON: Waits = Waits {
+        quiet: Duration::from_secs(300),
         first: ANSWERED.unsigned_abs(),
         longest: Duration::from_secs(600),
     };
@@ -61,10 +67,26 @@ impl Waits {
 
 /// What the App waits on to ask for failed deliveries again.
 pub struct Signals {
-    /// Each event the listener hands on, at which a failed ask runs again.
+    /// Each delivery that reached the listener, taken or missed, at which a failed ask runs again.
     pub arrived: Receiver<()>,
-    /// Each word of the listener's that it may have missed some, on a channel of one place.
+    /// Each word of the listener's that it may have missed some, on a channel of one place, sent before `arrived` tells
+    /// of it.
     pub missed: Receiver<()>,
+}
+
+/// Why GitHub is asked.
+#[derive(Clone, Copy, Debug)]
+enum Why {
+    /// The daemon started.
+    Start,
+    /// The listener may have missed some.
+    Missed,
+    /// No delivery came for a while.
+    Silence,
+    /// The first delivery after a silence came.
+    SilenceEnded,
+    /// The ask before failed, and a delivery came.
+    Failed,
 }
 
 /// One attempt to deliver an event, as GitHub lists it.
@@ -118,49 +140,76 @@ impl Asked {
 }
 
 impl<H: Http, C: Clock> App<H, C> {
-    /// [`App::bring`] now, and again after each word of missed events, one ask at a time at `waits`: what is missed
-    /// while an ask waits or runs makes one more after it. Returns once nobody can tell of any.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "nothing announces that GitHub gave up on an attempt; it does so in a time of its own"
-    )]
+    /// [`App::redeliver`] now, and again after each word of missed events, one ask at a time at `waits`: what is missed
+    /// while an ask waits or runs makes one more after it. It asks in a silence too, and once more after the first
+    /// delivery that ends one, as GitHub may still wait for the last attempts of it. An ask that failed runs again at
+    /// each delivery until one ends without an error: a delivery shows that GitHub is reached. Returns once nobody can
+    /// tell of any.
     pub fn follow(&self, asked: &Asked, signals: &Signals, waits: Waits) {
-        self.bring(asked, &signals.arrived);
-        while signals.missed.recv().is_ok() {
-            let mut wait = waits.first;
-            loop {
-                thread::sleep(wait);
-                self.bring(asked, &signals.arrived);
-                match signals.missed.recv_timeout(waits.longest) {
-                    Ok(()) => wait = (wait * 2).min(waits.longest),
-                    Err(RecvTimeoutError::Timeout) => break,
-                    Err(RecvTimeoutError::Disconnected) => return,
+        let mut failed = !self.ask(asked, Why::Start);
+        let mut came = Instant::now();
+        // How long no delivery came by the next ask of a silence.
+        let mut silence = waits.quiet;
+        let mut wait = waits.first;
+        let mut calm = came;
+        let mut due: Option<(Instant, Why)> = None;
+        loop {
+            let now = Instant::now();
+            if due.is_none() && signals.missed.try_recv().is_ok() {
+                if now >= calm {
+                    wait = waits.first;
                 }
+                due = Some((now + wait, Why::Missed));
+                wait = (wait * 2).min(waits.longest);
+            }
+            if let Some((_, why)) = due.filter(|(at, _)| *at <= now) {
+                due = None;
+                failed = !self.ask(asked, why);
+                calm = Instant::now() + waits.longest;
+                continue;
+            }
+            let quiet = came + silence;
+            if quiet <= now {
+                silence += silence.min(waits.longest);
+                failed = !self.ask(asked, Why::Silence);
+                continue;
+            }
+            let next = due.map_or(quiet, |(at, _)| at.min(quiet));
+            match signals.arrived.recv_timeout(next - now) {
+                Ok(()) => {
+                    came = Instant::now();
+                    if silence > waits.quiet {
+                        silence = waits.quiet;
+                        due = Some((came + waits.first, Why::SilenceEnded));
+                    }
+                    if failed {
+                        failed = !self.ask(asked, Why::Failed);
+                    }
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return,
             }
         }
     }
 
-    /// [`App::redeliver`], and after an error once more at each event that `arrived` announces, until one ask ends
-    /// without: an event that came shows that GitHub is reached.
-    pub fn bring(&self, asked: &Asked, arrived: &Receiver<()>) {
-        loop {
-            match self.redeliver(asked) {
-                Ok(events) => {
-                    tracing::info!(
-                        events,
-                        "asked GitHub for the events whose delivery failed"
-                    );
-                    return;
-                }
-                Err(error) => tracing::warn!(
+    /// [`App::redeliver`], logged with `why` it runs; whether it ended without an error.
+    fn ask(&self, asked: &Asked, why: Why) -> bool {
+        self.redeliver(asked)
+            .inspect(|events| {
+                tracing::info!(
+                    events,
+                    ?why,
+                    "asked GitHub for the events whose delivery failed"
+                );
+            })
+            .inspect_err(|error| {
+                tracing::warn!(
                     %error,
+                    ?why,
                     "GitHub was not asked for the events whose delivery failed; the next event asks again"
-                ),
-            }
-            if arrived.recv().is_err() {
-                return;
-            }
-        }
+                );
+            })
+            .is_ok()
     }
 
     /// Asks GitHub for another attempt of each event it tried to deliver since `asked` and no attempt brought, then
