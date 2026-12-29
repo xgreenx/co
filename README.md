@@ -524,7 +524,7 @@ The command gets a file of each version that may serve, the newest first, and fa
 
 A change that somebody who uses `co` notices adds a file to `changes/`, so that two pull requests never meet in `CHANGELOG.md`. It holds one list item, as it is to stand there. Its name ends with the section: `faster-plan.changed.md`, or `.do.md` for what a company has to do and `.may.md` for what it may add.
 
-`co pr merge` prints each `.do.md` that a change brings and merges once `--done "<what you did>"` answers it: what was prepared, or who does what once the version serves. A version stops at each such note that has no answer yet, also where a change merged by itself or on GitHub, until `co version next --done` gives it.
+`co pr merge` prints each `.do.md` that a change brings or changes and merges once `--done "<what you did>"` answers it: what was prepared, or who does what once the version serves. A version stops at each such note that has no answer yet, also where a change merged by itself or on GitHub, until `co version next --done` gives it. The request of a version shows each such note with its answer.
 
 ```sh
 python3 -I changes/changes.py             # prints the next version's part
