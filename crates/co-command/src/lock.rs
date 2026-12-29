@@ -457,6 +457,15 @@ impl LockedPath {
             .is_some_and(|reach| reach.is_match(&path.to_string_lossy()))
     }
 
+    /// Whether a profile that closes it closes `path` too, as [`LockedPath::filter`] writes it.
+    fn closes(&self, path: &Path, home: &Path) -> bool {
+        let Some(names) = self.anywhere() else {
+            return self.holds(path, home);
+        };
+        Regex::new(&format!("(?i){}(/|$)", LockedPath::names(&names)))
+            .is_ok_and(|names| names.is_match(&path.to_string_lossy()))
+    }
+
     /// What it and each path below it matches: in any case, as macOS closes it.
     fn reach(&self, home: &Path) -> Option<Regex> {
         let (fixed, names) = self.split(home);
@@ -538,6 +547,11 @@ impl LockedPath {
             break;
         }
         Ok(real)
+    }
+
+    /// Its real paths, of all that stands there now.
+    fn reals(&self, home: &Path) -> io::Result<BTreeSet<LockedPath>> {
+        self.real(home, &self.stands(home)?)
     }
 
     /// The one that `path` spells.
@@ -844,10 +858,19 @@ impl Lock {
                 return Err(io::Error::new(io::ErrorKind::InvalidData, why));
             }
         }
-        let switch = LockFolder::below(&Home::at(home)).join(SWITCH);
+        // By its real path too: the profile closes the real one of each `kept`.
+        let switch = LockedPath::at(&LockFolder::below(&Home::at(home)).join(SWITCH))?;
+        let mut switches = switch.reals(home)?;
+        switches.insert(switch);
         let kept = self.readers.iter().flat_map(|readers| &readers.kept);
         for path in kept {
-            if path.holds(&switch, home) {
+            let real = path.reals(home)?;
+            let holds = |one: &LockedPath| {
+                switches
+                    .iter()
+                    .any(|switch| one.closes(&switch.spelled(home), home))
+            };
+            if holds(path) || real.iter().any(holds) {
                 let why = format!(
                     "`{path}` of `[lock.readers] kept` holds the lock's own switch, so nobody under a lock could switch it off"
                 );
@@ -897,7 +920,7 @@ impl Lock {
         {
             let mut real = Vec::new();
             for path in paths.iter() {
-                real.extend(path.real(home, &path.stands(home)?)?);
+                real.extend(path.reals(home)?);
             }
             paths.extend(real);
         }
@@ -908,7 +931,7 @@ impl Lock {
         for programs in [&mut self.free_programs].into_iter().chain(readers) {
             let mut free = Vec::new();
             for OnePath(path) in programs.iter() {
-                for real in path.real(home, &path.stands(home)?)? {
+                for real in path.reals(home)? {
                     let one = OnePath::try_from(real);
                     free.push(
                         one.map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?,
