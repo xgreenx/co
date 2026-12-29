@@ -332,8 +332,8 @@ fn a_test_that_starts_its_own_program_is_named_in_the_list() -> Outcome {
 
 /// Breaks: refuse a clone whose repository no setting names; hand its change over where the daemon builds it by itself, or
 /// before it is asked; hand over again
-/// what builds already; take the end of the build for no answer; send whoever has no daemon to wait for
-/// one; or tell no name that git alone finds where the daemon refuses.
+/// what builds already; let whoever asks for one that waits go without waiting; take the end of the build for no answer;
+/// send whoever has no daemon to wait for one; or tell no name that git alone finds where the daemon refuses.
 #[test]
 fn a_clone_that_nobody_named_is_answered_by_a_build_of_its_own() -> Outcome {
     let world = World::new()?;
@@ -353,14 +353,11 @@ fn a_clone_that_nobody_named_is_answered_by_a_build_of_its_own() -> Outcome {
     let shelf = Shelf::of(&world.state()?, &pointed.repo).pointed();
     let index = format!(r#"{{"commit":"{head}","items":[{FRESH}]}}"#);
     let index = Index::read(index.as_bytes())?;
-    let one = Before {
-        own: false,
-        others: 1,
-    };
+    let after = |others| Pointing::Behind(Before { own: false, others });
     // Whether each ask waits, and its answer, the last first.
     let mut stands = vec![
-        (true, Pointing::Behind(one)),
-        (false, Pointing::Behind(one)),
+        (true, after(1)),
+        (false, after(2)),
         (true, Pointing::UnderWay),
         (false, Pointing::UnderWay),
         (false, Pointing::Rests),
