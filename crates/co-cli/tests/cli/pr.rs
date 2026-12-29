@@ -95,6 +95,7 @@ use co_lints::{
     Gap,
     LintName,
     Linted,
+    Origin,
 };
 use co_messages::{
     envelope::{
@@ -1462,12 +1463,16 @@ fn a_diff_of_a_request_from_outside_ends_with_what_the_lints_say() {
     });
     assert!(of_an_app.contains(to_post), "{of_an_app}");
     // The App of the company that the settings name.
-    let ours = read(Author {
+    let app = || Author {
         login: "app/lin-app",
         is_bot: true,
-    });
+    };
+    let ours = read(app());
     assert!(ours.contains("+contract A { uint a; }"), "{ours}");
     assert!(!ours.contains("the lint"), "{ours}");
+    says.lock().expect("the answer").origin = Origin::Outside;
+    let of_a_fork = read(app());
+    assert!(of_a_fork.contains(to_post), "{of_a_fork}");
 }
 
 /// Break: start gh without the empty settings: it ends at the login that it may not read, and each command here fails.
@@ -3117,7 +3122,7 @@ fn a_team_lead_lets_a_file_of_a_stranger_s_request_pass() {
     stand_in.serve(|asked: Request<Box<RawValue>>| {
         match asked.route == LintRoute::NAME {
             true => Answer::of(&Linted {
-                outside: true,
+                origin: Origin::Outside,
                 ..missed(Gap::Tool("a crate can't be fetched".to_owned()))
             }),
             false => Answer::of(&Vec::<Item>::new()),

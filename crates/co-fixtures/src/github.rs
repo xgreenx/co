@@ -289,6 +289,8 @@ pub struct FakeGitHub {
     pub opened: BTreeMap<(String, String), Vec<Opened>>,
     /// The open and merged pull requests of each repository, the newest first.
     pub newest_in: BTreeMap<String, Vec<Headline>>,
+    /// The repositories of each account; one not here does not answer.
+    pub repositories_of: BTreeMap<String, Vec<RepoName>>,
     /// The open pull requests of each repository.
     pub open_in: BTreeMap<String, Vec<OpenPull>>,
     /// The same as a test shows them while the program runs, in place of the first ones.
@@ -1556,6 +1558,12 @@ impl GitHub for FakeGitHub {
         opened
             .cloned()
             .ok_or_else(|| Self::none(format!("no pull requests of {author} in {repo}")))
+    }
+
+    fn repositories(&self, owner: &str) -> Result<Vec<RepoName>> {
+        self.called("repositories", 1);
+        let named = self.repositories_of.get(owner).cloned();
+        named.ok_or_else(|| Self::none(format!("no account {owner}")))
     }
 
     fn open_pulls(&self, repo: &RepoName) -> Result<Vec<OpenPull>> {

@@ -7,6 +7,7 @@ use std::{
         BTreeSet,
     },
     convert::Infallible,
+    fs,
     slice,
     sync::{
         Arc,
@@ -25,6 +26,7 @@ use std::{
 use co_core::{
     At,
     Body,
+    Build,
     ChangeId,
     ChangeOpened,
     Clock as _,
@@ -36,6 +38,7 @@ use co_core::{
     PrState,
     PullRequestRef,
     Refusal,
+    Repo,
     Ruling,
     Sha,
     StaffLimits,
@@ -53,6 +56,7 @@ use co_fixtures::{
         Asked,
         Batch,
         FakeGitHub,
+        TRUNK,
         app,
         ci_at,
     },
@@ -93,6 +97,7 @@ use co_github::{
     MergeMethods,
     MergeState,
     MergeStatus,
+    OpenPull,
     Outcome,
     RollupState,
     Tips,
@@ -142,6 +147,10 @@ use co_store::{
         Except,
         FOLDER,
     },
+    settings::{
+        Settings,
+        SettingsSet,
+    },
     task::{
         Carries,
         Judge,
@@ -188,6 +197,7 @@ use co_watch::{
         Unread,
         Unsaid,
     },
+    openchanges::ReviewName,
     prs::Hears,
     queues::{
         Queued,
@@ -896,9 +906,9 @@ fn the_lead_sees_what_nobody_builds_and_what_nobody_said() {
     let own = desk.folder.root().join(&desk.task);
     let spec = "## Chat\n\n| name | feature | state |\n|---|---|---|\n| Talk | A task has a chat. |  |\n\
                 | Files | Pictures open in it. |  |\n";
-    std::fs::write(own.join("spec.md"), spec).expect("the features");
+    fs::write(own.join("spec.md"), spec).expect("the features");
     let plan = "| task | owner | feature | state |\n|---|---|---|---|\n| Room | dev-1 | Talk | open |\n";
-    std::fs::write(own.join("plan.md"), plan).expect("the plan");
+    fs::write(own.join("plan.md"), plan).expect("the plan");
     let decision = |id: &str, wanted: &str| {
         format!(
             "{{\"v\":1,\"kind\":\"added\",\"id\":\"{id}\",\"at\":\"{AT}\",\"said\":\"2026-12-17\",\"words\":\"Open them.\",\
@@ -907,9 +917,9 @@ fn the_lead_sees_what_nobody_builds_and_what_nobody_said() {
         )
     };
     let log = desk.folder.root().join("decisions");
-    std::fs::create_dir_all(&log).expect("the ledger's folder");
+    fs::create_dir_all(&log).expect("the ledger's folder");
     let lines = decision("P-0001", "unsaid") + &decision("P-0002", "nothing");
-    std::fs::write(log.join("events.jsonl"), lines).expect("the ledger");
+    fs::write(log.join("events.jsonl"), lines).expect("the ledger");
 
     let lead = desk
         .next("team-lead", None, &mut NoCarry)
@@ -983,7 +993,7 @@ fn the_manager_sees_the_owners_lines_no_decision_holds() {
         "- **{OWNER}, 2026-12-17T10:00Z, chat:** \"Open them.\"\n- **{OWNER}, 2026-12-17T10:05Z, chat:** \"Build \
          each branch.\"\n"
     );
-    std::fs::write(own.join("intake.md"), intake).expect("the intake");
+    fs::write(own.join("intake.md"), intake).expect("the intake");
     let decision = |id: &str, task: &str, words: &str| {
         format!(
             "{{\"v\":1,\"kind\":\"added\",\"id\":\"{id}\",\"at\":\"{AT}\",\"said\":\"2026-12-17T10:00Z\",\
@@ -992,10 +1002,10 @@ fn the_manager_sees_the_owners_lines_no_decision_holds() {
         )
     };
     let log = desk.folder.root().join("decisions");
-    std::fs::create_dir_all(&log).expect("the ledger's folder");
+    fs::create_dir_all(&log).expect("the ledger's folder");
     let lines = decision("P-0001", &desk.task, "Open them.")
         + &decision("P-0002", "T-0999", "Other words.");
-    std::fs::write(log.join("events.jsonl"), lines).expect("the ledger");
+    fs::write(log.join("events.jsonl"), lines).expect("the ledger");
 
     let manager = desk.next("manager", None, &mut NoCarry).expect("the moves");
     let lead = desk
@@ -1020,7 +1030,7 @@ fn a_line_said_to_hold_no_decision_waits_for_the_lead() {
     let desk = Desk::open();
     let intake = format!("- **{OWNER}, 2026-12-17T10:00Z, chat:** \"Yes, do it.\"\n");
     let own = desk.folder.root().join(&desk.task);
-    std::fs::write(own.join("intake.md"), intake).expect("the intake");
+    fs::write(own.join("intake.md"), intake).expect("the intake");
     let source = format!(".tasks/{}/intake.md:1", desk.task);
     let rows = [
         format!(
@@ -1035,10 +1045,9 @@ fn a_line_said_to_hold_no_decision_waits_for_the_lead() {
         ),
     ];
     let log = desk.folder.root().join("decisions");
-    std::fs::create_dir_all(&log).expect("the ledger's folder");
+    fs::create_dir_all(&log).expect("the ledger's folder");
     let seen = |rows: &[String]| {
-        std::fs::write(log.join("events.jsonl"), rows.join("\n") + "\n")
-            .expect("the ledger");
+        fs::write(log.join("events.jsonl"), rows.join("\n") + "\n").expect("the ledger");
         ["team-lead", "manager", "developer"].map(|key| {
             let next = desk.next(key, None, &mut NoCarry).expect("the moves");
             (next.marked, next.undecided)
@@ -1086,15 +1095,15 @@ fn a_line_marked_in_a_task_without_a_lead_waits_for_a_manager_off_it() {
         "- **{OWNER}, 2026-12-17T10:00Z, chat:** \"Can it wait?\"\n\
          - **{OWNER}, 2026-12-17T10:05Z, chat:** \"Build it.\"\n"
     );
-    std::fs::write(desk.folder.root().join(&task).join("intake.md"), intake)
+    fs::write(desk.folder.root().join(&task).join("intake.md"), intake)
         .expect("the intake");
     let source = format!(".tasks/{task}/intake.md:1");
     let row = format!(
         r#"{{"v":1,"kind":"plain","source":"{source}","because":"question","by":"local_manager","at":"{AT}"}}"#
     );
     let log = desk.folder.root().join("decisions");
-    std::fs::create_dir_all(&log).expect("the ledger's folder");
-    std::fs::write(log.join("events.jsonl"), row + "\n").expect("the ledger");
+    fs::create_dir_all(&log).expect("the ledger's folder");
+    fs::write(log.join("events.jsonl"), row + "\n").expect("the ledger");
 
     let next = desk.next("second", None, &mut NoCarry).expect("the moves");
     let marked = Marked {
@@ -2587,6 +2596,159 @@ fn a_request_of_the_owners_list_is_read_until_its_item_is_gone_and_again_when_as
     assert!(!look());
 }
 
+/// Breaks: tell of the linked ones alone as if they were all; take one that no task links for ours; tell a linked one twice; ask for the requests of a
+/// repository that no project names; pass over one that a glob alone names, or that GitHub told of since; ask for an account's
+/// repositories at each look, or never again once it did not answer; let go of what was told while the projects do not read; ask at each look; hear of no change; let go what GitHub told once it does not
+/// answer; or ask at each look for what it does not show.
+#[test]
+fn an_open_request_that_no_task_links_is_told_as_not_known_to_be_ours() {
+    let site: Repo = "acme/site".parse().expect("a repository");
+    let unlinked = pull("https://github.com/acme/site/pull/7");
+    let here = pull(URL).repo;
+    let desk = Desk::open();
+    let build = TempDir::new().expect("a folder");
+    let projects = format!(
+        "site = [\"{site}\", \"{here}\"]\nlabs = [\"acme-labs/in*\", \"acme-labs/la*\"]\n"
+    );
+    fs::write(build.path().join("projects.toml"), projects).expect("the projects");
+    let labs = |name: &str| -> Repo {
+        format!("acme-labs/{name}").parse().expect("a repository")
+    };
+    let cache = TempDir::new().expect("a folder");
+    let standings = OpenRequests::of(room(cache.path()));
+    let open_at = |pr: &PullRequestRef, head: &str| OpenPull {
+        pr: pr.clone(),
+        title: String::new(),
+        body: String::new(),
+        draft: head == HEAD,
+        opened: Stopped.now().into(),
+        branch: "patch".to_owned(),
+        base: TRUNK.to_owned(),
+        fork: true,
+        lines: 1,
+        files: Vec::new(),
+        commits: vec![commit_id(MERGED), commit_id(head)],
+    };
+    // A look at GitHub, which shows the request at `head` or not the repository, and the `owned` ones of the account; how
+    // many lists of requests and of repositories it was asked for.
+    let asked = |head: Option<&str>, owned: Option<Vec<Repo>>| {
+        let mut github = github(ci(HEAD, RollupState::Success, &[]));
+        let here = [ASIDE, URL].map(|url| open_at(&pull(url), HEAD));
+        github
+            .open_in
+            .insert(pull(URL).repo.to_string(), here.into());
+        for name in ["indexer", "later", "other"] {
+            let one = pull(&format!("https://github.com/{}/pull/1", labs(name)));
+            let open = vec![open_at(&one, HEAD)];
+            github.open_in.insert(one.repo.to_string(), open);
+        }
+        github.repositories_of = owned
+            .map(|repos| ("acme-labs".to_owned(), repos))
+            .into_iter()
+            .collect();
+        match head {
+            Some(head) => {
+                let open = vec![open_at(&unlinked, head)];
+                github.open_in.insert(site.to_string(), open);
+            }
+            None => {
+                github.hidden.insert(site.clone());
+            }
+        }
+        let github = Arc::new(github);
+        let reading = github.clone();
+        let looks = RequestSources {
+            store: Arc::clone(desk.folder.shared().reading()),
+            settings: Settings::from(SettingsSet {
+                build: Build::at(build.path()),
+                config: desk.config.clone(),
+                limits: StaffLimits::default(),
+            }),
+            github: github.clone(),
+            carry: Arc::new(KeptCarry::new(
+                github.clone(),
+                Known::new(cache.path()),
+                Carry::monotonic(),
+            )),
+            checks: Box::new(move |prs| reading.checks(prs)),
+        };
+        let first = standings.repositories().is_empty();
+        standings
+            .look(&looks, &KeptFiles::default())
+            .expect("a look");
+        if first {
+            assert_eq!(standings.repositories(), BTreeSet::new());
+            assert_eq!(standings.under_review(&pull(URL).repo), None);
+        }
+        standings.list_open(&looks);
+        let calls = github.take_calls();
+        ["open_pulls", "repositories"]
+            .map(|name| calls.get(name).map_or(0, |called| called.calls))
+    };
+    let is_told = |head: &str| {
+        let told = UnderReview {
+            name: unlinked.clone().into(),
+            head: commit_id(head),
+            base: ReviewBase::Branch(TRUNK.to_owned()),
+            ours: false,
+            draft: head == HEAD,
+            pushed: None,
+        };
+        assert_eq!(standings.under_review(&site), Some(vec![told]));
+    };
+
+    assert_eq!(asked(Some(HEAD), None), [2, 1], "each named in full");
+    is_told(HEAD);
+    let told = standings.under_review(&here).expect("they are known");
+    let told: Vec<(&ReviewName, bool)> =
+        told.iter().map(|one| (&one.name, one.ours)).collect();
+    let (linked, beside) = (pull(URL).into(), pull(ASIDE).into());
+    assert_eq!(told, [(&linked, true), (&beside, false)], "each once");
+    assert_eq!(
+        standings.repositories(),
+        [site.clone(), here.clone()].into()
+    );
+
+    let owned = || Some(vec![labs("indexer"), labs("other")]);
+    assert_eq!(asked(Some(MERGED), owned()), [0, 0], "nothing moved");
+    is_told(HEAD);
+    let pushed = GitHubEvent {
+        repo: site.clone(),
+        number: Some(unlinked.number),
+        change: Some(PrChange::Pushed),
+        ..event(Kind::PullRequest)
+    };
+    standings.hear(&pushed);
+    assert_eq!(asked(None, None), [1, 0], "that repository alone");
+    is_told(HEAD);
+    assert_eq!(asked(Some(MERGED), None), [0, 0], "it just did not answer");
+    standings.hear(&pushed);
+    assert_eq!(asked(Some(MERGED), None), [1, 0]);
+    is_told(MERGED);
+
+    desk.folder.clock().pass(Duration::from_secs(5 * 60));
+    let [_, accounts] = asked(Some(MERGED), owned());
+    assert_eq!(accounts, 1, "it did not answer before");
+    let found = [labs("indexer"), site.clone(), here.clone()];
+    assert_eq!(
+        standings.repositories(),
+        found.into(),
+        "none that no glob holds"
+    );
+    standings.hear(&GitHubEvent {
+        repo: labs("later"),
+        number: Some(1),
+        change: Some(PrChange::State),
+        ..event(Kind::PullRequest)
+    });
+    assert_eq!(asked(Some(MERGED), owned()), [1, 0], "that one alone");
+    let all = standings.repositories();
+    assert!(all.contains(&labs("later")), "{all:?}");
+    fs::write(build.path().join("projects.toml"), "site =").expect("a cut file");
+    assert_eq!(asked(Some(MERGED), owned()), [0, 0]);
+    assert_eq!(standings.repositories(), all, "what was told stays");
+}
+
 /// The files of a request are told after a look, at its head alone, and read once while they stand. Breaks, each in
 /// turn: list them at each look; tell the ones of an older head; list a draft's.
 #[test]
@@ -2685,6 +2847,7 @@ fn the_requests_under_review_are_not_known_before_the_first_look() {
         standings
             .look(&looks, &KeptFiles::default())
             .expect("a look");
+        standings.list_open(&looks);
         standings.under_review(&pull(URL).repo)
     };
     assert_eq!(standings.under_review(&pull(URL).repo), None);
@@ -3036,8 +3199,7 @@ fn developer_next_reads_no_plan_and_carries_the_hold() {
     let desk = Desk::open();
     let plan =
         "| task | owner | state |\n|---|---|---|\n| A | free (developer) | open |\n";
-    std::fs::write(desk.folder.root().join(&desk.task).join("plan.md"), plan)
-        .expect("a plan");
+    fs::write(desk.folder.root().join(&desk.task).join("plan.md"), plan).expect("a plan");
     let hold = Change::Held {
         at: AT.parse().expect("a moment"),
         entry: "W-0001".to_owned(),

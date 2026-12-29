@@ -68,6 +68,7 @@ use co_lints::{
     LintRules,
     Linted,
     LintsError,
+    Origin,
     OverTree,
     ReadError,
     Reader,
@@ -172,12 +173,14 @@ const EVERY: Duration = Duration::from_secs(60);
 /// What is said of the compiler's lints while a head waits for its build.
 const NOT_YET: &str = "the compiler's lints have not looked yet: the head waits for its build, which takes a minute or two";
 /// What is said of them while the head of a stranger's request waits for its build.
-const LAST: &str = "the compiler's lints have not looked yet: a head from outside is built once nothing of ours waits, and a draft's after those that are ready";
+const LAST: &str = "the compiler's lints have not looked yet: a head from outside, or of a request that no open task links, is built once nothing of ours waits, and a draft's after those that are ready";
 /// What is said of them where a head waits for a build that no pass makes.
-const NOBODY: &str =
-    "no open task links the request, so its head has no build that they wait for";
+const NOBODY: &str = "no open task links the request, and it is not among those that GitHub lists as open where `projects.toml` names the repository, so its head has no build that they wait for";
 /// What is said of the guards of the contracts that a request changes which is not known to be ours.
-const NO_TESTS: &str = "the guards of the contracts: not checked, since tests run without them only where a request is known to be ours, which one that was linked just now is not yet";
+const NO_TESTS: &str = "the guards of the contracts: not checked, since tests run without them only where a request is known to be ours";
+/// What is said beside it while nobody knows whose the request is.
+const ASK_AGAIN: &str =
+    "whose this one is is not known yet, so ask again in a few minutes";
 /// What is said of a request while nobody read which are open in its repository.
 const UNKNOWN: &str = "which requests are open in its repository is not read yet";
 /// The most bytes of code that are read at once, of a change or of a repository: they are held in memory several times.
@@ -304,7 +307,7 @@ impl Linter {
         &self,
         (repo, number): (&Repo, Option<u64>),
         (base, head): (&Sha, &Sha),
-        built: HeadBuild,
+        (origin, built): (Origin, HeadBuild),
     ) -> Result<Linted, LintError> {
         let shelf = Shelf::of(&self.state, repo);
         let shelf = match number {
@@ -314,7 +317,7 @@ impl Linter {
         let rules = LintRules::of(&self.build)?;
         self.copies
             .reading(repo, (base, head), |clone, start, compare| {
-                let mut linted = match built.is_ours() {
+                let mut linted = match origin.is_ours() {
                     true => Linter::read(
                         (&rules, &self.reader),
                         clone,
@@ -332,25 +335,38 @@ impl Linter {
                     head: head.clone(),
                 };
                 Linter::by_compiler(
-                    (&shelf, &rules, built),
+                    (&shelf, &rules, (origin, built)),
                     &asked,
                     &touched,
                     &mut linted,
                 );
-                if built.is_ours() {
+                if origin.is_ours() {
                     return Ok(linted);
                 }
-                linted.outside = true;
+                linted.origin = origin;
                 // The line of ours goes on last, past the cut of those whose number somebody else chooses.
                 let mut linted = linted.cut();
-                let guard = Lint::UNTESTED_GUARD;
-                if rules.mode(guard.name) != LintMode::Off
-                    && touched.iter().any(|file| guard.reads(file))
-                {
-                    linted.by_hand.push(NO_TESTS.to_owned());
-                }
+                linted
+                    .by_hand
+                    .extend(Linter::untested(&rules, &touched, origin));
                 Ok(linted)
             })?
+    }
+
+    /// The line that no test tried the guards of the contracts among `touched`, of a change that is not known to be ours; none
+    /// where it changes no contract, or the lint is off.
+    fn untested(
+        rules: &LintRules,
+        touched: &BTreeSet<&str>,
+        origin: Origin,
+    ) -> Option<String> {
+        let guard = Lint::UNTESTED_GUARD;
+        let is_due = rules.mode(guard.name) != LintMode::Off
+            && touched.iter().any(|file| guard.reads(file));
+        is_due.then(|| match origin {
+            Origin::NotKnown => format!("{NO_TESTS}: {ASK_AGAIN}"),
+            Origin::Ours | Origin::Outside => NO_TESTS.to_owned(),
+        })
     }
 
     /// What they say of that change while nobody reads it, for `gap`: each file that one of them is due at.
@@ -358,12 +374,12 @@ impl Linter {
         &self,
         repo: &Repo,
         ends: (&Sha, &Sha),
-        gap: &Gap,
+        (origin, gap): (Origin, &Gap),
     ) -> Result<Linted, LintError> {
         let rules = LintRules::of(&self.build)?;
         self.copies.reading(repo, ends, |_, _, compare| {
             let mut linted = Linted {
-                outside: true,
+                origin,
                 ..Linted::default()
             };
             let touched: BTreeSet<&str> = compare.sides().map(|(_, path)| path).collect();
@@ -371,7 +387,11 @@ impl Linter {
                 linted.miss_text(&rules, path, gap);
             }
             linted.miss_compiled(&rules, &touched, gap);
-            Ok(linted.cut())
+            let mut linted = linted.cut();
+            linted
+                .by_hand
+                .extend(Linter::untested(&rules, &touched, origin));
+            Ok(linted)
         })?
     }
 
@@ -412,7 +432,7 @@ impl Linter {
     /// indexes on `shelf` tell. While its head waits for its build they have not looked. A change of files that no compiler
     /// reads brings nothing.
     pub fn by_compiler(
-        (shelf, rules, built): (&Shelf, &LintRules, HeadBuild),
+        (shelf, rules, (origin, built)): (&Shelf, &LintRules, (Origin, HeadBuild)),
         asked: &Asked<'_>,
         touched: &BTreeSet<&str>,
         linted: &mut Linted,
@@ -422,7 +442,7 @@ impl Linter {
             return;
         }
         // What does not build in the fence may lack a thing that the fence keeps from it.
-        let by_change = match built.is_ours() {
+        let by_change = match origin.is_ours() {
             true => Gap::Author,
             false => Gap::Tool,
         };
@@ -620,7 +640,7 @@ pub enum HeadBuild {
     Soon,
     /// Once nothing of ours waits: a stranger wrote it.
     Last,
-    /// Never, as far as whoever asks waits for it. Whose it is nobody knows either.
+    /// Never, as far as whoever asks waits for it.
     Never,
 }
 
@@ -631,11 +651,6 @@ impl HeadBuild {
             true => HeadBuild::Soon,
             false => HeadBuild::Last,
         }
-    }
-
-    /// Whether the head is known to be ours.
-    fn is_ours(self) -> bool {
-        self == HeadBuild::Soon
     }
 }
 
@@ -668,20 +683,27 @@ impl Serves for LintsServed {
     /// One from outside has the one answer that its merge waits for too.
     fn serve(&self, ask: LintAsk) -> Result<Linted, LintError> {
         let ends = (&ask.base, &ask.head);
-        let unlooked =
-            |why: String| self.linter.unlooked(&ask.repo, ends, &Gap::NotYet(why));
-        let Some(asked) = self.asked(&ask) else {
-            return unlooked(UNKNOWN.to_owned());
+        let unlooked = |origin: Origin, why: String| {
+            let gap = Gap::NotYet(why);
+            self.linter.unlooked(&ask.repo, ends, (origin, &gap))
         };
-        let built = asked.as_ref().map_or(HeadBuild::Never, HeadBuild::of);
+        let Some(asked) = self.asked(&ask) else {
+            return unlooked(Origin::NotKnown, UNKNOWN.to_owned());
+        };
+        let whose = asked
+            .as_ref()
+            .map_or((Origin::NotKnown, HeadBuild::Never), |one| {
+                (one.origin(), HeadBuild::of(one))
+            });
         match asked {
             Some(one) if !one.ours => {
-                self.looks.told(&one.name, &ask.head).or_else(unlooked)
+                let told = self.looks.told(&one.name, &ask.head);
+                told.or_else(|why| unlooked(one.origin(), why))
             }
             _ => self.linter.linted(
                 (&ask.repo, ask.pr.as_ref().map(|pr| pr.number)),
                 ends,
-                built,
+                whose,
             ),
         }
     }
@@ -1022,7 +1044,7 @@ impl<G: GitHub> Lints<G> {
             let linted = self.linter.linted(
                 (request.name.repo(), pr.map(|pr| pr.number)),
                 (base, &request.head),
-                HeadBuild::of(&request),
+                (request.origin(), HeadBuild::of(&request)),
             );
             let linted = match linted {
                 Ok(linted) => linted,

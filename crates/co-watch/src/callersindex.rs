@@ -61,6 +61,7 @@ use co_github::{
     Part,
 };
 use co_ledger::Projects;
+use co_lints::Origin;
 use co_messages::messages::room::Room;
 use co_run::{
     Runs,
@@ -122,8 +123,8 @@ pub struct UnderReview {
     pub head: Sha,
     /// What it is compared with.
     pub base: ReviewBase,
-    /// Whether the company opened it, from a branch of the repository's own: a stranger who may write opens one from there
-    /// too.
+    /// Whether the company is known to have opened it, from a branch of the repository's own: a stranger who may write opens
+    /// one from there too. Of one that no open task links nobody knows it.
     pub ours: bool,
     /// Whether it is a draft.
     pub draft: bool,
@@ -151,6 +152,14 @@ impl ReviewBase {
 }
 
 impl UnderReview {
+    /// Whose it is.
+    pub(crate) fn origin(&self) -> Origin {
+        match self.ours {
+            true => Origin::Ours,
+            false => Origin::Outside,
+        }
+    }
+
     /// The indexes below `state` that keep that of its head.
     pub(crate) fn shelf(&self, state: &Path) -> Shelf {
         let shelf = Shelf::of(state, self.name.repo());
