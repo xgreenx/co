@@ -1609,21 +1609,31 @@ fn a_hundred_words_of_missed_events_are_one_ask_after_the_wait() {
     assert!(asks[1] - asks[0] >= waits.first);
 }
 
-/// How long after the first ask each further one ran, for an App whose asks tell what `tells` makes of the senders of an
-/// arrived and of a missed delivery. It ends once the last of them told.
-fn asked_after(
-    waits: Waits,
-    tells: impl FnOnce(SyncSender<()>, SyncSender<()>) -> Vec<Vec<SyncSender<()>>>,
-) -> Vec<Duration> {
-    let key = Key::new();
-    let github = Deliveries::of(&[]);
-    let (app, asked) = github.app(&key, 1);
-    let (missing, missed) = mpsc::sync_channel(1);
-    let (arriving, arrived) = mpsc::sync_channel(1);
-    *github.tells.borrow_mut() = tells(arriving, missing).into();
-    app.follow(&asked, &Signals { arrived, missed }, waits);
-    let asks = github.asks.borrow();
-    asks[1..].iter().map(|ask| *ask - asks[0]).collect()
+/// Runs an App at waits.
+trait Tried {
+    /// How long after the first ask each further one ran, for an App whose asks tell what `tells` makes of the senders
+    /// of an arrived and of a missed delivery. It ends once the last of them told.
+    fn asked_after(
+        self,
+        tells: impl FnOnce(SyncSender<()>, SyncSender<()>) -> Vec<Vec<SyncSender<()>>>,
+    ) -> Vec<Duration>;
+}
+
+impl Tried for Waits {
+    fn asked_after(
+        self,
+        tells: impl FnOnce(SyncSender<()>, SyncSender<()>) -> Vec<Vec<SyncSender<()>>>,
+    ) -> Vec<Duration> {
+        let key = Key::new();
+        let github = Deliveries::of(&[]);
+        let (app, asked) = github.app(&key, 1);
+        let (missing, missed) = mpsc::sync_channel(1);
+        let (arriving, arrived) = mpsc::sync_channel(1);
+        *github.tells.borrow_mut() = tells(arriving, missing).into();
+        app.follow(&asked, &Signals { arrived, missed }, self);
+        let asks = github.asks.borrow();
+        asks[1..].iter().map(|ask| *ask - asks[0]).collect()
+    }
 }
 
 /// Whether there are as many asks as `least`, each at least as many milliseconds after the first ask of all.
@@ -1638,7 +1648,7 @@ fn no_sooner(asks: &[Duration], least: &[u64]) -> bool {
 /// Break: wait the first wait each time, and an ask runs at each word.
 #[test]
 fn the_wait_doubles_up_to_the_longest_while_events_go_on_being_missed() {
-    let asks = asked_after(waits(NEVER, 10, 40), |arriving, missing| {
+    let asks = waits(NEVER, 10, 40).asked_after(|arriving, missing| {
         let mut tells = vec![vec![missing, arriving.clone()]; 4];
         tells.push(vec![arriving]);
         tells
@@ -1649,7 +1659,7 @@ fn the_wait_doubles_up_to_the_longest_while_events_go_on_being_missed() {
 /// Break: ask by the first wait, or each time after the quiet that begins a silence.
 #[test]
 fn a_silence_is_asked_about_again_after_as_long_as_it_lasted_up_to_the_longest_wait() {
-    let asks = asked_after(waits(20, 5, 40), |arriving, _missing| {
+    let asks = waits(20, 5, 40).asked_after(|arriving, _missing| {
         vec![vec![], vec![], vec![], vec![], vec![arriving]]
     });
     assert!(no_sooner(&asks, &[20, 40, 80, 120]), "{asks:?}");
@@ -1659,7 +1669,7 @@ fn a_silence_is_asked_about_again_after_as_long_as_it_lasted_up_to_the_longest_w
 #[test]
 fn the_first_delivery_after_a_silence_makes_one_more_ask() {
     let quiet = 400;
-    let asks = asked_after(waits(quiet, 10, 400), |arriving, _missing| {
+    let asks = waits(quiet, 10, 400).asked_after(|arriving, _missing| {
         vec![vec![], vec![arriving.clone()], vec![arriving]]
     });
     assert!(no_sooner(&asks, &[quiet, quiet + 10]), "{asks:?}");
