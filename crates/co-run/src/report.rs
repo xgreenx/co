@@ -1,0 +1,455 @@
+//! What the test programs of a run on another machine report of their tests. A script around each sends its report back as
+//! it is, between marks in the output, and it is read here.
+
+use std::{
+    io::{
+        self,
+        Read as _,
+    },
+    sync::LazyLock,
+};
+
+use base64::{
+    Engine as _,
+    engine::general_purpose::STANDARD,
+};
+use co_core::{
+    Sha,
+    pattern,
+};
+use flate2::read::GzDecoder;
+use regex::Regex;
+use serde::{
+    Deserialize,
+    Serialize,
+    de::IgnoredAny,
+};
+
+use crate::in_turn::Turns;
+
+/// What the machine runs around a command.
+const SCRIPT: &str = include_str!("report.sh");
+/// The largest report that is read, in bytes; `report.sh` sends no larger one either. That of 10,000 tests has 2 MB.
+const LARGEST: u64 = 16_000_000;
+
+/// How cargo's own runner tells what it ran, as every pattern below: each number of a match counts. It has no stable report.
+static CARGO: LazyLock<Regex> =
+    pattern!(r"test result: .* ([0-9]+) passed; ([0-9]+) failed");
+/// How vitest tells it, which starts behind a script of a package that takes no option for a report.
+static VITEST: LazyLock<Regex> =
+    pattern!(r"\bTests +(?:([0-9]+) failed(?: \| ([0-9]+) passed)?|([0-9]+) passed)");
+/// How forge tells it: with its report it prints neither its text nor a trace.
+static FORGE: LazyLock<Regex> = pattern!(
+    r"^Ran .*: ([0-9]+) tests passed, ([0-9]+) failed|^No tests (?:found|match)"
+);
+
+/// The first tag of nextest's report, in the form of JUnit, which sums the tests up. No parser of XML reads it: that would be
+/// a new package for one tag, and another machine builds no commit that brings a package.
+static JUNIT: LazyLock<Regex> = pattern!(
+    r#"^<\?xml [^>]*\?>\s*<testsuites [^>]*\btests="([0-9]+)" skipped="([0-9]+)""#
+);
+/// The codes of nextest for a run that picked no test, where that is a failure and where it is none.
+const NO_TESTS: [i32; 2] = [4, 0];
+
+/// What is known of the tests of a run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Tested {
+    /// It started no test program.
+    Nothing,
+    /// A test program started, and how many tests it ran is not known.
+    Unknown,
+    /// So many tests ran: they passed or failed.
+    Ran(u64),
+}
+
+impl Tested {
+    /// What is known of both.
+    fn and(self, other: Tested) -> Tested {
+        match (self, other) {
+            (Tested::Nothing, one) | (one, Tested::Nothing) => one,
+            (Tested::Ran(one), Tested::Ran(other)) => {
+                Tested::Ran(one.saturating_add(other))
+            }
+            _ => Tested::Unknown,
+        }
+    }
+}
+
+/// A test program, as the script is told of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Program {
+    Nextest,
+    /// The runner that cargo has itself.
+    Cargo,
+    Forge,
+    Playwright,
+    /// A forge that runs once for each of several words.
+    Turn,
+}
+
+impl Program {
+    const ALL: [Program; 5] = [
+        Program::Nextest,
+        Program::Cargo,
+        Program::Forge,
+        Program::Playwright,
+        Program::Turn,
+    ];
+
+    fn name(self) -> &'static str {
+        match self {
+            Program::Nextest => "nextest",
+            Program::Cargo => "cargo",
+            Program::Forge => "forge",
+            Program::Playwright => "playwright",
+            Program::Turn => "turn",
+        }
+    }
+
+    /// The one that `command` starts by itself.
+    fn of(command: &[String]) -> Option<Program> {
+        let words: Vec<&str> = command.iter().map(String::as_str).collect();
+        match words.as_slice() {
+            ["cargo", "nextest", "run", ..] => Some(Program::Nextest),
+            ["cargo", "test" | "llvm-cov", ..] => Some(Program::Cargo),
+            ["forge", "test", ..] => Some(Program::Forge),
+            words if words.contains(&"playwright") && words.contains(&"test") => {
+                Some(Program::Playwright)
+            }
+            _ => None,
+        }
+    }
+
+    /// How its text tells what it ran; none where its report does.
+    fn text(self) -> Option<&'static Regex> {
+        match self {
+            Program::Cargo => Some(&CARGO),
+            Program::Forge => Some(&FORGE),
+            Program::Nextest | Program::Playwright | Program::Turn => None,
+        }
+    }
+}
+
+/// The mark by which the script's lines are told from those of the command, as that of [`Each`].
+///
+/// [`Each`]: crate::each::Each
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Report(String);
+
+/// What a line of the script says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Mark<'l> {
+    /// What follows is of this program.
+    Starts(Program),
+    /// The next piece of its report.
+    Piece(&'l str),
+    /// It ended with this code.
+    Ended(i32),
+    /// What follows is of so many words in turn.
+    Turns(usize),
+    /// The build needs a package that is not there.
+    Lacks,
+}
+
+impl Report {
+    /// The mark of a job on `commit`.
+    pub fn of(commit: &Sha) -> Report {
+        Report(format!("report on {commit}:"))
+    }
+
+    /// Where `command` begins behind the words that lead to its folder.
+    fn own(command: &[String]) -> usize {
+        match command.first().map(String::as_str) {
+            Some("env") => 3.min(command.len()),
+            _ => 0,
+        }
+    }
+
+    /// Whether `command` runs a script, which may start any program.
+    fn is_script(command: &[String]) -> bool {
+        let own = &command[Report::own(command)..];
+        own.first().is_some_and(|word| word == "bash")
+    }
+
+    /// Whether the script stands around `command`, so that each test program it starts is told.
+    fn covers(command: &[String]) -> bool {
+        let own = &command[Report::own(command)..];
+        let first = own.first().map(String::as_str);
+        matches!(first, Some("bash" | "cargo" | "forge")) || Program::of(own).is_some()
+    }
+
+    /// The call that runs `command` and tells of its tests; `command` itself where it may start a program of another kind.
+    pub fn command(&self, mut command: Vec<String>) -> Vec<String> {
+        if !Report::covers(&command) {
+            return command;
+        }
+        let own = command.split_off(Report::own(&command));
+        let builds = own.iter().any(|word| word == "cargo");
+        let kind = if builds { "builds" } else { "job" };
+        let call = |kind: &str| {
+            ["bash", "-c", SCRIPT, "report", &self.0, kind].map(str::to_owned)
+        };
+        command.extend(call(kind));
+        if let Some(program) = Program::of(&own) {
+            command.extend(call(program.name()));
+        }
+        command.extend(own);
+        command
+    }
+
+    /// What `line` of the job's output marks; none for a line of a command.
+    pub(crate) fn read<'l>(&self, line: &'l str) -> Option<Mark<'l>> {
+        let mut words = line.strip_prefix(&self.0)?.split_whitespace();
+        let mark = match (words.next()?, words.next()) {
+            ("starts", Some(name)) => {
+                let mut programs = Program::ALL.into_iter();
+                Mark::Starts(programs.find(|program| program.name() == name)?)
+            }
+            ("report", Some(piece)) => Mark::Piece(piece),
+            ("ended", Some(code)) => Mark::Ended(code.parse().ok()?),
+            ("turns", Some(many)) => Mark::Turns(many.parse().ok()?),
+            ("lacks", None) => Mark::Lacks,
+            _ => return None,
+        };
+        words.next().is_none().then_some(mark)
+    }
+}
+
+/// Why a report tells nothing.
+#[derive(Debug, thiserror::Error)]
+enum Unread {
+    #[error("it is larger than {LARGEST} bytes")]
+    TooLarge,
+    #[error("it is not whole: {0}")]
+    Cut(#[from] base64::DecodeError),
+    #[error("it is not whole: {0}")]
+    Packed(#[from] io::Error),
+    #[error("it does not read: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("it does not begin as one of nextest")]
+    Junit,
+}
+
+/// A report as it comes, in pieces.
+#[derive(Debug, Default)]
+struct Pieces(String);
+
+impl Pieces {
+    /// One piece over the limit stays, by which the whole is too large.
+    fn add(&mut self, piece: &str) {
+        if self.0.len() as u64 <= LARGEST {
+            self.0.push_str(piece);
+        }
+    }
+
+    /// The report; none where the program gave none.
+    fn whole(&self) -> Result<Option<Vec<u8>>, Unread> {
+        if self.0.is_empty() {
+            return Ok(None);
+        }
+        if self.0.len() as u64 > LARGEST {
+            return Err(Unread::TooLarge);
+        }
+        let packed = STANDARD.decode(&self.0)?;
+        let mut report = Vec::new();
+        GzDecoder::new(packed.as_slice())
+            .take(LARGEST + 1)
+            .read_to_end(&mut report)?;
+        match report.len() as u64 > LARGEST {
+            true => Err(Unread::TooLarge),
+            false => Ok(Some(report)),
+        }
+    }
+}
+
+/// What Playwright reports.
+#[derive(Deserialize)]
+struct Pages {
+    stats: PageStats,
+    /// What stopped it beside a test, such as a file that does not compile.
+    #[serde(default)]
+    errors: Vec<IgnoredAny>,
+}
+
+#[derive(Deserialize)]
+struct PageStats {
+    expected: u64,
+    unexpected: u64,
+    /// These passed at a later try.
+    flaky: u64,
+}
+
+/// A test program that has begun and not ended.
+#[derive(Debug)]
+struct Started {
+    program: Program,
+    /// How many tests its text tells of; none where no line does.
+    told: Option<u64>,
+    pieces: Pieces,
+}
+
+/// What a command tells of its tests, as its output is read.
+#[derive(Debug)]
+pub(crate) struct Tests {
+    /// Whether each test program of it is told by the script.
+    covered: bool,
+    now: Option<Started>,
+    /// Of the programs that ended; none where the command says nothing of any.
+    tested: Option<Tested>,
+    turns: Option<Turns>,
+    /// Whether cargo says that a package is missing.
+    pub(crate) lacks: bool,
+    /// Whether a program reports what stopped it beside its tests.
+    pub(crate) broke: bool,
+    /// Whether the browser tests ended without a report, so that they never began.
+    pub(crate) unstarted: bool,
+}
+
+impl Tests {
+    pub(crate) fn of(command: &[String]) -> Tests {
+        let covered = Report::covers(command);
+        Tests {
+            covered,
+            now: None,
+            // A script may start a program that nobody told of here, whose words alone tell it.
+            tested: (covered && !Report::is_script(command)).then_some(Tested::Nothing),
+            turns: None,
+            lacks: false,
+            broke: false,
+            unstarted: false,
+        }
+    }
+
+    /// What is known of its tests; none where no program is told and no line tells of any.
+    pub(crate) fn tested(&self) -> Option<Tested> {
+        let cut = self.now.as_ref().map(|_| Tested::Unknown);
+        self.tested.into_iter().chain(cut).reduce(Tested::and)
+    }
+
+    /// Reads a line of the command itself.
+    pub(crate) fn line(&mut self, line: &str) {
+        let count = |pattern: &Regex| {
+            let numbers = pattern.captures_iter(line).map(|found| {
+                let numbers = found.iter().skip(1).flatten();
+                let numbers =
+                    numbers.filter_map(|number| number.as_str().parse::<u64>().ok());
+                numbers.fold(0, u64::saturating_add)
+            });
+            numbers.reduce(u64::saturating_add)
+        };
+        if let Some(now) = &mut self.now {
+            let told = now.program.text().and_then(count);
+            now.told = now.told.into_iter().chain(told).reduce(u64::saturating_add);
+        } else if !self.covered {
+            let told = [&*CARGO, &*VITEST].into_iter().filter_map(count);
+            self.tested = self
+                .tested
+                .into_iter()
+                .chain(told.map(Tested::Ran))
+                .reduce(Tested::and);
+        }
+    }
+
+    /// Reads a line of the script, and gives what the log says for it.
+    pub(crate) fn mark(&mut self, mark: Mark<'_>) -> Vec<String> {
+        match mark {
+            Mark::Starts(program) => {
+                self.ends(None);
+                self.now = Some(Started {
+                    program,
+                    told: None,
+                    pieces: Pieces::default(),
+                });
+                Vec::new()
+            }
+            Mark::Piece(piece) => {
+                if let Some(now) = &mut self.now {
+                    now.pieces.add(piece);
+                }
+                Vec::new()
+            }
+            Mark::Ended(code) => self.ends(Some(code)),
+            Mark::Turns(many) => {
+                self.turns = Some(Turns::of(many));
+                Vec::new()
+            }
+            Mark::Lacks => {
+                self.lacks = true;
+                Vec::new()
+            }
+        }
+    }
+
+    /// The program that goes on ended with `code`; none where it said no end.
+    fn ends(&mut self, code: Option<i32>) -> Vec<String> {
+        let Some(now) = self.now.take() else {
+            return Vec::new();
+        };
+        let report = now.pieces.whole();
+        let mut lines = Vec::new();
+        let ran = match now.program {
+            Program::Cargo | Program::Forge => Ok(now.told),
+            Program::Nextest => Tests::nextest(code, report),
+            Program::Playwright => self.pages(code, report),
+            Program::Turn => {
+                let Some(turns) = &mut self.turns else {
+                    return lines;
+                };
+                let is_first = turns.is_new();
+                let read = report.and_then(|report| {
+                    let read = report.map(|report| serde_json::from_slice(&report));
+                    Ok(read.transpose()?)
+                });
+                let (suites, why) = match read {
+                    Ok(suites) => (suites, None),
+                    Err(why) => (None, Some(why)),
+                };
+                lines = turns.next(suites);
+                // The other words run the same tests again.
+                if !is_first {
+                    return lines;
+                }
+                why.map_or_else(|| Ok(turns.ran()), Err)
+            }
+        };
+        let ran = ran.unwrap_or_else(|why| {
+            tracing::warn!(program = now.program.name(), %why, "co run: a report of tests is not read");
+            None
+        });
+        let tested = ran.map_or(Tested::Unknown, Tested::Ran);
+        self.tested = Some(self.tested.map_or(tested, |before| before.and(tested)));
+        lines
+    }
+
+    /// How many tests nextest ran; none where that is not known.
+    fn nextest(
+        code: Option<i32>,
+        report: Result<Option<Vec<u8>>, Unread>,
+    ) -> Result<Option<u64>, Unread> {
+        let Some(report) = report? else {
+            let picked_none = code.is_some_and(|code| NO_TESTS.contains(&code));
+            return Ok(picked_none.then_some(0));
+        };
+        let report = String::from_utf8_lossy(&report);
+        let sums = JUNIT.captures(&report).ok_or(Unread::Junit)?;
+        let sum = |at: usize| sums[at].parse::<u64>().map_err(|_| Unread::Junit);
+        Ok(Some(sum(1)?.saturating_sub(sum(2)?)))
+    }
+
+    /// The same of Playwright, with what else it says of them.
+    fn pages(
+        &mut self,
+        code: Option<i32>,
+        report: Result<Option<Vec<u8>>, Unread>,
+    ) -> Result<Option<u64>, Unread> {
+        let Some(report) = report? else {
+            self.unstarted |= code.is_some_and(|code| code != 0);
+            return Ok(None);
+        };
+        let Pages { stats, errors } = serde_json::from_slice(&report)?;
+        self.broke |= !errors.is_empty();
+        let ran = [stats.expected, stats.unexpected, stats.flaky];
+        Ok(Some(ran.into_iter().fold(0, u64::saturating_add)))
+    }
+}

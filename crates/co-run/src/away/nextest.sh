@@ -50,15 +50,25 @@ if missing:
     picked+=("$name")
   done <<< "$names"
 fi
+# Starts a test program of the kind <1>, whose tests are told by report.sh where whoever started this script gave it.
+starts() {
+  local kind=$1
+  shift
+  if [ "${CO_REPORT:-}" ]; then
+    bash -c "$CO_REPORT" report "$CO_MARK" "$kind" "$@"
+  else
+    "$@"
+  fi
+}
 if [ "$#" = 0 ]; then
-  "${own[@]}" ${picked[@]+"${picked[@]}"}
+  starts cargo "${own[@]}" ${picked[@]+"${picked[@]}"}
   exit
 fi
-"$@" ${picked[@]+"${picked[@]}"}
+starts nextest "$@" ${picked[@]+"${picked[@]}"}
 code=$?
 # 100: a test failed. By any other code nothing was built. None of the picked ones stands in a text.
 if [ "$texts" = texts ] && [ ! "$digests" ] && { [ "$code" = 0 ] || [ "$code" = 100 ]; }; then
   # The words that pick tests pick among these too.
-  "${own[@]:0:2}" --doc "${own[@]:2}" || code=$((code ? code : $?))
+  starts cargo "${own[@]:0:2}" --doc "${own[@]:2}" || code=$((code ? code : $?))
 fi
 exit "$code"

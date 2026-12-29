@@ -28,6 +28,7 @@ use co_run::{
     Lanes,
     Out,
     State,
+    Tested,
     What,
 };
 use nix::{
@@ -54,7 +55,8 @@ use super::{
 };
 
 pub(crate) const STARTED: &str = "echo 'started 7 0123456789abcdef0123456789abcdef'";
-const PASSED: &str = "echo 'test result: ok. 3 passed; 0 failed; 0 ignored'";
+const PASSED: &str = "report=$(printf '%s' \"$order\" | grep -o 'report on [0-9a-f]*:' | head -n 1)\necho \"$report starts cargo\"\n\
+                      echo 'test result: ok. 3 passed; 0 failed; 0 ignored'\necho \"$report ended 0\"";
 
 impl Bench {
     /// What keeps the call's order in `sent`, tells a job of a public commit that the machine holds `base`, and keeps what
@@ -63,7 +65,7 @@ impl Bench {
         let sent = self.folder().join("sent");
         let sent = sent.display();
         format!(
-            "read -r order; echo \"$order\" > '{sent}'\ncase $order in *'\"send\":\"diff\"'*) echo 'base {base}'; esac\ncat >> '{sent}'"
+            "read -r order; printf '%s\\n' \"$order\" > '{sent}'\ncase $order in *'\"send\":\"diff\"'*) echo 'base {base}'; esac\ncat >> '{sent}'"
         )
     }
 
@@ -278,6 +280,7 @@ fn the_files_go_as_they_were_when_the_run_was_added() -> Outcome {
         "{}",
         queue.output(id)
     );
+    assert_eq!(queue.runs.one(id)?.entry.tested, Some(Tested::Ran(3)));
     Ok(())
 }
 
@@ -290,7 +293,7 @@ fn the_call_begins_before_github_answers_and_carries_nothing_until_then() -> Out
         let (pipe, sent) = (queue.pipe("called"), bench.folder().join("sent"));
         // The end of its input is the end of a call that was asked for nothing.
         let call = format!(
-            "echo up > '{}'\nread -r order || {{ echo nothing > '{sent}'; exit; }}\necho \"$order\" > '{sent}'\n\
+            "echo up > '{}'\nread -r order || {{ echo nothing > '{sent}'; exit; }}\nprintf '%s\\n' \"$order\" > '{sent}'\n\
              echo 'base none'\ncat > /dev/null\n{STARTED}\n{PASSED}\n{}",
             pipe.display(),
             ends(0),
