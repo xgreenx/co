@@ -84,6 +84,21 @@ impl Given {
         [&self.word].into_iter().chain(&self.value).cloned()
     }
 
+    /// What it hands the remote, where it is a push option.
+    fn for_remote(&self) -> Option<String> {
+        let text = self.word.to_string_lossy();
+        match &self.value {
+            Some(value) if ["-o", "--push-option"].contains(&&*text) => {
+                Some(value.to_string_lossy().into_owned())
+            }
+            Some(_) => None,
+            None => ["--push-option=", "-o"]
+                .iter()
+                .find_map(|option| text.strip_prefix(option))
+                .map(str::to_owned),
+        }
+    }
+
     /// Whether it lets a push move a ref to a commit that does not hold the one there.
     fn forces(&self) -> bool {
         let text = self.word.to_string_lossy();
@@ -190,28 +205,19 @@ impl PushWords {
 
     /// Takes in the option `word`, with the next word where that is its `value`.
     fn option(&mut self, word: OsString, value: Option<OsString>) {
-        let text = word.to_string_lossy();
-        let given = match &value {
-            Some(value) if ["-o", "--push-option"].contains(&&*text) => {
-                Some(value.to_string_lossy().into_owned())
-            }
-            Some(_) => None,
-            None => ["--push-option=", "-o"]
-                .iter()
-                .find_map(|option| text.strip_prefix(option))
-                .map(str::to_owned),
-        };
+        let given = Given { word, value };
         match given
+            .for_remote()
             .as_deref()
             .and_then(|given| given.strip_prefix(UNCHECKED))
         {
             Some(why) => self.unchecked = Some(why.trim().to_owned()),
             None => {
                 // git forgets those that stand before it.
-                if text == "--no-push-option" {
+                if given.word == "--no-push-option" {
                     self.unchecked = None;
                 }
-                self.options.push(Given { word, value });
+                self.options.push(given);
             }
         }
     }
@@ -276,10 +282,15 @@ impl PushWords {
         call.elsewhere("push", words.collect())
     }
 
-    /// The words that ask git what it would send, which `--no-quiet` has it print whatever the push says.
+    /// The words that ask git what it would send, which `--no-quiet` has it print whatever the push says. Push options stay out:
+    /// the remote's end may be gone before a dry run writes them, and SIGPIPE then ends git without a word.
     fn asked(&self) -> impl Iterator<Item = OsString> {
         let asks = ["--dry-run", "--porcelain", "--no-quiet", "--"];
-        let options = self.options.iter().flat_map(Given::words);
+        let options = self
+            .options
+            .iter()
+            .filter(|given| given.for_remote().is_none());
+        let options = options.flat_map(Given::words);
         let named = self.remote.iter().chain(&self.refspecs).cloned();
         options.chain(asks.map(OsString::from)).chain(named)
     }

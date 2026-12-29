@@ -14,17 +14,20 @@ use co_command::git::{
     Difference,
     GitCall,
     GitSettings,
+    GitShim,
     Pinned,
     PublicClones,
     PushWords,
     Sent,
     SignIn,
+    Would,
 };
 use co_core::{
     Env,
     Sha,
     company::CHECKOUT,
 };
+use co_fixtures::Program as _;
 
 /// A session's git variables.
 trait Session {
@@ -266,6 +269,40 @@ fn the_words_of_a_call_that_may_be_a_sign_in_are_found_by_their_place() {
     ] {
         assert_eq!(found(line), None, "{line}");
     }
+}
+
+/// Break: hand the push options to the dry run too, whose remote may be gone before git writes them.
+#[test]
+fn what_a_push_would_do_is_asked_without_its_push_options() -> Result<(), Box<dyn Error>>
+{
+    let folder = tempfile::tempdir()?;
+    let real = folder.path().join("git");
+    real.script("#!/bin/sh\necho \"$*\"\nexit 1\n")?;
+    let env = Env([("PATH".into(), "/usr/bin:/bin".into())].into());
+    let git = GitShim {
+        real: &real,
+        env: &env,
+        checkout: folder.path(),
+    };
+    for options in [
+        "-o ci.skip",
+        "-oci.skip",
+        "--push-option ci.skip",
+        "--push-option=ci.skip",
+    ] {
+        let line = format!("push -v {options} --receive-pack there origin lights");
+        let call = GitCall::of(line.split_whitespace().map(OsString::from));
+        let push = PushWords::of(&call).ok_or("a push")?;
+        let Would::Fail(done) = git.would(&call, &push, folder.path())? else {
+            return Err("it ends with 1".into());
+        };
+        assert_eq!(
+            String::from_utf8(done.stdout)?,
+            "push -v --receive-pack there --dry-run --porcelain --no-quiet -- origin lights\n",
+            "{options}"
+        );
+    }
+    Ok(())
 }
 
 /// Breaks: read `-fu` as one option; take the value of an option for the remote; hand git the reason; or send the refspecs of
