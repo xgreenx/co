@@ -1,9 +1,9 @@
 //! The layer table: every workspace crate names its layer, and depends only on crates of a lower layer; its tests
 //! also use the test drivers of a crate marked `harness`. Every crate takes the workspace's lints, which forbid
-//! `unsafe`, but the one marked `unsafe_allowed`. A library or binary that builds no test program holds no test. No
-//! two test programs share a name, and a crate's tests are one program but for those in [`APART`]. The crate below all
-//! others names the most lines its source may have. No item is shown to some modules of its crate alone,
-//! and an error becomes a refusal in one way.
+//! `unsafe`, but the one marked `unsafe_allowed`. A library or binary that builds no test program holds no test, and
+//! a library is checked once. No two test programs share a name, and a crate's tests are one program but for those in
+//! [`APART`]. The crate below all others names the most lines its source may have. No item is shown to some modules of
+//! its crate alone, and an error becomes a refusal in one way.
 
 use cargo_metadata::{
     DependencyKind,
@@ -139,6 +139,19 @@ struct WorkspaceLints {
 #[derive(Deserialize)]
 struct SharedLints {
     lints: LintTable,
+}
+
+/// The part of a crate's `Cargo.toml` that says which programs cargo makes of its library.
+#[derive(Deserialize)]
+struct Targets {
+    lib: Option<Library>,
+}
+
+/// A crate's `[lib]`.
+#[derive(Deserialize)]
+struct Library {
+    /// Whether it holds benches: cargo takes it so where this is missing.
+    bench: Option<bool>,
 }
 
 /// A crate's `[package.metadata.co]`.
@@ -400,6 +413,23 @@ impl Workspace {
                 let line = line.trim_start();
                 line.starts_with("#[test]") || line.starts_with("#[tokio::test")
             })?);
+        }
+        Ok(found)
+    }
+
+    /// The crates whose library does not say `bench = false`: with `--all-targets` cargo then checks all of it once more, as a
+    /// program of benches, which none of them has.
+    fn checked_twice(&self) -> Result<Vec<String>, Box<dyn Error>> {
+        let mut found = Vec::new();
+        for package in self.0.workspace_packages() {
+            if !package.targets.iter().any(Target::is_lib) {
+                continue;
+            }
+            let manifest = fs::read_to_string(&package.manifest_path)?;
+            let Targets { lib } = toml::from_str(&manifest)?;
+            if lib.is_none_or(|lib| lib.bench != Some(false)) {
+                found.push(package.name.to_string());
+            }
         }
         Ok(found)
     }
@@ -710,6 +740,13 @@ fn every_crate_carries_the_licence() -> Result<(), Box<dyn Error>> {
 #[test]
 fn a_target_that_builds_no_test_program_holds_no_test() -> Result<(), Box<dyn Error>> {
     assert_eq!(Workspace::read()?.unrun_tests()?, Vec::<String>::new());
+    Ok(())
+}
+
+/// Break: leave `bench = false` out of the `[lib]` of one crate.
+#[test]
+fn each_library_is_checked_once() -> Result<(), Box<dyn Error>> {
+    assert_eq!(Workspace::read()?.checked_twice()?, Vec::<String>::new());
     Ok(())
 }
 
