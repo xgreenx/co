@@ -50,10 +50,10 @@ use co_fixtures::{
         line,
     },
     github::{
-        ALL_METHODS,
         FakeGitHub,
         app,
         ci_at,
+        open_state,
     },
     pr,
     settings::{
@@ -337,17 +337,8 @@ impl Tells for FakeGitHub {
         };
         self.head_states.insert(url.to_owned(), head);
         let merge = MergeState {
-            status: MergeStatus::Clean,
-            decision: None,
-            rebaseable: true,
             state,
-            stacked_on: None,
-            base: "main".to_owned(),
-            default_branch: "main".to_owned(),
-            by_itself: false,
-            landed: None,
-            vetoers: Vec::new(),
-            methods: ALL_METHODS,
+            ..open_state(MergeStatus::Clean)
         };
         self.merge_state.insert(url.to_owned(), merge);
         let checks = ci_at(head_at.as_str(), Some(RollupState::Success), "page", "main");

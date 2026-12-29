@@ -20,13 +20,13 @@ use co_core::{
 };
 use co_fixtures::{
     github::{
-        ALL_METHODS,
         Batch,
         FakeGitHub,
         Read,
         Together,
         app,
         ci_at,
+        open_state,
     },
     pr,
     tasks::{
@@ -94,19 +94,7 @@ impl Answers {
         ci.passed = vec!["tests".to_owned()];
         Answers {
             ci,
-            merge: MergeState {
-                status: MergeStatus::Clean,
-                decision: None,
-                rebaseable: true,
-                state: PrState::Open,
-                stacked_on: None,
-                base: "main".to_owned(),
-                default_branch: "main".to_owned(),
-                by_itself: false,
-                landed: None,
-                vetoers: Vec::new(),
-                methods: ALL_METHODS,
-            },
+            merge: open_state(MergeStatus::Clean),
             notes: Vec::new(),
         }
     }

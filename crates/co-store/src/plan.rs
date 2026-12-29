@@ -446,7 +446,6 @@ impl Row {
         }
     }
 
-    /// The state cell in lower case; empty for none.
     /// Whether it names an owner and is not over.
     pub fn open(&self) -> bool {
         ANY_WORD.is_match(&self.owner) && !self.ended()

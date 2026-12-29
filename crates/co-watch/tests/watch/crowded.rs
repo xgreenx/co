@@ -22,7 +22,6 @@ use co_core::{
     Decision,
     PrJoined,
     PrRow,
-    PrState,
     PullRequestRef,
     Refusal,
     RowCancelled,
@@ -35,11 +34,11 @@ use co_core::{
 use co_fixtures::{
     clock::Hands,
     github::{
-        ALL_METHODS,
         FakeGitHub,
         Repo as _,
         TRUNK,
         ci_at,
+        open_state,
     },
     pr,
     settings::settings,
@@ -64,7 +63,6 @@ use co_github::{
     KeptCarry,
     Known,
     MainRow,
-    MergeState,
     MergeStatus,
     OpenPull,
     Outcome,
@@ -3661,7 +3659,7 @@ fn each_open_request_says_what_it_needs() {
         } else {
             MergeStatus::Blocked
         };
-        github.merge_state.insert(link(n), merges(status));
+        github.merge_state.insert(link(n), open_state(status));
     }
     crowding.github = Arc::new(github);
     let board = CallBoard::default();
@@ -3719,23 +3717,6 @@ fn each_open_request_says_what_it_needs() {
             ),
         ]
     );
-}
-
-/// Whether GitHub merges a request, by `status`.
-fn merges(status: MergeStatus) -> MergeState {
-    MergeState {
-        status,
-        decision: None,
-        rebaseable: true,
-        state: PrState::Open,
-        stacked_on: None,
-        base: "main".to_owned(),
-        default_branch: "main".to_owned(),
-        by_itself: false,
-        landed: None,
-        vetoers: Vec::new(),
-        methods: ALL_METHODS,
-    }
 }
 
 /// Breaks: ask GitHub at each question; go on with what it told before once an event came; or judge a draft that is to be

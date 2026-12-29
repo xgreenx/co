@@ -41,10 +41,10 @@ use co_core::{
 };
 use co_fixtures::{
     github::{
-        ALL_METHODS,
         FakeGitHub,
         app,
         ci_at,
+        open_state,
         opened,
     },
     pr,
@@ -272,19 +272,7 @@ impl Acting for HeldAtTheLook<'_> {
 pub(crate) fn github() -> FakeGitHub {
     let mut ci = ci_at(HEAD, Some(RollupState::Success), "feature", "main");
     ci.passed = vec!["tests".to_owned()];
-    let merge = MergeState {
-        status: MergeStatus::Clean,
-        decision: None,
-        rebaseable: true,
-        state: PrState::Open,
-        stacked_on: None,
-        base: "main".to_owned(),
-        default_branch: "main".to_owned(),
-        by_itself: false,
-        landed: None,
-        vetoers: Vec::new(),
-        methods: ALL_METHODS,
-    };
+    let merge = open_state(MergeStatus::Clean);
     let activity = Activity {
         pushed: None,
         notes: Vec::new(),

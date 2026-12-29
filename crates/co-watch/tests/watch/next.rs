@@ -49,12 +49,12 @@ use co_core::{
 };
 use co_fixtures::{
     github::{
-        ALL_METHODS,
         Asked,
         Batch,
         FakeGitHub,
         app,
         ci_at,
+        open_state,
     },
     logs::Warnings,
     member_name,
@@ -401,19 +401,7 @@ fn github_aside(status: MergeStatus) -> FakeGitHub {
 
 /// GitHub with PR 9 open and clean to merge, and its CI as `ci`.
 fn github(ci: Ci) -> FakeGitHub {
-    let state = MergeState {
-        status: MergeStatus::Clean,
-        decision: None,
-        rebaseable: true,
-        state: PrState::Open,
-        stacked_on: None,
-        base: "main".to_owned(),
-        default_branch: "main".to_owned(),
-        by_itself: false,
-        landed: None,
-        vetoers: Vec::new(),
-        methods: ALL_METHODS,
-    };
+    let state = open_state(MergeStatus::Clean);
     FakeGitHub {
         merge_state: [(URL.to_owned(), state)].into(),
         files: [(URL.to_owned(), vec!["src/lib.rs".to_owned()])].into(),
@@ -1641,17 +1629,8 @@ fn a_merged_pr_drops() {
         merge_state: [(
             URL.to_owned(),
             MergeState {
-                status: MergeStatus::Unknown,
-                decision: None,
-                rebaseable: true,
                 state: PrState::Merged,
-                stacked_on: None,
-                base: "main".to_owned(),
-                default_branch: "main".to_owned(),
-                by_itself: false,
-                landed: None,
-                vetoers: Vec::new(),
-                methods: ALL_METHODS,
+                ..open_state(MergeStatus::Unknown)
             },
         )]
         .into(),
