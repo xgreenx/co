@@ -82,6 +82,7 @@ pub(crate) use settled::SettledRaw;
 pub(crate) use squash::{
     SQUASH,
     SquashAt,
+    Squashed,
 };
 pub(crate) use state::StateRaw;
 pub(crate) use tips::{

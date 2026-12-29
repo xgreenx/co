@@ -146,14 +146,10 @@ pub use judge::{
     Said,
 };
 pub(crate) use judged::Judged;
+use last_look::RowLook;
 pub use last_look::{
     EndedLook,
-    LastLook,
     Later,
-    LookWait,
-    Looker,
-    PartsLeft,
-    RowLook,
 };
 pub use linked_request::{
     LinkedRequest,
@@ -455,8 +451,10 @@ pub struct Task {
     pub scopes: IndexMap<String, Vec<Repo>>,
     /// Each plan row's last take, by row id.
     pub row_takes: IndexMap<String, Take>,
-    /// The last look at each plan row whose work merged, by row id.
+    /// What was found of each plan row once its work was merged, by row id.
     pub row_looks: BTreeMap<String, RowLook>,
+    /// The merged requests that each plan row last ended with, by row id.
+    pub ended_with: BTreeMap<String, BTreeSet<ChangeName>>,
     /// What an agent answered about the design of plan rows, the oldest first.
     pub shapes: Vec<ShapeTold>,
     /// What each row answered last to each point of the owner, by the row's id.
@@ -467,8 +465,6 @@ pub struct Task {
     pub row_lefts: IndexMap<String, Left>,
     /// Each member that ever took a plan row, by row id: one that gave it back stays.
     pub row_holders: BTreeMap<String, BTreeSet<String>>,
-    /// Each member whose requests built a plan row beside its own, by the id of that row.
-    pub built_beside: BTreeMap<String, BTreeSet<String>>,
     /// The member each joined Claude session runs as, by that session.
     pub aliases: IndexMap<String, String>,
     /// Each bound peer reviewer, with the author whose PRs it reviews.
@@ -1067,8 +1063,7 @@ impl Task {
                 .or_default()
                 .push(self.events.len());
         }
-        let member = self.member_id(&event.session).to_owned();
-        self.hears_of_look(&event, &member);
+        self.hears_of_look(&event);
         let row = match &event.body {
             Body::Taken(taken) => Some(&taken.row),
             Body::Left(left) => Some(&left.row),

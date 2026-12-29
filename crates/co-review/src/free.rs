@@ -114,7 +114,7 @@ impl FreeRow {
     }
 }
 
-/// The command that takes it where it is free, its name, its first sentence, and what a last look found that opened it
+/// The command that takes it where it is free, its name, its first sentence, and what a member found that opened it
 /// again.
 impl fmt::Display for FreeRow {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

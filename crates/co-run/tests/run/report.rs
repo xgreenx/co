@@ -79,10 +79,10 @@ impl Programs {
             commit: COMMIT.parse()?,
             shown: None,
             hosted: None,
-            reports: Runners::of(&Build::at(SAMPLE))?.reports(),
+            runners: Runners::of(&Build::at(SAMPLE))?,
             command: command.iter().map(|word| (*word).to_owned()).collect(),
         };
-        let words = Report::of(&job.commit).command(sent, &job.reports);
+        let words = Report::of(&job.commit).command(sent, &job.runners);
         let words = shlex::try_join(words.iter().map(String::as_str))?;
         let folder = self.folder().display();
         let call = self.folder().join("call.sh");
@@ -528,9 +528,9 @@ fn a_program_that_starts_in_each_package_or_by_npm_is_counted_by_its_text() -> O
 #[test]
 fn a_command_that_starts_its_tests_by_itself_is_read_by_its_text() -> Outcome {
     let own = ["pnpm", "test"].map(str::to_owned).to_vec();
-    let reports = Runners::of(&Build::at(SAMPLE))?.reports();
+    let runners = Runners::of(&Build::at(SAMPLE))?;
     assert_eq!(
-        Report::of(&COMMIT.parse()?).command(own.clone(), &reports),
+        Report::of(&COMMIT.parse()?).command(own.clone(), &runners),
         own
     );
     for (said, tested) in [
@@ -549,5 +549,26 @@ fn a_command_that_starts_its_tests_by_itself_is_read_by_its_text() -> Outcome {
         let (end, log) = programs.tells(&["pnpm", "test"])?;
         assert_eq!(end, Ok(Ended { code: 1, tested }), "{log}");
     }
+    Ok(())
+}
+
+/// Breaks: ask for a report that the settings do not name; or let a row of the settings stand beside the one of its name.
+#[test]
+fn a_row_of_the_settings_takes_the_place_of_the_one_that_co_ships() -> Outcome {
+    let words = ["pytest".to_owned()];
+    let report = Report::of(&COMMIT.parse()?);
+    let shipped = Runners::default();
+    assert_eq!(report.command(words.to_vec(), &shipped), words);
+    let folder = tempfile::tempdir()?;
+    let row =
+        "[[runner]]\nname = \"forge test\"\nsummary = '^baked'\nnumber = '(\\d+)'\n";
+    fs::write(folder.path().join("tests.toml"), row)?;
+    let own = Runners::of(&Build::at(folder.path()))?;
+    let forge = "Ran 1 test suite in 1ms (1ms CPU time): 3 tests passed, 0 failed, 0 skipped (3 total tests)";
+    assert_eq!((shipped.ran(forge), own.ran(forge)), (Some(3), None));
+    assert_eq!(
+        (own.ran("baked 2"), own.ran("3 passed in 0.01s")),
+        (Some(2), Some(3))
+    );
     Ok(())
 }

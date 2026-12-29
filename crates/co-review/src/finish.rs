@@ -647,18 +647,6 @@ impl Company<'_> {
                 });
                 return Ok(Finish::Over { row: Box::new(row), at });
             }
-            if let (How::Done(_), Some(look)) = (how, task.open_look(row.id())) {
-                let who = look.holder.as_ref().map_or_else(
-                    || "whoever takes the look".to_owned(),
-                    |holder| holder.name.clone(),
-                );
-                return Err(Refusal::new(format!(
-                    "row {0} of {task_id} is merged, and {who} says whether it works: `co look works {task_id} {0} \
-                     \"<what it showed>\"` ends it. Its builder has nothing left to do there.",
-                    row.id()
-                ))
-                .into());
-            }
             if row.state.is_none() {
                 return Err(Refusal::new(format!(
                     "the table of row {} in {task_id}'s plan.md has no `state` column, so nothing can say it is over: \
@@ -743,9 +731,6 @@ impl Company<'_> {
             };
             let mut closed = self.end_row(write, task_id, end)?;
             closed.beside = beside;
-            if matches!(how, How::Done(_)) {
-                self.looks_at_ended(write, task_id, &mut closed, &states)?;
-            }
             let own: BTreeSet<&PullRequestRef> =
                 closed.task.linked_prs().chain(closed.task.joined_prs()).collect();
             let mut named: Vec<PullRequestRef> = Vec::new();
@@ -757,34 +742,6 @@ impl Company<'_> {
             closed.named = named;
             Ok(Finish::Closed(Box::new(closed)))
         })
-    }
-
-    /// Opens the look at the row that `closed` ended by hand, about its merged requests and those it left, as `states` has
-    /// them: also where the last look found that it does not work, or its builder said that more comes. None where a look
-    /// saw it work with the same ones.
-    fn looks_at_ended(
-        &mut self,
-        write: &mut Write<'_>,
-        task_id: &TaskId,
-        closed: &mut Closed,
-        states: &States,
-    ) -> Result<(), CompanyError> {
-        let (task, row) = (&closed.task, closed.row.id());
-        let left = closed
-            .results
-            .iter()
-            .flat_map(|text| PullRequestRef::linked(text));
-        let merged = left.filter(|pr| states.of(pr) == Some(PrState::Merged));
-        let named = merged.filter_map(|pr| task.first_name(&pr.subject()).change());
-        let mut requests = task.merged_for(row);
-        requests.extend(named);
-        if task.works_with(row, &requests) {
-            return Ok(());
-        }
-        if let Some(opened) = task.opens_again(row, requests) {
-            closed.task = self.append(write, task_id.as_str(), opened.into(), None)?;
-        }
-        Ok(())
     }
 
     /// Writes that a row is over, `end`, into the plan and the task's log, and tells which others that opens.

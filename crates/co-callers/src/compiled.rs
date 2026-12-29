@@ -314,6 +314,13 @@ impl Refused {
         "cargo ends with 101 for each package that it does not get",
     );
 
+    /// Cargo's word for a package that did not come by ssh, which takes a key of everybody. Where no connection comes about, it
+    /// never asks for one.
+    const BY_SSH: Wording = Wording::new(
+        "unable to update ssh://",
+        "cargo ends with 101 for each package that it does not get",
+    );
+
     /// How the system tells that the disk is full.
     const FULL: Wording = Wording::new(
         "No space left on device",
@@ -393,7 +400,9 @@ impl Refused {
         let causes = lines
             .take_while(|line| !line.starts_with("error"))
             .collect::<Vec<_>>();
-        if causes.iter().any(|line| Refused::NO_KEY.is_in(line))
+        let needs_key =
+            |line: &&str| Refused::NO_KEY.is_in(line) || Refused::BY_SSH.is_in(line);
+        if causes.iter().any(needs_key)
             && let Some(package) = error.split('`').nth(1)
         {
             return format!(
@@ -1611,7 +1620,13 @@ impl Build<'_> {
             }
             other => other,
         };
-        let mut workspace = self.workspace(&at, &env, nightly, runner).map_err(theirs)?;
+        let reads = fenced
+            .as_ref()
+            .map(|fenced| fenced.step(Step::Manifests, outer));
+        let reads = reads
+            .as_ref()
+            .map_or(outer, |steps| steps as &dyn CommandRunner);
+        let mut workspace = self.workspace(&at, &env, nightly, reads).map_err(theirs)?;
         if so_far.done.contains(&workspace.folder) {
             return Ok(None);
         }

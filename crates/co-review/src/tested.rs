@@ -15,6 +15,7 @@ use co_callers::{
 };
 use co_core::{
     At,
+    LastTest,
     MergeTable,
     PullRequestRef,
     Refusal,
@@ -36,27 +37,18 @@ use crate::{
     holds::Untold,
 };
 
-/// The newest run of a test that came to an end of its own.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct EndedRun {
-    /// Its number.
-    pub id: u64,
-    /// Whether it passed.
-    pub passed: bool,
-}
-
 /// The test runs of this computer.
 pub trait TestRuns {
     /// The newest run of the command `words` in `folder`, over exactly the files of `tree`, among those that passed or
     /// failed. A command for every test is also run by another that runs them all, and by none that keeps to some.
-    /// None on these files is older than `since`.
+    /// None on these files is older than `since`. A newer run whose record nobody can read leaves the end unknown.
     fn last_run(
         &self,
         tree: &str,
         folder: &Path,
         words: &str,
         since: At,
-    ) -> Result<Option<EndedRun>, Refusal>;
+    ) -> Result<Option<LastTest>, Refusal>;
 
     /// The arguments of `co run add` that make such a run of the whole command `words`.
     fn whole_run(&self, words: &str) -> String;
@@ -367,13 +359,16 @@ impl Untested<'_> {
         for OwnTests { folder, command } in owes.runs {
             let last = runs.last_run(&tree, Path::new(&folder), &command, since)?;
             let lacks = match last {
-                Some(EndedRun { id, passed: true }) => {
+                Some(LastTest::Passed(id)) => {
                     passed.push(id);
                     continue;
                 }
-                Some(EndedRun { id, passed: false }) => {
+                Some(LastTest::Failed(id)) => {
                     format!("run {id} of `{command}` failed on its files.")
                 }
+                Some(LastTest::Unknown(id)) => format!(
+                    "the record of run {id} does not read or is gone, and it may be a newer run of `{command}` on its files."
+                ),
                 None => format!(
                     "its files ask for a run of `{command}`, and none ended on them."
                 ),

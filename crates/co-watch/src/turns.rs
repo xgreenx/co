@@ -370,6 +370,29 @@ pub(crate) struct Waiting<'w> {
 }
 
 impl Waiting<'_> {
+    /// The request of ours in `repo` whose merge waits for the index of its head alone, the first that asked at `now`; none
+    /// where the duty builds it already, or a crash of the daemon cut its build.
+    pub(crate) fn merge(
+        &self,
+        repo: &Repo,
+        now: Timestamp,
+    ) -> Result<Option<UnderReview>, CallersIndexError> {
+        let lines: StateFile<Lines> =
+            StateFile::open_or_set_aside(self.state.join(FILE), |error| {
+                tracing::warn!(%error, "the order of the builds begins anew");
+            })?;
+        let lines = lines.state();
+        let under_way = lines.under_way.as_ref();
+        let under_way = under_way.and_then(|build| build.head.as_ref());
+        let due = self.ours(lines, now)?;
+        Ok(due.requests.into_iter().find(|one| {
+            one.name.repo() == repo
+                && due.merges.contains(&one.name)
+                && lines.cut.place(&Head::of(one)).is_none()
+                && under_way != Some(&Head::of(one))
+        }))
+    }
+
     /// Those of ours at `now`, by what `lines` keep.
     pub(crate) fn ours(
         &self,

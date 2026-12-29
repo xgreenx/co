@@ -12,6 +12,7 @@ layer = 3
 
 [lib]
 test = false
+bench = false
 
 [dependencies]
 # base64: the GitHub App JWT's URL-safe base64.

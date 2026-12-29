@@ -218,7 +218,7 @@ fn the_sorting_costs_what_its_tokens_cost_on_its_model() {
     assert_eq!(claude.seen.lock().expect("an unpoisoned list").len(), 0);
 }
 
-/// Break: keep the caller's HOME, and the session finds the user's sign-in there.
+/// Breaks: keep the caller's HOME, and the session finds the user's sign-in there; or let claude send its telemetry.
 #[test]
 fn the_key_is_the_session_s_only_sign_in_and_its_home_the_folder_given() -> io::Result<()>
 {
@@ -254,6 +254,7 @@ fn the_key_is_the_session_s_only_sign_in_and_its_home_the_folder_given() -> io::
         format!("CLAUDE_CONFIG_DIR={folder}"),
         format!("TMPDIR={folder}"),
         format!("CLAUDE_CODE_TMPDIR={folder}"),
+        "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1".to_owned(),
     ] {
         assert!(given.contains(&line), "{line} is not in {given:?}");
     }

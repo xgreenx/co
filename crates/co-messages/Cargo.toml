@@ -10,6 +10,10 @@ publish.workspace = true
 [package.metadata.co]
 layer = 4
 
+[lib]
+test = false
+bench = false
+
 [dependencies]
 base64.workspace = true
 co-core.workspace = true

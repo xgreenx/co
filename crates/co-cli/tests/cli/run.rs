@@ -2756,7 +2756,7 @@ fn co_cargo_queues_what_the_queue_starts_runs_light_commands_and_refuses_the_res
         ("cargo", &["install", "x", "--version", "1.0.0"]),
         ("cargo", &["--locked", "rustc"]),
         ("cargo", &["fix"]),
-        ("forge", &["t"]),
+        ("forge", &["build"]),
     ];
     for (program, words) in heavy {
         let refused = start(program, words);
@@ -2985,16 +2985,104 @@ fn a_run_starts_the_copy_of_the_toolchain_that_is_named() {
     }
 }
 
+/// Rustup's cargo alone reads the word `+<toolchain>`, which the queue starts where the settings list `cargo` whole. Breaks: hand it to the copy, or start that of another toolchain than
+/// the word names, whatever the caller's variable says.
+#[test]
+fn a_run_starts_the_copy_of_the_toolchain_that_its_command_names() {
+    let (company, case) = Case::scripted("");
+    case.locks(&company, true, "~/.cargo/bin");
+    let lanes = company.at("build/lanes.toml");
+    let settings = fs::read_to_string(&lanes).expect("the settings");
+    let every = settings.replacen("programs = [", "programs = [\"cargo\", ", 1);
+    fs::write(&lanes, every).expect("the settings");
+    let word = format!("+{FORMAT}");
+    let mut add = case.closed(
+        "ada",
+        &["--", "cargo", &word, "test", "-p", "engine", "a_name"],
+    );
+    let ran = add
+        .env("RUSTUP_TOOLCHAIN", STABLE)
+        .output()
+        .expect("co runs");
+    let said = String::from_utf8_lossy(&ran.stderr);
+    assert!(ran.status.success(), "{said}");
+    case.passed(1);
+    assert_eq!(
+        case.journal(),
+        format!("cargo {word} test -p engine a_name\n")
+    );
+    let got = fs::read_to_string(case.path("got")).expect("what cargo got");
+    let names = format!("RUSTUP_TOOLCHAIN={FORMAT}");
+    assert!(got.lines().any(|line| line == names), "{got}");
+}
+
+/// Breaks: put the copies first for a team lead, whom the lock does not hold, or for a company whose lock is off or closes other
+/// folders: rustup no longer chooses the toolchain there.
+#[test]
+fn a_run_starts_the_original_where_the_lock_does_not_close_it() {
+    for (name, on, kept) in [
+        ("lead", true, "~/.cargo/bin"),
+        ("ada", false, "~/.cargo/bin"),
+        ("ada", true, "~/.cargo/registry"),
+    ] {
+        let (company, case) = Case::scripted("");
+        case.locks(&company, on, kept);
+        let mut add =
+            case.closed(name, &["--", "cargo", "test", "-p", "engine", "a_name"]);
+        case.path(".cargo/bin/cargo")
+            .script(&format!(
+                "#!/bin/sh\necho \"original $*\" >> '{}'\n",
+                case.path("journal").display()
+            ))
+            .expect("a cargo");
+        let ran = add.output().expect("co runs");
+        let said = String::from_utf8_lossy(&ran.stderr);
+        assert!(ran.status.success(), "{name}, {kept}: {said}");
+        case.passed(1);
+        assert_eq!(
+            case.journal(),
+            "original test -p engine a_name\n",
+            "{name}, {kept}"
+        );
+    }
+}
+
+/// A script works on the files as they were queued, wherever it lays them. Break: ask rustup in the clone, which may have changed
+/// since, for the toolchain.
+#[test]
+fn a_run_by_a_script_takes_the_toolchain_that_its_files_name() {
+    let (company, case) = Case::scripted("run = \"over.sh\"");
+    case.locks(&company, true, "~/.cargo/bin");
+    let over = "#!/bin/sh\nwhile [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n";
+    company.at("over.sh").script(over).expect("a script");
+    fs::write(case.path("clone/rust-toolchain"), format!("{FORMAT}\n")).expect("a file");
+    let ran = case
+        .closed("ada", &["--", "cargo", "test", "-p", "engine", "a_name"])
+        .output()
+        .expect("co runs");
+    let said = String::from_utf8_lossy(&ran.stderr);
+    assert!(ran.status.success(), "{said}");
+    case.passed(1);
+    assert_eq!(
+        case.journal(),
+        format!("cargo +{FORMAT} test -p engine a_name\n")
+    );
+}
+
 /// A run of a member to whom the lock closes the shared registry unpacks into the sessions' own CARGO_HOME; one of a team
 /// lead, whom the lock does not hold, takes nothing that a session wrote. Breaks: give either the other's.
 #[test]
 fn a_run_unpacks_where_the_lock_lets_its_member_write() {
     for (name, theirs) in [("ada", true), ("lead", false)] {
         let (company, case) = Case::scripted("");
-        case.locks(&company, true, "~/.cargo/registry");
+        case.locks(&company, true, "~/.cargo");
         let mut add =
             case.closed(name, &["--", "cargo", "test", "-p", "engine", "a_name"]);
         let shared = case.path(".cargo");
+        if !theirs {
+            let cargo = case.path(&format!(".rustup/toolchains/{STABLE}/bin/cargo"));
+            fs::copy(cargo, shared.join("bin/cargo")).expect("a cargo");
+        }
         let ran = add.env("CARGO_HOME", &shared).output().expect("co runs");
         let said = String::from_utf8_lossy(&ran.stderr);
         assert!(ran.status.success(), "{name}: {said}");
@@ -3013,6 +3101,7 @@ fn a_run_unpacks_where_the_lock_lets_its_member_write() {
 #[test]
 fn a_run_starts_the_copy_of_forge() {
     let (company, case) = Case::scripted("");
+    case.locks(&company, true, "~/.foundry/bin");
     let lanes = company.at("build/lanes.toml");
     let settings = fs::read_to_string(&lanes).expect("the settings");
     let programs = settings.replacen("programs = [", "programs = [\"forge test\", ", 1);
@@ -3037,7 +3126,8 @@ fn a_run_starts_the_copy_of_forge() {
 /// the run there, or say nothing.
 #[test]
 fn a_run_without_a_copy_starts_the_cargo_of_its_path_and_says_why() {
-    let (_company, case) = Case::scripted("");
+    let (company, case) = Case::scripted("");
+    case.locks(&company, true, "~/.cargo/bin");
     let mut add = case.closed("ada", &["--", "cargo", "test", "-p", "engine", "a_name"]);
     let rustup = "#!/bin/sh\necho 'no default toolchain' >&2\nexit 1\n";
     case.path(".cargo/bin/rustup")

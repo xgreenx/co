@@ -1,39 +1,20 @@
-# How a runner of tests tells how many ran, so that the end of a run says it. `co` knows cargo, nextest and Playwright.
-# `name` is the program as a command names it. Then either `summary`, the line that sums a run up, with `number`, each count
-# of tests in that line, or `each`, a line that stands for one test. Where no line fits, the end of the run says so.
+# How a runner of tests tells how many ran, so that the end of a run says it. `co` knows cargo, nextest, Playwright, forge,
+# vitest, jest, pytest, unittest and `go test`; a row here names another, or takes the place of the one of its name.
+# `name` is the program as a command names it, with its word for tests where it does other things too. Then either
+# `summary`, the line that sums a run up, with `number`, each count of tests in that line, or `each`, a line that stands for
+# one test. A row that has neither counts as `co` knows it. Where no line fits, the end of the run says so.
 # `report` is for a program that writes its tests into a file: the file's `form`, `junit` or `jest`, and the `words` that ask
 # for it, with `{report}` for its place. A run on another machine whose command starts the program itself and once, also behind
 # `npx`, `-m`, or `exec` of pnpm or yarn, is counted by it and by no line.
 
 [[runner]]
 name = "pytest"
-summary = '^=*\s*(?:\d+ \w+(?:, \d+ \w+)*|no tests ran) in [\d.]+s(?: \([\d:]+\))?\s*=*$'
-number = '(\d+) (?:passed|failed|xfailed|xpassed)\b'
 report = { form = "junit", words = ["--junitxml={report}"] }
 
 [[runner]]
-name = "unittest"
-summary = '^Ran \d+ tests? in [\d.]+s$'
-number = '^Ran (\d+)'
-
-[[runner]]
 name = "jest"
-summary = '^Tests: +.*\d+ total$|^No tests found, exiting with code \d+$'
-number = '(\d+) (?:passed|failed)\b'
 report = { form = "jest", words = ["--json", "--outputFile={report}"] }
 
 [[runner]]
 name = "vitest"
-summary = '^(?:\S+ \S+: )? *Tests +\d+ \w+(?: \| \d+ \w+)* \(\d+\)$|^(?:\S+ \S+: )?No test files found, exiting with code \d+$'
-number = '(\d+) (?:passed|failed)\b'
 report = { form = "jest", words = ["--reporter=default", "--reporter=json", "--outputFile.json={report}"] }
-
-[[runner]]
-name = "forge"
-summary = '^Ran \d+ test suites? in .+ \(\d+ total tests\)$|^Warning: no tests match the provided pattern'
-number = '(\d+) (?:tests passed|failed)\b'
-
-# It tells its tests with `-v` alone.
-[[runner]]
-name = "go test"
-each = '^=== RUN   [^/\s]+$'

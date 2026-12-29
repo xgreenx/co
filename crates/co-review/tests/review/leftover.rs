@@ -377,7 +377,7 @@ fn the_row_comes_with_its_steps() -> Outcome {
         .text_at(&format!("{}/steps.jsonl", desk.task))?;
     let its: Vec<&str> = steps.lines().filter(|one| one.contains("Left21")).collect();
     assert!(
-        matches!(its[..], [one] if one.contains("live: what each finding named")),
+        matches!(its[..], [one] if one.contains("merged: the findings are mended") && !one.contains("live:")),
         "{steps}"
     );
     Ok(())

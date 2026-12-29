@@ -258,11 +258,14 @@ impl Page {
             .filter(|end| named.insert(end.row.as_str()));
         let mut ended = ended.take(ENDED_SHOWN).peekable();
         if ended.peek().is_some() {
-            page += "the last that ended, with what was seen of them live and how each sentence stood\n";
+            page += "the last that ended, each with what was seen of it live or what it leaves, and how each sentence stood\n";
         }
         for end in ended {
             let seen = end.seen.clone().or_else(|| task.look_tells(&end.row));
-            let seen = seen.as_deref().unwrap_or("changes no program");
+            let seen = seen.unwrap_or_else(|| match end.results.as_slice() {
+                [] => "changes no program".to_owned(),
+                results => format!("ended with {}", results.join(", ")),
+            });
             let look = task.ended_look(Row::id_of(&end.row));
             page += &format!("  {}: {seen}\n", end.row);
             for part in &end.parts {

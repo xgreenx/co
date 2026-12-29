@@ -109,6 +109,11 @@ impl Pinned {
         named.then_some(pinned)
     }
 
+    /// The name by which rustup knows it.
+    pub fn channel(&self) -> &str {
+        &self.channel
+    }
+
     /// What of it `toolchains`, rustup's folder of them, lacks; none where all is there.
     pub fn lacking(&self, toolchains: &Path) -> io::Result<Option<Lacking>> {
         let lacking = |parts| {

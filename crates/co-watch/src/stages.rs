@@ -653,13 +653,11 @@ impl<G> StageReads<G> {
             let steps = steps
                 .get(task.id.as_str())
                 .and_then(|steps| steps.of_row(row.id()));
-            // Its builder is done with a row that somebody looks at, whatever steps are open.
-            let to_do = steps.filter(|_| task.open_look(row.id()).is_none());
             let state = waits.state(&task.id, row);
-            let mut stood = Stood::of(&state, &requests, to_do, task.moved(row, prs));
+            let mut stood = Stood::of(&state, &requests, steps, task.moved(row, prs));
             // Its requests all merged, and a look saw that they do not do: it is as before its first one.
             if task.is_unmended(row.id(), prs.iter().copied()) {
-                stood.next = Next::of(&state, &[], to_do);
+                stood.next = Next::of(&state, &[], steps);
             }
             let designed_first = designs_first && row.is_designed_first();
             if designed_first && matches!(stood.next, Next::Begin(_)) {
