@@ -180,16 +180,13 @@ impl Leaves {
 
     /// Where the runs on GitHub's machines go, by repository.
     fn branches(&self) -> impl Iterator<Item = (&Repo, &RunBranch)> {
-        let mac = self.hosted.iter().map(|(repo, mac)| (repo, &mac.branch));
-        mac.chain(self.whole.iter().map(|(repo, whole)| (repo, &whole.branch)))
+        self.whole.iter().map(|(repo, whole)| (repo, &whole.branch))
     }
 
     /// Where `job` goes, if to one of GitHub's machines.
     fn branch(&self, job: &Job) -> Option<&RunBranch> {
-        Some(match job.hosted? {
-            Host::Mac => &self.hosted(&job.repo)?.branch,
-            Host::Linux => &self.whole(&job.repo)?.branch,
-        })
+        let Host::Linux = job.hosted?;
+        Some(&self.whole(&job.repo)?.branch)
     }
 
     /// Whether nobody outside may see `branch` yet.
@@ -375,64 +372,40 @@ impl Away<'_> {
             address: self.github,
             runner: self.runner,
         };
-        let hosted = match self
-            .leaves
-            .hosted(repo)
-            .filter(|_| what.github != Some(Host::Linux))
-        {
-            Some(hosted) => hosted.picked(&git, tree, &what.command)?,
-            None => None,
-        };
         let trials = what.picked.as_ref().filter(|picked| picked.tries());
         let laid = trials
             .map(|trials| trials.laid(&git, tree, &self.leaves.pins))
             .transpose()?;
         let tree = laid.as_ref().unwrap_or(tree);
-        let files = || {
-            let shown = match look {
-                Some(look) => look.came(),
-                None => github.shown(&git, repo),
-            }?;
-            Ok(Files {
-                own: git.beyond(commit, &shown.heads)?,
-                git: &git,
-                commit,
-                tree,
-                since,
-                shown,
-            })
+        let shown = match look {
+            Some(look) => look.came(),
+            None => github.shown(&git, repo),
+        }?;
+        let files = Files {
+            own: git.beyond(commit, &shown.heads)?,
+            git: &git,
+            commit,
+            tree,
+            since,
+            shown,
         };
-        let public = |files: Files<'_>| {
+        if what.github.is_some() {
             let (goes, shows) = self.leaving(what, repo, &files, Readers::Anybody)?;
             if !shows && !what.public {
                 return Err(Stays::here(
                     "GitHub does not show these files yet; `--public` lets everybody read them there while it runs",
                 ));
             }
-            Hosted::acts_as_main(&git, &files.shown.main, &goes)?;
-            Ok(goes)
-        };
-        let at_github = |(host, commit)| Job {
-            repo: repo.clone(),
-            commit,
-            shown: None,
-            command: command.clone(),
-            hosted: Some(host),
-        };
-        if what.github == Some(Host::Linux) {
-            let goes = files().and_then(public)?;
-            // A commit of its own: a request's checks stand on the one that GitHub shows.
-            let commit = git.commit(&goes, &git.tree_of(&goes)?)?;
-            return Ok(at_github((Host::Linux, commit)));
+            Whole::acts_as_main(&git, &files.shown.main, &goes)?;
+            return Ok(Job {
+                repo: repo.clone(),
+                // A commit of its own: a request's checks stand on the one that GitHub shows.
+                commit: git.commit(&goes, &git.tree_of(&goes)?)?,
+                shown: None,
+                command,
+                hosted: what.github,
+            });
         }
-        if let Some(tests) = hosted {
-            let commit = files()
-                .and_then(public)
-                .and_then(|goes| Hosted::commit(&git, &goes, &tests))
-                .map_err(|why| Hosted::held(&why))?;
-            return Ok(at_github((Host::Mac, commit)));
-        }
-        let files = files()?;
         let readers = match what.public {
             true => Readers::Anybody,
             false => Readers::Machine,

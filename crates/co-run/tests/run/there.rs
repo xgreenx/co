@@ -40,11 +40,11 @@ use super::{
     away::{
         Bench,
         EVERY,
-        HOSTED,
+        LISTED,
         Outcome,
+        SETTINGS,
+        SHARED,
         TEST,
-        boxed,
-        sandboxes,
         shared,
     },
 };
@@ -510,34 +510,6 @@ fn a_program_that_the_clone_names_while_the_run_waits_starts_not() -> Outcome {
     Ok(())
 }
 
-/// The words of a run whose test starts a sandbox.
-const BOXED: [&str; 5] = ["cargo", "test", "--test", "cli", "boxed"];
-
-/// Breaks: ask the other machine for it; leave the branch at the end.
-#[test]
-fn a_test_that_starts_a_sandbox_runs_from_a_branch_that_ends_with_it() -> Outcome {
-    let (queue, bench) = (Queue::new(), sandboxes()?);
-    let what = What {
-        server: Some("it starts a sandbox".to_owned()),
-        ..bench.run(&BOXED)?
-    };
-    let id = queue.sent_by(&bench, what, "exit 255")?;
-    assert_eq!(
-        queue.ended(id),
-        State::Ended(End::Passed),
-        "{}",
-        queue.output(id)
-    );
-    let said = queue.output(id);
-    assert!(said.contains(" runs suite cli, name boxed"), "{said}");
-    assert!(
-        !said.contains(&format!("run-{id} ")),
-        "everybody reads the name: {said}"
-    );
-    assert_eq!(bench.branches()?, "refs/heads/trunk");
-    Ok(())
-}
-
 /// The other machine is silent throughout. Breaks: ask it for the run; leave the branch at the end.
 #[test]
 fn a_whole_run_goes_by_a_branch_that_ends_with_it() -> Outcome {
@@ -584,15 +556,19 @@ fn a_whole_run_that_github_does_not_take_goes_to_the_other_machine() -> Outcome 
 /// Breaks: hear no signal, and the branch of a run that somebody took out stays; or clear the branch of one that goes on.
 #[test]
 fn whoever_takes_a_run_out_takes_its_branch_away() -> Outcome {
-    let (queue, bench) = (Queue::new(), sandboxes()?);
+    let (queue, bench) = (Queue::new(), shared()?);
     let line = bench.folder().join("pushed");
     mkfifo(&line, Mode::S_IRWXU)?;
-    let id = queue.sent_by(&bench, bench.run(&BOXED)?, "exit 255")?;
+    let what = What {
+        github: Some(Host::Linux),
+        ..bench.run(&EVERY)?
+    };
+    let id = queue.sent_by(&bench, what, "exit 255")?;
     let mut told = String::new();
     fs::File::open(&line)?.read_to_string(&mut told)?;
     // One that goes on keeps its branch.
     bench.clears(&queue)?;
-    assert!(bench.branches()?.contains("refs/heads/macos/run-"));
+    assert!(bench.branches()?.contains("refs/heads/linux/run-"));
 
     let out = Out {
         by: "Ada".to_owned(),
@@ -604,42 +580,39 @@ fn whoever_takes_a_run_out_takes_its_branch_away() -> Outcome {
     Ok(())
 }
 
-/// Breaks: delete a branch that is named otherwise; keep each whose file stands; or look for those of one kind of machine
-/// alone.
+/// Breaks: delete a branch that is named otherwise; or keep each whose file stands.
 #[test]
 fn the_branch_of_a_run_that_is_over_goes_and_every_other_stays() -> Outcome {
-    for (bench, system) in [(sandboxes()?, "macos"), (shared()?, "linux")] {
-        let queue = Queue::new();
-        let id = queue.sent_by(&bench, bench.run(&TEST)?, "exit 255")?;
-        queue.ended(id);
-        let commit = bench.head()?;
-        // Its process died, so its file stands yet.
-        queue.runs.hears_of(&commit, id)?;
-        let own = format!("{system}/run-{}", &commit.as_str()[..12]);
-        let [mine, door] = ["run-mine", "door"].map(|name| format!("{system}/{name}"));
-        for branch in [&own, &mine, &door] {
-            bench.push(branch)?;
-        }
-        bench.clears(&queue)?;
-        let left = ["trunk", &door, &mine].map(|name| format!("refs/heads/{name}"));
-        let left: BTreeSet<_> = left.into_iter().collect();
-        let stands = bench.branches()?;
-        assert_eq!(
-            stands.lines().map(str::to_owned).collect::<BTreeSet<_>>(),
-            left
-        );
+    let (queue, bench) = (Queue::new(), shared()?);
+    let id = queue.sent_by(&bench, bench.run(&TEST)?, "exit 255")?;
+    queue.ended(id);
+    let commit = bench.head()?;
+    // Its process died, so its file stands yet.
+    queue.runs.hears_of(&commit, id)?;
+    let own = format!("linux/run-{}", &commit.as_str()[..12]);
+    let [mine, door] = ["run-mine", "door"].map(|name| format!("linux/{name}"));
+    for branch in [&own, &mine, &door] {
+        bench.push(branch)?;
     }
+    bench.clears(&queue)?;
+    let left = ["trunk", &door, &mine].map(|name| format!("refs/heads/{name}"));
+    let left: BTreeSet<_> = left.into_iter().collect();
+    let stands = bench.branches()?;
+    assert_eq!(
+        stands.lines().map(str::to_owned).collect::<BTreeSet<_>>(),
+        left
+    );
     Ok(())
 }
 
 /// Breaks: stop at the first branch that GitHub does not let go, so that the others stay too; or keep it to itself.
 #[test]
 fn a_branch_that_can_not_be_deleted_keeps_no_other() -> Outcome {
-    let bench = sandboxes()?;
+    let bench = shared()?;
     let mut names = BTreeSet::new();
     for text in ["one\n", "two\n"] {
         let commit = bench.commit(&[("kept.txt", text)])?;
-        let name = format!("macos/run-{}", &commit.as_str()[..12]);
+        let name = format!("linux/run-{}", &commit.as_str()[..12]);
         bench.push(&name)?;
         names.insert(format!("refs/heads/{name}"));
     }
@@ -657,10 +630,10 @@ fn a_branch_that_can_not_be_deleted_keeps_no_other() -> Outcome {
 /// Break: stop at a repository that gives no answer, so that the branches of those behind it stay.
 #[test]
 fn a_repository_that_is_gone_keeps_no_branch_of_another() -> Outcome {
-    let gone = HOSTED.replace("acme/tool", "acme/gone");
-    let bench = boxed(&format!("{gone}{HOSTED}"))?;
+    let gone = SHARED.replace("acme/tool", "acme/gone");
+    let bench = Bench::with(&format!("{SETTINGS}{LISTED}{gone}{SHARED}"))?;
     let commit = bench.commit(&[("kept.txt", "one\n")])?;
-    bench.push(&format!("macos/run-{}", &commit.as_str()[..12]))?;
+    bench.push(&format!("linux/run-{}", &commit.as_str()[..12]))?;
     let told = bench.clears(&Queue::new());
     assert_eq!(bench.branches()?, "refs/heads/trunk");
     let why = told.expect_err("one gives no answer").to_string();

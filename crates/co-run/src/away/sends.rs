@@ -30,10 +30,7 @@ use super::{
         Git,
         Objects,
     },
-    hosted::{
-        Branch,
-        Host,
-    },
+    hosted::Branch,
 };
 use crate::entry::What;
 
@@ -76,8 +73,7 @@ impl Sends<'_> {
         let machine = self.machine.as_ref().map_err(Stays::clone);
         // GitHub's machines answer also while the other one is silent.
         if let Err(why) = &machine
-            && what.github != Some(Host::Linux)
-            && !self.hosts(what)?
+            && what.github.is_none()
         {
             return Err(why.clone());
         }

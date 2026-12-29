@@ -62,7 +62,7 @@ use tempfile::TempDir;
 
 pub(crate) type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
-const SETTINGS: &str = r#"
+pub(crate) const SETTINGS: &str = r#"
 programs = ["cargo test"]
 
 [leaves]
@@ -156,7 +156,7 @@ impl Bench {
         Bench::with(SETTINGS)
     }
 
-    fn with(settings: &str) -> Outcome<Bench> {
+    pub(crate) fn with(settings: &str) -> Outcome<Bench> {
         let folder = tempfile::tempdir()?;
         fs::write(folder.path().join("lanes.toml"), settings)?;
         let bench = Bench {
@@ -395,15 +395,7 @@ impl Tests for Github {
             job.commit.as_str(),
         ];
         let holds = Bench::git_in(&self.shown, &holds).map_err(odd)?;
-        let list = match job.hosted {
-            Some(Host::Mac) => {
-                let list = format!("{}:macos-tests.txt", job.commit);
-                Bench::git_in(&self.shown, &["show", &list]).map_err(odd)?
-            }
-            _ => "every test".to_owned(),
-        };
-        writeln!(log, "{holds} runs {}", list.replace('\n', ", "))
-            .map_err(|error| odd(error.into()))?;
+        writeln!(log, "{holds} runs every test").map_err(|error| odd(error.into()))?;
         if let Some(line) = &self.line {
             let told = fs::write(line, "up\n");
             told.map_err(|error| odd(error.into()))?;
@@ -1125,14 +1117,7 @@ fn the_search_hears_who_can_read_the_files() -> Outcome {
     let bench = sandboxes()?;
     let what = bench.of(bench.edited("kept.txt", "our-known-name\n")?)?;
     bench.job(&what)?;
-    let boxed = What {
-        command: bench
-            .run(&["cargo", "test", "--test", "cli", "boxed"])?
-            .command,
-        ..what.clone()
-    };
     for shown in [
-        boxed,
         What {
             github: Some(Host::Linux),
             ..what.clone()
@@ -1583,22 +1568,15 @@ fn a_browser_run_asks_for_no_more_workers_than_a_place_has_threads() -> Outcome 
     Ok(())
 }
 
-/// The settings by which GitHub's macOS machines run the tests of a file that shows a word.
-pub(crate) const HOSTED: &str = r#"
+/// The settings by which a word of a file shows that its tests start a sandbox.
+const HOSTED: &str = r#"
 [leaves.hosted."acme/tool"]
 starts = ["sandbox-exec", "BOX"]
-branch = "macos/"
-jobs = ["Tests on macOS"]
 "#;
 
 /// A bench with tests that start a sandbox: a module for macOS alone, and one test beside others.
-pub(crate) fn sandboxes() -> Outcome<Bench> {
-    boxed(HOSTED)
-}
-
-/// The same with the settings `hosted` of GitHub's macOS machines.
-pub(crate) fn boxed(hosted: &str) -> Outcome<Bench> {
-    let bench = Bench::with(&format!("{SETTINGS}{hosted}"))?;
+fn sandboxes() -> Outcome<Bench> {
+    let bench = Bench::with(&format!("{SETTINGS}{HOSTED}"))?;
     let starts = "mod node;\n\n#[test]\nfn a_door_stays_shut() {\n    starts(\"sandbox-exec\");\n}\n";
     bench.commit(&[
         ("tests/command/main.rs", &format!("{MAC}mod sandbox;\n")),
@@ -1636,10 +1614,11 @@ pub(crate) fn boxed(hosted: &str) -> Outcome<Bench> {
 /// Breaks: leave the words or the module out of the choice; go by a part of the module's name; count a test that every
 /// system runs; count a whole suite.
 #[test]
-fn a_test_that_starts_a_sandbox_goes_to_github_s_mac() -> Outcome {
+fn a_test_that_starts_a_sandbox_is_known_by_its_module_or_a_word() -> Outcome {
     let bench = sandboxes()?;
     let hosted = |words: &[&str]| -> Outcome<bool> {
-        Ok(bench.job(&bench.run(words)?)?.hosted == Some(Host::Mac))
+        let what = bench.run(words)?;
+        Ok(bench.asks(&Finds, &System::default(), |away| away.hosts(&what))??)
     };
     for words in [
         &["cargo", "test", "--test", "command", "sandbox"][..],
@@ -1671,83 +1650,20 @@ fn a_test_that_starts_a_sandbox_goes_to_github_s_mac() -> Outcome {
     Ok(())
 }
 
-/// The commit of such a run holds its files, those not pushed yet too once their owner says so, and the tests that its
-/// words pick. Breaks: leave the list out; push the clone's commit alone; ask nobody.
+/// Break: refuse the table that a company wrote for a version which had GitHub's Mac run such tests.
 #[test]
-fn what_is_pushed_for_github_s_mac_is_the_run_s_files_and_its_tests() -> Outcome {
-    let bench = sandboxes()?;
-    let tree = bench.edited("src/lib.rs", "fn new() {}\n")?;
-    let what = What {
-        tree: Some(tree),
-        ..bench.run(&["cargo", "test", "--test", "cli", "boxed", "lid"])?
-    };
-    let Goes::Not(why) = bench.goes(&what)? else {
-        return Err("nobody said that they may be public".into());
-    };
-    assert!(why.contains("`--public` lets everybody read them"), "{why}");
-    let what = What {
-        public: true,
-        ..what
-    };
-    let job = bench.job(&what)?;
-    let show = |file: &str| bench.git(&["show", &format!("{}:{file}", job.commit)]);
-    assert_eq!(show("src/lib.rs")?, "fn new() {}");
-    assert_eq!(show("macos-tests.txt")?, "suite cli\nname boxed\nname lid");
-    Ok(())
-}
-
-/// Nothing that strangers may not read goes to a public branch, nothing that changes what GitHub's machines do, and whoever
-/// adds the run hears who can run it. Breaks: run it here all the same; leave out the look at `.github/`; compare it with the commit
-/// that main and the run share.
-#[test]
-fn a_test_for_github_s_mac_that_may_not_be_public_names_who_runs_it() -> Outcome {
-    let bench = sandboxes()?;
-    let words = ["cargo", "test", "--test", "cli", "boxed"];
-    bench.git(&["switch", "-q", "-c", "private-door"])?;
-    bench.commit(&[("src/lib.rs", "fn door() {}\n")])?;
-    let added = |public| -> Outcome<What> {
-        Ok(What {
-            public,
-            ..bench.run(&words)?
-        })
-    };
-    // The word of whoever adds the run opens no hidden branch.
-    let private = bench.goes(&added(true)?)?;
-    let Goes::Not(why) = private else {
-        return Err(format!("{private:?}").into());
-    };
-    assert!(
-        why.contains("nobody outside may see the branch private-door yet"),
-        "{why}"
-    );
-    assert!(
-        why.contains("ask a team lead, who runs it with `--mac unpublished`"),
-        "{why}"
-    );
-
-    bench.git(&["switch", "-q", "trunk"])?;
-    bench.commit(&[(".github/workflows/ci.yml", "on: push\n")])?;
-    bench.push("known")?;
-    let changed = bench.goes(&bench.run(&words)?)?;
-    assert!(
-        matches!(&changed, Goes::Not(why) if why.contains("its .github/workflows/ci.yml is not that of main")),
-        "{changed:?}"
-    );
-    // Nor does an older copy than that of main.
-    bench.push("trunk")?;
-    bench.git(&["switch", "-q", "-c", "older", "HEAD~1"])?;
-    let older = bench.goes(&bench.run(&words)?)?;
-    assert!(
-        matches!(&older, Goes::Not(why) if why.contains("is not that of main")),
-        "{older:?}"
-    );
+fn a_table_of_an_earlier_version_reads() -> Outcome {
+    let earlier = format!("{HOSTED}branch = \"macos/\"\njobs = [\"Tests on macOS\"]\n");
+    let bench = Bench::with(&format!("{SETTINGS}{earlier}"))?;
+    let leaves = bench.lanes.leaving().ok_or("nothing leaves")?;
+    assert!(leaves.hosted(&"acme/tool".parse()?).is_some());
     Ok(())
 }
 
 /// The settings by which the runs of the repository leave this machine; they go below `[leaves]`.
-const LISTED: &str = "repositories = [\"acme/tool\"]\n";
+pub(crate) const LISTED: &str = "repositories = [\"acme/tool\"]\n";
 /// The settings by which GitHub's Linux machines run every test.
-const SHARED: &str = r#"
+pub(crate) const SHARED: &str = r#"
 [leaves.whole."acme/tool"]
 branch = "linux/"
 tests = "Tests"
@@ -1812,8 +1728,8 @@ fn only_a_run_of_every_test_is_shared_out() -> Outcome {
 }
 
 /// What is pushed holds the run's files as they are, in a commit that no request has. Breaks: push the commit that GitHub
-/// shows, and the run's jobs stand among a request's checks; push files that nobody released; or have GitHub act on a
-/// workflow that is not that of main.
+/// shows, and the run's jobs stand among a request's checks; push files that nobody released; have GitHub act on a workflow
+/// that is not that of main; or compare it with the commit that main and the run share.
 #[test]
 fn a_whole_run_is_pushed_in_a_commit_of_its_own_and_only_where_it_may_be_public()
 -> Outcome {
@@ -1846,5 +1762,9 @@ fn a_whole_run_is_pushed_in_a_commit_of_its_own_and_only_where_it_may_be_public(
         "its .github/workflows/ci.yml is not that of main",
         &whole(bench.run(&EVERY)?),
     )?;
+    // Nor does an older copy than that of main.
+    bench.push("trunk")?;
+    bench.git(&["switch", "-q", "-c", "older", "HEAD~1"])?;
+    bench.stays("is not that of main", &whole(bench.run(&EVERY)?))?;
     Ok(())
 }

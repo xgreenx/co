@@ -1,4 +1,4 @@
-//! How a run whose tests GitHub's Mac has hears of its end.
+//! How a run whose tests GitHub's machines have hears of its end.
 
 use std::{
     fs,
@@ -46,16 +46,14 @@ use crate::{
     places::Leaves as _,
     runqueue::{
         Case,
-        FIRST,
         LOG,
-        NAMED,
         REPO,
     },
 };
 
 const OTHER: &str = "89abcdef0123456789abcdef0123456789abcdef";
 
-/// A queue, and a company whose sandbox tests GitHub's Mac runs.
+/// A queue, and a company whose whole test runs GitHub's machines take.
 struct Desk {
     folder: TempDir,
     runs: Runs,
@@ -66,7 +64,6 @@ impl Desk {
         let folder = tempfile::tempdir().expect("a folder");
         let lanes = format!(
             "programs = [\"cargo test\"]\n[leaves]\nprograms = [\"cargo test\"]\nunseen = []\nthreads = 4\n\
-             [leaves.hosted.\"{REPO}\"]\nstarts = [\"BOX\"]\nbranch = \"macos/\"\njobs = [\"{FIRST}\"]\n\
              [leaves.whole.\"{REPO}\"]\nbranch = \"linux/\"\ntests = \"Tests\"\n"
         );
         fs::write(folder.path().join("lanes.toml"), lanes).expect("the settings");
@@ -76,19 +73,14 @@ impl Desk {
 
     /// A run that pushed `commit`, and the file by which it hears.
     fn pushed(&self, commit: &Sha) -> (Place, PathBuf) {
-        self.added(commit, Desk::named())
-    }
-
-    /// `what`, which pushed `commit`, and the file by which it hears.
-    fn added(&self, commit: &Sha, what: What) -> (Place, PathBuf) {
-        let place = self.runs.add(what, Timestamp::now().into());
+        let place = self.runs.add(Desk::whole(), Timestamp::now().into());
         let place = place.expect("a place");
         let news = self.runs.hears_of(commit, place.id());
         (place, news.expect("the file"))
     }
 
-    /// A run of tests by their name.
-    fn named() -> What {
+    /// A run of every test.
+    fn whole() -> What {
         What {
             owner: "local_ada".to_owned(),
             task: None,
@@ -99,7 +91,7 @@ impl Desk {
             commit: None,
             of_commit: false,
             tree: None,
-            command: NAMED.split(' ').map(str::to_owned).collect(),
+            command: ["cargo", "test", "--workspace"].map(str::to_owned).to_vec(),
             lane: Lane::Away,
             front: None,
             alone: false,
@@ -112,7 +104,7 @@ impl Desk {
             push: None,
             trial: false,
             adder: Adder::default(),
-            github: None,
+            github: Some(Host::Linux),
         }
     }
 
@@ -131,10 +123,10 @@ impl Desk {
 }
 
 impl Case {
-    /// GitHub's Mac ended the tests so.
-    fn on_a_mac(conclusion: Option<Conclusion>) -> Case {
+    /// GitHub's machines ended the tests so.
+    fn ended_as(conclusion: Option<Conclusion>) -> Case {
         let mut case = Case::new();
-        case.run(7, RunEvent::Other, &[(FIRST, 1, conclusion)]);
+        case.run(7, RunEvent::Other, &[("Tests", 1, conclusion)]);
         case.log(7, LOG);
         case
     }
@@ -154,19 +146,20 @@ fn a_run_that_waits_hears_its_end_from_a_daemon_that_came_later() {
             let end = awaited.end(Timestamp::now() + within, within);
             end.map_err(|why| why.to_string())
         });
-        desk.pass(Case::on_a_mac(None)).expect("a pass");
+        desk.pass(Case::ended_as(None)).expect("a pass");
         assert_eq!(HostedEnd::told(&news).expect("its text"), None);
-        desk.pass(Case::on_a_mac(Some(Conclusion::Failure)))
+        desk.pass(Case::ended_as(Some(Conclusion::Failure)))
             .expect("a pass of the next daemon");
         waits.join().expect("no panic")
     });
     let end = end.expect("an end");
     assert!(!end.passed);
     assert!(
-        end.says.starts_with("on GitHub's Mac, these failed: ")
+        end.says
+            .starts_with("on GitHub's Linux machines, these failed: ")
             && end
                 .says
-                .ends_with("test result: FAILED. 1 passed; 1 failed;"),
+                .ends_with("test result: FAILED. 2 passed; 1 failed;"),
         "{}",
         end.says
     );
@@ -187,7 +180,7 @@ fn a_run_whose_answer_does_not_read_keeps_no_other_waiting() {
             case.run(
                 id,
                 RunEvent::Other,
-                &[(FIRST, 1, Some(Conclusion::Failure))],
+                &[("Tests", 1, Some(Conclusion::Failure))],
             );
             if *commit == commits[readable] {
                 case.log(id, LOG);
@@ -208,7 +201,7 @@ fn a_run_whose_answer_does_not_read_keeps_no_other_waiting() {
 fn tests_that_gave_no_result_end_their_run() {
     let desk = Desk::new();
     let (place, news) = desk.pushed(&Case::new().commit);
-    desk.pass(Case::on_a_mac(Some(Conclusion::Cancelled)))
+    desk.pass(Case::ended_as(Some(Conclusion::Cancelled)))
         .expect("a pass");
     let end = HostedEnd::told(&news).expect("its text").expect("an end");
     assert!(
@@ -285,7 +278,7 @@ fn the_end_of_a_workflow_run_has_the_duty_look() {
         going,
         change: None,
         branch: None,
-        workflow: Some("macos.yml".to_owned()),
+        workflow: Some("linux.yml".to_owned()),
         base: None,
     };
     let rings = |events: &[GitHubEvent]| {
@@ -321,12 +314,7 @@ fn a_whole_run_has_one_end_once_all_that_share_it_ended() {
     let end = |ends: [Option<Conclusion>; 2], second: &str| {
         let desk = Desk::new();
         let mut case = Case::new();
-        let what = What {
-            command: ["cargo", "test", "--workspace"].map(str::to_owned).to_vec(),
-            github: Some(Host::Linux),
-            ..Desk::named()
-        };
-        let (place, news) = desk.added(&case.commit, what);
+        let (place, news) = desk.pushed(&case.commit);
         let [one, two] = ends;
         let jobs = [("Tests, 1 of 2", 1, one), ("Tests, 2 of 2", 1, two)];
         case.run(7, RunEvent::Other, &jobs);
