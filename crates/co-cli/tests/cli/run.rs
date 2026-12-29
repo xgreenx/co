@@ -97,7 +97,10 @@ use nix::{
 };
 use tempfile::TempDir;
 
-use crate::msg::Scripted;
+use crate::{
+    msg::Scripted,
+    ran::short_home,
+};
 
 #[cfg(target_os = "macos")]
 mod sandbox;
@@ -131,7 +134,7 @@ impl Case {
         let task = folder.create("Engine", &session("local_manager")).id;
         let case = Case {
             folder,
-            home: tempfile::tempdir().expect("a home"),
+            home: short_home(),
             program: env!("CARGO_BIN_EXE_co").into(),
             task,
         };
