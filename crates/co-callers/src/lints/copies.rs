@@ -155,17 +155,18 @@ impl<'r> Runs<'r> {
     }
 }
 
-impl Alike {
-    /// Whether one of the file `one` and another one of the file `other` are among them.
-    fn joins(&self, one: &str, other: &str) -> bool {
-        let has = |file: &str, more: usize| {
-            let first = self
-                .stands
-                .partition_point(|place| place.file.as_str() < file);
-            let last = self.stands.get(first + more);
-            last.is_some_and(|place| place.file == file)
-        };
-        has(one, 0) && has(other, usize::from(one == other))
+/// How much of a file stands in another one too.
+#[derive(Clone, Copy, Debug, Default)]
+struct Extent {
+    blocks: u32,
+    lines: u32,
+}
+
+impl Extent {
+    /// Whether it holds a block that `before` lacked. An edit inside a block cuts it in two, which makes more blocks of no
+    /// more lines.
+    fn outgrew(self, before: Extent) -> bool {
+        self.blocks > before.blocks && self.lines > before.lines
     }
 }
 
@@ -261,9 +262,31 @@ impl Copies {
         times
     }
 
+    /// What each file shares with each other one, and with itself where a block stands twice in it.
+    fn shared(&self) -> HashMap<(&str, &str), Extent> {
+        let mut shared: HashMap<(&str, &str), Extent> = HashMap::new();
+        for alike in &self.0 {
+            let files = alike.stands.chunk_by(|one, other| one.file == other.file);
+            let files: Vec<(&str, usize)> = files
+                .filter_map(|places| Some((places.first()?.file.as_str(), places.len())))
+                .collect();
+            for block in &alike.blocks {
+                for (file, places) in &files {
+                    if *file == block.file && *places == 1 {
+                        continue;
+                    }
+                    let extent = shared.entry((&block.file, file)).or_default();
+                    extent.blocks += 1;
+                    extent.lines += block.lines;
+                }
+            }
+        }
+        shared
+    }
+
     /// Those of the blocks that a change adds, where `before` stood without it: one find for those of a file that
-    /// stand in the same others. One between two files that shared a block before is an edit of that. Another file has to be
-    /// one that `is_known`.
+    /// stand in the same others. One between two files that share no more than before is an edit of what they shared. Another
+    /// file has to be one that `is_known`.
     pub(crate) fn added(
         &self,
         before: &Copies,
@@ -273,13 +296,12 @@ impl Copies {
         let grew = |file: Option<&str>, mark: u64| {
             has.get(&(file, mark)) > had.get(&(file, mark))
         };
-        let mut shared: HashMap<&str, Vec<&Alike>> = HashMap::new();
-        for (one, alike) in before.each() {
-            shared.entry(&one.file).or_default().push(alike);
-        }
-        let shares = |one: &str, other: &str| {
-            let mut alike = shared.get(one).into_iter().flatten();
-            alike.any(|alike| alike.joins(one, other))
+        let (shared, shares) = (before.shared(), self.shared());
+        let shares_more = |one: &str, other: &str| {
+            let extent = |of: &HashMap<(&str, &str), Extent>| {
+                of.get(&(one, other)).copied().unwrap_or_default()
+            };
+            extent(&shares).outgrew(extent(&shared))
         };
         let new = self.each().filter_map(|(one, alike)| {
             let block = Block {
@@ -292,7 +314,7 @@ impl Copies {
                 && grew(Some(&one.file), alike.mark)
                 && block
                     .elsewhere()
-                    .any(|of| is_known(&of.file) && !shares(&one.file, &of.file));
+                    .any(|of| is_known(&of.file) && shares_more(&one.file, &of.file));
             is_new.then_some(block)
         });
         let finds = Blocks::by_files(new).into_iter();
