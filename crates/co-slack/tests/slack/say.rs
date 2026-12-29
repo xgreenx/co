@@ -1,5 +1,7 @@
 //! What the application says: the form of a post, and who must not read along.
 
+use std::iter;
+
 use co_core::{
     Approvals,
     Build,
@@ -102,8 +104,45 @@ struct Payload {
 #[derive(Debug, PartialEq, Eq, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Block {
-    Section { text: Text },
+    RichText { elements: Vec<Rich> },
     Context { elements: Vec<Text> },
+}
+
+#[derive(Debug, PartialEq, Eq, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Rich {
+    RichTextSection {
+        elements: Vec<Words>,
+    },
+    RichTextList {
+        style: String,
+        indent: u8,
+        offset: u8,
+        elements: Vec<Rich>,
+    },
+}
+
+#[derive(Debug, PartialEq, Eq, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Words {
+    Text { text: String, style: Option<Style> },
+}
+
+#[derive(Debug, PartialEq, Eq, Deserialize)]
+struct Style {
+    bold: bool,
+    code: bool,
+}
+
+/// `words`, each bold or not, as one section.
+fn section(words: &[(&str, bool)]) -> Rich {
+    let words = words.iter().map(|&(text, bold)| Words::Text {
+        text: text.to_owned(),
+        style: bold.then_some(Style { bold, code: false }),
+    });
+    Rich::RichTextSection {
+        elements: words.collect(),
+    }
 }
 
 #[derive(Debug, PartialEq, Eq, Deserialize)]
@@ -158,6 +197,7 @@ fn an_answer_stands_in_its_thread_with_its_places_and_says_who_wrote_it() {
             .expect("said");
         assert_eq!(said, posted("T0EXAMPLE/C0SHOP"));
     });
+    let said = section(&[(text, false)]);
     let text = "A \"half\" \\ of &lt;!channel&gt; &amp; more\nis shut.";
     let file = format!(
         "<https://github.com/ada/shop/blob/{}/docs/a%7Cb%3Ec.md#L12|docs/a|b&gt;c.md:12>",
@@ -168,7 +208,6 @@ fn an_answer_stands_in_its_thread_with_its_places_and_says_who_wrote_it() {
         Text::Mrkdwn {
             text: "<https://github.com/ada/shop/pull/7|ada/shop#7>".to_owned(),
         },
-        plain("Known problems"),
     ];
     let notice = vec![plain(
         "Written by an AI. Please check it before you rely on it.",
@@ -178,7 +217,9 @@ fn an_answer_stands_in_its_thread_with_its_places_and_says_who_wrote_it() {
         thread_ts: Some("1760000000.000100".to_owned()),
         text: text.to_owned(),
         blocks: vec![
-            Block::Section { text: plain(text) },
+            Block::RichText {
+                elements: vec![said],
+            },
             Block::Context { elements: links },
             Block::Context { elements: notice },
         ],
@@ -194,32 +235,100 @@ fn an_answer_stands_in_its_thread_with_its_places_and_says_who_wrote_it() {
 }
 
 #[test]
-fn a_long_text_parts_into_blocks_slack_takes_and_loses_nothing() {
+fn lists_and_bold_words_go_out_in_slack_s_own_form() {
     let approvals = Config::load(&Build::compiled())
         .expect("the build files")
         .approvals;
-    let text = "a & ".repeat(740);
-    let answer = Leaving::of(&text, Vec::new(), [], &approvals).expect("it leaves");
+    let text =
+        "Two fees:\n- **The network's:** small\n- ours\n\nIn steps:\n\n2. Pay\n3. Wait";
+    let answer = Leaving::of(text, Vec::new(), [], &approvals).expect("it leaves");
     let post =
         sent(|slack| drop(slack.say(&spot(), &Utterance::Line(answer)).expect("said")));
-    let parts: Vec<&str> = post
-        .blocks
-        .iter()
-        .map(|block| match block {
-            Block::Section {
-                text: Text::PlainText { text },
-            } => text.as_str(),
-            other => panic!("{other:?}"),
-        })
-        .collect();
-    assert_eq!(parts.concat(), text.trim().replace('&', "&amp;"));
-    assert!(
-        parts.len() == 2 && parts.iter().all(|part| part.len() <= 3_000),
-        "{parts:?}"
+    let list = |style: &str, offset, elements| Rich::RichTextList {
+        style: style.to_owned(),
+        indent: 0,
+        offset,
+        elements,
+    };
+    let elements = vec![
+        section(&[("Two fees:", false)]),
+        list(
+            "bullet",
+            0,
+            vec![
+                section(&[("The network's:", true), (" small", false)]),
+                section(&[("ours", false)]),
+            ],
+        ),
+        section(&[("\n", false), ("In steps:", false)]),
+        list(
+            "ordered",
+            1,
+            vec![section(&[("Pay", false)]), section(&[("Wait", false)])],
+        ),
+    ];
+    assert_eq!(post.blocks, [Block::RichText { elements }]);
+    assert_eq!(
+        post.text,
+        "Two fees:\n- The network's: small\n- ours\n\nIn steps:\n2. Pay\n3. Wait"
     );
 }
 
 /// Breaks: ask who is in the room once, when the question comes; or post whatever the room.
+/// Break: hand Slack each depth as it is; or take a paragraph of a deep point for one of the point below it.
+#[test]
+fn a_list_far_down_stands_no_deeper_than_slack_is_asked_for() {
+    let text =
+        "- 0\n  - 1\n    - 2\n      - 3\n        - 4\n          - 5\n\n          still 4";
+    let line = Utterance::Line(Leaving::from(text));
+    let post = sent(|slack| drop(slack.say(&spot(), &line).expect("said")));
+    let mut elements: Vec<Rich> = [0, 1, 2, 3, 4, 4]
+        .into_iter()
+        .zip(["0", "1", "2", "3", "4", "5"])
+        .map(|(indent, point)| Rich::RichTextList {
+            style: "bullet".to_owned(),
+            indent,
+            offset: 0,
+            elements: vec![section(&[(point, false)])],
+        })
+        .collect();
+    elements.push(section(&[("\n", false), ("still 4", false)]));
+    assert_eq!(post.blocks, [Block::RichText { elements }]);
+}
+
+/// Break: give a post up once Slack refuses its form.
+#[test]
+fn a_post_whose_form_is_refused_goes_out_in_plain_words() {
+    for refused in [
+        r#"{"ok":false,"error":"invalid_blocks"}"#,
+        r#"{"ok":false,"error":"invalid_blocks_format"}"#,
+        r#"{"ok":false,"error":"msg_blocks_too_long"}"#,
+    ] {
+        let (method, taken) = POSTED;
+        let answers = [Reply(200, "", refused), taken[0]];
+        let slack = MadeUp::with(&[INFO, USERS, (MEMBERS, OURS), (method, &answers)]);
+        let said = Utterance::Answer(Leaving::from("Two:\n- **one**\n- two"));
+        let post = slack.slack().say(&spot(), &said).expect("said");
+        assert_eq!(post, posted("T0EXAMPLE/C0SHOP"));
+        let mut posts = iter::repeat_with(|| slack.heard())
+            .filter(|request| request.line.ends_with(method))
+            .map(|request| -> Post {
+                serde_json::from_str(&request.body).expect("a post")
+            });
+        let mut next = || posts.next().expect("a post");
+        let (mut first, mut second) = (next(), next());
+        let words = Block::RichText {
+            elements: vec![section(&[("Two:\n- one\n- two", false)])],
+        };
+        assert_ne!(first.blocks[0], words);
+        assert_eq!(second.blocks[0], words);
+        // All else is the same post.
+        second.blocks[0] = Block::RichText { elements: vec![] };
+        first.blocks[0] = Block::RichText { elements: vec![] };
+        assert_eq!(first, second);
+    }
+}
+
 #[test]
 fn a_text_stays_where_a_guest_came_in_and_the_guest_reads_one_line_alone() {
     let guest = &[

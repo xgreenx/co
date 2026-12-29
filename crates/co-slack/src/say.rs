@@ -1,5 +1,7 @@
 //! What the application says: checked texts alone, and only where nobody else reads along.
 
+use std::iter;
+
 use co_core::{
     ChatMessage,
     SlackConversation,
@@ -9,8 +11,12 @@ use co_core::{
     SlackWorkspace,
 };
 use co_reader::{
+    Layout,
     Leaving,
+    Look,
+    Piece,
     Proof,
+    Run,
 };
 use serde::{
     Deserialize,
@@ -30,10 +36,10 @@ use crate::{
 const NOTICE: &str = "Written by an AI. Please check it before you rely on it.";
 /// What a place with somebody from outside reads.
 const OUTSIDE: &str = "I answer only in the company's own channels.";
-/// The most characters of one block of text, as Slack takes it.
-const BLOCK: usize = 3_000;
 /// The most links beside a text: a block of Slack's holds ten parts.
 const LINKS: usize = 10;
+/// The deepest indent of a list. Slack names no bound; a deeper list stands there too.
+const DEEPEST: usize = 4;
 
 /// A text on its way out.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -90,8 +96,99 @@ struct Post<'a> {
 #[derive(Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Block {
-    Section { text: Text },
+    RichText { elements: Vec<Rich> },
     Context { elements: Vec<Text> },
+}
+
+/// A piece of a text in Slack's own form. Slack reads no mark in its words, so they mention nobody and open nothing.
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Rich {
+    RichTextSection {
+        elements: Vec<Words>,
+    },
+    RichTextList {
+        style: Bullets,
+        indent: usize,
+        /// How many numbers a numbered list leaves out.
+        offset: u64,
+        elements: Vec<Rich>,
+    },
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Bullets {
+    Bullet,
+    Ordered,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Words {
+    Text {
+        text: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        style: Option<Style>,
+    },
+}
+
+#[derive(Serialize)]
+struct Style {
+    bold: bool,
+    code: bool,
+}
+
+impl From<&Run> for Words {
+    fn from(run: &Run) -> Words {
+        let Look { bold, code } = run.look;
+        Words::Text {
+            text: run.text.clone(),
+            style: (run.look != Look::default()).then_some(Style { bold, code }),
+        }
+    }
+}
+
+impl Rich {
+    fn section(runs: &[Run]) -> Rich {
+        Rich::RichTextSection {
+            elements: runs.iter().map(Words::from).collect(),
+        }
+    }
+
+    /// The pieces of `layout`, each paragraph but the first below an empty line.
+    fn pieces(layout: &Layout) -> Vec<Rich> {
+        let pieces = layout.pieces().iter().enumerate();
+        pieces
+            .map(|(at, piece)| match piece {
+                Piece::Paragraph(runs) => {
+                    let gap = (at > 0).then(|| Words::Text {
+                        text: "\n".to_owned(),
+                        style: None,
+                    });
+                    Rich::RichTextSection {
+                        elements: gap
+                            .into_iter()
+                            .chain(runs.iter().map(Words::from))
+                            .collect(),
+                    }
+                }
+                Piece::List {
+                    first,
+                    depth,
+                    points,
+                } => Rich::RichTextList {
+                    style: match first {
+                        Some(_) => Bullets::Ordered,
+                        None => Bullets::Bullet,
+                    },
+                    indent: (*depth).min(DEEPEST),
+                    offset: first.map_or(0, |first| first.saturating_sub(1)),
+                    elements: points.iter().map(|point| Rich::section(point)).collect(),
+                },
+            })
+            .collect()
+    }
 }
 
 #[derive(Serialize)]
@@ -106,18 +203,18 @@ impl Text {
         Text::PlainText { text, emoji: false }
     }
 
-    /// `proof` as a link with a short name, or a page's name.
-    fn proof(proof: &Proof) -> Text {
+    /// `proof` as a link with a short name; none for a page of the program, which nobody can open.
+    fn proof(proof: &Proof) -> Option<Text> {
         let name = match proof {
             Proof::File { path, line, .. } => format!("{path}:{line}"),
             Proof::Request(request) => format!("{}#{}", request.repo, request.number),
-            Proof::Page(name) => return Text::plain(Text::escaped(name)),
+            Proof::Page(_) => return None,
         };
         let name: String = name.chars().filter(|c| !c.is_control()).collect();
-        Text::Mrkdwn {
+        Some(Text::Mrkdwn {
             text: format!("<{proof}|{}>", Text::escaped(&name)),
             verbatim: true,
-        }
+        })
     }
 
     /// `text` with the three characters that Slack reads as marks written as it asks for them.
@@ -136,24 +233,14 @@ impl<'a> Post<'a> {
         utterance: &Utterance,
     ) -> Post<'a> {
         let leaving = utterance.leaving();
-        let mut parts = vec![String::new()];
-        for c in leaving.text().chars() {
-            let c = Text::escaped(c.encode_utf8(&mut [0; 4]));
-            match parts.last_mut() {
-                Some(part) if part.chars().count() + c.len() <= BLOCK => {
-                    part.push_str(&c)
-                }
-                _ => parts.push(c),
-            }
-        }
-        let sections = parts.into_iter().map(|part| Block::Section {
-            text: Text::plain(part),
-        });
+        let said = Block::RichText {
+            elements: Rich::pieces(leaving.layout()),
+        };
         let links: Vec<Text> = leaving
             .proofs()
             .iter()
+            .filter_map(Text::proof)
             .take(LINKS)
-            .map(Text::proof)
             .collect();
         let notice = matches!(utterance, Utterance::Answer(_))
             .then(|| vec![Text::plain(NOTICE.to_owned())]);
@@ -162,14 +249,27 @@ impl<'a> Post<'a> {
         Post {
             channel,
             thread_ts: thread,
-            text: Text::escaped(leaving.text()),
-            blocks: sections
+            text: Text::escaped(&leaving.text()),
+            blocks: iter::once(said)
                 .chain(below.map(|elements| Block::Context { elements }))
                 .collect(),
             unfurl_links: false,
             unfurl_media: false,
             metadata: Mark::of(mark),
         }
+    }
+
+    /// The same with the words of `utterance` in one paragraph, its lists as lines and nothing in bold.
+    fn plain(mut self, utterance: &Utterance) -> Post<'a> {
+        let words = Run {
+            text: utterance.leaving().text(),
+            look: Look::default(),
+        };
+        let said = Block::RichText {
+            elements: vec![Rich::section(&[words])],
+        };
+        self.blocks.splice(..1, [said]);
+        self
     }
 }
 
@@ -197,7 +297,8 @@ impl Slack {
         match self.standing(person)? {
             SlackStanding::Member => Ok(self.post(
                 person.workspace(),
-                &Post::of(person.user(), None, mark, utterance),
+                Post::of(person.user(), None, mark, utterance),
+                utterance,
             )?),
             SlackStanding::Outside => Err(Unsaid::Overheard),
         }
@@ -235,13 +336,15 @@ impl Slack {
     ) -> Result<ChatMessage, SlackCallError> {
         let conversation = &spot.conversation;
         let post = Post::of(conversation.id(), Some(spot.thread), &spot.mark, utterance);
-        self.post(conversation.workspace(), &post)
+        self.post(conversation.workspace(), post, utterance)
     }
 
+    /// Sends `post`, which says `utterance`, and once more in its plain form where Slack refuses the first.
     fn post(
         &self,
         workspace: &SlackWorkspace,
-        post: &Post<'_>,
+        post: Post<'_>,
+        utterance: &Utterance,
     ) -> Result<ChatMessage, SlackCallError> {
         #[derive(Deserialize)]
         struct Posted {
@@ -249,7 +352,21 @@ impl Slack {
             ts: SlackTime,
         }
         let method = "chat.postMessage";
-        let posted: Posted = self.write(method, post)?;
+        let posted: Posted = match self.write(method, &post) {
+            Err(error) if error.is_form() => {
+                tracing::warn!(%error, "slack: a post goes out in its plain form");
+                let plain = post.plain(utterance);
+                let posted = self.write(method, &plain);
+                if let Err(error) = &posted
+                    && error.is_form()
+                {
+                    let (channel, thread) = (plain.channel, plain.thread_ts);
+                    tracing::error!(%error, %workspace, channel, ?thread, "slack: a post is lost, refused in its plain form too");
+                }
+                posted?
+            }
+            posted => posted?,
+        };
         let conversation: Result<SlackConversation, SlackIdError> =
             format!("{workspace}/{}", posted.channel).parse();
         Ok(ChatMessage::Slack {

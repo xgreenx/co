@@ -134,8 +134,31 @@ fn a_character_that_nobody_sees_hides_nothing_and_does_not_leave() {
     }
 }
 
+/// Break: judge the text as it was written alone, and a mark parts each of these names in two words.
+#[test]
+fn a_mark_that_no_reader_sees_hides_nothing() {
+    for text in [
+        "Look at evil.**example** for more.",
+        "Its hash is 4b825dc642**cb6eb9a0**60e54b.",
+        "Ask &#64;somebody about it.",
+        "The key is 4Nd1mBQtrM&#8203;JVYVfKf2PJ.",
+        "Ask \\@somebody about it.",
+    ] {
+        assert_eq!(stays(text), Some(Stays::Unshown), "{text}");
+    }
+    let secret = format!("The key is gh**p_{}**.", "a1".repeat(18));
+    assert_eq!(stays(&secret), Some(Stays::Secret));
+    for link in [
+        "[the page](https://shop.example/pay)",
+        "It is so.\n\n[page]: pay",
+    ] {
+        assert_eq!(stays(link), Some(Stays::Link), "{link}");
+    }
+}
+
 #[test]
 fn an_empty_text_and_an_endless_one_stay() {
+    assert_eq!(stays("---"), Some(Stays::Length));
     assert_eq!(stays(" \n"), Some(Stays::Length));
     assert_eq!(stays(&"word ".repeat(600)), None);
     assert_eq!(stays(&"word ".repeat(601)), Some(Stays::Length));
@@ -163,7 +186,7 @@ fn a_link_is_built_from_the_place_and_leads_nowhere_else() {
     let leaving = Leaving::of("It is so.", vec![file.clone()], SHOWN, &approvals())
         .expect("it leaves");
     assert_eq!(
-        (leaving.text(), leaving.proofs()),
+        (leaving.text().as_str(), leaving.proofs()),
         ("It is so.", &[file][..])
     );
 }

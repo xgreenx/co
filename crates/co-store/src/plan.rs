@@ -159,6 +159,11 @@ fn whole(text: &str, name: &str, beside: fn(char) -> bool) -> Option<usize> {
         .map(|(at, _)| at)
 }
 
+/// Whether the member's name `name` stands in `text` as a word of its own.
+pub fn holds_name(text: &str, name: &str) -> bool {
+    !name.is_empty() && whole(text, name, name_char).is_some()
+}
+
 /// How many characters of a row's label a list of rows shows.
 const LISTED: usize = 100;
 
@@ -243,7 +248,7 @@ impl Row {
     /// Whether the owner cell gives the member, by its session name, as one of its owners; a member with no name owns
     /// nothing.
     pub fn owned_by(&self, name: &str) -> bool {
-        !name.is_empty() && whole(&self.own_part(), name, name_char).is_some()
+        holds_name(&self.own_part(), name)
     }
 
     /// Whether `other` says the same in its cells, but for the empty ones: a column its table got changes the line alone.
@@ -271,7 +276,7 @@ impl Row {
 
     /// Whether the owner cell names the member anywhere, as an owner, a peer or a reviewer.
     pub fn names(&self, name: &str) -> bool {
-        !name.is_empty() && whole(&self.owner, name, name_char).is_some()
+        holds_name(&self.owner, name)
     }
 
     /// Whether its `after` cell names `other`, a row of its plan.

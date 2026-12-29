@@ -270,7 +270,19 @@ const GENERAL: [&str; 23] = [
 const PLACES_OWN: [&str; 3] =
     ["access_denied", "missing_scope", "team_access_not_granted"];
 
+/// Those that refuse the form of a post, and not its words.
+const FORM: [&str; 3] = [
+    "invalid_blocks",
+    "invalid_blocks_format",
+    "msg_blocks_too_long",
+];
+
 impl SlackCallError {
+    /// Whether Slack refuses the form of a post: its words may go in a plainer one.
+    pub(crate) fn is_form(&self) -> bool {
+        matches!(self, SlackCallError::Refused { error, .. } if FORM.contains(&error.as_str()))
+    }
+
     /// Whether every call meets it, so that a later try of the same one may go through.
     pub(crate) fn is_general(&self) -> bool {
         match self {

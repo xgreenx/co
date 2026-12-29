@@ -76,6 +76,7 @@ pub use plan::{
     Wait,
     Waits,
     What,
+    holds_name,
     unmarked,
 };
 pub use template::{
