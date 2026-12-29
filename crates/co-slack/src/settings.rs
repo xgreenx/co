@@ -171,9 +171,8 @@ pub struct SlackLimits {
     /// The most of them from one person.
     #[serde(default = "SlackLimits::team_person_an_hour")]
     pub team_person_an_hour: u32,
-    /// How many of them only those who give tasks may ask.
-    #[serde(default = "SlackLimits::team_kept_for_writers")]
-    pub team_kept_for_writers: u32,
+    /// How many of them only those who give tasks may ask, where the file says.
+    team_kept_for_writers: Option<u32>,
     /// How many are answered at once.
     pub at_once: NonZeroUsize,
     /// The most one answer may cost, in dollars at list price.
@@ -193,8 +192,11 @@ impl SlackLimits {
         3
     }
 
-    fn team_kept_for_writers() -> u32 {
-        3
+    /// How many of an hour's questions to the team only those who give tasks may ask: without a line three, or all of
+    /// a smaller hour.
+    pub fn team_reserve(&self) -> u32 {
+        self.team_kept_for_writers
+            .unwrap_or_else(|| self.team_an_hour.min(3))
     }
 }
 
@@ -389,7 +391,7 @@ impl TryFrom<SlackFile> for SlackSettings {
         if limits.kept_for_writers > limits.day.get() {
             return Err(Unusable::Kept);
         }
-        if limits.team_kept_for_writers > limits.team_an_hour {
+        if limits.team_reserve() > limits.team_an_hour {
             return Err(Unusable::KeptForTeam);
         }
         if !(limits.dollars_an_answer.is_finite() && limits.dollars_an_answer > 0.0) {

@@ -575,6 +575,20 @@ fn a_question_without_a_sure_answer_goes_to_the_team_with_the_asker_s_talk_alone
     assert_eq!(office.did(), [Did::Sorted, Did::Replied, Did::Asked(asked)]);
 }
 
+/// Break: pass on what may be a task of somebody who gives none.
+#[test]
+fn an_unclear_message_without_an_answer_stays_with_the_application() {
+    let slack = slack(&[]);
+    let mut office = Office::that_does_not_know();
+    office.ask = Ask::Unclear;
+    slack
+        .attendant(&office)
+        .settle_at(&heard("U0CAT", "The door", 0), 1)
+        .expect("settled");
+    assert_eq!(slack.said(), ["I don't know that."]);
+    assert_eq!(office.did(), [Did::Sorted, Did::Replied]);
+}
+
 #[test]
 fn whoever_asked_hears_what_the_team_did_with_the_question() {
     for (asked, line) in [
