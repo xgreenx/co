@@ -166,7 +166,7 @@ def main(repository: str):
             line = prepared(
                 command, made, BASE, say, ["git", "log", "-1", "--format=%H %cI"], rb"([0-9a-f]{40}) ", start=start,
             )
-        except Unmade as why:
+        except (Unmade, subprocess.SubprocessError) as why:
             made.unlink(missing_ok=True)
             print(f"{repository}: no {'step' if start else 'full image'}: {why}", flush=True)
             failures.append(why)
@@ -178,15 +178,17 @@ def main(repository: str):
         return make(["bash", "/usr/local/lib/build-next.sh"], whole)
 
     def in_full() -> bool:
-        nonlocal main, files, day
+        nonlocal files, day
         # One at a time: it takes long, and as much memory as a job. A step waits for none.
         with (STORE / "images" / "turn").open("w") as turn:
             try:
                 fcntl.flock(turn, fcntl.LOCK_EX if waits or failures else fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
+                # A step that fails after this has it made after all, and then it waits.
+                ways.extend([in_full] if steps else [])
                 return False
-            # It may have waited past midnight, or past a new `main`.
-            main, files, day = state(repository)
+            # It may have waited past midnight. `main` stays the one of this look: a newer one has had no step yet.
+            _, files, day = state(repository)
             if not make(["bash", "/root/build/prepare.sh", repository]):
                 tried.write_text(f"{main} {files} {day}")
                 return False
@@ -195,7 +197,8 @@ def main(repository: str):
         return True
 
     steps = [step] if may_step and held != [main] else []
-    if not any(way() for way in ([*steps, in_full] if is_new else [in_full, *steps])):
+    ways = [*steps, in_full] if is_new else [in_full, *steps]
+    if not any(way() for way in ways):
         if failures:
             sys.exit(f"{repository}: the image before it stays")
         return

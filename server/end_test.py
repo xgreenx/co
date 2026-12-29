@@ -337,7 +337,7 @@ class Images(unittest.TestCase):
             folder.mkdir(parents=True)
         self.builds = recipes / "engine.build.sh"
         self.builds.touch()
-        self.main, self.files, self.day, self.fails, self.made = "a", "files", "monday", [], []
+        self.main, self.files, self.day, self.fails, self.made = "a", "files", "monday", {}, []
         self.tried = []
         seconds = iter(range(100, 200))
         for name, value in {
@@ -356,7 +356,7 @@ class Images(unittest.TestCase):
         self.tried.append(way)
         if way in self.fails:
             made.write_text("a part")
-            raise base.Unmade(f"the {way} one ended with 1")
+            raise self.fails[way]
         made.write_text(f"{start.read_text()}+{self.main}" if start else self.main)
         self.made.append(way)
         return re.match(says, f"{self.main * 40} now".encode())
@@ -399,29 +399,30 @@ class Images(unittest.TestCase):
     def test_a_step_that_fails_is_made_in_full_at_once(self):
         """Breaks: leave the image behind `main`; or start the next step from an older one."""
         self.look()
-        self.fails = ["step"]
+        self.fails = {"step": base.Unmade("1")}
         self.assertEqual(self.look("b"), "b")
-        self.fails = []
+        self.fails = {}
         self.assertEqual(self.look("c"), "b+c")
 
     def test_a_day_whose_full_making_fails_goes_on_by_steps(self):
-        """Breaks: stop at the older image for the day; or try in full again at each new `main`."""
+        """Breaks: stop at the older image for the day; try in full again at each new `main`; or let a download that fails
+        end the look."""
         self.look()
-        self.day, self.fails = "tuesday", ["full"]
+        self.day, self.fails = "tuesday", {"full": subprocess.CalledProcessError(22, ["curl"])}
         self.assertEqual([self.look(main) for main in "bbc"], ["a+b", "a+b", "a+c"])
         self.assertEqual(self.tried, ["full", "full", "step", "step"])
-        self.fails = ["step"]
+        self.fails = {"step": base.Unmade("1")}
         self.assertEqual(self.look("d"), "d")
 
     def test_no_step_starts_from_an_image_of_other_files(self):
         """Break: hold the files that were tried last for those of the image, though its making failed."""
         self.look()
-        self.files, self.fails = "otherfiles", ["full"]
+        self.files, self.fails = "otherfiles", {"full": base.Unmade("1")}
         with self.assertRaises(SystemExit):
             self.look("b")
         self.assertEqual((self.store / "images/ada/engine.qcow2").read_text(), "a")
         self.look_at_nothing_new()
-        self.fails = []
+        self.fails = {}
         self.assertEqual(self.look("c"), "c")
 
     def test_a_step_waits_for_no_full_making_of_another_repository(self):
@@ -466,13 +467,39 @@ class Images(unittest.TestCase):
             self.assertEqual(self.look("a"), "b")
         self.look_at_nothing_new()
 
-    def test_a_step_that_fails_waits_for_its_full_making(self):
-        """Break: leave the turn to the next look, which tries the same step again."""
+    def test_a_main_that_came_during_the_wait_gets_its_step(self):
+        """Break: write down the `main` from after the wait as tried, of which no step was made."""
         self.look()
-        self.fails, waited = ["step"], []
-        with mock.patch.object(base.fcntl, "flock", lambda file, how: waited.append(how)):
+        self.day, self.fails = "tuesday", {"step": base.Unmade("1"), "full": base.Unmade("1")}
+        self.main = "b"
+
+        def flock(turn, how):
+            if how & fcntl.LOCK_NB:
+                raise BlockingIOError
+            self.main = "c"
+
+        with mock.patch.object(base.fcntl, "flock", flock), self.assertRaises(SystemExit):
+            self.look()
+        self.fails.pop("step")
+        self.assertEqual(self.look(), "a+c")
+
+    def test_a_step_that_fails_waits_for_its_full_making(self):
+        """Breaks: leave the turn to the next look, which tries the same step again; or do so on a new day alone, where the
+        full making has left the turn before the step."""
+        self.look()
+        self.fails, waited = {"step": base.Unmade("1")}, []
+
+        def taken(turn, how):
+            if how & fcntl.LOCK_NB:
+                raise BlockingIOError
+            waited.append(self.main)
+
+        with mock.patch.object(base.fcntl, "flock", taken):
             self.assertEqual(self.look("b"), "b")
-        self.assertEqual(waited, [fcntl.LOCK_EX])
+            self.day = "tuesday"
+            self.assertEqual(self.look("c"), "c")
+        self.assertEqual(waited, ["b", "c"])
+        self.assertEqual(self.tried, ["full", *["step", "full"] * 2])
 
 
 class NextMain(unittest.TestCase):
