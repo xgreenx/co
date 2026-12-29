@@ -105,6 +105,8 @@ jobs:
             sha256: 0418664e66de28e13d9e2cf8c3e0db947b2f59c6d5133c593538aef4e23f4ca8
             run: |
               cargo clippy --locked --all-targets -- -D warnings
+              cargo nextest run --locked --no-run
+              echo "built=yes" >> "$GITHUB_OUTPUT"
               cargo nextest run --locked --no-fail-fast
     steps: &steps
       - name: Say that a machine came
@@ -178,6 +180,9 @@ jobs:
           /usr/bin/git --version
 
       - name: ${{ matrix.name }}
+        id: tests
+        # It ends before the job does, so that the dependencies' build is kept where the time runs out too.
+        timeout-minutes: 24
         run: |
           # The tests commit, and a runner has no git identity.
           git config --global user.name CI
@@ -185,11 +190,13 @@ jobs:
           ${{ matrix.run }}
 
       - name: Leave the workspace's own output out of the cache
-        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        # A failed test keeps no build back. One that is not whole is never saved, since its key is written once.
+        id: cleaned
+        if: ${{ !cancelled() && steps.tests.outputs.built && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true' }}
         run: cargo clean --workspace
 
       - name: Save the dependencies' build
-        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        if: ${{ !cancelled() && steps.cleaned.outcome == 'success' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
