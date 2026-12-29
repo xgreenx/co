@@ -108,7 +108,7 @@ const FULL: u64 = 1_000_000_000;
 
 /// A company with a manager, a team lead and two developers, a clone, and a `cargo` that notes its words.
 pub(crate) struct Case {
-    folder: TaskFolder,
+    pub(crate) folder: TaskFolder,
     pub(crate) home: TempDir,
     program: PathBuf,
     /// The task the company works on.
@@ -287,7 +287,7 @@ impl Case {
     }
 
     /// Adds `more` to the settings of the queue.
-    fn settings(&self, company: &Renamed, more: &str) {
+    pub(crate) fn settings(&self, company: &Renamed, more: &str) {
         let lanes = company.at("build/lanes.toml");
         let settings = fs::read_to_string(&lanes).expect("the settings");
         fs::write(&lanes, format!("{settings}\n{more}")).expect("the settings");
@@ -462,11 +462,17 @@ impl Case {
 
     /// Lays the index `text` of a commit of ada/engine where the queue reads it.
     pub(crate) fn keeps(&self, text: &str) {
+        self.keeps_in(Shelf::clone, text);
+    }
+
+    /// The same on the shelf that `of` finds from the daemon's own.
+    fn keeps_in(&self, of: impl FnOnce(&Shelf) -> Shelf, text: &str) {
         let store = StoreId::of(self.folder.root()).expect("a store");
         let state = Home::at(self.home.path()).state_dir(&store);
         let index = Index::read(text.as_bytes()).expect("an index");
         let repo = "ada/engine".parse().expect("a repository");
-        Shelf::of(&state, &repo).keep(&index, None).expect("kept");
+        let shelf = of(&Shelf::of(&state, &repo));
+        shelf.keep(&index, None).expect("kept");
     }
 
     /// Commits the clone's files as ada/engine's, and has GitHub's check of that commit end with `conclusion`.
@@ -2962,6 +2968,29 @@ impl Engine for PathBuf {
         }
         self.commit_all("the engine")
     }
+}
+
+/// Breaks: read the lists of the daemon's own look alone, for a run or for a trial; or take one that no commit of main has.
+#[test]
+fn a_run_picks_its_tests_by_a_list_that_a_command_had_made() {
+    let (_company, case) = Case::scripted("");
+    let clone = case.path("clone");
+    let main = clone.lays_the_engine();
+    clone.holds_origins("main", &main);
+    fs::write(clone.join("src/lib.rs"), ENGINE.replace("    1", "    3"))
+        .expect("a file");
+    let trial = ["add", "--trial", "--", "cargo", "test", "--workspace"];
+    let said = case.refused("ada", &trial);
+    assert!(said.contains("has a list of its tests"), "{said}");
+
+    case.keeps_in(Shelf::pointed, &TWO_TESTS.replace("COMMIT", &main));
+
+    let said = case.passes("ada", &trial);
+    assert!(said.contains("1 of 2 tests run, those that"), "{said}");
+    let every = ["add", "--", "cargo", "test", "--workspace"];
+    let said = case.passes("ada", &every);
+    assert!(said.contains("1 of 2 tests run, those that"), "{said}");
+    case.ended(2);
 }
 
 /// Break: have git fetch nothing for the member's own clone, and a function that it lacks as main has it picks no test.

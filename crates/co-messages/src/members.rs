@@ -2,7 +2,10 @@
 //! member each caller runs as, and the closed tasks each member still owes its answer on.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fmt,
     path::Path,
     sync::{
@@ -294,6 +297,20 @@ impl Works for KeptStaff {
             let of = |task: &Task| Some((task.id.parse().ok()?, task.repos.clone()));
             index.tasks().filter_map(of).collect()
         })
+    }
+
+    fn held(&self) -> Result<BTreeSet<Repo>, Refusal> {
+        let tasks: Vec<Arc<Task>> = self.read(|index, _| {
+            let held = |task: &Arc<Task>| task.open() && !task.row_takes.is_empty();
+            index.shared().into_iter().filter(held).collect()
+        })?;
+        let mut repos = BTreeSet::new();
+        for task in tasks {
+            let rows = self.store.plan(&task.id).map_err(Refusal::of)?.open_rows();
+            let taken = rows.iter().filter_map(|row| task.take_of(row));
+            repos.extend(taken.flat_map(|take| take.repos.iter().cloned()));
+        }
+        Ok(repos)
     }
 }
 

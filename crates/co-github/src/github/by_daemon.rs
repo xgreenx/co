@@ -1,7 +1,10 @@
 //! `github.read`: what a command reads of GitHub on the owner's login, asked of the daemon, which alone holds it.
 
 use std::{
-    collections::HashMap,
+    collections::{
+        BTreeSet,
+        HashMap,
+    },
     fmt::Display,
     path::Path,
     time::Duration,
@@ -830,6 +833,10 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
             head: head.clone(),
         };
         self.copied(&ask, || self.compare(repo, base.as_str(), head.as_str()))
+    }
+
+    fn known(&self, repo: &Repo, commits: &BTreeSet<Sha>) -> Result<BTreeSet<Sha>> {
+        self.alone(|github| github.known(repo, commits))
     }
 
     fn contains(&self, repo: &Repo, ancestor: &Sha, head: &str) -> Result<bool> {

@@ -2674,6 +2674,7 @@ fn an_open_request_that_no_task_links_is_told_as_not_known_to_be_ours() {
             head: commit_id(head),
             base: ReviewBase::Branch(TRUNK.to_owned()),
             ours: false,
+            branch: None,
             below: None,
             draft: head == HEAD,
             pushed: None,
@@ -2846,6 +2847,7 @@ fn the_requests_under_review_are_not_known_before_the_first_look() {
         base: ReviewBase::Branch(ready.base.clone()),
         below: None,
         ours: true,
+        branch: Some(ready.branch.clone()),
         draft: false,
         pushed: Some(pushed.into()),
     };
@@ -2871,6 +2873,7 @@ fn the_requests_under_review_are_not_known_before_the_first_look() {
     };
     let theirs = UnderReview {
         ours: false,
+        branch: None,
         ..open
     };
     assert_eq!(look(stranger), Some(vec![theirs.clone()]));

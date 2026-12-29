@@ -9,14 +9,22 @@ use std::{
         Command,
         Output,
     },
+    sync::mpsc,
 };
 
+use co_callers::Remarks;
 use co_cli::cmd::run::start::QUEUED;
 use co_core::{
+    At,
     Clock as _,
     Home,
     Sha,
     SystemClock,
+    daemon::{
+        Request,
+        Route as _,
+        StoreId,
+    },
 };
 use co_fixtures::{
     Program as _,
@@ -29,18 +37,36 @@ use co_run::{
     Files,
     Runs,
     State,
+    What,
 };
-use jiff::SignedDuration;
+use co_watch::{
+    pointed::Pointed,
+    pushed::{
+        ClippyRoute,
+        Looked,
+        Pushed,
+    },
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 use nix::{
     sys::stat::Mode,
     unistd::mkfifo,
 };
 
-use crate::run::{
-    Case,
-    ENGINE,
-    Engine as _,
-    TWO_TESTS,
+use crate::{
+    run::{
+        Case,
+        ENGINE,
+        Engine as _,
+        TWO_TESTS,
+    },
+    stand_in::{
+        Answer,
+        StandIn,
+    },
 };
 
 /// The checks of a push in these tests: two side by side, then the tests.
@@ -249,6 +275,79 @@ fn a_push_sends_the_commit_it_checked_once_each_check_passed() {
     assert_eq!([follows("remote"), follows("merge")], ["origin", LIGHTS]);
 }
 
+/// Breaks: have the other machine run the Clippy that this one answers; ask it once alone while the build goes on; hand the
+/// commit over twice, or not at all; name another commit, branch or start; or push what it finds something in.
+#[test]
+fn a_push_asks_this_machine_for_its_clippy() {
+    let pushes = Pushes::with(&format!("{CHECKS}\nclippy = \"here\""));
+    let clone = pushes.clone();
+    let base = clone.run(&["rev-parse", "main"]);
+    let store = StoreId::of(pushes.case.folder.root()).expect("a store");
+    let members = Home::at(pushes.case.home.path()).members_dir(&store);
+    let (heard, asks) = mpsc::channel();
+    let mut told = 0;
+    let stand_in = StandIn {
+        home: pushes.case.home.path(),
+        tasks: pushes.case.folder.root(),
+    };
+    stand_in.serve(move |asked: Request<Pushed>| {
+        assert_eq!(asked.route, ClippyRoute::NAME);
+        let Pointed { repo, base, head } = &asked.ask.change;
+        let pack = format!("pushed/{repo}/{base}-{head}.pack");
+        let is_handed = members.join(pack).exists();
+        heard.send((asked.ask, is_handed)).expect("the test hears");
+        told += 1;
+        Answer::of(&match told {
+            1 => Looked::Unknown,
+            2 => Looked::UnderWay,
+            3 => Looked::Said(Remarks::default()),
+            4 => Looked::Said(Remarks {
+                said: ["warning: unused `bulb`\n  --> src/bulb.rs:9:1\n".to_owned()]
+                    .into(),
+                ..Remarks::default()
+            }),
+            _ => Looked::NotHere("no room".to_owned()),
+        })
+    });
+    let first = clone.head();
+    pushes.waits(&["push", "origin", "lights"]);
+    let tells = pushes.tells(1);
+    assert!(tells.starts_with("**Pushed: "), "{tells}");
+    // Those of the first two lines stand sorted.
+    let tests = ["cargo test --workspace", "cargo test layers"];
+    assert_eq!(pushes.checked(), tests);
+    let asked: Vec<(Pushed, bool)> = asks.try_iter().collect();
+    let handed: Vec<bool> = asked.iter().map(|(_, is_handed)| *is_handed).collect();
+    assert_eq!(handed, [false, true, true]);
+    for (pushed, _) in &asked {
+        let change = &pushed.change;
+        assert_eq!(
+            [change.base.as_str(), change.head.as_str()],
+            [&base, &first]
+        );
+        assert_eq!(pushed.branch, "lights");
+        assert_eq!(pushed.commits, [change.head.clone()].into());
+    }
+
+    pushes.commits("bulb");
+    pushes.waits(&["push", "origin", "lights"]);
+    let tells = pushes.tells(5);
+    assert!(tells.starts_with("**Not pushed: "), "{tells}");
+    let place = "src/bulb.rs:9:1 error: unused `bulb`";
+    assert!(tells.contains(place), "{tells}");
+    assert_eq!(pushes.tip(LIGHTS), first);
+
+    let third = pushes.commits("candle");
+    pushes.waits(&["push", "origin", "lights"]);
+    pushes.tells(8);
+    assert_eq!(pushes.tip(LIGHTS), third);
+    let clippy = pushes.checked();
+    assert!(
+        clippy.contains(&"cargo clippy --locked".to_owned()),
+        "{clippy:?}"
+    );
+}
+
 /// Breaks: start a test though Clippy failed; push all the same; name one place alone; or list the push without the check
 /// that refused it.
 #[test]
@@ -347,6 +446,50 @@ fn a_newer_commit_takes_the_place_of_the_one_under_way() {
     assert!(tells.starts_with("**Pushed: "), "{tells}");
     assert_eq!(pushes.tip(LIGHTS), newer);
     drop(goes_on);
+}
+
+/// Breaks: have each check of a step be a job; or list one that another's job does as if it had its own.
+#[test]
+fn the_checks_of_a_step_are_one_job_and_the_list_says_so() {
+    let pushes = Pushes::new();
+    let runs = pushes.runs();
+    let repo = "ada/engine".parse().expect("a repository");
+    let clone = pushes.clone();
+    let commit = clone.head().parse().expect("a commit");
+    let check = |words: &str| What {
+        owner: "ada".to_owned(),
+        ..What::by_itself(
+            (&repo, &clone, &commit),
+            words.split(' ').map(str::to_owned).collect(),
+        )
+    };
+    assert!(What::one_job(Vec::new()).is_none());
+    let job = What::one_job(vec![check("cargo clippy"), check("cargo test layers")]);
+    let job = job.expect("a job");
+    let [carried] = &job.carries[..] else {
+        panic!("{job:?}");
+    };
+    let carried = carried.clone();
+    assert_eq!(
+        (job.said(), carried.said()),
+        ("cargo clippy".to_owned(), "cargo test layers".to_owned())
+    );
+    let now = At::from(Timestamp::now());
+    let first = runs.add(job, now).expect("it is queued");
+    let second = What {
+        carried_by: Some(first.id()),
+        ..carried
+    };
+    assert!(!second.takes_place_there());
+    let second = runs.add(second, now).expect("it is queued");
+    let listed = pushes.case.passes("ada", &["list"]);
+    let told: Vec<&str> = listed
+        .lines()
+        .filter(|line| line.contains(", in the job of run 1"))
+        .collect();
+    assert_eq!(told.len(), 1, "{listed}");
+    assert!(told[0].contains("cargo test layers"), "{listed}");
+    drop((first, second));
 }
 
 /// Break: take out the push alone, and its checks go on.

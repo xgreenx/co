@@ -404,7 +404,7 @@ fn a_compiler_that_is_installed_later_brings_another_try() {
         shelf.keep(&index, None).expect("kept");
     };
     let is_due = || {
-        let due = shelf.is_due(&commit, Timestamp::UNIX_EPOCH);
+        let due = shelf.is_due(&commit, None, Timestamp::UNIX_EPOCH);
         due.expect("an answer")
     };
     keep();
@@ -435,7 +435,7 @@ fn a_compiler_that_is_installed_later_brings_another_try() {
     let index = Index::read(index.as_bytes()).expect("an index");
     less.keep_until(&index, None, Some(next)).expect("kept");
     for shelf in [none, less] {
-        let is_due = |now| shelf.is_due(&commit, now).expect("an answer");
+        let is_due = |now| shelf.is_due(&commit, None, now).expect("an answer");
         assert!(!is_due(Timestamp::UNIX_EPOCH));
         assert!(is_due(next));
         // By these the traces that are made of it are known for a part.
@@ -519,7 +519,7 @@ fn a_change_is_blamed_only_for_what_it_takes_away() {
     ] {
         keep(&base, before, &[], None);
         keep(&head, after, &[], Some(&base));
-        let fault = shelf.fault(&head).expect("an answer");
+        let fault = shelf.fault(&head, None).expect("an answer");
         assert_eq!(fault.is_some(), blamed, "{before:?} {after:?}: {fault:?}");
     }
     let top = "The code of the top folder was not read";
@@ -555,7 +555,7 @@ fn a_change_is_blamed_only_for_what_it_takes_away() {
     ] {
         keep(&base, &[before], read, None);
         keep(&head, &[before, broken], &[], Some(&base));
-        let fault = shelf.fault(&head).expect("an answer");
+        let fault = shelf.fault(&head, None).expect("an answer");
         let told = blamed.then(|| format!("- {broken}: a fault"));
         assert_eq!(fault, told, "{before} {read:?}");
     }
@@ -568,7 +568,10 @@ fn a_change_is_blamed_only_for_what_it_takes_away() {
         &[],
         Some(&base),
     );
-    let fault = shelf.fault(&head).expect("an answer").expect("a fault");
+    let fault = shelf
+        .fault(&head, None)
+        .expect("an answer")
+        .expect("a fault");
     assert_eq!(fault.lines().count(), 4, "{fault}");
     assert!(fault.ends_with("- 2 more: a fault"), "{fault}");
 }

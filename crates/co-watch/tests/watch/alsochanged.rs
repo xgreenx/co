@@ -86,6 +86,7 @@ impl Bakery {
             base: ReviewBase::Branch("main".to_owned()),
             below: Some(format!("ada/{number}")),
             ours: true,
+            branch: None,
             draft: false,
             pushed: None,
         });

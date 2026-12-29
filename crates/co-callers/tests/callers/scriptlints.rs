@@ -15,7 +15,6 @@ use co_callers::{
     Find,
     Index,
     MAKER,
-    MainBranch,
     NoPart,
     Shelf,
     Unseen,
@@ -575,7 +574,7 @@ fn a_pair_that_answers_stays_after_a_second_update() -> Outcome {
     };
     let state = tempfile::tempdir()?;
     let shelf = Shelf::of(state.path(), &"a/post".parse()?);
-    shelf.keep_main(&MainBranch::At(main))?;
+    shelf.keep_main(&main)?;
     let asked = Asked {
         clone: station.code(),
         base: base.clone(),

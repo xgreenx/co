@@ -20,7 +20,6 @@ use super::{
     ENDING,
     Kept,
     MOST,
-    MainBranch,
     NoIndex,
     Packed as _,
     Reading,
@@ -145,12 +144,10 @@ impl Shelf {
     /// Whether nothing of the repository was ever read: its main branch was not followed, or no maker has an index of any
     /// commit, and nobody said why the newest one has none.
     pub fn is_new(&self) -> Result<bool, ShelfError> {
-        match self.main()? {
-            Some(MainBranch::Unread(_)) => return Ok(true),
-            Some(MainBranch::At(newest)) if self.note(&newest)?.is_some() => {
-                return Ok(false);
-            }
-            Some(MainBranch::At(_)) | None => {}
+        if let Some(newest) = self.main()?
+            && self.note(&newest)?.is_some()
+        {
+            return Ok(false);
         }
         for shelf in iter::once(self.clone()).chain(self.older()?) {
             for commit in shelf.kept(&shelf.ending())?.keys() {

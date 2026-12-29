@@ -47,7 +47,9 @@ use co_callers::{
     Index,
     Lent,
     Opened,
+    Picked,
     STOP,
+    Shelf,
     Started,
     Whose,
 };
@@ -1169,6 +1171,40 @@ fn a_link_in_the_place_of_the_workspace_is_not_followed() -> Outcome {
         assert!(files.iter().all(|file| file.exists()), "something is gone");
         let refused = refused.map(drop).expect_err("a link").to_string();
         assert!(refused.contains("passes a link"), "{refused}");
+    }
+    Ok(())
+}
+
+/// Breaks: make no list of the tests of other people's code; or one that names something otherwise than their code does.
+#[test]
+fn the_tests_of_others_are_picked_where_each_name_is_whole() -> Outcome {
+    let long = "a".repeat(400);
+    let more = format!("pub fn {long}() {{}}\n");
+    for (more, is_listed) in [("", true), (more.as_str(), false)] {
+        let test = "#[test]\nfn it_is_told() {\n    theirs::told();\n}\n#[test]\nfn it_waits() {}\n";
+        let lib = format!("pub fn told() -> u8 {{\n    1\n}}\n{more}");
+        let project = Project::of(&[("tests/all.rs", test), ("src/lib.rs", &lib)])?;
+        let compiled = project.compiled(Bounds::default())??;
+        let (clone, runner) = (project.clone.path(), System::default());
+        let commit = clone.head().parse()?;
+        let index = Index::of_compiled(clone, commit, &compiled, &runner)?;
+        let state = tempfile::tempdir()?;
+        let shelf = Shelf::of(state.path(), &"nobody/theirs".parse()?).pointed();
+        shelf.keep(&index, None)?;
+        project.write("src/lib.rs", &lib.replace("    1", "    2"))?;
+        let changed = clone.commit_all("a change").parse()?;
+        let affected =
+            shelf.picked(clone, (index.commit(), &changed), &changed, &runner)?;
+        let picked = affected.map(|affected| affected.picked);
+        match picked.ok_or("no list")? {
+            Picked::Some { tests, .. } => {
+                let names: Vec<_> = tests.iter().map(|test| test.name.as_str()).collect();
+                assert!(is_listed, "{names:?}");
+                assert_eq!(names, ["it_is_told"]);
+            }
+            Picked::All(why) => assert!(!is_listed && why.contains("too long"), "{why}"),
+            Picked::Unlisted(no_list) => panic!("{no_list}"),
+        }
     }
     Ok(())
 }

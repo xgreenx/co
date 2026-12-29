@@ -9,7 +9,10 @@ use co_fixtures::{
     tasks::commit_id,
 };
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     path::Path,
     slice,
     time::Duration,
@@ -47,6 +50,7 @@ use co_github::{
     Head,
     Landed,
     Login,
+    MOST_KNOWN,
     MainRow,
     MergeStatus,
     Merged,
@@ -769,6 +773,33 @@ fn the_merged_prs_a_pr_stands_on_come_from_its_commits() {
         landed: sha(OLD),
     };
     assert_eq!(script.gh().merged_below(&pr).expect("the PRs"), [merged]);
+}
+
+/// Breaks: tell a commit as one that GitHub lacks where the answer refuses a part or leaves the commit out; or ask for more
+/// than one question takes, or for none.
+#[test]
+fn the_commits_that_github_knows_are_those_it_names() {
+    let repo = repo("acme/tools");
+    let both = BTreeSet::from([sha(HEAD), sha(OLD)]);
+    let known = |answer: String| {
+        let script = ScriptedGh::new(&[Answer::ok(answer)]);
+        script.gh().known(&repo, &both)
+    };
+    let held = format!(r#""c{HEAD}": {{"oid": "{HEAD}"}}"#);
+    let told = |rest: &str| format!(r#"{{"data": {{"repository": {{{held}{rest}}}}}}}"#);
+    let lacks = format!(r#", "c{OLD}": null"#);
+    assert_eq!(known(told(&lacks)).expect("both"), [sha(HEAD)].into());
+    known(told("")).expect_err("one is left out");
+    let refused = format!(
+        r#"{{"data": {{"repository": {{{held}{lacks}}}}}, "errors": [{{"message": "timed out"}}]}}"#
+    );
+    known(refused).expect_err("a part is refused");
+    let script = ScriptedGh::new(&[]);
+    let none = script.gh().known(&repo, &BTreeSet::new());
+    assert_eq!(none.expect("nothing is asked"), BTreeSet::new());
+    let many = (0..=MOST_KNOWN).map(|n| sha(&format!("{n:040x}")));
+    let many = script.gh().known(&repo, &many.collect());
+    assert!(matches!(many, Err(GitHubError::TooMany { .. })), "{many:?}");
 }
 
 /// GitHub sends a null commit once a force-push dropped it, and a null user for a deleted account. Break: the fields

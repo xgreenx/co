@@ -150,9 +150,12 @@ use jiff::{
 };
 use thiserror::Error;
 
-use self::affected::{
-    Asks,
-    Choice,
+use self::{
+    affected::{
+        Asks,
+        Choice,
+    },
+    clippy::AsksDaemon,
 };
 use super::daemon::compiler::Carried;
 use crate::{
@@ -167,6 +170,7 @@ use crate::{
 };
 
 mod affected;
+mod clippy;
 pub mod hand;
 mod macos;
 mod named;
@@ -605,7 +609,9 @@ impl<'c, 'e> Queue<'c, 'e> {
             Starts::There(sends) => sends
                 .hosts(what)
                 .map_err(|why| Refusal::new(format!("not queued: {why}"))),
-            Starts::Folder | Starts::Copy(_) | Starts::Script(_) => Ok(false),
+            Starts::Folder | Starts::Copy(_) | Starts::Script(_) | Starts::Said(_) => {
+                Ok(false)
+            }
         }
     }
 
@@ -728,7 +734,9 @@ impl<'c, 'e> Queue<'c, 'e> {
         };
         Ok(match self.starts(Some(&repo), Lane::Away, lanes)? {
             Starts::There(sends) => sends.look(git.checkout(), &repo),
-            Starts::Folder | Starts::Copy(_) | Starts::Script(_) => None,
+            Starts::Folder | Starts::Copy(_) | Starts::Script(_) | Starts::Said(_) => {
+                None
+            }
         })
     }
 
@@ -760,6 +768,9 @@ impl<'c, 'e> Queue<'c, 'e> {
                 machine,
                 tests: self,
             })));
+        }
+        if lane == Lane::Clippy {
+            return Ok(Starts::Said(Box::new(AsksDaemon(self))));
         }
         if let Some(copies) = repo.and_then(|repo| lanes.copies(repo, lane, &self.runs)) {
             // Tests of co itself read code with its clippy. A program that was built without one carries none.
@@ -1001,10 +1012,31 @@ struct Untold(NoList);
 
 impl Refuses for Untold {}
 
+/// A run that may be queued.
+struct Ready {
+    what: Box<What>,
+    /// What its owner reads before its number.
+    before: String,
+    /// Where it waits, in words.
+    waits: String,
+}
+
+/// What a command given to the queue comes to.
+enum Found {
+    /// It runs.
+    Runs(Ready),
+    /// GitHub's jobs answered it.
+    Answered(Answer),
+    /// Its change affects no test, so there is nothing to run; in words.
+    Nothing(String),
+    /// Which tests its change affects is not known, so none runs.
+    Untold(Untold),
+}
+
 /// What became of a command given to the queue.
 enum Added {
-    /// It waits in the queue by this number; where and how, in words.
-    Queued(u64, String),
+    /// It waits in the queue; by which number, where and how, in words.
+    Queued(String),
     /// GitHub's jobs answered it, so nothing waits.
     Answered(Answer),
     /// Its change affects no test, so there is nothing to run; in words.
@@ -1016,7 +1048,7 @@ enum Added {
 impl fmt::Display for Added {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Added::Queued(_, said) | Added::Nothing(said) => f.write_str(said),
+            Added::Queued(said) | Added::Nothing(said) => f.write_str(said),
             Added::Untold(untold) => writeln!(f, "{untold}"),
             Added::Answered(answer) => {
                 writeln!(
@@ -1144,6 +1176,34 @@ impl AddArgs {
         lanes: &Lanes,
         ground: &Ground,
     ) -> Result<(Option<Repo>, Added), Refusal> {
+        let (repo, found) = self.found(queue, lanes, ground)?;
+        let added = match found {
+            Found::Runs(ready) => {
+                let Ready {
+                    what,
+                    before,
+                    waits,
+                } = ready;
+                let id = queue.start(*what)?;
+                let log = queue.runs.log(id);
+                let said =
+                    format!("{before}run {id} {waits}; its output: {}\n", log.display());
+                Added::Queued(said)
+            }
+            Found::Answered(answer) => Added::Answered(answer),
+            Found::Nothing(said) => Added::Nothing(said),
+            Found::Untold(untold) => Added::Untold(untold),
+        };
+        Ok((repo, added))
+    }
+
+    /// What becomes of it over `ground`, before anything is queued.
+    fn found(
+        self,
+        queue: &Queue<'_, '_>,
+        lanes: &Lanes,
+        ground: &Ground,
+    ) -> Result<(Option<Repo>, Found), Refusal> {
         lanes.admits(&self.command)?;
         let front = self
             .front
@@ -1189,9 +1249,9 @@ impl AddArgs {
             Choice::Unasked => (None, String::new()),
             Choice::All(said) => (None, said),
             Choice::Some(picked, said) => (Some(picked), said),
-            Choice::Nothing(said) => return Ok((files.repo, Added::Nothing(said))),
+            Choice::Nothing(said) => return Ok((files.repo, Found::Nothing(said))),
             Choice::Unlisted(no_list) => {
-                return Ok((files.repo, Added::Untold(Untold(no_list))));
+                return Ok((files.repo, Found::Untold(Untold(no_list))));
             }
         };
         let store = queue.company.reader()?;
@@ -1225,6 +1285,8 @@ impl AddArgs {
                 .filter(|front| front.alone)
                 .and_then(|front| front.part),
             in_turn: None,
+            carries: Vec::new(),
+            carried_by: None,
             picked,
             trial: self.trial,
             push: self.push.map(|push| OfPush::Checks(push.run)),
@@ -1241,6 +1303,9 @@ impl AddArgs {
         }
         if lanes.leaves(&what) {
             what.lane = Lane::Away;
+            if lanes.says_here(&what) {
+                what.lane = Lane::Clippy;
+            }
         } else if let Some(why) = &what.server {
             return Err(Refusal::new(format!(
                 "not queued: it runs on another machine alone ({why}), and none takes it: its repository needs an \
@@ -1253,7 +1318,7 @@ impl AddArgs {
         // A repository's own script says where its runs start: at the top of the tree.
         let starts = match first {
             Starts::Script(_) => what.clone.clone(),
-            Starts::Folder | Starts::Copy(_) | Starts::There(_) => {
+            Starts::Folder | Starts::Copy(_) | Starts::There(_) | Starts::Said(_) => {
                 what.clone.join(&what.folder)
             }
         };
@@ -1309,7 +1374,7 @@ impl AddArgs {
         let mut sent = goes(&what);
         let github = match queue.github(&what, lanes, &ground.heads) {
             Ok(Some(Said::Answered(answer))) => {
-                return Ok((what.repo, Added::Answered(answer)))
+                return Ok((what.repo, Found::Answered(answer)))
             }
             said => {
                 // A request's own check gives the answer soon.
@@ -1374,14 +1439,15 @@ impl AddArgs {
             true => ", where short runs go first, three for each long one,",
             false => "",
         };
-        let id = queue.start(what)?;
-        let log = queue.runs.log(id);
-        let said = format!(
-            "{tests}{github}{untold}{shared}{here}run {id} waits in the {lane} lane{order} for {}, {keep}; its output: {}\n",
-            starts.display(),
-            log.display()
-        );
-        Ok((repo, Added::Queued(id, said)))
+        let ready = Ready {
+            what: Box::new(what),
+            before: format!("{tests}{github}{untold}{shared}{here}"),
+            waits: format!(
+                "waits in the {lane} lane{order} for {}, {keep}",
+                starts.display()
+            ),
+        };
+        Ok((repo, Found::Runs(ready)))
     }
 }
 
@@ -1493,6 +1559,9 @@ impl fmt::Display for Listed<'_> {
         write!(f, "{id} {state} {minutes} min, {} lane", what.lane)?;
         if let Some(place) = place.filter(|place| *place > 1) {
             write!(f, ", place {place}")?;
+        }
+        if let Some(first) = what.carried_by {
+            write!(f, ", in the job of run {first}")?;
         }
         if *quiet {
             f.write_str(", quiet")?;
@@ -1733,7 +1802,7 @@ impl TurnArgs {
                     }
                 }
             }
-            if let Some(least) = least.filter(|_| turn.lane() != Lane::Away)
+            if let Some(least) = least.filter(|_| turn.lane().is_here())
                 && let Err(error) =
                     queue.runs.spare_programs(SystemClock.now().into(), || {
                         queue.runs.short_of(least)

@@ -5,6 +5,7 @@ use crate::{
         Again,
         Script,
     },
+    index::Cut,
     links::{
         Links,
         Reads,
@@ -51,6 +52,8 @@ const CARGO: &str = "cargo";
 const STARTS_ONE: [&str; 2] = ["--example", "--examples"];
 /// The folder of a package's examples.
 pub(crate) const EXAMPLES: &str = "examples";
+/// How many files all the code may name, each counted for each piece that names it.
+const MOST_READS: usize = 1_000_000;
 /// The usual file of a package's build script.
 pub(crate) const SCRIPT: &str = "build.rs";
 
@@ -201,6 +204,44 @@ impl Picked {
 }
 
 impl Tests {
+    /// The list where other people wrote the code. A test is picked by its whole name and its whole file, so a list
+    /// with a text that would be cut picks every test.
+    pub(crate) fn cut(mut self) -> Tests {
+        let is_whole = |text: &str| {
+            let mut cut = text.to_owned();
+            cut.cut();
+            cut == text
+        };
+        if !self.texts().all(is_whole) {
+            let why = "a name in it is too long, or holds a sign that no name has";
+            return Tests::lacking(&self.commit, why.to_owned());
+        }
+        self.lacks.iter_mut().for_each(Cut::cut);
+        self
+    }
+
+    /// The names and the paths in it.
+    fn texts(&self) -> impl Iterator<Item = &str> {
+        let pieces = self.links.pieces.iter().flat_map(|piece| {
+            let reads = piece.reads.iter().map(|reads| &reads.path);
+            [&piece.package, &piece.name, &piece.file]
+                .into_iter()
+                .chain(&piece.test)
+                .chain(reads)
+        });
+        let packages = self.links.packages.iter();
+        let scripts = self.scripts.iter().flat_map(|(package, reads)| {
+            iter::once(package).chain(reads.iter().map(|reads| &reads.path))
+        });
+        let left_out = self.left_out.iter();
+        pieces
+            .chain(packages.flat_map(|(folder, name)| [folder, name]))
+            .chain(scripts)
+            .chain(left_out.flat_map(|(file, name)| [file, name]))
+            .chain(&self.files)
+            .map(String::as_str)
+    }
+
     /// Those of `links`, the code of the commit of `files`, each piece of which is `spoken`, with the build `scripts` of its
     /// packages by their folders.
     pub(crate) fn of(
@@ -211,17 +252,20 @@ impl Tests {
     ) -> Result<Tests, RunError> {
         let ids = files.ids()?;
         let paths = Paths::of(&links, &ids);
-        let read: Vec<_> = links
-            .pieces
-            .iter()
-            .zip(spoken)
-            .map(|(piece, spoken)| {
-                let home = paths.links.home_of(&piece.file);
-                let home = home.map_or("", |(folder, _)| folder);
-                let beside = piece.file.rsplit_once('/').map_or("", |(folder, _)| folder);
-                paths.read(spoken, home, &[home, beside], piece.for_tests)
-            })
-            .collect();
+        let mut read = Vec::new();
+        let mut count = 0;
+        for (piece, spoken) in links.pieces.iter().zip(spoken) {
+            let home = paths.links.home_of(&piece.file);
+            let home = home.map_or("", |(folder, _)| folder);
+            let beside = piece.file.rsplit_once('/').map_or("", |(folder, _)| folder);
+            let found = paths.read(spoken, home, &[home, beside], piece.for_tests);
+            count += found.len();
+            if count > MOST_READS {
+                let why = format!("its code names files more than {MOST_READS} times");
+                return Ok(Tests::lacking(files.commit, why));
+            }
+            read.push(found);
+        }
         let read_by = |(folder, script): (&String, &Script)| {
             (script.package.clone(), paths.read_by_script(script, folder))
         };
@@ -245,6 +289,18 @@ impl Tests {
             left_out: BTreeSet::new(),
             lacks,
         })
+    }
+
+    /// No list of `commit`, for `why`: a change of it picks every test.
+    fn lacking(commit: &Sha, why: String) -> Tests {
+        Tests {
+            commit: commit.clone(),
+            links: Links::default(),
+            files: BTreeSet::new(),
+            scripts: BTreeMap::new(),
+            left_out: BTreeSet::new(),
+            lacks: vec![why],
+        }
     }
 
     pub(crate) fn written(&self) -> serde_json::Result<Vec<u8>> {

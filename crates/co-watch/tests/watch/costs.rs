@@ -870,7 +870,6 @@ impl Company {
                 news,
                 Arc::new(TurnServed {
                     state: self.desk.state.path().to_owned(),
-                    build: Build::at(self.desk.state.path().join("build")),
                     reviewed: Arc::new(Unknown),
                     here: Here { places: Vec::new() },
                     writes: Mutex::default(),

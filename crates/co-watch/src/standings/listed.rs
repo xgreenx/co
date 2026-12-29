@@ -64,6 +64,7 @@ impl UnderReview {
             head: pull.commits.last()?.clone(),
             base: ReviewBase::Branch(pull.base),
             ours: false,
+            branch: None,
             below: None,
             draft: pull.draft,
             pushed: None,

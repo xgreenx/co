@@ -23,7 +23,6 @@ use std::{
 
 use co_callers::Shelf;
 use co_core::{
-    Build,
     ChangeName,
     CompanySession,
     Refusal,
@@ -35,7 +34,6 @@ use co_core::{
         Serves,
     },
 };
-use co_ledger::Projects;
 use co_messages::messages::record::MergeLine;
 use jiff::{
     SignedDuration,
@@ -349,10 +347,6 @@ pub(crate) struct Waiting<'w> {
     pub(crate) state: &'w Path,
     /// Tells the open requests.
     pub(crate) reviewed: &'w dyn Reviewed,
-    /// The repositories whose code is compiled.
-    pub(crate) projects: &'w Projects,
-    /// Those of this computer, whose code is too.
-    pub(crate) here: &'w Here,
 }
 
 impl Waiting<'_> {
@@ -373,9 +367,6 @@ impl Waiting<'_> {
         };
         for repo in &repos {
             due.known &= self.reviewed.under_review(repo).is_some();
-            if !self.here.compiles(self.projects, repo) {
-                continue;
-            }
             match self.heads(repo, true, now) {
                 Ok(heads) => due.requests.extend(heads),
                 Err(error) => {
@@ -426,8 +417,10 @@ impl Waiting<'_> {
                 Some(note) if note.is_due(now) => true,
                 // What fails with its base is no reason to compile a stranger's again.
                 Some(_) if !ours => false,
+                // No build of its base tells more of it.
+                Some(note) if note.is_untouched() => false,
                 Some(note) => match note.base {
-                    Some(base) => shelf.is_due(&base, now)?,
+                    Some(base) => shelf.is_due(&base, None, now)?,
                     None => false,
                 },
             };
@@ -543,8 +536,6 @@ pub struct MergeTurnServed(pub Arc<TurnServed>);
 pub struct TurnServed {
     /// The daemon's folder.
     pub state: PathBuf,
-    /// Tells which repositories make a project.
-    pub build: Build,
     /// Tells the open requests.
     pub reviewed: Arc<dyn Reviewed>,
     /// The repositories that stand on this computer.
@@ -637,8 +628,6 @@ impl TurnServed {
         let waiting = Waiting {
             state: &self.state,
             reviewed: &*self.reviewed,
-            projects: &Projects::of(&self.build)?,
-            here: &self.here,
         };
         let due = waiting.ours(kept.state(), now)?;
         due.read?;

@@ -2861,6 +2861,8 @@ fn a_join_waits_for_the_push_to_that_branch_that_is_being_checked() {
             github: None,
             part: None,
             in_turn: None,
+            carries: Vec::new(),
+            carried_by: None,
             picked: None,
             push: Some(OfPush::Sends(target)),
             trial: false,

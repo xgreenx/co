@@ -256,9 +256,8 @@ impl RunEnds {
     /// How long `seen` has gone here by `now` at the class and with the jobs it was meant for; none before that is long.
     fn goes_on(seen: &Seen, now: Timestamp) -> Option<SignedDuration> {
         let entry = &seen.entry;
-        let here = entry.what.lane != Lane::Away
-            && !entry.quiet
-            && !entry.what.command.is_empty();
+        let here =
+            entry.what.lane.is_here() && !entry.quiet && !entry.what.command.is_empty();
         let started = entry
             .started
             .filter(|_| here && matches!(seen.state, State::Running))?;
