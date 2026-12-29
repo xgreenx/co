@@ -115,6 +115,7 @@ impl KeptAnswers for TaskFolder {
             build,
             store,
             stages: Arc::new(stages),
+            movers: Arc::new(FoundLast::of(None)),
             moving: Moving {
                 room,
                 runs: Arc::new(OwnRuns::of(Home::at(mail))),

@@ -4,9 +4,11 @@ use std::fmt;
 
 use crate::task::Turn;
 use co_core::{
+    At,
     Group,
     PullRequestRef,
 };
+use co_github::Carried;
 use serde::{
     Deserialize,
     Serialize,
@@ -115,6 +117,32 @@ pub trait Movers: Send + Sync {
         let last = self.mover(pr).filter(|last| !last.old)?;
         Some(last.mover)
     }
+
+    /// Whose move `pr`, an open request, waits for at `now`: as it was judged, else as `turn`, its thread, tells; none
+    /// where the thread tells that every review is in, and nothing more is known.
+    fn of(&self, pr: &PullRequestRef, turn: &Turn, now: At) -> Option<Mover> {
+        self.current(pr).or_else(|| turn.mover(now))
+    }
+}
+
+/// Judges no request: its thread alone tells whose move it is.
+pub struct Unjudged;
+
+impl Movers for Unjudged {
+    fn mover(&self, _: &PullRequestRef) -> Option<LastMover> {
+        None
+    }
+}
+
+/// What tells whose move the open requests wait for.
+#[derive(Clone, Copy)]
+pub struct Judged<'j> {
+    /// How each was judged.
+    pub movers: &'j dyn Movers,
+    /// Which verdicts of earlier commits count in its thread.
+    pub carried: &'j Carried,
+    /// The time.
+    pub now: At,
 }
 
 impl fmt::Display for Does {
@@ -152,6 +180,19 @@ impl Mover {
     pub fn first(all: impl IntoIterator<Item = Mover>) -> Mover {
         let first = all.into_iter().min_by_key(Mover::rank);
         first.unwrap_or(Mover::Nobody(Comes::Merge))
+    }
+
+    /// What a request waits for by `mover`; its merge, where nothing more is known than that every review is in.
+    pub fn told(mover: Option<&Mover>) -> String {
+        mover.map_or_else(
+            || "its merge, as every review is in".to_owned(),
+            Mover::step,
+        )
+    }
+
+    /// Whether a review is to be given: a reviewer's, or the team lead's, who decides a round.
+    pub fn reviews(&self) -> bool {
+        matches!(self, Mover::Reviewers(_) | Mover::Lead)
     }
 
     /// Whose move it is and what they do, in words.

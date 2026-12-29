@@ -72,7 +72,6 @@ use co_store::{
         MissingError,
         OwnChecks,
         Pin,
-        ROUND,
         Said,
         TagNote,
         Task,
@@ -84,7 +83,6 @@ use indexmap::{
     IndexMap,
     IndexSet,
 };
-use jiff::Timestamp;
 use serde::{
     Deserialize,
     Serialize,
@@ -450,7 +448,7 @@ impl Approved {
         let said = turns
             .said(pr, Some(head), listing.iter())
             .map_err(MissingError::Carry)?;
-        let asks = turns.asks(pr, head).map_err(MissingError::Carry)?;
+        let asks = turns.asks(pr, Some(head)).map_err(MissingError::Carry)?;
         Ok(Approved {
             asks,
             by: by.into_iter().map(str::to_owned).collect(),
@@ -461,22 +459,10 @@ impl Approved {
         })
     }
 
-    /// Whose move the review is `now`, while it lacks something. `changes` are its author's once the round is over, so
-    /// that one push answers them all.
+    /// Whose move the review is `now`, while it lacks something.
     pub(crate) fn mover(&self, now: At) -> Mover {
-        match &self.asks {
-            Some(Asks::Own) => Mover::Author(Does::Review),
-            Some(Asks::Lead) => Mover::Lead,
-            Some(Asks::Again(positions)) => Mover::Reviewers(positions.clone()),
-            Some(Asks::Changes { first, silent }) => {
-                let over = Timestamp::from(*first) + ROUND <= Timestamp::from(now);
-                match over || silent.is_empty() {
-                    true => Mover::Author(Does::Answer),
-                    false => Mover::Reviewers(silent.clone()),
-                }
-            }
-            None => Mover::Reviewers(self.missing.clone().unwrap_or_default()),
-        }
+        let missing = || Asks::Missing(self.missing.clone().unwrap_or_default());
+        self.asks.clone().unwrap_or_else(missing).mover(now)
     }
 
     /// The reviews the change needs and lacks, in words, if any.

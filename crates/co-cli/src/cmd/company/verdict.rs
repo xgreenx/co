@@ -108,7 +108,6 @@ use co_store::{
         ROUND,
         Task,
         Tasks as _,
-        Who,
     },
 };
 use co_watch::{
@@ -1170,26 +1169,26 @@ impl Written<'_> {
         out: &mut dyn Write,
     ) -> Result<(), Refusal> {
         let (task, pr) = (self.task, self.change);
+        if let Some(settled) = task.settled.get(pr) {
+            out.print(format_args!("{}: no one to wake\n", settled.body.state))?;
+            return Ok(());
+        }
         let Some(turn) = task.turns(carry).turn(pr)? else {
             return Ok(());
         };
-        if turn.who == Who::Merge {
+        if turn.is_complete() {
             return Ok(());
         }
-        let settled = task.settled.contains_key(pr);
         let told = !task
             .turns(carry)
             .objectors(pr, turn.sha.as_ref(), None)?
             .is_empty();
         let developer = task.developer(pr, self.gone);
-        let wake: Vec<&str> = match (turn.notify.is_empty(), settled) {
-            (false, _) => turn.notify.iter().map(String::as_str).collect(),
-            (true, true) => Vec::new(),
-            (true, false) => task.managers().collect(),
+        let wake: Vec<&str> = if turn.notify.is_empty() {
+            task.managers().collect()
+        } else {
+            turn.notify.iter().map(String::as_str).collect()
         };
-        if settled {
-            out.print(format_args!("{}: no one to wake\n", turn.who))?;
-        }
         let short = turn.sha.as_ref().map_or("", ShortSha::short_sha);
         for member in wake
             .into_iter()

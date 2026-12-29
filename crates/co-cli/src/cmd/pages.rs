@@ -45,6 +45,7 @@ use co_review::{
     },
 };
 use co_store::{
+    Movers,
     order::Subtask,
     page::{
         Page,
@@ -130,6 +131,8 @@ pub struct Pages<'a> {
     pub stages: Box<dyn Fn(Ask) -> Result<Stages, Refusal> + 'a>,
     /// The tasks whose words an order leaves out.
     pub sealed: BTreeSet<TaskId>,
+    /// Whose move each open request waits for; none outside the daemon, which alone judges them.
+    pub movers: Option<&'a dyn Movers>,
 }
 
 impl Pages<'_> {
@@ -177,6 +180,7 @@ impl Pages<'_> {
             task,
             questions.as_ref().ok(),
             stages.as_ref(),
+            self.movers,
         )
         .map_err(|e| refused(&e))?;
         let projects = Projects::of(build).map_err(|e| refused(&e))?;
@@ -423,6 +427,7 @@ impl crate::Company<'_> {
             company: self.looking()?,
             stages: Box::new(|asked| self.stages(asked.task.as_ref())),
             sealed,
+            movers: None,
         })
     }
 }
@@ -439,6 +444,8 @@ pub struct KeptPages<G> {
     pub stages: Arc<StageReads<G>>,
     /// What moves the members' rows on.
     pub moving: Moving,
+    /// Whose move each open request waits for.
+    pub movers: Arc<dyn Movers>,
 }
 
 impl<G: Send + Sync> KeptPages<G> {
@@ -456,6 +463,7 @@ impl<G: Send + Sync> KeptPages<G> {
             },
             stages: Box::new(|asked| self.stages.serve(asked)),
             sealed: closed.ids().cloned().collect(),
+            movers: Some(&*self.movers),
         })
     }
 }

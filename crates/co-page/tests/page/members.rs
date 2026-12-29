@@ -16,7 +16,10 @@ use co_core::{
         Serves,
     },
 };
-use co_fixtures::tasks::Stopped;
+use co_fixtures::{
+    movers::none_carried,
+    tasks::Stopped,
+};
 use co_messages::traffic::{
     Moves,
     OpenAsk,
@@ -108,6 +111,7 @@ impl Page {
             store: Arc::clone(self.store().reading()),
             questions: self.questions.clone(),
             movers: self.movers.clone(),
+            carried: none_carried(),
             runs: Arc::new(Told(TestRuns {
                 since: at(0),
                 requests: now.checks,

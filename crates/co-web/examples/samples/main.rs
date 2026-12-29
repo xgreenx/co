@@ -23,7 +23,10 @@ mod waits;
 mod wishes;
 
 use co_fixtures::{
-    movers::FoundLast,
+    movers::{
+        FoundLast,
+        none_carried,
+    },
     tasks::{
         commit_id,
         pull,
@@ -928,6 +931,7 @@ impl Company {
             store: Arc::clone(self.store().reading()),
             questions: room.clone(),
             movers: Arc::new(FoundLast::of(None)),
+            carried: none_carried(),
             runs: Arc::new(Told::<RunsRoute>(runs::sample()?)),
             messages: Arc::new(Told::<TrafficRoute>(traffic::sample()?)),
             clock: Arc::new(Hand::at(NOW)?),
@@ -946,6 +950,7 @@ impl Company {
             store: Arc::clone(self.store().reading()),
             ledger: self.ledger(),
             movers: Arc::new(FoundLast::of(None)),
+            carried: none_carried(),
         };
         Ok(route.serve(())?)
     }

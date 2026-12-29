@@ -686,7 +686,8 @@ fn a_row_that_changes_a_program_ends_with_what_was_seen_of_it_live() -> Outcome 
         [page[0].to_string()]
     );
     let index = desk.store().index()?;
-    let shown = Page::of(desk.store(), &index, &desk.task()?, None, None)?.to_string();
+    let shown =
+        Page::of(desk.store(), &index, &desk.task()?, None, None, None)?.to_string();
     assert!(
         shown.contains(&format!("stood\n  A: {LOOK}\n    done: one\n")),
         "{shown}"
@@ -762,7 +763,8 @@ fn a_row_ends_once_each_of_its_sentences_is_done_or_has_a_row() -> Outcome {
         "{closed}"
     );
     let index = desk.store().index()?;
-    let shown = Page::of(desk.store(), &index, &desk.task()?, None, None)?.to_string();
+    let shown =
+        Page::of(desk.store(), &index, &desk.task()?, None, None, None)?.to_string();
     assert!(
         shown.contains(
             "    done: It shows a. B and a link.\n    in B: A test holds each\n"

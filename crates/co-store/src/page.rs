@@ -9,11 +9,15 @@ use std::{
 };
 
 use crate::{
+    Mover,
+    Movers,
     Plan,
     Row,
     RowState,
+    Unjudged,
 };
 use co_core::{
+    At,
     Body,
     EveryLine as _,
 };
@@ -141,15 +145,17 @@ pub enum PageError {
 }
 
 impl Page {
-    /// The page of `task` in `store`, using the tasks kept in `index`. Without `questions` or `stages` it says that
-    /// they are not known.
+    /// The page of `task` in `store`, using the tasks kept in `index`. Without `questions`, `stages` or `movers` it
+    /// says that they are not known.
     pub fn of(
         store: &ReadStore,
         index: &Index,
         task: &Task,
         questions: Option<&TaskQuestions>,
         stages: Option<&RowStages>,
+        movers: Option<&dyn Movers>,
     ) -> Result<Page, PageError> {
+        let now = At::from(store.now());
         let roster = store.roster().map_err(DirectoryError::from)?;
         let directory = Directory::of(index.tasks(), &roster);
         let plan = store.plan(&task.id)?;
@@ -184,9 +190,16 @@ impl Page {
         for pr in task.unsettled_prs() {
             let Ok(turn) = turns.turn(pr);
             if let Some(turn) = turn {
-                page +=
-                    &format!("  {pr}  waiting on {} since {}\n", turn.who, turn.since);
+                let mover = movers.unwrap_or(&Unjudged).of(pr, &turn, now);
+                page += &format!(
+                    "  {pr}  waiting on {}, since {}\n",
+                    Mover::told(mover.as_ref()),
+                    turn.since
+                );
             }
+        }
+        if movers.is_none() && task.unsettled_prs().next().is_some() {
+            page += "whom each waits on is told by its thread alone: the daemon did not tell\n";
         }
         if questions.is_none() {
             page += "whether a question holds it is not known: the daemon did not tell\n";
