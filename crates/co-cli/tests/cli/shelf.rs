@@ -104,6 +104,14 @@ impl Company {
         let mut known = self.github.workflow_runs.lock().whole();
         known.insert(asked.map(str::to_owned), runs);
     }
+
+    /// Whether a later deployment of the first source, a live one, has not succeeded.
+    fn unsettled(&self) -> Result<bool, Box<dyn Error>> {
+        match self.shelf.serve(())?.files.first().map(|of| &of.version) {
+            Some(ReadVersion::Live { unsettled, .. }) => Ok(*unsettled),
+            version => Err(format!("not live: {version:?}").into()),
+        }
+    }
 }
 
 /// A clock the test sets.
@@ -407,7 +415,7 @@ fn a_live_source_is_read_at_the_commit_that_was_deployed_last()
     ];
     company.merges(SETTINGS, &format!("{LIMITS}{}", sources.concat()))?;
     assert_eq!(company.told()?[0], [format!("acme/site {live}"), shop]);
-    assert!(unsettled(&company)?);
+    assert!(company.unsettled()?);
 
     // The one that is live runs again, and GitHub shows only that.
     company.deploys(vec![
@@ -415,22 +423,14 @@ fn a_live_source_is_read_at_the_commit_that_was_deployed_last()
         deploy(&live, 2, Some(Conclusion::Success))?,
     ]);
     company.clock.on(PERIOD);
-    assert!(unsettled(&company)?);
+    assert!(company.unsettled()?);
     company.deploys(vec![
         deploy(&merged, 5, Some(Conclusion::Success))?,
         deploy(&live, 2, Some(Conclusion::Success))?,
     ]);
     company.clock.on(PERIOD);
-    assert!(!unsettled(&company)?);
+    assert!(!company.unsettled()?);
     Ok(())
-}
-
-/// Whether a later deployment of the first source, a live one, has not succeeded.
-fn unsettled(company: &Company) -> Result<bool, Box<dyn Error>> {
-    match company.shelf.serve(())?.files.first().map(|of| &of.version) {
-        Some(ReadVersion::Live { unsettled, .. }) => Ok(*unsettled),
-        version => Err(format!("not live: {version:?}").into()),
-    }
 }
 
 /// Breaks, each in turn: read main where no run succeeded; or a deployed commit that main never held.

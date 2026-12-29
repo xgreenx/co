@@ -104,7 +104,7 @@ pub enum ReadVersion {
 impl Display for ReadVersion {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
-            ReadVersion::Main => f.write_str("main"),
+            ReadVersion::Main => f.write_str("the newest code"),
             ReadVersion::Live {
                 deployed,
                 unsettled,

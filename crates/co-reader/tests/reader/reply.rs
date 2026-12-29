@@ -430,7 +430,10 @@ fn whoever_asks_is_answered_with_the_version_that_each_repository_is_read_at() {
             "live, deployed 2026-12-01T10:00:00+00:00; a later deployment has not succeeded, so newer code may be live",
         ),
     ];
-    let work = [("ada/plans", "main"), ("ada/wages", "can't be read now")];
+    let work = [
+        ("ada/plans", "the newest code"),
+        ("ada/wages", "can't be read now"),
+    ];
     let named = |shown: &[(&str, &str)]| -> BTreeMap<String, String> {
         let owned = shown.iter();
         owned
