@@ -1,7 +1,7 @@
 # A test that hangs is ended after three minutes, fails, and shows what it printed. The slowest takes about ten seconds.
 [profile.default]
 slow-timeout = { period = "60s", terminate-after = 30 }
-default-filter = "package(co-strangers)"
+default-filter = "package(co-strangers) | package(co-lints)"
 success-output = "immediate"
 
 # It compiles this whole workspace anew in a sandbox, and tells the time, the memory and the size on standard error.
