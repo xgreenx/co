@@ -63,6 +63,7 @@ impl Traces<'_> {
         let puts = self.open().map(|(number, trace)| Asks {
             number,
             asks: trace.words(self.text),
+            before: None,
         });
         puts.collect()
     }

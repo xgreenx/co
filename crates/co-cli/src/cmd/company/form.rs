@@ -134,12 +134,17 @@ impl<'p> Forms<'p> {
             Err(FormError::Absent(_)) => None,
             Err(broken) => return Err(broken.into()),
         };
-        let (fresh, asked) = self.fresh(&read, (github, source))?;
+        let (fresh, mut asked) = self.fresh(&read, (github, source))?;
         let (form, moved) = match old {
             Some(old) => {
                 let moved = (old.head != read.head_sha)
                     .then(|| Moved::between(github, pr, (&old.head, &read.head_sha)));
                 let findings = moved.as_ref().map(|moved| old.moved(moved));
+                asked.to_answer = self.place.acting(self.store)?.numbered_before(
+                    asked.to_answer,
+                    (&fresh.task, pr),
+                    (&old.head, &read.head_sha),
+                )?;
                 let form = fresh.keeping(old, &asked.to_answer, moved.as_ref())?;
                 (form, findings.unwrap_or_default())
             }

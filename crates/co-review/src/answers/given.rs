@@ -54,6 +54,7 @@ use co_github::GitHub;
 use serde::{
     Deserialize,
     Deserializer,
+    Serialize,
     de::IgnoredAny,
 };
 use thiserror::Error;
@@ -349,7 +350,7 @@ struct Fields {
 }
 
 /// The places of an entry, by their numbers.
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(untagged)]
 pub(crate) enum Places {
     One(usize),
