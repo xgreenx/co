@@ -2704,11 +2704,11 @@ fn what_waits_is_counted_from_the_branch() {
     );
 }
 
-/// Breaks: ask git where both refs name one commit; or take two refs that no file tells of for one commit.
-#[test]
-fn git_is_asked_what_waits_unless_both_refs_name_one_commit() {
-    let clones = Clones::open();
-    let main = clones.clone("main");
+/// What runs each call, and the count of those that asked git what waits.
+fn counting() -> (
+    Arc<AtomicUsize>,
+    Watched<impl Fn(&Call<'_>) -> Result<Done, RunError> + Send + Sync + 'static>,
+) {
     let asked = Arc::new(AtomicUsize::new(0));
     let logs = Arc::clone(&asked);
     let counting = Watched::new(move |call: &Call<'_>| {
@@ -2717,6 +2717,15 @@ fn git_is_asked_what_waits_unless_both_refs_name_one_commit() {
         }
         call.run()
     });
+    (asked, counting)
+}
+
+/// Breaks: ask git where both refs name one commit; or take two refs that no file tells of for one commit.
+#[test]
+fn git_is_asked_what_waits_unless_both_refs_name_one_commit() {
+    let clones = Clones::open();
+    let main = clones.clone("main");
+    let (asked, counting) = counting();
     clones
         .store(&main, Writers::Any)
         .log("reminders", "reminder", |_| {
@@ -2748,14 +2757,7 @@ fn git_is_asked_what_waits_unless_both_refs_name_one_commit() {
 fn a_write_asks_git_what_waits_once_after_each_push() {
     let clones = Clones::open();
     let main = clones.clone("main");
-    let asked = Arc::new(AtomicUsize::new(0));
-    let logs = Arc::clone(&asked);
-    let counting = Watched::new(move |call: &Call<'_>| {
-        if call.sub == "log" && call.names("--not") {
-            logs.fetch_add(1, Ordering::Relaxed);
-        }
-        call.run()
-    });
+    let (asked, counting) = counting();
     let clock = Hands::at(jiff::Timestamp::now());
     let store = Store::branch(main.join(".tasks"), Writers::Any, counting);
     let store = store.with_clock(clock.clone());
