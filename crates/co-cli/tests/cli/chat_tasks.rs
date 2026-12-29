@@ -259,7 +259,7 @@ pub(crate) fn words(user: &str, n: u32, thread: u32, words: &str) -> ChatTask {
     }
 }
 
-fn wish(user: &str, task: u32) -> Cancels {
+pub(crate) fn wish(user: &str, task: u32) -> Cancels {
     Cancels {
         task: message(task),
         by: asker(user),

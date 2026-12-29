@@ -464,7 +464,7 @@ impl Members {
                 from: there.chatted.from,
                 kind,
             }),
-            (None, ChatTaskName::Given(id)) => Ok(handed.waiting(*id)?.news(kind)),
+            (None, ChatTaskName::Given(id)) => Ok(handed.task(*id)?.news(kind)),
             (None, ChatTaskName::Task(id)) => {
                 Err(Refusal::new(format!("{id} came from no chat.")))
             }
