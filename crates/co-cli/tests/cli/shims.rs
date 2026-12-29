@@ -1017,8 +1017,9 @@ fn a_member_s_pull_request_starts_as_a_draft() -> Result<(), Box<dyn Error>> {
 }
 
 /// Where nobody tells how many drafts there are, no call makes one more, and what the API opens is sent for no member, one
-/// without a task too. gh does not start. Breaks: let a draft go on where the daemon does not answer; or send an API call
-/// of a member without a task, or one that names its repository by number.
+/// without a task too. gh does not start. Breaks: let a draft go on where the daemon does not answer, in a repository that
+/// nobody here works on, or in one that is not on GitHub; or send an API call of a member without a task, or one that names
+/// its repository by number.
 #[test]
 fn a_draft_that_nobody_counts_is_not_opened() -> Result<(), Box<dyn Error>> {
     let folder = TaskFolder::open();
@@ -1054,9 +1055,11 @@ fn a_draft_that_nobody_counts_is_not_opened() -> Result<(), Box<dyn Error>> {
         &["pr", "ready", URL, "--undo=1"],
         &["pr", "reopen", URL],
     ] {
-        let said = said("developer", &[args, &["-R", &repo]].concat())?;
-        let held = "gh-app: no draft is opened: how many there are was not read: ";
-        assert!(said.contains(held), "{args:?}: {said}");
+        for at in [&repo[..], "other/shop", "git.example.com/other/shop"] {
+            let said = said("developer", &[args, &["-R", at]].concat())?;
+            let held = "gh-app: no draft is opened: how many there are was not read: ";
+            assert!(said.contains(held), "{args:?} {at:?}: {said}");
+        }
     }
     let back = "query=mutation { convertPullRequestToDraft(input: {pullRequestId: 1}) { clientMutationId } }";
     for args in [
