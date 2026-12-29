@@ -9,6 +9,7 @@ use co_store::{
     NewCell,
     Plan,
     RowError,
+    SHARES,
     steps::{
         GivenSteps,
         RowList,
@@ -45,6 +46,16 @@ pub struct RowWrite<'a> {
 }
 
 impl RowWrite<'_> {
+    /// The plan `held` with the column `shares` in the table that the row stands in, where this writes that cell.
+    fn widened(&self, held: &str) -> Result<String, Refusal> {
+        match self.cells.iter().any(|cell| cell.heading == SHARES) {
+            true => Plan::from(held)
+                .with_shares(self.below.unwrap_or(self.row))
+                .map_err(Refusal::of),
+            false => Ok(held.to_owned()),
+        }
+    }
+
     /// The plan `held` with it.
     fn over(&self, held: &str) -> Result<String, Refusal> {
         let plan = Plan::from(held);
@@ -89,7 +100,8 @@ impl Company<'_> {
             row: row.row.to_owned(),
             steps: steps.clone(),
         });
-        let text = row.over(&store.text(task.as_str(), HandFile::Plan.file())?)?;
+        let file = HandFile::Plan.file();
+        let text = row.over(&row.widened(&store.text(task.as_str(), file)?)?)?;
         let rewrite = Rewrite {
             task_id: task,
             file: HandFile::Plan,
@@ -101,9 +113,14 @@ impl Company<'_> {
         };
         let known = self.known_for(&rewrite)?;
         let planned = store.write(|write| {
-            let held = write.text(task.as_str(), HandFile::Plan.file())?;
+            // A write of its own: with the new column every line of the table reads otherwise, and only this row is new.
+            let wide = |held: &str| Ok::<_, CompanyError>(row.widened(held)?);
+            let (_, held) =
+                write.replace(task.as_str(), file, wide, HandFile::Plan.name())?;
             let text = &row.over(&held)?;
-            self.written(write, &Rewrite { text, ..rewrite }, known.clone())
+            let rewrite = Rewrite { text, ..rewrite };
+            let planned = self.written(write, &rewrite, known.clone())?;
+            self.says_shares(task, planned)
         });
         planned.map_err(|error| self.counted(error))
     }
