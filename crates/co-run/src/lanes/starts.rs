@@ -195,6 +195,14 @@ impl Start {
         let here = self.here.iter().flat_map(|here| &here.0);
         self.start.0.iter().chain(here).map(String::as_str)
     }
+
+    /// The names by which it is guarded as the row of `name`: that one, and the file's of each word that starts it. In small
+    /// letters, since the file system of macOS finds a program by a name in capitals too.
+    fn guarded_as(&self, name: &ProgramName) -> BTreeSet<String> {
+        let words = iter::once(name.borrow()).chain(self.words());
+        let files = words.filter_map(|word| Path::new(word).file_name()?.to_str());
+        files.map(str::to_ascii_lowercase).collect()
+    }
 }
 
 /// A program that `co` starts, with what guards it.
@@ -337,15 +345,7 @@ impl Lanes {
     pub fn started(&self, name: &str) -> Option<Started<'_>> {
         let row = self.start.get_key_value(name);
         let (name, row) = row.or_else(|| SHIPPED.start.get_key_value(name))?;
-        let file = |word: &str| {
-            let file = Path::new(word).file_name()?.to_str()?;
-            // The file system of macOS finds a program by a name in capitals too.
-            Some(file.to_ascii_lowercase())
-        };
-        let guarded: BTreeSet<String> = iter::once(name.borrow())
-            .chain(row.words())
-            .filter_map(file)
-            .collect();
+        let guarded = row.guarded_as(name);
         let guards = guarded
             .iter()
             .flat_map(|name| [SHIPPED.guard.get(name), self.guard.get(name)]);
@@ -361,6 +361,23 @@ impl Lanes {
         self.start.iter()
     }
 
+    /// Every program that `co <name>` starts, the settings' row in place of the shipped one.
+    fn programs_started(&self) -> impl Iterator<Item = (&ProgramName, &Start)> {
+        let shipped = SHIPPED.start.iter();
+        self.own_programs()
+            .chain(shipped.filter(|(name, _)| !self.start.contains_key(*name)))
+    }
+
+    /// The names of `[guard]` in the settings that no started program goes by, so that they guard nothing.
+    pub fn idle_guards(&self) -> impl Iterator<Item = &str> {
+        let programs = self.programs_started();
+        let met: BTreeSet<String> = programs
+            .flat_map(|(name, row)| row.guarded_as(name))
+            .collect();
+        let names = self.guard.keys().map(String::as_str);
+        names.filter(move |name| !met.contains(*name))
+    }
+
     /// The names of the programs that co ships a row of.
     pub fn shipped_programs() -> impl Iterator<Item = &'static str> {
         SHIPPED.start.keys().map(Borrow::borrow)
@@ -368,9 +385,7 @@ impl Lanes {
 
     /// Whether `command` asks for its help, its version or a list, or by its row for what starts at once.
     pub(crate) fn asks(&self, command: &[String]) -> bool {
-        let shipped = SHIPPED.start.iter();
-        let shipped = shipped.filter(|(name, _)| !self.start.contains_key(*name));
-        let rows = self.start.iter().chain(shipped).map(|(_, row)| row);
+        let rows = self.programs_started().map(|(_, row)| row);
         let rows: Vec<&Start> = rows
             .filter(|row| command.starts_with(&row.start.0))
             .collect();
