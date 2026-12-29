@@ -294,7 +294,8 @@ pub(super) const TYPED: &[Typed] = &[
     )]),
     typed("developer", "commands"),
     typed("developer", "unreleased"),
-    typed("developer", "free-functions").given(r#"{"lints":[],"files":[]}"#),
+    typed("developer", "free-functions")
+        .given(r#"{"lints":[],"bounds":{"lines":200,"words":50},"files":[]}"#),
     typed("developer", "settings acts ."),
     // It ends with 3: the sample's settings ask nothing about the ways to a change.
     typed("developer", "settings project || [ $? = 3 ]").then(&[grows(
