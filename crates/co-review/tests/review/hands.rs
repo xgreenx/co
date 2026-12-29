@@ -210,7 +210,7 @@ fn a_kind_comes_from_the_roles_that_may_hand_it_in() -> Outcome {
             base: commit_id("b"),
         };
         let handed = PrHandedUp {
-            url: URL.parse()?,
+            url: URL.parse::<ChangeName>()?.into(),
             why: Some("it decides how names work".to_owned()),
         };
         for line in [assigned, case.event(key, gone)?, case.event(key, handed)?] {
