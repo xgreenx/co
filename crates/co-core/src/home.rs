@@ -2,7 +2,10 @@
 
 use std::{
     fs,
-    io,
+    io::{
+        self,
+        ErrorKind,
+    },
     os::unix::fs::symlink,
     path::{
         Path,
@@ -43,7 +46,7 @@ impl Home {
         match User::from_uid(Uid::current()).map_err(io::Error::from)? {
             Some(user) => Ok(Home(user.dir)),
             None => Err(io::Error::new(
-                io::ErrorKind::NotFound,
+                ErrorKind::NotFound,
                 "the user database has no entry for this user",
             )),
         }
@@ -161,20 +164,32 @@ impl Home {
     }
 
     /// The folder of the acts' locks in [`Home::acts_dir`]. One that a `co` before this laid in the daemon's folder moves
-    /// here with the locks held in it, and a link stays in its place: so both versions take the same locks.
+    /// here with the locks held in it, and a link stands in its place: so both versions take the same locks.
     pub fn act_locks(&self, id: &StoreId) -> io::Result<PathBuf> {
         let locks = self.acts_dir(id).join("locks");
-        if locks.try_exists()? {
-            return Ok(locks);
-        }
-        fs::create_dir_all(self.acts_dir(id))?;
         let before = self.state_dir(id).join("acts");
-        match fs::rename(&before, &locks).if_there() {
-            Ok(Some(())) => symlink(&locks, &before)?,
-            Ok(None) => {}
-            // Another process moved it meanwhile.
-            Err(_) if locks.try_exists()? => {}
-            Err(why) => return Err(why),
+        fs::create_dir_all(self.acts_dir(id))?;
+        let older = fs::symlink_metadata(&before).if_there()?;
+        if older.is_some_and(|older| older.is_dir()) && !locks.try_exists()? {
+            match fs::rename(&before, &locks).if_there() {
+                Ok(_) => {}
+                // Another process moved it meanwhile.
+                Err(_) if locks.try_exists()? => {}
+                Err(why) => return Err(why),
+            }
+        }
+        fs::create_dir_all(&locks)?;
+        // Something may stand there, no daemon have run yet, or a lock keep its folder from this command: the daemon lays the
+        // link then.
+        let left = [
+            ErrorKind::AlreadyExists,
+            ErrorKind::NotFound,
+            ErrorKind::PermissionDenied,
+        ];
+        if let Err(why) = symlink(&locks, &before)
+            && !left.contains(&why.kind())
+        {
+            return Err(why);
         }
         Ok(locks)
     }

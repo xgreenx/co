@@ -2,16 +2,22 @@
 //! store id and home that name its socket.
 
 use std::{
-    fs,
+    fs::{
+        self,
+        Permissions,
+    },
     io::{
         BufRead,
         BufReader,
         Read,
         Write,
     },
-    os::unix::net::{
-        UnixListener,
-        UnixStream,
+    os::unix::{
+        fs::PermissionsExt as _,
+        net::{
+            UnixListener,
+            UnixStream,
+        },
     },
     path::PathBuf,
     process::Command,
@@ -537,6 +543,37 @@ fn the_locks_of_acts_move_with_what_is_in_them_and_are_found_at_both_places() {
     fs::create_dir_all(&before).expect("the older one lays its folder at each lock");
     fs::write(before.join("later"), "").expect("a lock of the older one");
     assert!(locks.join("later").exists());
+}
+
+/// Breaks: lay the link only as the folder moves; take the link for the older folder, and it moves to name itself; or fail
+/// where the daemon's folder is kept from the command.
+#[test]
+fn the_locks_of_acts_are_found_at_both_places_whatever_was_cut_off_or_cleared() {
+    let id: StoreId = ID.parse().expect("an id");
+    let folder = TempDir::new().expect("a home");
+    let home = Home::at(folder.path());
+    let state = home.state_dir(&id);
+    let before = state.join("acts");
+    let stand = |case: &str| {
+        let locks = home.act_locks(&id).expect(case);
+        fs::write(locks.join(case), "").expect(case);
+        assert!(before.join(case).exists(), "{case}");
+    };
+
+    home.act_locks(&id).expect("no daemon ran yet");
+    fs::create_dir_all(&state).expect("the daemon's folder");
+    stand("no older folder");
+    fs::remove_file(&before).expect("the link");
+    stand("moved without its link");
+    fs::remove_dir_all(home.acts_dir(&id)).expect("the locks");
+    stand("cleared by hand");
+
+    fs::remove_file(&before).expect("the link");
+    let with = |mode| fs::set_permissions(&state, Permissions::from_mode(mode));
+    with(0o500).expect("kept");
+    let kept = home.act_locks(&id);
+    with(0o700).expect("free");
+    kept.expect("a command that may not write there has its lock");
 }
 
 #[test]
