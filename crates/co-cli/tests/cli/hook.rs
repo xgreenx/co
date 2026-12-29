@@ -255,7 +255,7 @@ fn a_command_names_the_requests_it_works_on() {
             "co verdict T-0001 https://github.com/acme/site/pull/7 approve --sha abc",
             &[7],
         ),
-        ("for n in 7 8; do gh pr checks $n; done", &[7, 8]),
+        ("for n in 7 8; do gh pr checks $n; done", &[]),
         (
             "co msg send dev-1 --body-file - <<'E'\nRead https://github.com/acme/site/pull/202\nE",
             &[],
@@ -270,12 +270,12 @@ fn a_command_names_the_requests_it_works_on() {
         ("gh pr view 12 | tail -n 40", &[12]),
         ("gh pr list --limit 40 -R acme/site", &[]),
         ("gh -R acme/site pr checks 12 --watch -i 30", &[12]),
-        ("for n in 7 8; do gh pr checks $n | head -40; done", &[7, 8]),
+        ("timeout 60 gh pr checks 12", &[12]),
         (
             "for run in 9001 9002; do gh run view $run; done; gh pr diff 12",
             &[12],
         ),
-        ("n=12; gh pr view $n; co run out 40122; echo pr 5", &[12]),
+        ("gh pr view 12; co run out 40122; echo pr 5", &[12]),
     ];
     for (command, requests) in cases {
         assert_eq!(

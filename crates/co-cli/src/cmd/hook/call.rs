@@ -2,10 +2,7 @@
 //! call read, wrote and printed.
 
 use std::{
-    collections::{
-        BTreeMap,
-        BTreeSet,
-    },
+    collections::BTreeSet,
     ffi::OsStr,
     fs,
     mem,
@@ -152,7 +149,7 @@ const CREATED: &str = "File created successfully at";
 
 impl ToolCall {
     /// The numbers of the pull requests Bash's command line names: each in a link, a `pull/<n>` or `pr/<n>` path, and
-    /// each number that `gh pr`, `co pr` or `co verdict` takes, itself or by a variable of the line. A message that names one
+    /// each number that stands behind `gh pr`, `co pr` or `co verdict` itself, not one in a variable. A message that names one
     /// is no work on it, and neither is a heredoc's text.
     pub fn requests(&self) -> BTreeSet<u64> {
         let words: Vec<&str> = self.tool_input.typed().collect();
@@ -177,42 +174,22 @@ impl ToolCall {
 
     /// The numbers that `gh pr`, `co pr` and `co verdict` take in `line`.
     fn taken(line: &str) -> Vec<u64> {
-        // What each variable of the line holds: the words of a loop, or the value of `name=value`.
-        let mut held: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
         let mut taken = Vec::new();
         for command in line.split([';', '|', '&', '(', '`', '\n']) {
-            let mut words = Vec::new();
-            for word in ToolInput::split(command).filter(|word| !word.is_empty()) {
-                let name = word.strip_prefix('$');
-                let name = name.map(|name| name.trim_matches(['{', '}']));
-                match name.and_then(|name| held.get(name)) {
-                    Some(values) => words.extend(values),
-                    None => words.push(word),
-                }
-            }
-            if let ["for", name, "in", values @ ..] = words.as_slice() {
-                held.insert(name, values.to_vec());
-                continue;
-            }
-            if let Some((name, value)) =
-                words.first().and_then(|word| word.split_once('='))
-            {
-                held.insert(name, vec![value]);
-            }
-            let programs = words.iter().map(|word| word.rsplit('/').next());
-            let Some((at, program)) = programs
-                .enumerate()
-                .find(|(_, program)| matches!(program, Some("gh" | "co")))
-            else {
+            let mut words = ToolInput::split(command).filter(|word| !word.is_empty());
+            let Some(program) = words.find_map(|word| {
+                let name = word.rsplit('/').next();
+                name.filter(|name| matches!(*name, "gh" | "co"))
+            }) else {
                 continue;
             };
             let mut valued = false;
-            let mut args = words[at + 1..].iter().filter(|arg| {
+            let mut args = words.filter(|arg| {
                 !mem::replace(&mut valued, VALUED.contains(arg)) && !arg.starts_with('-')
             });
             let on_requests = match args.next() {
-                Some(&"pr") => true,
-                Some(&"verdict") => program == Some("co"),
+                Some("pr") => true,
+                Some("verdict") => program == "co",
                 _ => false,
             };
             if on_requests {
