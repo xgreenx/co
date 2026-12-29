@@ -184,7 +184,7 @@ fn a_member_that_gave_a_row_back_held_it() -> Outcome {
 }
 
 /// The daemon gives a row back by the take it read. Break: leave the take's moment unasked, and it frees a row whose
-/// member took it anew meanwhile.
+/// member took it anew meanwhile. Or record the last run's command with the credential in it.
 #[test]
 fn a_row_is_given_back_only_from_the_take_that_was_read() -> Outcome {
     let desk = desk()?;
@@ -224,6 +224,25 @@ fn a_row_is_given_back_only_from_the_take_that_was_read() -> Outcome {
         .take_back(desk.id(), taken, left.clone())?;
     assert_eq!(row.owner, "free (developer)");
     assert_alike!(task.row_lefts.get("A"), Some(&left));
+
+    desk.co("dev-9").take(desk.id(), "A")?;
+    let taken = desk
+        .store()
+        .load(&desk.task)?
+        .row_takes
+        .get("A")
+        .map(|take| take.at);
+    let secret = Left {
+        done: format!("run 8 of `cargo test --token {}`: passed", token()),
+        ..left.clone()
+    };
+    let (task, row) = desk.co("watcher").take_back(desk.id(), taken, secret)?;
+    assert_eq!(row.owner, "free (developer)");
+    let kept = Left {
+        done: "what `co` knows of it holds a credential".to_owned(),
+        ..left
+    };
+    assert_alike!(task.row_lefts.get("A"), Some(&kept));
     Ok(())
 }
 

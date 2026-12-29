@@ -398,13 +398,17 @@ impl Company<'_> {
     }
 
     /// Gives back the row that the take of `left.name` at `taken` holds: its owner cell reads again what the take
-    /// replaced, and the task records `left`, in one write; refused where that take no longer holds it.
+    /// replaced, and the task records `left`, in one write; refused where that take no longer holds it. The command of a run
+    /// may hold a credential: what is done then stands without it.
     pub fn take_back(
         &mut self,
         task_id: &TaskId,
         taken: Option<At>,
-        left: Left,
+        mut left: Left,
     ) -> Result<(Task, Row), CompanyError> {
+        if self.clean(&left.done).is_err() {
+            left.done = "what `co` knows of it holds a credential".to_owned();
+        }
         let store = self.store;
         store.write(|write| {
             let task = write.load(task_id.as_str())?;
