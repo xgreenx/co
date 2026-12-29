@@ -582,6 +582,29 @@ fn a_run_starts_with_the_names_beside_its_file_or_inside_it() -> Outcome {
     Ok(())
 }
 
+/// The version before also named tests in a trial of which it was not known whether they notice it. It ran none of them, so a
+/// run that waits since then keeps to the same tests.
+///
+/// Break: refuse a trial that names such tests, or lose one that it runs.
+#[test]
+fn a_run_with_trials_of_the_version_before_keeps_to_its_tests() -> Outcome {
+    let before = include_str!("../stored/co_run.picked.PickedTests.json");
+    let picked: PickedTests = serde_json::from_str(before)?;
+    let trial = |name: &str, tree: &str, test: &str| -> Outcome<Trial> {
+        Ok(Trial {
+            name: name.to_owned(),
+            tree: tree.repeat(40).parse()?,
+            tests: Some([test.to_owned()].into()),
+        })
+    };
+    let trials = vec![
+        trial("it goes", "a", "tests::one")?,
+        trial("it stops", "b", "tests::two")?,
+    ];
+    assert_eq!(Some(picked), PickedTests::trying(trials, 9));
+    Ok(())
+}
+
 /// Breaks: start a run, which then runs every test, where the file with the names is gone or has others.
 #[test]
 fn a_run_whose_names_are_gone_or_others_never_starts() -> Outcome {
