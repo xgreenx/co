@@ -254,7 +254,8 @@ pub struct AddArgs {
     commit: Option<Sha>,
     /// A folder with a patch for each rule of the commit that is checked out, `<what the rule does>.patch`, which takes it
     /// out: one run tests the commit as it is, then without each rule, and answers with a table of which test fell. It
-    /// runs what each patch can affect, on the other machine alone.
+    /// runs what each patch can affect, on the other machine alone; where no list tells that, as for a commit without a pull
+    /// request, every test of the files that `--test` names.
     #[arg(long, value_name = "FOLDER", conflicts_with_all = ["all", "trial", "mac", "public"])]
     trials: Option<PathBuf>,
     /// The command, after `--`: its program and words, read by no shell.

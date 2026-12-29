@@ -85,13 +85,7 @@ impl Choice {
                 "nothing runs: the folder is as its commit has it. Commit the change first, then take the line out",
             ));
         }
-        let made = match command.iter().any(|word| word == "--") {
-            true => Err(Refusal::new(
-                "the names of some would stand behind the `--`, which this command has for itself",
-            )),
-            false => Choice::made(asks, &named, files, company),
-        };
-        made.or_else(|why| {
+        Choice::made(asks, &named, files, company).or_else(|why| {
             if asks.trial {
                 return Err(Refusal::new(format!(
                     "nothing runs, since which tests the trial can affect is not known: {why}. Name the one that has to notice \
@@ -143,12 +137,18 @@ impl Choice {
         since.ok_or_else(|| Choice::no_list(&base))
     }
 
-    fn made(
+    /// Those of `named` that what differs in `files` can affect; the reason where no list tells them.
+    pub(crate) fn made(
         asks: &Asks<'_>,
         named: &NamedTests,
         files: &Files,
         company: &Company<'_>,
     ) -> Result<Choice, Refusal> {
+        if asks.command.iter().any(|word| word == "--") {
+            return Err(Refusal::new(
+                "the names of some would stand behind the `--`, which this command has for itself",
+            ));
+        }
         let (_, commit) = Choice::place(files)?;
         let system = System::default();
         let affected = match (asks.since, asks.trial) {
