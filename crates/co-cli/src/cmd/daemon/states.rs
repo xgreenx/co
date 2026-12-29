@@ -4,11 +4,15 @@
 use std::sync::Arc;
 
 use co_core::{
+    At,
     PrState,
     PullRequestRef,
     Refusal,
 };
-use co_github::MergeState;
+use co_github::{
+    Carried,
+    MergeState,
+};
 use co_messages::answer::{
     Answer,
     Asking,
@@ -20,6 +24,8 @@ use co_review::{
     state::{
         Head,
         Kept,
+        OldReads,
+        Partly,
         Remembered,
         State,
         StateRoute,
@@ -31,6 +37,7 @@ use co_watch::standings::{
     Standing,
     Told,
 };
+use jiff::Timestamp;
 
 use super::pressing::LiveLooks;
 use crate::cmd::settings::kept::KeptChecks;
@@ -84,18 +91,52 @@ impl States {
         let Some((standing, since)) = kept else {
             return Ok(None);
         };
-        let (Some(ci), Some((merge, activity))) = (&standing.ci, standing.told()) else {
+        match Self::kept(told, standing, since) {
+            Some(kept) => Ok(company.remembered(pr, kept)?),
+            None => Ok(None),
+        }
+    }
+
+    /// Where the request `pr` stands by what GitHub `told`, however old, with what that does not tell and when each old
+    /// part of it was read; none where its checks, whether it merges or what was written on it is untold. Who acts on it asks
+    /// [`States::open_state`].
+    pub(crate) fn told_state(
+        &self,
+        company: &Company<'_>,
+        told: &Told,
+        pr: &PullRequestRef,
+    ) -> Result<Option<(Partly, OldReads)>, Refusal> {
+        let now = company.store.now();
+        let Some(standing) = told.of(pr) else {
             return Ok(None);
         };
-        let kept = Kept {
-            ci,
+        let since = standing.read().unwrap_or(now);
+        let Some(kept) = Self::kept(told, standing, since) else {
+            return Ok(None);
+        };
+        let (merge, checks) = standing.old_reads(now);
+        let old = OldReads {
+            merge: merge.map(At::from),
+            checks: checks.map(At::from),
+        };
+        Ok(Some((company.partly(pr, kept)?, old)))
+    }
+
+    /// What is kept of the request of `standing`, `since` when it is told so; none where a part is untold.
+    fn kept<'t>(
+        told: &'t Told,
+        standing: &'t Standing,
+        since: Timestamp,
+    ) -> Option<Kept<'t, Standing, &'t Carried>> {
+        let (merge, activity) = standing.told()?;
+        Some(Kept {
+            ci: standing.ci.as_ref()?,
             merge,
             activity,
             files: standing,
             carry: told.carried(),
             at: since.into(),
-        };
-        Ok(company.remembered(pr, kept)?)
+        })
     }
 }
 
