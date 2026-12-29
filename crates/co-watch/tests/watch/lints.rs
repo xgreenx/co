@@ -55,6 +55,7 @@ use co_core::{
     Repo,
     RunError,
     Sha,
+    System,
     UnreadFiles,
     company::Place,
     daemon::Serves as _,
@@ -94,6 +95,7 @@ use co_messages::{
     members::KeptStaff,
     msg::self_merge::Standing,
 };
+use co_sys::Used;
 use co_watch::{
     callersindex::{
         ReviewBase,
@@ -1105,6 +1107,58 @@ fn what_a_request_below_adds_is_asked_about_there_alone() {
     let both = [own, other(7, &below, true)].map(draft);
     *case.open.0.lock().expect("the requests") = Some(both.to_vec());
     assert_eq!(case.says(&head).finds, [], "both are drafts");
+}
+
+/// Breaks: ask git about each other open request by itself.
+#[test]
+fn many_open_requests_cost_a_look_no_more_than_one() {
+    let text =
+        |lines: usize| format!("function page() {{\n{}}}\n", "  go();\n".repeat(lines));
+    let mut case = Case::new();
+    case.build = case.asks().build;
+    let refuse = "[lint.growing-function]\nmode = \"refuse\"\n";
+    fs::write(case.root().join("build/lints.toml"), refuse).expect("the settings");
+    case.base = case.push("a.ts", &text(195));
+    let heads = [215, 216, 217].map(|lines| case.push("a.ts", &text(lines)));
+    let later: Vec<Sha> = (0..20)
+        .map(|n| case.push("b.ts", &format!("export const b = {n}\n")))
+        .collect();
+    let request = |number: usize, head: &Sha| UnderReview {
+        name: URL
+            .replace("/9", &format!("/{number}"))
+            .parse()
+            .expect("a pull request"),
+        head: head.clone(),
+        base: ReviewBase::Branch(TRUNK.to_owned()),
+        branch: None,
+        below: None,
+        ours: true,
+        draft: false,
+        pushed: None,
+    };
+    let starts = |head: &Sha, others: &[Sha]| {
+        let others = others.iter().enumerate();
+        let others = others.map(|(n, other)| request(100 + n, other));
+        let open = [request(9, head)].into_iter().chain(others).collect();
+        *case.open.0.lock().expect("the requests") = Some(open);
+        let before = Used::so_far().programs;
+        let finds = case.says(head).finds;
+        let spent = Used::so_far().programs - before;
+        // Without one of a lint that reads one file at a time, no other request is asked about.
+        assert!(
+            finds
+                .iter()
+                .any(|find| find.lint.as_str() == "growing-function"),
+            "{finds:?}"
+        );
+        spent
+    };
+    System::tell_ended(Used::ended);
+    // The first look fetches the repository.
+    starts(&heads[0], &later[..1]);
+    let one = starts(&heads[1], &later[..1]);
+    assert!(one > 0, "the starts are counted");
+    assert_eq!(starts(&heads[2], &later), one);
 }
 
 /// Breaks: take the last push of the branch itself, or a stranger's request for one below; take a draft for
