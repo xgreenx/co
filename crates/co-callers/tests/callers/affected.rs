@@ -934,7 +934,8 @@ fn a_workspace_is_built_by_its_own_files() -> Outcome {
 #[test]
 fn a_new_test_is_named_by_the_target_that_cargo_makes_of_its_file() -> Outcome {
     let base = Base::apart(&APART)?;
-    let new = "#[test]\nfn it_is_new() {}\n";
+    // The compiler of the list leaves it out, so that its file alone tells its program.
+    let new = "#[cfg(target_os = \"none\")]\n#[test]\nfn it_is_new() {}\n";
     for (file, before, test) in [
         (
             "rust/made/checks/all.rs",
@@ -959,7 +960,7 @@ fn a_new_test_is_named_by_the_target_that_cargo_makes_of_its_file() -> Outcome {
         ("alone/src/lib.rs", "#[test]", "alone it_is_new"),
     ] {
         let change = Change(file, before, &format!("{new}\n{before}"));
-        let Picked::Some { tests, .. } = base.affected(&change)?.picked else {
+        let Picked::Some { tests, .. } = base.affected_compiled(&change)?.picked else {
             return Err(file.into());
         };
         let tests: Vec<String> = tests.into_iter().map(String::from).collect();
