@@ -200,7 +200,7 @@ impl World {
         fs::write(self.copy().join("lib.rs"), text)?;
         let commit: Sha = self.copy().commit_all(text).parse()?;
         let index = format!(
-            r#"{{"commit":"{commit}","items":[],"tests":{{"commit":"{commit}","left_out":[],"lacks":[],"scripts":{{}},
+            r#"{{"commit":"{commit}","items":[],"tests":{{"commit":"{commit}","files":[],"left_out":[],"lacks":[],"scripts":{{}},
                 "links":{{"packages":{{}},"pieces":[]}}}}}}"#
         );
         self.shelf().keep(&Index::read(index.as_bytes())?, None)?;

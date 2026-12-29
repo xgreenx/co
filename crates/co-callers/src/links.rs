@@ -227,8 +227,9 @@ impl Links {
 impl Making {
     /// Takes in the pieces of a crate.
     fn take(&mut self, target: &Target, facts: &Facts) {
-        let folder = target.folder().to_owned();
-        self.links.packages.insert(folder, target.package.clone());
+        self.links
+            .packages
+            .insert(target.folder.clone(), target.package.clone());
         for item in &facts.items {
             let next = u32::try_from(self.links.pieces.len()).unwrap_or(u32::MAX);
             let number = *self.numbers.entry(target.symbol(item)).or_insert(next);
@@ -362,22 +363,9 @@ impl Named for str {
 }
 
 impl Target {
-    /// The folder of its package.
-    fn folder(&self) -> &str {
-        let below = ["src/", "tests/", "benches/", "examples/"];
-        let ends = below
-            .iter()
-            .filter_map(|below| match self.root.find(below) {
-                Some(0) => Some(0),
-                _ => self.root.rfind(&format!("/{below}")),
-            });
-        let ends = ends.min().or_else(|| self.root.rfind('/'));
-        self.root.get(..ends.unwrap_or(0)).unwrap_or_default()
-    }
-
     /// Its test program, as nextest names it.
     fn tested_as(&self) -> String {
-        let below = self.root.strip_prefix(self.folder()).unwrap_or(&self.root);
+        let below = self.root.strip_prefix(&*self.folder).unwrap_or(&self.root);
         let below = below.trim_start_matches('/');
         let named = |folder: &str| {
             let below = below.strip_prefix(folder)?;

@@ -42,8 +42,9 @@ pub struct Trial {
     pub name: String,
     /// The files, as a tree of git.
     pub tree: Sha,
-    /// The tests that can notice it; none where no known test reaches what it takes out.
-    pub tests: BTreeSet<String>,
+    /// The tests that can notice it, no name where no known test reaches what it takes out; none where no list tells them, and
+    /// every test runs that the command names.
+    pub tests: Option<BTreeSet<String>>,
 }
 
 /// What became of a trial.
@@ -75,7 +76,9 @@ impl fmt::Display for Tried {
             }
             Tried::Unreached => f.write_str("no known test reaches it"),
             Tried::Unbuilt(error) => write!(f, "it does not compile: {error}"),
-            Tried::Endless => f.write_str("no end in 5 minutes"),
+            Tried::Endless => f.write_str(
+                "its tests had not ended after 5 minutes: they take longer, or one never ends",
+            ),
             Tried::Unsure(said) => write!(f, "no answer: {said}"),
             Tried::Untold => f.write_str("no answer"),
         }
@@ -133,9 +136,9 @@ impl PickedTests {
         let mut told: Vec<Tried> = self
             .trials
             .iter()
-            .map(|trial| match trial.tests.is_empty() {
-                true => Tried::Unreached,
-                false => Tried::Untold,
+            .map(|trial| match &trial.tests {
+                Some(tests) if tests.is_empty() => Tried::Unreached,
+                _ => Tried::Untold,
             })
             .collect();
         let untold = |told: &[Tried]| -> Vec<usize> {
@@ -189,8 +192,8 @@ impl PickedTests {
                 )));
             }
             let place = format!("{LAID}/{}", at + 1);
-            let digests = PickedTests::digests_of(&trial.tests);
-            texts.insert(format!("{place}.tests"), digests);
+            let digests = trial.tests.as_ref().map(PickedTests::digests_of);
+            texts.insert(format!("{place}.tests"), digests.unwrap_or_default());
             texts.insert(format!("{place}.patch"), git.patch(tree, &trial.tree)?);
         }
         git.with(tree, &texts)

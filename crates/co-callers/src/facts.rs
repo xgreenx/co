@@ -36,6 +36,8 @@ pub(crate) enum Role {
 pub(crate) struct Target {
     /// The package.
     pub(crate) package: String,
+    /// The package's folder, by its path in the repository.
+    pub(crate) folder: String,
     /// The crate's name, as code writes it.
     pub(crate) name: String,
     /// Its first file, by its path in the repository.

@@ -33,6 +33,7 @@ use std::{
         HashMap,
         HashSet,
     },
+    fmt,
     iter,
     mem,
 };
@@ -60,6 +61,8 @@ pub(crate) struct Tests {
     pub(crate) commit: Sha,
     /// Its code, tests included, with who uses what.
     pub(crate) links: Links,
+    /// The files that the compiler read.
+    pub(crate) files: BTreeSet<String>,
     /// The files that the build script of each package reads, by the package.
     pub(crate) scripts: BTreeMap<String, BTreeSet<Reads>>,
     /// The tests that the compiler left out, as code for another system, by file and name.
@@ -115,13 +118,36 @@ pub struct Affected {
     pub unread: Vec<String>,
 }
 
+/// A change whose tests only the list of its files tells, where they have none that is whole.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NoList {
+    /// Which change asks for it, in one clause.
+    pub what: String,
+    /// What their list lacks, in one sentence; none where they have no list.
+    pub lacks: Option<String>,
+}
+
+impl fmt::Display for NoList {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let NoList { what, lacks } = self;
+        write!(
+            f,
+            "{what}, and only the compiler's list of these files tells which tests that affects: "
+        )?;
+        match lacks {
+            Some(lacks) => write!(f, "it is not whole: {}", lacks.trim_end_matches('.')),
+            None => f.write_str("it is not made yet"),
+        }
+    }
+}
+
 /// Which tests a change can affect.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Picked {
     /// Every one: why, in one sentence.
     All(String),
-    /// Only the list of the changed files tells, and there is none: which change asks for it, in one clause.
-    Unlisted(String),
+    /// Only the list of the changed files tells, and there is no whole one.
+    Unlisted(NoList),
     /// These, with why all tests of some packages are among them, a sentence each.
     Some {
         /// They.
@@ -224,6 +250,7 @@ impl Tests {
         Ok(Tests {
             commit: files.commit.clone(),
             links,
+            files: BTreeSet::new(),
             scripts: read_by_scripts,
             left_out: BTreeSet::new(),
             lacks,

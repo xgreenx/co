@@ -61,12 +61,8 @@ impl fmt::Display for Told<'_> {
                     affected.known.len()
                 )?;
             }
-            Picked::Unlisted(what) => {
-                writeln!(
-                    f,
-                    "Not known, {head} against {since}: {what}, and only the list of {head} tells which tests that affects. \
-                     None is made yet."
-                )?;
+            Picked::Unlisted(no_list) => {
+                writeln!(f, "Not known, {head} against {since}: {no_list}.")?;
             }
             Picked::Some { tests, whole } => {
                 writeln!(
