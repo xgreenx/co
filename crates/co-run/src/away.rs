@@ -156,6 +156,19 @@ impl Leaves {
         self.here.as_ref().is_some_and(|here| here.contains(repo))
     }
 
+    /// Whether a test that `what` picks starts a sandbox, so that no run that a session holds can pass it, on this machine
+    /// either.
+    pub fn hosts(&self, what: &What, runner: &dyn CommandRunner) -> Result<bool, Stays> {
+        let (Some(repo), Some(tree)) = (&what.repo, &what.tree) else {
+            return Ok(false);
+        };
+        let Some(hosted) = self.hosted(repo) else {
+            return Ok(false);
+        };
+        let git = Git::of(&what.clone, runner);
+        Ok(hosted.picked(&git, tree, &what.command)?.is_some())
+    }
+
     /// How the tests of `repo` that start a sandbox are known.
     pub fn hosted(&self, repo: &Repo) -> Option<&Hosted> {
         self.hosted.get(repo)
@@ -561,18 +574,6 @@ impl Away<'_> {
                 "the search before a push did not run: {why}"
             ))),
         }
-    }
-
-    /// Whether a test that `what` picks starts a sandbox, so that no run that a session holds can pass it.
-    pub fn hosts(&self, what: &What) -> Result<bool, Stays> {
-        let (Some(repo), Some(tree)) = (&what.repo, &what.tree) else {
-            return Ok(false);
-        };
-        let Some(hosted) = self.leaves.hosted(repo) else {
-            return Ok(false);
-        };
-        let git = Git::of(&what.clone, self.runner);
-        Ok(hosted.picked(&git, tree, &what.command)?.is_some())
     }
 
     /// The words that the other machine gets: `what`'s own, in its folder.

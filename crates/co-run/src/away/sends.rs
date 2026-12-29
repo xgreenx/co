@@ -107,11 +107,6 @@ impl Sends<'_> {
         }
     }
 
-    /// Whether a test that `what` picks starts a sandbox, so that no run that a session holds can pass it.
-    pub fn hosts(&self, what: &What) -> Result<bool, Stays> {
-        self.away().hosts(what)
-    }
-
     /// Has GitHub's machines run `job` for run `id`, by the branch `name`, which ends with it.
     fn hosted(
         &self,

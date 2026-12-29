@@ -285,6 +285,14 @@ impl Bench {
         })
     }
 
+    /// The same, whose files everybody may read while it runs.
+    fn for_all(&self, command: &[&str]) -> Outcome<What> {
+        Ok(What {
+            public: true,
+            ..self.run(command)?
+        })
+    }
+
     /// A run of tests on the files `tree`.
     pub(crate) fn of(&self, tree: Sha) -> Outcome<What> {
         Ok(What {
@@ -507,7 +515,7 @@ fn the_branches_are_listed_once_for_a_branch_s_last_commit() -> Outcome {
     let bench = Bench::open()?;
     bench.git(&["checkout", "-q", "-b", "work", "trunk"])?;
     bench.commit(&[("src/a.rs", "fn f() {}\n")])?;
-    let (last, added) = (bench.run(&TEST)?, LATER.parse::<At>()?);
+    let (last, added) = (bench.for_all(&TEST)?, LATER.parse::<At>()?);
     let lists = Calls::of("for-each-ref");
     bench.asks(&Finds, &lists, |away| away.goes(&last, added))?;
     assert_eq!(lists.seen(), 1);
@@ -529,7 +537,7 @@ fn the_files_of_a_run_and_of_main_are_listed_once_each() -> Outcome {
     let bench = Bench::open()?;
     bench.git(&["checkout", "-q", "-b", "work", "trunk"])?;
     bench.commit(&[("src/a.rs", "fn f() {}\n")])?;
-    let (what, added) = (bench.run(&["cargo", "check"])?, LATER.parse::<At>()?);
+    let (what, added) = (bench.for_all(&["cargo", "check"])?, LATER.parse::<At>()?);
     for (word, many) in [("ls-tree", 2), ("--git-path", 1)] {
         let calls = Calls::of(word);
         let goes = bench.asks(&Finds, &calls, |away| away.goes(&what, added))?;
@@ -1745,7 +1753,9 @@ fn a_test_that_starts_a_sandbox_is_known_by_its_module_or_a_word() -> Outcome {
     let bench = sandboxes()?;
     let hosted = |words: &[&str]| -> Outcome<bool> {
         let what = bench.run(words)?;
-        Ok(bench.asks(&Finds, &System::default(), |away| away.hosts(&what))??)
+        Ok(bench.asks(&Finds, &System::default(), |away| {
+            away.leaves.hosts(&what, away.runner)
+        })??)
     };
     for words in [
         &["cargo", "test", "--test", "command", "sandbox"][..],

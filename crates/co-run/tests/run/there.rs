@@ -333,7 +333,7 @@ fn a_private_repository_s_main_goes_over_once_for_the_next_image() -> Outcome {
 
     bench.commit(&[("kept.txt", "our-secret-name\n")])?;
     bench.push("trunk")?;
-    bench.commit(&[("kept.txt", "nothing\n")])?;
+    bench.commit(&[("src/plain.rs", "fn local() {}\n")])?;
     let log = runs(&bench, "none")?;
     assert!(
         log.contains("main did not go over for the image: the search"),

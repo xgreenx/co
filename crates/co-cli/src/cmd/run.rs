@@ -623,14 +623,12 @@ impl<'c, 'e> Queue<'c, 'e> {
         {
             return Ok(false);
         }
-        match self.starts(what.repo.as_ref(), Lane::Away, lanes)? {
-            Starts::There(sends) => sends
-                .hosts(what)
-                .map_err(|why| Refusal::new(format!("not queued: {why}"))),
-            Starts::Folder | Starts::Copy(_) | Starts::Script(_) | Starts::Said(_) => {
-                Ok(false)
-            }
-        }
+        let Some(leaves) = lanes.leaving() else {
+            return Ok(false);
+        };
+        leaves
+            .hosts(what, &System::default())
+            .map_err(|why| Refusal::new(format!("not queued: {why}")))
     }
 
     /// The jobs of GitHub that may answer `what`; none where only a Mac answers it, or it goes alone: its result is then this
