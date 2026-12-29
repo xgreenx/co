@@ -191,6 +191,20 @@ impl Step {
     const UNSTABLE: &str =
         "error: the code asks for a nightly Rust, and does not compile here";
 
+    /// What is said of code of others whose build script did what a fence refuses. The system has the same words for a file
+    /// and for a connection.
+    const REFUSED: &str = "error: a build script that it needs was refused: here one writes to its `OUT_DIR` alone, and has no network";
+
+    /// Whether `told`, what cargo says, is that build scripts alone failed, one of them as the system refused it something.
+    fn is_refused_script(told: &str) -> bool {
+        let mut errors = told.split("\nerror");
+        !told.contains("error: could not compile")
+            && errors.any(|error| {
+                error.contains("failed to run custom build command")
+                    && error.contains("Operation not permitted")
+            })
+    }
+
     /// Whether `told`, what cargo or the compiler says, is that a stable one refuses what a nightly takes.
     pub(crate) fn asks_for_nightly(told: &str) -> bool {
         const SIGNS: [&str; 4] = [
@@ -218,6 +232,7 @@ impl Step {
             Step::Fetch | Step::Lock | Step::Source => {
                 "error: a package of it is not to be had: only what everybody may fetch by https is"
             }
+            Step::Compile if Step::is_refused_script(&told[0]) => Step::REFUSED,
             Step::Compile => "error: the code does not compile here, without a network",
         }
     }
