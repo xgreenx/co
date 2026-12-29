@@ -650,10 +650,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     ) -> Result<Found, CompanyError> {
         let Judging {
             lines,
-            mains,
             files,
             ahead,
             own,
+            ..
         } = *by;
         let listing = self.store.as_ref().tasks()?;
         let Some(task) = listing.task_of(&pr.into()) else {
