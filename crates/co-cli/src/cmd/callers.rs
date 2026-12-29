@@ -318,16 +318,10 @@ impl Here {
                 folder.display()
             ))
         })?;
-        let repo = git.repository(places(), home).ok_or_else(|| {
-            Refusal::new(format!(
-                "co callers: {} is a clone of no `[[repository]]` of company.toml, and its origin is no repository of GitHub: \
-                 `git remote -v` prints it",
-                git.checkout().display()
-            ))
-        })?;
+        let repo = git.repository(places(), home);
         Ok(Here {
             clone: git.checkout().to_owned(),
-            repo,
+            repo: repo.unwrap_or_else(|| git.own_name()),
         })
     }
 
@@ -342,9 +336,9 @@ impl Here {
         let told = self.commit(&["rev-parse", "--verify", "--quiet", ORIGIN_HEAD])?;
         let main = told.ok_or_else(|| {
             Refusal::new(format!(
-                "co callers: {} does not know origin's default branch, where the change would start: `git remote set-head origin \
-                 -a` asks for its name and `git fetch origin` brings it, or name the commit it starts from with `--since \
-                 <commit>`",
+                "co callers: {} does not know origin's default branch, where the change would start: name the commit it starts \
+                 from with `--since <commit>`. Where it has an origin, `git remote set-head origin -a` asks for the branch's \
+                 name and `git fetch origin` brings it",
                 self.clone.display()
             ))
         })?;
@@ -388,11 +382,16 @@ impl Here {
             &commit,
         ])?
         .ok_or_else(|| {
+            let request = match self.repo.is_on_github() {
+                true => format!(
+                    ", and a pull request is read by its link: `co callers of https://github.com/{}/pull/<number>`",
+                    self.repo
+                ),
+                false => String::new(),
+            };
             Refusal::new(format!(
-                "co callers: {} has no commit `{name}`: `git fetch origin` brings what was pushed to a branch, and a pull \
-                 request is read by its link: `co callers of https://github.com/{}/pull/<number>`",
-                self.clone.display(),
-                self.repo
+                "co callers: {} has no commit `{name}`: `git fetch origin` brings what was pushed to a branch{request}",
+                self.clone.display()
             ))
         })
     }
