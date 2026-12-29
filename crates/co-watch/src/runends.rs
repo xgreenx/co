@@ -176,8 +176,8 @@ impl RunEnds {
         }
     }
 
-    /// How many tests ran, as the machine that did the run told it, else as its `log` does. One that passed
-    /// and should have told it says that it did not, since it may have run none.
+    /// How many tests ran, as its file says; for one that lacks it, as its `log` does. One that passed and should have told it
+    /// says that it did not, since it may have run none.
     fn ran(&self, entry: &Entry, end: &End, log: &JobLog<'_>) -> String {
         let passed = *end == End::Passed;
         let tested = match entry.tested {
@@ -185,7 +185,7 @@ impl RunEnds {
             Some(tested) => Some(tested),
             None => {
                 let runners = Runners::readable(&self.build);
-                let ran = log.tests_run(&runners);
+                let ran = runners.ran(log.0);
                 if ran.is_none() && passed && runners.run_by(&entry.what.command) {
                     return ", its output does not tell how many tests ran".to_owned();
                 }
