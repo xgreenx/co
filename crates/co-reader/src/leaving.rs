@@ -131,6 +131,11 @@ pub enum Stays {
     /// It holds a link of its own; links stand beside the text.
     #[error("the text holds a link")]
     Link,
+    /// It names a page of one of our own sites, shown or not.
+    #[error(
+        "the text names a page of our own site, of which the address alone may leave"
+    )]
+    Page,
     /// It names an address, a host, a handle, a key or a hash that no look-up showed.
     #[error(
         "the text names an address, a host, a handle, a key or a hash that no look-up showed"
@@ -150,7 +155,7 @@ impl Leaving {
     /// the look-ups found: neither what somebody wrote in a chat nor a look-up that found nothing shows a name. The
     /// text leaves without the characters that a reader does not see, which could part a word, and its Markdown as the
     /// look of the words: both the text as written and what its reader sees are judged, since a mark parts a word too. The
-    /// address of one of `sites` leaves in it, shown or not.
+    /// address of one of `sites` leaves in it, shown or not, and no page of one does.
     pub fn of<'s>(
         text: &str,
         proofs: Vec<Proof>,
@@ -180,6 +185,12 @@ impl Leaving {
         }
         if Layout::holds_a_link(text) || plain.iter().any(|plain| LINK.is_match(plain)) {
             return Err(Stays::Link);
+        }
+        if [text, &seen]
+            .iter()
+            .any(|text| sites.have_a_page_in(&folded(text)))
+        {
+            return Err(Stays::Page);
         }
         let known: BTreeSet<String> = looked_up
             .into_iter()

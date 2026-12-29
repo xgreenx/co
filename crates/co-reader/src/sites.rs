@@ -26,8 +26,14 @@ static SITE: LazyLock<Regex> = pattern!(
     r"^https://(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z](?:[a-z0-9-]*[a-z0-9])?$"
 );
 
-/// The addresses of our own sites that a text may name. They let no page of a site leave: a page's name without `https://`
-/// leaves where a look-up showed it, as every name does.
+/// What stands behind a host where a page, a query or a port is named, after the full stop that may end a host and the marks
+/// of Markdown. White space before it hides nothing: a program may join the two. A `?` with no letter or digit after it ends
+/// a sentence, and a `/` between spaces parts two words.
+static PAGE: LazyLock<Regex> = pattern!(
+    r"^[.*_~]*(?::\d|[/\\\x{2044}\x{2215}\x{29F8}]|\s*[/\\\x{2044}\x{2215}\x{29F8}?#]\S*[\p{L}\p{N}])"
+);
+
+/// The addresses of our own sites that a text may name. The listed addresses leave, no page of them.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "BTreeSet<String>")]
 pub struct OwnSites(BTreeSet<String>);
@@ -70,6 +76,22 @@ impl OwnSites {
                 }
             })
             .collect()
+    }
+
+    /// Whether `text`, a folded one, names a page of one of them, with `https://` or without. The end of another host, such
+    /// as `beta.` before one, makes it that host's page.
+    pub(crate) fn have_a_page_in(&self, text: &str) -> bool {
+        let text = text.to_lowercase();
+        self.0
+            .iter()
+            .filter_map(|site| site.strip_prefix(HTTPS))
+            .any(|host| {
+                text.match_indices(host).any(|(start, _)| {
+                    let ahead = text[..start].trim_end_matches(['.', '-', '_']);
+                    let another = ahead.ends_with(char::is_alphanumeric);
+                    !another && PAGE.is_match(&text[start + host.len()..])
+                })
+            })
     }
 
     /// Whether `word` is one of them, or the host of one, of which something may be said to be its own.

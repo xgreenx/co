@@ -201,8 +201,7 @@ fn a_site_is_a_host_and_nothing_behind_it() {
 }
 
 /// Break: go by the beginning of an address or by its host; let a link leave since a look-up showed it; find it in the folded
-/// text; join the words around it; leave nothing behind an `@`; or let Markdown give it other words. A page's name that a
-/// look-up showed leaves as any other does.
+/// text; join the words around it; leave nothing behind an `@`; or let Markdown give it other words.
 #[test]
 fn an_address_that_only_looks_like_ours_stays() {
     let shown = ["See https://shop.test/x/somebody and shop.test/x/somebody"];
@@ -245,10 +244,6 @@ fn an_address_that_only_looks_like_ours_stays() {
         assert_eq!(leaving, Err(Stays::Link), "{text}");
     }
     for text in [
-        "It is shop.test/x/somebody.",
-        "It is shop.test?send",
-        "It is shop.test\u{2044}x\u{2044}somebody",
-        "It is shop.test\u{2215}x\u{2215}somebody",
         "It is somebody.x.shop.test",
         "It is beta.shop.test",
         "It is \u{20AC}.shop.test",
@@ -258,17 +253,60 @@ fn an_address_that_only_looks_like_ours_stays() {
         "Write to ada @  (shop.test).",
         "Write to ada \u{FF20} shop.test.",
         "Write to ada@ https://shop.test",
-        "It is shop.test*/x/somebody*",
         "It is shop.test'site",
         "It is Shop.test",
     ] {
         let leaving = Leaving::of(text, Vec::new(), [], &sites(), &approvals());
         assert_eq!(leaving, Err(Stays::Unshown), "{text}");
     }
-    let page = "It is shop.test/x/somebody.";
-    assert!(Leaving::of(page, Vec::new(), shown, &sites(), &approvals()).is_ok());
     let parted = "The key is 4Nd1mBQtrM https://shop.test JVYVfKf2PJ.";
     assert!(Leaving::of(parted, Vec::new(), [], &sites(), &approvals()).is_ok());
+}
+
+/// Break: ask first whether a look-up showed the page, or go by one way to write what stands behind the host.
+#[test]
+fn a_page_of_our_own_site_stays_also_when_shown() {
+    for text in [
+        "It is shop.test/x/somebody.",
+        "It is shop.test/",
+        "It is shop.test /x/somebody.",
+        "It is https://shop.test /x/somebody.",
+        "It is shop.test ?send",
+        "It is shop.test  #x",
+        "It is shop.test./x/somebody",
+        "It is shop.test?send",
+        "It is shop.test#x",
+        "It is shop.test:444",
+        "It is shop.test\\x",
+        "It is Shop.test/x/somebody",
+        "It is _shop.test/x/somebody_",
+        "It is shop.test*/x/somebody*",
+        "It is shop.test\u{FF0F}x\u{FF0F}somebody",
+        "It is shop.test\u{2044}x\u{2044}somebody",
+        "It is shop.test\u{2215}x\u{2215}somebody",
+        "请打开shop.test/x/somebody",
+        "Both shop.test and shop.test/x/somebody",
+    ] {
+        for shown in [None, Some(text)] {
+            let leaving = Leaving::of(text, Vec::new(), shown, &sites(), &approvals());
+            assert_eq!(leaving, Err(Stays::Page), "{text}, shown: {shown:?}");
+        }
+    }
+}
+
+/// Break: take the end of another host for our own, or the mark that ends a sentence for a query.
+#[test]
+fn a_shown_page_of_a_site_that_is_not_listed_leaves() {
+    for text in [
+        "It is beta.shop.test/x/somebody.",
+        "It is myshop.test/x/somebody.",
+        "It is shop.test.example/x/somebody.",
+        "Is it on **shop.test?**",
+        "Is it on shop.test / beta.shop.test?",
+    ] {
+        let leaving = Leaving::of(text, Vec::new(), [text], &sites(), &approvals());
+        assert!(leaving.is_ok(), "{text}: {leaving:?}");
+    }
 }
 
 /// Break: check the text as it came, and each of these characters parts the key in two short words.
