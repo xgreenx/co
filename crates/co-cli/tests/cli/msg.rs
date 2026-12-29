@@ -404,14 +404,6 @@ impl Member {
     }
 }
 
-/// The merge line that `sent` is.
-fn merge_of(sent: &Outgoing) -> Option<MergeAsk> {
-    match &sent.kind {
-        Kind::Ask(AnsweredBy::Merge(merge)) => Some(merge.clone()),
-        _ => None,
-    }
-}
-
 /// The rows of a sender that holds none.
 fn no_rows(_: Option<Subtask>, _: &[AskedAct], _: &str) -> Result<AskedRow, Refusal> {
     Ok(AskedRow::NoneHeld)
@@ -776,7 +768,9 @@ impl<'a> Merging<'a> {
         fill: impl Fn(&mut FakeGitHub, &str, &str) + 'static,
     ) -> (String, String) {
         let (outgoing, out) = self.sent(fill);
-        let line = merge_of(&outgoing).expect("a merge line");
+        let Kind::Ask(AnsweredBy::Merge(line)) = &outgoing.kind else {
+            panic!("no merge line: {:?}", outgoing.kind);
+        };
         let says = |run: &String| {
             outgoing
                 .text
@@ -930,7 +924,9 @@ fn a_line_that_merges_by_itself_says_so_and_names_what_merges_first() {
             ..Merging::of("by-itself", "Reviewed.\n")
         }
         .sent(|_, _, _| {});
-        let line = merge_of(&outgoing).expect("a merge line");
+        let Kind::Ask(AnsweredBy::Merge(line)) = &outgoing.kind else {
+            panic!("no merge line: {:?}", outgoing.kind);
+        };
         assert_eq!(line.by_itself, Some(ByItself { after }));
         for read in [&outgoing.text, &out] {
             assert!(
@@ -950,7 +946,8 @@ fn a_line_that_does_not_say_what_the_merge_is_good_for_goes_out_and_its_author_r
         ("aimed", "What: parcels arrive on Sundays.\n", false),
     ] {
         let (outgoing, out) = Merging::of(name, text).sent(|_, _, _| {});
-        assert!(merge_of(&outgoing).is_some(), "{name}");
+        let is_merge = matches!(outgoing.kind, Kind::Ask(AnsweredBy::Merge(_)));
+        assert!(is_merge, "{name}");
         let hint = "doesn't say what gets better";
         assert_eq!(out.contains(hint), hinted, "{out}");
         assert!(!outgoing.text.contains(hint), "{}", outgoing.text);

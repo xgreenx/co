@@ -368,6 +368,14 @@ struct Came {
     missed: Vec<Missed>,
 }
 
+/// How the wait for one act ended.
+enum End<'a> {
+    /// The act came.
+    Done(&'a Act),
+    /// It can't come any more.
+    Missed(&'a Missed),
+}
+
 /// The acts of all members since a moment, and what the asks they are read for wait for in vain.
 #[derive(Clone, Debug, Default)]
 pub struct Acts {
@@ -425,41 +433,39 @@ impl Acts {
             .map(|done| &done.act)
     }
 
+    /// What ended `act`, which `owed` waits for: that its row was given up, else the act, else why it can't come.
+    fn end(&self, owed: &OwedAct, act: &AskedAct) -> Option<End<'_>> {
+        let is = |done: &Done| act.is(done.act.deed, done.member == owed.member);
+        let mut missed = self.missed.iter();
+        let missed = missed
+            .find(|(member, missed)| *member == owed.member && missed.act == *act)
+            .map(|(_, missed)| missed);
+        let given_up = missed.filter(|missed| missed.why == Why::GivenUp);
+        given_up
+            .map(End::Missed)
+            .or_else(|| self.on(owed, &act.on(), is).map(End::Done))
+            .or_else(|| missed.map(End::Missed))
+    }
+
     /// What `owed` waits for that has not come, and what came of the rest.
     fn split(&self, owed: &OwedAct) -> (Vec<Named>, Came) {
+        let by_reader = |done: &Done| done.member == owed.member;
+        let ends: Vec<(Named, Option<End<'_>>)> = match &owed.owes {
+            Owes::Any(names) => names
+                .iter()
+                .map(|on| (on.clone(), self.on(owed, on, by_reader).map(End::Done)))
+                .collect(),
+            Owes::Acts(acts) => acts
+                .iter()
+                .map(|act| (act.on(), self.end(owed, act)))
+                .collect(),
+        };
         let (mut left, mut came) = (Vec::new(), Came::default());
-        match &owed.owes {
-            Owes::Any(names) => {
-                for named in names {
-                    match self.on(owed, named, |done| done.member == owed.member) {
-                        Some(act) => came.acts.push(act.clone()),
-                        None => left.push(named.clone()),
-                    }
-                }
-            }
-            Owes::Acts(acts) => {
-                for act in acts {
-                    let on = act.on();
-                    let is =
-                        |done: &Done| act.is(done.act.deed, done.member == owed.member);
-                    let missed = || {
-                        let mut missed = self.missed.iter();
-                        missed.find(|(member, missed)| {
-                            *member == owed.member && missed.act == *act
-                        })
-                    };
-                    if let Some((_, missed)) =
-                        missed().filter(|(_, missed)| missed.why == Why::GivenUp)
-                    {
-                        came.missed.push(missed.clone());
-                    } else if let Some(done) = self.on(owed, &on, is) {
-                        came.acts.push(done.clone());
-                    } else if let Some((_, missed)) = missed() {
-                        came.missed.push(missed.clone());
-                    } else {
-                        left.push(on);
-                    }
-                }
+        for (on, end) in ends {
+            match end {
+                Some(End::Done(act)) => came.acts.push(act.clone()),
+                Some(End::Missed(missed)) => came.missed.push(missed.clone()),
+                None => left.push(on),
             }
         }
         (left, came)

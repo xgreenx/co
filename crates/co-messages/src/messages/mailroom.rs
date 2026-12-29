@@ -1155,12 +1155,6 @@ impl Mailroom {
         queues
     }
 
-    /// Whether `member` owes `asker` an answer.
-    pub fn owes(&self, member: &str, asker: &str) -> bool {
-        let inbox = self.index.inboxes.get(member);
-        inbox.is_some_and(|inbox| inbox.open().any(|ask| ask.sent.sender == asker))
-    }
-
     /// The asks of `asker`'s that somebody owes it an answer to, one that its reader handed on among them as it was sent;
     /// but for those that carry a question: it tells itself what it is about.
     pub fn awaits(&self, asker: &str) -> BTreeSet<OpenAsk> {

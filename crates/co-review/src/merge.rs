@@ -1377,7 +1377,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             let states = github.merge_states(slice::from_ref(pr))?.whole()?;
             several = states.get(pr).map(|merge| merge.methods);
         }
-        let (method, _) = self.method_asked(&pr.repo, several, &joins)?;
+        let (method, _) = self.method_asked(&pr.repo, several, joins)?;
         Ok(MergeWay {
             method,
             joint: several.is_some() || joins()?,
