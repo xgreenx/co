@@ -1,6 +1,7 @@
 //! A run that goes to another machine at its turn.
 
 use std::{
+    cell::RefCell,
     io::Write,
     path::Path,
     sync::Arc,
@@ -150,6 +151,8 @@ impl Sends<'_> {
             runner,
         };
         let objects = Objects::of(&git)?;
+        // The commit, or the tree of its merge, whose files went over.
+        let ran = RefCell::new(job.commit.clone());
         // Its difference where one from the commit that the machine has may go, else all files.
         let files = |held: Option<&Sha>| {
             if let Some((held, main)) = held.zip(job.shown.as_ref())
@@ -157,9 +160,11 @@ impl Sends<'_> {
             {
                 let (goes, joins) = objects.joined(held, &job.commit)?;
                 if let Some(difference) = objects.difference(held, &goes)? {
+                    ran.replace(goes);
                     return Ok(Parcel::Difference(difference, joins));
                 }
             }
+            ran.replace(job.commit.clone());
             objects.archive(&job.commit).map(Parcel::Tar)
         };
         thread::scope(|both| {
@@ -168,11 +173,12 @@ impl Sends<'_> {
             let left_out =
                 both.spawn(|| job.left_out(&what.command, &what.clone, runner));
             let mut offers = Offers::of(what);
-            let code = machine.run(&job, files, waits, (&mut offers, log))?;
+            let code = machine.run(&job, &files, waits, (&mut offers, log))?;
             let patch = match code {
                 0 => None,
-                _ => offers
-                    .patch(&git, &job.commit, what)
+                _ => objects
+                    .differs(&job.commit, &ran.borrow())
+                    .and_then(|differs| offers.patch(&git, (&job.commit, &differs), what))
                     .unwrap_or_else(|why| {
                         tracing::warn!(%why, "co run: what the compiler offers to rewrite is lost");
                         None

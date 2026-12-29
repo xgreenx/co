@@ -553,6 +553,18 @@ impl<'a> Objects<'a> {
         if laid.is_empty() {
             return Ok(true);
         }
+        Ok(!self.differs(commit, merged)?.iter().any(|file| {
+            laid.lines()
+                .any(|line| line.ends_with(&format!(" b/{file}")))
+        }))
+    }
+
+    /// The files that `commit` holds otherwise than the tree `ran`, by their paths.
+    pub(crate) fn differs(
+        &self,
+        commit: &Sha,
+        ran: &Sha,
+    ) -> Result<BTreeSet<String>, Stays> {
         let differs = self.written(&[
             "diff",
             "--name-only",
@@ -560,13 +572,10 @@ impl<'a> Objects<'a> {
             "-z",
             "--end-of-options",
             commit.as_str(),
-            merged.as_str(),
+            ran.as_str(),
         ])?;
         let differs = String::from_utf8_lossy(&differs);
-        Ok(!differs.split_terminator('\0').any(|file| {
-            laid.lines()
-                .any(|line| line.ends_with(&format!(" b/{file}")))
-        }))
+        Ok(differs.split_terminator('\0').map(str::to_owned).collect())
     }
 
     /// What `commit` changes in the files of `base`, byte for byte, as `git apply` takes it; none where it holds a file's

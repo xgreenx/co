@@ -812,6 +812,41 @@ fn what_clippy_calls_safe_goes_into_the_files_as_they_stand() -> Outcome {
     Ok(())
 }
 
+/// The compiler reads the merge, and its places are those of that text. Break: offer its rewrites for a file that the
+/// commit holds otherwise.
+#[test]
+fn a_file_that_main_changed_too_gets_no_rewrite() -> Outcome {
+    let (queue, bench) = (Queue::new(), Bench::open()?);
+    let (own, beside) = ("src/lib.rs", "src/other.rs");
+    bench.commit(&[("Cargo.toml", ""), (own, TOOL), (beside, TOOL)])?;
+    let base = bench.head()?.to_string();
+    let of_main = format!("// A tool.\n{TOOL}");
+    let main = bench.commit(&[(own, &of_main)])?.to_string();
+    bench.push("trunk")?;
+    bench.git(&["reset", "-q", "--hard", &base])?;
+    bench.commit(&[(own, &format!("{TOOL}\npub fn later() {{}}\n"))])?;
+    bench.push("one")?;
+    let printed = bench.folder().join("printed");
+    fs::write(&printed, CLIPPY.to_owned() + &CLIPPY.replace(own, beside))?;
+    let call = format!(
+        "{}\n{STARTED}\ncat '{}'\n{}",
+        bench.hears(&main),
+        printed.display(),
+        ends(101)
+    );
+    let what = bench.run(&["cargo", "clippy", "--workspace"])?;
+    let id = queue.sent_by(&bench, what, &call)?;
+    assert_eq!(queue.ended(id), State::Ended(End::Failed(Some(101))));
+    let log = queue.output(id);
+    assert!(
+        log.contains(&format!(", merged with main at {main}")),
+        "{log}"
+    );
+    let offer = queue.runs.mends(id)?.ok_or("a patch")?.offer(id);
+    assert!(offer.contains(&format!("in {beside};")), "{offer}");
+    Ok(())
+}
+
 /// Breaks: look for the file from the clone's top, or from the run's own folder up, though the compiler names it from its
 /// workspace's top; pass over the package that the command names; or take a package that the workspace excludes for one of
 /// its own.
