@@ -64,7 +64,7 @@ impl Command for SummaryArgs {
         let mut co = place.acting(place.store(&checked)?)?;
         let row = co.sum_up(&id, &row, &text)?;
         ctx.out
-            .print(format_args!("{id}/{row}: its summary stands.\n"))?;
+            .print(format_args!("{row}: its summary stands.\n"))?;
         Ok(ExitCode::SUCCESS)
     }
 }
