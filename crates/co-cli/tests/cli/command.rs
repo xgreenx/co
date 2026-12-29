@@ -1211,6 +1211,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "msg taken M-0001",
                 "msg move M-0001",
                 "slack say S-0007 --body-file -",
+                "slack done S-0007",
                 "slack drop S-0007",
                 "slack forget https://acme.slack.com/archives/C0TEAM/p1766000001000100",
                 "resolve T-0001 B-1 done",

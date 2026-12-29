@@ -8,6 +8,7 @@ use std::{
     io::Write as _,
     num::NonZeroUsize,
     os::unix::fs::PermissionsExt as _,
+    path::PathBuf,
 };
 
 use co_core::{
@@ -26,6 +27,7 @@ use co_run::{
     Lane,
     Lanes,
     Places,
+    RunsError,
     State,
     What,
 };
@@ -154,6 +156,56 @@ fn a_run_of_a_commit_builds_for_the_macos_that_its_rustc_names() -> Outcome {
         queue.passes(what, copies)?;
         assert_eq!(fs::read_to_string(&said)?, says);
     }
+    Ok(())
+}
+
+/// Breaks: leave the copy of a commit's run that was cut off; take one from a run that goes on, or from the lane's other
+/// runs; leave what a removal that was cut off had renamed; or leave others for one that does not go, or one for a folder that
+/// a test closed in it.
+#[test]
+fn the_copy_of_a_commit_s_run_goes_once_its_run_is_gone() -> Outcome {
+    let queue = Machine::new();
+    let what = What {
+        of_commit: true,
+        lane: Lane::Main,
+        ..queue.what(&["true"])
+    };
+    let laid = |name: &str| -> Outcome<PathBuf> {
+        let output = queue.path("copies").join(name).join("target");
+        fs::create_dir_all(&output)?;
+        fs::write(output.join("built"), "")?;
+        Ok(output)
+    };
+    let place = queue.runs.add(what, SystemClock.now().into())?;
+    let (mut turn, _log) = place.taken(&queue.runs)?;
+    let stop = FileStop(queue.folder.path().into());
+    let news = Told(queue.folder.path().into());
+    let places = Places {
+        main: NonZeroUsize::MIN,
+        away: NonZeroUsize::MIN,
+    };
+    assert!(turn.wait(places, &stop, &news, &SystemClock)?);
+    let (used, others) = (laid("main-commit")?, laid("main")?);
+    let (left, renamed) = (laid("short-commit")?, laid("left-1-short-commit")?);
+    fs::set_permissions(&renamed, Permissions::from_mode(0o000))?;
+    let folder = |output: &PathBuf| output.parent().map(PathBuf::from);
+    assert_eq!(
+        queue.runs.clear_left_copies()?,
+        Vec::from_iter(folder(&left))
+    );
+    assert!(used.exists() && others.exists());
+    assert!(!left.exists() && !renamed.exists());
+    // Its process dies: nobody writes an end.
+    drop(turn);
+    let stays = queue.path("copies").join("left-1-away-commit");
+    fs::write(&stays, "no folder")?;
+    let refused = queue.runs.clear_left_copies();
+    assert!(matches!(refused, Err(RunsError::Io { path, .. }) if path == stays));
+    assert!(!used.exists() && others.exists());
+    fs::remove_file(&stays)?;
+    let names = fs::read_dir(queue.path("copies"))?.count();
+    assert_eq!(names, 1, "only the lane's own copy stays");
+    assert!(queue.runs.clear_left_copies()?.is_empty());
     Ok(())
 }
 
