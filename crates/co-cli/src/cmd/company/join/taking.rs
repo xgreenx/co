@@ -32,7 +32,7 @@ pub(crate) struct Taking<'a, 'e> {
 
 impl Taking<'_, '_> {
     /// `env` for the push of a join into the request of `joins`.
-    pub(super) fn tells(env: &Env, joins: &JoinedInto) -> Result<Env, Refusal> {
+    pub(crate) fn tells(env: &Env, joins: &JoinedInto) -> Result<Env, Refusal> {
         let told = serde_json::to_string(joins).map_err(Refusal::of)?;
         let mut env = env.clone();
         env.0.insert(JOINS.into(), told.into());
@@ -49,7 +49,7 @@ impl Taking<'_, '_> {
 
     /// Why a join waits for its merge, which comes within minutes. It saves time alone: where the daemon does not tell, the
     /// join goes on.
-    pub(super) fn merges_soon(&self) -> Option<String> {
+    pub(crate) fn merges_soon(&self) -> Option<String> {
         let url = self.request;
         let told = self
             .company
