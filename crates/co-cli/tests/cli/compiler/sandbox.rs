@@ -8,7 +8,6 @@ use std::{
 use co_callers::{
     Compiler,
     LeftIn,
-    USUAL,
 };
 use co_cli::cmd::toolchain::OwnToolchains;
 use co_core::company::Settings;
