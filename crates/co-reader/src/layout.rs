@@ -115,40 +115,46 @@ impl From<&str> for Layout {
 impl fmt::Display for Layout {
     /// Its words, each point of a list on a line of its own.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let write = |f: &mut fmt::Formatter<'_>, runs: &[Run]| {
-            runs.iter().try_for_each(|run| f.write_str(&run.text))
-        };
         for (at, piece) in self.pieces.iter().enumerate() {
-            if at > 0 {
-                f.write_str("\n")?;
+            f.write_str(match piece {
+                _ if at == 0 => "",
+                Piece::Paragraph(_) => "\n\n",
+                Piece::List { .. } => "\n",
+            })?;
+            write!(f, "{piece}")?;
+        }
+        Ok(())
+    }
+}
+
+impl fmt::Display for Run {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.text)
+    }
+}
+
+impl fmt::Display for Piece {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (first, depth, points) = match self {
+            Piece::Paragraph(runs) => {
+                return runs.iter().try_for_each(|run| write!(f, "{run}"));
             }
-            match piece {
-                Piece::Paragraph(runs) => {
-                    if at > 0 {
-                        f.write_str("\n")?;
-                    }
-                    write(f, runs)?;
-                }
-                Piece::List {
-                    first,
-                    depth,
-                    points,
-                } => {
-                    let mut number = *first;
-                    for (at, point) in points.iter().enumerate() {
-                        if at > 0 {
-                            f.write_str("\n")?;
-                        }
-                        f.write_str(&"  ".repeat(*depth))?;
-                        match number {
-                            Some(count) => write!(f, "{count}. ")?,
-                            None => f.write_str("- ")?,
-                        }
-                        number = number.map(|count| count.saturating_add(1));
-                        write(f, point)?;
-                    }
-                }
+            Piece::List {
+                first,
+                depth,
+                points,
+            } => (first, depth, points),
+        };
+        let mut number = *first;
+        for (at, point) in points.iter().enumerate() {
+            let line = if at == 0 { "" } else { "\n" };
+            write!(f, "{line}{}", "  ".repeat(*depth))?;
+            match number {
+                Some(count) => write!(f, "{count}. ")?,
+                None => f.write_str("- ")?,
             }
+            number = number.map(|count| count.saturating_add(1));
+            point.iter().try_for_each(|run| write!(f, "{run}"))?;
         }
         Ok(())
     }
