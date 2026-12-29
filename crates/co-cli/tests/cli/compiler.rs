@@ -60,6 +60,7 @@ use co_core::{
     Home,
     Replace as _,
     Sha,
+    company,
 };
 use co_fixtures::github::Repo as _;
 use co_github::Hooks;
@@ -521,7 +522,7 @@ fn a_repository_that_a_task_alone_names_is_read_as_other_people_s() -> Outcome {
     fs::write(&projects, "station = [\"nobody/station\"]\n")?;
     assert_eq!(says(&compiler, "nobody/station", Place::Main)?, "");
     fs::remove_file(&projects)?;
-    compiler.here.places.push(co_core::company::Place {
+    compiler.here.places.push(company::Place {
         repo: "nobody/station".parse()?,
         checkout: "station".to_owned(),
         main: "main".to_owned(),
