@@ -3124,6 +3124,31 @@ start = ["just"]
     Ok(())
 }
 
+/// Breaks: pass over a guard whose name no started program goes by; or refuse one that a row's name, a word that starts it or
+/// a shipped row meets.
+#[test]
+fn a_guard_that_no_started_program_meets_is_told() -> Outcome {
+    let checkout = Checkout::open()?;
+    let root = checkout.0.path();
+    let (home, env) = (Home::at(checkout.1.path()), Env::current());
+    let lanes = root.join("build/lanes.toml");
+    let text = fs::read_to_string(&lanes)?;
+    let guards = ["just", "make", "env", "forge", "Just", "mkae"];
+    let guards = guards.map(|name| format!("[guard.{name}]\nowners = [\"publish\"]\n"));
+    let rows = "[start.just]\nstart = [\"env\", \"/opt/Make\"]\n";
+    fs::write(&lanes, format!("{text}\n{rows}{}", guards.concat()))?;
+    let found = Found::at(root, &home, &env, &StaffRoll::Unread)?;
+    let named = |name| {
+        format!(
+            "build/lanes.toml: `[guard.{name}]` guards nothing: no program that co starts has this file name in small letters"
+        )
+    };
+    let wrong = found.wrong().iter();
+    let idle: Vec<&String> = wrong.filter(|line| line.contains("[guard.")).collect();
+    assert_eq!(idle, [&named("Just"), &named("mkae")]);
+    Ok(())
+}
+
 /// Breaks: take any role or any repository, so one spelled wrong guards nothing and nobody hears of it; or refuse one that
 /// is spelled right.
 #[test]
