@@ -113,6 +113,9 @@ trait Reaches {
 
     /// The news that it is to be forgotten.
     fn forgotten(&self) -> News;
+
+    /// The news of what became of it at the team.
+    fn became(&self, kind: QuestionNewsKind) -> News;
 }
 
 impl Reaches for Heard {
@@ -131,6 +134,23 @@ impl Reaches for Heard {
             what: NewsKind::Forget {
                 message: self.message(),
             },
+        }
+    }
+
+    fn became(&self, kind: QuestionNewsKind) -> News {
+        News {
+            id: NewsId(7),
+            what: NewsKind::Question(QuestionNews {
+                question: self.message(),
+                thread: ChatMessage::Slack {
+                    conversation: self.conversation.clone(),
+                    time: self.thread,
+                },
+                from: ChatPerson::Slack {
+                    person: self.from.clone(),
+                },
+                kind,
+            }),
         }
     }
 }
@@ -510,24 +530,6 @@ impl Office {
     }
 }
 
-/// What became of `question`.
-fn news_of(question: &Heard, kind: QuestionNewsKind) -> News {
-    News {
-        id: NewsId(7),
-        what: NewsKind::Question(QuestionNews {
-            question: question.message(),
-            thread: ChatMessage::Slack {
-                conversation: question.conversation.clone(),
-                time: question.thread,
-            },
-            from: ChatPerson::Slack {
-                person: question.from.clone(),
-            },
-            kind,
-        }),
-    }
-}
-
 fn answered(words: &str) -> QuestionNewsKind {
     QuestionNewsKind::Answered {
         words: words.to_owned(),
@@ -619,7 +621,7 @@ fn the_team_s_answer_comes_once_and_goes_with_its_question() {
     let attendant = slack.attendant(&office);
     let question = heard("U0CAT", "When is it shut?", 0);
     attendant.settle_at(&question, 1).expect("settled");
-    let news = news_of(&question, answered("On Sundays at two."));
+    let news = question.became(answered("On Sundays at two."));
     attendant.tell(&news, at(2)).expect("told");
     attendant.tell(&news, at(3)).expect("told before");
     assert_eq!(slack.said(), [PASSED, "On Sundays at two."]);
@@ -640,7 +642,7 @@ fn a_forgotten_question_gets_no_answer_of_the_team() {
         .tell(&question.forgotten(), at(2))
         .expect("forgotten");
     slack.said();
-    let news = news_of(&question, answered("On Sundays at two."));
+    let news = question.became(answered("On Sundays at two."));
     attendant.tell(&news, at(3)).expect("passed over");
     assert_eq!(slack.said(), [""; 0]);
 }
@@ -650,7 +652,7 @@ fn a_forgotten_question_gets_no_answer_of_the_team() {
 fn whoever_may_ask_no_more_gets_no_answer_of_the_team() {
     let (slack, office) = (slack(&[]), Office::that_does_not_know());
     let question = heard("U0GUS", "When is it shut?", 0);
-    let news = news_of(&question, answered("On Sundays at two."));
+    let news = question.became(answered("On Sundays at two."));
     slack
         .attendant(&office)
         .tell(&news, at(3))
@@ -668,7 +670,7 @@ fn an_answer_that_may_not_leave_reads_as_one_the_team_does_not_have() {
         let question = heard("U0CAT", "When is it shut?", 0);
         slack
             .attendant(&office)
-            .tell(&news_of(&question, kind), at(3))
+            .tell(&question.became(kind), at(3))
             .expect("told");
         assert_eq!(slack.said(), ["The team can't answer that."]);
     }
@@ -877,7 +879,7 @@ fn what_passes_the_door_reads_as_it_was_written() -> serde_json::Result<()> {
         );
     }
     for kind in [answered("At six."), QuestionNewsKind::Declined] {
-        let news = news_of(&heard("U0ADA", "", 1), kind);
+        let news = heard("U0ADA", "", 1).became(kind);
         assert_eq!(
             serde_json::from_str::<News>(&serde_json::to_string(&news)?)?,
             news

@@ -164,12 +164,12 @@ pub struct SlackLimits {
     pub tasks_a_day: NonZeroU32,
     /// The most characters of a task.
     pub task_characters: NonZeroUsize,
-    /// The most questions in an hour that go on to the team.
+    /// The most questions in an hour that go on to the team; none with zero.
     #[serde(default = "SlackLimits::team_an_hour")]
-    pub team_an_hour: NonZeroU32,
+    pub team_an_hour: u32,
     /// The most of them from one person.
     #[serde(default = "SlackLimits::team_person_an_hour")]
-    pub team_person_an_hour: NonZeroU32,
+    pub team_person_an_hour: u32,
     /// How many of them only those who give tasks may ask.
     #[serde(default = "SlackLimits::team_kept_for_writers")]
     pub team_kept_for_writers: u32,
@@ -184,12 +184,12 @@ pub struct SlackLimits {
 
 /// The bounds of what goes on to the team, where the file names none.
 impl SlackLimits {
-    fn team_an_hour() -> NonZeroU32 {
-        NonZeroU32::new(10).expect("ten is not zero")
+    fn team_an_hour() -> u32 {
+        10
     }
 
-    fn team_person_an_hour() -> NonZeroU32 {
-        NonZeroU32::new(3).expect("three is not zero")
+    fn team_person_an_hour() -> u32 {
+        3
     }
 
     fn team_kept_for_writers() -> u32 {
@@ -363,7 +363,7 @@ impl TryFrom<SlackFile> for SlackSettings {
         if limits.kept_for_writers > limits.day.get() {
             return Err(Unusable::Kept);
         }
-        if limits.team_kept_for_writers > limits.team_an_hour.get() {
+        if limits.team_kept_for_writers > limits.team_an_hour {
             return Err(Unusable::KeptForTeam);
         }
         if !(limits.dollars_an_answer.is_finite() && limits.dollars_an_answer > 0.0) {

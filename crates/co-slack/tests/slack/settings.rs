@@ -241,8 +241,8 @@ fn a_person_goes_by_the_name_the_settings_give_them() {
 fn a_file_without_the_team_s_bounds_reads_with_the_usual_ones() {
     let limits = with("").limits;
     let team = (
-        limits.team_an_hour.get(),
-        limits.team_person_an_hour.get(),
+        limits.team_an_hour,
+        limits.team_person_an_hour,
         limits.team_kept_for_writers,
     );
     assert_eq!(team, (10, 3, 3));

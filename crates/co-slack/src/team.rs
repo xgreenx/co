@@ -40,13 +40,18 @@ pub struct ChatAsker {
 }
 
 impl ChatAsker {
+    /// What they may do where they wrote; none where they may not ask there.
+    pub fn grant(&self, settings: &SlackSettings) -> Option<SlackGrant> {
+        let ChatPerson::Slack { person } = &self.person;
+        match settings.grant(person, self.standing, &self.place) {
+            SlackRight::May(grant) => Some(grant),
+            SlackRight::Nothing | SlackRight::InChannel => None,
+        }
+    }
+
     /// Whether they may give tasks where they wrote.
     pub fn gives_tasks(&self, settings: &SlackSettings) -> bool {
-        let ChatPerson::Slack { person } = &self.person;
-        matches!(
-            settings.grant(person, self.standing, &self.place),
-            SlackRight::May(SlackGrant { tasks: true, .. })
-        )
+        self.grant(settings).is_some_and(|grant| grant.tasks)
     }
 }
 

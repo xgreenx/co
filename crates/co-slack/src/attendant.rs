@@ -173,6 +173,17 @@ enum Read {
     Ready(Utterance),
 }
 
+/// What the sources gave a question.
+enum Answered {
+    /// What to say.
+    Here(Utterance),
+    /// No sure answer.
+    Nowhere {
+        /// What was said before it in its thread.
+        before: Vec<Remark>,
+    },
+}
+
 /// The program's own line.
 fn line(text: &'static str) -> Utterance {
     Utterance::Line(Leaving::from(text))
@@ -457,9 +468,10 @@ impl<T: Team, M: Mind> Attendant<T, M> {
             Ask::Task => Ok(Some(line(NO_TASKS))),
             Ask::Cancel => self.cancel(heard, &room).map(Some),
             Ask::Question | Ask::Unclear if age > HOUR => Ok(Some(line(AWAY))),
-            Ask::Question | Ask::Unclear => {
-                self.reply(heard, &room, grant, &settings, now)
-            }
+            Ask::Question | Ask::Unclear => match self.reply(heard, grant, &settings)? {
+                Answered::Here(utterance) => Ok(Some(utterance)),
+                Answered::Nowhere { before } => self.pass(heard, &room, before, now),
+            },
         }
     }
 
@@ -585,16 +597,13 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         }))
     }
 
-    /// The answer to the question `heard`, which goes on to the team where no source gives one; none where the question
-    /// was forgotten.
+    /// The answer to the question `heard`, where a source gives one.
     fn reply(
         &self,
         heard: &Heard,
-        room: &Room,
         grant: SlackGrant,
         settings: &SlackSettings,
-        now: At,
-    ) -> Result<Option<Utterance>, Unsettled> {
+    ) -> Result<Answered, Unsettled> {
         let before = self.slack.before(heard, &self.own)?;
         let thread: Vec<Earlier> = before
             .iter()
@@ -618,15 +627,15 @@ impl<T: Team, M: Mind> Attendant<T, M> {
             rules: &rules,
             settings,
         });
-        match replied.map(|replied| replied.reply) {
-            Ok(Reply::Told(leaving)) => Ok(Some(Utterance::Answer(leaving))),
-            Ok(Reply::Unknown) => self.pass(heard, room, before, now),
-            Ok(Reply::Security) => Ok(Some(line(SECURITY))),
+        Ok(match replied.map(|replied| replied.reply) {
+            Ok(Reply::Told(leaving)) => Answered::Here(Utterance::Answer(leaving)),
+            Ok(Reply::Security) => Answered::Here(line(SECURITY)),
+            Ok(Reply::Unknown) => Answered::Nowhere { before },
             Err(error) => {
                 tracing::warn!(%error, "slack: a question has no answer");
-                self.pass(heard, room, before, now)
+                Answered::Nowhere { before }
             }
-        }
+        })
     }
 
     /// Asks the team what `heard` asks, and says what became of that; none where the question was forgotten. Of what was
