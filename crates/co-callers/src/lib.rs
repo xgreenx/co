@@ -90,6 +90,7 @@ pub use lints::{
     NOT_KNOWN,
     SHOWN,
     STORED,
+    UNPROVABLE,
 };
 pub use making::{
     MakeError,

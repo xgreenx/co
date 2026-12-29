@@ -39,6 +39,7 @@ use co_callers::{
     NoIndex,
     SHOWN,
     Shelf,
+    UNPROVABLE,
     Why,
 };
 use co_core::{
@@ -919,6 +920,28 @@ fn a_change_of_stored_data_that_a_test_shows_is_looked_at_by_hand() {
     fs::write(build.join("lints.toml"), mode).expect("the settings");
     off.build = Build::at(build);
     assert_eq!(case.said_by(&off, &head).by_hand(), None);
+}
+
+/// Breaks: say nothing of it; or refuse it with what a test ends, so that no author gets it out of a draft.
+#[test]
+fn a_change_of_stored_data_that_no_test_can_show_is_asked_about_and_not_refused() {
+    let mut case = Case::new();
+    let head = case.push(NEXT.file, "pub fn next(row: &Row) {}\n");
+    let unprovable = Found {
+        lint: UNPROVABLE,
+        says: "`Row` needs `n`",
+        ..NEXT
+    };
+    case.built(&head, &[unprovable]);
+    let build = case.root().join("stored");
+    fs::create_dir_all(&build).expect("a folder");
+    let modes = "[lint.stored-form]\nmode = \"refuse\"\n\n[lint.stored-unprovable]\nmode = \"ask\"\n";
+    fs::write(build.join("lints.toml"), modes).expect("the settings");
+    case.build = Build::at(build);
+    let linted = case.says(&head);
+    let rules = LintRules::of(&case.build).expect("the settings");
+    assert!(linted.asks(&rules), "{linted:?}");
+    assert_eq!(case.stops(&linted), None);
 }
 
 /// Breaks: let a request wait for a build that no pass makes, as one that no task links; or end the wait of a stranger's, or
