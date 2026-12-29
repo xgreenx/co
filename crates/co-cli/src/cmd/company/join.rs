@@ -82,8 +82,9 @@ const CHECKED: Duration = Duration::from_secs(24 * 60 * 60);
 /// set of checks, one set of reviews and one merge. The PR's text names what was joined, its author is told, and a PR of
 /// this branch is closed with a link and its rows go along. A branch without a PR is for your open row there, or for
 /// those `--row` names. Where both change the same lines, nothing is pushed and the files are named. A draft takes in a
-/// change of any feature and size. They are checked before they go there, as at each push: once a message says that
-/// they are pushed, the call that this prints writes the text and the notice and records the rows. While another push to
+/// change of any feature and size. They are checked before they go there, as at each push, and this waits for it.
+/// Where the wait is cut off, a message says that they are pushed, and the call that this prints then writes the text and the
+/// notice and records the rows. While another push to
 /// that branch is still being checked, nothing is joined. Nothing is pushed to a ready PR that would hold too much with
 /// yours, by what the line for a place puts together. With `--row` and a PR that merged with your work in it, the PR is
 /// recorded for those rows of yours, and nothing else is written.
@@ -321,7 +322,8 @@ impl Command for JoinArgs {
         }
         if again.is_some() {
             // Its author may have written in the text during the checks.
-            let open = github.open_pulls(&url.repo)?;
+            let open = github.open_pulls(&url.repo);
+            let open = open.map_err(|why| piece.unread(&url, &why))?;
             into = open.into_iter().find(|one| one.pr == url).unwrap_or(into);
         }
         // The commits stand there now: what fails from here on is said, and the rest still runs.
