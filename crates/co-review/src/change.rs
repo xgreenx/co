@@ -63,7 +63,7 @@ const DIFF: [&str; 9] = [
 /// file has a line at a time in place of functions.
 const LANGUAGES: &str = "\
 * diff=line
-*.rs diff=rust
+*.rs diff=crate
 *.go diff=golang
 *.py diff=python
 *.sh diff=bash
@@ -73,17 +73,21 @@ const LANGUAGES: &str = "\
 *.mjs diff=script
 *.sol diff=contract
 ";
-/// The first lines of the languages that git does not know.
-const FIRST_LINES: [&str; 6] = [
+/// The first lines of the languages that git does not know, or by which it shows all that stands before a file's first
+/// function where one import changed.
+const FIRST_LINES: [&str; 8] = [
     "-c",
     "diff.line.xfuncname=^.",
     "-c",
+    "diff.crate.xfuncname=^((pub(\\([^)]*\\))?[ \t]+)?(use|mod|const|static|type|extern)[ \t].*)$\n\
+     ^[ \t]*((pub(\\([^)]*\\))?[ \t]+)?((async|const|unsafe|extern([ \t]+\"[^\"]+\")?)[ \t]+)*(fn|struct|enum|union|mod|trait|impl|macro_rules!)[< \t].*)$",
+    "-c",
     "diff.script.xfuncname=!^[ \t]*(if|for|while|switch|catch|return|else|await)[^A-Za-z]\n\
-     ^[ \t]*((export|default|async|function|class|interface|enum|namespace)[ \t].*)$\n\
+     ^[ \t]*((import|export|default|async|function|class|interface|enum|namespace)[ \t].*)$\n\
      ^[ \t]*((export[ \t]+)?const[ \t].*(=>|function).*)$\n\
      ^[ \t]+((static|async|get|set|private|public|protected|readonly|override)[ \t]+)*([A-Za-z_$#][A-Za-z0-9_$]*[ \t]*\\(.*\\{)$",
     "-c",
-    "diff.contract.xfuncname=^[ \t]*((function|modifier|constructor|fallback|receive|contract|library|interface|struct|enum|event|error)[ \t(].*)$",
+    "diff.contract.xfuncname=^[ \t]*((import|function|modifier|constructor|fallback|receive|contract|library|interface|struct|enum|event|error)[ \t(].*)$",
 ];
 
 /// Whether git knows where a function of the file at `path` begins.

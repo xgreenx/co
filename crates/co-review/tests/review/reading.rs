@@ -112,6 +112,41 @@ fn a_changed_function_is_shown_whole_and_alone() -> Outcome {
     Ok(())
 }
 
+/// Breaks: show all that stands before the first function where one import changes, or end a function at a constant inside it.
+#[test]
+fn an_import_that_changes_is_shown_without_the_others() -> Outcome {
+    let suite = Suite::open()?;
+    let path = suite.root().join("clone");
+    fs::create_dir(&path)?;
+    path.run(&["init", "-q", "-b", "main"]);
+    let uses: String = (0..40)
+        .map(|one| format!("pub use one{one}::{{\n    A,\n}};\n"))
+        .collect();
+    let run = format!(
+        "\nfn run() {{\n{}    const LONG: u8 = 1;\n{}}}\n",
+        lines(20),
+        lines(20)
+    );
+    let text = uses + &run;
+    let write = |text: &str| -> Outcome<String> {
+        path.put("lib.rs", text)?;
+        Ok(path.commit_all("a commit"))
+    };
+    let base = write(&text)?;
+    let head = write(&text.replacen("one20::{\n    A,", "one20::{\n    B,", 1))?;
+    let clone = Checkout::at(&*path).by_function();
+    let diff = String::from_utf8(clone.tree_diff(&base, &head)?)?;
+    assert!(diff.contains("one20") && !diff.contains("one10"), "{diff}");
+    let after = write(&text.replace("LONG: u8 = 1", "LONG: u8 = 2"))?;
+    let diff = String::from_utf8(clone.tree_diff(&base, &after)?)?;
+    assert!(
+        diff.contains("fn run()") && diff.contains("step(0)"),
+        "{diff}"
+    );
+    assert_eq!(diff.matches("step(19)").count(), 2, "{diff}");
+    Ok(())
+}
+
 /// Breaks: leave out the rest of a small code file that the change touches; or give a small test, a text, a large file, or one
 /// that the patch shows whole.
 #[test]
