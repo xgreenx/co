@@ -1113,6 +1113,39 @@ fn runs_that_go_together_wait_together_for_a_closed_machine() -> Outcome {
     Ok(())
 }
 
+/// Break: run it on the files of another commit than its own.
+#[test]
+fn a_run_on_other_files_than_its_job_s_is_not_run() -> Outcome {
+    let (queue, bench) = (Queue::new(), Bench::open()?);
+    let (what, _) = carrying(&bench)?;
+    let commit = Some(bench.commit(&[("kept.txt", "another\n")])?);
+    let other = What {
+        commit,
+        ..what.carries[0].clone()
+    };
+    let what = What {
+        carries: vec![other],
+        ..what
+    };
+    let call = format!("{}\n{STARTED}\n{}", bench.hears("none"), ends(0));
+    let id = queue.sent_by(&bench, what, &call)?;
+    assert_eq!(
+        queue.ended(id),
+        State::Ended(End::Passed),
+        "{}",
+        queue.output(id)
+    );
+    let [other] = &queue.runs.carried(&queue.runs.one(id)?.entry)?[..] else {
+        return Err(queue.output(id).into());
+    };
+    let State::Ended(End::Unstarted(_)) = &other.state else {
+        return Err(format!("{:?}", other.state).into());
+    };
+    let said = queue.output(other.entry.id);
+    assert!(said.contains("its files are others"), "{said}");
+    Ok(())
+}
+
 /// Breaks: leave one of them in the queue once the job is out; or say of one that its process died.
 #[test]
 fn a_run_taken_out_takes_those_of_its_job_along() -> Outcome {

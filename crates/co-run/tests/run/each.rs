@@ -1,6 +1,12 @@
 //! The script by which another machine does several commands in one job.
 
-use std::process::Command;
+use std::{
+    io::Write as _,
+    process::{
+        Command,
+        Stdio,
+    },
+};
 
 use co_core::Sha;
 use co_run::{
@@ -13,15 +19,21 @@ fn each() -> Each {
     Each::of(&commit)
 }
 
-/// What the call for `commands`, each a line of a shell, prints, and whether it passed.
+/// What the call for `commands`, each a line of a shell, prints, and whether it passed. It gets a line as its input.
 fn ran(commands: &[&str]) -> (Vec<String>, bool) {
     let shell = |line: &&str| ["bash", "-c", line].map(str::to_owned);
     let commands: Vec<[String; 3]> = commands.iter().map(shell).collect();
     let words = each().command(commands.iter().map(<[String; 3]>::as_slice));
-    let done = Command::new(&words[0])
+    let mut call = Command::new(&words[0])
         .args(&words[1..])
-        .output()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
         .expect("bash runs");
+    let mut input = call.stdin.take().expect("an input");
+    input.write_all(b"of the call\n").expect("written");
+    drop(input);
+    let done = call.wait_with_output().expect("its end");
     let said = String::from_utf8(done.stdout).expect("text");
     (
         said.lines().map(str::to_owned).collect(),
@@ -72,10 +84,12 @@ fn a_last_line_without_an_end_hides_no_mark() {
     assert!(said.contains(&"open".to_owned()), "{said:?}");
 }
 
-/// Break: let a command take the next one's words, or wait for ever, by reading the input.
+/// Break: give a command the input of the call.
 #[test]
 fn a_command_that_reads_its_input_finds_it_empty() {
     let (said, passed) = ran(&["cat; echo read", "echo next"]);
     assert!(passed);
-    assert!(said.contains(&"next".to_owned()), "{said:?}");
+    for (word, is_said) in [("of the call", false), ("read", true), ("next", true)] {
+        assert_eq!(said.iter().any(|line| line == word), is_said, "{said:?}");
+    }
 }
