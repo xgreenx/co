@@ -116,6 +116,11 @@ impl GitHubAnswers<'_> {
                 include_str!("costs/graphql.json"),
             ),
             (
+                "text",
+                "'api repos/'*/issues/100",
+                r#"{"created_at":"2026-12-17T10:00:00Z","body":"Why it is."}"#,
+            ),
+            (
                 "repository",
                 "'api repos/'*",
                 r#"{"default_branch":"main"}"#,
