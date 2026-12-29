@@ -455,8 +455,9 @@ impl Lines {
         conversation: &Conversation,
         call: &ToolCall,
     ) -> BTreeSet<RunRef> {
-        // A call beside the one that started it does not take its mark.
-        if !call.names_workflow() {
+        let runs = call.runs();
+        // A call beside the one that started it, which names no workflow or prints no link, does not take its mark.
+        if runs.is_empty() || !call.names_workflow() {
             return BTreeSet::new();
         }
         let is_start = self.clear(conversation, STARTS).unwrap_or_else(|error| {
@@ -464,7 +465,7 @@ impl Lines {
             false
         });
         match is_start {
-            true => call.runs(),
+            true => runs,
             false => BTreeSet::new(),
         }
     }

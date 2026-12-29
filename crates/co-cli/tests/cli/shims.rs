@@ -883,8 +883,8 @@ fn gh_runs_with_the_user_s_own_home() -> Result<(), Box<dyn Error>> {
 }
 
 /// Our gh tells the hook of a call that it started a workflow, whatever line it was started by. Breaks: note another call of
-/// gh; tell a call twice; or let a call that names no workflow take what one beside it started. No App key stands here, so a
-/// start ends once it is noted, and each call is given the link that gh prints.
+/// gh; tell a call twice; or let a call that names no workflow, or that printed no link, take what one beside it started. No
+/// App key stands here, so a start ends once it is noted, and each call is given the link that gh prints.
 #[test]
 fn a_call_that_starts_a_workflow_names_its_run_by_the_link_it_printed()
 -> Result<(), Box<dyn Error>> {
@@ -932,6 +932,8 @@ fn a_call_that_starts_a_workflow_names_its_run_by_the_link_it_printed()
     let run = BTreeSet::from([link.parse()?]);
     let start = "gh workflow run deploy.yml -R acme/site -f stage=test";
     let beside = call("gh run list -R acme/site")?;
+    let mut linkless = call("gh workflow list -R acme/site")?;
+    linkless.tool_response = None;
     for line in [
         start.to_owned(),
         format!("url=\"$({start})\"; echo \"$url\""),
@@ -940,7 +942,9 @@ fn a_call_that_starts_a_workflow_names_its_run_by_the_link_it_printed()
         "gh workflow -R acme/site run deploy.yml".to_owned(),
     ] {
         let started = call(&line)?;
-        assert_eq!(lines.started(&conversation, &beside), BTreeSet::new());
+        for other in [&beside, &linkless] {
+            assert_eq!(lines.started(&conversation, other), BTreeSet::new());
+        }
         assert_eq!(lines.started(&conversation, &started), run, "{line}");
         let again = lines.started(&conversation, &started);
         assert_eq!(again, BTreeSet::new(), "told once: {line}");
