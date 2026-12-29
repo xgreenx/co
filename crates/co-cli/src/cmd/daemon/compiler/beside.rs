@@ -138,9 +138,9 @@ impl Beside {
     /// What came of the build of `asked`, which nobody takes a second time; none where another was built, or it did not
     /// end by itself.
     pub fn take(&self, asked: &Asked) -> Result<Option<Result<Index, Unmade>>, Refusal> {
-        if !self.asked().is_some_and(|begun| begun.gives(asked)) {
+        let Some(begun) = self.asked().filter(|begun| begun.gives(asked)) else {
             return Ok(None);
-        }
+        };
         let file = self.came();
         let Some(came) = fs::read(&file).if_there().map_err(file.refused())? else {
             return Ok(None);
@@ -161,7 +161,10 @@ impl Beside {
                 }
                 Came::Never(why) => Err(Unmade::ByCommit(why)),
                 Came::NotNow(why) => Err(Unmade::ForNow(why)),
-                Came::Failed(why) if asked.others => Err(Unmade::ByCommit(why)),
+                // The end of the daemon that began it may have been the cause.
+                Came::Failed(why) if asked.others && begun.daemon == asked.daemon => {
+                    Err(Unmade::ByCommit(why))
+                }
                 Came::Failed(why) => Err(Unmade::ForNow(why)),
             })
         });
