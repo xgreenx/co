@@ -16,6 +16,7 @@ DISK = "/dev/disk/by-id/virtio-order"
 PORT = "/dev/virtio-ports/build.out"
 CHECKOUT = Path("/home/dev/checkout")
 NEW = Path("/home/dev/new")
+PACK = Path("/home/dev/main.pack")
 DEV = pwd.getpwnam("dev")
 SUBMODULE = "160000"
 OWN = Path("/usr/local/lib/build-job.sh")
@@ -52,6 +53,17 @@ def unpack(disk: int, length: int):
             length -= len(piece)
     if tar.wait():
         raise RuntimeError("the files are no whole tar")
+
+
+def lay(disk: int, length: int):
+    """The pack of a new `main`, beside the checkout for next.sh."""
+    os.lseek(disk, PAGE, os.SEEK_SET)
+    with open(PACK, "wb") as pack:
+        while length:
+            piece = os.read(disk, min(length, 1 << 20))
+            pack.write(piece)
+            length -= len(piece)
+    os.chown(PACK, DEV.pw_uid, DEV.pw_gid)
 
 
 def bring_in():
@@ -144,7 +156,9 @@ def main():
     try:
         code = 0
         # A machine that only tries its image gets no files.
-        if order["files"]:
+        if order["files"] and order.get("kind") == "main":
+            lay(disk, order["files"])
+        elif order["files"]:
             if order.get("kind") == "diff":
                 apply(disk, order["files"])
             else:

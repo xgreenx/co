@@ -78,6 +78,7 @@ impl Programs {
             repo: "acme/tool".parse()?,
             commit: COMMIT.parse()?,
             shown: None,
+            private: None,
             hosted: None,
             runners: Runners::of(&Build::at(SAMPLE))?,
             command: command.iter().map(|word| (*word).to_owned()).collect(),

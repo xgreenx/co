@@ -644,14 +644,12 @@ impl<'c, 'e> Queue<'c, 'e> {
         {
             return Ok(false);
         }
-        match self.starts(what.repo.as_ref(), Lane::Away, lanes)? {
-            Starts::There(sends) => sends
-                .hosts(what)
-                .map_err(|why| Refusal::new(format!("not queued: {why}"))),
-            Starts::Folder | Starts::Copy(_) | Starts::Script(_) | Starts::Said(_) => {
-                Ok(false)
-            }
-        }
+        let Some(leaves) = lanes.leaving() else {
+            return Ok(false);
+        };
+        leaves
+            .hosts(what, &System::default())
+            .map_err(|why| Refusal::new(format!("not queued: {why}")))
     }
 
     /// The jobs of GitHub that may answer `what`; none where only a Mac answers it, or it goes alone: its result is then this
@@ -1285,7 +1283,6 @@ impl AddArgs {
                 queue.unnamed(&files, &self.command, self.commit.as_ref())?;
             }
         }
-        let sends = self.server.is_some() && self.push.is_none();
         let server = match queue.foreign(&files.clone)? {
             Some(why) if self.mac.is_some() => {
                 return Err(Refusal::new(format!("no `--mac` here: {why}")))
@@ -1364,7 +1361,7 @@ impl AddArgs {
             picked,
             push: self.push.map(|push| OfPush::Checks(push.run)),
             joins: None,
-            adder: Adder { role, sends },
+            adder: Adder { role },
         };
         // Its answer takes the longest, so all else goes on beside it. What fails here is told where the answer is read.
         if let Some((repo, _)) = Queue::answers(&what, lanes)
@@ -1382,6 +1379,14 @@ impl AddArgs {
         }
         if queue.hosted(&what, lanes)? {
             return Err(what.asked_for(Managers::Sandbox)?);
+        }
+        if let (Some(why), Some(repo)) = (&what.server, &what.repo)
+            && lanes.keeps_here(repo)
+        {
+            return Err(Refusal::new(format!(
+                "not queued: it runs on another machine alone ({why}), and `here` under `[leaves]` of `lanes.toml` keeps \
+                 {repo} on this one"
+            )));
         }
         if lanes.leaves(&what) {
             what.lane = Lane::Away;
@@ -1426,15 +1431,9 @@ impl AddArgs {
                               folder until it ends"
                 .to_owned(),
         };
-        let new = match (&what.repo, lanes.leaving()) {
-            (Some(repo), Some(leaves))
-                if lane == Lane::Away
-                    && leaves.changes_of(repo)
-                    && what.push.is_none() =>
-            {
-                what.new_files()?
-            }
-            _ => Vec::new(),
+        let new = match lane == Lane::Away && what.push.is_none() {
+            true => what.new_files()?,
+            false => Vec::new(),
         };
         let untold = match new.is_empty() {
             true => String::new(),

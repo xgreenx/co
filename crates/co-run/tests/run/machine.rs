@@ -46,6 +46,7 @@ impl Bench {
                 repo: "acme/tool".parse()?,
                 commit: COMMIT.parse()?,
                 shown: None,
+                private: None,
                 hosted: None,
                 runners: Runners::default(),
                 command: command.iter().map(|word| (*word).to_owned()).collect(),
@@ -315,7 +316,7 @@ fn the_job_and_its_files_go_and_nothing_of_the_session() -> Outcome {
     let (end, _) = bench.says(&[STARTED, PASSED, &ended(0)], 0)?;
     assert_eq!(end, Ok(0));
     let asked = format!(
-        r#"{{"repository":"acme/tool","commit":"{COMMIT}","command":["cargo","test"],"send":"tar"}}"#
+        r#"{{"repository":"acme/tool","commit":"{COMMIT}","command":["cargo","test"],"send":"tar","private":false}}"#
     );
     let sent = fs::read_to_string(bench.folder.path().join("sent"))?;
     assert_eq!(sent, format!("{asked}\nthe files"));
