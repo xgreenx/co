@@ -31,9 +31,11 @@ use std::collections::{
 /// The file at the top of a repository that tells which values no other version reads.
 pub(crate) const MARKS: &str = "stored.toml";
 /// Where a package's tests keep the texts that an older version wrote.
-const TEXTS: &str = "tests/stored/";
+pub(crate) const TEXTS: &str = "tests/stored/";
 /// The endings of such a text: of one value, and of one on each line.
 const ENDINGS: [&str; 2] = [".json", ".jsonl"];
+/// These texts of one commit have as many bytes at most: they are examples, and the daemon reads those of strangers too.
+pub(crate) const MOST_OLDER: u64 = 1 << 20;
 /// Between the names of a type's path in the name of its text.
 const DOT: &str = ".";
 
@@ -96,17 +98,35 @@ pub(crate) struct Kept {
     /// The constants that `marks` name.
     constants: BTreeMap<String, Mark>,
     /// The older texts, by the type's path.
-    texts: BTreeMap<String, Text>,
+    texts: BTreeMap<String, Vec<Text>>,
+}
+
+/// What the texts of a commit tell of one type as it stood before.
+pub(crate) struct Older<'k> {
+    /// Why no text can show what a change does to it.
+    beyond: Option<&'static str>,
+    /// Each text, with what its values say: those that say the same once.
+    texts: Vec<(&'k Text, BTreeSet<Told>)>,
 }
 
 /// Whether a text of an older version shows what a change does to it.
 pub(crate) enum Proof {
     /// This test reads one.
     By(String),
-    /// None does, though one could; with what is wrong with the one that is there.
-    Lacking(Option<String>),
+    /// None does, though one could: what is missing.
+    Lacking(Lack),
     /// No text can: this is why.
     Beyond(&'static str),
+}
+
+/// What is missing for a proof.
+pub(crate) enum Lack {
+    /// Any text of the type.
+    Text,
+    /// A value that meets the break in those that are there, in words.
+    Value(String),
+    /// A test that reads this file, which has one.
+    Test(String),
 }
 
 impl Marks {
@@ -217,33 +237,62 @@ impl Kept {
         reached
     }
 
-    /// Whether a test of this commit reads a value of the type `stood`, as the version before wrote it, that `broken` is
-    /// about.
-    pub(crate) fn shows(&self, stood: &Stored, broken: &Broken) -> Proof {
-        if stood.told_by.iter().any(|told| told == "untagged") {
-            return Proof::Beyond("its kinds are told apart without their names");
-        }
-        if stood.fields.iter().any(|field| field.flat.is_some()) {
-            return Proof::Beyond("the fields of another type stand among its own");
-        }
-        let Some(text) = self.texts.get(&stood.path) else {
-            return Proof::Lacking(None);
+    /// What the texts of this commit tell of the type `stood`, as the version before wrote it.
+    pub(crate) fn older(&self, stood: &Stored) -> Older<'_> {
+        let beyond = if stood.told_by.iter().any(|told| told == "untagged") {
+            Some("its kinds are told apart without their names")
+        } else if stood.fields.iter().any(|field| field.flat.is_some()) {
+            Some("the fields of another type stand among its own")
+        } else {
+            None
         };
-        let file = &text.file;
-        let values = text.values.iter();
-        let mut values =
-            values.filter_map(|value| stood.told(serde_json::from_str(value).ok()?));
-        if !values.any(|told| broken.is_met_by(&told)) {
-            let why = format!(
-                "`{file}` holds none of the version before {}",
-                broken.wants()
-            );
-            return Proof::Lacking(Some(why));
+        let texts = self.texts.get(&stood.path).filter(|_| beyond.is_none());
+        let told = |text: &Text| {
+            let values = text.values.iter();
+            values
+                .filter_map(|value| stood.told(serde_json::from_str(value).ok()?))
+                .collect()
+        };
+        let texts = texts.into_iter().flatten().map(|text| (text, told(text)));
+        Older {
+            beyond,
+            texts: texts.collect(),
         }
-        match &text.test {
-            Some(test) => Proof::By(test.clone()),
-            None => Proof::Lacking(Some(format!("no test that runs names `{file}`"))),
+    }
+}
+
+impl Older<'_> {
+    /// Whether a test reads a value that `broken` is about.
+    pub(crate) fn shows(&self, broken: &Broken) -> Proof {
+        if let Some(why) = self.beyond {
+            return Proof::Beyond(why);
         }
+        let meets =
+            |told: &BTreeSet<Told>| told.iter().any(|told| broken.is_met_by(told));
+        let met: Vec<&Text> = self
+            .texts
+            .iter()
+            .filter(|(_, told)| meets(told))
+            .map(|(text, _)| *text)
+            .collect();
+        if let Some(test) = met.iter().find_map(|text| text.test.as_ref()) {
+            return Proof::By(test.clone());
+        }
+        Proof::Lacking(match (met.first(), &self.texts[..]) {
+            (Some(text), _) => Lack::Test(text.file.clone()),
+            (None, []) => Lack::Text,
+            // A stranger may lay any number of them.
+            (None, [(first, _), more @ ..]) => {
+                let others = match more.len() {
+                    0 => " holds".to_owned(),
+                    more => format!(" and {more} more hold"),
+                };
+                let (file, wants) = (&first.file, broken.wants());
+                Lack::Value(format!(
+                    "`{file}`{others} none of the version before {wants}"
+                ))
+            }
+        })
     }
 }
 
@@ -288,7 +337,7 @@ impl Text {
     fn all(
         compiled: &Compiled,
         files: &Files<'_>,
-    ) -> Result<BTreeMap<String, Text>, BuildError> {
+    ) -> Result<BTreeMap<String, Vec<Text>>, BuildError> {
         let paths = files.paths()?;
         let named = paths.iter().filter_map(|path| {
             let (above, name) = path.rsplit_once(TEXTS)?;
@@ -300,28 +349,33 @@ impl Text {
         if named.is_empty() {
             return Ok(BTreeMap::new());
         }
-        let texts =
-            files.texts_within(named.iter().map(|(path, _)| path.as_str()), MOST_TEXT)?;
-        let mut texts = texts.ok_or(BuildError::TooMuch)?;
+        let texts = files
+            .texts_within(named.iter().map(|(path, _)| path.as_str()), MOST_OLDER)?;
+        let mut texts = texts.ok_or(BuildError::MuchOlder)?;
         let readers = compiled.facts.values().flatten();
         let readers: BTreeSet<&Reader> =
             readers.flat_map(|facts| &facts.readers).collect();
-        let all = named.into_iter().filter_map(|(path, of)| {
-            let text = texts.remove(path)?;
+        let mut first: BTreeMap<&str, &str> = BTreeMap::new();
+        for reader in readers {
+            if let Some((_, name)) = reader.names.rsplit_once(Reader::FOLDER) {
+                first.entry(name).or_insert(&reader.test);
+            }
+        }
+        let mut all: BTreeMap<String, Vec<Text>> = BTreeMap::new();
+        for (path, of) in named {
+            let Some(text) = texts.remove(path) else {
+                continue;
+            };
             let values = match path.ends_with(ENDINGS[0]) {
                 true => vec![text],
                 false => text.lines().map(str::to_owned).collect(),
             };
-            let name = path.rsplit('/').next()?;
-            let names = |reader: &&&Reader| {
-                let below = reader.names.rsplit_once(Reader::FOLDER);
-                below.is_some_and(|(_, named)| named == name)
-            };
-            let test = readers.iter().find(names).map(|reader| reader.test.clone());
+            let name = path.rsplit('/').next().unwrap_or(path);
+            let test = first.get(name).map(|test| (*test).to_owned());
             let file = path.clone();
-            Some((of, Text { file, values, test }))
-        });
-        Ok(all.collect())
+            all.entry(of).or_default().push(Text { file, values, test });
+        }
+        Ok(all)
     }
 }
 
@@ -336,6 +390,7 @@ enum Written {
 }
 
 /// What a value says of its type.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Told {
     /// Its kind, by the name as it is written; none of a type without kinds.
     pub(crate) kind: Option<String>,

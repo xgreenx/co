@@ -1,7 +1,8 @@
 - **A test ends what `stored-form` asks:** lay a value of the version before in
-  `tests/stored/<the type's path with dots>.json` of any package (`.jsonl` for several, one a line), and name that file in a
-  test which reads it by the program's own reader. `co` holds the text against the type as it was: it has to lack what the
-  change needs, or have what it takes away. `co pr link` then lists the change among what to look at by hand.
+  `tests/stored/<the type's path with dots>.json` of any package, or several in a `.jsonl` beside it, one a line, and name
+  that file in a test which reads it by the program's own reader. `co` holds each text against the type as it was: it has to
+  lack what the change needs, or have what it takes away. Those of a commit take 1 MB at most. `co pr link` then lists the
+  change among what to look at by hand.
 - **`stored-form` asks only about what a reader of older data does not survive.** What the version before cannot read of the
   newer one is no longer named.
 - **`stored.toml` at the top of a project tells what no other version reads:** a `[[socket]]` with the `trait` that names what

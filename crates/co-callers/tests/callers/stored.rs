@@ -17,6 +17,7 @@ use co_callers::{
     SHOWN,
     STORED,
 };
+use co_fixtures::github::Repo as _;
 use std::{
     collections::BTreeSet,
     sync::LazyLock,
@@ -335,6 +336,9 @@ const OLD: &str = "
 pub struct Take { pub dev: u8 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
+pub struct Both { pub dev: u8, pub disk: Option<u8> }
+
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Unread { pub dev: u8 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -384,6 +388,9 @@ const NEWER: &str = "
 pub struct Take { pub dev: u8, pub disk: u8 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
+pub struct Both { pub dev: u8, pub disk: u8 }
+
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Unread { pub dev: u8, pub disk: u8 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -430,7 +437,12 @@ pub struct Part { pub part: u8 }
 ";
 
 /// The texts of the version before, each by its type.
-const TEXTS: [(&str, &str); 13] = [
+const TEXTS: [(&str, &str); 15] = [
+    ("tests/stored/shop.Both.json", "{\"dev\": 1}\n"),
+    (
+        "tests/stored/shop.Both.jsonl",
+        "{\"dev\": 1, \"disk\": 2}\n",
+    ),
     ("tests/stored/shop.Take.json", "{\"dev\": 1}\n"),
     ("tests/stored/shop.Unread.json", "{\"dev\": 1}\n"),
     ("tests/stored/shop.Ignored.json", "{\"dev\": 1}\n"),
@@ -466,6 +478,8 @@ const READS: &str = "
 fn an_older_one_reads() {
     let texts = [
         include_str!(\"stored/shop.Take.json\"),
+        include_str!(\"stored/shop.Both.json\"),
+        include_str!(\"stored/shop.Both.jsonl\"),
         include_str!(\"stored/shop.Newer.json\"),
         include_str!(\"stored/shop.Emptied.json\"),
         include_str!(\"stored/shop.Strange.json\"),
@@ -477,7 +491,7 @@ fn an_older_one_reads() {
         include_str!(\"stored/shop.Loose.json\"),
         include_str!(\"stored/shop.Flat.json\"),
     ];
-    assert_eq!(texts.len(), 11);
+    assert_eq!(texts.len(), 13);
 }
 
 #[test]
@@ -523,14 +537,20 @@ fn a_change_that_a_test_shows_is_told_and_not_asked_about() {
     assert_eq!(told("Take"), [vec![], vec![shown]]);
 }
 
+/// Break: keep one text of a type alone, and what a later one lays beside it takes the place of the first.
+#[test]
+fn each_text_of_a_type_counts() {
+    let shown = "`Both` needs `disk`, which a stored one may lack: shown by `old::an_older_one_reads`";
+    assert_eq!(told("Both"), [vec![], vec![shown]]);
+}
+
 /// Breaks: take a text that no test names, or that an ignored one names, for a proof.
 #[test]
 fn a_text_that_no_running_test_names_shows_nothing() {
     for of in ["Unread", "Ignored"] {
         let asked = format!(
-            "`{of}` needs `disk`, which a stored one may lack: give `disk` `#[serde(default)]`, or lay a `{of}` of the version \
-             before in `tests/stored/shop.{of}.json`, and let a test read it by the program's own reader and say what comes \
-             out (no test that runs names `tests/stored/shop.{of}.json`)"
+            "`{of}` needs `disk`, which a stored one may lack: give `disk` `#[serde(default)]`, or let a test read \
+             `tests/stored/shop.{of}.json` by the program's own reader and say what comes out (no test that runs names it)"
         );
         assert_eq!(told(of), [vec![asked.as_str()], vec![]]);
     }
@@ -546,8 +566,38 @@ fn a_text_that_does_not_show_the_change_is_named() {
             "(`tests/stored/shop.{of}.json` holds none of the version before without `disk`)"
         );
         assert!(asked[0].ends_with(&why), "{asked:?}");
+        let beside = format!("as one more line of `tests/stored/shop.{of}.jsonl`, leave");
+        assert!(asked[0].contains(&beside), "{asked:?}");
         assert_eq!(shown, Vec::<&str>::new());
     }
+}
+
+/// Breaks: read as many texts as code; or mark nothing, without a word, where the marks do not read.
+#[test]
+fn what_a_program_says_of_its_stored_data_is_refused_by_its_name() -> Outcome {
+    let program = Program::storing(&[(TYPES, OLD)])?;
+    let much = "\n".repeat((1 << 20) + 1);
+    for (file, text, kept, says) in [
+        (
+            "tests/stored/shop.Take.jsonl",
+            much.as_str(),
+            "{}",
+            "the texts below `tests/stored/` take more than 1 MB",
+        ),
+        (
+            "stored.toml",
+            "[[plug]]",
+            "",
+            "`stored.toml` does not read: ",
+        ),
+    ] {
+        program.write(file, text)?;
+        let made = program.compile(&program.path().commit_all("a fault"))?;
+        let told = String::from_utf8(made.stderr)?;
+        assert!(!made.status.success() && told.contains(says), "{told}");
+        program.write(file, kept)?;
+    }
+    program.indexed().map(drop)
 }
 
 /// Its value would be lost without a word. Break: ask nothing where the new field may be missing.

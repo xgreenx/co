@@ -2,6 +2,7 @@
 
 use super::kept::{
     Kept,
+    Lack,
     Proof,
     Told,
 };
@@ -58,11 +59,12 @@ impl Changes for Stored {
                 continue;
             }
             let (mut open, mut shown) = (Vec::new(), Vec::new());
+            let older = keeps.older(stood);
             for broken in breaks {
-                match keeps.shows(stood, &broken) {
+                match older.shows(&broken) {
                     Proof::By(test) => shown.push((broken, test)),
-                    Proof::Lacking(why) => {
-                        let lay = one.lays(why.as_deref());
+                    Proof::Lacking(lack) => {
+                        let lay = one.lays(&lack);
                         open.push((broken, lay));
                     }
                     Proof::Beyond(why) => {
@@ -141,8 +143,8 @@ trait Words {
     /// What `broken` does to it.
     fn told(&self, broken: &[&Broken]) -> String;
 
-    /// How a text of the version before shows a break, where `why` tells what the one that is there lacks.
-    fn lays(&self, why: Option<&str>) -> String;
+    /// How a text of the version before shows a break, by what it `lacks`.
+    fn lays(&self, lacks: &Lack) -> String;
 }
 
 impl Words for Stored {
@@ -158,14 +160,21 @@ impl Words for Stored {
         format!("`{}` {}", self.name(), says.join(", and "))
     }
 
-    fn lays(&self, why: Option<&str>) -> String {
-        let why = why.map(|why| format!(" ({why})")).unwrap_or_default();
-        format!(
-            ", or lay a `{}` of the version before in `tests/stored/{}.json`, and let a test read it by the program's own \
-             reader and say what comes out{why}",
-            self.name(),
-            self.path.replace("::", ".")
-        )
+    fn lays(&self, lacks: &Lack) -> String {
+        let (name, path) = (self.name(), self.path.replace("::", "."));
+        let reads = "by the program's own reader and say what comes out";
+        match lacks {
+            Lack::Text => format!(
+                ", or lay a `{name}` of the version before in `tests/stored/{path}.json`, and let a test read it {reads}"
+            ),
+            Lack::Value(why) => format!(
+                ", or add a `{name}` of the version before as one more line of `tests/stored/{path}.jsonl`, leave the older \
+                 values, and let a test read it {reads} ({why})"
+            ),
+            Lack::Test(file) => format!(
+                ", or let a test read `{file}` {reads} (no test that runs names it)"
+            ),
+        }
     }
 }
 

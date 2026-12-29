@@ -31,6 +31,8 @@ pub(crate) use self::{
     kept::{
         Kept,
         MARKS,
+        MOST_OLDER,
+        TEXTS,
     },
     packages::{
         Lock,
