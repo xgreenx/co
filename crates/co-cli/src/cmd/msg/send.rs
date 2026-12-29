@@ -47,6 +47,8 @@ use co_messages::{
         Attached,
         Described,
         FileKind,
+        LARGEST,
+        MOST,
         Picked,
     },
     messages::record::What,
@@ -73,6 +75,7 @@ use co_store::{
     order::Subtask,
     task::Turn,
 };
+use co_sys::Bytes;
 use jiff::Timestamp;
 use std::{
     convert::Infallible,
@@ -175,10 +178,8 @@ pub struct Send {
     /// one that the text names, else the one of a request linked there, else the only one you hold.
     #[arg(long, value_name = "task/row", conflicts_with = "notice")]
     pub row: Option<Subtask>,
-    /// With `--re`, to `owner`: a file that goes with the answer, 50 MB at most, up to 10 of them. They see a picture,
-    /// open a PDF or a text, and save any other. It is taken from your own work folder; a text is refused where the
-    /// page may not show what it says, and nobody reads the others: look at each yourself.
-    #[arg(long, requires = "re", value_name = "PATH")]
+    /// With `--re`, to `owner`: a file that goes with the answer.
+    #[arg(long, requires = "re", value_name = "PATH", help = Send::file_help())]
     pub file: Vec<PathBuf>,
     /// A merge line: the pull request to merge, sent as `merge <link> at <sha>`, `tested on <commit>`, `merges by
     /// <method>` and `checks: <how they stand>` above the body: the main commit the head last merged in, read from
@@ -212,6 +213,16 @@ impl Send {
              acknowledgement: it closes the ask and rides with the asker's next wake; an answer that unblocks the asker \
              goes without it, and prompts",
             OVERDUE.as_secs() / 60
+        )
+    }
+
+    /// What `--file` does, as its help says it.
+    fn file_help() -> String {
+        format!(
+            "With `--re`, to `owner`: a file that goes with the answer, {} at most, up to {MOST} of them. They see a picture, \
+             open a PDF or a text, and save any other. It is taken from your own work folder; a text is refused where the \
+             page may not show what it says, and nobody reads the others: look at each yourself",
+            Bytes(LARGEST)
         )
     }
 

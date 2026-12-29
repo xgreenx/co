@@ -26,6 +26,8 @@ const FILE: Duration = Duration::from_secs(10);
 const REST: Duration = Duration::from_secs(20);
 /// The most bytes of one file.
 const LARGEST: u64 = 10_000_000;
+/// The most bytes of all of a site's scripts together.
+const MOST: u64 = 50_000_000;
 
 /// A script that a page names, by the attribute of a tag.
 static SCRIPT: LazyLock<Regex> =
@@ -94,7 +96,10 @@ impl Sites {
             .number("max-filesize", LARGEST)
             .text("write-out", "\\n");
         let call = files.fold(call, |call, file| call.text("url", file));
-        let command = call.command(REST).env(self.env.clone());
+        let command = call
+            .command(REST)
+            .env(self.env.clone())
+            .at_most("the scripts of a site", MOST);
         let done = self
             .runner
             .run(&command)

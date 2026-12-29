@@ -225,7 +225,7 @@ impl Case {
     }
 
     /// The daemon's copies.
-    fn kept(&self) -> KeptPrograms {
+    pub(crate) fn kept(&self) -> KeptPrograms {
         let home = Home::at(self.home.path());
         let store = StoreId::of(self.folder.root()).expect("a store");
         KeptPrograms::of(&home, &home.state_dir(&store), ProgramFolders::default())
