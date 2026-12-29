@@ -1629,7 +1629,8 @@ fn a_silence_lasts_from_the_last_run_that_the_machine_took() {
         let next = minute + 1;
         assert_eq!(silence.lasts(&shut, at(next)), minutes(next));
     }
-    assert_eq!(silence.lasts(&asks(State::Running), at(11)), Duration::ZERO);
+    let goes = with(State::Running, &|entry| entry.shut = None);
+    assert_eq!(silence.lasts(&goes, at(11)), Duration::ZERO);
     assert_eq!(silence.lasts(&ends(Lane::Clippy), at(12)), minutes(12));
 
     let ended = ends(Lane::Away);
