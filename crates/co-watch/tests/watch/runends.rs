@@ -973,8 +973,8 @@ fn a_run_that_nobody_waits_for_keeps_no_end_of_its_owner_back() {
     assert_eq!(wakes, [Wake::Now]);
 }
 
-/// What an output holds is anybody's. Breaks: take the line whole, or with its control characters; or tell it of a run
-/// over what is private.
+/// What an output holds is anybody's. Breaks: take the line whole, or with its control characters; tell it of a run
+/// over what is private; leave out the `main` that the run was tested as merged with; or name one that it was not.
 #[test]
 fn a_run_that_does_not_compile_tells_its_first_error_unless_it_may_read_what_is_private()
 {
@@ -994,6 +994,18 @@ fn a_run_that_does_not_compile_tells_its_first_error_unless_it_may_read_what_is_
         told(what(), output),
         "its first error: crates/box/src/lib.rs:64:5 error[E0063]: missing field `lid`"
     );
+    let main = "b0b1b2b3b4b5b6b7b8b9b0b1b2b3b4b5b6b7b8b9";
+    let begun = |joins: &str| {
+        let commit = "0".repeat(40);
+        format!(
+            "away: on the other machine, commit {commit}{joins} main at {main}\n{output}"
+        )
+    };
+    let merged = told(what(), &begun(", merged with"));
+    let names = format!("; tested as merged with main at {main}");
+    assert!(merged.ends_with(&names), "{merged}");
+    let apart = told(what(), &begun(", not merged with"));
+    assert_eq!(apart, told(what(), output));
     let long = format!("error: {}\n", "é".repeat(300));
     assert!(told(what(), &long).len() <= "its first error: ".len() + 200);
     let reason = || Some("logs".to_owned());

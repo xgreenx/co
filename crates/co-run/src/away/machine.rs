@@ -77,6 +77,11 @@ static STARTED: LazyLock<Regex> = pattern!(r"^started [0-9]+ ([0-9a-f]{32})$");
 static BASE: LazyLock<Regex> = pattern!(r"^base (?:([0-9a-f]{40})|none)$");
 static ENDED: LazyLock<Regex> = pattern!(r"^ended ([0-9a-f]{32}) ([0-9]{1,3}) [0-9]+$");
 
+/// How the log begins once the machine works on the job; the commit follows.
+const BEGUN: &str = "away: on the other machine, commit ";
+/// What the log says before the `main` that the commit was merged with.
+const MERGED: &str = ", merged with main at ";
+
 /// What the machine says, before anything of the job runs, of a difference that its files do not take.
 const UNAPPLIED: &str =
     "the difference does not apply to the main of the build server's image";
@@ -116,12 +121,21 @@ pub enum Joins {
     Not(Sha),
 }
 
+impl Joins {
+    /// The `main` that the run of `log` was tested as merged with; none where its files were the commit's own.
+    pub fn main_of(log: &str) -> Option<Sha> {
+        let begun = log.lines().find_map(|line| line.strip_prefix(BEGUN))?;
+        let (_, main) = begun.split_once(MERGED)?;
+        main.trim_end().parse().ok()
+    }
+}
+
 /// The commit of a run, as its log names it.
 impl fmt::Display for Joins {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Joins::Nothing => Ok(()),
-            Joins::With(main) => write!(f, ", merged with main at {main}"),
+            Joins::With(main) => write!(f, "{MERGED}{main}"),
             Joins::Not(main) => write!(f, ", not merged with main at {main}"),
         }
     }
@@ -597,10 +611,8 @@ impl<W: Write> Heard<'_, W> {
             .captures(&first)
             .ok_or_else(|| Machine::untaken(&first))?;
         let word = &started[1];
-        self.log.say(&format!(
-            "away: on the other machine, commit {}{}",
-            self.job.commit, self.joins
-        ));
+        self.log
+            .say(&format!("{BEGUN}{}{}", self.job.commit, self.joins));
         let mut ran = Ran::default();
         // The machine's own end is its last line, which is no part of the log.
         let mut held: Option<String> = None;
