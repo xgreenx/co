@@ -317,6 +317,7 @@ impl Bench {
             clone: None,
             taken: None,
             reading: &[],
+            tasks: None,
         }
     }
 

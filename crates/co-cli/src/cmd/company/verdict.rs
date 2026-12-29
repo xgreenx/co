@@ -710,6 +710,7 @@ impl VerdictArgs {
             clone,
             taken,
             reading: &reading,
+            tasks: None,
         };
         let approves = typed.as_ref().map(Findings::decision).or(self.decision)
             == Some(Decision::Approve);
@@ -727,11 +728,13 @@ impl VerdictArgs {
             Post::landed(rung, format!("telling {member}"));
         }
         let refused = weighed.refused;
-        if refused.is_none() {
-            co.judge_reviews(&self.id, &self.met)?;
-        }
+        let tasks = match refused {
+            Some(_) => None,
+            None => Some(co.judge_reviews(&self.id, &self.met)?),
+        };
         let judgment = Judgment {
             judged: &weighed.judged,
+            tasks: tasks.as_ref(),
             ..judgment
         };
         // A refused verdict is judged all the same, so that its reviewer reads every reason at once.

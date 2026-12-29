@@ -147,6 +147,7 @@ impl Bench {
         let asked = Judgment {
             typed: Some(&typed),
             reading: &reading,
+            tasks: None,
             ..self.ask()
         };
         Ok(self.verdict(who, asked).err().map(|why| why.to_string()))

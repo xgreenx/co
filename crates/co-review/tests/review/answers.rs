@@ -653,6 +653,7 @@ impl Case {
             clone: None,
             taken: None,
             reading: &[],
+            tasks: None,
         };
         let looks = || {
             self.looks.update(|looks| looks + 1);

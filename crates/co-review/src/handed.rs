@@ -183,7 +183,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             role: &role,
             files: &whole.files,
         };
-        let back = match approver.asked() && self.seated(&task, name, role.as_str())? {
+        let back = match approver.asked()
+            && self.seated(self.store.as_ref(), &task, name, role.as_str())?
+        {
             true => format!("{}\n", approver.offer()),
             false => String::new(),
         };
