@@ -37,8 +37,6 @@ use co_store::{
         CarryError,
         ChangedPaths,
         NoReviews,
-        Task,
-        Tasks as _,
     },
 };
 
@@ -112,14 +110,13 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
         let request = MergeRequest {
             pr: pr.clone(),
             sha: standing.ci.head.clone(),
-            joint: false,
             unnamed: None,
             read: None,
             decision: None,
             reverts: None,
         };
         Ok(Act::Merge {
-            how: self.method(&request, &state)?,
+            how: self.method(github, &request, &state)?,
             pr: request.pr,
             head: request.sha,
             approves: approves && !standing.ci.opener.is_owner(),
@@ -140,33 +137,15 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
         })
     }
 
-    /// What the owner reads of the requests that `request` joins. Nothing tells a press that it is of a joint request but
-    /// the parts its head holds.
+    /// What the owner reads of the requests that `request` joins.
     fn parts(
         &self,
         github: &impl GitHub,
-        request: MergeRequest,
+        request: &MergeRequest,
+        state: &State,
     ) -> Result<Parts, CompanyError> {
         let mut parts = Parts::default();
-        // Its description is read from GitHub only where a hold may stand, a stop does or a task asks at all.
-        if !self.holds.may_be()
-            && self.staff()?.hold.is_none()
-            && self
-                .store
-                .as_ref()
-                .tasks()?
-                .iter()
-                .all(Task::merges_without_owner)
-        {
-            return Ok(parts);
-        }
-        for stop in self.stopped_parts(
-            github,
-            &MergeRequest {
-                joint: true,
-                ..request
-            },
-        )? {
+        for stop in self.stopped_parts(github, request, &state.joins, state.asks_owner)? {
             match stop {
                 PartStop::Held(hold) => parts.held.push(hold),
                 // The stop is the owner's own, and the press is too.
@@ -378,7 +357,7 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
             held,
             asking,
             stopped,
-        } = self.parts(github, request)?;
+        } = self.parts(github, &request, &state)?;
         if merges.is_some() && !held.is_empty() {
             return Ok(Some(Look::Held { by: held, why }));
         }

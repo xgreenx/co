@@ -135,7 +135,10 @@ use crate::{
         run::Queue,
         toolchain::OwnToolchains,
     },
-    git_in::GitIn,
+    git_in::{
+        CHECKED,
+        GitIn,
+    },
     happened::{
         Happened,
         What,
@@ -1048,7 +1051,9 @@ impl Way<'_> {
         main.git(&["fetch", "--quiet", "--no-write-fetch-head", &shown, "HEAD"])
             .at(Stage::Request)?;
         let to = format!("+{tried}:refs/heads/{}", next.branch);
-        main.git(&["push", "--quiet", &main.address()?, &to])
+        self.main()
+            .within(CHECKED)
+            .git(&["push", "--quiet", &main.address()?, &to])
             .at(Stage::Request)?;
         let body = next.body(&trials, &laid, took, ours.is_some());
         let offer = Offer {

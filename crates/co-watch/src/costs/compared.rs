@@ -294,7 +294,7 @@ impl Compared {
                 self.earlier(),
                 lines.join("\n")
             );
-            Tell::ask(address, text, Wake::Now)
+            Tell::act(address, text, Wake::Now)
         };
         Ok(to.into_iter().map(tell).collect())
     }

@@ -87,6 +87,7 @@ use co_run::{
     Lane,
     Lanes,
     OfPush,
+    Offers,
     Out,
     Over,
     Parts,
@@ -97,6 +98,7 @@ use co_run::{
     Reach,
     Runs,
     RunsError,
+    Said,
     SaysClippy,
     Sends,
     Shut,
@@ -105,6 +107,7 @@ use co_run::{
     Starts,
     State,
     Stop,
+    Trial,
     Turn,
     What,
 };
@@ -129,6 +132,8 @@ use nix::{
         mkfifo,
     },
 };
+use serde::Deserialize;
+use serde_json::value::RawValue;
 use tempfile::TempDir;
 
 /// The queue's folder, for the process of a run.
@@ -141,12 +146,16 @@ const SCRIPT: &str = "CO_RUN_TEST_SCRIPT";
 const AWAY: &str = "CO_RUN_TEST_AWAY";
 /// The folder of a bench whose `call` reaches another machine.
 const THERE: &str = "CO_RUN_TEST_THERE";
+/// A pipe on which the call says that it began, where GitHub answers no sooner.
+const CALLED: &str = "CO_RUN_TEST_CALLED";
 /// How many places the main lane has; one where it is not set.
 const PLACES: &str = "CO_RUN_TEST_PLACES";
 /// How many places the lane of the other machine has; one where it is not set.
 const AWAY_PLACES: &str = "CO_RUN_TEST_AWAY_PLACES";
 /// The file that holds what this machine says of a run of Clippy: nothing, what it finds, or no file where it does not say.
 const SAYS: &str = "CO_RUN_TEST_SAYS";
+/// The ending of the file with the compiler's lines that offer a rewrite.
+const OFFERS: &str = "offers";
 /// How long the run's command may say nothing.
 const SILENCE: &str = "CO_RUN_TEST_SILENCE";
 /// Set where the run's process ends as soon as it has its turn.
@@ -195,14 +204,29 @@ impl Follow for Told {
     }
 }
 
-/// Says what stands in a file.
+/// A line of the compiler's data.
+#[derive(Deserialize)]
+struct Line {
+    message: Box<RawValue>,
+}
+
+/// Says what stands in a file, and offers what the compiler's lines beside it do, which name files from the folder `rust`.
 struct Says(PathBuf);
 
 impl SaysClippy for Says {
-    fn is_clean(&self, _: &What, log: &mut dyn io::Write) -> Result<bool, Refusal> {
+    fn said(&self, what: &What, log: &mut dyn io::Write) -> Result<Said, Refusal> {
         let said = fs::read_to_string(&self.0).map_err(Refusal::of)?;
         write!(log, "{said}").map_err(Refusal::of)?;
-        Ok(said.is_empty())
+        let lines = fs::read_to_string(self.0.with_extension(OFFERS)).unwrap_or_default();
+        let lines = lines
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Line>(line).ok());
+        let remarks = lines.map(|line| line.message.get().to_owned()).collect();
+        let offers = BTreeMap::from([("rust".into(), remarks)]);
+        Ok(Said {
+            is_clean: said.is_empty(),
+            patch: Offers::patch_of(&offers, what, &System::default()),
+        })
     }
 }
 
@@ -263,7 +287,7 @@ fn a_run() {
                     leaves: lanes.leaving().expect("what may leave").clone(),
                     github,
                     search: &away::Finds,
-                    runner: Arc::new(System::default()),
+                    runner: Arc::new(away::AfterCall::of(std::env::var_os(CALLED))),
                     machine: Ok(co_run::Machine {
                         call: Reach::Program(vec![format!("{there}/call")]),
                         opens: Duration::from_secs(20),
@@ -1435,6 +1459,73 @@ fn after_three_short_runs_one_long_one_goes() {
     let turns = Parts::of(&[]).fair([], places.iter().map(Place::entry));
     let turns: Vec<u64> = turns.into_iter().map(|entry| entry.id).collect();
     assert_eq!(turns, [1, 4, 5, 6, 2, 7, 8, 9, 3, 10]);
+}
+
+/// Breaks: let trials hold each place, or half of them; count the places that other runs hold; hold a whole suite back; keep
+/// trials from starting where there are few places; or hold those back that have a reason to go in front.
+#[test]
+fn trials_hold_fewer_than_half_of_the_places() {
+    let machine = Machine::new();
+    let add = |what: What| {
+        let place = machine.runs.add(what, SystemClock.now().into());
+        place.expect("a place")
+    };
+    let trials = |owner: &str| {
+        let what = machine.suite(owner, false);
+        let trial = Trial {
+            name: "a rule".to_owned(),
+            tree: what.tree.clone().expect("its files"),
+            tests: None,
+            untold: BTreeSet::new(),
+        };
+        What {
+            picked: PickedTests::trying(vec![trial], 0),
+            ..what
+        }
+    };
+    let first = |place: &Place, places: usize| {
+        let places = NonZeroUsize::new(places).expect("some");
+        let looks = &mut Over::default();
+        let standing = machine.runs.standing(place.entry(), places, looks);
+        match standing.expect("a look") {
+            Standing::First(at) => Some(at),
+            Standing::Behind(_) | Standing::Aside => None,
+        }
+    };
+    let started = |place: &Place, at: usize| {
+        machine.writes(&Entry {
+            started: Some(SystemClock.now().into()),
+            place: Some(at),
+            ..place.entry().clone()
+        });
+    };
+    let tried = [1, 2, 3, 4, 5].map(|_| add(trials("Ada")));
+    let went = |places| tried.each_ref().map(|place| first(place, places).is_some());
+    assert_eq!(went(10), [true, true, true, true, false]);
+    assert_eq!(went(9), [true, true, true, true, false]);
+    assert_eq!(went(2), [true, false, false, false, false]);
+    assert_eq!(went(1), [true, false, false, false, false]);
+
+    let suite = add(machine.suite("Ben", false));
+    started(&suite, 1);
+    for (place, at) in tried[..3].iter().zip(2..) {
+        started(place, at);
+    }
+    let [ended, _second, _third, fourth, fifth] = tried;
+    assert_eq!([first(&fourth, 10), first(&fifth, 10)], [Some(5), None]);
+    started(&fourth, 5);
+    let next = add(machine.suite("Ben", false));
+    let front = add(What {
+        front: Some("logs".to_owned()),
+        ..trials("Cy")
+    });
+    let firsts = [&fifth, &next, &front].map(|place| first(place, 10));
+    assert_eq!(firsts, [None, Some(6), Some(6)]);
+    machine.leaves(suite);
+    machine.leaves(front);
+    assert_eq!(first(&fifth, 10), None);
+    machine.went(ended);
+    assert_eq!(first(&fifth, 10), Some(1));
 }
 
 /// Breaks: count no short run that had its turn, count one still once a long one has gone, or one that was taken out before

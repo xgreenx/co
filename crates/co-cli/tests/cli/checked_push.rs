@@ -40,6 +40,7 @@ use co_core::{
     Clock as _,
     Home,
     Pid,
+    PrLinked,
     Proc,
     Sha,
     SystemClock,
@@ -53,8 +54,14 @@ use co_fixtures::{
     Program as _,
     github::Repo as _,
     renamed::Renamed,
+    tasks::{
+        URL,
+        pull,
+        session,
+    },
 };
 use co_lints::Lint;
+use co_messages::envelope::StandsRoute;
 use co_run::{
     Cleared,
     Entry,
@@ -94,9 +101,13 @@ use nix::{
         mkfifo,
     },
 };
-use serde::Deserialize;
+use serde::{
+    Deserialize,
+    de::IgnoredAny,
+};
 
 use crate::{
+    pr::Listed,
     run::{
         Case,
         ENGINE,
@@ -340,6 +351,140 @@ impl Pushes {
         fs::read(self.case.path("asked")).expect("it is there");
     }
 }
+
+/// Two requests of the clone's repository: one of the branch `lights`, and [`URL`], whose branch moved on since.
+struct Joins {
+    pushes: Pushes,
+    /// The folder of the `git` that a join starts.
+    tools: PathBuf,
+}
+
+impl Joins {
+    const THEIRS: &'static str = "refs/heads/theirs";
+    const HELD: &'static str = "refs/heads/co-join/";
+
+    fn new() -> Joins {
+        let pushes = Pushes::new();
+        let (clone, there) = (pushes.clone(), pushes.there());
+        clone.run(&["checkout", "-q", "-b", "theirs", "main"]);
+        let head = pushes.commits("door");
+        clone.run(&["push", "-q", &there.to_string_lossy(), "theirs"]);
+        clone.run(&["checkout", "-q", "lights"]);
+        clone.run(&["branch", "-q", "-D", "theirs"]);
+        let number = pull(URL).number;
+        let listed = [
+            Listed::of(number, "theirs", "door"),
+            Listed::of(31, "lights", "lamp"),
+        ];
+        let case = &pushes.case;
+        Listed::told_by_gh(
+            &case.path("bin"),
+            &case.path("gh-calls"),
+            &listed,
+            (&head, "OPEN"),
+        );
+        let linked = PrLinked {
+            url: pull(URL).into(),
+            author: String::new(),
+        };
+        case.folder
+            .append(&case.task, &session("local_grace"), linked.into(), None)
+            .expect("the link");
+        let tools = case.path("joins");
+        fs::create_dir(&tools).expect("a folder");
+        let path = env::var("PATH").expect("a PATH");
+        let git = format!(
+            "#!/bin/sh\nPATH='{}:{}:{path}'\ncase \"$1\" in\n\
+             fetch) shift 3; exec git fetch --quiet '{}' \"$@\" ;;\n\
+             push) exec '{}' git -- \"$@\" ;;\n*) exec git \"$@\" ;;\nesac\n",
+            case.path("builds").display(),
+            case.path("bin").display(),
+            there.display(),
+            pushes.company.at("bin/co").display(),
+        );
+        tools.join("git").script(&git).expect("a git");
+        let stand_in = StandIn {
+            home: case.home.path(),
+            tasks: case.folder.root(),
+        };
+        // Nothing waits for its members, and no message is stopped.
+        stand_in.serve(|asked: Request<IgnoredAny>| match asked.route.as_str() {
+            StandsRoute::NAME => Answer::of(&None::<String>),
+            ClippyRoute::NAME | BelowRoute::NAME => Answer::refused("not here"),
+            _ => Answer::of(&[(); 0]),
+        });
+        Joins { pushes, tools }
+    }
+
+    /// Whether a join of `lights` went, and all that it said.
+    fn joins(&self) -> (bool, String) {
+        let case = &self.pushes.case;
+        let mut co = case.co(&self.pushes.clone(), "ada");
+        let path = env::var("PATH").expect("a PATH");
+        let folders = [&self.tools, &case.path("builds"), &case.path("bin")]
+            .map(|folder| folder.display().to_string());
+        co.env("PATH", format!("{}:{path}", folders.join(":")));
+        let ran = co.args(["pr", "join", URL]).output().expect("co runs");
+        let said = [ran.stdout, ran.stderr].concat();
+        (ran.status.success(), String::from_utf8(said).expect("text"))
+    }
+
+    /// The branches that hold a join.
+    fn held(&self) -> String {
+        let list = ["for-each-ref", "--format=%(refname)", Self::HELD];
+        self.pushes.clone().run(&list)
+    }
+}
+
+/// Breaks: push a merge that no branch holds, which no other machine takes; or leave its branch after the push.
+#[test]
+fn a_join_into_a_branch_that_moved_on_is_checked() {
+    let joins = Joins::new();
+    let own = joins.pushes.clone().head();
+    let (went, said) = joins.joins();
+    assert!(went, "{said}");
+    let checks = [
+        "cargo clippy --locked",
+        "cargo test layers",
+        "cargo test --workspace",
+    ];
+    assert_eq!(joins.pushes.checked(), checks, "{said}");
+    let there = joins.pushes.there();
+    let parents = there.run(&["log", "-1", "--format=%P", Joins::THEIRS]);
+    assert!(parents.trim().ends_with(&own), "{parents}");
+    assert_eq!(joins.held(), "");
+}
+
+/// Breaks: leave the branch of a push that was refused; or end the next join at a branch that a cut call left.
+#[test]
+fn a_join_whose_checks_failed_leaves_no_branch_and_the_next_one_goes() {
+    let joins = Joins::new();
+    let before = joins.pushes.tip(Joins::THEIRS);
+    joins.pushes.checks("exit 1");
+    let (went, said) = joins.joins();
+    assert!(!went, "{said}");
+    assert!(!joins.pushes.checked().is_empty(), "{said}");
+    assert_eq!(joins.pushes.tip(Joins::THEIRS), before);
+    assert_eq!(joins.held(), "");
+    let own = joins.pushes.commits("bulb");
+    let number = pull(URL).number;
+    let left = format!("{}{number}", Joins::HELD);
+    joins.pushes.clone().run(&["update-ref", &left, &own]);
+    joins.pushes.checks("exit 0");
+    let (went, said) = joins.joins();
+    assert!(went, "{said}");
+    assert_ne!(joins.pushes.tip(Joins::THEIRS), before);
+    assert_eq!(joins.held(), "");
+}
+
+/// The compiler's remark by which it offers to take out what `lit` does, in the second line of `src/lamp.rs`.
+const LIT_ENDS: &str = concat!(
+    r#"{"message":"no effect","code":null,"level":"warning","spans":[],"children":["#,
+    r#"{"message":"remove it","code":null,"level":"help","spans":[{"file_name":"src/lamp.rs","byte_start":15,"byte_end":17,"#,
+    r#""line_start":2,"line_end":2,"column_start":5,"column_end":7,"is_primary":true,"label":null,"expansion":null,"#,
+    r#""text":[{"text":"    1;","highlight_start":5,"highlight_end":7}],"suggested_replacement":"","#,
+    r#""suggestion_applicability":"MachineApplicable"}],"children":[],"rendered":null}],"rendered":null}"#,
+);
 
 /// Breaks: send the branch before its checks are over; start the tests beside Clippy; send what the branch holds by then;
 /// leave `-u` out; say nothing of the end; or ask the push's run, which no session starts, who runs it.
@@ -616,8 +761,10 @@ impl Pushes {
         stand_in.serve(move |_: Request<Pushed>| {
             let said = (left > 0).then(|| unused.to_owned());
             left = left.saturating_sub(1);
+            let offers = said.iter().map(|_| LIT_ENDS.to_owned()).collect();
             Answer::of(&Looked::Said(Remarks {
                 said: said.into_iter().collect(),
+                offers: [(PathBuf::new(), offers)].into(),
                 ..Remarks::default()
             }))
         });
@@ -659,8 +806,8 @@ impl Pushes {
     }
 }
 
-/// Breaks: push what a lint refuses; tell it apart from what Clippy finds, so that the author mends twice; hold a push for what
-/// a lint only asks; leave out the ways to what the push changes, or the question; or tell those of an earlier push again.
+/// Breaks: leave out the way to the rewrites that the daemon's Clippy offers; push what a lint refuses; tell it apart from
+/// what Clippy finds, so that the author mends twice; hold a push for what a lint only asks; leave out the ways to what the push changes, or the question; or tell those of an earlier push again.
 #[test]
 fn a_push_answers_with_the_lints_and_the_ways_to_what_it_changes() {
     let pushes = Pushes::with(&format!("{CHECKS}\nclippy = \"here\""));
@@ -684,6 +831,7 @@ fn a_push_answers_with_the_lints_and_the_ways_to_what_it_changes() {
     for place in [
         "src/bulb.rs:9:1 error: unused `bulb`",
         "- free-function, src/lamp.rs:1: fn lit belongs on Lamp",
+        "`co run mend 2` makes the rewrites that the compiler calls safe for what this run compiled, in src/lamp.rs;",
     ] {
         assert!(tells.contains(place), "{place}: {tells}");
     }
@@ -762,8 +910,8 @@ fn a_red_check_stops_no_later_one_and_pushes_nothing() {
     assert!(all.lines().any(|line| line.starts_with(refused)), "{all}");
 }
 
-/// Breaks: end before the push is over; print how it ended before what was found, or not what it waits for; end well where
-/// nothing was pushed; or leave its end to a message too.
+/// Breaks: end before the push is over; print what a step found after the next one began, or once more at the end; print not
+/// what it waits for; end well where nothing was pushed; or leave its end to a message too.
 #[test]
 fn a_push_waits_for_its_end_and_prints_all_that_was_found() {
     let pushes = Pushes::new();
@@ -775,8 +923,8 @@ fn a_push_waits_for_its_end_and_prints_all_that_was_found() {
     let parts = [
         "co: not pushed yet: run 1 checks ",
         "co: the push waits for run 2, `cargo clippy --locked`",
-        "co: the push waits for run 4, `cargo test --workspace`",
         "src/lamp.rs:3:7 error: unused `lamp`",
+        "co: the push waits for run 4, `cargo test --workspace`",
         "**Not pushed: ",
         "\n\nAll that was found: ",
     ];
@@ -786,7 +934,8 @@ fn a_push_waits_for_its_end_and_prints_all_that_was_found() {
     assert!(!said.contains("What reaches the code"), "{said}");
     let (_, log) = said.trim_end().rsplit_once(": ").expect("its last line");
     let log = fs::read_to_string(log).expect("the output");
-    assert!(log.contains(parts[3]), "{log}");
+    assert_eq!(said.matches(parts[2]).count(), 1, "{said}");
+    assert!(log.contains(parts[2]), "{log}");
     assert_eq!(pushes.tip(LIGHTS), "");
 
     pushes.checks("exit 0");
@@ -801,7 +950,8 @@ fn a_push_waits_for_its_end_and_prints_all_that_was_found() {
     }
 }
 
-/// Break: tell the error of a later step alone, and its author mends what the earlier one found after the next push.
+/// Breaks: print what the earlier step found once the later one is over; or tell the error of the later one alone, and its
+/// author mends what the earlier one found after the next push.
 #[test]
 fn an_error_in_a_later_step_hides_nothing_that_was_found() {
     let pushes = Pushes::new();
@@ -812,7 +962,9 @@ fn an_error_in_a_later_step_hides_nothing_that_was_found() {
         pushes.case.path("asked").display(),
         goes_on.display()
     ));
-    pushes.waits(&["push", "origin", "lights"]);
+    let call = pushes.call(&["push", "origin", "lights"]);
+    // The later check still runs.
+    pushes.starts(call, "src/lamp.rs:3:7 error: unused `lamp`");
     pushes.halted();
     let lost = pushes.runs().folder().join("4.json");
     fs::remove_file(&lost).expect("the run of the later check");
@@ -968,7 +1120,7 @@ fn a_push_whose_end_is_not_noted_as_printed_ends_as_it_went() {
 }
 
 /// Breaks: leave the command out of the words of a push that did not go; let another member change the owner's files, or
-/// commit for the owner; or take a run without a patch for one.
+/// commit for the owner; take a run without a patch for one; or leave a whole file out for one place that changed.
 #[test]
 fn a_push_names_the_command_that_makes_the_safe_rewrites() {
     let pushes = Pushes::new();
@@ -1005,6 +1157,17 @@ fn a_push_names_the_command_that_makes_the_safe_rewrites() {
         changed,
         "not rewritten where they changed since: lamp; run Clippy again for what is left\n"
     );
+    let two = "diff --git a/lamp b/lamp\n--- a/lamp\n+++ b/lamp\n@@ -1,4 +1,4 @@\n-lamp\n+bulb\n 2\n 3\n 4\n@@ -9,4 +9,4 @@\n 9\n 10\n 11\n-lamp\n+bulb\n";
+    fs::write(&kept, two).expect("a patch");
+    let lines = |first: &str, last: &str| {
+        format!("{first}\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n{last}\n")
+    };
+    fs::write(clone.join("lamp"), lines("candle", "lamp")).expect("a file");
+    let partly = pushes.case.passes("ada", &["mend", "2"]);
+    assert_eq!(holds(), lines("candle", "bulb"), "{partly}");
+    for told in ["rewritten, not committed: lamp;", "changed since: lamp;"] {
+        assert!(partly.contains(told), "{partly}");
+    }
     let none = pushes.case.refused("ada", &["mend", "3"]);
     assert!(none.contains("offers no rewrite"), "{none}");
 }

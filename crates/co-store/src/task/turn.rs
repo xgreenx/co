@@ -901,22 +901,57 @@ impl Task {
         open
     }
 
-    /// The merged changes of the task that left a finding of a low severity open, in the order of their first verdict.
+    /// [`Task::open_findings`] of `pr`, and those of each change that went onto its branch: its merge is theirs.
+    pub fn kept_findings(&self, pr: &impl NamesChange) -> Vec<OpenFinding<'_>> {
+        let pr = pr.name();
+        let mut one = vec![pr.clone()];
+        let mut open = Vec::new();
+        let mut at = 0;
+        while let Some(change) = one.get(at).cloned() {
+            open.extend(self.open_findings(&change));
+            let went = self.went_into.iter();
+            let went = went.filter(|(_, into)| self.is_one(*into, &change));
+            let new: Vec<ChangeName> = went
+                .map(|(own, _)| own.clone())
+                .filter(|own| one.iter().all(|had| !self.is_one(own, had)))
+                .collect();
+            one.extend(new);
+            at += 1;
+        }
+        if let Some(held) = self.left_over.get(&pr) {
+            open.retain(|one| !held.contains(&one.raised));
+        }
+        open
+    }
+
+    /// The change whose merge brings `change`: the one it went into, and so on, else itself.
+    fn merges_with(&self, change: ChangeName) -> ChangeName {
+        let mut passed = vec![change];
+        while let Some(into) = passed.last().and_then(|last| self.went_into.get(last)) {
+            if passed.iter().any(|had| self.is_one(had, into)) {
+                break;
+            }
+            passed.push(into.clone());
+        }
+        passed.swap_remove(passed.len() - 1)
+    }
+
+    /// The merged changes of the task that left a finding open, in the order of their first verdict with one; one that went
+    /// into another counts as that one.
     pub fn left_open(&self) -> Vec<ChangeName> {
-        let is_low = |tags: &Tags| tags.severity == Some(Severity::Low);
+        let is_kept = |tags: &Tags| tags.severity.is_some();
         let mut changes: IndexSet<ChangeName> = IndexSet::new();
         for given in self.verdicts() {
-            if given.body.findings.iter().any(is_low)
+            if given.body.findings.iter().any(is_kept)
                 && let Some(change) = given.body.subject.of(self).first().change()
-                && self.merged(&change)
             {
-                changes.insert(change);
+                let change = self.merges_with(change);
+                if self.merged(&change) {
+                    changes.insert(change);
+                }
             }
         }
-        changes.retain(|change| {
-            let open = self.open_findings(change);
-            open.iter().any(|one| one.severity == Severity::Low)
-        });
+        changes.retain(|change| !self.kept_findings(change).is_empty());
         changes.into_iter().collect()
     }
 
@@ -1503,9 +1538,12 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
             }
         };
         if lead.decision == Decision::Changes {
-            return Ok(Some(
-                Turn::new(Who::Author, at, sha, &[author]).missing(&missing),
-            ));
+            let turn = if task.answered_here(pr, lead) {
+                Turn::new(Who::Reviewers, at, sha, &self.led_by(pr, sha)?)
+            } else {
+                Turn::new(Who::Author, at, sha, &[author])
+            };
+            return Ok(Some(turn.missing(&missing)));
         }
         if let Some((notify, decide)) = self.contested(pr, sha, lead)? {
             let turn = Turn::new(Who::Reviewers, at, sha, &notify).missing(&missing);

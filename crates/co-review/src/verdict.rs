@@ -28,7 +28,6 @@ use co_core::{
     RoleKey,
     SECURITY_AUDITOR,
     Scope,
-    Severity,
     Sha,
     Subject,
     System,
@@ -60,6 +59,7 @@ use co_store::{
 use thiserror::Error;
 
 use crate::{
+    answered::Answering,
     answers::{
         AddAnswers,
         AnswerRow,
@@ -660,6 +660,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let mut back = Vec::new();
         let mut lifts = BTreeMap::new();
         let mut judged = Vec::new();
+        let mut answered = Vec::new();
         let (mut tags, mut read, mut since): (
             Vec<Tags>,
             Option<Scope>,
@@ -816,6 +817,32 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         if let Some(why) = second.and_then(|second| second.unjudged(judges)) {
             return Err(why.into());
         }
+        let own = pr.zip(sha).filter(|(on_pr, _)| {
+            asked.on_behalf.is_none() && task.self_reviewer(on_pr.change) == Some(&member)
+        });
+        let given = asked.typed.map(Findings::answered).unwrap_or_default();
+        match own {
+            Some((on_pr, head)) => {
+                let answering = Answering {
+                    task: &task,
+                    change: on_pr.change,
+                    head,
+                    clone: asked.clone,
+                };
+                answered = answering.kept(given)?;
+                if decision == Decision::Approve {
+                    answering.whole(&answered)?;
+                }
+            }
+            None if !given.is_empty() => {
+                return Err(Refusal::new(
+                    "`answered` is the word of the change's author on the findings of the others, and you review it: judge a \
+                     finding under `prior`, or under `lifts` for another's",
+                )
+                .into());
+            }
+            None => {}
+        }
         let (mut required, mut base_sha) = (Vec::new(), None);
         if let (Some(on_pr), Some(sha)) = (pr, sha) {
             if decision == Decision::Approve {
@@ -851,6 +878,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             beside,
             lifts,
             judged,
+            answered,
             back,
             taken: asked.taken,
         };
@@ -935,7 +963,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         judged: &[Judged],
     ) -> Option<Refusal> {
         let author = task.self_reviewer(change);
-        let mut open = task.open_findings(change);
+        let mut open = task.open_faults(change);
         open.retain(|one| {
             let by = one.raised.by.as_str();
             let counts = match author == Some(member) {
@@ -944,7 +972,6 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             };
             counts
                 && one.verdict.role == *role
-                && one.severity > Severity::Low
                 && judged.iter().all(|ended| ended.raised != one.raised)
         });
         if open.is_empty() {

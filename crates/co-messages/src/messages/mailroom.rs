@@ -729,10 +729,10 @@ impl Mailroom {
         })
     }
 
-    /// The review `ask` can ask for: of the only pull request its text links. None for an open merge line, which that
+    /// The review `ask` asks for, by [`Sent::sole_verdict`]. None for an open merge line, which that
     /// pull request's merge answers.
     pub fn review_ask(&self, ask: &Sent) -> Option<ReviewAsk> {
-        let pr = PullRequestRef::sole_link(&ask.text)?;
+        let pr = ask.sole_verdict()?;
         if self.merge_lines(&pr).any(|line| line.id == ask.id) {
             return None;
         }
@@ -1153,12 +1153,6 @@ impl Mailroom {
             .collect();
         queues.sort_by_key(|(member, _)| *member);
         queues
-    }
-
-    /// Whether `member` owes `asker` an answer.
-    pub fn owes(&self, member: &str, asker: &str) -> bool {
-        let inbox = self.index.inboxes.get(member);
-        inbox.is_some_and(|inbox| inbox.open().any(|ask| ask.sent.sender == asker))
     }
 
     /// The asks of `asker`'s that somebody owes it an answer to, one that its reader handed on among them as it was sent;

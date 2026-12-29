@@ -583,7 +583,7 @@ impl Finished {
              when a place is free.\n- {} hears of the place by itself.",
             self.repo, self.name, self.name
         );
-        Some(Tell::ask(TEAM_LEAD, text, Wake::Now))
+        Some(Tell::act(TEAM_LEAD, text, Wake::Now))
     }
 
     /// What goes in, and how its author does it.
@@ -613,7 +613,7 @@ impl Finished {
         let text = format!(
             "**{what} stays a draft:** {why}\n\nIt keeps its place in line. Mend that, then ask once more: {how}."
         );
-        Tell::ask(self.member.clone(), text, Wake::Now)
+        Tell::act(self.member.clone(), text, Wake::Now)
     }
 
     /// What its author hears where `why` kept the daemon from reading how it stands.
@@ -636,7 +636,7 @@ impl Finished {
             KEPT.as_mins(),
             KEPT.as_mins()
         );
-        Tell::ask(self.member.clone(), text, Wake::Now)
+        Tell::act(self.member.clone(), text, Wake::Now)
     }
 }
 

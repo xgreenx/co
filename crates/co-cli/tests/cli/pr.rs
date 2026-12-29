@@ -31,9 +31,12 @@ use std::{
 };
 
 use clap::Parser;
-use co_cli::cmd::company::{
-    MergeArgs,
-    Reached,
+use co_cli::cmd::{
+    company::{
+        MergeArgs,
+        Reached,
+    },
+    run::start::QUEUED,
 };
 use co_command::ghapp::handed::{
     Handed,
@@ -474,7 +477,7 @@ impl Case {
         let repository = r#"{"default_branch":"main"}"#;
         // Where a request stands: its checks and its look in one answer, as each asks for its part.
         let stands = format!(
-            r#"{{"data":{{"p0":{{"pullRequest":{{"title":"One","headRefName":"{BRANCH}","baseRefName":"main","isCrossRepository":false,"author":{{"login":"ada","__typename":"User"}},"authorAssociation":"MEMBER","isDraft":false,"head":{{"nodes":[{{"commit":{{"oid":"{head}","checkSuites":{{"nodes":[]}},"statusCheckRollup":null}}}}]}},"opinions":{{"nodes":[]}},"mergeStateStatus":"UNKNOWN","reviewDecision":null,"canBeRebased":true,"state":"OPEN","baseRepository":{{"defaultBranchRef":{{"name":"main"}},"rebaseMergeAllowed":true,"mergeCommitAllowed":true,"squashMergeAllowed":true}},"commits":{{"nodes":[]}},"comments":{{"nodes":[]}},"reviews":{{"nodes":[]}},"baseRefOid":"{base}","newest":{{"nodes":[{{"commit":{{"oid":"{head}","parents":{{"nodes":[]}}}}}}]}}}}}}}}}}"#
+            r#"{{"data":{{"p0":{{"pullRequest":{{"title":"One","headRefName":"{BRANCH}","baseRefName":"main","isCrossRepository":false,"author":{{"login":"ada","__typename":"User"}},"authorAssociation":"MEMBER","isDraft":false,"head":{{"nodes":[{{"commit":{{"oid":"{head}","checkSuites":{{"nodes":[]}},"statusCheckRollup":null}}}}]}},"opinions":{{"nodes":[]}},"mergeStateStatus":"UNKNOWN","reviewDecision":null,"canBeRebased":true,"state":"OPEN","baseRepository":{{"defaultBranchRef":{{"name":"main"}},"rebaseMergeAllowed":true,"mergeCommitAllowed":true,"squashMergeAllowed":true}},"commits":{{"nodes":[]}},"comments":{{"nodes":[]}},"reviews":{{"nodes":[]}},"body":"","baseRefOid":"{base}","newest":{{"nodes":[{{"commit":{{"oid":"{head}","parents":{{"nodes":[]}}}}}}]}}}}}}}}}}"#
         );
         let script = [
             "#!/bin/sh".to_owned(),
@@ -1254,7 +1257,7 @@ fn a_pr_taken_from_a_member_is_told_to_both() {
         .map(|message| {
             (
                 message.address.as_str(),
-                message.kind,
+                message.kind.clone(),
                 message.text.as_str(),
             )
         })
@@ -1784,14 +1787,13 @@ impl Merging {
 }
 
 /// The merge line `id` for `url` at `sha`.
-fn line(id: &str, url: &str, sha: &str, joint: bool) -> MergeLine {
+fn line(id: &str, url: &str, sha: &str) -> MergeLine {
     MergeLine {
         id: id.parse().expect("an id"),
         by: "local_developer".to_owned(),
         pr: url.parse().expect("a PR"),
         sha: sha.to_owned(),
         tested_on: None,
-        joint,
         unnamed: None,
         by_itself: None,
         what: None,
@@ -1801,27 +1803,26 @@ fn line(id: &str, url: &str, sha: &str, joint: bool) -> MergeLine {
 /// Break: end at the first id that is no merge line, and the good ones do not merge; take a short sha, and the head
 /// that merges is not the one its author named; keep a PR two lines name twice, and its second merge fails.
 #[test]
-fn each_merge_line_gives_its_link_its_head_and_whether_it_is_joint() {
+fn each_merge_line_gives_its_link_and_its_head() {
     let head = "a".repeat(40);
-    let request = |url: &str, joint| MergeRequest {
+    let request = |url: &str| MergeRequest {
         pr: url.parse().expect("a PR"),
         sha: head.parse().expect("a sha"),
-        joint,
         unnamed: None,
         read: None,
         decision: None,
         reverts: None,
     };
     let lines = [
-        line("M-0001", URL, &head, false),
-        line("M-0002", FIRST, &head, true),
-        line("M-0003", URL, &head, false),
-        line("M-0004", NEW, "abc1234", false),
+        line("M-0001", URL, &head),
+        line("M-0002", FIRST, &head),
+        line("M-0003", URL, &head),
+        line("M-0004", NEW, "abc1234"),
     ];
     let args = Merging::of(&["--re", "M-0009", "M-0001", "M-0002", "M-0003", "M-0004"])
         .expect("merge lines");
     let (requests, refused) = args.requests(&lines);
-    assert_eq!(requests, [request(URL, false), request(FIRST, true)]);
+    assert_eq!(requests, [request(URL), request(FIRST)]);
     let refused: Vec<String> = refused.iter().map(ToString::to_string).collect();
     let [unknown, short] = refused.as_slice() else {
         panic!("{refused:?}");
@@ -1829,16 +1830,15 @@ fn each_merge_line_gives_its_link_its_head_and_whether_it_is_joint() {
     assert!(unknown.starts_with("M-0009 is no merge line"), "{unknown}");
     assert!(short.starts_with("M-0004 names no full commit"), "{short}");
 
-    let args =
-        Merging::of(&[URL, "--at", &head, "--joint"]).expect("a PR without a line");
-    assert_eq!(args.requests(&[]).0, [request(URL, true)]);
+    let args = Merging::of(&[URL, "--at", &head]).expect("a PR without a line");
+    assert_eq!(args.requests(&[]).0, [request(URL)]);
 
     let decision = "P-0003".parse().ok();
     let args =
         Merging::of(&["--re", "M-0001", "--decision", "P-0003"]).expect("a merge line");
     let said = MergeRequest {
         decision,
-        ..request(URL, false)
+        ..request(URL)
     };
     assert_eq!(args.requests(&lines).0, slice::from_ref(&said));
     let args = Merging::of(&[URL, "--at", &head, "--decision", "P-0003"])
@@ -1856,32 +1856,13 @@ fn each_merge_line_gives_its_link_its_head_and_whether_it_is_joint() {
     );
 }
 
-/// Breaks: merge a joint request named by its link as the repository's method has it; take the mark of a line at another
-/// head, or of another request.
-#[test]
-fn a_link_merges_as_the_line_at_its_head_says() {
-    let (head, other) = ("a".repeat(40), "b".repeat(40));
-    let args = Merging::of(&[URL, "--at", &head]).expect("a link");
-    for (line, joint) in [
-        (line("M-0001", URL, &head, true), true),
-        (line("M-0001", URL, &head, false), false),
-        (line("M-0001", URL, &other, true), false),
-        (line("M-0001", FIRST, &head, true), false),
-    ] {
-        let (requests, refused) = args.requests(slice::from_ref(&line));
-        assert!(refused.is_empty(), "{refused:?}");
-        assert_eq!(requests.len(), 1);
-        assert_eq!(requests[0].joint, joint, "{line:?}");
-    }
-}
-
 /// Break: compare what two lines of one merge leave out, and the pull request merges twice.
 #[test]
 fn two_lines_of_one_merge_leave_out_only_the_run_neither_names() {
     let head = "a".repeat(40);
     let leaving = |id: &str, runs: Option<&[&str]>| MergeLine {
         unnamed: runs.map(|runs| runs.iter().map(|&run| run.to_owned()).collect()),
-        ..line(id, URL, &head, false)
+        ..line(id, URL, &head)
     };
     let lines = [
         leaving("M-0001", None),
@@ -1897,28 +1878,6 @@ fn two_lines_of_one_merge_leave_out_only_the_run_neither_names() {
     assert_eq!(request.unnamed, Some(vec!["npm test".to_owned()]));
 }
 
-/// Break: take the flag beside a line, and a line sent without the mark merges by the repository's method.
-#[test]
-fn a_joint_flag_beside_a_merge_line_is_refused_with_where_the_mark_goes() {
-    let lines = [line("M-0001", URL, &"a".repeat(40), false)];
-    let args =
-        Merging::of(&["--re", "M-0001", "--joint"]).expect("a merge line and the flag");
-    let (requests, refused) = args.requests(&lines);
-    assert_eq!(requests, []);
-    let [refusal] = refused.as_slice() else {
-        panic!("{refused:?}");
-    };
-    let refusal = refusal.to_string();
-    assert!(
-        refusal.contains("a merge line carries the mark itself"),
-        "{refusal}"
-    );
-    assert!(
-        refusal.contains("`co pr merge <PR link> --at <head> --joint`"),
-        "{refusal}"
-    );
-}
-
 /// Break: leave it to the parser, and it names two arguments that don't go together but not which of them to leave out.
 #[test]
 fn a_link_beside_a_merge_line_is_refused_with_what_to_leave_out() {
@@ -1930,7 +1889,7 @@ fn a_link_beside_a_merge_line_is_refused_with_what_to_leave_out() {
         &["--re", "M-0001", "--at", &head],
     ] {
         let args = Merging::of(words).expect("words that parse");
-        let (requests, refused) = args.requests(&[line("M-0001", URL, &head, false)]);
+        let (requests, refused) = args.requests(&[line("M-0001", URL, &head)]);
         assert_eq!(requests, [], "{words:?}");
         let refused: Vec<String> = refused.iter().map(ToString::to_string).collect();
         assert!(
@@ -1946,13 +1905,7 @@ fn a_link_beside_a_merge_line_is_refused_with_what_to_leave_out() {
 #[test]
 fn a_merge_names_its_lines_or_one_pr_at_its_head() {
     let head = "a".repeat(40);
-    for words in [
-        &[][..],
-        &[URL],
-        &["--at", &head],
-        &["--joint"],
-        &["--re", "no-line"],
-    ] {
+    for words in [&[][..], &[URL], &["--at", &head], &["--re", "no-line"]] {
         assert!(Merging::of(words).is_err(), "{words:?}");
     }
 }
@@ -1960,7 +1913,7 @@ fn a_merge_names_its_lines_or_one_pr_at_its_head() {
 /// A request as GitHub lists it among the open ones of its repository.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Listed<'a> {
+pub(crate) struct Listed<'a> {
     number: u64,
     title: &'a str,
     body: &'a str,
@@ -2016,7 +1969,7 @@ struct Changed<'a> {
 
 impl<'a> Listed<'a> {
     /// The request `number` from `branch`, which changes `path`.
-    fn of(number: u64, branch: &'a str, path: &'a str) -> Listed<'a> {
+    pub(crate) fn of(number: u64, branch: &'a str, path: &'a str) -> Listed<'a> {
         Listed {
             number,
             title: "Keep the order",
@@ -2048,6 +2001,57 @@ impl<'a> Listed<'a> {
             },
         }
     }
+
+    /// Puts a `gh` into `tools` that notes its calls in `calls`, lists the open requests `listed`, tells [`URL`] with the
+    /// commit and the state given, and keeps the text of each it edits.
+    pub(crate) fn told_by_gh(
+        tools: &Path,
+        calls: &Path,
+        listed: &[Listed<'_>],
+        (head, state): (&str, &str),
+    ) {
+        let open = tools.join("open.json");
+        fs::write(&open, Joining::answer(listed)).expect("the open requests");
+        let viewed = Viewed {
+            url: URL,
+            head_ref_oid: head,
+            base_ref_name: "main",
+            base_ref_oid: head,
+            author: Author {
+                login: APP_LOGIN,
+                is_bot: true,
+            },
+            changed_files: 1,
+            state,
+            head_ref_name: Joining::THEIRS,
+            is_cross_repository: false,
+            is_draft: false,
+            maintainer_can_modify: false,
+        };
+        let script = [
+            "#!/bin/sh".to_owned(),
+            format!("printf '%s\\n' \"$*\" | head -1 >> '{}'", calls.display()),
+            "case \"$*\" in".to_owned(),
+            format!(
+                "\"pr view \"*) echo '{}' ;;",
+                serde_json::to_string(&viewed).expect("a PR")
+            ),
+            format!("*headRefName*) cat '{}' ;;", open.display()),
+            format!(
+                "\"pr edit \"*) cat > '{}'; for next in '{}'/*; do [ ! -e \"$next\" ] || mv \"$next\" '{}'; break; done ;;",
+                tools.join("body").display(),
+                tools.join(Joining::AFTER).display(),
+                open.display()
+            ),
+            "\"pr close \"*|\"pr create \"*) ;;".to_owned(),
+            "*) echo \"no stand-in for gh $*\" >&2; exit 1 ;;".to_owned(),
+            "esac\n".to_owned(),
+        ];
+        tools
+            .join("gh")
+            .script(&script.join("\n"))
+            .expect("the stand-in gh");
+    }
 }
 
 /// An origin whose `theirs` is the branch of [`URL`], and a checkout of it on [`BRANCH`].
@@ -2060,6 +2064,9 @@ struct Joining {
 impl Joining {
     /// The branch of the request that takes the other in.
     const THEIRS: &'static str = "theirs";
+    /// The folder of the answers that the stand-in `gh` lists after each edit of a text, one an edit in the order of their
+    /// names; where none is left, the list stays.
+    const AFTER: &'static str = "after";
 
     /// With `theirs` changing `their_file` and the checkout's branch `own_file`, and a stand-in `gh` that lists the open
     /// requests `listed`, tells [`URL`] as `state` and keeps the text of each it edits.
@@ -2086,59 +2093,44 @@ impl Joining {
         folder.run(&["checkout", "--quiet", "-b", BRANCH, "main"]);
         checkout.commit(own_file, "own\n");
         folder.run(&["push", "--quiet", "origin", "main", Self::THEIRS]);
-        let open = case.tools.path().join("open.json");
-        let nodes = serde_json::to_string(listed).expect("the requests");
-        let answer = format!(
-            r#"{{"data":{{"repository":{{"pullRequests":{{"nodes":{nodes}}}}}}}}}"#
+        Listed::told_by_gh(
+            case.tools.path(),
+            &case.calls(),
+            listed,
+            (&folder.head(), state),
         );
-        fs::write(&open, answer).expect("the open requests");
-        let head = folder.head();
-        let viewed = Viewed {
-            url: URL,
-            head_ref_oid: &head,
-            base_ref_name: "main",
-            base_ref_oid: &head,
-            author: Author {
-                login: APP_LOGIN,
-                is_bot: true,
-            },
-            changed_files: 1,
-            state,
-            head_ref_name: Self::THEIRS,
-            is_cross_repository: false,
-            is_draft: false,
-            maintainer_can_modify: false,
-        };
-        let script = [
-            "#!/bin/sh".to_owned(),
-            format!(
-                "printf '%s\\n' \"$*\" | head -1 >> '{}'",
-                case.calls().display()
-            ),
-            "case \"$*\" in".to_owned(),
-            format!(
-                "\"pr view \"*) echo '{}' ;;",
-                serde_json::to_string(&viewed).expect("a PR")
-            ),
-            format!("*headRefName*) cat '{}' ;;", open.display()),
-            format!(
-                "\"pr edit \"*) cat > '{}' ;;",
-                case.tools.path().join("body").display()
-            ),
-            "\"pr close \"*|\"pr create \"*) ;;".to_owned(),
-            "*) echo \"no stand-in for gh $*\" >&2; exit 1 ;;".to_owned(),
-            "esac\n".to_owned(),
-        ];
-        case.tools
-            .path()
-            .join("gh")
-            .script(&script.join("\n"))
-            .expect("the stand-in gh");
         Joining {
             case,
             origin,
             checkout,
         }
+    }
+
+    /// GitHub's answer that lists the open requests `listed`.
+    fn answer(listed: &[Listed<'_>]) -> String {
+        let nodes = serde_json::to_string(listed).expect("the requests");
+        format!(r#"{{"data":{{"repository":{{"pullRequests":{{"nodes":{nodes}}}}}}}}}"#)
+    }
+
+    /// After each edit of the text of [`URL`] it reads as the next of `texts`.
+    fn others_write(&self, texts: &[&str]) {
+        let after = self.case.tools.path().join(Self::AFTER);
+        fs::create_dir(&after).expect("a folder");
+        for (at, body) in texts.iter().enumerate() {
+            let theirs = Listed {
+                body,
+                ..Listed::of(9, Self::THEIRS, "b.txt")
+            };
+            fs::write(after.join(at.to_string()), Self::answer(&[theirs]))
+                .expect("their text");
+        }
+    }
+
+    /// How often a join edited a text.
+    fn edits(&self) -> usize {
+        let calls = self.case.gh_calls();
+        let edits = calls.iter().filter(|call| call.starts_with("pr edit"));
+        edits.count()
     }
 
     /// The team lead linked `url` for the row `Bread`.
@@ -2433,6 +2425,8 @@ fn a_join_puts_the_commits_onto_the_other_branch_and_closes_the_own_request() {
     );
     let task = joining.case.task();
     assert_eq!(task.rows_of(&pull(URL), Of::Any), ["Bread"]);
+    let went = task.went_into.get(&pull(NEW));
+    assert_eq!(went, Some(&pull(URL).into()));
     let closed = format!("pr close {NEW} --comment Joined into {URL}.");
     assert!(
         joining.case.gh_calls().contains(&closed),
@@ -2441,6 +2435,78 @@ fn a_join_puts_the_commits_onto_the_other_branch_and_closes_the_own_request() {
     );
     let trees = joining.checkout.path().run(&["worktree", "list"]);
     assert_eq!(trees.lines().count(), 1, "{trees}");
+}
+
+/// Somebody writes into the text while the join pushes. Breaks: write the line into the text that was read before the push;
+/// or write once more while GitHub answers with the text from before the write.
+#[test]
+fn a_join_keeps_what_others_wrote_into_the_text_while_it_pushed() {
+    let listed = [Listed::of(9, Joining::THEIRS, "b.txt")];
+    let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+    joining.plans();
+    joining.links_for_a_row(URL);
+    let tools = joining.case.tools.path();
+    let theirs = Listed {
+        body: "Why it is.\n\nWords of another part.",
+        ..Listed::of(9, Joining::THEIRS, "b.txt")
+    };
+    let meanwhile = tools.join("meanwhile.json");
+    fs::write(&meanwhile, Joining::answer(&[theirs])).expect("their words");
+    let path = std::env::var("PATH").expect("a PATH");
+    let script = format!(
+        "#!/bin/sh\nif [ \"$1\" = push ]; then mv '{}' '{}'; fi\nPATH='{path}' exec git \"$@\"\n",
+        meanwhile.display(),
+        tools.join("open.json").display()
+    );
+    tools.join("git").script(&script).expect("the stand-in git");
+    let ran = joining.joins_with(&["--row", "Bread"]);
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+    assert!(!meanwhile.exists(), "their words came while it pushed");
+    let body = fs::read_to_string(tools.join("body")).expect("the text");
+    assert_eq!(
+        body,
+        format!(
+            "Why it is.\n\nWords of another part.\n\n**Joined**\n\n- c.txt, from the branch `{BRANCH}`\n"
+        )
+    );
+    assert_eq!(joining.edits(), 1);
+}
+
+/// Another join read the text before this one wrote, and wrote after it. Breaks: write once and look no more; write the
+/// line into the text that this one had read; or write again where the line stands.
+#[test]
+fn a_join_whose_line_another_one_wrote_over_writes_it_beside_theirs() {
+    let listed = [Listed::of(9, Joining::THEIRS, "b.txt")];
+    let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+    joining.plans();
+    joining.links_for_a_row(URL);
+    let tools = joining.case.tools.path();
+    let other = "Why it is.\n\n**Joined**\n\n- d.txt, from the branch `other`";
+    let both = format!("{other}\n- c.txt, from the branch `{BRANCH}`\n");
+    joining.others_write(&[other, &both]);
+    let ran = joining.joins_with(&["--row", "Bread"]);
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+    let body = fs::read_to_string(tools.join("body")).expect("the text");
+    assert_eq!(body, both);
+    assert_eq!(joining.edits(), 2);
+}
+
+/// Breaks: write for as long as others do; or say nothing of a line that is not there.
+#[test]
+fn a_join_whose_line_is_written_over_each_time_says_so() {
+    let listed = [Listed::of(9, Joining::THEIRS, "b.txt")];
+    let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+    joining.plans();
+    joining.links_for_a_row(URL);
+    joining.others_write(&["One.", "Two.", "Three.", "Four."]);
+    let ran = joining.joins_with(&["--row", "Bread"]);
+    assert_eq!(ran.code, Some(0), "the commits stand there: {}", ran.err);
+    assert!(
+        ran.err.contains("others wrote over it 3 times"),
+        "{}",
+        ran.err
+    );
+    assert_eq!(joining.edits(), 3);
 }
 
 /// Break: start the gh that edits or closes a request without the empty settings.
@@ -2883,6 +2949,53 @@ fn a_join_waits_for_the_checks_of_its_push_and_ends_in_the_same_call() {
     assert_eq!(joining.theirs().lines().count(), 3, "{}", joining.theirs());
 }
 
+/// Break: remove the branch of a join whose push still waits for its checks, which read the commit from there.
+#[test]
+fn a_join_whose_push_waits_keeps_its_branch() {
+    let listed = [
+        Listed::of(9, Joining::THEIRS, "b.txt"),
+        Listed::of(31, BRANCH, "c.txt"),
+    ];
+    let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+    let path = std::env::var("PATH").expect("a PATH");
+    let git = format!(
+        "#!/bin/sh\n[ \"$1\" = push ] && exit {QUEUED}\nPATH='{path}' exec git \"$@\"\n"
+    );
+    let stands_in = joining.case.tools.path().join("git");
+    stands_in.script(&git).expect("the stand-in git");
+    let ran = joining.joins();
+    assert_eq!(ran.code, Some(QUEUED.into()), "{}", ran.err);
+    let held = format!("refs/heads/co-join/{}", pull(URL).number);
+    let head = joining.checkout.path().run(&["rev-parse", &held]);
+    assert!(ran.out.contains(head.trim()), "{}", ran.out);
+}
+
+/// Breaks: leave the branch of a join whose push is over; or remove that of another join whose push goes on.
+#[test]
+fn a_join_that_goes_on_removes_the_branch_of_what_was_pushed() {
+    let listed = [
+        Listed::of(9, Joining::THEIRS, "b.txt"),
+        Listed::of(31, BRANCH, "c.txt"),
+    ];
+    let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+    let folder = joining.checkout.path();
+    let held = format!("refs/heads/co-join/{}", pull(URL).number);
+    let goes_on_with = |commit: &str| {
+        folder.run(&["update-ref", &held, commit]);
+        let ran = joining.joins();
+        assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+        folder.run(&["for-each-ref", "--format=%(refname)", &held])
+    };
+    goes_on_with("main");
+    let pushed = joining.origin.path().run(&["rev-parse", Joining::THEIRS]);
+    assert_eq!(goes_on_with(pushed.trim()).trim(), "");
+    folder.run(&["checkout", "--quiet", "-b", "other"]);
+    joining.checkout.commit("d.txt", "other\n");
+    let other = folder.head();
+    folder.run(&["checkout", "--quiet", BRANCH]);
+    assert_eq!(goes_on_with(&other).trim(), held);
+}
+
 /// Break: end a join with an error of git while the checks of its push go on, or wait for a message about one without checks.
 #[test]
 fn a_join_that_waited_too_long_for_checks_is_ended_by_the_next_one() {
@@ -3007,18 +3120,18 @@ fn a_join_that_broke_off_after_its_push_is_ended_by_the_next_one() {
     );
 }
 
-/// Breaks: push what conflicts, or leave the folder it was tried in behind.
+/// Breaks: push what conflicts, leave the folder it was tried in behind, or name a file as git puts it in quotes.
 #[test]
 fn a_join_that_conflicts_pushes_nothing_and_names_the_files() {
     let joining = Joining::of(
-        "b.txt",
-        "b.txt",
-        &[Listed::of(9, Joining::THEIRS, "b.txt")],
+        "clé.txt",
+        "clé.txt",
+        &[Listed::of(9, Joining::THEIRS, "clé.txt")],
         "OPEN",
     );
     let ran = joining.joins();
     assert_ne!(ran.code, Some(0), "{}", ran.out);
-    assert!(ran.err.contains("the same lines of b.txt"), "{}", ran.err);
+    assert!(ran.err.contains("the same lines of clé.txt"), "{}", ran.err);
     assert_eq!(joining.theirs().lines().count(), 2, "{}", joining.theirs());
     assert!(joining.case.inbox("developer").is_empty());
     let trees = joining.checkout.path().run(&["worktree", "list"]);

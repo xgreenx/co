@@ -83,7 +83,23 @@ pub(crate) struct Doc<'a> {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) lifts: Vec<Lifted<'a>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) answered: Vec<AnswerDoc<'a>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) back: Vec<&'a str>,
+}
+
+/// What the author of a change says of a finding.
+#[derive(Clone, Copy, Serialize)]
+pub(crate) struct AnswerDoc<'a> {
+    pub(crate) by: &'a str,
+    pub(crate) given: &'a str,
+    pub(crate) finding: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) commit: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) test: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) stays: Option<&'a str>,
 }
 
 /// The judgement of another member's findings.
@@ -142,6 +158,7 @@ impl<'a> Doc<'a> {
             components: vec![HELD],
             prior: Vec::new(),
             lifts: Vec::new(),
+            answered: Vec::new(),
             back: Vec::new(),
         }
     }

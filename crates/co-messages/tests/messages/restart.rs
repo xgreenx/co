@@ -117,6 +117,7 @@ fn a_shown_message_a_restart_cuts_after_its_ask_is_asked_again() {
         answer: false,
         reply: None,
         asks_back: false,
+        acts: Vec::new(),
         files: Vec::new(),
         moved_from: None,
         follows: None,

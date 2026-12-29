@@ -6,7 +6,6 @@ use co_store::store::{
     Store,
 };
 use std::{
-    collections::BTreeSet,
     fmt,
     slice,
     str::FromStr,
@@ -87,6 +86,10 @@ use crate::{
         Yes,
     },
     holds::Held,
+    parts::{
+        Joins,
+        Linked,
+    },
     state::{
         LastVerdict,
         Quoted,
@@ -109,7 +112,7 @@ mod files;
 pub mod local;
 mod trunk;
 
-/// What keeps a request from merging inside a joint one.
+/// What keeps a request from merging inside another one.
 pub(crate) enum PartStop {
     /// A member holds it.
     Held(HeldPr),
@@ -130,7 +133,7 @@ pub(crate) enum PartStop {
 }
 
 impl PartStop {
-    /// The stop it is for the joint request `pr`.
+    /// The stop it is for `pr`, which joins it.
     fn of_joint(&self, pr: &PullRequestRef) -> Stop {
         match self {
             PartStop::Held(_) => {
@@ -199,6 +202,15 @@ impl<G, A: Acting> Merging<'_, G, A> {
     }
 }
 
+/// How a request merges.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MergeWay {
+    /// The method.
+    pub method: AskedMethod,
+    /// Whether it is a joint request, which a person merges.
+    pub joint: bool,
+}
+
 /// One merge `co pr merge` is asked.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MergeRequest {
@@ -206,9 +218,6 @@ pub struct MergeRequest {
     pub pr: PullRequestRef,
     /// The head to merge.
     pub sha: Sha,
-    /// Whether it is a joint request, which merges by a merge commit whatever the repo's method: the heads it joins
-    /// then count as merged.
-    pub joint: bool,
     /// The test runs `build/approvals.toml` asks for that the words of its merge line leave out; none without a line that
     /// tells, and then each run the table asks for the files it changes counts as left out.
     pub unnamed: Option<Vec<String>>,
@@ -226,7 +235,6 @@ impl MergeRequest {
         MergeRequest {
             pr,
             sha,
-            joint: false,
             unnamed: Some(Vec::new()),
             read: None,
             decision: None,
@@ -236,7 +244,7 @@ impl MergeRequest {
 
     /// Whether `other` asks the same merge, whatever their lines tell.
     pub fn is(&self, other: &MergeRequest) -> bool {
-        self.pr == other.pr && self.sha == other.sha && self.joint == other.joint
+        self.pr == other.pr && self.sha == other.sha
     }
 
     /// Takes what another line of the same merge names, `unnamed` being what that one leaves out: a run counts as left
@@ -911,14 +919,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }
         let look = request.look(At::from(self.store.as_ref().now()));
         let mut yes = None;
-        if let Some(task) = self
-            .store
-            .as_ref()
-            .tasks()?
-            .tasks
-            .iter()
-            .find(|task| task.asks_owner(pr))
-        {
+        let listing = self.store.as_ref().tasks()?;
+        if let Some(task) = listing.iter().find(|task| task.asks_owner(pr)) {
             let why = Critical::Task(task.id.clone());
             yes = Some(self.yes_over(
                 request,
@@ -927,7 +929,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             )?);
         }
         let holds = self.holds.on(pr)?.into_iter().map(PartStop::Held);
-        for stop in holds.chain(self.stopped_parts(github, request)?) {
+        let asks_owner = listing.asks_owner();
+        let parts = self.stopped_parts(github, request, &Joins::default(), asks_owner)?;
+        for stop in holds.chain(parts) {
             let why = format!("Held while the merges ran: {stop}");
             match &stop {
                 PartStop::Held(_) | PartStop::Stopped { .. } => {
@@ -965,65 +969,52 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }
     }
 
-    /// What stops the requests that `request` joins: those of its repository that its description links and of which its
-    /// head holds a commit, the newest or not, but for a merged one. For one that is no joint request only the owner's
-    /// stop counts, which holds a row's work whatever request brings it.
+    /// What stops the requests that `pr` joins at `sha`, by `joins`. Those are asked for only where a hold may stand, the
+    /// owner's stop does or, by `asks_owner`, a task asks the owner at all.
     pub(crate) fn stopped_parts(
         &self,
         github: &impl GitHub,
-        request: &MergeRequest,
+        MergeRequest { pr, sha, .. }: &MergeRequest,
+        joins: &Joins,
+        asks_owner: bool,
     ) -> Result<Vec<PartStop>, CompanyError> {
-        let MergeRequest { pr, sha, joint, .. } = request;
         let staff = self.staff()?;
-        if !joint && staff.hold.is_none() {
+        if !self.holds.may_be() && staff.hold.is_none() && !asks_owner {
             return Ok(Vec::new());
         }
-        let text = github.issue_text(pr)?.body.unwrap_or_default();
-        let linked: BTreeSet<PullRequestRef> = PullRequestRef::linked(&text)
-            .filter(|part| part.repo == pr.repo && part != pr)
-            .collect();
+        let Linked { joined, unseen } = joins.of(github, pr, sha)?;
+        if joined.is_empty() && unseen.is_empty() {
+            return Ok(Vec::new());
+        }
         let listing = self.store.as_ref().tasks()?;
-        let mut parts = Vec::new();
-        for part in linked {
-            let mut stops = Vec::new();
-            if *joint {
-                stops.extend(self.holds.on(&part)?.into_iter().map(PartStop::Held));
-                let asking = listing.tasks.iter().find(|task| task.asks_owner(&part));
-                stops.extend(asking.map(|task| PartStop::AsksOwner {
-                    part: part.clone(),
-                    task: task.id.clone(),
-                }));
-            }
-            let hold = staff.hold_of_merge(listing.iter(), &part);
+        let stops = |part: &PullRequestRef| -> Result<Vec<PartStop>, CompanyError> {
+            let holds = self.holds.on(part)?.into_iter();
+            let mut stops: Vec<PartStop> = holds.map(PartStop::Held).collect();
+            let asking = listing.iter().find(|task| task.asks_owner(part));
+            stops.extend(asking.map(|task| PartStop::AsksOwner {
+                part: part.clone(),
+                task: task.id.clone(),
+            }));
+            let hold = staff.hold_of_merge(listing.iter(), part);
             stops.extend(hold.map(|hold| PartStop::Stopped {
                 part: part.clone(),
                 hold: hold.to_string(),
             }));
-            if stops.is_empty() {
-                continue;
-            }
-            let unread = || {
-                Refusal::new(format!(
+            Ok(stops)
+        };
+        for part in unseen {
+            if !stops(part)?.is_empty() {
+                return Err(Refusal::new(format!(
                     "GitHub shows no {part}, which {pr} links and which may not merge yet."
                 ))
-            };
-            let head = github
-                .heads(slice::from_ref(&part))?
-                .whole()?
-                .remove(&part)
-                .ok_or_else(unread)?;
-            if head.state == PrState::Merged {
-                continue;
-            }
-            // A head that holds any commit of a request holds its oldest.
-            let oldest = github.pr_commits(&part)?.into_iter().next();
-            if let Some(oldest) = oldest
-                && github.contains(&part.repo, &oldest, sha.as_str())?
-            {
-                parts.extend(stops);
+                .into());
             }
         }
-        Ok(parts)
+        let mut stopped = Vec::new();
+        for part in joined {
+            stopped.extend(stops(part)?);
+        }
+        Ok(stopped)
     }
 
     /// Whether this session may merge `request`'s PR now, from `state` and what `github` tells of its reviews and its
@@ -1080,7 +1071,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         if let Some(refusal) = Stop::refusal(&stops, &request.pr, looked) {
             return Err(refusal.into());
         }
-        let method = self.method(request, state)?;
+        let method = self.method(github, request, state)?;
         let told = stops
             .into_iter()
             .filter(|stop| matches!(stop.kind, StopKind::Run | StopKind::Beside));
@@ -1187,7 +1178,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let holds = state.holds.iter().flatten();
         stops.extend(holds.map(|hold| Stop::new(StopKind::Held, Held(hold).to_string())));
         stops.extend(
-            self.stopped_parts(github, request)?
+            self.stopped_parts(github, request, &state.joins, state.asks_owner)?
                 .iter()
                 .map(|stop| stop.of_joint(pr)),
         );
@@ -1335,52 +1326,55 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Ok(runs.into_iter().map(line).collect())
     }
 
-    /// How `request`'s PR merges: by a merge commit for a joint request, and for one with rows of several members where its repo
-    /// allows it; else as `build/approvals.toml` asks. Refused where its repo allows no such merge.
+    /// How `request`'s PR merges, as [`Company::method_asked`] tells it. Refused where its repo allows no such merge.
     pub(crate) fn method(
         &self,
+        github: &impl GitHub,
         request: &MergeRequest,
         state: &State,
-    ) -> Result<MergeMethod, Refusal> {
+    ) -> Result<MergeMethod, CompanyError> {
         let (repo, merge) = (&request.pr.repo, &state.standing.merge);
         let several = state.is_of_several.then_some(merge.methods);
-        let asked = self.method_for(repo, request.joint, several);
-        merge
-            .methods
-            .choose(asked, merge.rebaseable)
-            .ok_or_else(|| {
-                let by = match request.joint {
-                    true => "a joint request",
-                    false => "build/approvals.toml",
-                };
-                Refusal::new(format!("{repo} allows no {asked}; {by} asks for one."))
-            })
+        let (asked, by) =
+            self.method_asked(repo, several, || state.joins_others(github))?;
+        let method = merge.methods.choose(asked, merge.rebaseable);
+        let refused =
+            || Refusal::new(format!("{repo} allows no {asked}; {by} asks for one."));
+        Ok(method.ok_or_else(refused)?)
     }
 
-    /// The method that a request of `repo` asks for, `joint` where its merge line says that it is a joint one; `several` are
-    /// the methods that the repo allows, for one with rows of several members.
-    fn method_for(
+    /// The method that a request of `repo` asks for, and what asks for it. One with rows of several members takes a merge
+    /// commit where the repo allows it, `several` being what it allows for such a one; one that `joins` others takes nothing
+    /// else, since only then do they count as merged.
+    fn method_asked(
         &self,
         repo: &Repo,
-        joint: bool,
         several: Option<MergeMethods>,
-    ) -> AskedMethod {
-        match joint || several.is_some_and(|allowed| allowed.merge) {
-            true => AskedMethod::Merge,
-            false => self.config.approvals.merge.method_of(repo),
-        }
+        joins: impl FnOnce() -> Result<bool, CompanyError>,
+    ) -> Result<(AskedMethod, &'static str), CompanyError> {
+        Ok(
+            match several.is_some_and(|allowed| allowed.merge) || joins()? {
+                true => (AskedMethod::Merge, "a joint request"),
+                false => (
+                    self.config.approvals.merge.method_of(repo),
+                    "build/approvals.toml",
+                ),
+            },
+        )
     }
 
-    /// The method that the merge of `pr` asks for, as its merge line tells it; `joint` where the line says that it is a joint
-    /// request. GitHub is read only for one with rows of several members, and one that it does not show then is refused.
-    pub fn asked_method(
+    /// How `pr` merges at `sha`, as its merge line tells it. One with rows of several members that GitHub does not show
+    /// is refused.
+    pub fn way(
         &self,
         github: &impl GitHub,
         pr: &PullRequestRef,
-        joint: bool,
-    ) -> Result<AskedMethod, CompanyError> {
+        sha: &Sha,
+    ) -> Result<MergeWay, CompanyError> {
+        let joins = Joins::default();
+        let joins = || Ok(!joins.of(github, pr, sha)?.joined.is_empty());
         let mut several = None;
-        if !joint && self.is_of_several(&self.store.as_ref().tasks()?, pr)? {
+        if self.is_of_several(&self.store.as_ref().tasks()?, pr)? {
             let states = github.merge_states(slice::from_ref(pr))?.whole()?;
             let merge = states.get(pr).ok_or_else(|| {
                 Refusal::new(format!(
@@ -1389,7 +1383,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             })?;
             several = Some(merge.methods);
         }
-        Ok(self.method_for(&pr.repo, joint, several))
+        let (method, _) = self.method_asked(&pr.repo, several, joins)?;
+        Ok(MergeWay {
+            method,
+            joint: several.is_some() || joins()?,
+        })
     }
 
     /// Why the merge table leaves `request`'s PR to the owner: for a file it changes, unless `state` holds the check an

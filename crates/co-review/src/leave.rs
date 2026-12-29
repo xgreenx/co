@@ -167,8 +167,8 @@ impl Leaving {
                 .trim()
                 .to_owned())
         };
-        let changed = text(&["--no-optional-locks", "status", "--porcelain"])?;
-        if let Some(line) = changed.lines().next() {
+        let changed = text(&["--no-optional-locks", "status", "--porcelain", "-z"])?;
+        if let Some(line) = changed.split_terminator('\0').next() {
             return Err(Refusal::new(format!(
                 "{} holds changes nobody else can read ({line}); commit and push them, then let the row go.",
                 folder.display()

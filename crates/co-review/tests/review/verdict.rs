@@ -144,6 +144,7 @@ use co_ledger::{
 use crate::{
     decided::Decided as _,
     findings::{
+        AnswerDoc,
         Doc,
         FIXED,
         Found,
@@ -163,6 +164,7 @@ use crate::{
     },
 };
 
+mod answered;
 mod back;
 mod handed;
 mod lifts;
@@ -899,7 +901,20 @@ fn the_author_and_a_reviewer_of_its_position_answer_each_for_their_own_findings(
             Ok(bench.verdict(key, asked).refused())
         };
         assert_eq!(gives(raises, &Doc::of("changes", &[KEPT]))?, "");
-        assert_eq!(gives(approves, &Doc::of("approve", &[]))?, "", "{raises}");
+        let mut approve = Doc::of("approve", &[]);
+        let given = bench.load()?.verdicts().next_back().ok_or("a verdict")?.at;
+        let given = given.to_string();
+        if approves == "developer" {
+            approve.answered.push(AnswerDoc {
+                by: "dry-peer",
+                given: &given,
+                finding: 1,
+                commit: None,
+                test: None,
+                stays: Some("the row is written again at the next start"),
+            });
+        }
+        assert_eq!(gives(approves, &approve)?, "", "{raises}");
         assert_eq!(bench.load()?.open_findings(&pull(URL)).len(), 1);
     }
     Ok(())
