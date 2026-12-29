@@ -106,12 +106,15 @@ fn desk() -> Desk {
     desk
 }
 
-fn duty(desk: &Desk, writer: Asked) -> LeftoverDuty<Asked> {
-    LeftoverDuty {
-        staff: Arc::new(KeptStaff::of(Arc::clone(desk.store.reading()))),
-        sends: desk.duties.sends.clone(),
-        writer,
-        tried: Vec::new(),
+impl Desk {
+    /// The duty that has what is left over written by `writer`.
+    fn hands_over(&self, writer: Asked) -> LeftoverDuty<Asked> {
+        LeftoverDuty {
+            staff: Arc::new(KeptStaff::of(Arc::clone(self.store.reading()))),
+            sends: self.duties.sends.clone(),
+            writer,
+            tried: Vec::new(),
+        }
     }
 }
 
@@ -121,7 +124,7 @@ fn a_merged_request_with_a_small_finding_left_is_handed_over() {
     let desk = desk();
     let asked = Asked::default();
     desk.at(NOW);
-    desk.duties.turn(&mut duty(&desk, asked.clone()));
+    desk.duties.turn(&mut desk.hands_over(asked.clone()));
     let change = ChangeName::from(pull(SMALL));
     assert_eq!(*asked.changes.lock().unwrap(), [format!("{TASK} {change}")]);
 }
@@ -134,7 +137,7 @@ fn a_write_that_fails_is_kept_as_tried() {
         refuses: true,
         ..Asked::default()
     };
-    let mut duty = duty(&desk, refusing);
+    let mut duty = desk.hands_over(refusing);
     desk.at(NOW);
     desk.duties.turn(&mut duty);
     assert_eq!(duty.tried.len(), 1);

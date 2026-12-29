@@ -229,24 +229,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             Checkout::listed(files).trim_end_matches('\n').to_owned(),
         ]);
         lines.extend(Generated::told(generated));
-        if let Some(Reviewer {
-            task, member, role, ..
-        }) = &reviewer
-        {
-            let prior = task.prior(&change.name, member, role);
-            if let Some(last) = prior.last() {
-                lines.push(String::new());
-                lines.push(format!(
-                    "these findings of your {} verdicts are open; `prior` judges each:",
-                    called(role.as_str())
-                ));
-                for one in &prior {
-                    if one.at != last.at {
-                        lines.push(format!("with \"given\": \"{}\":", one.at));
-                    }
-                    lines.extend(Self::held(one));
-                }
-            }
+        if let Some(reviewer) = &reviewer {
+            lines.extend(Self::own(reviewer, change));
         }
         if let Some(reviewer) = reviewer.as_ref().filter(|_| whole) {
             lines.extend(Self::others(reviewer, change));
@@ -254,6 +238,31 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         lines.push(String::new());
         lines.push(String::from_utf8_lossy(diff).into_owned());
         Ok(lines.join("\n"))
+    }
+
+    /// The findings of the reviewer's own verdicts that are open, which it judges; nothing where none is.
+    fn own(reviewer: &Reviewer, change: &Change) -> Vec<String> {
+        let Reviewer {
+            task, member, role, ..
+        } = reviewer;
+        let prior = task.prior(&change.name, member, role);
+        let Some(last) = prior.last() else {
+            return Vec::new();
+        };
+        let mut lines = vec![
+            String::new(),
+            format!(
+                "these findings of your {} verdicts are open; `prior` judges each:",
+                called(role.as_str())
+            ),
+        ];
+        for one in &prior {
+            if one.at != last.at {
+                lines.push(format!("with \"given\": \"{}\":", one.at));
+            }
+            lines.extend(Self::held(one));
+        }
+        lines
     }
 
     /// The findings of other members of the reviewer's role that are open, which it may judge in their place: those of

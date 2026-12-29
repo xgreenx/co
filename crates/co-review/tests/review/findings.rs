@@ -196,6 +196,14 @@ impl Desk {
         Ok(Findings::load(&self.file(&serde_json::to_string(doc)?)?)?)
     }
 
+    /// A verdict of the reviewer's own that held these findings.
+    fn own(&self, found: &[Found<'_>]) -> Outcome<Verdict> {
+        Ok(Verdict {
+            findings: self.load(&Doc::of("changes", found))?.tags(),
+            ..verdict_of("developer", Decision::Changes)
+        })
+    }
+
     /// The refusal reading `text` gives.
     fn refused(&self, text: &str) -> Outcome<String> {
         match Findings::load(&self.file(text)?) {
@@ -780,14 +788,6 @@ fn a_fence_left_open_in_the_thread_text_is_refused() -> Outcome {
     Ok(())
 }
 
-/// A verdict of the reviewer's own that held these findings.
-fn own(desk: &Desk, found: &[Found<'_>]) -> Outcome<Verdict> {
-    Ok(Verdict {
-        findings: desk.load(&Doc::of("changes", found))?.tags(),
-        ..verdict_of("developer", Decision::Changes)
-    })
-}
-
 /// `verdict` as it stands with these of its findings open.
 fn held<'t>(at: &str, verdict: &'t Verdict, open: &[usize]) -> Outcome<Earlier<'t>> {
     Ok(Earlier {
@@ -803,7 +803,7 @@ fn held<'t>(at: &str, verdict: &'t Verdict, open: &[usize]) -> Outcome<Earlier<'
 fn a_seat_judges_each_open_finding_of_its_own_once() -> Outcome {
     const OLDER: &str = "2026-12-17T09:00:00+00:00";
     let desk = Desk::new()?;
-    let (older, last) = (own(&desk, &[KEPT])?, own(&desk, &[KEPT, SMALL])?);
+    let (older, last) = (desk.own(&[KEPT])?, desk.own(&[KEPT, SMALL])?);
     let before = [held(OLDER, &older, &[1])?, held(AT, &last, &[1, 2])?];
     let second = |judged: Judged| Judged {
         finding: 2,
@@ -873,7 +873,7 @@ fn a_seat_judges_each_open_finding_of_its_own_once() -> Outcome {
 #[test]
 fn a_changes_may_rest_on_an_earlier_finding_that_is_still_open() -> Outcome {
     let desk = Desk::new()?;
-    let last = own(&desk, &[KEPT, KEPT])?;
+    let last = desk.own(&[KEPT, KEPT])?;
     let before = [held(AT, &last, &[1, 2])?];
     let open = Judged { finding: 2, ..OPEN };
     let broken = Part {
@@ -912,7 +912,7 @@ fn a_changes_may_rest_on_an_earlier_finding_that_is_still_open() -> Outcome {
 #[test]
 fn an_approve_leaves_no_finding_open_that_says_no_severity() -> Outcome {
     let desk = Desk::new()?;
-    let mut last = own(&desk, &[KEPT])?;
+    let mut last = desk.own(&[KEPT])?;
     last.findings[0].severity = None;
     let before = [held(AT, &last, &[1])?];
     let approve = Doc::of("approve", &[]).after(&[OPEN]);
