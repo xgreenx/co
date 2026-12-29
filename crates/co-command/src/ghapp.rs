@@ -440,6 +440,7 @@ pub struct AppConfig {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct AppToml {
     id: u64,
     key: String,

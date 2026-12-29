@@ -611,6 +611,17 @@ fn this_checkout_s_app_toml_loads() {
     assert!(!config.installations.is_empty());
 }
 
+/// Break: drop a misspelt key in silence, so that a line of the file does nothing.
+#[test]
+fn a_key_of_the_app_s_settings_that_nobody_knows_is_named() {
+    let build = tempfile::tempdir().expect("a build folder");
+    let app = "id = 7\nkey = \"/none/app.pem\"\nprot = 1\n[installations]\nada = 11\n";
+    fs::write(build.path().join("app.toml"), app).expect("the App's settings");
+    let refused = AppConfig::load(&Build::at(build.path())).expect_err("a typo");
+    let why = refused.to_string();
+    assert!(why.contains("unknown field `prot`"), "{why}");
+}
+
 /// Breaks: take the port of today for the one the file says; ask an `app.toml` of a company without an App; or let the system
 /// choose the port, which no tunnel would find.
 #[test]

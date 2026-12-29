@@ -1,6 +1,9 @@
 //! One row of a plan written anew, or a new one below another; every other line stays as written.
 
-use std::str::FromStr;
+use std::{
+    collections::HashSet,
+    str::FromStr,
+};
 
 use co_core::Cell as _;
 use thiserror::Error;
@@ -11,6 +14,7 @@ use super::{
     Need,
     Plan,
     Row,
+    SHARES,
     Table,
     cells,
     state_cell::OPEN,
@@ -114,6 +118,38 @@ impl Plan {
                 found: rest + usize::from(last.is_some()),
             }),
         }
+    }
+
+    /// The text with an empty column `shares` more in the table of the row `id`; as it is where the table has one.
+    pub fn with_shares(&self, id: &str) -> Result<String, RowError> {
+        let row = self.one_row(id)?;
+        let table = self.table_of(&row);
+        let Some(table) = table.filter(|table| table.column(SHARES).is_none()) else {
+            return Ok(self.text.clone());
+        };
+        let width = table.header.len();
+        let wider = |line: &str, more: &str| {
+            let mut line = cells(line);
+            line.resize(line.len().max(width), String::new());
+            line.insert(width, more.to_owned());
+            format!("| {} |", line.join(" | "))
+        };
+        let body: HashSet<usize> = table.body.iter().map(|(at, _)| *at).collect();
+        let mut text = String::new();
+        for (at, held) in self.text.split_inclusive('\n').enumerate() {
+            let line = held.trim_end_matches(['\r', '\n']);
+            match at {
+                at if at + 1 == table.rule => text += &wider(line, SHARES),
+                at if at == table.rule => {
+                    text += line.trim_end().trim_end_matches('|');
+                    text += "|---|";
+                }
+                at if body.contains(&at) => text += &wider(line, ""),
+                _ => text += line,
+            }
+            text += &held[line.len()..];
+        }
+        Ok(text)
     }
 
     /// The text with `new` in the cells of the row `id`, and `more` behind the text of its first one.

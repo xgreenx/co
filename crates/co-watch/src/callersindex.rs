@@ -179,6 +179,23 @@ impl UnderReview {
         }
     }
 
+    /// The last commits of those among the `open` that the change of another one may stand on, which `is_own` tells: requests of
+    /// ours. A ready one was let go by the lints, and a merge of the change would bring what they still ask of a draft, so only
+    /// a change that `is_draft` itself leaves that to it.
+    pub(crate) fn below(
+        open: &[UnderReview],
+        is_own: impl Fn(&UnderReview) -> bool,
+        is_draft: bool,
+    ) -> BTreeSet<Sha> {
+        let others = open.iter().filter(|one| {
+            one.ours
+                && one.name.pull_request().is_some()
+                && !is_own(one)
+                && (is_draft || !one.draft)
+        });
+        others.map(|one| one.head.clone()).collect()
+    }
+
     /// The folder that its head is built in.
     fn place(&self) -> Place {
         match &self.branch {
@@ -203,6 +220,10 @@ pub trait Reviewed: Send + Sync {
     /// Each repository that may have one.
     fn repositories(&self) -> BTreeSet<Repo>;
 
+    /// Hears in which repositories of ours at GitHub somebody works, all of them each time: a request there counts, though no
+    /// task links it and no project names the repository. Who has a fixed list of requests has no use for it.
+    fn work_goes_on_in(&self, _: BTreeSet<Repo>) {}
+
     /// Each open request of `repo`; none while they are not known.
     fn under_review(&self, repo: &Repo) -> Option<Vec<UnderReview>>;
 }
@@ -212,8 +233,12 @@ impl Reviewed for OpenRequests {
         self.told().repositories()
     }
 
+    fn work_goes_on_in(&self, repos: BTreeSet<Repo>) {
+        OpenRequests::work_goes_on_in(self, repos);
+    }
+
     fn under_review(&self, repo: &Repo) -> Option<Vec<UnderReview>> {
-        self.told().under_review(repo)
+        self.open_in(repo)
     }
 }
 
@@ -455,6 +480,8 @@ pub struct Building {
     pub began: Timestamp,
     /// What it does as one of ours is to begin.
     pub stand: Stand,
+    /// Whether one of ours waits for its place.
+    pub is_awaited: Arc<Mutex<bool>>,
 }
 
 /// What the build of a stranger's head does as one of ours is to begin.
@@ -464,7 +491,10 @@ pub enum Stand {
     Yields,
     /// It goes on, since its request was [`LATE`]: what stops it is a merge of its repository, a push there, or a change there
     /// that a command points at.
-    Keeps,
+    Keeps {
+        /// When it kept its place for long enough.
+        until: Timestamp,
+    },
     /// It stops, since it kept its place for as long as [`KEEPS`]: its request had its turn.
     Kept,
 }
@@ -473,13 +503,18 @@ impl Stand {
     /// That at `now` of a build that began at `began`, whose request waits since `since`.
     fn of(since: Timestamp, began: Timestamp, now: Timestamp) -> Stand {
         let late = since + LATE;
+        let until = late.max(began) + KEEPS;
         if now < late {
             Stand::Yields
-        } else if now < late.max(began) + KEEPS {
-            Stand::Keeps
+        } else if now < until {
+            Stand::Keeps { until }
         } else {
             Stand::Kept
         }
+    }
+
+    fn keeps_place(self) -> bool {
+        matches!(self, Stand::Keeps { .. })
     }
 }
 
@@ -727,6 +762,21 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
     type Told = KeepsNothing;
     type Error = CallersIndexError;
 
+    /// The moment the place is free that one of ours waits for: no event tells of it.
+    fn next(&self, now: Timestamp) -> Option<Timestamp> {
+        let building = self.building.as_ref()?;
+        let repo = building.name.repo();
+        if !self.aside.iter().any(|build| build.repo == *repo) {
+            return None;
+        }
+        match building.stand {
+            Stand::Yields => None,
+            Stand::Keeps { until } => Some(until),
+            // The time ran out after this pass had asked for the place.
+            Stand::Kept => Some(now),
+        }
+    }
+
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
         let IndexHeard { room, count, .. } = &self.heard;
         let open = (Arc::clone(&self.reviewed), self.here.clone());
@@ -746,6 +796,12 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
         let mut turns = Turns::of(&self.state)?;
         let pushed = mem::take(&mut *self.heard.pushed.lock().whole());
         let mut kept = self.note_work(&mut turns, &pushed, now);
+        let ours = turns
+            .lines
+            .worked
+            .repositories()
+            .filter(|repo| named.ours.holds(repo) && self.here.place(repo).is_none());
+        self.reviewed.work_goes_on_in(ours.cloned().collect());
         let repos = self.in_work(&turns, &named);
         kept = kept.and(self.fetch_beside(&named.ours.projects, &pushed, now));
         for repo in &repos {
@@ -975,6 +1031,13 @@ impl<G: GitHub> CallersIndex<G> {
             let now = time.now();
             let mut due = self.waiting().ours(&turns.lines, now)?;
             kept = kept.and(mem::replace(&mut due.read, Ok(())));
+            // After a start the requests are known only once the pass goes on.
+            for one in &due.requests {
+                let repo = one.name.repo();
+                if self.mains.last(repo).is_none() {
+                    kept = kept.and(self.main_of(repo, now).map(drop));
+                }
+            }
             if due.known {
                 let waiting: Vec<_> = due.requests.iter().map(Head::of).collect();
                 turns.lines.keep_only(&waiting);
@@ -998,11 +1061,13 @@ impl<G: GitHub> CallersIndex<G> {
             kept = kept.and(self.build_stranger_s(turns, theirs));
             let (waiting, free): (Vec<_>, Vec<_>) = left
                 .into_iter()
-                .partition(|one| self.is_taken(one.name.repo()) && !merges(one));
-            self.aside.extend(waiting.into_iter().map(|one| UnderWay {
-                repo: one.name.repo().clone(),
-                head: Some(Head::of(one)),
-            }));
+                .partition(|one| !merges(one) && self.awaits(one.name.repo()));
+            for one in waiting {
+                self.aside.insert(UnderWay {
+                    repo: one.name.repo().clone(),
+                    head: Some(Head::of(one)),
+                });
+            }
             let Some(next) = free.first() else {
                 return kept.and(turns.save().map_err(CallersIndexError::from));
             };
@@ -1065,7 +1130,7 @@ impl<G: GitHub> CallersIndex<G> {
             self.waits.remove(repo);
             return Ok(());
         };
-        if self.is_taken(repo) {
+        if self.awaits(repo) {
             self.aside.insert(own);
             return Ok(());
         }
@@ -1174,13 +1239,18 @@ impl<G: GitHub> CallersIndex<G> {
             .then(|| self.watched(repo).copy().base(main).ok())?
     }
 
-    /// Whether a stranger's build that keeps its place goes on in the folder of `repo`.
-    fn is_taken(&self, repo: &Repo) -> bool {
-        self.building.as_ref().is_some_and(|building| {
-            building.stand == Stand::Keeps
-                && building.ended.get().is_none()
-                && building.name.repo() == repo
-        })
+    /// Has one of ours in `repo` wait for the stranger's build that keeps its place there, whose end then brings the next pass;
+    /// `false` where none goes on.
+    fn awaits(&self, repo: &Repo) -> bool {
+        let keeps = |one: &&Building| one.stand.keeps_place() && one.name.repo() == repo;
+        self.building
+            .as_ref()
+            .filter(keeps)
+            .is_some_and(|building| {
+                // Said before the end is looked for: one that comes in between rings.
+                *building.is_awaited.lock().whole() = true;
+                building.ended.get().is_none()
+            })
     }
 
     /// Ends the build of a stranger's head that goes on, since one of ours is to begin in `repo`. One that keeps its place
@@ -1188,7 +1258,7 @@ impl<G: GitHub> CallersIndex<G> {
     fn stop_stranger_s(&self, repo: &Repo) {
         if let Some(building) = &self.building
             && building.ended.get().is_none()
-            && (building.stand != Stand::Keeps || building.name.repo() == repo)
+            && (!building.stand.keeps_place() || building.name.repo() == repo)
         {
             let name = &building.name;
             tracing::info!(%name, "the build of a stranger's head is stopped for one of ours");
@@ -1236,7 +1306,7 @@ impl<G: GitHub> CallersIndex<G> {
             building.stand = Stand::of(since(&building.name), building.began, now);
         }
         let keeps = self.building.as_ref();
-        let keeps = keeps.filter(|one| one.stand == Stand::Keeps);
+        let keeps = keeps.filter(|one| one.stand.keeps_place());
         turns.lines.keeps_place = keeps.map(|one| one.name.clone());
         ended.and(due.read)?;
         if self.building.is_some() {
@@ -1278,6 +1348,8 @@ impl<G: GitHub> CallersIndex<G> {
         let part = Part::here();
         let ended = Arc::new(OnceLock::new());
         let (end, heard) = (Arc::clone(&ended), self.heard.clone());
+        let is_awaited = Arc::<Mutex<bool>>::default();
+        let awaited = Arc::clone(&is_awaited);
         let run = move || {
             let ran = AssertUnwindSafe(|| part.does(|| build.run(now)));
             let ran = match panic::catch_unwind(ran) {
@@ -1285,19 +1357,20 @@ impl<G: GitHub> CallersIndex<G> {
                 Err(_) => Err("it panicked".to_owned()),
             };
             let ended = end.get_or_init(|| ran.unwrap_or_else(Ended::Unkept));
-            // Ours of its repository may wait for it. One whose answer was not kept is due again: the next look tries it.
-            if !matches!(ended, Ended::Unkept(_)) {
+            // One whose answer was not kept is due again at once: where none of ours waits, the next look tries it.
+            if !matches!(ended, Ended::Unkept(_)) || *awaited.lock().whole() {
                 heard.ring();
             }
         };
         named.spawn(run).map_err(CallersIndexError::Thread)?;
         tracing::info!(name = %next.name, waited = %now.duration_since(since), ?stand, "the build of a stranger's head begins");
-        turns.lines.keeps_place = (stand == Stand::Keeps).then(|| next.name.clone());
+        turns.lines.keeps_place = stand.keeps_place().then(|| next.name.clone());
         self.building = Some(Building {
             name: next.name,
             ended,
             began: now,
             stand,
+            is_awaited,
         });
         Ok(())
     }

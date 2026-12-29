@@ -160,6 +160,7 @@ fn run(
         slow_server: None,
         cleared: None,
         tells: None,
+        finds: None,
         shut: None,
         losses: 0,
         ended,

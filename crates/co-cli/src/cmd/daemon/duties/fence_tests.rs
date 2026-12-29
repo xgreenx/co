@@ -10,4 +10,12 @@ impl Starting<'_> {
             None => Ok(()),
         }
     }
+
+    /// Starts what has the whole suite run, where `version.toml` names a time for it.
+    pub(crate) fn whole_suite(&mut self) -> Result<(), Refusal> {
+        match self.common.daemon.whole_suite()? {
+            Some(tests) => self.start(tests),
+            None => Ok(()),
+        }
+    }
 }

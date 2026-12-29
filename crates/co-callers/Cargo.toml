@@ -18,6 +18,10 @@ test = false
 name = "co-callers"
 path = "bin/main.rs"
 
+# test-helpers: a build without a fence, for the suites on a system that has none.
+[features]
+test-helpers = []
+
 [dependencies]
 base64.workspace = true
 co-core.workspace = true
@@ -43,6 +47,7 @@ tracing.workspace = true
 co-facts.workspace = true
 
 [dev-dependencies]
+co-callers = { path = ".", features = ["test-helpers"] }
 co-fixtures = { workspace = true, features = ["test-helpers"] }
 tracing-subscriber.workspace = true
 

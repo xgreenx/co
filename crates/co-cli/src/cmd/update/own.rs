@@ -27,6 +27,7 @@ use co_callers::{
     Compiler,
     MakeError,
     Results,
+    Tested,
 };
 use co_core::{
     Env,
@@ -84,7 +85,9 @@ const FOLDER: &str = "build";
 /// The words by which the queue names a build.
 const WORDS: [&str; 5] = ["co", "version", "next", "--by-itself", "--builds"];
 /// Those by which it names a run of the tests that start a fence.
-const TESTS: [&str; 5] = ["co", "version", "next", "--by-itself", "--fence-tests"];
+const FENCE_TESTS: [&str; 5] = ["co", "version", "next", "--by-itself", "--fence-tests"];
+/// Those by which it names a run of the whole suite.
+const WHOLE_SUITE: [&str; 5] = ["co", "version", "next", "--by-itself", "--whole-suite"];
 /// What a build holds until its end, in the folder of the versions, and what it says, beside it.
 const LOCK: &str = "build.lock";
 const LOG: &str = "build.log";
@@ -131,6 +134,40 @@ pub struct Wanted {
     pub folder: PathBuf,
 }
 
+/// What this machine does with a commit of ours in its turn in the queue.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Work {
+    /// It builds the program.
+    Build,
+    /// It runs these tests.
+    Tests(Tested),
+}
+
+impl Work {
+    /// The words by which the queue names it.
+    fn words(self) -> &'static [&'static str] {
+        match self {
+            Work::Build => &WORDS,
+            Work::Tests(Tested::Fenced) => &FENCE_TESTS,
+            Work::Tests(Tested::All) => &WHOLE_SUITE,
+        }
+    }
+
+    /// Its run at the commit of `wanted`. The queue starts no two runs of one clone at once: a build and the whole suite take
+    /// the memory of the machine in turn, and the tests that start a fence, which a version waits for as it does for its
+    /// build, go beside either.
+    pub fn run(self, wanted: &Wanted) -> What {
+        let clone = match self {
+            Work::Build | Work::Tests(Tested::All) => &wanted.history,
+            Work::Tests(Tested::Fenced) => &wanted.folder,
+        };
+        What::by_itself(
+            (&wanted.commit.repo, clone, &wanted.commit.rev),
+            self.words().iter().map(|word| (*word).to_owned()).collect(),
+        )
+    }
+}
+
 /// A process of this program that outlives the one that starts it.
 pub(crate) struct Beside<'b> {
     /// The main checkout, in which it starts.
@@ -171,9 +208,10 @@ pub trait Builds {
         newer: &dyn Fn(&Commit) -> Result<Option<Wanted>, Refusal>,
     ) -> Result<Built, Unbuilt>;
 
-    /// What came of the tests of `wanted` that start a fence. `newer` as with [`Builds::build`].
+    /// What came of the tests of `wanted` that `tested` names. `newer` as with [`Builds::build`].
     fn tests(
         &self,
+        tested: Tested,
         wanted: &mut Wanted,
         newer: &dyn Fn(&Commit) -> Result<Option<Wanted>, Refusal>,
     ) -> Result<Results, Unbuilt>;
@@ -247,25 +285,20 @@ impl InQueue<'_, '_, '_> {
         Ok(Compiler::named_in(&named)?)
     }
 
-    /// Has `work` done at the commit of `wanted` once the turn has come, or at that of what `newer` gives then. The queue
-    /// names it by `words`.
+    /// Does `work` by `does` at the commit of `wanted` once the turn has come, or at that of what `newer` gives then.
     fn at<T>(
         &self,
-        words: &[&str],
+        work: Work,
         wanted: &mut Wanted,
         newer: &dyn Fn(&Commit) -> Result<Option<Wanted>, Refusal>,
-        work: impl FnOnce(&Here<'_>, &Sha) -> Result<T, Unbuilt>,
+        does: impl FnOnce(&Here<'_>, &Sha) -> Result<T, Unbuilt>,
     ) -> Result<T, Unbuilt> {
         let toolchains = self.toolchains.as_ref().ok_or_else(|| {
             Refusal::new("this program names no compiler of its own for this system")
         })?;
         // Before the turn: a commit that waits for GitHub's program is met again at each call.
         let mut compiler = self.compiler(wanted)?;
-        let what = What::by_itself(
-            (&wanted.commit.repo, &wanted.history, &wanted.commit.rev),
-            words.iter().map(|word| (*word).to_owned()).collect(),
-        );
-        self.queue.in_turn(what, || {
+        self.queue.in_turn(work.run(wanted), || {
             if let Some(newer) = newer(&wanted.commit)? {
                 *wanted = newer;
                 compiler = self.compiler(wanted)?;
@@ -283,7 +316,7 @@ impl InQueue<'_, '_, '_> {
                 serves: Some(env!("CO_COMMIT")).filter(|commit| !commit.is_empty()),
                 runner: &runner,
             };
-            work(&here, &wanted.commit.rev)
+            does(&here, &wanted.commit.rev)
         })
     }
 }
@@ -306,7 +339,7 @@ impl Builds for InQueue<'_, '_, '_> {
         wanted: &mut Wanted,
         newer: &dyn Fn(&Commit) -> Result<Option<Wanted>, Refusal>,
     ) -> Result<Built, Unbuilt> {
-        self.at(&WORDS, wanted, newer, |here, commit| {
+        self.at(Work::Build, wanted, newer, |here, commit| {
             here.build(commit).map_err(|error| match error.into() {
                 // A compiler that finds no room fails as one that finds a fault does.
                 Unbuilt::Faulty(error) => match self.queue.room() {
@@ -320,11 +353,12 @@ impl Builds for InQueue<'_, '_, '_> {
 
     fn tests(
         &self,
+        tested: Tested,
         wanted: &mut Wanted,
         newer: &dyn Fn(&Commit) -> Result<Option<Wanted>, Refusal>,
     ) -> Result<Results, Unbuilt> {
-        self.at(&TESTS, wanted, newer, |here, commit| {
-            Ok(here.tests(commit, &self.scripts)?)
+        self.at(Work::Tests(tested), wanted, newer, |here, commit| {
+            Ok(here.tests(commit, tested, &self.scripts)?)
         })
     }
 }

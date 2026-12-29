@@ -46,11 +46,14 @@ fn looked_from(trees: &str, before: &[(&str, &str)]) -> Option<Vec<Switched>> {
     for (file, text) in [("foundry.toml", ""), ("Dice.sol", "block.prevrandao")] {
         fs::write(beside.join(file), text).expect("another project");
     }
+    let settings = "[tests]\nfiles = [\"chain/checks/**\"]\n";
+    fs::write(clone.folder.path().join("callers.toml"), settings).expect("settings");
     let kept = tempfile::tempdir().expect("a folder");
     let shelf = Shelf::of(kept.path(), &"acme/vaults".parse().expect("a repository"));
     let library = ("lib/Own.sol", OWN);
     let block = [
         ("Dice.sol", "block.prevrandao"),
+        ("checks/Fork.sol", "vm.rollFork(5);"),
         ("more/lib/Roll.sol", "block.prevrandao"),
         ("test/Dice.t.sol", "vm.prevrandao(5);"),
         ("test/lib/Fork.sol", "vm.rollFork(5);"),
@@ -128,7 +131,11 @@ fn each_guard_is_named_with_its_line_and_what_else_refuses_is_not() {
     );
     assert_eq!(
         project.sets_block,
-        ["chain/test/Dice.t.sol", "chain/test/lib/Fork.sol"]
+        [
+            "chain/checks/Fork.sol",
+            "chain/test/Dice.t.sol",
+            "chain/test/lib/Fork.sol"
+        ]
     );
     assert_eq!(
         project.reads_word,

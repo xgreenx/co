@@ -1357,10 +1357,6 @@ fn each_command_meets_the_queue_as_it_says() {
                 "usage --json",
                 "prs --json",
                 "run add -- cargo test",
-                "cargo +nightly fmt --check",
-                "cargo --task T-0001 --row Docs test --workspace",
-                "forge test",
-                "playwright test",
                 "run hand ./vendor.sh",
                 "run list",
                 "run out 1 --because answered",
@@ -1530,7 +1526,9 @@ fn a_session_starts_no_daemon_of_the_company() {
 fn a_command_that_waits_is_not_timed() {
     let waits = |line: &str| {
         let words = ["co"].into_iter().chain(line.split(' '));
-        Cli::try_parse_from(words).expect("a command").waits()
+        let words = words.map(OsString::from).collect();
+        let (cli, _) = Cli::of(words, Some(&Build::at("/nowhere"))).expect("a command");
+        cli.waits()
     };
     for line in [
         "timeout 30 gh pr merge 1",

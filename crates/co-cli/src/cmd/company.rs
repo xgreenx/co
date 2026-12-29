@@ -151,7 +151,10 @@ pub use first::FirstArgs;
 pub use handover::HandoverArgs;
 pub use helped::HelpedArgs;
 pub use hold::HoldArgs;
-pub use join::JoinArgs;
+pub use join::{
+    JoinArgs,
+    Reached,
+};
 pub use land::LandArgs;
 pub use leave::LeaveArgs;
 pub use link::LinkArgs;
@@ -909,6 +912,10 @@ impl Post<'_, '_> {
                 .map(|line| format!("{line}\n"))
                 .collect::<String>(),
         )?;
+        // The rows of a merged design stand as it has them, so their lead says it afterwards.
+        if let Some(rows) = co.unshared(id, (&planned.before, &planned.after))? {
+            self.out.print(format_args!("{rows}\n"))?;
+        }
         self.brief_changed(co, id, planned)?;
         if !planned.owes.is_empty() {
             let asks =

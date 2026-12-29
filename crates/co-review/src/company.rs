@@ -770,7 +770,10 @@ impl Company<'_> {
     pub fn plan(&mut self, rewrite: &Rewrite<'_>) -> Result<Planned, CompanyError> {
         let store = self.store;
         let known = self.known_for(rewrite)?;
-        let planned = store.write(|write| self.written(write, rewrite, known.clone()));
+        let planned = store.write(|write| {
+            let planned = self.written(write, rewrite, known.clone())?;
+            self.says_shares(rewrite.task_id, planned)
+        });
         planned.map_err(|error| self.counted(error))
     }
 

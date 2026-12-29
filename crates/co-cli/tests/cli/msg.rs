@@ -57,6 +57,7 @@ use co_cli::{
             Mail,
             MarkRead,
             MergeFolder,
+            Methods,
             Msg,
             Opener,
             Prompt,
@@ -76,6 +77,7 @@ use co_cli::{
     },
 };
 use co_core::{
+    AskedMethod,
     Build,
     ChangeName,
     CompanySession,
@@ -276,6 +278,8 @@ struct Member {
     session: CompanySession,
     github: Box<Opener<'static>>,
     places: Box<EmptyPlaces<'static>>,
+    /// The method that a merge asks for.
+    method: Box<Methods<'static>>,
     /// The rows it holds.
     rows: Vec<Subtask>,
     outbox: Box<dyn Fn() -> Result<Outbox, Refusal>>,
@@ -312,6 +316,7 @@ impl Member {
                 Err(Refusal::new("this member reads no GitHub"))
             }),
             places: Box::new(|_, _| Ok(Some(Vec::new()))),
+            method: Box::new(|_, _| Ok(AskedMethod::Squash)),
             conversation: None,
             rows: Vec::new(),
             outbox: Box::new(|| Err(Refusal::new("this member sends no files"))),
@@ -377,6 +382,7 @@ impl Member {
             daemon,
             github: &*self.github,
             merges: &merges,
+            method: &*self.method,
             from: &self.from,
             places: &*self.places,
             rows,
@@ -403,7 +409,7 @@ fn no_rows(_: Option<Subtask>, _: &[AskedAct], _: &str) -> Result<AskedRow, Refu
     Ok(AskedRow::NoneHeld)
 }
 
-/// The sample company's merge table: [`REPO`] squashes, and asks [`RUN`] of a change of its `build/`.
+/// The sample company's merge table: [`REPO`] asks [`RUN`] of a change of its `build/`.
 fn merges() -> Result<MergeTable, Refusal> {
     let config =
         Config::load(&Build::compiled()).map_err(|e| Refusal::new(e.to_string()))?;
@@ -800,6 +806,15 @@ impl<'a> Merging<'a> {
         &self,
         fill: impl Fn(&mut FakeGitHub, &str, &str) + 'static,
     ) -> (Outgoing, String) {
+        self.sent_by(|member| member, fill)
+    }
+
+    /// The same, sent by what `sender` makes of the member.
+    fn sent_by(
+        &self,
+        sender: impl FnOnce(Member) -> Member,
+        fill: impl Fn(&mut FakeGitHub, &str, &str) + 'static,
+    ) -> (Outgoing, String) {
         let (repo, head, _) = merged_main_then_main_moved();
         let sent = SentTo {
             id: id("M-74012"),
@@ -819,6 +834,7 @@ impl<'a> Merging<'a> {
             fill(&mut github, &url, &shown);
             github
         });
+        let member = sender(member);
         let ran = member.run(self.send(pr, &head)).expect("the send answers");
         let (outgoing, _) = member.daemon.asked::<SendRoute>(0);
         (outgoing, ran.out)
@@ -1112,6 +1128,31 @@ fn a_merge_line_says_how_the_required_checks_stand() {
         });
     assert!(manager.starts_with("checks: not read: "), "{manager}");
     assert!(author.ends_with(HELD), "{author}");
+}
+
+/// A merge line names the method that its merge asks for, as the merge itself tells it of this request. Break: quote the one
+/// that the merge table gives its repository.
+#[test]
+fn a_merge_line_names_the_method_that_its_merge_asks_for() {
+    let line = Merging {
+        joint: true,
+        ..Merging::of("asked-method", "Reviewed.\n")
+    };
+    let (outgoing, out) = line.sent_by(
+        |member| Member {
+            method: Box::new(|pr, joint| {
+                assert_eq!((pr, joint), (&part(7), true));
+                Ok(AskedMethod::Merge)
+            }),
+            ..member
+        },
+        |github, url, _| {
+            github.add(url, "", &["src/main.rs"]);
+        },
+    );
+    for told in [&outgoing.text, &out] {
+        assert!(told.contains("\nmerges by merge commit\n"), "{told}");
+    }
 }
 
 /// A merge line whose files ask a run its text does not name goes out, and tells the manager and its author so.

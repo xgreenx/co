@@ -34,6 +34,7 @@ use co_core::{
     Left,
     Live,
     Message,
+    PrJoined,
     PrLinked,
     PrMends,
     PrOutside,
@@ -50,6 +51,8 @@ use co_core::{
     StaffRow,
     Subject,
     Tags,
+    TakeSaid,
+    Taken,
     Trigger,
     Verdict,
     WATCHER,
@@ -1992,6 +1995,37 @@ fn who_wrote_a_part_of_a_request_holds_no_review_seat_of_it() {
     seats.is(AUTHOR, "developer", Presence::Idle);
     assert_eq!(seats.called(), [SECOND, LEAD]);
     assert!(seats.take(AUTHOR, Some(URL)).is_err());
+    assert!(seats.take(SECOND, Some(URL)).is_ok());
+}
+
+/// Break: read the log of the request's own task alone, in the calls or in a take.
+#[test]
+fn who_joined_a_row_of_another_task_holds_no_review_seat_of_the_request() {
+    let mut seats = Seats::of(READY);
+    seats.second("dry-second", Presence::Idle);
+    let other = seats.desk.tasks.create("Roofs", &session(LEAD)).id;
+    let taken = Taken {
+        role: "developer".to_owned(),
+        member: FIRST.to_owned(),
+        name: "dry-peer".to_owned(),
+        row: "Roof".to_owned(),
+        repos: Vec::new(),
+        word: None,
+        said: TakeSaid::default(),
+    };
+    let joined = PrJoined {
+        url: pull(URL).into(),
+        rows: vec!["Roof".to_owned()],
+    };
+    for body in [Body::from(taken), joined.into()] {
+        seats
+            .desk
+            .tasks
+            .append(&other, &session(FIRST), body, None)
+            .unwrap();
+    }
+    assert_eq!(seats.called(), [SECOND, LEAD]);
+    assert!(seats.take(FIRST, Some(URL)).is_err());
     assert!(seats.take(SECOND, Some(URL)).is_ok());
 }
 

@@ -242,6 +242,15 @@ impl Lint {
             finds: Finds::InChange,
         },
         Lint {
+            name: "stored-unprovable",
+            question: "No test can show that this reads what the version before wrote. How do you know that it does?",
+            starts: LintMode::Told,
+            reads: &[],
+            compiled: RUST,
+            needs_types: true,
+            finds: Finds::InChange,
+        },
+        Lint {
             name: "ask-in-loop",
             question: "Can one ask give all, or can they run side by side?",
             starts: LintMode::Told,

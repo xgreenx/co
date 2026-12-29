@@ -2,6 +2,7 @@
 //! what git holds of its files.
 
 use crate::{
+    facts::Made,
     links::{
         Links,
         Piece,
@@ -58,15 +59,6 @@ use std::{
 };
 use toml::Value;
 
-/// The files and the folder at the top by which everything is built or run.
-const FOR_ALL: [&str; 4] = [
-    MANIFEST,
-    "rust-toolchain",
-    "rust-toolchain.toml",
-    ".config/nextest.toml",
-];
-const CARGO_S: &str = ".cargo/";
-
 /// The files of a change on both its sides.
 struct Sides {
     /// The manifests before the change of all packages, by their folders, where it changes code.
@@ -113,6 +105,8 @@ struct Found {
     whole: BTreeMap<String, String>,
     /// The test programs of which the same holds.
     programs: BTreeMap<String, String>,
+    /// The workspaces, by their folders, of whose packages the same holds, each with why.
+    workspaces: BTreeMap<String, String>,
     /// The files that it changes and that are neither built nor named by any code.
     unread: Vec<String>,
 }
@@ -144,7 +138,7 @@ impl Tests {
             .map(String::as_str)
             .collect();
         let is_read = |file: &&str| {
-            file.ends_with(".rs") || *file == LOCK || file.last_name() == MANIFEST
+            file.ends_with(".rs") || [LOCK, MANIFEST].contains(&file.last_name())
         };
         let mut read: BTreeSet<&str> =
             differing.iter().copied().filter(is_read).collect();
@@ -152,7 +146,7 @@ impl Tests {
         let manifests = Manifests::files(links);
         let before = manifests
             .iter()
-            .filter(|file| changes_code && *file != LOCK);
+            .filter(|file| changes_code && file.last_name() != LOCK);
         let before = files.listed_texts(&was_ids, before.map(String::as_str))?;
         let builds = manifests.iter().any(|file| read.contains(file.as_str()));
         if builds {
@@ -179,15 +173,24 @@ impl Tests {
             recorded: record.is_some(),
             left_out: left_out.iter().map(|one| (one.clone(), None)).collect(),
             unread: Vec::new(),
+            workspaces: after
+                .map_or(links, |after| &after.links)
+                .packages
+                .values()
+                .map(|home| (home.name.clone(), home.workspace.clone()))
+                .collect(),
         };
-        let why = match self.lacks.first() {
-            Some(lacks) => Some(format!("the index is not whole: {lacks}")),
-            None => sides.for_all(links, &differing),
+        let workspaces = match self.lacks.first() {
+            Some(lacks) => Err(format!("the index is not whole: {lacks}")),
+            None => sides.built_otherwise(links, &differing),
         };
-        if let Some(why) = why {
-            affected.picked = Picked::All(why);
-            return Ok(affected);
-        }
+        let workspaces = match workspaces {
+            Ok(workspaces) => workspaces,
+            Err(why) => {
+                affected.picked = Picked::All(why);
+                return Ok(affected);
+            }
+        };
         let mut change = Change {
             links,
             scripts: &self.scripts,
@@ -200,7 +203,10 @@ impl Tests {
                 .collect(),
             ids: &now_ids,
             sides: &sides,
-            found: Found::default(),
+            found: Found {
+                workspaces,
+                ..Found::default()
+            },
         };
         change.take(&differing);
         change.compare();
@@ -245,11 +251,21 @@ impl Tests {
 trait LastName {
     /// The name of the file.
     fn last_name(&self) -> &str;
+
+    /// Whether it is a file of `folder` or of one below it, or the module that has the folder's name.
+    fn is_below(&self, folder: &str) -> bool;
 }
 
 impl LastName for str {
     fn last_name(&self) -> &str {
         self.rsplit('/').next().unwrap_or(self)
+    }
+
+    fn is_below(&self, folder: &str) -> bool {
+        let below = self.strip_prefix(folder);
+        below.is_some_and(|below| {
+            folder.is_empty() || below.starts_with('/') || below == ".rs"
+        })
     }
 }
 
@@ -333,17 +349,40 @@ impl Sides {
         read.collect()
     }
 
-    /// Why all tests run, where one of the files `differing` decides how everything is built or run.
-    fn for_all(&self, links: &Links, differing: &BTreeSet<&str>) -> Option<String> {
-        let everything =
-            |file: &str| format!("`{file}` differs, by which everything is built or run");
-        for file in differing {
-            let is_same = *file == MANIFEST && self.build_alike(file);
-            if FOR_ALL.contains(file) && !is_same || file.starts_with(CARGO_S) {
-                return Some(everything(file));
+    /// The workspaces all of whose tests run, by their folders, each with why: one of the files `differing` decides how they
+    /// are built or run. Where that holds of everything, it is an error that says why.
+    fn built_otherwise(
+        &self,
+        links: &Links,
+        differing: &BTreeSet<&str>,
+    ) -> Result<BTreeMap<String, String>, String> {
+        let all = links.workspaces();
+        let mut found = BTreeMap::new();
+        let mut take = |of: BTreeSet<&str>, why: String| {
+            if of == all {
+                return Err(why);
             }
-            if *file == LOCK && self.reads_as(file, Value::others_packages) {
-                return Some(format!("`{LOCK}` differs in what others wrote"));
+            for folder in of {
+                found.entry(folder.to_owned()).or_insert_with(|| {
+                    format!("All tests of the workspace `{folder}/` and of the packages that use it: {why}.")
+                });
+            }
+            Ok(())
+        };
+        for file in differing {
+            let governed = links.governed_by(file);
+            let why = match file.last_name() {
+                _ if governed.is_empty() => None,
+                LOCK => self
+                    .reads_as(file, Value::others_packages)
+                    .then(|| format!("`{file}` differs in what others wrote")),
+                MANIFEST if self.build_alike(file) => None,
+                _ => Some(format!(
+                    "`{file}` differs, by which everything is built or run"
+                )),
+            };
+            if let Some(why) = why {
+                take(governed, why)?;
             }
             let folder = file
                 .strip_suffix(MANIFEST)
@@ -351,8 +390,8 @@ impl Sides {
             // Below a package stand those that its tests read.
             let is_new = folder.is_some() && !self.was.contains_key(*file);
             let home = links.home_of(file);
-            if is_new && home.is_none_or(|(folder, _)| folder.is_empty()) {
-                return Some(format!("`{file}` is new, and no list has its tests"));
+            if is_new && home.is_none_or(|(folder, _)| all.contains(folder)) {
+                return Err(format!("`{file}` is new, and no list has its tests"));
             }
             let own = home.and_then(|(folder, _)| Ids::led(folder, MANIFEST));
             let is_for_host = own.is_some_and(|own| self.host.contains(&own));
@@ -360,19 +399,23 @@ impl Sides {
             let below = home.and_then(|(folder, _)| file.strip_prefix(folder));
             let is_test = || below.is_some_and(|below| TestFiles::default().hold(below));
             if file.ends_with(".rs") && is_for_host && !is_test() {
-                return Some(format!(
+                return Err(format!(
                     "`{file}` differs, code that runs as other code is compiled"
                 ));
             }
-            let is_ours = folder.is_some_and(|one| links.packages.contains_key(one));
-            if is_ours && !self.build_alike(file) && self.reads_as(file, Value::features)
+            let ours = folder.and_then(|one| links.packages.get(one));
+            if let Some(ours) = ours
+                && !self.build_alike(file)
+                && self.reads_as(file, Value::features)
             {
-                return Some(format!(
+                let of = BTreeSet::from([ours.workspace.as_str()]);
+                let why = format!(
                     "`{file}` differs in the features of a dependency, which every package shares"
-                ));
+                );
+                take(of, why)?;
             }
         }
-        None
+        Ok(found)
     }
 
     /// Whether cargo builds the same by the manifest `file` on both sides.
@@ -514,32 +557,94 @@ impl<'c> Change<'c> {
 
     /// The test program that alone holds the code of `file`.
     fn program(&self, file: &str) -> Option<String> {
-        let (folder, package) = self.links.home_of(file)?;
-        let below = file.strip_prefix(folder)?.trim_start_matches('/');
-        let name = below.strip_prefix("tests/")?.split('/').next()?;
-        let name = name.strip_suffix(".rs").unwrap_or(name);
-        let begins = [format!("tests/{name}.rs"), format!("tests/{name}/main.rs")];
-        let is_one = begins.iter().any(|begins| {
-            let begins = Ids::led(folder, begins);
-            begins.is_some_and(|begins| {
-                self.ids.0.contains_key(&begins) || self.is_met(&begins)
-            })
-        });
+        let (_, package) = self.links.home_of(file)?;
+        let (_, made) = self.target_of(file)?;
+        let Made::Test(name) = &made else {
+            return None;
+        };
         let own = format!("{} ", name.replace('-', "_"));
+        let is_own = self.met(file).all(|piece| piece.name.starts_with(&own));
+        is_own.then(|| made.tested_as(package))
+    }
+
+    /// The pieces of `file` on both sides.
+    fn met(&self, file: &str) -> impl Iterator<Item = &'c Piece> {
         let after = self.after.as_ref().map(|(_, pieces)| pieces);
-        let mut met = [Some(&self.pieces), after]
+        let sides = [Some(&self.pieces), after].into_iter().flatten();
+        let pieces = sides.flat_map(|pieces| pieces.of_file(file));
+        let pieces: Vec<&'c Piece> = pieces.map(|(_, piece)| *piece).collect();
+        pieces.into_iter()
+    }
+
+    /// What cargo makes of the code of `file`, with the folder below which its modules stand: that of the target's first file, the
+    /// one that has that file's name, or for this file itself its own path.
+    fn target_of(&self, file: &str) -> Option<(String, Made)> {
+        let (folder, _) = self.links.home_of(file)?;
+        let after = self.after.as_ref().map(|(links, _)| *links);
+        let sides = [Some(self.links), after].into_iter().flatten();
+        let homes = sides.filter_map(|links| links.packages.get(folder));
+        // Of a file that no list has cargo has said nothing yet: there the folders tell in which it looks for targets.
+        let known: BTreeMap<String, Made> = self
+            .looked_for(folder, file)
             .into_iter()
-            .flatten()
-            .flat_map(|pieces| pieces.of_file(file));
-        let is_own = met.all(|(_, piece)| piece.name.starts_with(&own));
-        (is_one && is_own).then(|| format!("{package}::{name}"))
+            .chain(homes.flat_map(|home| home.targets.clone()))
+            .collect();
+        if let Some(made) = known.get(file) {
+            return Some((file.trim_end_matches(".rs").to_owned(), made.clone()));
+        }
+        // Several may share a module: then the pieces of the file are of several crates.
+        let (crates, places): (BTreeSet<&str>, Vec<&str>) = self
+            .met(file)
+            .filter_map(|piece| piece.name.split_once(' '))
+            .unzip();
+        let holds = |(root, made): (String, Made)| {
+            let (above, name) = root.rsplit_once('/').unwrap_or(("", &root));
+            let own = root.trim_end_matches(".rs");
+            let is_own = file.is_below(own);
+            let is_met = match crates.is_empty() {
+                // Beside the first file of another target stand those of others too.
+                true => is_own || made == Made::Library || name == "main.rs",
+                false => crates.iter().any(|name| made.is_named(name)),
+            };
+            // `mod all { mod more; }` in `all.rs` has the module `all::more` in `all/more.rs`.
+            let module = name.trim_end_matches(".rs");
+            let is_within = places
+                .iter()
+                .any(|place| place.split('/').next() == Some(module));
+            let folder = if is_own && !is_within { own } else { above };
+            (is_met && file.is_below(folder)).then(|| (folder.to_owned(), made))
+        };
+        let found = known.into_iter().filter_map(holds);
+        // The library goes before the program beside it.
+        found.max_by_key(|(folder, made)| (folder.len(), *made == Made::Library))
+    }
+
+    /// The target that cargo finds by itself for `file` of the package in `folder`, by its first file.
+    fn looked_for(&self, folder: &str, file: &str) -> Option<(String, Made)> {
+        let below = file.strip_prefix(folder)?.trim_start_matches('/');
+        type OfName = fn(String) -> Made;
+        let kinds: [(&str, OfName); 4] = [
+            ("tests/", Made::Test),
+            ("src/bin/", Made::Program),
+            ("examples/", Made::Example),
+            ("benches/", Made::Bench),
+        ];
+        kinds.into_iter().find_map(|(of, made)| {
+            let name = below.strip_prefix(of)?.split('/').next()?;
+            let name = name.trim_end_matches(".rs");
+            let own = Ids::led(folder, &format!("{of}{name}"))?;
+            let mut begins = [format!("{own}.rs"), format!("{own}/main.rs")].into_iter();
+            let root = begins.find(|one| self.ids.0.contains_key(one))?;
+            Some((root, made(name.to_owned())))
+        })
     }
 
     /// Takes in a file for those who read it, whatever it is.
     fn take_file(&mut self, file: &str) {
         let is_code = file.ends_with(".rs") && self.is_read(file);
         let mut is_known = is_code && !self.is_example(file)
-            || Manifests::files(self.links).contains(file);
+            || Manifests::files(self.links).contains(file)
+            || !self.links.governed_by(file).is_empty();
         for (number, piece) in self.links.numbered() {
             if piece.reads.iter().any(|reads| reads.covers(file)) {
                 self.found.changed.insert(number);
@@ -647,49 +752,21 @@ impl<'c> Change<'c> {
 
     /// The test `key` of `file`, as nextest names it.
     fn test(&self, file: &str, key: &Key) -> Option<Test> {
-        let (folder, package) = self.links.home_of(file)?;
-        let below = file.strip_prefix(folder)?.trim_start_matches('/');
-        let below = below.strip_suffix(".rs")?;
-        let mut path = below.split('/');
-        let (program, mut modules): (String, Vec<&str>) = match path.next()? {
-            "tests" => (format!("{package}::{}", path.next()?), path.collect()),
-            EXAMPLES => (
-                format!("{package}::example/{}", path.next()?),
-                path.collect(),
-            ),
-            "src" => {
-                let mut rest: Vec<&str> = path.collect();
-                let library = Ids::led(folder, "src/lib.rs")?;
-                let has_library = self.ids.0.contains_key(&library);
-                let program = match rest.as_slice() {
-                    ["bin", name, ..] => {
-                        let program = format!("{package}::bin/{name}");
-                        rest.drain(..2);
-                        program
-                    }
-                    ["main"] => format!("{package}::bin/{package}"),
-                    _ if !has_library => format!("{package}::bin/{package}"),
-                    _ => package.to_owned(),
-                };
-                (program, rest)
-            }
-            _ => return None,
-        };
+        let (_, package) = self.links.home_of(file)?;
+        let (folder, made) = self.target_of(file)?;
+        let below = file.strip_suffix(".rs")?.strip_prefix(&folder)?;
+        let mut modules: Vec<&str> =
+            below.split('/').filter(|one| !one.is_empty()).collect();
         if matches!(modules.last(), Some(&("main" | "lib" | "mod"))) {
             modules.pop();
         }
-        let after = self.after.as_ref().map(|(_, pieces)| pieces);
-        let known = [Some(&self.pieces), after]
-            .into_iter()
-            .flatten()
-            .flat_map(|pieces| pieces.of_file(file))
-            .find_map(|(_, piece)| piece.test.clone());
+        let known = self.met(file).find_map(|piece| piece.test.clone());
         let name = modules
             .into_iter()
             .chain(key.module.split("::").filter(|one| !one.is_empty()))
             .chain([key.name.as_str()]);
         Some(Test {
-            program: known.unwrap_or(program),
+            program: known.unwrap_or_else(|| made.tested_as(package)),
             name: name.collect::<Vec<_>>().join("::"),
         })
     }
@@ -753,7 +830,12 @@ impl Found {
             using.map(|(name, _)| (*name).to_owned()).collect()
         };
         let mut above = BTreeSet::new();
-        let mut open: Vec<String> = self.whole.keys().cloned().collect();
+        let of_workspaces = links.packages.values();
+        let of_workspaces = of_workspaces
+            .filter(|home| self.workspaces.contains_key(&home.workspace))
+            .map(|home| &home.name);
+        let mut open: Vec<String> =
+            self.whole.keys().chain(of_workspaces).cloned().collect();
         while let Some(package) = open.pop() {
             if above.insert(package.clone()) {
                 open.extend(using(&used, &package));
@@ -804,8 +886,9 @@ impl Found {
         Picked::Some {
             tests: tests.into_iter().collect(),
             whole: self
-                .whole
+                .workspaces
                 .into_values()
+                .chain(self.whole.into_values())
                 .chain(self.programs.into_values())
                 .collect(),
         }

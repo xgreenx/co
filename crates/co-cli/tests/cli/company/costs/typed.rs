@@ -416,7 +416,7 @@ pub(super) const ASKS: &[Asks] = &[
 /// tables for its main, so what they need is there in one checkout and not in another. `pr merge`, `pr join` and the
 /// others of `self-merge` refuse a copy of the store, `plan split` asks GitHub for a merge, `pr design` pushes a branch
 /// there, and `run add` starts a run that outlives it. `init` runs before a company has settings, and so says no counts.
-/// `cargo`, `forge`, `git-ssh`, `playwright` and `run hand` start a program whose asks are its own. `yes` takes no run without a
+/// `git-ssh` and `run hand` start a program whose asks are its own. `yes` takes no run without a
 /// terminal.
 pub(super) const UNMEASURED: &[&str] = &[
     "agent",
@@ -425,7 +425,6 @@ pub(super) const UNMEASURED: &[&str] = &[
     "callers of",
     "callers tests",
     "callers traces",
-    "cargo",
     "claude",
     "costs",
     "daemon",
@@ -437,7 +436,6 @@ pub(super) const UNMEASURED: &[&str] = &[
     "decision sort",
     "decision work",
     "disk",
-    "forge",
     "gh-app gh",
     "git",
     "git-ssh",
@@ -465,7 +463,6 @@ pub(super) const UNMEASURED: &[&str] = &[
     "page live",
     "page secret",
     "plan split",
-    "playwright",
     "pr design",
     "pr join",
     "pr merge",

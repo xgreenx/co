@@ -67,6 +67,7 @@ const NAMES_MAIN: [(&str, &[&str]); 6] = [
             "co-callers/src/build.rs",
             "co-callers/src/lints/uncalled.rs",
             "co-callers/src/picks.rs",
+            "co-callers/src/suites.rs",
             "co-run/src/away/macos.rs",
         ],
     ),

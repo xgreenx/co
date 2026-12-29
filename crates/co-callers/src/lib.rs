@@ -90,6 +90,7 @@ pub use lints::{
     NOT_KNOWN,
     SHOWN,
     STORED,
+    UNPROVABLE,
 };
 pub use making::{
     MakeError,
@@ -145,6 +146,7 @@ pub use shelf::{
     Brought,
     LastRecord,
     Look,
+    NO_BASE,
     NoIndex,
     Note,
     Reading,
@@ -164,6 +166,7 @@ pub use suites::{
     Suite,
     SuiteError,
     Suites,
+    Tested,
 };
 pub use tests::{
     Affected,

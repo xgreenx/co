@@ -17,6 +17,7 @@ use co_core::{
 use co_store::{
     Plan,
     Row,
+    SHARES,
     order::Subtask,
     store::{
         ReadStore,
@@ -39,6 +40,9 @@ use crate::{
         Rewrite,
     },
 };
+
+/// So many rows are named beside a new one; the rest are counted.
+const NAMED: usize = 5;
 
 /// The other end of what a row shares.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -129,7 +133,163 @@ impl End<'_> {
     }
 }
 
+/// An open row of a plan, with its task.
+struct Standing {
+    task: Arc<Task>,
+    at: Subtask,
+    row: Row,
+}
+
+impl Standing {
+    fn repos(&self) -> BTreeSet<Repo> {
+        let (task, row) = (&self.task, &self.row);
+        End { task, row }.repos()
+    }
+
+    /// The features it serves, each with its task.
+    fn features(&self) -> BTreeSet<String> {
+        let own = self.at.task.as_str();
+        let features = self.row.features.iter();
+        features.map(|feature| feature.qualified(own)).collect()
+    }
+}
+
+/// The new rows of a plan whose cell `shares` says nothing, though an open row of another repository serves the same
+/// feature: each with those.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unshared(Vec<(String, Vec<OtherSide>)>);
+
+/// A row that may do one thing with a new one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct OtherSide {
+    at: Subtask,
+    repos: BTreeSet<Repo>,
+    /// The features that both serve.
+    features: BTreeSet<String>,
+}
+
+impl fmt::Display for Unshared {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (row, others) in &self.0 {
+            writeln!(
+                f,
+                "- `{row}` says nothing in its cell `{SHARES}`, and these open rows of other repositories serve its feature:"
+            )?;
+            for OtherSide {
+                at,
+                repos,
+                features,
+            } in others.iter().take(NAMED)
+            {
+                let repos: Vec<String> = repos.iter().map(Repo::to_string).collect();
+                let features: Vec<&str> = features.iter().map(String::as_str).collect();
+                writeln!(
+                    f,
+                    "  - {at} in {}: {}",
+                    repos.join(", "),
+                    features.join(", ")
+                )?;
+            }
+            if let Some(more) = others.len().checked_sub(NAMED).filter(|more| *more > 0) {
+                writeln!(f, "  - and {more} more")?;
+            }
+        }
+        f.write_str(
+            "Say what the two hold to together, a semicolon between two rows, or `none`: \
+             `--set \"shares=T-0002/Marks: the marks of the page\"`. Whoever writes, reviews or merges one side is then asked \
+             for the other.",
+        )
+    }
+}
+
 impl<S: AsRef<ReadStore>> Company<'_, S> {
+    /// The rows of the plan `after` of `task`, new over `before`, that serve a feature of an open row with which they have no
+    /// repository in common, where the new one's cell says nothing; none where there is no such row. A pair of new rows stands once, and not where one of them says something. The rows of another task whose texts
+    /// stay with its members are passed over.
+    pub fn unshared(
+        &self,
+        task: &TaskId,
+        (before, after): (&str, &str),
+    ) -> Result<Option<Unshared>, CompanyError> {
+        let (before, after) = (Plan::from(before), Arc::new(Plan::from(after)));
+        let is_new = |row: &Row| before.of_id(row.id()).next().is_none();
+        let asks = |row: &Row| {
+            row.names_no_share && !row.features.is_empty() && row.open() && is_new(row)
+        };
+        if !after.every().iter().any(asks) {
+            return Ok(None);
+        }
+        let store = self.store.as_ref();
+        let closed = self.build.closed_tasks()?;
+        let mut open: Vec<Standing> = Vec::new();
+        for one in store.tasks()?.tasks {
+            let own = one.id == task.as_str();
+            if !own && (!one.open() || closed.named(&one.id).is_some()) {
+                continue;
+            }
+            let of: TaskId = one.id.parse().map_err(Refusal::of)?;
+            let plan = match own {
+                true => Arc::clone(&after),
+                false => store.plan(&one.id)?,
+            };
+            for row in plan.open_rows() {
+                if !row.features.is_empty() {
+                    let at = Subtask {
+                        task: of.clone(),
+                        row: row.id().to_owned(),
+                    };
+                    let task = Arc::clone(&one);
+                    open.push(Standing { task, at, row });
+                }
+            }
+        }
+        let mut rows: Vec<(String, Vec<OtherSide>)> = Vec::new();
+        let mut asked: BTreeSet<&str> = BTreeSet::new();
+        for one in open
+            .iter()
+            .filter(|one| one.at.task == *task && asks(&one.row))
+        {
+            let (repos, features) = (one.repos(), one.features());
+            let others = open.iter().filter_map(|other| {
+                let own = other.at.task == *task;
+                let is_settled = own
+                    && is_new(&other.row)
+                    && (!other.row.names_no_share || asked.contains(other.row.id()));
+                let (others, both) = (other.repos(), &other.features() & &features);
+                let is_pair = !both.is_empty() && repos.is_disjoint(&others);
+                (is_pair && !is_settled).then(|| OtherSide {
+                    at: other.at.clone(),
+                    repos: others,
+                    features: both,
+                })
+            });
+            let others: Vec<OtherSide> = others.collect();
+            if !others.is_empty() {
+                asked.insert(one.row.id());
+                rows.push((one.row.id().to_owned(), others));
+            }
+        }
+        Ok((!rows.is_empty()).then_some(Unshared(rows)))
+    }
+
+    /// `planned`, a write of the plan of `task`; refused where a new row leaves open what it shares.
+    pub(crate) fn says_shares(
+        &self,
+        task: &TaskId,
+        planned: Planned,
+    ) -> Result<Planned, CompanyError> {
+        if planned.file != HandFile::Plan {
+            return Ok(planned);
+        }
+        match self.unshared(task, (&planned.before, &planned.after))? {
+            None => Ok(planned),
+            Some(rows) => Err(Refusal::new(format!(
+                "nothing is written: a new row may be one side of a thing that two repositories do together.\n{rows}"
+            ))
+            .into()),
+        }
+    }
+
     /// The bonds of the rows of `task`, by the `shares` cells of its plan and of every other open task's. A dropped row has
     /// none, one that no plan has is named as gone, and the rows of another task whose texts stay with its members are passed
     /// over.

@@ -19,6 +19,7 @@ use co_callers::{
     Suite,
     SuiteError,
     Suites,
+    Tested,
 };
 use co_core::{
     Command,
@@ -72,17 +73,40 @@ impl Place {
 
     /// What comes of a program that has the tests `tests` and does `does` with the names in `"$@"`.
     fn run(&self, tests: &[&str], does: &str) -> Outcome<Result<Results, SuiteError>> {
+        self.run_text(&Place::text(tests, does), |_| Ok(()))
+    }
+
+    /// The same where all of its tests run.
+    fn run_whole(
+        &self,
+        tests: &[&str],
+        does: &str,
+    ) -> Outcome<Result<Results, SuiteError>> {
+        self.run_of(Tested::All, &Place::text(tests, does), |_| Ok(()))
+    }
+
+    /// The program that has the tests `tests` and does `does` with the names in `"$@"`.
+    fn text(tests: &[&str], does: &str) -> String {
         let tests: String = tests.iter().map(|test| format!("{test}: test\n")).collect();
-        let text = format!(
+        format!(
             "case $1 in --list) cat <<'END'\n{tests}\n{} tests, 0 benchmarks\nEND\nexit;; esac\nshift\n{does}\n",
             tests.lines().count()
-        );
-        self.run_text(&text, |_| Ok(()))
+        )
     }
 
     /// What comes of the program `text`, once `change` was done to its file.
     fn run_text(
         &self,
+        text: &str,
+        change: impl FnOnce(&Path) -> Outcome,
+    ) -> Outcome<Result<Results, SuiteError>> {
+        self.run_of(Tested::Fenced, text, change)
+    }
+
+    /// The same of `tested`.
+    fn run_of(
+        &self,
+        tested: Tested,
         text: &str,
         change: impl FnOnce(&Path) -> Outcome,
     ) -> Outcome<Result<Results, SuiteError>> {
@@ -92,6 +116,7 @@ impl Place {
             test: "all".to_owned(),
         };
         let suites = Suites {
+            tested,
             starts: vec![(suite, path.clone())],
             programs: vec![Program {
                 path: path.clone(),
@@ -138,6 +163,40 @@ fn only_tests_in_a_module_sandbox_start() -> Outcome {
         results.red.is_empty() && results.left.is_empty(),
         "{results:?}"
     );
+    Ok(())
+}
+
+/// Breaks: take a module of a program, or a file beside the tests, for a program of its own; or leave out one that is a file.
+#[test]
+fn a_test_program_is_told_by_the_place_of_its_file() {
+    let of = |file: &str, tested| Suite::of(file, tested).map(|suite| suite.to_string());
+    for (file, fenced, whole) in [
+        ("crates/shop/tests/all/main.rs", None, Some("shop all")),
+        ("crates/shop/tests/lamps.rs", None, Some("shop lamps")),
+        ("crates/shop/tests/all/bills.rs", None, None),
+        ("crates/shop/tests/all/bills/main.rs", None, None),
+        ("crates/shop/tests/all/sandbox.rs", Some("shop all"), None),
+        (
+            "crates/shop/tests/all/sandbox/fence.rs",
+            Some("shop all"),
+            None,
+        ),
+        ("crates/shop/src/main.rs", None, None),
+        ("tests/all/main.rs", None, None),
+    ] {
+        assert_eq!(of(file, Tested::Fenced).as_deref(), fenced, "{file}");
+        assert_eq!(of(file, Tested::All).as_deref(), whole, "{file}");
+    }
+}
+
+/// Breaks: leave out a test in no module `sandbox`; or start as many at a time as the machine has processors.
+#[test]
+fn of_the_whole_suite_each_test_starts_a_few_at_a_time() -> Outcome {
+    let tests = ["adds", "plain::adds", "sandbox::fence::closes"];
+    let does = format!("echo \"started $* by $RUST_TEST_THREADS\"\n{PASSES}");
+    let said = Place::new()?.run_whole(&tests, &does)??.said;
+    let started = "started adds plain::adds sandbox::fence::closes by 3\n";
+    assert!(said.contains(started), "{said}");
     Ok(())
 }
 

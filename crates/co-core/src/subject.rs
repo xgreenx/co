@@ -108,6 +108,22 @@ impl Repo {
         self.owner().eq_ignore_ascii_case(account)
     }
 
+    /// Whose a clone is that no setting and no address at GitHub names.
+    const CLONE: &str = "this.clone";
+
+    /// That of one clone alone, which the letters and digits of `digest` tell.
+    pub(crate) fn of_clone(digest: &str) -> Repo {
+        Repo {
+            text: format!("{}/{digest}", Repo::CLONE),
+            slash: Repo::CLONE.len(),
+        }
+    }
+
+    /// Whether GitHub could hold it: no account there has a dot in its name.
+    pub fn is_on_github(&self) -> bool {
+        !self.owner().contains('.')
+    }
+
     /// Its name, without the owner.
     pub fn name(&self) -> &str {
         &self.text[self.slash + 1..]
