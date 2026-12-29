@@ -53,6 +53,7 @@ use co_store::{
     page::{
         Page,
         RowStages,
+        Told,
     },
     roster::Directory,
     settings::{
@@ -194,9 +195,11 @@ impl Pages<'_> {
             store,
             &index,
             task,
-            questions.as_ref().ok(),
-            stages.as_ref(),
-            judged.as_ref(),
+            Told {
+                questions: questions.as_ref().ok(),
+                stages: stages.as_ref(),
+                judged: judged.as_ref(),
+            },
         )
         .map_err(|e| refused(&e))?;
         let projects = Projects::of(build).map_err(|e| refused(&e))?;

@@ -146,17 +146,30 @@ pub enum PageError {
     Order(#[from] OrderError),
 }
 
+/// What the daemon tells of a task beside its files; the page says what is not known.
+#[derive(Clone, Copy, Default)]
+pub struct Told<'t> {
+    /// The questions asked in it.
+    pub questions: Option<&'t TaskQuestions>,
+    /// How far its open rows are.
+    pub stages: Option<&'t RowStages>,
+    /// Whose move its open requests wait for.
+    pub judged: Option<&'t Judged<'t>>,
+}
+
 impl Page {
-    /// The page of `task` in `store`, using the tasks kept in `index`. Without `questions`, `stages` or `judged` it
-    /// says that they are not known.
+    /// The page of `task` in `store`, using the tasks kept in `index`, with what is `told` of it.
     pub fn of(
         store: &ReadStore,
         index: &Index,
         task: &Task,
-        questions: Option<&TaskQuestions>,
-        stages: Option<&RowStages>,
-        judged: Option<&Judged<'_>>,
+        told: Told<'_>,
     ) -> Result<Page, PageError> {
+        let Told {
+            questions,
+            stages,
+            judged,
+        } = told;
         let roster = store.roster().map_err(DirectoryError::from)?;
         let directory = Directory::of(index.tasks(), &roster);
         let plan = store.plan(&task.id)?;

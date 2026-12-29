@@ -80,6 +80,7 @@ use co_store::{
     page::{
         Page,
         RowStages,
+        Told,
     },
     publish::Logs,
     raised::{
@@ -284,9 +285,10 @@ fn the_board_tells_the_move_a_request_was_judged_to_wait_for() -> Outcome {
             &folder.store,
             &index,
             &folder.store.load(&task)?,
-            None,
-            None,
-            Some(&judged),
+            Told {
+                judged: Some(&judged),
+                ..Told::default()
+            },
         )?
         .to_string();
         assert!(
@@ -769,9 +771,11 @@ fn the_page_of_a_task_holds_what_is_open() -> Outcome {
             &folder.store,
             &index,
             &loaded,
-            Some(&TaskQuestions::default()),
-            stages,
-            None,
+            Told {
+                questions: Some(&TaskQuestions::default()),
+                stages,
+                judged: None,
+            },
         )
     };
     let untold = page(None)?.to_string();
@@ -809,7 +813,7 @@ fn the_page_of_a_task_holds_what_is_open() -> Outcome {
     fs::write(folder.store.root().join(".git"), "")?;
     let committed = ReadStore::branch(folder.store.root(), Nothing);
     let index = committed.index()?;
-    let ordered = Page::of(&committed, &index, &loaded, None, None, None)?.to_string();
+    let ordered = Page::of(&committed, &index, &loaded, Told::default())?.to_string();
     assert!(
         ordered.contains("\n  C the oven  bea\n  A the gate  ada  points 3\n"),
         "{ordered}"
@@ -912,9 +916,10 @@ fn a_task_s_page_names_the_question_that_holds_it_or_says_it_is_not_known() -> O
         &folder.store,
         &index,
         &task,
-        Asked::open()?.0.as_ref(),
-        None,
-        None,
+        Told {
+            questions: Asked::open()?.0.as_ref(),
+            ..Told::default()
+        },
     )?
     .to_string();
     assert!(
@@ -923,7 +928,7 @@ fn a_task_s_page_names_the_question_that_holds_it_or_says_it_is_not_known() -> O
         ),
         "{told}"
     );
-    let untold = Page::of(&folder.store, &index, &task, None, None, None)?.to_string();
+    let untold = Page::of(&folder.store, &index, &task, Told::default())?.to_string();
     assert!(
         untold.contains("whether a question holds it is not known"),
         "{untold}"

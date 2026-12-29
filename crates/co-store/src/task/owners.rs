@@ -331,18 +331,16 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         Owners { unread, ..owners }
     }
 
-    /// The move on `pr` that `mover` names, or why it rests; none where its reviewers have it, since the thread that gave
-    /// `turn` tells who of them is asked, and for what.
+    /// The move on `pr`, whose thread gave `turn`, that `mover` names, or why it rests.
     fn judged_move(
         &mut self,
         pr: &ChangeName,
         mover: &Mover,
         turn: &Turn,
-        thread: Option<&Mover>,
         (developer, managers): (&[&str], &[&str]),
-    ) -> Result<Option<Result<Found, String>>, C::Error> {
+    ) -> Result<Result<Found, String>, C::Error> {
         let one = |members: &[&str], why: String| Ok(Found::new(members, why, Some(pr)));
-        Ok(Some(match mover {
+        Ok(match mover {
             Mover::Author(_) if self.task.outside.contains_key(pr) => {
                 Err(format!("{pr} waits on its outside author"))
             }
@@ -355,9 +353,6 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
             Mover::Owner => Err(format!("{pr} waits on {OWNER}'s merge")),
             Mover::Holder => Err(format!("{pr} is held")),
             Mover::Nobody(comes) => Err(format!("{pr} {comes}")),
-            Mover::Reviewers(_) | Mover::Lead if thread.is_some_and(Mover::reviews) => {
-                return Ok(None);
-            }
             Mover::Lead => {
                 let leads = self.led_by(pr, turn.sha.as_ref())?;
                 one(&leads, "decide the round of reviews".to_owned())
@@ -371,7 +366,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
                 };
                 one(&self.task.reviewers(pr, groups), why)
             }
-        }))
+        })
     }
 
     /// The moves an open change's turn gives, and why it rests where it gives none.
@@ -392,26 +387,16 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         let notify: Vec<&str> = turn.notify.iter().map(String::as_str).collect();
         let outside = task.outside.contains_key(pr);
         let judged = pr.pull_request().and_then(|link| moves.merges.mover(link));
-        let judged = match judged {
-            Some(mover) => self.judged_move(
-                pr,
-                &mover,
-                &turn,
-                thread.as_ref(),
-                (&developer, managers),
-            )?,
-            None => None,
+        // Where both name a reviewer, the thread tells who of them is asked, and for what.
+        let both = |mover: &Mover| {
+            mover.reviews() && thread.as_ref().is_some_and(Mover::reviews)
         };
-        match judged {
-            Some(Ok(one)) => {
-                found.push(one);
-                return Ok((found, held));
+        if let Some(mover) = judged.filter(|mover| !both(mover)) {
+            match self.judged_move(pr, &mover, &turn, (&developer, managers))? {
+                Ok(one) => found.push(one),
+                Err(rests) => held.push(rests),
             }
-            Some(Err(rests)) => {
-                held.push(rests);
-                return Ok((found, held));
-            }
-            None => {}
+            return Ok((found, held));
         }
         match thread {
             Some(Mover::Author(_))
