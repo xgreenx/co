@@ -1665,6 +1665,13 @@ fn a_seat_that_nobody_can_fill_is_the_leads_once() {
         1,
         "{calls:?}"
     );
+    let names = format!("`co msg send <member> --verdict {URL} --body-file -`");
+    assert!(
+        calls
+            .iter()
+            .any(|(_, text)| text.starts_with(&nobody) && text.contains(&names)),
+        "{calls:?}"
+    );
     assert_eq!(seats.stands("developer"), ReviewStands::NobodyCan);
     let told = seats.desk.room.moves(Part::Seats);
     for _ in 0..2 {
@@ -1713,6 +1720,7 @@ fn the_last_seat_that_nobody_takes_is_the_leads_once_until_a_take() {
         format!("{URL} lacks one review alone, as developer"),
         "**Called:** dry-peer, dry-second.".to_owned(),
         "**Takes such reviews now:** dry-peer.".to_owned(),
+        format!("`co msg send <member> --verdict {URL} --body-file -`"),
     ];
     for says in says {
         assert!(text.contains(&says), "{says}: {text}");

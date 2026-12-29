@@ -116,6 +116,49 @@ fn a_run_of_a_commit_alone_finds_the_program_that_goes_with_it() -> Outcome {
     Ok(())
 }
 
+/// Breaks: let the C build scripts of a run of a commit ask Xcode for the oldest macOS; name another than its own rustc does; have
+/// that rustc fetch a toolchain before the run begins; or name it to a run that takes its caller's environment.
+#[test]
+fn a_run_of_a_commit_builds_for_the_macos_that_its_rustc_names() -> Outcome {
+    let (queue, lanes) = Machine::copying()?;
+    let programs = queue.path("programs");
+    fs::create_dir(&programs)?;
+    let rustc = programs.join("rustc");
+    let answers = "[ \"$RUSTUP_AUTO_INSTALL $*\" = '0 --print deployment-target' ] && echo MACOSX_DEPLOYMENT_TARGET=12.3";
+    fs::write(&rustc, format!("#!/bin/sh\n{answers}\n"))?;
+    fs::set_permissions(&rustc, Permissions::from_mode(0o755))?;
+    let commit: Sha = queue.clone().commit_all("a change").parse()?;
+    let said = queue.path("said");
+    let script = format!(
+        "echo \"${{MACOSX_DEPLOYMENT_TARGET-none}}\" > '{}'",
+        said.display()
+    );
+    let named = if cfg!(target_os = "macos") {
+        "12.3\n"
+    } else {
+        "none\n"
+    };
+    for (of_commit, says) in [(true, named), (false, "none\n")] {
+        let what = What {
+            repo: Some("acme/tool".parse()?),
+            commit: Some(commit.clone()),
+            of_commit,
+            lane: Lane::Main,
+            ..queue.what(&["sh", "-c", &script])
+        };
+        let mut copies = lanes
+            .copies(&"acme/tool".parse()?, Lane::Main, &queue.runs)
+            .ok_or("no copies")?;
+        if of_commit {
+            copies =
+                copies.standing_alone(queue.path("home"), vec![programs.clone()], vec![]);
+        }
+        queue.passes(what, copies)?;
+        assert_eq!(fs::read_to_string(&said)?, says);
+    }
+    Ok(())
+}
+
 /// Breaks: leave the copy of a commit's run that was cut off; take one from a run that goes on, or from the lane's other
 /// runs; leave what a removal that was cut off had renamed; or leave others for one that does not go, or one for a folder that
 /// a test closed in it.

@@ -438,6 +438,7 @@ impl<'d> Common<'d> {
                 here: daemon.here(),
                 env: Env::current(),
                 laying: Mutex::default(),
+                open: Mutex::default(),
                 longest: LONGEST,
                 most: Bounds::default().folder,
             }),

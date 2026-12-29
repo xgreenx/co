@@ -882,6 +882,18 @@ mod held {
             ),
             ("FAIL src/lamp.test.js (5.213 s)", "src/lamp.test.js"),
             ("FAIL server src/lamp.test.js", "src/lamp.test.js"),
+            (
+                " FAIL  app/(shop)/[id]/page.test.tsx > page > is lit",
+                "app/(shop)/[id]/page.test.tsx",
+            ),
+            (
+                "FAIL app/[...all]/$lamp+layout.test.tsx (5.213 s)",
+                "app/[...all]/$lamp+layout.test.tsx",
+            ),
+            (
+                "test at app/[id]/page.test.mjs:5:33",
+                "app/[id]/page.test.mjs",
+            ),
             ("test at tests/lamp.test.ts:5:33886", "tests/lamp.test.ts"),
             (
                 "      location: '/home/lamp/tests/lamp.test.mjs:3:47'",
@@ -895,6 +907,10 @@ mod held {
             (
                 "[FAIL: panic: assertion failed (0x01)] testLit(uint256) (runs: 3, \u{3bc}: 1, ~: 1)",
                 "testLit(uint256)",
+            ),
+            (
+                "[FAIL: EvmError: Revert] testLit((uint256,address)[],bytes) (runs: 3, \u{3bc}: 1, ~: 1)",
+                "testLit((uint256,address)[],bytes)",
             ),
         ] {
             let log =

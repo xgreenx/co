@@ -4,16 +4,21 @@
 use std::{
     env,
     ffi::OsStr,
+    io,
     path::{
         Path,
         PathBuf,
     },
     process::Command,
+    time::Duration,
 };
 
 use co_core::{
+    CommandRunner as _,
     Env,
     Refusal,
+    RunError,
+    System,
 };
 
 use crate::{
@@ -98,10 +103,7 @@ impl Programs<'_> {
         command: &mut Command,
         script: Option<&What>,
     ) -> Vec<String> {
-        let set = command.get_envs();
-        let env = Env(set
-            .filter_map(|(name, value)| Some((name.to_owned(), value?.to_owned())))
-            .collect());
+        let env = command.env_given();
         let folder = command.get_current_dir().unwrap_or(Path::new("."));
         let named = env.0.get(OsStr::new(TOOLCHAIN));
         let named = named.and_then(|named| named.to_str());
@@ -174,6 +176,71 @@ struct Cargo {
     /// The folder of the toolchain's own programs.
     programs: PathBuf,
     toolchain: String,
+}
+
+/// The variables of a command.
+trait Given {
+    /// Those that it is given by itself, without what it takes from this program.
+    fn env_given(&self) -> Env;
+}
+
+impl Given for Command {
+    fn env_given(&self) -> Env {
+        let given = self.get_envs();
+        Env(given
+            .filter_map(|(name, value)| Some((name.to_owned(), value?.to_owned())))
+            .collect())
+    }
+}
+
+/// The variable that names the oldest macOS a program is to run on. A C build script asks Xcode where it is not set, which
+/// takes minutes on a busy machine.
+const OLDEST: &str = "MACOSX_DEPLOYMENT_TARGET";
+/// How long the rustc of a run may take to answer. It may be a program of the commit, and holds the lane meanwhile.
+const ANSWERS: Duration = Duration::from_secs(10);
+/// The most bytes that are read of its answer.
+const LONGEST_ANSWER: u64 = 64 * 1024;
+
+/// A command that may build for macOS.
+pub(crate) trait ForMacos {
+    /// Names the oldest macOS to its C build scripts, where it does not yet: the one that the rustc of its own PATH builds for.
+    /// The line says why it stays unnamed. A PATH without a rustc needs none.
+    fn for_the_oldest_macos(&mut self) -> Option<String>;
+}
+
+impl ForMacos for Command {
+    fn for_the_oldest_macos(&mut self) -> Option<String> {
+        let mut env = self.env_given();
+        if !cfg!(target_os = "macos") || env.0.contains_key(OsStr::new(OLDEST)) {
+            return None;
+        }
+        // A toolchain that is not there is the run's own to fetch, whose log shows it.
+        env.0.insert("RUSTUP_AUTO_INSTALL".into(), "0".into());
+        let asks = ["rustc", "--print", "deployment-target"].map(str::to_owned);
+        let asks = co_core::Command::new(asks, ANSWERS)
+            .env(env)
+            .cwd(self.get_current_dir().unwrap_or(Path::new(".")))
+            .guest(LONGEST_ANSWER);
+        let unnamed = |why: &str| Some(format!("{OLDEST} stays unset: {why}"));
+        let said = match System::default().run(&asks) {
+            Ok(said) => said,
+            Err(RunError::Spawn { source, .. })
+                if source.kind() == io::ErrorKind::NotFound =>
+            {
+                return None;
+            }
+            Err(error) => return unnamed(&error.to_string()),
+        };
+        // Its answer is the variable and its value.
+        let answer = String::from_utf8_lossy(&said.stdout);
+        match answer.trim().split_once('=') {
+            Some((_, oldest)) if said.succeeded() => {
+                self.env(OLDEST, oldest);
+                None
+            }
+            _ => unnamed(&said.said()),
+        }
+    }
 }
 
 /// The line of a run's log for a `program` that has no copy.

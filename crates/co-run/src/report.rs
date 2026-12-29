@@ -46,6 +46,8 @@ static PRINTED: LazyLock<Regex> = pattern!(r"(?s)<!\[CDATA\[.*?\]\]>|<!--.*?-->"
 /// that pytest expects to fail ran, though its report calls it skipped.
 static CASE: LazyLock<Regex> =
     pattern!(r#"<skipped\s[^>]*\btype="pytest\.xfail"|<(?:(testcase)|(skipped))[\s/>]"#);
+/// The tag that holds all of such a report.
+static ROOT: LazyLock<Regex> = pattern!(r"<(testsuites?)[\s/>]");
 /// The code of nextest for a run that picked no test. By any other one its report may lie where the project's own settings put
 /// it.
 const NO_TESTS: i32 = 4;
@@ -53,6 +55,24 @@ const NO_TESTS: i32 = 4;
 const UNTESTED: &[&str] = &[
     "build", "b", "check", "c", "clippy", "doc", "d", "fmt", "run", "r",
 ];
+
+/// The text of a report.
+trait Text {
+    /// Whether it is one in the form of JUnit to its end. That of a program that was stopped as it wrote is not, and a
+    /// count of it would leave tests out.
+    fn is_whole_junit(&self) -> bool;
+}
+
+impl Text for str {
+    fn is_whole_junit(&self) -> bool {
+        let Some(root) = ROOT.captures(self) else {
+            return false;
+        };
+        let inside = &self[root.get_match().end()..];
+        let is_empty = !inside.contains('<') && self.trim_end().ends_with("/>");
+        is_empty || self.trim_end().ends_with(&format!("</{}>", &root[1]))
+    }
+}
 
 /// What is known of the tests of a run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -138,24 +158,8 @@ impl Reporter {
     /// other words its text is counted.
     fn is_started_by(&self, command: &[String]) -> bool {
         let name: Vec<&str> = self.name.iter().map(String::as_str).collect();
-        let own = command.iter().take_while(|word| *word != "--").count();
-        let words: Vec<&str> = command[..own].iter().map(String::as_str).collect();
-        let behind = match words.as_slice() {
-            ["npx", started @ ..]
-            | [_, "-m", started @ ..]
-            | ["pnpm" | "yarn", "exec", started @ ..]
-            | ["pnpm", "-C", _, "exec", started @ ..] => started,
-            _ => &[],
-        };
-        let named = |started: &[&str]| {
-            let (program, words) = started.split_first()?;
-            let (first, rest) = name.split_first()?;
-            let is_it = program.rsplit('/').next() == Some(*first);
-            Some(is_it && words.starts_with(rest))
-        };
-        [words.as_slice(), behind]
-            .into_iter()
-            .any(|started| named(started) == Some(true))
+        let words: Vec<&str> = command.iter().map(String::as_str).collect();
+        words.start(&name)
     }
 
     /// Puts its words into `command`, before what that hands on behind `--`, with `file` for the report's file.
@@ -165,6 +169,42 @@ impl Reporter {
         let words = self.written.words.iter();
         let words = words.map(|word| word.replace(PLACE, file));
         command.splice(end..end, words);
+    }
+}
+
+/// The words of a command.
+trait Starts {
+    /// Whether they start the program `name` by itself: as the first word, or behind a program that starts another once.
+    /// `name` holds its word for tests too, where it does other things.
+    fn start(&self, name: &[&str]) -> bool;
+}
+
+impl Starts for [&str] {
+    fn start(&self, name: &[&str]) -> bool {
+        let own = self.iter().take_while(|word| **word != "--").count();
+        let words = &self[..own];
+        let behind = match words {
+            ["npx", rest @ ..] => {
+                let options = rest.iter().take_while(|word| word.starts_with('-'));
+                &rest[options.count()..]
+            }
+            [_, "-m", started @ ..]
+            | ["pnpm" | "yarn", "exec", started @ ..]
+            | ["pnpm", "-C", _, "exec", started @ ..]
+            // Both start a program of the project without `exec` too.
+            | ["pnpm", "-C", _, started @ ..]
+            | ["pnpm" | "yarn", started @ ..] => started,
+            _ => &[],
+        };
+        let named = |started: &[&str]| {
+            let (program, words) = started.split_first()?;
+            let (first, rest) = name.split_first()?;
+            let is_it = program.rsplit('/').next() == Some(*first);
+            Some(is_it && words.starts_with(rest))
+        };
+        [words, behind]
+            .into_iter()
+            .any(|started| named(started) == Some(true))
     }
 }
 
@@ -235,9 +275,7 @@ impl Program {
                 Some(Program::Cargo)
             }
             ["forge", "test", ..] => Some(Program::Forge),
-            words if words.contains(&"playwright") && words.contains(&"test") => {
-                Some(Program::Playwright)
-            }
+            words if words.start(&["playwright", "test"]) => Some(Program::Playwright),
             _ => None,
         }
     }
@@ -594,7 +632,7 @@ impl Tests {
         };
         let report = String::from_utf8_lossy(&report);
         let report = PRINTED.replace_all(&report, "");
-        if !report.contains("<testsuite") {
+        if !report.is_whole_junit() {
             return Err(Unread::Junit);
         }
         let (mut tests, mut skipped) = (0_u64, 0);

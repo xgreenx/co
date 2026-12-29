@@ -868,7 +868,7 @@ impl Words {
             ),
             nobody: format!(
                 "Nobody can review {pr} as {positions}: each of them wrote it, works on it, is off or takes no such review. \
-                 Say who does. {whose}"
+                 Say who does, by `co msg send <member> --verdict {pr} --body-file -`. {whose}"
             ),
             acts: vec![AskedAct::Verdict((*pr).clone())],
         }

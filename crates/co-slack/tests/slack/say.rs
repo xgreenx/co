@@ -274,7 +274,6 @@ fn lists_and_bold_words_go_out_in_slack_s_own_form() {
     );
 }
 
-/// Breaks: ask who is in the room once, when the question comes; or post whatever the room.
 /// Break: hand Slack each depth as it is; or take a paragraph of a deep point for one of the point below it.
 #[test]
 fn a_list_far_down_stands_no_deeper_than_slack_is_asked_for() {
@@ -329,6 +328,7 @@ fn a_post_whose_form_is_refused_goes_out_in_plain_words() {
     }
 }
 
+/// Breaks: ask who is in the room once, when the question comes; or post whatever the room.
 #[test]
 fn a_text_stays_where_a_guest_came_in_and_the_guest_reads_one_line_alone() {
     let guest = &[

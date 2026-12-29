@@ -59,8 +59,10 @@ use co_core::{
     Env,
     Home,
     Replace as _,
+    Repo,
     Sha,
     company,
+    daemon::Restart,
 };
 use co_fixtures::{
     TELLS_LEVEL,
@@ -145,6 +147,7 @@ fn compiler(world: &Path, repos: &[&str]) -> Result<OwnCompiler, Box<dyn Error>>
         here: Here { places: Vec::new() },
         env: Env::current(),
         laying: Mutex::default(),
+        open: Mutex::default(),
         longest: LONGEST,
         most: Bounds::default().folder,
     })
@@ -482,6 +485,63 @@ fn the_folder_of_a_branch_goes_with_its_request() -> Outcome {
     assert!(look(&[])?, "a build after the last look");
     assert!(look(&[Place::Branch(branch)])?);
     assert!(!look(&[])?, "its request is merged");
+    Ok(())
+}
+
+/// Breaks: have the folders of merged branches wait for a look while nobody builds; take one while somebody does; let the mark
+/// of an open request stay while others build, or a build for one write it; take the folder of a request still to come; or leave
+/// what was put aside, now or by a daemon that ended.
+#[test]
+fn the_end_of_a_build_has_the_folders_of_merged_branches_go() -> Outcome {
+    let world = tempfile::tempdir()?;
+    let program = world.path().join("co");
+    fs::write(&program, script("never built"))?;
+    fs::set_permissions(&program, Permissions::from_mode(0o755))?;
+    let [merged, built, coming] = ["merged", "built", "coming"].map(BranchFolder::of);
+    let left = [merged, built, coming].map(|branch| format!("acme/station/{branch}"));
+    let compiler = OwnCompiler {
+        program,
+        ..compiler(world.path(), &left.each_ref().map(String::as_str))?
+    };
+    let folders = left.map(|folder| compiler.folder.join(folder));
+    let stand = || folders.each_ref().map(|folder| folder.exists());
+    let aside = |name: &str| compiler.folder.join(format!("acme/station/gone-{name}"));
+    let aside = ["before".to_owned(), merged.to_string(), built.to_string()]
+        .map(|name| aside(&name));
+    fs::create_dir(&aside[0])?;
+    let (repo, commit): (Repo, Sha) = ("acme/station".parse()?, "a".repeat(40).parse()?);
+    let look = |open: &[Place]| {
+        let open = open.iter().copied().collect();
+        compiler.keep_only(&[(repo.clone(), Some(open))].into());
+    };
+    let builds = |place| {
+        let made = compiler.index(&repo, (place, Pace::AtLeisure), world.path(), &commit);
+        let why = made.expect_err("no index");
+        assert_eq!(why, Unmade::ByCommit("built".to_owned()));
+    };
+    used(&folders[0], 0)?;
+    used(&folders[2], 0)?;
+
+    let turn = File::create(compiler.folder.join("acme/station.turn"))?;
+    turn.lock()?;
+    look(&[Place::Branch(merged), Place::Branch(built)]);
+    look(&[Place::Branch(built)]);
+    assert_eq!(stand(), [true; 3], "somebody builds");
+    drop(turn);
+    builds(Place::Branch(built));
+    assert_eq!(stand(), [false, true, true]);
+
+    let station = compiler.folder.join("acme/station");
+    let mut kept = Restart::of(&station, Duration::from_secs(20))?;
+    let turn = File::create(compiler.folder.join("acme/station.turn"))?;
+    turn.lock()?;
+    look(&[]);
+    drop(turn);
+    builds(Place::Main);
+    assert_eq!(stand(), [false, false, true]);
+    while aside.iter().any(|folder| folder.exists()) {
+        assert!(kept.wait(), "what was put aside stays");
+    }
     Ok(())
 }
 

@@ -73,6 +73,8 @@ enum Jobs {
     Red(&'static [&'static str]),
     /// The page's test of [`PAGE`] failed.
     RedPage,
+    /// A test of this file failed, as vitest names it.
+    RedFile(&'static str),
     /// None got a machine.
     NoMachine,
     /// A newer push came before any started.
@@ -91,6 +93,7 @@ impl Jobs {
             Jobs::SecondTry
             | Jobs::Red(_)
             | Jobs::RedPage
+            | Jobs::RedFile(_)
             | Jobs::NoMachine
             | Jobs::OldRed => Conclusion::Failure,
             Jobs::Cancelled | Jobs::Stopped => Conclusion::Cancelled,
@@ -117,7 +120,7 @@ impl Jobs {
                 job("Tests, second try", true, Conclusion::Success),
                 job("ci", true, Conclusion::Success),
             ],
-            Jobs::Red(_) | Jobs::RedPage | Jobs::OldRed => vec![
+            Jobs::Red(_) | Jobs::RedPage | Jobs::RedFile(_) | Jobs::OldRed => vec![
                 job("Tests", true, Conclusion::Failure),
                 job("ci", true, Conclusion::Failure),
             ],
@@ -180,6 +183,9 @@ impl Branch {
                 Some(((REPO.to_owned(), *n), lines.concat()))
             }
             Jobs::RedPage => Some(((REPO.to_owned(), *n), PAGE.to_owned())),
+            Jobs::RedFile(file) => {
+                Some(((REPO.to_owned(), *n), format!(" FAIL  {file} > lamp\n")))
+            }
             _ => None,
         };
         let landed = |(n, _): &(u64, Jobs)| Landed {
@@ -541,6 +547,28 @@ fn a_test_that_failed_before_and_passed_since_is_told_to_the_lead_alone() {
     }
     daemon.quiet();
     branch.daemon().quiet();
+}
+
+/// Break: take two failures in one file for the same test, and whoever broke the second is not called.
+#[test]
+fn a_file_that_failed_before_and_passed_since_asks_its_author() {
+    const FILE: &str = "src/lamp.test.ts";
+    let runs = [
+        (6, Jobs::RedFile(FILE)),
+        (8, Jobs::Passed),
+        (9, Jobs::RedFile(FILE)),
+    ];
+    let branch = Branch::of(&runs, REPAIR);
+    let red = format!(
+        "`ci` is red on {TRUNK} of {REPO}, {}: {FILE}. {} brought it. Repair it, or tell your {:#} whose it is.",
+        link(9),
+        pr(9),
+        called("team-lead")
+    );
+    assert_eq!(
+        branch.daemon().next_to(2),
+        told(&["developer", "team-lead"], &red, Wake::Now)
+    );
 }
 
 /// Break: keep a whole red run from its author for one flaky test in it, and what the change did break stays; or ask for
