@@ -251,6 +251,7 @@ use super::{
             TellsRules,
             TellsSettings,
         },
+        posted::DOOR,
         shelf::TellsShelf,
         tasks::{
             CancelsTasks,
@@ -1022,7 +1023,7 @@ impl Daemon {
             kept(CancelsTasks(Arc::clone(&tasks))),
             kept(TellsNews(Arc::clone(&tasks))),
         ];
-        let server = Server::of(handlers, Limits::DAEMON)
+        let server = Server::of(handlers, DOOR)
             .map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
         let listener = Listening {
             command: "co daemon",

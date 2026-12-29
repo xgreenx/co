@@ -689,8 +689,8 @@ impl Handed {
     }
 
     /// Lets go what is older than [`KEPT`] and `is_done`: a task that is not open yet stays with what was added to it
-    /// until it is, or until it is cancelled, and a question until the team ends it. What has files stays: nothing else
-    /// names them, and the message that brought them to the team tells where they lie.
+    /// until it is, or until it is cancelled, and a question until the team ends it. Of what has files the words
+    /// alone go: nothing else names the files, and the message that brought them to the team tells where they lie.
     pub fn expire(
         &mut self,
         opened: &[Opened],
@@ -704,17 +704,24 @@ impl Handed {
             .filter(|given| self.waits(given, opened))
             .map(|given| given.thread.clone())
             .collect();
-        self.given.retain(|given| {
+        self.given.retain_mut(|given| {
             let is_told_again =
                 matches!(given.answer, Handover::Taken | Handover::Added { .. })
                     && waiting.contains(&given.thread);
-            !old(given.at)
-                || !is_done(given.id)
-                || is_told_again
-                || !given.files.is_empty()
+            if !old(given.at) || !is_done(given.id) || is_told_again {
+                return true;
+            }
+            given.words = None;
+            !given.files.is_empty()
         });
-        self.asked.retain(|question| {
-            !old(question.at) || question.waits() || !question.files().is_empty()
+        self.asked.retain_mut(|question| {
+            if !old(question.at) || question.waits() {
+                return true;
+            }
+            if let Some(said) = &mut question.said {
+                said.let_words_go();
+            }
+            !question.files().is_empty()
         });
         // A wish outlives its task, so that no entry without it reads as a task that waits.
         let given = &self.given;

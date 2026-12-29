@@ -178,7 +178,8 @@ fn a_file_goes_on_once_a_session_saw_no_credential_in_it() {
     }
 }
 
-/// Breaks: judge a log with its colours, and it is no text, or a credential hides behind one.
+/// Breaks: judge a log with its colours, and it is no text, or a credential hides behind one; or take out more than those,
+/// and an archive is read as a text.
 #[test]
 fn a_log_is_read_without_its_colours() {
     let log = b"\x1b[1m\x1b[91merror\x1b[0m: it broke\x1b[K\n";
@@ -187,7 +188,11 @@ fn a_log_is_read_without_its_colours() {
     assert_eq!(read, FileContent::Read(plain));
     let secret = format!("ghp_\x1b[1m{}\x1b[0m\n", "a1".repeat(18));
     assert_eq!(left(secret.as_bytes()), Some(LeftOut::Credential));
-    for none in [&b"\x1b[0m\x07"[..], b"PK\x03\x04\xff"] {
+    for none in [
+        &b"\x1b[0m"[..],
+        b"\x1b[0mPK\x03\x04 more",
+        b"one.txt\0\0two",
+    ] {
         assert_eq!(left(none), Some(LeftOut::Kind));
     }
 }
