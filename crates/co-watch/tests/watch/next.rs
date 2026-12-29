@@ -218,6 +218,7 @@ use co_watch::{
         Told,
         reads::RequestReads,
     },
+    tried::Tried,
 };
 use jiff::{
     SignedDuration,
@@ -2183,7 +2184,11 @@ impl Round {
         let Ok(tells) = duty.pass(&mut (), self.looks.store.now());
         assert_eq!(tells, Vec::new());
         let tried = duty.tried().iter();
-        tried.map(|one| one.failed.clone()).collect()
+        let failed = |one: &Tried| {
+            assert_eq!(one.key.to_string(), "requests");
+            one.failed.clone()
+        };
+        tried.map(failed).collect()
     }
 
     /// Whether the request is told as of now.

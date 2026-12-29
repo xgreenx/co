@@ -20,7 +20,10 @@ use crate::{
         Tell,
         news::CountNews,
     },
-    tried::Tried,
+    tried::{
+        Tried,
+        TryKey,
+    },
 };
 
 /// The duty: after each look at GitHub, whether it was told how the open requests stand.
@@ -50,6 +53,7 @@ impl Duty for RequestReads {
         let told = self.requests.told();
         // Before the first look nothing was tried.
         let looked = told.at().map(|_| Tried {
+            key: TryKey::only("requests"),
             what: "the read of how the open requests stand".to_owned(),
             to: TEAM_LEAD.to_owned(),
             failed: told.fault.clone(),
