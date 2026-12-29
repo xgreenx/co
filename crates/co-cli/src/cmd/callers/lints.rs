@@ -215,6 +215,7 @@ impl LintsArgs {
             None => HeadBuild::Never,
             Some(Waits::Soon) => HeadBuild::Soon,
             Some(Waits::UnderWay) => HeadBuild::Pointed,
+            Some(Waits::Behind(before)) => HeadBuild::Behind(before),
             Some(waits @ (Waits::Ended(_) | Waits::NoDaemon)) => {
                 HeadBuild::Not(waits.to_string())
             }

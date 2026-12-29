@@ -161,6 +161,9 @@ impl Choice {
             Ok(Some(Pointing::UnderWay)) => {
                 Refusal::new(format!("{none}, and the daemon makes one now"))
             }
+            Ok(Some(Pointing::Behind(before))) => {
+                Refusal::new(format!("{none}, and the daemon makes one {before}"))
+            }
             Ok(Some(Pointing::Soon | Pointing::Rests) | None) => Refusal::new(none),
         }
     }

@@ -110,7 +110,7 @@ fn a_clone_that_nobody_named_is_compiled_in_the_fence_and_answered() {
         Done::of(asked.expect("co runs")).expect("texts")
     })
     .take(5)
-    .find(|told| !told.stderr.contains("the daemon builds it now"))
+    .find(|told| !told.stderr.contains("the daemon builds it "))
     .expect("a build within eight minutes");
     let index = format!("By the index of {}.", &head[..7]);
     assert!(told.stdout.contains(&index), "{told}");

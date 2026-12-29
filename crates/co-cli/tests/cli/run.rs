@@ -45,7 +45,10 @@ use co_core::{
     RunRef,
     Sha,
     company::OWNER,
-    daemon::StoreId,
+    daemon::{
+        Request,
+        StoreId,
+    },
 };
 use co_fixtures::{
     Program as _,
@@ -91,6 +94,11 @@ use co_store::{
     },
     task::TaskFile,
 };
+use co_watch::pointed::{
+    Before,
+    PointAsk,
+    Pointing,
+};
 use nix::{
     sys::stat::Mode,
     unistd::mkfifo,
@@ -100,6 +108,10 @@ use tempfile::TempDir;
 use crate::{
     msg::Scripted,
     ran::short_home,
+    stand_in::{
+        Answer,
+        StandIn,
+    },
 };
 
 #[cfg(target_os = "macos")]
@@ -3144,6 +3156,31 @@ impl Engine for PathBuf {
         }
         self.commit_all("the engine")
     }
+}
+
+/// Break: say of a run without a list no more than that, or that the daemon makes one now, while that build waits.
+#[test]
+fn a_run_without_a_list_says_what_goes_before_the_build_of_one() {
+    let (_company, case) = Case::scripted("");
+    let clone = case.path("clone");
+    let main = clone.lays_the_engine();
+    clone.holds_origins("main", &main);
+    fs::write(clone.join("src/lib.rs"), ENGINE.replace("    1", "    3"))
+        .expect("a file");
+    let stand_in = StandIn {
+        home: case.home.path(),
+        tasks: case.folder.root(),
+    };
+    stand_in.serve(|_: Request<PointAsk>| {
+        Answer::of(&Pointing::Behind(Before {
+            own: true,
+            others: 1,
+        }))
+    });
+    let trial = ["add", "--trial", "--", "cargo", "test", "--workspace"];
+    let said = case.refused("ada", &trial);
+    let when = "the daemon makes one after builds of its own and 1 other build";
+    assert!(said.contains(when), "{said}");
 }
 
 /// Breaks: read the lists of the daemon's own look alone, for a run or for a trial; or take one that no commit of main has.
