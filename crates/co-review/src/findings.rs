@@ -66,9 +66,11 @@ use serde::{
     Deserializer,
     de::{
         DeserializeOwned,
+        IgnoredAny,
         IntoDeserializer,
     },
 };
+use serde_json::value::RawValue;
 use thiserror::Error;
 
 use crate::{
@@ -82,6 +84,11 @@ use crate::{
     },
     back::Back,
     fence::VerdictText,
+    form::{
+        Entries,
+        Gaps,
+        WrongFields,
+    },
     verdict::Said,
 };
 
@@ -113,14 +120,9 @@ pub enum FindingsError {
         /// What parsing it said.
         source: serde_json::Error,
     },
-    /// A field that is missing, unknown or of another type.
-    #[error("the findings{at}: {source}")]
-    Field {
-        /// The field, from the document's root: `.findings[0].fix`, or empty for the document.
-        at: String,
-        /// What reading it said.
-        source: serde_json::Error,
-    },
+    /// Fields that are missing, unknown or of another type.
+    #[error(transparent)]
+    Fields(#[from] WrongFields),
 }
 
 /// Why a text field cannot be taken.
@@ -444,6 +446,9 @@ struct PriorFile {
     fixed: bool,
     #[serde(default)]
     given: Option<At>,
+    /// What the finding said, for who reads the file.
+    #[serde(default, rename = "says")]
+    _says: IgnoredAny,
     #[serde(default)]
     withdrawn: Option<Line>,
     #[serde(default)]
@@ -489,6 +494,7 @@ impl TryFrom<PriorFile> for Prior {
             withdrawn,
             wrong,
             decision,
+            ..
         } = file;
         let became = match (fixed, withdrawn, wrong, decision) {
             (true, None, None, None) => Some(Became::Fixed),
@@ -565,15 +571,34 @@ impl Prior {
 
 /// The judgement of every finding of another member's verdict in the reviewer's role: it ends a `changes`, and closes what
 /// an approve left open.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Lift {
     by: Line,
     given: At,
     prior: Vec<Prior>,
 }
 
+/// Its fields as JSON holds them.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LiftFile {
+    by: Line,
+    given: At,
+    prior: Vec<Box<RawValue>>,
+}
+
 impl Lift {
+    /// Those of `raw` that read. What is wrong goes into `gaps`, each judgement of a finding by itself.
+    fn list(gaps: &mut Gaps, raw: &[Box<RawValue>]) -> Vec<Lift> {
+        let read = raw.iter().enumerate().filter_map(|(at, raw)| {
+            let LiftFile { by, given, prior } =
+                gaps.one(&format!(".lifts[{at}]"), raw)?;
+            let prior = gaps.list(&format!("lifts[{at}].prior"), &prior);
+            Some(Lift { by, given, prior })
+        });
+        read.collect()
+    }
+
     /// The name of the member who asked for changes.
     pub(crate) fn by(&self) -> &str {
         &self.by.0
@@ -603,60 +628,89 @@ impl Lift {
 }
 
 /// A review as typed fields.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Findings {
     decision: Word<Decision>,
     read: Word<Scope>,
     findings: Vec<Finding>,
     components: Vec<Component>,
-    #[serde(default)]
     prior: Vec<Prior>,
-    #[serde(default)]
     lifts: Vec<Lift>,
-    #[serde(default)]
     answered: Vec<GivenAnswer>,
-    #[serde(default, deserialize_with = "Entry::list")]
     answers: Vec<Given>,
-    #[serde(default)]
     own: Vec<Own>,
-    #[serde(default)]
     traces: Vec<GivenTrace>,
-    #[serde(default)]
     bonds: Vec<GivenBond>,
-    #[serde(default)]
     back: Option<Back>,
 }
 
+impl TryFrom<Entries> for Findings {
+    type Error = WrongFields;
+
+    fn try_from(entries: Entries) -> Result<Findings, WrongFields> {
+        let mut gaps = Gaps::default();
+        let whole = entries.findings(&mut gaps);
+        gaps.none_in(whole)
+    }
+}
+
+impl Entries {
+    /// The review of those that read; none without a decision or what was read. What is wrong goes into `gaps`.
+    pub(crate) fn findings(&self, gaps: &mut Gaps) -> Option<Findings> {
+        let decision = gaps.one(".decision", &self.decision);
+        let read = gaps.one(".read", &self.read);
+        let findings = gaps.list("findings", &self.findings);
+        let components = gaps.list("components", &self.components);
+        let prior = gaps.list("prior", &self.prior);
+        let lifts = Lift::list(gaps, &self.lifts);
+        let answered = gaps.list("answered", &self.answered);
+        let answers: Vec<Entry> = gaps.list("answers", &self.answers);
+        let own = gaps.list("own", &self.own);
+        let traces = gaps.list("traces", &self.traces);
+        let bonds = gaps.list("bonds", &self.bonds);
+        let back = self.back.as_ref();
+        let back = back.and_then(|back| gaps.one(".back", back));
+        decision.zip(read).map(|(decision, read)| Findings {
+            decision,
+            read,
+            findings,
+            components,
+            prior,
+            lifts,
+            answered,
+            answers: answers.into_iter().flat_map(Entry::given).collect(),
+            own,
+            traces,
+            bonds,
+            back,
+        })
+    }
+}
+
 impl Findings {
-    /// The document at `path`; refused naming the first field that is missing, unknown or of another type.
+    /// The document at `path`; refused naming each entry with a field that is missing, unknown or of another type.
     pub fn load(path: &Path) -> Result<Findings, FindingsError> {
         let bytes = fs::read(path).map_err(|source| FindingsError::Unreadable {
             path: path.to_owned(),
             source,
         })?;
         let mut json = serde_json::Deserializer::from_slice(&bytes);
-        let findings = serde_path_to_error::deserialize(&mut json).map_err(|error| {
-            let at = error.path().to_string();
-            let source = error.into_inner();
-            if source.is_syntax() || source.is_eof() || source.is_io() {
-                return FindingsError::Json {
+        let read = serde_path_to_error::deserialize::<_, Entries>(&mut json);
+        let entries = read.map_err(|error| {
+            let source = error.inner();
+            match source.is_syntax() || source.is_eof() || source.is_io() {
+                true => FindingsError::Json {
                     path: path.to_owned(),
-                    source,
-                };
+                    source: error.into_inner(),
+                },
+                false => FindingsError::Fields(error.into()),
             }
-            let at = if at == "." {
-                String::new()
-            } else {
-                format!(".{at}")
-            };
-            FindingsError::Field { at, source }
         })?;
         json.end().map_err(|source| FindingsError::Json {
             path: path.to_owned(),
             source,
         })?;
-        Ok(findings)
+        Ok(Findings::try_from(entries)?)
     }
 
     /// The decision.

@@ -35,6 +35,7 @@ mod features;
 pub mod fence;
 pub mod findings;
 pub mod finish;
+pub mod form;
 pub mod free;
 pub mod fresh;
 pub mod fresh_reviews;
