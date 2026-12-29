@@ -8,6 +8,7 @@ use std::{
     },
     ffi::OsStr,
     fmt,
+    iter,
     path::{
         Path,
         PathBuf,
@@ -120,7 +121,7 @@ pub struct Found {
     pub read: Vec<String>,
     /// Why the names in those are not known, in a clause; none where they are.
     pub not_known: Option<String>,
-    /// The others of those, which the compiler saw neither before the change nor after it.
+    /// The others of those, which stand before the change or after it and which the compiler did not read there.
     pub unseen: Vec<String>,
     /// The files of code in another language that the change touches, tests aside: what uses their names nobody can
     /// tell.
@@ -261,6 +262,15 @@ struct Sought<'n> {
     with: BTreeSet<String>,
 }
 
+/// A file of Rust code that a change touches.
+struct Touched {
+    file: String,
+    /// Whether it is there before the change.
+    stood: bool,
+    /// Whether it is there after it.
+    stands: bool,
+}
+
 impl Uses<'_> {
     /// Each name that the change takes away or alters and that is used.
     /// The Rust code is `read`.
@@ -274,12 +284,17 @@ impl Uses<'_> {
             runner,
         };
         let (changed, unread) = self.changed(own)?;
-        let (unseen, changed): (Vec<_>, Vec<_>) = match read {
-            Read::Compiled { before, after } => changed
-                .into_iter()
-                .partition(|file| before.lacks(file) && after.lacks(file)),
-            Read::Not(_) => (Vec::new(), changed),
+        let is_unseen = |one: &Touched| match read {
+            Read::Compiled { before, after } => {
+                one.stood && before.lacks(&one.file)
+                    || one.stands && after.lacks(&one.file)
+            }
+            Read::Not(_) => false,
         };
+        let (unseen, changed): (Vec<_>, Vec<_>) =
+            changed.into_iter().partition(is_unseen);
+        let [unseen, changed]: [Vec<String>; 2] =
+            [unseen, changed].map(|all| all.into_iter().map(|one| one.file).collect());
         let files = |found: Found| Found {
             read: changed.clone(),
             unseen,
@@ -364,11 +379,13 @@ impl Uses<'_> {
     fn changed(
         &self,
         own: Repository<'_>,
-    ) -> Result<(Vec<String>, Vec<String>), RunError> {
+    ) -> Result<(Vec<Touched>, Vec<String>), RunError> {
         let (base, head) = (self.base.as_str(), self.head.as_str());
-        let args = ["diff", "--name-only", "--no-renames", "-z", base, head];
+        let args = ["diff", "--name-status", "--no-renames", "-z", base, head];
         let told = own.git("the changed files", &args)?;
-        let files = told.split('\0').filter(|file| !file.is_empty());
+        // A letter for what became of a file, then its name.
+        let mut parts = told.split_terminator('\0');
+        let files = iter::from_fn(|| parts.next().zip(parts.next()));
         let tests = TestFiles::default();
         let ending = |file: &str| {
             Path::new(file)
@@ -377,9 +394,13 @@ impl Uses<'_> {
                 .map(str::to_owned)
         };
         let (mut rust, mut other) = (Vec::new(), Vec::new());
-        for file in files.filter(|file| !tests.hold(file)) {
+        for (became, file) in files.filter(|(_, file)| !tests.hold(file)) {
             match ending(file).as_deref() {
-                Some("rs") => rust.push(file.to_owned()),
+                Some("rs") => rust.push(Touched {
+                    file: file.to_owned(),
+                    stood: became != "A",
+                    stands: became != "D",
+                }),
                 Some(ending) if OTHER_CODE.contains(&ending) => {
                     other.push(file.to_owned())
                 }

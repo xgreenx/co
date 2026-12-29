@@ -122,7 +122,13 @@ impl Index {
                 || lints.has_parsed(file)
         };
         let mut finds = after.since(lints, touched, &is_known);
-        finds.extend(Uncalled::since(&after.uncalled, &self.items, &before.items));
+        let uncalled = Uncalled::since(&after.uncalled, &self.items, &before.items);
+        // A file that `before` lacks and that stood there may have held the same, which nobody can tell. One that the change
+        // leaves alone stood there, and so did one that a parser read.
+        finds.extend(uncalled.into_iter().filter(|Find { file, .. }| {
+            let is_added = touched.contains(file.as_str()) && !lints.has_parsed(file);
+            !before.lacks(file) || is_added
+        }));
         finds.sort_unstable();
         for find in &mut finds {
             find.key.cut_says();

@@ -2127,6 +2127,38 @@ fn each_workspace_of_a_repository_is_read_wherever_it_lies() -> Outcome {
     Ok(())
 }
 
+/// Breaks: take a function that stood before the change for new, where that commit does not compile; or one that the change
+/// adds for old.
+#[test]
+fn what_stood_in_a_commit_that_does_not_compile_is_not_new() -> Outcome {
+    let heats = "pub fn heats() -> u8 {\n    1\n}\n";
+    let program = Program::of(&[
+        (
+            "Cargo.toml",
+            "[package]\nname = \"kiln\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        ),
+        ("src/lib.rs", &format!("{heats}pub fn lost(_: Gone) {{}}\n")),
+    ])?;
+    let before = program.indexed()?;
+    let cools = "pub fn cools() {}\n";
+    program.write("src/lib.rs", &format!("{}{cools}", heats.replace('1', "2")))?;
+    program.write("src/bin/fires.rs", "fn main() {}\n")?;
+    let index = program.indexed()?;
+    let asked = Asked {
+        clone: program.clone.path(),
+        base: before.commit().clone(),
+        head: index.commit().clone(),
+    };
+    let reached = index.reaches(&asked, Some(&before), &System::default())?;
+    let changed: Vec<_> = reached
+        .changed
+        .iter()
+        .map(|one| (one.name.as_str(), one.new))
+        .collect();
+    assert_eq!(changed, [("main", true), ("heats", false), ("cools", true)]);
+    Ok(())
+}
+
 /// Breaks: compile a commit again each hour for a workspace that never compiles; or never again where a host gave no answer.
 #[test]
 fn only_what_may_pass_brings_another_try() -> Outcome {
