@@ -273,6 +273,8 @@ impl CompileError {
 enum Fault {
     /// The commit's, whenever it is tried.
     Commit,
+    /// Nobody's: the commit's own `.gitignore` keeps out what it needs, whenever it is tried.
+    Ignored,
     /// The commit's, which uses what only a nightly takes.
     Nightly,
     /// Nobody's that is known: a package did not come, which another try may get.
@@ -373,9 +375,11 @@ impl Refused {
 
     /// Why the part that it was to read is missing.
     fn no_part(&self) -> NoPart {
-        match self.may_pass() {
-            true => NoPart::ForNow(self.first_error()),
-            false => NoPart::InCommit(self.first_error()),
+        let why = self.first_error();
+        match self.fault {
+            Fault::Away | Fault::Machine => NoPart::ForNow(why),
+            Fault::Ignored => NoPart::Ignored(why),
+            Fault::Commit | Fault::Nightly => NoPart::InCommit(why),
         }
     }
 
@@ -972,12 +976,36 @@ impl Workspace {
         true
     }
 
-    /// Whether a package that one of it needs is to stand in a folder that the commit lacks.
-    fn lacks_a_folder(&self) -> bool {
-        let mut needed = self.packages.iter().flat_map(|one| &one.dependencies);
-        needed.any(|one| {
-            let is_gone = |path: &PathBuf| !path.join("Cargo.toml").exists();
-            one.path.as_ref().is_some_and(is_gone)
+    /// The manifests that the commit lacks of packages that one of it needs, each to stand in a folder that it names.
+    fn lacking(&self) -> Vec<PathBuf> {
+        let needed = self.packages.iter().flat_map(|one| &one.dependencies);
+        let manifests =
+            needed.filter_map(|one| Some(one.path.as_ref()?.join("Cargo.toml")));
+        manifests.filter(|manifest| !manifest.exists()).collect()
+    }
+
+    /// Whose fault it is that cargo did not get its packages, where `copy` is that of the commit.
+    fn unfetched(
+        &self,
+        copy: &Copy,
+        runner: &dyn CommandRunner,
+    ) -> Result<Fault, RunError> {
+        let lacking = self.lacking();
+        if lacking.is_empty() {
+            return Ok(Fault::Away);
+        }
+        // One outside of the repository is none that a `.gitignore` of it keeps out.
+        let ours: Option<BTreeSet<&str>> = lacking
+            .iter()
+            .map(|manifest| self.within(manifest))
+            .collect();
+        let is_ignored = match ours {
+            Some(ours) => copy.are_ignored(&ours, runner)?,
+            None => false,
+        };
+        Ok(match is_ignored {
+            true => Fault::Ignored,
+            false => Fault::Commit,
         })
     }
 
@@ -1137,7 +1165,7 @@ impl Looked {
     fn and(mut self, parts: &BTreeMap<String, NoPart>) -> Looked {
         for (place, why) in parts {
             match why {
-                NoPart::InCommit(why) => {
+                NoPart::InCommit(why) | NoPart::Ignored(why) => {
                     self.said.unread.insert(format!("`{place}`: {why}"));
                 }
                 _ => self.is_whole = false,
@@ -1445,7 +1473,7 @@ impl Build<'_> {
         // commit that mends it takes up each folder.
         let mut unread = compiled.unread.values().chain(compiled.apart.values());
         if !so_far.done.is_empty()
-            && unread.all(|why| matches!(why, NoPart::InCommit(_)))
+            && unread.all(|why| matches!(why, NoPart::InCommit(_) | NoPart::Ignored(_)))
             && let Err(error) = self.keep(&so_far.kept)
         {
             tracing::warn!(%error, "the incremental folders that no build takes up stay");
@@ -1643,10 +1671,7 @@ impl Build<'_> {
             .as_ref()
             .map_or(outer, |steps| steps as &dyn CommandRunner);
         if let Err(refused) = fetches.run(&fetch).and_then(Done::checked) {
-            let fault = match workspace.lacks_a_folder() {
-                true => Fault::Commit,
-                false => Fault::Away,
-            };
+            let fault = workspace.unfetched(&so_far.copy, outer)?;
             return Err(theirs(CompileError::Run(Refused::of(refused, fault))));
         }
         if locked && !self.whose.is_others() && self.lock(&workspace.folder) != before {
