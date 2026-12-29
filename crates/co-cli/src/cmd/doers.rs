@@ -35,6 +35,7 @@ use co_github::{
     Act,
     ActError,
     Acting,
+    ActsFolder,
     AppSignIn,
     AskAgain,
     Before,
@@ -117,7 +118,9 @@ impl CompanyDoers {
             programs: Acts::beside(&program),
             setup: Acts::installed(build)?.program().clone(),
             home: home.path().to_owned(),
-            locks: home.act_locks(store).map_err(ActsError::Locks)?,
+            locks: ActsFolder::of(home, store)
+                .locks()
+                .map_err(ActsError::Locks)?,
             copies,
         })
     }

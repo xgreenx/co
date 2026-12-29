@@ -43,6 +43,7 @@ use crate::{
 
 pub(crate) mod action_file;
 pub(crate) mod doers;
+pub(crate) mod folder;
 pub(crate) mod form;
 pub(crate) mod program;
 mod pull_request;

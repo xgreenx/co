@@ -1,12 +1,7 @@
 //! Where the company's files live: the user's home and what it holds.
 
 use std::{
-    fs,
-    io::{
-        self,
-        ErrorKind,
-    },
-    os::unix::fs::symlink,
+    io,
     path::{
         Path,
         PathBuf,
@@ -19,7 +14,6 @@ use nix::unistd::{
 };
 
 use crate::{
-    IfThere as _,
     company::{
         CHECKOUT,
         CLAUDE_PROGRAM,
@@ -46,7 +40,7 @@ impl Home {
         match User::from_uid(Uid::current()).map_err(io::Error::from)? {
             Some(user) => Ok(Home(user.dir)),
             None => Err(io::Error::new(
-                ErrorKind::NotFound,
+                io::ErrorKind::NotFound,
                 "the user database has no entry for this user",
             )),
         }
@@ -154,44 +148,6 @@ impl Home {
     /// what the daemon or another session rests on lies in the daemon's.
     pub fn members_dir(&self, id: &StoreId) -> PathBuf {
         self.state().join("members").join(id.as_str())
-    }
-
-    /// The folder of what a command that merges writes for the store `id`: the acts' locks, which it shares with the daemon,
-    /// and its own copies in which a revert is tried. It holds no record, so a lock may keep the daemon's folder from
-    /// such a command and leave it this one.
-    pub fn acts_dir(&self, id: &StoreId) -> PathBuf {
-        self.state().join("acts").join(id.as_str())
-    }
-
-    /// The folder of the acts' locks in [`Home::acts_dir`]. One that a `co` before this laid in the daemon's folder moves
-    /// here with the locks held in it, and a link stands in its place: so both versions take the same locks.
-    pub fn act_locks(&self, id: &StoreId) -> io::Result<PathBuf> {
-        let locks = self.acts_dir(id).join("locks");
-        let before = self.state_dir(id).join("acts");
-        fs::create_dir_all(self.acts_dir(id))?;
-        let older = fs::symlink_metadata(&before).if_there()?;
-        if older.is_some_and(|older| older.is_dir()) && !locks.try_exists()? {
-            match fs::rename(&before, &locks).if_there() {
-                Ok(_) => {}
-                // Another process moved it meanwhile.
-                Err(_) if locks.try_exists()? => {}
-                Err(why) => return Err(why),
-            }
-        }
-        fs::create_dir_all(&locks)?;
-        // Something may stand there, no daemon have run yet, or a lock keep its folder from this command: the daemon lays the
-        // link then.
-        let left = [
-            ErrorKind::AlreadyExists,
-            ErrorKind::NotFound,
-            ErrorKind::PermissionDenied,
-        ];
-        if let Err(why) = symlink(&locks, &before)
-            && !left.contains(&why.kind())
-        {
-            return Err(why);
-        }
-        Ok(locks)
     }
 
     /// The folder of the owner's words for the store `id`, with the files that came with them.

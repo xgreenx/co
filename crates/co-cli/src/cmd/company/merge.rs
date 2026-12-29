@@ -26,6 +26,7 @@ use co_core::{
     },
 };
 use co_github::{
+    ActsFolder,
     AskAgain,
     Gh,
     Lent,
@@ -302,7 +303,8 @@ impl MergeArgs {
         let home = place.records_home()?;
         let store = StoreId::of(place.reader()?.root())?;
         let copies = Mirrors {
-            folder: StateCopies::of(home.acts_dir(&store)).at(CopyUse::Reverts),
+            folder: StateCopies::of(ActsFolder::of(&home, &store).path().to_owned())
+                .at(CopyUse::Reverts),
             source: Source::github(co.build.fetches_as()),
             forks: Arc::default(),
         };

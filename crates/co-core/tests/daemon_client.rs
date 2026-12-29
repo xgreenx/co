@@ -2,22 +2,15 @@
 //! store id and home that name its socket.
 
 use std::{
-    fs::{
-        self,
-        Permissions,
-    },
     io::{
         BufRead,
         BufReader,
         Read,
         Write,
     },
-    os::unix::{
-        fs::PermissionsExt as _,
-        net::{
-            UnixListener,
-            UnixStream,
-        },
+    os::unix::net::{
+        UnixListener,
+        UnixStream,
     },
     path::PathBuf,
     process::Command,
@@ -524,58 +517,6 @@ fn a_socket_path_longer_than_an_address_holds_is_refused_with_its_length() {
     assert_eq!(Socket::at(longest.clone()).expect("fits").path(), longest);
 }
 
-/// Two versions of `co` may run beside each other while one replaces the other. Break: leave no link, and the older one takes
-/// its locks where the newer one never looks.
-#[test]
-fn the_locks_of_acts_move_with_what_is_in_them_and_are_found_at_both_places() {
-    let id: StoreId = ID.parse().expect("an id");
-    let folder = TempDir::new().expect("a home");
-    let home = Home::at(folder.path());
-    let before = home.state_dir(&id).join("acts");
-    fs::create_dir_all(&before).expect("the older folder");
-    fs::write(before.join("held"), "").expect("a lock");
-
-    let locks = home.act_locks(&id).expect("they move");
-    assert_eq!(home.act_locks(&id).expect("they stand"), locks);
-
-    assert!(locks.starts_with(home.acts_dir(&id)));
-    assert!(locks.join("held").exists());
-    fs::create_dir_all(&before).expect("the older one lays its folder at each lock");
-    fs::write(before.join("later"), "").expect("a lock of the older one");
-    assert!(locks.join("later").exists());
-}
-
-/// Breaks: lay the link only as the folder moves; take the link for the older folder, and it moves to name itself; or fail
-/// where the daemon's folder is kept from the command.
-#[test]
-fn the_locks_of_acts_are_found_at_both_places_whatever_was_cut_off_or_cleared() {
-    let id: StoreId = ID.parse().expect("an id");
-    let folder = TempDir::new().expect("a home");
-    let home = Home::at(folder.path());
-    let state = home.state_dir(&id);
-    let before = state.join("acts");
-    let stand = |case: &str| {
-        let locks = home.act_locks(&id).expect(case);
-        fs::write(locks.join(case), "").expect(case);
-        assert!(before.join(case).exists(), "{case}");
-    };
-
-    home.act_locks(&id).expect("no daemon ran yet");
-    fs::create_dir_all(&state).expect("the daemon's folder");
-    stand("no older folder");
-    fs::remove_file(&before).expect("the link");
-    stand("moved without its link");
-    fs::remove_dir_all(home.acts_dir(&id)).expect("the locks");
-    stand("cleared by hand");
-
-    fs::remove_file(&before).expect("the link");
-    let with = |mode| fs::set_permissions(&state, Permissions::from_mode(mode));
-    with(0o500).expect("kept");
-    let kept = home.act_locks(&id);
-    with(0o700).expect("free");
-    kept.expect("a command that may not write there has its lock");
-}
-
 #[test]
 fn a_store_s_socket_and_state_sit_under_the_home_by_its_id() {
     let id: StoreId = ID.parse().expect("an id");
@@ -587,11 +528,6 @@ fn a_store_s_socket_and_state_sit_under_the_home_by_its_id() {
     assert_eq!(
         home.state_dir(&id),
         PathBuf::from(format!("/Users/someone/.local/state/co/{ID}"))
-    );
-    assert_eq!(
-        home.acts_dir(&id),
-        PathBuf::from(format!("/Users/someone/.local/state/co/acts/{ID}")),
-        "a command that merges writes there, and nothing below the daemon's own"
     );
     let own = home.daemon_socket(&id).as_os_str().len() - "/Users/someone".len();
     assert!(
@@ -876,7 +812,7 @@ fn a_copy_whose_daemon_ended_is_not_running_at_once() {
     let id: StoreId = ID.parse().expect("an id");
     let socket =
         Socket::of(&id, StoreKind::Copy(&Home::at(home.path()))).expect("a socket");
-    fs::create_dir_all(socket.path().parent().expect("the socket's folder"))
+    std::fs::create_dir_all(socket.path().parent().expect("the socket's folder"))
         .expect("the folder is made");
     Played::ended(socket.path());
     let started = Instant::now();
