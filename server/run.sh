@@ -89,7 +89,7 @@ git diff --cached --quiet HEAD 2> /dev/null || git commit -q --allow-empty --no-
 git clean -ffdq || true
 
 # Every folder is built at one path, so what one has built counts in its copies. A /tmp of its own, in memory, and all of its
-# processes go with the run.
+# processes go with the run: in /run/user, empty here, stands the socket of the systemd that would start one outside of it.
 exec 3<&0
 longest=${LONGEST:-1800}
 killed() { # how many processes of this run the kernel ended for want of memory
@@ -101,8 +101,8 @@ before=$(killed)
 touch "$folder.made/begun"
 echo begins
 SECONDS=0
-bwrap --dev-bind / / --bind "$folder" /home/dev/checkout --tmpfs /tmp --proc /proc --unshare-pid --die-with-parent \
-  --chdir /home/dev/checkout --setenv MADE "$folder.made" --setenv GIT_DISCOVERY_ACROSS_FILESYSTEM 1 \
+bwrap --dev-bind / / --bind "$folder" /home/dev/checkout --tmpfs /tmp --tmpfs /run/user --proc /proc --unshare-pid \
+  --die-with-parent --chdir /home/dev/checkout --setenv MADE "$folder.made" --setenv GIT_DISCOVERY_ACROSS_FILESYSTEM 1 \
   timeout --kill-after=10 "$longest" /usr/local/bin/build-repositories "$repository" "$@" < /dev/null 2>&1 3<&- &
 run=$!
 # `read` is no program of its own: one that outlived the run would hold the connection open.
