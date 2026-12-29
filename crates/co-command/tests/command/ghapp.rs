@@ -1542,17 +1542,19 @@ fn a_refused_attempt_holds_up_no_newer_one_and_the_next_ask_covers_it() {
     );
 }
 
-/// Waits of a test: a silence begins after `quiet`, and an ask waits `first`, then up to `longest`, in milliseconds.
+/// Waits of a test without a steady ask: a silence begins after `quiet`, and an ask waits `first`, then up to `longest`, in
+/// milliseconds.
 fn waits(quiet: u64, first: u64, longest: u64) -> Waits {
     let [quiet, first, longest] = [quiet, first, longest].map(Duration::from_millis);
     Waits {
         quiet,
         first,
         longest,
+        steady: Duration::from_millis(NEVER),
     }
 }
 
-/// No silence begins in a test that waits this long for one.
+/// No silence begins, and no steady ask runs, in a test that waits this long for one.
 const NEVER: u64 = 600_000;
 
 /// Breaks: ask no more after an ask that failed; ask at each event while they fail, without a wait; or once more at the
@@ -1668,6 +1670,18 @@ fn a_silence_is_asked_about_again_after_as_long_as_it_lasted_up_to_the_longest_w
         vec![vec![], vec![], vec![], vec![], vec![arriving]]
     });
     assert!(no_sooner(&asks, &[20, 40, 80, 120]), "{asks:?}");
+}
+
+/// Break: ask only in a silence or at a word of missed events, and one lost among others that come never comes again.
+#[test]
+fn github_is_asked_at_a_steady_pace_though_no_silence_begins() {
+    let steady = Waits {
+        steady: Duration::from_millis(20),
+        ..waits(NEVER, 5, 40)
+    };
+    let asks =
+        steady.asked_after(|arriving, _missing| vec![vec![], vec![], vec![arriving]]);
+    assert!(no_sooner(&asks, &[20, 40]), "{asks:?}");
 }
 
 /// Break: leave the last attempts of a silence, which GitHub lists only once it gave up on them, to the next silence.

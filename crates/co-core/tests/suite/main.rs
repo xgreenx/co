@@ -36,6 +36,7 @@ mod sessions;
 mod solidity;
 mod steady;
 mod subject;
+mod test_command;
 mod test_path;
 mod text;
 mod there;

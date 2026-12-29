@@ -401,7 +401,10 @@ pub use subject::{
     Subject,
     SubjectError,
 };
-pub use test_command::TestCommand;
+pub use test_command::{
+    TestCommand,
+    TestLanguage,
+};
 pub use test_path::TestPath;
 pub use text::{
     Beginning,

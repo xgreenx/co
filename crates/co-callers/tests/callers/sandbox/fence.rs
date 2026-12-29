@@ -1168,6 +1168,46 @@ fn a_build_that_never_ends_is_ended() -> Outcome {
     Ok(())
 }
 
+/// Asks for the end of a build before its compiler starts, and starts that only after the watch has looked.
+struct StartsLate {
+    stop: PathBuf,
+}
+
+impl CommandRunner for StartsLate {
+    fn run(&self, command: &Told) -> Result<Done, RunError> {
+        if command.argv().iter().any(|word| word == "check") {
+            fs::write(&self.stop, "").expect("written");
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "nothing tells that the watch looked, which it does each second"
+            )]
+            thread::sleep(Duration::from_secs(3));
+        }
+        System::default().run(command)
+    }
+}
+
+/// Break: end what runs once: the first look finds nothing, and what starts after it runs without a bound.
+#[test]
+fn a_build_that_starts_after_its_bound_passed_is_ended() -> Outcome {
+    let project = Project::whose_script_is_compiled(SPINS)?;
+    let late = StartsLate {
+        stop: project.kept()?.with_extension(STOP),
+    };
+    let began = Instant::now();
+    let refused = project.refused_by(Bounds::default(), &late);
+    fs::remove_file(&late.stop)?;
+    let refused = refused?;
+    assert!(refused.contains("it was stopped"), "{refused}");
+    // Its script goes on for ten minutes.
+    assert!(
+        began.elapsed() < Duration::from_secs(300),
+        "{:?}",
+        began.elapsed()
+    );
+    Ok(())
+}
+
 /// Break: end the first process alone, or none before the time is over.
 #[test]
 fn a_build_that_is_told_to_stop_ends_with_all_it_started() -> Outcome {

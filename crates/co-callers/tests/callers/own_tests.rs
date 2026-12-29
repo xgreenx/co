@@ -6,7 +6,10 @@ use co_callers::{
     OwnTests,
     OwnTestsError,
 };
-use co_core::System;
+use co_core::{
+    System,
+    TestLanguage,
+};
 use co_fixtures::github::Repo as _;
 use tempfile::TempDir;
 
@@ -102,6 +105,44 @@ fn the_nearest_lock_file_names_what_starts_a_package_s_tests() {
     }
 }
 
+/// Breaks: start a package that npm locks by the program of a lock file above it.
+#[test]
+fn a_package_with_a_lock_file_of_npm_starts_by_npm() {
+    for lock in ["web/package-lock.json", "web/npm-shrinkwrap.json"] {
+        let own = told(&[
+            ("pnpm-lock.yaml", ""),
+            (lock, "{}"),
+            ("web/package.json", TESTED),
+        ]);
+        assert_eq!(
+            own.expect("the commands"),
+            [("web/".to_owned(), "npm test".to_owned())]
+        );
+    }
+}
+
+/// Breaks: name one language alone of a folder that holds projects of several, among its own or below a folder of tests.
+#[test]
+fn a_folder_with_several_languages_names_each() {
+    let told = found(&[
+        ("api/Cargo.toml", ""),
+        ("api/Cargo.lock", ""),
+        ("api/go.mod", "module api"),
+        ("api/package.json", TESTED),
+        ("api/pyproject.toml", ""),
+        ("tests/kit/go.mod", "module kit"),
+        ("tests/kit/package.json", TESTED),
+    ])
+    .expect("the projects");
+    let own: Vec<&str> = told.own.iter().map(|own| own.command.as_str()).collect();
+    assert_eq!(own, ["cargo test --workspace", "npm test"]);
+    let unknown: Vec<&str> = told.unknown.values().map(String::as_str).collect();
+    assert_eq!(unknown, ["pyproject.toml", "go.mod"]);
+    let beside = [TestLanguage::JavaScript, TestLanguage::Go];
+    let beside = beside.map(|language| ("tests/kit/".to_owned(), language));
+    assert_eq!(told.beside, beside.into());
+}
+
 /// Breaks: take npm's placeholder or an empty script for tests; or pass over a package that does not read.
 #[test]
 fn a_package_without_tests_names_no_command_and_a_broken_one_is_refused() {
@@ -147,10 +188,14 @@ fn a_project_that_no_command_tests_is_named_by_its_folder() {
     let unknown: Vec<(&str, &str)> = told
         .unknown
         .iter()
-        .map(|(folder, file)| (folder.as_str(), file.as_str()))
+        .map(|((folder, _), file)| (folder.as_str(), file.as_str()))
         .collect();
     assert_eq!(unknown, [("", "go.mod"), ("relay/", "pyproject.toml")]);
-    let beside: Vec<&str> = told.beside.iter().map(String::as_str).collect();
+    let beside: Vec<&str> = told
+        .beside
+        .iter()
+        .map(|(folder, _)| folder.as_str())
+        .collect();
     assert_eq!(beside, ["crates/shop/tests/old/", "tests/page/"]);
 }
 
@@ -177,7 +222,9 @@ fn a_list_of_python_packages_is_a_project_where_a_python_test_stands() {
         ("sign/", "requirements.txt"),
         ("site/", "pyproject.toml"),
     ];
-    let unknown = unknown.map(|(folder, file)| (folder.to_owned(), file.to_owned()));
+    let unknown = unknown.map(|(folder, file)| {
+        ((folder.to_owned(), TestLanguage::Python), file.to_owned())
+    });
     assert_eq!(told.unknown, unknown.into());
     assert_eq!(told.untested, ["docs/requirements.txt".to_owned()].into());
 }

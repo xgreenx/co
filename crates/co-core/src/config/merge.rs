@@ -22,6 +22,7 @@ use super::{
     },
 };
 use crate::{
+    TestLanguage,
     company::OWNER_WORD,
     globs::Globs,
     subject::{
@@ -397,10 +398,15 @@ impl MergeTable {
         self.tested_rules(repo).next().is_some()
     }
 
-    /// Whether a row of the repo says how the project in `folder` is tested, or that it has no tests.
-    pub fn speaks_of(&self, repo: &Repo, folder: &str) -> bool {
+    /// Whether a row of the repo says how the project of `language` in `folder` is tested, or that it has no tests. A row
+    /// speaks of the language that its command runs, and of each one there where the command tells none or stands empty.
+    pub fn speaks_of(&self, repo: &Repo, folder: &str, language: TestLanguage) -> bool {
         self.tested_rules(repo)
-            .any(|rule| rule.folder.as_deref() == Some(folder))
+            .filter(|rule| rule.folder.as_deref() == Some(folder))
+            .any(|rule| {
+                let of_row = rule.run.as_deref().and_then(TestLanguage::of);
+                of_row.is_none_or(|of_row| of_row == language)
+            })
     }
 
     /// The test runs that the rows of the repo ask for of a change of `paths`, in the table's order.

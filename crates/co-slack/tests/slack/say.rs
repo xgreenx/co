@@ -1,5 +1,7 @@
 //! What the application says: the form of a post, and who must not read along.
 
+use std::iter;
+
 use co_core::{
     Approvals,
     Build,
@@ -270,6 +272,60 @@ fn lists_and_bold_words_go_out_in_slack_s_own_form() {
         post.text,
         "Two fees:\n- The network's: small\n- ours\n\nIn steps:\n2. Pay\n3. Wait"
     );
+}
+
+/// Break: hand Slack each depth as it is; or take a paragraph of a deep point for one of the point below it.
+#[test]
+fn a_list_far_down_stands_no_deeper_than_slack_is_asked_for() {
+    let text =
+        "- 0\n  - 1\n    - 2\n      - 3\n        - 4\n          - 5\n\n          still 4";
+    let line = Utterance::Line(Leaving::from(text));
+    let post = sent(|slack| drop(slack.say(&spot(), &line).expect("said")));
+    let mut elements: Vec<Rich> = [0, 1, 2, 3, 4, 4]
+        .into_iter()
+        .zip(["0", "1", "2", "3", "4", "5"])
+        .map(|(indent, point)| Rich::RichTextList {
+            style: "bullet".to_owned(),
+            indent,
+            offset: 0,
+            elements: vec![section(&[(point, false)])],
+        })
+        .collect();
+    elements.push(section(&[("\n", false), ("still 4", false)]));
+    assert_eq!(post.blocks, [Block::RichText { elements }]);
+}
+
+/// Break: give a post up once Slack refuses its form.
+#[test]
+fn a_post_whose_form_is_refused_goes_out_in_plain_words() {
+    for refused in [
+        r#"{"ok":false,"error":"invalid_blocks"}"#,
+        r#"{"ok":false,"error":"invalid_blocks_format"}"#,
+        r#"{"ok":false,"error":"msg_blocks_too_long"}"#,
+    ] {
+        let (method, taken) = POSTED;
+        let answers = [Reply(200, "", refused), taken[0]];
+        let slack = MadeUp::with(&[INFO, USERS, (MEMBERS, OURS), (method, &answers)]);
+        let said = Utterance::Answer(Leaving::from("Two:\n- **one**\n- two"));
+        let post = slack.slack().say(&spot(), &said).expect("said");
+        assert_eq!(post, posted("T0EXAMPLE/C0SHOP"));
+        let mut posts = iter::repeat_with(|| slack.heard())
+            .filter(|request| request.line.ends_with(method))
+            .map(|request| -> Post {
+                serde_json::from_str(&request.body).expect("a post")
+            });
+        let mut next = || posts.next().expect("a post");
+        let (mut first, mut second) = (next(), next());
+        let words = Block::RichText {
+            elements: vec![section(&[("Two:\n- one\n- two", false)])],
+        };
+        assert_ne!(first.blocks[0], words);
+        assert_eq!(second.blocks[0], words);
+        // All else is the same post.
+        second.blocks[0] = Block::RichText { elements: vec![] };
+        first.blocks[0] = Block::RichText { elements: vec![] };
+        assert_eq!(first, second);
+    }
 }
 
 /// Breaks: ask who is in the room once, when the question comes; or post whatever the room.

@@ -104,6 +104,7 @@ fn what_is_no_mark_stays_as_it_was_written() {
         "<b>Bold</b> for a page.",
         "It costs $5 - or 6.",
         "2*3*4 is 24.",
+        "It starts in __init__ of the shop.",
         "> 5 dollars costs more.",
     ] {
         assert_eq!(Layout::from(text).to_string(), text);
