@@ -1,14 +1,20 @@
 //! What a member left open by message: its unanswered asks, the requests it holds and a call it read.
 
-use co_core::At;
-use co_messages::messages::{
-    WATCHER,
-    left_open::LeftOpen,
-    record::{
-        PrHold,
-        Record,
+use co_core::{
+    At,
+    PullRequestRef,
+};
+use co_messages::{
+    messages::{
+        WATCHER,
+        left_open::LeftOpen,
+        record::{
+            PrHold,
+            Record,
+        },
+        room::Room,
     },
-    room::Room,
+    msg::acted::AskedAct,
 };
 
 use crate::mailroom::{
@@ -109,7 +115,11 @@ fn a_call_that_was_read_is_a_review_under_way() {
             unreachable!("a message")
         };
         call.text = format!("{PR} waits for your review.");
-        call.asks_back = sender == WATCHER;
+        if sender == WATCHER {
+            let pr: PullRequestRef = PR.parse().expect("a pull request");
+            call.asks_back = true;
+            call.acts = vec![AskedAct::Verdict(pr.into())];
+        }
         Record::Sent(call)
     };
     room.add(vec![call(5, LEAD), read(5, DEV)])
