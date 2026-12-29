@@ -685,9 +685,9 @@ impl Away<'_> {
                     .map(str::trim)
                     .filter(|line| !line.is_empty())
                     .collect();
-                let found: String = found.join("; ").chars().take(300).collect();
                 Err(Stays::Here(format!(
-                    "the search before a push stops its changes: {found}"
+                    "the search before a push stops its changes: {}",
+                    found.join("; ")
                 )))
             }
             Err(why) => Err(Stays::Shut(format!(

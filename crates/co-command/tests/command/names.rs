@@ -851,3 +851,76 @@ fn a_clone_that_fetches_on_demand_is_searched_whole_but_where_others_wrote_it() 
     assert_eq!(news.to_string(), "");
     Ok(())
 }
+
+/// A mark is bound to whole lines. Breaks: pass a credential with one sign changed, a new key behind a marked opening, or a new
+/// one beside a marked one on its line; let a mark count in a push, a text, a folder or a commit's message; take the sum
+/// from anything but the file's own lines without their indent; or take a mark that no sum can equal.
+#[test]
+fn a_marked_key_goes_to_the_company_s_own_machine_alone() -> Outcome {
+    let company = Company::new()?;
+    let key = |edge: &str| format!("-----{edge} EC {} KEY-----", "PRIVATE");
+    company.setting(
+        "approvals.toml",
+        "[threads]\nrefuse = ['ghp_[A-Za-z0-9]{36,}', '-----BEGIN [A-Z ]*PRIVATE KEY-----']\n[notes]\nrefuse = []\n",
+    )?;
+    let token = token();
+    let one = format!("one {token}");
+    let block = |body: &str| format!("{}\n  {body}\n{}", key("BEGIN"), key("END"));
+    // `printf 'one <token>' | shasum -a 256`, and the same of the three lines of the block.
+    let [line_sum, block_sum] = [
+        "47f5083f0c40ae143f9b45d5d8d19fe99ead6c23869059479d50e6fbe03d203b",
+        "4c558a5bdeb639d8e0f5399d34c950c322bfb9e1d9e92e943d7395214f275381",
+    ];
+    let row = |sum: &str| format!("[[made_up]]\nlines = \"{sum}\"\nplace = \"a test\"\n");
+    company.commit("a.md", "nothing", "co: a start")?;
+    let base = company.git(&["rev-parse", "HEAD"])?;
+    let stops = |text: &str, message: &str| -> Outcome<[Option<String>; 2]> {
+        company.git(&["reset", "-q", "--hard", &base])?;
+        company.commit("tests/held.md", text, message)?;
+        let commit = company.git(&["rev-parse", "HEAD"])?;
+        let (names, clone) = (company.names()?, company.clone());
+        let of_run = names.change(&clone, &base, &commit)?.stops();
+        Ok([of_run, names.secrets(&clone, &base, &commit)?.stops()])
+    };
+    let finds = |text: &str, sum: Option<&str>| -> Outcome {
+        for told in stops(text, "co: a test")? {
+            let told = told.ok_or("nothing was found")?;
+            assert!(told.contains("tests/held.md:1: a credential"), "{told}");
+            assert!(told.contains("a row `[[made_up]]`"), "{told}");
+            if let Some(sum) = sum {
+                assert!(told.contains(&format!("lines = \"{sum}\"")), "{told}");
+            }
+        }
+        Ok(())
+    };
+    let made_up = block("MIIBb0dy");
+    finds(&format!("\t{one}"), Some(line_sum))?;
+    finds(&made_up, Some(block_sum))?;
+
+    company.setting(
+        "names.toml",
+        &format!("{}{}", row(line_sum), row(block_sum)),
+    )?;
+    for text in [&one, &format!("  {one}\r"), &made_up] {
+        assert_eq!(stops(text, "co: a test")?, [None, None], "{text}");
+    }
+    finds(&format!("{one}7"), None)?;
+    finds(&block("MIIBn3w"), None)?;
+    finds(&format!("{one} {}", token.replace("a1", "a2")), None)?;
+    finds(&format!("{made_up} {token}"), None)?;
+
+    let said = stops(&one, &format!("co: a test\n\n{one}"))?;
+    assert!(said.iter().all(Option::is_some), "a message: {said:?}");
+    company.refused("main", "tests/held.md:1: a credential")?;
+    let names = company.names()?;
+    assert!(!names.text(&one).is_empty());
+    let tree = names.tree(&company.clone())?.to_string();
+    assert!(tree.contains("tests/held.md:1: a credential"), "{tree}");
+
+    for odd in ["", "abc", &line_sum.to_uppercase()] {
+        company.setting("names.toml", &row(odd))?;
+        let refused = company.names().err().ok_or("it was taken")?.to_string();
+        assert!(refused.contains("64 small hex digits"), "{refused}");
+    }
+    Ok(())
+}
