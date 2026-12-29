@@ -17,10 +17,7 @@ use std::{
             ExitStatusExt,
         },
     },
-    path::{
-        Path,
-        PathBuf,
-    },
+    path::Path,
     process::{
         Child,
         Command,
@@ -128,7 +125,6 @@ fn limited(lines: &[&str], limits: StaffLimits) -> (GitStore, Company) {
         fresh_start: ForWhom::Every(Every::All),
         fresh_reviews: None,
         allowance: 5,
-        work: PathBuf::new(),
         questions: Box::new(Untold),
         stages: Box::new(Untold),
     };

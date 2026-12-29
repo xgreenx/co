@@ -23,6 +23,7 @@ use co_cli::cmd::{
             Merged,
             SETTINGS,
         },
+        posted::Keeps,
         tasks::ChatTasks,
     },
 };
@@ -59,6 +60,7 @@ use co_messages::{
         record::Sent,
         room::Room,
     },
+    word::Words,
 };
 use co_slack::{
     Cancelled,
@@ -145,16 +147,29 @@ impl Office {
         let mailroom =
             Mailroom::start(&folder.path().join("messages"), &history, AT.parse()?)?;
         let clock = Arc::new(Hands(Mutex::new(AT.parse()?)));
+        let (room, chat) = (
+            Arc::new(Room::of(mailroom)),
+            Arc::new(HandedFile::of(folder.path())),
+        );
+        let now = || Now {
+            room: Arc::clone(&room),
+            staff: Arc::new(KeptStaff::of(Arc::clone(company.shared().reading()))),
+            settings: settings(StaffLimits::default()),
+            build: Build::compiled(),
+            chat: Arc::clone(&chat),
+        };
+        let words = Words::open(
+            &folder.path().join("words"),
+            Arc::new(now()),
+            settings(StaffLimits::default()),
+            clock.clone(),
+        );
         let tasks = Arc::new(ChatTasks {
-            file: HandedFile::of(folder.path()),
+            file: Arc::clone(&chat),
+            words: Arc::new(words),
             settings: Arc::new(Merged::of(Env::current(), main, SETTINGS)),
             tables: settings(StaffLimits::default()),
-            now: Now {
-                room: Arc::new(Room::of(mailroom)),
-                staff: Arc::new(KeptStaff::of(Arc::clone(company.shared().reading()))),
-                settings: settings(StaffLimits::default()),
-                build: Build::compiled(),
-            },
+            now: now(),
             clock: clock.clone(),
         });
         Ok(Office {
@@ -256,6 +271,7 @@ pub(crate) fn words(user: &str, n: u32, thread: u32, words: &str) -> ChatTask {
         thread: message(thread),
         by: asker(user),
         words: ChatWords::from(words.to_owned()),
+        files: Vec::new(),
     }
 }
 
@@ -394,7 +410,10 @@ fn a_task_that_did_not_go_goes_with_the_next_start() -> Outcome {
     let tables = office.tasks.tables.now();
     let terms = Terms {
         settings: &settings,
-        approvals: &tables.config.approvals,
+        keeps: Keeps {
+            words: &office.tasks.words,
+            approvals: &tables.config.approvals,
+        },
     };
     let taken = office.tasks.file.change(|handed| {
         handed.take(
@@ -403,7 +422,7 @@ fn a_task_that_did_not_go_goes_with_the_next_start() -> Outcome {
             &[],
             AT.parse().unwrap_or_else(|e| panic!("{e}")),
         )
-    })?;
+    })??;
     assert_eq!((taken, office.got(MANAGER)?.len()), (Handover::Taken, 0));
     for _ in 0..2 {
         office.tasks.deliver()?;

@@ -34,6 +34,7 @@ use co_reader::{
     Ask,
     AskError,
     Asking,
+    GivenFile,
     Payer,
     Replied,
     ReplyError,
@@ -145,6 +146,7 @@ impl Mind for Answers {
         self.answerer(asked.settings).reply(&Asking {
             question: asked.question,
             thread: asked.thread,
+            files: asked.files,
             shelf: asked.shelf,
             level: asked.level,
             rules: asked.rules,
@@ -154,6 +156,11 @@ impl Mind for Answers {
             sites: &asked.settings.sites,
             approvals: &self.approvals,
         })
+    }
+
+    fn clean(&self, files: &mut [GivenFile], settings: &SlackSettings) {
+        let dollars = settings.limits.dollars_an_answer;
+        self.answerer(settings).clean(files, dollars);
     }
 }
 

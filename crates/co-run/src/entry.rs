@@ -94,6 +94,9 @@ pub struct What {
     pub folder: PathBuf,
     /// The clone's commit.
     pub commit: Option<Sha>,
+    /// The branch that the clone stood on when it was added; none where it stood on a bare commit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
     /// Whether it was asked for by that commit alone: its files then come from no other place.
     #[serde(default, skip_serializing_if = "ops::Not::not")]
     pub of_commit: bool,
@@ -201,6 +204,7 @@ impl What {
             clone: clone.into(),
             folder: PathBuf::new(),
             commit: None,
+            branch: None,
             of_commit: false,
             line: None,
             tree: None,
@@ -273,6 +277,13 @@ impl What {
             && !waits_alone
     }
 
+    /// The repository and the branch whose folder on the other machine it runs in; none where GitHub first says which branch its
+    /// commit is of.
+    pub(crate) fn folder_there(&self) -> Option<(&Repo, &str)> {
+        let branch = self.branch.as_deref().filter(|_| !self.of_commit)?;
+        Some((self.repo.as_ref()?, branch))
+    }
+
     /// Whether it builds programs to be started.
     pub(crate) fn builds(&self) -> bool {
         self.command
@@ -318,6 +329,9 @@ pub struct Entry {
     /// How many tries in a row the other machine began and gave no end of.
     #[serde(default)]
     pub losses: u8,
+    /// How many tries in a row the program that signs in to GitHub failed at.
+    #[serde(default)]
+    pub unsigned: u8,
     /// What lets its commit go to the remote, once a push knows it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cleared: Option<Cleared>,
@@ -428,6 +442,29 @@ pub enum End {
     Over(SignedDuration),
     /// It said nothing for this long, so it was ended.
     Silent(SignedDuration),
+    /// The other machine ended it at this limit of its own.
+    Cut(Limit),
+}
+
+/// What a run may take of the other machine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Limit {
+    /// Its memory.
+    Memory,
+    /// Its time.
+    Time,
+}
+
+impl fmt::Display for Limit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Limit::Memory => "ended by the other machine, whose memory it used up",
+            Limit::Time => {
+                "ended by the other machine, at the longest time that a run may take there"
+            }
+        })
+    }
 }
 
 impl End {
@@ -448,7 +485,7 @@ impl End {
     /// Whether it ran and failed: one that said nothing for too long, or went on past its time, too.
     pub fn failed(&self) -> bool {
         match self {
-            End::Failed(_) | End::Over(_) | End::Silent(_) => true,
+            End::Failed(_) | End::Over(_) | End::Silent(_) | End::Cut(_) => true,
             End::Passed
             | End::Moved
             | End::Unstarted(_)
@@ -479,6 +516,7 @@ impl fmt::Display for End {
                 "ended after {part:#}, the longest that a run may go alone: split it, and others run between the parts"
             ),
             End::Silent(after) => write!(f, "ended: it said nothing for {after:#}"),
+            End::Cut(limit) => limit.fmt(f),
         }
     }
 }

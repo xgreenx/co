@@ -225,9 +225,9 @@ impl Recording {
                     Err(error) => Came::refused(&error),
                 }
             }
-            State::Ended(end @ (End::Failed(_) | End::Over(_) | End::Silent(_))) => {
-                Came::None(end.to_string())
-            }
+            State::Ended(
+                end @ (End::Failed(_) | End::Over(_) | End::Silent(_) | End::Cut(_)),
+            ) => Came::None(end.to_string()),
             state @ (State::Ended(_) | State::Out { .. } | State::Died { .. }) => {
                 Came::NotRun(state.to_string())
             }
@@ -316,14 +316,11 @@ impl Recordings {
 
     /// Names each repository whose runs leave for a machine that has no such program: nothing is recorded there.
     fn tell_lacking(&mut self, lanes: &Lanes) {
-        let lacks = |repo: &Repo| {
-            lanes.sends(repo).is_some()
-                && !lanes.sends_command(repo, &[RECORDER.to_owned()])
-        };
+        let lacks = |repo: &Repo| lanes.sends(repo).is_some() && !lanes.records(repo);
         let lacking: BTreeSet<Repo> =
             self.work.repositories().into_iter().filter(lacks).collect();
         for repo in lacking.difference(&self.lacking) {
-            tracing::warn!(%repo, "what each test runs is not recorded: the server has no `{RECORDER}` by `programs` under `[leaves]` of lanes.toml");
+            tracing::warn!(%repo, "what each test runs is not recorded: `programs` of lanes.toml lacks `{RECORDER}`");
         }
         self.lacking = lacking;
     }
@@ -336,7 +333,7 @@ impl Recordings {
         now: Timestamp,
     ) -> Result<Option<Recording>, RecordingsError> {
         for repo in self.work.repositories() {
-            if !lanes.sends_command(&repo, &[RECORDER.to_owned()]) {
+            if !lanes.records(&repo) {
                 continue;
             }
             let before = before.entry(repo.clone()).or_default();

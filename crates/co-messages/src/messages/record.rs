@@ -179,7 +179,7 @@ pub struct Sent {
     pub address: String,
     /// Its words.
     pub text: String,
-    /// The files that go with an answer to the owner.
+    /// The files that go with an answer to the owner, or that came from a chat.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<Attached>,
     /// The meeting it belongs to: such a message is answered in the meeting, never by a private reply.

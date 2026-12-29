@@ -22,7 +22,10 @@ use co_lints::{
     Program,
     Reader,
 };
-use co_watch::lints::Linter;
+use co_watch::lints::{
+    Linter,
+    Written,
+};
 
 /// A function that is large.
 static LARGE: LazyLock<String> =
@@ -80,8 +83,13 @@ fn a_change_in_a_clone_tells_what_it_adds() {
     let reader = Reader(Arc::new(Program(words.to_vec())));
     let rules = LintRules::of(&Build::at(build)).expect("the settings");
     let paths = ["notes.md", "old.ts"].map(|path| (path, path));
-    let told = Linter::read((&rules, &reader), clone, (&start, &head), paths)
-        .expect("the change is read");
+    let told = Linter::read(
+        (&rules, &reader),
+        clone,
+        (&start, &head),
+        (paths, &Written::default()),
+    )
+    .expect("the change is read");
     let told = told.to_string();
     assert!(told.contains("- old.ts:204: `next`"), "{told}");
     assert!(

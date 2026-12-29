@@ -133,6 +133,7 @@ fn alone(message: &str) -> Written<'_> {
     Written {
         message,
         in_task: false,
+        files: &[],
     }
 }
 
@@ -153,6 +154,7 @@ fn an_answer_goes_by_the_model_and_the_limits_of_the_settings() -> Outcome {
     let replied = answers.reply(&ChatQuestion {
         question: "Is the refund live?",
         thread: &[],
+        files: &[],
         shelf: &Shelf::default(),
         level: SlackLevel::Company,
         rules: "Name the unit.",

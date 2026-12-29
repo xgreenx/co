@@ -21,6 +21,7 @@ use crate::{
         Mark,
         written,
     },
+    files::SlackFile,
     room::{
         PAGE,
         Page,
@@ -49,6 +50,17 @@ pub struct Remark {
     pub by: Speaker,
     /// What it says.
     pub words: String,
+    /// The files beside it.
+    pub files: Vec<SlackFile>,
+}
+
+/// A message's files, and the talk before it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Talk {
+    /// The files beside the message.
+    pub files: Vec<SlackFile>,
+    /// What was said before it in its thread, the oldest first.
+    pub before: Vec<Remark>,
 }
 
 /// A page of messages.
@@ -68,19 +80,20 @@ impl Page for Messages {
 }
 
 impl Slack {
-    /// The talk in the thread of `heard` before it, the oldest first.
-    pub fn before(
-        &self,
-        heard: &Heard,
-        own: &SlackSelf,
-    ) -> Result<Vec<Remark>, SlackCallError> {
-        let messages = self.replies(&heard.conversation, heard.thread, None)?;
-        let before = messages.into_iter().filter_map(|event| {
-            let time = event.ts.filter(|time| *time < heard.time)?;
-            Some((time, event))
-        });
+    /// The files of `heard`, and the talk in its thread before it.
+    pub fn talk(&self, heard: &Heard, own: &SlackSelf) -> Result<Talk, SlackCallError> {
         let workspace = heard.conversation.workspace();
-        let remarks = before.map(|(time, event)| {
+        let mut talk = Talk::default();
+        for event in self.replies(&heard.conversation, heard.thread, None)? {
+            let files = event.files.into_iter().map(SlackFile::from).collect();
+            let time = match event.ts {
+                Some(time) if time < heard.time => time,
+                Some(time) if time == heard.time => {
+                    talk.files = files;
+                    continue;
+                }
+                _ => continue,
+            };
             let by = event
                 .user
                 .as_deref()
@@ -90,10 +103,14 @@ impl Slack {
                 Some(Ok(person)) => Speaker::Other(person),
                 Some(Err(_)) | None => Speaker::Program,
             };
-            let words = written(&event.text.unwrap_or_default());
-            Remark { time, by, words }
-        });
-        Ok(remarks.collect())
+            talk.before.push(Remark {
+                time,
+                by,
+                words: written(&event.text.unwrap_or_default()),
+                files,
+            });
+        }
+        Ok(talk)
     }
 
     /// The application's own post at `spot`.

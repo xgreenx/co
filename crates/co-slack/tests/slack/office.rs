@@ -19,7 +19,10 @@ use co_core::{
 use co_reader::{
     Ask,
     AskError,
+    FileContent,
+    GivenFile,
     Leaving,
+    LeftOut,
     Replied,
     Reply as Answer,
     ReplyError,
@@ -185,7 +188,15 @@ pub struct Office {
     pub news: Mutex<Option<Awaited>>,
     /// How often its sources don't come before they do.
     pub shut: Mutex<u32>,
+    /// How often it takes no task and no question before it does.
+    pub full: Mutex<u32>,
+    /// The numbers of the files that show a credential.
+    pub credentials: Vec<u32>,
+    /// The files that each question came with, as the model got them.
+    read: Mutex<Vec<Vec<GivenFile>>>,
     did: Mutex<Vec<Did>>,
+    /// How often somebody looked through files.
+    looks: Mutex<u32>,
 }
 
 /// What the team or the model was asked.
@@ -209,7 +220,33 @@ impl Office {
             pause: Mutex::default(),
             news: Mutex::default(),
             shut: Mutex::default(),
+            full: Mutex::default(),
+            credentials: Vec::new(),
+            read: Mutex::default(),
             did: Mutex::default(),
+            looks: Mutex::default(),
+        }
+    }
+
+    /// The files of each question that the model answered.
+    pub fn read(&self) -> Vec<Vec<GivenFile>> {
+        self.read.lock().expect("the files").clone()
+    }
+
+    /// How often somebody looked through files.
+    pub fn looks(&self) -> u32 {
+        *self.looks.lock().expect("the count")
+    }
+
+    /// Fails as often as it is `full`.
+    fn has_room(&self) -> Result<(), TeamShut> {
+        let mut full = self.full.lock().expect("the count");
+        match full.checked_sub(1) {
+            Some(left) => {
+                *full = left;
+                Err(TeamShut("no room".to_owned()))
+            }
+            None => Ok(()),
         }
     }
 
@@ -243,11 +280,13 @@ impl Team for &Office {
     }
 
     fn hand(&self, task: &ChatTask) -> Result<Handover, TeamShut> {
+        self.has_room()?;
         self.note(Did::Handed(task.clone()));
         Ok(self.handover.clone())
     }
 
     fn ask(&self, question: &TeamQuestion) -> Result<Asked, TeamShut> {
+        self.has_room()?;
         self.note(Did::Asked(question.clone()));
         Ok(self.asked.clone())
     }
@@ -277,6 +316,10 @@ impl Mind for &Office {
     fn reply(&self, asked: &ChatQuestion<'_>) -> Result<Replied, ReplyError> {
         assert_eq!(asked.rules, "Name the unit.");
         self.note(Did::Replied);
+        self.read
+            .lock()
+            .expect("the files")
+            .push(asked.files.to_vec());
         if let Some((began, goes_on)) = self.pause.lock().expect("the pause").take() {
             began.send(()).expect("the test waits");
             goes_on.recv().expect("the test goes on");
@@ -288,6 +331,15 @@ impl Mind for &Office {
             },
             spent: Default::default(),
         })
+    }
+
+    fn clean(&self, files: &mut [GivenFile], _: &SlackSettings) {
+        *self.looks.lock().expect("the count") += 1;
+        for file in files {
+            if self.credentials.contains(&file.number) {
+                file.content = FileContent::Left(LeftOut::Credential);
+            }
+        }
     }
 }
 

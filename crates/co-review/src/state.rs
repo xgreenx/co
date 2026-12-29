@@ -208,6 +208,38 @@ pub struct State {
 }
 
 impl State {
+    /// What its merge lacks beside its checks, in words; none where it lacks nothing or no task links it.
+    fn missing(&self) -> Option<String> {
+        self.reviews.as_ref()?;
+        let waits = match &self.waits {
+            Ok(path) => path.as_ref().map(Critical::to_string),
+            Err(why) => Some(why.reason().to_owned()),
+        };
+        let missing: Vec<String> = self
+            .approved
+            .lacks()
+            .into_iter()
+            .chain(waits)
+            .chain(self.covers.clone())
+            .collect();
+        (!missing.is_empty()).then(|| missing.join("; "))
+    }
+
+    /// How an open one stands, on one line: what `co pr state` says of its merge, its checks and what is missing.
+    pub fn in_short(&self) -> String {
+        let standing = &self.standing;
+        let draft = if standing.ci.draft { "draft; " } else { "" };
+        let missing = self
+            .missing()
+            .map(|missing| format!("; missing: {missing}"))
+            .unwrap_or_default();
+        format!(
+            "{draft}mergeable: {}; checks: {}{missing}",
+            standing.mergeable(),
+            standing.checks()
+        )
+    }
+
     /// The files the PR changes, read from `github` once for this state; none where GitHub may have cut the list short.
     pub(crate) fn files(
         &self,
@@ -1110,21 +1142,8 @@ impl fmt::Display for State {
         self.tags
             .iter()
             .try_for_each(|told| writeln!(f, "{told}"))?;
-        if self.reviews.is_some() && open {
-            let waits = match &self.waits {
-                Ok(path) => path.as_ref().map(Critical::to_string),
-                Err(why) => Some(why.reason().to_owned()),
-            };
-            let missing: Vec<String> = self
-                .approved
-                .lacks()
-                .into_iter()
-                .chain(waits)
-                .chain(self.covers.clone())
-                .collect();
-            if !missing.is_empty() {
-                writeln!(f, "missing: {}", missing.join("; "))?;
-            }
+        if open && let Some(missing) = self.missing() {
+            writeln!(f, "missing: {missing}")?;
         }
         write!(f, "{}", People(standing))
     }

@@ -304,18 +304,21 @@ impl Copies {
 
     /// Those of the blocks that a change adds, where `before` stood without it: one find for those of a file that
     /// stand in the same others. One between two files that share no more than before is an edit of what they shared. Another
-    /// file has to be one that `is_known`.
+    /// file has to be one that `is_known`, and its own one that `is_asked` about.
     pub(crate) fn added(
         &self,
         before: &Copies,
         is_known: &dyn Fn(&str) -> bool,
+        is_asked: &dyn Fn(&str) -> bool,
     ) -> Vec<Find> {
         let (had, has) = (before.times(), self.times());
         let grew = |file: Option<&str>, mark: u64| {
             has.get(&(file, mark)) > had.get(&(file, mark))
         };
         let new = self.each().filter(|(one, alike)| {
-            grew(None, alike.mark) && grew(Some(&one.file), alike.mark)
+            is_asked(&one.file)
+                && grew(None, alike.mark)
+                && grew(Some(&one.file), alike.mark)
         });
         let mut new_of: BTreeMap<&str, Vec<Block<'_>>> = BTreeMap::new();
         for (one, alike) in new {

@@ -2,6 +2,7 @@
 
 use std::{
     collections::{
+        BTreeMap,
         BTreeSet,
         HashMap,
     },
@@ -62,6 +63,7 @@ use crate::github::{
     pull_request::{
         Activity,
         BranchChecks,
+        Carrier,
         Ci,
         Compare,
         FileDiff,
@@ -838,6 +840,14 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
 
     fn known(&self, repo: &Repo, commits: &BTreeSet<Sha>) -> Result<BTreeSet<Sha>> {
         self.alone(|github| github.known(repo, commits))
+    }
+
+    fn carriers(
+        &self,
+        repo: &Repo,
+        commits: &BTreeSet<Sha>,
+    ) -> Result<BTreeMap<Sha, Vec<Carrier>>> {
+        self.alone(|github| github.carriers(repo, commits))
     }
 
     fn contains(&self, repo: &Repo, ancestor: &Sha, head: &str) -> Result<bool> {

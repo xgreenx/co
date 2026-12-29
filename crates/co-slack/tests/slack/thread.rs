@@ -68,17 +68,21 @@ fn a_question_comes_with_the_talk_before_it() {
         time: time(second),
         by,
         words: words.to_owned(),
+        files: Vec::new(),
     });
     assert_eq!(
-        slack.slack().before(&heard, &own()).expect("the talk"),
+        slack.slack().talk(&heard, &own()).expect("the talk").before,
         expected
     );
     let after = Heard {
         time: time(4),
         ..heard
     };
-    let before = slack.slack().before(&after, &own()).expect("the talk");
-    assert_eq!(before.last().map(|remark| &remark.by), Some(&Speaker::Own));
+    let talk = slack.slack().talk(&after, &own()).expect("the talk");
+    assert_eq!(
+        talk.before.last().map(|remark| &remark.by),
+        Some(&Speaker::Own)
+    );
 }
 
 /// Break: look at the mark alone, and somebody else's post counts as the application's answer.

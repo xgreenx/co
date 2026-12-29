@@ -66,7 +66,7 @@ type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
 /// A record stands for one commit of main and for a day; the other machine has two places.
 const LANES: &str = r#"
-programs = []
+programs = ["co-recorder"]
 away = 2
 
 [record]
@@ -75,8 +75,6 @@ after = "24h"
 
 [leaves]
 machine = "server"
-repositories = ["o/r"]
-programs = ["co-recorder"]
 unseen = []
 threads = 1
 "#;
@@ -277,9 +275,9 @@ fn the_record_that_its_own_run_printed_is_kept() -> Outcome {
     Ok(())
 }
 
-/// Breaks: ask a machine for a run of a program that it lacks; or tell of that no more once it was told, or never.
+/// Breaks: ask for a run of a program that the queue does not start; or tell of that no more once it was told, or never.
 #[test]
-fn a_machine_without_the_program_is_asked_for_nothing() -> Outcome {
+fn a_queue_without_the_program_is_asked_for_nothing() -> Outcome {
     let mut world = World::new()?;
     world.merges("one")?;
     let lanes = world.folder.path().join("build/lanes.toml");

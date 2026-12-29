@@ -197,7 +197,9 @@ pub(super) const TYPED: &[Typed] = &[
         0,
         "the staff's log, which names who asks",
     )]),
-    typed("developer", "take $TASK Bar").may(&[PLANS, STAMPS]),
+    typed("developer", "take $TASK Bar")
+        .may(&[PLANS, STAMPS])
+        .then(&[NAMED]),
     // It ends with 1: the row builds no point of the owner.
     typed("developer", "point $TASK Bar 'P-0001.1=as asked' || [ $? = 1 ]").may(&[NAMED]),
     typed(
@@ -303,7 +305,12 @@ pub(super) const TYPED: &[Typed] = &[
         "git tells whether the clone holds Rust",
     )]),
     typed("developer", "github"),
-    typed("developer", "take T-0003 Bar").may(&[PLANS, STAMPS]),
+    typed("developer", "take T-0003 Bar")
+        .may(&[PLANS, STAMPS])
+        .then(&[NAMED]),
+    typed("developer", "summary T-0003 Bar --body-file -")
+        .given("The bar is built.")
+        .may(&[NAMED]),
     typed(
         "developer",
         "leave --why w --done d --left l --tried t --known k --changes none --no-clone T-0003/Bar 'Which docs?'",
@@ -338,6 +345,7 @@ pub(super) const ASKS: &[Asks] = &[
     asks("developer", "take", &["queue.open", "rows.free"]),
     asks("developer", "task list", &["store.board"]),
     asks("developer", "staff list", &["staff.list"]),
+    asks("developer", "staff overview", &["staff.overview"]),
     asks("developer", "wait show 1", &["wait.list"]),
     asks("developer", "pr first oven --because main", &["pr.first"]),
     asks("developer", "pr apart oven --because main", &["pr.apart"]),

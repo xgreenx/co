@@ -67,26 +67,18 @@ use co_core::{
     company,
     daemon::Restart,
 };
-use co_fixtures::{
-    TELLS_LEVEL,
-    github::Repo as _,
-    level_behind,
-};
+use co_fixtures::github::Repo as _;
 use co_github::Hooks;
 use co_run::{
     Lane,
     Runs,
     What,
 };
-use co_sys::{
-    Behind,
-    Bytes,
-};
+use co_sys::Bytes;
 use co_watch::{
     callersindex::{
         Compiles as _,
         Left,
-        Pace,
         Place,
         Unmade,
     },
@@ -211,7 +203,7 @@ fn a_full_disk_gets_back_what_every_build_left() -> Outcome {
     let why = compiler
         .index(
             &"acme/station".parse()?,
-            (Place::Main, Pace::AtLeisure),
+            Place::Main,
             world.path(),
             (&commit, &USUAL),
         )
@@ -264,11 +256,10 @@ fn a_folder_goes_before_a_build_would_fill_it() -> Outcome {
     let ends = format!("[ \"$holds\" -le {MOST} ] || {FAILS}");
     let compiler = adding(world.path(), 2_600_000, &ends)?;
     for (digit, had) in [("a", "0"), ("b", "1"), ("c", "0")] {
-        let at = (Place::Main, Pace::AtLeisure);
         let commit = digit.repeat(40).parse()?;
         let made = compiler.index(
             &"acme/station".parse()?,
-            at,
+            Place::Main,
             world.path(),
             (&commit, &USUAL),
         );
@@ -313,11 +304,10 @@ fn a_build_that_finds_a_full_folder_is_made_once_more_from_an_empty_one() -> Out
             fs::write(main.join(format!("made{number}")), vec![1; stood])?;
         }
         let commit = "a".repeat(40).parse()?;
-        let at = (place, Pace::AtLeisure);
         let made = compiler
             .index(
                 &"acme/station".parse()?,
-                at,
+                place,
                 world.path(),
                 (&commit, &USUAL),
             )
@@ -528,12 +518,7 @@ fn the_end_of_a_build_has_the_folders_of_merged_branches_go() -> Outcome {
         compiler.keep_only(&[(repo.clone(), Some(open))].into());
     };
     let builds = |place| {
-        let made = compiler.index(
-            &repo,
-            (place, Pace::AtLeisure),
-            world.path(),
-            (&commit, &USUAL),
-        );
+        let made = compiler.index(&repo, place, world.path(), (&commit, &USUAL));
         let why = made.expect_err("no index");
         assert_eq!(why, Unmade::ByCommit("built".to_owned()));
     };
@@ -608,7 +593,7 @@ fn a_change_that_a_command_points_at_builds_as_other_people_s_and_goes() -> Outc
         ..compiler
     };
     let made = |repo: &str, digit: &str, left| -> Result<Unmade, Box<dyn Error>> {
-        let at = (Place::Pointed { left }, Pace::Awaited);
+        let at = Place::Pointed { left };
         let commit = digit.repeat(40).parse()?;
         let made = compiler.index(&repo.parse()?, at, world.path(), (&commit, &USUAL));
         Ok(made.expect_err("no commit"))
@@ -628,9 +613,9 @@ fn a_change_that_a_command_points_at_builds_as_other_people_s_and_goes() -> Outc
     Ok(())
 }
 
-/// Breaks: read a repository as our own that a task alone names, on its main branch, for its request or as what a stranger's
-/// head is compared with; read as other people's one of a project, of this computer or of an account of the App; or keep for
-/// the first what a build with a folder of files left.
+/// Breaks: read a repository as our own that a task alone names, on its main branch or for its request; read as other
+/// people's one of a project, of this computer or of an account of the App; or keep for the first what a build with a folder
+/// of files left.
 #[test]
 fn a_repository_that_a_task_alone_names_is_read_as_other_people_s() -> Outcome {
     let world = tempfile::tempdir()?;
@@ -643,11 +628,10 @@ fn a_repository_that_a_task_alone_names_is_read_as_other_people_s() -> Outcome {
     };
     let commit = "a".repeat(40).parse()?;
     let says = |compiler: &OwnCompiler, repo: &str, place| -> Result<_, Box<dyn Error>> {
-        let at = (place, Pace::Awaited);
-        let made = compiler.index(&repo.parse()?, at, world.path(), (&commit, &USUAL));
+        let made = compiler.index(&repo.parse()?, place, world.path(), (&commit, &USUAL));
         Ok(made.expect_err("no commit").to_string())
     };
-    let places = [Place::Main, Place::Request(7), Place::StrangersBase(8)];
+    let places = [Place::Main, Place::Request(7)];
     for place in places {
         assert_eq!(says(&compiler, "acme/station", place)?, "", "{place:?}");
         let told = says(&compiler, "nobody/station", place)?;
@@ -675,7 +659,7 @@ fn a_repository_that_a_task_alone_names_is_read_as_other_people_s() -> Outcome {
     Ok(())
 }
 
-/// Breaks: keep a list of tests of other people's code from a folder where another commit was built first, or of a stranger's;
+/// Breaks: keep a list of tests of other people's code from a folder where another commit was built first;
 /// or lose that of the first build in an empty folder, or of ours.
 #[test]
 fn only_the_first_build_of_others_in_a_folder_gives_a_list_of_tests() -> Outcome {
@@ -695,7 +679,6 @@ fn only_the_first_build_of_others_in_a_folder_gives_a_list_of_tests() -> Outcome
     for (repo, place, lists) in [
         ("acme/station", Place::Main, true),
         ("nobody/station", Place::Main, false),
-        ("acme/station", Place::Stranger(8), false),
         (
             "nobody/station",
             Place::Pointed {
@@ -718,9 +701,8 @@ fn only_the_first_build_of_others_in_a_folder_gives_a_list_of_tests() -> Outcome
             false,
         ),
     ] {
-        let at = (place, Pace::Awaited);
         let index =
-            compiler.index(&repo.parse()?, at, world.path(), (&commit, &USUAL))?;
+            compiler.index(&repo.parse()?, place, world.path(), (&commit, &USUAL))?;
         let written = String::from_utf8(index.written()?)?;
         assert_eq!(written.contains("reads_one"), lists, "{repo} {place:?}");
     }
@@ -751,10 +733,9 @@ fn each_folder_of_a_repository_builds_at_one_path() -> Outcome {
     };
     let commit = "a".repeat(40).parse()?;
     let made = |place| -> Result<Unmade, Box<dyn Error>> {
-        let at = (place, Pace::Awaited);
         let made = compiler.index(
             &"acme/station".parse()?,
-            at,
+            place,
             world.path(),
             (&commit, &USUAL),
         );
@@ -780,36 +761,6 @@ fn each_folder_of_a_repository_builds_at_one_path() -> Outcome {
     // As one leaves it that ends before the folder stands there.
     symlink("7.stop", station.join("building.stop"))?;
     assert_eq!(made(Place::Main)?, at("main"));
-    Ok(())
-}
-
-/// Breaks: start the build that somebody waits for behind others, or the one that nobody waits for beside them.
-#[test]
-fn a_build_that_somebody_waits_for_goes_before_the_others() -> Outcome {
-    let world = tempfile::tempdir()?;
-    let program = world.path().join("co");
-    fs::write(&program, script(&format!("never $({TELLS_LEVEL})")))?;
-    fs::set_permissions(&program, Permissions::from_mode(0o755))?;
-    let compiler = OwnCompiler {
-        program,
-        ..compiler(world.path(), &["acme/station/main"])?
-    };
-    let commit = "a".repeat(40).parse()?;
-    for (pace, starts) in [
-        (Pace::Awaited, &[][..]),
-        (Pace::AtLeisure, Behind::All.words()),
-    ] {
-        let at = (Place::Main, pace);
-        let made = compiler.index(
-            &"acme/station".parse()?,
-            at,
-            world.path(),
-            (&commit, &USUAL),
-        );
-        let level = level_behind(starts);
-        let level = level.split_whitespace().collect::<Vec<_>>().join(" ");
-        assert_eq!(made.expect_err("no commit"), Unmade::ByCommit(level));
-    }
     Ok(())
 }
 
@@ -847,7 +798,7 @@ impl Cut {
     fn asks(world: &Path, place: Place, digit: &str) -> Result<Unmade, Box<dyn Error>> {
         let made = Cut::compiler(world)?.index(
             &"acme/station".parse()?,
-            (place, Pace::Awaited),
+            place,
             world,
             (&digit.repeat(40).parse()?, &USUAL),
         );
@@ -964,9 +915,13 @@ fn what_came_of_a_build_serves_a_version_whose_clippy_was_built_once_more() -> O
         ..compiler
     };
     cut.ends()?;
-    let at = (Place::Main, Pace::Awaited);
     let commit = "a".repeat(40).parse()?;
-    let made = next.index(&"acme/station".parse()?, at, world, (&commit, &USUAL));
+    let made = next.index(
+        &"acme/station".parse()?,
+        Place::Main,
+        world,
+        (&commit, &USUAL),
+    );
     let pids = cut.pids()?;
     assert_eq!(pids.len(), 1, "it was started once alone");
     assert_eq!(
@@ -1035,12 +990,11 @@ fn a_build_that_died_after_its_daemon_is_built_again() -> Outcome {
 fn a_build_of_others_that_failed_after_its_daemon_is_built_once_more() -> Outcome {
     let name =
         "compiler::a_build_of_others_that_failed_after_its_daemon_is_built_once_more";
-    let theirs = Place::Stranger(8);
-    let Some(cut) = Cut::of(name, theirs)? else {
+    let Some(cut) = Cut::of(name, OTHERS)? else {
         return Ok(());
     };
     cut.ends_by(r#"printf '{"failed":"%s"}' $$ > "$came""#)?;
-    let made = Cut::asks(cut.world.path(), theirs, "a")?;
+    let made = Cut::asks(cut.world.path(), OTHERS, "a")?;
     let pids = cut.pids()?;
     assert_eq!(pids.len(), 2);
     assert_eq!(made, Unmade::ByCommit(pids[1].clone()));
@@ -1079,18 +1033,18 @@ fn a_daemon_knows_whether_a_build_of_the_one_before_goes_on() -> Outcome {
     Ok(())
 }
 
-/// Break: have a request of ours wait for the build of a stranger's head that no thread of this daemon knows of.
+/// Break: have a request of ours wait for the build of what a command pointed at that no thread of this daemon knows of.
 #[test]
-fn a_stranger_s_build_of_a_dead_daemon_gives_way_to_ours() -> Outcome {
-    let name = "compiler::a_stranger_s_build_of_a_dead_daemon_gives_way_to_ours";
-    let Some(cut) = Cut::of(name, Place::Stranger(8))? else {
+fn a_pointed_build_of_a_dead_daemon_gives_way_to_ours() -> Outcome {
+    let name = "compiler::a_pointed_build_of_a_dead_daemon_gives_way_to_ours";
+    let Some(cut) = Cut::of(name, OTHERS)? else {
         return Ok(());
     };
     let world = cut.world.path();
     let told = cut.told()?;
     let ours = thread::scope(|scope| {
         let ours = scope.spawn(|| Cut::asks(world, Place::Request(7), "b").ok());
-        // The one of ours begins once that of the stranger ended, which nothing but its stop does.
+        // The one of ours begins once the other ended, which nothing but its stop does.
         fs::read(&told)?;
         cut.ends()?;
         ours.join().map_err(|_| io::Error::other("it panicked"))
@@ -1099,7 +1053,7 @@ fn a_stranger_s_build_of_a_dead_daemon_gives_way_to_ours() -> Outcome {
     Ok(())
 }
 
-/// Breaks: have a push wait for the build of the main branch, of a stranger's head or of what a command points at; or stop
+/// Breaks: have a push wait for the build of the main branch or of what a command points at; or stop
 /// that of a request of ours.
 #[test]
 fn a_push_stops_each_build_but_that_of_a_request_of_ours() -> Outcome {
@@ -1110,7 +1064,6 @@ fn a_push_stops_each_build_but_that_of_a_request_of_ours() -> Outcome {
     let branch = Place::Branch(BranchFolder::of("mend"));
     for (place, stops) in [
         (Place::Main, true),
-        (Place::Stranger(8), true),
         (pointed, true),
         (Place::Request(7), false),
     ] {
@@ -1180,10 +1133,14 @@ fn what_a_build_needs_stays_until_its_end() -> Outcome {
         clippy: carried("the next clippy")?,
         ..Cut::compiler(cut.world.path())?
     };
-    let at = (Place::Main, Pace::Awaited);
     let build = |repo: &str| -> Outcome {
         let commit = "a".repeat(40).parse()?;
-        let made = next.index(&repo.parse()?, at, cut.world.path(), (&commit, &USUAL));
+        let made = next.index(
+            &repo.parse()?,
+            Place::Main,
+            cut.world.path(),
+            (&commit, &USUAL),
+        );
         made.map(drop).expect_err("no commit");
         Ok(())
     };
@@ -1209,7 +1166,7 @@ fn what_a_build_needs_stays_until_its_end() -> Outcome {
     let commit = "a".repeat(40).parse()?;
     let made = last.index(
         &"acme/yard".parse()?,
-        at,
+        Place::Main,
         cut.world.path(),
         (&commit, &USUAL),
     );
@@ -1238,16 +1195,9 @@ fn two_builds_of_a_repository_follow_each_other() -> Outcome {
         ..compiler(world.path(), &["acme/station/main"])?
     };
     let (repo, commit) = ("acme/station".parse()?, "a".repeat(40).parse()?);
-    let made = |place| {
-        compiler.index(
-            &repo,
-            (place, Pace::Awaited),
-            world.path(),
-            (&commit, &USUAL),
-        )
-    };
+    let made = |place| compiler.index(&repo, place, world.path(), (&commit, &USUAL));
     let (ours, theirs) = thread::scope(|scope| {
-        let theirs = scope.spawn(|| made(Place::Stranger(8)));
+        let theirs = scope.spawn(|| made(OTHERS));
         (made(Place::Request(7)), theirs.join())
     });
     let alone = Unmade::ByCommit("alone".to_owned());
@@ -1256,11 +1206,11 @@ fn two_builds_of_a_repository_follow_each_other() -> Outcome {
     Ok(())
 }
 
-/// Breaks: begin the build of a stranger's head anywhere but at main's; let it stay; or begin that of ours anew each time.
+/// Break: begin the build of a request of ours anew each time.
 #[test]
-fn a_stranger_s_build_begins_at_main_s_each_time() -> Outcome {
+fn a_build_of_a_request_goes_on_from_its_last() -> Outcome {
     let world = tempfile::tempdir()?;
-    let left = ["acme/station/main", "acme/station/7", "acme/station/8"];
+    let left = ["acme/station/main", "acme/station/7"];
     let compiler = compiler(world.path(), &left)?;
     for folder in left {
         let of = folder.rsplit('/').next().unwrap_or(folder);
@@ -1279,160 +1229,20 @@ fn a_stranger_s_build_begins_at_main_s_each_time() -> Outcome {
     };
     let commit = "a".repeat(40).parse()?;
     let repo = "acme/station".parse()?;
-    for (place, finds) in [
-        (Place::Request(7), "7"),
-        (Place::Request(7), "7 more"),
-        (Place::Stranger(8), "main"),
-        (Place::Stranger(8), "main"),
-    ] {
-        let at = (place, Pace::Awaited);
+    for finds in ["7", "7 more"] {
+        let at = Place::Request(7);
         let why = compiler
             .index(&repo, at, world.path(), (&commit, &USUAL))
             .expect_err("no commit");
-        assert_eq!(why, Unmade::ByCommit(finds.to_owned()), "{place:?}");
-    }
-    let stands = left.map(|folder| compiler.folder.join(folder).exists());
-    assert_eq!(stands, [true, true, false]);
-    Ok(())
-}
-
-/// Breaks: let a build go on that is told to stop; remove its folder while it goes on; tell it as one that failed; begin the same commit anew after it; or begin
-/// a newer one, or one after a build that ended, in the folder that it left.
-#[test]
-fn a_stopped_build_goes_on_for_the_same_commit_alone() -> Outcome {
-    let world = tempfile::tempdir()?;
-    let compiler = compiler(world.path(), &["acme/station/main"])?;
-    fs::write(compiler.folder.join("acme/station/main/target/main"), "")?;
-    // In the place of the program that compiles: it tells what it finds, leaves something and goes on until it is stopped or the
-    // test is gone, whether or not somebody read that it began.
-    let program = world.path().join("co");
-    let goes_on = world.path().join("goes-on");
-    // A pipe with a name: whoever reads it waits until the build began.
-    let begun = world.path().join("begun");
-    let piped = Command::new("mkfifo").arg(&begun).status()?;
-    assert!(piped.success());
-    fs::write(
-        &program,
-        script(&format!(
-            "finds=$(ls \"$3/target\")\ntouch \"$3/target/more\"\n[ -e {0} ] && {{ echo > {1} & }}\nwhile [ -e {0} ] && [ ! -e \"$3.stop\" ] && kill -0 $PPID; do sleep 0.01; done\nkill $! 2> /dev/null\nnever $finds",
-            goes_on.display(),
-            begun.display()
-        )),
-    )?;
-    fs::set_permissions(&program, Permissions::from_mode(0o755))?;
-    let compiler = OwnCompiler {
-        program,
-        ..compiler
-    };
-    let repo = "acme/station".parse()?;
-    let made = |digit: &str| -> Result<Unmade, Box<dyn Error>> {
-        let commit = digit.repeat(40).parse()?;
-        let at = (Place::Stranger(8), Pace::AtLeisure);
-        let made = compiler.index(&repo, at, world.path(), (&commit, &USUAL));
-        Ok(made.expect_err("no commit"))
-    };
-    let stopped = |digit: &str| -> Outcome {
-        fs::write(&goes_on, "")?;
-        thread::scope(|scope| {
-            scope.spawn(|| {
-                fs::read(&begun).expect("it began");
-                // A pass meanwhile leaves the folder where it builds.
-                compiler.keep_only(
-                    &[(repo.clone(), Some([Place::Request(8)].into()))].into(),
-                );
-                compiler.stop(&repo, 8);
-            });
-            assert_eq!(made(digit)?, Unmade::Stopped);
-            Ok::<(), Box<dyn Error>>(())
-        })?;
-        Ok(fs::remove_file(&goes_on)?)
-    };
-    let finds = |what: &str| Unmade::ByCommit(what.to_owned());
-    stopped("a")?;
-    assert_eq!(made("a")?, finds("main more"));
-    assert_eq!(made("a")?, finds("main"));
-    stopped("a")?;
-    assert_eq!(made("b")?, finds("main"));
-    // One that is told to stop before it begins.
-    compiler.stop(&repo, 8);
-    assert_eq!(made("b")?, Unmade::Stopped);
-    assert_eq!(made("b")?, finds("main"));
-    let left = fs::read_dir(compiler.folder.join("acme/station"))?.count();
-    assert_eq!(left, 1, "main's alone");
-    Ok(())
-}
-
-/// Breaks: read the commit of main that a stranger's head is compared with as other people's, whose names are cut; read their
-/// head as ours; or build that commit in main's folder.
-#[test]
-fn what_a_stranger_s_head_is_compared_with_is_read_as_ours() -> Outcome {
-    let world = tempfile::tempdir()?;
-    // In the place of the program that compiles: it tells the folder and what is asked of it beside the commit.
-    let program = world.path().join("co");
-    // The folder's own name is that of the file which stops its build.
-    fs::write(
-        &program,
-        script("never $(basename \"$(readlink \"$3.stop\")\" .stop) ${6%--part*}"),
-    )?;
-    fs::set_permissions(&program, Permissions::from_mode(0o755))?;
-    let compiler = OwnCompiler {
-        program,
-        ..compiler(world.path(), &[])?
-    };
-    let commit = "a".repeat(40).parse()?;
-    for (place, asked) in [
-        (Place::Main, "main"),
-        (Place::StrangersBase(8), "8"),
-        (Place::Stranger(8), "8 --others"),
-    ] {
-        let at = (place, Pace::AtLeisure);
-        let made = compiler.index(
-            &"acme/station".parse()?,
-            at,
-            world.path(),
-            (&commit, &USUAL),
-        );
-        assert_eq!(
-            made.expect_err("no commit"),
-            Unmade::ByCommit(asked.to_owned())
-        );
+        assert_eq!(why, Unmade::ByCommit(finds.to_owned()));
     }
     Ok(())
 }
 
-/// Break: forget a stop that comes as the build of the commit of main ends, with which the head's build begins beside ours.
-#[test]
-fn a_stop_at_the_end_of_the_first_build_stops_the_head_s() -> Outcome {
-    let world = tempfile::tempdir()?;
-    // In the place of the program that compiles: it is told to stop once it has the index.
-    let program = world.path().join("co");
-    let does = r#"printf '{"commit":"%s","items":[]}' "$4" > "${5%.came}.index"
-printf '"index"' > "$5"
-[ -n "${6%--part*}" ] || touch "$3.stop""#;
-    fs::write(&program, script(does))?;
-    fs::set_permissions(&program, Permissions::from_mode(0o755))?;
-    let compiler = OwnCompiler {
-        program,
-        ..compiler(world.path(), &[])?
-    };
-    let made = |place, digit: &str| -> Result<Option<Unmade>, Box<dyn Error>> {
-        let commit = digit.repeat(40).parse()?;
-        let at = (place, Pace::AtLeisure);
-        let repo = "acme/station".parse()?;
-        Ok(compiler
-            .index(&repo, at, world.path(), (&commit, &USUAL))
-            .err())
-    };
-    assert_eq!(made(Place::StrangersBase(8), "a")?, None);
-    assert_eq!(made(Place::Stranger(8), "b")?, Some(Unmade::Stopped));
-    assert_eq!(made(Place::Stranger(8), "b")?, None);
-    Ok(())
-}
-
-/// Breaks: try a stranger's code again that ended this program, or never one that lacked the network; take any line of its
+/// Breaks: try other people's code again that ended this program, or never one that lacked the network; take any line of its
 /// log for the reason, however it reads; or hide the signal that ended it.
 #[test]
-fn a_stranger_s_build_is_tried_again_for_the_network_alone() -> Outcome {
+fn a_build_of_others_is_tried_again_for_the_network_alone() -> Outcome {
     let world = tempfile::tempdir()?;
     let program = world.path().join("co");
     let commit = "a".repeat(40).parse()?;
@@ -1443,22 +1253,20 @@ fn a_stranger_s_build_is_tried_again_for_the_network_alone() -> Outcome {
             program: program.clone(),
             ..compiler(world.path(), &[])?
         };
-        let at = (place, Pace::AtLeisure);
         let made = compiler.index(
             &"acme/station".parse()?,
-            at,
+            place,
             world.path(),
             (&commit, &USUAL),
         );
         Ok(made.expect_err("no commit"))
     };
     let said = |what: &str| what.to_owned();
-    let theirs = Place::Stranger(8);
-    let no_network = made(r#"printf '{"not-now":"no network"}' > "$came""#, theirs)?;
+    let no_network = made(r#"printf '{"not-now":"no network"}' > "$came""#, OTHERS)?;
     assert_eq!(no_network, Unmade::ForNow(said("no network")));
     let broke =
         r#"printf '{"failed":"it broke"}' > "$came"; echo another word >&2; exit 1"#;
-    assert_eq!(made(broke, theirs)?, Unmade::ByCommit(said("it broke")));
+    assert_eq!(made(broke, OTHERS)?, Unmade::ByCommit(said("it broke")));
     assert_eq!(
         made(broke, Place::Request(7))?,
         Unmade::ForNow(said("it broke"))
@@ -1475,7 +1283,7 @@ fn a_stranger_s_build_is_tried_again_for_the_network_alone() -> Outcome {
     Ok(())
 }
 
-/// Breaks: try a stranger's code again that takes too long; or never ours, which a busy machine may hold up.
+/// Breaks: try other people's code again that takes too long; or never ours, which a busy machine may hold up.
 #[test]
 fn a_build_that_takes_too_long_is_tried_again_for_ours_alone() -> Outcome {
     let world = tempfile::tempdir()?;
@@ -1489,20 +1297,20 @@ fn a_build_that_takes_too_long_is_tried_again_for_ours_alone() -> Outcome {
     };
     let made = |place| -> Result<Unmade, Box<dyn Error>> {
         let (repo, commit) = ("acme/station".parse()?, "a".repeat(40).parse()?);
-        let made = compiler.index(
-            &repo,
-            (place, Pace::AtLeisure),
-            world.path(),
-            (&commit, &USUAL),
-        );
+        let made = compiler.index(&repo, place, world.path(), (&commit, &USUAL));
         Ok(made.expect_err("no commit"))
     };
     let late = "the code takes longer to read than a build may";
-    assert_eq!(made(Place::Stranger(8))?, Unmade::ByCommit(late.to_owned()));
+    assert_eq!(made(OTHERS)?, Unmade::ByCommit(late.to_owned()));
     let ours = made(Place::Request(7))?;
     assert!(matches!(ours, Unmade::ForNow(_)), "{ours:?}");
     Ok(())
 }
+
+/// Where other people's code is built, which finds nothing of a build before.
+pub(crate) const OTHERS: Place = Place::Pointed {
+    left: Left::ByOthers,
+};
 
 /// What a program carries that was built without a clippy.
 const NO_CLIPPY: Carried = Carried {
@@ -1547,7 +1355,7 @@ fn a_build_gets_the_clippy_that_the_program_carries() -> Outcome {
         let why = compiler
             .index(
                 &"acme/station".parse()?,
-                (Place::Main, Pace::Awaited),
+                Place::Main,
                 world.path(),
                 (&commit, &USUAL),
             )
@@ -1578,11 +1386,10 @@ fn the_program_before_the_compiler_stays_at_one_path_as_long_as_the_clippy() -> 
             clippy: carried(clippy)?,
             ..compiler(world.path(), &[])?
         };
-        let at = (Place::Main, Pace::Awaited);
         let builds = || -> Result<(String, u64), Box<dyn Error>> {
             let made = compiler.index(
                 &"acme/station".parse()?,
-                at,
+                Place::Main,
                 world.path(),
                 (&commit, &USUAL),
             );
@@ -1687,8 +1494,8 @@ fn station(world: &Path) -> Result<Sha, Box<dyn Error>> {
 }
 
 /// Breaks: give a folder that members write, one that the lock closes or that holds such a place, the home folder, or what co
-/// keeps; or judge a link by its own name; let a
-/// line change a variable of the sandbox; or give a stranger's build the folders of files.
+/// keeps; or judge a link by its own name; let a line change a variable of the sandbox; or give a build of others the folders
+/// of files.
 #[test]
 fn a_build_gets_the_folders_that_the_machine_opens_to_it() -> Outcome {
     let world = tempfile::tempdir()?;
@@ -1770,7 +1577,7 @@ kept = ["~/tools", "~/files", "~/closed", "~/above", "~/later", "~/deep", "~/led
         assert!(given.refused[0].to_string().contains(name), "{name}");
     }
 
-    // Ours gets all of it, a stranger's the programs alone.
+    // Ours gets all of it, one of others the programs alone.
     let program = path.join("says");
     fs::write(&program, script(SAYS))?;
     fs::set_permissions(&program, Permissions::from_mode(0o755))?;
@@ -1782,10 +1589,10 @@ kept = ["~/tools", "~/files", "~/closed", "~/above", "~/later", "~/deep", "~/led
     fs::write(compiler.build.path().join("compiles.toml"), text)?;
     fs::write(compiler.build.path().join("projects.toml"), PROJECT)?;
     let commit = station(&path)?;
-    for (place, reads) in [(Place::Request(7), true), (Place::Stranger(8), false)] {
-        let at = (place, Pace::AtLeisure);
+    for (place, reads) in [(Place::Request(7), true), (OTHERS, false)] {
         let copy = path.join("station");
-        let made = compiler.index(&"acme/station".parse()?, at, &copy, (&commit, &USUAL));
+        let made =
+            compiler.index(&"acme/station".parse()?, place, &copy, (&commit, &USUAL));
         let Unmade::ByCommit(why) = made.expect_err("no index") else {
             return Err("another try gives no more".into());
         };
@@ -1796,7 +1603,7 @@ kept = ["~/tools", "~/files", "~/closed", "~/above", "~/later", "~/deep", "~/led
     // Named by a task alone, or for its request, it may be anybody's.
     fs::write(compiler.build.path().join("projects.toml"), "")?;
     for place in [Place::Main, Place::Request(7)] {
-        let (at, copy) = ((place, Pace::AtLeisure), path.join("station"));
+        let (at, copy) = (place, path.join("station"));
         let made = compiler.index(&"acme/station".parse()?, at, &copy, (&commit, &USUAL));
         let why = made.expect_err("no index").to_string();
         assert!(!why.contains("--reads="), "{place:?}: {why}");
@@ -1826,9 +1633,9 @@ fn a_cause_that_may_pass_is_told_alone() -> Outcome {
     let made = |came: &str| -> Result<Unmade, Box<dyn Error>> {
         fs::write(&program, script(&format!("printf '{came}' > \"$came\"")))?;
         fs::set_permissions(&program, Permissions::from_mode(0o755))?;
-        let at = (Place::Stranger(8), Pace::AtLeisure);
         let copy = path.join("station");
-        let made = compiler.index(&"acme/station".parse()?, at, &copy, (&commit, &USUAL));
+        let made =
+            compiler.index(&"acme/station".parse()?, OTHERS, &copy, (&commit, &USUAL));
         Ok(made.expect_err("no index"))
     };
     let lock = "[lock]\non = true\nwho = { only = [\"one\"] }\nplaces = []\nkept = [\"~/files\"]\n";
@@ -1848,10 +1655,10 @@ fn a_cause_that_may_pass_is_told_alone() -> Outcome {
     Ok(())
 }
 
-/// Breaks: begin the build of a stranger's head at what a build with a folder of files wrote, or do so once the table names
+/// Breaks: begin a build of others at what a build with a folder of files wrote, or do so once the table names
 /// the folder no more, though main's build wrote there before.
 #[test]
-fn a_stranger_s_build_finds_no_copy_of_a_folder_of_files() -> Outcome {
+fn a_build_of_others_finds_no_copy_of_a_folder_of_files() -> Outcome {
     let world = tempfile::tempdir()?;
     let path = world.path().canonicalize()?;
     let program = path.join("copies");
@@ -1881,10 +1688,9 @@ never "$(cat "$3/target/told" 2>&1 | sed 's/.*No such.*/nothing/')""#,
     fs::write(path.join("build/projects.toml"), PROJECT)?;
     let commit = station(&path)?;
     let says = |place| -> Result<String, Box<dyn Error>> {
-        let at = (place, Pace::AtLeisure);
         let made = compiler.index(
             &"acme/station".parse()?,
-            at,
+            place,
             &path.join("station"),
             (&commit, &USUAL),
         );
@@ -1892,18 +1698,18 @@ never "$(cat "$3/target/told" 2>&1 | sed 's/.*No such.*/nothing/')""#,
     };
     for table in ["[reads]\nTOLD_FILES = \"~/files\"\n", ""] {
         fs::write(path.join("build/compiles.toml"), table)?;
-        let (ours, theirs) = (says(Place::Main)?, says(Place::Stranger(8))?);
+        let (ours, theirs) = (says(Place::Main)?, says(OTHERS)?);
         assert!(ours.contains("ours alone"), "{table}: {ours}");
         assert!(!theirs.contains("ours alone"), "{table}: {theirs}");
     }
-    // Begun anew, main's folder holds nothing of it, so a stranger's begins there again.
+    // Begun anew, main's folder holds nothing of it, so one of others begins there again.
     fs::remove_dir_all(compiler.folder.join("acme/station/main"))?;
     says(Place::Main)?;
     fs::write(
         compiler.folder.join("acme/station/main/target/told"),
         "from main",
     )?;
-    assert!(says(Place::Stranger(8))?.contains("from main"));
+    assert!(says(OTHERS)?.contains("from main"));
     Ok(())
 }
 
@@ -1969,7 +1775,7 @@ fn a_build_is_told_its_features_and_its_limits() -> Outcome {
             facts_mb: 512,
         },
     };
-    let at = (Place::Request(7), Pace::Awaited);
+    let at = Place::Request(7);
     let made = compiler.index(&repo, at, world.path(), (&commit, &read_by));
     let words = "--feature=more --feature=a/rest --part=1h 30m --facts-mb=512";
     let told = made.expect_err("no commit").to_string();

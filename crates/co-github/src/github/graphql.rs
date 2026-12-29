@@ -17,6 +17,7 @@ use crate::github::reader::Reader;
 mod activity;
 mod author;
 mod branch_checks;
+mod carriers;
 mod checks;
 mod ends;
 mod files;
@@ -50,6 +51,7 @@ pub(crate) use branch_checks::{
     BRANCH_CHECKS,
     BranchChecksRaw,
 };
+pub(crate) use carriers::CarriersRaw;
 pub(crate) use checks::ChecksRaw;
 pub(crate) use ends::EndsRaw;
 pub(crate) use files::FilesAt;

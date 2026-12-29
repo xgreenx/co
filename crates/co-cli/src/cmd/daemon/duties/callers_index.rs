@@ -1,8 +1,5 @@
 use std::{
-    collections::{
-        BTreeMap,
-        BTreeSet,
-    },
+    collections::BTreeMap,
     sync::Arc,
 };
 
@@ -60,10 +57,7 @@ impl Starting<'_> {
             looked: BTreeMap::new(),
             waits: BTreeMap::new(),
             clock: Arc::new(SystemClock),
-            aside: BTreeSet::new(),
             made_way: MadeWay::default(),
-            building: None,
-            last_stranger: None,
         })
     }
 }

@@ -74,6 +74,7 @@ use co_core::{
     Designs,
     Env,
     Home,
+    Left,
     Pid,
     PieceNamed,
     PrLinked,

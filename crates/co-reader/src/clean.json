@@ -1,0 +1,1 @@
+{"type":"object","properties":{"files":{"type":"array","items":{"type":"object","properties":{"file":{"type":"integer","minimum":1},"credential":{"enum":["yes","no","unsure"]}},"required":["file","credential"],"additionalProperties":false}}},"required":["files"],"additionalProperties":false}

@@ -82,6 +82,13 @@ impl Target {
         self.remote == other.remote && !self.refs.is_disjoint(&other.refs)
     }
 
+    /// The branch that it sets, the first of several; none where it sets none.
+    pub fn branch(&self) -> Option<&str> {
+        self.refs
+            .iter()
+            .find_map(|name| name.strip_prefix("refs/heads/"))
+    }
+
     /// What it sets and `other` does not; none where `other` sets it all.
     pub fn beyond(&self, other: &Target) -> Option<Target> {
         let refs: BTreeSet<String> = self.refs.difference(&other.refs).cloned().collect();

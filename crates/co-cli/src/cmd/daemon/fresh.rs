@@ -5,6 +5,7 @@ use std::sync::Arc;
 use co_core::{
     Home,
     Refusal,
+    TEAM_LEAD,
     daemon::{
         Caller,
         Handler,
@@ -21,6 +22,7 @@ use co_review::{
         Due,
         FreshAsk,
         FreshRoute,
+        Over,
     },
     fresh_reviews::{
         FreshReviews,
@@ -53,7 +55,7 @@ pub struct Freshness {
     pub store: Arc<Store>,
     /// Which member asks.
     pub identify: Arc<dyn Identify>,
-    /// The home with the members' folders, the transcripts and the accounts' file.
+    /// The home with the transcripts and the accounts' file.
     pub home: Home,
 }
 
@@ -121,23 +123,29 @@ impl Freshness {
             }
             return Ok(None);
         }
-        let work = self.home.work();
-        let ended = company
-            .due_fresh(&roster, &work, Some(session))?
-            .remove(session);
+        let ended = company.due_fresh(&roster, Some(session))?.remove(session);
         let due = match ended {
             Some(due) => Some(due),
             None => {
-                let rule = FreshReviews::of(company.build)?.and_then(|rule| rule.rest);
-                let rests = || self.room.read(|mailroom| mailroom.at_rest(session));
+                let rule = FreshReviews::of(company.build)?;
+                let (rest, leads) =
+                    rule.map_or((None, None), |rule| (rule.rest, rule.leads));
                 let budget = Budget::of(company.build)?;
-                let cold = rule.filter(|_| rests()).and_then(|rule| {
-                    let last = self.last_call(&conversation, &budget)?;
-                    rule.cold(last, self.store.reading().now())
-                });
-                cold.map(|cold| company.due_at_rest(&roster, &work, session, cold))
-                    .transpose()?
-                    .flatten()
+                let last = || self.last_call(&conversation, &budget);
+                if member.role == TEAM_LEAD {
+                    let done = || self.room.read(|mailroom| mailroom.has_done(session));
+                    leads
+                        .filter(|_| done())
+                        .and_then(|rule| rule.due(member, running.since, last()?))
+                } else {
+                    let rests = || self.room.read(|mailroom| mailroom.at_rest(session));
+                    let cold = rest
+                        .filter(|_| rests())
+                        .and_then(|rule| rule.cold(last()?, self.store.reading().now()));
+                    cold.map(|cold| company.due_at_rest(&roster, session, cold))
+                        .transpose()?
+                        .flatten()
+                }
             }
         };
         let Some(due) = due else {
@@ -147,10 +155,11 @@ impl Freshness {
         let Some(mut due) = due.leaving(left_open) else {
             return Ok(None);
         };
-        if let Some(written) = due.note.written() {
+        if !matches!(due.over, Over::Rested(_) | Over::Long(_)) || due.summed.is_some() {
+            let since = due.unsaid_since();
             due.read = self
                 .room
-                .read(|mailroom| mailroom.inbox(session).read_since(written.into()));
+                .read(|mailroom| mailroom.inbox(session).read_since(since));
         }
         Ok(Some(due))
     }

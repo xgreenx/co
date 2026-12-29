@@ -51,6 +51,7 @@ use co_github::{
     BranchChecks,
     ByPr,
     COMPARE_FILES,
+    Carrier,
     Ci,
     Commit,
     Compare,
@@ -213,6 +214,8 @@ pub type Meanwhile = Box<dyn FnOnce() + Send>;
 pub struct FakeGitHub {
     /// The commits that it holds, as [`GitHub::known`] tells them.
     pub known: BTreeSet<Sha>,
+    /// The PRs that some of them belong to, as [`GitHub::carriers`] tells them.
+    pub carriers: BTreeMap<Sha, Vec<Carrier>>,
     /// Whether it does not tell which commits it holds.
     pub untold: bool,
     /// Each PR by its link.
@@ -1334,6 +1337,16 @@ impl GitHub for FakeGitHub {
             return Err(Self::none("the commits".to_owned()));
         }
         Ok(self.known.intersection(commits).cloned().collect())
+    }
+
+    fn carriers(
+        &self,
+        repo: &RepoName,
+        commits: &BTreeSet<Sha>,
+    ) -> Result<BTreeMap<Sha, Vec<Carrier>>> {
+        let known = self.known(repo, commits)?.into_iter();
+        let of = |commit: &Sha| self.carriers.get(commit).cloned().unwrap_or_default();
+        Ok(known.map(|commit| (commit.clone(), of(&commit))).collect())
     }
 
     fn contains(&self, repo: &RepoName, ancestor: &Sha, head: &str) -> Result<bool> {

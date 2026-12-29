@@ -200,6 +200,7 @@ pub use github::{
         Association,
         Base,
         BranchChecks,
+        Carrier,
         CheckStands,
         Checks,
         Ci,
