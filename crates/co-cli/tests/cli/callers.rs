@@ -193,14 +193,14 @@ impl World {
     /// Keeps an index of `commit` with two tests: one of `main`, one of nothing.
     fn tested(&self, commit: &str) -> Outcome {
         self.kept(&format!(
-            r#"{{"commit":"{commit}","items":[],"tests":{{"commit":"{commit}","left_out":[["src/mac.rs","it_wakes"]],
+            r#"{{"commit":"{commit}","items":[],"tests":{{"commit":"{commit}","files":[],"left_out":[["src/mac.rs","it_wakes"]],
                 "lacks":[],"scripts":{{}},"links":{{"packages":{{"":"station"}},"pieces":[
                 {{"package":"station","name":"station main().","file":"src/main.rs","first":1,"last":1,"test":null,
-                  "for_tests":false,"uses":[],"by_trait":[],"stands_for":null,"reads":[]}},
+                  "for_tests":false,"uses":[],"by_trait":[],"means":0,"stands_for":null,"reads":[]}},
                 {{"package":"station","name":"station it_runs().","file":"tests/main.rs","first":1,"last":4,
-                  "test":"station::main","for_tests":true,"uses":[0],"by_trait":[],"stands_for":null,"reads":[]}},
+                  "test":"station::main","for_tests":true,"uses":[0],"by_trait":[],"means":0,"stands_for":null,"reads":[]}},
                 {{"package":"station","name":"station it_brakes().","file":"tests/main.rs","first":6,"last":9,
-                  "test":"station::main","for_tests":true,"uses":[],"by_trait":[],"stands_for":null,"reads":[]}}]}}}}}}"#
+                  "test":"station::main","for_tests":true,"uses":[],"by_trait":[],"means":0,"stands_for":null,"reads":[]}}]}}}}}}"#
         ))
     }
 
@@ -284,6 +284,22 @@ fn scripts_wait_for_the_programs_that_read_them() -> Outcome {
         );
     }
     assert!(!world.folder.path().join("build.index").exists());
+    Ok(())
+}
+
+/// Break: leave why a build failed to its log alone, where whoever waits for it has to guess the line that says it.
+#[test]
+fn a_build_that_fails_writes_why() -> Outcome {
+    let world = World::new()?;
+    let make = ["make", "../nowhere", &world.base, "../build.came"];
+    let made = world.co(&make)?;
+    assert_eq!(made.code, Some(1), "{made}");
+    let came = fs::read(world.folder.path().join("build.came"))?;
+    let Came::Failed(why) = serde_json::from_slice(&came)? else {
+        return Err("it did not fail".into());
+    };
+    assert_eq!(made.stderr, format!("co: {why}\n"), "{made}");
+    assert!(why.contains("../nowhere"), "{why}");
     Ok(())
 }
 

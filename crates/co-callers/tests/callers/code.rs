@@ -156,6 +156,7 @@ command = "hook"
 [[entry]]
 kind = "duty"
 trait = "Duty"
+name = "NAME"
 
 [[entry]]
 kind = "file-form"

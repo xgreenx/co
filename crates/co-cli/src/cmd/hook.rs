@@ -221,19 +221,32 @@ pub struct StopInput {
 
 /// The block Claude Code reads on standard output: a turn that would end goes on, with `reason` as its next
 /// instruction, and a compaction does not happen.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct Block {
-    decision: &'static str,
-    reason: String,
+    decision: Decides,
+    /// What the session reads.
+    pub(crate) reason: String,
+}
+
+/// The one thing that a block decides.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Decides {
+    Block,
 }
 
 impl Block {
     /// The block for `reason`.
     pub(crate) fn of(reason: String) -> Block {
         Block {
-            decision: "block",
+            decision: Decides::Block,
             reason,
         }
+    }
+
+    /// The one that a hook `printed`; none where it let the turn end.
+    pub(crate) fn read(printed: &[u8]) -> Option<Block> {
+        serde_json::from_slice(printed).ok()
     }
 
     /// Prints it.

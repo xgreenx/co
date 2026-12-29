@@ -185,6 +185,7 @@ impl Desk {
             author: Login::from(APP_LOGIN),
             member: false,
             base: "main".to_owned(),
+            branch: "feature".to_owned(),
             deleted_base: None,
             asked: Vec::new(),
         };
@@ -264,6 +265,7 @@ impl Desk {
             offer: false,
             wake: None,
             about: None,
+            teller: None,
         }));
     }
 

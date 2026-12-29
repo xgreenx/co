@@ -81,6 +81,7 @@ quote = "1.0.47"
 rand = { version = "0.10.3", default-features = false, features = ["std_rng"] }
 regex = "1.13.2"
 regex-syntax = "0.8.12"
+rustfix = "0.9.8"
 rustix = { version = "1.1.6", features = ["event", "fs", "param", "process", "stdio", "termios", "time"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8.5"
@@ -92,7 +93,7 @@ sha2 = "0.11.1"
 shlex = "2.0.1"
 signal-hook = "0.4.6"
 similar = { version = "3.3.0", default-features = false, features = ["std", "text"] }
-syn = { version = "2.0.119", features = ["full"] }
+syn = { version = "2.0.119", features = ["full", "visit"] }
 sysinfo = { version = "0.37.2", default-features = false, features = ["system"] }
 tempfile = "3.27.0"
 thiserror = "2.0.21"

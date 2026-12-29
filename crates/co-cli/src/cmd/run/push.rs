@@ -75,6 +75,7 @@ use super::{
     PushOf,
     Queue,
     StaffHold,
+    Untold,
     start::QUEUED,
     stopped::Stopped,
 };
@@ -82,6 +83,10 @@ use crate::{
     Company,
     cmd::shims::push_stop::Held,
 };
+
+mod catch_up;
+
+use catch_up::CatchUp;
 
 /// Why the checks of a push never run on this machine.
 const THERE: &str = "a push is checked on the other machine";
@@ -239,6 +244,19 @@ impl Pushing<'_, '_> {
         let sends = queue.sends(&checking, &push)?;
         if words.sets_upstream() {
             self.git.follow(&call, &remote, &sent)?;
+        }
+        if let ([(only, _)], Some(main)) = (branches.as_slice(), main.as_deref())
+            && let Some(branch) = only.branch()
+        {
+            let place = (self.git, &call, clone.checkout());
+            // A hint alone: the push goes on without it.
+            match CatchUp::of(place, (branch, commit), main) {
+                Ok(Some(hint)) => self.says(&format!("co: {hint}\n")),
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::warn!(%error, "whether a push only takes the main branch in is not known");
+                }
+            }
         }
         // Nothing refuses it from here on, so the one under way goes only for one that starts.
         self.unsent(&queue.replaced(&under_way, &checking)?);
@@ -556,12 +574,20 @@ impl PushRun<'_, '_, '_> {
         let commit = commit.ok_or_else(|| Refusal::new("the push is of no commit"))?;
         let files = Files::at(&self.what.clone, self.what.repo.clone(), &commit)?;
         let steps = self.lanes.push(&files.clone, files.repo.as_ref());
+        // Its push had checks when it was queued: a clone that is gone names none.
+        if steps.iter().all(Vec::is_empty) {
+            return Err(Refusal::new(format!(
+                "none of its checks is known any more: {} is gone, or `build/lanes.toml` names none for it",
+                files.clone.display()
+            )));
+        }
         let ground = Ground {
             look: self.queue.look(&files.clone, self.lanes)?,
             files,
             heads: HeadAsk::default(),
         };
         let mut cleared = Cleared::Nothing;
+        let mut untold = None;
         for step in steps {
             let (mut runs, mut failed) = (Vec::new(), String::new());
             for command in step {
@@ -584,6 +610,7 @@ impl PushRun<'_, '_, '_> {
                     }
                     // GitHub's jobs answer no check of a push.
                     Ok((_, Added::Nothing(_) | Added::Answered(_))) => {}
+                    Ok((_, Added::Untold(Untold(why)))) => untold = Some(why),
                     Err(why) => {
                         let _ = writeln!(failed, "- `{words}` did not start: {why}");
                     }
@@ -604,7 +631,10 @@ impl PushRun<'_, '_, '_> {
                 return Ok(Checks::Failed(failed));
             }
         }
-        Ok(Checks::Cleared(cleared))
+        Ok(Checks::Cleared(match untold {
+            Some(why) => Cleared::Unchecked(format!("no test ran: {why}")),
+            None => cleared,
+        }))
     }
 
     /// `runs` once each is over; none where the other machine takes none of them for [`SILENT`], and they are out then.
@@ -663,6 +693,15 @@ impl PushRun<'_, '_, '_> {
         }
         if places.len() > PLACES {
             let _ = writeln!(said, "  - and {} more", places.len() - PLACES);
+        }
+        match self.queue.runs.mends(id) {
+            Ok(Some(mends)) => {
+                let _ = writeln!(said, "  - {}", mends.offer(id));
+            }
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(id, %error, "co run: what the compiler offers to rewrite does not read")
+            }
         }
         said
     }

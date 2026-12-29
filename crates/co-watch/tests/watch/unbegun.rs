@@ -42,10 +42,12 @@ use co_messages::{
     messages::{
         mailroom::Mailroom,
         record::{
+            Matter,
             MessageId,
             Read,
             Record,
             Sent,
+            Teller,
             Wake,
         },
     },
@@ -235,6 +237,7 @@ impl Asks {
             offer: false,
             wake: None,
             about: None,
+            teller: None,
         };
         room.add(vec![Record::Sent(ask)]).unwrap();
     }
@@ -267,8 +270,8 @@ impl Asks {
         });
     }
 
-    /// One turn at `now`: whom it told, how it reaches each, and the words.
-    fn turn(&mut self, now: &str) -> Vec<(String, Option<Wake>, String)> {
+    /// One turn at `now`: what it sent.
+    fn sends(&mut self, now: &str) -> Vec<Sent> {
         self.desk.at(now);
         let passed = Arc::clone(&self.desk.duties).turn(&mut self.duty);
         let Passed::Told(ids) = passed else {
@@ -276,7 +279,13 @@ impl Asks {
         };
         ids.into_iter()
             .map(|id| self.desk.room.logged(id))
-            .map(|sent| (sent.to.join(" "), sent.wake, sent.text))
+            .collect()
+    }
+
+    /// The same: whom it told, how it reaches each, and the words.
+    fn turn(&mut self, now: &str) -> Vec<(String, Option<Wake>, String)> {
+        let sent = self.sends(now).into_iter();
+        sent.map(|sent| (sent.to.join(" "), sent.wake, sent.text))
             .collect()
     }
 
@@ -580,6 +589,28 @@ fn more_than_ten_at_once_are_one_word_to_a_team_lead_and_stay() {
     assert_eq!(asks.told("2026-12-18T10:10:00Z"), [LEAD]);
     asks.told("2026-12-18T10:10:05Z");
     assert_eq!(asks.queues(), vec![holding(FIRST, AUTHOR, None); 11]);
+}
+
+/// Break: leave the ask out of the word to its asker, or out of those on a review.
+#[test]
+fn what_is_told_of_an_ask_names_the_duty_and_the_ask() {
+    for (text, words) in [
+        ("Which port does the drill use?".to_owned(), 1),
+        (review(), 2),
+    ] {
+        let mut asks = Asks::new();
+        asks.verdict(FIRST, "developer", &["developer"]);
+        let id = asks.desk.duties.sends.room.read(Mailroom::next_id);
+        asks.ask(AUTHOR, &[FIRST], &text);
+        asks.told("2026-12-18T10:00:00Z");
+        let sent = asks.sends("2026-12-18T10:10:00Z").into_iter();
+        let tellers: Vec<_> = sent.map(|sent| sent.teller).collect();
+        let teller = Teller {
+            duty: "unbegun".to_owned(),
+            of: Some(Matter::Message(id)),
+        };
+        assert_eq!(tellers, vec![Some(teller); words], "{text}");
+    }
 }
 
 /// Break: tell the member asked too, or move the question.

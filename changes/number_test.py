@@ -159,6 +159,7 @@ class Numbers(unittest.TestCase):
         self.assertIn(f"`main` at {served[:8]} served", opened)
         self.assertIn(f"from `main` at {main[:8]}", opened)
         self.assertIn(f"tells it up to {main[:8]}", opened)
+        self.assertIn(f"git diff --name-status {main[:8]} origin/main -- 'changes/*.md'", opened)
 
     def test_a_look_alone_opens_nothing(self) -> None:
         """Breaks: cut what it names; print why no number is due where a caller reads the number."""

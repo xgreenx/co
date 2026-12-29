@@ -19,11 +19,13 @@ mod own_tests;
 mod packages;
 mod page;
 mod readers;
+mod reads;
 #[cfg(target_os = "macos")]
 mod sandbox;
 mod scriptlints;
 mod sent;
 mod solidity;
+mod stored;
 mod suites;
 mod uses;
 mod versions;

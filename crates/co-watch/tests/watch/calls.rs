@@ -254,6 +254,7 @@ impl Told {
             author: told.by.map_or_else(app, Login::from),
             member: false,
             base: "main".into(),
+            branch: "feature".to_owned(),
             deleted_base: None,
             asked: Vec::new(),
         };

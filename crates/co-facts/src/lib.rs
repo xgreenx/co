@@ -8,7 +8,10 @@ use serde::{
     Deserialize,
     Serialize,
 };
-use std::collections::HashMap;
+use std::collections::{
+    BTreeSet,
+    HashMap,
+};
 
 mod cases;
 mod code;
@@ -51,6 +54,14 @@ pub struct Facts {
     pub free: Vec<Free>,
     /// The types of its program that serde writes and reads.
     pub stored: Vec<Stored>,
+    /// What the types that serde writes or reads hold.
+    pub carriers: Vec<Carrier>,
+    /// The types that its program gives to serde.
+    pub passed: Vec<Passed>,
+    /// Its constants that are a number or a text.
+    pub constants: Vec<Constant>,
+    /// The older texts that its tests name.
+    pub readers: Vec<Reader>,
     /// The code of its files in pieces, those that follow one another in one list.
     pub runs: Vec<Run>,
     /// Where a person or another program starts its functions.
@@ -171,6 +182,51 @@ pub struct Find {
     pub key: String,
     /// One sentence that says what was found.
     pub says: String,
+}
+
+/// A type that serde writes or reads, with what lies in it.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Carrier {
+    /// Its path from its crate's name on.
+    pub path: String,
+    /// The paths of the types that its fields name, those inside a list or an option too.
+    pub holds: BTreeSet<String>,
+}
+
+/// A type that a program gives to serde by itself, and not as a part of another one.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Passed {
+    /// Its path from its crate's name on.
+    pub path: String,
+    /// The path of the trait whose `impl` names it as a type of its own; none where a call does.
+    pub by: Option<String>,
+}
+
+/// A constant that is a number or a text.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Constant {
+    /// The file, as the compiler was given it.
+    pub file: String,
+    /// Its path from its crate's name on.
+    pub path: String,
+    /// Its value.
+    pub value: String,
+    /// Whether the build gives it, by `env!`.
+    pub built: bool,
+}
+
+/// A test that names a file of [`Reader::FOLDER`]. One that is ignored is none.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Reader {
+    /// The test's path from its crate's name on.
+    pub test: String,
+    /// The path of the file, as the test writes it.
+    pub names: String,
+}
+
+impl Reader {
+    /// The folder, below a package's `tests`, of the texts that an older version wrote.
+    pub const FOLDER: &str = "stored/";
 }
 
 /// A function of no type, whose first parameter is a value of a type that has a name.
@@ -331,18 +387,38 @@ pub struct Item {
     pub public: bool,
     /// The text that a constant holds.
     pub text: Option<String>,
-    /// The texts that are written in it, in a crate that is compiled with its tests.
+    /// The texts that are written in it or that a macro makes it of; of a trait those of its functions stand with them.
     pub says: Vec<Said>,
-    /// Whether it may run though no code names it: a trait asks for it, a macro made it, an attribute gives it to a
-    /// framework, or it is there under a feature for tests.
+    /// Whether it may run though no code names it: a trait asks for it, a macro made it, or an attribute gives it to a
+    /// framework.
     pub handed: bool,
+    /// The condition under which it and each module around it is there; none where that asks for no feature.
+    pub needs: Option<Condition>,
     /// The trait's item that it stands for in an `impl`, by its path's number.
     pub implements: Option<u32>,
     /// Whom it uses, each once for each line.
     pub uses: Vec<Use>,
+    /// A digest of what its names from the standard library mean, by their paths: `uses` leaves them out.
+    #[serde(default)]
+    pub standard: u64,
     /// Whom each of its loops over items calls for one of them and waits for: not what a loop inside it calls, nor what may
     /// end the loop or decides its next call. A loop whose number of items the code says is none.
     pub loops: Vec<Vec<Use>>,
+}
+
+/// A condition of `cfg`.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Condition {
+    /// Each of these holds.
+    All(Vec<Condition>),
+    /// One of these holds.
+    Any(Vec<Condition>),
+    /// The crate is compiled with its tests.
+    Test,
+    /// The feature of this name is on.
+    Feature(String),
+    /// Anything else, such as a system.
+    Other,
 }
 
 /// A variant of an enum.

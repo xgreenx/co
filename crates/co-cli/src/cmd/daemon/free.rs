@@ -14,6 +14,7 @@ use co_core::{
     Subject,
     daemon::Serves,
 };
+use co_github::MainRow;
 use co_messages::answer::{
     Answer,
     Asking,
@@ -99,6 +100,8 @@ impl Answer<AlsoChangedRoute> for AlsoChanges {
         let set = self.looks.settings();
         let company = self.looks.company(&set);
         let (tasks, roster) = (company.store.tasks()?, company.store.roster()?);
+        let ahead = MainRow::told_ahead(&set.build)?;
+        let found = found.suggested(&ahead, &set.config.approvals.merge);
         Ok(found.by_others(&named.taker, |request| {
             let task = tasks.task_of(&Subject::from(request))?;
             let session = task.self_reviewer(request)?;

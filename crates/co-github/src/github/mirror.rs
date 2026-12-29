@@ -252,6 +252,9 @@ impl Source {
 /// How many merges of the base one mended request may take between two looks.
 const STEPS: usize = 20;
 
+/// How many commits of a branch are tried for the one that a squash was made of.
+const OWN: usize = 200;
+
 /// The folder of the copies, one for each repository. A clone keeps in the same place where two commits part.
 #[derive(Clone, Debug)]
 pub struct Mirrors {
@@ -803,6 +806,31 @@ impl Mirror<'_> {
     /// What merging the second into the first of each of `pairs` gives, an answer for each in their order.
     pub fn merges(&self, pairs: &[(&Sha, &Sha)]) -> Result<Vec<Result<Merging>>> {
         Merging::all(&self.path, pairs)
+    }
+
+    /// Whether `head` holds what the squash `landed` brought: merging one of its own commits into the base before `landed`
+    /// gives exactly the files of `landed`. Of these the newest [`OWN`] are tried.
+    pub fn holds_squash(&self, landed: &Sha, head: &Sha) -> Result<bool> {
+        let printed = self.git(&["rev-list", "--parents", "-n", "1", landed.as_str()])?;
+        let Some(before) = printed.split_whitespace().nth(1) else {
+            return Ok(false);
+        };
+        let before = self.sha(before)?;
+        let tree = self.git(&["rev-parse", "--verify", &format!("{landed}^{{tree}}")])?;
+        let (most, since) = (format!("--max-count={OWN}"), format!("^{before}"));
+        let own = self.git(&["rev-list", &most, head.as_str(), &since])?;
+        let own: Vec<Sha> = own
+            .lines()
+            .map(|commit| self.sha(commit))
+            .collect::<Result<_>>()?;
+        let pairs: Vec<(&Sha, &Sha)> =
+            own.iter().map(|commit| (&before, commit)).collect();
+        for merging in self.merges(&pairs)? {
+            if matches!(merging?, Merging::Clean(gives) if gives == tree.trim()) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// The commit that `head` merged into `base` by `method` would give, which no ref holds; none where the two conflict.

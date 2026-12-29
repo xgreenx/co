@@ -1,8 +1,8 @@
 //! What one step of a session says to a note's event: the lines of its command, the file its tool wrote, what it
 //! answered, or a message that came. The hook asks it at each call, and `co memory propose` over the members' last days.
 //!
-//! Words are looked for as they stand: a line that quotes a command holds its words too. A call that speaks, one with
-//! `co msg` or another of [`SPEAKS`], says nothing of its own.
+//! A command says its words, without the text it carries: the pattern of a search, a message, and what it writes into a
+//! file. A call that speaks, one with `co msg` or another of [`SPEAKS`], says nothing of its own.
 
 use std::{
     collections::BTreeSet,
@@ -18,6 +18,7 @@ use std::{
         SeekFrom,
     },
     iter,
+    ops::Range,
     path::{
         Path,
         PathBuf,
@@ -49,6 +50,15 @@ use crate::{
     Company,
     cmd::hook::{
         call::ToolCall,
+        closed::{
+            DEEPEST,
+            GIT_GREP_VALUED,
+            PRINTERS,
+            SPEAKERS,
+            Text,
+            Unsaid as _,
+            searched,
+        },
         triggers::{
             EXITED,
             Telling,
@@ -57,7 +67,10 @@ use crate::{
         },
     },
 };
-use co_usage::shell::Ran;
+use co_usage::shell::{
+    Ran,
+    Script,
+};
 
 /// The shells whose `-c` runs a line of commands.
 pub(crate) const SHELLS: [&str; 3] = ["sh", "bash", "zsh"];
@@ -77,17 +90,12 @@ pub(crate) const SAYS: [&str; 11] = [
     "--subject",
     "--description",
 ];
-/// The words of a call that speaks of other calls: a question, a message, a note, a decision.
-const SPEAKS: [&str; 8] = [
-    "co recall",
-    "co msg",
-    "co memory",
-    "co decision",
-    "co-current recall",
-    "co-current msg",
-    "co-current memory",
-    "co-current decision",
-];
+/// The names of our own program.
+const OURS: [&str; 2] = ["co", "co-current"];
+/// What our own program does where it speaks of other calls: a question, a message, a note, a decision.
+const SPEAKS: [&str; 5] = ["recall", "msg", "memory", "note", "decision"];
+/// The programs that run the queries of a heredoc.
+const QUERIES: [&str; 2] = ["psql", "sqlite3"];
 /// What ends a line that goes on in the next.
 const GOES_ON: &str = "\\\n";
 /// How far back [`Firings`] looks.
@@ -140,6 +148,11 @@ impl Plain {
                 !(first.is_alphanumeric() && before.is_some_and(joins)
                     || last.is_alphanumeric() && after.is_some_and(joins))
             })
+    }
+
+    /// Where `words` stand in it, each a word of a command as a whole: `claude` stands not in `~/.claude/x`.
+    fn ran(&self, words: &Plain) -> Option<usize> {
+        format!(" {} ", self.0).find(&format!(" {} ", words.0))
     }
 
     /// Where the first of `has` stands, when one form of each stands in it, found by `at`, and none of `lacks`.
@@ -216,10 +229,11 @@ pub enum Missed {
 /// What one step of a session lets words be heard in.
 #[derive(Debug, Default)]
 pub struct Heard {
-    /// Each line of its command, none of one that speaks; or the tool's name and what it was given.
+    /// Each line of its command without the text it carries, none of one that speaks; or the tool's name and what it was
+    /// given.
     calls: Vec<Plain>,
-    /// The whole call, which was answered.
-    asked: Plain,
+    /// Each command that ran, its variables filled in, or the tool as in `calls`: they were answered.
+    ran: Vec<Plain>,
     /// The path of the file its tool wrote.
     written: Option<Plain>,
     /// That path where the file was not there before.
@@ -234,31 +248,40 @@ impl Heard {
     /// What `call` lets be heard, once it answered.
     pub fn call(call: &ToolCall) -> Heard {
         let given = &call.tool_input;
-        let whole = match &given.command {
-            Some(command) => command.clone(),
+        let (calls, ran, speaks) = match &given.command {
+            Some(command) => {
+                let filled = Ran::with_known_variables(command, "~");
+                let mut inner = Inner::each(&Ran::without_heredocs(&filled), DEEPEST);
+                // What fills the variables in leaves the heredocs out.
+                let script = Script::from(command.as_str());
+                let bodies = script.run_by(is_shell);
+                inner.extend(bodies.flat_map(|body| Inner::each(body, DEEPEST)));
+                let speaks = inner.iter().any(|inner| inner.ran.speaks());
+                let ran = inner.iter().map(Inner::plain).collect();
+                let calls = if speaks {
+                    Vec::new()
+                } else {
+                    said(command, DEEPEST).lines().map(Plain::of).collect()
+                };
+                (calls, ran, speaks)
+            }
             None => {
                 let named = [&given.file_path, &given.path, &given.skill];
                 let named = named.into_iter().flatten().map(String::as_str);
                 let words: Vec<&str> =
                     iter::once(call.tool_name.as_str()).chain(named).collect();
-                words.join(" ")
+                let tool = Plain::of(&words.join(" "));
+                (vec![tool.clone()], vec![tool], false)
             }
         };
-        let asked = Plain::of(&whole);
-        let speaks = given.command.is_some()
-            && SPEAKS
-                .iter()
-                .any(|words| asked.at(&Plain::of(words)).is_some());
-        let lines = whole.replace(GOES_ON, " ");
-        let lines = lines.lines().filter(|_| !speaks);
         // A refused call showed nothing, so its refusal counts whatever it would have shown.
         let refused = call
             .error
             .as_deref()
             .is_some_and(|error| !error.starts_with(EXITED));
         Heard {
-            calls: lines.map(Plain::of).collect(),
-            asked,
+            calls,
+            ran,
             written: call
                 .written()
                 .map(|path| Plain::of(&path.to_string_lossy())),
@@ -299,7 +322,7 @@ impl Heard {
         let (texts, at) = self.texts(wanted.on);
         if texts.is_empty() {
             return Some(match wanted.on {
-                On::Answer if !self.asked.0.is_empty() => Missed::OnlySpoke,
+                On::Answer if !self.ran.is_empty() => Missed::OnlySpoke,
                 on => Missed::Kind(on),
             });
         }
@@ -350,7 +373,10 @@ impl Heard {
         });
         let asked = wanted.on != On::Answer
             || wanted.command.is_empty()
-            || self.asked.holds(&wanted.command, &[], Plain::at).is_some();
+            || self
+                .ran
+                .iter()
+                .any(|ran| ran.holds(&wanted.command, &[], Plain::ran).is_some());
         found.next().filter(|_| asked)
     }
 }
@@ -414,6 +440,99 @@ pub(crate) struct Inner {
     pub ran: Ran,
 }
 
+impl Inner {
+    /// Each command `line` runs, those inside its quotes too, as in `echo "$(curl x)"`, at most `deep` of them inside one
+    /// another.
+    fn each(line: &str, deep: usize) -> Vec<Inner> {
+        let hidden = Text::hidden(line, deep).into_iter();
+        let hidden = hidden.flat_map(|line| Inner::each(line, deep - 1));
+        commands(line).into_iter().chain(hidden).collect()
+    }
+
+    /// Its words, the program by its name alone, without the text it carries.
+    fn plain(&self) -> Plain {
+        let words = iter::once(self.ran.program.as_str()).chain(self.ran.works_on());
+        Plain::of(&format!(
+            "{}{}",
+            self.within,
+            words.collect::<Vec<_>>().join(" ")
+        ))
+    }
+}
+
+/// Whether `program` runs the lines of a text it reads, here or on another machine.
+fn is_shell(program: &str) -> bool {
+    program == "ssh" || SHELLS.contains(&program)
+}
+
+/// The texts that a command line hands to programs.
+trait Hands {
+    /// The text of each heredoc that a program runs of which `runs` holds, also one that another starts, as in `docker run -i
+    /// alpine sh`.
+    fn run_by(&self, runs: fn(&str) -> bool) -> impl Iterator<Item = &str>;
+}
+
+impl Hands for Script {
+    fn run_by(&self, runs: fn(&str) -> bool) -> impl Iterator<Item = &str> {
+        let is_run = move |reader: &Ran| {
+            runs(&reader.program) || reader.args.iter().any(|arg| runs(arg))
+        };
+        self.heredocs
+            .iter()
+            .filter(move |heredoc| heredoc.readers().iter().any(is_run))
+            .map(|heredoc| heredoc.body.as_str())
+    }
+}
+
+/// `command` without the text it carries. What that text has the shell run, and what a program runs of a heredoc, stand
+/// on lines of their own, at most `deep` of them inside one another.
+fn said(command: &str, deep: usize) -> String {
+    let script = Script::from(command);
+    let mut left = script.commands.replace(GOES_ON, " ");
+    let mut inner = Vec::new();
+    if let Some(deeper) = deep.checked_sub(1) {
+        let hidden = Text::hidden(&left, deep).into_iter();
+        let run = hidden.chain(script.run_by(is_shell));
+        inner.extend(run.map(|line| said(line, deeper)));
+    }
+    let queries = script.run_by(|program| QUERIES.contains(&program));
+    inner.extend(queries.map(str::to_owned));
+    let mut from = 0;
+    for Inner { ran, .. } in commands(command) {
+        let kept = ran.works_on().into_iter().filter(|arg| !arg.is_empty());
+        let mut kept = kept.peekable();
+        for arg in ran.args.iter().filter(|arg| !arg.is_empty()) {
+            let is_kept = kept.next_if(|kept| kept == arg).is_some();
+            // One that the shell reads otherwise than it is written is passed over.
+            let Some(place) = written(&left, from, arg) else {
+                continue;
+            };
+            from = place.end;
+            if !is_kept {
+                from = place.start + 1;
+                left.replace_range(place, " ");
+            }
+        }
+    }
+    for line in inner {
+        left.push('\n');
+        left.push_str(&line);
+    }
+    left
+}
+
+/// Where `arg` stands in `line` from `from` on; of an option whose value alone is quoted, as in `--grep='a b'`, that value.
+fn written(line: &str, from: usize, arg: &str) -> Option<Range<usize>> {
+    let find = |from: usize, text: &str| {
+        let at = from + line[from..].find(text)?;
+        Some(at..at + text.len())
+    };
+    find(from, arg).or_else(|| {
+        let at = arg.find('=')? + 1;
+        find(find(from, &arg[..at])?.end, &arg[at..])
+    })
+}
+
 /// Each command `line` runs, those a shell's `-c` or `ssh` runs among them.
 pub(crate) fn commands(line: &str) -> Vec<Inner> {
     let mut all = Vec::new();
@@ -463,6 +582,12 @@ pub(crate) trait Asked {
 
     /// The file `sed` or `perl` edits in place.
     fn edited(&self) -> Option<&str>;
+
+    /// Whether our own program speaks of other calls in it.
+    fn speaks(&self) -> bool;
+
+    /// Its arguments without the text it carries.
+    fn works_on(&self) -> Vec<&str>;
 }
 
 /// Whether `program`, by its name alone, runs programs in a language of their own.
@@ -503,6 +628,37 @@ impl Asked for Ran {
         named
             .rfind(|arg| !arg.starts_with(['-', '>']))
             .filter(|_| edits)
+    }
+
+    fn speaks(&self) -> bool {
+        OURS.contains(&self.program.as_str())
+            && self.verb().is_some_and(|verb| SPEAKS.contains(&verb))
+    }
+
+    fn works_on(&self) -> Vec<&str> {
+        let args = || self.args.iter().map(String::as_str);
+        let program = self.program.as_str();
+        // Sent into a file, it is a text being written.
+        if PRINTERS.contains(&program) && !self.into.is_empty() {
+            return Vec::new();
+        }
+        let greps = args().position(|arg| arg == "grep");
+        let speaks = SPEAKERS.contains(&program);
+        let is_said = |arg: &str| {
+            let option = arg.split_once('=').map(|(option, _)| option);
+            speaks && option.is_some_and(|option| SAYS.contains(&option))
+        };
+        match greps.filter(|_| program == "git" && self.verb() == Some("grep")) {
+            Some(at) => args()
+                .take(at + 1)
+                .chain(searched(args().skip(at + 1), GIT_GREP_VALUED))
+                .collect(),
+            None => {
+                let mut args = self.unsaid();
+                args.retain(|arg| !is_said(arg));
+                args
+            }
+        }
     }
 }
 
