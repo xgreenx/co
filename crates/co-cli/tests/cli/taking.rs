@@ -254,7 +254,7 @@ fn a_daemon_that_watches_nothing_takes_the_other_files() -> Outcome {
 }
 
 /// The files with a part of their own, each read by the daemon where the App has a file.
-const PARTS: [&str; 10] = [
+const PARTS: [&str; 11] = [
     "alerts.toml",
     "budget.toml",
     "checks.toml",
