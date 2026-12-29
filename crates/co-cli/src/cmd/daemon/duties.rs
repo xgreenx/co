@@ -52,6 +52,7 @@ mod recordings;
 mod releases;
 mod reminders;
 mod resolved;
+mod rounds;
 mod row_free;
 mod run_ends;
 mod runs;
@@ -308,6 +309,10 @@ const TIMED: &[Timed] = &[
     Timed {
         names: &["rowfree"],
         start: |starting| starting.row_free(),
+    },
+    Timed {
+        names: &["rounds"],
+        start: |starting| starting.rounds(),
     },
     Timed {
         names: &["hosted-ends", "left-branches", "run-ends", "runs-over"],

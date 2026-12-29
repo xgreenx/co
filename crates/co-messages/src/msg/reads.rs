@@ -323,8 +323,8 @@ impl Answer<OpenRoute> for Reading {
             let parts = mailroom.owed_in_parts(asking.member.as_str());
             (unread, asks, parts)
         });
-        if let Some(since) = parts.iter().map(|owed| owed.since).min() {
-            let acts = self.owing.acts(since)?;
+        if !parts.is_empty() {
+            let acts = self.owing.acts(&parts)?;
             for item in &mut asks {
                 if let Item::Ask { id, left, .. } = item
                     && let Some(owed) = parts.iter().find(|owed| owed.id == *id)

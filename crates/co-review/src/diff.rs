@@ -9,16 +9,22 @@ use co_core::{
     Refusal,
     Repo,
     SECURITY_AUDITOR,
+    Severity,
     Sha,
+    Tags,
 };
 use co_github::PullRequest;
 use co_store::{
     called::called,
     store::ReadStore,
-    task::Earlier,
+    task::{
+        Earlier,
+        Task,
+    },
 };
 
 use crate::{
+    answered::ToAnswer,
     change::{
         ChangeError,
         Checkout,
@@ -231,6 +237,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         lines.extend(Generated::told(generated));
         if let Some(reviewer) = &reviewer {
             lines.extend(Self::own(reviewer, change));
+            lines.extend(Self::to_answer(reviewer, change)?);
         }
         if let Some(reviewer) = reviewer.as_ref().filter(|_| whole) {
             lines.extend(Self::others(reviewer, change));
@@ -260,7 +267,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             if one.at != last.at {
                 lines.push(format!("with \"given\": \"{}\":", one.at));
             }
-            lines.extend(Self::held(one));
+            lines.extend(Self::held(task, &change.name, (member, one)));
         }
         lines
     }
@@ -299,25 +306,73 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                     "a detail may stand in a message alone: ask {by} or the author for it before you judge"
                 ));
             }
-            lines.extend(Self::held(&task.left_by(&change.name, &one)));
+            let left = task.left_by(&change.name, &one);
+            lines.extend(Self::held(task, &change.name, (one.member, &left)));
         }
         lines
     }
 
-    /// Each open finding of a verdict as `co pr diff` lists it: its number, severity, place and text, a later line of the text
-    /// indented under the first.
-    fn held(earlier: &Earlier<'_>) -> Vec<String> {
+    /// The findings that the author of the change has to answer, where that is who reads it, each as `answered` takes it;
+    /// nothing for a reviewer.
+    fn to_answer(reviewer: &Reviewer, change: &Change) -> Result<Vec<String>, Refusal> {
+        let Reviewer { task, member, .. } = reviewer;
+        let open = task.faults_to_answer(&change.name);
+        if open.is_empty() || task.self_reviewer(&change.name) != Some(member.as_str()) {
+            return Ok(Vec::new());
+        }
+        let mut lines = vec![
+            String::new(),
+            "your own review answers each of these under `answered`, with the `commit` that mends it, and a `test` where \
+             one shows it, or `stays`, why it is left as it is:"
+                .to_owned(),
+        ];
+        for one in &open {
+            lines.push(ToAnswer::of(task, &change.name, one).line()?);
+            lines.push(Self::listed(one.raised.finding, one.tags));
+        }
+        Ok(lines)
+    }
+
+    /// Each open finding of the verdict `earlier` of `member` as `co pr diff` lists it, with what the author of `change`
+    /// says of it.
+    fn held(
+        task: &Task,
+        change: &ChangeName,
+        (member, earlier): (&str, &Earlier<'_>),
+    ) -> Vec<String> {
+        let known = task.open_findings(change);
         let numbered = (1..).zip(&earlier.verdict.findings);
         let open = numbered.filter(|(number, _)| earlier.open.contains(number));
         open.map(|(number, found)| {
-            let severity = found.severity.map(|severity| format!("{severity}, "));
-            format!(
-                "{number}. {}{}: {}",
-                severity.unwrap_or_default(),
-                found.place,
-                found.text.trim().replace('\n', "\n   ")
-            )
+            let mut line = Self::listed(number, found);
+            let one = known.iter().find(|one| {
+                one.raised.by == member
+                    && one.raised.at == earlier.at
+                    && one.raised.finding == number
+            });
+            let Some(one) = one else {
+                return line;
+            };
+            match task.answer_to(change, one) {
+                Some(answer) => line += &format!("\n   its author says: {answer}"),
+                None if one.severity == Severity::Low => {
+                    line += "\n   its author says nothing: open at the merge, it becomes a row of the task";
+                }
+                None => {}
+            }
+            line
         })
         .collect()
+    }
+
+    /// A finding: its number, severity, place and text, a later line of the text indented under the first.
+    fn listed(number: usize, found: &Tags) -> String {
+        let severity = found.severity.map(|severity| format!("{severity}, "));
+        format!(
+            "{number}. {}{}: {}",
+            severity.unwrap_or_default(),
+            found.place,
+            found.text.trim().replace('\n', "\n   ")
+        )
     }
 }

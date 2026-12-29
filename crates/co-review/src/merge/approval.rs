@@ -237,10 +237,13 @@ impl Company<'_, Store> {
         let github = by.github;
         let MergeRequest { pr, sha, .. } = request;
         let no = |why: String| CompanyError::from(request.unapproved(why));
-        if request.joint || request.reverts.is_some() {
-            return Err(no("it joins others or takes one back".to_owned()));
+        if request.reverts.is_some() {
+            return Err(no("it takes another one back".to_owned()));
         }
         let state = self.state(github, pr)?;
+        if state.is_joint(github)? {
+            return Err(no("it is a joint request".to_owned()));
+        }
         let listing = self.store.as_ref().tasks()?;
         let task = self.linking(&listing, pr)?;
         self.member(task, &[MANAGER])?;

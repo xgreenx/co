@@ -80,27 +80,12 @@ const STARTERS: [Starter; 8] = [
 ];
 /// A shell's long options that take the word after them.
 const SHELL_VALUED: [&str; 2] = ["--init-file", "--rcfile"];
-/// Other spellings of what the queue starts, each with the words its settings use.
-const SPELLED: [(&[&str], &[&str]); 10] = [
-    (&["cargo", "t"], &["cargo", "test"]),
-    (&["cargo", "b"], &["cargo", "build"]),
-    (&["cargo", "c"], &["cargo", "check"]),
-    (&["cargo", "r"], &["cargo", "run"]),
-    (&["forge", "t"], &["forge", "test"]),
-    (&["forge", "b"], &["forge", "build"]),
-    (&["playwright"], &["npx", "playwright"]),
-    (&["npm", "exec", "playwright"], &["npx", "playwright"]),
-    (&["pnpm", "exec", "playwright"], &["npx", "playwright"]),
-    (&["pnpm", "playwright"], &["npx", "playwright"]),
-];
 /// The endings of a script's file that a shell runs.
 const SCRIPTS: [&str; 3] = [".sh", ".bash", ".zsh"];
 /// How many scripts are read for one line, those that a script starts included: two may start each other.
 const MOST_SCRIPTS: usize = 20;
 /// The longest script that is read, in bytes.
 const LONGEST: u64 = 1 << 20;
-/// Cargo's options before its command that take the word after them.
-const VALUED: [&str; 4] = ["--config", "-Z", "-C", "--color"];
 
 /// The first command of a line that belongs into the queue.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -288,8 +273,8 @@ impl Look<'_> {
             // Each time it is a part of what was read before, so this ends.
             Started::Line(line) => self.line(line, folder),
             Started::Command(words) => {
-                let command = PastQueue::plain(words);
-                self.lanes.queued_only(&command).then(|| PastQueue {
+                let command = self.lanes.queued_as(PastQueue::plain(words))?;
+                Some(PastQueue {
                     command,
                     set: Vec::new(),
                     script: None,
@@ -414,21 +399,11 @@ impl PastQueue {
         path.rsplit('/').next().unwrap_or(path)
     }
 
-    /// `words` as the queue's settings spell them: a program without its folder, and cargo's command right behind it.
+    /// `words` with the program by its file's name, and pnpm's folder and its `test` as the queue's settings spell them.
     fn plain(words: &[String]) -> Vec<String> {
         let mut words = words.to_vec();
         if let Some((_, name)) = words[0].rsplit_once('/') {
             words[0] = name.to_owned();
-        }
-        if words[0] == "cargo" {
-            words.retain(|word| !word.starts_with('+'));
-            let mut verb = 1;
-            while words.get(verb).is_some_and(|word| word.starts_with('-')) {
-                verb += 1 + usize::from(VALUED.contains(&words[verb].as_str()));
-            }
-            if verb < words.len() {
-                words[1..=verb].rotate_right(1);
-            }
         }
         if words[0] == "pnpm" {
             if let Some(folder) =
@@ -450,13 +425,6 @@ impl PastQueue {
             {
                 words.remove(verb);
             }
-        }
-        let spelled = SPELLED.iter().find(|(said, _)| {
-            words.len() >= said.len()
-                && words.iter().zip(*said).all(|(word, said)| word == said)
-        });
-        if let Some((said, meant)) = spelled {
-            words.splice(..said.len(), meant.iter().map(|word| (*word).to_owned()));
         }
         words
     }

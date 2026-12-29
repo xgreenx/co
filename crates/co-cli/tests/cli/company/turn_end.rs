@@ -14,7 +14,6 @@ fn a_turn_s_end_names_the_next_piece_behind_a_question_and_not_behind_a_row() {
     let ends = |rows: BTreeSet<(String, String)>| {
         post.1.lock().expect("the queue").rest = Some(GivenRest {
             member: "local_dev-9".to_owned(),
-            unheld: None,
             rows,
             line: "What you left".to_owned(),
         });

@@ -153,3 +153,31 @@ fn a_project_that_no_command_tests_is_named_by_its_folder() {
     let beside: Vec<&str> = told.beside.iter().map(String::as_str).collect();
     assert_eq!(beside, ["crates/shop/tests/old/", "tests/page/"]);
 }
+
+/// Breaks: ask for the tests of what only names packages of Python; pass over one whose tests stand below it, or beside a file
+/// that describes the project; take an installed package's test for its own; or name one that is part of a project above it.
+#[test]
+fn a_list_of_python_packages_is_a_project_where_a_python_test_stands() {
+    let told = found(&[
+        ("docs/conf.py", ""),
+        ("docs/node_modules/kit/test_kit.py", ""),
+        ("docs/requirements.txt", "sphinx"),
+        ("relay/requirements.txt", ""),
+        ("relay/tests/test_relay.py", ""),
+        ("sign/requirements.txt", ""),
+        ("sign/wheel_test.py", ""),
+        ("site/pyproject.toml", ""),
+        ("site/docs/requirements.txt", ""),
+        ("site/requirements.txt", ""),
+        ("tests/test_all.py", ""),
+    ])
+    .expect("the projects");
+    let unknown = [
+        ("relay/", "requirements.txt"),
+        ("sign/", "requirements.txt"),
+        ("site/", "pyproject.toml"),
+    ];
+    let unknown = unknown.map(|(folder, file)| (folder.to_owned(), file.to_owned()));
+    assert_eq!(told.unknown, unknown.into());
+    assert_eq!(told.untested, ["docs/requirements.txt".to_owned()].into());
+}

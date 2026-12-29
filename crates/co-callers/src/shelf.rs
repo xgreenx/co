@@ -651,6 +651,28 @@ impl Shelf {
         self.write((index.commit(), base), None, reading, index.written())
     }
 
+    /// Keeps what `own` holds of `commit`; false where a build at `now` tells more of it, its list of tests too.
+    pub fn takes(
+        &self,
+        own: &Shelf,
+        commit: &Sha,
+        now: Timestamp,
+    ) -> Result<bool, ShelfError> {
+        if !own.holds(commit)? || !own.due((commit, commit), now)?.is_empty() {
+            return Ok(false);
+        }
+        self.folder.make_own().map_err(failed(&self.folder))?;
+        // Whoever finds the index looks for the list beside it.
+        for place in [Shelf::path_of_tests, Shelf::path] {
+            let from = place(own, commit);
+            if let Some(kept) = fs::read(&from).if_there().map_err(failed(&from))? {
+                let path = place(self, commit);
+                path.replace_with(&kept).map_err(failed(&path))?;
+            }
+        }
+        self.holds(commit)
+    }
+
     /// Leaves the kept index of `commit` as it is, to be made again at `again`; false where none is kept.
     pub fn put_off(
         &self,

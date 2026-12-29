@@ -14,6 +14,7 @@ use co_messages::msg::traffic::Works;
 use co_watch::{
     callersindex::{
         CallersIndex,
+        MadeWay,
         Reviewed,
     },
     mainnames::MainNames,
@@ -60,6 +61,7 @@ impl Starting<'_> {
             waits: BTreeMap::new(),
             clock: Arc::new(SystemClock),
             aside: BTreeSet::new(),
+            made_way: MadeWay::default(),
             building: None,
             last_stranger: None,
         })

@@ -1122,6 +1122,9 @@ pub struct Look {
     pub merge: MergeState,
     /// Its newest commits, comments and reviews.
     pub activity: Activity,
+    /// Its description; none where the daemon that answers is of a version that leaves it out.
+    #[serde(default)]
+    pub text: Option<String>,
     /// Its head and base.
     pub tips: Tips,
 }

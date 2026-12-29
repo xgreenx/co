@@ -35,7 +35,7 @@ use co_ledger::{
 };
 use co_messages::{
     button::Mark,
-    envelope::Kind,
+    envelope::Sort,
     messages::{
         record::{
             Awaited,
@@ -1698,7 +1698,7 @@ fn said(n: u32, second: u32) -> Message {
         at: at(second),
         from: "ada".parse().expect("a name"),
         to: vec!["bo".parse().expect("a name")],
-        kind: Kind::Ask,
+        kind: Sort::Ask,
         re: None,
         task: None,
     }

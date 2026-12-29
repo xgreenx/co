@@ -133,6 +133,7 @@ use co_lints::{
 };
 use co_messages::{
     envelope::{
+        AnsweredBy,
         Envelope,
         Kind,
         Message,
@@ -145,6 +146,7 @@ use co_messages::{
         Sender,
         SentTo,
         ShowRoute,
+        Sort,
         StandsRoute,
     },
     files::{
@@ -388,7 +390,6 @@ impl Post {
             text: text.clone(),
             kind: Kind::Notice,
             no_deadline: false,
-            merge: None,
             about: None,
         });
         self.1.lock().expect("the queue").resolved.push(resolve);
@@ -502,7 +503,8 @@ fn word(id: MessageId, sender: &str) -> Received {
                 name: member_name("lead-1"),
                 to: vec!["local_peer".parse().expect("a session")],
                 address: "local_peer".to_owned(),
-                kind: Kind::Notice,
+                kind: Sort::Notice,
+                acts: Vec::new(),
                 no_deadline: false,
                 re: None,
                 answer: false,
@@ -1395,36 +1397,11 @@ impl Desk {
         self.sent.inbox(key)
     }
 
-    /// `key`, staffed as `local_<key>`, fired.
-    fn fire(&self, key: &str) {
-        self.case.hire(key, "developer");
-        let fired = Change::Fired {
-            at: "2026-12-17T11:00:00+00:00".parse::<At>().expect("a moment"),
-            name: key.to_owned(),
-        };
-        let line = fired.line().expect("a roster line");
-        self.case
-            .folder
-            .store()
-            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line.clone()]))
-            .expect("fired");
-    }
-
     /// PR 9's thread in the task's folder.
     fn thread(&self) -> PathBuf {
         self.case
             .path("threads")
             .join(format!("{}-9.md", REPO.replace('/', "-")))
-    }
-
-    /// The message the PR's developer gets once every seat answered the head, naming `by` as asking for changes.
-    fn fold(&self, by: &str) -> String {
-        format!(
-            "{}: {by} asked for changes on {URL} at {HEAD}; every seat has answered it, so fold them into one push.\n\
-             Findings: {}",
-            self.case.task,
-            self.thread().display()
-        )
     }
 }
 

@@ -507,7 +507,7 @@ impl Look {
             "These rows are held for nothing whose end `co` can see, so nobody hears when one may go on. Name the row, \
              request, release, run or question that each waits for, or write `open` as its state.{rows}"
         );
-        (!rows.is_empty()).then(|| Tell::ask(MANAGER, text, Wake::Now))
+        (!rows.is_empty()).then(|| Tell::act(MANAGER, text, Wake::Now))
     }
 
     /// The open tasks that have no unfinished row, so that nobody can begin work on them. Those the owner paused, and every one
@@ -552,7 +552,7 @@ impl Look {
                 one.state,
                 one.ended.join("\n")
             );
-            Some(Tell::ask(self.lead(task), text, Wake::Now))
+            Some(Tell::act(self.lead(task), text, Wake::Now))
         };
         lapsed.filter_map(ask).collect()
     }
@@ -749,7 +749,7 @@ impl Look {
                 Points::SCALE.map(|number| number.to_string()).join(", "),
                 rows.join("\n")
             );
-            tells.push(Tell::ask(lead, text, Wake::Now));
+            tells.push(Tell::act(lead, text, Wake::Now));
         }
         for (lead, rows) in stepless {
             let text = format!(
@@ -757,7 +757,7 @@ impl Look {
                  a step, the last how one sees that it works.\n{}",
                 rows.join("\n")
             );
-            tells.push(Tell::ask(lead, text, Wake::Now));
+            tells.push(Tell::act(lead, text, Wake::Now));
         }
         for (lead, rows) in featureless {
             let text = format!(
@@ -765,7 +765,7 @@ impl Look {
                  the cell `feature` with `co plan`, or `none` where the row builds nothing of the owner's.\n{}",
                 rows.join("\n")
             );
-            tells.push(Tell::ask(lead, text, Wake::Now));
+            tells.push(Tell::act(lead, text, Wake::Now));
         }
         if free.is_empty() {
             return Ok(tells);
@@ -842,7 +842,7 @@ impl Look {
                  give the row up as well.",
                 rows.join(", ")
             );
-            Some(Tell::ask(self.lead(task), text, Wake::Now))
+            Some(Tell::act(self.lead(task), text, Wake::Now))
         };
         grouped.into_iter().filter_map(ask).collect()
     }

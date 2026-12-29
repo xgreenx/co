@@ -145,7 +145,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Releases<G> {
                              row waits for good: have the repository opened to `co`, or name something else in the plan.",
                             task.id
                         );
-                        tells.push(Tell::ask(lead, text, Wake::Now));
+                        tells.push(Tell::act(lead, text, Wake::Now));
                     }
                 }
                 Err(error) => {
