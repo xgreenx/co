@@ -195,14 +195,8 @@ impl Branch {
             )]),
             ..FakeGitHub::default()
         };
-        let rows = format!(
-            "[[main]]\nrepo = {REPO:?}\nworkflows = {{ \"ci.yml\" = \"ci\" }}\nrepair = \"{repair:#}\"\n"
-        );
         let mut ground = Ground::of(&folder, github);
-        ground.mains = Live::from(WatchedRows {
-            mains: MainRow::read(&rows).expect("the row"),
-            ..WatchedRows::default()
-        });
+        ground.mains = Branch::watched(repair, "");
         let branch = Branch {
             folder,
             task,
@@ -210,6 +204,22 @@ impl Branch {
         };
         branch.list(runs);
         branch
+    }
+
+    /// The row of the branch in `runs.toml`, with the lines `more`.
+    fn watched(repair: SignedDuration, more: &str) -> Live<WatchedRows> {
+        let rows = format!(
+            "[[main]]\nrepo = {REPO:?}\nworkflows = {{ \"ci.yml\" = \"ci\" }}\nrepair = \"{repair:#}\"\n{more}"
+        );
+        Live::from(WatchedRows {
+            mains: MainRow::read(&rows).expect("the row"),
+            ..WatchedRows::default()
+        })
+    }
+
+    /// Has the row of the branch name the way `back`.
+    fn goes_back(&mut self, back: &str) {
+        self.ground.mains = Branch::watched(REPAIR, &format!("back = {back:?}\n"));
     }
 
     /// Has the branch hold `commits`, newest first, each of the pull request of its number.
@@ -306,6 +316,30 @@ impl Worker {
 fn told(members: &[&str], text: &str, wake: Wake) -> BTreeMap<String, (String, Wake)> {
     let member = |key: &&str| (format!("local_{key}"), (text.to_owned(), wake));
     members.iter().map(member).collect()
+}
+
+/// Break: leave the way back out; or tell it of a test that is likely flaky, for which nothing goes back.
+#[test]
+fn who_brought_a_failure_reads_the_way_back() {
+    const BACK: &str = "Where it serves already, revert the request that named it.";
+    let heard = |last: &'static [&'static str], told: usize| {
+        let runs = [
+            (6, Jobs::Red(&["flaky"])),
+            (8, Jobs::Passed),
+            (9, Jobs::Red(last)),
+        ];
+        let mut branch = Branch::of(&runs, REPAIR);
+        branch.goes_back(BACK);
+        branch.daemon().next_to(told)
+    };
+    let brought = heard(&["second"], 2);
+    for member in ["local_developer", "local_team-lead"] {
+        let text = &brought[member].0;
+        assert!(text.ends_with(&format!(" whose it is. {BACK}")), "{text}");
+    }
+    let flaky = heard(&["flaky"], 1);
+    let text = &flaky["local_team-lead"].0;
+    assert!(text.ends_with(" is not blamed."), "{text}");
 }
 
 /// Break: read the run's own conclusion and not its gate, and run 7 is blamed; count a cancelled run, and run 8 is;
