@@ -3423,15 +3423,12 @@ fn a_slip_in_a_switch_is_told() {
     let sample = Sample::copied();
     let build = Build::at(sample.0.path());
     let unsaid = |setting: Setting| setting.unsaid(&build).expect("the file reads");
-    let slips = [
-        (
-            Setting::Routing,
-            "asks_split = false",
-            "ask_split = true",
-            "asks_split",
-        ),
-        (Setting::Shell, "closed = false", "close = true", "closed"),
-    ];
+    let slips = [(
+        Setting::Routing,
+        "asks_split = false",
+        "ask_split = true",
+        "asks_split",
+    )];
     for (setting, line, slip, switch) in slips {
         let mut left_out = unsaid(setting);
         assert!(!left_out.iter().any(|key| key == switch), "{setting}");
@@ -3466,7 +3463,7 @@ fn a_slip_in_a_switch_is_told() {
         unsaid(Setting::Page),
         ["site.sign_in.providers", "speech", "stumbles"]
     );
-    let shell = "closed = false\nrefuse_crashed = false\n[lock]\non = false\nwho = { only = [\"one\"] }\nplaces = []\n";
+    let shell = "[lock]\non = false\nwho = { only = [\"one\"] }\nplaces = []\n";
     fs::write(sample.0.path().join(Setting::Shell.file()), shell).expect("the file");
     assert_eq!(unsaid(Setting::Shell), Vec::<String>::new());
 

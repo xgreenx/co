@@ -2,7 +2,10 @@
 //! each other, and the rows inside each.
 
 use std::{
-    collections::HashMap,
+    collections::{
+        HashMap,
+        HashSet,
+    },
     fmt,
     num::NonZeroUsize,
     sync::Arc,
@@ -15,6 +18,7 @@ use co_core::{
 };
 use co_store::{
     Label,
+    OwnerCell,
     Plan,
     Row,
     called::called,
@@ -237,6 +241,20 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             base: orders.set.base,
             lines: lines.collect(),
         })
+    }
+
+    /// The keys of the open rows whose owner cell leaves them to more than the members it names: one that is free for a
+    /// role, or that names a member who has not begun it.
+    pub fn free_keys(&self) -> Result<HashSet<String>, CompanyError> {
+        let work = Work::of(self.store.as_ref())?;
+        let keys = work.0.iter().flat_map(|(task, rows)| {
+            let open = rows.iter().filter(|row| row.open());
+            let free = open.filter(|row| {
+                matches!(row.cell(), Some(OwnerCell::Free(_) | OwnerCell::Wish(_)))
+            });
+            free.map(|row| format!("{}/{}", task.id, row.id()))
+        });
+        Ok(keys.collect())
     }
 }
 

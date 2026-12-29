@@ -43,15 +43,18 @@ use std::{
 
 use co_cli::cmd::{
     daemon::{
+        closedplaces::Walk,
         gaps::LockGaps,
         hearing::StoreHearing,
         locked::LockedSessions,
         staffed::StoreStaffed,
     },
-    hook::closed::Closed,
     msg::ANSWER,
 };
-use co_command::lock::LockFolder;
+use co_command::lock::{
+    LockFolder,
+    LockedPath,
+};
 use co_core::{
     Home,
     Joined,
@@ -846,8 +849,6 @@ fn the_look_through_the_lock_waits_for_the_walk() -> Result<(), Box<dyn Error>> 
     fs::hard_link(&secret, company.path("second"))?;
     let table = "[lock]\non = true\nwho = { only = [\"one\"] }\nplaces = [\"~/shut\", \"~/all/**/secret\"]\n";
     Company::write(&company.path("build/shell.toml"), table);
-    let rules = r#"{"permissions":{"deny":["Read(~/all/**/secret)"]}}"#;
-    Company::write(&company.path(".claude/settings.json"), rules);
     let home = company.home.path().canonicalize()?;
     let mut duty = LockGaps {
         build: company.path("build"),
@@ -862,9 +863,8 @@ fn the_look_through_the_lock_waits_for_the_walk() -> Result<(), Box<dyn Error>> 
     assert!(!tells.is_empty() && tells.iter().all(|tell| tell.text == new));
     assert_eq!(duty.next(now), Some(soon));
 
-    Closed::of(&company.path(""), &home)?
-        .places(now)?
-        .save(&state)?;
+    let places: [LockedPath; 1] = ["~/all/**/secret".parse()?];
+    Walk::of(&places, &home, &state, now)?.save(&state)?;
     let tells = duty.pass(&mut told, soon)?;
     assert!(!tells.is_empty() && tells.iter().all(|tell| tell.text == new));
     assert_eq!(told.len(), 2);

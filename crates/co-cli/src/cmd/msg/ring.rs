@@ -131,7 +131,7 @@ use serde::Deserialize;
 use crate::{
     cmd::{
         counted::Counted,
-        hook::closed::SETTINGS,
+        hook::settings::SETTINGS,
         msg::ANSWER,
         update::Job,
     },
