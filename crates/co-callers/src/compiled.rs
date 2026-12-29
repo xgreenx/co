@@ -2070,13 +2070,13 @@ impl Build<'_> {
         nightly: bool,
         runner: &dyn CommandRunner,
     ) -> Result<Workspace, CompileError> {
-        let told = Metadata::of(at, &["--no-deps"], env, runner).or_else(|refused| {
+        let told = Metadata::of(at, &["--no-deps"], env, runner).map_err(|refused| {
             let CompileError::Run(Refused {
                 error: error @ RunError::Failed { .. },
                 ..
             }) = refused
             else {
-                return Err(refused);
+                return refused;
             };
             let mut unstable = env.clone();
             unstable.0.insert(UNSTABLE.into(), "1".into());
@@ -2086,7 +2086,7 @@ impl Build<'_> {
                 true => Fault::Nightly,
                 false => Fault::Commit,
             };
-            Err(CompileError::Run(Refused::of(error, fault)))
+            CompileError::Run(Refused::of(error, fault))
         })?;
         Ok(Workspace {
             folder: told.workspace_root,
