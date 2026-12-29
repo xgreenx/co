@@ -2519,6 +2519,68 @@ fn co_playwright_queues_its_tests_and_opens_its_report_at_once() {
     );
 }
 
+/// A program that `[start]` of the settings names starts as cargo does: a light option at once, the rest through the queue
+/// with its words in their order, and what the row's own help is not, too. Without its real program a light command ends
+/// with 127, and its stand-in is not called again. Breaks: know the shipped programs alone; start `just build` at once; or
+/// leave the stand-ins on PATH.
+#[test]
+fn a_program_of_the_settings_starts_at_once_or_through_the_queue() {
+    let (company, case) = Case::scripted("");
+    let lanes = company.at("build/lanes.toml");
+    let settings = fs::read_to_string(&lanes).expect("the settings");
+    let programs = "programs = [\"cargo test\", \"cargo check\", \"cargo clippy\"]";
+    assert!(settings.contains(programs), "{settings}");
+    let row = "[start.just]\nstart = [\"just\"]\nlight = [\"--list\"]\n";
+    let settings =
+        settings.replacen(programs, "programs = [\"cargo test\", \"just\"]", 1);
+    fs::write(&lanes, format!("{settings}\n{row}")).expect("the settings");
+    let journal = case.path("journal").display().to_string();
+    for name in ["cargo", "just"] {
+        let stand_in =
+            format!("#!/bin/sh\n# co shim\necho \"stand-in $*\" >> '{journal}'\n");
+        case.path(&format!("builds/{name}"))
+            .script(&stand_in)
+            .expect("a stand-in");
+    }
+    let gone = case.stand_in("just", &["--list"]);
+    assert_eq!(gone.status.code(), Some(127));
+    assert_eq!(case.journal(), "");
+    case.path("bin/just")
+        .script(&format!("#!/bin/sh\necho \"just $*\" >> '{journal}'\n"))
+        .expect("a program");
+    let listed = case.stand_in("just", &["--list"]);
+    assert!(
+        listed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&listed.stderr)
+    );
+    assert_eq!(case.journal(), "just --list\n");
+    let queued = case.stand_in("just", &["-q", "build", "--help"]);
+    assert_eq!(queued.status.code(), Some(i32::from(QUEUED)));
+    case.ended(1);
+    assert_eq!(case.journal(), "just --list\njust -q build --help\n");
+}
+
+/// A mistyped command gets clap's hint, also where the settings don't read, which is said beside it. Breaks: answer with
+/// a list of programs, or stop at the settings.
+#[test]
+fn a_mistyped_command_gets_a_hint_whatever_the_settings_say() {
+    let (company, case) = Case::scripted("");
+    let mistyped = || {
+        let mut command = case.co(&case.path("clone"), "ada");
+        let ran = command.args(["qeue", "list"]).output().expect("co runs");
+        assert_eq!(ran.status.code(), Some(2));
+        String::from_utf8_lossy(&ran.stderr).into_owned()
+    };
+    let said = mistyped();
+    assert!(said.contains("unrecognized subcommand 'qeue'"), "{said}");
+    assert!(said.contains("'queue'"), "{said}");
+    fs::write(company.at("build/lanes.toml"), "programs = 1\n").expect("the settings");
+    let said = mistyped();
+    assert!(said.contains("unrecognized subcommand 'qeue'"), "{said}");
+    assert!(said.contains("lanes.toml"), "{said}");
+}
+
 /// `co cargo` puts what the queue starts into it, its command read behind options and by its short name, and the run
 /// finds the real cargo behind its stand-in; a light command starts at once, past the stand-in too; what acts in the
 /// owner's name, and all else, is refused. Breaks: leave the stand-ins' folder on the PATH of a run, or of what starts at
