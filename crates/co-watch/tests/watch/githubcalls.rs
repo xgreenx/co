@@ -15,6 +15,7 @@ use co_github::{
     Counts,
     Gh,
     GitHub as _,
+    Part,
 };
 use co_watch::{
     duty::{
@@ -159,6 +160,25 @@ fn the_hour_names_the_part_that_asked_most_first() {
          one\n  \
          duty calls: 2; graphql Head 2\n  duty approved: 1; graphql Head 1\n"
     );
+}
+
+/// Breaks: drop why a part asks; count a part anew for each reason; or name first the reason of fewest calls.
+#[test]
+fn the_hour_says_why_a_part_asked() {
+    let mut lab = Lab::new(&[nothing(), nothing(), nothing(), nothing(), limits(4)]);
+    for why in ["words on it", "a check", "words on it"] {
+        lab.asks("round", move |github| {
+            let pull = "https://github.com/o/r/pull/7".parse().expect("a PR link");
+            Part::here()
+                .because(why)
+                .does(|| github.heads(&[pull]).is_ok())
+        });
+    }
+    lab.heads("round");
+    assert_eq!(lab.pass(1), []);
+    let hour = lab.report(false, 2);
+    let round = "  duty round: 4; graphql Head 4\n    graphql Head: 2 for words on it, 1 for a check\n";
+    assert!(hour.ends_with(round), "{hour}");
 }
 
 /// Breaks: hear only the answers of the reader that the duty asks; or name calls as unnamed that the daemon made.

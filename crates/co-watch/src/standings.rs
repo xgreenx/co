@@ -105,8 +105,13 @@ use crate::{
 };
 
 mod listed;
+mod why;
 
 use listed::Listed;
+use why::{
+    Why,
+    Whys,
+};
 
 /// How long what GitHub told stands without an event where not each change is announced: a sample that repairs a notice it
 /// did not deliver. Where each is, [`KeptCarry::follows`] tells how long.
@@ -206,28 +211,46 @@ impl MovedRepos {
         self.spoken.insert(pr.clone());
     }
 
-    /// Whether an event may have moved the checks or head of `pr`, whose last checks are `ci`.
-    fn checks_moved(&self, pr: &PullRequestRef, ci: &Ci) -> bool {
+    /// What may have moved the checks or head of `pr`, whose last checks are `ci`; none where no event did.
+    fn checks_moved(&self, pr: &PullRequestRef, ci: &Ci) -> Option<Why> {
+        let pushed = || self.pushed.contains(&(pr.repo.clone(), ci.branch.clone()));
         self.moves(pr, Some(ci))
-            || self.pushed.contains(&(pr.repo.clone(), ci.branch.clone()))
+            .or_else(|| pushed().then_some(Why::Branch))
     }
 
-    /// Whether an event may have moved the merge state of `pr`, whose checks are `ci`.
-    fn moves(&self, pr: &PullRequestRef, ci: Option<&Ci>) -> bool {
+    /// What may have moved the merge state of `pr`, whose checks are `ci`; none where no event did.
+    fn moves(&self, pr: &PullRequestRef, ci: Option<&Ci>) -> Option<Why> {
         let at = |ci: &Ci| self.heads.contains(&(pr.repo.clone(), ci.head.clone()));
-        self.any.contains(&pr.repo)
-            || self.named.contains(pr)
-            || self.shifts(pr, ci)
-            || ci.is_some_and(at)
+        self.shifts(pr, ci).or_else(|| self.speaks(pr)).or_else(|| {
+            if self.named.contains(pr) || ci.is_some_and(at) {
+                Some(Why::Check)
+            } else {
+                self.any.contains(&pr.repo).then_some(Why::Others)
+            }
+        })
     }
 
-    /// Whether `pr`, whose checks are `ci`, or the branch it merges into moved: any of its repository while `ci` is
-    /// untold.
-    fn shifts(&self, pr: &PullRequestRef, ci: Option<&Ci>) -> bool {
+    /// What tells that `pr`, whose checks are `ci`, or the branch it merges into moved: any of its repository while `ci`
+    /// is untold.
+    fn shifts(&self, pr: &PullRequestRef, ci: Option<&Ci>) -> Option<Why> {
         let under = |(repo, branch): &(Repo, String)| {
             *repo == pr.repo && ci.is_none_or(|ci| ci.base == *branch)
         };
-        self.changed.contains(pr) || self.pushed.iter().any(under)
+        if self.changed.contains(pr) {
+            Some(Why::Own)
+        } else {
+            self.pushed.iter().any(under).then_some(Why::Base)
+        }
+    }
+
+    /// Whether somebody may have written on `pr` or pushed to it.
+    fn speaks(&self, pr: &PullRequestRef) -> Option<Why> {
+        let why = if self.changed.contains(pr) {
+            Why::Own
+        } else {
+            Why::Spoken
+        };
+        self.spoken.contains(pr).then_some(why)
     }
 
     /// What it names of the requests in `unread` and of their repositories.
@@ -304,6 +327,18 @@ struct Kept<T> {
 }
 
 impl<T> Kept<T> {
+    /// Why it is asked for once it is old, by what `heard` tells of it.
+    fn aged(&self, heard: Heard) -> Why {
+        match heard {
+            Heard::Moved(why) => why,
+            _ if self.lagging => Why::Late,
+            Heard::Nothing => Why::Untold,
+            Heard::Same => Why::Lost,
+        }
+    }
+}
+
+impl<T> Kept<T> {
     /// What GitHub `told`, asked `at` that moment.
     fn asked(told: T, at: Timestamp) -> Kept<T> {
         Kept {
@@ -323,8 +358,8 @@ impl<T> Kept<T> {
 /// What the events since the last look tell of an answer.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Heard {
-    /// One may have moved it.
-    Moved,
+    /// One may have moved it, or something else tells that it did.
+    Moved(Why),
     /// None did, and it may change without one.
     Nothing,
     /// None did, and it stands where the repository's events come here.
@@ -677,6 +712,7 @@ impl Told {
             outside,
             last,
             moved: &moved,
+            heard,
             paused: last
                 .failed
                 .is_some_and(|at| now.duration_since(at).unsigned_abs() < SOON),
@@ -739,7 +775,10 @@ impl Told {
 struct Look<'l> {
     outside: &'l Outside<'l>,
     last: &'l Told,
+    /// What the events since the last look named, and those that it owes.
     moved: &'l MovedRepos,
+    /// The events since the last look alone.
+    heard: &'l MovedRepos,
     /// Whether a read failed so lately that GitHub is asked for nothing.
     paused: bool,
     /// Whether every read so far came through.
@@ -748,7 +787,20 @@ struct Look<'l> {
     unread: Unread,
 }
 
-impl Look<'_> {
+impl<'l> Look<'l> {
+    /// What tells `why` something moved: an event since the last look, else one that it owes.
+    fn moved(
+        (heard, moved): (&MovedRepos, &MovedRepos),
+        why: impl Fn(&MovedRepos) -> Option<Why>,
+    ) -> Option<Why> {
+        why(heard).or_else(|| why(moved).map(|_| Why::Owed))
+    }
+
+    /// The events since the last look, and those with what it owes.
+    fn events(&self) -> (&'l MovedRepos, &'l MovedRepos) {
+        (self.heard, self.moved)
+    }
+
     /// What GitHub answers `read`; none where it fails, or is not asked.
     fn ask<T>(&mut self, read: impl FnOnce() -> Result<T, GitHubError>) -> Option<T> {
         if self.paused {
@@ -786,7 +838,7 @@ impl Look<'_> {
         prs: &BTreeSet<PullRequestRef>,
         listing: &Listing,
     ) -> ByPr<Kept<Ci>> {
-        let (outside, moved) = (self.outside, self.moved);
+        let (outside, events) = (self.outside, self.events());
         let known: HashSet<*const Task> =
             self.last.tasks.iter().map(Arc::as_ptr).collect();
         let mut reviewed_at: BTreeMap<&PullRequestRef, &Sha> = BTreeMap::new();
@@ -810,14 +862,16 @@ impl Look<'_> {
             prs,
             Standing::kept_ci,
             |pr, kept| {
-                let moved = kept.is_some_and(|kept| {
-                    moved.checks_moved(pr, &kept.told)
-                        || reviewed_at
-                            .get(pr)
+                let moved = kept.and_then(|kept| {
+                    let reviewed = reviewed_at.get(pr);
+                    Look::moved(events, |moved| moved.checks_moved(pr, &kept.told)).or(
+                        reviewed
                             .is_some_and(|sha| **sha != kept.told.head)
+                            .then_some(Why::Reviewed),
+                    )
                 });
                 // Whoever reads them keeps them for as long as they stand.
-                if moved { Heard::Moved } else { Heard::Nothing }
+                moved.map_or(Heard::Nothing, Heard::Moved)
             },
             |due| (outside.checks)(due),
         )
@@ -842,47 +896,63 @@ impl Look<'_> {
             written.flat_map(|task| task.linked_prs()).collect();
         stale.extend(self.last.carried.untold());
         let (mut folds, mut due) = (BTreeMap::new(), Vec::new());
+        let mut whys = Whys::default();
         for task in listing.iter().filter(|task| task.open()) {
             let fold = self.last.folds.get(&task.id);
-            match fold.filter(|fold| self.stands(task, fold, &stale, checks)) {
-                Some(fold) => {
+            let why = fold.map_or(Some(Why::Unread), |fold| {
+                self.moves(task, fold, &stale, checks)
+            });
+            match (fold, why) {
+                (Some(fold), None) => {
                     folds.insert(task.id.clone(), fold.clone());
                 }
-                None => due.push(task),
+                (_, why) => {
+                    whys.extend(why);
+                    due.push(task);
+                }
             }
         }
         let asked: BTreeSet<&PullRequestRef> =
             due.iter().flat_map(|task| task.unsettled_prs()).collect();
         let mut carried = self.last.carried.clone();
         carried.keep(|pr| refs.contains(pr) && !asked.contains(pr));
-        carry.expect(&asked.into_iter().collect::<Vec<_>>());
-        let mut recorder = Recorder { carry, carried };
-        for task in due {
-            folds.insert(
-                task.id.clone(),
-                self.fold(task, listing, checks, &mut recorder),
-            );
-        }
-        (folds, recorder.carried)
+        whys.ask(|| {
+            carry.expect(&asked.into_iter().collect::<Vec<_>>());
+            let mut recorder = Recorder { carry, carried };
+            for task in due {
+                folds.insert(
+                    task.id.clone(),
+                    self.fold(task, listing, checks, &mut recorder),
+                );
+            }
+            (folds, recorder.carried)
+        })
     }
 
-    /// Whether `fold` still tells how `task` stands: none of its requests is `stale`, moved or has another head.
-    fn stands(
+    /// Why `task` is read anew: a request of it is `stale`, moved or has another head, or `fold` is old. None where `fold`
+    /// still tells how it stands.
+    fn moves(
         &self,
         task: &Task,
         fold: &Fold,
         stale: &BTreeSet<&PullRequestRef>,
         checks: &ByPr<Ci>,
-    ) -> bool {
+    ) -> Option<Why> {
         let head = |ci: &Ci| (ci.head.clone(), ci.draft);
         let same = |pr: &PullRequestRef| {
             let last = self.last.of(pr).and_then(|standing| standing.ci.as_ref());
             last.map(head) == checks.get(pr).map(head)
         };
-        self.outside.now.duration_since(fold.read).unsigned_abs() < PERIOD
-            && task.unsettled_prs().all(|pr| {
-                !stale.contains(pr) && !self.moved.shifts(pr, checks.get(pr)) && same(pr)
-            })
+        let moved = |pr: &PullRequestRef| {
+            if stale.contains(pr) {
+                return Some(Why::Written);
+            }
+            Look::moved(self.events(), |moved| moved.shifts(pr, checks.get(pr)))
+                .or_else(|| (!same(pr)).then_some(Why::Head))
+        };
+        let age = self.outside.now.duration_since(fold.read).unsigned_abs();
+        let old = (age >= PERIOD).then_some(Why::Untold);
+        task.unsettled_prs().find_map(moved).or(old)
     }
 
     /// Asks `recorder` all that tells whose move `task` is and what its requests lack: the reviews at the head its
@@ -936,7 +1006,7 @@ impl Look<'_> {
         let held = |pr: &PullRequestRef| {
             let mut one = last(told.of(pr)?)?;
             let age = now.duration_since(one.asked).unsigned_abs();
-            let same = !one.lagging && heard(pr, Some(&one)) == Heard::Same;
+            let same = !one.lagging && matches!(heard(pr, Some(&one)), Heard::Same);
             if same && follows(&pr.repo, age) {
                 one.read = now;
             }
@@ -945,19 +1015,29 @@ impl Look<'_> {
         let mut kept: ByPr<Kept<T>> = prs.iter().filter_map(held).collect();
         let old = kept.iter().filter(|(_, one)| !one.within(PERIOD, now));
         let old: BTreeSet<&str> = old.map(|(pr, _)| pr.repo.owner()).collect();
-        let moved = |pr: &PullRequestRef| heard(pr, kept.get(pr)) == Heard::Moved;
-        let due = prs.iter().filter(|pr| {
-            let grown = |one: &Kept<T>| one.read != now && old.contains(pr.repo.owner());
-            kept.get(*pr).is_none_or(grown) || moved(pr)
-        });
-        let due: Vec<PullRequestRef> = due.cloned().collect();
+        let moved =
+            |pr: &PullRequestRef| matches!(heard(pr, kept.get(pr)), Heard::Moved(_));
+        let why = |pr: &PullRequestRef| {
+            let Some(one) = kept.get(pr) else {
+                return Some(Why::Unread);
+            };
+            let heard = heard(pr, Some(one));
+            let grown = one.read != now && old.contains(pr.repo.owner());
+            (grown || matches!(heard, Heard::Moved(_))).then(|| one.aged(heard))
+        };
+        let (due, whys): (Vec<PullRequestRef>, Vec<Why>) = prs
+            .iter()
+            .filter_map(|pr| Some((pr.clone(), why(pr)?)))
+            .unzip();
+        let whys: Whys = whys.into_iter().collect();
         // One read again with its account soon after the event may still be older than it.
         let still = |one: &Kept<T>| one.lagging && one.within(PERIOD, now);
         let lags = |pr: &&PullRequestRef| moved(pr) || kept.get(*pr).is_some_and(still);
         let lagging: BTreeSet<PullRequestRef> =
             due.iter().filter(lags).cloned().collect();
         if !due.is_empty()
-            && let Some((answer, unread)) = self.ask_many(&due, read)
+            && let Some((answer, unread)) =
+                self.ask_many(&due, |due| whys.ask(|| read(due)))
         {
             kept.retain(|pr, _| !due.contains(pr) || unread.why(pr).is_some());
             kept.extend(answer.into_iter().map(|(pr, told)| {
@@ -979,7 +1059,7 @@ impl Look<'_> {
         checks: &ByPr<Ci>,
         at_merge: impl Iterator<Item = &'m AtMerge>,
     ) -> ByPr<Kept<MergeState>> {
-        let (outside, last, moved) = (self.outside, self.last, self.moved);
+        let (outside, last, events) = (self.outside, self.last, self.events());
         let pushed = |pr: &PullRequestRef| {
             let before = last.of(pr).and_then(|standing| standing.ci.as_ref());
             before.map(|ci| &ci.head) != checks.get(pr).map(|ci| &ci.head)
@@ -997,13 +1077,19 @@ impl Look<'_> {
             |standing| standing.state.clone(),
             |pr, state| {
                 let working = state.is_some_and(Kept::working);
-                let since = state.is_some_and(|state| {
-                    working && !state.within(SOON, outside.now)
-                        || reviewed.contains(pr)
-                        || pushed(pr)
+                let since = state.and_then(|state| {
+                    if reviewed.contains(pr) {
+                        Some(Why::Reviewed)
+                    } else if pushed(pr) {
+                        Some(Why::Head)
+                    } else {
+                        (working && !state.within(SOON, outside.now))
+                            .then_some(Why::Working)
+                    }
                 });
-                if since || moved.moves(pr, checks.get(pr)) {
-                    Heard::Moved
+                let moved = Look::moved(events, |moved| moved.moves(pr, checks.get(pr)));
+                if let Some(why) = moved.or(since) {
+                    Heard::Moved(why)
                 } else if !working && checks.get(pr).is_some_and(Ci::ended) {
                     Heard::Same
                 } else {
@@ -1019,16 +1105,13 @@ impl Look<'_> {
         &mut self,
         prs: &BTreeSet<PullRequestRef>,
     ) -> ByPr<Kept<Arc<Activity>>> {
-        let (outside, spoken) = (self.outside, &self.moved.spoken);
+        let (outside, events) = (self.outside, self.events());
         self.renewed(
             prs,
             |standing| standing.activity.clone(),
             |pr, _| {
-                if spoken.contains(pr) {
-                    Heard::Moved
-                } else {
-                    Heard::Same
-                }
+                let spoken = Look::moved(events, |moved| moved.speaks(pr));
+                spoken.map_or(Heard::Same, Heard::Moved)
             },
             |due| {
                 Ok(outside

@@ -120,6 +120,7 @@ pub struct Call {
     /// The limit they took from.
     pub quota: Quota,
     /// The part.
+    #[serde(flatten)]
     pub part: Part,
     /// The route.
     pub route: Route,
@@ -450,13 +451,45 @@ impl RunsOut {
 #[derive(Clone, Debug, Default)]
 struct Sums(BTreeMap<Part, BTreeMap<Route, Times>>);
 
+/// The calls of the parts that say why they ask, by part, route and reason.
+#[derive(Default)]
+struct Reasons<'c>(BTreeMap<Part, BTreeMap<&'c Route, BTreeMap<&'c str, u64>>>);
+
+impl<'c> Reasons<'c> {
+    fn of(calls: impl IntoIterator<Item = &'c Call>) -> Reasons<'c> {
+        let mut reasons = Reasons::default();
+        for call in calls {
+            if let Some(why) = call.part.why() {
+                let routes = reasons.0.entry(call.part.whole()).or_default();
+                let whys = routes.entry(&call.route).or_default();
+                *whys.entry(why).or_default() += call.times.calls;
+            }
+        }
+        reasons
+    }
+
+    /// The lines on `part`, one for each route, with the reason of most calls first.
+    fn lines(&self, part: &Part) -> Vec<String> {
+        let routes = self.0.get(part).into_iter().flatten();
+        let lines = routes.map(|(route, whys)| {
+            let mut whys: Vec<_> = whys.iter().collect();
+            whys.sort_by_key(|(_, calls)| Reverse(**calls));
+            let whys = whys
+                .into_iter()
+                .map(|(why, calls)| format!("{calls} for {why}"));
+            format!("    {route}: {}", whys.collect::<Vec<_>>().join(", "))
+        });
+        lines.collect()
+    }
+}
+
 impl Sums {
     fn of<'c>(calls: impl IntoIterator<Item = &'c Call>) -> Sums {
         let mut sums = Sums::default();
         for call in calls {
             let times = sums
                 .0
-                .entry(call.part.clone())
+                .entry(call.part.whole())
                 .or_default()
                 .entry(call.route.clone())
                 .or_default();
@@ -612,8 +645,12 @@ impl fmt::Display for Report {
                     unnamed.join(", ")
                 )?;
             }
+            let reasons = Reasons::of(minutes.iter().flat_map(|minute| &minute.calls));
             for (part, routes) in sums.parts() {
                 writeln!(f, "  {part}: {routes}")?;
+                for line in reasons.lines(part) {
+                    writeln!(f, "{line}")?;
+                }
             }
             if self.day {
                 // The minutes stand in their order, so those of one hour stand together.
