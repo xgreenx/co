@@ -34,6 +34,7 @@ use co_reader::{
     Ask,
     AskError,
     Asking,
+    Payer,
     Replied,
     ReplyError,
     Written,
@@ -70,7 +71,7 @@ pub(crate) struct Application {
     answers: Answers,
 }
 
-/// Answers from sessions of claude that an API key pays for.
+/// Answers from sessions of claude.
 pub struct Answers {
     /// What runs claude.
     pub runner: Arc<dyn CommandRunner + Send + Sync>,
@@ -82,10 +83,10 @@ pub struct Answers {
     pub co: PathBuf,
     /// The company's settings, whose prices are read for each message: they change with the model that `slack.toml` names.
     pub build: Build,
-    /// The key that pays.
-    pub key: ApiKey,
-    /// The sessions' home, which holds no sign-in.
-    pub home: PathBuf,
+    /// Who pays.
+    pub payer: Payer,
+    /// The folder the sessions run in.
+    pub folder: PathBuf,
     /// The environment of which a session keeps its PATH and its locale.
     pub env: Env,
     /// The patterns of a credential, which no answer may hold.
@@ -99,19 +100,19 @@ impl Answers {
             runner: Arc::clone(&self.runner),
             program: self.claude.clone(),
             model: settings.answers.model.clone(),
-            key: self.key.clone(),
-            home: self.home.clone(),
+            payer: self.payer.clone(),
+            folder: self.folder.clone(),
             env: self.env.clone(),
         }
     }
 
-    /// Empties the sessions' home, where one that was cut off leaves what it was given to read.
-    pub fn clear_home(&self) -> io::Result<()> {
-        match fs::remove_dir_all(&self.home) {
+    /// Empties the sessions' folder, where one that was cut off leaves what it was given to read.
+    pub fn clear_folder(&self) -> io::Result<()> {
+        match fs::remove_dir_all(&self.folder) {
             Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
             _ => {}
         }
-        self.home.make_own()
+        self.folder.make_own()
     }
 
     /// The command line that serves the look-ups of an answer.
@@ -172,15 +173,19 @@ impl Application {
                 refused(&format_args!("{name} names no program by its whole path"))
             })
         };
+        let home = folder.join(SESSIONS);
         let answers = Answers {
             runner: Arc::new(System::default()),
             claude: program(CLAUDE)?,
             git: program(GIT)?,
             co: env::current_exe().map_err(|error| refused(&error))?,
             build: ctx.company.build().clone(),
-            key: ApiKey::read(&folder)
-                .map_err(|error| refused(&format_args!("the API key: {error}")))?,
-            home: folder.join(SESSIONS),
+            payer: Payer::Key {
+                key: ApiKey::read(&folder)
+                    .map_err(|error| refused(&format_args!("the API key: {error}")))?,
+                home: home.clone(),
+            },
+            folder: home,
             env: env.clone(),
             approvals: ctx.company.config()?.approvals.clone(),
         };
@@ -204,8 +209,8 @@ impl Application {
         let book = Book::open(&folder, At::from(Timestamp::now()))
             .map_err(|error| refused(&error))?;
         // The record is this process's alone from here, so no other application's session reads there.
-        answers.clear_home().map_err(|error| {
-            refused(&format_args!("{}: {error}", answers.home.display()))
+        answers.clear_folder().map_err(|error| {
+            refused(&format_args!("{}: {error}", answers.folder.display()))
         })?;
         let attendant = Attendant::new(slack, book, team, answers, approvals)
             .map_err(|error| refused(&error))?;

@@ -14,6 +14,7 @@ mod chat_news;
 mod chat_questions;
 mod chat_released;
 mod chat_tasks;
+mod chat_tries;
 mod checked_push;
 mod claude;
 mod cli;

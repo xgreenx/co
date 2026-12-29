@@ -30,8 +30,8 @@ use thiserror::Error;
 
 use crate::session::{
     Answered as _,
-    ApiKey,
     Bounds,
+    Payer,
     cut,
     input,
 };
@@ -114,7 +114,7 @@ pub enum AskError {
     Unanswered(Option<i32>),
 }
 
-/// Answers whoever writes to the company, each message in sessions of its own that an API key pays for.
+/// Answers whoever writes to the company, each message in sessions of its own.
 pub struct Answerer {
     /// What runs `claude`.
     pub runner: Arc<dyn CommandRunner + Send + Sync>,
@@ -122,10 +122,10 @@ pub struct Answerer {
     pub program: PathBuf,
     /// The model, by its id in a model call.
     pub model: String,
-    /// The key that pays.
-    pub key: ApiKey,
-    /// The sessions' home and working folder, which holds no sign-in.
-    pub home: PathBuf,
+    /// Who pays.
+    pub payer: Payer,
+    /// The folder the sessions run in.
+    pub folder: PathBuf,
     /// The caller's environment, of which a session keeps its PATH and its locale.
     pub env: Env,
 }
@@ -141,8 +141,8 @@ impl Answerer {
             in_task: written.in_task,
         };
         let command = Command::new(self.sorting(prices)?, DEADLINE)
-            .env(self.key.session(&self.env, &self.home))
-            .cwd(&self.home)
+            .env(self.payer.session(&self.env))
+            .cwd(&self.folder)
             .input(input(&given)?);
         let answer = self.runner.run(&command)?.answer("sort a message");
         let Sorted { kind } = answer.map_err(AskError::Unanswered)?;
@@ -161,7 +161,7 @@ impl Answerer {
         Ok(self.paid(PROMPT, &bounds))
     }
 
-    /// The command line of a session that the key pays for: with `--bare` claude takes no sign-in but the key.
+    /// The command line of a session, with the flags of its payer.
     pub(crate) fn paid(&self, prompt: &str, bounds: &Bounds<'_>) -> Vec<String> {
         let session = Headless {
             program: &self.program,
@@ -169,6 +169,6 @@ impl Answerer {
             prompt,
             tools: "",
         };
-        session.argv(&[&["--bare"], &bounds.flags()[..]].concat())
+        session.argv(&[self.payer.flags(), &bounds.flags()].concat())
     }
 }
