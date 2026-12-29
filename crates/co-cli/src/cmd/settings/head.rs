@@ -17,6 +17,7 @@ use co_core::{
     NamesChange,
     PullRequestRef,
     Refusal,
+    Repo,
     Sha,
     System,
     company::{
@@ -79,6 +80,10 @@ pub struct HeadCheck<'a> {
 }
 
 impl HeadFiles for HeadCheck<'_> {
+    fn checks(&self, repo: &Repo) -> bool {
+        repo.as_str().eq_ignore_ascii_case(self.repository)
+    }
+
     fn lets(&self, request: &MergeRequest) -> Result<Files, Refusal> {
         self.merging(&request.pr, &request.sha)
     }
@@ -92,7 +97,7 @@ impl HeadCheck<'_> {
         pr: &PullRequestRef,
         sha: &Sha,
     ) -> Result<Files, Refusal> {
-        match pr.repo.as_str().eq_ignore_ascii_case(self.repository) {
+        match self.checks(&pr.repo) {
             true => self.merging_own(pr, sha),
             false => Ok(Files::Elsewhere),
         }

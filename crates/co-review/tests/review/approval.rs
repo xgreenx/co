@@ -22,6 +22,7 @@ use co_core::{
     PrState,
     PullRequestRef,
     Refusal,
+    Repo,
     Sha,
     Verdict,
 };
@@ -339,6 +340,10 @@ impl Merges for Shop<'_> {
 }
 
 impl HeadFiles for Shop<'_> {
+    fn checks(&self, _: &Repo) -> bool {
+        true
+    }
+
     fn lets(&self, _: &MergeRequest) -> Result<Files, Refusal> {
         Ok(self
             .faulty
