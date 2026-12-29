@@ -68,7 +68,7 @@ impl<G: GitHub, R: Reviewed> OwnMerges<G, R> {
     fn told(&self, newest: &Sha, commits: &[Sha]) -> Result<Told, Refusal> {
         let landed = self
             .github
-            .merged(&self.repo, newest, None)
+            .merged(&self.repo, newest.as_str(), None)
             .map_err(Refusal::of)?;
         let of_these = landed
             .into_iter()

@@ -969,6 +969,15 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
         self.alone(|github| github.runs(repo, workflow, event, branch))
     }
 
+    fn queued_runs(
+        &self,
+        repo: &Repo,
+        workflow: &str,
+        branch: &str,
+    ) -> Result<Vec<WorkflowRun>> {
+        self.alone(|github| github.queued_runs(repo, workflow, branch))
+    }
+
     fn workflow_run(&self, run: &RunRef, workflow: &str) -> Result<WorkflowRun> {
         self.alone(|github| github.workflow_run(run, workflow))
     }
@@ -976,7 +985,7 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
     fn merged(
         &self,
         repo: &Repo,
-        head: &Sha,
+        head: &str,
         after: Option<&Sha>,
     ) -> Result<Vec<Landed>> {
         self.alone(|github| github.merged(repo, head, after))

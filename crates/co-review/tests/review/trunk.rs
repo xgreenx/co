@@ -18,6 +18,7 @@ use co_fixtures::{
 };
 use co_github::{
     Conclusion,
+    Landed,
     MainRow,
     MergeMethod,
     WorkflowRun,
@@ -76,6 +77,16 @@ impl Main {
         desk: &Desk,
         mends: Option<&str>,
     ) -> Outcome<Result<Merged, String>> {
+        self.merges_by(self.github(), desk, mends)
+    }
+
+    /// The same where `github` answers.
+    fn merges_by(
+        &self,
+        github: FakeGitHub,
+        desk: &Desk,
+        mends: Option<&str>,
+    ) -> Outcome<Result<Merged, String>> {
         let mains = MainRow::read(&format!(
             "[[main]]\nrepo = {REPO:?}\nrepair = \"30m\"\nworkflows = {{ \"ci.yml\" = \"ci\" }}\n\
              stops_merges = {}\n",
@@ -89,7 +100,6 @@ impl Main {
             decision: None,
             reverts: None,
         };
-        let github = self.github();
         let by = Merging {
             trunk: Trunk {
                 mains: &mains,
@@ -138,6 +148,45 @@ fn a_red_main_stops_the_next_merge_until_a_run_passes() -> Outcome {
     let merged =
         Main::stopping(vec![going(9)?, passed, red()?]).merges(&desk, None)??;
     assert_eq!(merged.trunk, None);
+    Ok(())
+}
+
+/// A queue's run of the newest commit passed; a nightly of the commit before it began later and failed. Breaks: read the runs
+/// by their ids, or those of pushes alone; and the branch that is mended stops the merge.
+#[test]
+fn a_nightly_of_an_older_commit_stops_no_merge() -> Outcome {
+    let desk = Desk::open()?.approved(URL)?;
+    let main = Main::stopping(Vec::new());
+    let nightly = pushed(7, "ci.yml", Conclusion::Failure)?;
+    let queued = WorkflowRun {
+        head: HEAD.parse()?,
+        ..pushed(6, "ci.yml", Conclusion::Success)?
+    };
+    let commits = [&queued, &nightly].map(|run| Landed {
+        commit: run.head.clone(),
+        tree: run.head.clone(),
+        parent: None,
+        pr: None,
+    });
+    let lists = |commits: &[Landed]| {
+        let mut github = main.github();
+        github.merged_in.insert(REPO.to_owned(), commits.to_vec());
+        github.workflow_runs = [("schedule", &nightly), ("merge_group", &queued)]
+            .into_iter()
+            .map(|(event, run)| {
+                let asked = [REPO, "ci.yml", event, TRUNK].map(str::to_owned);
+                (asked, vec![run.clone()])
+            })
+            .collect::<BTreeMap<_, _>>()
+            .into();
+        github
+    };
+    let merged = main.merges_by(lists(&commits), &desk, None)?;
+    assert_eq!(merged?.trunk, None);
+    let why = main
+        .merges_by(lists(&commits[1..]), &desk, None)?
+        .expect_err("the queue's commit never came to the branch");
+    assert!(why.contains("/actions/runs/7"), "{why}");
     Ok(())
 }
 

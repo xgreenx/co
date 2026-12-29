@@ -77,7 +77,10 @@ use crate::{
             Requests,
             Reviews,
         },
-        trunk::Trunk,
+        trunk::{
+            Trunk,
+            Watched,
+        },
     },
     mergelooks::HearsComplete,
     prs::Hears,
@@ -162,6 +165,8 @@ impl Serves for Approves {
 /// The `watch.github` route's handler: it queues each event's news for the worker and answers at once.
 pub struct Notices {
     waiting: Arc<Waiting>,
+    /// The main branches at whose pushes their checks are read.
+    watched: Watched,
     /// The checks an event moves, before its news is queued.
     checks: Arc<dyn Hears>,
 }
@@ -275,6 +280,7 @@ impl Notices {
             reads.settings.clone(),
             Arc::clone(&reads.reach),
         );
+        let watched = trunk.watched();
         let requests = unlinked.reviews.map(|reviews| {
             Requests::of(
                 reviews,
@@ -326,6 +332,7 @@ impl Notices {
             })?;
         Ok(Notices {
             waiting,
+            watched,
             checks: heard,
         })
     }
@@ -348,7 +355,13 @@ impl Notices {
         if event.going {
             return Ok(());
         }
-        if event.kind == Kind::WorkflowRun && event.number.is_none() {
+        // The run of a merge queue ends before its commit comes to the branch, and none may follow.
+        let landed = event.kind == Kind::Push
+            && event
+                .branch
+                .as_ref()
+                .is_some_and(|branch| self.watched.holds(&event.repo, branch));
+        if landed || event.kind == Kind::WorkflowRun && event.number.is_none() {
             self.queue(event, Item::Main(event.repo.clone()))?;
         }
         let repo = event.repo.clone();

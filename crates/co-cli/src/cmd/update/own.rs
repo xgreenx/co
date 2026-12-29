@@ -439,7 +439,7 @@ impl Way<'_> {
             return Ok(None);
         };
         let github = self.update.github;
-        let later = github.merged(&than.repo, &tip, Some(&than.rev));
+        let later = github.merged(&than.repo, tip.as_str(), Some(&than.rev));
         let later = later.map_err(Refusal::of)?;
         let later = later.into_iter().map(|landed| landed.commit).collect();
         let newest = self.own(&than.repo, later)?.map(|rev| Commit {

@@ -30,6 +30,7 @@ use co_github::{
     Conclusion,
     GitHubError,
     JobAttempt,
+    RunEvent,
     RunStatus,
     WorkflowRun,
 };
@@ -155,6 +156,7 @@ fn live_run(i: u64, conclusion: &str, workflow: &str) -> WorkflowRun {
         head: "a".repeat(40).parse().expect("a sha"),
         head_repo: REPO.to_owned(),
         workflow: workflow.into(),
+        event: RunEvent::Other,
         url: format!("https://github.com/{REPO}/actions/runs/{i}"),
         started: at("2026-10-31T13:58:27Z") + Duration::from_secs(i * 86_400),
         changed: at("2026-10-31T13:58:27Z") + Duration::from_secs(i * 86_400),
@@ -731,6 +733,7 @@ mod held {
             let listed = self.actions.listed.entry(workflow.clone()).or_default();
             listed.retain(|run| run.id != i);
             listed.push(WorkflowRun {
+                event: RunEvent::Other,
                 id: i,
                 head: "a".repeat(40).parse().expect("a sha"),
                 head_repo: SITE.to_owned(),
@@ -979,6 +982,7 @@ mod held {
                 head: "a".repeat(40).parse().expect("a sha"),
                 head_repo: REPO.to_owned(),
                 workflow: "uptime.yml".into(),
+                event: RunEvent::Other,
                 url: "u".into(),
                 started: at("2026-12-04T20:21:00Z"),
                 changed: at("2026-12-04T20:21:00Z"),

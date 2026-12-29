@@ -103,7 +103,7 @@ impl MainRow {
         }
         let branch = github.repo_default_branch(&self.repo)?;
         for (workflow, gate) in &self.workflows {
-            let runs = github.runs(&self.repo, workflow, "push", Some(&branch))?;
+            let runs = github.main_runs(&self.repo, workflow, &branch)?;
             let jobs = |run| github.job_attempts(&self.repo, run);
             let red = |ended: Ended| ended.red(|_| false);
             if let Some((run, Some(_))) = Gate(gate).newest(runs, jobs, red)? {

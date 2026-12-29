@@ -287,11 +287,11 @@ impl<'d> Common<'d> {
         let (indexes, indexes_heard) = IndexNews::of(Arc::clone(&room));
         let (train, train_heard) = TrainNews::of(
             PROGRAM_REPOSITORY.parse()?,
-            (Release::workflow(), Commit::CHECKS),
+            (Release::workflow(), Commit::checks()),
             REPOSITORY.parse()?,
         );
         let (proven, proven_heard) =
-            ChecksNews::of(PROGRAM_REPOSITORY.parse()?, Commit::CHECKS);
+            ChecksNews::of(PROGRAM_REPOSITORY.parse()?, Commit::checks());
         let (main, main_heard) = MainNews::of(REPOSITORY.parse()?);
         let clock = Arc::new(SystemClock);
         let hearing = StoreHearing::of(&daemon.home, Arc::clone(&staff), clock.clone())

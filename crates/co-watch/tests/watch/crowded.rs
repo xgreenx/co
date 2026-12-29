@@ -70,6 +70,7 @@ use co_github::{
     OpenPull,
     Outcome,
     RollupState,
+    RunEvent,
     WorkflowRun,
     crowd::Few,
 };
@@ -439,6 +440,7 @@ impl Crowding {
         let red = WorkflowRun {
             id: 7,
             workflow: "ci.yml".to_owned(),
+            event: RunEvent::Other,
             head: HEAD.parse().expect("a commit"),
             head_repo: REPO.to_owned(),
             url: url.to_owned(),
