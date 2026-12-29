@@ -1,6 +1,7 @@
 //! Questions that the application passes on: which are taken, what the manager reads, and what an answer may hold.
 
 use std::{
+    collections::BTreeSet,
     sync::Arc,
     time::{
         Duration,
@@ -9,6 +10,10 @@ use std::{
 };
 
 use co_cli::cmd::slack::{
+    answer::{
+        Bounds,
+        TeamAnswer,
+    },
     members::{
         ChatTaskName,
         DropRoute,
@@ -25,6 +30,8 @@ use co_cli::cmd::slack::{
     },
 };
 use co_core::{
+    Build,
+    Config,
     KeptBack,
     PullRequestRef,
     daemon::{
@@ -43,6 +50,7 @@ use co_messages::{
     answer::Answer,
     messages::mailroom::Mailroom,
 };
+use co_reader::SlackLevel;
 use co_slack::{
     AskRoute,
     Asked,
@@ -59,6 +67,7 @@ use co_slack::{
     Team,
     TeamQuestion,
 };
+use co_store::roster::Directory;
 use jiff::SignedDuration;
 use serde_json::value::{
     RawValue,
@@ -78,6 +87,7 @@ use crate::{
         message,
         words,
     },
+    shelf::LIMITS,
 };
 
 /// The question of `user` in the channel of the team, written as message `n` of its own thread.
@@ -334,6 +344,34 @@ fn an_answer_that_names_what_is_ours_stays() -> Outcome {
         desk.answers(MANAGER, "The manager chose SHA-256.", &[], None)?
             .is_ok()
     );
+    Ok(())
+}
+
+/// Break: join what one opening of a source tells with the level of another, or take a merged request for live.
+#[test]
+fn a_request_proves_an_answer_where_an_opening_of_its_level_tells_of_it() -> Outcome {
+    let allows = |at: &str, level: SlackLevel| -> Outcome<bool> {
+        let source = format!(
+            "[[source]]\nrepository = \"{REPO}\"\nat = \"{at}\"\nopen = [\n  {{ paths = [\"docs\"], level = \"company\" \
+             }},\n  {{ paths = [\"src\"], level = \"work\", requests = true }},\n]\n"
+        );
+        let bounds = Bounds {
+            level,
+            settings: &format!("{LIMITS}\n{source}").parse()?,
+            approvals: &Config::load(&Build::compiled())?.approvals,
+            directory: &Directory::default(),
+            released: &BTreeSet::new(),
+        };
+        let answer = |requests| TeamAnswer {
+            words: format!("It is in {REPO}."),
+            requests,
+        };
+        assert_eq!(bounds.allow(&answer(Vec::new())), Ok(()));
+        Ok(bounds.allow(&answer(vec![URL.parse()?])).is_ok())
+    };
+    assert!(allows("main", SlackLevel::Work)?);
+    assert!(!allows("main", SlackLevel::Company)?);
+    assert!(!allows("live", SlackLevel::Work)?);
     Ok(())
 }
 

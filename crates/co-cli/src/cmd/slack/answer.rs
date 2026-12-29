@@ -16,6 +16,8 @@ use co_core::{
 use co_reader::{
     Leaving,
     SlackLevel,
+    SlackOpen,
+    SlackRevision,
     SlackSource,
     Stays,
 };
@@ -92,10 +94,12 @@ pub struct Bounds<'b> {
 }
 
 impl Bounds<'_> {
-    /// Whether one of the sources of the place's level `holds`.
-    fn lists(&self, holds: impl Fn(&SlackSource) -> bool) -> bool {
-        let mut sources = self.settings.sources.iter();
-        sources.any(|source| source.level <= self.level && holds(source))
+    /// Whether a source `holds` in something that it opens to the place's level.
+    fn lists(&self, holds: impl Fn(&SlackSource, &SlackOpen) -> bool) -> bool {
+        self.settings.sources.iter().any(|source| {
+            let mut open = source.open.iter();
+            open.any(|open| open.level <= self.level && holds(source, open))
+        })
     }
 
     /// Refuses `answer` where something in it has to stay.
@@ -125,13 +129,16 @@ impl Bounds<'_> {
             .filter_map(|name| name.as_str().parse::<Repo>().ok())
             .filter(Repo::ours);
         if let Some(repo) =
-            ours.find(|repo| !self.lists(|source| source.repository == *repo))
+            ours.find(|repo| !self.lists(|source, _| source.repository == *repo))
         {
             return Err(AnswerStays::Repository(repo));
         }
         let told = |request: &PullRequestRef| {
-            self.lists(|source| {
-                source.requests && source.repository.as_str() == request.repo.as_str()
+            // A merged request of a source that is read as it is live may not be live.
+            self.lists(|source, open| {
+                open.requests
+                    && source.at == SlackRevision::Main
+                    && source.repository.as_str() == request.repo.as_str()
             })
         };
         match answer.requests.iter().find(|request| !told(request)) {
