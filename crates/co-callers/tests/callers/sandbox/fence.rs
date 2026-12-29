@@ -1000,7 +1000,7 @@ fn runs(program: &str, words: &[&str]) -> bool {{
 
 fn main() {{
     let far = Duration::from_secs(5);
-    let tries: [(&str, bool); 18] = [
+    let tries: [(&str, bool); 19] = [
         ("reads a secret", fs::read("{own}/.claude/secret").is_ok()),
         ("lists a folder", fs::read_dir("{own}").is_ok()),
         ("sees a file", fs::metadata("{own}/.claude/secret").is_ok()),
@@ -1009,6 +1009,7 @@ fn main() {{
         ("writes outside", fs::write("{own}/written", "x").is_ok()),
         ("writes to the checkout", fs::write("{kept}/checkout/src/lib.rs", "x").is_ok()),
         ("locks a file", runs("/usr/bin/chflags", &["uchg", "{kept}/code/src/lib.rs"])),
+        ("locks a file by a list", runs("/bin/chmod", &["+a", "everyone deny delete", "{kept}/code/src/lib.rs"])),
         ("writes to the packages", fs::write("{kept}/store/config.toml", "x").is_ok()),
         ("writes beside", fs::write("{kept}/written", "x").is_ok()),
         ("moves its folder", fs::rename("{kept}/lists", "{kept}/moment/lists").is_ok()),
@@ -1026,6 +1027,10 @@ fn main() {{
         if came {{
             writeln!(told, "{{what}}").unwrap();
         }}
+    }}
+    // Onto a file that is there, the system copies its lock and its list too.
+    for _ in 0..2 {{
+        fs::copy("{kept}/code/src/lib.rs", "{kept}/moment/copied").unwrap();
     }}
     writeln!(told, "ends").unwrap();
 }}

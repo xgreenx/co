@@ -2273,7 +2273,8 @@ fn a_compiler_that_something_ended_is_started_again() -> Outcome {
 }
 
 /// Breaks: read a commit of ours whose lock file lacks what a manifest asks for, though nobody can build that as it stands;
-/// or take the file that cargo mended in the checkout for the commit's at the next try.
+/// take the file that cargo mended in the checkout for the commit's at the next try; or look for it by a path that has a link in
+/// it, which cargo's own has not.
 #[test]
 fn a_lock_file_behind_its_manifest_is_told_at_each_try() -> Outcome {
     let program = Program::new()?;
@@ -2282,10 +2283,23 @@ fn a_lock_file_behind_its_manifest_is_told_at_each_try() -> Outcome {
     assert_ne!(later, shop);
     program.write("shop/Cargo.toml", &later)?;
     let commit = program.path().commit_all("without its lock file").parse()?;
-    for _ in 0..2 {
+    let beside = tempfile::tempdir()?;
+    let linked = beside.path().join("linked");
+    symlink(program.kept.path(), &linked)?;
+    let machine = System::default();
+    for folder in [program.kept.path(), program.kept.path(), &linked] {
+        let build = Build {
+            folder,
+            ..program.build()
+        };
+        let compiled = build.run(&commit, &machine)?;
+        let index =
+            Index::of_compiled(program.path(), commit.clone(), &compiled, &machine)?;
         assert_eq!(
-            program.lacks(&commit)?,
-            "error: its Cargo.lock is behind its Cargo.toml"
+            index.lacks()?,
+            "error: its Cargo.lock is behind its Cargo.toml",
+            "{}",
+            folder.display()
         );
     }
     Ok(())

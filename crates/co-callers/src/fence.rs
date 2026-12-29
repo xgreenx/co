@@ -339,7 +339,7 @@ impl Fence {
         // Else a link could take the place of the folder itself, and lead who reads it later elsewhere.
         rules.deny("file-write*", "literal", &writes)?;
         // Else a script could lock a file so that nobody removes it.
-        rules.push_str("(deny file-write-flags)\n");
+        rules.push_str("(deny file-write-flags file-write-acl)\n");
         if may.outside {
             rules.push_str(OUTSIDE);
         }

@@ -574,7 +574,8 @@ impl Variables {
 
 /// A path in a checkout or in what a build wrote: where others wrote it, it can lead anywhere.
 pub(crate) trait Written {
-    /// The file below `root`, a folder of ours; none where it is no plain one or where a link leads to it.
+    /// The file below `root`, a folder of ours that itself may stand behind a link; none where it is no plain one or where a
+    /// link below `root` leads to it.
     fn open_below(&self, root: &Path) -> Option<File>;
 
     /// Takes it away, whatever it is; a link goes alone.
@@ -583,10 +584,12 @@ pub(crate) trait Written {
 
 impl Written for Path {
     fn open_below(&self, root: &Path) -> Option<File> {
-        let own = root
-            .canonicalize()
-            .ok()?
-            .join(self.strip_prefix(root).ok()?);
+        let real = root.canonicalize().ok()?;
+        // Cargo names a path without the links that lead to `root`.
+        let below = self
+            .strip_prefix(root)
+            .or_else(|_| self.strip_prefix(&real));
+        let own = real.join(below.ok()?);
         let file = self.open_plain().ok()??;
         // A folder on the way may be a link as well.
         (file.real_path().ok()? == own).then_some(file)
