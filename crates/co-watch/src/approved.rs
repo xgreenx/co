@@ -429,8 +429,8 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
             yes: &*self.yes,
             config: &set.config,
         };
-        // Whether the owner or a manager merges it, whose word it lacks for that, and the decision that holds for it. Whoever opened one from outside merges it, whatever
-        // the table says of the repository.
+        // Whose merge it is, whose word it lacks for that, and the decision that holds for it. Whoever opened one from
+        // outside merges it, whatever the table says of the repository.
         let whose = |one: &Followed, head: &Head, said: &Said| {
             if head.outside() {
                 return Ok((Whose::Company, None, None));
