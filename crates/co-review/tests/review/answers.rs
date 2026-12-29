@@ -466,7 +466,7 @@ impl Case {
         findings: &[Found<'_>],
         own: &[OwnEntry<'_>],
     ) -> Outcome<String> {
-        let weighed = self.decided_weighed(key, "changes", findings, own, &[])?;
+        let weighed = self.doc_weighed(key, Doc::of("changes", findings), own, &[])?;
         if let Some(refused) = weighed.refused {
             return Err(format!("refused: {refused}").into());
         }
@@ -480,7 +480,7 @@ impl Case {
         findings: &[Found<'_>],
         own: &[OwnEntry<'_>],
     ) -> Outcome<String> {
-        let weighed = self.decided_weighed(key, "changes", findings, own, &[])?;
+        let weighed = self.doc_weighed(key, Doc::of("changes", findings), own, &[])?;
         Ok(weighed
             .refused
             .ok_or("the verdict went through")?
@@ -523,19 +523,19 @@ impl Case {
         own: &[OwnEntry<'_>],
         traces: &[TraceEntry],
     ) -> Outcome<Weighed> {
-        self.decided_weighed(key, "approve", findings, own, traces)
+        self.doc_weighed(key, Doc::of("approve", findings), own, traces)
     }
 
-    fn decided_weighed(
+    /// The review `doc` of `key` with answers of both kinds, weighed.
+    fn doc_weighed(
         &self,
         key: &str,
-        decision: &str,
-        findings: &[Found<'_>],
+        doc: Doc<'_>,
         own: &[OwnEntry<'_>],
         traces: &[TraceEntry],
     ) -> Outcome<Weighed> {
         let review = Own {
-            doc: self.after_its_own(key, Doc::of(decision, findings))?,
+            doc: self.after_its_own(key, doc)?,
             own,
             traces,
         };
