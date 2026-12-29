@@ -283,6 +283,7 @@ fn what_a_push_would_do_is_asked_without_its_push_options() -> Result<(), Box<dy
         real: &real,
         env: &env,
         checkout: folder.path(),
+        ssh: None,
     };
     for options in [
         "-o ci.skip",
