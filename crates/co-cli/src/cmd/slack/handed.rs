@@ -466,8 +466,8 @@ impl Handed {
                 .any(|opened| opened.chatted.message == given.message)
     }
 
-    /// The task `id`, which is not cancelled; refused for one that is no task, has ended or is unknown.
-    pub fn waiting(&self, id: ChatTaskId) -> Result<&Given, Refusal> {
+    /// The task `id`, over or not; refused for one that is no task or is unknown.
+    pub fn task(&self, id: ChatTaskId) -> Result<&Given, Refusal> {
         if self.asked.iter().any(|question| question.id == id) {
             return Err(Refusal::new(format!("{id} is a question, no task.")));
         }
@@ -479,6 +479,12 @@ impl Handed {
         if given.answer != Handover::Taken {
             return Err(Refusal::new(format!("{id} is no task of its own.")));
         }
+        Ok(given)
+    }
+
+    /// The task `id`, as [`Handed::task`] finds it; refused for one that is cancelled or has ended.
+    pub fn waiting(&self, id: ChatTaskId) -> Result<&Given, Refusal> {
+        let given = self.task(id)?;
         match self
             .cancelled
             .iter()

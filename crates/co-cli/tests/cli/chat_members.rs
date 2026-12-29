@@ -41,6 +41,7 @@ use co_messages::{
     },
 };
 use co_slack::{
+    Cancelled,
     Handover,
     News,
     NewsId,
@@ -59,6 +60,7 @@ use crate::chat_tasks::{
     Office,
     Outcome,
     message,
+    wish,
     words,
 };
 
@@ -324,6 +326,26 @@ fn a_task_that_the_manager_did_at_once_ends_as_done() -> Outcome {
             "S-0001 is {id}: its thread reads that it is done once that is."
         ))
     );
+    Ok(())
+}
+
+/// Break: ask for a task that is not over before words go into its thread, and the result of one that was done at once stays
+/// with the team.
+#[test]
+fn a_thread_hears_what_is_said_after_its_task_ended() -> Outcome {
+    let done = Desk::open()?;
+    assert_eq!(done.ends_as_done(MANAGER, "S-0001")?, None);
+    let dropped = Desk::open()?;
+    assert_eq!(dropped.drops(MANAGER, "S-0001")?, None);
+    let cancelled = Desk::open()?;
+    let wish = wish(ADA, 1);
+    assert_eq!(cancelled.tasks().cancel(&wish)?, Cancelled::Cancelled);
+    for desk in [done, dropped, cancelled] {
+        assert_eq!(desk.says(MANAGER, "S-0001", "It is blue now.")?, None);
+        assert_eq!(desk.said()?, ["It is blue now."]);
+        assert!(desk.says(LEAD, "S-0001", "It dries.")?.is_some());
+        assert!(desk.office.opens(&message(1)).is_err(), "it stays over");
+    }
     Ok(())
 }
 
