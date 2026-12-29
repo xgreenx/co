@@ -1,21 +1,29 @@
 //! The change of a type that serde writes and reads which a reader of older data does not survive.
 
-use super::kept::{
-    Kept,
-    Lack,
-    Proof,
-    Told,
+use super::{
+    forms::{
+        Both,
+        DEEPEST,
+        Form,
+        Laid as _,
+        NamedAs as _,
+        Now,
+    },
+    kept::{
+        Kept,
+        Lack,
+        Proof,
+        Told,
+    },
 };
 use co_facts::{
     Find,
     Stored,
+    StoredAs,
     StoredField,
     StoredName,
 };
-use std::collections::{
-    BTreeSet,
-    HashMap,
-};
+use std::collections::BTreeSet;
 
 /// The lint of a change that a reader of older data does not survive.
 pub const STORED: &str = "stored-form";
@@ -31,8 +39,12 @@ pub(crate) trait Changes: Sized {
     /// reads is passed over. What a test shows is told by itself, and what none can show is asked by [`UNPROVABLE`].
     fn changed(before: (&[Self], &Kept), after: (&[Self], &Kept)) -> Vec<Find>;
 
-    /// What it does to a reader of `stood`, the same type before.
-    fn breaks(&self, stood: &Self) -> Vec<Broken>;
+    /// What it does to a reader of `stood`, the same type before, where `both` tells the types that lie in it, as far as
+    /// `deep` within.
+    fn breaks(&self, stood: &Self, both: &Both<'_>, deep: u8) -> Vec<Broken>;
+
+    /// Whether one of its kinds, which are told apart by what they hold alone, reads `stood`, which has none.
+    fn has_a_kind_for(&self, stood: &Self, both: &Both<'_>, deep: u8) -> bool;
 
     /// The find of `lint` about each `broken` thing together, with what mends it, beside the text that would show it or why
     /// none does.
@@ -50,25 +62,46 @@ impl Changes for Stored {
         (before, kept): (&[Stored], &Kept),
         (after, keeps): (&[Stored], &Kept),
     ) -> Vec<Find> {
-        let stood: HashMap<&str, &Stored> =
-            before.iter().map(|one| (one.path.as_str(), one)).collect();
+        let both = Both::of(before, after);
         let mut finds = Vec::new();
-        for one in after {
-            let Some(stood) = stood.get(one.path.as_str()) else {
-                continue;
+        for was in before.iter().filter(|was| !was.is_half) {
+            let Form { of, stored: stood } = both.written(was);
+            let (one, breaks) = match both.now(was) {
+                Now::Gone => continue,
+                Now::OneOf(came) => {
+                    let first = came[0].clone();
+                    let breaks = came
+                        .iter()
+                        .map(|one| Broken::kind(Break::Moved, first.line, &one.path));
+                    (first.clone(), breaks.collect())
+                }
+                Now::One(now) => {
+                    let read = both.read(now);
+                    // Both are stored as one type, which is asked about by itself.
+                    if of.path == read.of.path && of.path != was.path && !of.is_half {
+                        continue;
+                    }
+                    let mut one = read.stored;
+                    let mut breaks = one.breaks(&stood, &both, DEEPEST);
+                    if read.of.path != now.path && of.path != read.of.path {
+                        // What the change names in its place may be older than the change.
+                        one.file.clone_from(&now.file);
+                        breaks.iter_mut().for_each(|broken| broken.line = now.line);
+                    }
+                    (one, breaks)
+                }
             };
-            let breaks = one.breaks(stood);
-            if breaks.is_empty() || kept.is_apart(keeps, stood) {
+            if breaks.is_empty() || kept.is_apart(keeps, was) {
                 continue;
             }
             let (mut open, mut unprovable, mut shown) =
                 (Vec::new(), Vec::new(), Vec::new());
-            let older = keeps.older(stood);
+            let older = keeps.older(&stood);
             for broken in breaks {
                 match older.shows(&broken) {
                     Proof::By(test) => shown.push((broken, test)),
                     Proof::Lacking(lack) => {
-                        let lay = one.lays(&lack);
+                        let lay = stood.lays(&lack);
                         open.push((broken, lay));
                     }
                     Proof::Beyond(why) => {
@@ -85,8 +118,16 @@ impl Changes for Stored {
         finds
     }
 
-    fn breaks(&self, stood: &Stored) -> Vec<Broken> {
+    fn breaks(&self, stood: &Stored, both: &Both<'_>, deep: u8) -> Vec<Broken> {
         let mut breaks = Vec::new();
+        if self.layout() != stood.layout() {
+            let is_empty = stood.fields.is_empty() && stood.kinds.is_empty();
+            if !is_empty && !self.has_a_kind_for(stood, both, deep) {
+                let had = stood.layout().says();
+                breaks.push(Broken::kind(Break::Form, self.line, had));
+            }
+            return breaks;
+        }
         if self.told_by != stood.told_by {
             breaks.push(Broken::kind(Break::Tag, self.line, "tag"));
         }
@@ -97,15 +138,43 @@ impl Changes for Stored {
         }
         for (kind, stood_kind) in self.pairs(stood) {
             // What stands in the place of a flat field has names of its own, which nobody sees here.
-            if self.flat_of(kind) == stood.flat_of(stood_kind) {
+            if self.has_flat_of(kind, stood, stood_kind) {
                 let own = self.of_kind(kind);
                 let had = stood.of_kind(stood_kind);
                 breaks.extend(Broken::come(&own, &had, stood_kind));
+                breaks.extend(Broken::turn(&own, &had, |now, was| {
+                    both.reads(now, was, deep)
+                }));
                 breaks.extend(Broken::go(self, &own, &had));
             }
         }
         breaks.sort();
         breaks
+    }
+
+    fn has_a_kind_for(&self, stood: &Stored, both: &Both<'_>, deep: u8) -> bool {
+        let is_told_by_name = !self.told_by.iter().any(|told| told == "untagged");
+        if is_told_by_name || !stood.kinds.is_empty() {
+            return false;
+        }
+        self.kinds.iter().any(|kind| {
+            let own = self
+                .fields
+                .iter()
+                .filter(|field| field.kind.as_deref() == Some(kind.writes.as_str()));
+            let fields = own.cloned().map(|field| StoredField {
+                kind: None,
+                ..field
+            });
+            let of_kind = Stored {
+                fields: fields.collect(),
+                kinds: Vec::new(),
+                told_by: Vec::new(),
+                ..self.clone()
+            };
+            of_kind.layout() == stood.layout()
+                && of_kind.breaks(stood, both, deep).is_empty()
+        })
     }
 
     fn asks(&self, lint: &str, broken: &[(Broken, String)]) -> Option<Find> {
@@ -142,9 +211,6 @@ impl Changes for Stored {
 
 /// A stored type in the words of a find.
 trait Words {
-    /// The last part of its path.
-    fn name(&self) -> &str;
-
     /// What `broken` does to it.
     fn told(&self, broken: &[&Broken]) -> String;
 
@@ -153,10 +219,6 @@ trait Words {
 }
 
 impl Words for Stored {
-    fn name(&self) -> &str {
-        self.path.rsplit("::").next().unwrap_or(&self.path)
-    }
-
     fn told(&self, broken: &[&Broken]) -> String {
         let says: Vec<String> = broken
             .chunk_by(|one, next| one.how == next.how)
@@ -191,6 +253,14 @@ trait Parts {
     /// The types whose fields stand in the place of a field of `kind`.
     fn flat_of(&self, kind: Option<&str>) -> BTreeSet<&str>;
 
+    /// Whether those of `kind` have the names of those that `stood` had of `stood_kind`.
+    fn has_flat_of(
+        &self,
+        kind: Option<&str>,
+        stood: &Self,
+        stood_kind: Option<&str>,
+    ) -> bool;
+
     /// The fields of `kind` that stand under a name of their own.
     fn of_kind(&self, kind: Option<&str>) -> Vec<&StoredField>;
 }
@@ -213,6 +283,17 @@ impl Parts for Stored {
             .iter()
             .filter(|field| field.kind.as_deref() == kind);
         own.filter_map(|field| field.flat.as_deref()).collect()
+    }
+
+    fn has_flat_of(
+        &self,
+        kind: Option<&str>,
+        stood: &Stored,
+        stood_kind: Option<&str>,
+    ) -> bool {
+        let (own, had) = (self.flat_of(kind), stood.flat_of(stood_kind));
+        let mut both = own.iter().zip(&had);
+        own.len() == had.len() && both.all(|(own, had)| own.is_named_as(had))
     }
 
     fn of_kind(&self, kind: Option<&str>) -> Vec<&StoredField> {
@@ -263,6 +344,12 @@ enum Break {
     LostKind,
     /// The kinds are told apart in another way.
     Tag,
+    /// It has fields in the place of kinds, or the other way round, or a value alone in the place of either.
+    Form,
+    /// A field of the same name holds another type.
+    Turned,
+    /// The type went, and several came that may stand in its place.
+    Moved,
 }
 
 impl Break {
@@ -274,6 +361,11 @@ impl Break {
             Break::Renamed => format!("reads what stood as {names} no more"),
             Break::LostKind => format!("reads the kind {names} no more"),
             Break::Tag => "tells its kinds apart in another way".to_owned(),
+            Break::Form => format!("is no longer stored {}", names.replace('`', "")),
+            Break::Turned => format!("reads {names} as another type"),
+            Break::Moved => format!(
+                "is gone, and nobody can tell which of {names} came in its place: none reads all that it wrote"
+            ),
         }
     }
 
@@ -287,6 +379,9 @@ impl Break {
             }
             Break::LostKind => format!("let it read {names} still"),
             Break::Tag => "keep the way".to_owned(),
+            Break::Form => "let it read the older form still".to_owned(),
+            Break::Turned => format!("let it read the older type of {names} still"),
+            Break::Moved => "let one of them read it whole".to_owned(),
         }
     }
 }
@@ -335,6 +430,32 @@ impl Broken {
         .collect()
     }
 
+    /// The fields of `own` that hold another type than that of the same name among `had`, by what `reads` what.
+    fn turn(
+        own: &[&StoredField],
+        had: &[&StoredField],
+        reads: impl Fn(&StoredAs, &StoredAs) -> bool,
+    ) -> Vec<Broken> {
+        let turned = own.iter().filter_map(|field| {
+            let had = had.iter().find(|had| field.name.reads(&had.name))?;
+            let was = match &had.of {
+                // None is left out, not written.
+                StoredAs::Maybe(of) if had.may_go => of,
+                of => of,
+            };
+            // One that has to be there and could be missing is told as that.
+            let is_told = field.required && !had.required;
+            (!is_told && !reads(&field.of, was)).then(|| Broken {
+                how: Break::Turned,
+                line: field.line,
+                says: field.says(),
+                kind: had.kind.clone(),
+                names: vec![had.name.writes.clone()],
+            })
+        });
+        turned.collect()
+    }
+
     /// What goes with those of `had` that none of `own`, the fields of the type `of`, reads.
     fn go(of: &Stored, own: &[&StoredField], had: &[&StoredField]) -> Vec<Broken> {
         let has_new = own
@@ -373,8 +494,8 @@ impl Broken {
         is_of_kind
             && match self.how {
                 Break::Required => !has,
-                Break::LostField | Break::Renamed => has,
-                Break::LostKind | Break::Tag => true,
+                Break::LostField | Break::Renamed | Break::Turned => has,
+                Break::LostKind | Break::Tag | Break::Form | Break::Moved => true,
             }
     }
 
@@ -382,9 +503,13 @@ impl Broken {
     pub(crate) fn wants(&self) -> String {
         match self.how {
             Break::Required => format!("without `{}`", self.says),
-            Break::LostField | Break::Renamed => format!("with `{}`", self.says),
+            Break::LostField | Break::Renamed | Break::Turned => {
+                format!("with `{}`", self.says)
+            }
             Break::LostKind => format!("of the kind `{}`", self.says),
-            Break::Tag => "in the form that it had".to_owned(),
+            Break::Tag | Break::Form | Break::Moved => {
+                "in the form that it had".to_owned()
+            }
         }
     }
 }

@@ -252,6 +252,7 @@ impl<G: GitHub> Crowd<G> {
                 )));
             }
         }
+        self.settle_pushes(&ask.repo, &open);
         // GitHub is asked for the checks only where the ask is refused: a place that is free needs none.
         let free = self.staff.read(|index, roster| {
             let look = Look::of((index, roster), &self.board, &open);
@@ -380,7 +381,8 @@ impl<G: GitHub> Crowd<G> {
                 }
                 self.line.join(change_in_line(None));
                 Some(format!(
-                    "It stays a draft until its last commit is built. {BY_ITSELF}. A push to `{}` takes it out of the line",
+                    "It stays a draft until its last commit is built. {BY_ITSELF}. A push to `{}` that does more than take the base in \
+                     takes it out of the line",
                     tip.branch
                 ))
             }

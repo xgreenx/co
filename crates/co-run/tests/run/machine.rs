@@ -13,6 +13,7 @@ use std::{
 };
 
 use co_run::{
+    Ended,
     Job,
     Machine,
     Offers,
@@ -98,6 +99,7 @@ impl Bench {
             }],
         );
         let ended = ended.and_then(|mut ends| ends.remove(0));
+        let ended = ended.map(|ended| ended.code);
         Ok((ended, String::from_utf8(log)?))
     }
 
@@ -128,8 +130,12 @@ impl Bench {
                 },
             ],
         );
+        let codes = |ends: Vec<Result<Ended, Stays>>| {
+            let codes = ends.into_iter().map(|end| end.map(|end| end.code));
+            codes.collect()
+        };
         Ok((
-            ends,
+            ends.map(codes),
             [String::from_utf8(first)?, String::from_utf8(second)?],
         ))
     }
@@ -143,6 +149,11 @@ fn marks(what: &str) -> String {
     format!("each on {COMMIT}: {what}")
 }
 
+/// The lines of a job whose cargo runs its tests itself and says `said` of them.
+fn tested(said: &str) -> String {
+    format!("report on {COMMIT}: starts cargo\\n{said}\\nreport on {COMMIT}: ended 0")
+}
+
 /// Breaks: put the lines of one command into the log of another; give one the end of another; count the tests of one for
 /// another; or leave out of a log the line by which each begins.
 #[test]
@@ -151,7 +162,7 @@ fn each_command_of_a_job_has_its_own_log_and_end() -> Outcome {
     let lines = [
         STARTED.to_owned(),
         marks("1 begins"),
-        PASSED.to_owned(),
+        tested(PASSED),
         marks("1 ended 0 72"),
         marks("2 begins"),
         "a change without a line".to_owned(),
@@ -170,7 +181,7 @@ fn each_command_of_a_job_has_its_own_log_and_end() -> Outcome {
     assert_eq!(
         second,
         format!(
-            "{begun}a change without a line\naway: ended with 3; 0 tests ran, on Linux; it took 1 s\n"
+            "{begun}a change without a line\naway: ended with 3; how many tests ran is not known, on Linux; it took 1 s\n"
         )
     );
     Ok(())
@@ -183,7 +194,7 @@ fn a_command_of_a_job_that_ran_no_test_did_not_pass() -> Outcome {
     let lines = [
         STARTED.to_owned(),
         marks("1 begins"),
-        "test result: ok. 0 passed; 0 failed; 0 ignored".to_owned(),
+        tested("test result: ok. 0 passed; 0 failed; 0 ignored"),
         marks("1 ended 0 2"),
         marks("2 begins"),
         PASSED.to_owned(),
@@ -321,8 +332,7 @@ fn the_end_is_the_last_line_with_the_word_of_the_first() -> Outcome {
         format!("away: on the other machine, commit {COMMIT}"),
         printed,
         PASSED.to_owned(),
-        "away: ended with 101; 3 tests ran, on Linux: code for macOS alone was not built"
-            .to_owned(),
+        "away: ended with 101, on Linux: code for macOS alone was not built".to_owned(),
     ];
     assert_eq!(log.lines().collect::<Vec<_>>(), lines);
     for forged in [
@@ -473,94 +483,24 @@ fn what_the_machine_cannot_answer_runs_here() -> Outcome {
     let lacks = || here("the other machine lacks a dependency of this commit");
     let none = || here("no test ran on the other machine's Linux");
     let cargo = Bench::cargo()?;
-    let empty = "test result: ok. 0 passed; 0 failed; 9 filtered out";
-    assert_eq!(cargo.says(&[STARTED, empty, &ended(0)], 0)?.0, none());
+    let empty = tested("test result: ok. 0 passed; 0 failed; 9 filtered out");
+    assert_eq!(cargo.says(&[STARTED, &empty, &ended(0)], 0)?.0, none());
+    let lacking = format!("report on {COMMIT}: lacks");
+    assert_eq!(
+        cargo.says(&[STARTED, &lacking, &ended(101)], 101)?.0,
+        lacks()
+    );
     let offline = "error: no matching package, as you are offline";
     assert_eq!(
         cargo.says(&[STARTED, offline, &ended(101)], 101)?.0,
-        lacks()
+        Ok(101)
     );
-    // A test may print the same words.
-    let red = [
-        STARTED,
-        offline,
-        "test result: FAILED. 41 passed; 1 failed",
-        &ended(101),
-    ];
+    let red = tested("test result: FAILED. 41 passed; 1 failed");
+    let red = [STARTED, &lacking, &red, &ended(101)];
     assert_eq!(cargo.says(&red, 101)?.0, Ok(101));
     let forge = Bench::running(&["env", "-C", "solidity", "forge", "test"])?;
     let missing = "Error: error sending request for url (https://a.b)";
     assert_eq!(forge.says(&[STARTED, missing, &ended(1)], 1)?.0, lacks());
-    let no_match = "No tests match the provided pattern:";
-    assert_eq!(forge.says(&[STARTED, no_match, &ended(0)], 0)?.0, none());
-    let page = Bench::running(&["npx", "playwright", "test"])?;
-    let unstarted = here("the browser tests did not start on the other machine");
-    assert_eq!(
-        page.says(&[STARTED, "Error: no such project", &ended(1)], 1)?
-            .0,
-        unstarted
-    );
-    assert_eq!(
-        page.says(&[STARTED, "  2 skipped", "  0 passed", &ended(0)], 0)?
-            .0,
-        none()
-    );
-    Ok(())
-}
-
-#[test]
-fn the_tests_of_each_runner_are_counted() -> Outcome {
-    let cases: [(&[&str], &[&str], u32); 6] = [
-        (
-            &["cargo", "test"],
-            &[PASSED, "test result: FAILED. 4 passed; 1 failed"],
-            8,
-        ),
-        (
-            &["cargo", "nextest"],
-            &["     Summary [  81.479s] 5073 tests run: 5072 passed, 1 failed"],
-            5073,
-        ),
-        (
-            &["npx", "playwright", "test"],
-            &["  1 failed", "  5 skipped", "  208 passed (6.6m)"],
-            209,
-        ),
-        (
-            &["forge", "test"],
-            &[
-                "Ran 2 test suites in 9.1ms (9ms CPU time): 6 tests passed, 1 failed, 0 skipped (7 total tests)",
-            ],
-            7,
-        ),
-        (
-            &["pnpm", "test"],
-            &["packages/popup test:       Tests  2 failed | 10 passed (12)"],
-            12,
-        ),
-        (
-            &["pnpm", "test"],
-            &["      Tests  1 failed (1)", "      Tests  4 passed (4)"],
-            5,
-        ),
-    ];
-    for (command, said, tests) in cases {
-        let bench = Bench::running(command)?;
-        let end = ended(1);
-        let lines: Vec<&str> = [STARTED]
-            .iter()
-            .chain(said)
-            .copied()
-            .chain([end.as_str()])
-            .collect();
-        let (end, log) = bench.says(&lines, 1)?;
-        assert_eq!(end, Ok(1), "{said:?}");
-        let last = log.lines().last().unwrap_or_default();
-        assert!(
-            last.starts_with(&format!("away: ended with 1; {tests} tests ran, on Linux")),
-            "{last}"
-        );
-    }
     Ok(())
 }
 

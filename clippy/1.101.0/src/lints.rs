@@ -1,7 +1,10 @@
 //! The lints that need to see one crate alone: free functions that belong on a type, and the types that serde stores.
 
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     path::PathBuf,
 };
 
@@ -11,6 +14,7 @@ use co_facts::{
     Held,
     SerdeCase,
     Stored,
+    StoredAs,
     StoredField,
     StoredName,
 };
@@ -48,6 +52,7 @@ use rustc_span::{
 
 use crate::{
     facts::Reads as _,
+    forms::Forms as _,
     written::Written,
 };
 
@@ -224,6 +229,9 @@ trait Stores {
     /// Whether the type `id` is written and read by serde's derives.
     fn is_stored(self, id: LocalDefId) -> bool;
 
+    /// Whether the type `id` derives the trait `wanted` of serde.
+    fn derives_of_serde(self, id: LocalDefId, wanted: &str) -> bool;
+
     /// The form of the type `id`.
     fn stored_form(self, id: LocalDefId) -> Stored;
 
@@ -233,21 +241,17 @@ trait Stores {
 
 impl Stores for TyCtxt<'_> {
     fn is_stored(self, id: LocalDefId) -> bool {
-        let derived = self.derived_by(id);
-        let derives = |wanted: &str| {
-            let mut of = derived
-                .iter()
-                .map(|of| (self.crate_name(of.krate), self.item_name(*of)));
-            of.any(|(from, name)| {
-                from.as_str().starts_with("serde") && name.as_str() == wanted
-            })
-        };
-        // One that is written as another type has that one's form.
+        let derives = |wanted: &str| self.derives_of_serde(id, wanted);
+        // One for a type of another crate gives that one's form.
         let words = self.serde(self.local_def_id_to_hir_id(id)).words;
-        let is_another = ["from", "into", "remote", "try_from"]
-            .iter()
-            .any(|word| words.contains(*word));
-        derives("Serialize") && derives("Deserialize") && !is_another
+        (derives("Serialize") || derives("Deserialize")) && !words.contains("remote")
+    }
+
+    fn derives_of_serde(self, id: LocalDefId, wanted: &str) -> bool {
+        self.derived_by(id).into_iter().any(|of| {
+            self.crate_name(of.krate).as_str().starts_with("serde")
+                && self.item_name(of).as_str() == wanted
+        })
     }
 
     fn stored_form(self, id: LocalDefId) -> Stored {
@@ -263,6 +267,15 @@ impl Stores for TyCtxt<'_> {
             told_by: whole.told_by(),
             fields: Vec::new(),
             kinds: Vec::new(),
+            reads_as: whole
+                .through(&["from", "try_from"])
+                .map(|named| self.read_as(id, named)),
+            writes_as: whole
+                .through(&["into"])
+                .map(|named| self.written_as(id, named)),
+            is_half: ["Serialize", "Deserialize"]
+                .iter()
+                .any(|wanted| !self.derives_of_serde(id, wanted)),
         };
         for variant in self.adt_def(id).variants() {
             let kind = is_enum.then(|| variant.name.to_string());
@@ -307,8 +320,22 @@ impl Stores for TyCtxt<'_> {
                     line: self.lines(self.type_span(own)).1,
                     required: !spared && !may_lack,
                     flat,
+                    // What a function of its own makes of it, its type does not tell.
+                    of: told
+                        .through(&["with", "deserialize_with", "serialize_with"])
+                        .map_or_else(
+                            || self.shape(of),
+                            |by| StoredAs::Other(format!("by {by}")),
+                        ),
+                    may_go: has(&["skip_serializing_if"]),
                 });
             }
+        }
+        if whole.words.contains("transparent")
+            && let [only] = form.fields.as_slice()
+        {
+            let of = Some(only.of.clone());
+            (form.reads_as, form.writes_as) = (of.clone(), of);
         }
         form
     }
@@ -346,7 +373,19 @@ struct Serde {
     case_of_fields: Sides,
     /// What tells a kind from another, by its word.
     tags: Vec<String>,
+    /// The types and functions that read or write it, each by the word that names it.
+    through: BTreeMap<String, String>,
 }
+
+/// The words that name a type or a function by which something is read or written.
+const THROUGH: [&str; 6] = [
+    "deserialize_with",
+    "from",
+    "into",
+    "serialize_with",
+    "try_from",
+    "with",
+];
 
 /// What an attribute gives for a type that is written, and for one that is read.
 #[derive(Clone, Default)]
@@ -380,33 +419,42 @@ impl Serde {
     fn take_in(&mut self, tokens: &TokenStream, of: Option<&str>) {
         let mut at: Option<String> = None;
         for token in tokens.iter() {
-            match token {
-                TokenTree::Token(token, _) => {
-                    if let Some((word, _)) = token.ident() {
-                        self.words.insert(word.to_string());
-                        at = Some(word.to_string());
-                    } else if let TokenKind::Literal(text) = token.kind {
-                        let text = text.symbol.as_str();
-                        let side = of.and(at.as_deref());
-                        match of.or(at.as_deref()) {
-                            Some("rename") => self.name.take(side, text),
-                            Some("alias") => self.aliases.push(text.to_owned()),
-                            Some("rename_all") => self.case.take(side, text),
-                            Some("rename_all_fields") => {
-                                self.case_of_fields.take(side, text)
-                            }
-                            Some(word @ ("tag" | "content")) => {
-                                self.tags.push(format!("{word} {text}"))
-                            }
-                            _ => {}
-                        }
-                    }
-                }
+            let token = match token {
+                TokenTree::Token(token, _) => token,
                 TokenTree::Delimited(_, _, _, inner) => {
-                    self.take_in(inner, at.as_deref())
+                    self.take_in(inner, at.as_deref());
+                    continue;
                 }
+            };
+            if let Some((word, _)) = token.ident() {
+                self.words.insert(word.to_string());
+                at = Some(word.to_string());
+            } else if let TokenKind::Literal(text) = token.kind {
+                let side = of.and(at.as_deref());
+                self.take_text(of.or(at.as_deref()), side, text.symbol.as_str());
             }
         }
+    }
+
+    /// Takes in the `text` that `word` is given, for one `side` alone where the attribute names one.
+    fn take_text(&mut self, word: Option<&str>, side: Option<&str>, text: &str) {
+        match word {
+            Some("rename") => self.name.take(side, text),
+            Some("alias") => self.aliases.push(text.to_owned()),
+            Some("rename_all") => self.case.take(side, text),
+            Some("rename_all_fields") => self.case_of_fields.take(side, text),
+            Some(word @ ("tag" | "content")) => self.tags.push(format!("{word} {text}")),
+            Some(word) if THROUGH.contains(&word) => {
+                self.through.insert(word.to_owned(), text.to_owned());
+            }
+            _ => {}
+        }
+    }
+
+    /// What the first of `words` that stands there names.
+    fn through(&self, words: &[&str]) -> Option<&str> {
+        let mut named = words.iter().filter_map(|word| self.through.get(*word));
+        named.next().map(String::as_str)
     }
 
     /// How what the code calls `name` is stored, where its type gives it a `case`, which `write` applies.

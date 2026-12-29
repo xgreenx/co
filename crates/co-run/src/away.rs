@@ -36,6 +36,7 @@ use crate::{
         NamedTests,
         Program,
     },
+    report::Report,
 };
 
 mod door;
@@ -64,6 +65,7 @@ pub use hosted::{
     Whole,
 };
 pub use machine::{
+    Ended,
     Joins,
     Machine,
     Parcel,
@@ -293,10 +295,13 @@ impl Job {
     /// The one that does all of `jobs`, which go together, in their order; none for no job.
     fn of_all(jobs: &[Job]) -> Option<Job> {
         let first = jobs.first()?;
-        let command = match jobs {
-            [_] => first.command.clone(),
+        let report = Report::of(&first.commit);
+        let told = jobs.iter().map(|job| report.command(job.command.clone()));
+        let mut told: Vec<Vec<String>> = told.collect();
+        let command = match told.len() {
+            1 => told.remove(0),
             _ => {
-                let commands = jobs.iter().map(|job| job.command.as_slice());
+                let commands = told.iter().map(Vec::as_slice);
                 Each::of(&first.commit).command(commands)
             }
         };

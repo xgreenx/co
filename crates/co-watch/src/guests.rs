@@ -144,7 +144,8 @@ pub(crate) trait FromOutside {
 
 impl FromOutside for Gap {
     fn cut(mut self) -> Gap {
-        let (Gap::NotYet(why) | Gap::Tool(why) | Gap::Author(why)) = &mut self;
+        let (Gap::NotYet(why) | Gap::Base(why) | Gap::Tool(why) | Gap::Author(why)) =
+            &mut self;
         why.cut_says();
         self
     }
@@ -192,7 +193,9 @@ impl FromOutside for Linted {
                 let mut file = path.clone();
                 file.cut();
                 let gap = match gap {
-                    Gap::Tool(_) if file != path => Gap::Author(ANOTHER.to_owned()),
+                    gap if file != path && gap.is_for_a_lead() => {
+                        Gap::Author(ANOTHER.to_owned())
+                    }
                     gap => gap.cut(),
                 };
                 // Two names may be one once they are cut. The gap stays that nobody lets pass.

@@ -609,7 +609,8 @@ fn gh_s_help_is_read_while_its_login_is_closed() {
     let home = desk.at("home");
     fs::create_dir(&home).expect("a home");
     let gh = home.join("gh");
-    gh.script("#!/bin/sh\necho \"help of $*\"\n").expect("a gh");
+    gh.stand_in("#!/bin/sh\necho \"help of $*\"\n")
+        .expect("a gh");
     gh.login_closes(&home).expect("it closes");
     for (name, value) in [
         ("HOME", home.display().to_string()),

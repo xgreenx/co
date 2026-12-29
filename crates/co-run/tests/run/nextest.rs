@@ -16,7 +16,7 @@ use crate::away::{
 /// By this file a project says that nextest runs its tests.
 const SETTINGS: &str = ".config/nextest.toml";
 /// What each command for nextest begins with.
-const BEGINS: &str = "cargo nextest run --no-fail-fast --no-tests=pass";
+const BEGINS: &str = "cargo nextest run --no-fail-fast --no-tests=fail";
 
 impl Bench {
     /// The words that a machine gets for a run of every test that keeps to `names`.
@@ -118,7 +118,7 @@ fn only_a_project_with_settings_for_nextest_is_tested_by_it() -> Outcome {
     Ok(())
 }
 
-/// Breaks: hide the end of either part, test the texts after a build that failed or without the words that pick tests, or
+/// Breaks: hide the end of either part, fail where nextest picks no test, test the texts after a build that failed or without the words that pick tests, or
 /// need nextest on the machine.
 #[test]
 fn the_end_is_that_of_the_tests_and_of_those_in_texts() -> Outcome {
@@ -132,6 +132,7 @@ fn the_end_is_that_of_the_tests_and_of_those_in_texts() -> Outcome {
         (true, 100, 101, "nextest texts", 100),
         (true, 0, 101, "nextest texts", 101),
         (true, 101, 0, "nextest", 101),
+        (true, 4, 0, "nextest texts", 0),
         (false, 0, 7, "own", 7),
     ] {
         let has = if has { 0 } else { 101 };
@@ -267,7 +268,7 @@ fn a_run_until_one_fails_ends_at_the_first() -> Outcome {
     for (has_nextest, starts) in [
         (
             true,
-            "cargo nextest run --fail-fast --no-tests=pass --workspace",
+            "cargo nextest run --fail-fast --no-tests=fail --workspace",
         ),
         (false, "cargo test --workspace"),
     ] {

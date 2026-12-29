@@ -21,13 +21,13 @@ use co_store::{
     NewCell,
     Plan,
     Points,
-    Row,
     order::{
         End,
         Put,
         Subtask,
     },
     roster::Roster,
+    spec::SERVES_NONE,
     steps::{
         GivenSteps,
         StepText,
@@ -140,19 +140,6 @@ impl Left<'_> {
         )
     }
 
-    /// The features of the request's rows in `plan`; `none` where they name none.
-    fn feature(&self, rows: &[&Row]) -> String {
-        let features: BTreeSet<String> = rows
-            .iter()
-            .flat_map(|row| &row.features)
-            .map(ToString::to_string)
-            .collect();
-        match features.is_empty() {
-            true => "none".to_owned(),
-            false => features.into_iter().collect::<Vec<_>>().join(", "),
-        }
-    }
-
     /// The text of `plan` with the row `id` below the request's own, or below the last one; and how large it is.
     fn over(
         &self,
@@ -168,11 +155,8 @@ impl Left<'_> {
         .map_err(Refusal::of)?;
         let own = self.task.rows_of(self.change, Of::Any);
         let rows = plan.rows();
-        let its: Vec<&Row> = rows
-            .iter()
-            .filter(|row| own.iter().any(|id| id == row.id()))
-            .collect();
-        let below = its.last().copied().or(rows.last()).ok_or_else(|| {
+        let its_last = rows.iter().rfind(|row| own.iter().any(|id| id == row.id()));
+        let below = its_last.or(rows.last()).ok_or_else(|| {
             Refusal::new(format!("the plan of {} has no table", self.task.id))
         })?;
         let line = plan.lines().find(|line| line.text().trim() == below.line);
@@ -191,7 +175,8 @@ impl Left<'_> {
             ("files it owns", self.files()),
             ("files", self.files()),
             ("points", points.to_string()),
-            ("feature", self.feature(&its)),
+            // It mends, and builds none of the features that the request's own rows name.
+            ("feature", SERVES_NONE.to_owned()),
             ("what", what.to_owned()),
             ("why", why.to_owned()),
             ("gives", "No known fault is lost.".to_owned()),
