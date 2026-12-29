@@ -7699,6 +7699,29 @@ impl Looked {
     }
 }
 
+/// What a look says where it gives each duty another turn.
+const ANOTHER_TURN: &str = "a duty fails; it has had another turn at ";
+
+/// The output of a look, in which the duty `mail` works again once the look gives it another turn.
+struct Mends<'a> {
+    looked: &'a Looked,
+    said: String,
+}
+
+impl Write for Mends<'_> {
+    fn write(&mut self, piece: &[u8]) -> io::Result<usize> {
+        self.said.push_str(&String::from_utf8_lossy(piece));
+        if self.said.contains(ANOTHER_TURN) {
+            self.looked.mail_fails(None);
+        }
+        Ok(piece.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 /// A line of `module` with the field `error`, as the daemon writes it down.
 fn words(module: &str, words: &str, cause: &str) -> Words {
     Words {
@@ -7892,18 +7915,14 @@ fn a_duty_that_works_at_its_next_turn_stops_nothing() {
     fs::remove_file(&link).expect("the link goes");
     symlink(to, &link).expect("the link");
     looked.mail_fails(Some("50ms"));
-    let ends = thread::scope(|scope| {
-        let look = scope.spawn(|| looked.again());
-        thread::sleep(Duration::from_secs(1));
-        looked.mail_fails(None);
-        look.join().expect("a look")
-    });
+    let mut out = Mends {
+        looked: &looked,
+        said: String::new(),
+    };
+    let look = looked.versions.writes("0.3.0", (None, None), &mut out);
 
-    let said = ends.expect("live");
-    assert!(
-        said.contains("a duty fails; it has had another turn at "),
-        "{said}"
-    );
+    look.expect("live");
+    assert!(out.said.contains(ANOTHER_TURN), "{}", out.said);
 }
 
 /// A line of a kind that a later version brings is passed over, and so is one that was cut. Break: fail on either.
