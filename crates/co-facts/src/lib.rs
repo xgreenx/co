@@ -364,6 +364,40 @@ pub struct Stored {
     pub fields: Vec<StoredField>,
     /// Its kinds.
     pub kinds: Vec<StoredName>,
+    /// What it is read as, where that is another type.
+    pub reads_as: Option<StoredAs>,
+    /// What it is written as, where that is another type.
+    pub writes_as: Option<StoredAs>,
+    /// Whether serde reads it alone or writes it alone.
+    pub is_half: bool,
+}
+
+/// How a value is stored, as far as its type tells.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum StoredAs {
+    /// Yes or no.
+    Truth,
+    /// A number, by the name of its type.
+    Number(String),
+    /// A text.
+    Text,
+    /// A value, or none.
+    Maybe(Box<StoredAs>),
+    /// Values of one shape.
+    List(Box<StoredAs>),
+    /// Values of a shape each.
+    Row(Vec<StoredAs>),
+    /// Values by their keys.
+    Map(Box<StoredAs>, Box<StoredAs>),
+    /// What a type of its own makes of it.
+    Own {
+        /// Its path from its crate's name on.
+        path: String,
+        /// The types that it is made with.
+        of: Vec<StoredAs>,
+    },
+    /// What else the code calls it.
+    Other(String),
 }
 
 /// How serde stores the name of a field or a kind.
@@ -388,6 +422,10 @@ pub struct StoredField {
     pub required: bool,
     /// Its type, where the fields of that stand in its place.
     pub flat: Option<String>,
+    /// How its value is stored.
+    pub of: StoredAs,
+    /// Whether it is left out by a rule of its own, such as where it holds none.
+    pub may_go: bool,
 }
 
 /// Statements, or items, that follow one another in one list.
