@@ -38,7 +38,10 @@ use co_ledger::stages::{
     Stages,
     Standing,
 };
-use co_messages::messages::left_open::LeftOpen;
+use co_messages::messages::left_open::{
+    LeftOpen,
+    Owed,
+};
 use co_review::{
     fresh::{
         Due,
@@ -884,6 +887,11 @@ fn a_review_under_way_keeps_the_memory_and_the_next_conversation_hears_what_is_o
     };
     let reading = LeftOpen {
         asks: vec!["M-200007".parse()?],
+        owed: vec![Owed {
+            id: "M-200009".parse()?,
+            from: "aide-1".to_owned(),
+            text: "Which bolts?".to_owned(),
+        }],
         holds: vec![(
             "https://github.com/acme/shop/pull/30".parse()?,
             "see M-200007".to_owned(),
@@ -906,7 +914,13 @@ fn a_review_under_way_keeps_the_memory_and_the_next_conversation_hears_what_is_o
         reviews: false,
         ..reading.clone()
     };
-    assert!(due("dev-row")?.leaving(read).is_some());
+    let bare = due("dev-row")?.leaving(read).ok_or("no review")?;
+    assert!(bare.open.is_empty(), "it has no row");
+    let begins = bare.begins();
+    assert!(
+        begins.ends_with("\nM-200009 from aide-1:\n> Which bolts?"),
+        "{begins}"
+    );
     desk.judges("dev-row", 22, "a")?;
     assert!(
         due("dev-row")?.leaving(reading).is_some(),

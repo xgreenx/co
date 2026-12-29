@@ -415,7 +415,8 @@ impl Due {
         let over = &self.over;
         if self.is_summed() {
             return format!(
-                "You {over}, and a summary of each row stands. End your turn now: `co` clears this conversation by itself."
+                "You {over}, and a summary of each row stands. End your turn now: `co` clears this conversation by \
+                 itself."
             );
         }
         let next = match over {
@@ -438,8 +439,8 @@ impl Due {
              included, knows its task, its talk and that text, nothing else:\n{}\nInto it go what is done and where, what \
              is left with the next step first, what was tried and failed, what you promised and to whom, and every limit \
              that holds for the row, by whom and until when. Everybody on the task reads it: of what was told by message \
-             alone it names the message's id, never the finding; one by which anybody takes funds stands there as `see my message to the team lead`. Then \
-             end your turn: `co` clears this conversation by itself.",
+             alone it names the message's id, never the finding; one by which anybody takes funds stands there as `see my \
+             message to the team lead`. Then end your turn: `co` clears this conversation by itself.",
             commands.join("\n")
         )
     }
@@ -468,7 +469,8 @@ impl Due {
         }
         let next = match over {
             Over::Took(took) => format!(
-                " Begin with row `{row}` of {task}: `co take {task} {row}` prints what it is, what was decided of it and its steps.",
+                " Begin with row `{row}` of {task}: `co take {task} {row}` prints what it is, what was decided of it and its \
+                 steps.",
                 row = took.row.row,
                 task = took.row.task
             ),
