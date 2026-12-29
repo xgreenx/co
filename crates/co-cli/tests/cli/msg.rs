@@ -326,6 +326,7 @@ impl Member {
                 Ok(MergeWay {
                     method: AskedMethod::Squash,
                     joint: Joint::No,
+                    above: None,
                 })
             }),
             conversation: None,
@@ -1168,11 +1169,11 @@ fn a_merge_line_says_how_the_required_checks_stand() {
 }
 
 /// A merge line says how its request merges, as the merge itself tells it of the commit that the line names. Breaks: quote the
-/// method that the merge table gives its repository; leave out that a person merges a joint request, or that those it joins stay open; or ask about a commit that
+/// method that the merge table gives its repository; leave out the request that stands on it, that a person merges a joint request, or that those it joins stay open; or ask about a commit that
 /// nobody can tell from a short name.
 #[test]
 fn a_merge_line_says_how_its_request_merges() {
-    let sent = |digits, seen: bool, joint| {
+    let sent = |digits, seen: bool, joint, above: Option<u64>| {
         let line = Merging {
             digits,
             ..Merging::of("asked-way", "Reviewed.\n")
@@ -1184,6 +1185,7 @@ fn a_merge_line_says_how_its_request_merges() {
                     Ok(MergeWay {
                         method: AskedMethod::Merge,
                         joint,
+                        above: above.map(part),
                     })
                 }),
                 ..member
@@ -1200,15 +1202,20 @@ fn a_merge_line_says_how_its_request_merges() {
     let joint = "\nmerges by merge commit, by hand: it is a joint request\n";
     let unread = "\nhow it merges is not read: it names no whole commit\n";
     let open = "\nmerges by merge commit, by hand: it is a joint request, and those it joins stay open: the repository allows no merge commit\n";
-    for (digits, seen, way, says) in [
-        (40, true, Joint::Whole, joint),
-        (12, true, Joint::Whole, joint),
-        (40, false, Joint::Whole, joint),
-        (12, false, Joint::Whole, unread),
-        (40, true, Joint::LeavesOpen, open),
-        (40, true, Joint::No, "\nmerges by merge commit\n"),
+    let below = format!(
+        "\nmerges by merge commit, since {} stands on its branch and keeps its reviews so\n",
+        part(8)
+    );
+    for (digits, seen, way, above, says) in [
+        (40, true, Joint::Whole, None, joint),
+        (12, true, Joint::Whole, None, joint),
+        (40, false, Joint::Whole, None, joint),
+        (12, false, Joint::Whole, None, unread),
+        (40, true, Joint::LeavesOpen, None, open),
+        (40, true, Joint::No, None, "\nmerges by merge commit\n"),
+        (40, true, Joint::No, Some(8), &below),
     ] {
-        let (outgoing, out) = sent(digits, seen, way);
+        let (outgoing, out) = sent(digits, seen, way, above);
         for told in [&outgoing.text, &out] {
             assert!(told.contains(says), "{digits}, {seen}: {told}");
         }
