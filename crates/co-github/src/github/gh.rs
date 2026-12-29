@@ -155,6 +155,7 @@ use crate::{
             Runs,
             Side,
             Standing,
+            Visibility,
             Written,
         },
         touched::{
@@ -425,9 +426,6 @@ impl Gh {
     }
 }
 
-/// What GitHub answers for the rulesets of a private repository whose plan has none.
-const NO_RULESETS: &str = "Upgrade to GitHub Pro or make this repository public";
-
 impl GitHub for Gh {
     fn pull_request(
         &self,
@@ -512,8 +510,8 @@ impl GitHub for Gh {
         let untold: Vec<PullRequestRef> = untold.map(|(pr, _)| pr).collect();
         unread.extend(Unread::all(&untold, GitHubError::Unasked));
         let failed: Vec<&str> = read.values().flat_map(ChecksRaw::failed_runs).collect();
-        let refused = match self.api.holder().refused_runs(&failed) {
-            Ok(refused) => refused,
+        let unstarted = match self.api.holder().unstarted(&failed) {
+            Ok(unstarted) => unstarted,
             // A read of its own, on the login `gh` holds: a request without a failed run needs none of it.
             Err(error) => {
                 let told = read.extract_if(.., |_, raw| {
@@ -530,7 +528,7 @@ impl GitHub for Gh {
         let now = SystemClock.now().into();
         Ok(Answers::new(read, unread).map(|pr, raw| {
             let settled = raw.based_on_default();
-            let ci = Ci::of(raw, &refused, now)?;
+            let ci = Ci::of(raw, &unstarted, now)?;
             Some(if settled {
                 self.as_set(&pr.repo, ci)
             } else {
@@ -784,24 +782,26 @@ impl GitHub for Gh {
     fn guarded(&self, repo: &Repo, branch: &str) -> Result<bool> {
         let api = self.api.of(repo);
         let named = UrlWord(branch);
-        // A private repository of a plan without rulesets answers 403 with GitHub's offer of a paid plan: it has none.
-        let rules = match api
-            .rest::<Vec<BranchRule>>(&format!("repos/{repo}/rules/branches/{named}"))
-        {
-            Err(error)
-                if error.refused(|status| status == 403)
-                    && error.to_string().contains(NO_RULESETS) =>
-            {
-                Vec::new()
-            }
-            rules => rules?,
+        let rules =
+            api.rest::<Vec<BranchRule>>(&format!("repos/{repo}/rules/branches/{named}"));
+        // GitHub answers 403 where the plan of a private repository has no rulesets, and to a login that may not read them.
+        let untold = match rules {
+            Ok(rules) if !rules.is_empty() => return Ok(true),
+            Ok(_) => None,
+            Err(error) if error.refused(|status| status == 403) => Some(error),
+            Err(error) => return Err(error),
         };
-        if !rules.is_empty() {
-            return Ok(true);
-        }
         match api.rest::<Branch>(&format!("repos/{repo}/branches/{named}")) {
+            // Its rulesets count here too.
             Ok(branch) => Ok(branch.protected),
-            Err(error) if error.refused(|status| status == 404) => Ok(false),
+            Err(error) if error.refused(|status| status == 404) => {
+                let Some(untold) = untold else {
+                    return Ok(false);
+                };
+                // A public repository has its rulesets on every plan, so this login may not read them.
+                let seen: Visibility = api.rest(&format!("repos/{repo}"))?;
+                if seen.private { Ok(false) } else { Err(untold) }
+            }
             Err(error) => Err(error),
         }
     }

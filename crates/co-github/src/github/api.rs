@@ -35,13 +35,13 @@ use crate::github::{
     },
     error::GitHubError,
     graphql::{
-        Annotated,
         Answer,
         Batch,
         Failure,
         Fragment,
         InRepository,
         Nodes,
+        Unstarted,
     },
     pause::{
         Pauses,
@@ -474,27 +474,22 @@ impl Calls<'_> {
         self.ask(|app| Ok(self.api.answer(query, texts, app)?.data))
     }
 
-    /// Which of `runs`, check runs by id, GitHub never started for the account's billing: `Annotated::BATCH` of them per
+    /// Which of `runs`, check runs by id, are jobs that GitHub never started: `Unstarted::BATCH` of them per
     /// query, and no query for none.
-    pub(crate) fn refused_runs(&self, runs: &[&str]) -> Result<HashSet<String>> {
-        let mut refused = HashSet::new();
-        for batch in runs.chunks(Annotated::BATCH) {
+    pub(crate) fn unstarted(&self, runs: &[&str]) -> Result<HashSet<String>> {
+        let mut unstarted = HashSet::new();
+        for batch in runs.chunks(Unstarted::BATCH) {
             let ids: Vec<String> = batch.iter().map(|id| literal(id)).collect();
-            let (text, name) = (Annotated::TEXT, Annotated::NAME);
+            let (text, name) = (Unstarted::TEXT, Unstarted::NAME);
             let query = format!(
                 "{text}query {{ nodes(ids: [{}]) {{ ...{name} }} }}",
                 ids.join(", ")
             );
-            let answer: Nodes<Option<Annotated>> = self.graphql(&query, &[])?;
-            refused.extend(
-                answer
-                    .nodes
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Annotated::refused),
-            );
+            let answer: Nodes<Option<Unstarted>> = self.graphql(&query, &[])?;
+            unstarted
+                .extend(answer.nodes.into_iter().flatten().filter_map(Unstarted::id));
         }
-        Ok(refused)
+        Ok(unstarted)
     }
 }
 

@@ -1,5 +1,8 @@
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     env,
     sync::{
         Arc,
@@ -11,6 +14,7 @@ use co_callers::Bounds;
 use co_core::{
     Env,
     Refusal,
+    SystemClock,
 };
 use co_watch::{
     callersindex::{
@@ -76,7 +80,8 @@ impl Starting<'_> {
             fetched: BTreeMap::new(),
             looked: BTreeMap::new(),
             waits: BTreeMap::new(),
-            stranger_waits: None,
+            clock: Arc::new(SystemClock),
+            aside: BTreeSet::new(),
             building: None,
             last_stranger: None,
         })
