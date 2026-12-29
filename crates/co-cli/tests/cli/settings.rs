@@ -2370,8 +2370,8 @@ const STALE: (&str, &str) = (
 
 /// A merge into the company's repository checks the tree it makes with a freshly fetched main: a head from before a
 /// mend of main merges, one that conflicts with main does not, and one into another repository is not checked; each pass
-/// says so. Breaks: let `HeadCheck::lets` pass every request; check the head's own tree in place of the merge's; or tell
-/// nothing of a pass.
+/// says so. Breaks: let `HeadCheck::lets` pass every request; check the head's own tree in place of the merge's; tell
+/// nothing of a pass; or fail on a conflict, which `co self-merge try` then keeps no word of.
 #[test]
 fn a_merge_into_the_company_checks_what_it_makes() -> Outcome {
     let origin = Origin::open()?;
@@ -2404,12 +2404,10 @@ fn a_merge_into_the_company_checks_what_it_makes() -> Outcome {
     let theirs = origin.commit("main", "docs/org.md", "Main's line.\n")?;
     let ours =
         origin.commit(&format!("{theirs}~1"), "docs/org.md", "The head's line.\n")?;
-    let refused = origin
-        .lets(COMPANY, &ours)?
-        .expect_err("a conflict stops the merge");
+    let told = origin.lets(COMPANY, &ours)?;
     assert!(
-        refused.contains("conflicts with main") && refused.contains("docs/org.md"),
-        "{refused}"
+        matches!(&told, Ok(Files::Conflicts(why)) if why.contains("conflicts with main") && why.contains("docs/org.md")),
+        "{told:?}"
     );
     Ok(())
 }

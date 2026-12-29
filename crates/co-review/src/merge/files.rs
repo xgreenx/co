@@ -26,6 +26,8 @@ pub enum Files {
     Elsewhere,
     /// Faults that stop it but for the owner's yes, in words.
     Faulty(String),
+    /// There is no such merge: the head conflicts with main, in words that name both commits. A move of either alone ends it.
+    Conflicts(String),
 }
 
 /// `pr.settings`: what the check finds at the merge of an open request with main, in words; none for a request that

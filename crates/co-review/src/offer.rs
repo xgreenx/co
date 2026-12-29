@@ -214,6 +214,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             Ok(Files::Elsewhere) if only_settings => Err(Whose::NotYet),
             Ok(Files::Elsewhere) => Ok(None),
             Ok(Files::Faulty(why)) => Err(Whose::Faulty(why)),
+            Ok(Files::Conflicts(_)) => Err(Whose::Untold),
             Err(error) => {
                 tracing::warn!(%error, pr = %request.pr, "co_review::offer: the files of its merge are not checked");
                 Err(Whose::Untold)

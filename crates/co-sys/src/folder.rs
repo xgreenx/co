@@ -147,8 +147,10 @@ impl PlainFolder {
     pub fn written(&self, name: &OsStr) -> io::Result<Option<SystemTime>> {
         let found = statat(&self.0, name, AtFlags::SYMLINK_NOFOLLOW)?;
         // A time before 1970 counts as the start of it.
-        let since =
-            Duration::from_secs(u64::try_from(found.st_mtime).unwrap_or_default());
+        let since = Duration::new(
+            u64::try_from(found.st_mtime).unwrap_or_default(),
+            u32::try_from(found.st_mtime_nsec).unwrap_or_default(),
+        );
         Ok(
             (FileType::from_raw_mode(found.st_mode) != FileType::Directory)
                 .then_some(SystemTime::UNIX_EPOCH + since),

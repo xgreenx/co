@@ -12,6 +12,7 @@ layer = 2
 
 [lib]
 test = false
+bench = false
 
 # It records on Linux alone.
 [target.'cfg(target_os = "linux")'.dependencies]

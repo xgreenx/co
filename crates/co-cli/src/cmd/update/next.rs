@@ -49,7 +49,6 @@ use serde::{
 
 use super::{
     fetch::Version,
-    own::Wanted,
     proofs::Proofs,
     version::{
         At as _,
@@ -326,7 +325,6 @@ impl Way<'_> {
             by_itself: args.by_itself,
             builds: false,
             fence_tests: false,
-            whole_suite: false,
         };
         self.on(stands, &args, out)
     }
@@ -512,7 +510,6 @@ impl Way<'_> {
             by_itself: true,
             builds: false,
             fence_tests: false,
-            whole_suite: false,
         };
         let end = match self.begun(&stands).at(Stage::Checks)? {
             // Nothing newer comes beside a way back.
@@ -638,17 +635,6 @@ impl Way<'_> {
     /// The newest commit on the main of the repository of `of`; none where it has no main.
     pub(crate) fn tip(&self, of: &Commit) -> Result<Option<Sha>, Refusal> {
         self.main().tip(&of.url(), "main")
-    }
-
-    /// The newest numbered version of the repository of `of`, whose checks have to have passed; none where no version has a
-    /// number.
-    pub(crate) fn numbered(&self, of: &Commit) -> Result<Option<Wanted>, Refusal> {
-        let tags = self.main().git(&["ls-remote", "--tags", &of.url()])?;
-        let newest = Tags::of(&tags).numbered().map(|rev| Commit {
-            repo: of.repo.clone(),
-            rev,
-        });
-        newest.map(|commit| self.wanted(commit)).transpose()
     }
 
     /// The newest version after `named` that is out or that this machine built, else what it builds itself; nothing where a
@@ -920,14 +906,5 @@ impl Tags {
     /// The version of `commit`, by its number where it has one: a number sorts before the name of a state of main.
     fn version(&self, commit: &Sha) -> Option<Version> {
         self.0.get(commit)?.first().cloned()
-    }
-
-    /// The commit of the highest number; none where no version has one.
-    fn numbered(self) -> Option<Sha> {
-        let numbers = self.0.into_iter().filter_map(|(commit, versions)| {
-            let number = versions.iter().filter_map(Version::number).max()?;
-            Some((number, commit))
-        });
-        numbers.max().map(|(_, commit)| commit)
     }
 }

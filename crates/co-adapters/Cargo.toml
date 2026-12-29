@@ -12,6 +12,7 @@ layer = 1
 
 [lib]
 test = false
+bench = false
 
 [dependencies]
 co-core.workspace = true
@@ -41,12 +42,14 @@ test-helpers = []
 name = "fake-codex"
 path = "tests/codex/fake.rs"
 test = false
+bench = false
 required-features = ["test-helpers"]
 
 [[bin]]
 name = "fake-kimi-web"
 path = "tests/kimi/fake_web.rs"
 test = false
+bench = false
 required-features = ["test-helpers"]
 
 [dev-dependencies]

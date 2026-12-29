@@ -349,7 +349,10 @@ pub use row_id::{
     RowIdError,
     WordId,
 };
-pub use sandbox_tests::SANDBOX_TESTS;
+pub use sandbox_tests::{
+    MAC_TESTS,
+    SANDBOX_TESTS,
+};
 pub use scope::{
     InScope,
     ScopeName,
