@@ -188,6 +188,11 @@ fn files_are_looked_at_only_in_folders_that_changed_in_the_last_day() {
     }
     let tells = work.pass(&mut DiskSpaceTold::default(), 53 * GB);
     assert_eq!(named(&tells), ["dev-2/deep"]);
+    let empty = Work::new().pass(&mut DiskSpaceTold::default(), 53 * GB);
+    let says = "one written further in an unchanged folder is not counted";
+    for tell in tells.iter().chain(&empty) {
+        assert!(tell.text.contains(says), "{}", tell.text);
+    }
 }
 
 /// Break: count each name of a file, and `dev-1/links` comes first.
