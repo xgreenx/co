@@ -187,7 +187,7 @@ fn an_owner_asks_about_a_shape_and_says_what_becomes_of_the_answer() {
 fn code_is_asked_about_only_from_a_folder_at_its_head() {
     let desk = Desk::with_oven("Another main object: none").with_card();
     let gh = GH.replace("$URL", NEW).replace("$HEAD", &"a".repeat(40));
-    desk.bin().join("gh").script(&gh).expect("gh");
+    desk.bin().join("gh").stand_in(&gh).expect("gh");
     let ask = ["shape", "ask", desk.task(), "Oven", "--code", NEW];
     let refused = desk.shaped(&desk.bin(), &ask);
     let refused = refused.expect_err("another commit").to_string();

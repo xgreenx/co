@@ -4,4 +4,5 @@ mod git;
 mod github;
 mod logs;
 mod prepared;
+mod program;
 mod suite;

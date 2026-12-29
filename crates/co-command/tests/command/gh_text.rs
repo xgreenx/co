@@ -85,7 +85,7 @@ esac
     fn new() -> Folder {
         let dir = tempfile::tempdir().expect("a folder");
         let gh = dir.path().join("gh");
-        gh.script(Folder::GH).expect("the fake gh");
+        gh.stand_in(Folder::GH).expect("the fake gh");
         Folder { dir }
     }
 

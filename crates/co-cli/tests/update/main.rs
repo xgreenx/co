@@ -2657,7 +2657,7 @@ fn a_version_no_pin_names_is_fetched_with_its_record_and_its_lines() {
     let fetch = |proven: bool| {
         let gh = checkout.root.with_file_name("tools").join("gh");
         let ends = if proven { 0 } else { 1 };
-        gh.script(&format!("#!/bin/sh\nexit {ends}\n"))
+        gh.stand_in(&format!("#!/bin/sh\nexit {ends}\n"))
             .expect("the tool");
         let server = Releases::open(vec![Releases::holds(RELEASED)]);
         let mut env = checkout.env.clone();

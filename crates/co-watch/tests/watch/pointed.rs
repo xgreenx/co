@@ -37,6 +37,7 @@ use co_core::{
 use co_fixtures::github::FakeGitHub;
 use co_watch::{
     callersindex::{
+        IndexNews,
         KeepsNothing,
         Left,
         Pace,
@@ -46,6 +47,7 @@ use co_watch::{
     duty::Duty as _,
     event::GitHubEvent,
     pointed::{
+        Before,
         PointAsk,
         PointServed,
         Pointed,
@@ -60,6 +62,19 @@ use crate::callersindex::{
     Desk,
     Open,
 };
+
+/// How a change stands, for a command that does not wait.
+trait Stands {
+    fn stands(&self, pointed: &Pointed) -> Pointing;
+}
+
+impl Stands for PointServed {
+    fn stands(&self, pointed: &Pointed) -> Pointing {
+        let pointed = pointed.clone();
+        let waits = false;
+        self.serve(PointAsk { pointed, waits }).expect("an answer")
+    }
+}
 
 /// A clone of a repository that nobody named, with a change in it that was pushed nowhere.
 struct Clone {
@@ -106,9 +121,26 @@ impl Clone {
         fs::remove_dir_all(pointed).expect("it is there");
     }
 
+    /// How many copies the daemon holds of what somebody pointed at.
+    fn copies(&self) -> usize {
+        let copies = fs::read_dir(self.desk.state.path().join("pointed"));
+        copies.expect("a folder").count()
+    }
+
     fn passes(&self) -> bool {
         let mut duty = self.desk.duty(FakeGitHub::new(), &[]);
         duty.pass(&mut KeepsNothing, Desk::at(0)).is_ok()
+    }
+
+    /// Answers a command that asks how a change stands, while `news` tells the duty.
+    fn served(&self, news: &Arc<IndexNews>) -> PointServed {
+        PointServed {
+            state: self.desk.state.path().to_owned(),
+            waiting: AtomicUsize::new(0),
+            members: self.members(),
+            reviewed: Arc::new(Open(Vec::new())),
+            news: Arc::clone(news),
+        }
     }
 
     /// The indexes of what somebody pointed at, and those of the repository itself.
@@ -143,7 +175,7 @@ fn a_change_of_a_clone_that_nobody_named_is_built_as_other_people_s() {
         assert_eq!(clone.holds(commit), [true, false], "{commit}");
     }
     assert!(!clone.pack(&clone.pointed).exists());
-    assert!(!clone.desk.state.path().join("pointed/copy.git").exists());
+    assert_eq!(clone.copies(), 0);
 
     // Another change from the same commit.
     let next = Pointed {
@@ -172,6 +204,38 @@ fn a_change_of_a_clone_that_nobody_named_is_built_as_other_people_s() {
             None,
             "each base has its own answer"
         );
+    }
+}
+
+/// A build goes on where its daemon ends, and starts git in its copy until its end. Breaks: make the copy of a change where a
+/// daemon before made its own; take away one that such a build may read; or leave it once that build ended.
+#[test]
+fn a_copy_of_a_daemon_before_stays_until_its_build_ended() {
+    let clone = Clone::new();
+    let state = clone.desk.state.path();
+    let left = [
+        "pointed/copy.git",
+        "pointed/1-a.git",
+        "pushed/1-b.git",
+        "texts/1-c.git",
+    ]
+    .map(|copy| state.join(copy).join("objects"));
+    for objects in &left {
+        fs::create_dir_all(objects).expect("a folder");
+    }
+    clone.desk.compiler.builds_for_one_before(true);
+    clone.hands_over(&clone.pointed);
+    assert!(clone.passes());
+    assert_eq!(clone.desk.compiler.asked().len(), 2, "a new one is built");
+    for objects in &left {
+        assert!(objects.exists(), "{}", objects.display());
+    }
+    assert_eq!(clone.copies(), 2, "its own went");
+    clone.desk.compiler.builds_for_one_before(false);
+    assert!(clone.passes());
+    for objects in &left {
+        let copy = objects.parent().expect("a copy");
+        assert!(!copy.exists(), "{}", copy.display());
     }
 }
 
@@ -388,6 +452,49 @@ fn a_request_that_comes_during_a_build_goes_before_the_next_change_of_a_clone() 
     assert_eq!(commits, made.map(Sha::as_str));
 }
 
+/// Break: leave the change marked as the one that is built once its build made way.
+#[test]
+fn a_change_whose_build_was_stopped_is_told_to_wait_while_a_head_of_ours_is_built() {
+    let clone = Clone::new();
+    let compiler = &clone.desk.compiler;
+    clone.hands_over(&clone.pointed);
+    let (origin, _) = clone.desk.main_of("p/q");
+    let comes = UnderReview {
+        name: "https://github.com/p/q/pull/7".parse().expect("a request"),
+        ..clone.desk.request(&Desk::head(&origin, 2))
+    };
+    let theirs = UnderReview {
+        ours: false,
+        draft: true,
+        ..comes.clone()
+    };
+    let (news, heard) = clone.desk.hears();
+    let served = clone.served(&Arc::new(news));
+    let mut duty = clone.desk.duty(FakeGitHub::new(), &[]);
+    duty.heard = heard;
+    compiler.stops_pointed();
+    compiler.halts(Some(&comes.head));
+    duty.reviewed = Arc::new(Comes {
+        open: Open(vec![theirs, comes]),
+        compiler: compiler.clone(),
+    });
+    let told = thread::scope(|scope| {
+        let pass = scope.spawn(|| duty.pass(&mut KeepsNothing, Desk::at(0)));
+        compiler.begun(|places| {
+            places
+                .iter()
+                .any(|place| matches!(place, Place::Request(_)))
+        });
+        let told = served.stands(&clone.pointed);
+        compiler.halts(None);
+        pass.join().expect("no panic").expect("a pass");
+        told
+    });
+    let (own, others) = (true, 0);
+    assert_eq!(told, Pointing::Behind(Before { own, others }));
+    assert_eq!(served.stands(&clone.pointed), Pointing::Rests);
+}
+
 /// Breaks: let go what was handed over, or its folder, as its build is stopped; leave it to a later pass; build it from
 /// nothing; or go on there with another change.
 #[test]
@@ -493,7 +600,8 @@ fn a_push_to_an_open_request_stops_the_build_that_a_command_asked_for() {
     }
 }
 
-/// Breaks: go on with what a command asked for before GitHub tells the head that it made way for, or before that is built;
+/// Breaks: go on with what a command asked for before GitHub tells the head that it made way for, or before that is built; say
+/// that it is built meanwhile;
 /// let its folder go meanwhile; or wait for good where none is told.
 #[test]
 fn what_made_way_for_a_pushed_head_goes_on_behind_it() {
@@ -508,6 +616,7 @@ fn what_made_way_for_a_pushed_head_goes_on_behind_it() {
             ..clone.desk.request(head)
         };
         let (news, heard) = clone.desk.hears();
+        let news = Arc::new(news);
         let mut duty = clone.desk.duty(FakeGitHub::new(), &[]);
         duty.heard = heard;
         duty.reviewed = Arc::new(Open(vec![ours(&first)]));
@@ -526,6 +635,9 @@ fn what_made_way_for_a_pushed_head_goes_on_behind_it() {
             });
             pass.join().expect("no panic").expect("a pass");
         });
+        let (own, others) = (true, 0);
+        let told = clone.served(&news).stands(&clone.pointed);
+        assert_eq!(told, Pointing::Behind(Before { own, others }));
         let stopped = compiler.asked().len();
         duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
         assert_eq!(compiler.asked().len(), stopped, "the head is to come");
@@ -633,11 +745,15 @@ fn whoever_points_at_a_change_hears_of_the_end_of_its_build() {
     let stands = |waits| served.serve(ask(waits)).expect("an answer");
     assert_eq!(stands(true), Pointing::Rests);
     clone.hands_over(&clone.pointed);
-    assert_eq!(stands(false), Pointing::UnderWay);
+    let own = Before {
+        own: true,
+        others: 0,
+    };
+    assert_eq!(stands(false), Pointing::Behind(own));
     let began = Instant::now();
     let at_once = crowded.serve(ask(true)).expect("an answer");
     assert!(began.elapsed() < Duration::from_secs(50), "it waited");
-    assert_eq!(at_once, Pointing::UnderWay, "one more than wait at once");
+    assert_eq!(at_once, Pointing::Behind(own), "one more than wait at once");
 
     let mut duty = clone
         .desk
@@ -650,6 +766,89 @@ fn whoever_points_at_a_change_hears_of_the_end_of_its_build() {
     };
     duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
     assert_eq!(waits.join().expect("it ends"), Pointing::Rests);
+}
+
+/// Breaks: say of a change that waits that it is built now; count one that was handed over later among those before it, or leave
+/// out the one that is built.
+#[test]
+fn a_change_that_waits_is_told_how_many_builds_go_before_it() {
+    let clone = Clone::new();
+    let (news, heard) = clone.desk.hears();
+    let served = clone.served(&Arc::new(news));
+    let stands = |pointed: &Pointed| served.stands(pointed);
+    let mut changes: Vec<_> = (2..6)
+        .map(|n| Pointed {
+            head: Desk::head(&clone.path, n),
+            ..clone.pointed.clone()
+        })
+        .collect();
+    changes.sort_by(|one, other| one.head.as_str().cmp(other.head.as_str()));
+    // By its name it would go first.
+    let [late, line @ ..] = &changes[..] else {
+        panic!("no change");
+    };
+    line.iter().for_each(|one| clone.hands_over(one));
+
+    let compiler = &clone.desk.compiler;
+    compiler.halts(Some(&line[0].head));
+    let mut duty = clone.desk.duty(FakeGitHub::new(), &[]);
+    duty.reviewed = Arc::new(Open(Vec::new()));
+    duty.heard = heard;
+    let behind = |others| Pointing::Behind(Before { own: false, others });
+    thread::scope(|scope| {
+        let pass = scope.spawn(|| duty.pass(&mut KeepsNothing, Desk::at(0)).is_ok());
+        compiler.begun(|places| places.len() == 2);
+        clone.hands_over(late);
+        let told: Vec<_> = line.iter().chain([late]).map(stands).collect();
+        compiler.halts(None);
+        let expected = [Pointing::UnderWay, behind(1), behind(2), behind(3)];
+        assert_eq!(told, expected);
+        assert!(pass.join().expect("it ends"));
+    });
+    assert_eq!(stands(&line[2]), Pointing::Rests);
+}
+
+/// Break: count a change that was passed, since a push of its repository is built, as one that goes before what is built now.
+#[test]
+fn a_change_that_was_passed_stands_behind_the_one_that_is_built() {
+    let clone = Clone::new();
+    let (news, heard) = clone.desk.hears();
+    let news = Arc::new(news);
+    let served = clone.served(&news);
+    // By its name it goes first.
+    let passed = Pointed {
+        repo: "far/ahead".parse().expect("a repository"),
+        ..clone.pointed.clone()
+    };
+    for one in [&passed, &clone.pointed] {
+        clone.hands_over(one);
+    }
+    let compiler = &clone.desk.compiler;
+    compiler.halts(Some(&clone.pointed.head));
+    let mut duty = clone.desk.duty(FakeGitHub::new(), &[]);
+    duty.heard = heard;
+    let push = news.wants(&passed.repo);
+    thread::scope(|scope| {
+        let pass = scope.spawn(|| duty.pass(&mut KeepsNothing, Desk::at(0)).is_ok());
+        compiler.begun(|places| places.len() == 2);
+        let told = [&clone.pointed, &passed].map(|one| served.stands(one));
+        drop(push);
+        compiler.halts(None);
+        let (own, others) = (false, 1);
+        let behind = Pointing::Behind(Before { own, others });
+        assert_eq!(told, [Pointing::UnderWay, behind]);
+        assert!(pass.join().expect("it ends"));
+    });
+    assert_eq!(served.stands(&passed), Pointing::Rests);
+}
+
+/// Break: name the daemon's own builds or the number of the others wrongly.
+#[test]
+fn what_goes_before_a_build_shows_as_when_it_begins() {
+    let told = |own, others| Before { own, others }.to_string();
+    assert_eq!(told(true, 0), "after builds of its own");
+    assert_eq!(told(false, 1), "after 1 other build");
+    assert_eq!(told(true, 2), "after builds of its own and 2 other builds");
 }
 
 /// Break: give an ask that waits for no build the time of one that does, so that a harness ends a command that a silent daemon

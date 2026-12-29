@@ -759,6 +759,10 @@ impl Turn {
         began: Instant,
         log: &mut dyn Write,
     ) -> End {
+        if let Ok(came) = &came {
+            // Of the jobs that its trials take, the first tests the change as it is.
+            self.entry.tested = self.entry.tested.or(came.tested);
+        }
         let what = &self.entry.what;
         let why = match came {
             Ok(Came { code: 0, .. }) => {
@@ -766,7 +770,7 @@ impl Turn {
                 self.entry.losses = 0;
                 return End::Passed;
             }
-            Ok(Came { code, patch }) => {
+            Ok(Came { code, patch, .. }) => {
                 self.offers(patch, log);
                 return End::Failed(Some(code));
             }

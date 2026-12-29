@@ -198,6 +198,7 @@ fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
         quiet: false,
         slow_server: None,
         cleared: None,
+        tested: None,
         tells: None,
         finds: None,
         shut: None,
@@ -231,12 +232,12 @@ fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
         })
         .collect();
     let turns = format!("\nin turn: {}\n", guards + 1);
-    let suite = "\nRan 1 test for test/Dice.t.sol:DiceTest\n";
-    let head = format!("{suite}[SKIP] rolls() (gas: 0)\n{turns}");
+    // A test of another file ran, and none of the one that sets the block.
+    let head = format!("{turns}ran test/Vault.t.sol\n");
     // A test that fails anyway may hold them.
     let said = ends(
         Some(End::Passed),
-        &format!("{head}left out old|setUp\n{tried}"),
+        &format!("{turns}left out old|setUp\nran test/Vault.t.sol\n{tried}"),
     );
     assert!(
         said.contains("old, setUp fail with every guard on too"),
@@ -245,7 +246,7 @@ fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
     assert!(!said.contains("You decide."), "{said}");
     let said = ends(
         Some(End::Passed),
-        &format!("{suite}[PASS] rolls() (gas: 1)\n{turns}{tried}"),
+        &format!("{turns}ran test/Dice.t.sol\n{tried}"),
     );
     assert!(
         said.contains("chain/test/Dice.t.sol set the block, where each guard stands"),

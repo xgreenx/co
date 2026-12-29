@@ -7,6 +7,7 @@ use std::{
         OsStr,
         OsString,
     },
+    fmt,
     fs::{
         self,
         File,
@@ -20,6 +21,7 @@ use std::{
         Path,
         PathBuf,
     },
+    process,
     sync::{
         Arc,
         atomic::AtomicUsize,
@@ -59,9 +61,14 @@ use serde::{
 };
 use thiserror::Error;
 
-use crate::callersindex::{
-    IndexNews,
-    Reviewed,
+use crate::{
+    callersindex::{
+        Compiles,
+        IndexNews,
+        Reviewed,
+    },
+    clonetexts::TEXTS,
+    pushed::PUSHED,
 };
 
 /// The folder of what the commands hand over, below that of the members, and of the copy that the daemon makes of one,
@@ -120,16 +127,70 @@ pub enum PointedError {
     },
 }
 
-/// A repository of the two commits of a change alone, which goes with this value.
+/// A repository of the two commits of a change alone, which goes with this value. Its name begins with the pid of the daemon
+/// that made it: the build of one that ended works on in its own.
 pub(crate) struct Copied {
     pub(crate) git_dir: PathBuf,
+}
+
+impl Copied {
+    /// How the name of each begins that this daemon makes.
+    fn begins() -> String {
+        format!("{}-", process::id())
+    }
+
+    /// An empty folder for one below `folder`.
+    fn below(folder: &Path) -> io::Result<Copied> {
+        folder.make_own()?;
+        let named = tempfile::Builder::new()
+            .prefix(&Copied::begins())
+            .suffix(".git")
+            .tempdir_in(folder)?;
+        Ok(Copied {
+            git_dir: named.keep(),
+        })
+    }
+
+    /// Takes away each below `state`, the daemon's folder, that a daemon before this one left, once no build goes on that one
+    /// began: such a build starts git in its copy until its end.
+    pub(crate) fn let_old_go(state: &Path, compiler: &dyn Compiles) {
+        let old = [POINTED, PUSHED, TEXTS]
+            .map(|top| Copied::old(&state.join(top)))
+            .concat();
+        if old.is_empty() || compiler.builds_for_one_before() {
+            return;
+        }
+        for git_dir in old {
+            drop(Copied { git_dir });
+        }
+    }
+
+    /// Those in `folder` that this daemon did not make.
+    fn old(folder: &Path) -> Vec<PathBuf> {
+        let own = Copied::begins();
+        let read = || -> io::Result<Vec<PathBuf>> {
+            let entries = fs::read_dir(folder).if_there()?.into_iter().flatten();
+            let paths = entries.map(|entry| Ok(entry?.path()));
+            paths.collect()
+        };
+        let mut old = read().unwrap_or_else(|error| {
+            let folder = folder.display();
+            tracing::warn!(%folder, %error, "the copies that a daemon before left are not read");
+            Vec::new()
+        });
+        old.retain(|copy| {
+            let name = copy.file_name().unwrap_or_default();
+            !name.to_string_lossy().starts_with(&own)
+        });
+        old
+    }
 }
 
 impl Drop for Copied {
     fn drop(&mut self) {
         if let Err(error) = fs::remove_dir_all(&self.git_dir).if_there() {
             let copy = self.git_dir.display();
-            tracing::warn!(%copy, %error, "the copy of a change that a command pointed at stays until the next one");
+            tracing::warn!(%copy, %error, "the copy of a change stays until the next start");
         }
     }
 }
@@ -300,8 +361,7 @@ impl Pointed {
         state: &Path,
         runner: &dyn CommandRunner,
     ) -> Result<Copied, PointedError> {
-        let git_dir = state.join(POINTED).join("copy.git");
-        self.handed().copied(members, git_dir, runner)
+        self.handed().copied(members, state, runner)
     }
 
     /// Takes away what was handed over of it below `members`: its build ended.
@@ -376,21 +436,17 @@ impl Handed<'_> {
         fs::rename(&made, &file).map_err(failed(&file))
     }
 
-    /// Makes the repository `git_dir` of what was handed over of it below `members`. Git checks each object
-    /// against its name, so the commits are those that they are called.
+    /// Makes a repository below `state`, the daemon's folder, of what was handed over of it below `members`. Git checks each
+    /// object against its name, so the commits are those that they are called.
     pub(crate) fn copied(
         &self,
         members: &Path,
-        git_dir: PathBuf,
+        state: &Path,
         runner: &dyn CommandRunner,
     ) -> Result<Copied, PointedError> {
-        let copied = Copied { git_dir };
+        let folder = state.join(self.top);
+        let copied = Copied::below(&folder).map_err(failed(&folder))?;
         let git_dir = &copied.git_dir;
-        // A daemon that ended meanwhile left its own.
-        fs::remove_dir_all(git_dir)
-            .if_there()
-            .map_err(failed(git_dir))?;
-        git_dir.make_own().map_err(failed(git_dir))?;
         let git = |args: &[&str]| -> Result<(), PointedError> {
             let git = Command::steady_git(args, PACKS).cwd(git_dir);
             runner.run(&git)?.checked()?;
@@ -446,10 +502,102 @@ impl Handed<'_> {
 pub enum Pointing {
     /// Its last commit is the head of an open request of ours, whose build the daemon begins by itself.
     Soon,
-    /// It was handed over, and its build goes on or waits.
+    /// It was handed over, and its build goes on.
     UnderWay,
+    /// It was handed over, and its build begins after these.
+    Behind(Before),
     /// Nothing of it waits: it was not handed over yet, or its build ended.
     Rests,
+}
+
+/// The builds that go before that of a change which a command pointed at. It shows as when that begins: `after 2 other builds`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Before {
+    /// Whether the daemon is at its own work, whose builds nobody counts.
+    pub own: bool,
+    /// How many other changes stand before it that a command pointed at, the one that is built now with them.
+    pub others: usize,
+}
+
+impl fmt::Display for Before {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("after ")?;
+        if self.own {
+            f.write_str("builds of its own")?;
+        }
+        if self.own && self.others > 0 {
+            f.write_str(" and ")?;
+        }
+        match self.others {
+            0 => Ok(()),
+            1 => f.write_str("1 other build"),
+            others => write!(f, "{others} other builds"),
+        }
+    }
+}
+
+/// The changes that commands pointed at, in the order in which the daemon builds them.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Line {
+    /// Those that are not built yet, in their order.
+    changes: Vec<Pointed>,
+    /// Which of them is built now; none while the daemon is at its own work.
+    now: Option<usize>,
+}
+
+impl Line {
+    /// `changes` stand in it now, and none of them is built yet.
+    pub(crate) fn of(changes: Vec<Pointed>) -> Line {
+        Line { changes, now: None }
+    }
+
+    /// Whether each of them is built.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.changes.is_empty()
+    }
+
+    /// The first of them that `is_free`, whose build begins.
+    pub(crate) fn begin(
+        &mut self,
+        is_free: impl Fn(&Pointed) -> bool,
+    ) -> Option<Pointed> {
+        self.now = self.changes.iter().position(is_free);
+        self.now.map(|now| self.changes[now].clone())
+    }
+
+    /// The build that went on made way for another. Its change keeps its place.
+    pub(crate) fn stop(&mut self) {
+        self.now = None;
+    }
+
+    /// The build that went on ended.
+    pub(crate) fn end(&mut self) {
+        if let Some(now) = self.now.take() {
+            self.changes.remove(now);
+        }
+    }
+
+    /// How `pointed` stands among those that were `handed` over. One that came since the line was made is built after it.
+    fn stands(&self, pointed: &Pointed, handed: &[Pointed]) -> Pointing {
+        let now = self.now.map(|now| &self.changes[now]);
+        if now == Some(pointed) {
+            return Pointing::UnderWay;
+        }
+        // The one that is built now goes before those that it passed.
+        let waits = || self.changes.iter().filter(move |one| Some(*one) != now);
+        let in_line = || now.into_iter().chain(waits());
+        let came = handed
+            .iter()
+            .filter(|one| !in_line().any(|other| other == *one));
+        match in_line().chain(came).position(|one| one == pointed) {
+            Some(others) => Pointing::Behind(Before {
+                own: now.is_none(),
+                others,
+            }),
+            // Its build ended meanwhile.
+            None => Pointing::Rests,
+        }
+    }
 }
 
 /// `callers.point`: how a change stands that a command points at. Where it was handed over, the answer comes with the end of
@@ -519,7 +667,7 @@ impl Serves for PointServed {
             });
         }
         self.news.point();
-        // Each that waits holds a thread of the daemon: one too many is told at once that the build goes on.
+        // Each that waits holds a thread of the daemon: one too many is told at once how it stands.
         let place = || HeldAsk::of(&self.waiting, MOST_WAIT).ok();
         let held = waits.then(place).flatten();
         let longest = if held.is_some() {
@@ -530,10 +678,12 @@ impl Serves for PointServed {
         let ended = self
             .news
             .ends_within(longest, || pointed.waits(&self.members));
-        Ok(if ended {
-            Pointing::Rests
-        } else {
-            Pointing::UnderWay
-        })
+        if ended {
+            return Ok(Pointing::Rests);
+        }
+        // Read before the files: one whose build ended by then has left both.
+        let line = self.news.line();
+        let handed = Pointed::all(&self.members, Timestamp::now());
+        Ok(line.stands(&pointed, &handed))
     }
 }

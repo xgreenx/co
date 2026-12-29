@@ -545,6 +545,16 @@ impl Case {
         }
     }
 
+    /// Has the compiler have read no code of `commit`: `why`. By a fault of that one, or for now, where `later` it may.
+    pub(crate) fn lacks_its_code(&self, commit: &Sha, why: &str, later: bool) {
+        let part = "The code of the top folder was not read";
+        let lacks =
+            format!(r#""items":[],"later":{later},"unread":{{"{part}":"{why}"}}"#);
+        let index = Case::written(commit, &[], "[]").replacen(r#""items":[]"#, &lacks, 1);
+        let index = Index::read(index.as_bytes()).expect("an index");
+        self.shelf().keep(&index, None).expect("kept");
+    }
+
     /// The files of its request that the tool keeps from a lint.
     pub(crate) fn unread(&self) -> UnreadFiles {
         let rules = LintRules::of(&self.build).expect("the settings");
@@ -576,7 +586,7 @@ impl Case {
     }
 
     /// Its request was opened by somebody outside the company, or from a fork.
-    fn opened_outside(&self) {
+    pub(crate) fn opened_outside(&self) {
         let mut open = self.open.0.lock().expect("the requests");
         for request in open.iter_mut().flatten() {
             request.ours = false;
@@ -1061,6 +1071,8 @@ fn what_a_request_below_adds_is_asked_about_there_alone() {
     let below = case.push("page.js", &text(215));
     let head = case.push("page.js", &text(218));
     let beyond = case.push("page.js", &text(230));
+    // The copy holds a commit beyond the head too, so its text would count.
+    assert_eq!(case.says(&beyond).finds.len(), 1, "it was read");
     let other = |number: u64, head: &Sha, ours: bool| {
         let link = URL.replace("/9", &format!("/{number}"));
         let request = UnderReview {
@@ -2251,6 +2263,23 @@ fn a_stranger_s_unread_files_are_kept_up_to_a_number() {
     let pr = URL.parse().expect("a pull request");
     let stop = case.looks.stops(&pr, &head, &named);
     assert!(stop.is_some(), "no pass lets the rest go");
+}
+
+/// Break: have a pass for the name that is left of a path once that is cut, where another file may stand, let a stranger's file
+/// go that the commit before the change kept from the compiler.
+#[test]
+fn a_fault_before_a_stranger_s_change_lets_no_cut_name_pass() {
+    let mut case = Case::new();
+    let hidden = "onchain/program/src/ne\u{200b}xt.rs";
+    case.base = case.push(hidden, "pub const SPEED: u8 = 1;\n");
+    let head = case.push(hidden, "pub const SPEED: u8 = 2;\n");
+    case.opened_outside();
+    case.lacks_its_code(&case.base, "error: no `rail` beside it", false);
+    case.built(&head, &[]);
+    case.pass(&head);
+    let pr = URL.parse().expect("a pull request");
+    let stop = case.looks.stops(&pr, &head, &UnreadFiles::default());
+    assert!(matches!(stop, Some(Gap::Author(_))), "{stop:?}");
 }
 
 /// Breaks: tell a find at the name that is left of its path once that is cut, where another file may stand, and say nothing of
