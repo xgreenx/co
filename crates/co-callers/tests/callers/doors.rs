@@ -220,10 +220,10 @@ fn a_taker_that_nothing_is_told_of_is_refused() {
     };
     assert_eq!(refused("takes = [\"std::spawn_scoped\"]"), Ok(()));
     for (row, why) in [
-        ("takes = [\"spawn\"]", "is no `<package>::<function>`"),
+        ("takes = [\"spawn\"]", "is no `<crate>::<function>`"),
         (
             "takes = [\"tokio::task::spawn\"]",
-            "is no `<package>::<function>`",
+            "is no `<crate>::<function>`",
         ),
         (
             "takes = [\"std::map\"]",

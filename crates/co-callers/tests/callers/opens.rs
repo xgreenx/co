@@ -229,7 +229,12 @@ fn main() {
     options();
     tokio::spawn(watch(first()));
     std::thread::spawn(|| methods(&mut jsonrpsee::RpcModule));
+    std::thread::scope(|scope| {
+        drop(std::thread::Builder::new().spawn_scoped(scope, sweeps));
+    });
 }
+
+fn sweeps() {}
 
 #[cfg(test)]
 mod tests {
@@ -328,6 +333,7 @@ fn what_starts_a_function_is_known_by_the_compiler() -> Outcome {
         ("placed", "route GET /shelf"),
         ("rest", "route /rest"),
         ("status", "route GET /status"),
+        ("sweeps", "task sweeps"),
         ("watch", "task watch"),
     ];
     let known = known.map(|(name, entry)| (name.to_owned(), entry.to_owned()));

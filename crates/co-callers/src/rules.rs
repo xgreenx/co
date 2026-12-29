@@ -137,7 +137,7 @@ impl Rule {
     }
 }
 
-/// A function that an entry point is handed to, written `<package>::<function>`.
+/// A function that an entry point is handed to, written `<crate>::<function>`.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "String")]
 pub(crate) struct HandedTo {
@@ -158,7 +158,7 @@ impl HandedTo {
 pub(crate) enum NoTaker {
     /// It has another form.
     #[error(
-        "`{0}` in `takes` is no `<package>::<function>`, without the modules between them"
+        "`{0}` in `takes` is no `<crate>::<function>`, without the modules between them"
     )]
     Form(String),
     /// Nothing tells of it.

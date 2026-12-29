@@ -1,4 +1,4 @@
-# The functions of other packages that take one of the repository's and run it later, each as `<package>::<function>`, and
+# The functions of other packages that take one of the repository's and run it later, each as `<crate>::<function>`, and
 # what such a one is then. An `[[entry]]` with `takes` in a project's `callers.toml` holds in place of these for each function
 # that it names. A route is called by the path that a `route` around the call gives, else by the first text given.
 
@@ -47,6 +47,7 @@ takes = [
 kind = "task"
 takes = [
     "std::spawn",
+    "std::spawn_scoped",
     "tokio::spawn",
     "tokio::spawn_blocking",
     "tokio::spawn_local",
