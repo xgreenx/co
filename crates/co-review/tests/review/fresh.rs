@@ -506,10 +506,10 @@ fn the_next_piece_begins_in_an_empty_conversation() -> Outcome {
     let desk = desk(ForWhom::Every(Every::All))?;
     let free = "free (developer)";
     desk.plan(&[
-        ("A", free, "2", "open"),
-        ("B", free, "2", "open"),
-        ("C", free, "2", "open"),
-        ("D", free, "2", "open"),
+        ("A", free, "any", "open"),
+        ("B", free, "any", "open"),
+        ("C", free, "any", "open"),
+        ("D", free, "any", "open"),
     ])?;
     desk.begins("dev-row", "c-1", HEARD, false)?;
     let desk = desk.later();
@@ -546,7 +546,7 @@ fn the_next_piece_begins_in_an_empty_conversation() -> Outcome {
 #[test]
 fn a_summary_of_each_row_worked_on_ends_the_conversation() -> Outcome {
     let mut desk = desk(ForWhom::Every(Every::All))?;
-    desk.plan(&[("A", "free (developer)", "2", "open")])?;
+    desk.plan(&[("A", "free (developer)", "any", "open")])?;
     desk.begins("dev-row", "c-1", HEARD, false)?;
     let start: Timestamp = LATER.parse()?;
     desk.go_to(start);
@@ -554,10 +554,20 @@ fn a_summary_of_each_row_worked_on_ends_the_conversation() -> Outcome {
     let plan = desk.file("plan.md");
     fs::write(
         desk.path("plan.md"),
-        format!("{}\n| F | free (developer) | 2 | open |\n", plan.trim_end()),
+        format!(
+            "{}\n| F | free (developer) | any | open |\n",
+            plan.trim_end()
+        ),
     )?;
     desk.go_to(start + Duration::from_secs(60));
-    desk.co("dev-row").take(desk.id(), "F")?;
+    let took = desk.co("dev-row").take(desk.id(), "F")?;
+    assert!(took.anew);
+    let again = desk.co("dev-row").has_taken(desk.id(), "F")?;
+    assert_eq!(
+        again.map(|took| took.row.id().to_owned()),
+        Some("F".to_owned())
+    );
+    assert!(desk.co("dev-two").has_taken(desk.id(), "F")?.is_none());
     let due = |desk: &Desk| -> Outcome<Due> {
         let mut due = desk.due(None)?;
         Ok(due.remove("local_dev-row").ok_or("it took F")?)
@@ -592,7 +602,7 @@ fn a_summary_of_each_row_worked_on_ends_the_conversation() -> Outcome {
 #[test]
 fn a_summary_older_than_what_the_member_wrote_since_is_asked_for_anew() -> Outcome {
     let mut desk = desk(ForWhom::Every(Every::All))?;
-    desk.plan(&[("A", "free (developer)", "2", "open")])?;
+    desk.plan(&[("A", "free (developer)", "any", "open")])?;
     desk.begins("dev-row", "c-1", HEARD, false)?;
     let start: Timestamp = LATER.parse()?;
     desk.go_to(start);

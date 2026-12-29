@@ -141,11 +141,11 @@ impl fmt::Display for TookRow {
 
 /// What a member did for rows in its conversation.
 #[derive(Debug, Default)]
-struct WorkedOn {
+pub(crate) struct WorkedOn {
     /// Each row that it wrote something for, with when it last did; none that it let go, whose account went with it.
-    rows: BTreeMap<Subtask, At>,
+    pub(crate) rows: BTreeMap<Subtask, At>,
     /// The last piece that it took after it had worked on another.
-    next: Option<TookRow>,
+    pub(crate) next: Option<TookRow>,
 }
 
 impl WorkedOn {
@@ -413,6 +413,11 @@ impl Due {
     /// What tells the member to write how far it came.
     pub fn asks_summary(&self) -> String {
         let over = &self.over;
+        if self.is_summed() {
+            return format!(
+                "You {over}, and a summary of each row stands. End your turn now: `co` clears this conversation by itself."
+            );
+        }
         let next = match over {
             Over::Took(_) => {
                 "which begins in an empty conversation: do nothing for it in this one"
@@ -463,8 +468,7 @@ impl Due {
         }
         let next = match over {
             Over::Took(took) => format!(
-                " Begin with row `{row}` of {task}: `co plan steps {task}/{row}` prints its steps, `co decision list {task} \
-                 --row {row}` what was decided of it.",
+                " Begin with row `{row}` of {task}: `co take {task} {row}` prints what it is, what was decided of it and its steps.",
                 row = took.row.row,
                 task = took.row.task
             ),
@@ -620,7 +624,7 @@ impl FreshStart<'_> {
 
     /// What each of them did for rows since its conversation began, by session, as `tasks` tell; of `one` alone, where that
     /// names a session.
-    fn worked_in(
+    pub(crate) fn worked_in(
         &self,
         tasks: &[Arc<Task>],
         one: Option<&str>,
@@ -640,18 +644,6 @@ impl FreshStart<'_> {
         worked.collect()
     }
 
-    /// The next piece that each of them took after it had worked on another in its conversation, by session.
-    pub(crate) fn took_in(
-        &self,
-        tasks: &[Arc<Task>],
-        one: Option<&str>,
-    ) -> BTreeMap<String, TookRow> {
-        let worked = self.worked_in(tasks, one).into_iter();
-        worked
-            .filter_map(|(session, worked)| Some((session, worked.next?)))
-            .collect()
-    }
-
     /// Those whose conversation is over, by session, and by what: the next piece they took, the row they ended last, or
     /// enough reviews; of `one` alone, where that names a session.
     fn over(
@@ -664,8 +656,12 @@ impl FreshStart<'_> {
         let mut over: BTreeMap<String, Over> = rows
             .map(|(session, ended)| (session, Over::Row(ended)))
             .collect();
-        let took = self.took_in(&listing.tasks, one).into_iter();
-        over.extend(took.map(|(session, took)| (session, Over::Took(took))));
+        let worked = self.worked_in(&listing.tasks, one).into_iter();
+        over.extend(
+            worked.filter_map(|(session, worked)| {
+                Some((session, Over::Took(worked.next?)))
+            }),
+        );
         let Some(rule) = self.reviews else {
             return Ok(over);
         };
