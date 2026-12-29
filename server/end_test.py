@@ -457,6 +457,15 @@ class Images(unittest.TestCase):
         self.assertEqual(self.look(), "d")
         self.assertEqual(self.made, ["full", "step", "full", "full", "full"])
 
+    def test_an_image_that_waited_is_of_the_day_it_is_made(self):
+        """Break: keep the state from before the wait. The next look then makes the same image once more."""
+        def flock(turn, how):
+            self.main, self.day = "b", "tuesday"
+
+        with mock.patch.object(base.fcntl, "flock", flock):
+            self.assertEqual(self.look("a"), "b")
+        self.look_at_nothing_new()
+
     def test_a_step_that_fails_waits_for_its_full_making(self):
         """Break: leave the turn to the next look, which tries the same step again."""
         self.look()

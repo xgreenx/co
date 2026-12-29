@@ -178,12 +178,15 @@ def main(repository: str):
         return make(["bash", "/usr/local/lib/build-next.sh"], whole)
 
     def in_full() -> bool:
+        nonlocal main, files, day
         # One at a time: it takes long, and as much memory as a job. A step waits for none.
         with (STORE / "images" / "turn").open("w") as turn:
             try:
                 fcntl.flock(turn, fcntl.LOCK_EX if waits or failures else fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 return False
+            # It may have waited past midnight, or past a new `main`.
+            main, files, day = state(repository)
             if not make(["bash", "/root/build/prepare.sh", repository]):
                 tried.write_text(f"{main} {files} {day}")
                 return False
