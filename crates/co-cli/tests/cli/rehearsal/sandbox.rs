@@ -39,8 +39,8 @@ impl Drop for Serving {
 
 /// The build runs in `sandbox-exec`, which macOS starts in no other sandbox.
 ///
-/// Breaks: have the daemon need more of the clone than the files of the two commits; or run its duty past what a command handed
-/// over.
+/// Breaks: have the daemon need more of the clone than the files of the two commits; run its duty past what a command handed
+/// over; or make no list of the tests of the commit that the change starts from.
 #[test]
 fn a_clone_that_nobody_named_is_compiled_in_the_fence_and_answered() {
     let lab = Lab::open();
@@ -68,7 +68,8 @@ fn a_clone_that_nobody_named_is_compiled_in_the_fence_and_answered() {
     fs::write(clone.join("Cargo.lock"), lock).expect("its lock");
     let code = |speed| {
         format!(
-            "fn depart() -> u8 {{\n    {speed}\n}}\n\nfn main() {{\n    depart();\n}}\n"
+            "fn depart() -> u8 {{\n    {speed}\n}}\n\nfn main() {{\n    depart();\n}}\n\n#[test]\nfn it_departs() {{\n    \
+             depart();\n}}\n\n#[test]\nfn it_waits() {{}}\n"
         )
     };
     clone.commit_all("what neither end holds");
@@ -114,4 +115,9 @@ fn a_clone_that_nobody_named_is_compiled_in_the_fence_and_answered() {
     let index = format!("By the index of {}.", &head[..7]);
     assert!(told.stdout.contains(&index), "{told}");
     assert!(told.stdout.contains("depart"), "{told}");
+
+    let asked = co().args(["callers", "tests"]).output();
+    let told = Done::of(asked.expect("co runs")).expect("texts");
+    assert!(told.stdout.contains("it_departs"), "{told}");
+    assert!(!told.stdout.contains("it_waits"), "{told}");
 }

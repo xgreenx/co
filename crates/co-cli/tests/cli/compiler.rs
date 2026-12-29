@@ -62,6 +62,7 @@ use co_core::{
     Sha,
 };
 use co_fixtures::github::Repo as _;
+use co_github::Hooks;
 use co_run::{
     Adder,
     Lane,
@@ -69,11 +70,14 @@ use co_run::{
     What,
 };
 use co_sys::Bytes;
-use co_watch::callersindex::{
-    Compiles as _,
-    Pace,
-    Place,
-    Unmade,
+use co_watch::{
+    callersindex::{
+        Compiles as _,
+        Pace,
+        Place,
+        Unmade,
+    },
+    openchanges::Here,
 };
 
 use flate2::{
@@ -96,6 +100,8 @@ use nix::{
     },
 };
 use tempfile::TempDir;
+
+use crate::run::TWO_TESTS;
 
 #[cfg(target_os = "macos")]
 pub(crate) mod sandbox;
@@ -126,6 +132,8 @@ fn compiler(world: &Path, repos: &[&str]) -> Result<OwnCompiler, Box<dyn Error>>
         toolchains: None,
         home: Home::at(world),
         build: Build::at(world.join("build")),
+        hooks: Hooks::of(&["acme".to_owned()]),
+        here: Here { places: Vec::new() },
         env: Env::current(),
         laying: Mutex::default(),
         longest: LONGEST,
@@ -475,6 +483,85 @@ fn a_change_that_a_command_points_at_builds_as_other_people_s_and_goes() -> Outc
     Ok(())
 }
 
+/// Breaks: read a repository as our own that a task alone names, on its main branch, for its request or as what a stranger's
+/// head is compared with; read as other people's one of a project, of this computer or of an account of the App; or keep for
+/// the first what a build with a folder of files left.
+#[test]
+fn a_repository_that_a_task_alone_names_is_read_as_other_people_s() -> Outcome {
+    let world = tempfile::tempdir()?;
+    let program = world.path().join("co");
+    fs::write(&program, script("never $(ls \"$3\") $6"))?;
+    fs::set_permissions(&program, Permissions::from_mode(0o755))?;
+    let mut compiler = OwnCompiler {
+        program,
+        ..compiler(world.path(), &["acme/station", "nobody/station"])?
+    };
+    let commit = "a".repeat(40).parse()?;
+    let says = |compiler: &OwnCompiler, repo: &str, place| -> Result<_, Box<dyn Error>> {
+        let at = (place, Pace::Awaited);
+        let made = compiler.index(&repo.parse()?, at, world.path(), &commit);
+        Ok(made.expect_err("no commit").to_string())
+    };
+    let places = [Place::Main, Place::Request(7), Place::StrangersBase(8)];
+    for place in places {
+        assert_eq!(says(&compiler, "acme/station", place)?, "", "{place:?}");
+        let told = says(&compiler, "nobody/station", place)?;
+        assert_eq!(told, "--others", "{place:?}");
+    }
+    let main = compiler.folder.join("nobody/station/main");
+    fs::write(main.join("told"), "")?;
+    assert_eq!(
+        says(&compiler, "nobody/station", Place::Main)?,
+        "told --others"
+    );
+    fs::write(main.with_extension("had-reads"), "")?;
+    assert_eq!(says(&compiler, "nobody/station", Place::Main)?, "--others");
+    let projects = world.path().join("build/projects.toml");
+    fs::create_dir_all(world.path().join("build"))?;
+    fs::write(&projects, "station = [\"nobody/station\"]\n")?;
+    assert_eq!(says(&compiler, "nobody/station", Place::Main)?, "");
+    fs::remove_file(&projects)?;
+    compiler.here.places.push(co_core::company::Place {
+        repo: "nobody/station".parse()?,
+        checkout: "station".to_owned(),
+        main: "main".to_owned(),
+    });
+    assert_eq!(says(&compiler, "nobody/station", Place::Main)?, "");
+    Ok(())
+}
+
+/// Breaks: keep a list of tests of other people's code from a folder where another commit was built first, or of a stranger's;
+/// or lose that of the first build in an empty folder, or of ours.
+#[test]
+fn only_the_first_build_of_others_in_a_folder_gives_a_list_of_tests() -> Outcome {
+    let world = tempfile::tempdir()?;
+    let program = world.path().join("co");
+    let index = TWO_TESTS.replace("COMMIT", &"a".repeat(40));
+    fs::write(world.path().join("list"), index)?;
+    let gives =
+        r#"cp "$(dirname "$0")/list" "${came%.came}.index"; printf '"index"' > "$came""#;
+    fs::write(&program, script(gives))?;
+    fs::set_permissions(&program, Permissions::from_mode(0o755))?;
+    let compiler = OwnCompiler {
+        program,
+        ..compiler(world.path(), &[])?
+    };
+    let commit = "a".repeat(40).parse()?;
+    for (repo, place, lists) in [
+        ("acme/station", Place::Main, true),
+        ("nobody/station", Place::Main, false),
+        ("acme/station", Place::Stranger(8), false),
+        ("nobody/station", Place::Pointed { first: true }, true),
+        ("nobody/station", Place::Pointed { first: false }, false),
+    ] {
+        let at = (place, Pace::Awaited);
+        let index = compiler.index(&repo.parse()?, at, world.path(), &commit)?;
+        let written = String::from_utf8(index.written()?)?;
+        assert_eq!(written.contains("reads_one"), lists, "{repo} {place:?}");
+    }
+    Ok(())
+}
+
 /// Breaks: build a folder at its own path, where cargo compiles each package again; leave it at the common one; or lose, or
 /// mix up, one whose daemon ended while it stood there.
 #[test]
@@ -683,7 +770,7 @@ fn what_came_of_a_build_serves_a_version_whose_clippy_was_built_once_more() -> O
 }
 
 /// Breaks: take what came of another commit; a failure that may have passed since; an index that another version of this
-/// program wrote; or what a build gave that got other folders of this machine.
+/// program wrote; or what a build gave that got other folders of this machine; or one without its list of tests for one that has it.
 #[test]
 fn what_another_try_may_answer_otherwise_is_built_again() -> Outcome {
     let name = "compiler::what_another_try_may_answer_otherwise_is_built_again";
@@ -693,6 +780,7 @@ fn what_another_try_may_answer_otherwise_is_built_again() -> Outcome {
         ("a", true, None),
         ("a", false, Some((MAKER, "another maker"))),
         ("a", false, Some((none, one))),
+        ("a", false, Some((r#""lists":true"#, r#""lists":false"#))),
     ] {
         let Some(cut) = Cut::of(name, Place::Request(7))? else {
             return Ok(());

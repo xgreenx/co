@@ -6,7 +6,8 @@
   the compiler's lints answer, and each file that another lint would read is named as not read: a clone's texts are parsed
   nowhere.
 - **The daemon takes a repository in by itself as soon as a member works there.** An open pull request, a push, a run in a clone
-  and a held row are each enough, on every account that your App is installed on. Elsewhere a task names the repository. Neither
-  needs a line in `projects.toml`, and a company needs no such file for it. `co settings project` asks for none any more.
+  and a held row are each enough, on every account that your App is installed on. Elsewhere a task names the repository, whose
+  code is then read as other people's unless a project has it. Neither needs a line in `projects.toml`, and a company needs no
+  such file for it. `co settings project` asks for none any more.
 - **A change that touches no code is told so at once.** `co callers` and the questions of `co pr link` ask git for that, so the
   answer waits for no build of another request.

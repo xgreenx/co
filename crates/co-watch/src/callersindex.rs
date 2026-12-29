@@ -212,7 +212,8 @@ pub enum Place {
     /// The same of a stranger's request, made anew for each commit: one alone that was stopped goes on there. Nothing that its
     /// code says is told in its words.
     Stranger(u64),
-    /// The same folder, for the commit of the main branch that the stranger's head is compared with: it is read as our own.
+    /// The same folder, for the commit of the main branch that the stranger's head is compared with: it is read as main's own
+    /// commits are.
     StrangersBase(u64),
     /// That of what commands point at, whose code is read as other people's.
     Pointed {
@@ -563,19 +564,34 @@ struct Ends {
     base: Sha,
 }
 
-/// The repositories that are our own, or that a setting or a task names.
+/// The repositories whose code is our own.
+pub struct Ours {
+    /// The accounts that the App is installed on.
+    pub hooks: Hooks,
+    /// Those that stand on this computer.
+    pub here: Here,
+    /// The projects, whose repositories they are too.
+    pub projects: Projects,
+}
+
+impl Ours {
+    /// Whether `repo` is one.
+    pub fn holds(&self, repo: &Repo) -> bool {
+        self.hooks.telling_of(repo) == Hook::App
+            || self.here.place(repo).is_some()
+            || self.projects.of_repo(repo).next().is_some()
+    }
+}
+
+/// The repositories that are our own, or that a task names, which may be anybody's.
 struct Named {
-    hooks: Hooks,
-    projects: Projects,
-    /// Those of the tasks, and those that stand on this computer.
-    others: BTreeSet<Repo>,
+    ours: Ours,
+    of_tasks: BTreeSet<Repo>,
 }
 
 impl Named {
     fn holds(&self, repo: &Repo) -> bool {
-        self.hooks.telling_of(repo) == Hook::App
-            || self.others.contains(repo)
-            || self.projects.of_repo(repo).next().is_some()
+        self.ours.holds(repo) || self.of_tasks.contains(repo)
     }
 }
 
@@ -646,7 +662,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
         let pushed = mem::take(&mut *self.heard.pushed.lock().whole());
         let mut kept = self.note_work(&mut turns, &pushed, now);
         let repos = self.in_work(&turns, &named);
-        kept = kept.and(self.fetch_beside(&named.projects, &pushed, now));
+        kept = kept.and(self.fetch_beside(&named.ours.projects, &pushed, now));
         for repo in &repos {
             if self.mains.last(repo).is_none() {
                 kept = kept.and(self.main_of(repo, now).map(drop));
@@ -704,11 +720,13 @@ impl<G: GitHub> CallersIndex<G> {
 
     fn named(&self) -> Result<Named, CallersIndexError> {
         let of_tasks = self.works.repos()?.into_values().flatten();
-        let here = self.here.places.iter().map(|place| place.repo.clone());
         Ok(Named {
-            hooks: self.hooks.clone(),
-            projects: Projects::if_there(&self.build)?.unwrap_or_default(),
-            others: of_tasks.chain(here).collect(),
+            ours: Ours {
+                hooks: self.hooks.clone(),
+                here: self.here.clone(),
+                projects: Projects::if_there(&self.build)?.unwrap_or_default(),
+            },
+            of_tasks: of_tasks.collect(),
         })
     }
 
@@ -973,7 +991,9 @@ impl<G: GitHub> CallersIndex<G> {
             is_used: false,
         };
         for commit in pointed.commits() {
-            if !shelf.is_due(commit, None, now)? {
+            // It is asked for its tests alone, and was built behind another commit, so its list was not kept.
+            let lacks_tests = pointed.is_start() && shelf.lacks_tests(commit)?;
+            if !lacks_tests && !shelf.is_due(commit, None, now)? {
                 continue;
             }
             if let Some(nothing) = Readers::nothing_at(&copied.git_dir, commit, &git) {

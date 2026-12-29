@@ -169,6 +169,8 @@ struct Given {
     may_pass: bool,
     /// Whether each index lacks a part that another try may give.
     lacks: bool,
+    /// Whether each index is of compiled code, with a list of its tests where the build may keep one.
+    is_compiled: bool,
     /// Whether the daemon dies as a build begins.
     dies: bool,
     /// The commit whose build it dies at.
@@ -192,6 +194,11 @@ struct Given {
 }
 
 impl Noted {
+    /// Has each index be of compiled code from now on.
+    pub(crate) fn compiles_code(&self) {
+        self.set(|given| given.is_compiled = true);
+    }
+
     fn set(&self, change: impl FnOnce(&mut Given)) {
         change(&mut self.0.lock().expect("it"));
         self.1.notify_all();
@@ -271,6 +278,13 @@ impl Compiles for Noted {
                 true => Unmade::ForNow(why.clone()),
                 false => Unmade::ByCommit(why.clone()),
             }),
+            None if given.is_compiled => {
+                let index = Desk::index_with_tests(commit);
+                Ok(match at.0 {
+                    Place::Pointed { first: true } => index,
+                    _ => index.without_tests(),
+                })
+            }
             None => Ok(match given.lacks {
                 true => Desk::index_of_part(commit),
                 false => Index::read(Desk::index(commit, &given.items).as_bytes())
@@ -612,6 +626,15 @@ impl Desk {
     /// The index of `commit` with `items`, as it is written.
     fn index(commit: &Sha, items: &str) -> String {
         format!(r#"{{"commit":"{commit}","items":[{items}]}}"#)
+    }
+
+    /// The index of `commit`, whose code was compiled, with a list of its tests that holds none.
+    fn index_with_tests(commit: &Sha) -> Index {
+        let text = format!(
+            r#"{{"commit":"{commit}","items":[],"files":[],"tests":{{"commit":"{commit}","left_out":[],"lacks":[],
+                "scripts":{{}},"links":{{"packages":{{}},"pieces":[]}}}}}}"#
+        );
+        Index::read(text.as_bytes()).expect("an index")
     }
 
     /// The index of `commit` without its Rust, which another try may give.

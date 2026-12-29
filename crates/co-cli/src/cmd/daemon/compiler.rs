@@ -73,7 +73,10 @@ use co_core::{
     System,
     Whole as _,
 };
-use co_github::Work;
+use co_github::{
+    Hooks,
+    Work,
+};
 use co_ledger::Projects;
 use co_run::{
     Lane,
@@ -87,11 +90,15 @@ use co_sys::{
     NewSession as _,
     Size,
 };
-use co_watch::callersindex::{
-    Compiles,
-    Pace,
-    Place,
-    Unmade,
+use co_watch::{
+    callersindex::{
+        Compiles,
+        Ours,
+        Pace,
+        Place,
+        Unmade,
+    },
+    openchanges::Here,
 };
 use flate2::read::GzDecoder;
 
@@ -172,6 +179,10 @@ pub struct OwnCompiler {
     pub home: Home,
     /// The settings, which say what stays free on the disk.
     pub build: Build,
+    /// The accounts that the App is installed on: the code there is ours.
+    pub hooks: Hooks,
+    /// The repositories of this computer, whose code is ours too.
+    pub here: Here,
     /// The environment of this program.
     pub env: Env,
     /// The program that was laid beside the clippy, held while either is laid down: two builds go on at a time.
@@ -250,10 +261,14 @@ impl Carried {
 }
 
 impl OwnCompiler {
-    /// Whether `projects.toml` names `repo`.
-    fn is_of_a_project(&self, repo: &Repo) -> Result<bool, Refusal> {
+    /// The repositories whose code is ours, as the settings name them now.
+    fn ours(&self) -> Result<Ours, Refusal> {
         let projects = Projects::if_there(&self.build).map_err(Refusal::of)?;
-        Ok(projects.is_some_and(|projects| projects.of_repo(repo).next().is_some()))
+        Ok(Ours {
+            hooks: self.hooks.clone(),
+            here: self.here.clone(),
+            projects: projects.unwrap_or_default(),
+        })
     }
 }
 
@@ -313,15 +328,17 @@ impl Compiles for OwnCompiler {
         for refused in &given.refused {
             lacking.lacks(refused.to_string());
         }
-        let is_others = matches!(place, Place::Stranger(_) | Place::Pointed { .. });
+        let ours = self.ours().map_err(for_now)?;
+        // A task may name a repository of strangers, and its main branch is theirs too.
+        let is_others = matches!(place, Place::Stranger(_) | Place::Pointed { .. })
+            || !ours.holds(repo);
         if !given.reads.is_empty() {
-            // They may hold what is ours alone, and a stranger's build can carry it into its index. A task may name a
-            // repository of strangers.
+            // They may hold what is ours alone, and a stranger's build can carry it into its index.
             let withheld = match is_others {
                 true => {
                     Some("a folder of `[reads]`, which the builds of others do not get")
                 }
-                false if !self.is_of_a_project(repo).map_err(for_now)? => Some(
+                false if ours.projects.of_repo(repo).next().is_none() => Some(
                     "a folder of `[reads]`, which a repository gets that `projects.toml` names",
                 ),
                 false => None,
@@ -339,6 +356,8 @@ impl Compiles for OwnCompiler {
         let asked = Asked {
             commit: commit.clone(),
             others: is_others,
+            // What the build of another commit left there may change what is read of this one.
+            lists: !is_others || place == Place::Pointed { first: true },
             gives_way: theirs,
             clippy: laid.clippy,
             maker: MAKER.to_owned(),
@@ -710,6 +729,11 @@ impl OwnCompiler {
         fs::create_dir_all(of_repo).map_err(of_repo.refused())?;
         let had = main.with_extension(HAD_READS);
         if folder == main {
+            if matches!(build, Begins::Others)
+                && had.try_exists().map_err(had.refused())?
+            {
+                main.vacate()?;
+            }
             if !main.exists() {
                 fs::remove_file(&had).if_there().map_err(had.refused())?;
                 fs::create_dir(main).map_err(main.refused())?;

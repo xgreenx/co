@@ -1126,6 +1126,14 @@ impl Shelf {
         Ok(last.map(|last| self.read(&last)).transpose()?.flatten())
     }
 
+    /// Whether the code of `commit` was compiled and its index is here without the list of its tests.
+    pub fn lacks_tests(&self, commit: &Sha) -> Result<bool, ShelfError> {
+        let is_compiled = self
+            .read(commit)?
+            .is_some_and(|index| index.files.is_some());
+        Ok(is_compiled && !self.path_of_tests(commit).is_there()?)
+    }
+
     /// The tests of `commit`; none where they are not kept.
     fn tests(&self, commit: &Sha) -> Result<Option<Tests>, ShelfError> {
         self.or_none(self.path_of_tests(commit).unpack(Tests::read))

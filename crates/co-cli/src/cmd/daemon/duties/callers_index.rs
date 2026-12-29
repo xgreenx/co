@@ -59,6 +59,8 @@ impl Starting<'_> {
                 toolchains: OwnToolchains::of(&daemon.home.work().join(BUILDS)),
                 home: daemon.home.clone(),
                 build: daemon.build.clone(),
+                hooks: daemon.parts.hooks(),
+                here: daemon.here(),
                 env: Env::current(),
                 laying: Mutex::default(),
                 longest: LONGEST,

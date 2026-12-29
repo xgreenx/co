@@ -162,6 +162,32 @@ fn a_change_of_a_clone_that_nobody_named_is_built_as_other_people_s() {
     }
 }
 
+/// Breaks: leave a commit without a list of its tests that was built behind another and that a change starts from now; or build it
+/// again once it has one.
+#[test]
+fn a_start_that_was_built_behind_another_commit_gets_its_list_of_tests() {
+    let clone = Clone::new();
+    let head = &clone.pointed.head;
+    let alone = Pointed {
+        base: head.clone(),
+        ..clone.pointed.clone()
+    };
+    let lacks = || clone.shelves()[0].lacks_tests(head).expect("a look");
+    clone.desk.compiler.compiles_code();
+    for (pointed, builds, lacks_then) in [
+        (&clone.pointed, 2, true),
+        (&alone, 3, false),
+        (&alone, 3, false),
+    ] {
+        clone.hands_over(pointed);
+        assert!(clone.passes());
+        assert_eq!(clone.desk.compiler.asked().len(), builds);
+        assert_eq!(lacks(), lacks_then, "{pointed:?}");
+    }
+    let last = (Place::Pointed { first: true }, Pace::Awaited);
+    assert_eq!(clone.desk.compiler.places().last(), Some(&last));
+}
+
 /// Breaks: build it again at each command; or leave the folder of a build that failed.
 #[test]
 fn a_commit_that_does_not_compile_is_built_once_until_its_next_try() {

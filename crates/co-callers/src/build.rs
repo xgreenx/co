@@ -290,16 +290,14 @@ impl Index {
             .gaps
             .extend(other_rust.map(|other| format!("Where code was not read: {other}.")));
         index.gaps.extend(unruled);
-        if !compiled.others {
-            let links = Links::of(&compiled.facts, &crates);
-            let mut tests = Tests::of(links, &files, index.files.iter().flatten())?;
-            tests.lacks.extend(lacks);
-            let left_out = compiled.left_out().into_iter().filter(|(_, test)| *test);
-            tests.left_out = left_out
-                .map(|(item, _)| (item.file.clone(), item.name.clone()))
-                .collect();
-            index.tests = Some(tests);
-        }
+        let links = Links::of(&compiled.facts, &crates);
+        let mut tests = Tests::of(links, &files, index.files.iter().flatten())?;
+        tests.lacks.extend(lacks);
+        let left_out = compiled.left_out().into_iter().filter(|(_, test)| *test);
+        tests.left_out = left_out
+            .map(|(item, _)| (item.file.clone(), item.name.clone()))
+            .collect();
+        index.tests = Some(tests);
         Ok(match compiled.others {
             true => index.cut(),
             false => index,

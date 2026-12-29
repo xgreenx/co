@@ -1,6 +1,7 @@
 //! The tests of a commit and what each can run: by it a change is told which of them it affects.
 
 use crate::{
+    index::Cut,
     links::{
         Links,
         Piece,
@@ -12,6 +13,7 @@ use crate::{
     texts::{
         Files,
         Ids,
+        MOST_TEXT,
         Texts,
     },
 };
@@ -50,6 +52,8 @@ const EXAMPLE: &str = "--example";
 pub(crate) const EXAMPLES: &str = "examples";
 /// What a build script prints before a path to be built again for: it is built again for nothing else then.
 const BUILT_FOR: &str = "rerun-if-changed=";
+/// How many files all the code may name, each counted for each piece that names it.
+const MOST_READS: usize = 1_000_000;
 /// The file of a package's build script.
 pub(crate) const SCRIPT: &str = "build.rs";
 
@@ -168,6 +172,43 @@ impl Picked {
 }
 
 impl Tests {
+    /// The list where other people wrote the code. A test is picked by its whole name and its whole file, so a list
+    /// with a text that would be cut picks every test.
+    pub(crate) fn cut(mut self) -> Tests {
+        let is_whole = |text: &str| {
+            let mut cut = text.to_owned();
+            cut.cut();
+            cut == text
+        };
+        if !self.texts().all(is_whole) {
+            let why = "a name in it is too long, or holds a sign that no name has";
+            return Tests::lacking(&self.commit, why.to_owned());
+        }
+        self.lacks.iter_mut().for_each(Cut::cut);
+        self
+    }
+
+    /// The names and the paths in it.
+    fn texts(&self) -> impl Iterator<Item = &str> {
+        let pieces = self.links.pieces.iter().flat_map(|piece| {
+            let reads = piece.reads.iter().map(|reads| &reads.path);
+            [&piece.package, &piece.name, &piece.file]
+                .into_iter()
+                .chain(&piece.test)
+                .chain(reads)
+        });
+        let packages = self.links.packages.iter();
+        let scripts = self.scripts.iter().flat_map(|(package, reads)| {
+            iter::once(package).chain(reads.iter().map(|reads| &reads.path))
+        });
+        let left_out = self.left_out.iter();
+        pieces
+            .chain(packages.flat_map(|(folder, name)| [folder, name]))
+            .chain(scripts)
+            .chain(left_out.flat_map(|(file, name)| [file, name]))
+            .map(String::as_str)
+    }
+
     /// Those of `links`, the code of the commit of `files`, of which the compiler read `code`.
     pub(crate) fn of<'f>(
         mut links: Links,
@@ -180,12 +221,19 @@ impl Tests {
             folder => format!("{folder}/{SCRIPT}"),
         };
         let scripts: Vec<String> = links.packages.keys().map(|one| script(one)).collect();
-        let scripts = files.texts(scripts.iter().map(String::as_str))?;
-        let texts = files.texts(code.map(String::as_str))?;
+        let mut named: Vec<&str> = code.map(String::as_str).collect();
+        named.extend(scripts.iter().map(String::as_str));
+        let Some(texts) = files.texts_within(named, MOST_TEXT)? else {
+            let why = format!("its code takes more than {} MB", MOST_TEXT >> 20);
+            return Ok(Tests::lacking(files.commit, why));
+        };
         let paths = Paths::of(&links, &ids);
-        let read = paths.read_by_pieces(&texts);
+        let Some(read) = paths.read_by_pieces(&texts) else {
+            let why = format!("its code names files more than {MOST_READS} times");
+            return Ok(Tests::lacking(files.commit, why));
+        };
         let scripts = links.packages.iter().filter_map(|(folder, package)| {
-            let text = scripts.get(&script(folder))?;
+            let text = texts.get(&script(folder))?;
             let lines: Vec<&str> = text.lines().collect();
             Some((package.clone(), paths.read_by_script(&lines, folder)))
         });
@@ -200,6 +248,17 @@ impl Tests {
             left_out: BTreeSet::new(),
             lacks: Vec::new(),
         })
+    }
+
+    /// No list of `commit`, for `why`: a change of it picks every test.
+    fn lacking(commit: &Sha, why: String) -> Tests {
+        Tests {
+            commit: commit.clone(),
+            links: Links::default(),
+            scripts: BTreeMap::new(),
+            left_out: BTreeSet::new(),
+            lacks: vec![why],
+        }
     }
 
     pub(crate) fn written(&self) -> serde_json::Result<Vec<u8>> {
@@ -259,8 +318,9 @@ impl<'l> Paths<'l> {
         Paths { links, ids, named }
     }
 
-    /// What each piece may read, in their order; `texts` holds their files.
-    fn read_by_pieces(&self, texts: &Texts) -> Vec<BTreeSet<Reads>> {
+    /// What each piece may read, in their order; `texts` holds their files. None where that is more than
+    /// [`MOST_READS`].
+    fn read_by_pieces(&self, texts: &Texts) -> Option<Vec<BTreeSet<Reads>>> {
         let mut of_file: BTreeMap<&str, Vec<(u32, &Piece)>> = BTreeMap::new();
         for (number, piece) in self.links.numbered() {
             of_file
@@ -269,6 +329,7 @@ impl<'l> Paths<'l> {
                 .push((number, piece));
         }
         let mut read = vec![BTreeSet::new(); self.links.pieces.len()];
+        let mut count = 0;
         for (file, pieces) in of_file {
             let Some(text) = texts.get(file) else {
                 continue;
@@ -279,10 +340,14 @@ impl<'l> Paths<'l> {
                 let for_tests = self.links.piece(number).is_some_and(|one| one.for_tests);
                 if let Some(read) = read.get_mut(number as usize) {
                     *read = self.read(&lines, home, &[home, beside], for_tests);
+                    count += read.len();
+                    if count > MOST_READS {
+                        return None;
+                    }
                 }
             }
         }
-        read
+        Some(read)
     }
 
     /// What `lines` may read, the build script of the package at `home`. It finds the folders above by code, so what it names
