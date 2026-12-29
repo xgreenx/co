@@ -861,7 +861,7 @@ fn a_marked_key_goes_to_the_company_s_own_machine_alone() -> Outcome {
     let key = |edge: &str| format!("-----{edge} EC {} KEY-----", "PRIVATE");
     company.setting(
         "approvals.toml",
-        "[threads]\nrefuse = ['ghp_[A-Za-z0-9]{36,}', '-----BEGIN [A-Z ]*PRIVATE KEY-----']\n[notes]\nrefuse = []\n",
+        "[threads]\nrefuse = ['ghp_[A-Za-z0-9]{36,}', '-----BEGIN [A-Z ]*PRIVATE KEY-----']\n[notes]\nrefuse = ['(?i)token=(?P<mixed>\\w{8,})']\n",
     )?;
     let token = token();
     let one = format!("one {token}");
