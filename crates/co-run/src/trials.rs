@@ -219,8 +219,9 @@ impl PickedTests {
     ) -> Result<Sha, Stays> {
         let mut texts: BTreeMap<String, String> =
             [(format!("{LAID}/tests"), self.digests())].into();
-        if !self.likely.is_empty() {
-            let names: Vec<&str> = self.likely.iter().map(String::as_str).collect();
+        let likely = self.likely();
+        if !likely.is_empty() {
+            let names: Vec<&str> = likely.iter().map(String::as_str).collect();
             let order = format!(
                 "[[profile.default.overrides]]\nfilter = 'test(/(^|::)({})$/)'\npriority = 100\n",
                 names.join("|")
