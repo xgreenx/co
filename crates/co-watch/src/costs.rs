@@ -85,6 +85,9 @@ const KEPT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// not into others, so against one version alone nearly every version seems to cost more somewhere.
 const EARLIER: usize = 3;
 
+/// How far before a version's first full stretch the last times are looked for that a part ran which seldom does.
+const BACK: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
 /// What something cost.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -110,6 +113,17 @@ impl Cost {
     /// All its processor time, in microseconds.
     pub fn core_us(&self) -> u64 {
         self.own_us + self.children_us
+    }
+
+    /// It without what `other`, a part of it, cost.
+    fn without(self, other: Cost) -> Cost {
+        Cost {
+            turns: self.turns.saturating_sub(other.turns),
+            own_us: self.own_us.saturating_sub(other.own_us),
+            children_us: self.children_us.saturating_sub(other.children_us),
+            read: self.read.saturating_sub(other.read),
+            programs: self.programs.saturating_sub(other.programs),
+        }
     }
 }
 
@@ -190,19 +204,9 @@ impl Stretch {
             all += *part;
             all
         });
-        let Cost {
-            own_us,
-            children_us,
-            read,
-            programs,
-            ..
-        } = self.whole;
         Cost {
             turns: 0,
-            own_us: own_us.saturating_sub(named.own_us),
-            children_us: children_us.saturating_sub(named.children_us),
-            read: read.saturating_sub(named.read),
-            programs: programs.saturating_sub(named.programs),
+            ..self.whole.without(named)
         }
     }
 
@@ -320,8 +324,38 @@ impl Stretches {
         }
     }
 
+    /// For each of `parts` the last [`EARLIER`] of `stretches`, the newest first, in which it ran, or as many as there are; none
+    /// for a part that ran in none. Only a stretch as long as those compared counts. No more are read than it takes.
+    fn ran_in<'k>(
+        &self,
+        mut parts: BTreeSet<String>,
+        stretches: impl IntoIterator<Item = &'k Kept>,
+    ) -> Result<BTreeMap<String, Vec<Stretch>>, StateError> {
+        let mut ran: BTreeMap<String, Vec<Stretch>> = BTreeMap::new();
+        for stretch in stretches {
+            if parts.is_empty() {
+                break;
+            }
+            let file = self.file(stretch)?;
+            let stretch = file.state();
+            if !stretch.is_full() || stretch.is_long() {
+                continue;
+            }
+            parts.retain(|part| {
+                if !stretch.parts.contains_key(part) {
+                    return true;
+                }
+                let times = ran.entry(part.clone()).or_default();
+                times.push(stretch.clone());
+                times.len() < EARLIER
+            });
+        }
+        Ok(ran)
+    }
+
     /// The first full stretch of `version` against those of the last [`EARLIER`] versions before it that have one, or of as
-    /// many as there are; none without any. One that lasted too long is passed over. No other stretch is read.
+    /// many as there are; none without any. One that lasted too long is passed over. Another stretch is read only for a part
+    /// that costs enough to be told and did not run in each of those before.
     pub fn compared(&self, version: &str) -> Result<Option<Compared>, StateError> {
         let kept = self.kept()?;
         let first = |stretches: &mut dyn Iterator<Item = &Kept>| {
@@ -334,7 +368,8 @@ impl Stretches {
             return Ok(None);
         };
         let mut looked = BTreeSet::from([version]);
-        let before = || kept.iter().filter(|stretch| stretch.began < now.began);
+        let began = now.began;
+        let before = || kept.iter().filter(|stretch| stretch.began < began);
         let mut found = Vec::new();
         for earlier in before().rev() {
             if looked.insert(&earlier.version)
@@ -348,7 +383,20 @@ impl Stretches {
                 }
             }
         }
-        Ok((!found.is_empty()).then_some(Compared { before: found, now }))
+        if found.is_empty() {
+            return Ok(None);
+        }
+        let mut compared = Compared {
+            before: found,
+            now,
+            seldom: BTreeMap::new(),
+        };
+        let week = before().rev().take_while(|stretch| {
+            Duration::try_from(began.duration_since(stretch.began))
+                .is_ok_and(|ago| ago <= BACK)
+        });
+        compared.seldom = self.ran_in(compared.lacked(), week)?;
+        Ok(Some(compared))
     }
 }
 

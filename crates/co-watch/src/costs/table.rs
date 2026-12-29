@@ -110,6 +110,9 @@ impl fmt::Display for Table {
         for one in costlier {
             writeln!(f, "{one}")?;
         }
+        if let Some(aside) = compared.aside() {
+            writeln!(f, "{aside}")?;
+        }
         Ok(())
     }
 }
