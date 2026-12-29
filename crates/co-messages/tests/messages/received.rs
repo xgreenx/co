@@ -22,10 +22,13 @@ use co_messages::{
         MeetingId,
         Sent,
     },
-    msg::shown::{
-        Footer,
-        Header,
-        Shown,
+    msg::{
+        acted::AskedAct,
+        shown::{
+            Footer,
+            Header,
+            Shown,
+        },
     },
     question::Whom,
 };
@@ -316,4 +319,43 @@ fn a_header_and_a_question_name_a_role_as_the_company_does() {
     let whom = Whom::Role("team-lead".to_owned());
     assert_eq!(whom.to_string(), format!("role:{lead}"));
     assert_eq!(whom.to_string().parse(), Ok(whom));
+}
+
+/// Break: leave the acts out of the header, and the reader answers in words what an act would end.
+#[test]
+fn a_header_names_each_act_that_answers_its_ask() {
+    let received = |acts: Vec<AskedAct>| Received {
+        at: "2026-12-17T16:00:00+00:00".parse().expect("a time"),
+        message: Message {
+            envelope: Envelope {
+                id: id("M-0001"),
+                sender: Sender::Member("local_lead".parse().expect("a session")),
+                name: member_name("lead-1"),
+                to: Vec::new(),
+                address: "dev-2".into(),
+                kind: Sort::Ask,
+                acts,
+                no_deadline: false,
+                re: None,
+                answer: false,
+                meeting: None,
+            },
+            text: "The menu is next.".into(),
+        },
+        labels: Vec::new(),
+        moved_from: None,
+    };
+    let plain = "M-0001 from lead-1 to dev-2 at 2026-12-17T16:00:00+00:00";
+    assert_eq!(Header(&received(Vec::new())).to_string(), plain);
+    let request = "https://github.com/acme/menu/pull/7";
+    let acts = vec![
+        AskedAct::Verdict(request.parse().expect("a link")),
+        AskedAct::End("T-0001/Menu".parse().expect("a row")),
+    ];
+    assert_eq!(
+        Header(&received(acts)).to_string(),
+        format!(
+            "{plain} (answered by the verdict on {request} and the end of T-0001/Menu)"
+        )
+    );
 }
