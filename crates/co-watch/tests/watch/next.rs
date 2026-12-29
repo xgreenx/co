@@ -2301,6 +2301,57 @@ fn a_list_of_open_requests_that_does_not_read_fails_the_duty_until_it_does() {
     assert_eq!(after(false, true, false), ([false; 2], false));
 }
 
+/// Breaks: say nothing more of a list that is asked for no longer, and its failure stands for good; or say it once alone,
+/// and a turn that does not save it loses it.
+#[test]
+fn a_list_that_is_asked_for_no_longer_fails_no_more() {
+    let mut round = Round::of(ci(HEAD, RollupState::Success, &[]));
+    let build = TempDir::new().expect("a folder");
+    let projects = build.path().join("projects.toml");
+    fs::write(&projects, "yard = [\"acme-yard/*\"]\n").expect("written");
+    let config = round.desk.config.clone();
+    let settings = || {
+        Settings::from(SettingsSet {
+            build: Build::at(build.path()),
+            config: config.clone(),
+            limits: StaffLimits::default(),
+        })
+    };
+    round.looks.settings = settings();
+    let repo = pull(URL).repo;
+    round.standings.work_goes_on_in([repo.clone()].into());
+    let mut github = github(ci(HEAD, RollupState::Success, &[]));
+    github.hidden.insert(repo.clone());
+    round.looks.github = Arc::new(github);
+    let mut duty = RequestReads {
+        requests: Arc::clone(&round.standings),
+        tried: Vec::new(),
+    };
+    let mut fails = |round: &Round| {
+        round.desk.folder.clock().pass(Duration::from_secs(5 * 60));
+        round.standings.list_open(&round.looks);
+        let Ok(_) = duty.pass(&mut (), round.looks.store.now());
+        let lists = duty.tried().iter().filter(|one| one.key.name == "list");
+        lists
+            .filter_map(|one| Some((one.key.of.clone()?, one.failed.is_some())))
+            .collect::<BTreeMap<String, bool>>()
+    };
+    let both =
+        |fail| BTreeMap::from([("acme-yard".to_owned(), fail), (repo.to_string(), fail)]);
+    assert_eq!(fails(&round), both(true));
+
+    fs::write(&projects, "").expect("written");
+    round.standings.work_goes_on_in(BTreeSet::new());
+    round.looks.settings = settings();
+    assert_eq!(fails(&round), both(false), "no list is asked for");
+    assert_eq!(fails(&round), both(false), "the next turn");
+
+    round.standings.work_goes_on_in([repo.clone()].into());
+    let again =
+        BTreeMap::from([("acme-yard".to_owned(), false), (repo.to_string(), true)]);
+    assert_eq!(fails(&round), again, "one is asked for again");
+}
+
 /// A read may tell of some requests and leave others out, each for its own reason. Breaks: pass over those left out; take
 /// a used-up limit, or a request that is asked about later, for a failure; or have one of these end a failure.
 #[test]

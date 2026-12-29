@@ -6251,6 +6251,24 @@ fn the_next_build_removes_what_one_of_another_version_left_that_was_cut() {
     assert!(cut.join("trial.json").exists());
 }
 
+/// A disk lists the two in an order of its own, so each is once the one that stays. Break: end at the first that does.
+#[test]
+fn a_cut_build_that_can_not_be_removed_keeps_no_other_one() {
+    for stays in [0, 1] {
+        let versions = Versions::without_releases([true; 3]);
+        let kept = versions.checkout._folder.path().join("co-update/versions");
+        let cut = [0, 1].map(|at| kept.join(&versions.commits[at]).join("build"));
+        for build in &cut {
+            fs::create_dir_all(build).expect("a folder");
+        }
+        symlink("nowhere", cut[stays].join("program")).expect("a link");
+
+        assert_eq!(versions.once(), End::Newest);
+        assert!(versions.built(), "a program");
+        assert_eq!(cut.map(|build| build.exists()), [stays == 0, stays == 1]);
+    }
+}
+
 /// Breaks: tell of the first build that was put off; tell of the second to a call alone, which another one takes back while
 /// the third goes on; tell each in words of its own.
 #[test]
