@@ -3,9 +3,9 @@
 use crate::{
     facts::{
         Crates,
+        Role,
         Target,
     },
-    testcode::TestCode,
     tests::Test,
 };
 use co_facts::{
@@ -17,6 +17,10 @@ use co_facts::{
 use serde::{
     Deserialize,
     Serialize,
+};
+use sha2::{
+    Digest as _,
+    Sha256,
 };
 use std::collections::{
     BTreeMap,
@@ -57,11 +61,15 @@ pub(crate) struct Piece {
     pub(crate) for_tests: bool,
     /// What it uses.
     pub(crate) uses: BTreeSet<u32>,
+    /// A digest of everything that the compiler found by the names in it, the code of others too. A piece that lacks it
+    /// differs from each that has one.
+    #[serde(default)]
+    pub(crate) means: u64,
     /// What it calls by a trait, on a type that only the running program knows.
     pub(crate) by_trait: BTreeSet<u32>,
     /// What it stands for, where an `impl` of a trait holds it.
     pub(crate) stands_for: Option<StandsFor>,
-    /// The files that it may read, by what its text says.
+    /// The files that it may read, by the texts in it.
     pub(crate) reads: BTreeSet<Reads>,
 }
 
@@ -102,15 +110,60 @@ struct Making {
     numbers: HashMap<String, u32>,
     /// The programs of the repository, each by its name with the number of its `main`.
     programs: BTreeMap<String, u32>,
+    /// What each piece says.
+    spoken: Vec<Spoken>,
+    /// What each piece means by its names, a digest each.
+    means: HashMap<u32, BTreeSet<u64>>,
+}
+
+/// What code says of the files that it reads.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Spoken {
+    /// The texts in it.
+    pub(crate) texts: BTreeSet<String>,
+    /// The names of what it uses that is not the standard library's, those of the modules and types around it too.
+    pub(crate) names: BTreeSet<String>,
+}
+
+impl Spoken {
+    /// Takes in those of `item`, which is one of `facts`.
+    pub(crate) fn add(&mut self, facts: &Facts, item: &Item) {
+        let texts = item.says.iter().flat_map(|said| &said.texts);
+        self.texts.extend(texts.cloned());
+        let uses = item.uses.iter().chain(item.loops.iter().flatten());
+        let paths = uses.filter_map(|used| facts.path(used.path));
+        let names = paths
+            .flat_map(|path| path.paths())
+            .flat_map(|path| path.split("::"));
+        self.names
+            .extend(names.filter(|name| !name.is_empty()).map(str::to_owned));
+    }
+}
+
+/// What a name means, as a number that is the same wherever it is made.
+trait Digested {
+    fn digested(&self) -> u64;
+}
+
+impl Digested for [u8] {
+    fn digested(&self) -> u64 {
+        let digest = Sha256::digest(self);
+        let first = digest.first_chunk().copied();
+        u64::from_le_bytes(first.unwrap_or_default())
+    }
 }
 
 impl Links {
-    pub(crate) fn of(crates: &BTreeMap<Target, Vec<Facts>>, known: &Crates<'_>) -> Links {
+    /// Those of `crates`, and what each piece says, in their order.
+    pub(crate) fn of(
+        crates: &BTreeMap<Target, Vec<Facts>>,
+        known: &Crates<'_>,
+    ) -> (Links, Vec<Spoken>) {
         let mut making = Making::default();
         let all = || {
             let targets = crates.iter().enumerate();
             // No test leads there, and what one uses its package's code does not.
-            let targets = targets.filter(|(_, (target, _))| !target.beside);
+            let targets = targets.filter(|(_, (target, _))| target.role != Role::Beside);
             targets.flat_map(|(number, (target, builds))| {
                 builds.iter().map(move |facts| (number, target, facts))
             })
@@ -123,7 +176,13 @@ impl Links {
                 making.join((known, number), target, facts, item);
             }
         }
-        making.links
+        for (number, means) in &making.means {
+            let all: Vec<u8> = means.iter().flat_map(|one| one.to_le_bytes()).collect();
+            if let Some(piece) = making.links.pieces.get_mut(*number as usize) {
+                piece.means = all.digested();
+            }
+        }
+        (making.links, making.spoken)
     }
 
     /// The folder and the name of the package that holds `file`.
@@ -168,8 +227,9 @@ impl Links {
 impl Making {
     /// Takes in the pieces of a crate.
     fn take(&mut self, target: &Target, facts: &Facts) {
-        let folder = target.folder().to_owned();
-        self.links.packages.insert(folder, target.package.clone());
+        self.links
+            .packages
+            .insert(target.folder.clone(), target.package.clone());
         for item in &facts.items {
             let next = u32::try_from(self.links.pieces.len()).unwrap_or(u32::MAX);
             let number = *self.numbers.entry(target.symbol(item)).or_insert(next);
@@ -183,10 +243,14 @@ impl Making {
                     for_tests: true,
                     ..Piece::default()
                 });
+                self.spoken.push(Spoken::default());
             }
-            let for_tests = facts.with_tests || TestCode::is_beside(&item.file);
+            let for_tests = !target.serves(facts);
             if let Some(piece) = self.links.pieces.get_mut(number as usize) {
                 piece.for_tests &= for_tests;
+            }
+            if let Some(spoken) = self.spoken.get_mut(number as usize) {
+                spoken.add(facts, item);
             }
             if !for_tests && item.place == "main()." {
                 self.programs.insert(target.name.clone(), number);
@@ -214,10 +278,14 @@ impl Making {
         };
         let (mut uses, mut by_trait) = (BTreeSet::new(), BTreeSet::new());
         let mut starts = false;
+        let mut means = BTreeSet::from([item.standard]);
+        let of_trait = item.implements.and_then(|of| facts.path(of));
+        means.extend(of_trait.map(|of| format!("for {of}").as_bytes().digested()));
         for used in &item.uses {
             let Some(path) = facts.path(used.path) else {
                 continue;
             };
+            means.insert(format!("{:?} {path}", used.how).as_bytes().digested());
             starts |= path.starts_with(STARTS);
             match used.how {
                 How::Trait => by_trait.extend(number_of(path, used.how)),
@@ -239,6 +307,7 @@ impl Making {
             uses.extend(self.started(item, starts));
         }
         uses.remove(&own);
+        self.means.entry(own).or_default().extend(means);
         if let Some(piece) = self.links.pieces.get_mut(own as usize) {
             piece.uses.extend(uses);
             piece.by_trait.extend(by_trait);
@@ -294,22 +363,9 @@ impl Named for str {
 }
 
 impl Target {
-    /// The folder of its package.
-    fn folder(&self) -> &str {
-        let below = ["src/", "tests/", "benches/", "examples/"];
-        let ends = below
-            .iter()
-            .filter_map(|below| match self.root.find(below) {
-                Some(0) => Some(0),
-                _ => self.root.rfind(&format!("/{below}")),
-            });
-        let ends = ends.min().or_else(|| self.root.rfind('/'));
-        self.root.get(..ends.unwrap_or(0)).unwrap_or_default()
-    }
-
     /// Its test program, as nextest names it.
     fn tested_as(&self) -> String {
-        let below = self.root.strip_prefix(self.folder()).unwrap_or(&self.root);
+        let below = self.root.strip_prefix(&*self.folder).unwrap_or(&self.root);
         let below = below.trim_start_matches('/');
         let named = |folder: &str| {
             let below = below.strip_prefix(folder)?;
@@ -320,7 +376,7 @@ impl Target {
             (Some(name), ..) => format!("{}::{name}", self.package),
             (_, Some(name), _) => format!("{}::bin/{name}", self.package),
             (.., Some(name)) => format!("{}::example/{name}", self.package),
-            _ if self.library => self.package.clone(),
+            _ if self.role == Role::Library => self.package.clone(),
             _ if self.package.replace('-', "_") == self.name => {
                 format!("{0}::bin/{0}", self.package)
             }
@@ -333,17 +389,6 @@ impl Piece {
     /// Whether it is a function or a method.
     pub(crate) fn is_function(&self) -> bool {
         self.name.ends_with("().")
-    }
-
-    /// Its last name, without what tells its kind.
-    pub(crate) fn last(&self) -> &str {
-        let name = self.name.trim_end_matches(['(', ')', '.', '#', '!']);
-        name.rsplit(['/', ' ', '#', ']']).next().unwrap_or(name)
-    }
-
-    /// Whether it is a type or a trait.
-    pub(crate) fn is_type(&self) -> bool {
-        self.name.ends_with('#')
     }
 
     /// The name of a test, as its program calls it: `shims::a_link_stands`.

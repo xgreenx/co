@@ -46,6 +46,8 @@ pub use whole::WholeRun;
 
 /// The file's name in the build folder.
 const FILE: &str = "lanes.toml";
+/// The program that records what each test runs, with the commit as its one word.
+pub const RECORDER: &str = "co-recorder";
 
 /// What the queue may start, which reasons go ahead of the others, and how each repository's runs start.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -79,8 +81,7 @@ pub struct Lanes {
     /// When a run without output is ended; never without it.
     silent: Option<Silent>,
     /// How old what each test ran may get before it is recorded anew.
-    #[serde(default)]
-    record: Renewal,
+    record: Option<Renewal>,
     #[serde(default)]
     repo: BTreeMap<Repo, RepoRun>,
 }
@@ -674,7 +675,28 @@ impl Lanes {
 
     /// How old what each test ran may get.
     pub fn renewal(&self) -> Renewal {
-        self.record
+        self.record.unwrap_or_default()
+    }
+
+    /// The lists that lack [`RECORDER`] though `[record]` asks for recordings: each would end before its turn, or never begin.
+    pub fn without_recorder(&self) -> Vec<&'static str> {
+        if self.record.is_none() {
+            return Vec::new();
+        }
+        let there = self.leaves.as_ref().map(|leaves| &leaves.programs);
+        let lists = [
+            ("`programs`", Some(&self.programs)),
+            ("`programs` under `[leaves]`", there),
+        ];
+        let command = [RECORDER.to_owned()];
+        let lacks = |programs: &Vec<Program>| {
+            !programs.iter().any(|program| program.starts(&command))
+        };
+        lists
+            .into_iter()
+            .filter(|(_, programs)| programs.is_some_and(lacks))
+            .map(|(list, _)| list)
+            .collect()
     }
 
     /// Whether the other machine takes runs of `command` in `repo`.

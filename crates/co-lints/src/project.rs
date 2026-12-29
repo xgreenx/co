@@ -8,6 +8,7 @@ use std::{
     sync::Arc,
 };
 
+use co_core::TestPath as _;
 use tree_sitter::Node;
 
 use crate::{
@@ -142,7 +143,7 @@ impl Project {
     pub fn of<'t>(files: impl IntoIterator<Item = (&'t str, &'t str)>) -> Project {
         let read = files
             .into_iter()
-            .filter(|(path, _)| Script::is_at(path) && !Tree::is_test(path));
+            .filter(|(path, _)| Script::is_at(path) && !path.is_test());
         let modules = read.filter_map(|(path, text)| {
             let script = Script::of(path, text).ok()?;
             Some((path.to_owned(), Arc::new(script.module())))

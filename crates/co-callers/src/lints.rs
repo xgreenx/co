@@ -56,7 +56,6 @@ use crate::{
         Item,
     },
     rules::Rules,
-    testcode::TestCode,
 };
 use co_core::SolidityPath as _;
 use co_facts::{
@@ -135,7 +134,8 @@ impl Index {
 
 impl Lints {
     /// Those of a repository's `compiled` crates, whose joined `items` tell who calls each and stand in the packages of a
-    /// program where `served` says so. What code that was not read names is `named`, and `rules` are the project's own words.
+    /// program where `served` says so. What code that was not read names is `named`, and `rules` are the project's
+    /// settings.
     pub(crate) fn of(
         compiled: &Compiled,
         known: &Crates<'_>,
@@ -146,7 +146,10 @@ impl Lints {
         let all = || compiled.facts.values().flatten();
         let handed: HashSet<(&str, u32)> = all()
             .flat_map(|facts| &facts.items)
-            .filter(|item| item.handed)
+            .filter(|item| {
+                let needs = item.needs.as_ref();
+                item.handed || needs.is_some_and(|needs| rules.tests.hold(needs))
+            })
             .map(|item| (item.file.as_str(), item.line))
             .collect();
         let with_scripts = || all().chain(&compiled.scripts);
@@ -179,9 +182,11 @@ impl Lints {
                 find.key = format!("{} {times}", find.key);
             }
         }
-        let stored = with_scripts().flat_map(|facts| &facts.stored);
-        let stored: BTreeSet<&Stored> =
-            stored.filter(|of| !TestCode::is_beside(&of.file)).collect();
+        let stored: BTreeSet<&Stored> = compiled
+            .products()
+            .chain(&compiled.scripts)
+            .flat_map(|facts| &facts.stored)
+            .collect();
         let runs: BTreeSet<_> = with_scripts()
             .flat_map(|facts| &facts.runs)
             .chain(parsed.clone().flat_map(|parsed| &parsed.runs))

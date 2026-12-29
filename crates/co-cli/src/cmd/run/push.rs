@@ -71,6 +71,7 @@ use super::{
     PushOf,
     Queue,
     StaffHold,
+    Untold,
     start::QUEUED,
     stopped::Stopped,
 };
@@ -584,6 +585,7 @@ impl PushRun<'_, '_, '_> {
             heads: HeadAsk::default(),
         };
         let mut cleared = Cleared::Nothing;
+        let mut untold = None;
         for step in steps {
             let (mut runs, mut failed) = (Vec::new(), String::new());
             for command in step {
@@ -606,6 +608,7 @@ impl PushRun<'_, '_, '_> {
                     }
                     // GitHub's jobs answer no check of a push.
                     Ok((_, Added::Nothing(_) | Added::Answered(_))) => {}
+                    Ok((_, Added::Untold(Untold(why)))) => untold = Some(why),
                     Err(why) => {
                         let _ = writeln!(failed, "- `{words}` did not start: {why}");
                     }
@@ -626,7 +629,10 @@ impl PushRun<'_, '_, '_> {
                 return Ok(Checks::Failed(failed));
             }
         }
-        Ok(Checks::Cleared(cleared))
+        Ok(Checks::Cleared(match untold {
+            Some(why) => Cleared::Unchecked(format!("no test ran: {why}")),
+            None => cleared,
+        }))
     }
 
     /// `runs` once each is over; none where the other machine takes none of them for [`SILENT`], and they are out then.

@@ -12,8 +12,8 @@ A number is due where the newest commit of `main` that served and passed its loo
 every note there, since the release is built from the merged commit; the request says which commit served. A note that
 ends with `.do.md` grows the middle number, any other the last one. It opens nothing and says why while the last number
 is on its way or a number's request is open. It needs `gh`, and git with a name to sign off with. Where the request is
-refused, call it again: the branch waits for it. Where the request conflicts with `main`, or a `.do.md` came to `main`
-after the cut, close it, delete its branch and call this again.
+refused, call it again: the branch waits for it. Where the request conflicts with `main`, or after the cut a `.do.md`
+came to `main` or a note there changed or went, close it, delete its branch and call this again.
 """
 
 import json
@@ -91,8 +91,9 @@ Whoever takes `co` from its releases gets what `main` has got since {self.last}.
 
 **Not verified**
 - What `main` got after {self.served[:8]}. The release holds that too, and `CHANGELOG.md` tells it up to \
-{self.commit[:8]}. Did a `.do.md` come to `main` since? Then close this and cut the number again, or no \
-version tells that step before the update.
+{self.commit[:8]}. Before the merge, `git diff --name-status {self.commit[:8]} origin/main -- 'changes/*.md'` may \
+print only new notes, and no `.do.md`. Anything else: close this and cut the number again, or `CHANGELOG.md` lacks a \
+step to take, or tells what `main` has changed or dropped since.
 """
 
     def moved(self, text: str, before: str) -> str:

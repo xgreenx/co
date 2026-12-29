@@ -84,7 +84,9 @@ impl<'tcx> Lints<'tcx> for TyCtxt<'tcx> {
             let span = self.item_ident(id).span;
             let (file, line, _) = self.lines(span);
             let place = (file, line);
-            if written.handed.contains(&place) || written.named.contains(name.as_str()) {
+            if written.handed.contains_key(&place)
+                || written.named.contains(name.as_str())
+            {
                 return None;
             }
             let ((file, line), signature) = (place, self.signature(id)?);
