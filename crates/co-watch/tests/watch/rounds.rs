@@ -1,0 +1,311 @@
+//! The rounds of review: when the author of a change hears of the `changes` asked there, and of which.
+
+use std::sync::Arc;
+
+use co_core::{
+    Body,
+    Decision,
+    Group,
+    PrSettled,
+    PrState,
+    Sha,
+    StaffLimits,
+    Verdict,
+};
+use co_fixtures::{
+    github::FakeGitHub,
+    settings::settings,
+    tasks::{
+        HEAD,
+        URL,
+        commit_id,
+        pull,
+        session,
+        verdict_of,
+    },
+};
+use co_messages::{
+    members::KeptStaff,
+    messages::record::Wake,
+};
+use co_store::{
+    roster::Change,
+    task::Task,
+};
+use co_watch::{
+    duty::{
+        Duty as _,
+        Passed,
+    },
+    rounds::{
+        Looked,
+        Rounds,
+        RoundsTold,
+    },
+};
+
+use crate::duties::Desk;
+
+/// The staffed task (co-fixtures' `TaskFolder::staffed`), whose every event is of 10:00.
+const TASK: &str = "T-0001";
+const AUTHOR: &str = "local_developer";
+/// A minute after the first `changes`, the last one before their round is over, and that moment.
+const SOON: &str = "2026-12-17T10:01:00Z";
+const LAST: &str = "2026-12-17T10:14:59Z";
+const OVER: &str = "2026-12-17T10:15:00Z";
+/// The request's next commit.
+const NEXT: &str = "cccccccccccccccccccccccccccccccccccccccc";
+
+const DEVELOPER: (&str, &str) = ("developer", "developer");
+const PEER: (&str, &str) = ("peer", "developer");
+const LEAD: (&str, &str) = ("team-lead", "team-lead");
+const AUDITOR: (&str, &str) = ("security-auditor", "security-auditor");
+const ARCHITECT: (&str, &str) = ("architect", "architect");
+
+/// The staffed task, whose developer wrote PR 9 that its three other positions read, and the duty over it.
+struct Reviews {
+    desk: Desk,
+    duty: Rounds,
+}
+
+impl Reviews {
+    fn new() -> Reviews {
+        let desk = Desk::planned(&[]);
+        desk.at(SOON);
+        let duty = Reviews::started(&desk);
+        Reviews { desk, duty }
+    }
+
+    /// The duty as a daemon starts it.
+    fn started(desk: &Desk) -> Rounds {
+        let mut github = FakeGitHub::new();
+        github.add(URL, HEAD, &[]);
+        Rounds {
+            staff: Arc::new(KeptStaff::of(Arc::clone(desk.store.reading()))),
+            room: Arc::clone(&desk.room),
+            carry: desk.carry(&Arc::new(github)),
+            settings: settings(StaffLimits::default()),
+            looked: Looked::default(),
+        }
+    }
+
+    fn write(&self, by: &str, body: impl Into<Body>) {
+        let by = session(&format!("local_{by}"));
+        self.desk
+            .tasks
+            .append(TASK, &by, body.into(), None)
+            .unwrap();
+    }
+
+    fn says_at(&self, sha: Sha, (by, role): (&str, &str), decision: Decision) {
+        let required: Vec<Group> = ["security-auditor", "developer", "team-lead"]
+            .map(|role| vec![role.to_owned()])
+            .into();
+        let verdict = Verdict {
+            required: required.into(),
+            sha: Some(sha),
+            name: format!("dry-{by}"),
+            ..verdict_of(role, decision)
+        };
+        self.write(by, verdict);
+    }
+
+    fn approve(&self, who: &[(&str, &str)]) {
+        for one in who {
+            self.says_at(commit_id(HEAD), *one, Decision::Approve);
+        }
+    }
+
+    fn changes(&self, who: (&str, &str)) {
+        self.says_at(commit_id(HEAD), who, Decision::Changes);
+    }
+
+    /// The author leaves the staff.
+    fn fires(&self) {
+        let name = "dry-developer";
+        self.desk.hire(AUTHOR, name, "developer");
+        let fired = Change::Fired {
+            at: SOON.parse::<jiff::Timestamp>().unwrap().into(),
+            name: name.to_owned(),
+        };
+        self.desk.roster(fired, "staff fire");
+    }
+
+    /// One turn at `now`: whom it told, and what.
+    fn told(&mut self, now: &str) -> Vec<(String, String)> {
+        self.desk.at(now);
+        let Passed::Told(ids) = self.desk.duties.turn(&mut self.duty) else {
+            panic!("the turn did not run")
+        };
+        ids.into_iter()
+            .map(|id| self.desk.room.logged(id))
+            .map(|sent| {
+                assert_eq!((sent.notice, sent.wake), (true, Some(Wake::Now)));
+                (sent.to.join(" "), sent.text)
+            })
+            .collect()
+    }
+
+    /// The message to `to` that `by` asked for changes at [`HEAD`], and what of it is `next`.
+    fn asked(&self, to: &str, by: &str, next: &str) -> (String, String) {
+        let thread = self.desk.tasks.root().join(TASK);
+        let thread = thread.join(Task::thread_path(&pull(URL)));
+        let text = format!(
+            "{TASK}: {by} asked for changes on {URL} at {HEAD}. {next}\nFindings: {}",
+            thread.display()
+        );
+        (to.to_owned(), text)
+    }
+
+    /// The same, once every seat answered.
+    fn whole(&self, to: &str, by: &str) -> (String, String) {
+        let next = "Every seat has answered it, so fold them into one push.";
+        self.asked(to, by, next)
+    }
+}
+
+/// Breaks: tell each `changes` as it comes; name one of them alone; or tell them again at the approves that follow.
+#[test]
+fn the_changes_of_a_round_come_in_one_message_once_every_seat_answered() {
+    let mut reviews = Reviews::new();
+    reviews.approve(&[DEVELOPER, ARCHITECT]);
+    for seat in [AUDITOR, PEER] {
+        reviews.changes(seat);
+        assert_eq!(reviews.told(SOON), []);
+    }
+    reviews.changes(LEAD);
+    let by = "security-auditor (dry-security-auditor), developer (dry-peer), team-lead (dry-team-lead)";
+    assert_eq!(reviews.told(SOON), [reviews.whole(AUTHOR, by)]);
+    reviews.approve(&[ARCHITECT, AUDITOR]);
+    assert_eq!(reviews.told(OVER), []);
+}
+
+/// Break: end a round on `changes` alone, and those given first reach nobody once the last seat approves.
+#[test]
+fn the_approve_of_the_last_seat_ends_the_round() {
+    let mut reviews = Reviews::new();
+    reviews.approve(&[DEVELOPER, AUDITOR]);
+    reviews.changes(LEAD);
+    assert_eq!(reviews.told(SOON), []);
+    reviews.approve(&[PEER]);
+    let by = "team-lead (dry-team-lead)";
+    assert_eq!(reviews.told(SOON), [reviews.whole(AUTHOR, by)]);
+}
+
+/// Breaks: wait for a seat that never comes, or leave out which one; hold the `changes` that come late for a round of
+/// their own; or send a message at a late approve.
+#[test]
+fn a_round_ends_a_quarter_of_an_hour_after_its_first_changes() {
+    let mut reviews = Reviews::new();
+    reviews.approve(&[DEVELOPER]);
+    reviews.changes(AUDITOR);
+    assert_eq!(reviews.told(LAST), []);
+    let over = OVER.parse().unwrap();
+    assert_eq!(reviews.duty.next(LAST.parse().unwrap()), Some(over));
+    let late = |open: &str| {
+        format!(
+            "Still without a verdict: {open}. Begin with these; what those seats ask comes in its own message."
+        )
+    };
+    let by = "security-auditor (dry-security-auditor)";
+    let first = reviews.asked(AUTHOR, by, &late("developer, team-lead"));
+    assert_eq!(reviews.told(OVER), [first]);
+    assert_eq!(reviews.told(OVER), []);
+    reviews.changes(PEER);
+    let second = reviews.asked(AUTHOR, "developer (dry-peer)", &late("team-lead"));
+    assert_eq!(reviews.told(OVER), [second]);
+    reviews.approve(&[LEAD]);
+    assert_eq!(reviews.told(OVER), []);
+}
+
+/// Break: drop a round with the commit it was at, and the author hears of its `changes` from nobody.
+#[test]
+fn a_push_ends_the_round_of_the_commit_before() {
+    let mut reviews = Reviews::new();
+    reviews.approve(&[DEVELOPER]);
+    reviews.changes(AUDITOR);
+    assert_eq!(reviews.told(SOON), []);
+    reviews.says_at(commit_id(NEXT), DEVELOPER, Decision::Approve);
+    let next = "`ccccccc` came before the round ended: your self-review there answers what is still open.";
+    let by = "security-auditor (dry-security-auditor)";
+    let asked = reviews.asked(AUTHOR, by, next);
+    assert_eq!(reviews.told(SOON), [asked]);
+    assert_eq!(reviews.told(OVER), []);
+}
+
+/// Breaks: keep in memory alone what was told, or since when a round goes on; or take for told what a pass said whose
+/// messages did not go out.
+#[test]
+fn a_restart_in_a_round_tells_it_once() {
+    let mut reviews = Reviews::new();
+    reviews.approve(&[DEVELOPER]);
+    reviews.changes(AUDITOR);
+    assert_eq!(reviews.told(SOON), []);
+    for _ in 0..2 {
+        let mut unsaved = RoundsTold::default();
+        let tells = reviews.duty.pass(&mut unsaved, OVER.parse().unwrap());
+        assert_eq!(tells.unwrap().len(), 1);
+    }
+    for told in [1, 0] {
+        reviews.duty = Reviews::started(&reviews.desk);
+        assert_eq!(reviews.told(OVER).len(), told);
+    }
+}
+
+/// Break: tell at the first pass of all the `changes` that stand, those among them whose authors heard long before.
+#[test]
+fn the_first_pass_passes_over_changes_of_the_days_before() {
+    let mut reviews = Reviews::new();
+    reviews.approve(&[DEVELOPER, PEER, LEAD]);
+    reviews.changes(AUDITOR);
+    assert_eq!(reviews.told("2026-12-18T10:00:01Z"), []);
+    let clock = reviews.desk.tasks.clock();
+    clock.set("2026-12-18T10:01:00Z".parse().unwrap());
+    reviews.changes(ARCHITECT);
+    let by = "architect (dry-architect)";
+    let told = reviews.told("2026-12-18T10:01:00Z");
+    assert_eq!(told, [reviews.whole(AUTHOR, by)]);
+}
+
+/// Breaks: tell the author of `changes` that the lead approved over; or keep back those that came after that approve.
+#[test]
+fn the_leads_approve_ends_the_changes_before_it_alone() {
+    let mut reviews = Reviews::new();
+    reviews.approve(&[DEVELOPER]);
+    reviews.changes(AUDITOR);
+    reviews.approve(&[LEAD]);
+    assert_eq!(reviews.told(OVER), []);
+    reviews.changes(PEER);
+    let by = "developer (dry-peer)";
+    assert_eq!(reviews.told(OVER), [reviews.whole(AUTHOR, by)]);
+}
+
+/// Breaks: tell the author its own `changes`; or read no end of the request, and ask for a push to one that is closed.
+#[test]
+fn the_authors_own_changes_and_a_settled_request_tell_nobody() {
+    let mut reviews = Reviews::new();
+    reviews.changes(DEVELOPER);
+    reviews.approve(&[PEER, AUDITOR, LEAD]);
+    assert_eq!(reviews.told(OVER), []);
+    reviews.changes(AUDITOR);
+    let settled = PrSettled {
+        url: pull(URL).into(),
+        state: PrState::Merged,
+    };
+    reviews.write("manager", settled);
+    assert_eq!(reviews.told(OVER), []);
+}
+
+/// Breaks: send to an author that left the staff; or tell the lead in its place of its own `changes`.
+#[test]
+fn the_lead_hears_the_changes_for_an_author_that_left() {
+    let mut reviews = Reviews::new();
+    reviews.fires();
+    reviews.approve(&[PEER, AUDITOR]);
+    reviews.changes(LEAD);
+    assert_eq!(reviews.told(OVER), []);
+    reviews.approve(&[LEAD]);
+    reviews.changes(ARCHITECT);
+    let by = "architect (dry-architect)";
+    assert_eq!(reviews.told(OVER), [reviews.whole("local_team-lead", by)]);
+}

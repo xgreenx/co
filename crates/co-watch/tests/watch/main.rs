@@ -83,6 +83,7 @@ mod resolved;
 mod ring;
 mod ringer;
 mod rolepin;
+mod rounds;
 mod rowfree;
 mod runends;
 mod runqueue;

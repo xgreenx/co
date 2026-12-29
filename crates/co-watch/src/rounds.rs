@@ -1,0 +1,427 @@
+//! Rounds of review: the author of a change hears of the `changes` asked at a commit in one message, once the round there
+//! is over. It is over with a verdict of each seat, [`ROUND`] after the first `changes`, or with a newer commit; `changes`
+//! that come later are told at once.
+//!
+//! The team lead's approve ends the `changes` given before it, so those are told to nobody.
+
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+        HashMap,
+    },
+    io,
+    mem,
+    path::Path,
+    sync::Arc,
+    time::Duration,
+};
+
+use co_core::{
+    At,
+    ChangeName,
+    Decision,
+    Group,
+    NamesChange as _,
+    Sha,
+    ShortSha as _,
+};
+use co_github::{
+    Carry,
+    CarryError,
+    KeptCarry,
+};
+use co_messages::{
+    members::KeptStaff,
+    messages::{
+        record::Wake,
+        room::Room,
+    },
+};
+use co_store::{
+    called::called,
+    index::Index,
+    roster::Absent,
+    settings::Settings,
+    task::{
+        Entry,
+        Task,
+        Turn,
+    },
+};
+use jiff::Timestamp;
+use serde::{
+    Deserialize,
+    Serialize,
+};
+
+use crate::duty::{
+    Duty,
+    News,
+    PassError,
+    STORE_REST,
+    Tell,
+    news::CountNews,
+};
+
+/// How long the first `changes` at a commit wait for the seats that are still open.
+pub const ROUND: Duration = Duration::from_secs(15 * 60);
+
+/// How often the requests are read with no change of a task, at least.
+const EVERY: Duration = Duration::from_secs(60 * 60);
+/// The shortest sleep: a moment that is past stays so while the passes fail.
+const PAUSE: Duration = Duration::from_secs(60);
+/// How far before the first pass `changes` are still told.
+const BEFORE: Duration = Duration::from_secs(24 * 60 * 60);
+/// How soon a request is read again whose verdicts could not be compared with its commit.
+const AGAIN: Duration = Duration::from_secs(5 * 60);
+
+/// The duty: one pass at each change of a task.
+pub struct Rounds {
+    /// The staff, whose tasks and roster the pass reads.
+    pub staff: Arc<KeptStaff>,
+    /// The mailroom, whose store tells of each change of a task.
+    pub room: Arc<Room>,
+    /// Which earlier verdicts count at a head.
+    pub carry: Arc<KeptCarry>,
+    /// Who of the staff is gone.
+    pub settings: Settings,
+    /// What the passes before found.
+    pub looked: Looked,
+}
+
+/// What was found of each open change with `changes`.
+type Seen = HashMap<ChangeName, Rests>;
+
+/// A change that had nothing more to tell: it rests while all three stand.
+#[derive(Debug)]
+struct Rests {
+    /// How many events its task had.
+    events: usize,
+    /// When its round is over.
+    due: Option<Timestamp>,
+    /// What the pass left as told, which stands only once its messages are out.
+    round: Round,
+}
+
+/// What a pass leaves for the next one.
+#[derive(Debug, Default)]
+pub struct Looked {
+    seen: Seen,
+    /// When the changes are read again of which GitHub did not tell.
+    again: Option<Timestamp>,
+}
+
+/// What the authors heard.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct RoundsTold {
+    /// Older `changes` than this are told to nobody: they were asked before anything was recorded here. None before the
+    /// first pass.
+    since: Option<Timestamp>,
+    /// The round of each open change with `changes`, by the change's name.
+    rounds: BTreeMap<String, Round>,
+}
+
+/// The round of a change.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+struct Round {
+    /// The commit it is about.
+    sha: Option<Sha>,
+    /// The `changes` that the author heard of, those at earlier commits among them.
+    told: BTreeSet<Given>,
+}
+
+impl Round {
+    /// Whether the author has `given` still to hear, where nothing before `since` is told.
+    fn owes(&self, given: &Given, since: Timestamp) -> bool {
+        Timestamp::from(given.at) >= since && !self.told.contains(given)
+    }
+}
+
+/// One `changes` of a review: who gave it for which position, and when.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+struct Given {
+    by: String,
+    role: String,
+    at: At,
+}
+
+/// What ended a round.
+enum End<'e> {
+    /// The last seat's verdict.
+    Whole,
+    /// [`ROUND`], with these seats still open.
+    Late(&'e [Group]),
+    /// The author's push of this commit.
+    Pushed(&'e Sha),
+}
+
+/// What a look at a change found.
+struct Found {
+    round: Round,
+    texts: Vec<String>,
+    /// Who hears them; none where nobody is left to.
+    to: Option<String>,
+    /// When the round that goes on is over.
+    due: Option<Timestamp>,
+}
+
+/// What one pass reads each change with.
+struct Pass<'p, 'c> {
+    /// The folder of the tasks.
+    root: &'p Path,
+    /// Who has no part in a round any more.
+    gone: &'p Absent,
+    /// The moment before which nothing is told.
+    since: Timestamp,
+    now: Timestamp,
+    carry: Carry<'c>,
+}
+
+/// An open change with `changes` in its thread.
+struct Open {
+    change: ChangeName,
+    task: Arc<Task>,
+}
+
+impl Open {
+    /// Those of `index`, each once, by the task it belongs to. Whether one has `changes` is known where `seen` has as many
+    /// events of its task.
+    fn all(index: &Index, seen: &Seen) -> Vec<Open> {
+        let mut open = Vec::new();
+        for task in &index.shared() {
+            for change in task.unsettled() {
+                let known = seen
+                    .get(change)
+                    .is_some_and(|rests| rests.events == task.events.len());
+                let asked = || {
+                    let thread = task.thread(&change.subject());
+                    thread.iter().any(Open::asks)
+                };
+                let owner = || index.task_of(&change.subject()).ok().flatten();
+                if (known || asked()) && owner().is_some_and(|owner| owner.id == task.id)
+                {
+                    open.push(Open {
+                        change: change.clone(),
+                        task: Arc::clone(task),
+                    });
+                }
+            }
+        }
+        open
+    }
+
+    /// Whether `entry` is a review that asks for changes.
+    fn asks(entry: &Entry<'_>) -> bool {
+        entry
+            .review()
+            .is_some_and(|given| given.decision == Decision::Changes)
+    }
+
+    /// The `changes` that `to` has still to answer at `sha`, each with its reviewer as a message names one: none that the
+    /// team lead's approve there came after, and none where `to` alone gave them.
+    fn standing(
+        &self,
+        sha: Option<&Sha>,
+        to: &str,
+        carry: &mut Carry<'_>,
+    ) -> Result<Vec<(Given, String)>, CarryError> {
+        let (task, change) = (&self.task, &self.change);
+        let mut turns = task.turns(carry);
+        let lead = turns.reviews(change, sha)?.get(task.judge(change)).copied();
+        let ballots = turns.ballots(&change.subject(), sha, None)?;
+        let mut objecting = turns.objectors(change, sha, None)?;
+        if let Some(lead) = lead.filter(|lead| lead.decision == Decision::Approve) {
+            objecting = turns.fresh(change, sha, lead, &objecting)?;
+        }
+        if objecting.iter().all(|(member, _)| *member == to) {
+            return Ok(Vec::new());
+        }
+        let thread = task.thread(&change.subject());
+        let given = objecting.into_iter().filter_map(|(member, role)| {
+            let verdict = ballots.get(&(member, role)).copied()?;
+            let entry = thread.iter().find(|entry| entry.records(verdict))?;
+            let given = Given {
+                by: member.to_owned(),
+                role: role.to_owned(),
+                at: entry.event.at,
+            };
+            let name = task.reviewer(member, verdict);
+            Some((given, format!("{} ({name})", called(role))))
+        });
+        Ok(given.collect())
+    }
+
+    /// The message of `by`'s `changes` at `sha`, whose thread stands under `root`.
+    fn text(&self, root: &Path, sha: &Sha, by: &[String], end: &End<'_>) -> String {
+        let next = match end {
+            End::Whole => {
+                "Every seat has answered it, so fold them into one push.".to_owned()
+            }
+            End::Late(open) => format!(
+                "Still without a verdict: {}. Begin with these; what those seats ask comes in its own message.",
+                Turn::positions(open)
+            ),
+            End::Pushed(head) => format!(
+                "`{}` came before the round ended: your self-review there answers what is still open.",
+                head.short_sha()
+            ),
+        };
+        let thread = root
+            .join(&self.task.id)
+            .join(Task::thread_path(&self.change));
+        format!(
+            "{}: {} asked for changes on {} at {sha}. {next}\nFindings: {}",
+            self.task.id,
+            by.join(", "),
+            self.change,
+            thread.display()
+        )
+    }
+
+    /// What the author hears after `round`.
+    fn look(
+        &self,
+        mut round: Round,
+        pass: &mut Pass<'_, '_>,
+    ) -> Result<Found, CarryError> {
+        let Pass {
+            root,
+            gone,
+            since,
+            now,
+            ref mut carry,
+        } = *pass;
+        let (task, change) = (&self.task, &self.change);
+        let (mut texts, mut due) = (Vec::new(), None);
+        let thread = task.thread(&change.subject());
+        let head = task.head_of(&change.subject(), &thread);
+        let to = task.developer(change, gone);
+        if let (Some(to), Some(head)) = (to, head) {
+            let mut tell =
+                |round: &mut Round, sha: &Sha, asked: Vec<(Given, String)>, end| {
+                    let (given, by): (Vec<_>, Vec<_>) = asked.into_iter().unzip();
+                    texts.push(self.text(root, sha, &by, &end));
+                    round.told.extend(given);
+                };
+            if let Some(left) =
+                round.sha.replace(head.clone()).filter(|left| left != head)
+            {
+                let mut asked = self.standing(Some(&left), to, carry)?;
+                asked.retain(|(given, _)| round.owes(given, since));
+                if !asked.is_empty() {
+                    tell(&mut round, &left, asked, End::Pushed(head));
+                }
+            }
+            let mut asked = self.standing(Some(head), to, carry)?;
+            asked.retain(|(given, _)| round.owes(given, since));
+            if !asked.is_empty() {
+                let there = thread
+                    .iter()
+                    .filter(|entry| entry.sha() == Some(head) && Open::asks(entry));
+                let first = there
+                    .map(|entry| entry.event.at)
+                    .chain(asked.iter().map(|(given, _)| given.at))
+                    .min();
+                let over = first.map_or(now, |first| Timestamp::from(first) + ROUND);
+                let seats = task.turns(carry).unanswered(change)?;
+                if seats.is_empty() {
+                    tell(&mut round, head, asked, End::Whole);
+                } else if over <= now {
+                    tell(&mut round, head, asked, End::Late(&seats));
+                } else {
+                    due = Some(over);
+                }
+            }
+        }
+        Ok(Found {
+            round,
+            texts,
+            to: to.map(str::to_owned),
+            due,
+        })
+    }
+}
+
+impl Duty for Rounds {
+    const REST: Duration = STORE_REST;
+    const NAME: &'static str = "rounds";
+    const EVERY: Duration = EVERY;
+    const PAUSE: Duration = PAUSE;
+    type Told = RoundsTold;
+    type Error = PassError;
+
+    fn next(&self, _: Timestamp) -> Option<Timestamp> {
+        let ends = self.looked.seen.values().filter_map(|rests| rests.due);
+        ends.chain(self.looked.again).min()
+    }
+
+    fn news(&self) -> io::Result<Option<Box<dyn News>>> {
+        Ok(Some(Box::new(CountNews::of_the_store(&self.room))))
+    }
+
+    fn pass(
+        &mut self,
+        told: &mut RoundsTold,
+        now: Timestamp,
+    ) -> Result<Vec<Tell>, PassError> {
+        let set = self.settings.now();
+        let (open, gone) = self.staff.read(|index, roster| {
+            (
+                Open::all(index, &self.looked.seen),
+                roster.gone(&set.limits),
+            )
+        })?;
+        let mut seen = mem::take(&mut self.looked.seen);
+        let mut before = mem::take(&mut told.rounds);
+        self.looked.again = None;
+        let since = *told.since.get_or_insert(now - BEFORE);
+        let kept = Arc::clone(&self.carry);
+        let root = self.staff.root().to_owned();
+        let mut pass = Pass {
+            root: &root,
+            gone: &gone,
+            since,
+            now,
+            carry: kept.carry(),
+        };
+        let mut tells = Vec::new();
+        for one in open {
+            let name = one.change.to_string();
+            let round = before.remove(&name).unwrap_or_default();
+            let events = one.task.events.len();
+            let rests = seen.remove(&one.change).filter(|rests| {
+                rests.events == events
+                    && rests.due.is_none_or(|due| due > now)
+                    && rests.round == round
+            });
+            if let Some(rests) = rests {
+                told.rounds.insert(name, round);
+                self.looked.seen.insert(one.change, rests);
+                continue;
+            }
+            match one.look(round.clone(), &mut pass) {
+                Ok(found) => {
+                    told.rounds.insert(name, found.round.clone());
+                    let Some(to) = found.to else {
+                        continue;
+                    };
+                    let texts = found.texts.into_iter();
+                    tells.extend(texts.map(|text| Tell::notice(&to, text, Wake::Now)));
+                    let rests = Rests {
+                        events,
+                        due: found.due,
+                        round: found.round,
+                    };
+                    self.looked.seen.insert(one.change, rests);
+                }
+                Err(error) => {
+                    tracing::warn!(%error, change = %name, "co_watch::rounds: which changes stand is not known");
+                    told.rounds.insert(name, round);
+                    self.looked.again = Some(now + AGAIN);
+                }
+            }
+        }
+        Ok(tells)
+    }
+}

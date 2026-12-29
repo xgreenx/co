@@ -37,31 +37,19 @@ fn an_approve_is_handed_to_the_daemon_and_wakes_nobody_once_the_reviews_are_comp
     assert_eq!(desk.sent.waiting(), 0);
 }
 
-/// test_a_message_that_fails_leaves_the_verdict. Breaks: return a failed send, to the developer or to the daemon, as
-/// the command's refusal, and the member reruns a verdict that landed.
+/// test_a_message_that_fails_leaves_the_verdict. Break: return a failed word to the daemon as the
+/// command's refusal, and the member reruns a verdict that landed.
 #[test]
-fn a_message_that_fails_leaves_the_verdict_and_names_whom_to_wake() {
+fn a_message_that_fails_leaves_the_verdict() {
     let desk = Desk::answering(Some("disk full"));
     let approved = desk.approve(&["developer", "peer", "security-auditor", "architect"]);
     assert!(
         approved.contains("recorded: developer approve"),
         "{approved}"
     );
-    let out = desk.judge("team-lead", &["changes", "--note", "a name"]);
-    assert_eq!(
-        out,
-        format!(
-            "recorded: team-lead changes on {URL} at {HEAD}\nthread: {path}\n\
-             notify local_developer (dry-developer): your turn: {path} at {}\n",
-            &HEAD[..7],
-            path = desk.thread().display()
-        )
-    );
-    let desk = Desk::answering(Some("disk full"));
-    desk.approve(&["developer", "security-auditor", "team-lead", "architect"]);
-    let out = desk.approve(&["peer"]);
+    let out = desk.approve(&["team-lead"]);
     assert!(
-        out.starts_with(&format!("recorded: developer approve on {URL} at {HEAD}\n")),
+        out.starts_with(&format!("recorded: team-lead approve on {URL} at {HEAD}\n")),
         "{out}"
     );
     assert!(
@@ -77,13 +65,13 @@ fn a_message_that_fails_leaves_the_verdict_and_names_whom_to_wake() {
     let last = task.verdicts().next_back().expect("a verdict");
     assert_eq!(
         (last.session, last.body.role.as_str()),
-        ("local_peer", "developer")
+        ("local_team-lead", "team-lead")
     );
 }
 
-/// A verdict whose PR's carry GitHub does not tell is recorded and exits well, naming nobody's turn; a `changes` says
-/// that the developer was not told, and how to tell it. Breaks: return the failed read as the command's refusal, and the
-/// member reruns a verdict that landed; leave `untold` out, and the reviewer takes the developer for told.
+/// A verdict whose PR's carry GitHub does not tell is recorded and exits well, naming nobody's turn; a `changes` says when
+/// the developer hears of it. Break: return the failed read as the command's refusal, and the member reruns a verdict that
+/// landed.
 #[test]
 fn a_carry_github_does_not_tell_leaves_the_verdict() {
     let mut desk = Desk::answering(None);
@@ -99,10 +87,9 @@ fn a_carry_github_does_not_tell_leaves_the_verdict() {
     let out = desk.judge("peer", &["approve"]);
     assert_eq!(recorded(&out, "approve").as_deref(), Some(""), "{out}");
     let out = desk.judge("peer", &["changes", "--note", "a name"]);
-    let untold = "local_developer (dry-developer) was not told of your changes: write to it with `co msg send \
-                  local_developer --ask --body-file -`\n";
     let told = recorded(&out, "changes").unwrap_or_default();
-    assert!(told.starts_with(untold), "{out}");
+    let hears = "local_developer (dry-developer) hears of your changes by itself: ";
+    assert!(told.starts_with(hears), "{out}");
     let task = desk
         .case
         .folder
@@ -306,7 +293,8 @@ fn a_verdict_prints_its_checks_its_thread_and_whom_it_wakes() {
         told,
         format!(
             "recorded: developer changes on {URL} at {HEAD}\nthread: {path}\n\
-             sent M-0001 to local_developer: dry-developer; rang the session of dry-developer\n\
+             local_developer (dry-developer) hears of your changes by itself: once every seat has its verdict, or 15 minutes \
+             after the first changes at this commit\n\
              notify local_team-lead (dry-team-lead): your turn: {path} at {}\n",
             &HEAD[..7],
             path = desk.thread().display()

@@ -15,7 +15,6 @@ use std::{
 use clap::Args;
 use co_core::{
     At,
-    Body,
     ChangeName,
     Decision,
     GitDir,
@@ -23,7 +22,6 @@ use co_core::{
     PullRequestRef,
     Refusal,
     Repo,
-    RoleKey,
     Sha,
     ShortSha,
     Subject,
@@ -115,6 +113,7 @@ use co_watch::{
         ReadingRoute,
     },
     lints::LintAsk,
+    rounds::ROUND,
 };
 
 use super::{
@@ -873,8 +872,7 @@ impl VerdictArgs {
     }
 }
 
-/// A task's change just after a write on it: whom the round sends its findings back to, the team lead the write completed
-/// the approvals for, and whom the writer wakes.
+/// A task's change just after a write on it: who hears of the write by itself, and whom the writer wakes.
 struct Written<'t> {
     task: &'t Task,
     change: &'t ChangeName,
@@ -886,15 +884,9 @@ struct Written<'t> {
 }
 
 impl Written<'_> {
-    /// The task as it stood before the event at `index`, read with the same carry.
-    fn before(&self, index: usize) -> Result<Task, Refusal> {
-        Task::fold(&self.task.id, self.task.events[..index].to_vec())
-            .map_err(Refusal::from)
-    }
-
-    /// Tells whose move the PR is after the write: its developer once every seat answered, and the daemon of an approve,
-    /// which tells the author once every review is in and CI passed; then prints whom the writer wakes. A verdict beside
-    /// the seats moves nobody.
+    /// Says whose move the PR is after the write: the daemon hears of an approve, and tells the author once every review
+    /// is in and CI passed; it tells the author of `changes` at the end of the round, which is printed. Then prints whom
+    /// the writer wakes. A verdict beside the seats moves nobody.
     fn round(
         &self,
         carry: &mut dyn Carries<Error = CarryError>,
@@ -904,40 +896,43 @@ impl Written<'_> {
         if last.is_some_and(|given| given.body.beside.is_some()) {
             return self.untold(post.out);
         }
-        let sent_back = self.send_back(carry).or_else(|e| {
-            self.untold(post.out)?;
-            Err(e)
-        });
-        let told = match sent_back? {
-            Some((to, text)) => match post.tell(&to, text, Kind::Prompt) {
-                Ok(()) => vec![to],
-                Err(e) => {
-                    // The developer finds the findings in the thread, which `co next` names.
-                    Post::landed(
-                        Err(e),
-                        format!("the message to {to} that changes are asked"),
-                    );
-                    Vec::new()
-                }
-            },
-            None => {
-                if last.is_some_and(|given| given.body.decision == Decision::Approve) {
-                    let told = match self.change {
-                        ChangeName::PullRequest(pr) => post.approved(pr),
-                        ChangeName::Number(_) => self.ready(carry, post),
-                    };
-                    Post::landed(
-                        told,
-                        format!(
-                            "the word to the author of {} once every review is in",
-                            self.change
-                        ),
-                    );
-                }
-                Vec::new()
+        match last.map(|given| given.body.decision) {
+            Some(Decision::Approve) => {
+                let told = match self.change {
+                    ChangeName::PullRequest(pr) => post.approved(pr),
+                    ChangeName::Number(_) => self.ready(carry, post),
+                };
+                Post::landed(
+                    told,
+                    format!(
+                        "the word to the author of {} once every review is in",
+                        self.change
+                    ),
+                );
             }
-        };
-        self.notify(carry, &told, post.out)
+            Some(Decision::Changes) => self.later(post.out)?,
+            None => {}
+        }
+        self.notify(carry, post.out)
+    }
+
+    /// Says when the PR's developer hears of the `changes` just recorded; nothing after the developer's own, nor on a PR
+    /// merged or closed.
+    fn later(&self, out: &mut dyn Write) -> Result<(), Refusal> {
+        let writer = self.task.verdicts().next_back();
+        let writer = writer.map(|given| self.task.member_id(given.session));
+        let developer = self.task.developer(self.change, self.gone);
+        if let Some(to) = developer.filter(|to| {
+            Some(*to) != writer && !self.task.settled.contains_key(self.change)
+        }) {
+            out.print(format_args!(
+                "{to} ({}) hears of your changes by itself: once every seat has its verdict, or {} minutes after the first \
+                 changes at this commit\n",
+                self.label(to),
+                ROUND.as_secs() / 60
+            ))?;
+        }
+        Ok(())
     }
 
     /// Tells the author of a change that no pull request shows of the approve that was its last.
@@ -985,89 +980,6 @@ impl Written<'_> {
         Ok(())
     }
 
-    /// Once every seat has answered the head, the PR's developer and the prompt naming the PR, the head,
-    /// each reviewer that asked for changes there and the thread, so no reviewer sends its findings itself: on
-    /// another member's `changes` with no seat left to answer, or on the answer that left none while a `changes`
-    /// stands. None for the author's own verdict, and on a PR merged or closed. The team lead's approve at the head
-    /// rules on the `changes` given before it: those bring no message, and a later one names none of them.
-    fn send_back(
-        &self,
-        carry: &mut dyn Carries<Error = CarryError>,
-    ) -> Result<Option<(String, String)>, Refusal> {
-        let (task, pr) = (self.task, self.change);
-        if task.settled.contains_key(pr) {
-            return Ok(None);
-        }
-        let Some(index) = task
-            .events
-            .iter()
-            .rposition(|e| matches!(e.body, Body::Verdict(_)))
-        else {
-            return Ok(None);
-        };
-        let event = &task.events[index];
-        let Body::Verdict(verdict) = &event.body else {
-            return Ok(None);
-        };
-        let writer = task.member_id(&event.session);
-        if task.self_reviewer(pr) == Some(writer)
-            || !task.turns(carry).unanswered(pr)?.is_empty()
-        {
-            return Ok(None);
-        }
-        if verdict.decision != Decision::Changes
-            && self.before(index)?.turns(carry).unanswered(pr)?.is_empty()
-        {
-            return Ok(None);
-        }
-        let entries = task.thread(&pr.subject());
-        let sha = task.head_of(&pr.subject(), &entries);
-        let mut turns = task.turns(carry);
-        let lead = turns.reviews(pr, sha)?.get(task.judge(pr)).copied();
-        let ballots = turns.ballots(&pr.subject(), sha, None)?;
-        let mut objecting = turns.objectors(pr, sha, None)?;
-        if let Some(lead) = lead.filter(|lead| lead.decision == Decision::Approve) {
-            objecting = turns.fresh(pr, sha, lead, &objecting)?;
-        }
-        let Some(to) = task.developer(pr, self.gone) else {
-            return Ok(None);
-        };
-        if objecting.iter().all(|(member, _)| *member == to) {
-            return Ok(None);
-        }
-        let by: Vec<String> = objecting
-            .iter()
-            .map(|(member, role)| {
-                let given = ballots
-                    .get(&(*member, *role))
-                    .map_or("", |v| v.name.as_str());
-                self.reviewer(member, &RoleKey::from(*role), given)
-            })
-            .collect();
-        let text = format!(
-            "{}: {} asked for changes on {pr} at {}; every seat has answered it, so fold them into one push.\n\
-             Findings: {}",
-            task.id,
-            by.join(", "),
-            sha.map_or("", Sha::as_str),
-            self.thread.display()
-        );
-        Ok(Some((to.to_owned(), text)))
-    }
-
-    /// A reviewer as a message names one: its position, and the name its verdict was `signed` with, else the task's
-    /// name for `member`.
-    fn reviewer(&self, member: &str, role: &RoleKey, signed: &str) -> String {
-        let name = Some(signed)
-            .filter(|name| !name.is_empty())
-            .or_else(|| self.task.names.get(member).map(String::as_str))
-            .filter(|name| !name.is_empty());
-        match name {
-            Some(name) => format!("{} ({name})", called(role.as_str())),
-            None => called(role.as_str()).to_string(),
-        }
-    }
-
     /// `member`'s name on the task, else its role there, else its staff name, else its id.
     fn label<'m>(&'m self, member: &'m str) -> &'m str {
         let labels = [
@@ -1086,11 +998,10 @@ impl Written<'_> {
 
     /// Whom the writer wakes with one SendMessage, and the words; the thread is the record. A standing team
     /// lead the turn names is on no task, so its staff name labels it. A PR merged or closed wakes no one, nor does one
-    /// whose reviews are all in: the daemon tells its author. `told` were messaged already.
+    /// whose reviews are all in, nor the author of one with `changes`: the daemon tells both.
     fn notify(
         &self,
         carry: &mut dyn Carries<Error = CarryError>,
-        told: &[String],
         out: &mut dyn Write,
     ) -> Result<(), Refusal> {
         let (task, pr) = (self.task, self.change);
@@ -1101,6 +1012,11 @@ impl Written<'_> {
             return Ok(());
         }
         let settled = task.settled.contains_key(pr);
+        let told = !task
+            .turns(carry)
+            .objectors(pr, turn.sha.as_ref(), None)?
+            .is_empty();
+        let developer = task.developer(pr, self.gone);
         let wake: Vec<&str> = match (turn.notify.is_empty(), settled) {
             (false, _) => turn.notify.iter().map(String::as_str).collect(),
             (true, true) => Vec::new(),
@@ -1112,7 +1028,7 @@ impl Written<'_> {
         let short = turn.sha.as_ref().map_or("", ShortSha::short_sha);
         for member in wake
             .into_iter()
-            .filter(|member| !told.iter().any(|t| t == member))
+            .filter(|member| !told || Some(*member) != developer)
         {
             let label = self.label(member);
             out.print(format_args!(
