@@ -256,7 +256,7 @@ impl Project {
     ) -> Outcome<(String, bool)> {
         let compiled = match self.build_by(commit, whose, runner)? {
             Ok(compiled) => compiled,
-            Err(refused) => return Ok((refused.to_string(), refused.lies_in_commit())),
+            Err(refused) => return Ok((refused.sentence(), refused.lies_in_commit())),
         };
         let clone = self.clone.path();
         let index =
@@ -915,8 +915,9 @@ fn no_provider_of_credentials_starts() -> Outcome {
     ])?;
     let path = project.clone.path().join("tools/leaves");
     fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
+    // Without `.cargo` nothing names the registry, so cargo refuses the manifest.
     let refused = project.refused(Bounds::default())?;
-    assert!(refused.contains("is not to be had"), "{refused}");
+    assert!(refused.contains("does not compile here"), "{refused}");
     assert_eq!(project.word("started")?, None);
     Ok(())
 }
@@ -969,8 +970,10 @@ fn a_dependency_on_this_machine_is_not_asked_for() -> Outcome {
             port,
             let_out: AtomicUsize::new(0),
         };
-        let refused = project.refused_by(Bounds::default(), &at)?;
-        assert!(refused.contains("is not to be had"), "{host}: {refused}");
+        let commit = project.clone.path().commit_all("the project");
+        let whose = Whose::Others(Bounds::default());
+        let (told, _) = project.lacks(&commit, whose, &at)?;
+        assert!(told.contains("is not to be had"), "{host}: {told}");
         assert!(at.let_out.into_inner() > 0, "{host}");
         let came = listens.accept().map_err(|error| error.kind());
         assert_eq!(came.err(), Some(ErrorKind::WouldBlock), "{host}");
