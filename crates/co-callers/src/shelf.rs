@@ -1594,9 +1594,10 @@ impl Since {
         let own = tests.picked(&self.clone, tree, (None, None), runner)?;
         let mut known = self.before.known.clone();
         known.extend(after.known);
-        Ok(Affected {
-            picked: own.picked.and(of_main, &known),
-            ..own
-        })
+        let mut picked = own.picked.and(of_main, &known);
+        if let Picked::Unlisted(no_list) = &mut picked {
+            no_list.lacks = tests.lacks.first().cloned();
+        }
+        Ok(Affected { picked, ..own })
     }
 }

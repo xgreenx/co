@@ -429,6 +429,15 @@ impl Parts {
                 }
             }
         }
+        if file.attrs.choose_builds() {
+            let imports = mem::take(&mut parts.imports).into_iter();
+            parts.imports = imports
+                .map(|import| Import {
+                    is_for_some: true,
+                    ..import
+                })
+                .collect();
+        }
         Some(parts)
     }
 

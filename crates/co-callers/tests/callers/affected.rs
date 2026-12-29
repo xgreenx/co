@@ -1077,10 +1077,20 @@ fn code_for_another_system_picks_every_test_of_its_package() -> Outcome {
     }
     let one = "pub use crate::near::Step as Other;\n";
     files.extend(["kit/src/off.rs", "kit/src/names.rs"].map(|file| (file, one)));
+    let none = "#![cfg(target_os = \"none\")]\nuse kit::near::Step;\n";
+    files.push(("kit/tests/none.rs", none));
     let base = Base::of(&files)?;
-    for (file, many) in [("kit/src/off.rs", 23), ("kit/src/names.rs", 0)] {
-        let found = base.affected_compiled(&Change(file, "near", "far"))?;
-        assert_eq!(found.picked.with_whole()?.0.len(), many, "{file}");
+    for (file, many, whole) in [
+        ("kit/src/off.rs", 23, 1),
+        ("kit/src/names.rs", 0, 0),
+        // The program has no test here.
+        ("kit/tests/none.rs", 0, 1),
+    ] {
+        let (tests, why) = base
+            .affected_compiled(&Change(file, "near", "far"))?
+            .picked
+            .with_whole()?;
+        assert_eq!((tests.len(), why.len()), (many, whole), "{file}: {why:?}");
     }
     let found = base.affected_compiled(&Change(
         KIT_LIB,
@@ -1497,7 +1507,8 @@ fn a_trial_picks_what_it_changes_of_its_commit() -> Outcome {
     Ok(())
 }
 
-/// Break: hold a trial against main alone, which knows neither a function that the commit adds nor who calls it.
+/// Breaks: hold a trial against main alone, which knows neither a function that the commit adds nor who calls it; or say of a
+/// commit whose list lacks something that it has none.
 #[test]
 fn a_trial_of_new_code_picks_by_the_list_of_its_commit() -> Outcome {
     let base = Base::of(&FILES)?;
@@ -1516,6 +1527,13 @@ fn a_trial_of_new_code_picks_by_the_list_of_its_commit() -> Outcome {
     let found = since.ok_or("no list")?.picked(&tree, &runner)?;
     let names = found.picked.one_by_one()?;
     assert_eq!(names, ["it_stands_alone", "the_program_runs"]);
+    base.lacks(&commit)?;
+    let since =
+        base.shelf
+            .since(base.program.path(), (&base.commit, &commit), &runner)?;
+    let found = since.ok_or("no list")?.picked(&tree, &runner)?;
+    let no_list = found.picked.unlisted()?;
+    assert!(no_list.lacks.is_some(), "{no_list:?}");
     Ok(())
 }
 
