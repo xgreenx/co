@@ -5,6 +5,7 @@ use std::{
     error::Error,
     fs,
     sync::Mutex,
+    time::Duration,
 };
 
 use co_callers::{
@@ -14,7 +15,10 @@ use co_callers::{
 };
 use co_cli::cmd::{
     daemon::compiler::Carried,
-    update::here::Here,
+    update::{
+        here::Here,
+        stepsback::StepsBack,
+    },
 };
 use co_core::{
     Command,
@@ -79,7 +83,7 @@ impl Main {
                 ..Carried::OURS
             },
             serves,
-            runner: &System::default(),
+            runner: StepsBack::of(&System::default()),
         };
         let refused = here.build(commit).map(drop);
         assert!(
@@ -157,7 +161,7 @@ fn a_version_builds_behind_what_somebody_waits_for() -> Outcome {
         toolchain: folder.path(),
         carried: Carried::OURS,
         serves: None,
-        runner: &noted,
+        runner: StepsBack::of(&noted),
     };
     here.build(&commit).map(drop).expect_err("another compiler");
     let noted = noted.0.into_inner()?;
@@ -166,5 +170,16 @@ fn a_version_builds_behind_what_somebody_waits_for() -> Outcome {
         words.iter().zip(starts).all(|(word, start)| word == start)
     };
     assert!(!noted.is_empty() && noted.iter().all(behind), "{noted:?}");
+    Ok(())
+}
+
+/// Break: name what puts a program behind the others where the program itself fails.
+#[test]
+fn a_program_that_steps_back_fails_by_its_own_name() -> Outcome {
+    let fails = ["sh", "-c", "exit 3"].map(str::to_owned);
+    let runner = System::default();
+    let done =
+        StepsBack::of(&runner).run(&Command::new(fails, Duration::from_secs(60)))?;
+    assert_eq!((done.program.as_str(), done.succeeded()), ("sh", false));
     Ok(())
 }

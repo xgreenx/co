@@ -134,3 +134,23 @@ fn a_run_goes_behind_the_build_that_somebody_waits_for() -> Outcome {
     assert_eq!(fs::read_to_string(&said)?.trim(), level, "in the clone");
     Ok(())
 }
+
+/// Break: let a run beside the first of its lane take as much of the processor as that one.
+#[test]
+fn a_run_beside_the_first_of_its_lane_goes_behind_it() -> Outcome {
+    let queue = Machine::new();
+    let said = queue.path("said");
+    let script = format!("{TELLS_LEVEL} > '{}'", said.display());
+    let first = queue.add_of_two(queue.apart("first"));
+    queue.started("first");
+    let beside = queue.add_of_two(What {
+        command: ["sh", "-c", &script].map(str::to_owned).into(),
+        ..queue.apart("beside")
+    });
+    assert_eq!(queue.ended(beside), State::Ended(End::Passed));
+    let behind = [Behind::Awaited.words(), &["nice", "-n", "10"]].concat();
+    assert_eq!(fs::read_to_string(&said)?.trim(), level_behind(&behind));
+    queue.go("first");
+    assert_eq!(queue.ended(first), State::Ended(End::Passed));
+    Ok(())
+}
