@@ -509,6 +509,7 @@ fn the_next_piece_begins_in_an_empty_conversation() -> Outcome {
         ("A", free, "2", "open"),
         ("B", free, "2", "open"),
         ("C", free, "2", "open"),
+        ("D", free, "2", "open"),
     ])?;
     desk.begins("dev-row", "c-1", HEARD, false)?;
     let desk = desk.later();

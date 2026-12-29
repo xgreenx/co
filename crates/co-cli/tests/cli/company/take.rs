@@ -285,7 +285,9 @@ fn a_member_writes_how_far_its_row_is_and_everybody_reads_it() {
     for name in ["dev-9", "dev-10"] {
         case.hire(name, "developer");
     }
-    fs::write(case.path("plan.md"), PLAN).expect("a plan");
+    let plan =
+        format!("{PLAN}| B. the bell | free (developer) | docs/bell.md | 2 | open |\n");
+    fs::write(case.path("plan.md"), plan).expect("a plan");
     let task = &case.task;
     let taken = case.co("dev-9", &["take", task, "A"], "");
     assert_eq!(taken.code, Some(0), "{}", taken.err);
