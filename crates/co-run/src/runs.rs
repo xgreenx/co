@@ -347,7 +347,7 @@ impl Order {
         let mut last = Vec::new();
         self.0.read_to_end(&mut last)?;
         let last = String::from_utf8_lossy(&last).trim().parse().unwrap_or(0);
-        let next = highest.max(last) + 1;
+        let next = highest.max(last).checked_add(1).unwrap_or(highest + 1);
         self.0.set_len(0)?;
         self.0.rewind()?;
         self.0.write_all(format!("{next}\n").as_bytes())?;
@@ -934,14 +934,14 @@ impl Runs {
                     || is_every && NamedTests::every(&what.command).is_some())
         };
         // Read before the folder is: a run added in between is above this number, and not missing below it.
-        let mut above = self.last_given()?.map_or(0, |last| last + 1);
+        let last = self.last_given()?;
+        let mut above = last.map_or(0, |last| last.saturating_add(1));
         let mut unknown = None;
         for id in self.ids()?.into_iter().rev() {
-            for gone in (id + 1..above).rev() {
-                // One that is being added has its lock before its record.
-                if unknown.is_none() && !self.lives(gone)? {
-                    unknown = Some(gone);
-                }
+            // One that is being added has its lock before its record.
+            while unknown.is_none() && above > id + 1 {
+                above -= 1;
+                unknown = (!self.lives(above)?).then_some(above);
             }
             above = id;
             let read = Runs::read::<Entry>(&self.file(id, "json")).unwrap_or_else(|error| {

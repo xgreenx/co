@@ -63,8 +63,8 @@ use crate::fixture::{
 };
 
 /// The members of a staffed task.
-struct Case {
-    desk: Desk,
+pub(crate) struct Case {
+    pub(crate) desk: Desk,
     directory: Directory,
 }
 
@@ -73,12 +73,22 @@ impl Case {
         let desk = Desk::open()?;
         desk.hire("aud-9", "security-auditor", "claude")?;
         desk.hire("arch-9", "architect", "claude")?;
+        Case::of(desk)
+    }
+
+    /// The members that `desk` has now.
+    pub(crate) fn of(desk: Desk) -> Outcome<Case> {
         let directory = Directory::load(desk.store().reading())?;
         Ok(Case { desk, directory })
     }
 
     /// Whether `key` may hand in `text` for the end of `path`.
-    fn adds(&self, key: &str, path: &str, text: &str) -> Outcome<Result<(), NotHanded>> {
+    pub(crate) fn adds(
+        &self,
+        key: &str,
+        path: &str,
+        text: &str,
+    ) -> Outcome<Result<(), NotHanded>> {
         let added = to_string(&[(path, format!("{text}\n"))])?;
         self.hands(key, &added, "[]")
     }
@@ -113,7 +123,7 @@ impl Case {
     }
 
     /// The line of `body` in the task's log, by `key`.
-    fn event(&self, key: &str, body: impl Into<Body>) -> Outcome<String> {
+    pub(crate) fn event(&self, key: &str, body: impl Into<Body>) -> Outcome<String> {
         let event = Event {
             at: AT.parse::<At>()?,
             session: format!("local_{key}"),
@@ -122,7 +132,7 @@ impl Case {
         Ok(event.to_json()?)
     }
 
-    fn log(&self) -> String {
+    pub(crate) fn log(&self) -> String {
         format!("{}/events.jsonl", self.desk.task)
     }
 }

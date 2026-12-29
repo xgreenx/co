@@ -576,8 +576,9 @@ impl Giver<'_> {
         Ok(is_builder && merged && waits && end.dropped.is_none())
     }
 
-    /// Refused where `handed` does not hold the whole word of `co look fails` about the row `named` of `task`: which merged
-    /// requests it is about, that this member says it, and that it does not work. Or where that command would refuse it.
+    /// Refused where `handed` says anything else of the row `named` of `task` than the whole word of `co look fails`, in its
+    /// order: which merged requests it is about, that this member says it, that it does not work, and that its builder lets
+    /// it go. Or where that command would refuse it.
     fn may_fail(
         &self,
         handed: &Handed,
@@ -596,28 +597,39 @@ impl Giver<'_> {
             let names = look.requests.of(&*task);
             names.map(|name| name.first().into_owned()).collect()
         };
-        let (mut opened, mut taken, mut fails) = (false, false, false);
+        let of_row = |body: &Body| {
+            let row = match body {
+                Body::LookOpened(look) => &look.row,
+                Body::LookTaken(look) => &look.row,
+                Body::LookGiven(look) => &look.row,
+                Body::LookWaits(look) => &look.row,
+                Body::LookLater(look) => &look.row,
+                Body::LookEnded(look) => &look.row,
+                Body::Left(left) => &left.row,
+                _ => return false,
+            };
+            Row::id_of(row) == named
+        };
         let beside = handed.lines().filter(|(at, _)| *at == path);
-        for event in beside.filter_map(|(_, line)| Event::from_json(line).ok().flatten())
-        {
-            match &event.body {
-                Body::LookOpened(look) if Row::id_of(&look.row) == named => {
-                    opened = about(look) == about(&own);
-                }
-                Body::LookTaken(look) if Row::id_of(&look.row) == named => {
-                    self.is(path, &look.name)?;
-                    taken = true;
-                }
-                Body::LookEnded(look) if Row::id_of(&look.row) == named => {
-                    fails = look.found.fails();
-                }
-                _ => {}
+        let said: Vec<Body> = beside
+            .filter_map(|(_, line)| Event::from_json(line).ok().flatten())
+            .map(|event| event.body)
+            .filter(of_row)
+            .collect();
+        match said.as_slice() {
+            [
+                Body::LookOpened(opened),
+                Body::LookTaken(taken),
+                Body::LookEnded(ended),
+                freed @ ..,
+            ] if about(opened) == about(&own)
+                && ended.found.fails()
+                && matches!(freed, [] | [Body::Left(_)]) =>
+            {
+                self.is(path, &taken.name)
             }
-        }
-        match opened && taken && fails {
-            true => Ok(()),
-            false => Err(NotHanded::Fails(format!(
-                "a line says less of row {named} of {} than `co look fails` does.",
+            _ => Err(NotHanded::Fails(format!(
+                "the lines say something else of row {named} of {} than `co look fails` does.",
                 task.id
             ))),
         }
