@@ -46,6 +46,7 @@ use co_review::{
         JoinedRows,
     },
 };
+use co_run::Lanes;
 use co_store::order::Subtask;
 use co_watch::crowded::{
     FitsAsk,
@@ -74,6 +75,8 @@ use crate::{
 
 /// The most a call of git or gh may take.
 const CALL: Duration = Duration::from_secs(120);
+/// How long the push of a join may wait for its checks, which end by themselves.
+const CHECKED: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Put the commits of this folder's branch onto the branch of an open PR, each with its author, so that both have one
 /// set of checks, one set of reviews and one merge. The PR's text names what was joined, its author is told, and a PR of
@@ -144,7 +147,7 @@ impl Command for JoinArgs {
             ))?;
             return Ok(ExitCode::SUCCESS);
         };
-        let into = open.swap_remove(at);
+        let mut into = open.swap_remove(at);
         if into.fork {
             return Err(Refusal::new(format!(
                 "{url} comes from a fork, whose branch is not ours"
@@ -224,6 +227,17 @@ impl Command for JoinArgs {
                 because: because.clone(),
             })
         };
+        let is_checked = Lanes::if_there(place.build())?.is_some_and(|lanes| {
+            let steps = lanes.push(&cwd, Some(&url.repo));
+            !steps.iter().all(Vec::is_empty)
+        });
+        let rows = match &own {
+            Some(_) => &[][..],
+            None => &along,
+        };
+        let again = is_checked
+            .then(|| JoinArgs::again(&url, rows, because.as_deref()))
+            .transpose()?;
         let mut unchecked = None;
         let joined = here.join(&into, goes_on, || {
             // Made from the branch as it stands there, this one would lack those commits and take their place.
@@ -251,7 +265,15 @@ impl Command for JoinArgs {
                 Err(why) => unchecked = Some(why),
             }
             match (!anew).then(starts_anew).flatten() {
-                None => Ok(()),
+                None => {
+                    if let Some(again) = &again {
+                        ctx.out.print(format_args!(
+                            "The push waits for its checks. If this call is cut off, run this here once a message says that it is \
+                             pushed:\n{again}\n"
+                        ))?;
+                    }
+                    Ok(())
+                }
                 Some(through) => Err(Refusal::new(format!(
                     "nothing is joined: {url} merges within minutes, and a join starts {through} anew. Ask for a place of \
                      your own with `gh pr create`: one comes free once it merged. To join all the same, add --anew"
@@ -259,10 +281,6 @@ impl Command for JoinArgs {
             }
         })?;
         if let Reached::Waits(said) = &joined.reached {
-            let rows = match &own {
-                Some(_) => &[][..],
-                None => &along,
-            };
             ctx.out.print(format_args!(
                 "{said}\n{} for the branch of {url}: once a message says that {} is pushed, run this here. It then writes the \
                  text, tells the author and records the rows:\n{}\n",
@@ -271,6 +289,11 @@ impl Command for JoinArgs {
                 JoinArgs::again(&url, rows, because.as_deref())?
             ))?;
             return Ok(ExitCode::from(QUEUED));
+        }
+        if let Reached::Now(said) = &joined.reached
+            && !said.is_empty()
+        {
+            ctx.out.print(format_args!("{said}\n"))?;
         }
         ctx.out.print(format_args!(
             "{} put onto the branch of {url}, now at {}\n",
@@ -295,6 +318,11 @@ impl Command for JoinArgs {
             return Err(Refusal::new(format!(
                 "{url} is open no more, so it takes your commits in no longer: your own request stays as it was"
             )));
+        }
+        if again.is_some() {
+            // Its author may have written in the text during the checks.
+            let open = github.open_pulls(&url.repo)?;
+            into = open.into_iter().find(|one| one.pr == url).unwrap_or(into);
         }
         // The commits stand there now: what fails from here on is said, and the rest still runs.
         let mut post = Post {
@@ -401,9 +429,9 @@ struct Joined {
 enum Reached {
     /// An earlier join pushed them.
     Before,
-    /// This one pushed them.
-    Now,
-    /// They are checked first: what the push said.
+    /// This one pushed them: what the push said.
+    Now(String),
+    /// They are checked still, and nobody waits for that: what the push said.
     Waits(String),
 }
 
@@ -536,18 +564,18 @@ impl Tools<'_> {
         })
     }
 
-    /// Pushes `head` to the branch of `into`, or has it checked first. The run that checks it reads
+    /// Pushes `head` to the branch of `into`, once it passed its checks where it has some. The run that checks it reads
     /// this folder, which outlives the call.
     fn pushes(&self, into: &OpenPull, head: &str) -> Result<Reached, RunError> {
         let to = format!("{head}:refs/heads/{}", into.branch);
-        let push = Run::git(["push", "--quiet", "origin", &to], CALL);
+        let push = Run::git(["push", "--quiet", "origin", &to], CHECKED);
         let command = push.env(self.env.clone()).cwd(self.folder);
         let done = System::default().run(&command)?;
+        let said = done.said();
         if done.code == Some(QUEUED.into()) {
-            let said = String::from_utf8_lossy(&done.stderr);
-            return Ok(Reached::Waits(said.trim().to_owned()));
+            return Ok(Reached::Waits(said));
         }
-        done.checked().map(|_| Reached::Now)
+        done.checked().map(|_| Reached::Now(said))
     }
 }
 

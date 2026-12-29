@@ -2,12 +2,19 @@
 //! starts no Clippy beside it.
 
 use std::{
+    cell::RefCell,
     env,
     fs,
+    io::{
+        BufRead as _,
+        BufReader,
+    },
     path::PathBuf,
     process::{
+        Child,
         Command,
         Output,
+        Stdio,
     },
     sync::mpsc,
 };
@@ -39,6 +46,8 @@ use co_run::{
     Cleared,
     Entry,
     Files,
+    Lane,
+    Reading,
     Runs,
     State,
     What,
@@ -86,6 +95,17 @@ const LIGHTS: &str = "refs/heads/lights";
 struct Pushes {
     company: Renamed,
     case: Case,
+    /// The calls that wait for their push, each ended with the test.
+    waiting: RefCell<Vec<Child>>,
+}
+
+impl Drop for Pushes {
+    fn drop(&mut self) {
+        for call in self.waiting.get_mut() {
+            call.kill().ok();
+            call.wait().ok();
+        }
+    }
 }
 
 impl Pushes {
@@ -95,7 +115,11 @@ impl Pushes {
 
     fn with(setting: &str) -> Pushes {
         let (company, case) = Case::scripted(setting);
-        let pushes = Pushes { company, case };
+        let pushes = Pushes {
+            company,
+            case,
+            waiting: RefCell::default(),
+        };
         pushes.checks("exit 0");
         let there = pushes.there();
         fs::create_dir(&there).expect("a folder");
@@ -148,21 +172,47 @@ impl Pushes {
         all
     }
 
-    fn git(&self, words: &[&str]) -> Output {
+    fn call(&self, words: &[&str]) -> Command {
         let mut co = self.case.co(&self.clone(), "ada");
-        co.args(["git", "--"])
-            .args(words)
-            .output()
-            .expect("co runs")
+        co.args(["git", "--"]).args(words);
+        co
     }
 
-    /// What a push says that waits for its checks.
+    fn git(&self, words: &[&str]) -> Output {
+        self.call(words).output().expect("co runs")
+    }
+
+    /// Starts a push that waits for its checks, and gives what it says up to that.
     #[track_caller]
     fn waits(&self, words: &[&str]) -> String {
+        self.starts(self.call(words), "co: not pushed yet: ")
+    }
+
+    /// The same for `call`, up to the line that holds `part`.
+    #[track_caller]
+    fn starts(&self, mut call: Command, part: &str) -> String {
+        let mut call = call.stderr(Stdio::piped()).spawn().expect("co runs");
+        let mut lines = BufReader::new(call.stderr.take().expect("its words"));
+        let mut said = String::new();
+        while !said.contains(part) {
+            let read = lines.read_line(&mut said).expect("text");
+            assert_ne!(read, 0, "it does not wait: {said}");
+        }
+        self.waiting.borrow_mut().push(call);
+        said
+    }
+
+    /// Whether a push that waited for its checks sent the branch, and all that it said.
+    #[track_caller]
+    fn ends(&self, words: &[&str]) -> (bool, String) {
         let ran = self.git(words);
         let said = String::from_utf8(ran.stderr).expect("text");
-        assert_eq!(ran.status.code(), Some(QUEUED.into()), "{words:?}: {said}");
-        said
+        let is_pushed = match ran.status.code() {
+            Some(0) => true,
+            Some(1) => false,
+            code => panic!("{words:?} ended with {code:?}: {said}"),
+        };
+        (is_pushed, said)
     }
 
     /// What a push says that git makes at once.
@@ -208,7 +258,7 @@ impl Pushes {
 
     /// What the owner of run `id` reads once it is over.
     fn tells(&self, id: u64) -> String {
-        self.over(id).tells.expect("words of its end")
+        self.over(id).message().expect("words of its end")
     }
 
     /// What a reviewer of the clone's commit is told of its checks.
@@ -338,13 +388,15 @@ fn a_push_asks_this_machine_for_its_clippy() {
     pushes.waits(&["push", "origin", "lights"]);
     let tells = pushes.tells(5);
     assert!(tells.starts_with("**Not pushed: "), "{tells}");
+    let unknown = "What reaches the code that it changes is not known: this commit has no build here";
+    assert!(tells.contains(unknown), "{tells}");
     let place = "src/bulb.rs:9:1 error: unused `bulb`";
     assert!(tells.contains(place), "{tells}");
     assert_eq!(pushes.tip(LIGHTS), first);
 
     let third = pushes.commits("candle");
     pushes.waits(&["push", "origin", "lights"]);
-    pushes.tells(8);
+    pushes.tells(9);
     assert_eq!(pushes.tip(LIGHTS), third);
     let clippy = pushes.checked();
     assert!(
@@ -381,10 +433,12 @@ fn what_failed_holds_a_push_whose_other_checks_no_machine_takes() {
     pushes.waits(&["push", "origin", "lights"]);
     let tells = pushes.tells(1);
     assert!(tells.starts_with("**Not pushed: "), "{tells}");
-    assert!(
-        tells.contains("src/bulb.rs:9:1 error: unused `bulb`"),
-        "{tells}"
-    );
+    for part in [
+        "src/bulb.rs:9:1 error: unused `bulb`",
+        "Not all was checked: the other machine took none of its checks for 1s",
+    ] {
+        assert!(tells.contains(part), "{part}: {tells}");
+    }
     assert_eq!(pushes.tip(LIGHTS), "");
 
     let clean = pushes.commits("bulb");
@@ -494,12 +548,23 @@ fn a_push_answers_with_the_lints_and_the_ways_to_what_it_changes() {
     ] {
         assert!(tells.contains(place), "{place}: {tells}");
     }
-    assert!(!tells.contains("Is all done"), "{tells}");
+    let [clippy, lints, asked, ways] = [
+        "src/bulb.rs:9:1 error",
+        "**The lints refuse:**",
+        "**The lints ask:**",
+        "**Is all done that hangs on this change?**",
+    ]
+    .map(|part| {
+        tells
+            .find(part)
+            .unwrap_or_else(|| panic!("{part}: {tells}"))
+    });
+    assert!(clippy < lints && lints < asked && asked < ways, "{tells}");
     assert_eq!(pushes.tip(LIGHTS), "");
 
     let second = pushes.builds(&code.replacen('1', "2", 1), &asks);
     pushes.waits(&["push", "origin", "lights"]);
-    let tells = pushes.tells(4);
+    let tells = pushes.tells(5);
     assert!(tells.starts_with("**Pushed: "), "{tells}");
     assert!(
         tells.contains("  - src/lamp.rs:1: a loop asks for each lamp"),
@@ -516,20 +581,20 @@ fn a_push_answers_with_the_lints_and_the_ways_to_what_it_changes() {
 
     pushes.builds(&code.replace('1', "2"), &asks);
     pushes.waits(&["push", "origin", "lights"]);
-    let tells = pushes.tells(8);
+    let tells = pushes.tells(9);
     assert!(tells.contains("  command `dim`: dim\n"), "{tells}");
     assert!(!tells.contains("command `lit`"), "{tells}");
 }
 
-/// Breaks: start a test though Clippy failed; push all the same; name one place alone; leave out the `main` that the check
-/// was merged with; or list the push without the check that refused it.
+/// Breaks: leave the tests out where Clippy failed, so that their author mends twice; push all the same; name one place alone;
+/// leave out the `main` that the check was merged with; or list the push without the check that refused it.
 #[test]
-fn a_red_check_starts_no_later_one_and_pushes_nothing() {
+fn a_red_check_stops_no_later_one_and_pushes_nothing() {
     let pushes = Pushes::new();
     pushes.checks(
         "case \"$*\" in *clippy*) printf 'away: on the other machine, commit 0, merged with main at \
          b0b1b2b3b4b5b6b7b8b9b0b1b2b3b4b5b6b7b8b9\\nerror: unused `lamp`\\n  --> src/lamp.rs:3:7\\n   |\\n\\nerror: unused \
-         `bulb`\\n  --> src/bulb.rs:9:1\\n'; exit 101;; esac",
+         `bulb`\\n  --> src/bulb.rs:9:1\\n'; exit 101;; *--workspace*) exit 101;; esac",
     );
     pushes.waits(&["push", "origin", "lights"]);
     let tells = pushes.tells(1);
@@ -538,21 +603,129 @@ fn a_red_check_starts_no_later_one_and_pushes_nothing() {
         "src/lamp.rs:3:7 error: unused `lamp`",
         "src/bulb.rs:9:1 error: unused `bulb`",
         "`cargo clippy --locked`: run ",
+        "`cargo test --workspace`: run ",
         "tested as merged with main at b0b1b2b3b4b5b6b7b8b9b0b1b2b3b4b5b6b7b8b9",
     ] {
         assert!(tells.contains(place), "{place}: {tells}");
     }
     assert!(!tells.contains("layers"), "{tells}");
     assert_eq!(pushes.tip(LIGHTS), "");
-    assert_eq!(
-        pushes.checked(),
-        ["cargo clippy --locked", "cargo test layers"]
-    );
+    let checks = [
+        "cargo clippy --locked",
+        "cargo test layers",
+        "cargo test --workspace",
+    ];
+    assert_eq!(pushes.checked(), checks);
     let listed = pushes.case.passes("ada", &["list", "1"]);
     let refused = "1 refused by `cargo clippy --locked`, run 2 ";
     assert!(listed.starts_with(refused), "{listed}");
     let all = pushes.case.passes("ada", &["list", "--all"]);
     assert!(all.lines().any(|line| line.starts_with(refused)), "{all}");
+}
+
+/// Breaks: end before the push is over; print how it ended before what was found, or not what it waits for; end well where
+/// nothing was pushed; or leave its end to a message too.
+#[test]
+fn a_push_waits_for_its_end_and_prints_all_that_was_found() {
+    let pushes = Pushes::new();
+    pushes.checks(
+        "case \"$*\" in *clippy*) printf 'error: unused `lamp`\\n  --> src/lamp.rs:3:7\\n'; exit 101;; esac",
+    );
+    let (is_pushed, said) = pushes.ends(&["push", "origin", "lights"]);
+    assert!(!is_pushed, "{said}");
+    let parts = [
+        "co: not pushed yet: run 1 checks ",
+        "co: the push waits for run 2, `cargo clippy --locked`",
+        "co: the push waits for run 4, `cargo test --workspace`",
+        "src/lamp.rs:3:7 error: unused `lamp`",
+        "**Not pushed: ",
+    ];
+    let places =
+        parts.map(|part| said.find(part).unwrap_or_else(|| panic!("{part}: {said}")));
+    assert!(places.is_sorted(), "{places:?}: {said}");
+    assert_eq!(pushes.tip(LIGHTS), "");
+
+    pushes.checks("exit 0");
+    let (is_pushed, said) = pushes.ends(&["push", "origin", "lights"]);
+    assert!(is_pushed, "{said}");
+    let last = said.lines().last().expect("a line");
+    assert!(last.starts_with("**Pushed: "), "{said}");
+    assert_eq!(pushes.tip(LIGHTS), pushes.clone().head());
+    for id in [1, 5] {
+        let reading = pushes.runs().reading(id).expect("who reads it");
+        assert_eq!(reading, Reading::Printed, "{id}");
+    }
+}
+
+/// A session ends a command that takes too long. Breaks: end the run with the call; take the end for read by it; or start the
+/// checks anew for a second call.
+#[test]
+fn a_push_whose_call_is_cut_off_goes_on_and_a_message_tells_its_end() {
+    let pushes = Pushes::new();
+    let goes_on = pushes.halts("clippy");
+    pushes.waits(&["push", "origin", "lights"]);
+    pushes.halted();
+    let reading = || pushes.runs().reading(1).expect("who reads it");
+    assert_eq!(reading(), Reading::Waits);
+    let mut call = pushes.waiting.borrow_mut().pop().expect("the call");
+    call.kill().expect("it is cut off");
+    call.wait().expect("it is gone");
+    assert_eq!(reading(), Reading::Nobody);
+    let said = pushes.waits(&["push", "origin", "lights"]);
+    assert!(said.contains("run 1 checks "), "{said}");
+    let mut call = pushes.waiting.borrow_mut().pop().expect("the call");
+    call.kill().expect("it is cut off");
+    call.wait().expect("it is gone");
+    fs::write(goes_on, "0\n").expect("it passes");
+    let tells = pushes.tells(1);
+    assert!(tells.starts_with("**Pushed: "), "{tells}");
+    assert_eq!(pushes.tip(LIGHTS), pushes.clone().head());
+    assert_eq!(reading(), Reading::Nobody);
+}
+
+/// Breaks: say nothing of the runs before it; count one that is over; or say it once alone, and not when its turn comes.
+#[test]
+fn a_push_says_how_many_wait_before_it() {
+    let pushes = Pushes::new();
+    let waits = || {
+        let what = What {
+            lane: Lane::Away,
+            ..What::of("bo", pushes.clone(), ["cargo", "test", "--workspace"])
+        };
+        let now = At::from(Timestamp::now());
+        pushes.runs().add(what, now).expect("it is queued")
+    };
+    let (over, first, second) = (waits(), waits(), waits());
+    drop(over);
+    let call = pushes.call(&["push", "origin", "lights"]);
+    let said = pushes.starts(call, "co: the push waits for ");
+    let place =
+        "run 5, `cargo clippy --locked`, which waits in the queue behind 2 others";
+    assert!(said.contains(place), "{said}");
+    drop((first, second));
+    assert!(pushes.tells(4).starts_with("**Pushed: "));
+}
+
+/// Break: wait for ever for a run that somebody took out, or say that it was pushed.
+#[test]
+fn a_push_that_was_taken_out_ends_its_call() {
+    let pushes = Pushes::new();
+    let goes_on = pushes.halts("clippy");
+    let call = pushes
+        .call(&["push", "origin", "lights"])
+        .stderr(Stdio::piped())
+        .spawn();
+    let call = call.expect("co runs");
+    pushes.halted();
+    pushes
+        .case
+        .passes("ada", &["out", "1", "--because", "another way"]);
+    let ran = call.wait_with_output().expect("it ends");
+    let said = String::from_utf8(ran.stderr).expect("text");
+    assert_eq!(ran.status.code(), Some(1), "{said}");
+    let why = "**Nothing was pushed:** run 1 taken out by ada: another way";
+    assert!(said.contains(why), "{said}");
+    drop(goes_on);
 }
 
 /// Breaks: leave the command out of the words of a push that did not go; let another member change the owner's files, or
@@ -811,11 +984,8 @@ fn a_push_whose_folder_goes_leaves_its_commit_unchecked() {
     fs::create_dir_all(&bin).expect("a folder");
     bin.join("git").script(&git).expect("a script");
     let mut co = pushes.case.co(&tree, "ada");
-    let ran = co
-        .args(["git", "--", "push", "origin", "HEAD:refs/heads/lights"])
-        .output()
-        .expect("co runs");
-    assert_eq!(ran.status.code(), Some(QUEUED.into()));
+    co.args(["git", "--", "push", "origin", "HEAD:refs/heads/lights"]);
+    pushes.starts(co, "co: not pushed yet: ");
     let tells = pushes.tells(1);
     assert!(
         tells.starts_with("**Not pushed: ")
@@ -976,21 +1146,17 @@ fn a_hook_that_refuses_after_the_checks_holds_the_push() {
     let pushes = Pushes::new();
     let goes_on = pushes.halts("--workspace");
     let clone = pushes.clone();
-    let elsewhere = pushes
-        .case
-        .co(&pushes.there(), "ada")
-        .args([
-            "git",
-            "--",
-            "-C",
-            &clone.to_string_lossy(),
-            "push",
-            "origin",
-            "lights",
-        ])
-        .status();
-    let code = elsewhere.expect("co runs").code();
-    assert_eq!(code, Some(QUEUED.into()));
+    let mut elsewhere = pushes.case.co(&pushes.there(), "ada");
+    elsewhere.args([
+        "git",
+        "--",
+        "-C",
+        &clone.to_string_lossy(),
+        "push",
+        "origin",
+        "lights",
+    ]);
+    pushes.starts(elsewhere, "co: not pushed yet: ");
     pushes.halted();
     clone
         .join(".git/hooks/pre-push")
@@ -1017,11 +1183,11 @@ fn a_commit_that_passed_goes_at_once() {
     assert_eq!(pushes.told(), None);
     pushes.checks("exit 0");
     pushes.waits(&["push", "origin", "lights"]);
-    pushes.over(4);
+    pushes.over(5);
     assert_eq!(pushes.tip(LIGHTS), pushes.clone().head());
     let told = pushes.told().expect("what passed");
     for check in [
-        "in run 4,",
+        "in run 5,",
         "`cargo clippy --locked`",
         "`cargo test --workspace`",
     ] {

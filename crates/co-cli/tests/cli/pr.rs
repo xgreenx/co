@@ -2838,6 +2838,40 @@ fn a_join_whose_push_is_checked_first_is_ended_by_the_next_one() {
     assert!(body.ends_with(&line), "{body}");
 }
 
+/// Breaks: hide what the push said of its checks; leave out how a call that is cut off is ended; or write over what the author
+/// wrote in the text during the checks.
+#[test]
+fn a_join_waits_for_the_checks_of_its_push_and_ends_in_the_same_call() {
+    let listed = [Listed {
+        body: "An old text",
+        ..Listed::of(9, Joining::THEIRS, "b.txt")
+    }];
+    let joining = Joining::of("b.txt", "Cargo.toml", &listed, "OPEN");
+    joining.plans();
+    let path = std::env::var("PATH").expect("a PATH");
+    let script = format!(
+        "#!/bin/sh\nPATH='{path}' git \"$@\" || exit\nif [ \"$1\" = push ]; then echo '**Pushed: all of it**' >&2; sed -i.old 's/An \
+         old text/A newer text/' '{open}'; fi\n",
+        open = joining.case.tools.path().join("open.json").display()
+    );
+    let git = joining.case.tools.path().join("git");
+    git.script(&script).expect("the stand-in git");
+    let ran = joining.joins_with(&["--row", "Bread"]);
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+    let again = format!("co pr join {URL} --row Bread");
+    let parts = [
+        &again,
+        "**Pushed: all of it**",
+        "1 commit put onto the branch of",
+    ];
+    let places = parts.map(|part| ran.out.find(part));
+    assert!(places.is_sorted() && places[0].is_some(), "{}", ran.out);
+    let body = fs::read_to_string(joining.case.tools.path().join("body"));
+    let body = body.expect("the text");
+    assert!(body.starts_with("A newer text\n"), "{body}");
+    assert_eq!(joining.theirs().lines().count(), 3, "{}", joining.theirs());
+}
+
 /// Breaks: put a join in the place of a push to that branch which is still being checked; or let one to another branch hold
 /// it.
 #[test]

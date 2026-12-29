@@ -531,7 +531,11 @@ impl<'c, 'e> Queue<'c, 'e> {
 
     /// Adds a run and starts its process, which waits for the turn.
     pub(crate) fn start(&self, what: What) -> Result<u64, Refusal> {
-        let place = self.runs.add(what, SystemClock.now().into())?;
+        Queue::begun(self.runs.add(what, SystemClock.now().into())?)
+    }
+
+    /// The number of the run whose `place` goes to a process of its own.
+    fn begun(place: Place) -> Result<u64, Refusal> {
         let id = place.id();
         Queue::process(place)
             .map(drop)
