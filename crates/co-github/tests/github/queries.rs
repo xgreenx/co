@@ -355,6 +355,25 @@ fn a_look_reads_a_pr_from_one_answer() {
     assert_eq!(look(""), None);
 }
 
+/// The answer is one that GitHub gave. Break: ask for or read a field by another name than GitHub's.
+#[test]
+fn a_merge_state_reads_as_github_gives_it() {
+    let given = include_str!("fixtures/merge-state.json");
+    let states = ScriptedGh::new(&[Answer::ok(given)])
+        .gh()
+        .merge_states(&[reference(READABLE)])
+        .and_then(Answers::whole)
+        .expect("the merge states");
+    let state = &states[&reference(READABLE)];
+    assert_eq!(state.status, MergeStatus::Blocked);
+    assert!(!state.rebaseable);
+    let methods = state.methods;
+    assert_eq!(
+        [methods.rebase, methods.merge, methods.squash],
+        [true, true, true]
+    );
+}
+
 /// Each setting on alone. Break: read one of the three from another's field.
 #[test]
 fn a_merge_state_tells_the_methods_its_repo_allows() {

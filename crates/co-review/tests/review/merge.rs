@@ -2368,7 +2368,8 @@ fn a_request_with_rows_of_several_members_merges_by_a_merge_commit() -> Outcome 
 }
 
 /// Breaks: count the members of the first task that links the request alone, and the parts of two tasks are squashed into one;
-/// or let its merge line tell the method of the settings, or not that a person merges it.
+/// let its merge line tell the method of the settings, or not that a person merges it; or tell a method where GitHub does not
+/// show the request.
 #[test]
 fn a_request_with_rows_of_two_tasks_merges_by_a_merge_commit() -> Outcome {
     let desk = Desk::open()?.approved(URL)?;
@@ -2415,6 +2416,13 @@ fn a_request_with_rows_of_two_tasks_merges_by_a_merge_commit() -> Outcome {
     assert_eq!(told(true)?, joint(AskedMethod::Merge), "its merge line");
     let none_allowed = joint(by_the_settings.method);
     assert_eq!(told(false)?, none_allowed, "none is allowed");
+    let mut github = joining(&[])?;
+    github.merge_state.remove(URL).ok_or("PR 9")?;
+    let line = desk
+        .co("developer")
+        .way(&github, &pull(URL), &commit_id(HEAD));
+    let why = line.err().ok_or("a method")?.to_string();
+    assert!(why.contains("shows no merge state"), "{why}");
     Ok(())
 }
 
