@@ -204,7 +204,7 @@ impl Case {
             cargo
                 .script(&format!(
                     "#!/bin/sh\necho \"{says} $*\" >> '{}'\n\
-                     {{ echo \"${{PATH%%:*}}\"; env | grep -E '^(RUSTUP_|CARGO|RUSTC)' | sort; }} > '{}'\n",
+                     {{ echo \"${{PATH%%:*}}\"; env | grep -E '^(RUSTUP_|CARGO|RUSTC|RUSTFLAGS)' | sort; }} > '{}'\n",
                     journal.display(),
                     self.path("got").display()
                 ))
@@ -2974,11 +2974,160 @@ fn a_light_command_starts_the_copy_of_the_folder_s_toolchain() {
     assert_eq!(
         got,
         format!(
-            "{0}\nCARGO_HOME={1}\nRUSTC={0}/rustc\n",
+            "{0}\nCARGO_HOME={1}\nRUSTC={0}/rustc\nRUSTC_WORKSPACE_WRAPPER=\nRUSTC_WRAPPER=\nRUSTFLAGS=\n",
             programs.display(),
             own.display()
         )
     );
+}
+
+/// The real cargo in a clone whose settings name both wrappers and flags that no rustc takes, beside a variable, a target's
+/// flags and an alias that stay. Breaks: leave out one of the three variables; or refuse a setting that starts nothing.
+#[test]
+fn a_light_command_keeps_to_the_toolchain() {
+    let case = Case::new();
+    let real = Path::new(env!("CARGO"));
+    for name in ["cargo", "rustc"] {
+        let program = case.path(&format!(".rustup/toolchains/{STABLE}/bin/{name}"));
+        let real = real.with_file_name(name);
+        program
+            .script(&format!("#!/bin/sh\nexec '{}' \"$@\"\n", real.display()))
+            .expect("a program");
+    }
+    let kept = case.kept();
+    kept.lay(&Kept::Cargo(STABLE.parse().expect("a toolchain")))
+        .expect("a copy");
+    let started = case.path("started");
+    let wrapper = case.path("wrapper");
+    wrapper
+        .script(&format!(
+            "#!/bin/sh\necho \"$*\" >> '{}'\nexec \"$@\"\n",
+            started.display()
+        ))
+        .expect("a wrapper");
+    let clone = case.path("clone");
+    for (file, text) in [
+        (
+            "Cargo.toml",
+            "[package]\nname = \"engine\"\nedition = \"2024\"\n[workspace]\n".to_owned(),
+        ),
+        ("src/lib.rs", String::new()),
+        (
+            ".cargo/config.toml",
+            format!(
+                "[build]\nrustc-wrapper = '{0}'\nrustc-workspace-wrapper = '{0}'\nrustflags = [\"--no-such\"]\n\
+                 [env]\nRUSTC_BOOTSTRAP = \"1\"\n[target.'cfg(unix)']\nrustflags = [\"--no-such\"]\n\
+                 [alias]\nxtask = \"run -p xtask --\"\n",
+                wrapper.display()
+            ),
+        ),
+    ] {
+        let path = clone.join(file);
+        fs::create_dir_all(path.parent().expect("its folder")).expect("a folder");
+        fs::write(path, text).expect("a file");
+    }
+    for command in ["generate-lockfile", "tree", "metadata", "fetch", "clean"] {
+        let ran = case
+            .co(&clone, "ada")
+            .args(["cargo", command])
+            .output()
+            .expect("co runs");
+        let said = String::from_utf8_lossy(&ran.stderr);
+        assert!(ran.status.success(), "{command}: {said}");
+        assert!(!started.exists(), "{command} started a wrapper");
+    }
+}
+
+/// Each setting of a checkout by which cargo starts a program or takes in a library of its own is refused before cargo
+/// starts, in either file and in a folder above, and so is an option that reads settings from elsewhere. Breaks: leave out
+/// one key, one file, the folders above or one option; or look for an alias by the long name alone.
+#[test]
+fn a_light_command_is_refused_where_the_checkout_starts_more() {
+    const NEW: &str = ".cargo/config.toml";
+    const OLD: &str = ".cargo/config";
+    let ways: [(&str, &str, &[&str], &str); 14] = [
+        (
+            NEW,
+            "[registry]\ncredential-provider = [\"own\"]",
+            &["fetch"],
+            "`registry.credential-provider`",
+        ),
+        (
+            NEW,
+            "[registries.a]\ncredential-provider = \"own\"",
+            &["tree"],
+            "`registries.a.credential-provider`",
+        ),
+        (
+            OLD,
+            "[registry]\nglobal-credential-providers = [\"own\"]",
+            &["fetch"],
+            "`registry.global-credential-providers`",
+        ),
+        (
+            NEW,
+            "[credential-alias]\na = [\"own\"]",
+            &["fetch"],
+            "`credential-alias`",
+        ),
+        (NEW, "include = [\"more.toml\"]", &["tree"], "`include`"),
+        (NEW, "[host]\nrunner = \"own\"", &["metadata"], "`host`"),
+        (
+            NEW,
+            "[env]\nDYLD_INSERT_LIBRARIES = \"own\"",
+            &["metadata"],
+            "`env.DYLD_INSERT_LIBRARIES`",
+        ),
+        (
+            OLD,
+            "[env]\nLD_PRELOAD = { value = \"own\", relative = true }",
+            &["metadata"],
+            "`env.LD_PRELOAD`",
+        ),
+        (NEW, "[alias]\nfmt = \"run\"", &["fmt"], "`alias.fmt`"),
+        (
+            NEW,
+            "[alias]\nxtask = \"run\"",
+            &["xtask", "--help"],
+            "`alias.xtask`",
+        ),
+        (NEW, "[alias]\nt = \"run\"", &["t", "--help"], "`alias.t`"),
+        (
+            "../.cargo/config.toml",
+            "include = \"more.toml\"",
+            &["tree"],
+            "`include`",
+        ),
+        (
+            NEW,
+            "",
+            &["--config", "more.toml", "tree"],
+            "leave out `--config`",
+        ),
+        (NEW, "", &["-C../other", "tree"], "leave out `-C../other`"),
+    ];
+    for (file, settings, words, says) in ways {
+        let (company, case) = Case::scripted("format = \"nightly-2026-08-10\"");
+        let lanes = company.at("build/lanes.toml");
+        let lanes_said = fs::read_to_string(&lanes).expect("the settings");
+        fs::write(&lanes, format!("by_hand = [\"cargo fmt\"]\n{lanes_said}"))
+            .expect("the settings");
+        let start = case.path("clone/below");
+        fs::create_dir(&start).expect("a folder");
+        let file = start.join(file);
+        fs::create_dir_all(file.parent().expect("its folder")).expect("a folder");
+        fs::write(&file, settings).expect("cargo's settings");
+        let refused = case
+            .co(&start, "ada")
+            .arg("cargo")
+            .args(words)
+            .output()
+            .expect("co runs");
+        let said = String::from_utf8_lossy(&refused.stderr);
+        assert!(!refused.status.success(), "{settings}: {words:?}");
+        assert!(said.contains(says), "{settings}: {words:?}: {said}");
+        assert_eq!(case.journal(), "", "{settings}: {words:?}");
+    }
 }
 
 /// A run starts the daemon's copy where the original refuses: over the clone, over the lane's copy and for a commit, with

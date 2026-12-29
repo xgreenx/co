@@ -1,0 +1,112 @@
+//! What the cargo settings of a checkout would have a light command start beside the toolchain.
+
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::Path,
+};
+
+use co_core::{
+    Home,
+    Refusal,
+};
+use serde::{
+    Deserialize,
+    de::IgnoredAny,
+};
+
+/// The two names of a file of cargo's settings in a folder; cargo reads one of them.
+const FILES: [&str; 2] = [".cargo/config.toml", ".cargo/config"];
+/// The beginnings of the variables by which the system's loader takes in a library.
+const LOADERS: [&str; 2] = ["DYLD_", "LD_"];
+
+/// What one file of cargo's settings says of programs and libraries. The toolchain's variables go before the wrappers,
+/// the compiler and the flags that it names.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+struct Settings {
+    registry: Registry,
+    registries: BTreeMap<String, Registry>,
+    credential_alias: Option<IgnoredAny>,
+    include: Option<IgnoredAny>,
+    host: Option<IgnoredAny>,
+    env: BTreeMap<String, IgnoredAny>,
+    alias: BTreeMap<String, IgnoredAny>,
+}
+
+/// What they say of a registry.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+struct Registry {
+    credential_provider: Option<IgnoredAny>,
+    global_credential_providers: Option<IgnoredAny>,
+}
+
+impl Settings {
+    /// The first key by which cargo would start more than the toolchain, where it is called by `words`, a command as it is
+    /// typed and its long name.
+    fn starts(&self, words: &[&str]) -> Option<String> {
+        let whole = [
+            ("include", &self.include),
+            ("host", &self.host),
+            ("credential-alias", &self.credential_alias),
+            (
+                "registry.credential-provider",
+                &self.registry.credential_provider,
+            ),
+            (
+                "registry.global-credential-providers",
+                &self.registry.global_credential_providers,
+            ),
+        ];
+        let whole = whole
+            .into_iter()
+            .find_map(|(key, value)| value.is_some().then(|| key.to_owned()));
+        let registry = || {
+            let mut registries = self.registries.iter();
+            let (name, _) = registries.find(|(_, r)| r.credential_provider.is_some())?;
+            Some(format!("registries.{name}.credential-provider"))
+        };
+        let library = || {
+            let is_loaders = |name: &&String| LOADERS.iter().any(|l| name.starts_with(l));
+            Some(format!("env.{}", self.env.keys().find(is_loaders)?))
+        };
+        let alias = || {
+            let word = words.iter().find(|word| self.alias.contains_key(**word))?;
+            Some(format!("alias.{word}"))
+        };
+        whole.or_else(registry).or_else(library).or_else(alias)
+    }
+}
+
+/// The folder where cargo starts.
+pub(crate) trait Checkout {
+    /// Refuses `words`, cargo's command as it is typed and its long name, where a file of cargo's settings from this folder
+    /// upward has it start more than the toolchain. The files of `home` itself are its owner's.
+    fn starts_no_more(&self, words: &[&str], home: &Home) -> Result<(), Refusal>;
+}
+
+impl Checkout for Path {
+    fn starts_no_more(&self, words: &[&str], home: &Home) -> Result<(), Refusal> {
+        let folders = self.ancestors().filter(|folder| *folder != home.path());
+        for file in folders.flat_map(|folder| FILES.map(|file| folder.join(file))) {
+            // As cargo asks.
+            if !file.exists() {
+                continue;
+            }
+            let unread = |why: String| {
+                Refusal::new(format!("co cargo: {}: {why}", file.display()))
+            };
+            let text =
+                fs::read_to_string(&file).map_err(|error| unread(error.to_string()))?;
+            let settings: Settings =
+                toml::from_str(&text).map_err(|error| unread(error.to_string()))?;
+            if let Some(key) = settings.starts(words) {
+                return Err(unread(format!(
+                    "`{key}` has cargo start more than the toolchain, and a light command starts that alone: leave it out"
+                )));
+            }
+        }
+        Ok(())
+    }
+}
