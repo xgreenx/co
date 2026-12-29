@@ -168,7 +168,10 @@ pub(crate) mod stopped;
 mod trials;
 
 use hand::HandArgs;
-use macos::AskedFor as _;
+use macos::{
+    AskedFor as _,
+    MACOS,
+};
 use names::NameSearch;
 use order::OrderArgs;
 use stopped::Stopped;
@@ -255,7 +258,7 @@ pub struct AddArgs {
     #[arg(long, conflicts_with = "all")]
     trial: bool,
     /// Runs the files of this commit of the clone, by its full id, whatever lies in the folder: for a commit that you read. It
-    /// starts over a copy or not at all.
+    /// starts over a copy or not at all. With `--mac macos` a terminal without a session takes it too, as the manager's.
     #[arg(long, value_name = "SHA", requires = "mac", conflicts_with = "trial")]
     commit: Option<Sha>,
     /// A folder with a patch for each rule of the commit that is checked out, `<what the rule does>.patch`, which takes it
@@ -1124,7 +1127,18 @@ impl AddArgs {
         let store = queue.company.reader()?;
         let owner = match &self.push {
             Some(push) => push.owner.clone(),
-            None => queue.company.caller(store)?,
+            None => {
+                // The manager reads the commit first, and its test starts a sandbox, which none does inside a member's.
+                let is_read = self.commit.is_some() && self.mac.as_deref() == Some(MACOS);
+                let manager = match is_read {
+                    true => queue.company.typed_for()?,
+                    false => None,
+                };
+                match manager {
+                    Some(manager) => manager,
+                    None => queue.company.caller(store)?,
+                }
+            }
         };
         let role = store
             .roster()?

@@ -389,6 +389,17 @@ impl Case {
         self.command(folder, name, args).output().expect("co runs")
     }
 
+    /// `co run` with `args`, typed in a terminal in the clone: no session's name is in its environment.
+    fn typed(&self, args: &[&str]) -> Output {
+        self.typing(args).output().expect("co runs")
+    }
+
+    fn typing(&self, args: &[&str]) -> Command {
+        let mut command = self.command(&self.path("clone"), "", args);
+        command.env_remove("CLAUDE_CODE_HOST_SESSION_ID");
+        command
+    }
+
     fn command(&self, folder: &Path, name: &str, args: &[&str]) -> Command {
         let mut command = self.co(folder, name);
         command.arg("run").args(args);
@@ -893,6 +904,47 @@ fn a_run_of_a_commit_takes_nothing_from_the_folder_it_is_added_in() {
     fs::write(&lanes, settings).expect("the settings");
     let said = case.refused("ada", &[&["add", "--commit", commit], &test[..]].concat());
     assert!(said.contains("starts over a copy"), "{said}");
+}
+
+/// Breaks: refuse the test of a commit that somebody types in a terminal; add it for anybody but the manager; run the files
+/// that lie in the clone; or take there a run of the folder, or one for another reason or for none.
+#[test]
+fn a_commits_test_for_macos_is_the_managers_in_a_terminal() {
+    let (company, case) = Case::copied("cat read.rs >> \"$HOME/journal\"");
+    let lanes = company.at("build/lanes.toml");
+    let settings = fs::read_to_string(&lanes).expect("the settings");
+    let reasons = "reasons = [\"macos\"";
+    assert!(settings.contains(reasons), "{settings}");
+    let settings = settings.replacen(reasons, "reasons = [\"store\", \"macos\"", 1);
+    fs::write(&lanes, settings).expect("the settings");
+    let clone = case.path("clone");
+    fs::write(clone.join("read.rs"), "as it was read\n").expect("a file");
+    let commit = clone.commit_all("a change");
+    let commit = commit.trim();
+    fs::write(clone.join("read.rs"), "as it is now\n").expect("a file");
+
+    let test = ["--", "cargo", "test", "-p", "engine", "a_name"];
+    for words in [
+        &["--mac", "macos"][..],
+        &["--mac", "store", "--commit", commit],
+        &[],
+    ] {
+        let ran = case.typed(&[&["add"], words, &test[..]].concat());
+        let said = String::from_utf8_lossy(&ran.stderr);
+        assert!(!ran.status.success(), "{words:?} passed");
+        assert!(
+            said.contains("run inside a Claude Code session"),
+            "{words:?}: {said}"
+        );
+    }
+    let words = ["add", "--mac", "macos", "--commit", commit];
+    let ran = case.typed(&[&words[..], &test[..]].concat());
+    let said = String::from_utf8_lossy(&ran.stderr);
+    assert!(ran.status.success(), "{said}");
+    case.ended(1);
+    assert_eq!(case.journal(), "as it was read\n");
+    let listed = case.passes("ada", &["list", "--all"]);
+    assert!(listed.contains("manager"), "{listed}");
 }
 
 /// Breaks: run it over the copy of the lane's other runs; leave what lies in its own copy before it, or after it; or let the
