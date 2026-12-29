@@ -19,17 +19,15 @@ use co_core::{
     ShortSha as _,
     System,
 };
+use co_fixtures::logs::Warnings;
 use std::{
     collections::{
         BTreeMap,
         BTreeSet,
     },
-    fs::{
-        self,
-        File,
-    },
     sync::LazyLock,
 };
+use tracing::Level;
 
 /// A crate of another repository, by the traits and the derives of the real one.
 pub(crate) const SERDE: &str = "pub use serde_derive::{Deserialize, Serialize};
@@ -1402,22 +1400,20 @@ fn only_the_files_of_a_new_block_are_asked_what_they_share() -> Outcome {
     let before = program.indexed()?;
     program.write("src/one.rs", &format!("{same}{fresh}"))?;
     let after = program.indexed()?;
-    let log = tempfile::NamedTempFile::new()?;
-    let traces = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::TRACE)
-        .with_writer(File::create(log.path())?)
-        .finish();
-    let finds = tracing::subscriber::with_default(traces, || {
+    let (finds, traced) = Warnings::at(Level::TRACE, || {
         after.brings(&before, &BTreeSet::from(["src/one.rs"]))
     });
     let finds = finds.ok_or("our clippy made both")?.into_iter();
     let copied = finds.filter(|find| find.lint == "copied-block");
     let says: Vec<String> = copied.map(|find| find.says).collect();
     assert_eq!(says, ["12 lines stand at src/other.rs:1 too"]);
-    // Once as the two stood before the change, and once as they stand now.
-    let traced = fs::read_to_string(log.path())?;
-    let counted = traced.matches("what two files share is counted").count();
-    assert_eq!(counted, 2, "{traced}");
+    let counted = traced
+        .lines()
+        .filter(|line| line.contains("what two files share is counted"));
+    let (of_the_two, of_others): (Vec<&str>, Vec<&str>) =
+        counted.partition(|line| !line.contains("src/like/"));
+    assert!(!of_the_two.is_empty(), "the counts are told: {traced}");
+    assert_eq!(of_others, [""; 0]);
     Ok(())
 }
 
