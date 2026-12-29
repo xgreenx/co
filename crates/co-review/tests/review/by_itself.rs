@@ -1441,6 +1441,19 @@ fn faulty_files_keep_a_request_until_the_check_takes_them() -> Outcome {
     Ok(())
 }
 
+/// A judgement that names a conflict is kept until either commit moves, and one that failed is made at each look. Break: fail
+/// on the conflict, with a merge line or without one.
+#[test]
+fn a_conflict_with_main_is_told_as_what_keeps_a_request() -> Outcome {
+    let why = "it conflicts with main in a.toml";
+    let mut request = Complete::unchecked(Ok(Files::Conflicts(why.to_owned())))?;
+    assert_eq!(request.leaves()?, [why]);
+    request.lines = Lines(BTreeMap::new());
+    let told = Complete::told(&request.tried()?);
+    assert!(told.iter().any(|told| told == why), "{told:?}");
+    Ok(())
+}
+
 /// Breaks: count a check that was not made as passed, whether it can't run or knows nothing of the repository; let it
 /// stand beside a check that GitHub requires; pass over a job that runs all the same, or a branch whose jobs are named;
 /// or merge without the line that tells of the pass.

@@ -56,6 +56,9 @@ use crate::{
     },
 };
 
+#[cfg(target_os = "macos")]
+mod macos;
+
 pub(crate) type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
 const LEND: &str = "mod inner;
@@ -1623,29 +1626,6 @@ fn a_commit_and_its_submodules_have_one_bound_on_the_disk() -> Outcome {
         assert!(refused.lies_in_commit(), "{which}");
         assert!(!program.kept.path().join("checkout").exists(), "{which}");
     }
-    Ok(())
-}
-
-/// Break: lay a submodule's files where a link of the commit leads: a disk that takes both for one name has the link in the
-/// folder's place.
-#[cfg(target_os = "macos")]
-#[test]
-fn a_submodule_is_not_laid_behind_a_link_of_the_commit() -> Outcome {
-    let (cups, program) = (Cups::new()?, with_cups()?);
-    program.write("src/lib.rs", FILLS)?;
-    let outside = tempfile::tempdir()?;
-    symlink(outside.path(), program.path().join("away"))?;
-    program.path().run(&["add", "away"]);
-    let named = (
-        "Away/cups".to_owned(),
-        Cups::ADDRESS,
-        cups.commits[0].as_str(),
-    );
-    let commit = program.path().commit_with(&[named]);
-    let refused = program.build().run(&commit, &cups.served()).map(drop);
-    let refused = refused.expect_err("a link leads out").to_string();
-    assert!(refused.contains("leads out of its files"), "{refused}");
-    assert_eq!(fs::read_dir(outside.path())?.count(), 0);
     Ok(())
 }
 

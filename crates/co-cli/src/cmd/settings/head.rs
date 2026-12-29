@@ -85,8 +85,8 @@ impl HeadFiles for HeadCheck<'_> {
 }
 
 impl HeadCheck<'_> {
-    /// What it finds at the merge of `pr` at `sha`. Refuses a request whose merge with main conflicts; finds it faulty
-    /// where its merge has a fault that main itself doesn't have, and tells main's own faults.
+    /// What it finds at the merge of `pr` at `sha`: that it conflicts with main, or is faulty where its merge has a fault
+    /// that main itself doesn't have. It tells main's own faults.
     pub(crate) fn merging(
         &self,
         pr: &PullRequestRef,
@@ -116,7 +116,7 @@ impl HeadCheck<'_> {
             Merging::Clean(tree) => tree,
             Merging::Conflicts { files, .. } => {
                 let files = files.join(", ");
-                return Err(Refusal::new(format!(
+                return Ok(Files::Conflicts(format!(
                     "{pr} is not merged: {sha} conflicts with main at {main} in {files}"
                 )));
             }

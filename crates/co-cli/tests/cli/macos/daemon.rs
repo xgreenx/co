@@ -232,16 +232,16 @@ mod merged;
 mod sandbox;
 
 /// The test that runs as a daemon child or a sender child, by the variable set below.
-const RESTART: &str = "daemon::a_daemon_restarts_over_its_log_and_a_second_start_while_it_runs_touches_nothing";
+const RESTART: &str =
+    "a_daemon_restarts_over_its_log_and_a_second_start_while_it_runs_touches_nothing";
 /// The test whose children ask a question and take its delivery, each through the daemon then running.
-const DELIVERS: &str =
-    "daemon::a_daemon_keeps_each_session_s_deliveries_across_a_restart";
+const DELIVERS: &str = "a_daemon_keeps_each_session_s_deliveries_across_a_restart";
 /// Set in a delivering child: `ask` to ask dev-2 a question, `prompt` to take the delivery as `co msg prompt --text`.
 const DELIVER: &str = "CO_DAEMON_TEST_DELIVER";
 /// What a delivering child prints before the ids its delivery carried.
 const CARRIED: &str = "co-daemon-test: carried ";
 /// The test whose children run the co binary as dev-2's session.
-const QUEUE: &str = "daemon::a_forward_step_runs_only_once_its_caller_read_its_messages";
+const QUEUE: &str = "a_forward_step_runs_only_once_its_caller_read_its_messages";
 /// Set in a co-running child: the home whose session records name it.
 const RUN_HOME: &str = "CO_DAEMON_TEST_RUN_HOME";
 /// Set in a co-running child: the socket the daemon listens on.
@@ -260,7 +260,7 @@ const RUN_ERRORS: &str = "CO_DAEMON_TEST_RUN_ERRORS";
 const RAN: &str = "co-daemon-test: ran ";
 /// The test whose daemon child starts through `Daemon::of`, its `HOME` a temporary folder.
 const OWN_HOME: &str =
-    "daemon::a_daemon_knows_its_callers_by_the_session_records_under_its_own_home";
+    "a_daemon_knows_its_callers_by_the_session_records_under_its_own_home";
 /// Set in a daemon child: the home it keeps its folders and socket under.
 const SERVE_HOME: &str = "CO_DAEMON_TEST_SERVE_HOME";
 /// Set in a daemon child: the store it serves.
@@ -268,7 +268,7 @@ const SERVE_TASKS: &str = "CO_DAEMON_TEST_SERVE_TASKS";
 /// The settings folder a daemon child reads in place of the compiled one.
 const SERVE_BUILD: &str = "CO_DAEMON_TEST_SERVE_BUILD";
 /// The test whose daemon child reads the settings folder it is given.
-const OWN_BUILD: &str = "daemon::a_page_without_a_sign_in_takes_no_browser_and_no_press";
+const OWN_BUILD: &str = "a_page_without_a_sign_in_takes_no_browser_and_no_press";
 /// Who a daemon commits as, whose home may hold no git settings: it commits what it writes to the store.
 const COMMITS_AS: [(&str, &str); 4] = [
     ("GIT_AUTHOR_NAME", "t"),
@@ -283,7 +283,8 @@ const SEND_SOCKET: &str = "CO_DAEMON_TEST_SEND_SOCKET";
 /// Set in a sender child: what it sends.
 const SEND_TEXT: &str = "CO_DAEMON_TEST_SEND_TEXT";
 /// The test whose children ask one route each while the daemon's log cannot open.
-const OPENING: &str = "daemon::a_daemon_names_its_callers_before_its_log_opens_and_a_read_waits_for_the_log";
+const OPENING: &str =
+    "a_daemon_names_its_callers_before_its_log_opens_and_a_read_waits_for_the_log";
 /// Set in an asking child: the route it asks, `stands` or `inbox`.
 const ASK: &str = "CO_DAEMON_TEST_ASK";
 /// The line an asking child prints before the daemon's answer.
@@ -294,6 +295,12 @@ const SERVING: &str = "co-daemon-test: serving";
 const SERVES: &str = "co daemon: serving on ";
 /// The line a sender child prints before the daemon's answer to its send.
 const SENT: &str = "co-daemon-test: sent ";
+/// The name by which this program runs the `test` of this module: its path, without the program's own name.
+fn path_of(test: &str) -> String {
+    let (_, module) = module_path!().split_once("::").expect("a module");
+    format!("{module}::{test}")
+}
+
 /// The staff: the sender, the member it sends to, and the manager who switches the ask gate.
 static STAFF: LazyLock<String> = LazyLock::new(|| {
     [
@@ -679,7 +686,7 @@ impl Lab {
     fn serving(&self, test: &str) -> Serving {
         Serving::spawn(
             Command::new(env::current_exe().unwrap_or_else(|e| panic!("{e}")))
-                .args(["--exact", test, "--nocapture"])
+                .args(["--exact", &path_of(test), "--nocapture"])
                 .env(SERVE_HOME, self.home.path())
                 .env(SERVE_TASKS, self.store.root()),
         )
@@ -711,7 +718,7 @@ impl Lab {
     fn serving_build(&self, test: &str, build: &Path) -> Serving {
         Serving::spawn(
             Command::new(env::current_exe().unwrap_or_else(|e| panic!("{e}")))
-                .args(["--exact", test, "--nocapture"])
+                .args(["--exact", &path_of(test), "--nocapture"])
                 .env(SERVE_BUILD, build)
                 .envs(COMMITS_AS)
                 .env(SERVE_HOME, self.home.path())
@@ -723,7 +730,7 @@ impl Lab {
     fn serving_by_home(&self) -> Serving {
         Serving::spawn(
             Command::new(env::current_exe().unwrap_or_else(|e| panic!("{e}")))
-                .args(["--exact", OWN_HOME, "--nocapture"])
+                .args(["--exact", &path_of(OWN_HOME), "--nocapture"])
                 .env("HOME", self.home.path())
                 .envs(COMMITS_AS)
                 .env(SERVE_TASKS, self.store.root()),
@@ -734,7 +741,7 @@ impl Lab {
     fn claude(&self, session: &str, test: &str) -> Command {
         let mut command = Command::new(&*CLAUDE);
         command
-            .args(["--exact", test, "--nocapture"])
+            .args(["--exact", &path_of(test), "--nocapture"])
             .env("CLAUDE_CODE_HOST_SESSION_ID", session)
             .stderr(Stdio::inherit());
         command
@@ -1244,7 +1251,7 @@ fn a_daemon_started_with_few_open_files_allowed_raises_its_limit() {
                 "ulimit -S -n 64 && exec \"$0\" --exact \"$1\" --nocapture",
             ])
             .arg(env::current_exe().unwrap_or_else(|e| panic!("{e}")))
-            .arg(RESTART)
+            .arg(path_of(RESTART))
             .env(SERVE_HOME, lab.home.path())
             .env(SERVE_TASKS, lab.store.root()),
     );
@@ -2576,7 +2583,7 @@ fn a_daemon_takes_new_settings_and_goes_on_by_them_where_the_next_do_not_read()
     let lab = Lab::open();
     let build = lab.main_with(|_| Ok(()))?;
     let mut serving = lab.serving_build(
-        "daemon::a_daemon_takes_new_settings_and_goes_on_by_them_where_the_next_do_not_read",
+        "a_daemon_takes_new_settings_and_goes_on_by_them_where_the_next_do_not_read",
         &build,
     );
     let socket = Socket::at(lab.socket)?;
@@ -2635,7 +2642,7 @@ fn a_running_daemon_counts_every_token_at_the_price_that_the_company_writes()
 "#,
     )?;
     let serving = lab.serving_build(
-        "daemon::a_running_daemon_counts_every_token_at_the_price_that_the_company_writes",
+        "a_running_daemon_counts_every_token_at_the_price_that_the_company_writes",
         &build,
     );
     let socket = Socket::at(lab.socket)?;
@@ -2741,10 +2748,8 @@ fn a_page_over_a_copy_is_told_whether_a_file_may_come() -> Result<(), Box<dyn Er
         "unnamed = []\n[site]\nhost = \"mac.example\"\nowner = \"ada@example\"\nasked = \"Host\"\n\
          login = \"Proxy-Login\"\noutside = \"Proxy-Outside\"\n[site.sign_in]\nnew = 1\nknown = 1\n",
     )?;
-    let serving = lab.serving_build(
-        "daemon::a_page_over_a_copy_is_told_whether_a_file_may_come",
-        &build,
-    );
+    let serving =
+        lab.serving_build("a_page_over_a_copy_is_told_whether_a_file_may_come", &build);
     let ask_of_stranger = Through {
         way: Way::Inside,
         ask: "a".repeat(64).try_into()?,

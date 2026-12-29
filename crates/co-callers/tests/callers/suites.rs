@@ -1,4 +1,4 @@
-//! The tests that start a fence, run outside of one: which of a program's tests that are, what they find there, and what
+//! The tests for macOS alone, run outside of a fence: which of a program's tests that are, what they find there, and what
 //! comes of them. A script stands for each test program, and answers as one does.
 
 use std::{
@@ -19,7 +19,6 @@ use co_callers::{
     Suite,
     SuiteError,
     Suites,
-    Tested,
 };
 use co_core::{
     Command,
@@ -73,40 +72,17 @@ impl Place {
 
     /// What comes of a program that has the tests `tests` and does `does` with the names in `"$@"`.
     fn run(&self, tests: &[&str], does: &str) -> Outcome<Result<Results, SuiteError>> {
-        self.run_text(&Place::text(tests, does), |_| Ok(()))
-    }
-
-    /// The same where all of its tests run.
-    fn run_whole(
-        &self,
-        tests: &[&str],
-        does: &str,
-    ) -> Outcome<Result<Results, SuiteError>> {
-        self.run_of(Tested::All, &Place::text(tests, does), |_| Ok(()))
-    }
-
-    /// The program that has the tests `tests` and does `does` with the names in `"$@"`.
-    fn text(tests: &[&str], does: &str) -> String {
         let tests: String = tests.iter().map(|test| format!("{test}: test\n")).collect();
-        format!(
+        let text = format!(
             "case $1 in --list) cat <<'END'\n{tests}\n{} tests, 0 benchmarks\nEND\nexit;; esac\nshift\n{does}\n",
             tests.lines().count()
-        )
+        );
+        self.run_text(&text, |_| Ok(()))
     }
 
     /// What comes of the program `text`, once `change` was done to its file.
     fn run_text(
         &self,
-        text: &str,
-        change: impl FnOnce(&Path) -> Outcome,
-    ) -> Outcome<Result<Results, SuiteError>> {
-        self.run_of(Tested::Fenced, text, change)
-    }
-
-    /// The same of `tested`.
-    fn run_of(
-        &self,
-        tested: Tested,
         text: &str,
         change: impl FnOnce(&Path) -> Outcome,
     ) -> Outcome<Result<Results, SuiteError>> {
@@ -116,7 +92,6 @@ impl Place {
             test: "all".to_owned(),
         };
         let suites = Suites {
-            tested,
             starts: vec![(suite, path.clone())],
             programs: vec![Program {
                 path: path.clone(),
@@ -139,23 +114,48 @@ const PASSES: &str = "printf '\\ntest result: ok. %s passed; 0 failed; 0 ignored
 /// That of one whose test `$1` fails.
 const FAILS: &str = "printf '\\nfailures:\\n\\n---- %s stdout ----\\nno\\n\\nfailures:\\n    %s\\n\\ntest result: FAILED. %s passed; 1 failed; 0 ignored\\n' $1 $1 $(($# - 1)); exit 101";
 
-/// Breaks: start every test; take a part of a word for the module; or take the name of a test for it.
+/// The programs that are built, by the files of a commit. Breaks: leave out a program with one of the two modules alone; or build
+/// one for a file whose name holds the word.
 #[test]
-fn only_tests_in_a_module_sandbox_start() -> Outcome {
+fn a_program_is_built_for_a_file_of_a_module_sandbox_or_macos() {
+    let of = |file: &str| Suite::of(file).map(|suite| suite.to_string());
+    for file in [
+        "crates/shop/tests/all/sandbox.rs",
+        "crates/shop/tests/all/run/macos.rs",
+        "crates/shop/tests/all/macos/thread.rs",
+    ] {
+        assert_eq!(of(file).as_deref(), Some("shop all"), "{file}");
+    }
+    for file in [
+        "crates/shop/tests/all/main.rs",
+        "crates/shop/tests/all/macosx.rs",
+        "crates/shop/src/macos.rs",
+        "crates/shop/tests/all/macos.toml",
+    ] {
+        assert_eq!(of(file), None, "{file}");
+    }
+}
+
+/// Breaks: start every test; leave out those of either module; take a part of a word for one; or take the name of a test for
+/// it.
+#[test]
+fn only_tests_in_a_module_sandbox_or_macos_start() -> Outcome {
     let tests = [
         "plain::adds",
         "plain::sandbox",
+        "plain::macos",
         "sandboxed::adds",
         "my_sandbox::adds",
         "laid::sandbox::closes",
         "sandbox::fence::closes",
+        "run::macos::lists",
     ];
     let does = format!("echo \"started $*\"\n{PASSES}");
     let results = Place::new()?.run(&tests, &does)??;
     assert!(
-        results
-            .said
-            .contains("started laid::sandbox::closes sandbox::fence::closes\n"),
+        results.said.contains(
+            "started laid::sandbox::closes sandbox::fence::closes run::macos::lists\n"
+        ),
         "{}",
         results.said
     );
@@ -163,40 +163,6 @@ fn only_tests_in_a_module_sandbox_start() -> Outcome {
         results.red.is_empty() && results.left.is_empty(),
         "{results:?}"
     );
-    Ok(())
-}
-
-/// Breaks: take a module of a program, or a file beside the tests, for a program of its own; or leave out one that is a file.
-#[test]
-fn a_test_program_is_told_by_the_place_of_its_file() {
-    let of = |file: &str, tested| Suite::of(file, tested).map(|suite| suite.to_string());
-    for (file, fenced, whole) in [
-        ("crates/shop/tests/all/main.rs", None, Some("shop all")),
-        ("crates/shop/tests/lamps.rs", None, Some("shop lamps")),
-        ("crates/shop/tests/all/bills.rs", None, None),
-        ("crates/shop/tests/all/bills/main.rs", None, None),
-        ("crates/shop/tests/all/sandbox.rs", Some("shop all"), None),
-        (
-            "crates/shop/tests/all/sandbox/fence.rs",
-            Some("shop all"),
-            None,
-        ),
-        ("crates/shop/src/main.rs", None, None),
-        ("tests/all/main.rs", None, None),
-    ] {
-        assert_eq!(of(file, Tested::Fenced).as_deref(), fenced, "{file}");
-        assert_eq!(of(file, Tested::All).as_deref(), whole, "{file}");
-    }
-}
-
-/// Breaks: leave out a test in no module `sandbox`; or start as many at a time as the machine has processors.
-#[test]
-fn of_the_whole_suite_each_test_starts_a_few_at_a_time() -> Outcome {
-    let tests = ["adds", "plain::adds", "sandbox::fence::closes"];
-    let does = format!("echo \"started $* by $RUST_TEST_THREADS\"\n{PASSES}");
-    let said = Place::new()?.run_whole(&tests, &does)??.said;
-    let started = "started adds plain::adds sandbox::fence::closes by 3\n";
-    assert!(said.contains(started), "{said}");
     Ok(())
 }
 

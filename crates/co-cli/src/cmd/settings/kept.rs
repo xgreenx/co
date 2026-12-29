@@ -129,6 +129,7 @@ impl KeptChecks {
         }
         let found = match check.merging(pr, sha)? {
             Files::Elsewhere => return Ok(None),
+            Files::Conflicts(why) => return Err(Refusal::new(why)),
             Files::Clean(found) | Files::Pass(found) | Files::Faulty(found) => {
                 format!("at {sha}: {found}")
             }

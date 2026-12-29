@@ -385,10 +385,6 @@ const TIMED: &[Timed] = &[
         start: |starting| starting.unjudged(),
     },
     Timed {
-        names: &["whole-suite"],
-        start: |starting| starting.whole_suite(),
-    },
-    Timed {
         names: &["weekly"],
         start: |starting| starting.weekly(),
     },

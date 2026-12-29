@@ -491,7 +491,6 @@ const UNMEASURED: &[(&str, &str)] = &[
         "it reads the disk's folders, whatever tasks there are",
     ),
     ("fence-tests", "it reads one file and starts a program"),
-    ("whole-suite", "it reads one file and starts a program"),
     (
         "first-looks",
         "its judge stands in `co-cli`, out of reach of the tests that count; it judges each request once",
