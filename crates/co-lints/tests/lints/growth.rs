@@ -1,6 +1,7 @@
 //! The large functions that a change makes larger.
 
 use co_lints::{
+    Bounds,
     Edited,
     Lint,
 };
@@ -18,6 +19,15 @@ fn asked(path: &str, before: Option<&str>, after: &str) -> Vec<String> {
     asked_over(&[], path, before, after)
 }
 
+/// The same where a function is large that has more than so many `lines`.
+fn asked_from(lines: usize, path: &str, before: &str, after: &str) -> Vec<String> {
+    let bounds = Bounds {
+        lines,
+        ..Bounds::default()
+    };
+    asked_within(bounds, &[], (path, Some(before), after))
+}
+
 /// The same of a change that stands on others, at whose heads the file has the texts `below`.
 fn asked_over(
     below: &[String],
@@ -25,13 +35,22 @@ fn asked_over(
     before: Option<&str>,
     after: &str,
 ) -> Vec<String> {
+    asked_within(Bounds::default(), below, (path, before, after))
+}
+
+/// The same within `bounds`.
+fn asked_within(
+    bounds: Bounds,
+    below: &[String],
+    (path, before, after): (&str, Option<&str>, &str),
+) -> Vec<String> {
     let edited = Edited {
         path,
         before,
         after: Some(after),
         below,
     };
-    let (found, unread) = Lint::in_file(Lint::ALL.iter(), &edited);
+    let (found, unread) = Lint::in_file(Lint::ALL.iter(), bounds, &edited);
     assert_eq!(unread, None);
     let found = found.iter().filter(|found| found.lint.as_str() == GROWING);
     found
@@ -105,6 +124,15 @@ fn of_two_functions_the_one_that_grew_is_asked_about() {
             "42: `page.row` has 272 lines, 20 more than before"
         ]
     );
+}
+
+/// Breaks: count by the usual bound where another one is set, in the function or in its whole file.
+#[test]
+fn a_function_is_large_from_the_set_number_of_lines_on() {
+    let of = |lines: usize| format!("function f() {{\n{}}}\n", body(lines));
+    let asks = |lines| asked_from(lines, "a.ts", &of(60), &of(80));
+    assert_eq!(asks(81), ["1: `f` has 82 lines, 20 more than before"]);
+    assert_eq!(asks(82), [""; 0]);
 }
 
 /// Break: compare a function with another one of its name.

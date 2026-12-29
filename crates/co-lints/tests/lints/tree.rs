@@ -11,6 +11,7 @@ use co_core::{
 };
 use co_lints::{
     Answers,
+    Bounds,
     Edited,
     Found,
     OverTree,
@@ -46,15 +47,15 @@ fn found(named: &str, changed: &[File<'_>], rest: &[(&str, &str)]) -> Vec<String
 
 /// The same finds, each with what it is known by.
 fn finds(named: &str, changed: &[File<'_>], rest: &[(&str, &str)]) -> Vec<Found> {
-    finds_beside(named, changed, rest, &[])
+    finds_beside(named, changed, rest, (&[], Bounds::default()))
 }
 
-/// The same, where a program writes the files `made`.
+/// The same, where a program writes the files `made` and the lints ask within the `bounds`.
 fn finds_beside(
     named: &str,
     changed: &[File<'_>],
     rest: &[(&str, &str)],
-    made: &[&str],
+    (made, bounds): (&[&str], Bounds),
 ) -> Vec<Found> {
     let edited: Vec<Edited<'_>> = changed
         .iter()
@@ -74,6 +75,7 @@ fn finds_beside(
         .collect();
     let over = OverTree {
         lints: [named.to_owned().try_into().expect("a lint's name")].into(),
+        bounds,
         made: made.iter().map(|file| (*file).to_owned()).collect(),
     };
     let reader = Reader(Arc::new(Here));
@@ -101,6 +103,22 @@ fn a_block_that_stands_elsewhere_is_named_in_each_language() {
             [format!("{here}:3: 10 lines stand at {there}:1 too")]
         );
     }
+}
+
+/// Breaks: compare runs of the usual number of words where another one is set; or take the time of a number that no file
+/// reaches.
+#[test]
+fn a_copy_has_at_least_the_set_number_of_words() {
+    let (old, new) = (block("same {"), block("same {"));
+    let count = |words| {
+        let bounds = Bounds {
+            words,
+            ..Bounds::default()
+        };
+        let changed = [("here.ts", None, Some(new.as_str()))];
+        finds_beside(COPIED, &changed, &[("there.ts", &old)], (&[], bounds)).len()
+    };
+    assert_eq!([50, 60, 400, usize::MAX].map(count), [1, 1, 0, 0]);
 }
 
 /// Breaks: name copies that stood before, in a file that the change touches elsewhere; or a block that the change moves.
@@ -215,7 +233,7 @@ fn a_file_that_a_program_writes_is_a_place_of_a_copy_alone() {
     let twice = format!("{one}last();\n{two}");
     let changed = [("a.ts", None, Some(&*twice)), ("b.ts", None, Some(&*one))];
     let of = |made: &[&str]| -> Vec<String> {
-        let finds = finds_beside(COPIED, &changed, &[], made);
+        let finds = finds_beside(COPIED, &changed, &[], (made, Bounds::default()));
         finds.iter().map(ToString::to_string).collect()
     };
     assert_eq!(of(&["a.ts"]), ["b.ts:1: 10 lines stand at a.ts:1 too"]);

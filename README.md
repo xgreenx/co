@@ -218,7 +218,7 @@ Each file of the settings, those it leaves out too, is explained in its example,
 | [`slack.toml`](crates/co-fixtures/build/slack.toml) | who may ask and give tasks through the company's application in Slack |
 | [`memory.toml`](crates/co-fixtures/build/memory.toml), [`notes.toml`](crates/co-fixtures/build/notes.toml), [`reader.toml`](crates/co-fixtures/build/reader.toml) | the notes that members leave each other |
 | [`outside.toml`](crates/co-fixtures/build/outside.toml) | the questions about calls to other services |
-| [`lints.toml`](crates/co-fixtures/build/lints.toml) | what each lint does with a place it finds in a change: ask its author, make an approve wait, or refuse |
+| [`lints.toml`](crates/co-fixtures/build/lints.toml) | what each lint does with a place it finds in a change: ask its author, make an approve wait, or refuse; and from which size on a function or a copied block is one |
 | [`questions.toml`](crates/co-fixtures/build/questions.toml) | the questions about a whole change |
 | [`scopes.toml`](crates/co-fixtures/build/scopes.toml) | what a change touches, such as SQL, a lock or a stored shape |
 | [`unreleased.toml`](crates/co-fixtures/build/unreleased.toml) | why each switch that is off is off, what it needs and who turns it on, and each trial's last day and lead |

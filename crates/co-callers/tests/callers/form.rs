@@ -36,6 +36,7 @@ const WRITTEN: &str = r#"
         "copies":[
             {
                 "mark":11,
+                "words":64,
                 "stands":[{"file":"src/lamp.rs","line":3},{"file":"src/lantern.rs","line":7}],
                 "blocks":[{"file":"src/lamp.rs","first":3,"lines":9}]
             }

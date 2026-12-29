@@ -14,8 +14,10 @@ use co_core::{
     SwitchPosition,
     Switches,
 };
+use co_facts::Block;
 use serde::{
     Deserialize,
+    Serialize,
     de::IgnoredAny,
 };
 use thiserror::Error;
@@ -36,6 +38,10 @@ use crate::{
 const LINTS: &str = "lints.toml";
 /// The names of lints that are gone: settings that still name one read, and it is off.
 const GONE: [&str; 2] = ["loosened-check", "stored-unprovable"];
+/// The lint that counts the lines of a function.
+const GROWING: &str = "growing-function";
+/// The lint that counts the words of a block.
+const COPIED: &str = "copied-block";
 /// How the names of Rust's files end.
 const RUST: &[&str] = &[".rs"];
 /// How the names of contracts end.
@@ -65,7 +71,7 @@ pub struct Lint {
 #[derive(Clone, Copy, Debug)]
 pub enum Finds {
     /// In one file at a time, in the process that parses it; else why the file does not read.
-    InFile(fn(&Edited<'_>) -> Result<Vec<Find>, String>),
+    InFile(fn(&Edited<'_>, Bounds) -> Result<Vec<Find>, String>),
     /// Over the whole repository at the head: a change is compared with what it does not touch.
     InTree(fn(&Tree<'_>) -> Vec<(String, Find)>),
     /// Over the whole change, by whoever holds what it needs beside the files' texts.
@@ -191,7 +197,7 @@ impl Lint {
             finds: Finds::InChange,
         },
         Lint {
-            name: "copied-block",
+            name: COPIED,
             question: "Which one goes?",
             starts: LintMode::Told,
             reads: Tongue::ENDINGS,
@@ -200,13 +206,15 @@ impl Lint {
             finds: Finds::InTree(|tree| tree.copied()),
         },
         Lint {
-            name: "growing-function",
+            name: GROWING,
             question: "Which part of it can stand alone?",
             starts: LintMode::Told,
             reads: Script::READS,
             compiled: &[],
             needs_types: false,
-            finds: Finds::InFile(|file| file.growth().map_err(|why| why.to_string())),
+            finds: Finds::InFile(|file, bounds| {
+                file.growth(bounds.lines).map_err(|why| why.to_string())
+            }),
         },
         Lint {
             name: "untested-solidity",
@@ -347,6 +355,7 @@ impl Lint {
     /// What those of `lints` that read one file at a time find in `file`, and the first word of one that can't read it.
     pub fn in_file<'l>(
         lints: impl Iterator<Item = &'l Lint>,
+        bounds: Bounds,
         file: &Edited<'_>,
     ) -> (Vec<Found>, Option<String>) {
         let mut found = Vec::new();
@@ -355,7 +364,7 @@ impl Lint {
             let Finds::InFile(finds) = lint.finds else {
                 continue;
             };
-            match finds(file) {
+            match finds(file, bounds) {
                 Ok(finds) => found.extend(finds.into_iter().map(|find| Found {
                     lint: LintName::fixed(lint.name),
                     file: file.path.to_owned(),
@@ -365,6 +374,24 @@ impl Lint {
             }
         }
         (found, unread)
+    }
+}
+
+/// From which size on the lints that count ask, by a company's settings.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+pub struct Bounds {
+    /// A function that grows is asked about once it has more lines than these.
+    pub lines: usize,
+    /// How many words a copied block has at least.
+    pub words: usize,
+}
+
+impl Default for Bounds {
+    fn default() -> Self {
+        Bounds {
+            lines: 200,
+            words: Block::WORDS,
+        }
     }
 }
 
@@ -387,6 +414,41 @@ impl Settings {
     fn asked() -> bool {
         true
     }
+
+    /// The bounds that they set, and the usual ones.
+    fn bounds(&self) -> Bounds {
+        let usual = Bounds::default();
+        let of = |name| self.lint.get(name);
+        Bounds {
+            lines: of(GROWING).and_then(|of| of.lines).unwrap_or(usual.lines),
+            words: of(COPIED).and_then(|of| of.words).unwrap_or(usual.words),
+        }
+    }
+
+    /// Whether each lint that they name is there, and each bound stands at the lint that counts by it.
+    fn check(&self) -> Result<(), LintsError> {
+        for (name, of) in &self.lint {
+            let is_known =
+                GONE.contains(&name.as_str()) || Lint::called(name.as_str()).is_some();
+            if !is_known {
+                return Err(LintsError::NoLint(name.clone()));
+            }
+            let astray = [("lines", of.lines, GROWING), ("words", of.words, COPIED)]
+                .into_iter()
+                .find(|(_, bound, counts)| bound.is_some() && name.as_str() != *counts);
+            if let Some((key, _, counts)) = astray {
+                return Err(LintsError::CountsNone {
+                    lint: name.clone(),
+                    key,
+                    counts,
+                });
+            }
+        }
+        match self.bounds().words {
+            words if words < Block::WORDS => Err(LintsError::TooFewWords(words)),
+            _ => Ok(()),
+        }
+    }
 }
 
 impl Default for Settings {
@@ -407,6 +469,10 @@ struct OfLint {
     mode: Option<LintMode>,
     /// The words of its question; none for its own.
     question: Option<String>,
+    /// [`Bounds::lines`], where it is the lint that counts them.
+    lines: Option<usize>,
+    /// [`Bounds::words`], where it is the lint that counts them.
+    words: Option<usize>,
 }
 
 /// What runs over a repository.
@@ -414,6 +480,8 @@ struct OfLint {
 pub struct OverTree {
     /// The lints.
     pub lints: BTreeSet<LintName>,
+    /// From which size on they ask.
+    pub bounds: Bounds,
     /// The files among those that the change touches that a program writes, by what the repository declares.
     pub made: BTreeSet<String>,
 }
@@ -427,6 +495,24 @@ pub enum LintsError {
     /// No lint has this name.
     #[error("{LINTS}: there is no lint {0}")]
     NoLint(LintName),
+    /// The lint does not count what the key bounds.
+    #[error(
+        "{LINTS}: `{key}` is a key of [lint.{counts}] alone, and it stands at [lint.{lint}]"
+    )]
+    CountsNone {
+        /// The lint.
+        lint: LintName,
+        /// The key.
+        key: &'static str,
+        /// The lint that has the key.
+        counts: &'static str,
+    },
+    /// No copy as short as that is known.
+    #[error(
+        "{LINTS}: `words` of [lint.{COPIED}] is {0}, and the least is {}",
+        Block::WORDS
+    )]
+    TooFewWords(usize),
 }
 
 impl Refuses for LintsError {}
@@ -461,13 +547,13 @@ impl LintRules {
     /// Those of the build folder.
     pub fn of(build: &Build) -> Result<LintRules, LintsError> {
         let settings = build.read_if_there::<Settings>(LINTS)?.unwrap_or_default();
-        let mut named = settings.lint.keys();
-        match named.find(|name| {
-            !GONE.contains(&name.as_str()) && Lint::called(name.as_str()).is_none()
-        }) {
-            Some(name) => Err(LintsError::NoLint(name.clone())),
-            None => Ok(LintRules(settings.asked.then_some(settings))),
-        }
+        settings.check()?;
+        Ok(LintRules(settings.asked.then_some(settings)))
+    }
+
+    /// From which size on the lints that count ask.
+    pub fn bounds(&self) -> Bounds {
+        self.0.as_ref().map(Settings::bounds).unwrap_or_default()
     }
 
     /// Whether the author of a change is asked about what they find.
@@ -578,6 +664,7 @@ impl LintRules {
         });
         OverTree {
             lints: on.map(|lint| LintName::fixed(lint.name)).collect(),
+            bounds: self.bounds(),
             made: BTreeSet::new(),
         }
     }

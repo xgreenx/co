@@ -485,7 +485,7 @@ fn a_lint_that_came_with_an_update_is_no_fault_of_the_change() -> Outcome {
     assert_eq!(brought()?, nothing, "the base is read again");
     shelf.keep(&index(&head, &find)?, Some(&base))?;
     assert_eq!(brought()?, nothing, "both are");
-    fs::remove_file(folder.join(format!("{base}.8-{MAKER}.gz")))?;
+    fs::remove_file(folder.join(format!("{base}.9-{MAKER}.gz")))?;
     assert_eq!(brought()?, nothing, "the head is");
     Ok(())
 }

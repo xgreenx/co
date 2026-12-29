@@ -260,7 +260,7 @@ fn an_older_index_that_does_not_read_is_none() {
     }
     fs::write(head(8), &index).expect("written");
     write(
-        &folder.join(format!("{}.8-second.gz", case.base)),
+        &folder.join(format!("{}.9-second.gz", case.base)),
         "{\"v2\":[]}\n{}",
     );
     assert!(case.answers(), "the head reads, and its base does not");
@@ -330,7 +330,7 @@ fn the_older_indexes_have_as_much_room_as_the_others() {
     let case = Case::new();
     case.folder().update("before");
     let file = |commit: &Sha| {
-        let path = case.folder().join(format!("{commit}.8-before.gz"));
+        let path = case.folder().join(format!("{commit}.9-before.gz"));
         fs::File::options()
             .write(true)
             .create(true)
@@ -382,7 +382,7 @@ fn a_head_is_answered_by_any_maker_that_has_its_base() {
     case.folder().update("before");
     assert!(answers(&case.head), "by the version before");
     assert!(!answers(&"c".repeat(40).parse().expect("a commit")));
-    let base = format!("{}.8-before.gz", case.base);
+    let base = format!("{}.9-before.gz", case.base);
     fs::remove_file(case.folder().join(base)).expect("gone");
     assert!(!answers(&case.head), "without its base");
 }
