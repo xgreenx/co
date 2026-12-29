@@ -130,7 +130,7 @@ const STRANGERS: &str = "strangers";
 /// The folder of what the commits gave that somebody pointed at.
 const POINTED: &str = "pointed";
 /// Why the lints compare a head with nothing.
-const NO_BASE: &str = "no commit before the branch has an index to compare it with";
+pub const NO_BASE: &str = "no commit before the branch has an index to compare it with";
 
 /// Why a commit gives no index, whenever this program reads it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -329,7 +329,9 @@ pub enum Brought {
     Again(String),
     /// The commits hold no code of theirs, or the change touches none.
     Nothing,
-    /// The head has no index or nothing to compare it with, and no other try gives one.
+    /// The head has its index, and no commit at or before its base has one.
+    NoBase,
+    /// The head has no index or its base can have none, and no other try gives one.
     Not {
         /// Why, in one sentence.
         why: String,
@@ -1067,7 +1069,7 @@ impl Shelf {
         let Some((mut finds, base)) = brought else {
             return Ok(match never {
                 Some(why) => not(why),
-                None if shelf.is_own() => not(NO_BASE.to_owned()),
+                None if shelf.is_own() => Brought::NoBase,
                 None => Brought::NotYet,
             });
         };

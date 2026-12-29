@@ -145,6 +145,7 @@ pub use shelf::{
     Brought,
     LastRecord,
     Look,
+    NO_BASE,
     NoIndex,
     Note,
     Reading,

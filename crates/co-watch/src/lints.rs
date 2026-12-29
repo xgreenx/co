@@ -28,6 +28,7 @@ use co_callers::{
     Brought,
     Files,
     IN_LOOP,
+    NO_BASE,
     NOT_KNOWN,
     SHOWN,
     STORED,
@@ -662,7 +663,10 @@ impl Linter {
                 }
                 return;
             }
-            Ok(Brought::NotYet) => match built {
+            Ok(Brought::NoBase) if !matches!(built, HeadBuild::Pointed) => {
+                Gap::Tool(format!("the compiler's lints did not look: {NO_BASE}"))
+            }
+            Ok(Brought::NotYet | Brought::NoBase) => match built {
                 HeadBuild::Soon => Gap::NotYet(NOT_YET.to_owned()),
                 HeadBuild::Last => Gap::NotYet(LAST.to_owned()),
                 HeadBuild::Pointed => Gap::NotYet(POINTED.to_owned()),
