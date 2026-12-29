@@ -44,7 +44,10 @@ use co_messages::{
         Staff as _,
     },
     messages::record::Wake,
-    msg::notices::WatcherSends,
+    msg::{
+        acted::AskedAct,
+        notices::WatcherSends,
+    },
 };
 use co_store::{
     called::called,
@@ -460,7 +463,9 @@ impl<G: GitHub + Send + Sync + 'static> Duty for LeadLast<G> {
             match heads.get(&pr) {
                 Some(head) if head.state == PrState::Open && head.sha == rung.sha => {
                     if !asked(&pr, &rung.lead) {
-                        tells.push(Tell::owed(&rung.lead, &rung.text, Wake::Now));
+                        let verdict = [AskedAct::Verdict(pr.clone().into())];
+                        let ask = Tell::owed(&rung.lead, &rung.text, Wake::Now);
+                        tells.push(ask.answered_by(&verdict));
                         told.0.insert(url, rung);
                     }
                 }

@@ -93,6 +93,7 @@ use crate::{
         },
         room::Room,
     },
+    msg::acted::AskedAct,
     send::Dispatched,
 };
 use co_store::roster::Directory;
@@ -438,16 +439,18 @@ impl WatcherSends {
     }
 
     /// [`WatcherSends::send`], an ask that stays in its recipient's queue until they answer it or the watcher takes it
-    /// back.
+    /// back. `acts` are the writes of its reader's that the watcher waits for.
     pub fn ask(
         &self,
         address: &str,
         text: &str,
+        acts: &[AskedAct],
         wake: Wake,
     ) -> Result<MessageId, NoticeError> {
         self.tell(address, text, wake, |sent| Sent {
             notice: false,
             asks_back: true,
+            acts: acts.to_vec(),
             ..sent
         })
     }

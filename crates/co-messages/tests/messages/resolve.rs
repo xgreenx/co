@@ -29,6 +29,7 @@ use co_core::{
     RunRef,
     StaffLimits,
     TaskId,
+    WATCHER,
     daemon::{
         Caller,
         Handler,
@@ -1335,7 +1336,7 @@ fn asks_older_than_the_gate_hold_nothing_and_their_member_is_told_them_once_by_i
 
 /// An ask for the verdict on one pull request names it with its sender, whatever its text says; the merge of that pull
 /// request answers a merge line. Breaks: name the review of a merge line, and a verdict answers it; or go by the text's
-/// link in an ask for words.
+/// link in an ask for words, or of the watcher.
 #[test]
 fn an_open_ask_names_the_review_that_answers_it() {
     let desk = Desk::new();
@@ -1352,6 +1353,21 @@ fn an_open_ask_names_the_review_that_answers_it() {
     judge(vec![verdict(&pr), verdict(&other)]);
     desk.send(LEAD, "me", &format!("Which test of {PR} shows it?"));
     desk.merge_line(PR);
+    let watchers = Sent {
+        sender: WATCHER.to_owned(),
+        name: WATCHER.to_owned(),
+        asks_back: true,
+        ..desk
+            .room
+            .logged(desk.send(LEAD, "me", &format!("Nobody can review {PR}.")))
+    };
+    let id = watchers.id.next();
+    desk.room
+        .append(
+            |_| Ok::<_, Never>((vec![Record::Sent(Sent { id, ..watchers })], ())),
+            |_, ()| (),
+        )
+        .expect("the watcher's ask");
 
     let reviews: Vec<Option<ReviewAsk>> = desk
         .open(ME)
@@ -1365,7 +1381,7 @@ fn an_open_ask_names_the_review_that_answers_it() {
         pr,
         sender: LEAD.to_owned(),
     };
-    assert_eq!(reviews, [Some(asked), None, None, None]);
+    assert_eq!(reviews, [Some(asked), None, None, None, None, None]);
 }
 
 /// PR 15 is open at the read before its line logs and merged at the next. Break: drop the read after the line, and it

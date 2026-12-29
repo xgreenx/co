@@ -725,10 +725,11 @@ impl SeatTakes {
         let named = |one: &ChangeName, _: &OpenSeat| {
             change.as_ref().is_none_or(|change| change == one)
         };
-        let text = self.board.oldest(member, named, |seat| {
-            seat.words.ask(seat.last.as_deref() == Some(member))
+        let asked = self.board.oldest(member, named, |seat| {
+            let again = seat.last.as_deref() == Some(member);
+            (seat.words.ask(again), seat.words.acts.clone())
         });
-        let Some(text) = text else {
+        let Some((text, acts)) = asked else {
             let Some(change) = change else {
                 return Err(NotTaken::Nothing);
             };
@@ -743,7 +744,7 @@ impl SeatTakes {
                 seats: seats.join("; "),
             });
         };
-        let ask = self.sends.ask(member, &text, Wake::Ride)?;
+        let ask = self.sends.ask(member, &text, &acts, Wake::Ride)?;
         // The next pass of the duty reads the time off the ask too.
         let asked = |mailroom: &Mailroom| Some(mailroom.inbox(member).ask(ask)?.at);
         let since = self.sends.room.read(asked);
