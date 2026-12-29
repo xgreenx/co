@@ -670,8 +670,7 @@ fn a_listed_run_says_how_many_tests_ran() {
 #[test]
 fn a_run_here_is_counted_by_the_runners_of_the_settings() {
     let (company, case) = Case::scripted("");
-    let cargo = case.path(&format!(".rustup/toolchains/{STABLE}/bin/cargo"));
-    cargo
+    case.path("bin/cargo")
         .script("#!/bin/sh\necho '2 baked, 1 burnt, 4 raw'\n")
         .expect("a cargo");
     let settings = "[[runner]]\nname = \"oven\"\nsummary = 'raw$'\nnumber = '(\\d+) (?:baked|burnt)'\n";
