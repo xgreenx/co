@@ -346,9 +346,15 @@ impl Leaves {
 
     /// It, with who clears it.
     fn lack(&self) -> Lack {
+        let why = self.to_string();
+        let fault = match self {
+            Leaves::Stop(stop) => stop.fault().to_owned(),
+            _ => why.clone(),
+        };
         Lack {
             mover: self.mover(),
-            why: self.to_string(),
+            why,
+            fault,
             unoffered: matches!(self, Leaves::ByHand(_)),
         }
     }

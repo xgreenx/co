@@ -260,6 +260,35 @@ fn each_part_is_read_whole_and_nothing_is_lost() -> Outcome {
     Ok(())
 }
 
+/// Breaks: make a part that one read does not take of a line longer than it; cut such a line without a word; or show the bytes
+/// of a changed picture.
+#[test]
+fn a_line_longer_than_a_part_is_cut_and_a_binary_file_named() -> Outcome {
+    let long = format!("+{}é\n", "ab".repeat(35_000));
+    let line =
+        format!("diff --git a/web/all.js b/web/all.js\n@@ -0,0 +1 @@\n{long}+last();\n");
+    let picture = format!(
+        "diff --git a/web/logo.png b/web/logo.png\nnew file mode 100644\n@@ -0,0 +1,2 @@\n+\u{fffd}PNG\n+\0{}\n",
+        "\u{fffd}".repeat(30_000)
+    );
+    let reading = Reading::of("about it\n", &(line + &picture), &Beside::default());
+    assert!(reading.parts().iter().all(|part| part.len() <= 60_000));
+    let whole = reading.parts().concat();
+    let cut = format!(
+        "{} bytes more of this line in the file\n+last();\n",
+        long.len() - 4000
+    );
+    assert!(whole.contains(&cut), "{}", whole.len());
+    assert!(!whole.contains(['\0', '\u{fffd}']));
+    let named = format!(
+        "a binary file, whose patch of {} bytes is left out",
+        picture.len()
+    );
+    assert!(whole.contains("b/web/logo.png\nnew file mode 100644\n"));
+    assert!(whole.contains(&named));
+    Ok(())
+}
+
 /// Breaks: leave a part of the text before there, which a shorter one would then seem to end with; remove a file that is no
 /// part; or fail at a text that is away.
 #[test]

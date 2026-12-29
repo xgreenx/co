@@ -2,6 +2,7 @@
 //! tests, and what a reader opens where that is not enough. It stands in parts, each of a size that one read takes whole.
 
 use std::{
+    borrow::Cow,
     collections::{
         BTreeMap,
         BTreeSet,
@@ -43,6 +44,8 @@ use crate::change::{
 
 /// The most bytes of one part: a session's reader takes some 25,000 tokens at once, the numbers of the lines among them.
 const PART: usize = 60_000;
+/// The most bytes that stand here of a line longer than a part.
+const LINE: usize = 4000;
 /// The most bytes that the first part's list of the parts takes; it names no more than that.
 const LIST: usize = 4000;
 /// How many bytes a token stands for, about.
@@ -165,7 +168,8 @@ impl Parts {
         self.head.len() + bytes <= self.room
     }
 
-    /// Adds `text`, all of it in one part where it fits in one; a longer one is cut between two lines.
+    /// Adds `text`, all of it in one part where it fits in one; a longer one is cut between two lines. Of a line that no
+    /// part takes its beginning stands here.
     fn add(&mut self, text: &str, name: &str) {
         if !self.takes(text.len()) {
             self.close();
@@ -177,12 +181,21 @@ impl Parts {
             if !self.takes(line.len()) {
                 self.close();
             }
-            self.put(line, name);
+            if self.takes(line.len()) {
+                self.put(line, name);
+                continue;
+            }
+            let (begins, rest) = line.split_at(line.floor_char_boundary(LINE));
+            let cut = format!(
+                "{begins} … {} bytes more of this line in the file\n",
+                rest.len()
+            );
+            self.put(&cut, name);
         }
     }
 
     /// Adds `texts` that belong together: they begin a part where the one before has no room for all and a part has.
-    fn add_together(&mut self, texts: &[&str], name: &str) {
+    fn add_together(&mut self, texts: &[Cow<'_, str>], name: &str) {
         let size: usize = texts.iter().map(|text| text.len()).sum();
         if size <= PART && !self.takes(size) {
             self.close();
@@ -257,6 +270,20 @@ impl<'d> OfFile<'d> {
         self.path.rsplit_once('/').map_or("", |(folder, _)| folder)
     }
 
+    /// The patch as it is read: of a binary file, which git tells by a zero byte, its head and how long the patch is.
+    fn shown(&self) -> Cow<'d, str> {
+        if !self.text.contains('\0') {
+            return Cow::Borrowed(self.text);
+        }
+        let head = self.text.split_inclusive('\n');
+        let head: String = head.take_while(|line| !line.starts_with("@@")).collect();
+        Cow::Owned(format!(
+            "{head}a binary file, whose patch of {} bytes is left out: open {} in the clone\n",
+            self.text.len(),
+            self.path
+        ))
+    }
+
     /// Whether the patch shows a part of a file that is still there.
     fn is_part(&self) -> bool {
         let mut head = self.text.lines().take_while(|line| !line.starts_with("@@"));
@@ -277,7 +304,7 @@ impl Reading {
             .partition(|file| file.path.is_test());
         let patches = |parts: &mut Parts, files: &[OfFile<'_>]| {
             for folder in files.chunk_by(|one, other| one.folder() == other.folder()) {
-                let texts: Vec<&str> = folder.iter().map(|file| file.text).collect();
+                let texts: Vec<Cow<'_, str>> = folder.iter().map(OfFile::shown).collect();
                 let name = folder.first().map_or("", OfFile::folder);
                 parts.add_together(&texts, name);
             }

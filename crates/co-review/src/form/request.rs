@@ -31,6 +31,10 @@ use serde_json::value::{
     RawValue,
     to_raw_value,
 };
+use sha2::{
+    Digest as _,
+    Sha256,
+};
 
 use super::{
     Check,
@@ -100,6 +104,10 @@ pub struct RequestForm {
     /// Its author's own review.
     review: Entries,
     merge: Box<RawValue>,
+    /// The mark of the review that was handed in at this head, which `co` writes: one that its author changed since has
+    /// another.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    handed: Option<String>,
 }
 
 /// A row that the request is for.
@@ -107,7 +115,8 @@ pub struct RequestForm {
 #[serde(deny_unknown_fields)]
 struct FormRow {
     row: String,
-    /// The command to run, or where to look, to see the row work once it is live; left out where nobody asks.
+    /// The command to run, or where to look, to see the row work once it is live; left out where nobody asks or
+    /// another request says it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     look: Option<String>,
     /// What that has to show.
@@ -169,7 +178,7 @@ pub struct Request {
     pub text: Option<String>,
     /// The rows it is for.
     pub rows: Vec<String>,
-    /// How to see those of them live of which nobody said it yet.
+    /// How to see those of them live that no other request tells of.
     pub looks: Vec<(String, LookWords)>,
     /// The points of the owner that the rows build.
     pub points: Vec<AnsweredPoint>,
@@ -316,6 +325,26 @@ impl RequestForm {
         self.text = None;
     }
 
+    /// The mark of its author's review as the form has it, whatever white space stands between.
+    fn review_mark(&self) -> Result<String, FormError> {
+        let said = (&self.checks, &self.critical, &self.review);
+        let mut text = serde_json::to_string(&said).map_err(FormError::Unwritten)?;
+        text.retain(|one| !one.is_whitespace());
+        Ok(hex::encode(Sha256::digest(text)))
+    }
+
+    /// Takes its author's review for handed in.
+    pub fn review_is_handed_in(&mut self) -> Result<(), FormError> {
+        self.handed = Some(self.review_mark()?);
+        Ok(())
+    }
+
+    /// Whether its author changed the review since it was handed in at this head.
+    pub fn review_changed(&self) -> Result<bool, FormError> {
+        let mark = self.review_mark()?;
+        Ok(self.handed.as_ref().is_some_and(|handed| *handed != mark))
+    }
+
     /// This form, which nobody filled in, with what `old` holds and still stands after `moved`; none where both are of one
     /// head. The author's decision, what they read, the checks and the test runs are asked again at another head.
     pub fn keeping(
@@ -323,6 +352,8 @@ impl RequestForm {
         old: RequestForm,
         moved: Option<&Moved>,
     ) -> Result<RequestForm, FormError> {
+        let changed = old.review_changed()?;
+        let handed = old.handed.clone().filter(|_| moved.is_none());
         let rows: Vec<FormRow> = old.rows.iter().filter_map(|row| row.says()).collect();
         let rows = self.rows.into_iter().map(|raw| {
             let Some(blank) = raw.says::<FormRow>() else {
@@ -391,9 +422,15 @@ impl RequestForm {
                 request: self.request,
                 task: self.task,
                 head: self.head,
+                handed,
             })
         };
-        written().map_err(FormError::Unwritten)
+        let mut form = written().map_err(FormError::Unwritten)?;
+        // What `co` itself asks anew or no more is no change of its author's.
+        if form.handed.is_some() && !changed {
+            form.review_is_handed_in()?;
+        }
+        Ok(form)
     }
 
     /// What its author filled in; refused naming every gap.
@@ -582,13 +619,19 @@ impl Company<'_, Store> {
             back: &[],
             checks: merge.asked_of(&request.repo, role, files),
         };
+        let change = ChangeName::from(request.clone());
         let rows = rows.iter().map(|row| {
             let builds = plan.open_row(row).and_then(|row| row.builds());
-            let asks = builds != Some(false) && task.look_of(row).is_none();
+            // What was said with this request is its form's to change, and with another one that one's.
+            let said = task.look_of(row);
+            let own = said.filter(|look| *look.url.of(&task).first() == change);
+            let asks = builds != Some(false) && (said.is_none() || own.is_some());
+            let line =
+                |text: Option<&String>| asks.then(|| text.cloned().unwrap_or_default());
             FormRow {
                 row: row.clone(),
-                look: asks.then(String::new),
-                shows: asks.then(String::new),
+                look: line(own.map(|look| &look.how)),
+                shows: line(own.map(|look| &look.shows)),
             }
         });
         let paths: Vec<&str> = files.iter().map(String::as_str).collect();
@@ -597,7 +640,6 @@ impl Company<'_, Store> {
             run,
             said: String::new(),
         });
-        let change = ChangeName::from(request.clone());
         let faults = task.faults_to_answer(&change);
         let faults = faults
             .iter()
@@ -626,6 +668,7 @@ impl Company<'_, Store> {
                     after: Vec::new(),
                     runs: runs.collect(),
                 })?,
+                handed: None,
             })
         };
         Ok(written().map_err(Refusal::of)?)

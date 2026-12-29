@@ -142,6 +142,7 @@ fn lacking(text: &str, lacks: &[(Mover, &str)]) -> Awaits {
     let lack = |(mover, why): &(Mover, &str)| Lack {
         mover: mover.clone(),
         why: (*why).to_owned(),
+        fault: (*why).to_owned(),
         unoffered: false,
     };
     Awaits {
@@ -804,7 +805,7 @@ fn a_request_that_ended_or_failed_is_not_judged_ahead() {
     assert_eq!(desk.judges_ahead(&[]).1, []);
 }
 
-/// Breaks, each in turn: tell what stood before the first pass; tell one thing twice while it stands, or keep it to itself
+/// Breaks, each in turn: tell what stood before the first pass; tell one thing twice while it stands, though its words changed, or keep it to itself
 /// when it comes back or at a new commit; tell of what another duty tells or what passes; or leave out what else there is.
 #[test]
 fn an_author_hears_once_of_each_thing_that_they_clear() {
@@ -840,6 +841,9 @@ fn an_author_hears_once_of_each_thing_that_they_clear() {
         desk.hears(&mut told, lacking("", slice::from_ref(&failed))),
         again
     );
+    let mut runs = lacking("", slice::from_ref(&failed));
+    runs.lacks[0].why = format!("{}; still running: lints", failed.1);
+    assert_eq!(desk.hears(&mut told, runs), nothing);
     let newer = Awaits {
         head: Some(commit_id("89abcdef0123")),
         ..lacking("", &[failed])
