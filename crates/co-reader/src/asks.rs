@@ -82,8 +82,8 @@ struct Sorted {
 pub struct Written<'m> {
     /// The writer's own words.
     pub message: &'m str,
-    /// Whether it stands in the thread of a task. There a wish about a text is about the task's, elsewhere about an
-    /// answer.
+    /// Whether it stands in the thread of a task and its writer gives tasks. Then a wish about a text is about the task's,
+    /// else about an answer.
     pub in_task: bool,
 }
 

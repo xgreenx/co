@@ -417,6 +417,29 @@ fn a_reply_in_a_tasks_thread_goes_to_that_task() {
     );
 }
 
+/// Break: sort the words of somebody who gives no task by the thread alone.
+#[test]
+fn whoever_may_only_ask_gets_an_answer_in_a_tasks_thread() {
+    let slack = slack(&[]);
+    let office = Office::that_reads(Ask::Question);
+    let task = heard("U0ADA", "Task: paint the door", 0);
+    slack
+        .attendant(&office)
+        .settle_at(&task, 1)
+        .expect("settled");
+    let wish = Heard {
+        thread: task.time,
+        ..heard("U0CAT", "Shorter, please", 2)
+    };
+    slack
+        .attendant(&office)
+        .settle_at(&wish, 3)
+        .expect("settled");
+    let did = office.did();
+    assert_eq!(did[1..], [Did::Sorted { in_task: false }, Did::Replied]);
+    assert_eq!(slack.said().last().map(String::as_str), Some("At six."));
+}
+
 #[test]
 fn words_that_are_neither_get_the_question_back() {
     let line =

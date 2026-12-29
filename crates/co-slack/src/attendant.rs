@@ -428,7 +428,7 @@ impl<T: Team, M: Mind> Attendant<T, M> {
             let before = self.slack.before(heard, &self.own)?;
             return self.pass(heard, &room, before, now);
         }
-        let in_task = self.book().task_in(&heard.thread()).is_some();
+        let in_task = grant.tasks && self.book().task_in(&heard.thread()).is_some();
         let ask = match sorted.or_else(|| Ask::plain(&heard.words)) {
             Some(ask) => ask,
             None => {
