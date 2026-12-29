@@ -361,6 +361,7 @@ pub use row_id::{
 pub use sandbox_tests::{
     MAC_TESTS,
     SANDBOX_TESTS,
+    SANDBOX_WORDS,
 };
 pub use scope::{
     InScope,

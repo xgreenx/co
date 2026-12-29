@@ -5259,7 +5259,7 @@ struct Versions {
     /// The company's repository.
     origin: PathBuf,
     /// The first version's commit, whose program was built here, and those of 0.3.0 and 0.4.0, whose programs GitHub built.
-    commits: [String; 3],
+    commits: Vec<String>,
     server: Releases,
     /// The branch and the text of each request; one that merged has no branch any more.
     requests: Mutex<Vec<(String, String)>>,
@@ -5438,7 +5438,7 @@ impl Versions {
         Versions {
             checkout,
             origin,
-            commits,
+            commits: commits.into(),
             server: Releases::open(vec![Releases::holds(RELEASED); 12]),
             requests: Mutex::default(),
             approved: false,
@@ -6093,6 +6093,34 @@ fn the_tests_of_a_fence_run_once_at_the_newest_commit_that_passed() {
         versions.commits[1],
         "the later ones did not pass"
     );
+}
+
+/// Each commit passes its checks and changes one file. Breaks: run them for each commit; pass by a change of a test for macOS
+/// alone, or of a file that says how a sandbox starts, also where the change takes that out.
+#[test]
+fn the_tests_of_a_fence_run_only_where_a_change_touches_them() {
+    let mut versions = Versions::without_releases([true; 3]);
+    let program = versions.checkout._folder.path().join("program");
+    versions.fences();
+    versions.here.taken();
+    for (file, text, runs) in [
+        ("crates/engine/src/lib.rs", "// nothing of theirs", false),
+        ("crates/engine/tests/engine/plain.rs", "// a test", false),
+        ("crates/engine/tests/engine/macos/one.rs", "// a test", true),
+        ("crates/engine/src/lib.rs", "// (version 1)", true),
+        ("crates/engine/src/lib.rs", "// nothing any more", true),
+    ] {
+        let path = program.join(file);
+        fs::create_dir_all(path.parent().expect("its folder")).expect("a folder");
+        fs::write(&path, text).expect("a file");
+        let commit = program.commit_all("a change");
+        versions.commits.push(commit.clone());
+        versions.here.passed.push(true);
+        versions.fences();
+        let taken = versions.here.taken();
+        assert_eq!(taken == [commit], runs, "{file}: {text}: {taken:?}");
+        assert_eq!(taken.is_empty(), !runs, "{file}: {text}");
+    }
 }
 
 /// Breaks: take a build that did not come for tests that passed, or for ones that ran; or leave the commit for good.

@@ -1,7 +1,8 @@
-//! The tests for macOS alone, run on this machine for the newest commit of main whose checks passed. Nobody names a
-//! commit or a test, and nothing waits for the result.
+//! The tests for macOS alone, run on this machine for the newest commit of main whose checks passed, once a change since
+//! they ran touches them or the code of the sandbox. Nobody names a commit or a test, and nothing waits for the result.
 
 use std::{
+    collections::BTreeSet,
     fs,
     io::Write,
     path::{
@@ -10,10 +11,12 @@ use std::{
     },
 };
 
+use co_callers::Suite;
 use co_core::{
     IfThere as _,
     Refusal,
     Replace as _,
+    SANDBOX_WORDS,
     Sha,
 };
 use co_github::Commit;
@@ -32,7 +35,10 @@ use super::{
         Way,
     },
 };
-use crate::cmd::msg::Print as _;
+use crate::{
+    cmd::msg::Print as _,
+    git_in::GitIn,
+};
 
 /// What a call holds until its end, in the folder of the versions.
 const LOCK: &str = "fence-tests.lock";
@@ -54,8 +60,8 @@ impl Way<'_> {
         Proofs::folder_in(builds).join(LOG)
     }
 
-    /// Runs the tests of the newest commit whose checks passed and writes what came of them, unless they ran at it already or
-    /// another call goes on.
+    /// Runs the tests of the newest commit whose checks passed and writes what came of them, unless no change
+    /// since they ran touches them, or another call goes on.
     pub fn tests_fence(&self, out: &mut dyn Write) -> Result<(), Refusal> {
         let lock = self.folder().join(LOCK);
         let unlocked = |e| Refusal::new(format!("{}: {e}", lock.display()));
@@ -91,7 +97,8 @@ impl Way<'_> {
         last.keep(&file).map_err(unkept)
     }
 
-    /// What came of the tests, at the commit `found`; none where that is the one they `ran` at before.
+    /// What came of the tests, at the commit `found`; none where no change since the one they `ran` at
+    /// before touches them.
     fn tested(
         &self,
         ran: Option<&Sha>,
@@ -108,7 +115,9 @@ impl Way<'_> {
             Some(newest) => newest,
             None => self.wanted(named)?,
         });
-        if ran == Some(&wanted.commit.rev) {
+        if let Some(ran) = ran
+            && !self.touches_tests(&wanted, ran)?
+        {
             return Ok(None);
         }
         let newer = |than: &Commit| Ok(self.passed_since(than)?.map(apart));
@@ -138,5 +147,41 @@ impl Way<'_> {
             red: results.red,
             left: results.left,
         }))
+    }
+
+    /// Whether the commit of `wanted` differs from the one that they `ran` at in one of the tests, or in a file that holds one
+    /// of the [`SANDBOX_WORDS`] at either.
+    fn touches_tests(&self, wanted: &Wanted, ran: &Sha) -> Result<bool, Refusal> {
+        let there = GitIn::of(&wanted.history, self.update.env);
+        let commits = [ran.as_str(), wanted.commit.rev.as_str()];
+        let names = ["diff", "--name-only", "--no-renames", "-z"];
+        let changed = there.git(&[&names[..], &commits, &["--"]].concat())?;
+        let changed: BTreeSet<&str> = changed.split_terminator('\0').collect();
+        if changed.iter().any(|file| Suite::of(file).is_some()) {
+            return Ok(true);
+        }
+        let words = SANDBOX_WORDS.iter().flat_map(|word| ["-e", *word]);
+        let search = [
+            "grep",
+            "--files-with-matches",
+            "--fixed-strings",
+            "-I",
+            "-z",
+        ];
+        let search: Vec<&str> = search.into_iter().chain(words).chain(commits).collect();
+        let found = there.ended(&search, "")?;
+        // It exits 1 where no file holds any.
+        if !matches!(found.code, Some(0 | 1)) {
+            return Err(Refusal::new(format!(
+                "what the sandbox of {ran} is made of was not read: {}",
+                found.said().trim()
+            )));
+        }
+        let found = String::from_utf8_lossy(&found.stdout).into_owned();
+        // Each begins with its commit.
+        let mut files = found
+            .split_terminator('\0')
+            .filter_map(|file| file.split_once(':'));
+        Ok(files.any(|(_, file)| changed.contains(file)))
     }
 }

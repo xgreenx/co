@@ -6,3 +6,5 @@ pub const SANDBOX_TESTS: &str = "sandbox";
 /// The modules of a test program whose tests the Mac of the daemon runs for each commit of `co`'s main, since no other system
 /// does. The second holds those that start no sandbox.
 pub const MAC_TESTS: [&str; 2] = [SANDBOX_TESTS, "macos"];
+/// The words by which a file of `co` says how a sandbox starts, or what it allows.
+pub const SANDBOX_WORDS: [&str; 2] = ["sandbox-exec", "(version 1)"];
