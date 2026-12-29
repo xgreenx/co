@@ -349,6 +349,16 @@ impl Index {
         })
     }
 
+    /// That of a commit without code: every reader looked, and found nothing.
+    pub(crate) fn of_no_code(commit: Sha) -> Index {
+        Index {
+            files: Some(BTreeSet::new()),
+            lints: Some(Lints::default()),
+            shapes: Some(Vec::new()),
+            ..Index::new(commit, Vec::new())
+        }
+    }
+
     fn new(commit: Sha, items: Vec<Item>) -> Index {
         Index {
             commit,

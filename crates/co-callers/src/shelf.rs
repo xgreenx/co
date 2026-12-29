@@ -913,7 +913,7 @@ impl Shelf {
             return Ok(change.found(Read::Not(&why), runner)?);
         };
         let bases = shelf.bases();
-        let before = match bases.read(change.base)? {
+        let before = match bases.read_base(change.base)? {
             None => bases.before(&asked, runner)?,
             before => before,
         };
@@ -1093,7 +1093,7 @@ impl Shelf {
         };
         let bases = shelf.bases();
         let mut never = None;
-        let base = match bases.read(&asked.base)? {
+        let base = match bases.read_base(&asked.base)? {
             None => {
                 let reading = bases.note(&asked.base)?.map(|note| note.reading);
                 if let Some(Reading::None(why)) = reading {
@@ -1156,16 +1156,19 @@ impl Shelf {
             }
         }
         // What the base lacks for a cause that may pass is no reason to blame the change for the same.
-        let Some((
-            base,
-            Reading::Index {
-                unread: before,
-                again: None,
-                ..
-            },
-        )) = before
-        else {
-            return Ok(None);
+        let (base, before) = match before {
+            Some((
+                base,
+                Reading::Index {
+                    unread,
+                    again: None,
+                    ..
+                },
+            )) => (base, unread),
+            Some((base, Reading::None(NoIndex::Never(Why::NoCode)))) => {
+                (base, BTreeMap::new())
+            }
+            _ => return Ok(None),
         };
         Ok(match head.reading {
             Reading::None(NoIndex::Never(Why::Hindered(why))) => Some(why),
@@ -1230,7 +1233,8 @@ impl Shelf {
             return Ok(Some(Vec::new()));
         }
         let shelf = self.serving(&asked.head, Some(&asked.base))?;
-        let sides = (shelf.read(&asked.head)?, shelf.bases().read(&asked.base)?);
+        let base = shelf.bases().read_base(&asked.base)?;
+        let sides = (shelf.read(&asked.head)?, base);
         let (Some(head), Some(base)) = sides else {
             return Ok(None);
         };
@@ -1416,7 +1420,18 @@ impl Shelf {
         self.or_none(self.read_whole(commit))
     }
 
-    /// The same, or why its file does not read.
+    /// That of `base`, the commit where a change began: one without code has an index that holds nothing, so that all code
+    /// of the change is new.
+    fn read_base(&self, base: &Sha) -> Result<Option<Index>, ShelfError> {
+        if let Some(index) = self.read(base)? {
+            return Ok(Some(index));
+        }
+        let reading = self.note(base)?.map(|note| note.reading);
+        let is_empty = reading == Some(Reading::None(NoIndex::Never(Why::NoCode)));
+        Ok(is_empty.then(|| Index::of_no_code(base.clone())))
+    }
+
+    /// The same as [`Shelf::read`], or why its file does not read.
     fn read_whole(&self, commit: &Sha) -> Result<Option<Index>, ShelfError> {
         let path = self.path(commit);
         let Some(mut file) = path.unpacked()? else {
