@@ -3372,6 +3372,36 @@ guarded = { roles = ["developer", "develper"], repositories = ["ada/engine", "ad
     Ok(())
 }
 
+/// Breaks: leave out one of the two lists, and each recording ends before its turn while the settings pass; or ask for the
+/// program where nothing asks for records.
+#[test]
+fn settings_that_ask_for_records_let_the_recorder_start() -> Outcome {
+    let checkout = Checkout::open()?;
+    let root = checkout.0.path();
+    let (home, env) = (Home::at(checkout.1.path()), Env::current());
+    let queue =
+        "build/lanes.toml: `[record]` needs `co-recorder`, which `programs` lacks";
+    let there = "build/lanes.toml: `[record]` needs `co-recorder`, which `programs` under `[leaves]` lacks";
+    let record = "[record]\ncommits = 20\nafter = \"24h\"\n";
+    for (programs, sent, record, wrong) in [
+        ("cargo test", "cargo test", record, &[queue, there][..]),
+        ("cargo test", "co-recorder", record, &[queue]),
+        ("co-recorder", "cargo test", record, &[there]),
+        ("co-recorder", "co-recorder", record, &[]),
+        ("cargo test", "cargo test", "", &[]),
+    ] {
+        let text = format!(
+            "programs = [\"{programs}\"]\n{record}[leaves]\nprograms = [\"{sent}\"]\nunseen = []\nthreads = 4\n"
+        );
+        fs::write(root.join("build/lanes.toml"), text)?;
+        let found = Found::at(root, &home, &env, &StaffRoll::Unread)?;
+        let lanes = |fault: &&String| fault.contains("lanes.toml");
+        let named: Vec<_> = found.wrong().iter().filter(lanes).collect();
+        assert_eq!(named, wrong);
+    }
+    Ok(())
+}
+
 /// A store with nobody ever on its staff, as a clone that tries a version has, gives no staff to ask; one with a hire
 /// gives it. Break: read an empty staff as one that knows nobody, so each named member is a stranger.
 #[test]

@@ -2830,22 +2830,23 @@ fn add_reads_no_task_logs_and_reads_the_staff_once() {
 }
 
 /// The index of a commit whose `one` and `two` each have a test.
-pub(crate) const TWO_TESTS: &str = r#"{"commit":"COMMIT","items":[],"tests":{"commit":"COMMIT","left_out":[["src/mac.rs","it_wakes"]],"lacks":[],
+pub(crate) const TWO_TESTS: &str = r#"{"commit":"COMMIT","items":[],"tests":{"commit":"COMMIT","files":[],"left_out":[["src/mac.rs","it_wakes"]],"lacks":[],
   "scripts":{},"links":{"packages":{"":"engine"},"pieces":[
     {"package":"engine","name":"engine one().","file":"src/lib.rs","first":1,"last":3,"test":null,"for_tests":false,
-     "uses":[],"by_trait":[],"stands_for":null,"reads":[]},
+     "uses":[],"by_trait":[],"means":0,"stands_for":null,"reads":[]},
     {"package":"engine","name":"engine two().","file":"src/lib.rs","first":5,"last":7,"test":null,"for_tests":false,
-     "uses":[],"by_trait":[],"stands_for":null,"reads":[]},
+     "uses":[],"by_trait":[],"means":0,"stands_for":null,"reads":[]},
     {"package":"engine","name":"engine reads_one().","file":"tests/engine.rs","first":1,"last":4,
-     "test":"engine::engine","for_tests":true,"uses":[0],"by_trait":[],"stands_for":null,"reads":[]},
+     "test":"engine::engine","for_tests":true,"uses":[0],"by_trait":[],"means":0,"stands_for":null,"reads":[]},
     {"package":"engine","name":"engine reads_two().","file":"tests/engine.rs","first":6,"last":9,
-     "test":"engine::engine","for_tests":true,"uses":[1],"by_trait":[],"stands_for":null,"reads":[]}]}}}"#;
+     "test":"engine::engine","for_tests":true,"uses":[1],"by_trait":[],"means":0,"stands_for":null,"reads":[]}]}}}"#;
 
 /// The code that [`TWO_TESTS`] reads.
-const ENGINE: &str = "pub fn one() -> u8 {\n    1\n}\n\npub fn two() -> u8 {\n    2\n}\n";
+pub(crate) const ENGINE: &str =
+    "pub fn one() -> u8 {\n    1\n}\n\npub fn two() -> u8 {\n    2\n}\n";
 
 /// A clone with the engine.
-trait Engine {
+pub(crate) trait Engine {
     /// Commits it with its two tests; the commit.
     fn lays_the_engine(&self) -> String;
 }
@@ -2975,8 +2976,8 @@ fn the_names_in_a_commit_are_read_by_no_program_of_the_clone() {
 }
 
 /// Breaks: run all of a test file, or start one that the change does not reach; say that no test notices a trial where one of another file can; hold a trial against main, let it go on past the first
-/// failure, or run it whole where what it affects is not known; run every test where a few are affected, or name those only in what is said; start a run of none; leave out why
-/// all of them run, or that some are not known, or that no code names a changed file; put names behind words that a test program reads otherwise; or let `--all` stand beside a command that names its tests.
+/// failure, or run it whole where what it affects is not known; run every test where a few are affected, or any where nothing tells which; name those only in what is said; start a run of none; leave out why
+/// all of them run, or that some are not known; hold a commit that has a list against main's alone; leave out that no code names a changed file; put names behind words that a test program reads otherwise; or let `--all` stand beside a command that names its tests.
 #[test]
 fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect() {
     let (_company, case) = Case::scripted("");
@@ -3062,8 +3063,37 @@ fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect()
             .ends_with("cargo test --workspace --test other\n")
     );
 
+    // Only a list of the changed files tells what this affects.
+    fs::write(clone.join("src/lib.rs"), format!("#![no_std]\n{ENGINE}")).expect("a file");
+    let of_file = [
+        "add",
+        "--",
+        "cargo",
+        "test",
+        "--workspace",
+        "--test",
+        "other",
+    ];
+    for words in [
+        &every[..],
+        &of_file[..],
+        &["add", "--trial", "--", "cargo", "test", "--workspace"],
+    ] {
+        let said = case.refused("ada", words);
+        assert!(said.contains("no test ran: "), "{said}");
+        assert!(said.contains("or name the test: "), "{said}");
+    }
+    fs::write(clone.join("src/lib.rs"), lib.replace("    1", "    3")).expect("a file");
+
     // A trial is held against the commit of the folder.
     let commit = clone.commit_all("one is three");
+    // A commit that has a list is told by that too: here the test of `one` is none any more.
+    let of_commit = TWO_TESTS.replace("COMMIT", &commit);
+    let of_one = r#""test":"engine::engine","for_tests":true,"uses":[0]"#;
+    case.keeps(&of_commit.replace(of_one, r#""test":null,"for_tests":true,"uses":[0]"#));
+    let said = case.passes("ada", &every);
+    assert!(said.contains("can affect none of the 1 tests"), "{said}");
+    case.keeps(&of_commit);
     let trial = [
         "add",
         "--trial",
@@ -3104,7 +3134,9 @@ fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect()
         said.contains("Of the tests of other files 1 can, and 1 are not known"),
         "{said}"
     );
-    let beside = lib.replace("    1", "    3") + "\npub fn three() {}\n";
+    let idle = own.replace(r#""uses":[1]"#, r#""uses":[]"#);
+    case.keeps(&idle);
+    let beside = lib.replace("    1", "    3").replace("    2", "    4");
     fs::write(clone.join("src/lib.rs"), beside).expect("a file");
     let said = case.passes("ada", &of("engine", &["--trial"]));
     assert!(
@@ -3117,7 +3149,7 @@ fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect()
         said.contains("not known is the test it_wakes in src/mac.rs"),
         "{said}"
     );
-    case.keeps(&own.replace(r#"[["src/mac.rs","it_wakes"]]"#, "[]"));
+    case.keeps(&idle.replace(r#"[["src/mac.rs","it_wakes"]]"#, "[]"));
     let said = case.passes("ada", &trial);
     assert!(said.contains("No test notices it."), "{said}");
     fs::write(clone.join("src/lib.rs"), lib).expect("a file");
@@ -3299,8 +3331,17 @@ fn the_trials_of_a_folder_are_one_run_for_the_other_machine() {
 
     let more = format!("{ENGINE}\npub fn three() {{}}\n");
     patch("it has three", "src/lib.rs", &more);
+    let said = case.refused("ada", &trials);
+    assert!(
+        said.contains("only the compiler's list of these files tells"),
+        "{said}"
+    );
+    fs::remove_file(folder.join("it has three.patch")).expect("gone");
+
+    let more = format!("{ENGINE}\n// Three.\n");
+    patch("it says three", "src/lib.rs", &more);
     let said = case.passes("ada", &trials);
-    let table = "| it has three | no known test reaches it |";
+    let table = "| it says three | no known test reaches it |";
     assert!(said.contains(table), "{said}");
     assert_eq!(
         case.passes("ada", &["list", "--all"]),
@@ -3343,7 +3384,7 @@ fn the_trials_of_a_folder_are_one_run_for_the_other_machine() {
     let tried = picked.tried(answers).expect("trials").to_string();
     assert_eq!(
         tried,
-        "| Taken out | What fell |\n|---|---|\n| it has three | no known test reaches it |\n\
+        "| Taken out | What fell |\n|---|---|\n| it says three | no known test reaches it |\n\
          | one is one | `reads_one` fell |\n| two is two | `reads_two` fell |\n"
     );
     assert_eq!(case.journal(), "");

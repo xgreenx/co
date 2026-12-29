@@ -33,7 +33,8 @@ impl TestsArgs {
         let followed = self.of.followed(None, ctx)?;
         let (clone, runner) = (&followed.here.clone, System::default());
         let affected = followed.told(Needs::Tests, ctx, |shelf| {
-            Ok(shelf.picked(clone, &followed.base, &followed.head, &runner)?)
+            let ends = (&followed.base, &followed.head);
+            Ok(shelf.picked(clone, ends, &followed.head, &runner)?)
         })?;
         match affected {
             Answered::Now(affected) => Ok(Told(&affected).to_string()),
@@ -59,6 +60,9 @@ impl fmt::Display for Told<'_> {
                     "All {} tests, {head} against {since}: {why}.",
                     affected.known.len()
                 )?;
+            }
+            Picked::Unlisted(no_list) => {
+                writeln!(f, "Not known, {head} against {since}: {no_list}.")?;
             }
             Picked::Some { tests, whole } => {
                 writeln!(

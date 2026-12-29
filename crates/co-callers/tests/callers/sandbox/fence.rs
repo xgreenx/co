@@ -1162,7 +1162,8 @@ fn the_tests_of_others_are_picked_where_each_name_is_whole() -> Outcome {
         shelf.keep(&index, None)?;
         project.write("src/lib.rs", &lib.replace("    1", "    2"))?;
         let changed = clone.commit_all("a change").parse()?;
-        let affected = shelf.picked(clone, index.commit(), &changed, &runner)?;
+        let affected =
+            shelf.picked(clone, (index.commit(), &changed), &changed, &runner)?;
         let picked = affected.map(|affected| affected.picked);
         match picked.ok_or("no list")? {
             Picked::Some { tests, .. } => {
@@ -1171,6 +1172,7 @@ fn the_tests_of_others_are_picked_where_each_name_is_whole() -> Outcome {
                 assert_eq!(names, ["it_is_told"]);
             }
             Picked::All(why) => assert!(!is_listed && why.contains("too long"), "{why}"),
+            Picked::Unlisted(no_list) => panic!("{no_list}"),
         }
     }
     Ok(())

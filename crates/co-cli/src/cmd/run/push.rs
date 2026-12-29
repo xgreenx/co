@@ -76,6 +76,7 @@ use super::{
     PushOf,
     Queue,
     StaffHold,
+    Untold,
     start::QUEUED,
     stopped::Stopped,
 };
@@ -587,6 +588,7 @@ impl PushRun<'_, '_, '_> {
             heads: HeadAsk::default(),
         };
         let mut cleared = Cleared::Nothing;
+        let mut untold = None;
         for step in steps {
             let (mut whats, mut failed) = (Vec::new(), String::new());
             for command in step {
@@ -609,6 +611,7 @@ impl PushRun<'_, '_, '_> {
                     }
                     // GitHub's jobs answer no check of a push.
                     Ok((_, Found::Nothing(_) | Found::Answered(_))) => {}
+                    Ok((_, Found::Untold(Untold(why)))) => untold = Some(why),
                     Err(why) => {
                         let _ = writeln!(failed, "- `{words}` did not start: {why}");
                     }
@@ -639,7 +642,10 @@ impl PushRun<'_, '_, '_> {
                 return Ok(Checks::Failed(failed));
             }
         }
-        Ok(Checks::Cleared(cleared))
+        Ok(Checks::Cleared(match untold {
+            Some(why) => Cleared::Unchecked(format!("no test ran: {why}")),
+            None => cleared,
+        }))
     }
 
     /// The runs that take a place for `checks`: one machine does those of a step one after another, by the first of them. A

@@ -34,5 +34,6 @@ mod ruling;
 mod sessions;
 mod solidity;
 mod subject;
+mod test_path;
 mod text;
 mod there;

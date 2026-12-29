@@ -1,6 +1,7 @@
 //! Which tests `co run add` of every test, or of whole test files or crates, keeps to: those that the change in its folder can affect.
 
 use co_callers::{
+    NoList,
     Picked,
     Shelf,
     Since,
@@ -49,8 +50,10 @@ pub(crate) enum Choice {
     All(String),
     /// These.
     Some(PickedTests, String),
-    /// None.
+    /// None, since none can notice the change.
     Nothing(String),
+    /// None, since only the list of its files would tell which, and there is no whole one.
+    Unlisted(NoList),
 }
 
 impl Choice {
@@ -189,8 +192,13 @@ impl Choice {
             }
             (None, false) => {
                 let (shelf, base) = Choice::lists(files, company)?;
+                // The commit may have a list, which a tree has not.
+                let head = match files.is_committed()? {
+                    true => commit,
+                    false => &files.tree,
+                };
                 let picked = |shelf: &Shelf| {
-                    shelf.picked(&files.clone, &base, &files.tree, &system)
+                    shelf.picked(&files.clone, (&base, commit), head, &system)
                 };
                 let told = match picked(&shelf)? {
                     None => picked(&shelf.pointed())?,
@@ -198,6 +206,12 @@ impl Choice {
                 };
                 told.ok_or_else(|| Choice::no_list(files, company, &base))?
             }
+        };
+        // Ahead of a file that no list has: whether the change reaches that one is not known either.
+        let (mut tests, whole) = match affected.picked {
+            Picked::All(why) => return Err(Refusal::new(why)),
+            Picked::Unlisted(no_list) => return Ok(Choice::Unlisted(no_list)),
+            Picked::Some { tests, whole } => (tests, whole),
         };
         let all = affected.known.len();
         let programs = affected.known.iter().map(|test| test.program.as_str());
@@ -207,10 +221,6 @@ impl Choice {
         let since = match asks.trial {
             true => format!("the commit {}", commit.short_sha()),
             false => format!("main at {}", affected.since.short_sha()),
-        };
-        let (mut tests, whole) = match affected.picked {
-            Picked::All(why) => return Err(Refusal::new(why)),
-            Picked::Some { tests, whole } => (tests, whole),
         };
         let reached = tests.len();
         tests.retain(|test| named.picks(&test.program, &test.name));

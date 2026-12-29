@@ -35,7 +35,10 @@ use clap::{
     Args,
     Subcommand,
 };
-use co_callers::TESTED_CLIPPY;
+use co_callers::{
+    NoList,
+    TESTED_CLIPPY,
+};
 use co_command::names::{
     Going,
     Names,
@@ -47,6 +50,7 @@ use co_core::{
     MANAGER,
     Pid,
     Refusal,
+    Refuses,
     Repo,
     RoleKey,
     RunRef,
@@ -142,6 +146,7 @@ use jiff::{
     SignedDuration,
     Timestamp,
 };
+use thiserror::Error;
 
 use self::{
     affected::{
@@ -945,6 +950,20 @@ impl fmt::Display for Told {
     }
 }
 
+/// Which tests a change affects is not known, so none ran: why, in one clause.
+#[derive(Debug, Error)]
+#[error(
+    "no test ran: {0}.\n{next}, or name the test: `cargo test --workspace --test <file> <name>`. `--all \"<why>\"` runs every \
+     test",
+    next = match .0.lacks {
+        Some(_) => "Mend that and push",
+        None => "Push the commit, which gets its list then",
+    }
+)]
+struct Untold(NoList);
+
+impl Refuses for Untold {}
+
 /// A run that may be queued.
 struct Ready {
     what: Box<What>,
@@ -962,6 +981,8 @@ enum Found {
     Answered(Answer),
     /// Its change affects no test, so there is nothing to run; in words.
     Nothing(String),
+    /// Which tests its change affects is not known, so none runs.
+    Untold(Untold),
 }
 
 /// What became of a command given to the queue.
@@ -972,12 +993,15 @@ enum Added {
     Answered(Answer),
     /// Its change affects no test, so there is nothing to run; in words.
     Nothing(String),
+    /// Which tests its change affects is not known, so none runs.
+    Untold(Untold),
 }
 
 impl fmt::Display for Added {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Added::Queued(said) | Added::Nothing(said) => f.write_str(said),
+            Added::Untold(untold) => writeln!(f, "{untold}"),
             Added::Answered(answer) => {
                 writeln!(
                     f,
@@ -1120,6 +1144,7 @@ impl AddArgs {
             }
             Found::Answered(answer) => Added::Answered(answer),
             Found::Nothing(said) => Added::Nothing(said),
+            Found::Untold(untold) => Added::Untold(untold),
         };
         Ok((repo, added))
     }
@@ -1177,6 +1202,9 @@ impl AddArgs {
             Choice::All(said) => (None, said),
             Choice::Some(picked, said) => (Some(picked), said),
             Choice::Nothing(said) => return Ok((files.repo, Found::Nothing(said))),
+            Choice::Unlisted(no_list) => {
+                return Ok((files.repo, Found::Untold(Untold(no_list))));
+            }
         };
         let store = queue.company.reader()?;
         let owner = match &self.push {
@@ -1772,7 +1800,10 @@ impl CliCommand for RunCommand {
     ) -> Result<ExitCode, Refusal> {
         let queue = || Queue::of(&ctx.company);
         let said = match self {
-            RunCommand::Add(args) => args.run(&queue()?)?.to_string(),
+            RunCommand::Add(args) => match args.run(&queue()?)? {
+                Added::Untold(untold) => return Err(Refusal::of(untold)),
+                added => added.to_string(),
+            },
             RunCommand::List(args) => args.run(&queue()?)?,
             RunCommand::Out(args) => args.run(&queue()?)?,
             RunCommand::Mend(args) => args.run(&queue()?)?,
