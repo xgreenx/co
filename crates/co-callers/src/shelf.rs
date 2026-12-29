@@ -228,6 +228,9 @@ pub enum Reading {
 pub struct Note {
     /// For the head of a request, the commit where its branch began, which it is compared with.
     pub base: Option<Sha>,
+    /// For the head of a request that touches no code, what the request went into as that was found: a branch, or the commit
+    /// that a change was opened from. An older version kept none.
+    pub into: Option<String>,
     /// What the commit gave.
     pub reading: Reading,
 }
@@ -258,6 +261,11 @@ impl Note {
     /// Whether it was not read, as the head of a request that touches no code.
     pub fn is_untouched(&self) -> bool {
         matches!(&self.reading, Reading::None(why) if why.is_untouched())
+    }
+
+    /// Whether that was found as its request went into something else than `into`.
+    pub fn is_untouched_elsewhere(&self, into: &str) -> bool {
+        self.is_untouched() && self.into.as_deref() != Some(into)
     }
 
     /// Whether that was found by another commit than `base`, which it is asked about now: it tells nothing then. A commit
@@ -640,7 +648,7 @@ impl Shelf {
             remarks: None,
             ..index.clone()
         };
-        self.write(index.commit(), base, reading, index.written())
+        self.write((index.commit(), base), None, reading, index.written())
     }
 
     /// Leaves the kept index of `commit` as it is, to be made again at `again`; false where none is kept.
@@ -664,13 +672,24 @@ impl Shelf {
         base: Option<&Sha>,
         why: NoIndex,
     ) -> Result<(), ShelfError> {
-        self.write(commit, base, Reading::None(why), Ok(Vec::new()))
+        self.write((commit, base), None, Reading::None(why), Ok(Vec::new()))
+    }
+
+    /// Keeps that `head`, compared with `base`, touches no code, as its request goes into `into`.
+    pub fn keep_untouched(
+        &self,
+        head: &Sha,
+        base: Option<&Sha>,
+        into: String,
+    ) -> Result<(), ShelfError> {
+        let reading = Reading::None(NoIndex::Never(Why::Untouched));
+        self.write((head, base), Some(into), reading, Ok(Vec::new()))
     }
 
     fn write(
         &self,
-        commit: &Sha,
-        base: Option<&Sha>,
+        (commit, base): (&Sha, Option<&Sha>),
+        into: Option<String>,
         reading: Reading,
         index: serde_json::Result<Vec<u8>>,
     ) -> Result<(), ShelfError> {
@@ -678,6 +697,7 @@ impl Shelf {
         let path = self.path(commit);
         let note = Written::V1(Note {
             base: base.cloned(),
+            into,
             reading,
         });
         let mut bytes = serde_json::to_vec(&note).map_err(garbled(&path))?;
