@@ -908,20 +908,50 @@ fn a_changes_may_rest_on_an_earlier_finding_that_is_still_open() -> Outcome {
     Ok(())
 }
 
-/// Break: let an approve leave a finding open that says no severity, and nobody hears of it again.
+/// Breaks: ask an approve alone, and the next approve passes over what a `changes` left open; take a finding at another file
+/// for the old one's; or one finding for two.
 #[test]
-fn an_approve_leaves_no_finding_open_that_says_no_severity() -> Outcome {
+fn a_finding_that_says_no_severity_stays_open_as_a_new_one_alone() -> Outcome {
     let desk = Desk::new()?;
-    let mut last = desk.own(&[KEPT])?;
-    last.findings[0].severity = None;
-    let before = [held(AT, &last, &[1])?];
-    let approve = Doc::of("approve", &[]).after(&[OPEN]);
-    let refusal = desk
-        .refusal(&approve, &files(), &before)?
-        .unwrap_or_default();
-    assert!(refusal.contains("which says no severity"), "{refusal}");
-    let changes = Doc::of("changes", &[KEPT]).after(&[OPEN]);
-    assert_eq!(desk.refusal(&changes, &files(), &before)?, None);
+    let mut last = desk.own(&[KEPT, KEPT])?;
+    for tags in &mut last.findings {
+        tags.severity = None;
+    }
+    let before = [held(AT, &last, &[1, 2])?];
+    let elsewhere = Found {
+        place: "build/co/plan.py:3",
+        ..KEPT
+    };
+    let files = [files(), vec!["build/co/plan.py".to_owned()]].concat();
+    let one = [
+        OPEN,
+        Judged {
+            finding: 2,
+            ..FIXED
+        },
+    ];
+    let both = [OPEN, Judged { finding: 2, ..OPEN }];
+    for (decision, found, prior, left) in [
+        ("approve", &[][..], &one, Some(1)),
+        ("changes", &[elsewhere], &one, Some(1)),
+        ("changes", &[KEPT], &both, Some(2)),
+        ("approve", &[SMALL], &one, None),
+        ("changes", &[KEPT], &one, None),
+        ("changes", &[KEPT, KEPT], &both, None),
+    ] {
+        let refusal =
+            desk.refusal(&Doc::of(decision, found).after(prior), &files, &before)?;
+        let refusal = refusal.unwrap_or_default();
+        let start = left.map(|number| {
+            format!(
+                "finding {number} of your own verdicts stays open and says no severity"
+            )
+        });
+        match start {
+            Some(start) => assert!(refusal.starts_with(&start), "{refusal}"),
+            None => assert_eq!(refusal, ""),
+        }
+    }
     Ok(())
 }
 

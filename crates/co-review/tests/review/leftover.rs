@@ -17,8 +17,12 @@ use co_core::{
 };
 use co_fixtures::{
     pr,
-    tasks::pull,
+    tasks::{
+        URL,
+        pull,
+    },
 };
+use co_review::step::Seen;
 use co_store::task::{
     Step,
     Tasks as _,
@@ -89,6 +93,15 @@ impl Desk {
     fn left_over(&self) -> Outcome<Option<String>> {
         let change = ChangeName::from(pull(ONE));
         Ok(self.co("manager").leave_over(self.id(), &change)?)
+    }
+
+    /// Writes that the row `id` is done.
+    fn row_done(&self, id: &str) -> Outcome {
+        let line = self.row_line(id);
+        let done = line.replace("| open |", "| done |");
+        let plan = self.file("plan.md").replace(&line, &done);
+        fs::write(self.path("plan.md"), plan)?;
+        Ok(())
     }
 
     /// The plan's line of the row `id`.
@@ -165,22 +178,50 @@ fn the_row_of_an_outside_author_s_request_is_for_any_developer() -> Outcome {
     Ok(())
 }
 
-/// Break: close the task over its findings.
+/// Breaks, each in turn: write the row in the manager's name; close the task before the row is there; or close it over the
+/// row.
 #[test]
-fn a_task_writes_its_small_findings_down_before_it_closes() -> Outcome {
+fn a_task_closes_once_the_rows_of_its_small_findings_are_over() -> Outcome {
     let desk = desk("")?;
     desk.leaves(vec![finding(Severity::Low, "src/gate.rs:3")])?;
     desk.merges()?;
-    let refused = desk
-        .co("manager")
-        .step(&desk.task, Step::Done, "finished: all merged")
-        .refused();
+    let closes = || {
+        let mut manager = desk.co("manager");
+        manager.step(&desk.task, Step::Done, "finished: all merged")
+    };
+    let plan = desk.file("plan.md");
+    let refused = closes().refused();
     assert!(
-        refused.contains("they are rows of its plan now: Small21."),
+        refused.contains(&format!("the reviews of {ONE} left small findings")),
         "{refused}"
     );
-    assert!(desk.store().load(&desk.task)?.open());
-    assert_ne!(desk.row_line("Small21"), "");
+    assert_eq!(desk.file("plan.md"), plan);
+
+    desk.left_over()?;
+    let refused = closes().refused();
+    assert!(refused.contains("rows of its plan: Small21."), "{refused}");
+    desk.row_done("Small21")?;
+    assert!(!closes()?.open());
+    Ok(())
+}
+
+/// Break: close a task whose work is done by itself before the row of its small findings is there, or over that row.
+#[test]
+fn a_task_that_closes_by_itself_waits_for_its_small_findings() -> Outcome {
+    let desk = desk("")?;
+    desk.row_done("B")?;
+    desk.leaves(vec![finding(Severity::Low, "src/gate.rs:3")])?;
+    let seen = Seen::reported(
+        &desk.store().load(&desk.task)?,
+        [(&pull(URL), PrState::Closed), (&pull(ONE), PrState::Merged)],
+    );
+    let step =
+        || -> Outcome<Step> { Ok(desk.co("manager").advance(&desk.task, &seen)?.step()) };
+    assert_eq!(step()?, Step::Learning);
+    assert_eq!(desk.left_over()?.as_deref(), Some("Small21"));
+    assert_eq!(step()?, Step::Learning);
+    desk.row_done("Small21")?;
+    assert_eq!(step()?, Step::Done);
     Ok(())
 }
 

@@ -382,14 +382,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let act = Act::Merge { pr, linking };
         let ledger = Ledger::of(self.store.as_ref())?;
         let decision = act.recorded(&ledger, id)?;
-        let texts = [&decision.words, &decision.settles];
-        let about = |pr: &PullRequestRef| {
-            texts
-                .iter()
-                .any(|text| PullRequestRef::linked(text).any(|linked| linked == *pr))
-        };
-        let links = about(pr);
-        let reverts = undone.is_some_and(about);
+        let links = decision.links(pr);
+        let reverts = undone.is_some_and(|undone| decision.links(undone));
         if let Some(undone) = undone.filter(|_| !links && !reverts) {
             let why = format!("it links neither this request nor {undone}");
             return Err(act.refused(id, why).into());
@@ -411,8 +405,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         })
     }
 
-    /// Refused unless the owner's decision `id` holds now and reaches `change` of `task`, so that a finding on it may stay
-    /// as it is.
+    /// Refused unless the owner's decision `id` holds now and speaks of `change` of `task`, so that a finding on it may stay
+    /// as it is: it links the request, for a single act too, or it is for the task or a row of the request. One for a whole
+    /// repository, a project or the company says nothing of a finding.
     pub(crate) fn leaves(
         &self,
         task: &Task,
@@ -425,7 +420,17 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let act = Act::Leave { change, repo, task };
         let ledger = Ledger::of(self.store.as_ref())?;
         let decision = act.recorded(&ledger, id)?;
-        self.lets(&act, &ledger, decision, Err("it is for one act".to_owned()))
+        let links = task.shown_by(change).is_some_and(|pr| decision.links(pr));
+        let level = decision.reach.as_ref().map(Reach::level);
+        if !links && !matches!(level, Some(Level::Task { .. })) {
+            let why = "it links no such request and is not for its task";
+            return Err(act.refused(id, why).into());
+        }
+        let used = match links {
+            true => Ok(()),
+            false => Err("it is for one act and does not link this request".to_owned()),
+        };
+        self.lets(&act, &ledger, decision, used)
     }
 
     /// What `member`, the author of `pr` of `task`, has to say before anybody is called for a merge that is the owner's
