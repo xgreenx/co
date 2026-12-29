@@ -2174,6 +2174,18 @@ impl Round {
             .map(|read| calls.get(read).map_or(0, |called| called.calls))
     }
 
+    /// What came of the last look, as the duty tells it: nothing before one, then why it failed, where it did.
+    fn reads(&self) -> Vec<Option<String>> {
+        let mut duty = RequestReads {
+            requests: Arc::clone(&self.standings),
+            tried: Vec::new(),
+        };
+        let Ok(tells) = duty.pass(&mut (), self.looks.store.now());
+        assert_eq!(tells, Vec::new());
+        let tried = duty.tried().iter();
+        tried.map(|one| one.failed.clone()).collect()
+    }
+
     /// Whether the request is told as of now.
     fn is_told_now(&self) -> bool {
         let now = self.looks.store.now();
@@ -2215,34 +2227,22 @@ fn an_unmoved_request_is_asked_about_after_an_hour_where_events_come() {
     }
 }
 
-/// What came of the last look, as the duty tells it: nothing before one, then why it failed, where it did.
-fn read_of(round: &Round) -> Vec<Option<String>> {
-    let mut duty = RequestReads {
-        requests: Arc::clone(&round.standings),
-        tried: Vec::new(),
-    };
-    let Ok(tells) = duty.pass(&mut (), round.looks.store.now());
-    assert_eq!(tells, Vec::new());
-    let tried = duty.tried().iter();
-    tried.map(|one| one.failed.clone()).collect()
-}
-
 /// Breaks: log the failed read alone; or take a look that asked nothing, a moment after a failed one, for one that was
 /// told all.
 #[test]
 fn merge_times_that_do_not_read_fail_the_duty_until_they_do() {
     let round = Round::of(ci(HEAD, RollupState::Success, &[]));
-    assert_eq!(read_of(&round), []);
+    assert_eq!(round.reads(), []);
     let mut failing = round.github.failing_once.lock().expect("no panic");
     failing.insert(Batch::MergeStates);
     drop(failing);
     let failed = "`gh api graphql (MergeStates)` failed: HTTP 502".to_owned();
     round.asks_at(0);
-    assert_eq!(read_of(&round), [Some(failed.clone())]);
+    assert_eq!(round.reads(), [Some(failed.clone())]);
     assert_eq!(round.asks_at(0), [0, 0], "too soon");
-    assert_eq!(read_of(&round), [Some(failed)]);
+    assert_eq!(round.reads(), [Some(failed)]);
     round.asks_at(1);
-    assert_eq!(read_of(&round), [None]);
+    assert_eq!(round.reads(), [None]);
 }
 
 /// A read may tell of some requests and leave others out, each for its own reason. Breaks: pass over those left out; take
@@ -2263,7 +2263,7 @@ fn a_request_left_out_for_its_answer_fails_the_duty_and_one_for_a_limit_does_not
         minute += 6;
         round.asks_at(minute);
         assert!(left_out.lock().expect("no panic").is_none(), "it was asked");
-        read_of(&round)
+        round.reads()
     };
     let limit = || GitHubError::Paused {
         left: Duration::from_secs(60),
