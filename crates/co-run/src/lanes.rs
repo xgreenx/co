@@ -32,6 +32,7 @@ use crate::{
     },
     entry::What,
     picked::GOES_ON,
+    push::OfPush,
     quiet::{
         Quiet,
         Quietly,
@@ -80,6 +81,8 @@ pub struct Lanes {
     quiet: Quietly,
     /// When a run without output is ended; never without it.
     silent: Option<Silent>,
+    /// How long the other machine may take none of a push's checks before the commit goes without them.
+    push_waits: Option<SignedDuration>,
     /// How old what each test ran may get before it is recorded anew.
     record: Option<Renewal>,
     #[serde(default)]
@@ -100,6 +103,7 @@ impl Switches for Lanes {
             mac: _,
             copies: _,
             quiet: _,
+            push_waits: _,
             record: _,
             repo: _,
         } = self;
@@ -175,6 +179,7 @@ impl Places {
             Lane::Short => NonZeroUsize::MIN,
             Lane::Main => self.main,
             Lane::Away => self.away,
+            Lane::Clippy => NonZeroUsize::MAX,
         }
     }
 }
@@ -222,11 +227,21 @@ struct RepoRun {
     ci: Option<Ci>,
     /// The toolchain of rustup that formats its code, such as `nightly-2026-08-10`; without it the one that builds it.
     format: Option<String>,
-    /// What checks a commit before it is pushed: the runs of one step go side by side, and the next step starts once each
-    /// of them passed. Without it, what the manifest at the top of the clone asks for.
+    /// What checks a commit before it is pushed: the runs of one step go whatever becomes of the others, and the next step
+    /// starts once each of them passed. Without it, what the manifest at the top of the clone asks for.
     push: Option<Vec<Vec<Program>>>,
     /// What a member starts by hand of the runs that a push makes by itself; all of them but Clippy without it.
     by_hand: Option<ByHand>,
+    /// Which machine says what Clippy finds in a commit that is about to be pushed; the one of the other checks without it.
+    clippy: Option<ClippyAt>,
+}
+
+/// The machine that says what Clippy finds in a commit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ClippyAt {
+    /// This one, by the build that gives the commit's index. That build reads the commit as our own code.
+    Here,
 }
 
 /// What a member may start of the runs that a push makes by itself.
@@ -288,6 +303,16 @@ pub enum Lane {
     Main,
     /// A run on another machine, which takes nothing from those here. One that it does not take goes back to its lane.
     Away,
+    /// What Clippy finds in a commit, by the build of its index: the run starts nothing itself and waits for no place. One
+    /// that this machine does not answer goes to [`Lane::Away`].
+    Clippy,
+}
+
+impl Lane {
+    /// Whether its runs start their commands on this machine.
+    pub fn is_here(self) -> bool {
+        matches!(self, Lane::Short | Lane::Main)
+    }
 }
 
 co_core::named!(Lane);
@@ -673,6 +698,11 @@ impl Lanes {
         self.silent.as_ref()?.of(command)
     }
 
+    /// How long the other machine may take none of a push's checks; 15 minutes where the settings say nothing.
+    pub fn push_waits(&self) -> SignedDuration {
+        self.push_waits.unwrap_or(SignedDuration::from_mins(15))
+    }
+
     /// How old what each test ran may get.
     pub fn renewal(&self) -> Renewal {
         self.record.unwrap_or_default()
@@ -871,12 +901,13 @@ impl Lanes {
         match lane {
             Lane::Short | Lane::Main => scripts.run.as_ref().filter(|_| !scripts.copy),
             Lane::Away => scripts.away.as_ref(),
+            Lane::Clippy => None,
         }
     }
 
     /// The copies that the runs of `repo` go over in `lane`, beside the queue `runs`; none where they go elsewhere.
     pub fn copies(&self, repo: &Repo, lane: Lane, runs: &Runs) -> Option<Copies> {
-        let copied = lane != Lane::Away && self.repo.get(repo)?.copy;
+        let copied = lane.is_here() && self.repo.get(repo)?.copy;
         copied.then(|| Copies::of(runs, repo, self.copies.clone()))
     }
 
@@ -922,6 +953,26 @@ impl Lanes {
     pub fn names_by_hand(&self, repo: &Repo) -> bool {
         let row = self.repo.get(repo);
         row.is_some_and(|row| row.by_hand == Some(ByHand::Named))
+    }
+
+    /// Whether this machine says of `what`, a check of a push that goes to another one otherwise, what Clippy finds.
+    pub fn says_here(&self, what: &What) -> bool {
+        let is_clippy = what
+            .command
+            .starts_with(&["cargo", "clippy"].map(str::to_owned));
+        is_clippy
+            && what.lane == Lane::Away
+            && matches!(what.push, Some(OfPush::Checks(_)))
+            && what
+                .repo
+                .as_ref()
+                .is_some_and(|repo| self.has_clippy_here(repo))
+    }
+
+    /// Whether this machine says what Clippy finds in a commit of `repo` that is about to be pushed.
+    pub fn has_clippy_here(&self, repo: &Repo) -> bool {
+        let row = self.repo.get(repo);
+        row.is_some_and(|row| row.clippy == Some(ClippyAt::Here))
     }
 
     /// The jobs on GitHub that answer `command` for `repo`; none where only a run does.

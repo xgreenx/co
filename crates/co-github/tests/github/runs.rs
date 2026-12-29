@@ -495,8 +495,23 @@ mod jobs {
         );
     }
 
+    /// Break: take an account that GitHub does not know for one without a repository.
+    #[test]
+    fn an_account_lists_its_repositories_and_one_that_is_not_there_none() {
+        let answer = r#"{"data":{"repositoryOwner":{"repositories":{"nodes":[{"nameWithOwner":"Acme/Site"},{"nameWithOwner":"acme/garden"}]}}}}"#;
+        let gone = r#"{"data":{"repositoryOwner":null}}"#;
+        let script = ScriptedGh::new(&[Answer::ok(answer), Answer::ok(gone)]);
+        let repos = script.gh().repositories("acme").expect("the repositories");
+        assert_eq!(repos, [repo("acme/site"), repo("acme/garden")]);
+        let refused = script.gh().repositories("nobody").expect_err("no account");
+        assert!(
+            refused.to_string().contains("the repositories of nobody"),
+            "{refused}"
+        );
+    }
+
     /// The answer has the shape of one that GitHub gave, with other names. Break: take a fork's for the repository's own, a
-    /// draft for a ready one, or the added lines for all.
+    /// draft for a ready one, the added lines for all, or a colleague's for ours.
     #[test]
     fn the_open_pull_requests_say_what_they_change_and_whose_they_are() {
         let script = ScriptedGh::new(&[Answer::ok(include_str!("fixtures/open.json"))]);
@@ -509,6 +524,7 @@ mod jobs {
                 branch,
                 base,
                 fork,
+                ours,
                 lines,
                 files,
                 commits,
@@ -516,14 +532,14 @@ mod jobs {
             } = one;
             let commits = commits.len();
             format!(
-                "{pr} {opened} {branch} to {base}, draft {draft}, fork {fork}, {lines} lines, {files:?}, {commits}"
+                "{pr} {opened} {branch} to {base}, draft {draft}, fork {fork}, ours {ours}, {lines} lines, {files:?}, {commits}"
             )
         };
         assert_eq!(
             open.iter().map(told).collect::<Vec<_>>(),
             [
-                r#"https://github.com/o/r/pull/14 2026-12-27T20:17:36+00:00 noon to main, draft false, fork false, 34 lines, ["changes/noon.md", "src/oven.rs"], 2"#,
-                "https://github.com/o/r/pull/12 2026-12-26T21:14:39+00:00 bread to noon, draft true, fork true, 8 lines, [], 1",
+                r#"https://github.com/o/r/pull/14 2026-12-27T20:17:36+00:00 noon to main, draft false, fork false, ours true, 34 lines, ["changes/noon.md", "src/oven.rs"], 2"#,
+                "https://github.com/o/r/pull/12 2026-12-26T21:14:39+00:00 bread to noon, draft true, fork true, ours false, 8 lines, [], 1",
             ]
         );
     }
@@ -568,4 +584,19 @@ mod numbers {
         let read = runs(listed("5", "2")).expect("the runs");
         assert_eq!((read[0].id, read[0].attempt), (5, 2));
     }
+}
+
+/// GitHub's ci.yml runs with status=in_progress and per_page=1, keeping only the fields read by Gh.
+#[test]
+fn a_live_run_has_no_conclusion() {
+    let script = ScriptedGh::new(&[Answer::ok(include_str!("in_progress.json"))]);
+    let runs = script
+        .gh()
+        .runs(&repo("xgreenx/co"), "ci.yml", "pull_request", None)
+        .expect("the workflow runs");
+    let [run] = runs.as_slice() else {
+        panic!("expected the one recorded run");
+    };
+    assert_eq!(run.id, 52_397_343_991);
+    assert_eq!(run.conclusion, None);
 }

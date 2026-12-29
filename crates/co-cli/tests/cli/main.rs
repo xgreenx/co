@@ -34,6 +34,7 @@ mod docker;
 mod done;
 mod duties;
 mod git;
+mod gitssh;
 mod guardruns;
 mod guards;
 mod headtests;
@@ -100,8 +101,6 @@ mod slack;
 mod small;
 mod staff;
 mod stand_in;
-#[cfg(target_os = "macos")]
-mod stranger;
 mod taking;
 mod task;
 mod ten_rows;

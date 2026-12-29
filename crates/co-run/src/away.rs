@@ -27,6 +27,7 @@ use co_core::{
 use serde::Deserialize;
 
 use crate::{
+    each::Each,
     entry::{
         Adder,
         What,
@@ -63,8 +64,10 @@ pub use hosted::{
     Whole,
 };
 pub use machine::{
+    Joins,
     Machine,
     Parcel,
+    Part,
     Reach,
 };
 use macos::MacCode;
@@ -78,6 +81,10 @@ use seen::{
     Shown,
 };
 pub use sends::Sends;
+pub(crate) use sends::{
+    Came,
+    Sent,
+};
 
 /// Where GitHub shows its repositories.
 pub const GITHUB: &str = "https://github.com";
@@ -180,16 +187,13 @@ impl Leaves {
 
     /// Where the runs on GitHub's machines go, by repository.
     fn branches(&self) -> impl Iterator<Item = (&Repo, &RunBranch)> {
-        let mac = self.hosted.iter().map(|(repo, mac)| (repo, &mac.branch));
-        mac.chain(self.whole.iter().map(|(repo, whole)| (repo, &whole.branch)))
+        self.whole.iter().map(|(repo, whole)| (repo, &whole.branch))
     }
 
     /// Where `job` goes, if to one of GitHub's machines.
     fn branch(&self, job: &Job) -> Option<&RunBranch> {
-        Some(match job.hosted? {
-            Host::Mac => &self.hosted(&job.repo)?.branch,
-            Host::Linux => &self.whole(&job.repo)?.branch,
-        })
+        let Host::Linux = job.hosted?;
+        Some(&self.whole(&job.repo)?.branch)
     }
 
     /// Whether nobody outside may see `branch` yet.
@@ -223,6 +227,7 @@ impl Goes {
             Err(Stays::Amiss(why)) => Goes::Not(why.clone()),
             Err(Stays::Here(why)) if what.server.is_some() => Goes::Not(why.clone()),
             Err(Stays::Here(why) | Stays::Shut(why)) => Goes::Here(why.clone()),
+            Err(lost @ Stays::Lost(_)) => Goes::Here(lost.to_string()),
         }
     }
 }
@@ -239,6 +244,9 @@ pub enum Stays {
     /// Nobody can tell now; a later look may.
     #[error("{0}")]
     Shut(String),
+    /// The other machine began it and gave no end; these are the last lines that it said. A later try may end.
+    #[error("the other machine was lost before the end")]
+    Lost(Vec<String>),
 }
 
 impl Refuses for Stays {}
@@ -246,6 +254,11 @@ impl Refuses for Stays {}
 impl Stays {
     fn here(why: impl Into<String>) -> Stays {
         Stays::Here(why.into())
+    }
+
+    /// That a job has no end of its own, and nothing is known of what it said.
+    pub(crate) fn lost() -> Stays {
+        Stays::Lost(Vec::new())
     }
 
     /// That git did not read a commit, for `error`.
@@ -271,6 +284,28 @@ pub struct Job {
 }
 
 impl Job {
+    /// Whether one call takes it along with `first`: both are on the same files.
+    fn goes_with(&self, first: &Job) -> bool {
+        (&self.repo, &self.commit, &self.shown)
+            == (&first.repo, &first.commit, &first.shown)
+    }
+
+    /// The one that does all of `jobs`, which go together, in their order; none for no job.
+    fn of_all(jobs: &[Job]) -> Option<Job> {
+        let first = jobs.first()?;
+        let command = match jobs {
+            [_] => first.command.clone(),
+            _ => {
+                let commands = jobs.iter().map(|job| job.command.as_slice());
+                Each::of(&first.commit).command(commands)
+            }
+        };
+        Some(Job {
+            command,
+            ..first.clone()
+        })
+    }
+
     /// The tests and their modules that a member's `command` picks and macOS alone runs: the other machine leaves them out.
     pub fn left_out(
         &self,
@@ -375,64 +410,40 @@ impl Away<'_> {
             address: self.github,
             runner: self.runner,
         };
-        let hosted = match self
-            .leaves
-            .hosted(repo)
-            .filter(|_| what.github != Some(Host::Linux))
-        {
-            Some(hosted) => hosted.picked(&git, tree, &what.command)?,
-            None => None,
-        };
         let trials = what.picked.as_ref().filter(|picked| picked.tries());
         let laid = trials
             .map(|trials| trials.laid(&git, tree, &self.leaves.pins))
             .transpose()?;
         let tree = laid.as_ref().unwrap_or(tree);
-        let files = || {
-            let shown = match look {
-                Some(look) => look.came(),
-                None => github.shown(&git, repo),
-            }?;
-            Ok(Files {
-                own: git.beyond(commit, &shown.heads)?,
-                git: &git,
-                commit,
-                tree,
-                since,
-                shown,
-            })
+        let shown = match look {
+            Some(look) => look.came(),
+            None => github.shown(&git, repo),
+        }?;
+        let files = Files {
+            own: git.beyond(commit, &shown.heads)?,
+            git: &git,
+            commit,
+            tree,
+            since,
+            shown,
         };
-        let public = |files: Files<'_>| {
+        if what.github.is_some() {
             let (goes, shows) = self.leaving(what, repo, &files, Readers::Anybody)?;
             if !shows && !what.public {
                 return Err(Stays::here(
                     "GitHub does not show these files yet; `--public` lets everybody read them there while it runs",
                 ));
             }
-            Hosted::acts_as_main(&git, &files.shown.main, &goes)?;
-            Ok(goes)
-        };
-        let at_github = |(host, commit)| Job {
-            repo: repo.clone(),
-            commit,
-            shown: None,
-            command: command.clone(),
-            hosted: Some(host),
-        };
-        if what.github == Some(Host::Linux) {
-            let goes = files().and_then(public)?;
-            // A commit of its own: a request's checks stand on the one that GitHub shows.
-            let commit = git.commit(&goes, &git.tree_of(&goes)?)?;
-            return Ok(at_github((Host::Linux, commit)));
+            Whole::acts_as_main(&git, &files.shown.main, &goes)?;
+            return Ok(Job {
+                repo: repo.clone(),
+                // A commit of its own: a request's checks stand on the one that GitHub shows.
+                commit: git.commit(&goes, &git.tree_of(&goes)?)?,
+                shown: None,
+                command,
+                hosted: what.github,
+            });
         }
-        if let Some(tests) = hosted {
-            let commit = files()
-                .and_then(public)
-                .and_then(|goes| Hosted::commit(&git, &goes, &tests))
-                .map_err(|why| Hosted::held(&why))?;
-            return Ok(at_github((Host::Mac, commit)));
-        }
-        let files = files()?;
         let readers = match what.public {
             true => Readers::Anybody,
             false => Readers::Machine,

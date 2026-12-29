@@ -1,6 +1,8 @@
 # The sample company's GitHub App and its installation on each account.
 id = 4242
 key = "~/.config/company/app.pem"
+# Where `co webhook` listens on 127.0.0.1; 18795 without it. The tunnel leads there, and no other company on the computer has it.
+port = 18795
 
 [installations]
 ada = 101

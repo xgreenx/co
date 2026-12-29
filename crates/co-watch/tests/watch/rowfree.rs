@@ -47,6 +47,7 @@ use co_fixtures::{
     AnySystem,
     Program as _,
     github::Repo as _,
+    logs::Warnings,
     store::{
         Clones,
         git,
@@ -72,11 +73,9 @@ use co_messages::{
     question::About,
 };
 use co_run::{
-    Adder,
     End,
     Entry,
     InTurn,
-    Lane,
     Runs,
     What,
 };
@@ -359,29 +358,9 @@ impl Case {
     /// The same, which gets the words of `in_turn`.
     fn adds(&self, owner: &str, added: &str, ended: &str, in_turn: Option<InTurn>) {
         let what = What {
-            owner: owner.to_owned(),
             task: Some(TASK.parse().unwrap()),
-            row: None,
-            repo: None,
-            clone: PathBuf::from("/work/menu"),
-            folder: PathBuf::new(),
-            commit: None,
-            of_commit: false,
-            tree: None,
-            command: vec!["cargo".to_owned(), "test".to_owned()],
-            lane: Lane::Main,
-            front: None,
-            alone: false,
-            mac: None,
-            server: None,
-            public: false,
-            part: None,
             in_turn,
-            picked: None,
-            push: None,
-            trial: false,
-            adder: Adder::default(),
-            github: None,
+            ..What::of(owner, "/work/menu", ["cargo", "test"])
         };
         let runs = Runs::at(self.queue.path()).unwrap();
         let place = runs.add(what, added.parse().unwrap()).unwrap();
@@ -473,7 +452,9 @@ impl Case {
             runner: Arc::new(AnySystem),
             co: PathBuf::from("bin/co"),
         };
-        let passed = self.desk.duties.turn(&mut duty);
+        let (passed, warned) = Warnings::during(|| self.desk.duties.turn(&mut duty));
+        // A row that does not read is asked nothing: a test that waited for a question shows why.
+        print!("{warned}");
         let Passed::Told(ids) = passed else {
             panic!("the pass did not run: {passed:?}")
         };
@@ -1029,7 +1010,7 @@ fn a_stop_that_excepts_a_row_leaves_no_review_of_a_request_from_outside_with_its
         let case = Case::new();
         let plan = format!(
             "| task | owner | files | after | state |\n|---|---|---|---|---|\n\
-             | Menu: {url} | dry-peer (took; was free (developer)) | none, a review | | open |\n"
+             | Menu: {url} | dry-peer (took; was free (developer)) | review {url} | | open |\n"
         );
         fs::write(case.desk.store.root().join(TASK).join("plan.md"), plan).unwrap();
         if from_outside {

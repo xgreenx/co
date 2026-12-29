@@ -12,9 +12,13 @@ use co_core::{
     SeenOnce,
     TaskId,
 };
-use co_messages::queue::QueueCheck;
+use co_messages::{
+    envelope::Kind,
+    queue::QueueCheck,
+};
 use co_review::{
     last_look::{
+        BuiltBeside,
         OpenLooks,
         Rest,
         Saw,
@@ -23,6 +27,7 @@ use co_review::{
     },
     look::OneLine,
 };
+use co_store::order::Subtask;
 use jiff::Timestamp;
 
 use super::Post;
@@ -55,6 +60,9 @@ enum What {
     Fails(Saying),
     /// More is to come in a row that you built: nobody looks at what is merged before the next merge.
     Later(Saying),
+    /// The merged requests of a row that you built hold others too, which wait for it: those end with them, and nobody begins
+    /// them.
+    Built(Beside),
     /// What there is to see has not happened yet, or not all of it: you are free of the look, and somebody at rest gets it
     /// once it can be seen, after a day where that is an event.
     Waits(Waiting),
@@ -78,6 +86,16 @@ struct Saying {
     at: LookedRow,
     /// In one line: what you ran or looked at, where, and what it showed; with `later`, what comes.
     said: String,
+}
+
+/// A row and the others that its requests built too.
+#[derive(Debug, Args)]
+struct Beside {
+    #[command(flatten)]
+    at: LookedRow,
+    /// Each that is built whole, by its task: T-0001/Menu
+    #[arg(required = true)]
+    built: Vec<Subtask>,
 }
 
 /// What was seen of a row that works.
@@ -132,6 +150,7 @@ impl What {
             What::Take(at) | What::Again(at) => at,
             What::Works(working) => &working.saying.at,
             What::Fails(saying) | What::Later(saying) => &saying.at,
+            What::Built(beside) => &beside.at,
             What::Waits(waiting) => &waiting.looked,
         }
     }
@@ -224,6 +243,28 @@ impl Command for LookArgs {
                     row.id(),
                     at.id
                 ))?;
+                return Ok(ExitCode::SUCCESS);
+            }
+            What::Built(Beside { at, built }) => {
+                let over = co.look_built(&at.id, &at.row, &built)?;
+                let roster = co.store.roster()?;
+                for BuiltBeside { row, meant, closed } in &over {
+                    out.print(closed)?;
+                    let mut post = Post { place, out };
+                    let ended = post.rows_ended(&mut co, &row.task, closed);
+                    Post::landed(ended, format!("the messages that {row} is done"));
+                    let meant = meant.iter().filter_map(|name| roster.member(name));
+                    for member in meant.filter(|one| one.session != co.session.id) {
+                        let text = format!(
+                            "{row}, which was meant for you, is done: {} built it with {}/{}. There is nothing for you to do.",
+                            closed.results.join(", "),
+                            at.id,
+                            at.row
+                        );
+                        let told = post.tell(&member.session, text, Kind::Notice);
+                        Post::landed(told, format!("the word to {}", member.name));
+                    }
+                }
                 return Ok(ExitCode::SUCCESS);
             }
             What::Works(Working {

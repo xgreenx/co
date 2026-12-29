@@ -81,7 +81,10 @@ use crate::{
         Company,
         CompanyError,
     },
-    decided::Yes,
+    decided::{
+        Word,
+        Yes,
+    },
     holds::Held,
     state::{
         LastVerdict,
@@ -661,25 +664,30 @@ impl State {
             })
     }
 
-    /// What the checks still owe: the failed ones by name, those billing kept from starting aside, that they failed
-    /// where GitHub names none, or that some run.
+    /// What the checks still owe: the failed ones by name, those that GitHub never started apart and those billing kept from
+    /// starting aside, that they failed where GitHub names none, or that some run.
     fn owed_checks(&self) -> Option<String> {
         let ci = &self.standing.ci;
-        let failed: Vec<&str> = ci
+        let (unstarted, failed): (Vec<&str>, Vec<&str>) = ci
             .failing
             .iter()
             .filter(|name| !ci.refused.contains(name))
             .map(String::as_str)
+            .partition(|name| ci.unstarted.iter().any(|unstarted| unstarted == name));
+        let named = [
+            ("these checks failed", failed),
+            ("GitHub never started these", unstarted),
+        ];
+        let mut owed: Vec<String> = named
+            .into_iter()
+            .filter(|(_, names)| !names.is_empty())
+            .map(|(what, names)| format!("{what}: {}", names.join(", ")))
             .collect();
+        if !owed.is_empty() && !ci.running.is_empty() {
+            owed.push(format!("still running: {}", ci.running.join(", ")));
+        }
         match ci.state {
-            _ if !failed.is_empty() && !ci.running.is_empty() => Some(format!(
-                "these checks failed: {}; still running: {}",
-                failed.join(", "),
-                ci.running.join(", ")
-            )),
-            _ if !failed.is_empty() => {
-                Some(format!("these checks failed: {}", failed.join(", ")))
-            }
+            _ if !owed.is_empty() => Some(owed.join("; ")),
             _ if ci.red() => {
                 Some("its checks failed, and GitHub doesn't say which".to_owned())
             }
@@ -1398,20 +1406,16 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         id: DecisionId,
         pr: &PullRequestRef,
     ) -> Result<Yes, CompanyError> {
-        let yes = self.yes_to(id, pr, request.reverts.as_ref())?;
-        // A yes to a revert links the request or the one it takes back: `yes_to` refuses any other.
-        if yes.links || request.reverts.is_some() {
-            return Ok(yes);
-        }
         let listing = self.store.as_ref().tasks()?;
         let task = self.linking(&listing, &request.pr)?;
-        let own = |member: &str| task.self_reviewer(&request.pr) == Some(member);
-        let on = (&request.pr).into();
-        match self.uncovered(task, &on, (&request.sha, id), own) {
-            None => Ok(yes),
-            Some(lacks) => Err(Refusal::new(format!(
-                "{} is not merged by {id} before {lacks}.",
-                request.pr
+        let on = (&request.pr, &request.sha);
+        match self.word(task, on, (id, pr), request.reverts.as_ref())? {
+            Word::Covers(yes) => Ok(yes),
+            Word::Void(why) => Err(why.into()),
+            Word::Unsaid(lacks) | Word::Denied(lacks) => Err(Refusal::new(format!(
+                "{} is not merged by {id} before {}.",
+                request.pr,
+                Self::lacking((&request.sha, id), &lacks)
             ))
             .into()),
         }

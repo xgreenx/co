@@ -193,7 +193,8 @@ impl Context<'_> {
         let (daemon, home) = (self.company.daemon()?, self.company.home()?);
         match reads {
             Reads::Out | Reads::Nothing => {
-                Show { id }.print(daemon, home, &mut *self.out)
+                let marked = Show { id }.print(daemon, home, &mut *self.out)?;
+                Ok(marked.is_some())
             }
             Reads::Errors => {
                 Show { id }.tell(daemon, home, &mut std::io::stderr())?;

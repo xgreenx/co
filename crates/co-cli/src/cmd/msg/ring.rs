@@ -83,15 +83,13 @@ use co_session::{
     conversation::Reads,
     cuts,
     session::SessionId,
+    summon::WAKE_LIMIT,
     transcript::Transcript,
 };
 use co_staff::{
     doorbell::Doorbell,
     servers::WakeServers,
-    wake::{
-        Resume,
-        WAKE_DEADLINE,
-    },
+    wake::Resume,
 };
 use co_store::{
     raised::{
@@ -182,7 +180,7 @@ impl Ring {
             settings,
             servers,
             env: std::env::vars_os().collect(),
-            deadline: WAKE_DEADLINE,
+            deadline: WAKE_LIMIT.unsigned_abs(),
         };
         let given = resume.settings.as_ref();
         let given = given.map(|settings| settings.display().to_string());

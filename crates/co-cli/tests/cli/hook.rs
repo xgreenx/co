@@ -9,6 +9,7 @@ use std::{
     error::Error,
     fs,
     io::Write as _,
+    path::Path,
     process::{
         Command,
         Output,
@@ -358,8 +359,21 @@ fn failed(input: &str, limit: Option<&str>) -> Result<Output, Box<dyn Error>> {
 
 /// `co hook <name>` on `input`, in a session that keeps `limit` characters of a command's output, or sets no limit.
 fn hook(name: &str, input: &str, limit: Option<&str>) -> Result<Output, Box<dyn Error>> {
+    hook_at(name, input, limit, None)
+}
+
+/// What `co hook <name>` answers `input` in the home `home`; in the test's own where it is none.
+fn hook_at(
+    name: &str,
+    input: &str,
+    limit: Option<&str>,
+    home: Option<&Path>,
+) -> Result<Output, Box<dyn Error>> {
     let mut command = Command::new(env!("CARGO_BIN_EXE_co"));
     command.args(["hook", name]).env_remove(LIMIT);
+    if let Some(home) = home {
+        command.env("HOME", home);
+    }
     if let Some(limit) = limit {
         command.env(LIMIT, limit);
     }
@@ -409,10 +423,11 @@ fn a_failed_command_s_cut_output_is_named() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// `co msg inbox` marks what it prints read, so a cut output names its messages: by id in the file the output went to,
-/// or, for a failed command, in the inbox's whole list. An output that holds no message, a short one, and a cut one
-/// that marked nothing name nothing.
-/// Break: read the file's name as `persisted_output_path`; the long output adds nothing.
+/// A call that marked messages read, by whatever command line, whose output was cut names them: by id where the file the
+/// output went to holds them, or, for a failed command, in the inbox's whole list. A short output, one whose file holds
+/// none of them, and a call that marked nothing name nothing, whatever words stand in its command line.
+/// Break: read the file's name as `persisted_output_path`; the long output adds nothing. Name all that the call marked;
+/// the message the file does not hold is named. Judge by the command line; the script's messages are not named.
 #[test]
 fn a_cut_output_that_read_messages_says_where_they_are() -> Result<(), Box<dyn Error>> {
     let folder = tempfile::tempdir()?;
@@ -425,40 +440,91 @@ fn a_cut_output_that_read_messages_says_where_they_are() -> Result<(), Box<dyn E
     };
     let (file, messages) = answer(
         "messages.txt",
-        "a log\nM-200012 from lead-2 to dev-2 (dev-2) at 04:50\nM-200009 from lead-2 waits\n\nM-200013 from manager to dev-2 (dev-2) at 04:51\nGo.\n",
+        "a log\nM-200012 from lead-2 to dev-2 (dev-2) at 04:50\n\nM-200013 from manager to dev-2 (dev-2) at 04:51\nGo.\n",
     )?;
     let (_, log) = answer("log.txt", "a line from a log\n")?;
-    let short = r#""tool_response":{"stdout":"no unread messages"}"#;
+    let short = r#""tool_response":{"stdout":"M-200012 from lead-2"}"#;
     let cut = format!(r#""error":"Exit code 1\n{}""#, "x".repeat(10_000));
     let in_file = format!(
         "The file {file} holds messages M-200012, M-200013, which count as read now"
     );
     let in_list = "run `co msg inbox --all > <file>`";
-    let inbox = "date; bin/co msg inbox < /dev/null";
-    for (name, command, answer, says) in [
-        ("post", inbox, messages.as_str(), Some(in_file.as_str())),
-        ("post", "seq 1 5000", &messages, None),
-        ("post", inbox, &log, None),
-        ("post", inbox, short, None),
-        ("failed", inbox, &cut, Some(in_list)),
+    let read = ["M-200012", "M-200013", "M-200014"];
+    let (script, inbox) = ("./morning.sh", "date; bin/co msg inbox < /dev/null");
+    for (name, command, read, answer, says) in [
+        (
+            "post",
+            script,
+            &read[..],
+            messages.as_str(),
+            Some(in_file.as_str()),
+        ),
+        ("post", inbox, &[], &messages, None),
+        ("post", script, &read, &log, None),
+        ("post", script, &read, short, None),
+        ("failed", script, &read, &cut, Some(in_list)),
+        ("failed", inbox, &[], &cut, None),
     ] {
+        let home = tempfile::tempdir()?;
+        let ids = read
+            .iter()
+            .map(|id| id.parse())
+            .collect::<Result<Vec<_>, _>>()?;
+        Lines::of(&Home::at(home.path())).note_read(&"c-1".parse()?, &ids)?;
         let input = format!(
-            r#"{{"tool_name":"Bash","tool_input":{{"command":"{command}"}},{answer}}}"#
+            r#"{{"session_id":"c-1","tool_name":"Bash","tool_input":{{"command":"{command}"}},{answer}}}"#
         );
-        let said = String::from_utf8(hook(name, &input, Some("10000"))?.stdout)?;
+        let out = hook_at(name, &input, Some("10000"), Some(home.path()))?;
+        let said = String::from_utf8(out.stdout)?;
+        let named = [in_file.as_str(), in_list, "count as read"]
+            .into_iter()
+            .filter(|line| said.contains(line))
+            .count();
         match says {
             Some(line) => assert!(said.contains(line), "{name} {command}: {said}"),
-            None => assert_eq!(said, "", "{name} {command}"),
+            None => assert_eq!(named, 0, "{name} {command}: {said}"),
         }
     }
-    let input = format!(
-        r#"{{"tool_name":"Bash","tool_input":{{"command":"seq 1 5000"}},{cut}}}"#
-    );
-    let said = String::from_utf8(hook("failed", &input, Some("10000"))?.stdout)?;
-    assert!(
-        !said.contains(in_list),
-        "a command that marked nothing: {said}"
-    );
+    Ok(())
+}
+
+/// Of two calls that ran at once, a helper's for one, the one that ends first leaves the messages that the other marked read,
+/// whether it ended well or failed.
+/// Break: take the whole note with the first call; the second one's messages are not named.
+#[test]
+fn a_call_leaves_the_messages_that_the_one_beside_it_read() -> Result<(), Box<dyn Error>>
+{
+    let folder = tempfile::tempdir()?;
+    let file = folder.path().join("messages.txt");
+    fs::write(&file, "M-200013 from manager to dev-2 (dev-2) at 04:51\n")?;
+    let file = file.display();
+    let long =
+        format!(r#""tool_response":{{"stdout":"","persistedOutputPath":"{file}"}}"#);
+    let told = format!("The file {file} holds messages M-200013, which count as read");
+    for (name, first) in [
+        (
+            "post",
+            r#""tool_response":{"stdout":"M-200012 from lead-2"}"#,
+        ),
+        ("failed", r#""error":"Exit code 1\nM-200012 from lead-2""#),
+    ] {
+        let home = tempfile::tempdir()?;
+        let ids = ["M-200012".parse()?, "M-200013".parse()?];
+        Lines::of(&Home::at(home.path())).note_read(&"c-1".parse()?, &ids)?;
+        let ends = |name: &str, answer: &str| -> Result<String, Box<dyn Error>> {
+            let input = format!(
+                r#"{{"session_id":"c-1","tool_name":"Bash","tool_input":{{"command":"./morning.sh"}},{answer}}}"#
+            );
+            let out = hook_at(name, &input, Some("10000"), Some(home.path()))?;
+            Ok(String::from_utf8(out.stdout)?)
+        };
+        let said = ends(name, first)?;
+        assert!(!said.contains("as read"), "{name}: {said}");
+        let said = ends("post", &long)?;
+        assert!(said.contains(&told), "after {name}: {said}");
+        let said = ends("post", &long)?;
+        assert!(!said.contains("as read"), "told twice: {said}");
+    }
     Ok(())
 }
 

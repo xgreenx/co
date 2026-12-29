@@ -43,7 +43,9 @@ use co_store::{
 use co_watch::{
     callersindex::Reviewed,
     crowded::{
+        DraftPlaces,
         Marks,
+        NewDraft,
         Stands,
     },
     lints::{
@@ -207,12 +209,19 @@ pub struct TurnedBack {
     pub main: PathBuf,
     /// Whether it serves the company, as for [`Readies`].
     pub acts: bool,
+    /// Tells why there may be no draft more.
+    pub places: Arc<DraftPlaces>,
 }
 
 impl ToDraft for TurnedBack {
     fn to_draft(&self, pr: &PullRequestRef) -> Result<(), Refusal> {
         if !self.acts {
             return Err(Refusal::new("this daemon turns no request back"));
+        }
+        let full = self.places.serve(NewDraft::Back(pr.clone()));
+        if let Some(why) = full.map_err(Refusal::of)? {
+            tracing::debug!(%pr, %why, "co daemon: it stays ready");
+            return Ok(());
         }
         let env = Env::current();
         CompanyRequests {

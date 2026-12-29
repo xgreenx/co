@@ -1,0 +1,1 @@
+- **`growing-function` leaves out what a request below adds,** one of ours that is ready and whose head this one holds.

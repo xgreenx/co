@@ -62,7 +62,7 @@ use crate::cmd::daemon::copies::{
 const LOCKS: &str = "acts";
 
 /// git's credential helper that signs in as `gh` does.
-const GH_HELPER: &str = "!gh auth git-credential";
+pub(crate) const GH_HELPER: &str = "!gh auth git-credential";
 
 /// Who signs in for the copies of the repositories that a company's daemon and commands keep.
 pub(crate) trait FetchesAs {

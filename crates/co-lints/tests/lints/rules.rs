@@ -107,6 +107,7 @@ fn a_lint_reads_its_own_files_and_keeps_no_other_back() {
         starts: LintMode::Told,
         reads,
         compiled: &[],
+        needs_types: false,
         finds: Finds::InFile(finds),
     };
     let lints = [
@@ -118,6 +119,7 @@ fn a_lint_reads_its_own_files_and_keeps_no_other_back() {
         path: "src/a.ts",
         before: None,
         after: Some("let a;"),
+        below: &[],
     };
     let (found, unread) = Lint::in_file(lints.iter(), &file);
     let found: Vec<String> = found

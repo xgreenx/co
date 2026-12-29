@@ -48,7 +48,6 @@ use co_ledger::{
         OwnRows,
         Part,
         Said,
-        Settles as _,
         Spoken,
         Wanted,
         Work,
@@ -163,9 +162,9 @@ pub struct DecisionAdd {
     /// file:line; a .tasks/ line must quote the words. A --word is its own source.
     #[arg(long, required_unless_present = "word", conflicts_with = "word")]
     pub source: Option<decisions::Source>,
-    /// What was decided, in one line, in the words a re-ask would use.
+    /// What was decided, in one line, in the words a re-ask would use. Who gives it says that the words settle something.
     #[arg(long)]
-    pub settles: String,
+    pub settles: Option<String>,
     /// The task that records it; without it, the one its --features open.
     #[arg(long)]
     pub task: Option<TaskId>,
@@ -464,7 +463,6 @@ impl DecisionAdd {
         pin: impl FnOnce() -> Result<Pin, Refusal>,
     ) -> Result<Added, Refusal> {
         let given = self.given(daemon)?;
-        self.settles.as_str().decided()?;
         let new = self
             .features
             .as_deref()
@@ -486,9 +484,10 @@ impl DecisionAdd {
         office.store.write(|write| {
             office.managers("the decision ledger belongs")?;
             let built = self.feature.is_some() || new.is_some();
-            if self.reach.lacks() || self.replaces.is_none() || !built {
+            let answered = !self.reach.lacks() && self.replaces.is_some() && built;
+            let Some(settles) = self.settles.as_ref().filter(|_| answered) else {
                 return Ok(Added::Asked(self.asks(&given.words, &Ledger::of(write)?, office)?));
-            }
+            };
             let stays = self.feature.as_ref().map_or(&[][..], |Touches(stays)| stays);
             let added = new.as_ref().map(|new| (new, pin.as_ref()));
             let Named { features, task, idle } = company.name_features(write, self.task.as_ref(), stays, added)?;
@@ -500,7 +499,7 @@ impl DecisionAdd {
             let draft = Draft {
                 said: given.said,
                 words: given.words.clone(),
-                settles: self.settles.clone(),
+                settles: settles.clone(),
                 task: own.map(ToString::to_string),
                 source: given.source.clone(),
                 supersedes: self.replaces.and_then(Replaces::decision),

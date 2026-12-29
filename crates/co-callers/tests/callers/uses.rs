@@ -234,6 +234,7 @@ impl Shop {
             head,
             beside: &[beside],
             past: &Globs::new(vec!["past/**".to_owned()]).expect("a pattern"),
+            why_none: None,
         };
         let [before, after] = [&self.base, head].map(|commit| self.index(commit));
         let read = Read::Compiled {
@@ -878,4 +879,25 @@ fn a_script_that_the_settings_name_for_a_test_is_none_of_the_unread() {
     write(own, "tools/shelf.py", "top = 2\n");
     let found = shop.all(&commit(own));
     assert_eq!(found.unread, ["tools/shelf.py"]);
+}
+
+/// Break: take a name for gone, or for one that nothing takes away, where its file stands and no compiler read it.
+#[test]
+fn a_file_of_a_commit_that_does_not_compile_is_unseen() {
+    let shop = Shop::new();
+    let broken = CODE.replace("parcel_size: u32", "parcel_size: Gone");
+    write(shop.own.path(), ARGS, &broken);
+    let broken = commit(shop.own.path());
+    let found = shop.all(&broken);
+    assert_eq!(found.unseen, [ARGS]);
+    assert_eq!(found.used, []);
+    let shop = Shop {
+        base: broken,
+        ..shop
+    };
+    let text = CODE.replace("parcel_size", "crate_size");
+    write(shop.own.path(), ARGS, &text);
+    let found = shop.all(&commit(shop.own.path()));
+    assert_eq!(found.unseen, [ARGS]);
+    assert_eq!(found.used, []);
 }

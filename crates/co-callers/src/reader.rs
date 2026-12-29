@@ -15,6 +15,7 @@ use crate::{
         Language,
         Missing,
     },
+    remarks::Remarks,
     script::is_script,
     typescript::TypeScript,
     workspaces::{
@@ -249,6 +250,11 @@ impl<'r> Readers<'r> {
             return Err(NoPart::of(missing.into_iter().map(|(_, why)| why)));
         };
         for (language, why) in missing {
+            if let (Language::Rust, NoPart::InCommit(why)) = (language, &why)
+                && !self.rust.whose.is_others()
+            {
+                whole.remarks = Some(Remarks::nothing_read(why.clone()));
+            }
             whole.leave_out(Missing::Language(language).to_string(), why);
         }
         Ok(match self.rust.whose.is_others() {

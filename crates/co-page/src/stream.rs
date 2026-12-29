@@ -34,6 +34,7 @@ use co_core::{
     TaskId,
     Whole as _,
     daemon::{
+        HeldAsk,
         Route,
         Serves,
     },
@@ -79,10 +80,7 @@ use crate::{
         DiskFacts,
         ShownKind,
     },
-    follow::{
-        DEAF,
-        Waiting,
-    },
+    follow::DEAF,
     gripes::ShownGripe,
     link::PrLink,
     mail::TaskMail,
@@ -1020,7 +1018,7 @@ impl Serves for Streams {
     /// What the caller lacks, at once or as soon as there is something, else nothing once the poll ends. Refused once
     /// the changes are heard no more.
     fn serve(&self, mut ask: Stream) -> Result<Changes, Refusal> {
-        let waiting = Waiting::of(&self.waiting, StreamRoute::WAITS)?;
+        let held = HeldAsk::of(&self.waiting, StreamRoute::WAITS).map_err(Refusal::of)?;
         let deadline = Instant::now() + ask.poll.min(StreamRoute::POLL);
         let sources = self.asked(&ask.topics);
         let answer = loop {
@@ -1044,7 +1042,7 @@ impl Serves for Streams {
                 };
             }
         };
-        drop(waiting);
+        drop(held);
         Ok(answer)
     }
 }

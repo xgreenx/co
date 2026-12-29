@@ -1,13 +1,19 @@
 //! Why a change gets no request of its own now, or stays a draft, and its place in line for one.
 
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    fmt,
+};
 
-use co_core::ShortSha as _;
+use co_core::{
+    PullRequestRef,
+    Repo,
+    ShortSha as _,
+};
 use co_github::{
     MainRow,
     OpenPull,
     crowd::{
-        ALONE,
         Change,
         Few,
         MENDS,
@@ -22,6 +28,7 @@ use super::{
     Crowd,
     CrowdAsk,
     Look,
+    NewDraft,
     RowPlans,
     help::Help,
     texts::{
@@ -41,6 +48,36 @@ use crate::{
 /// What the author of a draft in line reads: one ask is enough.
 const BY_ITSELF: &str = "`co` marks it ready by itself once its last commit is built and it has a place, or tells you what \
                          else is missing: do not send the command again";
+
+/// Why no draft is opened: its repository has as many as it may, whoever asks and whatever for.
+struct NoDraft<'n> {
+    repo: &'n Repo,
+    /// Those it has.
+    drafts: &'n [PullRequestRef],
+    /// How many it may have.
+    most: usize,
+    /// Which one takes the change in, or that none does.
+    into: String,
+}
+
+impl fmt::Display for NoDraft<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let NoDraft {
+            repo,
+            drafts,
+            most,
+            into,
+        } = self;
+        let links: Vec<String> = drafts.iter().map(PullRequestRef::to_string).collect();
+        write!(
+            f,
+            "Refused: {repo} has {} drafts, and at most {most} may be: {}. {into}. A place for one more comes free once two of \
+             them are one: `co pr join <the link of the one>`, from the folder of the other's branch",
+            drafts.len(),
+            links.join(", ")
+        )
+    }
+}
 
 /// How a change without a place goes on.
 enum Next {
@@ -72,19 +109,17 @@ impl<G: GitHub> Crowd<G> {
     }
 
     /// Why the change of `ask`, which has no request yet, goes into one of the `open` ones, a draft too: one of them fits it by
-    /// its files or serves the same feature, or it would be one draft more than `few` lets there be. One that stands in line for
-    /// a request of its own is sent into none that fits it, and one that says why it needs one into no ready one.
+    /// its files or serves the same feature. One that stands in line for a request of its own is sent into none, nor is one
+    /// that nothing goes in with, and one that says why it needs one is sent into no ready one. One draft more than `few` lets
+    /// there be beside the `drafts` is opened for none of them.
     fn sent_into(
         &self,
         asking: &Asking,
         ask: &CrowdAsk,
         open: &[OpenPull],
-        few: &Few,
+        (few, drafts): (&Few, &[PullRequestRef]),
     ) -> Result<Option<String>, PassError> {
         let change = &ask.change();
-        if change.alone() {
-            return Ok(None);
-        }
         let in_line = |tip: &Tip| self.line.holds(&ask.repo, &tip.branch);
         let stands = ask.tip.as_ref().is_some_and(in_line);
         Ok(self.staff.read(|index, roster| {
@@ -117,36 +152,77 @@ impl<G: GitHub> Crowd<G> {
                     nearest.joins(asker)
                 ));
             }
-            let drafts = look.drafts.iter().filter(|one| !one.change().alone()).count();
-            if !ask.draft || drafts < few.most_drafts {
+            if !ask.draft || drafts.len() < few.most_drafts {
                 return None;
             }
-            // Finished work waits for none of them: where no draft takes it in, it gets one of its own.
-            let into = self.draft_for(asking, ask, &look, sized)?.joins(asker);
-            Some(format!(
-                "Refused: {repo} has {drafts} drafts, and at most {} may be. {into}. One that mends a gap or a standstill, or a \
-                 file that the manager alone pushes goes into no other: say why in a line of its text, `{ALONE} <why>`",
-                few.most_drafts
-            ))
+            let into = self.draft_for(asking, ask, &look, sized);
+            let refused = NoDraft {
+                repo,
+                drafts,
+                most: few.most_drafts,
+                into: into.map_or_else(
+                    || look.why_none(&pieces, look.drafts.iter().copied()).to_string(),
+                    |nearest| nearest.joins(asker),
+                ),
+            };
+            Some(refused.to_string())
         })?)
     }
 
+    /// Why there may not be the `draft` now, whoever asks; none where it may be, or is one already.
+    pub(crate) fn no_draft(&self, draft: &NewDraft) -> Result<Option<String>, PassError> {
+        let (repo, into) = match draft {
+            NewDraft::Version(repo) => {
+                (repo, "A version goes into none of them".to_owned())
+            }
+            NewDraft::Back(pr) => (
+                &pr.repo,
+                format!(
+                    "{pr} stays ready: mend it while it is, or join two drafts first"
+                ),
+            ),
+        };
+        let few = Few::of(&MainRow::all(&self.build)?, repo);
+        // One may have been opened a moment ago, before the event of that came.
+        self.pulls.moves(repo);
+        let drafts = self.drafts(repo, self.clock.now())?;
+        let refused = NoDraft {
+            repo,
+            drafts: &drafts,
+            most: few.most_drafts,
+            into,
+        };
+        let is_one = matches!(draft, NewDraft::Back(pr) if drafts.contains(pr));
+        Ok((drafts.len() >= few.most_drafts && !is_one).then(|| refused.to_string()))
+    }
+
     /// Why the change of `ask` gets no pull request of its own now, where as many others as may be are ready:
-    /// what each of these needs, and which one takes it in. One that says why it stands alone is sent into no other. One that
-    /// is finished and says why it waits is in line for a place from then on.
+    /// what each of these needs, and which one takes it in. One that is finished and says why it waits is in line for a place
+    /// from then on.
     pub(crate) fn refusal(
         &self,
         asking: &Asking,
         ask: &CrowdAsk,
     ) -> Result<Option<String>, PassError> {
         let now = self.clock.now();
-        if self.is_design(ask, now)? {
+        let is_design = self.is_design(ask, now)?;
+        if is_design && !ask.draft {
             return Ok(None);
         }
         let few = Few::of(&MainRow::all(&self.build)?, &ask.repo);
-        if ask.own.is_some() {
-            // Its author may have opened it or changed its text a moment ago, before the event of that came.
+        if ask.own.is_some() || ask.draft {
+            // A request may have been opened or its text changed a moment ago, before the event of that came.
             self.pulls.moves(&ask.repo);
+        }
+        let drafts = self.drafts(&ask.repo, now)?;
+        if is_design {
+            let refused = NoDraft {
+                repo: &ask.repo,
+                drafts: &drafts,
+                most: few.most_drafts,
+                into: "A design goes into none of them".to_owned(),
+            };
+            return Ok((drafts.len() >= few.most_drafts).then(|| refused.to_string()));
         }
         let open = self.changes(&ask.repo, now)?;
         self.let_go(&ask.repo, &open, now)?;
@@ -155,7 +231,7 @@ impl<G: GitHub> Crowd<G> {
         if let Some(tip) = &ask.tip {
             let mends = || {
                 let named = change.mends()?;
-                self.stopped_by(&ask.repo, named)
+                self.stopped_by(&ask.repo, &named)
             };
             if let Some(opener) = self.line.taken_in_by(&ask.repo, &tip.branch)
                 && mends().is_none()
@@ -175,10 +251,6 @@ impl<G: GitHub> Crowd<G> {
                     tip.branch, opener.tip.branch, opener.name, tip.branch
                 )));
             }
-            // The others in line put their commits into it.
-            if ask.draft && self.line.takes_others_in(&ask.repo, &tip.branch) {
-                return Ok(None);
-            }
         }
         // GitHub is asked for the checks only where the ask is refused: a place that is free needs none.
         let free = self.staff.read(|index, roster| {
@@ -187,12 +259,15 @@ impl<G: GitHub> Crowd<G> {
         })?;
         if ask.own.is_none()
             && (free || ask.draft)
-            && let Some(why) = self.sent_into(asking, ask, &open, &few)?
+            && let Some(why) = self.sent_into(asking, ask, &open, (&few, &drafts))?
         {
             return Ok(Some(why));
         }
         if ask.draft {
-            if let Some(tip) = &ask.tip {
+            // The others in line put their commits into the draft of one that takes them in, which has no place by that.
+            if let Some(tip) = &ask.tip
+                && !self.line.takes_others_in(&ask.repo, &tip.branch)
+            {
                 self.line.drafts_by(&ask.repo, &tip.branch, now);
             }
             return Ok(None);
@@ -256,8 +331,7 @@ impl<G: GitHub> Crowd<G> {
             let rest = format!(
                 ". Work with their authors: help \
                  one of them to its merge, or put your change into one together with its author.{lines}\n{into}.\nWhat is \
-                 not finished stays on your branch, without a request. One that mends a gap or a standstill, or a file \
-                 that the manager alone pushes goes into no other: say why in a line of its text, `{ALONE} <why>`. \
+                 not finished stays on your branch, without a request. \
                  Once it waits in line, it stays by itself only by a team lead's word, `co pr apart <branch> --because \
                  \"<why>\"`. \
                  One that mends the red main branch names the run, `{MENDS} <its link>`, and goes first"
@@ -340,7 +414,7 @@ impl<G: GitHub> Crowd<G> {
             Some((text, Next::Place)) => {
                 let mends = change
                     .mends()
-                    .and_then(|named| self.stopped_by(&ask.repo, named));
+                    .and_then(|named| self.stopped_by(&ask.repo, &named));
                 let mend = mends.as_ref().map_or_else(String::new, |run| {
                     format!(
                         ". The main branch is red, {run}, and yours mends that, so it goes before all that does not, and a \

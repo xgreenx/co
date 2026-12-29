@@ -28,8 +28,11 @@ use co_core::{
     Event,
     Learned,
     LearnedOwed,
+    Repo,
     Resolved,
     StepTaken,
+    TakeSaid,
+    Taken,
     Unassigned,
     company::OWNER_WORD,
 };
@@ -47,7 +50,10 @@ use co_messages::{
         KeptStaff,
         Staff,
     },
-    msg::awaited::Blockers as _,
+    msg::{
+        awaited::Blockers as _,
+        traffic::Works as _,
+    },
     queue::Owing,
 };
 use co_store::{
@@ -206,6 +212,20 @@ impl Logs {
             reviews: String::new(),
         };
         self.event(task, assigned.into());
+    }
+
+    /// The open row `row` of `task` taken by `local_dev`, to work in `repo`.
+    fn take(&self, task: &str, row: &str, repo: &str) {
+        let taken = Taken {
+            role: "developer".into(),
+            member: "local_dev".into(),
+            name: "dev".into(),
+            row: row.into(),
+            repos: vec![repo.into()],
+            word: None,
+            said: TakeSaid::default(),
+        };
+        self.event(task, taken.into());
     }
 
     /// `task` closed, leaving each of `owed` owing its answer.
@@ -490,6 +510,38 @@ fn an_answer_handed_to_a_new_manager_holds_it_as_it_held_the_old_one() {
     logs.event("T-0001", owed.into());
     assert_eq!(logs.owed(&kept, "local_new"), held);
     assert_eq!(logs.owed(&kept, "local_old"), Ok(Vec::new()));
+}
+
+/// Breaks, each in turn: count a row that is over; one of a task that is closed; or one that nobody took.
+#[test]
+fn a_held_row_tells_its_repositories_until_it_or_its_task_is_over() {
+    let logs = Logs::open();
+    logs.task("T-0001", "local_dev");
+    logs.task("T-0002", "local_dev");
+    let plan = |task: &str, rows: &str| {
+        let text = format!("| task | owner | state |\n|---|---|---|\n{rows}");
+        fs::write(logs.root.join(task).join("plan.md"), text)
+            .unwrap_or_else(|e| panic!("{e}"));
+    };
+    plan(
+        "T-0001",
+        "| Held | dev (took; was free) | open |\n| Over | dev (took; was free) | done |\n| Free: o/free | free | open |\n",
+    );
+    plan("T-0002", "| Held | dev (took; was free) | open |\n");
+    logs.take("T-0001", "Held", "o/held");
+    logs.take("T-0001", "Over", "o/over");
+    logs.take("T-0002", "Held", "o/other");
+    let held = || {
+        let kept = KeptStaff::of(Arc::clone(logs.store.reading()));
+        kept.held().unwrap_or_else(|e| panic!("{e}"))
+    };
+    let repos = |names: &[&str]| -> BTreeSet<Repo> {
+        let named = names.iter().map(|name| name.parse());
+        named.collect::<Result<_, _>>().expect("repositories")
+    };
+    assert_eq!(held(), repos(&["o/held", "o/other"]));
+    logs.close("T-0002", &[]);
+    assert_eq!(held(), repos(&["o/held"]));
 }
 
 /// Break: `KeptStaff::members` that waits for the staff's lock: the ask while another ask reads the store answers only

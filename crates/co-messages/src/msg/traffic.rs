@@ -3,6 +3,7 @@
 use std::{
     collections::{
         BTreeMap,
+        BTreeSet,
         HashMap,
         HashSet,
     },
@@ -58,6 +59,9 @@ use crate::{
 pub trait Works: Send + Sync {
     /// The repositories of each task of the store.
     fn repos(&self) -> Result<BTreeMap<TaskId, Vec<Repo>>, Refusal>;
+
+    /// The repositories of the open rows that members hold in open tasks.
+    fn held(&self) -> Result<BTreeSet<Repo>, Refusal>;
 }
 
 /// The daemon's [`TrafficRoute`] answer.

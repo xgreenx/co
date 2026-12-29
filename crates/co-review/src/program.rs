@@ -5,11 +5,13 @@
 use std::{
     borrow::Cow,
     collections::BTreeSet,
+    fmt,
     sync::LazyLock,
 };
 
 use co_core::{
     Cell as _,
+    DEVELOPER,
     NoteId,
     OneLine as _,
     TaskId,
@@ -31,8 +33,10 @@ use co_ledger::{
 };
 use co_store::{
     LastPlanned,
+    OwnerCell,
     Plan,
     Row,
+    StateCell,
     spec::SERVES_NONE,
     store::{
         ReadStore,
@@ -60,10 +64,10 @@ const COLUMNS: [&str; 5] = ["task", "owner", "files it owns", "feature", "state"
 const FIRST: &str = "First look whether it is worth a program: count it over 7 days of sessions. One that refuses something \
                      goes live only with the owner's word on that count. The notes serve until \
                      the row is `done`, and stay if it is `dropped`.";
-/// A row's text: the note it was made for, its command and all its notes, with whatever a lead wrote between them or
-/// after. A row whose command or list a lead took out is still the first note's.
-static ROW: LazyLock<Regex> =
-    pattern!(r"^\*\*(N-\d+)\.\*\*(?:.*? `([^`]+)`: .* Notes: (N-\d+(?:, N-\d+)*)\.)?");
+/// The parts of a row's first cell, as [`Asked`] writes them.
+static ROW: LazyLock<Regex> = pattern!(
+    r"^\*\*(?<note>N-\d+)\.\*\*(?:(?<before>.*?) `(?<command>[^`]+)`: (?<text>.*) Notes: (?<notes>N-\d+(?:, N-\d+)*)\.)?(?<rest>.*)$"
+);
 
 /// What a note says of the program that could take its place.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -78,37 +82,75 @@ pub struct SmallTask<'a> {
     pub without: Cow<'a, str>,
 }
 
-/// A row of the table: its notes, and what a second note joins it by.
-struct Asked {
+/// The first cell of a row of the table.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Asked<'l> {
+    /// The note it was made for.
+    note: NoteId,
+    /// None once a lead took the command or the list of notes out.
+    program: Option<Wanted<'l>>,
+    /// What a lead wrote behind all that.
+    rest: &'l str,
+}
+
+/// The program that a row asks for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Wanted<'l> {
+    /// What a lead wrote before the command.
+    before: &'l str,
+    /// The command it would act on.
+    command: Cow<'l, str>,
+    /// What it would do, for each note.
+    text: Cow<'l, str>,
+    /// All its notes.
     notes: Vec<NoteId>,
-    /// None for a row whose text a lead wrote anew.
-    joins: Option<Joins>,
 }
 
-/// What a second note joins a row by.
-struct Joins {
-    command: String,
-    /// The row's notes as its text lists them.
-    listed: String,
-}
-
-impl Asked {
-    /// What `row` asks for; none for a row of another kind.
-    fn of(row: &Row) -> Option<Asked> {
-        let found = ROW.captures(&row.label)?;
-        let listed = found.get(3).map_or("", |listed| listed.as_str());
-        let first = found.get(1)?.as_str();
+impl<'l> Asked<'l> {
+    /// What `label` asks for; none for the first cell of another kind of row.
+    fn of(label: &'l str) -> Option<Asked<'l>> {
+        let found = ROW.captures(label)?;
+        let part = |name| found.name(name).map(|part| part.as_str());
+        let program = part("notes").map(|notes| {
+            Some(Wanted {
+                before: part("before")?,
+                command: part("command")?.into(),
+                text: part("text")?.into(),
+                notes: notes
+                    .split(", ")
+                    .map(|id| id.parse().ok())
+                    .collect::<Option<_>>()?,
+            })
+        });
         Some(Asked {
-            notes: listed
-                .split(", ")
-                .chain([first])
-                .filter_map(|id| id.parse().ok())
-                .collect(),
-            joins: found.get(2).map(|command| Joins {
-                command: command.as_str().to_owned(),
-                listed: format!("Notes: {listed}."),
-            }),
+            note: part("note")?.parse().ok()?,
+            program: program.flatten(),
+            rest: part("rest")?,
         })
+    }
+
+    /// Each note that the row stands for.
+    fn notes(self) -> impl Iterator<Item = NoteId> {
+        let program = self.program.map(|program| program.notes);
+        [self.note].into_iter().chain(program.unwrap_or_default())
+    }
+}
+
+impl fmt::Display for Asked<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "**{}.**", self.note)?;
+        if let Some(Wanted {
+            before,
+            command,
+            text,
+            notes,
+        }) = &self.program
+        {
+            let notes: Vec<String> = notes.iter().map(ToString::to_string).collect();
+            let notes = notes.join(", ");
+            write!(f, "{before} `{command}`: {text} Notes: {notes}.")?;
+        }
+        f.write_str(self.rest)
     }
 }
 
@@ -157,53 +199,58 @@ impl<'a> SmallTask<'a> {
     /// else in a row of its own, free for a developer.
     pub fn into_plan(&self, text: &str) -> String {
         let plan = Plan::from(text);
-        let asked: Vec<(Row, Asked)> = plan
-            .rows()
-            .into_iter()
-            .filter_map(|row| Asked::of(&row).map(|asked| (row, asked)))
-            .collect();
-        if asked
-            .iter()
-            .any(|(_, asked)| asked.notes.contains(&self.note))
-        {
+        let rows = plan.rows();
+        let asked = || {
+            rows.iter()
+                .filter_map(|row| Some((row, Asked::of(&row.label)?)))
+        };
+        if asked().any(|(_, asked)| asked.notes().any(|note| note == self.note)) {
             return text.to_owned();
         }
-        let command = self.command();
-        let (note, said) = (self.note, self.said().cell());
-        let open = asked
-            .iter()
+        // The cells of a plan have their bars escaped.
+        let command = self.command().cell();
+        let open = asked()
             .filter(|(row, _)| row.open())
-            .filter_map(|(row, asked)| asked.joins.as_ref().map(|joins| (row, joins)))
-            .find(|(_, joins)| joins.command == command);
-        match open {
-            Some((row, joins)) => {
-                let notes = joins.listed.trim_end_matches('.');
-                let does = self.does().cell();
-                let told = match row.line.contains(&does) {
-                    true => format!("{notes}, {note}."),
-                    false => format!("Also: {said} {notes}, {note}."),
-                };
-                let joined = row.line.replacen(&joins.listed, &told, 1);
-                plan.with_line(&row.line, &joined)
-            }
-            None => {
-                let label = format!(
-                    "**{note}.** `{command}`: {} {FIRST} Notes: {note}.",
-                    self.said()
-                );
-                plan.with_row(
-                    HEADING,
-                    &COLUMNS,
-                    &[
-                        &label,
-                        "free (developer)",
-                        &PROGRAM_REPOSITORY,
-                        SERVES_NONE,
-                        "open",
-                    ],
-                )
-            }
+            .find_map(|(row, asked)| {
+                let program = asked.program?;
+                let same = program.command == command;
+                same.then_some((row, asked.note, program, asked.rest))
+            });
+        let Some((row, note, mut program, rest)) = open else {
+            let label = Asked {
+                note: self.note,
+                program: Some(Wanted {
+                    before: "",
+                    command: self.command().into(),
+                    text: format!("{} {FIRST}", self.said()).into(),
+                    notes: vec![self.note],
+                }),
+                rest: "",
+            };
+            return plan.with_row(
+                HEADING,
+                &COLUMNS,
+                &[
+                    &label.to_string(),
+                    &OwnerCell::Free(DEVELOPER).to_string(),
+                    &PROGRAM_REPOSITORY,
+                    SERVES_NONE,
+                    &StateCell::Open.to_string(),
+                ],
+            );
+        };
+        if !program.text.contains(&self.does().cell()) {
+            program.text =
+                format!("{} Also: {}", program.text, self.said().cell()).into();
         }
+        program.notes.push(self.note);
+        let joined = Asked {
+            note,
+            program: Some(program),
+            rest,
+        };
+        let line = row.line.replacen(&row.label, &joined.to_string(), 1);
+        plan.with_line(&row.line, &line)
     }
 }
 
@@ -211,9 +258,13 @@ impl<'a> SmallTask<'a> {
 pub fn built(before: &str, after: &str) -> BTreeSet<NoteId> {
     let notes = |text: &str, wanted: fn(&Row) -> bool| -> BTreeSet<NoteId> {
         let rows = Plan::from(text).rows().into_iter().filter(wanted);
-        rows.filter_map(|row| Asked::of(&row))
-            .flat_map(|asked| asked.notes)
-            .collect()
+        rows.flat_map(|row| {
+            Asked::of(&row.label)
+                .into_iter()
+                .flat_map(Asked::notes)
+                .collect::<Vec<_>>()
+        })
+        .collect()
     };
     &notes(before, Row::open) & &notes(after, Row::done)
 }

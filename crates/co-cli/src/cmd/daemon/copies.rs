@@ -24,6 +24,8 @@ pub enum CopyUse {
     Runs,
     /// A revert is tried, for a press and for a command that merges.
     Reverts,
+    /// The commits of a push are looked up on our branches.
+    Pushes,
 }
 
 impl CopyUse {
@@ -38,6 +40,7 @@ impl CopyUse {
             CopyUse::Names => "names",
             CopyUse::Runs => "runs",
             CopyUse::Reverts => "reverts",
+            CopyUse::Pushes => "pushes",
         }
     }
 }

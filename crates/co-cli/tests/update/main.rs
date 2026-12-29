@@ -186,6 +186,7 @@ use co_core::{
 use co_fixtures::{
     Prepared,
     Program,
+    TELLS_LEVEL,
     daemon::Played,
     github::{
         FakeGitHub,
@@ -193,6 +194,7 @@ use co_fixtures::{
         ci_at,
         opened,
     },
+    level_behind,
     renamed::Renamed,
     settings::settings,
     staff::hired,
@@ -241,6 +243,7 @@ use co_store::{
     origin::NAMED,
     store::Store,
 };
+use co_sys::Behind;
 use co_watch::{
     duty::Records,
     fencetests,
@@ -270,6 +273,9 @@ use sha2::{
 };
 use tempfile::TempDir;
 
+#[cfg(target_os = "macos")]
+mod sandbox;
+
 /// A stand-in for cargo: it writes a binary into cargo's target folder, under a configured target triple as cargo does,
 /// names it in a compiler-artifact line as cargo writes one, after a line that is not JSON, one that is no object and a
 /// library's artifact and before another binary's, counts its builds, takes SLOW seconds when set, and with MOVE set
@@ -284,6 +290,7 @@ use tempfile::TempDir;
 const CARGO: &str = r#"#!/bin/sh
 echo build >> "$BUILDS"
 echo "$PWD $*" > "$SETTINGS.argv"
+sh -c "$TELLS_LEVEL" > "$SETTINGS.level"
 [ -z "$SLOW" ] || sleep "$SLOW"
 out="${CARGO_TARGET_DIR:-target}/${CARGO_BUILD_TARGET:+$CARGO_BUILD_TARGET/}release"
 [ "$1" != install ] || out=$CARGO_INSTALL_ROOT/bin
@@ -391,9 +398,35 @@ struct Heard {
     took: Option<Took>,
     /// The daemon that serves once the jobs restarted.
     serving: Option<Serving>,
+    /// Why it lets no draft be opened.
+    full: Option<Full>,
+}
+
+/// Why no draft is opened, from the first ask that finds no place.
+struct Full {
+    why: String,
+    /// How many asks find a place before.
+    places: AtomicUsize,
+}
+
+impl Full {
+    fn answers(&self) -> Option<String> {
+        let takes = |left: usize| left.checked_sub(1);
+        self.places
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, takes)
+            .is_err()
+            .then(|| self.why.clone())
+    }
 }
 
 impl Tell for Heard {
+    fn no_draft(&self, _: &Repo) -> Result<Option<String>, Refusal> {
+        match self.deaf {
+            true => Err(Refusal::new("co daemon not answering")),
+            false => Ok(self.full.as_ref().and_then(Full::answers)),
+        }
+    }
+
     fn serving(&self) -> Result<Option<Serving>, Refusal> {
         Ok(self.serving.clone())
     }
@@ -541,6 +574,7 @@ impl Checkout {
             ("LAUNCHES", launches.clone().into_os_string()),
             ("SETTINGS", folder.path().join("settings").into_os_string()),
             ("LAID", folder.path().join("laid").into_os_string()),
+            ("TELLS_LEVEL", TELLS_LEVEL.into()),
         ] {
             env.0.insert(OsString::from(name), value);
         }
@@ -740,6 +774,7 @@ impl Checkout {
             failures: Mutex::new(Vec::new()),
             took: None,
             serving: None,
+            full: None,
         };
         self.update_by(&env, &heard, min_free, github)
     }
@@ -772,6 +807,7 @@ impl Checkout {
             failures: Mutex::new(Vec::new()),
             took: None,
             serving: None,
+            full: None,
         };
         self.update_by(&self.env, &heard, 0, github)
     }
@@ -793,6 +829,13 @@ impl Checkout {
     /// Where the last build ran, and its arguments.
     fn built_with(&self) -> String {
         fs::read_to_string(self._folder.path().join("settings.argv")).expect("a build")
+    }
+
+    /// How the last build stood among the programs of this machine.
+    fn level(&self) -> String {
+        let level = self._folder.path().join("settings.level");
+        let level = fs::read_to_string(level).expect("a build");
+        level.trim().to_owned()
     }
 
     /// The settings the last build was given.
@@ -874,6 +917,7 @@ impl Checkout {
             failures: Mutex::default(),
             took,
             serving: None,
+            full: None,
         };
         self.update_by(&env, &heard, 0, &FakeGitHub::new())
     }
@@ -891,6 +935,7 @@ impl Checkout {
             failures: Mutex::new(Vec::new()),
             took: None,
             serving: None,
+            full: None,
         };
         self.update_by(&env, &heard, min_free, &FakeGitHub::new())
     }
@@ -903,6 +948,7 @@ impl Checkout {
             failures: Mutex::default(),
             took: None,
             serving: Some(serving),
+            full: None,
         };
         self.update_by(&self.env, &heard, 0, &FakeGitHub::new())
     }
@@ -1271,6 +1317,14 @@ fn an_update_builds_past_the_stand_in_of_cargo() {
 
     assert_eq!(ran.result, Ok(()), "{}", ran.err);
     assert_eq!(checkout.builds(), 1);
+}
+
+/// Break: build beside what somebody waits for.
+#[test]
+fn an_update_builds_behind_what_somebody_waits_for() {
+    let checkout = Checkout::open();
+    assert_eq!(checkout.update(&[]).result, Ok(()));
+    assert_eq!(checkout.level(), level_behind(Behind::Awaited.words()));
 }
 
 /// The program that serves lays git's hooks at each update, one that builds nothing too, so a hook that went missing
@@ -2404,6 +2458,7 @@ fn an_update_waits_for_the_running_one_then_builds_the_tree_it_left() {
                 failures: Mutex::new(Vec::new()),
                 took: None,
                 serving: None,
+                full: None,
             };
             let update = Update {
                 checkout: checkout.root.clone(),
@@ -3470,7 +3525,6 @@ fn only_the_files_the_services_read_once_restart_them() {
             "shell.toml",
             "slack.toml",
             "tests.toml",
-            "times.toml",
             "triggers.toml",
             "unreleased.toml",
             "wake.toml"
@@ -3504,49 +3558,6 @@ fn a_job_with_a_stale_code_requirement_is_loaded_again_from_its_plist() {
         "the other jobs are kickstarted"
     );
     assert_eq!(checkout.markers(), BTreeSet::new());
-}
-
-/// launchd loads no job for a program inside a sandbox, so one that is unloaded there stays down. The test starts itself
-/// again inside one. Break: unload the job first, or only say that launchd refused.
-#[cfg(target_os = "macos")]
-#[test]
-fn a_job_that_could_not_be_loaded_again_stays_loaded() {
-    const WITHIN: &str = "CO_TEST_WITHIN";
-    if env::var_os(WITHIN).is_none() {
-        let ran = Command::new(co_core::SANDBOX)
-            .args(["-p", "(version 1)(allow default)"])
-            .arg(env::current_exe().expect("this program"))
-            .args([
-                "--exact",
-                "a_job_that_could_not_be_loaded_again_stays_loaded",
-                "--nocapture",
-            ])
-            .env(WITHIN, "1")
-            .output()
-            .expect("the sandbox");
-        let said = String::from_utf8_lossy(&ran.stdout);
-        let why = String::from_utf8_lossy(&ran.stderr);
-        assert!(
-            ran.status.success() && said.contains("1 passed"),
-            "{said}{why}"
-        );
-        return;
-    }
-    let checkout = Checkout::open();
-    let job = Job::Daemon.to_string();
-
-    let ran = checkout.update(&[("LOADED", "1"), ("STALE", &job)]);
-
-    let launches = checkout.launches();
-    let daemon: Vec<&String> =
-        launches.iter().filter(|line| line.contains(&job)).collect();
-    assert_eq!(
-        daemon,
-        [&format!("print gui/{}/{job}", getuid().as_raw())],
-        "nothing ends it"
-    );
-    assert!(ran.err.contains("outside the lock"), "{}", ran.err);
-    assert_eq!(checkout.markers(), [".co-restart-daemon".to_owned()].into());
 }
 
 /// A new binary in between keeps the job's marker. Break: write the plist after the bootout, or the markers anew.
@@ -4026,6 +4037,7 @@ impl Paged {
             failures: Mutex::new(Vec::new()),
             took: None,
             serving: None,
+            full: None,
         };
         checkout.update_by(&env, &heard, 0, github)
     }
@@ -4833,15 +4845,10 @@ impl Drafted for Offer<'_> {
             own: None,
             branch: Some(self.branch),
             files: &[],
-            text: &self.text(),
+            text: self.body,
         };
         assert!(change.brings_version(), "{}: nothing joins it", self.branch);
-        match change.alone() {
-            true => Ok((self.branch.to_owned(), self.body.to_owned())),
-            false => Err(Refusal::new(
-                "five ready requests hold it: its text says no `Alone:`",
-            )),
-        }
+        Ok((self.branch.to_owned(), self.body.to_owned()))
     }
 }
 
@@ -5240,6 +5247,12 @@ struct Versions {
     told: bool,
     /// Whether the open requests are drafts, as nobody made them ready.
     drafts: bool,
+    /// Why the daemon lets no draft be opened.
+    full: Option<String>,
+    /// How many asks of a call find a place before.
+    places: usize,
+    /// Whether the daemon does not answer.
+    deaf: bool,
     /// What GitHub has of the commits after the first, and what comes of their builds here.
     here: ByMachine,
     /// How long a look waits for a duty that fails to work again.
@@ -5397,6 +5410,9 @@ impl Versions {
             again: false,
             told: true,
             drafts: false,
+            full: None,
+            places: 0,
+            deaf: false,
             here: ByMachine::default(),
             works_within: AGAIN,
         }
@@ -5607,10 +5623,14 @@ impl Versions {
         let (github, env) = self.world();
         let heard = Heard {
             launches: self.checkout.launches.clone(),
-            deaf: false,
+            deaf: self.deaf,
             failures: Mutex::default(),
             took: None,
             serving: None,
+            full: self.full.clone().map(|why| Full {
+                why,
+                places: AtomicUsize::new(self.places),
+            }),
         };
         let work = self.checkout._folder.path();
         let way = Way {
@@ -5728,15 +5748,7 @@ impl Versions {
     /// How far one call of the daemon came.
     fn once(&self) -> End {
         self.go("next").expect("an answer");
-        let file = self
-            .checkout
-            ._folder
-            .path()
-            .join("co-update/versions/next.json");
-        let last = fs::read(file).expect("the last call");
-        serde_json::from_slice::<LastCall>(&last)
-            .expect("its end")
-            .end
+        self.told().expect("the last call")
     }
 
     /// The branches of origin that a version's request may have.
@@ -6986,31 +6998,67 @@ fn a_call_of_the_daemon_writes_what_stopped_it() {
     versions.by_itself = true;
     versions.approved = true;
     versions.faulty = true;
-    let file = versions
-        .checkout
-        ._folder
-        .path()
-        .join("co-update/versions/next.json");
-    let ends = || {
-        versions.go("next").expect("an answer");
-        let last = fs::read(&file).expect("the last call");
-        serde_json::from_slice::<LastCall>(&last)
-            .expect("its end")
-            .end
-    };
     let away = versions.origin.with_extension("away");
     fs::rename(&versions.origin, &away).expect("no origin");
-    let missed = ends();
+    let missed = versions.once();
     fs::rename(&away, &versions.origin).expect("the origin again");
-    let stopped = ends();
+    let stopped = versions.once();
 
     assert!(matches!(&missed, End::Missed(_)), "{missed:?}");
-    for stopped in [stopped, ends()] {
+    for stopped in [stopped, versions.once()] {
         assert!(
             matches!(&stopped, End::Stopped(why) if why.contains("a take is not refused")),
             "{stopped:?}"
         );
     }
+}
+
+/// Breaks: open a request beside as many drafts as may be; try the version first; or take it for a step that a later call may
+/// pass, of which a lead hears at the second one alone.
+#[test]
+fn a_version_stops_where_no_draft_more_may_be_open() {
+    let mut versions = Versions::open("");
+    versions.by_itself = true;
+    let why = "acme/company has 3 drafts: 5, 6, 7";
+    versions.full = Some(why.to_owned());
+    let stopped = versions.once();
+    assert!(
+        matches!(&stopped, End::Stopped(said) if said.contains(why)),
+        "{stopped:?}"
+    );
+    assert!(versions.requests.lock().whole().is_empty());
+    assert!(versions.tried.lock().whole().is_empty(), "no trial ran");
+
+    versions.full = None;
+    let opened = versions.once();
+    assert!(matches!(&opened, End::Opened(_)), "{opened:?}");
+}
+
+/// Break: look at the open drafts before the trial alone.
+#[test]
+fn a_version_stops_where_the_last_place_was_taken_during_its_trial() {
+    let mut versions = Versions::open("");
+    versions.by_itself = true;
+    let why = "acme/company has 3 drafts: 5, 6, 7";
+    versions.full = Some(why.to_owned());
+    versions.places = 1;
+    let stopped = versions.once();
+    assert!(
+        matches!(&stopped, End::Stopped(said) if said.contains(why)),
+        "{stopped:?}"
+    );
+    assert_eq!(versions.tried.lock().whole().len(), 1, "its trial ran");
+    assert!(versions.requests.lock().whole().is_empty());
+}
+
+/// Break: stop where the daemon does not tell how many drafts are open.
+#[test]
+fn a_version_goes_on_beside_a_daemon_that_does_not_answer() {
+    let mut versions = Versions::open("");
+    versions.by_itself = true;
+    versions.deaf = true;
+    let opened = versions.once();
+    assert!(matches!(&opened, End::Opened(_)), "{opened:?}");
 }
 
 /// Break: merge the open request.
@@ -7019,24 +7067,12 @@ fn a_call_of_the_daemon_merges_nothing_and_writes_how_far_it_came() {
     let mut versions = Versions::open("");
     versions.by_itself = true;
     versions.approved = true;
-    let file = versions
-        .checkout
-        ._folder
-        .path()
-        .join("co-update/versions/next.json");
-    let ends = |versions: &Versions| {
-        versions.go("next").expect("an answer");
-        let last = fs::read(&file).expect("the last call");
-        serde_json::from_slice::<LastCall>(&last)
-            .expect("its end")
-            .end
-    };
-    let opened = ends(&versions);
-    let waits = ends(&versions);
+    let opened = versions.once();
+    let waits = versions.once();
     let stood = versions.branches();
     versions.merged(1);
-    let live = ends(&versions);
-    let newest = ends(&versions);
+    let live = versions.once();
+    let newest = versions.once();
 
     assert!(
         matches!(&opened, End::Opened(opened) if opened.pr == Origin::link(1)),

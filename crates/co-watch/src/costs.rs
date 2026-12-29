@@ -24,8 +24,11 @@ use co_core::{
     Home,
     IfThere as _,
     Refusal,
+    Sha,
+    company::PROGRAM_REPOSITORY,
 };
 use co_github::{
+    GitHub,
     Part,
     Work,
 };
@@ -48,8 +51,12 @@ pub use compared::{
 pub use ran::Ran;
 pub use table::Table;
 
-use self::ran::Times;
+use self::{
+    compared::Brought,
+    ran::Times,
+};
 use crate::{
+    broughtby::BroughtBy as _,
     checks::Worked,
     duty::{
         Duty,
@@ -391,7 +398,9 @@ pub struct Serving {
 }
 
 /// The duty: one pass a minute, which writes down what was counted since the last.
-pub struct Costs {
+pub struct Costs<G> {
+    /// Tells the requests of the program's commits.
+    github: Arc<G>,
     /// The stretches.
     stretches: Stretches,
     /// The commands' times.
@@ -417,15 +426,18 @@ pub struct CostsTold {
     compared: BTreeSet<String>,
 }
 
-impl Costs {
-    /// The duty of the program `serving`, which starts at `until` and keeps its stretches under `home`.
+impl<G: GitHub> Costs<G> {
+    /// The duty of the program `serving`, which starts at `until` and keeps its stretches under `home`; `github` tells the
+    /// requests of its commits.
     pub fn of(
+        github: Arc<G>,
         home: &Home,
         serving: Serving,
         staff: Arc<KeptStaff>,
         until: Timestamp,
-    ) -> Costs {
+    ) -> Costs<G> {
         Costs {
+            github,
             stretches: Stretches::of(home),
             ran: Ran::of(home),
             serving,
@@ -463,6 +475,29 @@ impl Costs {
             version: self.serving.version.clone(),
         };
         Ok(self.stretches.file(&new)?)
+    }
+
+    /// The requests that came since the last version before the one `compared`, with their files.
+    fn brought(&self, compared: &Compared) -> Result<Vec<Brought>, Refusal> {
+        let program = self.serving.program.as_deref();
+        let arrived = compared.brought(program).map_err(Refusal::of)?;
+        if arrived.is_empty() {
+            return Ok(Vec::new());
+        }
+        let commits: Vec<Sha> = arrived.iter().map(|one| one.commit.clone()).collect();
+        let repo = PROGRAM_REPOSITORY.parse()?;
+        let by = self
+            .github
+            .brought_by(&repo, commits)
+            .map_err(Refusal::of)?;
+        let named = arrived.into_iter().filter_map(|one| {
+            let pr = by.get(&one.commit)?.clone();
+            Some(Brought {
+                pr,
+                files: one.files,
+            })
+        });
+        Ok(named.collect())
     }
 
     /// Writes down what was counted until `now`; whether that stretch is full.
@@ -505,7 +540,7 @@ impl Costs {
     }
 }
 
-impl Duty for Costs {
+impl<G: GitHub + Send + Sync + 'static> Duty for Costs<G> {
     const NAME: &'static str = "costs";
     const EVERY: Duration = EVERY;
     type Told = CostsTold;
@@ -525,8 +560,8 @@ impl Duty for Costs {
             self.due = false;
             return Ok(Vec::new());
         };
-        let brought = compared
-            .brought(self.serving.program.as_deref())
+        let brought = self
+            .brought(&compared)
             .unwrap_or_else(|error| {
                 tracing::warn!(%error, "costs: a team lead hears of them all, since no request is known");
                 Vec::new()

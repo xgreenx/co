@@ -40,6 +40,7 @@ use co_fixtures::{
     tasks::{
         AT,
         HEAD,
+        OpensTasks as _,
         REPO,
         Stopped,
         TaskFolder,
@@ -160,23 +161,10 @@ fn past_the_last_number_no_task_is_opened() {
     let manager = session("local_m");
     let first = folder.create("One", &manager);
     folder.copy_as(&first, &format!("T-{}", u64::MAX));
-    let mut writer = Writer {
-        session: &manager,
-        routing: folder.routing(),
-        carry: &mut NoCarry,
-    };
-    let refused = folder.store().write(|write| {
-        write.create(
-            Created {
-                title: "Two".into(),
-                repos: vec![REPO.into()],
-                differs: None,
-            },
-            "",
-            writer.again(),
-            &Build::compiled(),
-        )
-    });
+    let refused =
+        folder
+            .store()
+            .open_task("Two", &manager, (folder.routing(), &Build::compiled()));
     assert!(
         matches!(refused, Err(LoadError::Store(StoreError::NoNumber { .. }))),
         "{refused:?}"
@@ -193,25 +181,9 @@ fn a_store_that_cannot_be_listed_opens_no_task_over_one_on_disk() {
     folder.create("One", &manager);
     let log = folder.file("T-0001", CURRENT);
     fs::set_permissions(folder.root(), Permissions::from_mode(0o300)).expect("unlisted");
-    let mut writer = Writer {
-        session: &manager,
-        routing: folder.routing(),
-        carry: &mut NoCarry,
-    };
     let opened = folder
         .store()
-        .write(|write| {
-            write.create(
-                Created {
-                    title: "Two".into(),
-                    repos: vec![REPO.into()],
-                    differs: None,
-                },
-                "",
-                writer.again(),
-                &Build::compiled(),
-            )
-        })
+        .open_task("Two", &manager, (folder.routing(), &Build::compiled()))
         .map(|task| task.id);
     let listed = folder.store().tasks().map(|listing| listing.tasks.len());
     fs::set_permissions(folder.root(), Permissions::from_mode(0o755))

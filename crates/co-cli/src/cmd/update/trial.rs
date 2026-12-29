@@ -656,7 +656,7 @@ impl Place<'_> {
 
     /// The manager's message to `who`: its id.
     fn asked(&self, who: Who) -> Result<String, Refusal> {
-        let send = ["msg", "send", who.name(), "--body-file", "-"];
+        let send = ["msg", "send", who.name(), "--ask", "--body-file", "-"];
         let home = Home::at(&self.folder);
         let id = StoreId::of(&self.store()).map_err(Refusal::of)?;
         let log = Messages::of(&home.state_dir(&id))?;

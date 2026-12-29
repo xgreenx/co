@@ -71,6 +71,7 @@ impl Answers for Scripted {
         let read = Handed {
             lints,
             files,
+            below: Default::default(),
             tree: None,
         };
         if end == Some(LONG) {
@@ -105,6 +106,7 @@ fn now<'t>(path: &'t str, after: &'t str) -> Edited<'t> {
         path,
         before: Some("function f() {}\n"),
         after: Some(after),
+        below: &[],
     }
 }
 

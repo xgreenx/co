@@ -100,6 +100,9 @@ use crate::{
     ran::short_home,
 };
 
+#[cfg(target_os = "macos")]
+mod sandbox;
+
 /// Names no member.
 struct Nobody;
 

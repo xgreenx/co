@@ -291,6 +291,7 @@ pub(crate) fn verdict(on: &str) -> Verdict {
         unled: false,
         beside: None,
         lifts: BTreeMap::new(),
+        judged: Vec::new(),
         back: Vec::new(),
         taken: None,
     }
@@ -496,6 +497,7 @@ fn no_event_names_what_the_page_never_shows() {
     let found = Verdict {
         findings: vec![Tags {
             place: "src/lib.rs:4".into(),
+            severity: None,
             trigger: Trigger::Realistic,
             fix: Fix::Small,
             rule: "P-0012".into(),

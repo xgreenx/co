@@ -1,5 +1,5 @@
 //! The drafts of a design: each member that a design calls hands in one of their own, or why they have none, before
-//! anybody sees another's. All go out in one message once the last is in, [`WITHIN`] after the call at the latest, or
+//! anybody sees another's. All go out in one message once the last is in, [`Waits::draft`] after the call at the latest, or
 //! after the end of a stop of the work or a hold of the request that came later.
 //!
 //! Each session runs as the same user of this machine, so that nobody reads the kept file rests on their honesty. What
@@ -32,6 +32,7 @@ use co_core::{
     Whole as _,
     daemon::Route,
 };
+use co_ledger::gripes::Minutes;
 use co_messages::{
     answer::Answer,
     envelope::Asking,
@@ -76,9 +77,6 @@ use crate::{
         StateFile,
     },
 };
-
-/// How long after the call the drafts go out, whoever's is missing.
-pub const WITHIN: SignedDuration = SignedDuration::from_mins(30);
 
 /// How long the duty sleeps when nothing is said: a design whose end it missed is told of after an hour at most.
 const IDLE: Duration = Duration::from_secs(60 * 60);
@@ -378,7 +376,7 @@ impl DraftBox {
             return Ok(Drafts::Out(sheet.clone(), closed));
         }
         let missing = sheet.missing(&design.roles);
-        let ends = design.ends();
+        let ends = design.ends(self.board.times().draft);
         if !missing.is_empty() && now < ends {
             return Ok(Drafts::Wait(ends));
         }
@@ -452,9 +450,9 @@ impl Called {
         all
     }
 
-    /// When its drafts go out at the latest.
-    fn ends(&self) -> Timestamp {
-        Timestamp::from(self.since) + WITHIN
+    /// When its drafts go out at the latest, `draft` after its call.
+    fn ends(&self, draft: Minutes) -> Timestamp {
+        Timestamp::from(self.since) + SignedDuration::from(draft)
     }
 
     /// Its rows, each with its task.
@@ -618,7 +616,9 @@ impl Duty for DesignDrafts {
             design.since = let_go.map_or(design.since, |at| design.since.max(at));
             let drafts = match held {
                 // Its end wakes nobody, and the time that starts then is not over before the next look.
-                true => Drafts::Wait(now + WITHIN),
+                true => Drafts::Wait(
+                    now + SignedDuration::from(self.drafts.board.times().draft),
+                ),
                 false => self.drafts.closed(&design, now)?,
             };
             match drafts {

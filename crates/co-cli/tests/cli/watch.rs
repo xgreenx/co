@@ -2,7 +2,27 @@
 //! owner watch reads them and the asks its daemon names, with no GitHub read; and `co github`.
 
 use std::{
-    process::Command,
+    error::Error,
+    fs::{
+        self,
+        Permissions,
+    },
+    io::{
+        Read as _,
+        Write as _,
+    },
+    net::{
+        Ipv4Addr,
+        TcpListener,
+        TcpStream,
+    },
+    os::unix::fs::PermissionsExt as _,
+    path::Path,
+    process::{
+        Child,
+        Command,
+        Stdio,
+    },
     sync::Arc,
 };
 
@@ -17,6 +37,7 @@ use co_core::{
     },
 };
 use co_fixtures::{
+    Program as _,
     github::{
         Answer as Says,
         ScriptedGh,
@@ -58,6 +79,11 @@ use crate::{
         Ran,
         short_home,
     },
+    ring::{
+        STARTS_WITHIN,
+        Said,
+    },
+    settings::settings,
     stand_in::{
         Answer,
         StandIn,
@@ -201,4 +227,61 @@ fn github_prints_what_the_store_s_daemon_wrote_down() {
         "{}",
         day.out
     );
+}
+
+/// A running `co webhook`, stopped with this value.
+struct Webhook(Child);
+
+impl Drop for Webhook {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// Two companies on one computer, each with its own `port` in `app.toml`, hear their deliveries side by side. Break: listen
+/// on the port of today, and the second one is turned away.
+#[test]
+fn two_companies_hear_their_webhooks_side_by_side() -> Result<(), Box<dyn Error>> {
+    let free = || TcpListener::bind((Ipv4Addr::LOCALHOST, 0));
+    let held = [free()?, free()?];
+    let ports = [held[0].local_addr()?.port(), held[1].local_addr()?.port()];
+    drop(held);
+    let homes = [short_home(), short_home()];
+    let mut running = Vec::new();
+    for (home, port) in homes.iter().zip(ports) {
+        let root = home.path().canonicalize()?;
+        for folder in ["main/bin", "main/build", "tasks", "office-work/watcher"] {
+            fs::create_dir_all(root.join(folder))?;
+        }
+        let program = root.join("main/bin/co-test");
+        program.copy_of(Path::new(env!("CARGO_BIN_EXE_co")))?;
+        fs::write(root.join("main/bin/co-test.toml"), settings("main"))?;
+        fs::write(root.join("main/build/company.toml"), "[company]\n")?;
+        let app = format!("id = 7\nkey = \"/none\"\nport = {port}\n[installations]\n");
+        fs::write(root.join("main/build/app.toml"), app)?;
+        let secret = root.join("office-work/watcher/github-webhook-secret");
+        fs::write(&secret, "5a".repeat(32))?;
+        fs::set_permissions(&secret, Permissions::from_mode(0o600))?;
+        let mut child = Command::new(&program)
+            .arg("webhook")
+            .env("HOME", &root)
+            .env("CO_STORE", root.join("tasks"))
+            .env("RUST_LOG", "info")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let said = Said::of(child.stderr.take().ok_or("its errors")?);
+        running.push(Webhook(child));
+        said.until("co webhook: listening", STARTS_WITHIN)?;
+    }
+    for port in ports {
+        let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port))?;
+        stream.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")?;
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer)?;
+        assert!(answer.starts_with("HTTP/1.1 4"), "{port}: {answer}");
+    }
+    Ok(())
 }

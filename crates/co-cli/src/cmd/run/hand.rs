@@ -14,7 +14,10 @@ use co_core::Refusal;
 use co_run::Lanes;
 
 use super::start::HereAndNow as _;
-use crate::Company;
+use crate::{
+    Company,
+    cmd::hook::shelltoml::ShellToml,
+};
 
 /// `co run hand`.
 #[derive(Debug, Args)]
@@ -40,6 +43,8 @@ impl HandArgs {
                  goes in with `co run add`"
             )));
         }
-        Ok(process::Command::new(script).args(words).here_and_now(name))
+        Ok(process::Command::new(script)
+            .args(words)
+            .here_and_now(name, &ShellToml::folders(company.build())))
     }
 }

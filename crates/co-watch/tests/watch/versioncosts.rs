@@ -25,14 +25,19 @@ use co_core::{
     Whole as _,
     company::PROGRAM_REPOSITORY,
 };
-use co_fixtures::tasks::{
-    linked,
-    session,
+use co_fixtures::{
+    github::FakeGitHub,
+    tasks::{
+        commit_id,
+        linked,
+        session,
+    },
 };
 use co_github::{
+    Arrived,
     Beside as _,
-    Brought,
     GitHubError,
+    Landed,
     Part,
     Work,
 };
@@ -83,6 +88,26 @@ impl Changed {
     fn request(n: u64) -> String {
         format!("https://github.com/{PROGRAM_REPOSITORY}/pull/{n}")
     }
+
+    /// The commit that request `n` became.
+    fn commit(n: u64) -> Sha {
+        commit_id(&format!("{n}"))
+    }
+
+    /// GitHub, which tells the request of each.
+    fn github() -> FakeGitHub {
+        let mut github = FakeGitHub::new();
+        let landed = [8, 7].map(|n| Landed {
+            commit: Changed::commit(n),
+            tree: Changed::commit(n),
+            parent: None,
+            pr: Some(Changed::request(n).parse().expect("a request")),
+        });
+        github
+            .merged_in
+            .insert(PROGRAM_REPOSITORY.to_string(), landed.to_vec());
+        github
+    }
 }
 
 impl Program for Changed {
@@ -90,15 +115,15 @@ impl Program for Changed {
         Ok(true)
     }
 
-    fn brought(&self, before: &str) -> Result<Vec<Brought>, GitHubError> {
+    fn brought(&self, before: &str) -> Result<Vec<Arrived>, GitHubError> {
         if before != "aaaa" {
             return Err(GitHubError::Shape {
                 what: "the copy".to_owned(),
                 answer: "it lacks the commit".to_owned(),
             });
         }
-        let brought = |n, file: &str| Brought {
-            pr: Changed::request(n).parse().expect("a request"),
+        let brought = |n, file: &str| Arrived {
+            commit: Changed::commit(n),
             files: vec![file.to_owned()],
         };
         Ok(vec![
@@ -112,6 +137,7 @@ impl Program for Changed {
 /// A company with a home for the stretches.
 struct Kitchen {
     desk: Desk,
+    github: Arc<FakeGitHub>,
     folder: TempDir,
 }
 
@@ -119,6 +145,7 @@ impl Kitchen {
     fn open() -> Kitchen {
         let kitchen = Kitchen {
             desk: Desk::planned(&[]),
+            github: Arc::new(Changed::github()),
             folder: tempfile::tempdir().expect("a folder"),
         };
         for n in [7, 8] {
@@ -138,14 +165,20 @@ impl Kitchen {
     }
 
     /// The duty of `version`, started at `until`.
-    fn duty(&self, version: &str, until: Timestamp) -> Costs {
+    fn duty(&self, version: &str, until: Timestamp) -> Costs<FakeGitHub> {
         let staff = Arc::new(KeptStaff::of(Arc::clone(self.desk.store.reading())));
         let serving = Serving {
             version: version.to_owned(),
             commit: Some("bbbb".to_owned()),
             program: Some(Arc::new(Changed)),
         };
-        Costs::of(&self.home(), serving, staff, until)
+        Costs::of(
+            Arc::clone(&self.github),
+            &self.home(),
+            serving,
+            staff,
+            until,
+        )
     }
 
     fn stretches(&self) -> Vec<Stretch> {
@@ -393,7 +426,7 @@ fn a_stretch_goes_on_after_a_restart_until_it_is_full() {
     assert_eq!(kitchen.stretches(), []);
 
     let mut duty = kitchen.duty("1.0", at(0));
-    let mut pass = |duty: &mut Costs, now| {
+    let mut pass = |duty: &mut Costs<FakeGitHub>, now| {
         assert_eq!(duty.pass(&mut told, now).expect("a pass"), [])
     };
     pass(&mut duty, at(0) + MINUTE * 3);
@@ -576,7 +609,7 @@ fn a_stretch_that_lasted_too_long_is_passed_over() {
 }
 
 /// The one whose request changed the part hears of it, a team lead of what no request changed, each once. Breaks: tell
-/// before the stretch is full; tell again after a restart; tell whoever changed a test.
+/// before the stretch is full; tell again after a restart; tell whoever changed a test; or ask GitHub for each commit.
 #[test]
 fn whoever_changed_a_part_hears_that_it_costs_more() {
     let meter = meter();
@@ -595,6 +628,7 @@ fn whoever_changed_a_part_hears_that_it_costs_more() {
     let short = duty.pass(&mut told, at(2) + MINUTE / 2).expect("a pass");
     assert_eq!(short, []);
     let tells = duty.pass(&mut told, at(2) + MINUTE).expect("a pass");
+    assert_eq!(kitchen.github.take_calls()["merged"].calls, 1);
     let to: BTreeMap<&str, &str> = tells
         .iter()
         .map(|tell| (&*tell.address, &*tell.text))

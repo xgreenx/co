@@ -296,7 +296,7 @@ impl Command for ShapeArgs {
                     let text = format!("{}\n\n---\n\n{told}", shape.trim_end());
                     let sent = place.tell(to, text, Kind::Ask).map_err(|why| {
                         Refusal::new(format!(
-                            "the answer is kept, the shape is not sent: {why}\nSend it by `co msg send {to}`."
+                            "the answer is kept, the shape is not sent: {why}\nSend it by `co msg send {to} --ask --body-file -`."
                         ))
                     })?;
                     out.print(format_args!("sent to {sent}\n"))?;

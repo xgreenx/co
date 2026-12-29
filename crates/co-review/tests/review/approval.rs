@@ -595,7 +595,7 @@ impl Shop<'_> {
 
 impl Desk {
     /// The owner's decision for its task, which `settles` says.
-    fn decides(&self, settles: &str) -> Outcome<DecisionId> {
+    pub(crate) fn decides(&self, settles: &str) -> Outcome<DecisionId> {
         let level = Level::Task {
             task: self.id().clone(),
             rows: Vec::new(),

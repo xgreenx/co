@@ -13,6 +13,7 @@ use co_core::{
     ChangeName,
     ChangeOpened,
     ChangeShown,
+    Finished,
     Found,
     LookOpened,
     PrLinked,
@@ -23,6 +24,7 @@ use co_core::{
     StepTaken,
     TEAM_LEAD,
     TakeSaid,
+    TaskId,
 };
 use co_fixtures::{
     github::FakeGitHub,
@@ -764,6 +766,148 @@ fn a_look_that_fails_in_a_closed_task_ends_and_opens_no_row() -> Outcome {
     let task = desk.store().load(&desk.task)?;
     assert_eq!(task.open_look("A"), None);
     assert!(desk.store().plan(&desk.task)?.open_row("A").is_none());
+    Ok(())
+}
+
+/// Breaks: leave a row open that another's requests built; end it with no request; end one that waits for nothing of them,
+/// or a part of the named ones before a refusal; take the word of who built none of it; or have its builder look at it.
+#[test]
+fn a_row_that_another_one_built_ends_with_its_requests() -> Outcome {
+    let named = |desk: &Desk, rows: &[&str]| -> Outcome<Vec<Subtask>> {
+        let rows = rows.iter().map(|row| {
+            Ok(Subtask {
+                task: desk.id().clone(),
+                row: (*row).to_owned(),
+            })
+        });
+        rows.collect()
+    };
+    let desk = desk("free (developer)")?;
+    let says = |member: &str, rows: &[&str]| -> Outcome<_> {
+        let rows = named(&desk, rows)?;
+        Ok(desk.co(member).look_built(desk.id(), "A", &rows))
+    };
+    let other = says("dev-3", &["B"])?.refused();
+    assert!(other.contains("only who built row A"), "{other}");
+    let early = says("dev-9", &["B", "C"])?.refused();
+    assert!(early.contains("/C does not wait for"), "{early}");
+    let open = |row: &str| -> Outcome<bool> {
+        Ok(desk.store().plan(&desk.task)?.open_row(row).is_some())
+    };
+    assert!(open("B")?, "a refusal ends none");
+
+    let over = says("dev-9", &["B"])??;
+    let [one] = over.as_slice() else {
+        return Err(format!("one row: {over:?}").into());
+    };
+    assert_eq!(
+        (&*one.closed.results, open("B")?),
+        (&[ONE.to_owned()][..], false)
+    );
+    assert!(open("C")?);
+    let task = desk.store().load(&desk.task)?;
+    let look = task.open_look("B").ok_or("the look")?;
+    assert_eq!(look.requests, BTreeSet::from([pull(ONE).into()]));
+    let own = desk.co("dev-9").take_look(desk.id(), "B").refused();
+    assert!(own.contains("you built row B"), "{own}");
+    desk.co("rel-1").take_look(desk.id(), "B")?;
+    let twice = says("dev-9", &["B"])?.refused();
+    assert!(twice.contains("is over already"), "{twice}");
+    Ok(())
+}
+
+/// Breaks: have the daemon refuse the word of a row's builder on a row that is nobody's; or let that builder look at a row
+/// of another task, which has no request of theirs.
+#[test]
+fn the_daemon_ends_what_a_builder_built_in_any_task() -> Outcome {
+    let mut desk = desk("free (developer)")?;
+    let other = desk.open_task("The garden")?;
+    fs::write(
+        desk.store().root().join(&other).join("plan.md"),
+        format!(
+            "| row | owner | after | state | points |\n|---|---|---|---|---|\n\
+             | D. the fence | free (developer) | {} A | open | 1 |\n",
+            desk.task
+        ),
+    )?;
+    let other: TaskId = other.parse()?;
+    let rows = [(desk.id().clone(), "B"), (other, "D")];
+    desk.applied_for("local_dev-9")?;
+    let built = rows.each_ref().map(|(task, row)| Subtask {
+        task: task.clone(),
+        row: (*row).to_owned(),
+    });
+    let over = desk.co("dev-9").look_built(desk.id(), "A", &built)?;
+    assert_eq!(over.len(), 2, "{over:?}");
+
+    for (task, row) in &rows {
+        let own = desk.co("dev-9").take_look(task, row).refused();
+        assert!(own.contains(&format!("you built row {row}")), "{own}");
+    }
+    Ok(())
+}
+
+/// Breaks: take the claim that a row was built beside another from who built none of it, with a request of its own choice,
+/// of a row that does not wait for that one, or for a row given up.
+#[test]
+fn the_daemon_holds_the_claim_of_a_builder_against_the_plan() -> Outcome {
+    let end = |row: &str, request: &str| Finished {
+        row: row.to_owned(),
+        results: vec![request.to_owned()],
+        dropped: None,
+        seen: None,
+        parts: Vec::new(),
+        met: Vec::new(),
+        beside: Some("T-0001/A".to_owned()),
+    };
+    let dropped = Finished {
+        dropped: Some("nobody wants it".to_owned()),
+        ..end("B", ONE)
+    };
+    for (giver, member, end, may) in [
+        ("local_dev-3", "dev-3", end("B", ONE), false),
+        ("local_dev-9", "dev-9", end("B", NEXT), false),
+        ("local_dev-9", "dev-9", end("C", ONE), false),
+        ("local_dev-9", "dev-9", dropped, false),
+        ("local_dev-9", "dev-9", end("B", ONE), true),
+    ] {
+        let mut desk = desk("free (developer)")?;
+        assert_eq!(desk.task, "T-0001");
+        desk.applied_for(giver)?;
+        let handed = desk.write_as(member, end.clone());
+        assert_eq!(handed.is_ok(), may, "{member}, {end:?}: {handed:?}");
+        if let Err(why) = handed {
+            assert!(why.to_string().contains("which is not its own"), "{why}");
+        }
+    }
+    Ok(())
+}
+
+/// Breaks: end a row that a member took since; or forget whom it was meant for.
+#[test]
+fn a_row_that_another_one_built_is_told_to_whom_it_was_meant_for() -> Outcome {
+    for (cell, meant) in [("only dev-3", &["dev-3"][..]), ("free (developer)", &[])] {
+        let desk = desk("free (developer)")?;
+        let plan = desk.file("plan.md");
+        let before = "| B. the door | free (developer) |";
+        assert!(plan.contains(before), "{plan}");
+        let row = format!("| B. the door | {cell} |");
+        fs::write(desk.path("plan.md"), plan.replace(before, &row))?;
+        let door = [Subtask {
+            task: desk.id().clone(),
+            row: "B".to_owned(),
+        }];
+        let over = desk.co("dev-9").look_built(desk.id(), "A", &door)?;
+        assert_eq!(over.first().ok_or("the row")?.meant, meant, "{cell}");
+    }
+    let desk = desk("free (developer)")?;
+    desk.co("dev-3").take(desk.id(), alone("B"))?;
+    let door = [Subtask {
+        task: desk.id().clone(),
+        row: "B".to_owned(),
+    }];
+    let taken = desk.co("dev-9").look_built(desk.id(), "A", &door).refused();
+    assert!(taken.contains("is dev-3's"), "{taken}");
     Ok(())
 }
 

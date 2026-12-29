@@ -110,6 +110,23 @@ impl Case {
 
     /// The same, whose calls are asked about in `mode`.
     fn of_points_and(mode: &str) -> Outcome<Case> {
+        let case = Case::unnamed(mode)?;
+        case.names_its_row()?;
+        Ok(case)
+    }
+
+    /// The author says that PR 9 is for the row `Stream`.
+    fn names_its_row(&self) -> Outcome {
+        let row = PrRow {
+            url: pull(URL).into(),
+            row: "Stream".to_owned(),
+            beside: Vec::new(),
+        };
+        self.desk.write_as("local_developer", row)
+    }
+
+    /// The same before PR 9 names its row.
+    fn unnamed(mode: &str) -> Outcome<Case> {
         let case = Case::open(mode)?;
         case.set("questions.toml", POINTS)?;
         let plan = "| task | owner | files | feature | state |\n|---|---|---|---|---|\n\
@@ -117,12 +134,6 @@ impl Case {
                     | Later: it shows later [no build] | dry-peer | acme/app | Marks | open |\n\
                     | Alone: it stands alone [no build] | dry-peer | acme/app | | open |\n";
         fs::write(case.desk.path("plan.md"), plan)?;
-        let row = PrRow {
-            url: pull(URL).into(),
-            row: "Stream".to_owned(),
-            beside: Vec::new(),
-        };
-        case.desk.write_as("local_developer", row)?;
         let task = &case.desk.task;
         let feature = |name: &str| -> Outcome<FeatureName> {
             Ok(FeatureName {
@@ -239,6 +250,34 @@ fn a_request_waits_until_its_author_answered_each_point() -> Outcome {
     let done = format!("each question on {URL} is answered.\n");
     assert_eq!(case.link("developer", Some(&AS_ASKED[1..]))?, done);
     assert_eq!(case.held_back()?, "");
+    Ok(())
+}
+
+/// Break: keep what a head was asked before its request named its row, and the points of that row can't be answered there.
+#[test]
+fn a_row_named_after_the_link_brings_its_points_to_the_same_head() -> Outcome {
+    // A call that is asked about has the first place, and the points have those after it.
+    for (mode, places) in [("off", [1, 2]), ("held", [2, 3])] {
+        let case = Case::unnamed(mode)?;
+        assert!(!case.link("developer", None)?.contains("P-0001.1"));
+        case.names_its_row()?;
+        let [first, second] = AS_ASKED;
+        let [one, two] = places.map(Place::One);
+        let built = [
+            Entry {
+                place: one,
+                ..first
+            },
+            Entry {
+                place: two,
+                ..second
+            },
+        ];
+        let told = case.link("developer", Some(&built))?;
+        assert!(!told.contains("P-0001.1"), "{told}");
+        let why = case.held_back()?;
+        assert!(!why.contains("P-0001.1"), "{why}");
+    }
     Ok(())
 }
 

@@ -9,6 +9,7 @@ use std::{
     fs,
     mem,
     path::PathBuf,
+    slice,
     sync::{
         Arc,
         Mutex,
@@ -31,9 +32,9 @@ use std::{
 };
 
 use co_callers::{
+    Asked,
     FenceError,
     Index,
-    MainBranch,
     NOT_KNOWN,
     NoIndex,
     SHOWN,
@@ -84,6 +85,7 @@ use co_lints::{
     Lint,
     LintRules,
     Linted,
+    Origin,
     Reader,
     Sides,
 };
@@ -280,6 +282,7 @@ impl HearsLints for Judged {
 }
 
 /// What a lint finds in an index.
+#[derive(Clone, Copy)]
 pub(crate) struct Found {
     lint: &'static str,
     pub(crate) file: &'static str,
@@ -349,6 +352,7 @@ impl Case {
             base: ReviewBase::Branch(TRUNK.to_owned()),
             below: None,
             ours: true,
+            branch: None,
             draft: false,
             pushed: None,
         }]);
@@ -414,7 +418,6 @@ impl Case {
         };
         TurnServed {
             state: self.state(),
-            build: self.build.clone(),
             reviewed: Arc::clone(&self.open) as _,
             here: Computer {
                 places: vec![place],
@@ -730,7 +733,7 @@ fn a_change_is_told_what_the_build_of_its_head_finds() {
 }
 
 /// Breaks: take a head without its build for one that brings nothing; let it wait unheard for the next try of a build that
-/// failed, its own or the one of the commit that its branch began from; keep why to itself; or let a head that never
+/// failed, its own or the one of the commit that its branch began from, or for one of that commit that never comes; keep why to itself; or let a head that never
 /// compiles wait for ever, or one of a repository that nobody builds.
 #[test]
 fn a_head_waits_for_its_build_and_tells_why_it_has_none() {
@@ -763,6 +766,9 @@ fn a_head_waits_for_its_build_and_tells_why_it_has_none() {
     case.built(&head, &[NEXT]);
     shelf.keep_none(&case.base, None, not_now()).expect("kept");
     tells("the commit where the branch began: the disk is full", true);
+    let never = NoIndex::Never(Why::Hindered("error: no `Rail`".to_owned()));
+    shelf.keep_none(&case.base, None, never).expect("kept");
+    tells("the commit where the branch began: error: no `Rail`", true);
     shelf
         .keep(&Case::index(&case.base, &[]), None)
         .expect("kept");
@@ -780,16 +786,74 @@ fn a_head_waits_for_its_build_and_tells_why_it_has_none() {
     let unread = linted.unread().expect("a line");
     assert!(unread.contains("no `Row`, at next.rs:1:19"), "{unread}");
     assert_eq!(case.refused(&linted), None);
+}
 
-    let head = case.push(NEXT.file, "pub fn next(row: &Row) -> u8 {}\n");
-    let unread = MainBranch::Unread("it stands in no project".to_owned());
-    shelf.keep_main(&unread).expect("kept");
-    let linted = case.says(&head);
-    let stop = case.stops(&linted);
-    assert!(
-        matches!(stop, Some(Gap::Tool(_))),
-        "nobody builds it: {linted:?}"
-    );
+/// Breaks: have a lint that needs no types wait for a compiler that never finishes; or take one that does for having looked.
+#[test]
+fn a_file_that_was_only_parsed_holds_by_the_lints_that_need_types() {
+    let case = Case::new();
+    let head = case.push(NEXT.file, "pub fn next(row: &Row) {}\n");
+    let deep = Found {
+        lint: "nested-too-deep",
+        ..NEXT
+    };
+    let (build, linter) = (case.root().join("build"), case.asks());
+    let said = |refuses: &str, finds: &[Found]| {
+        let modes = ["free-function", "nested-too-deep"].map(|lint| {
+            let mode = if lint == refuses { "refuse" } else { "told" };
+            format!("[lint.{lint}]\nmode = \"{mode}\"\n")
+        });
+        fs::write(build.join("lints.toml"), modes.concat()).expect("the settings");
+        let parsed = format!(r#""uncalled":[],"parsed":["{}"]"#, NEXT.file);
+        let broken = r#""items":[],"unread":{"The code was not read":"no `Row`, at next.rs:1:19"}"#;
+        let index = Case::written(&head, finds, "[]")
+            .replace(r#""uncalled":[]"#, &parsed)
+            .replace(r#""items":[]"#, broken);
+        let index = Index::read(index.as_bytes()).expect("an index");
+        case.shelf().keep(&index, Some(&case.base)).expect("kept");
+        let linted = case.said_by(&linter, &head);
+        let rules = LintRules::of(&linter.build).expect("the settings");
+        linted.stops(&rules, &UnreadFiles::default())
+    };
+    assert_eq!(said("nested-too-deep", &[]), None);
+    let refused = said("nested-too-deep", &[deep]);
+    let of_the_lint =
+        matches!(&refused, Some(Gap::Author(why)) if why.starts_with("the lints refuse"));
+    assert!(of_the_lint, "{refused:?}");
+    let unread = said("free-function", &[]);
+    let of_the_code = matches!(&unread, Some(Gap::Author(why)) if why.contains("no `Row`, at next.rs:1:19"));
+    assert!(of_the_code, "{unread:?}");
+}
+
+/// Breaks: take a place for new in a file that the index of the base says nothing of, as one that an older version made.
+#[test]
+fn a_base_whose_files_were_not_parsed_hides_what_stood_there() {
+    let mut case = Case::new();
+    case.base = case.push(NEXT.file, "pub fn next(row: &Row) {}\n");
+    let head = case.push(NEXT.file, "pub fn next(row: &Row) { }\n");
+    let deep = Found {
+        lint: "nested-too-deep",
+        ..NEXT
+    };
+    let parsed = format!(r#""uncalled":[],"parsed":["{}"]"#, NEXT.file);
+    let (shelf, linter) = (case.shelf(), case.asks());
+    let is_told = |of_base: &str| {
+        let written = [(&case.base, &[][..], of_base), (&head, &[deep], &parsed)];
+        for (commit, finds, lints) in written {
+            let text =
+                Case::written(commit, finds, "[]").replace(r#""uncalled":[]"#, lints);
+            let index = Index::read(text.as_bytes()).expect("an index");
+            let base = Some(&case.base).filter(|base| *base != commit);
+            shelf.keep(&index, base).expect("kept");
+        }
+        let linted = case.said_by(&linter, &head);
+        linted
+            .finds
+            .iter()
+            .any(|find| find.lint.as_str() == deep.lint)
+    };
+    assert!(!is_told(r#""uncalled":[]"#));
+    assert!(is_told(&parsed));
 }
 
 /// Breaks: keep the package to itself; name it at each place; name the row of a crate for a script; or
@@ -945,6 +1009,77 @@ fn a_change_of_scripts_alone_is_told_what_its_build_finds() {
         told.contains("- page/open.ts:1: nobody uses `spare`"),
         "{told}"
     );
+}
+
+/// Breaks: ask about what the request below adds, by the route or by the duty; or ask nothing where that one is a stranger's,
+/// is a draft below a ready one, is not held, stands at the same commit, or is an earlier commit of the request itself; or read a
+/// stranger's text for it outside of the fence.
+#[test]
+fn what_a_request_below_adds_is_asked_about_there_alone() {
+    let text =
+        |lines: usize| format!("function page() {{\n{}}}\n", "  go();\n".repeat(lines));
+    let mut case = Case::new();
+    let build = case.asks().build;
+    let modes = Lint::ALL.iter().map(|lint| {
+        let mode = match lint.name {
+            "growing-function" => "refuse",
+            _ => "off",
+        };
+        format!("[lint.{}]\nmode = \"{mode}\"\n", lint.name)
+    });
+    fs::write(build.path().join("lints.toml"), modes.collect::<String>())
+        .expect("the settings");
+    case.build = build;
+    case.base = case.push("page.js", &text(195));
+    let below = case.push("page.js", &text(215));
+    let head = case.push("page.js", &text(218));
+    let beyond = case.push("page.js", &text(230));
+    let other = |number: u64, head: &Sha, ours: bool| {
+        let link = URL.replace("/9", &format!("/{number}"));
+        let request = UnderReview {
+            name: link.parse().expect("a pull request"),
+            head: head.clone(),
+            base: ReviewBase::Branch(TRUNK.to_owned()),
+            branch: None,
+            below: None,
+            ours,
+            draft: false,
+            pushed: None,
+        };
+        assert_eq!(request.name.number(), number);
+        request
+    };
+    let own = other(9, &head, true);
+    let draft = |of: UnderReview| UnderReview { draft: true, ..of };
+    for (beside, asks) in [
+        (vec![other(7, &below, true)], false),
+        (vec![other(7, &beyond, true), other(8, &below, true)], false),
+        (vec![], true),
+        (vec![draft(other(7, &below, true))], true),
+        (vec![other(7, &below, false)], true),
+        (vec![other(7, &beyond, true)], true),
+        (vec![other(7, &head, true)], true),
+    ] {
+        let open = [slice::from_ref(&own), beside.as_slice()].concat();
+        *case.open.0.lock().expect("the requests") = Some(open);
+        let finds = case.says(&head).finds;
+        assert_eq!(!finds.is_empty(), asks, "{beside:?}: {finds:?}");
+        case.looks = HeadLooks::default();
+        case.pass(&head);
+        let change = own.name.change();
+        let stops = case.looks.stops(&change, &head, &UnreadFiles::default());
+        assert_eq!(stops.is_some(), asks, "{beside:?}: {stops:?}");
+    }
+    let stranger_s = [other(9, &head, false), other(7, &below, true)];
+    *case.open.0.lock().expect("the requests") = Some(stranger_s.to_vec());
+    case.looks = HeadLooks::default();
+    case.pass(&head);
+    assert_eq!(case.says(&head).finds.len(), 1, "read in the fence alone");
+    *case.open.0.lock().expect("the requests") = Some(vec![other(9, &below, true)]);
+    assert_eq!(case.says(&head).finds.len(), 1, "it was pushed to since");
+    let both = [own, other(7, &below, true)].map(draft);
+    *case.open.0.lock().expect("the requests") = Some(both.to_vec());
+    assert_eq!(case.says(&head).finds, [], "both are drafts");
 }
 
 /// Breaks: ask for a member's clone where the index of the head holds what the lints find in its contracts; or tell a find
@@ -1592,14 +1727,17 @@ fn only_a_request_known_to_be_ours_is_read_outside_the_fence() {
     case.build = case.asks().build;
     let head = case.push("a.ts", &large("f"));
     let ours = case.says(&head);
-    assert!(!ours.finds.is_empty() && !ours.outside, "{ours:?}");
+    assert!(!ours.finds.is_empty() && ours.origin.is_ours(), "{ours:?}");
     case.is_closed = true;
     let closed = case.says(&head);
     assert!(closed.has_gaps() && closed.finds.is_empty(), "{closed:?}");
 
     case.opened_outside();
     let early = case.says(&head);
-    assert!(early.outside && early.finds.is_empty(), "{early:?}");
+    assert!(
+        early.origin == Origin::Outside && early.finds.is_empty(),
+        "{early:?}"
+    );
     let unread = early.unread().expect("a line");
     assert!(
         unread.contains("`a.ts`: the lints have not looked"),
@@ -1608,7 +1746,10 @@ fn only_a_request_known_to_be_ours_is_read_outside_the_fence() {
     case.pass(&head);
     case.fences = false;
     let kept = case.says(&head);
-    assert!(kept.outside && !kept.finds.is_empty(), "{kept:?}");
+    assert!(
+        kept.origin == Origin::Outside && !kept.finds.is_empty(),
+        "{kept:?}"
+    );
 
     case.fences = true;
     let known = case.open.0.lock().expect("the requests").take();
@@ -1621,7 +1762,7 @@ fn only_a_request_known_to_be_ours_is_read_outside_the_fence() {
     *case.open.0.lock().expect("the requests") = Some(Vec::new());
     let unlisted = case.says(&head);
     assert!(
-        unlisted.outside && !unlisted.finds.is_empty(),
+        unlisted.origin == Origin::NotKnown && !unlisted.finds.is_empty(),
         "{unlisted:?}"
     );
 }
@@ -1633,15 +1774,31 @@ fn an_ask_that_names_no_request_is_ours_only_at_the_head_of_an_open_change() {
     let case = Case::new();
     let head = case.push(NEXT.file, "pub fn next(row: &Row) {}\n");
     let unnamed = |case: &Case, head: &Sha| case.said_of((&case.linter(), head), None);
-    assert!(unnamed(&case, &head).outside, "a request's, left out");
+    assert_eq!(
+        unnamed(&case, &head).origin,
+        Origin::NotKnown,
+        "a request's, left out"
+    );
     case.opened_outside();
-    assert!(unnamed(&case, &head).outside, "a stranger's");
+    assert_eq!(
+        unnamed(&case, &head).origin,
+        Origin::NotKnown,
+        "a stranger's"
+    );
 
     let case = Case::new();
     let before = case.push(NEXT.file, "pub fn next(row: Row) {}\n");
     let opened = case.opens("pub fn next(row: &Row) {}\n");
-    assert!(!unnamed(&case, &opened).outside, "a member's change");
-    assert!(unnamed(&case, &before).outside, "another commit");
+    assert_eq!(
+        unnamed(&case, &opened).origin,
+        Origin::Ours,
+        "a member's change"
+    );
+    assert_eq!(
+        unnamed(&case, &before).origin,
+        Origin::NotKnown,
+        "another commit"
+    );
 }
 
 /// Breaks: parse a stranger's text without a fence; keep still about it; let its merge through unread; or keep it once a team
@@ -1726,6 +1883,7 @@ fn heads_from_outside_have_their_own_time_of_a_pass_and_take_turns() {
         base: ReviewBase::Branch(TRUNK.to_owned()),
         below: None,
         ours,
+        branch: None,
         draft: false,
         pushed: None,
     };
@@ -1798,11 +1956,15 @@ fn the_wait_for_another_s_texts_counts_into_the_time_of_a_request() {
             })),
             ..case.linter()
         };
-        let repo: Repo = REPO.parse().expect("a repository");
-        let base = case.base;
+        let ask = LintAsk {
+            repo: REPO.parse().expect("a repository"),
+            base: case.base,
+            head,
+            pr: None,
+        };
         let read = || {
             linter
-                .linted((&repo, None), (&base, &head), HeadBuild::Never)
+                .linted(&ask, &[], (Origin::NotKnown, HeadBuild::Never))
                 .expect("it answers")
         };
         let second = thread::scope(|scope| {
@@ -1997,6 +2159,45 @@ fn a_find_in_a_file_that_is_shown_by_another_name_says_so() {
     }
 }
 
+/// Breaks: say nothing of the texts of a clone that no lint parsed, or of the guards of its contracts; hand on the name of a file
+/// as it stands; or leave out what its build finds.
+#[test]
+fn the_change_of_a_clone_is_told_by_its_build_alone() {
+    let mut case = Case::new();
+    case.build = case.asks().build;
+    let hidden = Found {
+        file: "onchain/program/src/ne\u{200b}xt.rs",
+        ..NEXT
+    };
+    let paths = ["a\\b.ts", "onchain/ne\nw.sol", "site/lamp.ts", hidden.file];
+    case.write(hidden.file, "pub fn next(row: &Row) {}\n");
+    case.write(paths[1], "contract New {}\n");
+    case.write(paths[2], "const lamp = 1;\n");
+    let head = case.push(paths[0], &large("f"));
+    case.built(&head, &[hidden]);
+    let rules = LintRules::of(&case.build).expect("the settings");
+    let origin = case.origin();
+    let asked = Asked {
+        clone: &origin,
+        base: case.base.clone(),
+        head,
+    };
+    let of = (&case.shelf(), &rules, &HeadBuild::Never);
+    let linted = Linter::in_clone(of, &asked, &paths.into());
+    let [found] = linted.finds.as_slice() else {
+        panic!("not one find: {linted:?}");
+    };
+    assert_eq!(found.file, NEXT.file);
+    let unread = linted.unread().expect("a line");
+    let another = "`ab.ts`, `onchain/new.sol`: its path has a sign that is left out here";
+    let not_parsed = "`site/lamp.ts`: a clone's texts are not parsed";
+    for said in [another, not_parsed] {
+        assert!(unread.contains(said), "{unread}");
+    }
+    let by_hand = linted.by_hand().expect("a line");
+    assert!(by_hand.contains("the guards of the contracts"), "{by_hand}");
+}
+
 /// Break: pass over a file that git can't be asked for, so that code in it stands unread and nobody hears of it.
 #[test]
 fn a_file_whose_path_has_a_line_break_is_told_as_unread() {
@@ -2026,7 +2227,27 @@ fn the_guards_of_a_stranger_s_contracts_are_left_to_who_reads_them() {
         by_hand.contains("the guards of the contracts: not checked"),
         "{by_hand}"
     );
+    assert!(!by_hand.contains("ask again"), "{by_hand}");
     assert!(!linted.has_gaps(), "{linted:?}");
+}
+
+/// Breaks: say nothing of the guards that nobody tried while the open requests are not known; or take the request for one from
+/// outside then, so that its author is not told to ask again.
+#[test]
+fn whose_a_request_is_that_is_not_known_yet_is_said() {
+    let mut case = Case::new();
+    case.build = case.asks().build;
+    let head = case.push_built("onchain/here.sol", "contract Here {}\n");
+    let known = case.open.0.lock().expect("the requests").take();
+    assert!(known.is_some());
+    let linted = case.says(&head);
+    assert_eq!(linted.origin, Origin::NotKnown);
+    let by_hand = linted.by_hand().expect("a line");
+    assert!(
+        by_hand.contains("the guards of the contracts: not checked")
+            && by_hand.contains("not known yet, so ask again"),
+        "{by_hand}"
+    );
 }
 
 /// Break: ask nothing of a request by somebody outside the company, so that no lint stands in the way of it.

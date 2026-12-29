@@ -8,7 +8,10 @@ use co_core::{
 use serde::Deserialize;
 
 use crate::github::{
-    graphql::Nodes,
+    graphql::{
+        Nodes,
+        author::Author,
+    },
     pull_request::OpenPull,
     stamp::Stamp,
 };
@@ -34,6 +37,8 @@ struct OpenPullRaw {
     head_ref_name: String,
     base_ref_name: String,
     is_cross_repository: bool,
+    /// None for a deleted account.
+    author: Option<Author>,
     additions: u64,
     deletions: u64,
     /// None where GitHub works out none, as for a branch that is gone.
@@ -71,6 +76,7 @@ impl OpenRaw {
             branch: raw.head_ref_name,
             base: raw.base_ref_name,
             fork: raw.is_cross_repository,
+            ours: raw.author.is_some_and(|author| author.login.opened_by_us()),
             lines: raw.additions + raw.deletions,
             files: raw
                 .files

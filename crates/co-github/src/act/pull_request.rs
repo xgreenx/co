@@ -32,6 +32,7 @@ use crate::{
         WaitsOn,
     },
     github::{
+        company_approval::CompanyApproval,
         error::GitHubError,
         gh::Sign,
         rest::{
@@ -478,7 +479,7 @@ impl OnGitHub for OnPull<'_> {
             return Ok(None);
         }
         let read = github
-            .checks(slice::from_ref(self.pr))?
+            .checks_now(slice::from_ref(self.pr))?
             .whole()?
             .remove(self.pr);
         let Some(ci) = read else {
@@ -528,7 +529,7 @@ impl OnGitHub for OnPull<'_> {
                     body: ready
                         .before
                         .by_agent()
-                        .then(|| GitHubReview::text_by_company(sha)),
+                        .then(|| CompanyApproval(sha.clone()).to_string()),
                 };
                 github.write("POST", &format!("{route}/reviews"), &review, sign)
             }

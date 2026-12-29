@@ -70,7 +70,8 @@ impl Neighbours {
         repo: &Repo,
     ) -> Result<Neighbours, Refusal> {
         let copies = StateCopies::of(state).at(CopyUse::Names);
-        let beside = Projects::of(build)?.beside(repo).into_iter();
+        let projects = Projects::if_there(build)?.unwrap_or_default();
+        let beside = projects.beside(repo).into_iter();
         let beside = beside.map(|repo| Beside {
             git_dir: Mirrors::git_dir(&copies, &repo),
             commit: Mirror::NEWEST.to_owned(),
@@ -88,10 +89,10 @@ impl Neighbours {
     }
 
     /// The names used that the change from `base` to `head` in `clone` takes away or alters, but for the files `past`;
-    /// `shelf` holds the indexes.
+    /// `shelf` holds the indexes, and `why_none` says why there is none of the last commit, where that is known.
     pub(crate) fn uses(
         &self,
-        shelf: &Shelf,
+        (shelf, why_none): (&Shelf, Option<&str>),
         clone: &Path,
         (base, head): (&Sha, &Sha),
         past: &Globs,
@@ -102,6 +103,7 @@ impl Neighbours {
             head,
             beside: &self.kept,
             past,
+            why_none,
         };
         Ok(shelf.uses(&uses, &System::default())?)
     }
@@ -111,6 +113,14 @@ impl UsesArgs {
     pub fn text(&self, ctx: &Context<'_>) -> Result<String, Refusal> {
         let followed = self.of.followed(self.since.as_deref(), ctx)?;
         let here = &followed.here;
+        let (shelf, waits) = match followed.compared(ctx) {
+            Ok(compared) => compared,
+            Err(error) => {
+                tracing::warn!(%error, "co callers: the names are read without an index");
+                (followed.knowing(&followed.head)?.clone(), None)
+            }
+        };
+        let waits = waits.map(|waits| waits.to_string());
         let past = Questions::of(ctx.company.build())?.map(|questions| questions.past());
         let neighbours =
             Neighbours::of(ctx.company.state_dir()?, ctx.company.build(), &here.repo)?;
@@ -122,7 +132,7 @@ impl UsesArgs {
             unseen,
             unread,
         } = neighbours.uses(
-            &followed.daemon,
+            (&shelf, waits.as_deref()),
             &here.clone,
             (&followed.base, &followed.head),
             &past.unwrap_or_default(),

@@ -44,25 +44,31 @@ use std::{
 use clap::Parser;
 use co_cli::{
     NO,
-    cmd::msg::{
-        AskedRows,
-        BodyFile,
-        EmptyPlaces,
-        Inbox,
-        Mail,
-        MarkRead,
-        MergeFolder,
-        Msg,
-        Opener,
-        Prompt,
-        Send,
-        Show,
-        Since,
-        Take,
-        Timeout,
-        Unread,
-        Wait,
-        outbox::Outbox,
+    cmd::{
+        hook::{
+            lines::Lines,
+            post::Conversation,
+        },
+        msg::{
+            AskedRows,
+            BodyFile,
+            EmptyPlaces,
+            Inbox,
+            Mail,
+            MarkRead,
+            MergeFolder,
+            Msg,
+            Opener,
+            Prompt,
+            Send,
+            Show,
+            Since,
+            Take,
+            Timeout,
+            Unread,
+            Wait,
+            outbox::Outbox,
+        },
     },
     piped::{
         Output,
@@ -268,6 +274,8 @@ struct Member {
     from: MergeFolder,
     /// Whether its command's output runs through a filter.
     filtered: bool,
+    /// The conversation that its command runs in.
+    conversation: Option<Conversation>,
 }
 
 /// What a command ended with and printed.
@@ -295,6 +303,7 @@ impl Member {
                 Err(Refusal::new("this member reads no GitHub"))
             }),
             places: Box::new(|_, _| Ok(Some(Vec::new()))),
+            conversation: None,
             rows: Vec::new(),
             outbox: Box::new(|| Err(Refusal::new("this member sends no files"))),
             from: MergeFolder {
@@ -365,6 +374,7 @@ impl Member {
             outbox: &*self.outbox,
             home: &self.home,
             session: &self.session,
+            conversation: self.conversation.clone(),
             filtered: self.filtered,
             out,
         }
@@ -1364,6 +1374,48 @@ fn an_inbox_read_through_a_filter_marks_nothing_and_says_so() {
         ran.out
     );
     assert_eq!(member.daemon.requests(), 1);
+}
+
+/// The hook that hears of a call's end asks which messages the call marked read, and is told once, whatever command line
+/// ran it. What stayed unread, or was read before, is not among them.
+/// Break: note nothing in the inbox, or in `show`; that one's messages are missing. Note what was asked for in place of
+/// what was marked; the message read before is named. Leave the note where it is; the second question is answered too.
+#[test]
+fn a_command_that_marks_messages_read_says_so_itself() {
+    let messages = vec![
+        received("M-74001", Kind::Ask, "first"),
+        received("M-74002", Kind::Notice, "second"),
+    ];
+    let one = received("M-74003", Kind::Ask, "third");
+    let none: Vec<MessageId> = Vec::new();
+    let noted = |daemon: Scripted, msg: Msg, filtered: bool| {
+        let conversation: Conversation = "c-1".parse().expect("an id");
+        let member = Member {
+            conversation: Some(conversation.clone()),
+            filtered,
+            ..Member::with(daemon)
+        };
+        member.run(msg).expect("the command answers");
+        let lines = Lines::of(&member.home);
+        let noted = lines.take_read(&conversation, |_| true);
+        assert_eq!(
+            lines.take_read(&conversation, |_| true),
+            Vec::new(),
+            "told once"
+        );
+        noted
+    };
+    let inbox = |all: bool| Msg::Inbox(Inbox { all });
+    let show = || Msg::Show(Show { id: id("M-74003") });
+    let asked = || Scripted::new().then(&messages);
+    let shown = || Scripted::new().then(&one);
+    let first = vec![id("M-74001")];
+    let third = vec![id("M-74003")];
+    assert_eq!(noted(asked().then(&first), inbox(false), false), first);
+    assert_eq!(noted(asked(), inbox(false), true), none);
+    assert_eq!(noted(asked(), inbox(true), false), none);
+    assert_eq!(noted(shown().then(&third), show(), false), third);
+    assert_eq!(noted(shown().then(&none), show(), false), none);
 }
 
 #[test]
@@ -2601,7 +2653,7 @@ fn a_meeting_s_message_says_to_answer_in_the_meeting() {
         ran.out,
         format!(
             "M-74001 from arch-1 to dev-2 (dev-2) at 2026-12-17T16:26:38+00:00\nthe agenda\n\
-             reply to its sender: {} msg send arch-1 --body-file -\n",
+             reply to its sender: {} msg send arch-1 --notice --body-file -\n",
             co.display()
         )
     );

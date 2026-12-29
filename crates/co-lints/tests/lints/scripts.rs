@@ -43,6 +43,7 @@ fn sides(before: &[(&str, &str)], after: &[(&str, &str)]) -> (Project, Project) 
             path,
             before: before.as_deref(),
             after: after.as_deref(),
+            below: &[],
         })
         .collect();
     let project = Project::of(after.iter().copied());
@@ -102,6 +103,26 @@ fn values_that_are_alike_by_chance_are_left_alone() {
         doubles(&[], &[("a.ts", one), ("b.ts", other)]),
         Vec::<String>::new()
     );
+}
+
+/// Breaks: ask about a sample of a test, or name one as the value that stands already; or take a file for a test whose name
+/// only begins like one.
+#[test]
+fn the_values_of_tests_are_their_own() {
+    let text = "const began = '2026-01-01T10:00:00Z';";
+    for test in ["src/a.test.ts", "tests/a.ts", "e2e/a.mjs", "src/a.spec.tsx"] {
+        for (path, other) in
+            [(test, "tests/b.ts"), (test, "src/b.ts"), ("src/b.ts", test)]
+        {
+            assert_eq!(
+                doubles(&[(other, text)], &[(other, text), (path, text)]),
+                [""; 0],
+                "{path}, {other}"
+            );
+        }
+    }
+    let (old, new) = (("src/a.ts", text), ("src/testing.ts", text));
+    assert_eq!(doubles(&[old], &[old, new]).len(), 1);
 }
 
 /// Break: read a file that holds declarations alone, or none of those with an ending of their own.

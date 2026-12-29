@@ -41,11 +41,9 @@ use co_page::runs::{
     ToldChecks,
 };
 use co_run::{
-    Adder,
     End,
     Entry,
     InTurn,
-    Lane,
     Out,
     State,
     What,
@@ -145,29 +143,9 @@ fn run(
         _ => None,
     };
     let what = What {
-        owner: "dev-1".into(),
         task: Some(task.parse().expect("a task")),
-        row: None,
         repo: Some("acme/shop".parse().expect("a repository")),
-        clone: "/work/shop".into(),
-        folder: "".into(),
-        commit: None,
-        of_commit: false,
-        tree: None,
-        command: vec!["cargo".into(), "test".into()],
-        lane: Lane::Main,
-        front: None,
-        alone: false,
-        mac: None,
-        server: None,
-        public: false,
-        part: None,
-        in_turn: None,
-        picked: None,
-        push: None,
-        trial: false,
-        adder: Adder::default(),
-        github: None,
+        ..What::of("dev-1", "/work/shop", ["cargo", "test"])
     };
     let entry = Entry {
         v: 1,
@@ -183,6 +161,7 @@ fn run(
         cleared: None,
         tells: None,
         shut: None,
+        losses: 0,
         ended,
         end,
     };

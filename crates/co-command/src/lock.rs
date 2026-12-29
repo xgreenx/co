@@ -17,6 +17,7 @@ use std::{
         PermissionsExt as _,
     },
     path::{
+        Component,
         Path,
         PathBuf,
     },
@@ -598,6 +599,24 @@ impl Unremovable {
     }
 }
 
+/// A link in a folder whose path holds none.
+trait Leads {
+    /// The path that its text `to` names. None where a `..` follows a name: what that climbs from is the end of the name,
+    /// which may be a link itself.
+    fn leads(&self, to: &Path) -> Option<PathBuf>;
+}
+
+impl Leads for Path {
+    fn leads(&self, to: &Path) -> Option<PathBuf> {
+        let climbs = |part: &Component<'_>| *part == Component::ParentDir;
+        let up = to.components().take_while(climbs).count();
+        let below: PathBuf = to.components().skip(up).collect();
+        let from = self.parent()?.ancestors().nth(up)?;
+        let plain = !below.components().any(|part| climbs(&part));
+        plain.then(|| from.join(below))
+    }
+}
+
 impl Lock {
     /// Whether no locked command writes to `path`, in `home`, or below it.
     pub fn keeps(&self, path: &Path, home: &Path) -> bool {
@@ -618,8 +637,11 @@ impl Lock {
         each_below(&[folder.to_owned()], |path, meta| {
             let end = match meta.is_symlink() {
                 true => {
-                    let end = fs::read_link(&path).of(&path)?;
-                    let end = path.with_file_name(end);
+                    let to = fs::read_link(&path).of(&path)?;
+                    let Some(end) = path.leads(&to) else {
+                        whole = false;
+                        return Ok(());
+                    };
                     if !straight(&end)? {
                         whole = false;
                         return Ok(());
@@ -888,7 +910,8 @@ impl LockFolder {
     }
 
     /// Lays the profile of `lock`, the sign and the script, which comes last: it asks for the other two. A lock whose
-    /// table says it is off is switched off; one that somebody switched off stays so.
+    /// table says it is off is switched off; one that somebody switched off stays so. A file that holds its text already
+    /// keeps its time, which [`LockFolder::changed_at`] tells.
     pub fn lay(&self, lock: &Lock) -> io::Result<()> {
         fs::create_dir_all(&self.folder)?;
         if !lock.on {
@@ -904,9 +927,24 @@ impl LockFolder {
         }
         self.folder.join(STOOD).replace_with(stands.as_bytes())?;
         for (name, text, mode) in self.files(lock) {
-            self.folder.join(name).replace_as(text.as_bytes(), mode)?;
+            let file = self.folder.join(name);
+            let stands = fs::metadata(&file).if_there()?;
+            let kept = stands.is_some_and(|stands| stands.mode() & 0o7777 == mode)
+                && fs::read_to_string(&file).is_ok_and(|stands| stands == text);
+            if !kept {
+                file.replace_as(text.as_bytes(), mode)?;
+            }
         }
         Ok(())
+    }
+
+    /// When a file that co lays for `lock` changed last: what began before runs under another lock, or none.
+    pub fn changed_at(&self, lock: &Lock) -> io::Result<SystemTime> {
+        let mut last = SystemTime::UNIX_EPOCH;
+        for (name, ..) in self.files(lock) {
+            last = last.max(fs::metadata(self.folder.join(name))?.modified()?);
+        }
+        Ok(last)
     }
 
     /// The paths that stood when a lock was laid.

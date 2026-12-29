@@ -59,7 +59,12 @@ impl Seats {
 
     /// The same, whose seats nobody took.
     fn called_for(at: &str) -> Seats {
-        let seats = Seats::of(DRAFT);
+        Seats::of(DRAFT).calling_at(at)
+    }
+
+    /// These, called for a design from `at` on.
+    fn calling_at(self, at: &str) -> Seats {
+        let seats = self;
         seats.desk.at(at);
         seats.desk.tasks.clock().set(at.parse().unwrap());
         seats.calls_designers();
@@ -120,6 +125,22 @@ const BEFORE_THE_END: &str = "2026-12-20T10:29:00Z";
 const AT_THE_END: &str = "2026-12-20T10:30:00Z";
 /// When a stop or a hold ends that began before the end.
 const LET_GO: &str = "2026-12-20T12:00:00Z";
+
+/// Break: go by today's half an hour where the settings say another time, in when the drafts go out or in what the call says.
+#[test]
+fn the_settings_say_when_the_drafts_go_out() {
+    let mut seats = Seats::waiting(DRAFT, "draft = \"50m\"").calling_at(CALLED);
+    seats.turn();
+    let mut said = String::new();
+    for member in [ARCHITECT, FIRST] {
+        said += &seats.take(member, Some(URL)).unwrap();
+    }
+    said.extend(seats.turn().into_iter().map(|(_, text)| text));
+    assert!(said.contains("50 minutes after the call"), "{said}");
+    seats.hand_in(ARCHITECT, draft(OURS)).unwrap();
+    assert_eq!(seats.sent("2026-12-20T10:49:00Z"), []);
+    assert_ne!(seats.sent("2026-12-20T10:50:00Z"), []);
+}
 
 /// Breaks: take a draft from a member who has no seat of the design; take a second one, or one after the others went out;
 /// or answer with more than how many are in.
