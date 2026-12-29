@@ -7,6 +7,7 @@ use std::{
         OsString,
     },
     fs::{
+        self,
         DirBuilder,
         File,
         Permissions,
@@ -17,6 +18,7 @@ use std::{
     },
     io::{
         self,
+        ErrorKind,
         Write as _,
     },
     os::{
@@ -61,11 +63,47 @@ use rustix::{
 pub trait OwnFolder {
     /// Makes the folder, and each missing one above it, for this user alone. One that stands keeps its permissions.
     fn make_own(&self) -> io::Result<()>;
+
+    /// Removes the folder with all in it, also where a program that wrote there closed a folder of it. None there is no error.
+    fn remove_own(&self) -> io::Result<()>;
+}
+
+/// A folder that a program may have closed.
+trait Closed {
+    /// Lets this user into each folder of it, as far as the system does. It follows no link.
+    fn open_up(&self);
 }
 
 impl OwnFolder for Path {
     fn make_own(&self) -> io::Result<()> {
         DirBuilder::new().recursive(true).mode(0o700).create(self)
+    }
+
+    fn remove_own(&self) -> io::Result<()> {
+        let removed = fs::remove_dir_all(self).or_else(|error| match error.kind() {
+            ErrorKind::PermissionDenied => {
+                self.open_up();
+                fs::remove_dir_all(self)
+            }
+            _ => Err(error),
+        });
+        match removed {
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+            removed => removed,
+        }
+    }
+}
+
+impl Closed for Path {
+    fn open_up(&self) {
+        if !self.symlink_metadata().is_ok_and(|found| found.is_dir()) {
+            return;
+        }
+        // Whatever stays closed is told by the removal.
+        fs::set_permissions(self, Permissions::from_mode(0o700)).ok();
+        for entry in fs::read_dir(self).into_iter().flatten().flatten() {
+            entry.path().open_up();
+        }
     }
 }
 
@@ -102,7 +140,7 @@ impl PlainFolder {
         for part in below.components() {
             let Component::Normal(name) = part else {
                 return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
+                    ErrorKind::InvalidInput,
                     "a part of the path is no name",
                 ));
             };
@@ -204,7 +242,7 @@ impl PlainFolder {
         match file.metadata()?.nlink() {
             0 | 1 => Ok(file),
             _ => Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
+                ErrorKind::InvalidInput,
                 "the file has another name too",
             )),
         }

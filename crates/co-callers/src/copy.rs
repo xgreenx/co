@@ -19,6 +19,7 @@ use co_core::{
     RunError,
 };
 use co_sys::{
+    OwnFolder as _,
     PlainFile as _,
     PlainFolder,
 };
@@ -32,16 +33,12 @@ use std::{
         self,
         File,
         Metadata,
-        Permissions,
     },
     io::{
         self,
         Read,
     },
-    os::unix::fs::{
-        MetadataExt as _,
-        PermissionsExt as _,
-    },
+    os::unix::fs::MetadataExt as _,
     path::{
         Path,
         PathBuf,
@@ -181,12 +178,7 @@ impl Copy {
             let aside = aside.unwrap_or_else(|| self.gone.clone());
             fs::rename(&self.at, aside).map_err(CheckoutError::at(&self.at))?;
         }
-        let removed = fs::remove_dir_all(&self.gone).if_there();
-        let removed = removed.or_else(|_| {
-            self.gone.open_up();
-            fs::remove_dir_all(&self.gone).if_there()
-        });
-        if let Err(error) = removed {
+        if let Err(error) = self.gone.remove_own() {
             tracing::warn!(%error, folder = %self.gone.display(), "a copy that a build wrote to stays");
         }
         Ok(())
@@ -348,9 +340,6 @@ trait Tree {
     /// Gives each folder in `to`, a copy of it, the time that it has here.
     #[cfg(target_os = "macos")]
     fn times_to(&self, to: &Path) -> io::Result<()>;
-
-    /// Lets this user into each folder of it, as far as the system does.
-    fn open_up(&self);
 }
 
 impl Tree for Path {
@@ -425,16 +414,5 @@ impl Tree for Path {
             }
         }
         File::open(to)?.set_modified(self.metadata()?.modified()?)
-    }
-
-    fn open_up(&self) {
-        if !self.is_folder() {
-            return;
-        }
-        // Whatever stays closed is told by the removal.
-        fs::set_permissions(self, Permissions::from_mode(0o700)).ok();
-        for entry in fs::read_dir(self).into_iter().flatten().flatten() {
-            entry.path().open_up();
-        }
     }
 }
