@@ -80,15 +80,15 @@ const CALL: Duration = Duration::from_secs(120);
 const WRITES: usize = 3;
 
 /// Put the commits of this folder's branch onto the branch of an open PR, each with its author, so that both have one
-/// set of checks, one set of reviews and one merge. The PR's text names what was joined, its author is told, and
-/// woken where they sit idle, and a PR of this branch is closed with a link and its rows go along. A branch without a PR
-/// is for your open row there, or for those `--row` names. Where both change the same lines, nothing is pushed and the files are named. A draft takes in a
-/// change of any feature and size. They are checked before they go there, as at each push, and this waits for it.
-/// Where the wait is cut off, a message says that they are pushed, and the call that this prints then writes the text and the
-/// notice and records the rows. While another push to
-/// that branch is still being checked, nothing is joined. Nothing is pushed to a ready PR that would hold too much with
-/// yours, by what the line for a place puts together. With `--row` and a PR that merged with your work in it, the PR is
-/// recorded for those rows of yours, and nothing else is written.
+/// set of checks, one set of reviews and one merge. The PR's text names what was joined, its author is told, and woken
+/// where they sit idle, and a PR of this branch is closed with a link and its rows go along. A branch without a PR is
+/// for your open row there, or for those `--row` names. Where both change the same lines, nothing is pushed and the
+/// files are named. A draft takes in a change of any feature and size. They are checked before they go there, as at
+/// each push, and this waits for it. Where the wait is cut off, a message says that they are pushed, and the call that
+/// this prints then writes the text and the notice and records the rows. While another push to that branch is still
+/// being checked, nothing is joined. Nothing is pushed to a ready PR that would hold too much with yours, by what the
+/// line for a place puts together. With `--row` and a PR that merged with your work in it, the PR is recorded for those
+/// rows of yours, and nothing else is written.
 #[derive(Debug, Args)]
 pub struct JoinArgs {
     /// The PR that takes them in: https://github.com/<owner>/<repo>/pull/<n>

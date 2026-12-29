@@ -1,6 +1,7 @@
 //! What each version of co costs while it runs: the daemon by part and the commands by name, kept on disk for each stretch
 //! of eight minutes that a version serves. A version's first full stretch is set against each of the versions before, and
-//! whoever changed a part that costs clearly more hears of it with both numbers.
+//! whoever changed a part that costs clearly more hears of it with both numbers. Once it has a few, the middle of them is set
+//! against the middle of those before: a rise that stays shows there, though it is below the dearest stretch before.
 
 mod compared;
 mod ran;
@@ -84,6 +85,8 @@ const KEPT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// With how many versions before it a version is compared. What a part does only now and then falls into some stretches and
 /// not into others, so against one version alone nearly every version seems to cost more somewhere.
 const EARLIER: usize = 3;
+/// How many stretches of a version tell by their middle what it costs all the time: forty minutes of it.
+const STEADY: usize = 5;
 
 /// How far before a version's first full stretch the last times are looked for that a part ran which seldom does.
 const BACK: Duration = Duration::from_secs(7 * 24 * 60 * 60);
@@ -358,6 +361,24 @@ impl Stretches {
         Ok(ran)
     }
 
+    /// The first [`STEADY`] stretches of `version` that can be compared; none while it has fewer.
+    pub(crate) fn steady(
+        &self,
+        version: &str,
+    ) -> Result<Option<Vec<Stretch>>, StateError> {
+        let mut found = Vec::new();
+        for stretch in self.kept()?.iter().filter(|one| one.version == version) {
+            let file = self.file(stretch)?;
+            if file.state().is_comparable() {
+                found.push(file.state().clone());
+            }
+            if found.len() == STEADY {
+                return Ok(Some(found));
+            }
+        }
+        Ok(None)
+    }
+
     /// The first full stretch of `version` against each one of the last [`EARLIER`] versions before it whose first can be
     /// compared, or of as many as there are; none without any. One that lasted too long is passed over. The stretches of
     /// other versions are read only for a part that costs enough to be told and that one of those before lacks.
@@ -482,10 +503,14 @@ pub struct Costs<G> {
     due: bool,
 }
 
-/// What the duty keeps between passes: the versions whose first full stretch was compared and is still on disk.
+/// What the duty keeps between passes: versions of which a stretch is still on disk.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CostsTold {
+    /// Those whose first full stretch was compared.
     compared: BTreeSet<String>,
+    /// Those of which the middle stretch was.
+    #[serde(default)]
+    steady: BTreeSet<String>,
 }
 
 impl<G: GitHub> Costs<G> {
@@ -614,25 +639,40 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Costs<G> {
         now: Timestamp,
     ) -> Result<Vec<Tell>, CostsError> {
         self.due |= self.write(now)?;
-        if !self.due || told.compared.contains(&self.serving.version) {
+        let version = &self.serving.version;
+        if !self.due || told.steady.contains(version) {
             return Ok(Vec::new());
         }
-        let version = &self.serving.version;
-        let Some(compared) = self.stretches.compared(version)? else {
+        let is_first = !told.compared.contains(version);
+        let steady = self.stretches.steady(version)?;
+        let compared = match is_first || steady.is_some() {
+            true => self.stretches.compared(version)?,
+            false => None,
+        };
+        let Some(compared) = compared else {
             self.due = false;
             return Ok(Vec::new());
         };
-        let brought = self
-            .brought(&compared)
-            .unwrap_or_else(|error| {
-                tracing::warn!(%error, "costs: a team lead hears of them all, since no request is known");
-                Vec::new()
-            });
-        let tells = compared.tells(&brought, &self.staff)?;
+        let mut tells = Vec::new();
+        if is_first {
+            let brought = self
+                .brought(&compared)
+                .unwrap_or_else(|error| {
+                    tracing::warn!(%error, "costs: a team lead hears of them all, since no request is known");
+                    Vec::new()
+                });
+            tells = compared.tells(&brought, &self.staff)?;
+        }
+        tells.extend(steady.as_deref().and_then(|own| compared.rise(own)));
         let kept = self.stretches.kept()?;
-        told.compared.insert(self.serving.version.clone());
-        told.compared
-            .retain(|version| kept.iter().any(|stretch| stretch.version == *version));
+        told.compared.insert(version.clone());
+        if steady.is_some() {
+            told.steady.insert(version.clone());
+        }
+        for versions in [&mut told.compared, &mut told.steady] {
+            versions
+                .retain(|version| kept.iter().any(|stretch| stretch.version == *version));
+        }
         self.due = false;
         Ok(tells)
     }

@@ -145,10 +145,10 @@ impl Waiting {
     /// With the news the last daemon left in the file at `untold`. A file that does not read is set aside.
     pub(crate) fn of(untold: PathBuf) -> Waiting {
         let opened = StateFile::<Vec<Item>>::open_or_set_aside(untold, |error| {
-            tracing::error!(%error, "co watch.github: the news left at the last end does not read");
+            tracing::error!(%error, news = "unread", "co watch.github: the news left at the last end does not read");
         });
         let file = opened
-            .inspect_err(|error| tracing::error!(%error, "co watch.github: no news is kept over a restart"))
+            .inspect_err(|error| tracing::error!(%error, news_file = "closed", "co watch.github: no news is kept over a restart"))
             .ok();
         let waiting = file.iter().flat_map(StateFile::state).cloned().collect();
         Waiting {

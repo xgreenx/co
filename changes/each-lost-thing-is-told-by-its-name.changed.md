@@ -1,0 +1,3 @@
+- **A new fault of the daemon no longer hides behind an old one of the same file:** each error in its log names in a field of its own what is lost, by which the look at a new version tells them apart.
+- **A list of open requests that `co` can't read is told to the team lead after an hour,** as other failed reads are.
+- **On macOS the next build of a version ends what one that was cut left running,** also where that was of another version.

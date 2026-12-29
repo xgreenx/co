@@ -421,12 +421,24 @@ impl Duty for GitHubCalls {
 }
 
 impl RunsOut {
-    /// Who hears of the limit `key`: the member whose gh asked most, and a developer then for their knowledge alone, else
+    /// The part that asked most, with its routes, and whether its calls are at least as many as what no counted call accounts for.
+    fn largest(&self) -> Option<(&Part, Routes<'_>, bool)> {
+        let (part, routes) = self.calls.parts().into_iter().next()?;
+        let is_most = routes.calls() >= self.uncounted();
+        Some((part, routes, is_most))
+    }
+
+    /// How much of what was used no counted call accounts for.
+    fn uncounted(&self) -> u64 {
+        self.used.saturating_sub(self.calls.calls())
+    }
+
+    /// Who hears of the limit `key`: the member whose gh used most of it, and a developer then for their knowledge alone, else
     /// that developer.
     fn tells(&self, key: &str) -> Vec<Tell> {
         let said = self.said(key);
-        let largest = self.calls.parts().into_iter().next();
-        let member = largest.and_then(|(part, _)| {
+        let most = self.largest().filter(|(.., is_most)| *is_most);
+        let member = most.and_then(|(part, ..)| {
             let name = part.of_member()?.parse::<MemberName>().ok()?;
             Some(name.to_string())
         });
@@ -446,22 +458,23 @@ impl RunsOut {
             0 if used >= limit => "is used up".to_owned(),
             minutes => format!("runs out in {} minutes", minutes.max(1)),
         };
-        let largest = self.calls.parts().into_iter().next();
-        let cause = largest.map_or_else(
-            || {
-                "No counted call took from it: others on this login did, and `co github` does not show their calls. \
-                 Find who asks so often and mend that."
-                    .to_owned()
-            },
-            |(part, routes)| {
-                format!(
-                    "Of the {} counted calls the largest caller is {part}: {routes}. What these do not account for went to \
-                     queries that cost more than one, and to others on this login, whose calls `co github` does not show. \
-                     Find why the largest asks so often and mend that; `co github` shows the last hour.",
-                    self.calls.calls()
-                )
-            },
-        );
+        let counted = self.calls.calls();
+        let cause = match self.largest() {
+            None => "No counted call took from it: others on this login did, and `co github` does not show their calls. \
+                     Find who asks so often and mend that."
+                .to_owned(),
+            Some((part, routes, true)) => format!(
+                "Of the {counted} counted calls the largest caller is {part}: {routes}. What these do not account for went to \
+                 queries that cost more than one, and to others on this login, whose calls `co github` does not show. \
+                 Find why the largest asks so often and mend that; `co github` shows the last hour."
+            ),
+            Some((part, routes, false)) => format!(
+                "No counted call accounts for {} of them: they went to queries that cost more than one, or to others on this \
+                 login, whose calls `co github` does not show. Find who that is and mend it. Of the {counted} counted calls \
+                 the largest caller is {part}: {routes}.",
+                self.uncounted()
+            ),
+        };
         format!(
             "**GitHub's limit of {key} {lasts}:** {used} of {limit} are used, and it begins anew at {}. In the last {} \
              minutes {} went. {cause}",

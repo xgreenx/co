@@ -48,6 +48,8 @@ pub(crate) struct Listed {
 struct OfOwner {
     /// When GitHub did not answer; none where it did.
     failed: Option<Timestamp>,
+    /// Why it did not since it last did, but for a limit that is used up.
+    fault: Option<String>,
     repos: BTreeSet<Repo>,
 }
 
@@ -58,6 +60,8 @@ struct OfRepo {
     asked: Option<Timestamp>,
     /// Whether it did not answer then, so that what it told before stands here.
     failed: bool,
+    /// Why it did not since it last did, but for a limit that is used up.
+    fault: Option<String>,
     open: Vec<UnderReview>,
 }
 
@@ -100,6 +104,20 @@ impl Listed {
     pub(crate) fn of(&self, repo: &Repo) -> &[UnderReview] {
         let of = self.open.as_ref().and_then(|repos| repos.get(repo));
         of.map_or(&[], |of| &of.open)
+    }
+
+    /// Each account and each repository whose list was asked for, with why GitHub did not give it.
+    pub(crate) fn reads(&self) -> impl Iterator<Item = (String, Option<&str>)> {
+        let owners = self.owners.iter();
+        let owners = owners.map(|(owner, of)| (owner.clone(), of.fault.as_deref()));
+        let repos = self.open.iter().flatten();
+        owners.chain(repos.map(|(repo, of)| (repo.to_string(), of.fault.as_deref())))
+    }
+
+    /// Those that GitHub did not give.
+    fn faulty(&self) -> BTreeSet<String> {
+        let faulty = self.reads().filter(|(_, fault)| fault.is_some());
+        faulty.map(|(name, _)| name).collect()
     }
 
     /// Has a repository asked for again in which a request came or went by what `moved`, or one changed that is not among
@@ -149,10 +167,14 @@ impl Listed {
             match github.repositories(owner) {
                 Ok(repos) => {
                     of.failed = None;
+                    of.fault = None;
                     of.repos.extend(repos);
                 }
                 Err(error) => {
                     of.failed = Some(now);
+                    if !error.limited() {
+                        of.fault = Some(error.to_string());
+                    }
                     tracing::warn!(%error, %owner, "co_watch::standings: GitHub did not list the repositories");
                 }
             }
@@ -165,8 +187,9 @@ impl Listed {
     }
 
     /// Asks `github` at `now` for each repository of `projects` and of `worked` whose list does not stand, by `follows` as
-    /// [`super::Outside::follows`] has it, and gives whether that told anything new, as that a repository has no request. What
-    /// it told before stays where it does not answer, and is asked for again after [`PERIOD`] or a change.
+    /// [`super::Outside::follows`] has it, and gives whether that told anything new, as that a repository has no request, or
+    /// that a list reads no more. What it told before stays where it does not answer, and is asked for again after [`PERIOD`]
+    /// or a change.
     pub(crate) fn ask(
         &mut self,
         github: &dyn GitHub,
@@ -174,6 +197,7 @@ impl Listed {
         follows: impl Fn(&Repo, Duration) -> bool,
         now: Timestamp,
     ) -> bool {
+        let faulty = self.faulty();
         let mut repos = self.repos(github, projects, now);
         repos.extend(worked);
         let is_first = self.open.is_none();
@@ -207,17 +231,21 @@ impl Listed {
                     *of = OfRepo {
                         asked: Some(now),
                         failed: false,
+                        fault: None,
                         open,
                     };
                 }
                 Err(error) => {
                     of.asked = Some(now);
                     of.failed = true;
+                    if !error.limited() {
+                        of.fault = Some(error.to_string());
+                    }
                     tracing::warn!(%error, %repo, "co_watch::standings: GitHub did not list its open requests");
                 }
             }
         }
         self.open = Some(kept);
-        is_new
+        is_new || self.faulty() != faulty
     }
 }

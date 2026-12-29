@@ -241,7 +241,7 @@ impl Sending {
 
     /// Logs `ask` from the asking member, resolving `resolves` for it. That ask is read under the mailroom's lock, so
     /// two resolutions of one ask never both land. An answer that resolves none is the same answer sent again, or goes
-    /// out as a message of its own.
+    /// out as a message of its own. A merge line for a pull request that is over is refused.
     pub(crate) fn send(
         &self,
         asking: &Asking,
@@ -270,6 +270,9 @@ impl Sending {
             )));
         }
         Reach::reads(&ask.address)?;
+        if let Some(merge) = &merge {
+            self.to_merge(merge)?;
+        }
         let at: At = self.clock.now().into();
         let set = self.settings.now();
         let reach = match reach {
