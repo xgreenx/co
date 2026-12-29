@@ -380,9 +380,6 @@ impl Leaves {
             Leaves::CutChecks { .. } | Leaves::CutCommits { .. } => {
                 "a [[main]] row in runs.toml that names a workflow clears it"
             }
-            Leaves::Unwatched(_) => {
-                "a rule at GitHub that requires a check on that branch clears it, or a row in runs.toml"
-            }
             Leaves::After(_) | Leaves::Work(_) | Leaves::Unsettled | Leaves::Running => {
                 "it passes"
             }
@@ -393,6 +390,7 @@ impl Leaves {
             | Leaves::Commit { .. }
             | Leaves::Person { .. }
             | Leaves::Stranger { .. }
+            | Leaves::Unwatched(_)
             | Leaves::Unchecked => "it merges by hand",
         }
     }

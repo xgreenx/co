@@ -1460,9 +1460,10 @@ fn a_conflict_with_main_is_told_as_what_keeps_a_request() -> Outcome {
     Ok(())
 }
 
-/// Breaks: count a check that was not made as passed, whether it can't run or knows nothing of the repository, or leave
-/// out there which rule is missing; let it stand beside a check that GitHub requires; pass over a job that runs all the same, or a branch whose jobs are named;
-/// or merge without the line that tells of the pass.
+/// Breaks: count a check that was not made as passed, whether it can't run or knows nothing of the repository, or
+/// leave out there which rule is missing or tell it twice; let it stand beside a check that GitHub requires; pass
+/// over a job that runs all the same, or a branch whose jobs are named; or merge without the line that tells of the
+/// pass.
 #[test]
 fn the_settings_check_stands_where_github_requires_none() -> Outcome {
     let passes = || Complete::unchecked(Ok(Files::Clean(PASSES.to_owned())));
@@ -1480,6 +1481,11 @@ fn the_settings_check_stands_where_github_requires_none() -> Outcome {
     let unwatched = unwatched();
     let mut request = Complete::unchecked(Ok(Files::Elsewhere))?;
     assert_eq!(request.leaves()?, [unchecked, &unwatched]);
+    let Standing::Left { why, .. } = request.found()?.standing() else {
+        return Err("a person merges what nobody checks".into());
+    };
+    let by_hand = |why: &str| format!("{why} (it merges by hand)");
+    assert_eq!(why, [unchecked, &unwatched].map(by_hand));
     request.lines = Lines(BTreeMap::new());
     let told = Complete::told(&request.tried()?);
     assert!(told.contains(&unwatched), "without a line: {told:?}");
