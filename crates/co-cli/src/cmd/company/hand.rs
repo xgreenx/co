@@ -12,6 +12,7 @@ use std::{
 
 use clap::Args;
 use co_core::{
+    Decision,
     MANAGER,
     PullRequestRef,
     Refusal,
@@ -50,6 +51,7 @@ use co_store::{
     order::Subtask,
     roster::Roster,
     task::{
+        NoCarry,
         Of,
         Tasks as _,
     },
@@ -494,7 +496,8 @@ impl Writes for HandsIn<'_, '_> {
             Step::Link => self.linked(),
             Step::Review => {
                 let task = store.load(task.as_str())?;
-                Ok(task.self_approved(request, head))
+                let Ok(own) = task.turns(&mut NoCarry).own(request, Some(head));
+                Ok(own.is_some_and(|own| own.decision == Decision::Approve))
             }
             Step::Line => {
                 let task = store.load(task.as_str())?;

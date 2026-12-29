@@ -25,12 +25,11 @@ use co_review::{
 
 use crate::{
     answers::Case,
-    fixture::{
-        LATER,
-        Outcome,
-    },
+    fixture::Outcome,
 };
 
+/// The head after a push.
+const NEXT: &str = "cccccccccccccccccccccccccccccccccccccccc";
 /// What the author writes in place of each blank.
 const SAID: &[(&str, &str)] = &[
     (r#""look":"""#, r#""look":"co --version""#),
@@ -170,7 +169,7 @@ fn a_push_leaves_the_text_and_the_merge_and_asks_the_review_again() -> Outcome {
     same.filled()?;
 
     let lines = crate::answers::ONE;
-    case.push(LATER, lines);
+    case.push(NEXT, lines);
     let other = Moved::Files(BTreeSet::from(["src/other.rs".to_owned()]));
     let kept = case.request_form()?.keeping(old.clone(), Some(&other))?;
     assert_eq!(kept.head, case.head);
