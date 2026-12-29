@@ -731,11 +731,11 @@ impl Shelf {
         tree: &Sha,
         runner: &dyn CommandRunner,
     ) -> Result<Option<Affected>, ShelfError> {
-        let Some(nearest) = self.nearest(clone, base, runner)? else {
+        let after = self.tests(tree)?;
+        let change = (tree, after.as_ref());
+        let Some((nearest, picked)) = self.narrowest(clone, base, change, runner)? else {
             return Ok(None);
         };
-        let after = self.tests(tree)?;
-        let picked = nearest.picked(clone, (tree, after.as_ref()), runner)?;
         if !matches!(picked.picked, Picked::Unlisted(_)) {
             return Ok(Some(picked));
         }
@@ -752,20 +752,43 @@ impl Shelf {
         Ok(Some(picked))
     }
 
-    /// The list of the nearest commit at or before `base` that has one, with its record where the nearest with both has.
+    /// The tests that a change can affect which left main at `base`, with the list that tells the fewest: that of the nearest
+    /// commit, or that of the nearest with a record. An older one holds what main brought since for a part of the change.
+    fn narrowest(
+        &self,
+        clone: &Path,
+        base: &Sha,
+        change: (&Sha, Option<&Tests>),
+        runner: &dyn CommandRunner,
+    ) -> Result<Option<(Nearest, Affected)>, ShelfError> {
+        let mut narrowest: Option<(Nearest, Affected)> = None;
+        for one in self.nearest(clone, base, runner)? {
+            let picked = one.picked(clone, change, runner)?;
+            let is_narrower = narrowest
+                .as_ref()
+                .is_none_or(|(_, least)| picked.picked.is_narrower(&least.picked));
+            if is_narrower {
+                narrowest = Some((one, picked));
+            }
+        }
+        Ok(narrowest)
+    }
+
+    /// The list of the nearest commit at or before `base` that has one, then that of the nearest with a record too, where it
+    /// is another.
     fn nearest(
         &self,
         clone: &Path,
         base: &Sha,
         runner: &dyn CommandRunner,
-    ) -> Result<Option<Nearest>, ShelfError> {
+    ) -> Result<Vec<Nearest>, ShelfError> {
         let bases = self.bases();
         let asked = Asked {
             clone,
             base: base.clone(),
             head: base.clone(),
         };
-        let mut nearest = None;
+        let mut nearest = Vec::new();
         for commit in asked.before(runner)? {
             if !bases.path_of_tests(&commit).is_file() {
                 continue;
@@ -775,15 +798,19 @@ impl Shelf {
             if record.is_some()
                 && let Some(tests) = bases.tests(&commit)?
             {
-                return Ok(Some(Nearest { tests, record }));
+                nearest.push(Nearest { tests, record });
+                break;
             }
-            nearest.get_or_insert(commit);
+            if nearest.is_empty()
+                && let Some(tests) = bases.tests(&commit)?
+            {
+                nearest.push(Nearest {
+                    tests,
+                    record: None,
+                });
+            }
         }
-        let tests = nearest.map(|commit| bases.tests(&commit)).transpose()?;
-        Ok(tests.flatten().map(|tests| Nearest {
-            tests,
-            record: None,
-        }))
+        Ok(nearest)
     }
 
     /// What tells the tests that a change to `commit`, which left main at `base`, can affect; none where no list tells it.
@@ -793,12 +820,13 @@ impl Shelf {
         (base, commit): (&Sha, &Sha),
         runner: &dyn CommandRunner,
     ) -> Result<Option<Since>, ShelfError> {
-        let Some(of_main) = self.nearest(clone, base, runner)? else {
+        let own = self.tests(commit)?;
+        let change = (commit, own.as_ref());
+        let Some((of_main, before)) = self.narrowest(clone, base, change, runner)? else {
             return Ok(None);
         };
-        let own = self.tests(commit)?;
         Ok(Some(Since {
-            before: of_main.picked(clone, (commit, own.as_ref()), runner)?,
+            before,
             of_main,
             own,
             clone: clone.to_owned(),
