@@ -882,17 +882,17 @@ fn of_our_own_code_the_compilers_error_is_told() -> Outcome {
         ("src/lib.rs", "pub fn told() -> u8 {\n    nowhere()\n}\n"),
         (
             "build.rs",
-            "fn main() {\n    let home = std::env::var(\"HOME\").unwrap();\n    std::fs::write(home + \"/home\", \"x\").unwrap();\n}\n",
+            "fn main() {\n    let home = std::env::var(\"HOME\").unwrap();\n    std::fs::write(home + \"/pid\", std::process::id().to_string()).unwrap();\n}\n",
         ),
     ])?;
     let commit = project.clone.path().commit_all("the project");
-    let whose = Whose::Fenced(Bounds::default());
-    let (refused, _) = project.lacks(&commit, whose, &System::default())?;
+    let (whose, looks) = (Whose::Fenced(Bounds::default()), Looks::at(&project));
+    let (refused, _) = project.lacks(&commit, whose, &looks)?;
     assert!(
         refused.contains("cannot find function `nowhere`"),
         "{refused}"
     );
-    assert_eq!(project.word("home")?.as_deref(), Some("x"));
+    looks.ended()?;
     Ok(())
 }
 
