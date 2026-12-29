@@ -34,7 +34,6 @@ use co_github::{
     ByPr,
     Carrier,
     GitHub,
-    GitHubError,
 };
 use co_run::{
     Heads,
@@ -248,8 +247,6 @@ enum Unread {
     Lent(#[from] LentError),
     #[error("git: {0}")]
     Git(#[from] RunError),
-    #[error(transparent)]
-    GitHub(#[from] GitHubError),
     #[error("git names a commit that is none")]
     NoCommit,
 }
@@ -263,6 +260,28 @@ enum Judged {
     /// Somebody works there, or its pull request is open.
     Lives,
 }
+
+/// What a checkout is before GitHub was asked of the commits that none of its branches holds.
+enum Due {
+    /// What it is, whatever GitHub says of them.
+    Judged(Judged),
+    /// It goes for the reason `why`, unless it holds something that GitHub lacks.
+    Ends {
+        why: String,
+        /// How long nobody changed it.
+        rests: SignedDuration,
+        /// Its commits by the names that hold them.
+        commits: Vec<Named>,
+        /// Those of them that no branch, tag or pull request at GitHub holds.
+        beyond: Vec<Named>,
+    },
+}
+
+/// A commit with the name that holds it.
+type Named = (String, Sha);
+
+/// The open and merged pull requests of each commit that GitHub knows.
+type Carriers = BTreeMap<Sha, Vec<PullRequestRef>>;
 
 /// What a walk through a folder met first.
 enum Walked {
@@ -313,7 +332,7 @@ struct Told {
     heads: Heads,
     commits: BTreeSet<Sha>,
     /// The open and merged pull requests of each commit at which a checkout stands.
-    carriers: BTreeMap<Sha, Vec<PullRequestRef>>,
+    carriers: Carriers,
 }
 
 impl Checkout {
@@ -414,12 +433,45 @@ impl Finished<'_> {
         }
         let told = self.told(checkouts.iter().map(|(_, checkout)| checkout));
         let states = self.states(checkouts.iter().map(|(_, one)| one), &told);
-        for (owner, checkout) in checkouts {
-            let judged = match (&told[&checkout.repo], &states) {
-                (Err(why), _) | (_, Err(why)) => Ok(Judged::Stays(why.clone())),
-                (Ok(told), Ok(states)) => {
-                    self.judged(&checkout, told, states, (&empty, &lent))
+        let due = checkouts.into_iter().map(|(owner, checkout)| {
+            let due = match (&told[&checkout.repo], &states) {
+                (Err(why), _) | (_, Err(why)) => {
+                    Ok(Due::Judged(Judged::Stays(why.clone())))
                 }
+                (Ok(told), Ok(states)) => self.due(&checkout, told, states, &empty),
+            };
+            (owner, checkout, due)
+        });
+        let due: Vec<(String, Checkout, Result<Due, Unread>)> = due.collect();
+        let carriers = self.carriers_beyond(&due);
+        for (owner, checkout, due) in due {
+            let judged = match due {
+                Err(error) => Err(error),
+                Ok(Due::Judged(judged)) => Ok(judged),
+                Ok(Due::Ends {
+                    why,
+                    rests,
+                    commits,
+                    beyond,
+                }) => match carriers.get(&checkout.repo) {
+                    Some(Err(why)) => Ok(Judged::Stays(why.clone())),
+                    known => {
+                        // Its request may have gone on since the clone last heard of it.
+                        let known = known.and_then(|known| known.as_ref().ok());
+                        let is_known = |commit: &Sha| {
+                            known
+                                .and_then(|known| known.get(commit))
+                                .is_some_and(|of| !of.is_empty())
+                        };
+                        let lacks: Vec<&str> = beyond
+                            .iter()
+                            .filter(|(_, commit)| !is_known(commit))
+                            .map(|(name, _)| name.as_str())
+                            .collect();
+                        let ends = (why, rests);
+                        self.judged(&checkout, ends, (&commits, &lacks), (&empty, &lent))
+                    }
+                },
             };
             let of = Of {
                 owner,
@@ -634,22 +686,46 @@ impl Finished<'_> {
                 |why: Stays| format!("GitHub does not say what it holds: {why}"),
             );
             let told = heads.and_then(|heads| {
-                let carriers = self.github.carriers(&repo, &commits).map_err(|why| {
-                    format!("GitHub does not say whose its commit is: {why}")
-                })?;
-                let prs = |of: Vec<Carrier>| of.into_iter().map(|one| one.pr);
                 Ok(Told {
                     commits: heads.commits(),
                     heads,
-                    carriers: carriers
-                        .into_iter()
-                        .map(|(commit, of)| (commit, prs(of).collect()))
-                        .collect(),
+                    carriers: self.carriers(&repo, &commits)?,
                 })
             });
             (repo, told)
         });
         told.collect()
+    }
+
+    /// The pull requests of `commits`; why they are not known where GitHub does not say.
+    fn carriers(&self, repo: &Repo, commits: &BTreeSet<Sha>) -> Result<Carriers, String> {
+        let carriers = self.github.carriers(repo, commits);
+        let carriers = carriers
+            .map_err(|why| format!("GitHub does not say whose its commit is: {why}"))?;
+        let prs = |of: Vec<Carrier>| of.into_iter().map(|one| one.pr).collect();
+        let carriers = carriers.into_iter();
+        Ok(carriers.map(|(commit, of)| (commit, prs(of))).collect())
+    }
+
+    /// The pull requests of the commits of `due` that nothing else at GitHub holds, asked once for each repository.
+    fn carriers_beyond(
+        &self,
+        due: &[(String, Checkout, Result<Due, Unread>)],
+    ) -> BTreeMap<Repo, Result<Carriers, String>> {
+        let mut asked: BTreeMap<&Repo, BTreeSet<Sha>> = BTreeMap::new();
+        for (_, checkout, due) in due {
+            let Ok(Due::Ends { beyond, .. }) = due else {
+                continue;
+            };
+            if !beyond.is_empty() {
+                let commits = beyond.iter().map(|(_, commit)| commit.clone());
+                asked.entry(&checkout.repo).or_default().extend(commits);
+            }
+        }
+        let asked = asked.into_iter();
+        asked
+            .map(|(repo, commits)| (repo.clone(), self.carriers(repo, &commits)))
+            .collect()
     }
 
     /// How each pull request stands that a checkout may be of.
@@ -675,20 +751,20 @@ impl Finished<'_> {
         })
     }
 
-    /// What becomes of `checkout`, by what GitHub `told` and the `states` of its pull requests. Git reads it from the
-    /// repository `empty`; `lends` are the folders of objects from which clones borrow.
-    fn judged(
+    /// Whether `checkout` ends, by what GitHub `told` and the `states` of its pull requests. Git reads it from the
+    /// repository `empty`.
+    fn due(
         &self,
         checkout: &Checkout,
         told: &Told,
         states: &ByPr<PrState>,
-        (empty, lends): (&LentRepo<'_>, &BTreeSet<PathBuf>),
-    ) -> Result<Judged, Unread> {
+        empty: &LentRepo<'_>,
+    ) -> Result<Due, Unread> {
         let (lent, _) = empty.borrows_of(&checkout.top)?;
         let (mut prs, carried) = told.of(checkout);
         let open = |pr: &PullRequestRef| states.get(pr) == Some(&PrState::Open);
         if prs.iter().chain(&carried).any(open) {
-            return Ok(Judged::Lives);
+            return Ok(Due::Judged(Judged::Lives));
         }
         // A commit of the main branch belongs to the request that brought it, and a clone that stands there to none.
         if prs.is_empty()
@@ -698,14 +774,14 @@ impl Finished<'_> {
             prs = carried;
         }
         if let Some(pr) = prs.iter().find(|pr| self.work.requests.contains(*pr)) {
-            return Ok(Judged::Stays(format!("the work of {pr} goes on")));
+            let why = format!("the work of {pr} goes on");
+            return Ok(Due::Judged(Judged::Stays(why)));
         }
         let last = prs.last().map(|pr| (pr, states.get(pr)));
         let (why, rests) = match last {
             Some((pr, None)) => {
-                return Ok(Judged::Stays(format!(
-                    "GitHub does not say how {pr} stands"
-                )));
+                let why = format!("GitHub does not say how {pr} stands");
+                return Ok(Due::Judged(Judged::Stays(why)));
             }
             Some((pr, Some(state))) => (format!("{pr} is {state}"), self.rules.rests),
             None => (
@@ -714,12 +790,39 @@ impl Finished<'_> {
             ),
         };
         if self.worked(checkout, rests)? {
+            return Ok(Due::Judged(Judged::Lives));
+        }
+        let commits = Finished::commits(checkout, &lent)?;
+        let beyond = Finished::beyond(told, &commits, &lent)?;
+        Ok(Due::Ends {
+            why,
+            rests,
+            commits,
+            beyond,
+        })
+    }
+
+    /// What becomes of `checkout`, which goes for a reason after a time that nobody changed it, unless it holds something
+    /// unsaved. It had `commits`, and GitHub `lacks` those with these names. Git reads it from the repository `empty`; `lends`
+    /// are the folders of objects from which clones borrow.
+    fn judged(
+        &self,
+        checkout: &Checkout,
+        (why, rests): (String, SignedDuration),
+        (commits, lacks): (&[Named], &[&str]),
+        (empty, lends): (&LentRepo<'_>, &BTreeSet<PathBuf>),
+    ) -> Result<Judged, Unread> {
+        let (lent, _) = empty.borrows_of(&checkout.top)?;
+        // GitHub was asked meanwhile of what it had before.
+        if self.worked(checkout, rests)?
+            || Finished::commits(checkout, &lent)?.as_slice() != commits
+        {
             return Ok(Judged::Lives);
         }
         if let Some(why) = checkout.serves(lends)? {
             return Ok(Judged::Stays(why));
         }
-        if let Some(unsaved) = self.unsaved(checkout, told, lent)? {
+        if let Some(unsaved) = self.unsaved(checkout, lacks, lent)? {
             return Ok(Judged::Unsaved(Some(unsaved)));
         }
         match self.walked(&checkout.top, rests)? {
@@ -729,6 +832,18 @@ impl Finished<'_> {
         }
         // Asked last: a program may start there while the rest is read.
         Ok(self.unless_used(&checkout.top, why)?)
+    }
+
+    /// The commits that go with `checkout`, by the names that hold them: a work tree leaves its clone's.
+    fn commits(
+        checkout: &Checkout,
+        lent: &LentRepo<'_>,
+    ) -> Result<Vec<Named>, LentError> {
+        let mut commits = vec![("HEAD".to_owned(), checkout.head.clone())];
+        if !checkout.is_linked() {
+            commits.extend(lent.refs_of(&checkout.top)?);
+        }
+        Ok(commits)
     }
 
     /// Whether the commit of `checkout` stands on the default branch: as GitHub has it, where the clone holds that, or as the
@@ -765,11 +880,12 @@ impl Finished<'_> {
         held.mtime().max(held.ctime()) > (self.now - rests).as_second()
     }
 
-    /// What `checkout` has that GitHub lacks and its deletion would destroy; none where that is nothing.
+    /// What `checkout` has that its deletion would destroy, GitHub `lacks` the commits with these names; none where that is
+    /// nothing.
     fn unsaved(
         &self,
         checkout: &Checkout,
-        told: &Told,
+        lacks: &[&str],
         lent: LentRepo<'_>,
     ) -> Result<Option<String>, Unread> {
         let own = checkout.git.own();
@@ -783,13 +899,14 @@ impl Finished<'_> {
                 "it holds a repository of its own: `{module}`"
             )));
         }
-        let mut commits = vec![("HEAD".to_owned(), checkout.head.clone())];
-        if !checkout.is_linked() {
-            commits.extend(lent.refs_of(&checkout.top)?);
-        }
-        let beyond = self.beyond(checkout, told, &commits, &lent)?;
-        if !beyond.is_empty() {
-            let names = Finished::names(beyond.iter().map(String::as_str));
+        if !lacks.is_empty() {
+            let lacks: BTreeSet<String> = lacks
+                .iter()
+                .map(|name| {
+                    format!("`{}`", name.strip_prefix("refs/heads/").unwrap_or(name))
+                })
+                .collect();
+            let names = Finished::names(lacks.iter().map(String::as_str));
             return Ok(Some(format!("GitHub lacks commits of {names}")));
         }
         let lent = lent.over(&checkout.top);
@@ -800,14 +917,12 @@ impl Finished<'_> {
         }))
     }
 
-    /// The names among `commits` whose commit, or one before it, no branch, tag or pull request at GitHub holds.
+    /// Those of `commits` that no branch, tag or pull request at GitHub holds, by what GitHub `told`.
     fn beyond(
-        &self,
-        checkout: &Checkout,
         told: &Told,
-        commits: &[(String, Sha)],
+        commits: &[Named],
         lent: &LentRepo<'_>,
-    ) -> Result<BTreeSet<String>, Unread> {
+    ) -> Result<Vec<Named>, Unread> {
         let asked: String = told.commits.iter().map(|one| format!("{one}\n")).collect();
         let here = lent.fed(&["cat-file", "--batch-check=%(objectname)"], &asked)?;
         // Of one that it lacks git says `<id> missing`.
@@ -821,23 +936,8 @@ impl Finished<'_> {
             .lines()
             .map(|line| line.parse().map_err(|_| Unread::NoCommit))
             .collect::<Result<_, _>>()?;
-        let mut left: Vec<&(String, Sha)> = commits
-            .iter()
-            .filter(|(_, commit)| beyond.contains(commit))
-            .collect();
-        if !left.is_empty() {
-            // Its request may have gone on since the clone last heard of it.
-            let asked = left.iter().map(|(_, commit)| commit.clone()).collect();
-            let carriers = self.github.carriers(&checkout.repo, &asked)?;
-            left.retain(|(_, commit)| carriers.get(commit).is_none_or(Vec::is_empty));
-        }
-        let names =
-            left.into_iter()
-                .map(|(name, _)| match name.strip_prefix("refs/heads/") {
-                    Some(branch) => format!("`{branch}`"),
-                    None => format!("`{name}`"),
-                });
-        Ok(names.collect())
+        let named = commits.iter().filter(|(_, commit)| beyond.contains(commit));
+        Ok(named.cloned().collect())
     }
 
     /// The paths in `checkout` that stand in no commit, but for what programs write again.

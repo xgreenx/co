@@ -1,7 +1,11 @@
 //! What becomes of a member's folder once the work in it is done.
 
 use std::{
-    collections::BTreeMap,
+    cell::Cell,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fs,
     os::unix::fs::{
         MetadataExt as _,
@@ -12,8 +16,12 @@ use std::{
 
 use co_core::{
     Clock as _,
+    Command,
+    CommandRunner,
+    Done,
     PrState,
     PullRequestRef,
+    RunError,
     System,
     SystemClock,
 };
@@ -53,6 +61,25 @@ struct Shop {
     closed: String,
     stopped: bool,
     asked: BTreeMap<String, u64>,
+    /// Whether somebody makes a branch in the clone while GitHub is asked.
+    branches: bool,
+}
+
+/// The system's processes, beside which somebody makes a branch once git was asked what GitHub has.
+struct Beside<'s> {
+    home: &'s Home,
+    branches: Cell<bool>,
+}
+
+impl CommandRunner for Beside<'_> {
+    fn run(&self, command: &Command) -> Result<Done, RunError> {
+        let done = System::default().run(command);
+        let is_asked = command.argv().iter().any(|word| word == "cat-file");
+        if is_asked && self.branches.take() {
+            self.home.git(&["branch", "late"]);
+        }
+        done
+    }
 }
 
 impl Shop {
@@ -66,6 +93,7 @@ impl Shop {
             closed: "-".to_owned(),
             stopped: false,
             asked: BTreeMap::new(),
+            branches: false,
         };
         let remote = shop.home.path("github/acme/engine");
         fs::create_dir_all(&remote).expect("a folder");
@@ -119,7 +147,10 @@ impl Shop {
         let disk = Disk {
             rules: &self.home.rules,
             home: self.home.folder.path(),
-            runner: &System::default(),
+            runner: &Beside {
+                home: &self.home,
+                branches: Cell::new(self.branches),
+            },
             unpressed: None,
         };
         let log = self.log();
@@ -345,6 +376,43 @@ fn a_branch_that_github_lacks_keeps_the_clone() {
     shop.home.commit();
     shop.home.git(&["checkout", "--quiet", "main"]);
     shop.asks(CLONE, Some("GitHub lacks commits of `idea`"));
+}
+
+/// Break: ask GitHub for each clone by itself, and a round over many takes minutes.
+#[test]
+fn github_is_asked_once_of_the_commits_that_no_branch_of_its_holds() {
+    let shop = Shop::new(PrState::Merged);
+    let other = "work/ada/paint";
+    shop.git(&["worktree", "add", "--quiet", "-b", "paint", "../paint"]);
+    for folder in [TREE, other] {
+        let folder = Shop::text(&shop.home.path(folder));
+        shop.git(&[
+            "-C",
+            &folder,
+            "commit",
+            "--quiet",
+            "--allow-empty",
+            "-m",
+            "more",
+        ]);
+    }
+    let round = shop.round(TRIED, false);
+    let asks = round.asks.iter().map(|ask| ask.name.as_str());
+    assert_eq!(asks.collect::<BTreeSet<_>>(), [TREE, other].into());
+    let called = shop.github.called.lock().expect("one at a time");
+    // Once of where they stand, and once of the rest.
+    assert_eq!(called["known"].calls, 2);
+}
+
+/// Break: go by what a clone held before GitHub was asked, and a branch made meanwhile goes with it.
+#[test]
+fn a_branch_made_during_the_round_keeps_the_clone() {
+    let mut shop = Shop::new(PrState::Merged);
+    assert_eq!(shop.goes(LEFT), [TREE]);
+    shop.branches = true;
+    assert_eq!(shop.goes(TRIED), [""; 0]);
+    shop.branches = false;
+    assert_eq!(shop.goes(TRIED), [CLONE]);
 }
 
 /// Break: delete the objects that another clone reads.
