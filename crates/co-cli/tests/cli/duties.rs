@@ -11,8 +11,7 @@ use std::{
 };
 
 use co_cli::cmd::{
-    daemon::untaken::NOBODY_TOOK,
-    offer::FREE,
+    daemon::untaken::LeftFree,
     update::duties::{
         CopyInto as _,
         Fault,
@@ -27,17 +26,17 @@ use co_core::{
     WATCHER,
 };
 use co_messages::messages::record::{
+    Matter,
     MessageId,
     Record,
     Sent,
+    Teller,
 };
 use co_watch::{
-    diskspace::ABOUT_THE_DISK,
+    diskspace,
     duty::Duty as _,
-    lastmerge::{
-        ASKS_OF_A_ROW,
-        LOOK_IS_YOURS,
-    },
+    lastmerge,
+    resolved,
 };
 use jiff::Timestamp;
 use tempfile::TempDir;
@@ -71,26 +70,46 @@ fn sent(sender: &str, text: String) -> Record {
         offer: false,
         wake: None,
         about: None,
+        teller: None,
     })
+}
+
+/// A message of the duty `duty` to `address`, of the one thing `of`.
+fn told(duty: &str, of: Option<Matter>, address: &str) -> Record {
+    let mut told = sent(WATCHER, format!("Words of {duty}."));
+    if let Record::Sent(sent) = &mut told {
+        sent.address = address.to_owned();
+        sent.teller = Some(Teller {
+            duty: duty.to_owned(),
+            of,
+        });
+    }
+    told
+}
+
+fn row(name: &str) -> Option<Matter> {
+    let row = format!("T-0001/{name}").parse().expect("a row");
+    Some(Matter::Row(row))
+}
+
+/// The word of the ask `id`, which nobody began.
+fn unbegun(id: &str) -> Record {
+    let of = Matter::Message(id.parse().expect("an id"));
+    told("unbegun", Some(of), "local_asker")
 }
 
 /// The faults of a rehearsal whose watcher told once of the ask, and then sent `more`.
 fn faults(more: impl IntoIterator<Item = Record>) -> Vec<Fault> {
-    let told = sent(WATCHER, format!("Nobody has begun {ASKED}."));
     let asked: MessageId = ASKED.parse().expect("an id");
-    Said::of([told].into_iter().chain(more)).faults(asked)
+    Said::of([unbegun(ASKED)].into_iter().chain(more)).faults(asked)
 }
 
-/// Break: count what a member sent, or the question to a row's owner, with the others.
+/// Breaks: count what a member sent, or what a duty tells builders of their rows, with the others; leave out a message
+/// that names no duty.
 #[test]
 fn eleven_messages_of_the_watcher_are_a_flood() {
     let others = |count: usize| (0..count).map(|n| sent(WATCHER, format!("News {n}.")));
-    let rows = (0..30).map(|n| {
-        sent(
-            WATCHER,
-            format!("{ASKS_OF_A_ROW}`Row{n}` of T-0001 is merged:"),
-        )
-    });
+    let rows = (0..30).map(|n| told(lastmerge::NAME, row(&format!("Row{n}")), "local_a"));
     let member = (0..30).map(|n| sent("local_a", format!("Words {n}.")));
 
     assert_eq!(faults(others(10).chain(rows).chain(member)), []);
@@ -100,84 +119,66 @@ fn eleven_messages_of_the_watcher_are_a_flood() {
     assert!(said.contains(" to team-lead: News 1."), "{said}");
 }
 
-/// Break: take an id that only begins with the ask's for it.
+/// Break: let whatever duty that names rows send as many messages as it likes.
+#[test]
+fn a_duty_that_is_not_listed_floods_by_rows_too() {
+    let rows = |duty: &str| {
+        let of = |n| told(duty, row(&format!("Row{n}")), "local_a");
+        faults((0..11).map(of))
+    };
+
+    assert_eq!(rows("a new duty"), [Fault::Flood(11)]);
+    assert_eq!(rows(LeftFree::NAME), []);
+}
+
+/// Break: take the word of another ask for one of this.
 #[test]
 fn an_ask_that_nobody_began_is_told_of_once_or_twice() {
-    let again = || sent(WATCHER, format!("Nobody has begun {ASKED} yet."));
+    let again = || unbegun(ASKED);
     let asked: MessageId = ASKED.parse().expect("an id");
-    let another = Said::of([sent(WATCHER, format!("Nobody has begun {ASKED}7."))]);
+    let another = Said::of([unbegun("M-0007"), sent(WATCHER, format!("{ASKED} waits."))]);
 
     assert_eq!(faults([again()]), []);
     assert_eq!(faults([again(), again()]), [Fault::ToldAgain(3)]);
     assert_eq!(another.faults(asked), [Fault::Untold]);
 }
 
-/// Break: count the questions of all rows together.
+/// Break: count what one address hears of several rows, or several addresses of one, together.
 #[test]
-fn a_row_is_asked_at_most_twice_whether_it_is_done() {
-    let ask = |row: &str| {
-        sent(
-            WATCHER,
-            format!("{ASKS_OF_A_ROW}`{row}` of T-0001 is merged:"),
-        )
-    };
-
-    assert_eq!(faults([ask("A"), ask("A"), ask("B"), ask("B")]), []);
-    assert_eq!(
-        faults([ask("A"), ask("A"), ask("A"), ask("B")]),
-        [Fault::AskedAgain(1)]
-    );
-}
-
-/// Breaks: count offers with the others; count one row's offers to several members together.
-#[test]
-fn a_free_row_is_offered_to_a_member_at_most_twice() {
-    let offer = |member: &str| {
-        // A free row, and the look at a merged one.
-        let text = match member {
-            "b" => format!("{LOOK_IS_YOURS}`Menu` of T-0001.** What serves holds it."),
-            _ => format!("T-0001 row Menu{FREE}developer: run it."),
+fn a_duty_tells_a_member_of_a_row_at_most_twice() {
+    for duty in [lastmerge::NAME, resolved::NAME, LeftFree::NAME] {
+        let tell = |name: &str, member: &str| told(duty, row(name), member);
+        let twice = || {
+            ["A", "B"]
+                .into_iter()
+                .flat_map(|name| [tell(name, "a"), tell(name, "a"), tell(name, "b")])
         };
-        let mut offer = sent(WATCHER, text);
-        if let Record::Sent(sent) = &mut offer {
-            sent.address = member.to_owned();
-        }
-        offer
-    };
-    let members: Vec<String> = (0..11).map(|n| format!("local_{n}")).collect();
 
-    assert_eq!(faults(members.iter().map(|member| offer(member))), []);
-    assert_eq!(faults([offer("a"), offer("a"), offer("b")]), []);
-    for one in ["a", "b"] {
+        assert_eq!(faults(twice()), [], "{duty}");
         assert_eq!(
-            faults([offer(one), offer(one), offer(one)]),
-            [Fault::OfferedAgain(1)]
+            faults(twice().chain([tell("A", "a")])),
+            [Fault::Repeated(1)],
+            "{duty}"
         );
     }
 }
 
-/// Breaks: count either kind with the others; count what several members were told together.
+/// Breaks: count either duty with the others; count what several members were told together.
 #[test]
 fn the_disk_and_rows_that_nobody_took_are_told_to_a_member_at_most_twice() {
-    let told = |kind: &str, member: &str| {
-        let mut told = sent(WATCHER, format!("{kind}more."));
-        if let Record::Sent(sent) = &mut told {
-            sent.address = member.to_owned();
-        }
-        told
-    };
+    let duties = [diskspace::NAME, LeftFree::NAME];
     let twice = || {
-        let to = |member| [ABOUT_THE_DISK, NOBODY_TOOK].map(|kind| told(kind, member));
+        let to = |member| duties.map(|duty| told(duty, None, member));
         ["a", "a", "b", "b"].into_iter().flat_map(to)
     };
     let others = (0..10).map(|n| sent(WATCHER, format!("News {n}.")));
 
     assert_eq!(faults(others.chain(twice())), []);
-    for kind in [ABOUT_THE_DISK, NOBODY_TOOK] {
+    for duty in duties {
         assert_eq!(
-            faults(twice().chain([told(kind, "a")])),
+            faults(twice().chain([told(duty, None, "a")])),
             [Fault::Repeated(1)],
-            "{kind}"
+            "{duty}"
         );
     }
 }

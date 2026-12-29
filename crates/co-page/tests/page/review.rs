@@ -202,6 +202,7 @@ impl Desk {
             follows: None,
             offer: false,
             wake: None,
+            teller: None,
         };
         changed(&mut sent);
         let id = sent.id;
