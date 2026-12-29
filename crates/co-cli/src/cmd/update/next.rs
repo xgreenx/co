@@ -148,18 +148,10 @@ enum Comes {
     Out(Out),
     /// This one, whose program this machine builds.
     Own(Out),
+    /// This one, of which this machine has a program or a failed build: its checks go on.
+    Checks(Out),
     /// Nothing.
     Nothing,
-}
-
-impl Comes {
-    /// The version.
-    fn version(&self) -> Option<&Out> {
-        match self {
-            Comes::Out(next) | Comes::Own(next) => Some(next),
-            Comes::Nothing => None,
-        }
-    }
 }
 
 impl Way<'_> {
@@ -203,6 +195,11 @@ impl Way<'_> {
         let lock = self.locks(KNOWN_LOCK).at(Stage::Checks)?;
         let mut known = self.known().at(Stage::Checks)?;
         self.leaves(stands, &mut known).at(Stage::Checks)?;
+        self.leaves_faulty(&stands.named, &mut known)
+            .at(Stage::Checks)?;
+        if args.by_itself {
+            self.ends_failed(&stands.named).at(Stage::Checks)?;
+        }
         let mut answer = Answer {
             done: args.done.as_deref(),
             again: args.again,
@@ -214,7 +211,8 @@ impl Way<'_> {
                 .at(Stage::Answer)?;
         }
         let comes = self.newest(&stands.named, &mut known).at(Stage::Checks)?;
-        if let Some(next) = comes.version() {
+        // What a version asks for is done for one that is sure to come.
+        if let Comes::Out(next) = &comes {
             self.goes_past_notes(&stands.named, next, &mut known, &mut answer)
                 .at(Stage::Answer)?;
         }
@@ -224,6 +222,11 @@ impl Way<'_> {
         let own = matches!(comes, Comes::Own(_));
         let next = match comes {
             Comes::Out(next) | Comes::Own(next) => next,
+            Comes::Checks(next) => {
+                let version = &next.version;
+                out.print(format_args!("the checks of {version} go on\n"))?;
+                return Ok(End::Newest);
+            }
             Comes::Nothing => {
                 let named = &stands.named;
                 out.print(format_args!("nothing newer than {named} is out\n"))?;
@@ -286,19 +289,19 @@ impl Way<'_> {
         drop(lock);
         Ok(match comes {
             Comes::Own(next) => Some((stands.named, next)),
-            Comes::Out(_) | Comes::Nothing => None,
+            Comes::Out(_) | Comes::Checks(_) | Comes::Nothing => None,
         })
     }
 
-    /// Leaves the version of `rev`, whose build failed as `why` says.
-    pub(crate) fn leaves_own(&self, rev: &Sha, why: String) -> Result<(), Refusal> {
-        let lock = self.locks(KNOWN_LOCK)?;
-        let mut known = self.known()?;
+    /// Leaves the version after `named` whose build failed, once its checks passed.
+    fn leaves_faulty(&self, named: &Commit, known: &mut Known) -> Result<(), Refusal> {
+        let Some((rev, why)) = self.proven_faulty(named)? else {
+            return Ok(());
+        };
         known.tried();
-        known.leave(rev, why);
-        self.keep_known(&known)?;
-        drop(lock);
-        Ok(())
+        known.leave(&rev, why);
+        self.keep_known(known)?;
+        self.forgets_unproven()
     }
 
     /// Whether the daemon goes on after the answer that `args` give: a trial starts sandboxes, which the session of who
@@ -336,13 +339,20 @@ impl Way<'_> {
         args: &VersionArgs,
         out: &mut dyn Write,
     ) -> Result<(), Refusal> {
-        let end = match self.goes(args, out) {
-            Ok(None) => return self.knocks(),
-            Ok(Some(end)) => end,
-            Err(halt) if halt.stage.is_none_or(Stage::may_pass) => {
-                End::Missed(halt.why.to_string())
+        let end = loop {
+            let began = Timestamp::now();
+            let end = match self.goes(args, out) {
+                Ok(None) => return self.knocks(),
+                Ok(Some(end)) => end,
+                Err(halt) if halt.stage.is_none_or(Stage::may_pass) => {
+                    End::Missed(halt.why.to_string())
+                }
+                Err(halt) => End::Stopped(halt.why.to_string()),
+            };
+            // A build and the checks of its commit may end together, and nothing rings again after both.
+            if end != End::Newest || !self.knocked_since(began)? {
+                break end;
             }
-            Err(halt) => End::Stopped(halt.why.to_string()),
         };
         if let End::Stopped(why) | End::Missed(why) = &end {
             out.print(format_args!("{why}\n"))?;
@@ -494,6 +504,19 @@ impl Way<'_> {
             .map_err(|e| Refusal::new(format!("{}: {e}", file.display())))
     }
 
+    /// Whether a call found another one under way since `began`.
+    fn knocked_since(&self, began: Timestamp) -> Result<bool, Refusal> {
+        let file = self.folder().join(KNOCK);
+        let knock = fs::read_to_string(&file)
+            .if_there()
+            .map_err(|e| Refusal::new(format!("{}: {e}", file.display())))?;
+        // One that does not read is being written.
+        Ok(
+            knock
+                .is_some_and(|at| at.parse::<Timestamp>().map_or(true, |at| at >= began)),
+        )
+    }
+
     /// Goes on with the version after `watched` as far as its request, and tells the daemon of one that it opened.
     fn ahead(&self, watched: &Commit, out: &mut dyn Write) -> Result<End, Halt> {
         let stands = self.stands()?;
@@ -638,7 +661,8 @@ impl Way<'_> {
     }
 
     /// The newest version after `named` that is out or that this machine built, else what it builds itself; nothing where a
-    /// version that was left is newer than all others. One whose request was closed is left from then on.
+    /// version that was left is newer than all others. While the checks of one go on that this machine built, nothing else
+    /// comes, and one whose checks failed never does. One whose request was closed is left from then on.
     fn newest(&self, named: &Commit, known: &mut Known) -> Result<Comes, Refusal> {
         let main = self.main();
         let url = named.url();
@@ -650,8 +674,14 @@ impl Way<'_> {
             self.update
                 .github
                 .merged(&named.repo, tip.as_str(), Some(&named.rev));
+        let merged = merged.map_err(Refusal::of)?;
+        if merged.is_empty() {
+            return Ok(Comes::Nothing);
+        }
+        let checked = self.checked(&named.repo)?;
+        let unproven = self.unproven()?;
         let mut without = Vec::new();
-        for landed in merged.map_err(Refusal::of)? {
+        for landed in merged {
             if known
                 .left
                 .get(&landed.commit)
@@ -663,7 +693,22 @@ impl Way<'_> {
                 repo: named.repo.clone(),
                 rev: landed.commit.clone(),
             };
-            let version = match self.ours(&commit)? {
+            let ours = self.ours(&commit)?;
+            if ours.is_some() || unproven.as_ref() == Some(&landed.commit) {
+                if checked.failed(&landed.commit) {
+                    continue;
+                }
+                let has_passed = checked.passed.contains(&landed.commit);
+                if ours.is_none()
+                    || checked.under_way.contains(&landed.commit) && !has_passed
+                {
+                    return Ok(Comes::Checks(Out {
+                        version: Version::of_main(&landed.commit),
+                        commit,
+                    }));
+                }
+            }
+            let version = match ours {
                 Some(ours) => ours.version().clone(),
                 None => {
                     let Some(version) = tags.version(&landed.commit) else {
@@ -693,7 +738,11 @@ impl Way<'_> {
             }
             return Ok(Comes::Out(Out { commit, version }));
         }
-        Ok(match self.own_next(named, without)? {
+        let own = match self.builds_here()? {
+            true => checked.to_build(&without).cloned(),
+            false => None,
+        };
+        Ok(match own {
             Some(rev) => Comes::Own(Out {
                 version: Version::of_main(&rev),
                 commit: Commit {

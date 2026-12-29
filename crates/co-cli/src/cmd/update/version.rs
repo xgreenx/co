@@ -372,7 +372,7 @@ pub struct Trials {
 pub struct ByDaemon {
     /// The row of a task that each request is for.
     pub row: Subtask,
-    /// Whether this machine builds the newest commit whose checks passed, where GitHub has no program of it.
+    /// Whether this machine builds the next version, where GitHub has no program of it, beside the checks of its commit.
     #[serde(default)]
     pub here: bool,
 }

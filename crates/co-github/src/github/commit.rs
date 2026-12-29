@@ -121,6 +121,27 @@ pub struct Checked {
     pub passed: BTreeSet<Sha>,
     /// Those whose checks have not ended.
     pub under_way: BTreeSet<Sha>,
+    /// Those of which a run ended without passing.
+    pub fell: BTreeSet<Sha>,
+}
+
+impl Checked {
+    /// Whether nothing passed at `rev` and nothing goes on there, but a run ended.
+    pub fn failed(&self, rev: &Sha) -> bool {
+        self.fell.contains(rev)
+            && !self.passed.contains(rev)
+            && !self.under_way.contains(rev)
+    }
+
+    /// The one of `later`, commits of main, newest first, to build a program of. One whose checks go on comes before an
+    /// older one that passed; of several it is the oldest, for GitHub checks one commit of main at a time and drops one that
+    /// waits for a newer one.
+    pub fn to_build<'l>(&self, later: &'l [Sha]) -> Option<&'l Sha> {
+        let passed = later.iter().position(|rev| self.passed.contains(rev));
+        let newer = &later[..passed.unwrap_or(later.len())];
+        let goes_on = newer.iter().rfind(|rev| self.under_way.contains(rev));
+        goes_on.or(passed.map(|at| &later[at]))
+    }
 }
 
 /// What a workflow's runs say of the files they tested.
@@ -159,7 +180,7 @@ impl Commit {
             match run.conclusion {
                 Some(Conclusion::Success) => checked.passed.insert(run.head),
                 None => checked.under_way.insert(run.head),
-                Some(_) => false,
+                Some(_) => checked.fell.insert(run.head),
             };
         }
         Ok(checked)

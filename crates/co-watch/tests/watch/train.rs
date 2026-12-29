@@ -211,10 +211,10 @@ fn a_request_that_was_opened_is_offered_once() {
     assert_eq!(line.pass().0, ["start"]);
 }
 
-/// Breaks: ring at the start of a run; ring for another repository, another workflow or another branch; miss the end of the
-/// checks on main.
+/// Breaks: ring at the start of a release; ring for another repository, another workflow or another branch; miss the start of
+/// the checks on main, or their end.
 #[test]
-fn the_end_of_a_release_or_of_its_checks_and_a_push_to_the_company_s_main_ring() {
+fn the_end_of_a_release_the_checks_on_main_and_a_push_to_the_company_s_main_ring() {
     let line = Line::open();
     let mut bell = line
         .train
@@ -240,6 +240,11 @@ fn the_end_of_a_release_or_of_its_checks_and_a_push_to_the_company_s_main_ring()
         ..ended("acme/co", "ci.yml")
     };
     line.news.hear(&checked("main"));
+    bell.wait().expect("it rang");
+    line.news.hear(&GitHubEvent {
+        going: true,
+        ..checked("main")
+    });
     bell.wait().expect("it rang");
 
     line.news.hear(&GitHubEvent {

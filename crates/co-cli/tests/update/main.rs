@@ -5310,6 +5310,12 @@ struct ByMachine {
     passed: Vec<bool>,
     /// The places of those whose checks go on.
     checking: Vec<usize>,
+    /// Whether the checks that went on failed meanwhile.
+    fell: AtomicBool,
+    /// Why builds were ended that went on.
+    stopped: Mutex<Vec<String>>,
+    /// What a build waits for once its turn came, after it said that it goes on.
+    goes_on: Mutex<Option<(Sender<()>, Receiver<()>)>>,
     /// Whether main moves on to the branch `later` while a build waits for its turn.
     lands: bool,
     /// Why the next builds give no program, the last one first.
@@ -5842,7 +5848,10 @@ impl ByMachine {
                     changed: Timestamp::UNIX_EPOCH.into(),
                     conclusion: match passed {
                         true => Some(Conclusion::Success),
-                        false if self.checking.contains(&place) => None,
+                        false if self.checking.contains(&place) => {
+                            let fell = self.fell.load(Ordering::SeqCst);
+                            fell.then_some(Conclusion::Failure)
+                        }
                         false => Some(Conclusion::Cancelled),
                     },
                     attempt: 1,
@@ -5916,7 +5925,7 @@ impl Builds for Versions {
     fn build(
         &self,
         wanted: &mut Wanted,
-        newer: &dyn Fn(&Commit) -> Result<Option<Wanted>, Refusal>,
+        newer: &dyn Fn(&Commit) -> Result<Option<Wanted>, Unbuilt>,
     ) -> Result<Built, Unbuilt> {
         let turn = self.here.turn.lock().whole().take();
         if let Some((waits, comes)) = turn {
@@ -5929,6 +5938,11 @@ impl Builds for Versions {
         }
         if let Some(newer) = newer(&wanted.commit)? {
             *wanted = newer;
+        }
+        let goes_on = self.here.goes_on.lock().whole().take();
+        if let Some((goes, ends)) = goes_on {
+            goes.send(()).expect("who hears that it goes on");
+            ends.recv().expect("its end");
         }
         let rev = wanted.commit.rev.to_string();
         let kind = wanted.history.run(&["cat-file", "-t", &rev]);
@@ -5951,10 +5965,15 @@ impl Builds for Versions {
     fn tests(
         &self,
         wanted: &mut Wanted,
-        newer: &dyn Fn(&Commit) -> Result<Option<Wanted>, Refusal>,
+        newer: &dyn Fn(&Commit) -> Result<Option<Wanted>, Unbuilt>,
     ) -> Result<Results, Unbuilt> {
         self.build(wanted, newer)?;
         Ok(self.here.results.clone())
+    }
+
+    fn stop(&self, why: &str) -> Result<(), Refusal> {
+        self.here.stopped.lock().whole().push(why.to_owned());
+        Ok(())
     }
 }
 
@@ -6005,41 +6024,119 @@ fn a_build_that_waits_gives_its_turn_to_the_newest_commit_that_passed() {
     }
 }
 
-/// Two commits land one after the other, and the checks of the older one end first. Breaks: build the older one then; wait
-/// for checks that did not pass; wait too for a commit that lands later; or go by what an
-/// earlier build waited for.
+/// The checks of the newest commit go on as its build begins. Breaks: wait for them before the build; open a request before
+/// they passed; build anything beside a program that waits for them, a commit that lands later included; build it again
+/// once they passed.
 #[test]
-fn a_build_waits_for_the_checks_of_the_newer_commits_that_are_there() {
+fn a_version_is_built_beside_its_checks_and_tried_after_them() {
     let mut versions = Versions::without_releases([true, false, false]);
     versions.here.checking = vec![2];
-    // What a build of an earlier version waited for.
-    let folder = versions.checkout._folder.path().join("co-update/versions");
-    fs::create_dir_all(&folder).expect("a folder");
-    let earlier = "a".repeat(40);
-    let reached = format!("{{\"named\":\"{earlier}\",\"tip\":\"{earlier}\"}}");
-    fs::write(folder.join("build-reached"), reached).expect("a file");
-    assert_eq!(versions.once(), End::Newest);
-    assert!(!versions.built() && versions.here.taken().is_empty());
+    assert_eq!(versions.end(), End::Newest);
+    assert_eq!(versions.here.taken(), versions.commits[2..]);
 
     let program = versions.checkout._folder.path().join("program");
     fs::write(program.join("co"), "five").expect("a file");
     program.commit_all("five");
-    versions.here.passed = vec![true, false, false, false];
-    versions.here.checking = vec![3];
-    versions.once();
-    versions.puts_off("the disk is full");
-    assert_eq!(
-        versions.here.taken(),
-        [versions.commits[1].clone()],
-        "the newer one did not pass, and the third came later"
-    );
-    versions.once();
+    versions.here.passed.push(false);
+    versions.here.checking.push(3);
+    let said = versions.go("next").expect("an answer");
+    assert!(said.contains("the checks of main-"), "{said}");
     assert!(!versions.built() && versions.here.taken().is_empty());
+    assert_eq!(versions.requests.lock().whole().len(), 0);
 
-    versions.here.passed = vec![true, false, true, false];
+    versions.here.passed[2] = true;
+    assert!(matches!(versions.end(), End::Opened(_)));
+    assert_eq!(versions.here.taken(), [""; 0]);
+}
+
+/// Break: end with what stood before another call knocked, which no news tells again.
+#[test]
+fn a_call_that_heard_a_knock_looks_again() {
+    let mut versions = Versions::without_releases([true, false, false]);
+    versions.here.checking = vec![2];
+    assert_eq!(versions.end(), End::Newest);
+    let folder = versions.checkout._folder.path().join("co-update/versions");
+    let knock = Timestamp::now() + Duration::from_secs(2);
+    fs::write(folder.join("knock"), knock.to_string()).expect("a file");
+
+    let said = versions.go("next").expect("an answer");
+
+    assert!(said.matches("the checks of main-").count() > 1, "{said}");
+    assert!(Timestamp::now() >= knock);
+}
+
+/// Breaks: try the program of a commit whose checks failed; build none in its place.
+#[test]
+fn a_program_whose_checks_failed_gives_way_to_another_commit() {
+    let mut versions = Versions::without_releases([true, false, false]);
+    versions.here.checking = vec![2];
+    assert_eq!(versions.end(), End::Newest);
+    assert_eq!(versions.here.taken(), versions.commits[2..]);
+
     versions.here.checking.clear();
-    versions.end();
-    assert_eq!(versions.here.taken(), [versions.commits[2].clone()]);
+    let end = versions.end();
+    assert!(matches!(end, End::Opened(_)), "{end:?}");
+    assert_eq!(versions.here.taken(), [versions.commits[1].clone()]);
+}
+
+/// Breaks: let a build go on whose checks failed; end one whose checks go on.
+#[test]
+fn a_build_ends_once_the_checks_of_its_commit_failed() {
+    let mut versions = Versions::without_releases([true, false, false]);
+    versions.here.checking = vec![2];
+    let (goes, going) = mpsc::channel();
+    let (end, ends) = mpsc::channel();
+    versions.here.goes_on = Mutex::new(Some((goes, ends)));
+    assert_eq!(versions.once(), End::Newest);
+    let stopped = || mem::take(&mut *versions.here.stopped.lock().whole());
+
+    thread::scope(|scope| {
+        // Gone with whatever fails here, so that the build ends too.
+        let end = end;
+        let build = scope.spawn(|| versions.built());
+        going
+            .recv_timeout(Duration::from_secs(20))
+            .expect("the build goes on");
+        versions.once();
+        assert_eq!(stopped(), [""; 0], "its checks go on");
+        versions.here.fell.store(true, Ordering::SeqCst);
+        versions.once();
+        let why = format!("the checks of {} failed", versions.commits[2]);
+        assert_eq!(stopped(), [why]);
+        end.send(()).expect("the build");
+        build.join().expect("the build");
+    });
+}
+
+/// A build fails while the checks of its commit go on. Breaks: stop the way before they ended, or where they failed too;
+/// build it again meanwhile; say nothing of it once they passed.
+#[test]
+fn a_failed_build_stops_the_way_only_where_the_checks_passed() {
+    for passes in [true, false] {
+        let mut versions = Versions::without_releases([true, false, false]);
+        versions.here.checking = vec![2];
+        let fault = MakeError::Refused("no program".to_owned());
+        let fails = Unbuilt::Faulty(fault);
+        versions.here.fails.lock().whole().push(fails);
+        assert_eq!(versions.end(), End::Newest);
+        assert_eq!(versions.end(), End::Newest);
+        assert_eq!(versions.here.taken(), versions.commits[2..]);
+
+        versions.here.checking.clear();
+        versions.here.passed[2] = passes;
+        let end = versions.end();
+        let taken = versions.here.taken();
+        if passes {
+            assert!(
+                matches!(&end, End::Stopped(why) if why.contains("no program")),
+                "{end:?}"
+            );
+            assert_eq!(taken, [""; 0]);
+        } else {
+            assert!(matches!(end, End::Opened(_)), "{end:?}");
+            assert_eq!(taken, [versions.commits[1].clone()]);
+        }
+    }
 }
 
 /// Breaks: test a commit that did not pass its checks; the one of a call that waited, once main moved on; the same one
