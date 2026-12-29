@@ -21,6 +21,8 @@ fn job(field: &str) -> String {
 fn each_way_to_read_who_started_a_run_is_seen() {
     let variable = format!("run: test ${STARTER_VARIABLE} = ada");
     let of_windows = format!("run: 'test $env:{}'", STARTER_VARIABLE.to_lowercase());
+    let of_script =
+        format!("steps: [{{with: {{script: \"process.env.{STARTER_VARIABLE}\"}}}}]");
     for field in [
         "if: github.triggering_actor == 'ada'",
         "if: github.Triggering_Actor == 'ada'",
@@ -39,6 +41,7 @@ fn each_way_to_read_who_started_a_run_is_seen() {
         "steps: [{run: \"gh run view --json x --jq .triggering_actor\"}]",
         &variable,
         &of_windows,
+        &of_script,
     ] {
         assert!(read(&job(field)).reads_starter(), "{field}");
     }

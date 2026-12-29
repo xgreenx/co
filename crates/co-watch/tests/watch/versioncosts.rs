@@ -137,6 +137,7 @@ impl Program for Changed {
 /// A company with a home for the stretches.
 struct Kitchen {
     desk: Desk,
+    github: Arc<FakeGitHub>,
     folder: TempDir,
 }
 
@@ -144,6 +145,7 @@ impl Kitchen {
     fn open() -> Kitchen {
         let kitchen = Kitchen {
             desk: Desk::planned(&[]),
+            github: Arc::new(Changed::github()),
             folder: tempfile::tempdir().expect("a folder"),
         };
         for n in [7, 8] {
@@ -171,7 +173,7 @@ impl Kitchen {
             program: Some(Arc::new(Changed)),
         };
         Costs::of(
-            Arc::new(Changed::github()),
+            Arc::clone(&self.github),
             &self.home(),
             serving,
             staff,
@@ -607,7 +609,7 @@ fn a_stretch_that_lasted_too_long_is_passed_over() {
 }
 
 /// The one whose request changed the part hears of it, a team lead of what no request changed, each once. Breaks: tell
-/// before the stretch is full; tell again after a restart; tell whoever changed a test.
+/// before the stretch is full; tell again after a restart; tell whoever changed a test; or ask GitHub for each commit.
 #[test]
 fn whoever_changed_a_part_hears_that_it_costs_more() {
     let meter = meter();
@@ -626,6 +628,7 @@ fn whoever_changed_a_part_hears_that_it_costs_more() {
     let short = duty.pass(&mut told, at(2) + MINUTE / 2).expect("a pass");
     assert_eq!(short, []);
     let tells = duty.pass(&mut told, at(2) + MINUTE).expect("a pass");
+    assert_eq!(kitchen.github.take_calls()["merged"].calls, 1);
     let to: BTreeMap<&str, &str> = tells
         .iter()
         .map(|tell| (&*tell.address, &*tell.text))

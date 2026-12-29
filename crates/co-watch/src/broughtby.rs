@@ -15,7 +15,7 @@ use co_github::{
 /// Tells the pull requests behind commits.
 pub(crate) trait BroughtBy {
     /// The request that brought each of `commits`, which stand on a branch of `repo`; one pushed without a request is not in
-    /// the answer. One question answers for a commit and the hundred before it.
+    /// the answer, and commits between them may be. One question answers for a commit and the hundred before it.
     fn brought_by(
         &self,
         repo: &Repo,
@@ -33,11 +33,8 @@ impl<G: GitHub> BroughtBy for G {
         // The newest last.
         while let Some(newest) = commits.pop() {
             for landed in self.merged(repo, &newest, None)? {
-                let asked = landed.commit == newest || commits.contains(&landed.commit);
                 commits.retain(|commit| *commit != landed.commit);
-                if let Some(pr) = landed.pr.filter(|_| asked) {
-                    by.insert(landed.commit, pr);
-                }
+                by.extend(landed.pr.map(|pr| (landed.commit, pr)));
             }
         }
         Ok(by)
