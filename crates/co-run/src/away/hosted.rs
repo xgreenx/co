@@ -23,6 +23,7 @@ use co_core::{
 };
 use serde::{
     Deserialize,
+    Deserializer,
     Serialize,
 };
 use signal_hook::{
@@ -96,6 +97,24 @@ impl RunBranch {
 pub enum Host {
     /// Those of Linux, for every test there is.
     Linux,
+}
+
+impl Host {
+    /// The machines that a run's file names; none where it names those of macOS, which take no run.
+    pub(crate) fn named<'de, D: Deserializer<'de>>(
+        file: D,
+    ) -> Result<Option<Host>, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "lowercase")]
+        enum Named {
+            Linux,
+            Mac,
+        }
+        Ok(match Option::<Named>::deserialize(file)? {
+            Some(Named::Linux) => Some(Host::Linux),
+            Some(Named::Mac) | None => None,
+        })
+    }
 }
 
 impl fmt::Display for Host {
