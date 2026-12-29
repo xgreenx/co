@@ -1,7 +1,10 @@
 //! `co callers`: an index is kept, and a change is answered by it.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     env,
     error::Error,
     ffi::OsString,
@@ -44,6 +47,7 @@ use co_core::{
     Build,
     Env,
     Home,
+    Repo,
     SystemClock,
     daemon::{
         Request,
@@ -177,6 +181,11 @@ impl World {
 
     /// `co callers <args>` run from `session`.
     fn co_as(&self, session: &str, args: &[&str]) -> Outcome<Done> {
+        self.co_in(&self.folder.path().join("station"), session, args)
+    }
+
+    /// The same in the folder `at`.
+    fn co_in(&self, at: &Path, session: &str, args: &[&str]) -> Outcome<Done> {
         let mut command = Command::new(&self.program);
         command
             .arg("callers")
@@ -184,7 +193,7 @@ impl World {
             .env("CO_STORE", self.folder.path().join("tasks"))
             .env("HOME", self.folder.path())
             .env("CLAUDE_CODE_HOST_SESSION_ID", session)
-            .current_dir(self.folder.path().join("station"));
+            .current_dir(at);
         Done::of(command.output()?)
     }
 
@@ -438,6 +447,84 @@ fn the_lints_of_a_change_in_a_clone_are_printed() -> Outcome {
     let nothing = world.co(&["lints", "--since", &head])?;
     let said = "No lint reads a file that it changes.\n";
     assert_eq!(nothing.stdout, said, "{nothing}");
+    Ok(())
+}
+
+/// Breaks: ask a clone for an address at GitHub or for a setting; give two clones of one folder name one index; tell a work tree
+/// apart from its clone; or send whoever names no start to an origin that is not there.
+#[test]
+fn a_clone_from_anywhere_is_answered_under_a_name_of_its_own() -> Outcome {
+    let world = World::new()?;
+    let tasks = world.folder.path().join("tasks");
+    let members = Home::at(world.folder.path()).members_dir(&StoreId::of(&tasks)?);
+    let state = world.state()?;
+    let asks = Arc::new(Mutex::new(Vec::new()));
+    let heard = Arc::clone(&asks);
+    StandIn {
+        home: world.folder.path(),
+        tasks: &tasks,
+    }
+    .serve(move |asked: Request<PointAsk>| {
+        let Pointed { repo, base, head } = &asked.ask.pointed;
+        let pack = members.join(format!("pointed/{repo}/{base}-{head}.pack"));
+        if pack.exists() {
+            let index = format!(r#"{{"commit":"{head}","items":[{FRESH}]}}"#);
+            let index = Index::read(index.as_bytes()).expect("an index");
+            let shelf = Shelf::of(&state, repo).pointed();
+            shelf.keep(&index, None).expect("kept");
+            heard.lock().expect("the asks").push(repo.clone());
+        }
+        Answer::of(&Pointing::Rests)
+    });
+    let made = |place: &str| -> Outcome<PathBuf> {
+        let clone = world.folder.path().join(place).join("shop");
+        fs::create_dir_all(clone.join("src"))?;
+        clone.init("trunk");
+        fs::write(clone.join("src/main.rs"), CODE)?;
+        clone.commit_all("a shop");
+        fs::write(
+            clone.join("src/main.rs"),
+            format!("{CODE}\nfn fresh() {{\n    1;\n}}\n"),
+        )?;
+        clone.commit_all("a function");
+        Ok(clone)
+    };
+    let alone = made("alone")?;
+    let far = made("far")?;
+    let far_s = "https://git.example/acme/shop.git";
+    far.run(&["remote", "add", "origin", far_s]);
+    let start = far.run(&["rev-parse", "HEAD~1"]);
+    far.run(&["update-ref", "refs/remotes/origin/trunk", &start]);
+    let head = "refs/remotes/origin/HEAD";
+    far.run(&["symbolic-ref", head, "refs/remotes/origin/trunk"]);
+    let copy = world.folder.path().join("copy");
+    alone.run(&["clone", "-q", ".", &copy.display().to_string()]);
+
+    let untold = world.co_in(&alone, "local_reader", &["of"])?;
+    let next = "name the commit it starts from with `--since <commit>`";
+    assert!(untold.stderr.contains(next), "{untold}");
+    let since = ["of", "--since", "HEAD~1"];
+    for (clone, args) in [(&alone, &since[..]), (&far, &["of"]), (&copy, &since)] {
+        let told = world.co_in(clone, "local_reader", args)?;
+        assert!(told.stdout.contains("known for 1: fresh"), "{told}");
+    }
+    let names = asks.lock().expect("the asks").clone();
+    assert_eq!(names.len(), 3, "{names:?}");
+    let each: BTreeSet<&Repo> = names.iter().collect();
+    assert_eq!(each.len(), 3, "{names:?}");
+    assert!(names.iter().all(|name| !name.is_on_github()), "{names:?}");
+
+    let tree = world.folder.path().join("tree");
+    let tree_s = tree.display().to_string();
+    alone.run(&["worktree", "add", "-q", "--detach", &tree_s]);
+    let told = world.co_in(&tree, "local_reader", &since)?;
+    assert!(told.stdout.contains("known for 1: fresh"), "{told}");
+    assert_eq!(asks.lock().expect("the asks").len(), 3, "it has the index");
+    let moved = world.folder.path().join("moved");
+    fs::rename(&far, &moved)?;
+    let told = world.co_in(&moved, "local_reader", &["of"])?;
+    assert!(told.stdout.contains("known for 1: fresh"), "{told}");
+    assert_eq!(asks.lock().expect("the asks").len(), 4, "a name of its own");
     Ok(())
 }
 
