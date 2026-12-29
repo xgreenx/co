@@ -185,21 +185,19 @@ impl<H: Http, C: Clock> App<H, C> {
                 continue;
             }
             let quiet = came + silence;
-            if quiet <= now {
-                silence += silence.min(waits.longest);
-                failed = !self.ask(asked, Why::Silence);
+            let idle = quiet.min(last + waits.steady);
+            if idle <= now {
+                let why = if quiet <= now {
+                    silence += silence.min(waits.longest);
+                    Why::Silence
+                } else {
+                    Why::Steady
+                };
+                failed = !self.ask(asked, why);
                 reached = false;
                 last = Instant::now();
                 continue;
             }
-            let steady = last + waits.steady;
-            if steady <= now {
-                failed = !self.ask(asked, Why::Steady);
-                reached = false;
-                last = Instant::now();
-                continue;
-            }
-            let idle = quiet.min(steady);
             let next = due.map_or(idle, |(at, _)| at.min(idle));
             match signals.arrived.recv_timeout(next - now) {
                 Ok(()) => {
