@@ -129,7 +129,6 @@ enum Words {
 #[derive(Debug, PartialEq, Eq, Deserialize)]
 struct Style {
     bold: bool,
-    italic: bool,
     code: bool,
 }
 
@@ -137,11 +136,7 @@ struct Style {
 fn section(words: &[(&str, bool)]) -> Rich {
     let words = words.iter().map(|&(text, bold)| Words::Text {
         text: text.to_owned(),
-        style: bold.then_some(Style {
-            bold,
-            italic: false,
-            code: false,
-        }),
+        style: bold.then_some(Style { bold, code: false }),
     });
     Rich::RichTextSection {
         elements: words.collect(),

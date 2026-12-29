@@ -9,7 +9,6 @@ use co_reader::{
 
 const PLAIN: Look = Look {
     bold: false,
-    italic: false,
     code: false,
 };
 const BOLD: Look = Look {
@@ -37,10 +36,6 @@ fn paragraphs_lists_and_marked_words_come_out_without_their_marks() {
     let text =
         "Two fees:\n- **The network's fee:** small.\n- _Ours:_ `0`.\n\nThat is\nall.";
     let layout = Layout::from(text);
-    let italic = Look {
-        italic: true,
-        ..PLAIN
-    };
     let code = Look {
         code: true,
         ..PLAIN
@@ -52,12 +47,7 @@ fn paragraphs_lists_and_marked_words_come_out_without_their_marks() {
             depth: 0,
             points: vec![
                 vec![run("The network's fee:", BOLD), run(" small.", PLAIN)],
-                vec![
-                    run("Ours:", italic),
-                    run(" ", PLAIN),
-                    run("0", code),
-                    run(".", PLAIN),
-                ],
+                vec![run("_Ours:_ ", PLAIN), run("0", code), run(".", PLAIN)],
             ],
         },
         Piece::Paragraph(vec![run("That is\nall.", PLAIN)]),
@@ -65,7 +55,7 @@ fn paragraphs_lists_and_marked_words_come_out_without_their_marks() {
     assert_eq!(layout.pieces(), pieces);
     assert_eq!(
         layout.to_string(),
-        "Two fees:\n- The network's fee: small.\n- Ours: 0.\n\nThat is\nall."
+        "Two fees:\n- The network's fee: small.\n- _Ours:_ 0.\n\nThat is\nall."
     );
 }
 
@@ -113,6 +103,8 @@ fn what_is_no_mark_stays_as_it_was_written() {
         "2 * 3 * 4 is snake_case_name, 5 < 6 & <!channel> \\ too.",
         "<b>Bold</b> for a page.",
         "It costs $5 - or 6.",
+        "2*3*4 is 24.",
+        "> 5 dollars costs more.",
     ] {
         assert_eq!(Layout::from(text).to_string(), text);
     }

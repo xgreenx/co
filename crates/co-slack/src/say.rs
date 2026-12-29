@@ -134,16 +134,15 @@ enum Words {
 #[derive(Serialize)]
 struct Style {
     bold: bool,
-    italic: bool,
     code: bool,
 }
 
 impl From<&Run> for Words {
     fn from(run: &Run) -> Words {
-        let Look { bold, italic, code } = run.look;
+        let Look { bold, code } = run.look;
         Words::Text {
             text: run.text.clone(),
-            style: (run.look != Look::default()).then_some(Style { bold, italic, code }),
+            style: (run.look != Look::default()).then_some(Style { bold, code }),
         }
     }
 }

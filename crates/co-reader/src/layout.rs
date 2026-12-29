@@ -15,8 +15,6 @@ use pulldown_cmark::{
 pub struct Look {
     /// In bold.
     pub bold: bool,
-    /// In italics.
-    pub italic: bool,
     /// As code.
     pub code: bool,
 }
@@ -106,8 +104,8 @@ impl Layout {
 impl From<&str> for Layout {
     fn from(text: &str) -> Layout {
         let mut reading = Reading::default();
-        for event in Parser::new(text) {
-            reading.read(event);
+        for (event, place) in Parser::new(text).into_offset_iter() {
+            reading.read(event, text.get(place).unwrap_or_default());
         }
         reading.end_line();
         reading.layout
@@ -171,17 +169,24 @@ struct Reading {
     lists: Vec<Level>,
     line: Vec<Run>,
     bold: usize,
-    italic: usize,
     code: bool,
 }
 
 impl Reading {
-    fn read(&mut self, event: Event<'_>) {
+    /// Reads `event`, which is `written` so.
+    fn read(&mut self, event: Event<'_>, written: &str) {
         match event {
             Event::Start(Tag::Strong) => self.bold += 1,
             Event::End(TagEnd::Strong) => self.bold = self.bold.saturating_sub(1),
-            Event::Start(Tag::Emphasis) => self.italic += 1,
-            Event::End(TagEnd::Emphasis) => self.italic = self.italic.saturating_sub(1),
+            // The stars of `2*3*4` and the sign of `> 5` mean something: they stay.
+            Event::Start(Tag::Emphasis) | Event::End(TagEnd::Emphasis) => {
+                let mark = written.get(..1).unwrap_or_default();
+                self.say(mark, self.code);
+            }
+            Event::Start(Tag::BlockQuote(_)) => {
+                self.end_line();
+                self.say("> ", self.code);
+            }
             Event::Start(Tag::Heading { .. }) => {
                 self.end_line();
                 self.bold += 1;
@@ -234,7 +239,6 @@ impl Reading {
         let text = text.shown();
         let look = Look {
             bold: self.bold > 0,
-            italic: self.italic > 0,
             code,
         };
         match self.line.last_mut() {
