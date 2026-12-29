@@ -74,6 +74,7 @@ use co_github::{
     Known,
     Mirror,
     Mirrors,
+    OpenPull,
     Source,
 };
 use co_messages::msg::traffic::Works;
@@ -3059,6 +3060,85 @@ fn a_repository_of_ours_comes_in_by_itself() {
     // Long after the last run and push.
     let days = 5 * 24 * 60;
     assert_eq!(pass(&taken, days), ["far/held".to_owned()].into());
+}
+
+/// Breaks, each in turn: list the open requests of the projects alone; ask GitHub for those of a repository that somebody ran
+/// something in and that is not ours, or of one of this computer; go on asking where nobody works any more; tell that a
+/// repository has none before GitHub listed them; or wake nobody once it told that there is none.
+#[test]
+fn an_open_request_is_read_wherever_somebody_works() {
+    let (desk, shop) = (Desk::new(), Shop::new());
+    let ran: Repo = "our/ran".parse().expect("a repository");
+    let (origin, _) = desk.main_of("our/ran");
+    let head = Desk::head(&origin, 2);
+    for repo in ["their/ran", "this.computer/shop"] {
+        desk.main_of(repo);
+    }
+    for repo in ["our/ran", "their/ran", "this.computer/shop"] {
+        desk.run(repo, 1);
+    }
+    let request = |repo: &str| {
+        let link = format!("https://github.com/{repo}/pull/7");
+        OpenPull {
+            pr: link.parse().expect("a link"),
+            title: String::new(),
+            body: String::new(),
+            draft: false,
+            opened: Desk::at(0).into(),
+            branch: "patch".to_owned(),
+            base: "trunk".to_owned(),
+            fork: true,
+            ours: false,
+            lines: 1,
+            files: Vec::new(),
+            commits: vec![head.clone()],
+        }
+    };
+    let mut github = FakeGitHub::new();
+    for repo in ["our/ran", "their/ran"] {
+        github.open_in.insert(repo.to_owned(), vec![request(repo)]);
+    }
+    let github = Arc::new(github);
+    let looks = shop.looks_at(Arc::clone(&github));
+    let lists = || {
+        github.take_calls();
+        shop.requests.list_open(&looks);
+        let calls = github.take_calls();
+        calls.get("open_pulls").map_or(0, |called| called.calls)
+    };
+    let told = || {
+        let open = shop.open.under_review(&ran);
+        open.map(|open| open.into_iter().map(|one| one.name).collect::<Vec<_>>())
+    };
+    let pass = |minutes| {
+        let mut duty = CallersIndex {
+            hooks: Hooks::of(&["our".to_owned()]),
+            reviewed: shop.open.clone(),
+            here: shop.open.here.clone(),
+            ..desk.duty(FakeGitHub::new(), &[])
+        };
+        duty.pass(&mut KeepsNothing, Desk::at(minutes))
+            .expect("a pass");
+    };
+    // Those of the projects, which stand from then on.
+    lists();
+    assert_eq!(told(), Some(Vec::new()), "nobody is known to work there");
+    pass(2);
+    assert_eq!(told(), None, "not listed yet");
+    assert_eq!(lists(), 1, "that repository alone");
+    assert_eq!(told(), Some(vec![request("our/ran").pr.into()]));
+    assert_eq!(lists(), 0, "nothing moved");
+
+    desk.main_of("our/quiet");
+    desk.run("our/quiet", 3);
+    pass(4);
+    let looked = shop.requests.looked();
+    assert_eq!(lists(), 1, "the new one alone");
+    assert_ne!(shop.requests.looked(), looked, "its index waits for that");
+
+    pass(5 * 24 * 60);
+    assert_eq!(lists(), 0);
+    assert_eq!(told(), Some(Vec::new()), "nobody works there any more");
 }
 
 /// Break: look for requests at the start of a pass alone.
