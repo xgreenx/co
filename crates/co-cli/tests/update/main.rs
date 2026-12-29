@@ -27,6 +27,7 @@ use std::{
     },
     mem,
     net::TcpListener,
+    num::NonZeroUsize,
     os::unix::{
         fs::{
             OpenOptionsExt as _,
@@ -125,6 +126,7 @@ use co_cli::{
                 Builds,
                 Unbuilt,
                 Wanted,
+                Work,
             },
             proofs::Proofs,
             trial::{
@@ -156,6 +158,7 @@ use co_core::{
     Acts,
     At,
     Build,
+    Clock as _,
     Env,
     Home,
     IfThere as _,
@@ -238,6 +241,11 @@ use co_messages::{
         Secrets,
         Sending,
     },
+};
+use co_run::{
+    Over,
+    Runs,
+    Standing,
 };
 use co_store::{
     order::Subtask,
@@ -5834,6 +5842,35 @@ impl Versions {
         let folder = self.checkout._folder.path().join("co-update/versions");
         let last = fencetests::LastCall::read(&folder.join(file));
         last.expect("its end").map(|last| last.end)
+    }
+}
+
+/// A version waits for its program and for the tests that start a fence, so those two go at once where the lane has a place
+/// for each. Breaks: give both one clone; or give the whole suite one of its own, which then takes the memory of a build.
+#[test]
+fn a_version_is_built_beside_the_tests_that_start_a_fence() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let versions = folder.path().join("versions");
+    let queue = Runs::at(folder.path().join("runs")).expect("the queue");
+    let wanted = |folder: &str| Wanted {
+        commit: Commit {
+            repo: "ada/engine".parse().expect("a repository"),
+            rev: "a".repeat(40).parse().expect("a commit"),
+        },
+        history: versions.join("history.git"),
+        folder: versions.join(folder),
+    };
+    let two = NonZeroUsize::new(2).expect("two places");
+    let suite = Work::Tests(Tested::All).run(&wanted("whole-suite"));
+    let fenced = Work::Tests(Tested::Fenced).run(&wanted("fence-tests"));
+    for (ahead, goes) in [(fenced, true), (suite, false)] {
+        let now = || SystemClock.now().into();
+        let ahead = queue.add(ahead, now()).expect("a place");
+        let build = Work::Build.run(&wanted("own/build"));
+        let build = queue.add(build, now()).expect("a place");
+        let standing = queue.standing(build.entry(), two, &mut Over::default());
+        let is_first = matches!(standing.expect("a look"), Standing::First(_));
+        assert_eq!(is_first, goes, "{}", ahead.entry().what.said());
     }
 }
 
