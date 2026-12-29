@@ -200,25 +200,31 @@ impl Sends<'_> {
     }
 
     /// Has `machine` hold the `main` of `job`'s private repository for its next image, by a call of its own, and gives the line
-    /// that tells of it; none where that machine has it.
+    /// that tells of it; none where that machine has it. What the search finds in that `main` keeps the run here: its files
+    /// hold the same.
     fn keeps_main(
         &self,
         machine: &Machine,
         git: &Git<'_>,
         job: &Job,
-        kept: &HeldMain,
-    ) -> Option<String> {
-        let main = job.private.as_ref()?;
-        if kept.commit() == Some(main) {
-            return None;
+        kept: Option<&HeldMain>,
+    ) -> Result<Option<String>, Stays> {
+        let Some(main) = &job.private else {
+            return Ok(None);
+        };
+        if kept.and_then(HeldMain::commit) == Some(main) {
+            return Ok(None);
         }
-        let files = self.away().main_of(git, main);
-        let went = files
-            .and_then(|files| machine.call()?.keeps((&job.repo, main), kept, &files));
-        Some(match went {
+        let files = self.away().main_of(git, main)?;
+        let Some(kept) = kept else {
+            return Ok(None);
+        };
+        let call = machine.call();
+        let went = call.and_then(|call| call.keeps((&job.repo, main), kept, &files));
+        Ok(Some(match went {
             Ok(()) => format!("away: main at {main} went over for the next image"),
             Err(why) => format!("away: main did not go over for the image: {why}"),
-        })
+        }))
     }
 
     /// The one call for `jobs`, `opened` where there was a machine, each that of the run of `runs` at its place.
@@ -246,9 +252,7 @@ impl Sends<'_> {
         let kept = RefCell::new(None);
         // Its difference where one from the commit that the machine has may go, else all files.
         let files = |holds: &Holds| {
-            if let Some(main) = &holds.main {
-                kept.replace(self.keeps_main(machine, &git, &job, main));
-            }
+            kept.replace(self.keeps_main(machine, &git, &job, holds.main.as_ref())?);
             if let Some((held, main)) = holds.base.as_ref().zip(job.shown.as_ref())
                 && objects.compares(held, &job.commit, main)?
             {

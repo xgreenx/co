@@ -348,6 +348,8 @@ pub enum Readers {
     Anybody,
     /// The company's own machine alone.
     Machine,
+    /// That machine, which works on a private repository: its files may name the company, and hold no secret.
+    Within,
 }
 
 /// The search before a push, for what strangers may not read.
@@ -522,6 +524,10 @@ impl Away<'_> {
             }
             return Ok((public, true));
         }
+        let readers = match files.shown.private {
+            true => Readers::Within,
+            false => readers,
+        };
         let made = self.changes(files, &public, readers)?;
         if files.shown.private {
             self.searched_whole(
@@ -536,13 +542,17 @@ impl Away<'_> {
     /// Passes all that `tree` of a private repository holds beyond `base`: nobody searched a commit of its branches because
     /// strangers read it.
     fn searched_whole(&self, git: &Git<'_>, base: &Sha, tree: &Sha) -> Result<(), Stays> {
-        self.searched(git, base, &git.commit(base, tree)?, Readers::Machine)
+        self.searched(git, base, &git.commit(base, tree)?, Readers::Within)
     }
 
     /// The `main` of a private repository as the other machine takes it for its image, once the search passed over each file
     /// of it.
     pub(crate) fn main_of(&self, git: &Git<'_>, main: &Sha) -> Result<Vec<u8>, Stays> {
-        self.searched_whole(git, &git.nothing()?, &git.tree_of(main)?)?;
+        self.searched_whole(git, &git.nothing()?, &git.tree_of(main)?)
+            .map_err(|why| match why {
+                Stays::Here(why) => Stays::Here(format!("{why}, in its main")),
+                why => why,
+            })?;
         git.packed(main)
     }
 
