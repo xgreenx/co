@@ -33,6 +33,8 @@ USER = Path(pwd.getpwuid(os.getuid()).pw_dir).resolve()
 KEPT = ".cache/co", ".local/state/co"
 # Where people install what macOS lacks. A stranger may have neither.
 INSTALLED = "/opt/homebrew", "/usr/local"
+# Where a stranger's commands are found.
+PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 # One command, and the work of both members.
 CALL, WORK = 120, 300
 # How many seconds a merge without the reviewer's verdict is tried for. A merge waits for the change's check too, so the
@@ -101,7 +103,7 @@ class Stranger:
         """Starts a command in the company's folder. What it prints goes to a file of the home."""
         env = {
             "HOME": str(self.home),
-            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+            "PATH": PATH,
             "TMPDIR": str(self.home / "tmp"),
             "LANG": "en_US.UTF-8",
         }
