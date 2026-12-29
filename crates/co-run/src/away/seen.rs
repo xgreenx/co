@@ -17,6 +17,7 @@ use co_core::{
     Env,
     Repo,
     Sha,
+    Wording,
 };
 
 use super::{
@@ -30,10 +31,15 @@ const NAMES: Duration = Duration::from_secs(20);
 const FETCH: Duration = Duration::from_secs(60);
 
 /// What git says where GitHub asks a stranger to sign in: the repository is private, or there is none.
-const HIDDEN: &str = "could not read Username";
+const HIDDEN: Wording = Wording::new("could not read Username", EXIT);
 
 /// What git says where GitHub knows who asks, and does not let them read the repository or refuses the sign-in.
-const UNREAD: [&str; 2] = ["Repository not found", "Authentication failed"];
+const UNREAD: [Wording; 2] = [
+    Wording::new("Repository not found", EXIT),
+    Wording::new("Authentication failed", EXIT),
+];
+/// Why git's words are read.
+const EXIT: &str = "git ends with 128 for each failure of a question";
 
 /// GitHub, asked as somebody it does not know.
 pub(crate) struct GitHub<'a> {
@@ -123,19 +129,19 @@ impl GitHub<'_> {
     ) -> Result<Shown, Stays> {
         let from = format!("{}/{repo}", self.address);
         let mut asked = self.ask(Path::new("/"), &["ls-remote", &from], NAMES)?;
-        let private = asked.said().contains(HIDDEN);
+        let private = HIDDEN.is_in(&asked.said());
         if private && !privately {
             return Err(Stays::here("GitHub shows its repository to no stranger"));
         }
         if private {
             asked = git.signed_in(Path::new("/"), &["ls-remote", &from], NAMES)?;
             let said = asked.said();
-            if said.contains(HIDDEN) {
+            if HIDDEN.is_in(&said) {
                 return Err(Stays::here(
                     "git has no sign-in for https at GitHub on this machine, and its repository is private",
                 ));
             }
-            if UNREAD.iter().any(|unread| said.contains(unread)) {
+            if UNREAD.iter().any(|unread| unread.is_in(&said)) {
                 return Err(Stays::here(
                     "this machine's sign-in to GitHub does not read its repository",
                 ));
