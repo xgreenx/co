@@ -1,4 +1,4 @@
-//! The branches that runs pushed for GitHub's macOS machines: a run takes its own away, unless its process died.
+//! The branches that runs pushed for GitHub's machines: a run takes its own away, unless its process died.
 
 use std::{
     sync::Arc,
