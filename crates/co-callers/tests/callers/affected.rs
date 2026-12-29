@@ -1320,8 +1320,9 @@ fn a_new_test_is_picked_by_its_name_and_one_that_is_gone_is_not() -> Outcome {
 
 /// Breaks: take code that the compiler left out where the index was made for code that no test runs, though the change is compiled
 /// there too, an `impl` without an item and a `use` among it, also where the line that brings in its file tells it; take one that
-/// it met for such, as one that names a module `cfg`; or leave a test that it
-/// left out from those of its package, and say so neither there nor elsewhere; or pick others for a change of that test.
+/// it met for such, as one that names a module `cfg`; leave a test that it
+/// left out from those of its package, and say so neither there nor elsewhere; pick others for a change of that test; or tell a
+/// test as left out that runs for an earlier commit of the change.
 #[test]
 fn code_for_another_system_picks_every_test_of_its_package() -> Outcome {
     let elsewhere = "#[cfg(target_os = \"none\")]\npub fn elsewhere() -> u8 {\n    1\n}\n\n\
@@ -1382,6 +1383,12 @@ fn code_for_another_system_picks_every_test_of_its_package() -> Outcome {
             23,
         ),
         (format!("{elsewhere}use std::fmt;\n\n{before}"), 23),
+        (
+            format!(
+                "#[cfg_attr(all(), cfg(target_os = \"none\"))]\nuse std::fmt;\n\n{before}"
+            ),
+            23,
+        ),
         (format!("{elsewhere}pub fn new() {{}}\n\n{before}"), 23),
     ] {
         let found = base.affected_compiled(&Change(KIT_LIB, before, &new))?;
@@ -1405,6 +1412,20 @@ fn code_for_another_system_picks_every_test_of_its_package() -> Outcome {
     let gone = "#[cfg(target_os = \"none\")]\n#[test]\nfn it_runs_elsewhere() {\n    assert_eq!(elsewhere(), 1);\n}\n";
     let none = base.picked(&Change(KIT_LIB, gone, ""))?;
     assert!(none.is_empty(), "{none:?}");
+    let clone = base.program.path();
+    let laid = |text: &str| -> Outcome<Sha> {
+        base.program.write(KIT_LIB, text)?;
+        Ok(clone.commit_all("a change").parse()?)
+    };
+    let differs = library.replace("    1\n}\n\n#[cfg", "    2\n}\n\n#[cfg");
+    let differs = differs.replace(before, &format!("pub fn new() {{}}\n\n{before}"));
+    let commit = laid(&differs)?;
+    let since = laid(&differs.replace("drop(7)", "drop(27)"))?;
+    base.affected_by(&since)?.picked.unlisted()?;
+    base.shelf.keep(&base.program.index_of(&commit)?, None)?;
+    let found = base.affected_by(&since)?;
+    assert!(found.known.iter().any(named), "{found:?}");
+    assert!(found.left_out.is_empty(), "it runs: {found:?}");
     Ok(())
 }
 
