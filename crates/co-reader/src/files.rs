@@ -4,6 +4,8 @@ use std::{
     borrow::Cow,
     fmt,
     iter,
+    str,
+    sync::LazyLock,
 };
 
 use base64::{
@@ -17,7 +19,9 @@ use co_core::{
         FileKind,
         FileName,
     },
+    pattern,
 };
+use regex::Regex;
 use serde::{
     Deserialize,
     Serialize,
@@ -36,6 +40,8 @@ use crate::{
 const TEXTS: usize = 40 * 1024;
 /// What a PDF with a password names in its trailer.
 const LOCK: &[u8] = b"/Encrypt";
+/// A code that sets a colour, moves the cursor or clears a line of a terminal.
+static CODES: LazyLock<Regex> = pattern!(r"\x1b\[[0-9;?]*[A-Za-z]");
 
 /// How many files, and how many bytes of them, are still read for one message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,6 +96,19 @@ impl From<FileBytes> for String {
 }
 
 impl FileBytes {
+    /// They without the codes that colour a text in a terminal, where they are such a text: a build's log is full of them,
+    /// and one inside a credential would hide it.
+    fn uncoloured(self) -> FileBytes {
+        let plain = match str::from_utf8(&self.0) {
+            Ok(text) if FileKind::begun(&self.0).is_none() => CODES.replace_all(text, ""),
+            _ => return self,
+        };
+        match FileKind::is_plain(&plain) {
+            true => FileBytes(plain.into_owned().into_bytes()),
+            false => self,
+        }
+    }
+
     /// The text they are, with `room` bytes of it at most: its beginning and, for the most part, its end, where a log
     /// says what went wrong.
     fn within(&self, room: usize) -> Cow<'_, str> {
@@ -163,9 +182,10 @@ pub enum FileContent {
 }
 
 impl FileContent {
-    /// The file of `bytes`, where a session may read it. A text with a credential, by the patterns of `approvals`, stays
+    /// The file of `bytes`, where a session may read it, a text without its colours. A text with a credential, by the patterns of `approvals`, stays
     /// out as a whole.
     pub fn of(bytes: FileBytes, approvals: &Approvals) -> FileContent {
+        let bytes = bytes.uncoloured();
         let kind = FileKind::of(&bytes.0);
         let why = match kind {
             FileKind::Other => Some(LeftOut::Kind),

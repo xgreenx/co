@@ -177,3 +177,15 @@ fn a_file_goes_on_once_a_session_saw_no_credential_in_it() {
         assert_eq!(cleaned(answer), left, "{answer}");
     }
 }
+
+/// Breaks: judge a log with its colours, and it is no text, or a credential hides behind one.
+#[test]
+fn a_log_is_read_without_its_colours() {
+    let log = b"\x1b[1m\x1b[91merror\x1b[0m: it broke\x1b[K\n";
+    let read = FileContent::of(log.to_vec().into(), &approvals());
+    let plain = b"error: it broke\n".to_vec().into();
+    assert_eq!(read, FileContent::Read(plain));
+    let secret = format!("ghp_\x1b[1m{}\x1b[0m\n", "a1".repeat(18));
+    assert_eq!(left(secret.as_bytes()), Some(LeftOut::Credential));
+    assert_eq!(left(b"a bell \x07"), Some(LeftOut::Kind));
+}
