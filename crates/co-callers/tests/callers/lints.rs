@@ -15,7 +15,10 @@ use co_callers::{
     Shelf,
     Unseen,
 };
-use co_core::System;
+use co_core::{
+    ShortSha as _,
+    System,
+};
 use co_fixtures::logs::Warnings;
 use std::{
     collections::{
@@ -36,13 +39,19 @@ pub trait Deserialize {}
 pub(crate) const SERDE_DERIVE: &str = "use proc_macro::{TokenStream, TokenTree};
 
 fn derived(of: &str, item: TokenStream) -> TokenStream {
-    let mut words = item.into_iter().filter_map(|word| match word {
-        TokenTree::Ident(word) => Some(word.to_string()),
-        _ => None,
-    });
-    words.find(|word| word == \"struct\" || word == \"enum\");
+    let mut words = item.into_iter();
+    let is_kind = |word: &TokenTree| {
+        matches!(word, TokenTree::Ident(word) if [\"struct\", \"enum\"].contains(&word.to_string().as_str()))
+    };
+    words.find(is_kind);
     let name = words.next().unwrap();
-    let code = format!(\"#[automatically_derived] impl ::serde::{of} for {name} {{}}\");
+    // Its parameters, none of which has a bound.
+    let is = |word: &TokenTree, mark| matches!(word, TokenTree::Punct(word) if word.as_char() == mark);
+    let given: TokenStream = match words.next() {
+        Some(word) if is(&word, '<') => words.take_while(|word| !is(word, '>')).collect(),
+        _ => TokenStream::new(),
+    };
+    let code = format!(\"#[automatically_derived] impl<{given}> ::serde::{of} for {name}<{given}> {{}}\");
     code.parse().unwrap()
 }
 
@@ -1192,6 +1201,7 @@ fn what_needs_no_types_is_found_where_the_code_does_not_compile() -> Outcome {
         let Brought::Looked {
             finds,
             unread,
+            before,
             fault,
         } = brought
         else {
@@ -1201,19 +1211,25 @@ fn what_needs_no_types_is_found_where_the_code_does_not_compile() -> Outcome {
             .into_iter()
             .map(|find| (find.lint, find.key))
             .collect();
-        Ok((finds, unread, fault))
+        Ok((finds, unread, before, fault))
     };
     let both = ["src/apart.rs", "src/lib.rs"]
         .map(|file| (file.to_owned(), Unseen::ByTypes))
         .into();
-    let (finds, unread, fault) = brought(&compiles, &breaks)?;
+    let (finds, unread, before, fault) = brought(&compiles, &breaks)?;
     let deep = ["nested-deep", "nested-too-deep"];
     assert_eq!(finds, deep.map(|lint| (lint.to_owned(), "new".to_owned())));
     assert_eq!(unread, both);
+    assert_eq!(before, BTreeMap::new());
     assert!(fault.is_some_and(|why| why.contains("`Gone`")));
-    let (finds, unread, fault) = brought(&breaks, &compiles)?;
+    let (finds, unread, before, fault) = brought(&breaks, &compiles)?;
     assert_eq!(finds, []);
     assert_eq!(unread, both);
+    assert!(before.keys().eq(both.keys()), "{before:?}");
+    let commit = breaks.commit().short_sha();
+    for why in before.values() {
+        assert!(why.contains(commit) && why.contains("`Gone`"), "{why}");
+    }
     assert_eq!(fault, None);
     Ok(())
 }

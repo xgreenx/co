@@ -121,6 +121,7 @@ use crate::{
         Here,
         ReviewName,
     },
+    pointed::Before,
     turns::{
         Head,
         TurnServed,
@@ -625,6 +626,7 @@ impl Linter {
             Ok(Brought::Looked {
                 finds,
                 unread,
+                before,
                 fault,
             }) => {
                 for lint in rules.compiled() {
@@ -660,7 +662,14 @@ impl Linter {
                         }
                         by_change(why)
                     }
-                    None => Gap::Tool(NOT_READ.to_owned()),
+                    None => {
+                        for (file, why) in &before {
+                            let own = files.remove_entry(file.as_str());
+                            let own = own.into_iter().collect();
+                            linted.miss_compiled(rules, &own, &Gap::Base(why.clone()));
+                        }
+                        Gap::Tool(NOT_READ.to_owned())
+                    }
                 };
                 return linted.miss_compiled(rules, &files, &gap);
             }
@@ -670,13 +679,18 @@ impl Linter {
                 }
                 return;
             }
-            Ok(Brought::NoBase) if !matches!(built, HeadBuild::Pointed) => {
+            Ok(Brought::NoBase)
+                if !matches!(built, HeadBuild::Pointed | HeadBuild::Behind(_)) =>
+            {
                 Gap::Tool(format!("the compiler's lints did not look: {NO_BASE}"))
             }
             Ok(Brought::NotYet | Brought::NoBase) => match built {
                 HeadBuild::Soon => Gap::NotYet(NOT_YET.to_owned()),
                 HeadBuild::Last => Gap::NotYet(LAST.to_owned()),
                 HeadBuild::Pointed => Gap::NotYet(POINTED.to_owned()),
+                HeadBuild::Behind(before) => Gap::NotYet(format!(
+                    "the compiler's lints have not looked yet: the daemon builds the change {before}"
+                )),
                 HeadBuild::Never => Gap::Tool(NOBODY.to_owned()),
                 HeadBuild::Not(why) => {
                     Gap::Tool(format!("the compiler's lints did not look: {why}"))
@@ -906,6 +920,8 @@ pub enum HeadBuild {
     Never,
     /// It is built now, as a change of a clone: nobody knows who wrote it.
     Pointed,
+    /// As a change of a clone too, once these builds ended.
+    Behind(Before),
     /// Not by itself, for this reason, in one sentence.
     Not(String),
 }

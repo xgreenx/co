@@ -557,8 +557,12 @@ struct Landing {
 impl fmt::Display for Landing {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(f, "tested on {}", self.tested_on)?;
-        match self.way {
-            Some(MergeWay { method, joint }) => {
+        match &self.way {
+            Some(MergeWay {
+                method,
+                joint,
+                above,
+            }) => {
                 let by_hand = match joint {
                     Joint::No => "",
                     Joint::Whole => ", by hand: it is a joint request",
@@ -566,7 +570,14 @@ impl fmt::Display for Landing {
                         ", by hand: it is a joint request, and none of those it joins counts as merged: the repository allows no merge commit"
                     }
                 };
-                writeln!(f, "merges by {method}{by_hand}")
+                write!(f, "merges by {method}{by_hand}")?;
+                if let Some(above) = above {
+                    write!(
+                        f,
+                        ", since {above} stands on its branch and keeps its reviews so"
+                    )?;
+                }
+                writeln!(f)
             }
             None => writeln!(f, "how it merges is not read: it names no whole commit"),
         }?;
