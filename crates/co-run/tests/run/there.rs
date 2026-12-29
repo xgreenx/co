@@ -1104,7 +1104,8 @@ fn data_that_the_owner_asked_for_stays_data() -> Outcome {
     Ok(())
 }
 
-/// Break: keep whatever a run offers, however much: code that is compiled there can print such lines without an end.
+/// Breaks: keep whatever a run offers, however much: code that is compiled there can print such lines without an end; or
+/// leave out of the offer what a rewrite may take too much of.
 #[test]
 fn what_a_run_offers_is_kept_up_to_a_bound() -> Outcome {
     let (queue, bench) = (Queue::new(), Bench::open()?);
@@ -1125,6 +1126,8 @@ fn what_a_run_offers_is_kept_up_to_a_bound() -> Outcome {
     .run(&queue, &bench, "")?;
     let offer = queue.runs.mends(id)?.ok_or("a patch")?.offer(id);
     assert!(offer.contains("src/lib.rs;"), "{offer}");
+    let goes_too = "an import that only tests or another system need goes too";
+    assert!(offer.ends_with(goes_too), "{offer}");
     Ok(())
 }
 
