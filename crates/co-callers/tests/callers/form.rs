@@ -60,11 +60,13 @@ const WRITTEN: &str = r#"
             "passed":[{"path":"lamp::Lamp","by":"lamp::Asks"}],
             "constants":{"lamp::FORM":{"value":"1","made_of":["src/lamp.rs"]}},
             "texts":{
-                "lamp::Lamp":{
-                    "file":"tests/stored/lamp.Lamp.json",
-                    "values":["{}"],
-                    "test":"lamp::reads"
-                }
+                "lamp::Lamp":[
+                    {
+                        "file":"tests/stored/lamp.Lamp.json",
+                        "values":["{}"],
+                        "test":"lamp::reads"
+                    }
+                ]
             }
         },
         "copies":[
