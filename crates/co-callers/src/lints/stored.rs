@@ -86,9 +86,7 @@ impl Changes for Stored {
                     if read.of.path != now.path && of.path != read.of.path {
                         // What the change names in its place may be older than the change.
                         one.file.clone_from(&now.file);
-                        for broken in &mut breaks {
-                            broken.line = now.line;
-                        }
+                        breaks.iter_mut().for_each(|broken| broken.line = now.line);
                     }
                     (one, breaks)
                 }

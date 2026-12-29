@@ -419,35 +419,35 @@ impl Serde {
     fn take_in(&mut self, tokens: &TokenStream, of: Option<&str>) {
         let mut at: Option<String> = None;
         for token in tokens.iter() {
-            match token {
-                TokenTree::Token(token, _) => {
-                    if let Some((word, _)) = token.ident() {
-                        self.words.insert(word.to_string());
-                        at = Some(word.to_string());
-                    } else if let TokenKind::Literal(text) = token.kind {
-                        let text = text.symbol.as_str();
-                        let side = of.and(at.as_deref());
-                        match of.or(at.as_deref()) {
-                            Some("rename") => self.name.take(side, text),
-                            Some("alias") => self.aliases.push(text.to_owned()),
-                            Some("rename_all") => self.case.take(side, text),
-                            Some("rename_all_fields") => {
-                                self.case_of_fields.take(side, text)
-                            }
-                            Some(word @ ("tag" | "content")) => {
-                                self.tags.push(format!("{word} {text}"))
-                            }
-                            Some(word) if THROUGH.contains(&word) => {
-                                self.through.insert(word.to_owned(), text.to_owned());
-                            }
-                            _ => {}
-                        }
-                    }
-                }
+            let token = match token {
+                TokenTree::Token(token, _) => token,
                 TokenTree::Delimited(_, _, _, inner) => {
-                    self.take_in(inner, at.as_deref())
+                    self.take_in(inner, at.as_deref());
+                    continue;
                 }
+            };
+            if let Some((word, _)) = token.ident() {
+                self.words.insert(word.to_string());
+                at = Some(word.to_string());
+            } else if let TokenKind::Literal(text) = token.kind {
+                let side = of.and(at.as_deref());
+                self.take_text(of.or(at.as_deref()), side, text.symbol.as_str());
             }
+        }
+    }
+
+    /// Takes in the `text` that `word` is given, for one `side` alone where the attribute names one.
+    fn take_text(&mut self, word: Option<&str>, side: Option<&str>, text: &str) {
+        match word {
+            Some("rename") => self.name.take(side, text),
+            Some("alias") => self.aliases.push(text.to_owned()),
+            Some("rename_all") => self.case.take(side, text),
+            Some("rename_all_fields") => self.case_of_fields.take(side, text),
+            Some(word @ ("tag" | "content")) => self.tags.push(format!("{word} {text}")),
+            Some(word) if THROUGH.contains(&word) => {
+                self.through.insert(word.to_owned(), text.to_owned());
+            }
+            _ => {}
         }
     }
 
