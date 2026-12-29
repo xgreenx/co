@@ -20,12 +20,13 @@ A rented machine (Ubuntu 24.04) that runs builds and tests, each in a folder tha
 <the tar with the files>
 ```
 
-It prints `waits 1` while another run has the folder, `started 1 <word>` when the command begins, what the command says, and as the last line `ended <word> <code> <seconds>`. The word is new for each run and unknown to the command. `refused: <why>` says that the order cannot run there. Without `ended` or `refused` the run was lost: the exit code is 255.
+It prints `waits 1` each minute while another run has the folder, `started 1 <word>` when the command begins, what the command says, and as the last line `ended <word> <code> <seconds>`. The word is new for each run and unknown to the command. `refused: <why>` says that the order cannot run there. Without `ended` or `refused` the run was lost: the exit code is 255.
 
 - **The files** are those of the tree and of its submodules, byte for byte. Ignored files are in no tree. No setting of the clone counts, so a filter named there starts nothing. The caller searches the files for keys first.
-- **The folder** is `/home/dev/work/<owner>/<name>/<branch>`, a git checkout. rsync compares by content, so a file that is equal keeps its time and is not built again. What the tree no longer has goes; what was built stays.
+- **The folder** is `/home/dev/work/<owner>/<name>/<branch>`, a git checkout. rsync compares by content, so a file that is equal keeps its time and is not built again. What the tree no longer has goes, and so does what a run wrote and the repository does not ignore; what was built stays.
 - **A new branch** begins with a copy of the folder that its repository used last, of those in which nothing runs. Every folder is built at the path `/home/dev/checkout`, so what one has built counts in its copy.
 - **One run at a time** in a folder; a second one waits. Other branches go beside it.
+- **Old folders** stay until something of yours removes them. `<branch>.lock` has the time of the last run; take that lock first, then remove `<branch>`, `<branch>.made` and `<branch>.names`.
 - **Limits:** 30 minutes, and the memory that the user `dev` may take. `/tmp` is the run's own, in memory.
 - **The exit code** is the command's, with 254 for its 252, 253 and 255. `ended <word> memory <seconds>` or `ended <word> time <seconds>` says that this limit ended the run.
 - **What comes back** is the log and the exit code. What the command writes stays there.
@@ -33,7 +34,7 @@ It prints `waits 1` while another run has the folder, `started 1 <word>` when th
 
 ## Setting it up
 
-- **A user `dev`** without sudo, whom one key opens. `BUILD_SERVER`, the folder that `send.sh` reads, holds that key as `run-key`, the server's `address` and its `known_hosts`, where the server is named `build-server`.
+- **A user `dev`** without sudo, whom one key opens. Give it a name and an email in git's settings: each run commits its files. `BUILD_SERVER`, the folder that `send.sh` reads, holds that key as `run-key`, the server's `address` and its `known_hosts`, where the server is named `build-server`.
 - **`run.sh`** as `/usr/local/bin/build-run`, with `bubblewrap`, `git` and `rsync`. Ubuntu keeps `bwrap` from working without root until `kernel.apparmor_restrict_unprivileged_userns` is 0.
 - **`/usr/local/bin/build-repositories <owner>/<name> <command>`**, a script of your own: it sets what a repository needs, such as its version of Node, brings its packages, and starts the command. `MADE` names a folder for its notes, which stays as long as the branch's.
 - **From outside** let in port 22 alone: tests start servers there.

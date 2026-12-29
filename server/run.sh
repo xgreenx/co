@@ -8,7 +8,7 @@
 # since one run at a time works there; <line>.names, the files of the run, each ended by a zero byte; and <line>.made, for
 # repositories.sh.
 #
-# It says `waits 1` while another run has the folder and `folder <path>` once that is its own. The caller then brings the files
+# It says `waits 1` each minute while another run has the folder and `folder <path>` once that is its own. The caller then brings the files
 # and the names there by rsync, writes a line `go`, and keeps this one's input open: when that ends, the command and all that it
 # started end too. After the line `begins` comes what the command says, on both of its outputs. `refused: <why>`: never here.
 # It exits with the command's code. 253 says that the kernel ended a process of the run for want of memory, 252 that the time was
@@ -31,7 +31,8 @@ mkdir -p "$all"
 
 exec 9> "$folder.lock"
 touch "$folder.lock"
-flock -n 9 || { echo "waits 1"; flock 9; }
+# Said each minute, since a caller that hears nothing takes the server for lost.
+flock -n 9 || { echo "waits 1"; until flock -w 60 9; do echo "waits 1"; done; }
 
 if [ ! -e "$folder/.git" ]; then
   # A new line of work begins with what the last run of its repository built, in the newest folder that no run has now.
@@ -58,10 +59,21 @@ read -r word && [ "$word" = go ] || { echo "the files did not come" >&2; exit 2;
 
 cd "$folder"
 # What the last run's files had and these lack goes; what was built stays.
-git ls-files -z | sort -z | comm -z -23 - <(sort -z "$folder.names") | xargs -0r rm -f --
+behind_a_link() { # whether a folder on the way to this file is a link now: the file there is another one
+  local at=$1
+  while [[ $at == */* ]]; do
+    at=${at%/*}
+    [ ! -L "$at" ] || return 0
+  done
+  return 1
+}
+git ls-files -z | sort -z | comm -z -23 - <(sort -z "$folder.names") |
+  while IFS= read -r -d '' gone; do behind_a_link "$gone" || printf '%s\0' "$gone"; done | xargs -0r rm -f --
 git add -u
 git --literal-pathspecs add -f --pathspec-from-file="$folder.names" --pathspec-file-nul
 git diff --cached --quiet HEAD 2> /dev/null || git commit -q --allow-empty --no-verify -m "The files of a run"
+# A file that an earlier run wrote is no part of this one, unless the repository ignores it, as it does what is built.
+git clean -ffdq || true
 
 # Every folder is built at one path, so what one has built counts in its copies. A /tmp of its own, in memory, and all of its
 # processes go with the run.

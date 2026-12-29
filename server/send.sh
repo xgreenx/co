@@ -7,7 +7,7 @@
 # The input stays open as long as the run is wanted: when it ends, the command there ends too, and so does this script.
 #
 # It prints:
-#   waits 1                      while another run has the folder
+#   waits 1                      each minute while another run has the folder
 #   started 1 <word>             the files are there and the command begins; <word> is new for each run and unknown to it
 #   …                            what the command says, on both of its outputs
 #   ended <word> <code> <secs>   the last line; this script ends with the same code. In place of the code stands `memory` or
@@ -75,7 +75,8 @@ run=$!
 exec 5> "$tmp/to" 6< "$tmp/from"
 { echo $(($# + 2)); printf '%s\0' "$repository" "$line" "$@"; } >&5 || true
 bring() { # By content, without times: a file that is equal there stays as old as it was, and nothing is built anew for it.
-  rsync -rlpcz -e "${ssh[*]}" "$tmp/files/" "$server:$1/" && rsync -c -e "${ssh[*]}" "$tmp/names" "$server:$1.names"
+  # A folder that is a file or a link now gives way.
+  rsync -rlpcz --force -e "${ssh[*]}" "$tmp/files/" "$server:$1/" && rsync -c -e "${ssh[*]}" "$tmp/names" "$server:$1.names"
 }
 word=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
 started=
