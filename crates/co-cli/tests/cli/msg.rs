@@ -986,6 +986,45 @@ fn a_line_that_waits_for_its_own_merge_is_not_sent() {
     assert_eq!(member.daemon.requests(), 0);
 }
 
+/// Break: send it as an ask of words, or leave the address out of the calls.
+#[test]
+fn a_send_that_says_no_answer_is_refused_with_each_call_to_type() {
+    let member = Member::with(Scripted::new());
+    let file = body("untold", "Please review it.\n");
+    let send = Send {
+        to: "dev-2".to_owned(),
+        body_file: file.clone(),
+        notice: false,
+        no_deadline: false,
+        re: None,
+        file: Vec::new(),
+        ask: false,
+        verdict: Vec::new(),
+        link: Vec::new(),
+        take: Vec::new(),
+        end: Vec::new(),
+        merge: None,
+        sha: None,
+        by_itself: false,
+        after: Vec::new(),
+        row: None,
+    };
+    let refused = member.run(Msg::Send(send)).err().expect("a refusal");
+    let refused = refused.to_string();
+    for flag in [
+        "--ask",
+        "--notice",
+        "--verdict <change>",
+        "--link <change or task/row>",
+        "--take <task/row>",
+        "--end <task/row>",
+    ] {
+        let call = format!("`co msg send dev-2 --body-file {file} {flag}`");
+        assert!(refused.contains(&call), "{call} is missing: {refused}");
+    }
+    assert_eq!(member.daemon.requests(), 0);
+}
+
 /// The review groups named, each of one role.
 fn groups(roles: &[&str]) -> Vec<Group> {
     roles.iter().map(|role| vec![(*role).to_owned()]).collect()

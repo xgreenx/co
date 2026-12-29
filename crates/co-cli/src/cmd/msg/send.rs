@@ -233,12 +233,28 @@ impl Send {
             return Ok(Kind::Notice);
         }
         let by = merge.map(AnsweredBy::Merge).or_else(|| self.answered_by());
-        by.map(Kind::Ask).ok_or_else(|| {
-            Refusal::new(
-                "say what answers it: --notice where it asks nothing, --ask where words do, or the act that does: \
-                 --verdict <change>, --link <change or task/row>, --take <task/row> or --end <task/row>",
-            )
-        })
+        by.map(Kind::Ask).ok_or_else(|| self.untold())
+    }
+
+    /// The refusal of a send that does not say what answers it: the same call with each flag that does.
+    fn untold(&self) -> Refusal {
+        let deadline = match self.no_deadline {
+            true => " --no-deadline",
+            false => "",
+        };
+        let call = format!(
+            "co msg send {}{deadline} --body-file {}",
+            self.to, self.body_file
+        );
+        Refusal::new(format!(
+            "not sent: it does not say what answers it. Send it again as one of these:\n\
+             - its reader's words answer it: `{call} --ask`\n\
+             - it asks nothing: `{call} --notice`\n\
+             - its reader's verdict answers it: `{call} --verdict <change>`\n\
+             - its reader's link of a request does: `{call} --link <change or task/row>`\n\
+             - its reader's take of a row does: `{call} --take <task/row>`\n\
+             - the end of a row does: `{call} --end <task/row>`"
+        ))
     }
 
     /// Whether it asks something new, no answer and no merge line.

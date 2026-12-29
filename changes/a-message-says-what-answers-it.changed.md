@@ -1,5 +1,5 @@
 - **What answers a message is said by its sender, not read out of its words.** `co msg send` refuses a new message
-  without one of these, and so does the daemon:
+  without one of these, and prints the same call with each. The daemon refuses it too:
   - `--ask`: an answer in words.
   - `--verdict <link>`, `--link <link>`, `--take <row>`, `--end <row>`, each as often as needed: those acts. The ask ends with
     the last of them. Its reader sees in the first line which ones are left.
