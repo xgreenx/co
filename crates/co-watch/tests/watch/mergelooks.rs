@@ -74,6 +74,7 @@ use co_store::{
     Does,
     Lack,
     Mover,
+    Movers as _,
     log::LogRow as _,
     roster::{
         Change,
@@ -749,6 +750,82 @@ fn the_duty_judges_anew_what_an_event_made_old_and_asks_once_for_all() {
     pass.expect("a pass");
     let asked: Vec<usize> = desk.began.try_iter().map(|look| look.ahead).collect();
     assert_eq!(asked, [2, 2]);
+}
+
+/// Breaks: judge a draft anew at each merge beside it; tell its words as new after one; keep one whose answer a merge can
+/// change; or keep a draft after its own event.
+#[test]
+fn a_merge_beside_it_has_the_duty_judge_only_what_that_can_change() {
+    let merge = GitHubEvent::merged(&pull(OTHER), &commit_id(HEAD));
+    let own = event(
+        Kind::PullRequest,
+        Some(pull(URL).number),
+        Some(PrChange::Pushed),
+    );
+    for (mover, again) in [
+        (Mover::Author(Does::Finish), false),
+        (Mover::Author(Does::Answer), false),
+        (Mover::Author(Does::Review), false),
+        (Mover::Author(Does::HandIn), false),
+        (Mover::Author(Does::Solve), true),
+        (Mover::Author(Does::Mend), true),
+        (Mover::Reviewers(Vec::new()), true),
+        (Mover::Nobody(Comes::Base), true),
+    ] {
+        let desk = Desk::open();
+        let waits = lacking("first", &[(mover.clone(), "first")]);
+        desk.says.send(Ok(waits)).expect("the judge listens");
+        let (desk, _) = desk.judges_ahead(&[]);
+        desk.looks.hear(&merge);
+        let last = desk.looks.mover(&pull(URL)).expect("a mover");
+        assert_eq!((last.mover, last.old), (mover, again));
+        let says: &[&str] = if again { &["second"] } else { &[] };
+        let (desk, judged) = desk.judges_ahead(says);
+        assert_eq!(judged.len(), says.len());
+        if !again {
+            desk.looks.hear(&own);
+            assert_eq!(desk.judges_ahead(&["second"]).1, [pull(URL)]);
+        }
+    }
+
+    let desk = Desk::open();
+    let waits = lacking("first", &[(Mover::Author(Does::Finish), "first")]);
+    desk.says.send(Ok(waits)).expect("the judge listens");
+    let (desk, _) = desk.judges_ahead(&[]);
+    desk.looks.hear(&merge);
+    desk.is_judged_anew();
+}
+
+/// GitHub names no request with a check where several stand at its commit. Breaks: judge the others of the repository too; or
+/// leave one whose commit it is, or all where no request is known to stand there, as for the main branch.
+#[test]
+fn a_check_that_names_its_commit_is_of_the_request_there() {
+    let elsewhere = "b".repeat(40);
+    let check = |head: &str| GitHubEvent {
+        head: Some(commit_id(head)),
+        ..event(Kind::CheckSuite, None, None)
+    };
+    let desk = Desk::open();
+    desk.tasks
+        .append("T-0001", &session("local_developer"), linked(OTHER), None)
+        .expect("a link");
+    let other = Awaits {
+        head: Some(commit_id(&elsewhere)),
+        ..judged("other")
+    };
+    desk.says("first");
+    desk.says
+        .send(Ok(other.clone()))
+        .expect("the judge listens");
+    let (desk, both) = desk.judges_ahead(&[]);
+    assert_eq!(both, [pull(URL), pull(OTHER)]);
+    desk.looks.hear(&check(HEAD));
+    let (desk, judged) = desk.judges_ahead(&["mended"]);
+    assert_eq!(judged, [pull(URL)]);
+    desk.looks.hear(&check(&"c".repeat(40)));
+    desk.says("mended");
+    desk.says.send(Ok(other)).expect("the judge listens");
+    assert_eq!(desk.judges_ahead(&[]).1, [pull(URL), pull(OTHER)]);
 }
 
 /// Break: judge one anew by its events alone, and a round of reviews that ended by time keeps its author waiting.
