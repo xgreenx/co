@@ -328,20 +328,14 @@ impl Lints {
     /// The places that did not stand `before`. One that is gone from another file was moved: what it is known by tells, since
     /// its words may count what the move left out.
     fn new_places(&self, before: &Lints) -> Vec<Find> {
-        let at = |find: &Find| (find.file.clone(), find.lint.clone(), find.key.clone());
-        let stood: BTreeSet<_> = before.finds.iter().map(at).collect();
-        let stands: BTreeSet<_> = self.finds.iter().map(at).collect();
+        let (stood, stands) = (Stood::of(&before.finds), Stood::of(&self.finds));
         let mut gone: HashMap<(&str, &str), u32> = HashMap::new();
-        for find in before
-            .finds
-            .iter()
-            .filter(|find| !stands.contains(&at(find)))
-        {
-            *gone.entry((&find.lint, &find.key)).or_default() += 1;
+        for find in before.finds.iter().filter(|find| !stands.holds(find)) {
+            *gone.entry((&find.lint, stood.first_key(find))).or_default() += 1;
         }
-        let new = self.finds.iter().filter(|find| !stood.contains(&at(find)));
+        let new = self.finds.iter().filter(|find| !stood.holds(find));
         let new = new.filter(|find| {
-            match gone.get_mut(&(find.lint.as_str(), find.key.as_str())) {
+            match gone.get_mut(&(find.lint.as_str(), stands.first_key(find))) {
                 Some(left) if *left > 0 => {
                     *left -= 1;
                     false
@@ -350,5 +344,34 @@ impl Lints {
             }
         });
         new.cloned().collect()
+    }
+}
+
+/// The finds of one commit, each by its file, its lint and what it is known by there.
+struct Stood<'f>(HashSet<(&'f str, &'f str, &'f str)>);
+
+impl<'f> Stood<'f> {
+    fn of(finds: &'f [Find]) -> Stood<'f> {
+        let finds = finds.iter();
+        Stood(
+            finds
+                .map(|find| (&*find.file, &*find.lint, &*find.key))
+                .collect(),
+        )
+    }
+
+    fn holds(&self, find: &Find) -> bool {
+        self.0.contains(&(&*find.file, &*find.lint, &*find.key))
+    }
+
+    /// What `find`, one of these, is known by without the number that a second one of its key has in its file: in another
+    /// file it may be the first.
+    fn first_key<'a>(&self, find: &'a Find) -> &'a str {
+        let numbered = find.key.rsplit_once(' ');
+        numbered
+            .filter(|(_, number)| number.parse::<u32>().is_ok())
+            .map(|(first, _)| first)
+            .filter(|first| self.0.contains(&(&*find.file, &*find.lint, *first)))
+            .unwrap_or(&find.key)
     }
 }
