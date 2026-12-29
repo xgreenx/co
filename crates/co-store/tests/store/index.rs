@@ -25,7 +25,11 @@ use co_core::{
     Decision,
     Event,
     Joined,
+    NamesChange as _,
+    PrJoined,
     StepTaken,
+    TakeSaid,
+    Taken,
     Unassigned,
     Verdict,
     WindowGranted,
@@ -417,6 +421,49 @@ fn one_task_is_shared_until_its_own_log_changes() -> Outcome {
             .is_some_and(|kept| Arc::ptr_eq(&kept, &after))
     );
     assert!(logs.store.shared("T-0009").is_err());
+    Ok(())
+}
+
+/// Breaks: tell it only where every log is looked at; or lose it once the task's own log grows.
+#[test]
+fn a_task_knows_who_wrote_a_part_of_its_change_by_a_row_of_another() -> Outcome {
+    let logs = readers()?;
+    let made = |row: &str| {
+        let taken = Taken {
+            role: "developer".to_owned(),
+            member: "local_late".to_owned(),
+            name: "late".to_owned(),
+            row: row.to_owned(),
+            repos: vec![REPO.to_owned()],
+            word: None,
+            said: TakeSaid::default(),
+        };
+        let joined = PrJoined {
+            url: pull(URL).into(),
+            rows: vec![row.to_owned()],
+        };
+        [
+            ("local_manager", created()),
+            ("local_late", taken.into()),
+            ("local_late", joined.into()),
+        ]
+    };
+    logs.write(
+        "T-0007",
+        &[("local_manager", created()), ("local_manager", linked(URL))],
+    )?;
+    logs.write("T-0008", &made("Roof"))?;
+    let knows = |task: &Task| {
+        let writers = task.written_elsewhere.get(&pull(URL).name());
+        writers.is_some_and(|writers| writers.contains("local_late"))
+    };
+    let index = logs.updated()?;
+    assert!(index.tasks().any(|task| task.id == "T-0007" && knows(task)));
+
+    logs.write("T-0007", &[("local_member", noted("execution", "more"))])?;
+    let alone = logs.store.shared("T-0007")?;
+    assert!(knows(&alone), "its log alone was read");
+    logs.updated()?;
     Ok(())
 }
 

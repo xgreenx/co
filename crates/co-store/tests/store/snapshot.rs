@@ -17,15 +17,21 @@ use std::{
 };
 
 use co_core::{
+    Body,
     Build,
     Command,
     CommandRunner,
     Config,
     Created,
     Done,
+    Event,
+    NamesChange as _,
+    PrJoined,
     Routing,
     RunError,
     System,
+    TakeSaid,
+    Taken,
     Whole as _,
 };
 use co_fixtures::{
@@ -35,6 +41,11 @@ use co_fixtures::{
     store::{
         Clones,
         git,
+    },
+    tasks::{
+        URL,
+        linked,
+        pull,
     },
 };
 use co_store::{
@@ -171,6 +182,54 @@ fn a_snapshot_reads_the_tasks_its_branch_last_committed() -> Outcome {
         (vec![first.as_str(), second.as_str()], 0)
     );
     assert_eq!(snapshot.place(), branch.place());
+    Ok(())
+}
+
+/// Break: read each task of the branch for itself, so that none knows of the rows of another.
+#[test]
+fn a_task_of_the_branch_knows_who_wrote_a_part_of_its_change_by_a_row_of_another()
+-> Outcome {
+    let branch = Branch::open()?;
+    let (first, second) = (branch.create("first")?, branch.create("second")?);
+    let taken = Taken {
+        role: "developer".to_owned(),
+        member: "local_late".to_owned(),
+        name: "late".to_owned(),
+        row: "Roof".to_owned(),
+        repos: vec!["ada/company".to_owned()],
+        word: None,
+        said: TakeSaid::default(),
+    };
+    let joined = PrJoined {
+        url: pull(URL).into(),
+        rows: vec!["Roof".to_owned()],
+    };
+    let paths = [first, second].map(|task| format!("{task}/events.jsonl"));
+    for (path, bodies) in paths
+        .iter()
+        .zip([vec![linked(URL)], vec![Body::from(taken), joined.into()]])
+    {
+        let mut log = OpenOptions::new()
+            .append(true)
+            .open(branch.root.join(path))?;
+        for body in bodies {
+            let event = Event {
+                at: "2026-12-15T10:00:00+00:00".parse()?,
+                session: "local_late".into(),
+                body,
+            };
+            writeln!(log, "{}", event.to_json()?)?;
+        }
+    }
+    branch
+        .root
+        .commit_paths(&paths.each_ref().map(String::as_str), "a second row");
+    let committed = branch.store.snapshot()?.tasks()?;
+    let [first, _] = committed.tasks.as_slice() else {
+        return Err("two tasks".into());
+    };
+    let writers = first.written_elsewhere.get(&pull(URL).name());
+    assert!(writers.is_some_and(|writers| writers.contains("local_late")));
     Ok(())
 }
 

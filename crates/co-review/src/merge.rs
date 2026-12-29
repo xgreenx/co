@@ -1372,7 +1372,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 
     /// The method that the merge of `pr` asks for, as its merge line tells it; `joint` where the line says that it is a joint
-    /// request. GitHub is read only for one with rows of several members.
+    /// request. GitHub is read only for one with rows of several members, and one that it does not show then is refused.
     pub fn asked_method(
         &self,
         github: &impl GitHub,
@@ -1382,7 +1382,12 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let mut several = None;
         if !joint && self.is_of_several(&self.store.as_ref().tasks()?, pr)? {
             let states = github.merge_states(slice::from_ref(pr))?.whole()?;
-            several = states.get(pr).map(|merge| merge.methods);
+            let merge = states.get(pr).ok_or_else(|| {
+                Refusal::new(format!(
+                    "GitHub does not show {pr}, so how it merges is not known."
+                ))
+            })?;
+            several = Some(merge.methods);
         }
         Ok(self.method_for(&pr.repo, joint, several))
     }
