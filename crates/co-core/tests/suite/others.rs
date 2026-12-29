@@ -114,13 +114,16 @@ fn no_monitor_hook_or_filter_of_the_clone_starts() -> Outcome {
 /// A caller that itself runs in a sandbox; on Linux, one on a system without any.
 struct Boxed;
 
+/// Its sandbox. Inside a profile that forbids nothing, macOS starts a second one.
+const HOLDS: &str =
+    r#"(version 1)(allow default)(deny file-write* (literal "/co-test"))"#;
+
 impl CommandRunner for Boxed {
     fn run(&self, command: &Command) -> Result<Done, RunError> {
         if cfg!(not(target_os = "macos")) {
             return System::default().run(command);
         }
-        let around = ["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)"]
-            .map(str::to_owned);
+        let around = ["/usr/bin/sandbox-exec", "-p", HOLDS].map(str::to_owned);
         let argv = around.into_iter().chain(command.argv().iter().cloned());
         System::default().run(&command.clone().with_argv(argv))
     }
