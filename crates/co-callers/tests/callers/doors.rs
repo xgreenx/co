@@ -6,6 +6,8 @@ use crate::{
         Name,
         Post,
     },
+    compiled::Outcome,
+    opens::entries,
 };
 
 /// The ways from the one function that the change of `old` changes in `code`, up to its entry points.
@@ -190,6 +192,55 @@ fn what_goes_on_beside_the_rest_is_a_task() {
         ["Command post: main"],
         "the program itself holds the closure"
     );
+}
+
+/// Breaks: have a row that says who takes a function switch off the usual row for commands; or leave that on beside another
+/// kind of row, which has always taken its place.
+#[test]
+fn a_row_of_takers_leaves_the_usual_commands() -> Outcome {
+    let post = Post::new();
+    let of = |rules: &str| -> Outcome<_> { entries(&post.with_rules(rules)?) };
+    let usual = of("")?;
+    let takes = "[[entry]]\nkind = \"task\"\ntakes = [\"tokio::spawn\"]\n";
+    let duty = "[[entry]]\nkind = \"duty\"\ntrait = \"Nobody\"\n";
+    assert_eq!(of(takes)?, usual);
+    assert_ne!(of(duty)?, usual);
+    assert_eq!(of(&format!("{takes}{duty}"))?, of(duty)?);
+    Ok(())
+}
+
+/// Break: take a row that would never match, as if it did.
+#[test]
+fn a_taker_that_nothing_is_told_of_is_refused() {
+    let post = Post::new();
+    let refused = |row: &str| {
+        let rules = format!("[[entry]]\nkind = \"task\"\n{row}\n");
+        let read = post.with_rules(&rules).map(drop);
+        read.map_err(|error| error.to_string())
+    };
+    assert_eq!(refused("takes = [\"std::spawn_scoped\"]"), Ok(()));
+    for (row, why) in [
+        ("takes = [\"spawn\"]", "is no `<package>::<function>`"),
+        (
+            "takes = [\"tokio::task::spawn\"]",
+            "is no `<package>::<function>`",
+        ),
+        (
+            "takes = [\"std::map\"]",
+            "nothing is told but `std::spawn` and `std::spawn_scoped`",
+        ),
+        (
+            "takes = [\"core::map\"]",
+            "nothing is told but `std::spawn` and `std::spawn_scoped`",
+        ),
+        (
+            "takes = [\"tokio::spawn\"]\ncalls = \"tokio::spawn\"",
+            "has one of `command`, `trait`, `calls` and `takes`",
+        ),
+    ] {
+        let error = refused(row).expect_err(row);
+        assert!(error.contains(why), "{row}: {error}");
+    }
 }
 
 const OPEN: &str = r#"#[rpc(server, namespace = "eth")]
