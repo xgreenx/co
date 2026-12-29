@@ -469,6 +469,7 @@ fn the_texts_of_a_clone_are_read_by_the_daemon() -> Outcome {
     let pack = members.join(pack);
     let asks = Arc::new(Mutex::new(Vec::new()));
     let heard = Arc::clone(&asks);
+    let built = head.clone();
     let mut linted = Linted {
         finds: vec![Found {
             lint: Lint::NO_CALLER.name(),
@@ -489,7 +490,10 @@ fn the_texts_of_a_clone_are_read_by_the_daemon() -> Outcome {
         tasks: &tasks,
     }
     .serve(move |asked: Request<OfClone>| match asked.ask {
-        OfClone::Build(_) => Answer::of(&Pointing::Soon),
+        OfClone::Build(build) => {
+            assert_eq!(build.pointed.head.to_string(), built);
+            Answer::of(&Pointing::Soon)
+        }
         OfClone::Texts(texts) => {
             assert_eq!(asked.route, TextsRoute::NAME);
             let is_handed = pack.exists();
