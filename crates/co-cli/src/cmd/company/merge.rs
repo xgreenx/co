@@ -20,12 +20,18 @@ use co_core::{
         OWNER,
         REPOSITORY,
     },
-    daemon::ask,
+    daemon::{
+        StoreId,
+        ask,
+    },
 };
 use co_github::{
+    ActsFolder,
     AskAgain,
     Gh,
     Lent,
+    Mirrors,
+    Source,
 };
 use co_messages::{
     envelope::MessageId,
@@ -75,7 +81,14 @@ use crate::{
     Context,
     about::About,
     cmd::{
-        doers::CompanyDoers,
+        daemon::copies::{
+            CopyUse,
+            StateCopies,
+        },
+        doers::{
+            CompanyDoers,
+            FetchesAs as _,
+        },
         msg::{
             ANSWER,
             Print,
@@ -287,12 +300,20 @@ impl MergeArgs {
         let (requests, mut refused) = self.requests(&lines);
         let Post { place, out } = post;
         let settings = Settings::of(co.build)?;
+        let home = place.records_home()?;
+        let store = StoreId::of(place.reader()?.root())?;
+        let copies = Mirrors {
+            folder: StateCopies::of(ActsFolder::of(&home, &store).path().to_owned())
+                .at(CopyUse::Reverts),
+            source: Source::github(co.build.fetches_as()),
+            forks: Arc::default(),
+        };
         let doers = CompanyDoers::installed(
             github,
             co.build,
             &settings,
-            &place.records_home()?,
-            &place.state_dir()?,
+            (&home, &store),
+            copies,
         )?
         .signed_by(place.app());
         let mains = place.mains().or_else(|why| {

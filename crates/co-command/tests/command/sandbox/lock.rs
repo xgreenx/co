@@ -362,6 +362,53 @@ fn a_reader_reads_no_closed_file_but_an_open_one_and_switches_the_lock_off() -> 
     Ok(())
 }
 
+/// Breaks: leave the readers' `kept` out of their profile; keep the lock's own folder with what stands beside it, and no
+/// lead lays the next lock; write it before the open paths, and the open file in it is
+/// removed; or let a folder above it be renamed, and a new one stands in its place.
+#[test]
+#[cfg(target_os = "macos")]
+fn a_reader_reads_what_is_kept_from_its_writing_and_still_switches_the_lock_off()
+-> Outcome {
+    let home = Home::open()?;
+    fs::create_dir_all(home.folder.join("work/log/one"))?;
+    fs::write(home.folder.join("work/log/one/events"), "written")?;
+    let table = TABLE.replace(
+        "readers = {",
+        "readers = { kept = [\"~/work/log/*/events\", \"~/keys/shut\", \"~/.local/state/co/one\"],",
+    );
+    home.lock.lay(&toml::from_str::<Lock>(&table)?)?;
+    for line in [
+        "echo x >> work/log/one/events",
+        "echo x > work/log/one/events",
+        "rm work/log/one/events",
+        "mv work/log/one/events work/moved",
+        "ln work/log/one/events work/linked && echo x >> work/linked",
+        "mv work/log/one work/gone",
+        "mv work gone",
+        "mkdir -p work/log/two && echo x > work/log/two/events",
+        "echo x >> keys/shut/login",
+        "rm -f keys/shut/login",
+        "echo x > keys/shut/new",
+    ] {
+        let (went, said) = home.runs("lead", line)?;
+        assert!(!went, "{line}: {said}");
+    }
+    for (line, read) in [
+        ("cat work/log/one/events", "written"),
+        ("cat keys/shut/login", "signed in"),
+    ] {
+        assert_eq!(home.runs("lead", line)?, (true, read.to_owned()), "{line}");
+    }
+    assert!(home.runs("lead", "echo x > work/log/one/other")?.0);
+    let lays = "cd .local/state/co/lock && for one in run profile.sb profile-read.sb; do \
+                cp $one new && mv new $one || exit 1; done";
+    let (went, said) = home.runs("lead", lays)?;
+    assert!(went, "the lock is laid anew from inside: {said}");
+    assert!(home.runs("lead", "touch .local/state/co/lock/off")?.0);
+    assert!(home.runs("lead", "echo x >> work/log/one/events")?.0);
+    Ok(())
+}
+
 /// An open folder opens no narrower place in it, nor lets one move or be linked out. Breaks, each in turn: write the open
 /// paths last, and the lead reads the inner word; close only its reading again, and `mv` takes it out.
 #[test]
@@ -622,6 +669,28 @@ fn a_reader_starts_the_free_programs_and_none_of_its_outside() -> Outcome {
     assert!(!went && said.contains("not permitted"), "{said}");
     let (went, said) = home.runs("lead", "/bin/ps -p $$ -o pid=")?;
     assert!(went, "{said}");
+    Ok(())
+}
+
+/// Break: take a readers' `kept` that holds the switch, and nobody under a lock takes it off.
+#[test]
+fn what_is_kept_from_a_reader_leaves_it_the_switch() -> Outcome {
+    let home = Home::open()?;
+    let stands = |kept: &str| -> Result<io::Result<()>, Box<dyn Error>> {
+        let named = format!("readers = {{ kept = [\"{kept}\"],");
+        let lock: Lock = toml::from_str(&TABLE.replace("readers = {", &named))?;
+        Ok(lock.standing(&home.folder).map(drop))
+    };
+    for kept in [
+        "~/.local",
+        "~/.local/state/co",
+        "~/.local/state/co/lock",
+        "~/.local/state/co/l*",
+    ] {
+        let why = stands(kept)?.expect_err(kept).to_string();
+        assert!(why.contains(kept), "{why}");
+    }
+    assert!(stands("~/.local/state/co/one")?.is_ok());
     Ok(())
 }
 

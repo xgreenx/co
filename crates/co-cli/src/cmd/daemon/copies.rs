@@ -1,4 +1,5 @@
-//! The daemon's copies of the repositories: the folder `copies` of its state, with a folder in it for each use.
+//! The copies of the repositories that `co` keeps: the folder `copies` of the daemon's state, or of what a merging command
+//! writes, with a folder in it for each use.
 
 use std::path::PathBuf;
 
@@ -22,7 +23,7 @@ pub enum CopyUse {
     Names,
     /// A run's workflows are read before it starts again.
     Runs,
-    /// A revert is tried, for a press and for a command that merges.
+    /// A revert is tried: for a press in the daemon's copies, for a command that merges in its own.
     Reverts,
     /// The commits of a push are looked up on our branches.
     Pushes,
@@ -45,14 +46,15 @@ impl CopyUse {
     }
 }
 
-/// The folders of the copies in one daemon's state.
+/// The folders of the copies in one folder: the daemon's state, or the one beside the acts' locks that a merging command
+/// writes.
 #[derive(Clone, Debug)]
 pub struct StateCopies {
     state: PathBuf,
 }
 
 impl StateCopies {
-    /// Those in the state folder `state`.
+    /// Those in the folder `state`.
     pub fn of(state: PathBuf) -> StateCopies {
         StateCopies { state }
     }

@@ -62,8 +62,8 @@ impl Tool {
     }
 
     /// git under the settings of the repository it runs in alone ([`Env::own_git`]), but for those that [`Command::STEADY`]
-    /// switches off, and none that starts a program or fetches what the repository lacks: whoever can write in its folder
-    /// could else have a program of theirs run here.
+    /// switches off, and none that starts a program, fetches what the repository lacks or puts another object in the place
+    /// of one: whoever can write in its folder could else have a program of theirs run here, or a commit read as another.
     pub(crate) fn own_git() -> Tool {
         let git = Tool::new("git");
         let mut env = git.env.own_git();
@@ -77,6 +77,7 @@ impl Tool {
         env.0.extend([
             set("GIT_CONFIG_COUNT".to_owned(), &NO_PROGRAM.len().to_string()),
             set("GIT_NO_LAZY_FETCH".to_owned(), "1"),
+            set("GIT_NO_REPLACE_OBJECTS".to_owned(), "1"),
         ]);
         Tool {
             lead: &Command::STEADY,

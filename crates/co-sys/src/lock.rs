@@ -6,6 +6,7 @@ use std::{
         TryLockError,
     },
     io,
+    os::unix::fs::OpenOptionsExt as _,
     path::Path,
 };
 
@@ -26,12 +27,13 @@ impl FileLock {
         FileLock::made(path).and_then(FileLock::try_of)
     }
 
-    /// The file at `path`, made when missing.
+    /// The file at `path`, made when missing; an error where a link stands there, which could name any other file.
     fn made(path: &Path) -> io::Result<File> {
         File::options()
             .create(true)
             .truncate(false)
             .write(true)
+            .custom_flags(libc::O_NOFOLLOW)
             .open(path)
     }
 
