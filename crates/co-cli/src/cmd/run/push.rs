@@ -669,6 +669,7 @@ impl PushRun<'_, '_, '_> {
                     push: Some(PushOf {
                         run: self.id,
                         owner: self.what.owner.clone(),
+                        branch: self.to.branch().map(str::to_owned),
                     }),
                     ..AddArgs::of(
                         (self.what.task.clone(), self.what.row.clone()),

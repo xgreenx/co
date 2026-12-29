@@ -52,7 +52,6 @@ use co_core::{
     GitDir,
     MANAGER,
     Pid,
-    PullRequestRef,
     Refusal,
     Refuses,
     Repo,
@@ -199,6 +198,7 @@ pub mod order;
 pub(crate) mod push;
 pub mod start;
 pub(crate) mod stopped;
+pub mod whose;
 
 use hand::HandArgs;
 use macos::{
@@ -209,6 +209,7 @@ use macos::{
 use names::NameSearch;
 use order::OrderArgs;
 use stopped::Stopped;
+use whose::Whose;
 
 /// How long GitHub's Linux machines have for a whole run, before the other machine takes it.
 const SHARED: SignedDuration = SignedDuration::from_mins(40);
@@ -310,6 +311,8 @@ struct PushOf {
     run: u64,
     /// Whose push it is: its run is a process of its own, which no session starts a command from.
     owner: String,
+    /// The branch that it sends.
+    branch: Option<String>,
 }
 
 /// `co run list`.
@@ -529,58 +532,22 @@ impl<'c, 'e> Queue<'c, 'e> {
         Ok(Directory::load(store)?.manager() == Some(caller.as_str()))
     }
 
-    /// The refusal of `files` where a commit of a request from a stranger's fork is in them: nothing of such a one is
-    /// built before the owner lets it. A commit that a branch of the repository holds is ours, whatever request lists it
-    /// too. Of a closed request `look` knows the head alone.
+    /// The refusal of `files` where a commit in them is a stranger's: nothing of such a one is built before the owner lets it.
     fn stranger(
         &self,
         files: &Files,
         look: Option<&Look>,
     ) -> Result<Option<Refusal>, Refusal> {
-        let (Some(repo), Some(commit)) = (&files.repo, &files.commit) else {
-            return Ok(None);
+        let whose = Whose {
+            github: &self.company.github()?,
+            files,
+            look: look.cloned(),
+            looks: &|repo| Look::now(&files.clone, repo),
         };
-        let mut own = files.beyond_main(commit)?;
-        if own.is_empty() {
-            return Ok(None);
-        }
-        match look.map(|look| look.beyond_branches(&files.clone, commit)) {
-            Some(Ok(beyond)) => own = beyond,
-            Some(Err(why @ Stays::Shut(_))) => return Err(Refusal::of(why)),
-            // Nothing says what the branches hold, so each commit is looked for.
-            None | Some(Err(_)) => {}
-        }
-        if own.is_empty() {
-            return Ok(None);
-        }
-        let github = self.company.github()?;
-        let open = github.open_pulls(repo)?;
-        let of = open.into_iter().find(|one| {
-            one.fork && !one.ours && one.commits.iter().any(|sha| own.contains(sha))
-        });
-        let mut of = of.map(|one| one.pr);
-        if of.is_none() {
-            let headed = match look.map(|look| look.requests(&own)) {
-                Some(Err(why @ Stays::Shut(_))) => return Err(Refusal::of(why)),
-                // No stranger has a fork of what GitHub shows to none.
-                None | Some(Err(_)) => Vec::new(),
-                Some(Ok(numbers)) => numbers,
-            };
-            let headed: Vec<PullRequestRef> = headed
-                .into_iter()
-                .map(|number| PullRequestRef {
-                    repo: repo.clone(),
-                    number,
-                })
-                .collect();
-            if !headed.is_empty() {
-                of = github.stranger_s(&headed)?;
-            }
-        }
-        Ok(of.map(|pr| {
+        Ok(whose.stranger()?.map(|stranger| {
             Refusal::new(format!(
-                "not queued: {pr} comes from a stranger's fork, and none of its code runs before {OWNER} lets it. The {} asks, \
-                 and starts the run with `--server \"<why>\"` then",
+                "not queued: {stranger}, and none of its code runs before {OWNER} lets it. The {} asks, and starts the run with \
+                 `--server \"<why>\"` then",
                 called(MANAGER)
             ))
         }))
@@ -1451,7 +1418,9 @@ impl AddArgs {
             .roster()?
             .member(&owner)
             .map(|member| RoleKey::from(member.role.as_str()));
-        let branch = files.branch();
+        // The clone may stand on another branch by now than the one that its push sends.
+        let pushed = self.push.as_ref().and_then(|push| push.branch.clone());
+        let branch = pushed.or_else(|| files.branch());
         let mut what = What {
             owner,
             task: self.task,

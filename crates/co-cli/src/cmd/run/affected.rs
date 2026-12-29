@@ -121,7 +121,7 @@ impl Choice {
                 base: base.clone(),
                 head: base.clone(),
             };
-            company.point(pointed, &files.clone, false)
+            company.point((pointed, &files.clone), false, || false)
         });
         match stands {
             Err(why) => why,

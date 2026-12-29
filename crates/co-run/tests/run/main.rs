@@ -1342,6 +1342,38 @@ fn on_another_machine_a_run_waits_for_those_that_go_next_too() {
     assert_eq!(behind(again, 3), [front.id(), ada.id(), ben.id()]);
 }
 
+/// Breaks: give a place on another machine to a run whose folder there another one has, which keeps the runs of other branches
+/// waiting; or hold back one of another repository, or one whose folder nobody knows yet.
+#[test]
+fn on_another_machine_a_run_waits_for_its_folder_without_a_place() {
+    let machine = Machine::new();
+    let add = |repo: &str, branch: Option<&str>| {
+        let what = What {
+            lane: Lane::Away,
+            repo: Some(repo.parse().expect("a repository")),
+            branch: branch.map(str::to_owned),
+            ..machine.what(&["true"])
+        };
+        let place = machine.runs.add(what, SystemClock.now().into());
+        place.expect("a place")
+    };
+    let first = add("ada/engine", Some("lights"));
+    let second = add("ada/engine", Some("lights"));
+    let other = add("ada/engine", Some("lamps"));
+    let far = add("ada/loom", Some("lights"));
+    let bare = add("ada/engine", None);
+    let places = NonZeroUsize::new(4).expect("not zero");
+    let goes = |place: &Place| {
+        let looks = &mut Over::default();
+        let standing = machine.runs.standing(place.entry(), places, looks);
+        matches!(standing.expect("a look"), Standing::First(_))
+    };
+    assert_eq!([&first, &second].map(goes), [true, false]);
+    assert_eq!([&other, &far, &bare].map(goes), [true; 3]);
+    drop(first);
+    assert!(goes(&second));
+}
+
 /// Breaks: let a run that nobody waits for go before one added later; or count it for its member, whose own run then waits
 /// behind another member's, while it waits or once it goes; or name it among the runs that its member goes on after.
 #[test]

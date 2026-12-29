@@ -109,6 +109,7 @@ use tempfile::TempDir;
 use crate::{
     done::Done,
     ran::short_home,
+    run::OpenRequest as _,
     stand_in::{
         Answer,
         StandIn,
@@ -196,6 +197,22 @@ impl World {
             .env("HOME", self.folder.path())
             .env("CLAUDE_CODE_HOST_SESSION_ID", session)
             .current_dir(at);
+        Done::of(command.output()?)
+    }
+
+    /// `co callers <args>` in the clone, with the programs in `tools` before all others.
+    fn co_with(&self, tools: &Path, args: &[&str]) -> Outcome<Done> {
+        let path = env::var_os("PATH").unwrap_or_default();
+        let paths = iter::once(tools.to_owned()).chain(env::split_paths(&path));
+        let mut command = Command::new(&self.program);
+        command
+            .arg("callers")
+            .args(args)
+            .env("PATH", env::join_paths(paths)?)
+            .env("CO_STORE", self.folder.path().join("tasks"))
+            .env("HOME", self.folder.path())
+            .env("CLAUDE_CODE_HOST_SESSION_ID", "local_reader")
+            .current_dir(self.folder.path().join("station"));
         Done::of(command.output()?)
     }
 
@@ -973,6 +990,33 @@ fn a_change_without_code_is_told_so_before_anything_is_built() -> Outcome {
     world.co(&["tests"])?;
     let start = pointed.join(format!("{0}-{0}.pack", world.base));
     assert!(start.exists(), "a test may read the text");
+    Ok(())
+}
+
+/// Breaks: hand the daemon a commit of a stranger's request that is not its last one, or work on top of it.
+#[test]
+fn a_change_with_a_stranger_s_commit_below_its_last_one_is_not_handed_over() -> Outcome {
+    let world = World::new()?;
+    StandIn {
+        home: world.folder.path(),
+        tasks: &world.folder.path().join("tasks"),
+    }
+    .serve(|_: Request<PointAsk>| Answer::of(&Pointing::Rests));
+    let clone = world.folder.path().join("station");
+    let theirs = world.freshened()?;
+    fs::write(clone.join("src/main.rs"), "fn main() {}\nfn on_top() {}\n")?;
+    clone.commit_all("on top of it");
+    let tools = world.folder.path().join("tools");
+    fs::create_dir(&tools)?;
+    let id = StoreId::of(&world.folder.path().join("tasks"))?;
+    let members = Home::at(world.folder.path()).members_dir(&id);
+    let pointed = members.join("pointed/acme/station");
+    for (fork, handed) in [(true, false), (false, true)] {
+        tools.join("gh").answers_open(&theirs, fork)?;
+        let told = world.co_with(&tools, &["of"])?;
+        let said = format!("{told}").contains("nothing of a request from outside");
+        assert_eq!((said, pointed.exists()), (fork, handed), "{told}");
+    }
     Ok(())
 }
 
