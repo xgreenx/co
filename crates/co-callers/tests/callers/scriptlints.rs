@@ -464,6 +464,7 @@ fn a_lint_that_came_with_an_update_is_no_fault_of_the_change() -> Outcome {
     let nothing = Brought::Looked {
         finds: Vec::new(),
         unread: BTreeMap::new(),
+        before: BTreeMap::new(),
         fault: None,
     };
     shelf.keep(&index(&head, "")?, Some(&base))?;
@@ -586,6 +587,7 @@ fn a_pair_that_answers_stays_after_a_second_update() -> Outcome {
     let nothing = Brought::Looked {
         finds: Vec::new(),
         unread: BTreeMap::new(),
+        before: BTreeMap::new(),
         fault: None,
     };
     let folder = state.path().join("indexes/a/post");

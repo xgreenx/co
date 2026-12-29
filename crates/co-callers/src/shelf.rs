@@ -327,6 +327,8 @@ pub enum Brought {
         finds: Vec<Find>,
         /// The changed files that the compiler did not read, before the change or after it.
         unread: BTreeMap<String, Unseen>,
+        /// Those of them that something in the commit before the change keeps from the compiler there, each with why.
+        before: BTreeMap<String, String>,
         /// What the change itself keeps the compiler from reading, with why.
         fault: Option<String>,
     },
@@ -1098,6 +1100,7 @@ impl Shelf {
             finds.retain(|find| touched.contains(find.file.as_str()));
         }
         let new = asked.unread_by(&base, touched, runner)?;
+        let before = base.keeps(new.keys());
         // What was not read before the change may have stood there.
         finds.retain(|find| new.get(&find.file) != Some(&Unseen::ByAll));
         let mut unread = asked.unread_by(&head, touched, runner)?;
@@ -1108,6 +1111,7 @@ impl Shelf {
         Ok(Brought::Looked {
             finds,
             unread,
+            before,
             fault: self.fault(&asked.head, Some(&asked.base))?,
         })
     }

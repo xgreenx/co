@@ -626,6 +626,7 @@ impl Linter {
             Ok(Brought::Looked {
                 finds,
                 unread,
+                before,
                 fault,
             }) => {
                 for lint in rules.compiled() {
@@ -661,7 +662,14 @@ impl Linter {
                         }
                         by_change(why)
                     }
-                    None => Gap::Tool(NOT_READ.to_owned()),
+                    None => {
+                        for (file, why) in &before {
+                            let own = files.remove_entry(file.as_str());
+                            let own = own.into_iter().collect();
+                            linted.miss_compiled(rules, &own, &Gap::Base(why.clone()));
+                        }
+                        Gap::Tool(NOT_READ.to_owned())
+                    }
                 };
                 return linted.miss_compiled(rules, &files, &gap);
             }

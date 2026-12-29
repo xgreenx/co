@@ -6,6 +6,7 @@ use co_core::{
     Config,
     LintsPassed,
     Sha,
+    ShortSha as _,
     StaffLimits,
     UnreadFiles,
 };
@@ -114,6 +115,47 @@ fn the_team_lead_hears_of_the_same_files_once_across_starts_and_pushes() {
     case.pass(&head);
     assert_eq!(case.gaps_told(&mut told), []);
     assert_eq!(told, LintGapsTold::default(), "they are read");
+}
+
+/// The code before a change does not compile, and that of the change does. Breaks: call it a fault of the tool, or one that a
+/// later try mends; leave out the commit or why; let the merge of ours go unheard; or ask a team lead about a request from
+/// outside, whose author can't mend it.
+#[test]
+fn a_fault_of_the_commit_before_a_change_is_told_as_its_own() {
+    const OLD: &str = "onchain/program/src/lib.rs";
+    for outside in [false, true] {
+        let mut case = Case::new();
+        let mut told = LintGapsTold::default();
+        let head = case.push(OLD, "pub fn old(row: &Row) { row.old() }\n");
+        case.lacks_its_code(&case.base, "error: no `rail` beside it");
+        if outside {
+            case.opened_outside();
+        }
+        case.built(&head, &[]);
+        case.pass(&head);
+        let stop = case
+            .looks
+            .stops(&pull(URL).into(), &head, &UnreadFiles::default());
+        case.gaps_told(&mut told);
+        let sent = case.gaps_told(&mut told);
+        if outside {
+            assert_eq!((stop, sent), (None, Vec::new()));
+            continue;
+        }
+        assert!(matches!(stop, Some(Gap::Base(_))), "{stop:?}");
+        let [tell] = sent.as_slice() else {
+            panic!("one message: {sent:?}")
+        };
+        let commit = case.base.short_sha();
+        for part in [OLD, commit, "no `rail`", "co pr pass"] {
+            assert!(tell.text.contains(part), "{part}: {}", tell.text);
+        }
+        for wrong in ["fault of the tool", "tried again", "or after it"] {
+            assert!(!tell.text.contains(wrong), "{wrong}: {}", tell.text);
+        }
+        let passed = case.unread();
+        assert_eq!(case.looks.stops(&pull(URL).into(), &head, &passed), None);
+    }
 }
 
 /// Breaks: ask a team lead for the files that they let pass between the first look and the second.

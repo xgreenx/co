@@ -545,6 +545,15 @@ impl Case {
         }
     }
 
+    /// Has the compiler have read no code of `commit`, by a fault of that one: `why`.
+    pub(crate) fn lacks_its_code(&self, commit: &Sha, why: &str) {
+        let part = "The code of the top folder was not read";
+        let lacks = format!(r#""items":[],"unread":{{"{part}":"{why}"}}"#);
+        let index = Case::written(commit, &[], "[]").replacen(r#""items":[]"#, &lacks, 1);
+        let index = Index::read(index.as_bytes()).expect("an index");
+        self.shelf().keep(&index, None).expect("kept");
+    }
+
     /// The files of its request that the tool keeps from a lint.
     pub(crate) fn unread(&self) -> UnreadFiles {
         let rules = LintRules::of(&self.build).expect("the settings");
@@ -576,7 +585,7 @@ impl Case {
     }
 
     /// Its request was opened by somebody outside the company, or from a fork.
-    fn opened_outside(&self) {
+    pub(crate) fn opened_outside(&self) {
         let mut open = self.open.0.lock().expect("the requests");
         for request in open.iter_mut().flatten() {
             request.ours = false;

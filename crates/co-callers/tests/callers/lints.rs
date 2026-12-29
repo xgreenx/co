@@ -15,7 +15,10 @@ use co_callers::{
     Shelf,
     Unseen,
 };
-use co_core::System;
+use co_core::{
+    ShortSha as _,
+    System,
+};
 use std::{
     collections::{
         BTreeMap,
@@ -1194,6 +1197,7 @@ fn what_needs_no_types_is_found_where_the_code_does_not_compile() -> Outcome {
         let Brought::Looked {
             finds,
             unread,
+            before,
             fault,
         } = brought
         else {
@@ -1203,19 +1207,25 @@ fn what_needs_no_types_is_found_where_the_code_does_not_compile() -> Outcome {
             .into_iter()
             .map(|find| (find.lint, find.key))
             .collect();
-        Ok((finds, unread, fault))
+        Ok((finds, unread, before, fault))
     };
     let both = ["src/apart.rs", "src/lib.rs"]
         .map(|file| (file.to_owned(), Unseen::ByTypes))
         .into();
-    let (finds, unread, fault) = brought(&compiles, &breaks)?;
+    let (finds, unread, before, fault) = brought(&compiles, &breaks)?;
     let deep = ["nested-deep", "nested-too-deep"];
     assert_eq!(finds, deep.map(|lint| (lint.to_owned(), "new".to_owned())));
     assert_eq!(unread, both);
+    assert_eq!(before, BTreeMap::new());
     assert!(fault.is_some_and(|why| why.contains("`Gone`")));
-    let (finds, unread, fault) = brought(&breaks, &compiles)?;
+    let (finds, unread, before, fault) = brought(&breaks, &compiles)?;
     assert_eq!(finds, []);
     assert_eq!(unread, both);
+    assert!(before.keys().eq(both.keys()), "{before:?}");
+    let commit = breaks.commit().short_sha();
+    for why in before.values() {
+        assert!(why.contains(commit) && why.contains("`Gone`"), "{why}");
+    }
     assert_eq!(fault, None);
     Ok(())
 }

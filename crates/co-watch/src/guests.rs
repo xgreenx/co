@@ -144,7 +144,8 @@ pub(crate) trait FromOutside {
 
 impl FromOutside for Gap {
     fn cut(mut self) -> Gap {
-        let (Gap::NotYet(why) | Gap::Tool(why) | Gap::Author(why)) = &mut self;
+        let (Gap::NotYet(why) | Gap::Base(why) | Gap::Tool(why) | Gap::Author(why)) =
+            &mut self;
         why.cut_says();
         self
     }
@@ -192,7 +193,9 @@ impl FromOutside for Linted {
                 let mut file = path.clone();
                 file.cut();
                 let gap = match gap {
-                    Gap::Tool(_) if file != path => Gap::Author(ANOTHER.to_owned()),
+                    Gap::Tool(_) | Gap::Base(_) if file != path => {
+                        Gap::Author(ANOTHER.to_owned())
+                    }
                     gap => gap.cut(),
                 };
                 // Two names may be one once they are cut. The gap stays that nobody lets pass.
@@ -203,10 +206,13 @@ impl FromOutside for Linted {
             let first = cut.keys().nth(UNREAD).cloned();
             if let Some(rest) = first.map(|first| cut.split_off(&first)) {
                 let name = format!("{} more files", rest.len());
-                let waits = rest.values().all(|gap| matches!(gap, Gap::NotYet(_)));
-                let gap = match waits {
-                    true => Gap::NotYet(MANY.to_owned()),
-                    false => Gap::Author(MANY.to_owned()),
+                let all = |is: fn(&Gap) -> bool| rest.values().all(is);
+                let gap = if all(|gap| matches!(gap, Gap::NotYet(_))) {
+                    Gap::NotYet(MANY.to_owned())
+                } else if all(|gap| matches!(gap, Gap::Base(_))) {
+                    Gap::Base(MANY.to_owned())
+                } else {
+                    Gap::Author(MANY.to_owned())
                 };
                 cut.insert(name, gap);
             }
