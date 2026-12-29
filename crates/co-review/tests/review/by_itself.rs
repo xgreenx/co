@@ -1344,6 +1344,35 @@ fn of_all_that_keeps_a_request_the_first_who_can_act_has_the_move() -> Outcome {
     Ok(())
 }
 
+/// Break: count the checks that still run into the fault of those that failed, which is another one then at the end of each.
+#[test]
+fn a_failed_check_is_the_same_fault_whatever_else_runs() -> Outcome {
+    let mut request = Complete::open()?;
+    let ci = request.github.ci.get_mut(URL).ok_or("PR 9's checks")?;
+    ci.state = Some(RollupState::Failure);
+    ci.passed.clear();
+    ci.failing = ci.required.clone();
+    for (running, why) in [
+        (
+            vec!["lint", "web"],
+            "these checks failed: tests; still running: lint, web",
+        ),
+        (
+            vec!["web"],
+            "these checks failed: tests; still running: web",
+        ),
+        (Vec::new(), "these checks failed: tests"),
+    ] {
+        let ci = request.github.ci.get_mut(URL).ok_or("PR 9's checks")?;
+        ci.running = running.into_iter().map(ToOwned::to_owned).collect();
+        let found = request.found()?;
+        let lack = found.lacks.iter().find(|lack| lack.why == why);
+        let lack = lack.ok_or_else(|| format!("{why}: {:?}", found.lacks))?;
+        assert_eq!(lack.fault, "these checks failed: tests");
+    }
+    Ok(())
+}
+
 /// Breaks: tell what holds at the head of the line and at the newest one twice; or leave out that the line is at an
 /// earlier head.
 #[test]

@@ -50,6 +50,7 @@ use co_review::{
         RequestAt,
         RequestForm,
     },
+    look::LookWords,
 };
 use co_store::{
     order::Subtask,
@@ -383,6 +384,23 @@ impl HandsIn<'_, '_> {
         Ok(self.form.write(&self.path)?)
     }
 
+    /// Keeps with the form that its review is handed in, so that the next call sees what its author changes in it.
+    fn review_is_handed_in(&mut self) -> Result<(), Refusal> {
+        self.form.review_is_handed_in()?;
+        Ok(self.form.write(&self.path)?)
+    }
+
+    /// The rows of which `task` does not tell how to see them live as the form does.
+    fn unsaid(&self, task: &Task) -> Vec<(String, LookWords)> {
+        let looks = self.filled.looks.iter();
+        let unsaid = looks.filter(|(row, words)| {
+            !task.look_of(row).is_some_and(|look| {
+                look.how == words.how.as_ref() && look.shows == words.shows.as_ref()
+            })
+        });
+        unsaid.cloned().collect()
+    }
+
     /// Whether the author's approve stands at the head and answers each finding that asks for an answer.
     fn reviewed(&self, task: &Task) -> bool {
         let RequestForm { request, head, .. } = &self.form;
@@ -447,13 +465,17 @@ impl HandsIn<'_, '_> {
         link.row.clone_from(&self.filled.rows);
         link.points.clone_from(&self.filled.points);
         link.answers = answers.map(|answers| BodyFile::Text(answers.text.clone()));
+        let unsaid =
+            self.unsaid(&self.ctx.company.store(&self.checked)?.load(task.as_str())?);
         // Each of these ends with success, or is refused.
-        self.ctx.run(link).map(drop)?;
-        for (row, words) in &self.filled.looks {
+        if !self.linked()? {
+            self.ctx.run(link).map(drop)?;
+        }
+        for (row, words) in unsaid {
             let mut look = LinkArgs::of(task.clone(), request.clone());
-            look.row = vec![row.clone()];
-            look.look = Some(words.how.clone());
-            look.shows = Some(words.shows.clone());
+            look.row = vec![row];
+            look.look = Some(words.how);
+            look.shows = Some(words.shows);
             self.ctx.run(look).map(drop)?;
         }
         match self.linked()? {
@@ -547,8 +569,18 @@ impl Writes for HandsIn<'_, '_> {
                 }
                 Ok(stands)
             }
-            Step::Link => self.linked(),
-            Step::Review => Ok(self.reviewed(&store.load(task.as_str())?)),
+            Step::Link => {
+                Ok(self.unsaid(&store.load(task.as_str())?).is_empty()
+                    && self.linked()?)
+            }
+            Step::Review => {
+                let stands = self.reviewed(&store.load(task.as_str())?)
+                    && !self.form.review_changed()?;
+                if stands {
+                    self.review_is_handed_in()?;
+                }
+                Ok(stands)
+            }
             Step::Line => {
                 let task = store.load(task.as_str())?;
                 self.line_stands(&task, &place.acting(store)?.session.id)
@@ -566,7 +598,10 @@ impl Writes for HandsIn<'_, '_> {
                 self.text_is_written()
             }
             Step::Link => self.link(),
-            Step::Review => self.review(),
+            Step::Review => {
+                self.review()?;
+                self.review_is_handed_in()
+            }
             Step::Line => self.line(),
             Step::Ready => self.gh(&["pr", "ready", &link], ""),
         }
