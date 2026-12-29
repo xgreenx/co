@@ -95,12 +95,12 @@ struct Step<'c> {
 }
 
 impl Step<'_> {
-    /// Whether it asks for what `later` sends: it writes nothing itself, and both are given one variable of the turn.
+    /// Whether it asks for what `later`, which ends below it, sends: it writes nothing itself, and both are given one variable
+    /// of the turn.
     fn looks_before(&self, later: &Step<'_>) -> bool {
         self.asks
             && !self.sends
             && later.sends
-            && self.call.calls.line <= later.call.calls.line
             && self
                 .call
                 .given
@@ -299,10 +299,10 @@ impl<'f> Asks<'f> {
 
     /// Those of a loop's `calls` that could ask for all items at once. A read of an item that the turn then sends has to
     /// stand right before that, so neither of the two is among them, though the one that sends may read what it did. A call
-    /// that reads and sends by itself is, unless such a read stands above it.
+    /// that reads and sends by itself is, unless such a read stands above it; one that takes what the turn before gave is not.
     fn at_once<'c>(&self, at: Place<'_>, calls: &'c [LoopCall]) -> Vec<&'c Use> {
         let leads = |call: &LoopCall, to| self.way(at, &call.calls, to).is_some();
-        let mut steps: Vec<Step<'_>> = calls
+        let steps: Vec<Step<'_>> = calls
             .iter()
             .map(|call| Step {
                 call,
@@ -310,14 +310,15 @@ impl<'f> Asks<'f> {
                 sends: leads(call, Asking::Sends),
             })
             .collect();
-        steps.sort_by_key(|step| step.call.calls.line);
         let mut in_turn = BTreeSet::new();
         for (look, step) in steps.iter().enumerate() {
-            let sends = steps.iter().position(|later| step.looks_before(later));
-            in_turn.extend(sends.into_iter().flat_map(|sends| [look, sends]));
+            let mut below = steps.iter().enumerate().skip(look + 1);
+            let sends = below.find(|(_, later)| step.looks_before(later));
+            in_turn.extend(sends.into_iter().flat_map(|(sends, _)| [look, sends]));
         }
         let steps = steps.iter().enumerate();
-        let left = steps.filter(|(number, _)| !in_turn.contains(number));
+        let left = steps
+            .filter(|(number, step)| !step.call.carried && !in_turn.contains(number));
         left.map(|(_, step)| &step.call.calls).collect()
     }
 

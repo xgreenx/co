@@ -1,4 +1,4 @@
-//! A test that starts a sandbox: macOS starts none inside a member's, so the manager runs it.
+//! A test that macOS alone answers: the manager runs it, and macOS starts no sandbox inside a member's.
 
 use std::fmt;
 
@@ -42,23 +42,46 @@ impl fmt::Display for Ask<'_> {
     }
 }
 
-/// A run that no member's session can do.
+/// Why a member asks the manager for a run.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Managers {
+    /// A test of it starts a sandbox.
+    Sandbox,
+    /// Another machine takes what need not run here, and the manager alone runs the rest.
+    Macos,
+}
+
+impl fmt::Display for Managers {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Managers::Sandbox => f.write_str(
+                "not queued: a test of it starts a sandbox, which macOS refuses inside a member's",
+            ),
+            Managers::Macos => write!(
+                f,
+                "not queued: what cannot run on Linux is the {}'s to run",
+                called(MANAGER)
+            ),
+        }
+    }
+}
+
+/// A run that the manager does for a member.
 pub(crate) trait AskedFor {
     /// Why it is not queued, with the message that asks for it where one may.
-    fn asked_for(&self) -> Result<Refusal, Refusal>;
+    fn asked_for(&self, why: Managers) -> Result<Refusal, Refusal>;
 }
 
 impl AskedFor for What {
-    fn asked_for(&self) -> Result<Refusal, Refusal> {
-        const WHY: &str = "not queued: a test of it starts a sandbox, which macOS refuses inside a member's";
-        if let Some(why) = &self.server {
+    fn asked_for(&self, why: Managers) -> Result<Refusal, Refusal> {
+        if let Some(server) = &self.server {
             return Ok(Refusal::new(format!(
-                "{WHY}, and it may never run on this machine ({why})"
+                "{why}, and it may never run on this machine ({server})"
             )));
         }
         let Some(commit) = self.committed()? else {
             return Ok(Refusal::new(format!(
-                "{WHY}. The {} runs it at a commit: commit your files first, then add it again",
+                "{why}. The {} runs it at a commit: commit your files first, then add it again",
                 called(MANAGER)
             )));
         };
@@ -76,7 +99,7 @@ impl AskedFor for What {
         call.extend(self.command.iter().map(String::as_str));
         let quoted = |words: Vec<&str>| {
             shlex::try_join(words)
-                .map_err(|error| Refusal::new(format!("{WHY}; its words: {error}")))
+                .map_err(|error| Refusal::new(format!("{why}; its words: {error}")))
         };
         let call = format!(
             "{} && {}",
@@ -88,6 +111,6 @@ impl AskedFor for What {
             commit,
             call,
         };
-        Ok(Refusal::new(format!("{WHY}: {ask}")))
+        Ok(Refusal::new(format!("{why}: {ask}")))
     }
 }

@@ -14,7 +14,6 @@ use std::{
 use co_core::{
     At,
     PullRequestRef,
-    Refusal,
     Repo,
     Sha,
     ShortSha as _,
@@ -219,7 +218,7 @@ impl<G: GitHub> Crowd<G> {
     }
 
     /// Marks the draft of `one`, which has one of the `most` places, ready at `now`, and says what its author hears: how to do
-    /// it themself where that failed.
+    /// it themself where that failed or its branch moved on meanwhile, and nothing where it waits for its build again.
     fn mark(&self, one: &Finished, most: usize, now: Timestamp) -> Option<Tell> {
         let own = one.own.as_ref()?;
         let marked = match self.marks.stands(own, &one.tip.head) {
@@ -228,9 +227,11 @@ impl<G: GitHub> Crowd<G> {
                 return Some(one.is_held(&why));
             }
             Ok(Stands::Free) => self.marks.ready(own),
-            Ok(Stands::Unbuilt) => Err(Refusal::new(
-                "its last commit is not built, or a push to its branch is still checked",
-            )),
+            // It goes on with the look that finds it built.
+            Ok(Stands::Unbuilt) => {
+                let keeps_place = self.line.waits_for_build(one);
+                return keeps_place.then(|| one.call(most));
+            }
             Err(error) => Err(error),
         };
         Some(match marked {

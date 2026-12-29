@@ -825,8 +825,8 @@ impl Found {
 
     /// The lock of macOS stands in `home` as `[lock]` of the checkout's `shell.toml` has it. What differs is told: a
     /// change of the table is laid after it merged. What reads all the same in a closed place is no state of the checkout:
-    /// `co lock check` looks for it. A table that does not read is told with the others. The table and the rules
-    /// of Claude Code name the same paths: a difference is wrong.
+    /// `co lock check` looks for it. A table that does not read is told with the others. One by which no lock is laid is
+    /// wrong. The table and the rules of Claude Code name the same paths: a difference is wrong.
     fn lock(&mut self, build: &Build, home: &Home) {
         let Ok(Some(lock)) = ShellToml::of(build).map(|shell| shell.lock) else {
             return;
@@ -841,6 +841,15 @@ impl Found {
             }
             Some(Err(e)) if e.is_data() => self.wrong.push(format!("{SETTINGS}: {e}")),
             Some(Err(_)) | None => {}
+        }
+        // A home that does not read is told below.
+        let fault = home
+            .path()
+            .canonicalize()
+            .and_then(|home| lock.fault(&home));
+        if let Ok(Some(fault)) = fault {
+            self.wrong.push(format!("build/{SHELL}: {fault}"));
+            return;
         }
         let compared = LockFolder::of(home).and_then(|parts| {
             let gone = parts.gone(&lock)?;

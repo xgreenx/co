@@ -1,5 +1,5 @@
-//! What a message to the company wants: a session that sees the writer's words alone, and has no tool, says whether
-//! they give a task or ask a question. Nobody else's words can turn one into the other.
+//! What a message to the company wants: a session that has no tool, and sees the writer's words alone and whether they
+//! stand in a task's thread, says whether they give a task or ask a question. Nobody else's words can turn one into the other.
 
 use std::{
     path::PathBuf,
@@ -77,10 +77,21 @@ struct Sorted {
     kind: Ask,
 }
 
+/// A message to be sorted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Written<'m> {
+    /// The writer's own words.
+    pub message: &'m str,
+    /// Whether it stands in the thread of a task and its writer gives tasks. Then a wish about a text is about the task's,
+    /// else about an answer.
+    pub in_task: bool,
+}
+
 /// The session's question.
 #[derive(Serialize)]
 struct Given {
     message: String,
+    in_task: bool,
 }
 
 /// Why a message was not sorted. It quotes nothing of the message or of the session's answer.
@@ -120,13 +131,14 @@ pub struct Answerer {
 }
 
 impl Answerer {
-    /// What `message`, the writer's own words, wants, where tokens cost `prices`. [`Ask::plain`] costs no session.
-    pub fn sort(&self, message: &str, prices: &Prices) -> Result<Ask, AskError> {
-        if let Some(ask) = Ask::plain(message) {
+    /// What the words of `written` want, where tokens cost `prices`. [`Ask::plain`] costs no session.
+    pub fn sort(&self, written: Written<'_>, prices: &Prices) -> Result<Ask, AskError> {
+        if let Some(ask) = Ask::plain(written.message) {
             return Ok(ask);
         }
         let given = Given {
-            message: cut(message.trim()),
+            message: cut(written.message.trim()),
+            in_task: written.in_task,
         };
         let command = Command::new(self.sorting(prices)?, DEADLINE)
             .env(self.key.session(&self.env, &self.home))

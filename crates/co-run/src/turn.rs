@@ -91,7 +91,10 @@ use crate::{
         Places,
     },
     programs::NAMED,
-    push::Cleared,
+    push::{
+        Cleared,
+        Unsent,
+    },
     quiet::Quiet,
     report::Tested,
     runners::Runners,
@@ -525,6 +528,12 @@ impl Turn {
         Ok(self.runs.write(&self.entry)?)
     }
 
+    /// The same, whose push sends nothing, by `why`. Its end writes that down.
+    pub fn unsent(mut self, why: Unsent) -> Turn {
+        self.entry.unsent = Some(why);
+        self
+    }
+
     /// Writes what the checks of this push found up to now: who waits for it prints that before the next ones end.
     pub fn found(&mut self, finds: Option<String>) -> Result<(), TurnError> {
         if self.entry.finds == finds {
@@ -906,6 +915,14 @@ impl Turn {
                 command
             }
         };
+        let build_named = copy.as_ref().and_then(|copy| {
+            let named = copy.names_build(&words, named.as_deref());
+            named
+                .inspect_err(|error| {
+                    tracing::warn!(%error, "co run: whether it compiles anew is not known");
+                })
+                .ok()
+        });
         if let Some(home) = &programs.cargo_home
             && !away
             && !what.of_commit
@@ -974,7 +991,15 @@ impl Turn {
             self.name_programs(passed);
         }
         if let Some(copy) = copy {
-            copy.into_output().give_back();
+            if let Some(named) = &build_named {
+                match copy.compiled_anew(named, &self.runs.log(self.entry.id)) {
+                    Ok(anew) => self.entry.compiled_anew = anew,
+                    Err(error) => {
+                        tracing::warn!(%error, "co run: whether it compiled anew is not known");
+                    }
+                }
+            }
+            copy.leave();
         }
         match ended {
             Ok(status) if status.success() => End::Passed,

@@ -991,6 +991,22 @@ fn a_test_that_starts_a_sandbox_is_asked_of_the_manager() {
     );
 }
 
+/// Breaks: queue it for a member; leave out the message for the manager; or refuse it where no other machine takes the rest.
+#[test]
+fn a_test_for_macos_alone_is_asked_of_the_manager_where_a_server_takes_the_rest() {
+    let test = ["add", "--mac", "macos", "--", "cargo", "test", "opens"];
+    let (_company, case) = Case::with_a_door();
+    let said = case.refused("ada", &test);
+    assert!(
+        said.contains("what cannot run on Linux is the chef's"),
+        "{said}"
+    );
+    assert!(said.contains("co msg send manager --ask"), "{said}");
+    let (_company, case) = Case::copied("");
+    case.passes("ada", &test);
+    case.ended(1);
+}
+
 /// Whoever read a commit starts it and nothing else. Breaks: run the files that lie in the clone; start a program that the
 /// clone's own settings or attributes name; run what the clone puts in the commit's place; take another commit for one that the clone lacks; or start in the clone's
 /// folder.
@@ -1082,6 +1098,21 @@ fn a_commits_test_for_macos_is_the_managers_in_a_terminal() {
     assert_eq!(case.journal(), "as it was read\n");
     let listed = case.passes("ada", &["list", "--all"]);
     assert!(listed.contains("manager"), "{listed}");
+}
+
+/// Breaks: let a member say it; refuse it to the manager in a terminal; or leave what was compiled.
+#[test]
+fn the_manager_alone_has_a_request_compiled_from_nothing() {
+    let (_company, case) = Case::copied("");
+    let kept = case.copy("kept-commit").join("short/ada/engine/r7/target");
+    fs::create_dir_all(&kept).expect("a folder");
+    let words = ["anew", "ada/engine", "--request", "7"];
+    let said = case.refused("ada", &words);
+    assert!(said.contains("alone says what is compiled"), "{said}");
+    assert!(kept.exists());
+    let ran = case.typed(&words);
+    assert!(ran.status.success(), "{ran:?}");
+    assert!(!kept.exists());
 }
 
 /// Breaks: run it over the copy of the lane's other runs; leave what lies in its own copy before it, or after it; or let the
@@ -2195,79 +2226,7 @@ fn a_clone_that_went_while_its_run_waited_costs_no_copy() {
     assert_eq!(fs::metadata(&laid).expect("the copy stands").ino(), before);
 }
 
-/// Break: give one place the limits of another.
-#[test]
-fn the_build_output_at_a_place_goes_at_that_place_s_limit() {
-    let places = [("main", "main"), ("main-2", "beside"), ("short", "short")];
-    for (cleared, limited) in places {
-        let script = "for name; do :; done\n\
-                      echo \"$(ls ../../../target 2>&1 | grep -c old || true)\" > \"$name.up\"\n\
-                      read line < \"$name.go\"";
-        let (company, case) = Case::copied(script);
-        case.settings(
-            &company,
-            &format!("[copies.room]\n{limited} = {{ most_gb = 0 }}\n"),
-        );
-        let clone = case.path("clone");
-        let mut held = Vec::new();
-        for (id, (copy, _)) in (1..).zip(places) {
-            let target = case.copy(copy).join("target");
-            fs::create_dir_all(&target).expect("its output");
-            fs::write(target.join("old"), "built").expect("its output");
-            let name = case.path(&id.to_string());
-            let [up, go] = ["up", "go"].map(|pipe| name.with_extension(pipe));
-            for pipe in [&up, &go] {
-                mkfifo(pipe, Mode::S_IRWXU).expect("a pipe");
-            }
-            // Two runs of one clone never go side by side.
-            let own = case.path(&format!("clone-{id}"));
-            clone.copy_to(&own);
-            let name = name.to_string_lossy();
-            let test: &[&str] = match copy {
-                "short" => &["add", "--", "cargo", "test", "-p", "engine", &name],
-                _ => &["add", "--mac", "macos", "--", "cargo", "test", &name],
-            };
-            assert!(case.run_in(&own, "ada", test).status.success());
-            held.push((copy, fs::read_to_string(up).expect("it goes") == "1\n", go));
-        }
-        for (id, (_, _, go)) in (1..).zip(&held) {
-            fs::write(go, "go\n").expect("it ends");
-            case.ended(id);
-        }
-        for (copy, held, _) in held {
-            assert_eq!(held, copy != cleared, "{limited}: {copy}");
-        }
-    }
-}
-
-/// Breaks: keep the output on a full disk before a run or after it; remove it where there is room; or give the run the
-/// end of the removal.
-#[test]
-fn a_full_disk_loses_the_build_output_before_a_run_and_after_it() {
-    let script = "ls ../../../target >> \"$HOME/journal\" 2>/dev/null || echo none >> \"$HOME/journal\"\n\
-                  mkdir -p ../../../target\necho built > ../../../target/new\nexit 3";
-    for (under, before, after) in [(0, "old\n", true), (FULL, "none\n", false)] {
-        let (company, case) = Case::copied(script);
-        case.settings(
-            &company,
-            &format!("[copies.room]\nshort = {{ clear_under_gb = {under} }}\n"),
-        );
-        let target = case.copy("short").join("target");
-        fs::create_dir_all(&target).expect("its output");
-        fs::write(target.join("old"), "built").expect("its output");
-        case.passes(
-            "ada",
-            &["add", "--", "cargo", "test", "-p", "engine", "a_name"],
-        );
-        case.ended(1);
-        assert_eq!(case.journal(), before);
-        assert_eq!(target.join("new").exists(), after, "under {under} GB");
-        let listed = case.passes("ada", &["list", "--all"]);
-        assert!(listed.contains("1 failed, exit code 3"), "{listed}");
-    }
-}
-
-/// Breaks: start the run; refuse it and keep the output, though that would have made room; or say nothing of why.
+/// Breaks: start the run; refuse it and keep the output, though that could have made room; or say nothing of why.
 #[test]
 fn no_run_starts_on_a_disk_under_its_floor() {
     let (company, case) = Case::copied("echo ran >> \"$HOME/journal\"");

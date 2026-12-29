@@ -113,6 +113,18 @@ pub enum Cleared {
     Unchecked(String),
 }
 
+/// What kept a push from sending its commit before git was asked.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Unsent {
+    /// A check failed, or one did not start.
+    Checks,
+    /// The lints alone refuse what it brings.
+    Lints,
+    /// The request that it joins commits into took them no more, or did not read: what its member reads of that.
+    Request(String),
+}
+
 /// Since when the other machine takes none of some runs.
 #[derive(Debug, Default)]
 pub struct Silence {
@@ -185,6 +197,14 @@ impl Seen {
         }
         if entry.cleared.is_some() {
             return Ok(Some("refused by git or a rule after its checks".to_owned()));
+        }
+        match &entry.unsent {
+            Some(Unsent::Lints) => return Ok(Some("refused by the lints".to_owned())),
+            Some(Unsent::Request(why)) => {
+                return Ok(Some(format!("refused after its checks ({why})")));
+            }
+            // A run whose process died wrote nothing down: its checks tell.
+            Some(Unsent::Checks) | None => {}
         }
         let failed: Vec<String> = checks(entry.id)?
             .iter()

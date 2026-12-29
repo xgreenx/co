@@ -18,10 +18,7 @@ use std::{
     },
     io,
     os::unix::{
-        fs::{
-            OpenOptionsExt as _,
-            symlink,
-        },
+        fs::OpenOptionsExt as _,
         process::ExitStatusExt as _,
     },
     path::{
@@ -61,15 +58,13 @@ use co_callers::{
     Compiler,
     Index,
     LeftIn,
-    Limits,
     MAKER,
     ReadBy,
     STOP,
 };
 use co_core::{
+    BeginsAnother,
     Build,
-    Command,
-    CommandRunner as _,
     Env,
     Exited,
     Home,
@@ -78,6 +73,7 @@ use co_core::{
     Replace as _,
     Repo,
     Sha,
+    Stand,
     StartsAlone as _,
     System,
     Whole as _,
@@ -141,15 +137,6 @@ pub const BEFORE: &str = "CO_BEFORE_COMPILER";
 const SPARE: Duration = Duration::from_secs(5 * 60);
 /// This many GB beyond what a run of the queue needs are free where one starts: a build of 24 crates keeps 1.2 GB.
 const BEYOND_GB: u64 = 2;
-/// What copies a folder with the times of its files, each file's blocks shared with the first until one of them is
-/// written.
-const COPY: &[&str] = if cfg!(target_os = "macos") {
-    &["/bin/cp", "-Rcp"]
-} else {
-    &["cp", "-Rp", "--reflink=auto"]
-};
-/// How long that may take.
-const COPYING: Duration = Duration::from_secs(5 * 60);
 /// The ending of the file beside the folder of a branch that is written as a build begins there without an open request, and
 /// goes once that is seen open.
 const USED: &str = "used";
@@ -162,7 +149,7 @@ const POINTED: &str = "pointed";
 /// The name that each folder of a repository bears while it builds.
 const SITE: &str = "building";
 /// How the name of a folder ends until it is copied whole.
-const HALF: &str = ".half";
+const HALF: &str = <Path as BeginsAnother>::HALF;
 /// How the name of a folder begins that is to be deleted once nobody waits for the turn. No build has such a one.
 const ASIDE: &str = "gone-";
 /// The ending of the file beside the folder of the main branch's builds that stands as long as that may hold what a build
@@ -387,6 +374,14 @@ impl Compiles for OwnCompiler {
             tracing::warn!(%error, "what the builds of repositories out of work left stays");
         }
     }
+
+    fn keep_runs_of(&self, repo: &Repo, open: &BTreeSet<u64>) {
+        let gone =
+            Runs::home(&self.home).and_then(|runs| runs.let_requests_go(repo, open));
+        if let Err(error) = gone {
+            tracing::warn!(%repo, %error, "what the runs of requests that are over compiled stays");
+        }
+    }
 }
 
 /// Whose build begins in a folder, by what it may find there.
@@ -410,16 +405,18 @@ enum Begins {
 /// where the daemon ends.
 struct Site {
     of_repo: PathBuf,
-    at: PathBuf,
-    link: PathBuf,
+    stand: Stand,
 }
 
 impl Site {
     fn of(of_repo: PathBuf) -> Site {
         let at = of_repo.join(SITE);
         Site {
-            link: at.with_extension(STOP),
-            at,
+            stand: Stand {
+                of: of_repo.clone(),
+                link: at.with_extension(STOP),
+                at,
+            },
             of_repo,
         }
     }
@@ -442,12 +439,12 @@ impl Site {
         if turn.try_lock().is_ok() {
             return Ok(turn);
         }
-        let own = self.whose().map_err(self.link.refused())?;
+        let own = self.stand.whose().map_err(self.stand.link.refused())?;
         let is_same = own.is_some_and(|own| own.ends_with(OwnCompiler::name(place)));
         let begun = self.asked().filter(|asked| asked.daemon != process::id());
         let ours = !matches!(place, Place::Stranger(_) | Place::StrangersBase(_));
         if ours && !is_same && begun.is_some_and(|asked| asked.gives_way) {
-            File::create(&self.link).map_err(self.link.refused())?;
+            File::create(&self.stand.link).map_err(self.stand.link.refused())?;
         }
         turn.lock().map_err(self.of_repo.refused())?;
         Ok(turn)
@@ -458,11 +455,11 @@ impl Site {
         if self.free()?.is_some() {
             return Ok(());
         }
-        let own = self.whose().map_err(self.link.refused())?;
+        let own = self.stand.whose().map_err(self.stand.link.refused())?;
         let is_main = own.is_some_and(|own| own.ends_with(MAIN));
         if is_main || self.asked().is_some_and(|asked| asked.gives_way) {
             // By the link it stands beside the folder's own name.
-            File::create(&self.link).map_err(self.link.refused())?;
+            File::create(&self.stand.link).map_err(self.stand.link.refused())?;
         }
         Ok(())
     }
@@ -475,7 +472,7 @@ impl Site {
 
     /// What the folder that stands there was asked for.
     fn asked(&self) -> Option<Asked> {
-        let own = self.whose().ok().flatten()?;
+        let own = self.stand.whose().ok().flatten()?;
         Beside::of(&own).asked()
     }
 
@@ -502,25 +499,18 @@ impl Site {
         self.clear()?;
         let stop = folder.with_extension(STOP);
         let stop = Path::new(stop.file_name().unwrap_or_default());
-        symlink(stop, &self.link).map_err(self.link.refused())?;
-        fs::rename(folder, &self.at).map_err(folder.refused())?;
-        let made = build(&self.at);
+        self.stand.take(folder, stop).map_err(folder.refused())?;
+        let made = build(&self.stand.at);
         self.leave()?;
         made
     }
 
     /// Gives the folder that stands there its own name again, once nothing runs in it any more.
     fn leave(&self) -> Result<(), Refusal> {
-        if self.at.exists() {
+        if self.stand.at.exists() {
             self.clear()?;
-            match self.whose().map_err(self.link.refused())? {
-                Some(own) if !own.exists() => fs::rename(&self.at, own),
-                _ => fs::remove_dir_all(&self.at),
-            }
-            .map_err(self.at.refused())?;
         }
-        let gone = fs::remove_file(&self.link).if_there();
-        gone.map(drop).map_err(self.link.refused())
+        self.stand.leave().map_err(self.stand.at.refused())
     }
 
     /// Ends what still runs of an earlier build there, a stranger's too: its sandbox lets it write to whatever folder comes
@@ -566,12 +556,6 @@ impl Site {
             folder.let_go();
         }
         Ok(())
-    }
-
-    /// The folder, by its own name, that stands there.
-    fn whose(&self) -> io::Result<Option<PathBuf>> {
-        let stop = fs::read_link(&self.link).if_there()?;
-        Ok(stop.map(|stop| self.of_repo.join(stop).with_extension("")))
     }
 }
 
@@ -736,6 +720,7 @@ impl OwnCompiler {
             clippy: laid.clippy,
             maker: MAKER.to_owned(),
             lent: given.words().into_iter().chain(features).collect(),
+            limits: read_by.limits,
             daemon: process::id(),
         };
         let beside = Beside::of(&folder);
@@ -763,7 +748,6 @@ impl OwnCompiler {
         let build = |at: &Path| {
             let begun = Begun {
                 asked: &asked,
-                limits: read_by.limits,
                 before: &laid.before,
                 toolchain: laid.toolchain.as_ref(),
                 beside: &beside,
@@ -942,18 +926,7 @@ impl OwnCompiler {
         if is_closed || !main.exists() {
             return fs::create_dir(folder).map_err(folder.refused());
         }
-        // Under another name until it is whole.
-        let mut half = folder.as_os_str().to_owned();
-        half.push(HALF);
-        let half = PathBuf::from(half);
-        fs::remove_dir_all(&half)
-            .if_there()
-            .map_err(half.refused())?;
-        let words = COPY.iter().map(|word| (*word).to_owned());
-        let paths = [main, half.as_path()].map(|path| path.display().to_string());
-        let copy = Command::new(words.chain(paths), COPYING);
-        System::default().run(&copy)?.checked()?;
-        fs::rename(&half, folder).map_err(folder.refused())
+        Ok(main.begin(folder)?)
     }
 
     /// What came of the build that `begun` tells, made in `folder` by this program, which the words `starts` start; refused
@@ -968,7 +941,6 @@ impl OwnCompiler {
         let failed = |error: io::Error| folder.refused()(error);
         let Begun {
             asked,
-            limits,
             before,
             toolchain,
             beside,
@@ -994,9 +966,10 @@ impl OwnCompiler {
             .args(&asked.lent)
             .arg(format!(
                 "--part={:#}",
-                SignedDuration::try_from(limits.part).unwrap_or(SignedDuration::MAX)
+                SignedDuration::try_from(asked.limits.part)
+                    .unwrap_or(SignedDuration::MAX)
             ))
-            .arg(format!("--facts-mb={}", limits.facts_mb))
+            .arg(format!("--facts-mb={}", asked.limits.facts_mb))
             .args(
                 toolchain
                     .iter()
@@ -1011,7 +984,7 @@ impl OwnCompiler {
             .new_session()
             .start_alone()
             .map_err(self.program.refused())?;
-        let usual = || limits.whole().saturating_add(SPARE);
+        let usual = || asked.limits.whole().saturating_add(SPARE);
         let longest = self.longest.unwrap_or_else(usual);
         let ended = child.ends_within(longest).map_err(failed)?;
         let said = beside.log();
@@ -1197,7 +1170,6 @@ struct Laid {
 /// A build that begins.
 struct Begun<'b> {
     asked: &'b Asked,
-    limits: Limits,
     before: &'b Path,
     toolchain: Option<&'b OwnToolchain>,
     beside: &'b Beside,

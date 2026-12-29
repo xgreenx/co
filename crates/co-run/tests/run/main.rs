@@ -1047,7 +1047,9 @@ fn a_started_run_whose_file_names_no_place_has_the_first() {
     let entry = Entry {
         place: None,
         slow_server: None,
+        compiled_anew: Default::default(),
         cleared: None,
+        unsent: None,
         tested: None,
         tells: None,
         finds: None,

@@ -192,8 +192,9 @@ fn asking(member: &str) -> Asking {
     }
 }
 
-/// What marks drafts ready: how each stands, why none is marked, and those it marked.
+/// What marks drafts ready: how each stands, what happens as that is asked, why none is marked, and those it marked.
 struct Marking {
+    meanwhile: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     stands: Mutex<Result<Stands, String>>,
     fails: Mutex<Option<String>>,
     marked: Mutex<Vec<PullRequestRef>>,
@@ -202,6 +203,7 @@ struct Marking {
 impl Default for Marking {
     fn default() -> Marking {
         Marking {
+            meanwhile: Mutex::default(),
             stands: Mutex::new(Ok(Stands::Free)),
             fails: Mutex::default(),
             marked: Mutex::default(),
@@ -211,6 +213,10 @@ impl Default for Marking {
 
 impl Marks for Marking {
     fn stands(&self, _: &PullRequestRef, _: &Sha) -> Result<Stands, Refusal> {
+        let meanwhile = self.meanwhile.lock().expect("what happens").take();
+        if let Some(happens) = meanwhile {
+            happens();
+        }
         let stands = self.stands.lock().expect("how they stand").clone();
         stands.map_err(Refusal::new)
     }
@@ -543,6 +549,17 @@ impl Crowding {
     fn in_line(&self) -> Vec<String> {
         let waiting = self.judge.0.line.waiting();
         waiting.into_iter().map(|one| one.tip.branch).collect()
+    }
+
+    /// The team lead puts the change on `branch` first: how many stand before it still.
+    fn puts_first(&self, branch: &str) -> Result<usize, String> {
+        let put = PutFirst {
+            branch: branch.to_owned(),
+            repo: None,
+            because: "each build waits for it.".to_owned(),
+        };
+        let said = Answer::<FirstRoute>::answer(&self.judge.0, &asking(LEAD), put);
+        said.map_err(|why| why.to_string())
     }
 }
 
@@ -1493,6 +1510,89 @@ fn a_draft_held_back_at_its_place_gives_it_to_the_next_in_line() {
         panic!("the next in line hears: {told:?}")
     };
     assert!(next.contains("is free for your branch `oven`"), "{next}");
+}
+
+/// Breaks: have its author mark a draft themself whose branch gets a push as its place comes; mark it before that push is
+/// over; or keep the place from the next in line meanwhile.
+#[test]
+fn a_draft_not_built_as_its_place_comes_is_marked_by_a_later_look() {
+    let mut crowding = Crowding::drafted(&[open(5, "a.rs"), open(12, "b.rs")]);
+    assert!(crowding.asks_ready(false).is_some());
+    assert_eq!(crowding.told(), []);
+    crowding.stand(Stands::Unbuilt);
+    crowding.has(vec![open(5, "a.rs"), draft()]);
+    assert_eq!(crowding.told(), []);
+    assert_eq!(crowding.marked(), []);
+    let oven = crowding
+        .judge
+        .refused_at(None, &["d.rs"], "", tip("oven", "d"));
+    assert_eq!(oven, None, "it keeps nobody from the place");
+
+    crowding.stand(Stands::Free);
+    let told = crowding.told();
+    assert!(
+        told.len() == 1 && told[0].1.contains("is ready for its reviewers"),
+        "{told:?}"
+    );
+    assert_eq!(crowding.marked(), [pull(URL)]);
+}
+
+/// Breaks: leave a draft its place without a word to its author, whose push is heard while it is asked how the draft stands; or
+/// call them to the place of one that left the line then, ready by hand or with its branch deleted.
+#[test]
+fn an_author_hears_of_the_place_of_a_draft_that_moved_on_as_it_came() {
+    let pushed = |letter: &str| GitHubEvent {
+        branch: Some("change-9".to_owned()),
+        head: Some(letter.repeat(40).parse().expect("a commit")),
+        ..event(Kind::Push, None)
+    };
+    let ready = GitHubEvent {
+        number: Some(9),
+        ..event(Kind::PullRequest, Some(PrChange::Ready))
+    };
+    for (meanwhile, is_called) in
+        [(pushed("c"), true), (pushed("0"), false), (ready, false)]
+    {
+        let mut crowding = Crowding::drafted(&[open(5, "a.rs"), open(12, "b.rs")]);
+        assert!(crowding.asks_ready(false).is_some());
+        crowding.stand(Stands::Unbuilt);
+        crowding.has(vec![open(5, "a.rs"), draft()]);
+        let crowd = crowding.judge.0.clone();
+        let hears = move || crowd.line.hear(&meanwhile);
+        *crowding.marks.meanwhile.lock().expect("what happens") = Some(Box::new(hears));
+        let told = crowding.told();
+        let called = told.iter().filter(|(who, what)| {
+            who == "local_developer" && what.contains("is free for")
+        });
+        assert_eq!(called.count(), usize::from(is_called), "{told:?}");
+        assert_eq!(told.len(), usize::from(is_called), "{told:?}");
+        assert_eq!(crowding.marked(), []);
+        assert_eq!(crowding.told(), []);
+    }
+}
+
+/// Break: put a draft at the end of the line that gave its place back for a push, which then brought more than main.
+#[test]
+fn a_draft_that_waited_for_its_push_stands_first_once_its_author_asks_again() {
+    let mut crowding = Crowding::drafted(&[open(5, "a.rs"), open(12, "b.rs")]);
+    assert!(crowding.asks_ready(false).is_some());
+    crowding.judge.0.line.join(waits(None, "door"));
+    crowding.judge.0.line.join(waits(None, "sign"));
+    crowding.stand(Stands::Unbuilt);
+    crowding.has(vec![open(5, "a.rs"), draft()]);
+    assert_eq!(crowding.told(), []);
+    let told = crowding.told();
+    assert!(told.len() == 1 && told[0].1.contains("`door`"), "{told:?}");
+    crowding.pushes("change-9");
+    let pushed = OpenPull {
+        commits: vec!["c".repeat(40).parse().expect("a commit")],
+        ..draft()
+    };
+    crowding.has(vec![open(5, "a.rs"), pushed]);
+    assert_eq!(crowding.told(), []);
+    assert_eq!(crowding.in_line(), ["sign"]);
+    crowding.judge.0.line.join(waits(Some(URL), "change-9"));
+    assert_eq!(crowding.in_line(), ["change-9", "sign"]);
 }
 
 /// Break: lose the line where the version before kept it, which knew no draft that waits for its build.
@@ -2857,6 +2957,17 @@ fn a_draft_in_line_goes_with_others_by_the_files_that_github_shows() {
     );
 }
 
+/// Break: count a draft that waits for its build among those before a change that is put first.
+#[test]
+fn a_change_put_first_counts_no_draft_that_waits_for_its_build() {
+    let crowding = Crowding::drafted(&[open(5, "a.rs"), open(12, "b.rs")]);
+    assert!(crowding.asks_ready(true).is_some());
+    crowding.judge.0.line.join(waits(None, "door"));
+    assert_eq!(crowding.puts_first("change-9"), Ok(0));
+    assert_eq!(crowding.puts_first("door"), Ok(0));
+    assert_eq!(crowding.in_line(), ["change-9", "door"]);
+}
+
 /// Break: put a change first that goes in by the request of another, and leave that request where it stands.
 #[test]
 fn a_change_put_first_brings_the_request_that_it_goes_into() {
@@ -2866,13 +2977,7 @@ fn a_change_put_first_brings_the_request_that_it_goes_into() {
         changes("peer", "door", &["d.rs"]),
     ]);
     crowding.told();
-    let put = PutFirst {
-        branch: "door".to_owned(),
-        repo: None,
-        because: "each build waits for it.".to_owned(),
-    };
-    let said = Answer::<FirstRoute>::answer(&crowding.judge.0, &asking(LEAD), put);
-    assert_eq!(said.map_err(|why| why.to_string()), Ok(0));
+    assert_eq!(crowding.puts_first("door"), Ok(0));
     assert_eq!(crowding.in_line(), ["oven", "late", "door"]);
 }
 

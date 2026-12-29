@@ -507,25 +507,55 @@ fn a_join_whose_checks_failed_leaves_no_branch_and_the_next_one_goes() {
     assert_eq!(joins.held(), "");
 }
 
-/// Break: push the commits of a join onto a draft that turned ready while they were checked.
+/// Breaks: push the commits of a join onto a draft that turned ready while they were checked, or onto a request that merged or
+/// closed meanwhile; or list that run as one whose check did not start.
 #[test]
-fn a_join_leaves_a_draft_alone_that_turned_ready_during_its_checks() {
+fn a_join_leaves_a_request_alone_that_moved_on_during_its_checks() {
     let [theirs, own] = Joins::listed();
-    let joins = Joins::of(&[theirs.drafted(), own], |_| None);
+    let [ready, lights] = Joins::listed();
+    let [_, alone] = Joins::listed();
+    let cases = [
+        (
+            [theirs.drafted(), own],
+            vec![ready, lights],
+            "turned ready while your commits",
+        ),
+        (Joins::listed(), vec![alone], "is open no more"),
+    ];
+    for (before, after, why) in cases {
+        let joins = Joins::of(&before, |_| None);
+        let tip = joins.pushes.tip(Joins::THEIRS);
+        let goes_on = joins.pushes.halts("--workspace");
+        let mut call = joins.call();
+        let call = call.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let call = call.spawn().expect("co runs");
+        joins.pushes.halted();
+        let open = joins.pushes.case.path("bin").join("open.json");
+        Listed::told_in(&open, &after);
+        fs::write(goes_on, "0\n").expect("the checks go on");
+        let (went, said) = Joins::ended(call.wait_with_output().expect("its end"));
+        assert!(!went, "{said}");
+        assert!(said.contains(why), "{said}");
+        assert_eq!(joins.pushes.tip(Joins::THEIRS), tip);
+        assert_eq!(joins.held(), "");
+        let listed = joins.pushes.case.passes("ada", &["list", "1"]);
+        assert!(
+            listed.starts_with("1 refused after its checks ("),
+            "{listed}"
+        );
+        assert!(listed.contains(why), "{listed}");
+    }
+}
+
+/// Break: refuse a join that was asked for with `--anew`, since its request is about to merge.
+#[test]
+fn a_join_asked_for_anew_goes_into_a_request_that_merges_soon() {
+    let joins = Joins::of(&Joins::listed(), |_| Some("its reviews (1 given)"));
     let before = joins.pushes.tip(Joins::THEIRS);
-    let goes_on = joins.pushes.halts("--workspace");
-    let mut call = joins.call();
-    let call = call.stdout(Stdio::piped()).stderr(Stdio::piped());
-    let call = call.spawn().expect("co runs");
-    joins.pushes.halted();
-    let open = joins.pushes.case.path("bin").join("open.json");
-    Listed::told_in(&open, &Joins::listed());
-    fs::write(goes_on, "0\n").expect("the checks go on");
-    let (went, said) = Joins::ended(call.wait_with_output().expect("its end"));
-    assert!(!went, "{said}");
-    assert!(said.contains("turned ready while your commits"), "{said}");
-    assert_eq!(joins.pushes.tip(Joins::THEIRS), before);
-    assert_eq!(joins.held(), "");
+    let ran = joins.call().arg("--anew").output().expect("co runs");
+    let (went, said) = Joins::ended(ran);
+    assert!(went, "{said}");
+    assert_ne!(joins.pushes.tip(Joins::THEIRS), before);
 }
 
 /// Breaks: ask only before the checks whether a ready request is about to merge; or push nothing to a draft that stays one.
@@ -942,6 +972,27 @@ fn a_push_answers_with_the_lints_and_the_ways_to_what_it_changes() {
     let tells = pushes.tells(9);
     assert!(tells.contains("  command `dim`: dim\n"), "{tells}");
     assert!(!tells.contains("command `lit`"), "{tells}");
+}
+
+/// Breaks: list a push that the lints alone refuse as one whose check did not start; or name the lints where a check failed
+/// too.
+#[test]
+fn the_list_names_the_lints_where_they_alone_refuse_a_push() {
+    for (found, listed_as) in [(0, "1 refused by the lints "), (1, "1 refused by `")] {
+        let pushes = Pushes::with(&format!("{CHECKS}\nclippy = \"here\""));
+        let modes = "[lint.free-function]\nmode = \"refuse\"\n";
+        fs::write(pushes.company.at("build/lints.toml"), modes).expect("the settings");
+        pushes.keeps(&pushes.clone().run(&["rev-parse", "main"]), "");
+        pushes.finds_in(found);
+        let refused = r#"{"file":"src/lamp.rs","line":1,"lint":"free-function","key":"lit","says":"fn lit belongs on Lamp"}"#;
+        pushes.builds("fn lit() {\n    1;\n}\nfn dim() {\n    1;\n}\n", refused);
+        pushes.waits(&["push", "origin", "lights"]);
+        let tells = pushes.tells(1);
+        assert!(tells.contains("fn lit belongs on Lamp"), "{tells}");
+        assert_eq!(pushes.tip(LIGHTS), "");
+        let listed = pushes.case.passes("ada", &["list", "1"]);
+        assert!(listed.starts_with(listed_as), "{listed}");
+    }
 }
 
 /// Breaks: say nothing where the other machine ran Clippy, so that its author takes the silence for a clean answer; hold the push

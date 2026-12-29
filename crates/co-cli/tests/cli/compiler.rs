@@ -977,7 +977,8 @@ fn what_came_of_a_build_serves_a_version_whose_clippy_was_built_once_more() -> O
 }
 
 /// Breaks: take what came of another commit, or of other features; a failure that may have passed since; an index that another version of this
-/// program wrote; or what a build gave that got other folders of this machine; or one without its list of tests for one that has it.
+/// program wrote; or what a build gave that got other folders of this machine, or might take less; or one without its list of tests
+/// for one that has it.
 #[test]
 fn what_another_try_may_answer_otherwise_is_built_again() -> Outcome {
     let name = "compiler::what_another_try_may_answer_otherwise_is_built_again";
@@ -988,6 +989,7 @@ fn what_another_try_may_answer_otherwise_is_built_again() -> Outcome {
         ("a", false, Some((MAKER, "another maker"))),
         ("a", false, Some((none, one))),
         ("a", false, Some((none, r#""lent":["--feature=more"]"#))),
+        ("a", false, Some((r#""facts_mb":256"#, r#""facts_mb":255"#))),
         ("a", false, Some((r#""lists":true"#, r#""lists":false"#))),
     ] {
         let Some(cut) = Cut::of(name, Place::Request(7))? else {

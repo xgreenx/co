@@ -23,6 +23,7 @@ use co_fixtures::{
 use co_reader::{
     Files,
     Leaving,
+    OwnSites,
     Page,
     ReadVersion,
     Request,
@@ -308,6 +309,7 @@ fn a_look_up_that_finds_nothing_shows_no_word_of_the_question() {
             text,
             Vec::new(),
             answers.iter().map(String::as_str),
+            &OwnSites::default(),
             &desk.approvals,
         );
         assert_eq!(leaving, Err(Stays::Unshown), "{text}");

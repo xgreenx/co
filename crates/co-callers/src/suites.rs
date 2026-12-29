@@ -212,7 +212,7 @@ impl Making<'_> {
     /// read their code with the clippy `packed`, which they find where it is laid.
     pub fn suites(&self, packed: &[u8]) -> Result<Suites, MakeError> {
         let began = Instant::now();
-        let folder = self.emptied()?;
+        let folder = self.begun()?;
         let fenced = self.fenced(&folder, "", began, Some(packed))?;
         let suites = self.named()?;
         let clippy = Making::carried(&folder);
@@ -276,10 +276,11 @@ impl Making<'_> {
         }
     }
 
-    /// Lays `suites` anew. All that the build left goes first, its processes too: both the checkout and the programs stand
-    /// at the paths that they had, which are compiled into the tests.
+    /// Lays `suites` anew. What the build left running ends first, and what it compiled is put aside: both the checkout and
+    /// the programs stand at the paths that they had, which are compiled into the tests.
     pub fn lay(&self, suites: Suites) -> Result<Laid, MakeError> {
-        let folder = self.emptied()?;
+        let folder = self.begun()?;
+        Making::puts_aside(&folder)?;
         let files = Files {
             clone: self.clone,
             commit: self.commit,

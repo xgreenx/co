@@ -2282,6 +2282,53 @@ fn a_folder_of_programs_that_the_lock_does_not_keep_is_a_fault() -> Outcome {
     Ok(())
 }
 
+/// Breaks: only tell of a table by which no lock is laid; or look at the home first, and pass over the table where a
+/// folder there does not read.
+#[test]
+fn a_table_by_which_no_lock_is_laid_is_a_fault() -> Outcome {
+    let home = tempfile::tempdir()?;
+    let state = home.path().join(".local/state/co");
+    fs::create_dir_all(&state)?;
+    let installed = Installed::with(&settings("office"))?;
+    let checkout = installed.0.path();
+    fs::create_dir(checkout.join("build"))?;
+    Origin::git(checkout, &["init", "--quiet"])?;
+    let said = |readers: &str| -> Result<String, Box<dyn Error>> {
+        let table = format!(
+            "[lock]\non = true\nwho = {{ only = [\"one\"] }}\nplaces = [\"~/shut\"]\nreaders = {{ {readers} }}\n"
+        );
+        fs::write(checkout.join("build/shell.toml"), table)?;
+        let ran = installed
+            .typed()?
+            .args(["settings", "check", "."])
+            .env("HOME", home.path())
+            .current_dir(checkout)
+            .output()?;
+        Ok(String::from_utf8([ran.stdout, ran.stderr].concat())?)
+    };
+    for (readers, fault) in [
+        (
+            "open = [], kept = [\"~/.local\"]",
+            "- build/shell.toml: `~/.local` of `[lock.readers] kept` holds the lock's own switch",
+        ),
+        (
+            "open = [\"~/work\"]",
+            "- build/shell.toml: `~/work` of `[lock.readers] open` ",
+        ),
+    ] {
+        let there = said(readers)?;
+        fs::set_permissions(&state, fs::Permissions::from_mode(0o000))?;
+        let closed = said(readers);
+        fs::set_permissions(&state, fs::Permissions::from_mode(0o700))?;
+        for said in [there, closed?] {
+            assert!(said.contains(fault), "{said}");
+        }
+    }
+    let sound = said("open = [\"~/shut/word\"], kept = [\"~/work\"]")?;
+    assert!(!sound.contains("[lock.readers]"), "{sound}");
+    Ok(())
+}
+
 /// A lead lays the lock from a command of its own session, which ends by itself. Break: name that one too.
 #[test]
 fn the_command_that_lays_the_lock_is_not_older_than_it() {

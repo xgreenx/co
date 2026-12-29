@@ -10,6 +10,7 @@
     clippy::unwrap_used
 )]
 
+mod anew;
 mod away;
 mod begun;
 mod builds;
@@ -24,6 +25,7 @@ mod kept;
 mod lanes;
 mod left;
 mod lent;
+mod line;
 mod mends;
 mod package;
 mod parts;
@@ -39,6 +41,7 @@ mod room;
 mod runners;
 mod runs;
 mod silent;
+mod standing;
 mod tree;
 mod turn;
 
@@ -134,10 +137,12 @@ pub use lanes::{
     Started,
     WholeRun,
 };
+pub use left::KeptBuild;
 pub use lent::{
     LentError,
     LentRepo,
 };
+pub use line::Line;
 pub use mends::{
     Mended,
     Mends,
@@ -158,6 +163,7 @@ pub use push::{
     OnlyWhile,
     Silence,
     Target,
+    Unsent,
 };
 pub use quiet::Quiet;
 pub use reader::{

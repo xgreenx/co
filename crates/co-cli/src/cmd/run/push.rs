@@ -60,6 +60,7 @@ use co_run::{
     State,
     Target,
     Turn,
+    Unsent,
     What,
 };
 use co_watch::{
@@ -566,22 +567,29 @@ impl Queue<'_, '_> {
             mut finds,
             is_built_here,
         } = push.checks(&mut turn).unwrap_or_else(|why| Checked {
-            cleared: None,
+            cleared: Err(Unsent::Checks),
             finds: vec![format!("- {why}")],
             is_built_here: false,
         });
         // The clone still knows what its branch held before.
-        finds.extend(push.reached(is_built_here && cleared.is_none()));
-        let Some(cleared) = cleared else {
-            let not_pushed = format!(
-                "**Not pushed: {push}.** Mend what its checks found, commit and `git push` again."
-            );
-            return push.ends(turn, false, (not_pushed, finds));
+        finds.extend(push.reached(is_built_here && cleared.is_err()));
+        let joined = cleared.and_then(|cleared| match push.is_left_out() {
+            Some(why) => Err(Unsent::Request(why)),
+            None => Ok(cleared),
+        });
+        let cleared = match joined {
+            Ok(cleared) => cleared,
+            Err(unsent) => {
+                let next = match &unsent {
+                    Unsent::Checks | Unsent::Lints => {
+                        "Mend what its checks found, commit and `git push` again."
+                    }
+                    Unsent::Request(why) => why,
+                };
+                let not_pushed = format!("**Not pushed: {push}.** {next}");
+                return push.ends(turn.unsent(unsent), false, (not_pushed, finds));
+            }
         };
-        if let Some(why) = push.is_left_out() {
-            let not_pushed = format!("**Not pushed: {push}.** {why}");
-            return push.ends(turn, false, (not_pushed, finds));
-        }
         turn.clears(cleared.clone())?;
         match push.sent() {
             Ok(()) => push.ends(turn, true, (push.pushed(&cleared), finds)),
@@ -607,8 +615,8 @@ struct PushRun<'a, 'c, 'e> {
 
 /// What the checks of a push came to.
 struct Checked {
-    /// What lets the commit go; none where one of them failed.
-    cleared: Option<Cleared>,
+    /// What lets the commit go, or what keeps it here.
+    cleared: Result<Cleared, Unsent>,
     /// What they found, in their order: each that failed with its places, and what the lints refuse and ask.
     finds: Vec<String>,
     /// Whether a check was to build it on this machine, which tells the ways to what it changes.
@@ -649,6 +657,7 @@ impl PushRun<'_, '_, '_> {
         let mut cleared = Cleared::Nothing;
         let (mut untold, mut silent) = (None, None);
         let (mut finds, mut has_failed) = (Vec::new(), false);
+        let mut lints_refuse = false;
         let mut builds_here = false;
         for step in steps {
             let (mut whats, mut failed) = (Vec::new(), String::new());
@@ -711,7 +720,7 @@ impl PushRun<'_, '_, '_> {
             finds.extend(Some(failed).filter(|failed| !failed.is_empty()));
             if is_built_here {
                 let Finds { refused, asked } = self.finds();
-                has_failed |= refused.is_some();
+                lints_refuse |= refused.is_some();
                 let refused =
                     refused.map(|refused| format!("**The lints refuse:**\n\n{refused}"));
                 finds.extend(refused);
@@ -732,16 +741,19 @@ impl PushRun<'_, '_, '_> {
         }
         let unchecked =
             silent.or_else(|| untold.map(|why| format!("no test ran: {why}")));
-        if has_failed {
+        if has_failed || lints_refuse {
             finds.extend(unchecked.map(|why| format!("Not all was checked: {why}")));
             return Ok(Checked {
-                cleared: None,
+                cleared: Err(match has_failed {
+                    true => Unsent::Checks,
+                    false => Unsent::Lints,
+                }),
                 finds,
                 is_built_here: builds_here,
             });
         }
         Ok(Checked {
-            cleared: Some(unchecked.map_or(cleared, Cleared::Unchecked)),
+            cleared: Ok(unchecked.map_or(cleared, Cleared::Unchecked)),
             finds,
             is_built_here: builds_here,
         })

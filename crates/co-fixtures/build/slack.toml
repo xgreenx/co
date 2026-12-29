@@ -4,6 +4,9 @@
 
 # Who may ask and who may give tasks through the company's application in Slack: `none`, `read` or `write`, which gives
 # tasks too. Without this file the company has no application there.
+#
+# `sites = ["https://example.com"]`, above all tables, names our own sites. A text of the application may name them. The
+# list lets no page of theirs leave.
 [default]
 company = "read"
 outside = "none"
