@@ -459,6 +459,8 @@ pub struct Task {
     pub row_lefts: IndexMap<String, Left>,
     /// Each member that ever took a plan row, by row id: one that gave it back stays.
     pub row_holders: BTreeMap<String, BTreeSet<String>>,
+    /// Each member whose requests built a plan row beside its own, by the id of that row.
+    pub built_beside: BTreeMap<String, BTreeSet<String>>,
     /// The member each joined Claude session runs as, by that session.
     pub aliases: IndexMap<String, String>,
     /// Each bound peer reviewer, with the author whose PRs it reviews.

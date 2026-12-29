@@ -44,6 +44,7 @@ use co_store::{
         Hold,
     },
     store::Store,
+    task::Tasks as _,
 };
 use co_watch::{
     duty::Passed,
@@ -283,6 +284,23 @@ fn a_lead_s_word_spares_a_task_or_brings_the_owner_s() {
     case.answers("no: its manager closes it");
     assert_eq!((case.told(170), case.told(300)), (vec![], vec![]));
     assert_eq!(case.asked().len(), 1);
+}
+
+/// Break: take an answer for a yes because its first letters are those of one.
+#[test]
+fn a_word_that_begins_like_yes_keeps_no_task() {
+    let kept = |answer: &str| {
+        let mut case = Case::new();
+        assert_eq!((case.told(120).len(), case.told(144)), (1, vec![]));
+        case.answers(answer);
+        assert_eq!(case.told(150), []);
+        let task = case.desk.tasks.store().load(TASK).expect("the task");
+        task.events.iter().any(|event| {
+            matches!(&event.body, Body::Needed(needed) if needed.because.is_some())
+        })
+    };
+    assert!(kept("Yes: it goes on"));
+    assert!(!kept("yesterday it was closed"));
 }
 
 /// Break: put a task that is kept back, or one that the page never shows, on the owner's list.

@@ -54,7 +54,8 @@ use crate::{
 
 /// The state of a row that waits for what its plan names, and for nothing a person holds back.
 const WAITING: &str = "waiting";
-/// The words before the names in a cell: `after Mark`.
+/// The words before the names in a cell: `after Mark`. A person writes the cell, and this is its parser: nothing else says
+/// what the row waits for.
 static OPENING: LazyLock<Regex> =
     pattern!(r"(?i)^(?:starts after|after|waits for|waits on)\s+");
 /// What stands between two names.
