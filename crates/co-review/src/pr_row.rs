@@ -14,6 +14,7 @@ use co_core::{
     PrRow,
     PrSettled,
     PrState,
+    PrWentInto,
     PullRequestRef,
     Refusal,
     TEAM_LEAD,
@@ -483,6 +484,34 @@ impl Company<'_> {
                 }
             }
             Ok(joined.iter().flat_map(|one| &one.rows).cloned().collect())
+        })
+    }
+
+    /// Records that the commits of `own` stand on the branch of `into` now, in each open task that links `own`. What is
+    /// recorded already is written no second time.
+    pub fn goes_into(
+        &mut self,
+        own: &PullRequestRef,
+        into: &PullRequestRef,
+    ) -> Result<(), CompanyError> {
+        let store = self.store;
+        store.write(|write| {
+            let linking = write.tasks()?;
+            let own_tasks = linking.iter().filter(|task| {
+                let went = task.went_into.get(own);
+                task.open()
+                    && task.prs.contains_key(own)
+                    && went.is_none_or(|had| !task.is_one(into, had))
+            });
+            let ids: Vec<String> = own_tasks.map(|task| task.id.clone()).collect();
+            for id in ids {
+                let went = PrWentInto {
+                    url: own.clone().into(),
+                    into: into.clone().into(),
+                };
+                self.append(write, &id, went.into(), None)?;
+            }
+            Ok(())
         })
     }
 

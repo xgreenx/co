@@ -8137,7 +8137,8 @@ fn a_warning_of_a_version_is_printed_and_stops_nothing() {
 }
 
 /// A version whose daemon wrote nothing down is judged by its log, and so is the time before the first that did. Breaks: take a
-/// version without the file for one without faults; or its old errors for new ones; read the log where the file tells all.
+/// version without the file for one without faults; or its old errors for new ones; read the log where the file tells all, of
+/// the time before too.
 #[test]
 fn the_log_tells_of_a_version_that_wrote_nothing_down() {
     let error = "ERROR co_door: in other words error=a broken pipe";
@@ -8149,7 +8150,7 @@ fn the_log_tells_of_a_version_that_wrote_nothing_down() {
     assert!(said.contains(&format!("1 times: {error}")), "{said}");
 
     looked.logs(&[("-30m", error)]);
-    looked.happened(&[("0s", What::Begins), ("1ms", new)]);
+    looked.happened(&[("0s", What::Begins), ("1ms", new.clone())]);
     let said = looked.again().expect("known from the log");
     assert!(said.contains("told"), "{said}");
 
@@ -8157,6 +8158,11 @@ fn the_log_tells_of_a_version_that_wrote_nothing_down() {
     looked.happened(&[("0s", What::Begins)]);
     let said = looked.again().expect("nothing happened");
     assert!(said.contains("told"), "{said}");
+
+    looked.logs(&[("-30m", error)]);
+    looked.happened(&[("-3h", What::Begins), ("0s", What::Begins), ("1ms", new)]);
+    let said = looked.again().expect_err("the file did not tell it before");
+    assert!(said.contains("1 times: "), "{said}");
 }
 
 /// A duty that fails since the version serves stops it, and nothing else does that a duty can't do. Breaks: stop on what failed
@@ -8218,6 +8224,25 @@ fn a_duty_that_works_at_its_next_turn_stops_nothing() {
 
     look.expect("live");
     assert!(out.said.contains(WAITS_ON), "{}", out.said);
+}
+
+/// Break: leave a panic to the log, whose words nobody reads any more.
+#[test]
+fn a_panic_is_written_down() -> Result<(), Box<dyn Error>> {
+    let state = tempfile::tempdir()?;
+    Happened::begin(state.path())?;
+    let ended = thread::spawn(|| panic!("no door")).join();
+    assert!(ended.is_err());
+
+    let happened = Happened::all(state.path())?;
+    let panicked = happened.iter().any(|one| match &one.what {
+        What::Panic { file, duty, line } => {
+            file == file!() && duty.is_none() && line.contains("no door")
+        }
+        _ => false,
+    });
+    assert!(panicked, "{happened:?}");
+    Ok(())
 }
 
 /// A line of a kind that a later version brings is passed over, and so is one that was cut. Break: fail on either.

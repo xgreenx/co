@@ -232,6 +232,7 @@ impl Asks {
             reply: None,
             moved_from: None,
             asks_back: sender == WATCHER,
+            acts: Vec::new(),
             files: Vec::new(),
             follows: None,
             offer: false,

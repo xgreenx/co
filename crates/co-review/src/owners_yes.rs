@@ -1,5 +1,5 @@
 //! `co yes`: the owner approves a commit of a change, in a company where one member works. It stands for every review the
-//! change needs there; the next commit needs its own.
+//! change needs there, and for the owner's own decision where the merge table asks for that; the next commit needs its own.
 
 use co_core::{
     ChangeName,
@@ -115,6 +115,7 @@ impl OwnersYes {
                 beside: None,
                 lifts: Default::default(),
                 judged: Vec::new(),
+                answered: Vec::new(),
                 back: Vec::new(),
                 taken: None,
             };

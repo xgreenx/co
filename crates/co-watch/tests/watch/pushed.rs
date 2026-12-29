@@ -1,11 +1,13 @@
 //! What clippy says of a commit that a member is about to push.
 
 use std::{
+    collections::BTreeSet,
     fs::{
         self,
         File,
     },
     path::PathBuf,
+    slice,
     sync::{
         Arc,
         Mutex,
@@ -33,9 +35,11 @@ use co_github::Mirrors;
 use co_watch::{
     callersindex::{
         IndexHeard,
+        KeepsNothing,
         Pace,
         Place,
     },
+    duty::Duty as _,
     pointed::Pointed,
     pushed::{
         BranchFolder,
@@ -57,7 +61,7 @@ struct Clone {
     path: PathBuf,
     pushed: Pushed,
     served: Arc<ClippyServed>,
-    _heard: IndexHeard,
+    heard: IndexHeard,
 }
 
 impl Clone {
@@ -97,7 +101,7 @@ impl Clone {
                 branch: "mend".to_owned(),
             },
             path,
-            _heard: heard,
+            heard,
             desk,
         }
     }
@@ -174,6 +178,45 @@ fn a_commit_is_built_once_in_the_folder_of_its_branch() {
     let builds = clone.desk.compiler.asked();
     let of_head = builds.iter().filter(|(_, commit)| commit == head.as_str());
     assert_eq!(of_head.count(), 1);
+}
+
+/// The push waits for its answer, and one build goes on in a repository at a time. Break: begin a main branch, the head of a
+/// request or what a command asked for there while a push is built.
+#[test]
+fn nothing_else_begins_in_a_repository_while_a_push_is_built() {
+    let clone = Clone::new();
+    let compiler = &clone.desk.compiler;
+    // The last one takes the ref of the request.
+    let [asked_for, other] = [3, 4].map(|n| Desk::head(&clone.path, n));
+    let mut duty = clone.desk.duty(FakeGitHub::new(), slice::from_ref(&other));
+    duty.heard = clone.heard.clone();
+    let members = clone.desk.state.path().join("members");
+    let change = Pointed {
+        head: asked_for.clone(),
+        ..clone.pushed.change.clone()
+    };
+    change
+        .hand_over(&clone.path, &members, &System::default())
+        .expect("handed over");
+    assert_eq!(clone.asks(&clone.pushed), Looked::Unknown);
+    clone.hands_over(&clone.pushed);
+    let head = &clone.pushed.change.head;
+    compiler.halts(Some(head));
+    thread::scope(|scope| {
+        let (served, pushed) = (Arc::clone(&clone.served), clone.pushed.clone());
+        let push = scope.spawn(move || served.serve(pushed).expect("an answer"));
+        compiler.begun(|places| !places.is_empty());
+        duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
+        assert_eq!(compiler.asked().len(), 1, "the push alone");
+        compiler.halts(None);
+        push.join().expect("no panic");
+    });
+
+    duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
+    let built = compiler.asked().into_iter().map(|(_, commit)| commit);
+    let due = [head, &clone.pushed.change.base, &other, &asked_for];
+    let due = due.map(Sha::to_string);
+    assert_eq!(built.collect::<BTreeSet<_>>(), BTreeSet::from(due));
 }
 
 /// Break: build the commit that a caller names as the start of the branch, in the folder that each other begins as a copy of.

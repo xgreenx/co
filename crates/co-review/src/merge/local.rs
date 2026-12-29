@@ -204,7 +204,8 @@ impl Stand {
 impl Company<'_> {
     /// `change`, once nothing keeps it from the main branch of its repository. Refused for a session that is no owner of the
     /// merge gate, while the owner's stop or hold covers it, for a repository of no row of `local`, before every review that
-    /// its files and tags ask for approved the commit it stands at, for a file that the merge table leaves to the owner,
+    /// its files and tags ask for approved the commit it stands at, for a file that the merge table leaves to the owner who
+    /// did not say yes to that commit,
     /// without a passed run of each test that the table asks for, for a fault of the company's settings, for a
     /// place that a lint refuses, before the lints looked at that commit, and where the main branch moved on.
     pub fn clears(
@@ -307,9 +308,12 @@ impl Company<'_> {
             paths.iter().map(|path| Changed::at(path)).collect();
         let ruling =
             table.ruling(&place.repo, &changed, |role, check| said.holds(role, check));
-        if let Ruling::Owner(why) = said.over(ruling) {
+        if let Ruling::Owner(why) = said.over(ruling)
+            && !said.is_by_the_owner()
+        {
+            let yes = self.asks_a_yes(name, &opened.head)?;
             return Err(stays(format!(
-                "{OWNER} decides on it (build/approvals.toml): {why}."
+                "{OWNER} decides on it (build/approvals.toml): {why}.{yes}"
             ))
             .into());
         }

@@ -108,7 +108,7 @@ impl Duty for LintGaps {
                             "**{link} waits for a fault of the tool,** which its author can't mend: {}",
                             gap.told(&change)
                         );
-                        tells.push(Tell::ask(lead, text, Wake::Now));
+                        tells.push(Tell::act(lead, text, Wake::Now));
                         heard.join(&files);
                     }
                     if !heard.0.is_empty() {

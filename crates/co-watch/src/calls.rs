@@ -992,7 +992,8 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
     }
 
     /// How the reviews of `task`'s request `open` stand at `live`'s commit. An open seat is each group its route names there
-    /// that no verdict fills, but for one whose changes its author has to answer.
+    /// that no verdict fills, but for one whose changes its author has to answer: with a mend, or at this commit by its
+    /// own review.
     fn reviews(
         &self,
         config: &Config,
@@ -1031,9 +1032,11 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         let cast = Cast(reviews.into_values().collect());
         let said = turns.said(pr, Some(&live.sha), iter::empty())?;
         let answered = |group: &Group| {
-            cast.0
-                .iter()
-                .any(|v| v.decision == Decision::Changes && v.role.is_in(group))
+            cast.0.iter().any(|v| {
+                v.decision == Decision::Changes
+                    && v.role.is_in(group)
+                    && !task.answered_here(pr, v)
+            })
         };
         let judged = |group: &Group| -> Vec<Judged> {
             let given = thread.iter().rev().filter(|entry| {

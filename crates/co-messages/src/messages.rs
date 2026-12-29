@@ -62,7 +62,10 @@ use record::{
     Wake,
 };
 
-use crate::envelope::Received;
+use crate::{
+    envelope::Received,
+    msg::acted::AskedAct,
+};
 
 pub use co_core::{
     PANEL,
@@ -225,6 +228,7 @@ impl WatcherNotice {
             wake: Some(self.wake),
             about: None,
             teller: None,
+            acts: Vec::new(),
         }
     }
 }
@@ -409,6 +413,16 @@ impl Sent {
         self.asks_back && self.sender != WATCHER
     }
 
+    /// The pull request whose verdict alone answers it. The daemon's own asks and those from before an ask said its acts
+    /// name none, so the only link of their text tells it.
+    pub fn sole_verdict(&self) -> Option<PullRequestRef> {
+        match self.acts.is_empty() {
+            true if self.wants_words() => None,
+            true => PullRequestRef::sole_link(&self.text),
+            false => AskedAct::sole_verdict(&self.acts).cloned(),
+        }
+    }
+
     /// Whether `member` may open it: its sender, or a member it went to.
     pub fn opens_to(&self, member: &str) -> bool {
         self.sender == member || self.reaches(member)
@@ -437,7 +451,7 @@ impl Sent {
 
     /// Whether it answers a message of its recipient's and asks nothing back: it closes as it is read.
     pub fn closes(&self) -> bool {
-        self.follows.is_some() || self.answer && !self.asks_back
+        self.follows.is_some() || self.answer && !self.asks_back && self.acts.is_empty()
     }
 
     /// Whether the turn it summons owes its sender a private answer: a notice, an answer that closes, a meeting's
@@ -518,7 +532,8 @@ impl Sent {
                     && m.files == self.files
                     && flags(m) == flags(self)
                     && (m.reply, m.follows) == (self.reply, self.follows)
-                    && m.about == self.about;
+                    && m.about == self.about
+                    && m.acts == self.acts;
                 return (same && m.to.iter().all(|to| !answering.contains(to.as_str())))
                     .then_some(m);
             }

@@ -40,6 +40,7 @@ use co_core::{
     Clock as _,
     Home,
     Pid,
+    PrLinked,
     Proc,
     Sha,
     SystemClock,
@@ -53,8 +54,14 @@ use co_fixtures::{
     Program as _,
     github::Repo as _,
     renamed::Renamed,
+    tasks::{
+        URL,
+        pull,
+        session,
+    },
 };
 use co_lints::Lint;
+use co_messages::envelope::StandsRoute;
 use co_run::{
     Cleared,
     Entry,
@@ -94,9 +101,13 @@ use nix::{
         mkfifo,
     },
 };
-use serde::Deserialize;
+use serde::{
+    Deserialize,
+    de::IgnoredAny,
+};
 
 use crate::{
+    pr::Listed,
     run::{
         Case,
         ENGINE,
@@ -339,6 +350,131 @@ impl Pushes {
     fn halted(&self) {
         fs::read(self.case.path("asked")).expect("it is there");
     }
+}
+
+/// Two requests of the clone's repository: one of the branch `lights`, and [`URL`], whose branch moved on since.
+struct Joins {
+    pushes: Pushes,
+    /// The folder of the `git` that a join starts.
+    tools: PathBuf,
+}
+
+impl Joins {
+    const THEIRS: &'static str = "refs/heads/theirs";
+    const HELD: &'static str = "refs/heads/co-join/";
+
+    fn new() -> Joins {
+        let pushes = Pushes::new();
+        let (clone, there) = (pushes.clone(), pushes.there());
+        clone.run(&["checkout", "-q", "-b", "theirs", "main"]);
+        let head = pushes.commits("door");
+        clone.run(&["push", "-q", &there.to_string_lossy(), "theirs"]);
+        clone.run(&["checkout", "-q", "lights"]);
+        clone.run(&["branch", "-q", "-D", "theirs"]);
+        let number = pull(URL).number;
+        let listed = [
+            Listed::of(number, "theirs", "door"),
+            Listed::of(31, "lights", "lamp"),
+        ];
+        let case = &pushes.case;
+        Listed::told_by_gh(
+            &case.path("bin"),
+            &case.path("gh-calls"),
+            &listed,
+            (&head, "OPEN"),
+        );
+        let linked = PrLinked {
+            url: pull(URL).into(),
+            author: String::new(),
+        };
+        case.folder
+            .append(&case.task, &session("local_grace"), linked.into(), None)
+            .expect("the link");
+        let tools = case.path("joins");
+        fs::create_dir(&tools).expect("a folder");
+        let path = env::var("PATH").expect("a PATH");
+        let git = format!(
+            "#!/bin/sh\nPATH='{}:{}:{path}'\ncase \"$1\" in\n\
+             fetch) shift 3; exec git fetch --quiet '{}' \"$@\" ;;\n\
+             push) exec '{}' git -- \"$@\" ;;\n*) exec git \"$@\" ;;\nesac\n",
+            case.path("builds").display(),
+            case.path("bin").display(),
+            there.display(),
+            pushes.company.at("bin/co").display(),
+        );
+        tools.join("git").script(&git).expect("a git");
+        let stand_in = StandIn {
+            home: case.home.path(),
+            tasks: case.folder.root(),
+        };
+        // Nothing waits for its members, and no message is stopped.
+        stand_in.serve(|asked: Request<IgnoredAny>| match asked.route.as_str() {
+            StandsRoute::NAME => Answer::of(&None::<String>),
+            ClippyRoute::NAME | BelowRoute::NAME => Answer::refused("not here"),
+            _ => Answer::of(&[(); 0]),
+        });
+        Joins { pushes, tools }
+    }
+
+    /// Whether a join of `lights` went, and all that it said.
+    fn joins(&self) -> (bool, String) {
+        let case = &self.pushes.case;
+        let mut co = case.co(&self.pushes.clone(), "ada");
+        let path = env::var("PATH").expect("a PATH");
+        let folders = [&self.tools, &case.path("builds"), &case.path("bin")]
+            .map(|folder| folder.display().to_string());
+        co.env("PATH", format!("{}:{path}", folders.join(":")));
+        let ran = co.args(["pr", "join", URL]).output().expect("co runs");
+        let said = [ran.stdout, ran.stderr].concat();
+        (ran.status.success(), String::from_utf8(said).expect("text"))
+    }
+
+    /// The branches that hold a join.
+    fn held(&self) -> String {
+        let list = ["for-each-ref", "--format=%(refname)", Self::HELD];
+        self.pushes.clone().run(&list)
+    }
+}
+
+/// Breaks: push a merge that no branch holds, which no other machine takes; or leave its branch after the push.
+#[test]
+fn a_join_into_a_branch_that_moved_on_is_checked() {
+    let joins = Joins::new();
+    let own = joins.pushes.clone().head();
+    let (went, said) = joins.joins();
+    assert!(went, "{said}");
+    let checks = [
+        "cargo clippy --locked",
+        "cargo test layers",
+        "cargo test --workspace",
+    ];
+    assert_eq!(joins.pushes.checked(), checks, "{said}");
+    let there = joins.pushes.there();
+    let parents = there.run(&["log", "-1", "--format=%P", Joins::THEIRS]);
+    assert!(parents.trim().ends_with(&own), "{parents}");
+    assert_eq!(joins.held(), "");
+}
+
+/// Breaks: leave the branch of a push that was refused; or end the next join at a branch that a cut call left.
+#[test]
+fn a_join_whose_checks_failed_leaves_no_branch_and_the_next_one_goes() {
+    let joins = Joins::new();
+    let before = joins.pushes.tip(Joins::THEIRS);
+    joins.pushes.checks("exit 1");
+    let (went, said) = joins.joins();
+    assert!(!went, "{said}");
+    assert!(!joins.pushes.checked().is_empty(), "{said}");
+    assert_eq!(joins.pushes.tip(Joins::THEIRS), before);
+    assert_eq!(joins.held(), "");
+    let own = joins.pushes.commits("bulb");
+    let number = pull(URL).number;
+    let left = format!("{}{number}", Joins::HELD);
+    joins.pushes.clone().run(&["update-ref", &left, &own]);
+    joins.pushes.checks("exit 0");
+    let (went, said) = joins.joins();
+    assert!(went, "{said}");
+    assert_ne!(joins.pushes.tip(Joins::THEIRS), before);
+    assert_eq!(joins.held(), "");
 }
 
 /// The compiler's remark by which it offers to take out what `lit` does, in the second line of `src/lamp.rs`.
@@ -775,7 +911,7 @@ fn a_red_check_stops_no_later_one_and_pushes_nothing() {
 }
 
 /// Breaks: end before the push is over; print what a step found after the next one began, or once more at the end; print not
-/// what it waits for; end well where nothing was pushed; or leave its end to a message too.
+/// what it waits for, or a step more than once; end well where nothing was pushed; or leave its end to a message too.
 #[test]
 fn a_push_waits_for_its_end_and_prints_all_that_was_found() {
     let pushes = Pushes::new();
@@ -796,6 +932,9 @@ fn a_push_waits_for_its_end_and_prints_all_that_was_found() {
         parts.map(|part| said.find(part).unwrap_or_else(|| panic!("{part}: {said}")));
     assert!(places.is_sorted(), "{places:?}: {said}");
     assert!(!said.contains("What reaches the code"), "{said}");
+    let steps = || said.lines().filter(|line| line.contains("waits for run"));
+    let once: BTreeSet<&str> = steps().collect();
+    assert_eq!(once.len(), steps().count(), "{said}");
     let (_, log) = said.trim_end().rsplit_once(": ").expect("its last line");
     let log = fs::read_to_string(log).expect("the output");
     assert_eq!(said.matches(parts[2]).count(), 1, "{said}");
@@ -961,6 +1100,51 @@ fn a_push_that_another_member_waited_for_too_is_told_to_its_owner() {
     let ran = other.wait_with_output().expect("it ends");
     assert!(ran.status.success(), "it is pushed");
     assert_eq!(reading(), Reading::Nobody);
+}
+
+/// Break: keep the message about an end back that was printed where nobody reads any more.
+#[test]
+fn an_end_that_nobody_could_read_is_told_by_a_message() {
+    let pushes = Pushes::new();
+    let goes_on = pushes.halts("clippy");
+    let call = pushes
+        .call(&["push", "origin", "lights"])
+        .stderr(Stdio::piped())
+        .spawn();
+    let mut call = call.expect("co runs");
+    pushes.halted();
+    drop(call.stderr.take());
+    fs::write(goes_on, "0\n").expect("it passes");
+    assert_eq!(call.wait().expect("it ends").code(), Some(0));
+    let reading = pushes.runs().reading(1).expect("who reads it");
+    assert_eq!(reading, Reading::Nobody);
+}
+
+/// Break: name a check that the job of another one does as if it had its own.
+#[test]
+fn a_push_names_no_check_that_another_one_s_job_does() {
+    let pushes = Pushes::new();
+    let goes_on = pushes.halts("clippy");
+    let call = pushes
+        .call(&["push", "origin", "lights"])
+        .stderr(Stdio::piped())
+        .spawn();
+    let call = call.expect("co runs");
+    pushes.halted();
+    let runs = pushes.runs();
+    let carried = What {
+        carried_by: Some(2),
+        ..runs.one(2).expect("a check").entry.what
+    };
+    let carried = runs
+        .add(carried, SystemClock.now().into())
+        .expect("a place");
+    fs::write(goes_on, "0\n").expect("it passes");
+    let ran = call.wait_with_output().expect("it ends");
+    let said = String::from_utf8(ran.stderr).expect("text");
+    assert!(said.contains("`cargo test --workspace`"), "{said}");
+    let named = format!("waits for run {},", carried.id());
+    assert!(!said.contains(&named), "{said}");
 }
 
 /// Break: end a push that went as one whose end is not known, since the note of that was not written.

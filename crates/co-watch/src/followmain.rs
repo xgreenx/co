@@ -163,7 +163,7 @@ impl<F: Follows> FollowMain<F> {
                  nothing:\n- {}\nHire the member, or take the name out of the settings.",
                 new.join("\n- ")
             );
-            Tell::ask(TEAM_LEAD, text, Wake::Now)
+            Tell::act(TEAM_LEAD, text, Wake::Now)
         });
         told.strangers = strangers;
         tells.into_iter().collect()
@@ -217,7 +217,7 @@ impl<F: Follows> Duty for FollowMain<F> {
                  within {} minutes once that is over.",
                 AGAIN.as_secs() / 60
             );
-            Tell::ask(TEAM_LEAD, text, Wake::Now)
+            Tell::act(TEAM_LEAD, text, Wake::Now)
         });
         let tells = tells.into_iter().collect();
         told.held = held;

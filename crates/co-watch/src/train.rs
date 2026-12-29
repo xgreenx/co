@@ -287,7 +287,7 @@ impl<D: Drives> Duty for Train<D> {
                     End::Stopped(why) | End::Missed(why)
                         if told.told.as_ref() != Some(why) =>
                     {
-                        tells.push(Tell::ask(
+                        tells.push(Tell::act(
                             TEAM_LEAD,
                             format!("**`co version next` stopped.**\n{why}"),
                             Wake::Now,

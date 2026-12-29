@@ -24,6 +24,7 @@ use co_core::{
     Sha,
     Verdict,
     Whole as _,
+    company::OWNER_WORD,
 };
 use co_github::{
     Commit,
@@ -57,6 +58,11 @@ impl Said {
     pub fn holds(&self, role: &str, check: &str) -> bool {
         let checks = self.approves.get(role);
         checks.is_some_and(|checks| checks.iter().any(|said| said == check))
+    }
+
+    /// Whether the owner said yes to its head.
+    pub fn is_by_the_owner(&self) -> bool {
+        self.approves.contains_key(OWNER_WORD)
     }
 
     /// Whose merge one is by the table's `ruling`: the owner's too while a task asks them.

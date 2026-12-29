@@ -292,6 +292,7 @@ pub(crate) fn verdict(on: &str) -> Verdict {
         beside: None,
         lifts: BTreeMap::new(),
         judged: Vec::new(),
+        answered: Vec::new(),
         back: Vec::new(),
         taken: None,
     }

@@ -298,12 +298,15 @@ impl PushBuilds {
 
     /// Builds `pushed`, which is `job` of `branch`, and lets go what was handed over of it.
     fn build(&self, (branch, job): (&Branch, &Arc<Job>), pushed: &Pushed) {
+        // Until its index is kept, so that the duty does not build the commit too.
+        let wanted = self.news.wants(&pushed.change.repo);
         let built = AssertUnwindSafe(|| self.head((branch, job), pushed));
         let looked = match panic::catch_unwind(built) {
             Ok(Ok(looked)) => looked,
             Ok(Err(error)) => Looked::NotHere(error.to_string()),
             Err(_) => Looked::NotHere("its build panicked".to_owned()),
         };
+        drop(wanted);
         self.let_go(pushed);
         let mut jobs = self.jobs.lock().whole();
         job.ended.get_or_init(|| looked);

@@ -1,4 +1,5 @@
-//! Asks their readers' own writes take: which write counts, whose, since when, and what the sender and the reader see.
+//! Asks that writes end: which write counts, whose, since when, and what the sender and the reader see. An ask from before
+//! an ask said its acts, which names none, goes by what its text names.
 
 use std::sync::Arc;
 
@@ -8,7 +9,12 @@ use co_core::{
     CompanySession,
     Decision,
     Finished,
+    PrJoined,
     PrLinked,
+    PrSettled,
+    PrState,
+    TakeSaid,
+    Taken,
     Verdict,
     WATCHER,
 };
@@ -36,7 +42,10 @@ use co_messages::{
         room::Room,
     },
     msg::{
-        acted::Named,
+        acted::{
+            AskedAct,
+            Named,
+        },
         delivered::Deliveries,
         reads::Reading,
         taken::Takers as _,
@@ -46,6 +55,7 @@ use co_messages::{
         OpenRoute,
     },
 };
+use co_store::order::Subtask;
 use co_watch::{
     acted::Acted,
     duty::Passed,
@@ -129,6 +139,7 @@ impl Asks {
             reply: None,
             moved_from: None,
             asks_back: false,
+            acts: Vec::new(),
             files: Vec::new(),
             follows: None,
             offer: false,
@@ -154,6 +165,45 @@ impl Asks {
         let id = self.ask(LEAD, text, |sent| sent);
         self.reads(id);
         id
+    }
+
+    /// The lead's ask for `acts`, whose words name something else, read at once.
+    fn wants(&self, acts: &[AskedAct]) -> MessageId {
+        let text = format!("Is {SECOND} the one of {TASK}/Stairs?");
+        let id = self.ask(LEAD, &text, |sent| Sent {
+            acts: acts.to_vec(),
+            ..sent
+        });
+        self.reads(id);
+        id
+    }
+
+    /// `member`'s take of the row Menu.
+    fn takes(&self, member: &str) {
+        let taken = Taken {
+            role: "developer".into(),
+            member: member.into(),
+            name: member.replace("local_", "dry-"),
+            row: "Menu".into(),
+            repos: Vec::new(),
+            word: None,
+            said: TakeSaid::default(),
+        };
+        self.writes(member, taken);
+    }
+
+    /// `member`'s end of the row Menu, given up where `dropped` says why.
+    fn ends(&self, member: &str, dropped: Option<&str>) {
+        let finished = Finished {
+            row: "Menu".into(),
+            results: Vec::new(),
+            dropped: dropped.map(str::to_owned),
+            seen: None,
+            parts: Vec::new(),
+            met: Vec::new(),
+            beside: None,
+        };
+        self.writes(member, finished);
     }
 
     fn writes(&self, member: &str, body: impl Into<Body>) {
@@ -224,6 +274,15 @@ impl Asks {
     }
 }
 
+/// The row Menu of [`TASK`].
+fn menu() -> Subtask {
+    format!("{TASK}/Menu").parse().unwrap()
+}
+
+fn verdict(url: &str) -> AskedAct {
+    AskedAct::Verdict(pull(url).into())
+}
+
 fn linked(url: &str) -> PrLinked {
     PrLinked {
         url: pull(url).into(),
@@ -279,18 +338,7 @@ fn an_ask_that_names_two_things_waits_for_both_and_says_which_is_left() {
     assert_eq!(asks.open(), [ask]);
     let menu = Named::Row(format!("{TASK}/Menu").parse().unwrap());
     assert_eq!(asks.left(), [vec![menu]]);
-    asks.writes(
-        READER,
-        Finished {
-            row: "Menu".into(),
-            results: Vec::new(),
-            dropped: None,
-            seen: None,
-            parts: Vec::new(),
-            met: Vec::new(),
-            beside: None,
-        },
-    );
+    asks.ends(READER, None);
     assert_eq!(asks.open(), []);
     assert_eq!(
         asks.marks(LEAD),
@@ -343,11 +391,140 @@ fn an_ask_for_words_and_the_watcher_s_stay_open_after_a_verdict() {
 #[test]
 fn the_verdict_the_author_asked_for_is_left_to_the_command() {
     let mut asks = Asks::new();
-    let ask = asks.ask(AUTHOR, &format!("Please review {URL}."), |sent| sent);
+    let before = asks.ask(AUTHOR, &format!("Please review {URL}."), |sent| sent);
+    let ask = asks.ask(AUTHOR, "Is the menu right?", |sent| Sent {
+        acts: vec![verdict(URL)],
+        ..sent
+    });
+    asks.reads(before);
     asks.reads(ask);
     asks.at(LATER);
     asks.judges(READER, URL);
+    assert_eq!(asks.open(), [before, ask]);
+}
+
+/// Breaks: go by the text, and the ask ends by a verdict on the request named there; or take any write on the thing for the
+/// one asked.
+#[test]
+fn an_ask_ends_by_the_act_it_names_whatever_its_words_are() {
+    let mut asks = Asks::new();
+    let judged = asks.wants(&[verdict(URL)]);
+    let taken = asks.wants(&[AskedAct::Take(menu())]);
+    let ended = asks.wants(&[AskedAct::End(menu())]);
+    asks.at(LATER);
+    asks.judges(READER, SECOND);
+    asks.writes(READER, linked(URL));
+    assert_eq!(asks.open(), [judged, taken, ended]);
+    asks.takes(READER);
+    assert_eq!(asks.open(), [judged, ended], "a take is no end");
+    asks.judges(OTHER, URL);
+    assert_eq!(asks.open(), [judged, ended], "another's verdict");
+    asks.judges(READER, URL);
+    assert_eq!(asks.open(), [ended]);
+    asks.ends(OTHER, None);
+    assert_eq!(asks.open(), [], "whoever ends the row");
+    assert_eq!(
+        asks.marks(LEAD),
+        [
+            format!("dry-peer {taken} by the take of {TASK}/Menu"),
+            format!("dry-peer {judged} by the verdict on {URL}"),
+            format!("dry-peer {ended} by the end of {TASK}/Menu"),
+        ]
+    );
+}
+
+/// Break: take the ask at its first act.
+#[test]
+fn an_ask_for_two_verdicts_names_the_one_that_is_left() {
+    let mut asks = Asks::new();
+    asks.writes(OTHER, linked(SECOND));
+    let ask = asks.wants(&[verdict(URL), verdict(SECOND)]);
+    asks.at(LATER);
+    asks.judges(READER, URL);
     assert_eq!(asks.open(), [ask]);
+    assert_eq!(asks.left(), [vec![Named::Request(pull(SECOND).into())]]);
+    asks.judges(READER, SECOND);
+    assert_eq!(asks.open(), []);
+}
+
+/// Break: take a link alone for the link asked.
+#[test]
+fn a_join_of_a_row_is_its_link() {
+    let mut asks = Asks::new();
+    let ask = asks.wants(&[AskedAct::Link(Named::Row(menu()))]);
+    asks.at(LATER);
+    assert_eq!(asks.open(), [ask]);
+    let joined = PrJoined {
+        url: pull(URL).into(),
+        rows: vec!["Menu".into()],
+    };
+    asks.writes(READER, joined);
+    assert_eq!(asks.open(), []);
+}
+
+/// Breaks, each in turn: let the ask for an act that can't come any more stay; or end it without a word of why.
+#[test]
+fn an_act_that_can_t_come_any_more_ends_the_ask_and_its_sender_reads_why() {
+    let settled = |state| {
+        move |asks: &Asks| {
+            let url = pull(URL).into();
+            asks.writes(OTHER, PrSettled { url, state });
+        }
+    };
+    type Comes = Box<dyn Fn(&Asks)>;
+    let cases: [(AskedAct, Comes, String); 6] = [
+        (
+            verdict(URL),
+            Box::new(settled(PrState::Merged)),
+            format!("the verdict on {URL}: it merged"),
+        ),
+        (
+            verdict(URL),
+            Box::new(settled(PrState::Closed)),
+            format!("the verdict on {URL}: it closed unmerged"),
+        ),
+        (
+            AskedAct::Take(menu()),
+            Box::new(|asks| asks.takes(OTHER)),
+            format!("the take of {TASK}/Menu: dry-architect took it"),
+        ),
+        (
+            AskedAct::Take(menu()),
+            Box::new(|asks| asks.ends(OTHER, None)),
+            format!("the take of {TASK}/Menu: it ended"),
+        ),
+        (
+            AskedAct::Link(Named::Row(menu())),
+            Box::new(|asks| asks.ends(OTHER, None)),
+            format!("the link of {TASK}/Menu: it ended"),
+        ),
+        (
+            AskedAct::End(menu()),
+            Box::new(|asks| asks.ends(OTHER, Some("Nobody orders it."))),
+            format!("the end of {TASK}/Menu: it was given up"),
+        ),
+    ];
+    for (act, comes, why) in cases {
+        let mut asks = Asks::new();
+        let ask = asks.wants(&[act]);
+        asks.at(LATER);
+        assert_eq!(asks.open(), [ask], "{why}");
+        comes(&asks);
+        assert_eq!(asks.open(), [], "{why}");
+        assert_eq!(asks.marks(LEAD), [format!("dry-peer {ask} without {why}")]);
+    }
+}
+
+/// Break: wait for the end of a row that ended before it was asked for.
+#[test]
+fn an_ask_for_an_end_that_came_before_it_ends_at_once() {
+    let mut asks = Asks::new();
+    asks.ends(OTHER, None);
+    asks.at(LATER);
+    let ask = asks.wants(&[AskedAct::End(menu())]);
+    assert_eq!(asks.open(), []);
+    let said = format!("dry-peer {ask} without the end of {TASK}/Menu: it ended");
+    assert_eq!(asks.marks(LEAD), [said]);
 }
 
 /// Break: count a link alone, and not one that shows a change opened before it.

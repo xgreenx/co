@@ -5,6 +5,7 @@ use co_core::{
     LookOpened,
 };
 use co_fixtures::cost::Cost;
+use co_messages::msg::acted::AskedAct;
 
 use super::*;
 
@@ -477,7 +478,12 @@ fn a_row_given_back_is_offered_first_to_whoever_goes_on_with_its_request() {
     let [(kind, told)] = &post.mail("dev-two")[..] else {
         panic!("one message to dev-two");
     };
-    assert_eq!(*kind, Kind::Ask);
+    let row = format!("{}/C", case.task).parse().unwrap();
+    assert_eq!(
+        *kind,
+        Kind::Ask(AnsweredBy::Acts(vec![AskedAct::Take(row)])),
+        "their take of it ends the ask"
+    );
     let take = format!(
         "`co take {} C` makes the row and that request yours",
         case.task

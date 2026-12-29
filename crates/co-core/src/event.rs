@@ -251,6 +251,47 @@ pub struct Judged {
     pub became: Became,
 }
 
+/// What a change's author says of a finding: nothing of it ends the finding, which a reviewer judges.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Answer {
+    /// It is mended.
+    Mended {
+        /// The commit that mends it.
+        commit: Sha,
+        /// The test that shows it; none where the author names none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        test: Option<String>,
+    },
+    /// It stays as it is, and why.
+    Stays(String),
+}
+
+impl fmt::Display for Answer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Answer::Mended { commit, test } => {
+                write!(f, "mended in {commit}")?;
+                match test {
+                    Some(test) => write!(f, ", shown by the test `{test}`"),
+                    None => Ok(()),
+                }
+            }
+            Answer::Stays(why) => write!(f, "stays as it is: {why}"),
+        }
+    }
+}
+
+/// A finding with its author's answer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Answered {
+    /// The finding.
+    #[serde(flatten)]
+    pub raised: Raised,
+    /// What its author says.
+    pub answer: Answer,
+}
+
 /// The findings that a merged change left open are written down as a row of the task's plan.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Leftover {
@@ -1026,6 +1067,15 @@ pub struct PrJoined {
     pub rows: Vec<String>,
 }
 
+/// A linked PR whose commits went onto the branch of another, so that the other's merge is its own.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PrWentInto {
+    /// The PR's link.
+    pub url: Stored<ChangeName>,
+    /// The link of the other one.
+    pub into: Stored<ChangeName>,
+}
+
 /// What the files of a PR said it holds, read at its link and at each verdict on it, where the task took it for the other.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PrHolds {
@@ -1292,6 +1342,9 @@ pub struct Verdict {
     /// What became of each earlier finding that it ends; one that it leaves open is not named.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub judged: Vec<Judged>,
+    /// What the change's author says in its own review of each finding that others raised.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub answered: Vec<Answered>,
     /// The globs of the files whose change after this approve brings the request back to its reviewer; none for one that
     /// names none, which any change brings back.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1610,6 +1663,7 @@ struct Named {
     url: Option<String>,
     until: Option<String>,
     mends: Option<String>,
+    into: Option<String>,
     subject: Option<String>,
     sha: Option<String>,
     base_sha: Option<String>,
@@ -1664,6 +1718,9 @@ impl Named {
             }
             "pr-mends" => {
                 names_no::<ChangeName>(&named.url) || names_no::<ChangeName>(&named.mends)
+            }
+            "pr-went-into" => {
+                names_no::<ChangeName>(&named.url) || names_no::<ChangeName>(&named.into)
             }
             "push-let-go" | "push-counts" => {
                 names_no::<PullRequestRef>(&named.url)
@@ -1760,6 +1817,7 @@ bodies! {
     PrRow => "pr-row",
     PrRowLeft => "pr-row-left",
     PrJoined => "pr-joined",
+    PrWentInto => "pr-went-into",
     PrHolds => "pr-holds",
     PrMends => "pr-mends",
     PrDecided => "pr-decided",
@@ -1860,6 +1918,10 @@ impl Body {
             Body::PrMends(body) => {
                 body.url.by_number(&number_of);
                 body.mends.by_number(&number_of);
+            }
+            Body::PrWentInto(body) => {
+                body.url.by_number(&number_of);
+                body.into.by_number(&number_of);
             }
             Body::PrDecided(body) => body.url.by_number(&number_of),
             Body::Message(body) => body.subject.by_number(&number_of),

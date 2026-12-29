@@ -517,7 +517,7 @@ impl<O: Owner> StillNeeded<O> {
                         last.utc_day(),
                         task.id
                     );
-                    tells.push(Tell::ask(MANAGER, text, Wake::Now));
+                    tells.push(Tell::act(MANAGER, text, Wake::Now));
                 }
                 continue;
             }

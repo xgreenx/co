@@ -33,8 +33,8 @@ use co_store::roster::Directory;
 
 use crate::{
     envelope::{
-        Kind,
         MessageId,
+        Sort,
     },
     members::Staff,
     messages::{
@@ -179,9 +179,9 @@ impl Judge<'_> {
             return None;
         }
         let kind = match sent {
-            Sent { offer: true, .. } => Kind::Offer,
-            _ if sent.asks_answer() => Kind::Ask,
-            _ => Kind::Answer,
+            Sent { offer: true, .. } => Sort::Offer,
+            _ if sent.asks_answer() => Sort::Ask,
+            _ => Sort::Answer,
         };
         let to: Vec<MemberName> = sent
             .to

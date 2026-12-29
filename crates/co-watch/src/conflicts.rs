@@ -742,7 +742,7 @@ impl<G: GitHub> Conflicts<G> {
             .to_string();
             Some(match request.draft {
                 true => Tell::notice(owned.to.as_str(), text, Wake::Ride),
-                false => Tell::ask(owned.to.as_str(), text, Wake::Now),
+                false => Tell::act(owned.to.as_str(), text, Wake::Now),
             })
         };
         let mut all: Vec<Tell> = tells.into_iter().filter_map(tell).collect();
@@ -762,7 +762,7 @@ impl<G: GitHub> Conflicts<G> {
             }
             let approvals = &self.staff.settings.now().config.approvals;
             let is_on_top = request.draft && approvals.merge.stacks(&pr.repo);
-            let first = meets.first().filter(|_| is_on_top);
+            let first = meets.first().filter(|(.., met)| is_on_top && met.stands);
             let text = Ahead {
                 pr,
                 task: &own.task,

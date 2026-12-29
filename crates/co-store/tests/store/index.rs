@@ -25,7 +25,11 @@ use co_core::{
     Decision,
     Event,
     Joined,
+    NamesChange as _,
+    PrJoined,
     StepTaken,
+    TakeSaid,
+    Taken,
     Unassigned,
     Verdict,
     WindowGranted,
@@ -168,6 +172,7 @@ fn approve(url: &str) -> Body {
         beside: None,
         lifts: BTreeMap::new(),
         judged: Vec::new(),
+        answered: Vec::new(),
         back: Vec::new(),
         taken: None,
         findings: Vec::new(),
@@ -417,6 +422,58 @@ fn one_task_is_shared_until_its_own_log_changes() -> Outcome {
             .is_some_and(|kept| Arc::ptr_eq(&kept, &after))
     );
     assert!(logs.store.shared("T-0009").is_err());
+    Ok(())
+}
+
+/// Breaks: tell it only where every log is looked at; or lose it once the task's own log grows; or tell a task nothing where
+/// the log of the other one was read alone.
+#[test]
+fn a_task_knows_who_wrote_a_part_of_its_change_by_a_row_of_another() -> Outcome {
+    let logs = readers()?;
+    let made = |row: &str, member: &'static str| {
+        let taken = Taken {
+            role: "developer".to_owned(),
+            member: member.to_owned(),
+            name: member.replace("local_", ""),
+            row: row.to_owned(),
+            repos: vec![REPO.to_owned()],
+            word: None,
+            said: TakeSaid::default(),
+        };
+        let joined = PrJoined {
+            url: pull(URL).into(),
+            rows: vec![row.to_owned()],
+        };
+        [(member, taken.into()), (member, joined.into())]
+    };
+    logs.write(
+        "T-0007",
+        &[("local_manager", created()), ("local_manager", linked(URL))],
+    )?;
+    logs.write("T-0008", &[("local_manager", created())])?;
+    logs.write("T-0008", &made("Roof", "local_late"))?;
+    let knows = |task: &Task, member: &str| {
+        let writers = task.written_elsewhere.get(&pull(URL).name());
+        writers.is_some_and(|writers| writers.contains(member))
+    };
+    let index = logs.updated()?;
+    assert!(
+        index
+            .tasks()
+            .any(|task| task.id == "T-0007" && knows(task, "local_late"))
+    );
+
+    logs.write("T-0007", &[("local_member", noted("execution", "more"))])?;
+    let alone = logs.store.shared("T-0007")?;
+    assert!(knows(&alone, "local_late"), "its log alone was read");
+    logs.write("T-0008", &made("Wall", "local_later"))?;
+    logs.store.shared("T-0008")?;
+    let told = logs.store.shared("T-0007")?;
+    assert!(
+        knows(&told, "local_later"),
+        "the other's log alone was read"
+    );
+    logs.updated()?;
     Ok(())
 }
 

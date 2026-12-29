@@ -258,7 +258,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Authorless<G> {
                  branch and links it again, or close it. This comes once.",
                 lines.join("\n")
             );
-            Tell::ask(lead, text, Wake::Now)
+            Tell::act(lead, text, Wake::Now)
         });
         Ok(tells.collect())
     }

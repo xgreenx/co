@@ -110,6 +110,8 @@ pub use default_branch::{
 };
 pub use event::{
     ActGranted,
+    Answer,
+    Answered,
     Assigned,
     Became,
     Blocker,
@@ -176,6 +178,7 @@ pub use event::{
     PrSettled,
     PrTagged,
     PrUntagged,
+    PrWentInto,
     Published,
     PushCounts,
     PushLetGo,

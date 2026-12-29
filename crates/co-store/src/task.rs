@@ -1,10 +1,12 @@
 //! A task: its log of events, its turns and who moves next.
 
 mod ahead;
+mod answered;
 mod back;
 mod by_change;
 mod clock;
 mod covers;
+mod elsewhere;
 mod file;
 mod judge;
 mod judged;
@@ -493,6 +495,9 @@ pub struct Task {
     pub prs: ByChange<String>,
     /// The members that wrote a part of a linked or joined PR and let another go on with it, or let go of a row it carries.
     pub wrote: ByChange<BTreeSet<String>>,
+    /// The members that wrote a part of a linked or joined PR by a row of another task, as those that were read with this one
+    /// tell it: no log of its own does.
+    pub written_elsewhere: BTreeMap<ChangeName, BTreeSet<String>>,
     /// Each PR someone outside the company opened that the task links or a review row of its plan names, with the
     /// opener's GitHub login: no member self-reviews it.
     pub outside: ByChange<String>,
@@ -524,6 +529,8 @@ pub struct Task {
     pub tag_notes: ByChange<IndexMap<String, TagNote>>,
     /// The files of each linked PR that its merge waits for no lint at, with these lints.
     pub lints_passed: ByChange<PassedFiles>,
+    /// The change whose branch each change went onto.
+    pub went_into: ByChange<ChangeName>,
     /// The findings of each merged change that a row of the plan holds.
     pub left_over: ByChange<Vec<Raised>>,
     /// Where in `events` the verdicts stand, in order.
@@ -816,6 +823,11 @@ impl Task {
                 }
                 self.request_becomes(&url, |request| request.names(joined.rows.clone()));
             }
+            Body::PrWentInto(went) => {
+                let url = went.url.of(&*self).first().into_owned();
+                let into = went.into.of(&*self).first().into_owned();
+                self.went_into.insert(url, into);
+            }
             Body::PrHolds(holds) => {
                 let url = holds.url.of(&*self).first().into_owned();
                 self.request_becomes(&url, |request| request.holds(holds.design));
@@ -1107,6 +1119,7 @@ impl Task {
         self.tagged.shows(link, number);
         self.tag_notes.shows(link, number);
         self.lints_passed.shows(link, number);
+        self.went_into.shows(link, number);
         self.left_over.shows(link, number);
         if let Some(request) = request {
             self.holds_request(&change, request);

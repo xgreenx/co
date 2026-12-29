@@ -116,7 +116,7 @@ pub(crate) struct Case {
     pub(crate) home: TempDir,
     program: PathBuf,
     /// The task the company works on.
-    task: String,
+    pub(crate) task: String,
 }
 
 /// The toolchain rustup names for each folder in these cases.
