@@ -13,6 +13,8 @@ use std::{
 use co_core::{
     Env,
     IfThere as _,
+    NOTE_ASKS,
+    NOTES,
     Refusal,
     Replace as _,
     Sha,
@@ -44,8 +46,6 @@ const KNOWN_LOCK: &str = "known.lock";
 const HISTORY_LOCK: &str = "history.lock";
 /// The history of co's repository, in the same folder.
 const HISTORY: &str = "history.git";
-/// The notes on what a company has to do.
-const NOTES: &str = "changes/*.do.md";
 
 /// A note on what a company has to do.
 pub(crate) struct Note {
@@ -57,6 +57,11 @@ pub(crate) struct Note {
 }
 
 impl Note {
+    /// Those on what a company has to do, as git takes paths.
+    fn asking() -> String {
+        format!("{NOTES}*{NOTE_ASKS}")
+    }
+
     /// By what its answer is kept: its commit and its path.
     pub(crate) fn key(&self) -> String {
         format!("{}:{}", self.rev, self.path)
@@ -133,7 +138,7 @@ impl<'a> Kept<'a> {
             "-z",
             "--format=%x00%H",
         ];
-        let told = there.git(&[&log[..], &[&range, "--", NOTES]].concat())?;
+        let told = there.git(&[&log[..], &[&range, "--", &Note::asking()]].concat())?;
         // Nothing stands before the name of each commit, and each file and the name end with a zero byte.
         let mut words = told.split('\0');
         let mut rev = "";
@@ -174,7 +179,7 @@ impl<'a> Kept<'a> {
             main.as_str(),
             &tree,
             "--",
-            NOTES,
+            &Note::asking(),
         ])?;
         let added = added.split_terminator('\0');
         let notes = added.map(|path| there.note(&tree, path));
