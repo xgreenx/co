@@ -52,15 +52,17 @@ impl<'c> Known<'c> {
     pub(crate) fn of(compiled: &'c Compiled, crates: &Crates<'_>) -> Known<'c> {
         let mut known = Known::default();
         for (number, (target, builds)) in compiled.facts.iter().enumerate() {
+            let program = match &target.made {
+                Made::Program(name) => Some(name.as_str()),
+                _ => None,
+            };
             for facts in builds {
                 for item in &facts.items {
                     let about = known.items.entry(target.symbol(item)).or_default();
                     about.serves |= target.serves(facts);
                     about.public |= item.public;
                     about.text = about.text.or(item.text.as_deref());
-                    if let Made::Program(name) = &target.made {
-                        about.program = Some(name);
-                    }
+                    about.program = program.or(about.program);
                 }
                 for shape in &facts.shapes {
                     let symbol = crates.symbol(number, &shape.path, How::Held);

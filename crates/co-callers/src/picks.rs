@@ -371,18 +371,18 @@ impl Sides {
         };
         for file in differing {
             let governed = links.governed_by(file);
-            if !governed.is_empty() {
-                let name = file.last_name();
-                if name == LOCK {
-                    if self.reads_as(file, Value::others_packages) {
-                        take(governed, format!("`{file}` differs in what others wrote"))?;
-                    }
-                } else if name != MANIFEST || !self.build_alike(file) {
-                    take(
-                        governed,
-                        format!("`{file}` differs, by which everything is built or run"),
-                    )?;
-                }
+            let why = match file.last_name() {
+                _ if governed.is_empty() => None,
+                LOCK => self
+                    .reads_as(file, Value::others_packages)
+                    .then(|| format!("`{file}` differs in what others wrote")),
+                MANIFEST if self.build_alike(file) => None,
+                _ => Some(format!(
+                    "`{file}` differs, by which everything is built or run"
+                )),
+            };
+            if let Some(why) = why {
+                take(governed, why)?;
             }
             let folder = file
                 .strip_suffix(MANIFEST)
