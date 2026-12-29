@@ -482,7 +482,7 @@ fn a_change_goes_as_merged_where_its_trials_leave_alone_what_main_changed() -> O
         let trial = Trial {
             name: "it does it".to_owned(),
             tree,
-            tests: BTreeSet::from(["tests::one".to_owned()]),
+            tests: Some(BTreeSet::from(["tests::one".to_owned()])),
         };
         what.picked = PickedTests::trying(vec![trial], 9);
         let queue = Queue::new();

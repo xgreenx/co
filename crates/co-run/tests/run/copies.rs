@@ -127,7 +127,11 @@ fn a_run_goes_behind_the_build_that_somebody_waits_for() -> Outcome {
         away: NonZeroUsize::MIN,
     };
     assert!(turn.wait(places, &stop, &news, &SystemClock)?);
-    turn.run(Starts::Copy(Box::new(copies)), &SystemClock)?;
+    turn.run(
+        Starts::Copy(Box::new(copies)),
+        &ProgramFolders::default(),
+        &SystemClock,
+    )?;
     assert_eq!(queue.runs.one(id)?.state, State::Ended(End::Passed));
     let level = level_behind(Behind::Awaited.words());
     assert_eq!(fs::read_to_string(&said)?.trim(), level);
