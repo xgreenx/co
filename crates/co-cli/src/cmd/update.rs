@@ -185,7 +185,7 @@ const BUILD: Duration = Duration::from_secs(60 * 60);
 const BUILT: &str = "build";
 /// How long each of the new binary's `--help` and its `commands`, and each `launchctl`, may take.
 const START: Duration = Duration::from_secs(30);
-/// How long the daemon has to answer `update.failed`.
+/// How long the daemon has to answer a question of an update.
 const ANSWER: Duration = Duration::from_secs(30);
 
 /// `co update`: installs the co that main names as `bin/co-current`.

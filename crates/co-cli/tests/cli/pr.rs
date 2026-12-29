@@ -23,6 +23,7 @@ use std::{
         Mutex,
         atomic::{
             AtomicBool,
+            AtomicUsize,
             Ordering,
         },
     },
@@ -165,6 +166,8 @@ use co_watch::{
         CrowdRoute,
         FitsAsk,
         FitsRoute,
+        NewDraft,
+        NoDraftRoute,
         PlaceRoute,
         ThroughRoute,
     },
@@ -2201,14 +2204,14 @@ fn a_request_says_by_a_command_why_it_keeps_apart() {
     };
     let body = joining.case.tools.path().join("body");
     assert_ne!(says(&[URL]).code, Some(0));
-    let gone = says(&["https://github.com/ada/engine/pull/99", "--alone", "a gap"]);
+    let gone = says(&["https://github.com/ada/engine/pull/99", "--waits", "a gap"]);
     assert!(gone.err.contains("is not open"), "{}", gone.err);
     assert!(!body.exists(), "nothing is written");
 
-    let ran = says(&[URL, "--alone", "it mends a gap"]);
+    let ran = says(&[URL, "--waits", "none is near"]);
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
     let text = fs::read_to_string(&body).expect("the text");
-    assert_eq!(text, "Why it is.\n\nAlone: it mends a gap\n");
+    assert_eq!(text, "Why it is.\n\nWaits: none is near\n");
 }
 
 /// The base moved after the other branch began, and the own branch began from there.
@@ -2567,33 +2570,18 @@ fn a_row_named_beside_a_request_is_refused_with_the_rows_it_brings() {
     assert_eq!(joining.theirs().lines().count(), 2, "{}", joining.theirs());
 }
 
-/// Break: join a request whose text says why it stands alone.
+/// Break: join a request that mends a red run.
 #[test]
-fn a_request_that_stands_alone_takes_nothing_in() {
+fn a_request_that_mends_a_red_run_takes_nothing_in() {
     let theirs = Listed {
-        body: "Alone: main is red",
+        body: "Mends: https://github.com/ada/company/actions/runs/7",
         ..Listed::of(9, Joining::THEIRS, "b.txt")
     };
     let joining = Joining::of("b.txt", "c.txt", &[theirs], "OPEN");
     let ran = joining.joins();
     assert_ne!(ran.code, Some(0), "{}", ran.out);
-    assert!(ran.err.contains("says why it stands alone"), "{}", ran.err);
+    assert!(ran.err.contains("takes nothing in"), "{}", ran.err);
     assert_eq!(joining.theirs().lines().count(), 2, "{}", joining.theirs());
-}
-
-/// Break: turn a change away from a draft for the line that keeps the draft itself out of others.
-#[test]
-fn a_draft_that_stands_alone_takes_a_change_in() {
-    let theirs = Listed {
-        body: "Alone: it mends a gap",
-        is_draft: true,
-        ..Listed::of(9, Joining::THEIRS, "b.txt")
-    };
-    let joining = Joining::of("b.txt", "c.txt", &[theirs], "OPEN");
-    joining.plans();
-    let ran = joining.joins_with(&["--row", "Bread"]);
-    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
-    assert_eq!(joining.theirs().lines().count(), 3, "{}", joining.theirs());
 }
 
 /// The team lead, and then the request's author, bring the branch of the other one. Breaks: refuse their row; or let a member
@@ -2923,6 +2911,37 @@ fn a_join_that_conflicts_pushes_nothing_and_names_the_files() {
     assert_eq!(trees.lines().count(), 1, "{trees}");
 }
 
+/// Break: hand `gh pr ready --undo` to gh where the daemon has no place for one more draft.
+#[test]
+fn a_ready_request_goes_back_to_a_draft_only_where_one_more_may_be() {
+    let joining = Joining::of("b.txt", "c.txt", &[], "OPEN");
+    let home = short_home();
+    let stand_in = StandIn {
+        home: home.path(),
+        tasks: joining.case.folder.root(),
+    };
+    let asks = Arc::new(AtomicUsize::new(0));
+    let asked_before = Arc::clone(&asks);
+    stand_in.serve(move |asked: Request<NewDraft>| {
+        assert_eq!(asked.route, NoDraftRoute::NAME);
+        assert_eq!(asked.ask, NewDraft::Back(pull(URL)));
+        let first = asked_before.fetch_add(1, Ordering::Relaxed) == 0;
+        Answer::of(&first.then(|| "There are three.".to_owned()))
+    });
+    let case = Case {
+        home,
+        ..joining.case
+    };
+    let undo = ["gh-app", "gh", "pr", "ready", "--undo", URL];
+    let ran = case.co("developer", &undo, &joining.checkout.path());
+    assert!(ran.err.contains("There are three."), "{}", ran.err);
+    assert_ne!(ran.code, Some(0));
+    // gh itself is not run: the stand-in's home has no key of an App, which is asked for once a call may pass.
+    let ran = case.co("developer", &undo, &joining.checkout.path());
+    assert!(ran.err.contains("no App token"), "{}", ran.err);
+    assert_eq!(asks.load(Ordering::Relaxed), 2);
+}
+
 /// The stand-in for `gh` asks the daemon before it opens one. Breaks: ask about a draft not at all; leave out the text; or
 /// read the changed files or the branch from another folder than the call's.
 #[test]
@@ -2963,7 +2982,7 @@ fn a_further_request_is_opened_once_the_daemon_finds_no_crowd() {
             Some(stands.clone())
         );
         let refused = format!("There are five. A draft: {draft}.");
-        Answer::of(&(!text.contains("Alone:")).then_some(refused))
+        Answer::of(&(!text.contains("Mends:")).then_some(refused))
     });
     let case = Case {
         home,
@@ -2984,7 +3003,7 @@ fn a_further_request_is_opened_once_the_daemon_finds_no_crowd() {
         assert!(ran.err.contains(says), "{}", ran.err);
     }
     // gh itself is not run: the stand-in's home has no key of an App, which is asked for once a call may pass.
-    let ran = opens(&["Alone: main is red"]);
+    let ran = opens(&["Mends: main is red"]);
     assert!(
         ran.err.contains("no App token") && !ran.err.contains("not looked at"),
         "{}",
@@ -3000,7 +3019,7 @@ fn one_more_is_counted_outside_a_clone_and_when_it_is_opened_again() {
     let joining = Joining::of("b.txt", "c.txt", &[], "CLOSED");
     let gh = joining.case.tools.path().join("gh");
     let script = fs::read_to_string(&gh).expect("the stand-in gh");
-    let text = r#"{"created_at":"2026-12-17T09:00:00Z","body":"Alone: it was closed"}"#;
+    let text = r#"{"created_at":"2026-12-17T09:00:00Z","body":"Why it was closed"}"#;
     let told = format!("in\n*/issues/*) echo '{text}' ;;\n\"pr view");
     let with_text = script.replacen("in\n\"pr view", &told, 1);
     assert_ne!(with_text, script);
@@ -3045,7 +3064,7 @@ fn one_more_is_counted_outside_a_clone_and_when_it_is_opened_again() {
         ),
         (
             &reopen,
-            "There are three. A draft: false. On Some(\"theirs\"): Alone: it was closed.",
+            "There are three. A draft: false. On Some(\"theirs\"): Why it was closed.",
         ),
     ] {
         let ran = case.co("developer", call, nowhere.path());

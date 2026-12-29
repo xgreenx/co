@@ -17,6 +17,7 @@ use std::{
 use co_core::{
     IfThere as _,
     Refusal,
+    Repo,
     Sha,
     daemon::{
         Caller,
@@ -30,6 +31,10 @@ use co_core::{
 };
 use co_messages::server::Peer as _;
 use co_sys::Process;
+use co_watch::crowded::{
+    NewDraft,
+    NoDraftRoute,
+};
 use co_web::{
     PageSocket,
     Served,
@@ -181,7 +186,7 @@ impl fmt::Display for Failed {
     }
 }
 
-/// Where an update tells the managers what stopped it.
+/// The daemon as an update asks it, and where it tells the managers what stopped it.
 pub trait Tell {
     /// Tells them of `failed`.
     fn tell(&self, failed: &Failed) -> Result<Told, Refusal>;
@@ -191,6 +196,9 @@ pub trait Tell {
 
     /// The daemon that runs now; none where none does.
     fn serving(&self) -> Result<Option<Serving>, Refusal>;
+
+    /// Why no draft that brings a version is opened in `repo`; none where one may be.
+    fn no_draft(&self, repo: &Repo) -> Result<Option<String>, Refusal>;
 }
 
 /// The process that answers at the daemon's socket.
@@ -293,6 +301,16 @@ impl Tell for CompanyDaemon {
         let socket = Socket::of(&id, StoreKind::Company)?;
         let path = socket.path();
         Serving::at(path).map_err(|e| Refusal::new(format!("{}: {e}", path.display())))
+    }
+
+    fn no_draft(&self, repo: &Repo) -> Result<Option<String>, Refusal> {
+        let id = StoreId::of(&self.tasks)?;
+        let socket = Socket::of(&id, StoreKind::Company)?;
+        Ok(ask::<NoDraftRoute>(
+            &socket,
+            &NewDraft::Version(repo.clone()),
+            ANSWER,
+        )?)
     }
 }
 

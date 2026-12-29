@@ -248,7 +248,7 @@ impl Look<'_> {
         let young = done.iter().enumerate().skip(most);
         young
             .filter(|(_, one)| {
-                !one.change().alone()
+                !one.change().closed()
                     && !told.0.contains(&one.pr)
                     && !matches!(self.holds_up(one), HoldsUp::Readers(_))
             })

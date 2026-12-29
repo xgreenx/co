@@ -199,6 +199,7 @@ impl Common<'_> {
                 self.crowd.clone(),
                 identify.clone(),
             )),
+            self.crowd.clone(),
             Arc::new(Served::<PlaceRoute, _>::of(
                 self.crowd.clone(),
                 identify.clone(),

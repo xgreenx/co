@@ -737,9 +737,9 @@ impl Serves for LintsServed {
     }
 }
 
-/// Turns a request that is open to its reviewers back into a draft.
+/// Turns a request that is open to its reviewers back into a draft, where one more may be.
 pub trait ToDraft: Send + Sync {
-    /// Makes `pr` a draft.
+    /// Makes `pr` a draft; it stays ready beside as many as may be, and what stops its merge stands all the same.
     fn to_draft(&self, pr: &PullRequestRef) -> Result<(), Refusal>;
 }
 
@@ -865,7 +865,8 @@ impl<G: GitHub> Lints<G> {
         let mend = match name {
             ReviewName::Request(pr) => {
                 format!(
-                    "{pr} goes back to a draft. Mend it, then run `gh pr ready {pr}`."
+                    "{pr} does not merge until you mend it. It goes back to a draft: once it is mended, run `gh pr ready \
+                     {pr}`. Beside as many drafts as may be it stays ready."
                 )
             }
             ReviewName::Change(..) => {

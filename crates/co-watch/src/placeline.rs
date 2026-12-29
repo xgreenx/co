@@ -188,7 +188,7 @@ pub struct Finished {
     /// How many lines it changes; none where that is not known.
     #[serde(default)]
     pub lines: Option<u64>,
-    /// Whether its text says that nothing goes in with it.
+    /// Whether nothing goes in with it: it brings a version, or mends a red run.
     #[serde(default)]
     pub alone: bool,
     /// Whether it brings a version, which goes in by itself.
