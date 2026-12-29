@@ -60,8 +60,12 @@ impl FileStamp {
     }
 
     /// Waits until no write gets the time `written` any more. Linux takes a file's time from a clock that moves in steps of
-    /// a few milliseconds, and nothing announces a step. Only a file written in the present step waits, for the rest of it.
+    /// a few milliseconds. Only a file written in the present step waits, for the rest of it.
     #[cfg(target_os = "linux")]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "nothing announces a step of the system's clock"
+    )]
     fn outlast(written: SystemTime) {
         let since = |time: Timespec| Duration::try_from(time).unwrap_or_default();
         let is_now = || {
