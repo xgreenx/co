@@ -1851,52 +1851,46 @@ fn a_refused_merge_tells_whether_the_lints_alone_kept_it() -> Outcome {
 fn a_file_that_the_tool_can_not_read_keeps_a_merge_until_a_team_lead_lets_it_pass()
 -> Outcome {
     for gap in [Gap::Tool, Gap::Base] {
-        keeps_until_passed(gap("no such crate".to_owned()))?;
-    }
-    Ok(())
-}
-
-/// Has `gap` keep a merge until the team lead lets its file pass.
-fn keeps_until_passed(gap: Gap) -> Outcome {
-    let desk = Desk::open()?.approved(URL)?;
-    desk.lints.0.replace(Some(gap));
-    let merge = || {
-        let github = github();
-        let merge = Merge {
-            desk: &desk,
-            github: &github,
-            read: Some(LATER.parse()?),
+        let desk = Desk::open()?.approved(URL)?;
+        desk.lints.0.replace(Some(gap("no such crate".to_owned())));
+        let merge = || {
+            let github = github();
+            let merge = Merge {
+                desk: &desk,
+                github: &github,
+                read: Some(LATER.parse()?),
+            };
+            merge.by("team-lead")
         };
-        merge.by("team-lead")
-    };
-    let refused = merge()?.expect_err("nothing read it");
-    assert!(refused.contains("co pr pass"), "{refused}");
+        let refused = merge()?.expect_err("nothing read it");
+        assert!(refused.contains("co pr pass"), "{refused}");
 
-    let lints = |lint: &str| [lint.to_owned()].into();
-    let unread = UnreadFiles([("a.rs".to_owned(), lints("free-function"))].into());
-    let pass = |file: &str, because: &str| LintsPass {
-        change: URL.parse().expect("a pull request"),
-        sha: None,
-        files: vec![file.to_owned()],
-        because: because.to_owned(),
-    };
-    let why = "the crate comes tomorrow";
-    for (key, pass) in [
-        ("developer", pass("a.rs", why)),
-        ("team-lead", pass("b.rs", why)),
-        ("team-lead", pass("a.rs", " ")),
-    ] {
-        assert!(
-            desk.co(key).pass_lints(&pass, &unread).is_err(),
-            "{key}: {pass:?}"
-        );
+        let lints = |lint: &str| [lint.to_owned()].into();
+        let unread = UnreadFiles([("a.rs".to_owned(), lints("free-function"))].into());
+        let pass = |file: &str, because: &str| LintsPass {
+            change: URL.parse().expect("a pull request"),
+            sha: None,
+            files: vec![file.to_owned()],
+            because: because.to_owned(),
+        };
+        let why = "the crate comes tomorrow";
+        for (key, pass) in [
+            ("developer", pass("a.rs", why)),
+            ("team-lead", pass("b.rs", why)),
+            ("team-lead", pass("a.rs", " ")),
+        ] {
+            assert!(
+                desk.co(key).pass_lints(&pass, &unread).is_err(),
+                "{key}: {pass:?}"
+            );
+        }
+        assert!(merge()?.is_err());
+        let passed = desk
+            .co("team-lead")
+            .pass_lints(&pass("a.rs", why), &unread)?;
+        assert_eq!(passed, unread);
+        assert!(merge()?.is_ok());
     }
-    assert!(merge()?.is_err());
-    let passed = desk
-        .co("team-lead")
-        .pass_lints(&pass("a.rs", why), &unread)?;
-    assert_eq!(passed, unread);
-    assert!(merge()?.is_ok());
     Ok(())
 }
 
