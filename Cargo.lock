@@ -1030,6 +1030,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "co-strangers"
+version = "0.1.0"
+dependencies = [
+ "co-core",
+ "tempfile",
+]
+
+[[package]]
 name = "co-sys"
 version = "0.1.0"
 dependencies = [
