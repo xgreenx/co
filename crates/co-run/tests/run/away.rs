@@ -1092,7 +1092,7 @@ fn the_same_files_make_the_same_commit_but_for_a_run_of_github() -> Outcome {
     };
     assert_eq!(dates(&edited)?, format!("{OLD} {OLD}"));
     let turn = InTurn {
-        tree: edited.tree.clone().ok_or("no files")?,
+        tree: edited.tree.ok_or("no files")?,
         option: "--word".to_owned(),
         first: "0".to_owned(),
         words: vec!["1".to_owned()],
