@@ -25,6 +25,7 @@ use co_core::{
     Switches,
 };
 use co_reader::{
+    OwnSites,
     SlackLevel,
     SlackRevision,
     SlackSource,
@@ -112,6 +113,8 @@ pub struct SlackSettings {
     channels: BTreeMap<SlackChannel, Right>,
     /// What an answer may draw on.
     pub sources: Vec<SlackSource>,
+    /// Our own sites, whose addresses a text may name.
+    pub sites: OwnSites,
     /// What answering may cost.
     pub limits: SlackLimits,
     /// Who answers.
@@ -127,6 +130,7 @@ impl Switches for SlackSettings {
             people: _,
             channels: _,
             sources: _,
+            sites: _,
             limits: _,
             answers: _,
         } = self;
@@ -222,6 +226,8 @@ struct SlackFile {
     channel: Vec<Channel>,
     #[serde(default)]
     source: Vec<SlackSource>,
+    #[serde(default)]
+    sites: OwnSites,
     limits: SlackLimits,
     answers: SlackAnswers,
 }
@@ -409,6 +415,7 @@ impl TryFrom<SlackFile> for SlackSettings {
             people,
             channels,
             sources,
+            sites: file.sites,
             limits,
             answers: file.answers,
         })

@@ -39,6 +39,7 @@ use co_reader::{
     AskError,
     Shelf,
     SlackLevel,
+    Written,
 };
 use co_slack::{
     ChatQuestion,
@@ -123,6 +124,14 @@ fn answers(
     })
 }
 
+/// `message` in a thread of its own.
+fn alone(message: &str) -> Written<'_> {
+    Written {
+        message,
+        in_task: false,
+    }
+}
+
 /// Break: name one model for every company, or leave out the limit of an answer.
 #[test]
 fn an_answer_goes_by_the_model_and_the_limits_of_the_settings() -> Outcome {
@@ -133,7 +142,7 @@ fn an_answer_goes_by_the_model_and_the_limits_of_the_settings() -> Outcome {
     let settings: SlackSettings = LIMITS.parse()?;
 
     assert_eq!(
-        answers.sort("Is the refund live?", &settings)?,
+        answers.sort(alone("Is the refund live?"), &settings)?,
         Ask::Question
     );
     // This claude looks nothing up, so its answer counts for nothing: what it was started with does.
@@ -178,7 +187,7 @@ fn a_message_is_sorted_at_the_price_that_stands_there_now() -> Outcome {
     let runner: Arc<dyn CommandRunner + Send + Sync> = Arc::new(Claude::default());
     let answers = answers(runner, home.path())?;
     let settings: SlackSettings = LIMITS.replace("a-model", "a-newer-model").parse()?;
-    let sorted = || answers.sort("Is the refund live?", &settings);
+    let sorted = || answers.sort(alone("Is the refund live?"), &settings);
     assert!(matches!(sorted(), Err(AskError::Unpriced(_))));
 
     let file = home.path().join("build/prices.toml");

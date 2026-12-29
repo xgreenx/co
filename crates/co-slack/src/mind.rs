@@ -8,6 +8,7 @@ use co_reader::{
     ReplyError,
     Shelf,
     SlackLevel,
+    Written,
 };
 
 use crate::settings::SlackSettings;
@@ -31,8 +32,12 @@ pub struct ChatQuestion<'q> {
 
 /// A model that reads messages, each in a session of its own.
 pub trait Mind: Send + Sync {
-    /// What `message`, the writer's own words, wants.
-    fn sort(&self, message: &str, settings: &SlackSettings) -> Result<Ask, AskError>;
+    /// What the words of `written` want.
+    fn sort(
+        &self,
+        written: Written<'_>,
+        settings: &SlackSettings,
+    ) -> Result<Ask, AskError>;
     /// The answer to a question.
     fn reply(&self, asked: &ChatQuestion<'_>) -> Result<Replied, ReplyError>;
 }
