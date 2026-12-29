@@ -31,7 +31,7 @@ use crate::{
 };
 
 /// A commit that this machine built for its push.
-pub(super) struct Built<'c, 'e> {
+pub(crate) struct Built<'c, 'e> {
     company: &'c Company<'e>,
     here: Here,
     /// Where its branch left the main one.
@@ -42,16 +42,16 @@ pub(super) struct Built<'c, 'e> {
 
 /// What the lints say of it.
 #[derive(Debug, Default)]
-pub(super) struct Finds {
+pub(crate) struct Finds {
     /// What is to be mended before it goes, a line each.
-    pub(super) refused: Option<String>,
+    pub(crate) refused: Option<String>,
     /// What its author is asked, and what was not read, a line each.
-    pub(super) asked: String,
+    pub(crate) asked: String,
 }
 
 impl<'c, 'e> Built<'c, 'e> {
     /// The commit of `what`; none where no build here read it as our own code.
-    pub(super) fn of(
+    pub(crate) fn of(
         company: &'c Company<'e>,
         what: &What,
     ) -> Result<Option<Built<'c, 'e>>, Refusal> {
@@ -86,7 +86,7 @@ impl<'c, 'e> Built<'c, 'e> {
     }
 
     /// What the lints say of all that its branch changes.
-    pub(super) fn finds(&self) -> Result<Finds, Refusal> {
+    pub(crate) fn finds(&self) -> Result<Finds, Refusal> {
         let rules = self.company.lint_rules()?;
         if !rules.ask() {
             return Ok(Finds::default());
@@ -106,7 +106,7 @@ impl<'c, 'e> Built<'c, 'e> {
     }
 
     /// What reaches the code that a push to `to` changes there; none where it changes none that is reached.
-    pub(super) fn reached(&self, to: &Target) -> Result<Option<String>, Refusal> {
+    pub(crate) fn reached(&self, to: &Target) -> Result<Option<String>, Refusal> {
         let since = self.held(to)?;
         let since = since.as_ref().unwrap_or(&self.base);
         let traces = self.shelf.traces(&self.asked(since), &System::default())?;
