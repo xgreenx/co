@@ -52,10 +52,10 @@ const ENDING: &str = "-of-the-change.md";
 /// The most bytes that the code around the callers takes; each further one is a place alone.
 const CODE: usize = 50_000;
 /// The most bytes that the code of what the added lines use takes, told the same way.
-const USED: usize = 30_000;
+const USED: usize = 15_000;
 /// The most bytes of a changed code file that stands whole behind the change: its reader would open the rest.
 const SMALL: usize = 20_000;
-/// How many callers of one name stand with their code.
+/// How many callers of one name stand with their code, of those that the change does not show itself.
 const CALLERS: usize = 8;
 /// How many lines stand before and behind a call.
 const AROUND: usize = 3;
@@ -83,7 +83,9 @@ impl fmt::Display for Section {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Section::About => "What it is for, and what was found before",
-            Section::Change => "The change, each changed function whole",
+            Section::Change => {
+                "The change, each changed function whole, a deleted file by its name"
+            }
             Section::Callers => "Who calls what it changes",
             Section::Tests => "Its tests and test data",
             Section::Files => "Small changed files, whole as they are now",
@@ -505,7 +507,7 @@ impl<'a> Calls<'a> {
     /// The lines around the call; none where they stand elsewhere, or no room is left.
     fn around(&mut self, caller: &'a Caller) -> Option<String> {
         let at = &caller.step.at;
-        if self.is_shown(caller) || !self.told.insert((&at.file, at.line)) {
+        if !self.told.insert((&at.file, at.line)) {
             return None;
         }
         let line = usize::try_from(at.line).ok()?;
@@ -530,18 +532,23 @@ impl<'a> Calls<'a> {
                 one.callers.len(),
                 one.above
             );
-            for (place, caller) in one.callers.iter().enumerate() {
+            let (shown, others): (Vec<&Caller>, Vec<&Caller>) =
+                one.callers.iter().partition(|caller| self.is_shown(caller));
+            for caller in others.iter().take(CALLERS) {
                 let unsure = match caller.step.unsure {
                     true => ", by a trait or a closure",
                     false => "",
                 };
                 let _ =
                     writeln!(text, "- `{}` {}{unsure}", caller.step.name, caller.step.at);
-                if place < CALLERS
-                    && let Some(code) = self.around(caller)
-                {
-                    text += &code;
-                }
+                text += &self.around(caller).unwrap_or_default();
+            }
+            let more = others.len().saturating_sub(CALLERS);
+            if more > 0 {
+                let _ = writeln!(text, "- {more} more elsewhere");
+            }
+            if !shown.is_empty() {
+                let _ = writeln!(text, "- {} in what the change shows", shown.len());
             }
         }
         if !alone.is_empty() {
