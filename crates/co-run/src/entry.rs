@@ -1,6 +1,7 @@
 //! What a run's file says of it.
 
 use std::{
+    ffi::OsStr,
     fmt,
     ops,
     path::{
@@ -328,10 +329,17 @@ impl Entry {
         Some(parts.into_iter().flatten().collect::<Vec<_>>().join("\n\n"))
     }
 
-    /// The same as a terminal shows it, whose last line is read first.
-    pub fn printed(&self) -> Option<String> {
+    /// What its checks found past `shown`, which a terminal has already; all of it where that is no beginning of it.
+    pub fn found_since(&self, shown: &str) -> Option<&str> {
+        let finds = self.finds.as_deref()?;
+        let rest = finds.strip_prefix(shown).unwrap_or(finds).trim_start();
+        Some(rest).filter(|rest| !rest.is_empty())
+    }
+
+    /// The same as a terminal shows it that has `shown` of what was found: its last line is read first.
+    pub fn printed(&self, shown: &str) -> Option<String> {
         let tells = self.tells.as_deref()?;
-        let parts = [self.finds.as_deref(), Some(tells)];
+        let parts = [self.found_since(shown), Some(tells)];
         Some(parts.into_iter().flatten().collect::<Vec<_>>().join("\n\n"))
     }
 
@@ -405,6 +413,20 @@ pub enum End {
 }
 
 impl End {
+    /// That of a run whose `program` is not there: `folder` is where it runs, and `path` the PATH it was looked for on.
+    pub(crate) fn not_there(program: &str, folder: Option<&Path>, path: &OsStr) -> End {
+        End::Unstarted(match folder {
+            Some(folder) if !folder.is_dir() => {
+                format!("the folder it runs in, {}, is not there", folder.display())
+            }
+            _ if program.contains('/') => format!("`{program}` is not there"),
+            _ => format!(
+                "`{program}` is not on the daemon's PATH, {}",
+                path.to_string_lossy()
+            ),
+        })
+    }
+
     /// Whether it ran and failed: one that said nothing for too long, or went on past its time, too.
     pub fn failed(&self) -> bool {
         match self {

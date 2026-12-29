@@ -27,6 +27,7 @@ use std::{
         Permissions,
     },
     os::unix::fs::PermissionsExt as _,
+    path::Path,
 };
 use tempfile::TempDir;
 
@@ -501,6 +502,11 @@ impl Base {
     /// Keeps a record by which each test of `kit` ran the functions that begin with a text of its commit, in `lib.rs` or, where
     /// that has none, in `near.rs`.
     fn record(&self, tests: &[(&str, &[&str])]) -> Outcome {
+        self.record_of("kit::kit", tests)
+    }
+
+    /// The same of the tests of `program`.
+    fn record_of(&self, program: &str, tests: &[(&str, &[&str])]) -> Outcome {
         let mut record = Record {
             version: RECORD,
             commit: self.commit.clone(),
@@ -526,7 +532,7 @@ impl Base {
                 });
             }
             let test = Test {
-                program: "kit::kit".to_owned(),
+                program: program.to_owned(),
                 name: (*name).to_owned(),
             };
             record.tests.insert(test, ran);
@@ -655,6 +661,196 @@ fn a_test_that_starts_a_program_runs_what_that_runs() -> Outcome {
     assert_eq!(found, ["it_stands_alone", "the_program_runs"]);
     let program = Change("shop/src/main.rs", "    drop", "    let _ = 1;\n    drop");
     assert_eq!(base.picked(&program)?, ["the_program_runs"]);
+    Ok(())
+}
+
+/// The tests of a program that starts itself: `inner` holds those that a started one runs.
+const AGAIN: &str = "use std::{env, process::Command};
+
+const INNER: &str = \"inner::by_a_constant\";
+
+fn runs(name: &str) -> bool {
+    starts(Command::new(env::current_exe().unwrap()).args([\"--exact\", name, \"--ignored\"]))
+}
+
+fn starts(program: &mut Command) -> bool {
+    program.arg(\"--nocapture\").status().is_ok()
+}
+
+mod inner {
+    #[test]
+    #[ignore]
+    fn by_a_call() {
+        assert!(kit::alone() > 0);
+    }
+
+    #[test]
+    #[ignore]
+    fn by_a_constant() {
+        assert!(kit::chooses() > 0);
+    }
+}
+
+#[test]
+fn a_call_names_it() {
+    assert!(runs(\"inner::by_a_call\"));
+}
+
+#[test]
+fn a_constant_names_it() {
+    assert!(runs(INNER));
+}
+
+#[test]
+fn it_names_itself() {
+    if env::var_os(\"AGAIN\").is_none() {
+        assert!(runs(\"it_names_itself\"));
+    }
+}
+
+#[test]
+fn nothing_names_it() {
+    assert!(runs(&[\"inner\", \"by_a_call\"].join(\"::\")));
+}
+
+#[test]
+fn a_helper_of_another_crate_starts_it() {
+    assert!(kit::far::starts(&[\"inner\", \"by_a_call\"].join(\"::\")));
+}
+
+#[test]
+fn another_program_is_started() {
+    assert!(Command::new(\"true\").status().is_ok());
+}
+";
+
+/// What a library gives such tests.
+const STARTS: &str = "
+pub fn starts(name: &str) -> bool {
+    let own = std::env::current_exe().unwrap();
+    std::process::Command::new(own).args([\"--exact\", name]).status().is_ok()
+}
+";
+
+/// The workspace with the program of [`AGAIN`].
+fn starting_itself() -> Outcome<Base> {
+    let far = "kit/src/far.rs";
+    let was = FILES.iter().find(|(file, _)| *file == far);
+    let text = format!("{}{STARTS}", was.ok_or("no such file")?.1);
+    let mut files: Vec<(&str, &str)> =
+        FILES.into_iter().filter(|(file, _)| *file != far).collect();
+    files.extend([(far, text.as_str()), ("shop/tests/again.rs", AGAIN)]);
+    Base::of(&files)
+}
+
+trait Unnamed {
+    /// The names of the tests of which it is not known, since each starts its own program.
+    fn unnamed(&self) -> Vec<&str>;
+}
+
+impl Unnamed for Affected {
+    fn unnamed(&self) -> Vec<&str> {
+        self.untold.iter().map(|test| test.name.as_str()).collect()
+    }
+}
+
+/// Breaks: follow no text to the test that it names; or follow that of a call alone, and not of a constant.
+#[test]
+fn a_test_that_starts_its_own_program_runs_the_test_that_it_names() -> Outcome {
+    let base = starting_itself()?;
+    let found = base.picked(&Change(KIT_LIB, "    10\n", "    30\n"))?;
+    let by_a_call = [
+        "it_stands_alone",
+        "a_call_names_it",
+        "inner::by_a_call",
+        "the_program_runs",
+    ];
+    assert_eq!(found, by_a_call);
+    let found = base.picked(&Change(KIT_LIB, "chosen(8, 9)", "chosen(18, 9)"))?;
+    let by_a_constant = [
+        "one_is_chosen",
+        "a_constant_names_it",
+        "inner::by_a_constant",
+    ];
+    assert_eq!(found, by_a_constant);
+    Ok(())
+}
+
+/// Breaks: say nothing of a test that starts its own program with a name that no text holds, or that a helper of another
+/// crate starts; or say it of one that names itself, that starts another program, that a record tells of, of whose
+/// program no test reaches the change, or that cargo does not run in the folder.
+#[test]
+fn a_test_that_starts_its_own_program_by_no_name_is_not_known() -> Outcome {
+    let base = starting_itself()?;
+    let alone = Change(KIT_LIB, "    10\n", "    30\n");
+    let unnamed = ["a_helper_of_another_crate_starts_it", "nothing_names_it"];
+    assert_eq!(base.affected(&alone)?.unnamed(), unnamed);
+    assert_eq!(base.affected_compiled(&alone)?.unnamed(), unnamed);
+    let mut kept = base.affected(&alone)?;
+    kept.keep_to(Path::new(""));
+    assert_eq!(kept.unnamed(), unnamed);
+    kept.workspaces.insert("shop".to_owned(), "far".to_owned());
+    kept.keep_to(Path::new(""));
+    assert_eq!(kept.unnamed(), [""; 0], "in another workspace");
+    let made = Change(KIT_LIB, "drop(7)", "drop(27)");
+    assert_eq!(base.affected(&made)?.unnamed(), [""; 0]);
+
+    base.record_of("shop::again", &[("nothing_names_it", &["pub fn chooses("])])?;
+    assert_eq!(base.affected(&alone)?.unnamed(), unnamed[..1]);
+    Ok(())
+}
+
+/// Breaks: leave them out where the list of a commit of the change tells the tests, for what that commit brought or for
+/// what differs since.
+#[test]
+fn a_list_of_the_change_names_the_tests_that_start_their_own_program() -> Outcome {
+    let base = starting_itself()?;
+    let clone = base.program.path();
+    let laid = |text: &str| -> Outcome<Sha> {
+        base.program.write(KIT_LIB, text)?;
+        Ok(clone.commit_all("a change").parse()?)
+    };
+    let both = ["a_helper_of_another_crate_starts_it", "nothing_names_it"];
+    let was = fs::read_to_string(clone.join(KIT_LIB))?;
+    // Only a list tells what a new function affects.
+    let more = "\npub fn more() {}\n";
+    let [here, later] = [("drop(7)", "drop(27)"), ("    10\n", "    30\n")];
+    for (first, last) in [(here, later), (later, here)] {
+        let brought = was.replace(first.0, first.1) + more;
+        let commit = laid(&brought)?;
+        base.shelf.keep(&base.program.index_of(&commit)?, None)?;
+        let since = laid(&brought.replace(last.0, last.1))?;
+        assert_eq!(base.affected_by(&since)?.unnamed(), both, "{first:?}");
+    }
+    Ok(())
+}
+
+/// Breaks: leave them out of a trial; or name in one those that main knows and that nothing there leads to the trial.
+#[test]
+fn a_trial_names_the_tests_that_start_their_own_program_by_no_name() -> Outcome {
+    let base = starting_itself()?;
+    let (clone, runner) = (base.program.path(), System::default());
+    let lib = fs::read_to_string(clone.join(KIT_LIB))?;
+    let laid = |text: &str| -> Outcome<Sha> {
+        base.program.write(KIT_LIB, text)?;
+        Ok(clone.commit_all("a change").parse()?)
+    };
+    let without = laid(&lib.replace("    10\n", "    30\n"))?;
+    let commit = laid(&lib.replace("chosen(8, 9)", "chosen(18, 9)"))?;
+    let tree = laid(&lib)?;
+    let unnamed = |tree: &Sha| -> Outcome<Vec<String>> {
+        let since = base.shelf.since(clone, (&base.commit, &commit), &runner)?;
+        let picked = since.ok_or("no list")?.picked(tree, &runner)?;
+        Ok(picked.unnamed().into_iter().map(str::to_owned).collect())
+    };
+    let both = ["a_helper_of_another_crate_starts_it", "nothing_names_it"];
+    assert_eq!(unnamed(&tree)?, both, "without a list of the commit");
+    base.lists(&commit)?;
+    assert_eq!(unnamed(&tree)?, both);
+    assert_eq!(unnamed(&without)?, both);
+
+    base.record_of("shop::again", &[("nothing_names_it", &["pub fn makes("])])?;
+    assert_eq!(unnamed(&without)?, both[..1]);
     Ok(())
 }
 
@@ -1564,7 +1760,7 @@ fn a_shelf_holds_a_change_against_the_nearest_commit_that_has_a_list() -> Outcom
         let without = picked(&shelf)?.ok_or("no list")?;
         assert_eq!(without.since, base, "a damaged record is none");
     }
-    let list = folder.join(format!("{base}.tests-5.gz"));
+    let list = folder.join(format!("{base}.tests-6.gz"));
     assert!(list.is_file(), "{}", list.display());
     fs::write(&list, [])?;
     let farther = picked(&shelf)?.ok_or("no list")?;

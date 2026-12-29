@@ -111,7 +111,7 @@ fn a_run_of_a_commit_alone_finds_the_program_that_goes_with_it() -> Outcome {
     Ok(())
 }
 
-/// Break: start a run beside the builds that somebody waits for.
+/// Break: start a run beside the builds that somebody waits for, over a copy or in its clone.
 #[test]
 fn a_run_goes_behind_the_build_that_somebody_waits_for() -> Outcome {
     let (queue, lanes) = Machine::copying()?;
@@ -128,5 +128,9 @@ fn a_run_goes_behind_the_build_that_somebody_waits_for() -> Outcome {
     queue.passes(what, copies)?;
     let level = level_behind(Behind::Awaited.words());
     assert_eq!(fs::read_to_string(&said)?.trim(), level);
+    fs::remove_file(&said)?;
+    let in_the_clone = queue.add(queue.what(&["sh", "-c", &script]));
+    assert_eq!(queue.ended(in_the_clone), State::Ended(End::Passed));
+    assert_eq!(fs::read_to_string(&said)?.trim(), level, "in the clone");
     Ok(())
 }

@@ -168,9 +168,30 @@ impl ReviewBase {
             ReviewBase::Commit(_) => None,
         }
     }
+
+    /// The branch or the commit.
+    pub(crate) fn name(&self) -> &str {
+        match self {
+            ReviewBase::Branch(name) => name,
+            ReviewBase::Commit(commit) => commit.as_str(),
+        }
+    }
 }
 
 impl UnderReview {
+    /// Keeps on `shelf` why its head, compared with `base`, is not built.
+    fn keep_spared(
+        &self,
+        shelf: &Shelf,
+        base: Option<&Sha>,
+        why: NoIndex,
+    ) -> Result<(), ShelfError> {
+        match why.is_untouched() {
+            true => shelf.keep_untouched(&self.head, base, self.base.name().to_owned()),
+            false => shelf.keep_none(&self.head, None, why),
+        }
+    }
+
     /// Whose it is.
     pub(crate) fn origin(&self) -> Origin {
         match self.ours {
@@ -1596,8 +1617,7 @@ impl<G: GitHub> Watched<'_, G> {
         let bases = self.shelf();
         let why = Watched::<G>::spared(&copy, &bases, &request.head, base.as_ref())?;
         if let Some(why) = why {
-            let by = base.as_ref().filter(|_| why.is_untouched());
-            shelf.keep_none(&request.head, by, why.clone())?;
+            request.keep_spared(&shelf, base.as_ref(), why)?;
             return Ok(None);
         }
         let with_base = match &base {
@@ -1628,8 +1648,7 @@ impl<G: GitHub> Watched<'_, G> {
         let base = Watched::<G>::compared((copy, ends), request)?;
         let shelf = self.shelf();
         if let Some(why) = Watched::<G>::spared(copy, &shelf, head, base.as_ref())? {
-            let by = base.as_ref().filter(|_| why.is_untouched());
-            return Ok(shelf.keep_none(head, by, why.clone())?);
+            return Ok(request.keep_spared(&shelf, base.as_ref(), why)?);
         }
         if let Some(base) = &base
             && shelf.is_due(base, None, now)?

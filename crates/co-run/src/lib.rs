@@ -168,12 +168,14 @@ pub use tree::{
     TreeError,
 };
 pub use trials::{
+    OwnStarts,
     Trial,
     Trials,
     Tried,
 };
 pub use turn::{
     Follow,
+    Said,
     SaysClippy,
     Starts,
     Stop,
