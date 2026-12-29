@@ -327,14 +327,17 @@ const VITEST: &str = "--outputFile.json=";
 const JEST: &str = "--outputFile=";
 
 /// Breaks: count by the last line that the program prints; count a skipped test, or one that an output names; pass over one that is
-/// expected to fail; know the program
-/// only as the first word; hand its flags on behind `--`; or run a file here that does not compile.
+/// expected to fail; count a report that
+/// breaks off; know the program only as the first word; hand its flags on behind `--`; or run a file here that does not compile.
 #[test]
 fn a_program_of_the_settings_is_counted_by_its_report() -> Outcome {
     let of_jest = include_str!("reports/jest.json");
     let of_pytest = include_str!("reports/pytest.xml");
     let of_vitest = include_str!("reports/vitest.json");
     let printed = "<testsuites><testsuite><testcase name=\"a\"><system-out><![CDATA[<testcase name=\"b\"/>]]></system-out></testcase></testsuite></testsuites>";
+    let (cut, _) = of_pytest
+        .rsplit_once("</testsuites>")
+        .expect("the last tag of the report");
     let broken = [
         include_str!("reports/pytest-broken.xml"),
         include_str!("reports/vitest-broken.json"),
@@ -362,6 +365,8 @@ fn a_program_of_the_settings_is_counted_by_its_report() -> Outcome {
         ("jest", JEST, nothing[2], 1, none()),
         ("jest", JEST, "[]", 0, ended(0, Tested::Unknown)),
         ("pytest", PYTEST, "<html/>", 0, ended(0, Tested::Unknown)),
+        ("pytest", PYTEST, "<testsuites/>", 5, none()),
+        ("pytest", PYTEST, cut, 1, ended(1, Tested::Unknown)),
         ("pytest", "--else=", of_pytest, 0, ended(0, Tested::Unknown)),
     ] {
         let words: Vec<&str> = command.split(' ').collect();
@@ -380,6 +385,7 @@ fn a_command_that_names_a_program_and_starts_another_stays_as_it_is() -> Outcome
         &["pnpm", "run", "jest"][..],
         &["python3", "install.py", "pytest"],
         &["python3", "--", "npx", "jest"],
+        &["python3", "install.py", "playwright", "test"],
         &["bash", "-c", "\"$@\"", "tries", "python3", "-m", "pytest"],
     ] {
         let (end, log) = programs.tells(command)?;
