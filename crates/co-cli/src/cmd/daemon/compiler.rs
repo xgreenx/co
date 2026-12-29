@@ -233,7 +233,8 @@ impl Carried {
         if laid.exists() {
             return Ok(Some(laid));
         }
-        let builds = Site::under_way(folder).map_err(folder.refused())?;
+        let builds = Site::in_use(folder).map_err(folder.refused())?;
+        let builds: Vec<Asked> = builds.iter().filter_map(Site::asked).collect();
         for entry in fs::read_dir(folder).map_err(folder.refused())? {
             let entry = entry.map_err(folder.refused())?;
             let clippy = entry.path().with_extension("");
@@ -466,6 +467,20 @@ impl Compiles for OwnCompiler {
         }
     }
 
+    fn builds_for_one_before(&self) -> bool {
+        let is_of_one_before = |site: &Site| {
+            site.asked()
+                .is_none_or(|asked| asked.daemon != process::id())
+        };
+        match Site::in_use(&self.folder) {
+            Ok(sites) => sites.iter().any(is_of_one_before),
+            Err(error) => {
+                tracing::warn!(%error, "whether a build of a daemon before goes on is not known");
+                true
+            }
+        }
+    }
+
     fn let_pointed_go(&self, repo: &Repo) {
         let site = Site::of(self.folder.join(repo.to_string()));
         let place = Place::Pointed {
@@ -583,18 +598,18 @@ impl Site {
         Beside::of(&own).asked()
     }
 
-    /// What each build below `folder` that goes on was asked for.
-    fn under_way(folder: &Path) -> io::Result<Vec<Asked>> {
-        let mut under_way = Vec::new();
+    /// Each below `folder` where a build goes on, or where that is not known.
+    fn in_use(folder: &Path) -> io::Result<Vec<Site>> {
+        let mut in_use = Vec::new();
         for owner in Folders::of(folder)? {
             for of_repo in Folders::of(&owner)? {
                 let site = Site::of(of_repo);
-                if site.free().is_ok_and(|turn| turn.is_none()) {
-                    under_way.extend(site.asked());
+                if !matches!(site.free(), Ok(Some(_))) {
+                    in_use.push(site);
                 }
             }
         }
-        Ok(under_way)
+        Ok(in_use)
     }
 
     /// What `build` makes in `folder` while that stands there.

@@ -56,7 +56,7 @@ pub struct MainRow {
     #[serde(default = "MainRow::most_points")]
     pub most_points: u32,
     /// Whether a member hears ahead of a conflict: the author of a request that it conflicts with a ready one, and whoever takes
-    /// a row which ready one to begin on top of.
+    /// a row which ready one to begin on top of. One that another stands on merges by a merge commit where it may.
     #[serde(default)]
     pub conflicts_ahead: bool,
 }

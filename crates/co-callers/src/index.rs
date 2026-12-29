@@ -6,12 +6,16 @@ use crate::{
     Place,
     Source,
     lints::Lints,
+    missing::Missing,
     reader::Taken as _,
     remarks::Remarks,
     testcode::TestFiles,
     tests::Tests,
 };
-use co_core::Sha;
+use co_core::{
+    Sha,
+    ShortSha as _,
+};
 use co_facts::{
     Given,
     Shape,
@@ -35,7 +39,7 @@ use std::{
 pub const MAKER: &str = env!("CO_CALLERS_CODE");
 
 /// The number of the form in which a file holds an [`Index`]. An older version's file is read as long as its number is this.
-pub(crate) const FORM: u32 = 6;
+pub(crate) const FORM: u32 = 7;
 
 /// Who calls whom at one commit. Whoever renames, removes or adds a field here or in a type that it holds, or gives one
 /// another sense, raises [`FORM`]: else an older file reads as if it held nothing there.
@@ -279,6 +283,28 @@ impl Index {
     pub(crate) fn leave_out(&mut self, what: String, why: NoPart) {
         self.gaps.push(format!("{what}: {why}."));
         self.miss(what, why);
+    }
+
+    /// Which of `files` something in its commit keeps from the compiler, each with why; none while another try may read more.
+    pub(crate) fn keeps<'f>(
+        &self,
+        files: impl Iterator<Item = &'f String>,
+    ) -> BTreeMap<String, String> {
+        let keeps = |file: &String| {
+            let mut unread = self.unread.iter();
+            let (_, why) = unread.find(|(part, _)| {
+                Missing::of(part).is_some_and(|part| part.covers(file))
+            })?;
+            let commit = self.commit.short_sha();
+            let why = format!(
+                "the compiler can't read it in {commit}, the commit before the change, by a fault of that commit: {why}"
+            );
+            Some((file.clone(), why))
+        };
+        match self.later {
+            true => BTreeMap::new(),
+            false => files.filter_map(keeps).collect(),
+        }
     }
 
     /// The same without the line that tells it.

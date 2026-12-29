@@ -58,7 +58,7 @@ impl Nextest {
             return None;
         }
         // One run tells every test that fails.
-        let mut words = ["cargo", "nextest", "run", GOES_ON, "--no-tests=pass"]
+        let mut words = ["cargo", "nextest", "run", GOES_ON, "--no-tests=fail"]
             .map(str::to_owned)
             .to_vec();
         let mut texts = true;

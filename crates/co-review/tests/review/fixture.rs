@@ -208,7 +208,7 @@ impl Holds for &Told {
     }
 }
 
-/// What the lints keep each request for in a test; nothing at first. A file let pass ends each fault of the tool.
+/// What the lints keep each request for in a test; nothing at first. A file let pass ends each fault of the tool or of the commit before.
 #[derive(Default)]
 pub(crate) struct Looked(pub(crate) RefCell<Option<Gap>>);
 
@@ -220,7 +220,9 @@ impl HeadLints for &Looked {
         passed: &UnreadFiles,
     ) -> Result<Option<Gap>, Refusal> {
         let gap = self.0.borrow().clone();
-        Ok(gap.filter(|gap| !matches!(gap, Gap::Tool(_)) || passed.0.is_empty()))
+        Ok(gap.filter(|gap| {
+            !matches!(gap, Gap::Tool(_) | Gap::Base(_)) || passed.0.is_empty()
+        }))
     }
 }
 

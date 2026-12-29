@@ -474,7 +474,7 @@ fn the_app_approves_on_its_own_sign_in() {
     let folder = TempDir::new().expect("a folder");
     let gh = folder.path().join("gh");
     let Answer { stdout: pull, .. } = open();
-    gh.script(&format!(
+    gh.stand_in(&format!(
         "#!/bin/sh\ncase \"$*\" in\n*-X*) printf %s \"$GH_TOKEN\" > '{}/token'; echo '{{}}' ;;\n*reviews*) echo '[]' \
          ;;\n*) echo '{pull}' ;;\nesac\n",
         folder.path().display()
