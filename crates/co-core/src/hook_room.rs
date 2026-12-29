@@ -32,6 +32,16 @@ impl HookRoom {
         left.is_some()
     }
 
+    /// One of `among` equal shares of the room left; all of it for none.
+    pub fn share(self, among: usize) -> HookRoom {
+        HookRoom(self.0 / among.max(1))
+    }
+
+    /// The room left but for `kept` characters; none where it has no more than these.
+    pub fn less(self, kept: usize) -> HookRoom {
+        HookRoom(self.0.saturating_sub(kept))
+    }
+
     /// Half of the room left.
     pub fn half(self) -> HookRoom {
         HookRoom(self.0 / 2)

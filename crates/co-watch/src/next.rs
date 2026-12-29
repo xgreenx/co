@@ -791,7 +791,38 @@ impl Reads<'_> {
     }
 }
 
+/// An ask that waits on the member's answer.
+struct Unanswered<'i>(&'i Item);
+
+impl fmt::Display for Unanswered<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            Item::Ask { id, from, left, .. } => {
+                write!(f, "ask: {id} from {from}, unanswered{}", LeftOf(left))
+            }
+            Item::Unread { .. } | Item::Learned { .. } => Ok(()),
+        }
+    }
+}
+
 impl Next {
+    /// The questions and the asks that wait on the member's answer, a line each as `co next` prints them, the late
+    /// questions first.
+    pub fn asked_of_it(&self) -> Vec<String> {
+        let mut questions: Vec<&Waiting> = self
+            .questions
+            .iter()
+            .filter(|question| question.mine)
+            .collect();
+        questions.sort_by_key(|question| !question.late);
+        let asks = self.asks.iter().map(|ask| Unanswered(ask).to_string());
+        questions
+            .into_iter()
+            .map(ToString::to_string)
+            .chain(asks)
+            .collect()
+    }
+
     /// What waits on `member`, a session: its moves on each open task, as the owner watch reads them, with the verdicts
     /// a merge of main carried; the asks and owed answers of its `queue`; and its move PRs whose CI at their head
     /// failed on a check that ran. A PR GitHub did not tell of is unread, never passed or nobody's move.
@@ -1000,9 +1031,7 @@ impl fmt::Display for Next {
             writeln!(f, "{question}")?;
         }
         for ask in &self.asks {
-            if let Item::Ask { id, from, left, .. } = ask {
-                writeln!(f, "ask: {id} from {from}, unanswered{}", LeftOf(left))?;
-            }
+            writeln!(f, "{}", Unanswered(ask))?;
         }
         for task in &self.learned {
             writeln!(

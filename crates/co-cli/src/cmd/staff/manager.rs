@@ -26,6 +26,10 @@ use co_store::{
     },
 };
 use jiff::Timestamp;
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use std::{
     cmp::Reverse,
     collections::BTreeSet,
@@ -46,15 +50,16 @@ pub(crate) struct ManagerCard<'c> {
 }
 
 /// A heading and the lines under it.
-struct Section {
-    heading: String,
-    lines: Vec<String>,
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Section {
+    pub(crate) heading: String,
+    pub(crate) lines: Vec<String>,
 }
 
 /// The lines of a section that fit, and how many did not.
-struct Fitted {
-    text: String,
-    left_out: usize,
+pub(crate) struct Fitted {
+    pub(crate) text: String,
+    pub(crate) left_out: usize,
 }
 
 /// The card's last line: how many lines did not fit, and the command that prints them.
@@ -174,7 +179,7 @@ impl<'c> ManagerCard<'c> {
 
 impl Section {
     /// The heading and the first lines that fit `room`, each on one line; nothing for a section with no line.
-    fn fitted(&self, mut room: HookRoom) -> Fitted {
+    pub(crate) fn fitted(&self, mut room: HookRoom) -> Fitted {
         let mut text = format!("{}\n", self.heading);
         room.take(&text);
         let mut fit = 0;
