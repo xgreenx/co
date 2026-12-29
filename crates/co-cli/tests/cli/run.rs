@@ -331,6 +331,11 @@ impl Case {
             &["add", "--", "cargo", "test", "-p", "engine", "a_name"],
         );
         assert!(said.contains("on the files as they are now"), "{said}");
+        self.passed(id);
+    }
+
+    /// Waits for the end of run `id`, which passes: the queue says why another one did not.
+    pub(crate) fn passed(&self, id: u64) {
         self.ended(id);
         let listed = self.passes("ada", &["list", "--all"]);
         let passed = listed.contains(&format!("{id} passed"));
@@ -1050,7 +1055,7 @@ fn a_run_of_a_commit_takes_no_program_that_its_caller_names() {
     let place = case.copy("short-commit");
     assert!(!place.exists(), "the run makes its own folder");
     adds(&of_commit);
-    case.ended(1);
+    case.passed(1);
     let output = Home::at(case.home.path()).work().join("runs/1.log");
     let log = fs::read_to_string(output).expect("its output");
     let journal = case.journal();

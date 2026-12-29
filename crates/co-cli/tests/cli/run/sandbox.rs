@@ -112,7 +112,7 @@ fn a_run_of_a_commit_starts_the_tools_of_the_developer_folder() {
         "ada",
         &[&["add", "--commit", commit.trim()], &test[..]].concat(),
     );
-    case.ended(1);
+    case.passed(1);
     let journal = case.journal();
     assert!(!journal.starts_with("/usr/bin/"), "{journal}");
     assert_eq!(journal.matches("Target: ").count(), 2, "{journal}");
