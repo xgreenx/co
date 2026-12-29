@@ -702,6 +702,8 @@ fn a_build_that_somebody_waits_for_goes_before_the_others() -> Outcome {
 
 /// Names the folder of the daemon that a test starts as a program of its own, to end it in the middle of a build.
 const DAEMON: &str = "CO_TEST_BUILDING_DAEMON";
+/// Names the place where that daemon builds, for a test that has one build at each of several.
+const BUILDS_AT: &str = "CO_TEST_BUILDS_AT";
 
 /// A daemon that ends while a build of its goes on.
 struct Cut {
@@ -740,10 +742,13 @@ impl Cut {
     }
 
     /// In the test `test`: a daemon has the head `a` of `place` built and is killed, with its process group, as launchd does
-    /// it. None in that daemon itself.
+    /// it. None in that daemon itself, which builds at no other place that the test names.
     fn of(test: &str, place: Place) -> Result<Option<Cut>, Box<dyn Error>> {
+        let at = format!("{place:?}");
         if let Some(world) = env::var_os(DAEMON) {
-            Cut::asks(Path::new(&world), place, "a")?;
+            if env::var(BUILDS_AT)? == at {
+                Cut::asks(Path::new(&world), place, "a")?;
+            }
             return Ok(None);
         }
         let cut = Cut {
@@ -759,6 +764,7 @@ impl Cut {
         let mut daemon = Command::new(env::current_exe()?)
             .args(["--exact", test, "--nocapture"])
             .env(DAEMON, world)
+            .env(BUILDS_AT, at)
             .stdout(Stdio::null())
             .process_group(0)
             .spawn()?;
@@ -993,7 +999,7 @@ fn a_push_stops_each_build_but_that_of_a_request_of_ours() -> Outcome {
         (Place::Request(7), false),
     ] {
         let Some(cut) = Cut::of(name, place)? else {
-            return Ok(());
+            continue;
         };
         let world = cut.world.path();
         let first = cut.pids()?[0].clone();
@@ -1007,6 +1013,8 @@ fn a_push_stops_each_build_but_that_of_a_request_of_ours() -> Outcome {
                 cut.ends()?;
             } else {
                 assert!(Cut::runs(&first).expect("a pid"), "it goes on");
+                let stop = world.join("compiled/acme/station/7.stop");
+                assert!(!stop.exists(), "nothing tells it to stop");
                 fs::remove_file(&told)?;
                 cut.ends()?;
             }
