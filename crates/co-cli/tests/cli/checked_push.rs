@@ -540,7 +540,7 @@ fn a_red_check_starts_no_later_one_and_pushes_nothing() {
 }
 
 /// Breaks: leave the command out of the words of a push that did not go; let another member change the owner's files, or
-/// commit for the owner; or take a run without a patch for one.
+/// commit for the owner; take a run without a patch for one; or leave a whole file out for one place that changed.
 #[test]
 fn a_push_names_the_command_that_makes_the_safe_rewrites() {
     let pushes = Pushes::new();
@@ -577,6 +577,17 @@ fn a_push_names_the_command_that_makes_the_safe_rewrites() {
         changed,
         "not rewritten where they changed since: lamp; run Clippy again for what is left\n"
     );
+    let two = "diff --git a/lamp b/lamp\n--- a/lamp\n+++ b/lamp\n@@ -1,4 +1,4 @@\n-lamp\n+bulb\n 2\n 3\n 4\n@@ -9,4 +9,4 @@\n 9\n 10\n 11\n-lamp\n+bulb\n";
+    fs::write(&kept, two).expect("a patch");
+    let lines = |first: &str, last: &str| {
+        format!("{first}\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n{last}\n")
+    };
+    fs::write(clone.join("lamp"), lines("candle", "lamp")).expect("a file");
+    let partly = pushes.case.passes("ada", &["mend", "2"]);
+    assert_eq!(holds(), lines("candle", "bulb"), "{partly}");
+    for told in ["rewritten, not committed: lamp;", "changed since: lamp;"] {
+        assert!(partly.contains(told), "{partly}");
+    }
     let none = pushes.case.refused("ada", &["mend", "3"]);
     assert!(none.contains("offers no rewrite"), "{none}");
 }
