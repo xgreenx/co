@@ -23,6 +23,7 @@ use co_core::{
     Clock as _,
     PrState,
     PullRequestRef,
+    Sha,
     SystemClock,
 };
 use co_fixtures::{
@@ -825,8 +826,8 @@ fn more_commits_than_one_query_takes_are_asked_about_in_several() {
         .map(|call| call.join(" ").matches("object(oid:").count())
         .collect();
     assert_eq!(asked, [MOST_KNOWN, 1]);
-    for answers in [[told(&first[1..]), told(last)], [told(first), told(&[])]] {
-        let script = ScriptedGh::new(&answers);
+    for (one, two) in [(&first[1..], last), (first, &[][..])] {
+        let script = ScriptedGh::new(&[told(one), told(two)]);
         let cut = script.gh().known(&repo, &all);
         cut.expect_err("one is left out");
     }
