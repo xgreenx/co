@@ -275,3 +275,41 @@ fn whoever_takes_a_big_row_is_asked_whether_part_of_it_can_go_to_somebody_else()
     assert_eq!(asked.lines().last(), Some(command.as_str()), "{asked}");
     assert_eq!(take("dev-8", &["Page", "--whole", "one mould"]), None);
 }
+
+/// Breaks: print a summary that nobody wrote; write one for a row of another; or join a request of a row that is not the
+/// member's.
+#[test]
+fn a_member_writes_how_far_its_row_is_and_everybody_reads_it() {
+    let case = Case::new();
+    let _post = case.daemon();
+    for name in ["dev-9", "dev-10"] {
+        case.hire(name, "developer");
+    }
+    fs::write(case.path("plan.md"), PLAN).expect("a plan");
+    let task = &case.task;
+    let taken = case.co("dev-9", &["take", task, "A"], "");
+    assert_eq!(taken.code, Some(0), "{}", taken.err);
+    let none = case.co("dev-10", &["summary", task, "A"], "");
+    assert!(none.err.contains("nobody wrote a summary"), "{}", none.err);
+    let writes = ["summary", task, "A", "--body-file", "-"];
+    let other = case.co("dev-10", &writes, "Mine.\n");
+    assert!(other.err.contains("only who built row A"), "{}", other.err);
+    for text in ["The door stands.\n", "The lock is in.\n"] {
+        let written = case.co("dev-9", &writes, text);
+        assert_eq!(written.code, Some(0), "{}", written.err);
+    }
+    let read = case.co("dev-10", &["summary", task, "A"], "");
+    assert!(
+        read.out.starts_with(&format!("{task}/A, dev-9 at "))
+            && read.out.ends_with(":\nThe lock is in.\n"),
+        "{}{}",
+        read.out,
+        read.err
+    );
+    let joins = case.co("dev-10", &["take", task, "B", "--joins", "A"], "");
+    assert!(
+        joins.err.contains("nothing joins its request"),
+        "{}",
+        joins.err
+    );
+}

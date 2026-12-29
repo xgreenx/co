@@ -2,7 +2,6 @@
 
 use std::{
     collections::BTreeMap,
-    error::Error,
     fs,
     num::NonZeroU8,
     time::Duration,
@@ -534,6 +533,8 @@ fn the_next_piece_begins_in_an_empty_conversation() -> Outcome {
     takes("C", None)?;
     let task = &desk.task;
     assert_eq!(desk.over(None)?, [format!("took row `C` of {task}")]);
+    let third = takes("D", None).refused();
+    assert!(third.contains("take the next row there"), "{third}");
     desk.begins("dev-row", "c-2", CLEARED, true)?;
     assert_eq!(desk.over(None)?, [""; 0], "the empty one holds C alone");
     Ok(())
