@@ -646,7 +646,7 @@ impl<'c> Change<'c> {
             || Manifests::files(self.links).contains(file)
             || !self.links.governed_by(file).is_empty();
         for (number, piece) in self.links.numbered() {
-            if piece.reads.iter().any(|reads| reads.covers(file)) {
+            if piece.may_read(file) {
                 self.found.changed.insert(number);
                 is_known = true;
             }
@@ -671,9 +671,15 @@ impl<'c> Change<'c> {
         };
         if builds {
             self.whole(file, &format!("`{file}` differs"));
-        } else if !is_known {
+        } else if !is_known && !self.is_named_after(file) {
             self.found.unread.push(file.to_owned());
         }
+    }
+
+    /// Whether code of the change itself reads `file`, by the change's own list.
+    fn is_named_after(&self, file: &str) -> bool {
+        let mut after = self.after.iter().flat_map(|(links, _)| links.numbered());
+        after.any(|(_, piece)| piece.may_read(file))
     }
 
     /// Takes in a part of `file` that differs.

@@ -435,6 +435,11 @@ impl Piece {
         self.name.ends_with("().")
     }
 
+    /// Whether it may read `file`, by the texts in it.
+    pub(crate) fn may_read(&self, file: &str) -> bool {
+        self.reads.iter().any(|reads| reads.covers(file))
+    }
+
     /// The name of a test, as its program calls it: `shims::a_link_stands`.
     pub(crate) fn called(&self) -> String {
         let place = self.name.split_once(' ').map_or("", |(_, place)| place);

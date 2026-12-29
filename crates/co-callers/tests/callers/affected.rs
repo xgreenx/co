@@ -1320,8 +1320,9 @@ fn a_new_test_is_picked_by_its_name_and_one_that_is_gone_is_not() -> Outcome {
 
 /// Breaks: take code that the compiler left out where the index was made for code that no test runs, though the change is compiled
 /// there too, an `impl` without an item and a `use` among it, also where the line that brings in its file tells it; take one that
-/// it met for such, as one that names a module `cfg`; or leave a test that it
-/// left out from those of its package, and say so neither there nor elsewhere; or pick others for a change of that test.
+/// it met for such, as one that names a module `cfg`; leave a test that it
+/// left out from those of its package, and say so neither there nor elsewhere; pick others for a change of that test; or tell a
+/// test as left out that runs for an earlier commit of the change.
 #[test]
 fn code_for_another_system_picks_every_test_of_its_package() -> Outcome {
     let elsewhere = "#[cfg(target_os = \"none\")]\npub fn elsewhere() -> u8 {\n    1\n}\n\n\
@@ -1382,6 +1383,12 @@ fn code_for_another_system_picks_every_test_of_its_package() -> Outcome {
             23,
         ),
         (format!("{elsewhere}use std::fmt;\n\n{before}"), 23),
+        (
+            format!(
+                "#[cfg_attr(all(), cfg(target_os = \"none\"))]\nuse std::fmt;\n\n{before}"
+            ),
+            23,
+        ),
         (format!("{elsewhere}pub fn new() {{}}\n\n{before}"), 23),
     ] {
         let found = base.affected_compiled(&Change(KIT_LIB, before, &new))?;
@@ -1405,6 +1412,20 @@ fn code_for_another_system_picks_every_test_of_its_package() -> Outcome {
     let gone = "#[cfg(target_os = \"none\")]\n#[test]\nfn it_runs_elsewhere() {\n    assert_eq!(elsewhere(), 1);\n}\n";
     let none = base.picked(&Change(KIT_LIB, gone, ""))?;
     assert!(none.is_empty(), "{none:?}");
+    let clone = base.program.path();
+    let laid = |text: &str| -> Outcome<Sha> {
+        base.program.write(KIT_LIB, text)?;
+        Ok(clone.commit_all("a change").parse()?)
+    };
+    let differs = library.replace("    1\n}\n\n#[cfg", "    2\n}\n\n#[cfg");
+    let differs = differs.replace(before, &format!("pub fn new() {{}}\n\n{before}"));
+    let commit = laid(&differs)?;
+    let since = laid(&differs.replace("drop(7)", "drop(27)"))?;
+    base.affected_by(&since)?.picked.unlisted()?;
+    base.shelf.keep(&base.program.index_of(&commit)?, None)?;
+    let found = base.affected_by(&since)?;
+    assert!(found.known.iter().any(named), "{found:?}");
+    assert!(found.left_out.is_empty(), "it runs: {found:?}");
     Ok(())
 }
 
@@ -1805,8 +1826,8 @@ fn an_older_record_decides_where_it_tells_fewer_tests() -> Outcome {
     Ok(())
 }
 
-/// Breaks: hold a trial against main alone, which knows neither a function that the commit adds nor who calls it; or say of a
-/// commit whose list lacks something that it has none.
+/// Breaks: hold a trial against main alone, which knows neither a function that the commit adds nor who calls it; say of a
+/// commit whose list lacks something that it has none; or pass over what no list tells of the commit where the trial takes it back.
 #[test]
 fn a_trial_of_new_code_picks_by_the_list_of_its_commit() -> Outcome {
     let base = Base::of(&FILES)?;
@@ -1832,12 +1853,24 @@ fn a_trial_of_new_code_picks_by_the_list_of_its_commit() -> Outcome {
     let found = since.ok_or("no list")?.picked(&tree, &runner)?;
     let no_list = found.picked.unlisted()?;
     assert!(no_list.lacks.is_some(), "{no_list:?}");
+    let rest = "        fn new() {}\n        drop(7)";
+    let commit = base.head(&Change(KIT_LIB, "        drop(7)", rest), false)?;
+    for has_list in [false, true] {
+        if has_list {
+            base.lists(&commit)?;
+        }
+        let since =
+            base.shelf
+                .since(base.program.path(), (&base.commit, &commit), &runner)?;
+        let taken_back = since.ok_or("no list")?.picked(&base.commit, &runner)?;
+        taken_back.picked.unlisted()?;
+    }
     Ok(())
 }
 
 /// Breaks: ask for the list of a change whose last commit has one, though it changes the bodies of functions alone since; tell
-/// what differs since that commit, or what the commit brought, alone; do without a list where more differs; or take a later one
-/// that is not whole.
+/// what differs since that commit, or what the commit brought, alone; do without a list where more differs; take a later one
+/// that is not whole; or call a file unread that the change itself names.
 #[test]
 fn a_change_is_told_by_way_of_its_last_commit_that_has_a_list() -> Outcome {
     let base = Base::of(&FILES)?;
@@ -1847,13 +1880,15 @@ fn a_change_is_told_by_way_of_its_last_commit_that_has_a_list() -> Outcome {
         Ok(clone.commit_all("a change").parse()?)
     };
     let alone = "pub fn alone() -> u8 {\n    10\n}\n";
-    let more = "pub fn alone() -> u8 {\n    more()\n}\n\nfn more() -> u8 {\n    10\n}\n";
+    let more = "pub fn alone() -> u8 {\n    more()\n}\n\nfn more() -> u8 {\n    include_str!(\"more.txt\").len() as u8\n}\n";
     let lib = fs::read_to_string(clone.join(KIT_LIB))?.replace(alone, more);
+    base.program.write("kit/src/more.txt", "more\n")?;
     let commit = laid(&lib)?;
     base.shelf.keep(&base.program.index_of(&commit)?, None)?;
     let since = laid(&lib.replace("drop(7)", "drop(27)"))?;
     let found = base.affected_by(&since)?;
     assert_eq!((&found.since, &found.head), (&base.commit, &since));
+    assert!(found.unread.is_empty(), "the change names it: {found:?}");
     let names = found.picked.one_by_one()?;
     assert_eq!(
         names,

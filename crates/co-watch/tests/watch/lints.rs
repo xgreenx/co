@@ -8,6 +8,7 @@ use std::{
     },
     fs,
     mem,
+    ops::Range,
     path::PathBuf,
     slice,
     sync::{
@@ -55,6 +56,7 @@ use co_core::{
     Repo,
     RunError,
     Sha,
+    System,
     UnreadFiles,
     company::Place,
     daemon::Serves as _,
@@ -94,6 +96,7 @@ use co_messages::{
     members::KeptStaff,
     msg::self_merge::Standing,
 };
+use co_sys::Used;
 use co_watch::{
     callersindex::{
         ReviewBase,
@@ -1037,8 +1040,8 @@ fn a_change_of_scripts_alone_is_told_what_its_build_finds() {
 }
 
 /// Breaks: ask about what the request below adds, by the route or by the duty; or ask nothing where that one is a stranger's,
-/// is a draft below a ready one, is not held, stands at the same commit, or is an earlier commit of the request itself; or read a
-/// stranger's text for it outside of the fence.
+/// is a draft below a ready one, is not held, stands at the same commit, or is an earlier commit of the request itself; read a
+/// stranger's text for it outside of the fence; or start a program for each of the open requests.
 #[test]
 fn what_a_request_below_adds_is_asked_about_there_alone() {
     let text =
@@ -1105,6 +1108,21 @@ fn what_a_request_below_adds_is_asked_about_there_alone() {
     let both = [own, other(7, &below, true)].map(draft);
     *case.open.0.lock().expect("the requests") = Some(both.to_vec());
     assert_eq!(case.says(&head).finds, [], "both are drafts");
+    System::tell_ended(Used::ended);
+    let programs = |beside: Range<u64>| {
+        let mut open = vec![other(9, &head, true)];
+        open.extend(beside.map(|number| {
+            let lines = 230 + number as usize;
+            other(number, &case.push("page.js", &text(lines)), true)
+        }));
+        *case.open.0.lock().expect("the requests") = Some(open);
+        let before = Used::so_far().programs;
+        assert_eq!(case.says(&head).finds.len(), 1, "it stands on none");
+        Used::so_far().programs - before
+    };
+    let beside_one = programs(20..21);
+    assert!(beside_one > 0, "git was asked on another thread");
+    assert_eq!(programs(30..36), beside_one);
 }
 
 /// Breaks: take the last push of the branch itself, or a stranger's request for one below; take a draft for
