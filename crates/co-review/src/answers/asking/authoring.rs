@@ -104,8 +104,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 
     /// Refused where [`Company::ask_author`] would refuse `given` at `at` once its task links it for `rows`, whoever is its
-    /// author. Nothing is recorded, and the
-    /// owner is asked nothing.
+    /// author. Nothing is recorded, and the owner is asked nothing.
     pub fn may_answer(
         &self,
         github: &impl GitHub,

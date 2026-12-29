@@ -156,8 +156,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 
     /// The points of the owner that the rows of `pr` build, each with `question`: every feature that a decision which
-    /// holds asks for and a row of `pr` names, by the decision's number and then the point's. The rows of `to_link` count as rows of `pr`,
-    /// whose task has yet to link it for them.
+    /// holds asks for and a row of `pr` names, by the decision's number and then the point's. The rows of
+    /// `to_link` count as rows of `pr`, whose task has yet to link it for them.
     pub(crate) fn points_of(
         &self,
         pr: &PullRequestRef,
