@@ -1,8 +1,8 @@
-//! The tests of a commit of our own, all of them or those that start a fence: a fence starts in no other, so the test
-//! programs are built in one and started outside of it. Nothing that the build wrote is started but the bytes answered here.
+//! The tests of a commit of our own that run on macOS alone: those that start a fence, which starts in no other, and those that
+//! no other system compiles. Their programs are built in a fence and started outside of it. Nothing that the build wrote is
+//! started but the bytes answered here.
 //!
-//! The place of a test decides whether it starts a fence: it does where it stands below a module [`SANDBOX_TESTS`] of a
-//! crate's test program.
+//! The place of a test decides: it is one of these where it stands below one of the [`MODULES`] of a crate's test program.
 
 use crate::{
     Files,
@@ -58,16 +58,14 @@ use std::{
     },
 };
 
-/// The module in that one whose tests start `node`.
+/// The modules whose tests run on macOS alone: the second holds those that start no fence.
+const MODULES: [&str; 2] = [SANDBOX_TESTS, "macos"];
+/// The module in the first of them whose tests start `node`.
 const SCRIPTS: &str = "node";
 /// The most of what a test program says that is kept.
 const SAID: u64 = 16 * 1024 * 1024;
-/// How long one start of a test program may take with the tests that start a fence.
-const FENCED_TIME: Duration = Duration::from_secs(30 * 60);
-/// How long with all of its tests, on [`THREADS`]: that of `co-cli` takes 15 minutes on ten.
-const WHOLE_TIME: Duration = Duration::from_secs(3 * 60 * 60);
-/// How many tests of a program run at a time where all of them do: the machine has other work.
-const THREADS: &str = "3";
+/// How long one start of a test program may take.
+const TIME: Duration = Duration::from_secs(30 * 60);
 /// How long git may take to list the files of a commit.
 const GIT: Duration = Duration::from_secs(60);
 /// The folders of the system's own programs.
@@ -75,36 +73,7 @@ const SYSTEM: [&str; 4] = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
 /// The folder that a test's own files lie below: the path of a socket has room for 103 bytes.
 const FILES: &str = "/tmp";
 
-/// Which tests of a commit run.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Tested {
-    /// Those in a module [`SANDBOX_TESTS`], which start a fence.
-    Fenced,
-    /// Each one, slowly.
-    All,
-}
-
-impl Tested {
-    /// How long one start of a test program may take.
-    fn time(self) -> Duration {
-        match self {
-            Tested::Fenced => FENCED_TIME,
-            Tested::All => WHOLE_TIME,
-        }
-    }
-
-    /// Whether `test`, by its path in its program, is one.
-    fn has(self, test: &str) -> bool {
-        let modules = || test.rsplit_once("::").map(|(modules, _)| modules);
-        match self {
-            Tested::Fenced => modules()
-                .is_some_and(|all| all.split("::").any(|one| one == SANDBOX_TESTS)),
-            Tested::All => true,
-        }
-    }
-}
-
-/// A test program of a crate.
+/// A test program with one of the [`MODULES`].
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Suite {
     /// Its package, whose folder has the same name.
@@ -123,8 +92,6 @@ pub struct Program {
 
 /// The suites of a commit with their programs, as the build in the fence gave them.
 pub struct Suites {
-    /// Which of their tests run.
-    pub tested: Tested,
     /// Each with the path of its test program.
     pub starts: Vec<(Suite, PathBuf)>,
     /// Those, and the programs that the tests start.
@@ -133,7 +100,6 @@ pub struct Suites {
 
 /// The suites of a commit, laid where no process of the build is left.
 pub struct Laid {
-    tested: Tested,
     starts: Vec<(Suite, PathBuf)>,
     /// The SHA-256 of each program.
     sums: Vec<(PathBuf, [u8; 32])>,
@@ -169,8 +135,8 @@ pub enum SuiteError {
     /// A program is another than the build gave.
     #[error("{} is not the program that was built", .0.display())]
     Changed(PathBuf),
-    /// A test program has none of the tests that it was built for.
-    #[error("{0} has none of the tests that it was built for")]
+    /// A test program has no test in one of the [`MODULES`].
+    #[error("{0} has no test in a module `{}` or `{}`", MODULES[0], MODULES[1])]
     NoTests(Suite),
     /// A test program ended without a result for each test.
     #[error("{suite} ended with {code:?} and without a result of each test: {said}")]
@@ -227,22 +193,15 @@ impl fmt::Display for Suite {
 }
 
 impl Suite {
-    /// The one that `file`, a path in the repository, puts tests of `tested` into.
-    pub fn of(file: &str, tested: Tested) -> Option<Suite> {
+    /// The one that `file`, a path in the repository, puts tests of macOS alone into.
+    pub fn of(file: &str) -> Option<Suite> {
         let mut parts = file.strip_suffix(".rs")?.split('/');
         let (Some("crates"), Some(package), Some("tests"), Some(test)) =
             (parts.next(), parts.next(), parts.next(), parts.next())
         else {
             return None;
         };
-        let holds = match tested {
-            Tested::Fenced => parts.any(|part| part == SANDBOX_TESTS),
-            // The program's root: the file itself, or `main.rs` in the folder of its name.
-            Tested::All => {
-                matches!((parts.next(), parts.next()), (None | Some("main"), None))
-            }
-        };
-        holds.then(|| Suite {
+        parts.any(|part| MODULES.contains(&part)).then(|| Suite {
             package: package.to_owned(),
             test: test.to_owned(),
         })
@@ -250,13 +209,13 @@ impl Suite {
 }
 
 impl Making<'_> {
-    /// Builds the test programs of the commit that hold tests of `tested`, and the programs that they start. The tests read
-    /// their code with the clippy `packed`, which they find where it is laid.
-    pub fn suites(&self, packed: &[u8], tested: Tested) -> Result<Suites, MakeError> {
+    /// Builds the test programs of the commit that have one of the [`MODULES`], and the programs that they start. The tests
+    /// read their code with the clippy `packed`, which they find where it is laid.
+    pub fn suites(&self, packed: &[u8]) -> Result<Suites, MakeError> {
         let began = Instant::now();
         let folder = self.emptied()?;
         let fenced = self.fenced(&folder, "", began, Some(packed))?;
-        let suites = self.named(tested)?;
+        let suites = self.named()?;
         let clippy = Making::carried(&folder);
         let clippy = clippy.to_string_lossy();
         let mut build = vec!["test", "--no-run", "--message-format=json"];
@@ -292,16 +251,12 @@ impl Making<'_> {
             .find(|suite| starts.iter().all(|(one, _)| one != *suite))
         {
             Some(none) => Err(MakeError::NoProgram(below.join(&none.test))),
-            None => Ok(Suites {
-                tested,
-                starts,
-                programs,
-            }),
+            None => Ok(Suites { starts, programs }),
         }
     }
 
-    /// The suites of the commit that hold tests of `tested`.
-    fn named(&self, tested: Tested) -> Result<BTreeSet<Suite>, MakeError> {
+    /// The suites of the commit.
+    fn named(&self) -> Result<BTreeSet<Suite>, MakeError> {
         let words = [
             "ls-tree",
             "-r",
@@ -315,10 +270,7 @@ impl Making<'_> {
             .env(Env::current().real().for_repo().own_git());
         let files = self.runner.run(&files)?.checked()?.stdout;
         let files = String::from_utf8_lossy(&files);
-        let suites: BTreeSet<Suite> = files
-            .split('\0')
-            .filter_map(|file| Suite::of(file, tested))
-            .collect();
+        let suites: BTreeSet<Suite> = files.split('\0').filter_map(Suite::of).collect();
         match suites.is_empty() {
             true => Err(MakeError::NoSuite),
             false => Ok(suites),
@@ -356,7 +308,6 @@ impl Suites {
             sums.push((path, Sha256::digest(&bytes).into()));
         }
         Ok(Laid {
-            tested: self.tested,
             starts: self.starts,
             sums,
             folder,
@@ -482,12 +433,16 @@ impl Start<'_> {
             .any(|pair| pair == [SANDBOX_TESTS, SCRIPTS])
     }
 
-    /// The tests that run, of which one has to be there.
+    /// The tests that stand in one of the [`MODULES`], of which one has to be there.
     fn tests(&self) -> Result<Vec<String>, SuiteError> {
         let (_, said) = self.says(&["--list", "--format", "terse"])?;
         let tests = said.lines().filter_map(|line| line.strip_suffix(": test"));
         let tests: Vec<String> = tests
-            .filter(|test| self.laid.tested.has(test))
+            .filter(|test| {
+                let modules = test.rsplit_once("::").map(|(modules, _)| modules);
+                modules
+                    .is_some_and(|all| all.split("::").any(|one| MODULES.contains(&one)))
+            })
             .map(str::to_owned)
             .collect();
         match tests.is_empty() {
@@ -539,10 +494,6 @@ impl Start<'_> {
         for folder in [&home, &files] {
             fs::create_dir(folder).map_err(suite_io(folder))?;
         }
-        let threads = match self.laid.tested {
-            Tested::Fenced => None,
-            Tested::All => Some(("RUST_TEST_THREADS", THREADS.into())),
-        };
         let variables: [(&str, OsString); 5] = [
             ("HOME", home.into()),
             ("TMPDIR", files.into()),
@@ -550,17 +501,13 @@ impl Start<'_> {
             ("LANG", "en_US.UTF-8".into()),
             ("CO_TYPESCRIPT", self.outside.scripts.into()),
         ];
-        let variables = variables.into_iter().chain(threads);
-        let env = Env(variables
-            .map(|(name, value)| (name.into(), value))
-            .collect());
+        let env = Env(variables.map(|(name, value)| (name.into(), value)).into());
         let program = self.program.display().to_string();
         let words = words.iter().map(|word| (*word).to_owned());
-        let command =
-            Command::new([program].into_iter().chain(words), self.laid.tested.time())
-                .cwd(self.laid.folder.join("code"))
-                .env(env)
-                .guest(SAID);
+        let command = Command::new([program].into_iter().chain(words), TIME)
+            .cwd(self.laid.folder.join("code"))
+            .env(env)
+            .guest(SAID);
         let done = self.outside.runner.run(&command)?;
         let mut said = String::from_utf8_lossy(&done.stdout).into_owned();
         // What a test program writes there is no result: it goes first.
