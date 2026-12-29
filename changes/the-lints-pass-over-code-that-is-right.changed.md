@@ -4,6 +4,7 @@
 - **`nested-deep` and `nested-too-deep` count from the function's own block,** past four and five levels. A module or an
   `impl` around it no longer counts, so a free function is asked about one level earlier than before. Each function has one
   find, which says how many more such blocks it has.
-- **`value-written-twice` passes over a number whose name has another value in a third file.**
+- **`value-written-twice` passes over a number whose name a third file exports with another value,** where the two files
+  export it as well.
 - **`no-caller` passes over a function that code left out by a `cfg` names,** such as `entrypoint!(process)` for another
   system, in the same package or in one that uses it.

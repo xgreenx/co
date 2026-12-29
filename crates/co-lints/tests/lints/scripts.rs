@@ -93,7 +93,8 @@ fn a_value_written_down_again_is_asked_about_at_the_new_place() {
     assert_eq!(doubles(&[old, new], &[old, new]), Vec::<String>::new());
 }
 
-/// Breaks: ask about a number whose name each file gives its own; or let another file's text excuse one that is equal.
+/// Breaks: ask about a number whose name each file exports as its own; or let another file's text, or a name that a file keeps
+/// to itself, excuse one that is equal.
 #[test]
 fn a_number_that_differs_by_its_file_is_left_alone() {
     let points = |power: u8| format!("export const POINTS = 2 ** {power};");
@@ -105,6 +106,13 @@ fn a_number_that_differs_by_its_file_is_left_alone() {
     );
     let three = [two[0], two[1], ("c.ts", &*other)];
     assert_eq!(doubles(&[], &three), Vec::<String>::new());
+    let own = [
+        "const MOST = 1024;",
+        "const MOST = 1024;",
+        "const MOST = 8000;",
+    ];
+    let own = [("a.ts", own[0]), ("b.ts", own[1]), ("c.ts", own[2])];
+    assert_eq!(doubles(&[], &own).len(), 1);
     let texts = [
         ("a.ts", "const ink = '#123ABC';"),
         ("b.ts", "const ink = '#123ABC';"),
