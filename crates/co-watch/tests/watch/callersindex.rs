@@ -1762,6 +1762,43 @@ fn a_stranger_s_build_keeps_its_place_once_it_waited_for_two_hours() {
     assert_eq!(yard.pass(121, &open), [Place::Request(8)]);
 }
 
+/// Breaks: count the twenty minutes from the build's begin though it was not late yet; or from the end of the two hours though
+/// it began later.
+#[test]
+fn a_stranger_s_build_keeps_its_place_for_twenty_minutes() {
+    for (begins, last) in [(110, 139), (130, 149)] {
+        let (mut yard, mut open) = Yard::busy_with(&[(2, 2)]);
+        assert_eq!(yard.pass(begins, &open), [Place::Stranger(2)]);
+        open.push(yard.ours(5, 3));
+        assert_eq!(yard.pass(last, &open), [], "begun at {begins}");
+        yard.frees(2);
+        assert_eq!(yard.pass(last + 1, &open), [Place::Request(5)]);
+        let theirs = yard.desk.shelf().stranger_s(2);
+        assert!(theirs.holds(&open[0].head).expect("a look"));
+    }
+}
+
+/// Breaks: let it hold ours up until it ends; or have its request go before the next of ours again, since it waited for so
+/// long.
+#[test]
+fn a_stranger_s_build_that_kept_its_place_for_twenty_minutes_is_stopped_for_ours() {
+    let (mut yard, mut open) = Yard::busy_with(&[(2, 2)]);
+    assert_eq!(yard.pass(120, &open), [Place::Stranger(2)]);
+    open.push(yard.ours(5, 3));
+    // Behind the queue a request that waits anew does not begin at once.
+    yard.desk.compiler.set(|given| given.busy = true);
+    assert_eq!(yard.pass(140, &open), [Place::Request(5)]);
+    yard.settle();
+    open.push(yard.ours(8, 4));
+    assert_eq!(yard.pass(141, &open), [Place::Request(8)]);
+    yard.desk.compiler.set(|given| {
+        given.busy = false;
+        given.holds_strangers = false;
+    });
+    assert_eq!(yard.pass(142, &open), [Place::Stranger(2)]);
+    yard.settle();
+}
+
 /// Breaks, each in turn: begin a stranger's head before the merge; have the merge wait for the one that goes on; or let that go
 /// on again before the head of ours that waited for it.
 #[test]
@@ -2882,6 +2919,17 @@ fn a_push_brings_the_next_pass() {
     news.hear(&Desk::push("o/r", "topic"));
     rings.recv_timeout(RINGS).expect("the push");
     assert!(rings.recv_timeout(QUIET).is_err(), "it rang once");
+}
+
+/// Break: ring for a push alone, and a head of ours that waited for the build stands until the next look.
+#[test]
+fn the_end_of_a_stranger_s_build_brings_the_next_pass() {
+    let (mut yard, open) = Yard::busy_with(&[(2, 2)]);
+    let rings = Desk::rings(&yard.duty);
+    assert_eq!(yard.pass(120, &open), [Place::Stranger(2)]);
+    assert!(rings.recv_timeout(QUIET).is_err(), "it goes on");
+    yard.frees(2);
+    rings.recv_timeout(RINGS).expect("the end");
 }
 
 /// No server tells of it. Breaks: ring for a push alone; for whatever is written in the tasks; not for its next head; or
