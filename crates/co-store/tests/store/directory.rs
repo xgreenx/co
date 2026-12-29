@@ -140,6 +140,7 @@ fn verdict(on: &str, sha: Option<&str>, role: &str, decision: Decision) -> Body 
         beside: None,
         lifts: BTreeMap::new(),
         judged: Vec::new(),
+        answered: Vec::new(),
         back: Vec::new(),
         taken: None,
     }

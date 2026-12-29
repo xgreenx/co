@@ -12,7 +12,6 @@ use std::{
     slice,
     sync::{
         Arc,
-        LazyLock,
         Mutex,
         MutexGuard,
         atomic::{
@@ -38,7 +37,6 @@ use co_core::{
         Route,
         Serves,
     },
-    pattern,
 };
 use co_ledger::{
     gripes::Minutes,
@@ -76,7 +74,6 @@ use jiff::{
     SignedDuration,
     Timestamp,
 };
-use regex::Regex;
 use serde::{
     Deserialize,
     Serialize,
@@ -97,10 +94,6 @@ use crate::{
     hook::Kind as EventKind,
     prs::Hears,
 };
-
-/// What an ask for a review says.
-static REVIEW: LazyLock<Regex> =
-    pattern!(r"(?i)\b(re-?)?(review|approve|approval|verdict)\b");
 
 /// A review seat of a request that no verdict fills at its newest commit.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -523,16 +516,12 @@ impl Answer<SendRoute> for CalledSends {
 }
 
 impl CalledSends {
-    /// The draft whose review `ask` may ask of another than its author. Words alone don't tell an ask for a review from a
-    /// report of one, so the message goes out and its sender is told.
+    /// The draft whose verdict `ask` asks of another than its author. Nobody judges a draft, so its sender is told.
     fn draft(&self, ask: &Outgoing) -> Result<Option<PullRequestRef>, Refusal> {
-        if !ask.kind.asks() || ask.merge.is_some() || !REVIEW.is_match(&ask.text) {
-            return Ok(None);
-        }
-        let Some(pr) = PullRequestRef::sole_link(&ask.text) else {
-            return Ok(None);
-        };
-        let Some(author) = self.board.drafted(&pr) else {
+        let mut drafts = ask.kind.verdicts();
+        let Some((pr, author)) =
+            drafts.find_map(|pr| Some((pr.clone(), self.board.drafted(pr)?)))
+        else {
             return Ok(None);
         };
         let to = self
@@ -550,17 +539,11 @@ impl CalledSends {
         asking: &Asking,
         ask: &Outgoing,
     ) -> Result<Option<Refusal>, Refusal> {
-        if !ask.kind.asks() || ask.merge.is_some() {
-            return Ok(None);
-        }
-        let Some(pr) = PullRequestRef::sole_link(&ask.text) else {
-            return Ok(None);
-        };
-        let Some(followed) = self
-            .board
-            .seats(&pr)
-            .filter(|it| it.author == asking.member.as_str())
-        else {
+        let mut called = ask.kind.verdicts();
+        let Some((pr, followed)) = called.find_map(|pr| {
+            let seats = self.board.seats(pr)?;
+            (seats.author == asking.member.as_str()).then_some((pr, seats))
+        }) else {
             return Ok(None);
         };
         let to = self

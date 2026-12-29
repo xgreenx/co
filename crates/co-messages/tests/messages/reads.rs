@@ -44,12 +44,12 @@ use co_messages::{
         FindRoute,
         InboxAsk,
         InboxRoute,
-        Kind,
         MessageId,
         ReadRoute,
         Received,
         Sender,
         ShowRoute,
+        Sort,
     },
     members::{
         Reach,
@@ -71,7 +71,10 @@ use co_messages::{
         room::Room,
     },
     msg::{
-        acted::Acts,
+        acted::{
+            Acts,
+            OwedAct,
+        },
         delivered::Deliveries,
         reads::Reading,
     },
@@ -161,7 +164,7 @@ impl Owing for Owes {
             .collect())
     }
 
-    fn acts(&self, _: At) -> Result<Acts, Refusal> {
+    fn acts(&self, _: &[OwedAct]) -> Result<Acts, Refusal> {
         Ok(Acts::default())
     }
 }
@@ -200,6 +203,7 @@ fn sent(n: u32, sender: &str, to: &[&str], text: &str) -> Sent {
         answer: false,
         reply: None,
         asks_back: false,
+        acts: Vec::new(),
         files: Vec::new(),
         moved_from: None,
         follows: None,
@@ -303,7 +307,7 @@ fn the_inbox_holds_the_caller_s_unread_messages_and_all_of_them_with_its_own() {
         both.message.envelope.sender,
         Sender::Member(LEAD.parse().unwrap_or_else(|e| panic!("{e}")))
     );
-    assert_eq!(both.message.envelope.kind, Kind::Ask);
+    assert_eq!(both.message.envelope.kind, Sort::Ask);
     assert_eq!(both.message.text, "both of us");
     assert_eq!(both.labels, ["me", "other"]);
     let every = InboxAsk {

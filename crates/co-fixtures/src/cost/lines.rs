@@ -93,6 +93,20 @@ const LINES: &[Line] = &[
         again: &[],
     },
     Line {
+        of: "rounds",
+        first: &[
+            LOG,
+            STAMP,
+            Grows {
+                what: What::Asked,
+                each: 1,
+                why: "the ends of each request, all in one call",
+            },
+            TALLY,
+        ],
+        again: &[],
+    },
+    Line {
         of: "authorless",
         first: &[
             LOG,

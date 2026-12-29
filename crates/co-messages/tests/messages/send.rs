@@ -66,6 +66,7 @@ use co_messages::{
     },
     doubles::OpenPrs,
     envelope::{
+        AnsweredBy,
         Kind,
         MergeAsk,
         Outgoing,
@@ -365,7 +366,6 @@ impl Desk {
             text: text.to_owned(),
             kind,
             no_deadline,
-            merge: None,
             about: None,
         };
         self.send_as(&ask)
@@ -383,7 +383,7 @@ impl Desk {
     }
 
     fn ask(&self, address: &str, text: &str) -> Result<SentTo, String> {
-        self.send(address, text, Kind::Ask, false)
+        self.send(address, text, Kind::Ask(AnsweredBy::Words), false)
     }
 
     /// `key` holds `role` in an open task, under the name `key`, as a row written before members had ids does.
@@ -503,7 +503,7 @@ fn a_cited_message_the_sender_cannot_open_counts_whoever_got_it() {
 fn each_kind_logs_its_own_flags() {
     let desk = Desk::new();
     for (kind, notice, offer) in [
-        (Kind::Ask, false, false),
+        (Kind::Ask(AnsweredBy::Words), false, false),
         (Kind::Notice, true, false),
         (Kind::Prompt, true, false),
         (Kind::Offer, false, true),
@@ -559,11 +559,16 @@ fn a_review_with_no_deadline_goes_to_a_free_performance_engineer_while_the_revie
     desk.holds(DEV_A, "performance-engineer");
     desk.ask("rev-1", "busy").unwrap_or_else(|e| panic!("{e}"));
     let sent = desk
-        .send("reviewer", "review", Kind::Ask, true)
+        .send("reviewer", "review", Kind::Ask(AnsweredBy::Words), true)
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(sent.sessions(), [PERFORMANCE]);
     let sent = desk
-        .send("reviewer", "review again", Kind::Ask, false)
+        .send(
+            "reviewer",
+            "review again",
+            Kind::Ask(AnsweredBy::Words),
+            false,
+        )
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(sent.sessions(), [REVIEWER]);
 }
@@ -590,9 +595,8 @@ fn an_ask_keeps_the_row_that_waits_for_its_answer() {
         let outgoing = Outgoing {
             address: "dev-a".to_owned(),
             text: "Which bell?".to_owned(),
-            kind: Kind::Ask,
+            kind: Kind::Ask(AnsweredBy::Words),
             no_deadline: false,
-            merge: None,
             about: about.map(|row| row.parse().expect("a row")),
         };
         desk.send_as(&outgoing).expect("it goes out").id
@@ -637,9 +641,8 @@ fn a_send_naming_another_sender_is_refused_and_logs_nothing() {
         ask: Outgoing {
             address: "dev-a".into(),
             text: format!("From {OWNER}."),
-            kind: Kind::Ask,
+            kind: Kind::Ask(AnsweredBy::Words),
             no_deadline: false,
-            merge: None,
             about: None,
         },
         from: &PANEL,
@@ -849,9 +852,8 @@ fn a_send_answers_while_another_connections_handler_is_held() {
     let outgoing = Outgoing {
         address: "dev-a".to_owned(),
         text: "while it sleeps".to_owned(),
-        kind: Kind::Ask,
+        kind: Kind::Ask(AnsweredBy::Words),
         no_deadline: false,
-        merge: None,
         about: None,
     };
     sending
@@ -956,32 +958,20 @@ fn a_merge_line_waits_on_its_pull_request_until_its_merge_answers_it() {
                 .expect("a pull request"),
         ],
     };
-    let merge = |kind| {
-        Outgoing {
+    let merge = Outgoing {
         address: "dev-a".to_owned(),
         text: "merge https://github.com/o/r/pull/7 at abc\n- **What:** parcels arrive on Sundays. Reviewed.".to_owned(),
-        kind,
-        no_deadline: false,
-        merge: Some(MergeAsk {
+        kind: Kind::Ask(AnsweredBy::Merge(MergeAsk {
             pr: pr.clone(),
             sha: "abc".to_owned(),
             tested_on: "fed".to_owned(),
-            joint: true,
             unnamed: Some(vec!["cargo test".to_owned()]),
             by_itself: Some(by_itself.clone()),
-        }),
+        })),
+        no_deadline: false,
         about: None,
-    }
     };
-    let refused = desk.send_as(&merge(Kind::Notice));
-    assert!(
-        refused.is_err(),
-        "a merge line sent as a notice: {refused:?}"
-    );
-
-    let sent = desk
-        .send_as(&merge(Kind::Ask))
-        .unwrap_or_else(|e| panic!("{e}"));
+    let sent = desk.send_as(&merge).unwrap_or_else(|e| panic!("{e}"));
     let line = || {
         desk.room
             .read(|mailroom| mailroom.merge_line(sent.id).cloned())
@@ -995,9 +985,8 @@ fn a_merge_line_waits_on_its_pull_request_until_its_merge_answers_it() {
         pr: pr.clone(),
         sha: "abc".to_owned(),
         tested_on: Some("fed".to_owned()),
-        joint: true,
         unnamed: Some(vec!["cargo test".to_owned()]),
-        by_itself: Some(by_itself.clone()),
+        by_itself: Some(by_itself),
         what: What::said("What: parcels arrive on Sundays."),
     };
     assert_eq!(lines, slice::from_ref(&logged));
@@ -1100,7 +1089,7 @@ fn a_review_ask_passes_over_a_member_that_takes_no_reviews() {
         .unwrap_or_else(|e| panic!("{e}"));
     let over = vec!["dev-a takes no reviews (a test)".to_owned()];
     assert_eq!(
-        dispatched(desk.send("developer", review, Kind::Ask, false)),
+        dispatched(desk.send("developer", review, Kind::Ask(AnsweredBy::Words), false)),
         (vec!["dev-b".to_owned()], over)
     );
     assert_eq!(

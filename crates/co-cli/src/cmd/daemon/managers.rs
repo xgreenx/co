@@ -121,6 +121,7 @@ impl Managers {
                 answer: false,
                 reply: None,
                 asks_back: false,
+                acts: Vec::new(),
                 files: Vec::new(),
                 moved_from: None,
                 follows: None,

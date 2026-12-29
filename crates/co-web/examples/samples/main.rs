@@ -703,6 +703,7 @@ impl Company {
             beside: None,
             lifts: BTreeMap::new(),
             judged: Vec::new(),
+            answered: Vec::new(),
             back: Vec::new(),
             taken: None,
         };
@@ -993,6 +994,7 @@ impl Mail<'_> {
             reply: None,
             moved_from: None,
             asks_back: false,
+            acts: Vec::new(),
             files: Vec::new(),
             follows: None,
             offer: false,

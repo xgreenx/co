@@ -475,7 +475,7 @@ impl Called {
             .iter()
             .map(
                 |one| match writer.is_some_and(|writer| writer.by == one.by) {
-                    true => Tell::ask(&one.by, &text, Wake::Now),
+                    true => Tell::act(&one.by, &text, Wake::Now),
                     false => Tell::notice(&one.by, &text, Wake::Now),
                 },
             )
@@ -495,7 +495,7 @@ impl Called {
                 ),
             };
             let ask = format!("{asked}\n\n{text}");
-            tells.push(Tell::ask(lead, ask, Wake::Now));
+            tells.push(Tell::act(lead, ask, Wake::Now));
         }
         tells
     }

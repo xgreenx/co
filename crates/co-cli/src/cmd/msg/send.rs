@@ -7,13 +7,12 @@ use super::{
     Opener,
     Print as _,
     StaysOpen,
-    asking::asks,
     asks::Unexpected,
     changed::UnreadSetting,
 };
 use clap::Args;
 use co_core::{
-    AskedMethod,
+    ChangeName,
     Group,
     LONGEST_TEXT,
     MANAGER,
@@ -34,6 +33,7 @@ use co_github::{
 };
 use co_messages::{
     envelope::{
+        AnsweredBy,
         ByItself,
         Kind,
         MergeAsk,
@@ -49,7 +49,10 @@ use co_messages::{
         Picked,
     },
     messages::record::What,
-    msg::acted::Named,
+    msg::acted::{
+        AskedAct,
+        Named,
+    },
     queue::{
         QueueCheck,
         Resolve,
@@ -57,7 +60,10 @@ use co_messages::{
         Resolved,
     },
 };
-use co_review::asked_row::AskedRow;
+use co_review::{
+    asked_row::AskedRow,
+    merge::MergeWay,
+};
 use co_store::{
     called::called,
     order::Subtask,
@@ -143,13 +149,26 @@ pub struct Send {
     #[arg(long)]
     pub no_deadline: bool,
     /// The message to you, `M-…`, this one answers: an open ask leaves your queue, and `to` must name its sender. The
-    /// answer asks nothing back, unless `--ask` does. One `to` never sent you is answered by a new message.
+    /// answer asks nothing back, unless `--ask` or an act says so. One `to` never sent you is answered by a new message.
     #[arg(long, conflicts_with = "no_deadline")]
     pub re: Option<MessageId>,
-    /// It asks for words back: it stays open for its reader until answered, whatever verdict, link or take of theirs is on
-    /// what it names. With `--re`, the answer asks one back, such as new work.
-    #[arg(long, conflicts_with_all = ["notice", "merge"])]
+    /// It asks for words back: it stays open for its reader until answered, whatever they do meanwhile. A new message says
+    /// one of `--ask`, `--notice`, `--merge` and the four acts below. With `--re`, the answer asks one back.
+    #[arg(long, conflicts_with_all = ["notice", "merge", "verdict", "link", "take", "end"])]
     pub ask: bool,
+    /// Its reader's verdict on this change answers it. It ends once each act that you name is done or can't come any more;
+    /// name an act again for each thing.
+    #[arg(long, value_name = "change", conflicts_with_all = ["notice", "merge"])]
+    pub verdict: Vec<ChangeName>,
+    /// Its reader's link of this change, or of a request to this row, answers it.
+    #[arg(long, value_name = "change or task/row", conflicts_with_all = ["notice", "merge"])]
+    pub link: Vec<Named>,
+    /// Its reader's take of this row answers it.
+    #[arg(long, value_name = "task/row", conflicts_with_all = ["notice", "merge"])]
+    pub take: Vec<Subtask>,
+    /// The end of this row answers it, whoever writes it.
+    #[arg(long, value_name = "task/row", conflicts_with_all = ["notice", "merge"])]
+    pub end: Vec<Subtask>,
     /// The row of yours that waits for the answer, so that `co take` gives you another one meanwhile. Without it, it is the
     /// one that the text names, else the one of a request linked there, else the only one you hold.
     #[arg(long, value_name = "task/row", conflicts_with = "notice")]
@@ -161,9 +180,10 @@ pub struct Send {
     pub file: Vec<PathBuf>,
     /// A merge line: the pull request to merge, sent as `merge <link> at <sha>`, `tested on <commit>`, `merges by
     /// <method>` and `checks: <how they stand>` above the body: the main commit the head last merged in, read from
-    /// GitHub, the method that the merge asks for, and the head's required checks. A line more names each test run
-    /// approvals.toml asks for the files the pull request changes and the body does not name, and, sent from the
-    /// branch's folder, each changed settings file of the company that does not read.
+    /// GitHub, the method that the merge asks for, and the head's required checks. A joint request merges by hand, and
+    /// the line says so: its head holds rows of several members, or another request that its description links. A line
+    /// more names each test run approvals.toml asks for the files the pull request changes and the body does not
+    /// name, and, sent from the branch's folder, each changed settings file of the company that does not read.
     /// You alone read which reviews it still needs, your own approve left out: a joint request's are read at its own
     /// head, and what it joins needs none. Its merge answers it and tells you with a notice that rides, or prompts when
     /// another head was merged.
@@ -172,14 +192,9 @@ pub struct Send {
     /// With `--merge`: the head to merge.
     #[arg(long, requires = "merge")]
     pub sha: Option<String>,
-    /// With `--merge`: it is a joint request, which merges by a merge commit whatever the repository's method, so the
-    /// pull requests it joins count as merged. One with rows of several members merges so without this word, where the
-    /// repository allows a merge commit.
-    #[arg(long, requires = "merge")]
-    pub joint: bool,
     /// With `--merge`: nothing else has to happen before the merge, but for each `--after`. The line says so above the
-    /// body.
-    #[arg(long, requires = "merge", conflicts_with = "joint")]
+    /// body. A joint request merges by hand all the same.
+    #[arg(long, requires = "merge")]
     pub by_itself: bool,
     /// With `--by-itself`: a pull request that has to merge first; name each one.
     #[arg(long, requires = "by_itself")]
@@ -192,13 +207,54 @@ impl Send {
         QueueCheck::Resolve
     }
 
-    /// What it asks of its recipients: a notice with `--notice`, words with `--ask`, else an ask.
-    pub fn kind(&self) -> Kind {
-        match (self.notice, self.ask) {
-            (true, _) => Kind::Notice,
-            (false, true) => Kind::Question,
-            (false, false) => Kind::Ask,
+    /// The acts it asks for.
+    fn acts(&self) -> Vec<AskedAct> {
+        let verdicts = self.verdict.iter().cloned().map(AskedAct::Verdict);
+        verdicts
+            .chain(self.link.iter().cloned().map(AskedAct::Link))
+            .chain(self.take.iter().cloned().map(AskedAct::Take))
+            .chain(self.end.iter().cloned().map(AskedAct::End))
+            .collect()
+    }
+
+    /// What answers it by `--ask` and its acts; none where it has none of them.
+    fn answered_by(&self) -> Option<AnsweredBy> {
+        let acts = self.acts();
+        match self.ask {
+            true => Some(AnsweredBy::Words),
+            false => (!acts.is_empty()).then_some(AnsweredBy::Acts(acts)),
         }
+    }
+
+    /// What a new message with the merge line `merge` asks of its recipients. Refused where it says neither that it asks
+    /// nothing nor what answers it.
+    fn kind(&self, merge: Option<MergeAsk>) -> Result<Kind, Refusal> {
+        if self.notice {
+            return Ok(Kind::Notice);
+        }
+        let by = merge.map(AnsweredBy::Merge).or_else(|| self.answered_by());
+        by.map(Kind::Ask).ok_or_else(|| self.untold())
+    }
+
+    /// The refusal of a send that does not say what answers it: the same call with each flag that does.
+    fn untold(&self) -> Refusal {
+        let deadline = match self.no_deadline {
+            true => " --no-deadline",
+            false => "",
+        };
+        let call = format!(
+            "co msg send {}{deadline} --body-file {}",
+            self.to, self.body_file
+        );
+        Refusal::new(format!(
+            "not sent: it does not say what answers it. Send it again as one of these:\n\
+             - its reader's words answer it: `{call} --ask`\n\
+             - it asks nothing: `{call} --notice`\n\
+             - its reader's verdict answers it: `{call} --verdict <change>`\n\
+             - its reader's link of a request does: `{call} --link <change or task/row>`\n\
+             - its reader's take of a row does: `{call} --take <task/row>`\n\
+             - the end of a row does: `{call} --end <task/row>`"
+        ))
     }
 
     /// Whether it asks something new, no answer and no merge line.
@@ -208,10 +264,11 @@ impl Send {
 
     /// Runs it, to the exit code it ends with.
     pub fn run(self, mail: &mut Mail<'_>) -> Result<ExitCode, Refusal> {
-        let held = !self.notice && (self.ask || self.re.is_none());
+        let asks = self.answered_by();
+        let held = asks.is_some() || self.merge.is_some();
         if self.row.is_some() && !held {
             return Err(Refusal::new(
-                "--row tells which row waits for an answer, and this answer asks for none: add --ask",
+                "--row tells which row waits for an answer, and this message asks for none: add --ask, or the act that answers it",
             ));
         }
         let text = self.body_file.read()?;
@@ -231,9 +288,10 @@ impl Send {
                 };
                 let unnamed = Unnamed::of(&table, &merge.pr.repo, files, &text);
                 merge.unnamed = unnamed.asked().map(<[String]>::to_vec);
+                let head = checks.head().cloned().or_else(|| merge.sha.parse().ok());
                 Some(Landing {
                     tested_on: merge.tested_on.clone(),
-                    method: (mail.method)(&merge.pr, merge.joint)?,
+                    way: head.map(|head| (mail.way)(&merge.pr, &head)).transpose()?,
                     by_itself: merge.by_itself.clone(),
                     checks,
                     unnamed,
@@ -258,11 +316,6 @@ impl Send {
             .is_none()
             .then(|| Unasked::of(&self.to, &text))
             .flatten();
-        let unheld = !held && self.to != OWNER_WORD && asks(&text);
-        let nameless = self.asks_anew()
-            && !self.ask
-            && self.to != OWNER_WORD
-            && Named::in_text(&text).is_empty();
         let mut waits = AskedRow::NoneHeld;
         let (sent, told) = match self.re {
             Some(item) => {
@@ -274,16 +327,13 @@ impl Send {
                     to: self.to.clone(),
                     text,
                     notice: self.notice,
-                    ask: self.ask,
+                    ask: asks,
                     files: files.iter().cloned().map(Picked::from).collect(),
                     about: waits.told().cloned(),
                 };
                 let resolved = ask::<ResolveRoute>(mail.daemon, &answer, ANSWER)?;
                 let told = match &resolved {
                     Resolved::Plain(_) => Some(Told::New { item, to: &self.to }),
-                    Resolved::Sent(_) if unheld => Some(Told::Unheld {
-                        notice: self.notice,
-                    }),
                     Resolved::Sent(_) | Resolved::Parked(_) => None,
                 };
                 (resolved.sent().map_err(Unexpected::Parked)?, told)
@@ -299,20 +349,13 @@ impl Send {
                     waits = self.waits(mail, &text)?;
                 }
                 let outgoing = Outgoing {
-                    kind: self.kind(),
+                    kind: self.kind(merge)?,
                     address: self.to.clone(),
                     text,
                     no_deadline: self.no_deadline,
-                    merge,
                     about: waits.told().cloned(),
                 };
-                let told = if aimless {
-                    Some(Told::Aimless)
-                } else if unheld {
-                    Some(Told::Unheld { notice: true })
-                } else {
-                    nameless.then_some(Told::Nameless)
-                };
+                let told = aimless.then_some(Told::Aimless);
                 (ask::<SendRoute>(mail.daemon, &outgoing, ANSWER)?, told)
             }
         };
@@ -352,7 +395,7 @@ impl Send {
     /// Which row of the sender's waits for the answer to `text`. One that is not known keeps no ask from its reader, but
     /// for one that `--row` names.
     fn waits(&self, mail: &Mail<'_>, text: &str) -> Result<AskedRow, Refusal> {
-        match (mail.rows)(self.row.clone(), text) {
+        match (mail.rows)(self.row.clone(), &self.acts(), text) {
             Err(error) if self.row.is_none() => {
                 tracing::warn!(%error, "co msg send: which row waits for the answer is not known");
                 Ok(AskedRow::NoneHeld)
@@ -408,7 +451,6 @@ impl Send {
             pr,
             sha,
             tested_on,
-            joint: self.joint,
             unnamed: None,
             by_itself: self.by_itself.then(|| ByItself {
                 after: self.after.clone(),
@@ -420,12 +462,8 @@ impl Send {
 
 /// What a sender reads under the line of its send.
 enum Told<'a> {
-    /// It asks something, and its reader owes it no answer; whether it went as a notice.
-    Unheld { notice: bool },
     /// A merge line that doesn't say what gets better and for whom.
     Aimless,
-    /// An ask that names nothing its reader could write on.
-    Nameless,
     /// `to` never sent the sender `item`.
     New { item: MessageId, to: &'a str },
 }
@@ -433,25 +471,11 @@ enum Told<'a> {
 impl fmt::Display for Told<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Told::Unheld { notice: false } => {
-                writeln!(
-                    f,
-                    "this answer asks; its reader is not held to it without --ask"
-                )
-            }
-            Told::Unheld { notice: true } => {
-                writeln!(f, "this notice asks; its reader is not held to it")
-            }
             Told::Aimless => writeln!(
                 f,
                 "it doesn't say what gets better and for whom. Where the merge is the owner's, it joins the owner's list \
                  only with one plain sentence of at most {LONGEST_TEXT} characters that holds no link:\n{}",
                 What::EXAMPLE
-            ),
-            Told::Nameless => writeln!(
-                f,
-                "it names no request and no row, so its reader has to answer or take it: `--notice` sends one that asks \
-                 nothing"
             ),
             Told::New { item, to } => writeln!(
                 f,
@@ -511,8 +535,8 @@ impl fmt::Display for Unasked<'_> {
 struct Landing {
     /// The main commit the head's checks ran on.
     tested_on: String,
-    /// The method its merge asks for.
-    method: AskedMethod,
+    /// How it merges; none where nobody tells which whole commit the line names.
+    way: Option<MergeWay>,
     /// Its author's word that nothing else has to happen first.
     by_itself: Option<ByItself>,
     /// How the head's required checks stand.
@@ -525,7 +549,15 @@ struct Landing {
 
 impl fmt::Display for Landing {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        writeln!(f, "tested on {}\nmerges by {}", self.tested_on, self.method)?;
+        writeln!(f, "tested on {}", self.tested_on)?;
+        match self.way {
+            Some(MergeWay {
+                method,
+                joint: true,
+            }) => writeln!(f, "merges by {method}, by hand: it is a joint request"),
+            Some(MergeWay { method, .. }) => writeln!(f, "merges by {method}"),
+            None => writeln!(f, "how it merges is not read: it names no whole commit"),
+        }?;
         if let Some(by_itself) = &self.by_itself {
             writeln!(f, "{by_itself}")?;
         }

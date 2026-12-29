@@ -29,7 +29,10 @@ use co_github::{
     GitReads as _,
 };
 use co_messages::{
-    envelope::Kind,
+    envelope::{
+        AnsweredBy,
+        Kind,
+    },
     queue::QueueCheck,
 };
 use co_review::shape::{
@@ -294,7 +297,7 @@ impl Command for ShapeArgs {
                 co.note_shape(id, asked)?;
                 if let Some((to, shape)) = ask.to.as_deref().zip(words) {
                     let text = format!("{}\n\n---\n\n{told}", shape.trim_end());
-                    let sent = place.tell(to, text, Kind::Ask).map_err(|why| {
+                    let sent = place.tell(to, text, Kind::Ask(AnsweredBy::Words)).map_err(|why| {
                         Refusal::new(format!(
                             "the answer is kept, the shape is not sent: {why}\nSend it by `co msg send {to} --ask --body-file -`."
                         ))

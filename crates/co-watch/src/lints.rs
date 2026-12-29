@@ -1139,7 +1139,7 @@ impl<G: GitHub> Lints<G> {
                 let text = text(
                     "Mend it, then open it again: `co change open`. Where the code is right as it is, tell its reviewers why.",
                 );
-                Tell::ask(author, text, Wake::Now)
+                Tell::act(author, text, Wake::Now)
             }
             false => {
                 let text = text(
@@ -1222,7 +1222,7 @@ impl<G: GitHub> Lints<G> {
         for head in asked {
             match self.turns.answers(&head) {
                 Ok(sessions) => tells.extend(sessions.into_iter().map(|session| {
-                    Tell::ask(session.to_string(), Self::merges_now(&head), Wake::Now)
+                    Tell::act(session.to_string(), Self::merges_now(&head), Wake::Now)
                 })),
                 // The ask stands for the next pass.
                 Err(error) => {
@@ -1343,7 +1343,7 @@ impl<G: GitHub> Lints<G> {
                         let beside = linted.asked(&rules).filter(|_| pr.is_none());
                         let text =
                             Self::refused(&request.name, &request.head, &why, beside);
-                        (Some(Tell::ask(author.clone(), text, Wake::Now)), link)
+                        (Some(Tell::act(author.clone(), text, Wake::Now)), link)
                     }
                     _ if is_told(&found) => (None, found),
                     _ => {

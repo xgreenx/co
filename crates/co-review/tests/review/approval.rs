@@ -94,6 +94,7 @@ use crate::{
     },
     merge::{
         AT_ONCE,
+        Joining as _,
         Merges,
         OLD,
         github,
@@ -164,6 +165,8 @@ impl Shop<'_> {
             decision: Some(ReviewDecision::ReviewRequired),
             ..clean.clone()
         };
+        let text = github.issue_texts.remove(URL).ok_or("PR 9's text")?;
+        github.issue_texts.insert(url.clone(), text);
         github.ci.insert(url.clone(), ci);
         github.merge_state.insert(url.clone(), waits);
         github.activities.insert(url.clone(), activity);
@@ -254,7 +257,6 @@ impl Shop<'_> {
         Ok(MergeRequest {
             pr: self.pr.clone(),
             sha: HEAD.parse()?,
-            joint: false,
             unnamed: None,
             read: Some(Reading::from(LATER.parse::<At>()?)),
             decision: None,
@@ -511,26 +513,23 @@ fn no_other_member_s_merge_is_approved() -> Outcome {
     Ok(())
 }
 
-/// Break: let `--joint` or `--reverts` through.
+/// Break: let a joint request or `--reverts` through.
 #[test]
 fn a_joint_request_and_a_revert_are_not_approved() -> Outcome {
+    let other = format!("https://github.com/{SECOND_REPO}/pull/3");
+    let mut joint = Shop::open()?;
+    let url = joint.pr.to_string();
+    joint.github.joins(&url, &[&other])?;
+    let why = joint.refused(&joint.desk()?)?;
+    assert!(why.contains("it is a joint request"), "{why}");
+
     let shop = Shop::open()?;
-    let desk = shop.desk()?;
-    let asked = shop.request()?;
-    let joint = MergeRequest {
-        joint: true,
-        ..asked.clone()
-    };
     let reverts = MergeRequest {
-        reverts: Some(format!("https://github.com/{SECOND_REPO}/pull/3").parse()?),
-        ..asked
+        reverts: Some(other.parse()?),
+        ..shop.request()?
     };
-    for request in [joint, reverts] {
-        assert!(
-            shop.merged(&desk, "manager", &request)?.is_err(),
-            "{request:?}"
-        );
-    }
+    let refused = shop.merged(&shop.desk()?, "manager", &reverts)?;
+    assert!(refused.is_err(), "{refused:?}");
     assert_eq!(*shop.approvals.borrow(), []);
     Ok(())
 }

@@ -11,6 +11,7 @@ use co_core::{
 use co_fixtures::member_name;
 use co_messages::{
     envelope::{
+        AnsweredBy,
         Arrived,
         Kind,
         MessageId,
@@ -85,7 +86,6 @@ fn a_send_names_what_it_asks_of_its_recipients() {
         text: "T-0071 M2b is free".into(),
         kind: Kind::Offer,
         no_deadline: false,
-        merge: None,
         about: None,
     };
     let written = serde_json::to_string(&offer).unwrap_or_else(|e| panic!("{e}"));
@@ -94,15 +94,43 @@ fn a_send_names_what_it_asks_of_its_recipients() {
         r#"{"address":"dev-3","text":"T-0071 M2b is free","kind":"offer","no_deadline":false}"#
     );
     for (kind, text) in [
-        (Kind::Ask, "ask"),
-        (Kind::Notice, "notice"),
-        (Kind::Prompt, "prompt"),
-        (Kind::Offer, "offer"),
+        (Kind::Ask(AnsweredBy::Words), r#"{"ask":"words"}"#),
+        (Kind::Notice, r#""notice""#),
+        (Kind::Prompt, r#""prompt""#),
+        (Kind::Offer, r#""offer""#),
     ] {
         assert_eq!(
             serde_json::to_string(&kind).unwrap_or_else(|e| panic!("{e}")),
-            format!("\"{text}\"")
+            text
         );
+    }
+}
+
+/// A `co` of an earlier build says `"ask"` alone or leaves the kind out: the daemon reads neither as a message.
+///
+/// Break: give `kind` a default, or let a bare `"ask"` read as one for words.
+#[test]
+fn a_new_message_that_does_not_say_what_answers_it_is_no_message() {
+    let sent = |kind: &str| {
+        serde_json::from_str::<Outgoing>(&format!(
+            r#"{{"address":"dev-3","text":"Which one?"{kind},"no_deadline":false}}"#
+        ))
+    };
+    assert!(sent(r#","kind":{"ask":"words"}"#).is_ok());
+    for kind in ["", r#","kind":"ask""#, r#","kind":{"ask":null}"#] {
+        assert!(sent(kind).is_err(), "{kind}");
+    }
+}
+
+/// A message is kept with its `Sort`; its [`Kind`] goes over the socket alone. The two kinds that the version before
+/// sent for an ask do not say what answers it, so a daemon refuses them.
+///
+/// Break: read one of them as an ask for words.
+#[test]
+fn an_ask_of_the_version_before_says_no_answer_and_is_refused() {
+    let before = include_str!("../stored/co_messages.envelope.Kind.jsonl");
+    for kind in before.lines() {
+        assert!(serde_json::from_str::<Kind>(kind).is_err(), "{kind}");
     }
 }
 

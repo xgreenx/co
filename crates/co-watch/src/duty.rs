@@ -131,7 +131,7 @@ pub struct Tell {
     pub address: String,
     /// What it says.
     pub text: String,
-    /// A notice asks no answer; any other message waits on one.
+    /// A notice asks nothing of its reader; any other message asks them to act.
     pub notice: bool,
     /// Whether it stays in its reader's queue as an ask until they answer it or the duty takes it back.
     pub owed: bool,
@@ -163,8 +163,9 @@ impl Tell {
         [MANAGER, TEAM_LEAD].map(|address| Tell::notice(address, text, Wake::Now))
     }
 
-    /// A message to `address` that waits on an answer, reaching it as `wake` says.
-    pub fn ask(address: impl Into<String>, text: impl Into<String>, wake: Wake) -> Tell {
+    /// A message that `address` acts on, reaching it as `wake` says. It leaves its reader's queue once read: the duty sees
+    /// by its own source whether they acted.
+    pub fn act(address: impl Into<String>, text: impl Into<String>, wake: Wake) -> Tell {
         Tell {
             address: address.into(),
             text: text.into(),
@@ -175,7 +176,7 @@ impl Tell {
         }
     }
 
-    /// [`Tell::ask`], held in its reader's queue until they answer it or the duty takes it back.
+    /// [`Tell::act`], held in its reader's queue until they answer it or the duty takes it back.
     pub(crate) fn owed(
         address: impl Into<String>,
         text: impl Into<String>,
@@ -183,7 +184,7 @@ impl Tell {
     ) -> Tell {
         Tell {
             owed: true,
-            ..Tell::ask(address, text, wake)
+            ..Tell::act(address, text, wake)
         }
     }
 

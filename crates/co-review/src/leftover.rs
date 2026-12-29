@@ -1,8 +1,12 @@
-//! The row for what a merged request left open: each finding of a low severity that no later review judged goes into the
-//! task's plan, so somebody mends it. The row and the line that says which findings it holds are one write, so a
-//! finding stands in one row alone, however often this runs. A finding that comes after it makes a row of its own.
+//! The row for what a merged request left open: each finding that no later review judged goes into the task's plan, so
+//! somebody mends it. With a medium or a high one, which a person merged over, the row stands first in its task. The row and
+//! the line that says which findings it holds are one write, so a finding stands in one row alone, however often this runs. A
+//! finding that comes after it makes a row of its own.
 
-use std::collections::BTreeSet;
+use std::{
+    cmp::Reverse,
+    collections::BTreeSet,
+};
 
 use co_core::{
     ChangeName,
@@ -18,7 +22,11 @@ use co_store::{
     Plan,
     Points,
     Row,
-    order::Subtask,
+    order::{
+        End,
+        Put,
+        Subtask,
+    },
     roster::Roster,
     steps::{
         GivenSteps,
@@ -59,17 +67,22 @@ struct Left<'t> {
 }
 
 impl Left<'_> {
+    /// Whether a medium or a high finding is among them, over which `co` merges nothing by itself.
+    fn is_serious(&self) -> bool {
+        self.findings.iter().any(|one| one.severity > Severity::Low)
+    }
+
     /// How the request is named in the row: its link, or its number where it shows none.
     fn request(&self) -> String {
         let shown = self.task.shown_by(self.change);
         shown.map_or_else(|| self.change.to_string(), ToString::to_string)
     }
 
-    /// A name for the row that `plan` has not: `Small`, then the request's number.
+    /// A name for the row that `plan` has not: `Left`, then the request's number.
     fn row_id(&self, plan: &Plan) -> String {
         let request = self.request();
         let number = request.rsplit(['/', '-']).next().unwrap_or_default();
-        let first = format!("Small{number}");
+        let first = format!("Left{number}");
         let rows = plan.rows();
         let is_free = |id: &String| rows.iter().all(|row| row.id() != id);
         let more = (2..).map(|nth: usize| format!("{first}n{nth}"));
@@ -82,18 +95,26 @@ impl Left<'_> {
         let findings = (1..).zip(&self.findings).map(|(number, one)| {
             let text: Vec<&str> = one.tags.text.split_whitespace().collect();
             let by = self.task.reviewer(&one.raised.by, one.verdict);
+            let severity = match one.severity {
+                Severity::Low => String::new(),
+                severity => format!("{severity}: "),
+            };
             format!(
-                "({number}) {} At `{}`, found by {by}.",
+                "({number}) {severity}{} At `{}`, found by {by}.",
                 text.join(" "),
                 one.tags.place
             )
         });
         let findings: Vec<String> = findings.collect();
-        format!(
-            "small findings that the reviews of {} left open at its merge. {}",
-            self.request(),
-            findings.join(" ")
-        )
+        let (request, findings) = (self.request(), findings.join(" "));
+        match self.is_serious() {
+            true => {
+                format!("findings on {request} left open at a merge by hand. {findings}")
+            }
+            false => format!(
+                "small findings that the reviews of {request} left open at its merge. {findings}"
+            ),
+        }
     }
 
     /// The files that the findings name.
@@ -155,21 +176,24 @@ impl Left<'_> {
             Refusal::new(format!("the plan of {} has no table", self.task.id))
         })?;
         let line = plan.lines().find(|line| line.text().trim() == below.line);
+        let (what, why) = match self.is_serious() {
+            true => (
+                "Faults that a change went in with are mended.",
+                "A person merged it while its reviews asked for the mend.",
+            ),
+            false => (
+                "Small faults that reviewers found in a merged change are mended.",
+                "The change went in with them written down.",
+            ),
+        };
         let cells = [
             ("owner", self.owner(staff)),
             ("files it owns", self.files()),
             ("files", self.files()),
             ("points", points.to_string()),
             ("feature", self.feature(&its)),
-            (
-                "what",
-                "Small faults that reviewers found in a merged change are mended."
-                    .to_owned(),
-            ),
-            (
-                "why",
-                "The change went in with them written down.".to_owned(),
-            ),
+            ("what", what.to_owned()),
+            ("why", why.to_owned()),
             ("gives", "No known fault is lost.".to_owned()),
         ];
         let cells: Vec<NewCell> = cells
@@ -192,8 +216,9 @@ impl Left<'_> {
 }
 
 impl Company<'_> {
-    /// Writes the findings of a low severity that the merged `change` of `task_id` left open into the plan as one row, with
-    /// the line that names them, in one write. Answers the row's id; none where nothing is left.
+    /// Writes the findings that the merged `change` of `task_id` left open into the plan as one row, the gravest first, with
+    /// the line that names them and, where one is medium or high, its place before the task's other rows, all in one write.
+    /// Answers the row's id; none where nothing is left.
     pub fn leave_over(
         &mut self,
         task_id: &TaskId,
@@ -211,8 +236,8 @@ impl Company<'_> {
             if !task.merged(change) {
                 return Ok(None);
             }
-            let mut findings = task.open_findings(change);
-            findings.retain(|one| one.severity == Severity::Low);
+            let mut findings = task.kept_findings(change);
+            findings.sort_by_key(|one| Reverse(one.severity));
             if findings.is_empty() {
                 return Ok(None);
             }
@@ -243,6 +268,10 @@ impl Company<'_> {
             };
             let steps = self.step_lines(write, &row, Some(points), &steps)?;
             write.add_task_rows(task_id.as_str(), &steps, "steps")?;
+            if left.is_serious() {
+                let at = End::First.place();
+                self.put_within(write, &Put::Row { row, at }, None)?;
+            }
             self.append(write, task_id.as_str(), line.into(), None)?;
             Ok(Some(id))
         })

@@ -3,7 +3,6 @@
 //! learns nothing of it here.
 
 use std::{
-    collections::VecDeque,
     ffi::{
         OsStr,
         OsString,
@@ -485,44 +484,59 @@ impl fmt::Display for Before {
 /// The changes that commands pointed at, in the order in which the daemon builds them.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Line {
-    /// The one that is built now; none while the daemon is at its own work.
-    now: Option<Pointed>,
-    /// Those that it builds next.
-    next: VecDeque<Pointed>,
+    /// Those that are not built yet, in their order.
+    changes: Vec<Pointed>,
+    /// Which of them is built now; none while the daemon is at its own work.
+    now: Option<usize>,
 }
 
 impl Line {
     /// `changes` stand in it now, and none of them is built yet.
     pub(crate) fn of(changes: Vec<Pointed>) -> Line {
-        Line {
-            now: None,
-            next: changes.into(),
-        }
+        Line { changes, now: None }
     }
 
-    /// The next of them, whose build begins.
-    pub(crate) fn begin(&mut self) -> Option<Pointed> {
-        self.now = self.next.pop_front();
-        self.now.clone()
+    /// Whether each of them is built.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.changes.is_empty()
+    }
+
+    /// The first of them that `is_free`, whose build begins.
+    pub(crate) fn begin(
+        &mut self,
+        is_free: impl Fn(&Pointed) -> bool,
+    ) -> Option<Pointed> {
+        self.now = self.changes.iter().position(is_free);
+        self.now.map(|now| self.changes[now].clone())
+    }
+
+    /// The build that went on made way for another. Its change keeps its place.
+    pub(crate) fn stop(&mut self) {
+        self.now = None;
     }
 
     /// The build that went on ended.
     pub(crate) fn end(&mut self) {
-        self.now = None;
+        if let Some(now) = self.now.take() {
+            self.changes.remove(now);
+        }
     }
 
     /// How `pointed` stands among those that were `handed` over. One that came since the line was made is built after it.
     fn stands(&self, pointed: &Pointed, handed: &[Pointed]) -> Pointing {
-        if self.now.as_ref() == Some(pointed) {
+        let now = self.now.map(|now| &self.changes[now]);
+        if now == Some(pointed) {
             return Pointing::UnderWay;
         }
-        let in_line = || self.now.iter().chain(&self.next);
+        // The one that is built now goes before those that it passed.
+        let waits = || self.changes.iter().filter(move |one| Some(*one) != now);
+        let in_line = || now.into_iter().chain(waits());
         let came = handed
             .iter()
             .filter(|one| !in_line().any(|other| other == *one));
         match in_line().chain(came).position(|one| one == pointed) {
             Some(others) => Pointing::Behind(Before {
-                own: self.now.is_none(),
+                own: now.is_none(),
                 others,
             }),
             // Its build ended meanwhile.
