@@ -1805,8 +1805,8 @@ fn an_older_record_decides_where_it_tells_fewer_tests() -> Outcome {
     Ok(())
 }
 
-/// Breaks: hold a trial against main alone, which knows neither a function that the commit adds nor who calls it; or say of a
-/// commit whose list lacks something that it has none.
+/// Breaks: hold a trial against main alone, which knows neither a function that the commit adds nor who calls it; say of a
+/// commit whose list lacks something that it has none; or pass over what no list tells of the commit where the trial takes it back.
 #[test]
 fn a_trial_of_new_code_picks_by_the_list_of_its_commit() -> Outcome {
     let base = Base::of(&FILES)?;
@@ -1832,12 +1832,24 @@ fn a_trial_of_new_code_picks_by_the_list_of_its_commit() -> Outcome {
     let found = since.ok_or("no list")?.picked(&tree, &runner)?;
     let no_list = found.picked.unlisted()?;
     assert!(no_list.lacks.is_some(), "{no_list:?}");
+    let rest = "        fn new() {}\n        drop(7)";
+    let commit = base.head(&Change(KIT_LIB, "        drop(7)", rest), false)?;
+    for has_list in [false, true] {
+        if has_list {
+            base.lists(&commit)?;
+        }
+        let since =
+            base.shelf
+                .since(base.program.path(), (&base.commit, &commit), &runner)?;
+        let taken_back = since.ok_or("no list")?.picked(&base.commit, &runner)?;
+        taken_back.picked.unlisted()?;
+    }
     Ok(())
 }
 
 /// Breaks: ask for the list of a change whose last commit has one, though it changes the bodies of functions alone since; tell
-/// what differs since that commit, or what the commit brought, alone; do without a list where more differs; or take a later one
-/// that is not whole.
+/// what differs since that commit, or what the commit brought, alone; do without a list where more differs; take a later one
+/// that is not whole; or call a file unread that the change itself names.
 #[test]
 fn a_change_is_told_by_way_of_its_last_commit_that_has_a_list() -> Outcome {
     let base = Base::of(&FILES)?;
@@ -1847,13 +1859,15 @@ fn a_change_is_told_by_way_of_its_last_commit_that_has_a_list() -> Outcome {
         Ok(clone.commit_all("a change").parse()?)
     };
     let alone = "pub fn alone() -> u8 {\n    10\n}\n";
-    let more = "pub fn alone() -> u8 {\n    more()\n}\n\nfn more() -> u8 {\n    10\n}\n";
+    let more = "pub fn alone() -> u8 {\n    more()\n}\n\nfn more() -> u8 {\n    include_str!(\"more.txt\").len() as u8\n}\n";
     let lib = fs::read_to_string(clone.join(KIT_LIB))?.replace(alone, more);
+    base.program.write("kit/src/more.txt", "more\n")?;
     let commit = laid(&lib)?;
     base.shelf.keep(&base.program.index_of(&commit)?, None)?;
     let since = laid(&lib.replace("drop(7)", "drop(27)"))?;
     let found = base.affected_by(&since)?;
     assert_eq!((&found.since, &found.head), (&base.commit, &since));
+    assert!(found.unread.is_empty(), "the change names it: {found:?}");
     let names = found.picked.one_by_one()?;
     assert_eq!(
         names,
