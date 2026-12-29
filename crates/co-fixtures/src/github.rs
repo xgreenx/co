@@ -352,6 +352,8 @@ pub struct FakeGitHub {
     pub while_listing: Mutex<Option<Meanwhile>>,
     /// What happens once, while the checks of PRs are read.
     pub while_checking: Mutex<Option<Meanwhile>>,
+    /// What happens once, while PRs are looked at.
+    pub while_looking: Mutex<Option<Meanwhile>>,
     /// Each commit's parents, answered before `clone`'s for every sha it names.
     pub parents_of: BTreeMap<String, Vec<String>>,
     /// Whether every parents read fails.
@@ -1206,6 +1208,10 @@ impl GitHub for FakeGitHub {
 
     fn looks(&self, prs: &[PullRequestRef]) -> Result<Answers<Look>> {
         self.called("looks", prs.len());
+        let meanwhile = self.while_looking.lock().whole().take();
+        if let Some(meanwhile) = meanwhile {
+            meanwhile();
+        }
         let nth = self.looks_asked.fetch_add(1, Ordering::Relaxed);
         let (mut looks, mut unread, mut paused) = (ByPr::new(), Unread::default(), None);
         for pr in prs {

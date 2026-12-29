@@ -392,6 +392,15 @@ fn event(kind: Kind) -> GitHubEvent {
     }
 }
 
+/// `event` as GitHub delivers it.
+fn delivered(event: GitHubEvent) -> GitHubEvent {
+    let delivery = "72d3162e-cc78-11e3-81ab-4c9367dc0958";
+    GitHubEvent {
+        delivery: Some(delivery.parse().expect("a delivery")),
+        ..event
+    }
+}
+
 /// What an event of this kind moved.
 fn moved(kind: Kind) -> MovedRepos {
     let mut moved = MovedRepos::default();
@@ -2209,14 +2218,7 @@ impl Round {
 
     /// GitHub delivers `event`.
     fn hears(&self, event: GitHubEvent) {
-        let event = GitHubEvent {
-            delivery: Some(
-                "72d3162e-cc78-11e3-81ab-4c9367dc0958"
-                    .parse()
-                    .expect("a delivery"),
-            ),
-            ..event
-        };
+        let event = delivered(event);
         Hears::hear(&*self.looks.carry, &event);
         self.standings.hear(&event);
     }
@@ -2315,6 +2317,26 @@ fn a_push_has_github_asked_one_question_for_all_that_it_moved() {
     round.hears(event(Kind::IssueComment));
     assert_eq!(asks(40), once);
     assert_eq!(asks(50), [0; 4]);
+}
+
+/// Break: take the moment of the answer for that of the question, and the base that a push moved in between stands.
+#[test]
+fn a_push_while_github_is_asked_has_the_two_ends_asked_for_again() {
+    let mut round = Round::of(ci(MERGED, RollupState::Success, &[]));
+    round.desk.at_merge();
+    let known = TempDir::new().expect("a folder");
+    let carry = Arc::new(KeptCarry::new(
+        Arc::clone(&round.github) as _,
+        Known::new(known.path()),
+        Carry::monotonic(),
+    ));
+    round.looks.carry = Arc::clone(&carry);
+    let reads = ["looks", "tips"];
+    round.asks(Duration::ZERO, reads);
+    round.hears(event(Kind::PullRequest));
+    let push = move || Hears::hear(&*carry, &delivered(event(Kind::PullRequest)));
+    *round.github.while_looking.lock().expect("no panic") = Some(Box::new(push));
+    assert_eq!(round.asks(Duration::from_secs(20), reads), [1, 1]);
 }
 
 /// Breaks: log the failed read alone; or take a look that asked nothing, a moment after a failed one, for one that was

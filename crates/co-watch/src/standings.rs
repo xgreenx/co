@@ -1166,8 +1166,10 @@ impl<'l> Look<'l> {
                 spoken.map_or(Heard::Same, Heard::Moved)
             },
             |due| {
+                // What an event moves while GitHub answers, the answer may lack.
+                let asked = Instant::now();
                 Ok(outside.github.looks(due)?.map(|pr, look| {
-                    carry.told(pr, &look.tips, Duration::ZERO);
+                    carry.told(pr, &look.tips, asked.elapsed());
                     merges.insert(pr.clone(), look.merge);
                     Some(Arc::new(look.activity))
                 }))
