@@ -9,7 +9,12 @@ use std::{
         Command,
         Output,
     },
-    sync::mpsc,
+    sync::mpsc::{
+        self,
+        RecvTimeoutError,
+    },
+    thread,
+    time::Duration,
 };
 
 use co_callers::{
@@ -377,6 +382,42 @@ fn what_failed_holds_a_push_whose_other_checks_no_machine_takes() {
     let tells = pushes.tells(4);
     assert!(tells.contains("took none of its checks for 1s"), "{tells}");
     assert_eq!(pushes.tip(LIGHTS), clean);
+}
+
+/// Every newer run has the checks ask the silent machine once more. Break: count its silence from the last try, and the push
+/// waits as long as others add runs.
+#[test]
+fn a_push_waits_no_longer_for_a_silent_machine_while_newer_runs_come() {
+    const NEWER: usize = 100;
+    let pushes = Pushes::new();
+    let lanes = pushes.company.at("build/lanes.toml");
+    let settings = fs::read_to_string(&lanes).expect("the settings");
+    fs::write(&lanes, format!("push_waits = \"1s\"\n{settings}")).expect("the settings");
+    pushes.checks("sleep 0.3; exit 75");
+    let head = pushes.clone().head();
+    pushes.waits(&["push", "origin", "lights"]);
+    let runs = pushes.runs();
+    let newer = What {
+        push: None,
+        ..runs.one(1).expect("the push").entry.what
+    };
+    let (is_over, over) = mpsc::channel::<()>();
+    let adds = thread::spawn(move || {
+        // They come by the clock, as those of other members do.
+        let pause = Duration::from_millis(100);
+        let more = |_: &usize| over.recv_timeout(pause) == Err(RecvTimeoutError::Timeout);
+        let added = (0..NEWER).take_while(more).map(|_| {
+            let place = runs.add(newer.clone(), SystemClock.now().into());
+            drop(place.expect("a place"));
+        });
+        added.count()
+    });
+    let tells = pushes.tells(1);
+    is_over.send(()).ok();
+    let added = adds.join().expect("the newer runs");
+    assert!(tells.contains("took none of its checks for 1s"), "{tells}");
+    assert!((1..NEWER).contains(&added), "{added} newer runs");
+    assert_eq!(pushes.tip(LIGHTS), head);
 }
 
 /// The daemon builds with a toolchain of its own. Breaks: ask for the repository's as the check is queued, or as its turn comes.
