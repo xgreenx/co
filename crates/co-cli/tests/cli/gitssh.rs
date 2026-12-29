@@ -332,7 +332,8 @@ fn the_person_s_own_ssh_command_starts_in_place_of_ssh() -> Outcome {
     Ok(())
 }
 
-/// Breaks: ask the company's own checkout alone, or end at a project whose folder is gone.
+/// Breaks: ask the company's own checkout alone, end at a project whose folder is gone or that git does not read, or say
+/// nothing of the second.
 #[test]
 fn the_host_of_each_project_in_the_settings_is_reached() -> Outcome {
     let mut far = Far::open("https://h.example")?;
@@ -345,9 +346,12 @@ fn the_host_of_each_project_in_the_settings_is_reached() -> Outcome {
             "[[repository]]\nname = \"this.computer/{name}\"\ncheckout = \"{name}\"\nmain = \"main\"\n\n"
         )
     };
-    let rows = format!("{}{}[owner]", row("gone"), row("shop"));
+    let rows = format!("{}{}[owner]", row("gone") + &row("broken"), row("shop"));
     let text = settings("main").replacen("[owner]", &rows, 1);
     fs::write(far.office.path("main/bin/co-test.toml"), text)?;
+    far.plain(".", &["init", "-q", "broken"])?;
+    fs::write(far.office.path("broken/.git/config"), "[")?;
     far.vars.push(("CO_STORE", far.at("store")));
-    far.goes("ssh", &["ls-remote", &origin])
+    far.goes("ssh", &["ls-remote", &origin])?;
+    far.stops(&["ls-remote", "git@other.example:a"], "bad config line 1")
 }

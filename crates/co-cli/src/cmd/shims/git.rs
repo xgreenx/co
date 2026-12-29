@@ -166,15 +166,10 @@ impl Company<'_> {
         }
     }
 
-    /// The check that git starts in place of ssh; none where no project has an ssh address as its origin, or git does not
-    /// say so.
+    /// The check that git starts in place of ssh; none where no project has an ssh address as its origin.
     fn ssh_check(&self, git: &Path, env: &Env) -> Result<Option<SshCheck>, Refusal> {
         let checkouts = self.project_checkouts()?;
-        let origins = self.projects(git, env, &checkouts).origins();
-        let origins = origins.inspect_err(
-            |error| tracing::warn!(%error, "git does not tell the projects' origins, so ssh stays closed"),
-        );
-        if !origins.is_ok_and(|origins| !origins.is_empty()) {
+        if self.projects(git, env, &checkouts).origins().is_empty() {
             return Ok(None);
         }
         let program = env::current_exe()

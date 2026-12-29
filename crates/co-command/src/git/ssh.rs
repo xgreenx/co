@@ -21,6 +21,7 @@ use std::{
 use co_core::{
     Command,
     CommandRunner as _,
+    Done,
     Env,
     Refuses,
     RunError,
@@ -283,8 +284,9 @@ pub struct Projects<'a> {
 }
 
 impl Projects<'_> {
-    /// The addresses, each as git would use it. A checkout that is not there has none.
-    pub fn origins(&self) -> Result<SshOrigins, RunError> {
+    /// The addresses, each as git would use it. A checkout that is not there has none, nor one that git does not read,
+    /// which is told.
+    pub fn origins(&self) -> SshOrigins {
         let mut env = self.env.clone();
         env.0
             .retain(|name, _| !name.as_encoded_bytes().starts_with(b"GIT_"));
@@ -294,7 +296,17 @@ impl Projects<'_> {
             let asks = Command::new([&*git, "remote", "-v"].map(str::to_owned), TIMEOUT)
                 .cwd(checkout)
                 .env(env.clone());
-            let told = System::default().run(&asks)?;
+            let told = match System::default().run(&asks).and_then(Done::checked) {
+                Ok(told) => told,
+                Err(error) => {
+                    tracing::warn!(
+                        checkout = %checkout.display(),
+                        %error,
+                        "git does not tell this project's origin, so no ssh leads to it"
+                    );
+                    continue;
+                }
+            };
             for line in String::from_utf8_lossy(&told.stdout).lines() {
                 let Some(line) = line.strip_prefix("origin\t") else {
                     continue;
@@ -312,7 +324,7 @@ impl Projects<'_> {
                 places.extend(address);
             }
         }
-        Ok(origins)
+        origins
     }
 }
 
@@ -440,7 +452,7 @@ impl Projects<'_> {
     pub fn dial(&self, words: &[String]) -> SshError {
         let checked = || {
             let dialed = Dialed::of(words).ok_or(SshError::Words)?;
-            self.origins()?.allow(&dialed)?;
+            self.origins().allow(&dialed)?;
             let ssh = Ssh::of(self.env)?;
             if self.app {
                 let host = ssh.host(&dialed.to)?;
