@@ -299,7 +299,9 @@ impl Reading {
         if !beside.files.is_empty() {
             parts.begin(Section::Files);
             for (path, text) in &beside.files {
-                parts.add(&format!("### {path}\n\n{text}\n"), path);
+                // With its number no line of a file reads as a head of this text.
+                let code: String = numbered(text, 1).collect();
+                parts.add(&format!("### {path}\n\n{code}\n"), path);
             }
         }
         if !beside.used.is_empty() {
@@ -438,6 +440,12 @@ impl Head<'_> {
     }
 }
 
+/// The lines of `text` from `first` on, each with its number.
+fn numbered(text: &str, first: usize) -> impl Iterator<Item = String> {
+    let lines = (1..).zip(text.lines()).skip(first.saturating_sub(1));
+    lines.map(|(number, line)| format!("{number:>6}  {line}\n"))
+}
+
 /// Lines of the code beside a change, up to a number of bytes.
 struct Code<'a> {
     texts: &'a BTreeMap<String, String>,
@@ -451,12 +459,9 @@ impl<'a> Code<'a> {
 
     /// `count` lines of the file of `at` from `first` on; none where they stand nowhere here, or no room is left.
     fn lines(&mut self, at: &Place, first: usize, count: usize) -> Option<String> {
-        let lines = self.texts.get(&at.file)?.lines();
-        let code: String = (first..)
-            .zip(lines.skip(first.checked_sub(1)?))
-            .take(count)
-            .map(|(number, text)| format!("{number:>6}  {text}\n"))
-            .collect();
+        first.checked_sub(1)?;
+        let text = self.texts.get(&at.file)?;
+        let code: String = numbered(text, first).take(count).collect();
         self.left = self.left.checked_sub(code.len())?;
         Some(code)
     }
