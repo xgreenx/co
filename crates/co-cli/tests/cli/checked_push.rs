@@ -635,8 +635,8 @@ fn a_red_check_stops_no_later_one_and_pushes_nothing() {
     assert!(all.lines().any(|line| line.starts_with(refused)), "{all}");
 }
 
-/// Breaks: end before the push is over; print how it ended before what was found, or not what it waits for; end well where
-/// nothing was pushed; or leave its end to a message too.
+/// Breaks: end before the push is over; print what a step found after the next one began, or once more at the end; print not
+/// what it waits for; end well where nothing was pushed; or leave its end to a message too.
 #[test]
 fn a_push_waits_for_its_end_and_prints_all_that_was_found() {
     let pushes = Pushes::new();
@@ -648,8 +648,8 @@ fn a_push_waits_for_its_end_and_prints_all_that_was_found() {
     let parts = [
         "co: not pushed yet: run 1 checks ",
         "co: the push waits for run 2, `cargo clippy --locked`",
-        "co: the push waits for run 4, `cargo test --workspace`",
         "src/lamp.rs:3:7 error: unused `lamp`",
+        "co: the push waits for run 4, `cargo test --workspace`",
         "**Not pushed: ",
         "\n\nAll that was found: ",
     ];
@@ -659,7 +659,8 @@ fn a_push_waits_for_its_end_and_prints_all_that_was_found() {
     assert!(!said.contains("What reaches the code"), "{said}");
     let (_, log) = said.trim_end().rsplit_once(": ").expect("its last line");
     let log = fs::read_to_string(log).expect("the output");
-    assert!(log.contains(parts[3]), "{log}");
+    assert_eq!(said.matches(parts[2]).count(), 1, "{said}");
+    assert!(log.contains(parts[2]), "{log}");
     assert_eq!(pushes.tip(LIGHTS), "");
 
     pushes.checks("exit 0");
@@ -674,7 +675,8 @@ fn a_push_waits_for_its_end_and_prints_all_that_was_found() {
     }
 }
 
-/// Break: tell the error of a later step alone, and its author mends what the earlier one found after the next push.
+/// Breaks: print what the earlier step found once the later one is over; or tell the error of the later one alone, and its
+/// author mends what the earlier one found after the next push.
 #[test]
 fn an_error_in_a_later_step_hides_nothing_that_was_found() {
     let pushes = Pushes::new();
@@ -685,7 +687,9 @@ fn an_error_in_a_later_step_hides_nothing_that_was_found() {
         pushes.case.path("asked").display(),
         goes_on.display()
     ));
-    pushes.waits(&["push", "origin", "lights"]);
+    let call = pushes.call(&["push", "origin", "lights"]);
+    // The later check still runs.
+    pushes.starts(call, "src/lamp.rs:3:7 error: unused `lamp`");
     pushes.halted();
     let lost = pushes.runs().folder().join("4.json");
     fs::remove_file(&lost).expect("the run of the later check");

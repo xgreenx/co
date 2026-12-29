@@ -325,10 +325,17 @@ impl Entry {
         Some(parts.into_iter().flatten().collect::<Vec<_>>().join("\n\n"))
     }
 
-    /// The same as a terminal shows it, whose last line is read first.
-    pub fn printed(&self) -> Option<String> {
+    /// What its checks found past `shown`, which a terminal has already; all of it where that is no beginning of it.
+    pub fn found_since(&self, shown: &str) -> Option<&str> {
+        let finds = self.finds.as_deref()?;
+        let rest = finds.strip_prefix(shown).unwrap_or(finds).trim_start();
+        Some(rest).filter(|rest| !rest.is_empty())
+    }
+
+    /// The same as a terminal shows it that has `shown` of what was found: its last line is read first.
+    pub fn printed(&self, shown: &str) -> Option<String> {
         let tells = self.tells.as_deref()?;
-        let parts = [self.finds.as_deref(), Some(tells)];
+        let parts = [self.found_since(shown), Some(tells)];
         Some(parts.into_iter().flatten().collect::<Vec<_>>().join("\n\n"))
     }
 
