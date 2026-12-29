@@ -122,6 +122,18 @@ fn a_new_message_that_does_not_say_what_answers_it_is_no_message() {
     }
 }
 
+/// A message is kept with its `Sort`; its [`Kind`] goes over the socket alone. The two kinds that the version before
+/// sent for an ask do not say what answers it, so a daemon refuses them.
+///
+/// Break: read one of them as an ask for words.
+#[test]
+fn an_ask_of_the_version_before_says_no_answer_and_is_refused() {
+    let before = include_str!("../stored/co_messages.envelope.Kind.jsonl");
+    for kind in before.lines() {
+        assert!(serde_json::from_str::<Kind>(kind).is_err(), "{kind}");
+    }
+}
+
 #[test]
 fn message_ids_order_by_number_across_a_new_digit() {
     let mut ids = ["M-100000", "M-74312", "M-99999", "M-0007"].map(id);
