@@ -143,8 +143,8 @@ const COPY: &[&str] = if cfg!(target_os = "macos") {
 };
 /// How long that may take.
 const COPYING: Duration = Duration::from_secs(5 * 60);
-/// The ending of the file beside the folder of a branch that is written as a build begins there and goes once its request is
-/// seen open.
+/// The ending of the file beside the folder of a branch that is written as a build begins there without an open request, and
+/// goes once that is seen open.
 const USED: &str = "used";
 /// How long the folder of a branch that had no open request yet stays while nothing is built in it.
 const RESTS: Duration = Duration::from_secs(2 * 60 * 60);
@@ -189,7 +189,12 @@ pub struct OwnCompiler {
     pub longest: Duration,
     /// What the folder of one build may hold: the bound of its sandbox, unless a test says less.
     pub most: Bytes,
+    /// The open requests of each repository at the last look; none before the first.
+    pub open: Mutex<OpenPlaces>,
 }
+
+/// Where the open requests of each repository build; none for one whose requests are not known.
+pub type OpenPlaces = BTreeMap<Repo, Option<BTreeSet<Place>>>;
 
 impl Carried {
     /// The one of this program.
@@ -294,170 +299,17 @@ impl Compiles for OwnCompiler {
     ) -> Result<Index, Unmade> {
         let for_now = |error: Refusal| Unmade::ForNow(error.to_string());
         let site = Site::of(self.folder.join(repo.to_string()));
-        let theirs = matches!(place, Place::Stranger(_) | Place::StrangersBase(_));
         let turn = site.wait(place).map_err(for_now)?;
         site.leave().map_err(for_now)?;
-        let main = site.of_repo.join(MAIN);
-        let folder = site.of_repo.join(OwnCompiler::name(place));
-        let starts = match pace {
-            Pace::AtLeisure => Behind::All.words(),
-            Pace::Awaited => &[],
-        };
-        let give_back = |had| {
-            self.give_back(&folder, had).unwrap_or_else(|error| {
-                tracing::warn!(%repo, %error, "what the build of an index left stays");
-                Filled::HasRoom
-            })
-        };
-        let mut lacking = Lacking::default();
-        // Read again for each: what stood there at the last build may be another folder now.
-        let given = Machine::of(&self.build)
-            .and_then(|table| table.given(&self.build, &self.home));
-        // Most projects need none of it, so their builds go on.
-        let mut given = given.unwrap_or_else(|error| {
-            lacking.lacks(error.to_string());
-            Given::default()
-        });
-        for refused in &given.refused {
-            lacking.lacks(refused.to_string());
-        }
-        let ours = self.ours().map_err(for_now)?;
-        // A task may name a repository of strangers, and its main branch is theirs too.
-        let is_main_ours = ours.holds(repo);
-        let is_others =
-            matches!(place, Place::Stranger(_) | Place::Pointed { .. }) || !is_main_ours;
-        if !given.reads.is_empty() {
-            // They may hold what is ours alone, and a stranger's build can carry it into its index.
-            let withheld = match is_others {
-                true => {
-                    Some("a folder of `[reads]`, which the builds of others do not get")
-                }
-                false if ours.projects.of_repo(repo).next().is_none() => Some(
-                    "a folder of `[reads]`, which a repository gets that `projects.toml` names",
-                ),
-                false => None,
-            };
-            if let Some(withheld) = withheld {
-                given.reads.clear();
-                lacking.withheld(withheld);
-            }
-        }
-        let strangers = theirs.then_some(StrangerFolder {
-            folder: &folder,
-            head_follows: matches!(place, Place::StrangersBase(_)),
-        });
-        let laid = self.lays().map_err(for_now)?;
-        let asked = Asked {
-            commit: commit.clone(),
-            others: is_others,
-            // What the build of another commit left there may change what is read of this one.
-            lists: !is_others
-                || matches!(
-                    place,
-                    Place::Pointed {
-                        left: Left::ByOthers | Left::ByItself
-                    }
-                ),
-            gives_way: theirs || matches!(place, Place::Pointed { .. }),
-            clippy: laid.clippy,
-            maker: MAKER.to_owned(),
-            lent: given.words(),
-            daemon: process::id(),
-        };
-        let beside = Beside::of(&folder);
-        let came = beside.take(&asked).unwrap_or_else(|error| {
-            tracing::warn!(%repo, %commit, %error, "what came of a build does not read, so it is built again");
-            None
-        });
-        // What stood in the way then may have passed.
-        let came = came.filter(|made| !matches!(made, Err(Unmade::ForNow(_))));
-        if let Some(made) = came {
-            tracing::info!(%repo, ?place, %commit, "took what came of a build that a daemon before began");
-            if let Some(strangers) = strangers {
-                strangers.leave();
-            }
-            give_back(0);
-            return made.map_err(|why| lacking.told(why));
-        }
-        let begins = match (is_others, given.reads.is_empty()) {
-            // What a build of theirs left in the folder of their main can take a test out of the list.
-            (true, _) if asked.lists && !is_main_ours => Begins::Empty,
-            (true, _) => Begins::Others,
-            (false, true) => Begins::Ours,
-            (false, false) => Begins::Reading,
-        };
-        let build = |at: &Path| {
-            let begun = Begun {
-                asked: &asked,
-                before: &laid.before,
-                toolchain: laid.toolchain.as_ref(),
-                beside: &beside,
-                turn: &turn,
-            };
-            self.make((at, starts), copy, begun)
-        };
-        if let Some(strangers) = strangers {
-            let made = strangers.build(commit, || {
-                self.has_room()?;
-                self.begin(&folder, &main, begins)?;
-                site.build(&folder, build)
-            });
-            drop(turn);
-            return made.map_err(|why| lacking.told(why));
-        }
-        // What the last build left may be what the disk lacks for this one.
-        give_back(0);
-        if let Place::Pointed {
-            left: Left::ByOthers,
-        } = place
+        let made = self.index_at((&site, &turn), repo, (place, pace), copy, commit);
+        // Another build may wait for the turn, and the look finds none that is free where one follows the other.
+        if let Some(open) = self.open_in(repo)
+            && let Err(error) = site.let_branches_go_but(&open)
         {
-            // Another change may have left something of its own there.
-            folder.vacate().map_err(for_now)?;
+            tracing::warn!(%repo, %error, "what the builds of merged branches left stays");
         }
-        let stop = folder.with_extension(STOP);
-        if folder.is_of_branch() {
-            let mark = folder.with_extension(USED);
-            mark.replace_with(b"")
-                .map_err(|error| for_now(mark.refused()(error)))?;
-            // Whoever wrote it meant the build that ended before this one.
-            fs::remove_file(&stop)
-                .if_there()
-                .map_err(|error| for_now(stop.refused()(error)))?;
-        }
-        // What came of one build, and whether it lacked room for what was there before.
-        let once = |begin: &dyn Fn() -> Result<(), Refusal>| {
-            let begun = self
-                .has_room()
-                .and_then(|()| begin())
-                .and_then(|()| folder.held().map_err(folder.refused()));
-            let (made, had) = match begun {
-                Ok(had) => (site.build(&folder, build), had),
-                Err(error) => (Err(error), 0),
-            };
-            let made = made.unwrap_or_else(|error| Err(for_now(error)));
-            let lacked_room = match give_back(had) {
-                Filled::HasRoom => false,
-                Filled::NextPasses => matches!(made, Err(Unmade::ForNow(_))),
-                // An index that it gave all the same may lack a part.
-                Filled::Passed => true,
-            };
-            (made, lacked_room && had > 0)
-        };
-        let (mut made, was_full) = once(&|| self.begin(&folder, &main, begins));
-        if was_full && !stop.exists() {
-            tracing::info!(%repo, ?place, %commit, "the folder of a build was full, so it is built once more from an empty one");
-            // Main's may be as full.
-            (made, _) = once(&|| match folder == main {
-                true => self.begin(&folder, &main, begins),
-                false => fs::create_dir(&folder).map_err(folder.refused()),
-            });
-        }
-        let is_stopped = fs::remove_file(&stop).is_ok();
         drop(turn);
-        match made {
-            Err(_) if is_stopped => Err(Unmade::Stopped),
-            made => made.map_err(|why| lacking.told(why)),
-        }
+        made
     }
 
     fn yields(&self, repo: &Repo) {
@@ -501,7 +353,8 @@ impl Compiles for OwnCompiler {
         }
     }
 
-    fn keep_only(&self, open: &BTreeMap<Repo, Option<BTreeSet<Place>>>) {
+    fn keep_only(&self, open: &OpenPlaces) {
+        self.open.lock().whole().clone_from(open);
         if let Err(error) = self.let_go_but(open) {
             tracing::warn!(%error, "what the builds of repositories out of work left stays");
         }
@@ -650,6 +503,33 @@ impl Site {
         Ok(LeftIn(&at).end()?)
     }
 
+    /// Has the folder of each branch in `open` rest no more, whoever builds.
+    fn rest_no_more(&self, open: &BTreeSet<Place>) {
+        for place in open {
+            let folder = self.of_repo.join(OwnCompiler::name(*place));
+            if folder.is_of_branch() {
+                folder.rests_no_more();
+            }
+        }
+    }
+
+    /// Removes the folder of each branch that `open` leaves out: at once where its request was open before, else after its
+    /// rest. Whoever asks holds the turn, so nothing is built or copied in any of them.
+    fn let_branches_go_but(&self, open: &BTreeSet<Place>) -> io::Result<()> {
+        let names: BTreeSet<String> =
+            open.iter().map(|place| OwnCompiler::name(*place)).collect();
+        for folder in Folders::of(&self.of_repo)? {
+            let Some(name) = folder.file_name().and_then(OsStr::to_str) else {
+                continue;
+            };
+            let rests = || !name.ends_with(HALF) && folder.is_used_lately();
+            if folder.is_of_branch() && !names.contains(name) && !rests() {
+                folder.let_go();
+            }
+        }
+        Ok(())
+    }
+
     /// The folder, by its own name, that stands there.
     fn whose(&self) -> io::Result<Option<PathBuf>> {
         let stop = fs::read_link(&self.link).if_there()?;
@@ -736,13 +616,190 @@ impl OwnCompiler {
         }
     }
 
-    /// Removes the folder of each repository that `open` leaves out, and in the others each that it leaves out, but for those
-    /// that it names with none. That of a branch goes once it rested, and at once where its
-    /// request was open before. One that does not go keeps none of the others.
-    fn let_go_but(
+    /// Where the open requests of `repo` build, as the last look found them; none where they are not known.
+    fn open_in(&self, repo: &Repo) -> Option<BTreeSet<Place>> {
+        self.open.lock().whole().get(repo).cloned().flatten()
+    }
+
+    /// The index of `commit`, whose files are in `copy`, by a build at `site`, whose `turn` is this one's.
+    fn index_at(
         &self,
-        open: &BTreeMap<Repo, Option<BTreeSet<Place>>>,
-    ) -> io::Result<()> {
+        (site, turn): (&Site, &File),
+        repo: &Repo,
+        (place, pace): (Place, Pace),
+        copy: &Path,
+        commit: &Sha,
+    ) -> Result<Index, Unmade> {
+        let for_now = |error: Refusal| Unmade::ForNow(error.to_string());
+        let theirs = matches!(place, Place::Stranger(_) | Place::StrangersBase(_));
+        let main = site.of_repo.join(MAIN);
+        let folder = site.of_repo.join(OwnCompiler::name(place));
+        let starts = match pace {
+            Pace::AtLeisure => Behind::All.words(),
+            Pace::Awaited => &[],
+        };
+        let give_back = |had| {
+            self.give_back(&folder, had).unwrap_or_else(|error| {
+                tracing::warn!(%repo, %error, "what the build of an index left stays");
+                Filled::HasRoom
+            })
+        };
+        let mut lacking = Lacking::default();
+        // Read again for each: what stood there at the last build may be another folder now.
+        let given = Machine::of(&self.build)
+            .and_then(|table| table.given(&self.build, &self.home));
+        // Most projects need none of it, so their builds go on.
+        let mut given = given.unwrap_or_else(|error| {
+            lacking.lacks(error.to_string());
+            Given::default()
+        });
+        for refused in &given.refused {
+            lacking.lacks(refused.to_string());
+        }
+        let ours = self.ours().map_err(for_now)?;
+        // A task may name a repository of strangers, and its main branch is theirs too.
+        let is_main_ours = ours.holds(repo);
+        let is_others =
+            matches!(place, Place::Stranger(_) | Place::Pointed { .. }) || !is_main_ours;
+        if !given.reads.is_empty() {
+            // They may hold what is ours alone, and a stranger's build can carry it into its index.
+            let withheld = match is_others {
+                true => {
+                    Some("a folder of `[reads]`, which the builds of others do not get")
+                }
+                false if ours.projects.of_repo(repo).next().is_none() => Some(
+                    "a folder of `[reads]`, which a repository gets that `projects.toml` names",
+                ),
+                false => None,
+            };
+            if let Some(withheld) = withheld {
+                given.reads.clear();
+                lacking.withheld(withheld);
+            }
+        }
+        let strangers = theirs.then_some(StrangerFolder {
+            folder: &folder,
+            head_follows: matches!(place, Place::StrangersBase(_)),
+        });
+        let laid = self.lays().map_err(for_now)?;
+        let asked = Asked {
+            commit: commit.clone(),
+            others: is_others,
+            // What the build of another commit left there may change what is read of this one.
+            lists: !is_others
+                || matches!(
+                    place,
+                    Place::Pointed {
+                        left: Left::ByOthers | Left::ByItself
+                    }
+                ),
+            gives_way: theirs || matches!(place, Place::Pointed { .. }),
+            clippy: laid.clippy,
+            maker: MAKER.to_owned(),
+            lent: given.words(),
+            daemon: process::id(),
+        };
+        let beside = Beside::of(&folder);
+        let came = beside.take(&asked).unwrap_or_else(|error| {
+            tracing::warn!(%repo, %commit, %error, "what came of a build does not read, so it is built again");
+            None
+        });
+        // What stood in the way then may have passed.
+        let came = came.filter(|made| !matches!(made, Err(Unmade::ForNow(_))));
+        if let Some(made) = came {
+            tracing::info!(%repo, ?place, %commit, "took what came of a build that a daemon before began");
+            if let Some(strangers) = strangers {
+                strangers.leave();
+            }
+            give_back(0);
+            return made.map_err(|why| lacking.told(why));
+        }
+        let begins = match (is_others, given.reads.is_empty()) {
+            // What a build of theirs left in the folder of their main can take a test out of the list.
+            (true, _) if asked.lists && !is_main_ours => Begins::Empty,
+            (true, _) => Begins::Others,
+            (false, true) => Begins::Ours,
+            (false, false) => Begins::Reading,
+        };
+        let build = |at: &Path| {
+            let begun = Begun {
+                asked: &asked,
+                before: &laid.before,
+                toolchain: laid.toolchain.as_ref(),
+                beside: &beside,
+                turn,
+            };
+            self.make((at, starts), copy, begun)
+        };
+        if let Some(strangers) = strangers {
+            let made = strangers.build(commit, || {
+                self.has_room()?;
+                self.begin(&folder, &main, begins)?;
+                site.build(&folder, build)
+            });
+            return made.map_err(|why| lacking.told(why));
+        }
+        // What the last build left may be what the disk lacks for this one.
+        give_back(0);
+        if let Place::Pointed {
+            left: Left::ByOthers,
+        } = place
+        {
+            // Another change may have left something of its own there.
+            folder.vacate().map_err(for_now)?;
+        }
+        let stop = folder.with_extension(STOP);
+        if folder.is_of_branch() {
+            let open = self.open_in(repo).unwrap_or_default();
+            if !open.contains(&place) {
+                let mark = folder.with_extension(USED);
+                mark.replace_with(b"")
+                    .map_err(|error| for_now(mark.refused()(error)))?;
+            }
+            // Whoever wrote it meant the build that ended before this one.
+            fs::remove_file(&stop)
+                .if_there()
+                .map_err(|error| for_now(stop.refused()(error)))?;
+        }
+        // What came of one build, and whether it lacked room for what was there before.
+        let once = |begin: &dyn Fn() -> Result<(), Refusal>| {
+            let begun = self
+                .has_room()
+                .and_then(|()| begin())
+                .and_then(|()| folder.held().map_err(folder.refused()));
+            let (made, had) = match begun {
+                Ok(had) => (site.build(&folder, build), had),
+                Err(error) => (Err(error), 0),
+            };
+            let made = made.unwrap_or_else(|error| Err(for_now(error)));
+            let lacked_room = match give_back(had) {
+                Filled::HasRoom => false,
+                Filled::NextPasses => matches!(made, Err(Unmade::ForNow(_))),
+                // An index that it gave all the same may lack a part.
+                Filled::Passed => true,
+            };
+            (made, lacked_room && had > 0)
+        };
+        let (mut made, was_full) = once(&|| self.begin(&folder, &main, begins));
+        if was_full && !stop.exists() {
+            tracing::info!(%repo, ?place, %commit, "the folder of a build was full, so it is built once more from an empty one");
+            // Main's may be as full.
+            (made, _) = once(&|| match folder == main {
+                true => self.begin(&folder, &main, begins),
+                false => fs::create_dir(&folder).map_err(folder.refused()),
+            });
+        }
+        let is_stopped = fs::remove_file(&stop).is_ok();
+        match made {
+            Err(_) if is_stopped => Err(Unmade::Stopped),
+            made => made.map_err(|why| lacking.told(why)),
+        }
+    }
+
+    /// Removes the folder of each repository that `open` leaves out, and in the others each that it leaves out, but for those
+    /// that it names with none. Those of branches go as [`Site::let_branches_go_but`] says, where nobody builds; else the end of
+    /// the build has them go. One that does not go keeps none of the others.
+    fn let_go_but(&self, open: &OpenPlaces) -> io::Result<()> {
         for (name, of_repo) in self.left()? {
             let mut open = open.iter();
             let open = open.find(|(repo, _)| repo.to_string() == name);
@@ -765,29 +822,25 @@ impl OwnCompiler {
                 tracing::warn!(%name, %error, "a folder does not leave the place where it was built");
             }
             let Some(places) = places else { continue };
+            site.rest_no_more(places);
+            let is_free = matches!(&free, Ok(Some(_)));
+            if is_free {
+                site.let_branches_go_but(places)?;
+            }
             let mut names: BTreeSet<String> = places
                 .iter()
                 .map(|place| OwnCompiler::name(*place))
                 .collect();
             // A build goes on there, whose end gives the folder its own name.
             names.extend([MAIN, SITE].map(str::to_owned));
-            for folder in Folders::of(&site.of_repo)? {
+            let folders = Folders::of(&site.of_repo)?;
+            for folder in folders.iter().filter(|folder| !folder.is_of_branch()) {
                 let place = folder.file_name().and_then(OsStr::to_str);
                 // One is copied under another name while its build holds the turn.
-                let copied = place.filter(|_| !matches!(&free, Ok(Some(_))));
+                let copied = place.filter(|_| !is_free);
                 let copied = copied.and_then(|place| place.strip_suffix(HALF));
-                let is_free = matches!(&free, Ok(Some(_)));
-                let is_open =
+                let stays =
                     place.is_some_and(|place| names.contains(copied.unwrap_or(place)));
-                let stays = is_open
-                    || place.is_some_and(|place| {
-                        folder.is_of_branch()
-                            && (!is_free
-                                || !place.ends_with(HALF) && folder.is_used_lately())
-                    });
-                if is_open && is_free && folder.is_of_branch() {
-                    folder.rests_no_more();
-                }
                 if !stays {
                     folder.let_go();
                 }
