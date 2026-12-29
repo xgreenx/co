@@ -541,14 +541,16 @@ fn the_file_of_a_run_stays_small_however_many_tests_it_keeps_to() -> Outcome {
     Ok(())
 }
 
-/// A run that writes the words it gets into `told`, and keeps to these tests.
-fn tells_its_words(queue: &Queue, names: &[&str]) -> What {
-    let told = queue.path("told").display().to_string();
-    let script = format!("echo \"$*\" > '{told}'");
-    let names = names.iter().map(|name| (*name).to_owned()).collect();
-    What {
-        picked: PickedTests::of(names, 9),
-        ..queue.what(&["sh", "-c", &script, "sh"])
+impl Queue {
+    /// A run that writes the words it gets into `told`, and keeps to these tests.
+    fn tells_its_words(&self, names: &[&str]) -> What {
+        let told = self.path("told").display().to_string();
+        let script = format!("echo \"$*\" > '{told}'");
+        let names = names.iter().map(|name| (*name).to_owned()).collect();
+        What {
+            picked: PickedTests::of(names, 9),
+            ..self.what(&["sh", "-c", &script, "sh"])
+        }
     }
 }
 
@@ -558,7 +560,7 @@ fn tells_its_words(queue: &Queue, names: &[&str]) -> What {
 fn a_run_starts_with_the_names_beside_its_file_or_inside_it() -> Outcome {
     for is_old in [false, true] {
         let queue = Queue::new();
-        let what = tells_its_words(&queue, &["one", "two"]);
+        let what = queue.tells_its_words(&["one", "two"]);
         let place = queue.runs.add(what, SystemClock.now().into())?;
         let beside = queue.path(&format!("runs/{}.tests", place.id()));
         if is_old {
@@ -578,22 +580,19 @@ fn a_run_starts_with_the_names_beside_its_file_or_inside_it() -> Outcome {
 /// Breaks: start a run, which then runs every test, where the file with the names is gone or has others.
 #[test]
 fn a_run_whose_names_are_gone_or_others_never_starts() -> Outcome {
-    let same = |text: &str| text.to_owned();
-    let other = |text: &str| text.replace("two", "six");
-    let cut = |text: &str| text.replace("trials\":[", "trials\":[null");
-    let breaks: [(&dyn Fn(&str) -> String, bool); 4] = [
-        (&same, true),
-        (&other, false),
-        (&cut, false),
-        (&same, false),
+    let breaks = [
+        ("two", "two", true),
+        ("two", "six", false),
+        ("trials\":[", "trials\":[null", false),
+        ("two", "two", false),
     ];
-    for (at, (change, is_gone)) in breaks.into_iter().enumerate() {
+    for (at, (old, new, is_gone)) in breaks.into_iter().enumerate() {
         let queue = Queue::new();
-        let what = tells_its_words(&queue, &["one", "two"]);
+        let what = queue.tells_its_words(&["one", "two"]);
         let place = queue.runs.add(what, SystemClock.now().into())?;
         let beside = queue.path(&format!("runs/{}.tests", place.id()));
         let text = fs::read_to_string(&beside)?;
-        fs::write(&beside, change(&text))?;
+        fs::write(&beside, text.replace(old, new))?;
         if is_gone {
             fs::remove_file(&beside)?;
         }
