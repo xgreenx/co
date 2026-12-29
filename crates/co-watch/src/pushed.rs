@@ -50,6 +50,11 @@ use co_core::{
         Serves,
     },
 };
+use co_github::{
+    GitHub,
+    GitHubError,
+    Mirrors,
+};
 use co_run::Lanes;
 use jiff::Timestamp;
 use serde::{
@@ -69,7 +74,6 @@ use crate::{
         IndexNews,
         Pace,
         Place,
-        Reviewed,
         Unmade,
     },
     pointed::{
@@ -118,7 +122,7 @@ pub struct Pushed {
     pub change: Pointed,
     /// The branch that it goes to.
     pub branch: String,
-    /// Each commit of it that the main branch lacks, itself among them.
+    /// Each commit of it that the main branch lacks.
     pub commits: BTreeSet<Sha>,
 }
 
@@ -252,20 +256,19 @@ impl PushBuilds {
         })
     }
 
-    /// Has `pushed` be the last commit of its branch, and builds it on a thread of its own where it was handed over; none
-    /// where it was not.
-    fn begin(
-        self: &Arc<Self>,
-        branch: &Branch,
-        pushed: &Pushed,
-    ) -> io::Result<Option<Arc<Job>>> {
+    /// The build of `head` that goes on or waits, where that is the last commit of `branch`.
+    fn under_way(&self, branch: &Branch, head: &Sha) -> Option<Arc<Job>> {
+        let jobs = self.jobs.lock().whole();
+        jobs.get(branch).filter(|job| job.head == *head).cloned()
+    }
+
+    /// Has `pushed`, which was handed over, be the last commit of its branch, and builds it on a thread of its own.
+    fn begin(self: &Arc<Self>, branch: &Branch, pushed: &Pushed) -> io::Result<Arc<Job>> {
         let head = &pushed.change.head;
         let mut jobs = self.jobs.lock().whole();
+        // Another push of the commit may have begun it since.
         if let Some(job) = jobs.get(branch).filter(|job| job.head == *head) {
-            return Ok(Some(Arc::clone(job)));
-        }
-        if !pushed.handed().waits(&self.members) {
-            return Ok(None);
+            return Ok(Arc::clone(job));
         }
         let job = Arc::new(Job {
             head: head.clone(),
@@ -279,7 +282,7 @@ impl PushBuilds {
         // Whoever waits for the one before hears that this one took its place.
         drop(jobs);
         self.ended.notify_all();
-        Ok(Some(job))
+        Ok(job)
     }
 
     /// Builds `pushed`, which is `job` of `branch`, and lets go what was handed over of it.
@@ -346,8 +349,10 @@ impl PushBuilds {
 pub struct ClippyServed {
     /// The settings, which name the repositories whose commits it builds.
     pub build: Build,
-    /// The open requests, which name the commits of strangers.
-    pub reviewed: Arc<dyn Reviewed>,
+    /// Knows each commit that came from there, a stranger's too.
+    pub github: Arc<dyn GitHub + Send + Sync>,
+    /// The copies that tell which commits stand on a branch of ours; held while one is asked, since it may be fetched.
+    pub copies: Mutex<Mirrors>,
     /// The builds.
     pub builds: Arc<PushBuilds>,
     /// How many wait for the end of one now.
@@ -363,6 +368,9 @@ pub enum ClippyError {
     /// The index was not kept.
     #[error(transparent)]
     Kept(#[from] CallersIndexError),
+    /// GitHub did not tell which commits it holds, or its branches were not fetched.
+    #[error(transparent)]
+    GitHub(#[from] GitHubError),
     /// No thread began for the build.
     #[error("no thread for the build of a push: {0}")]
     Thread(io::Error),
@@ -372,25 +380,30 @@ pub enum ClippyError {
 }
 
 impl ClippyServed {
-    /// Why `pushed` is not built as our own code, where it is not.
-    fn refuses(&self, pushed: &Pushed) -> Result<Option<String>, ClippyError> {
-        let repo = &pushed.change.repo;
-        let lanes = Lanes::if_there(&self.build)?;
-        if !lanes.is_some_and(|lanes| lanes.has_clippy_here(repo)) {
-            return Ok(Some(format!(
-                "`clippy` in the row of {repo} in lanes.toml does not say `here`"
-            )));
-        }
-        let Some(requests) = self.reviewed.under_review(repo) else {
-            return Ok(Some(format!(
-                "the open requests of {repo} are not known yet"
-            )));
+    /// Why `pushed` is not built as our own code; none where it is. What a member has of a stranger's came by GitHub, which
+    /// keeps each commit, so one that it knows is ours only where a branch of ours holds it. One that a member made and did
+    /// not push is not known there. The main branch holds the base, so nothing below that is left out.
+    fn foreign(&self, pushed: &Pushed) -> Result<Option<String>, ClippyError> {
+        let Pointed { repo, base, head } = &pushed.change;
+        let mut commits = pushed.commits.clone();
+        commits.insert(head.clone());
+        let known = self.github.known(repo, &commits)?;
+        let copies = self.copies.lock().whole();
+        let copy = copies.of(repo);
+        let foreign = || -> Result<Option<String>, GitHubError> {
+            Ok(if !copy.main_holds(base)? {
+                Some(format!("its base {base} is not on the main branch"))
+            } else if !copy.branches_hold(&known)? {
+                Some("GitHub knows a commit of it that no branch there holds".to_owned())
+            } else {
+                None
+            })
         };
-        let held =
-            |head: &Sha| *head == pushed.change.head || pushed.commits.contains(head);
-        let stranger_s = requests.iter().find(|one| !one.ours && held(&one.head));
-        Ok(stranger_s
-            .map(|one| format!("it holds the commit of a stranger, {}", one.name)))
+        if foreign()?.is_none() {
+            return Ok(None);
+        }
+        copy.fetch_branches()?;
+        Ok(foreign()?)
     }
 }
 
@@ -400,18 +413,31 @@ impl Serves for ClippyServed {
 
     fn serve(&self, pushed: Pushed) -> Result<Looked, ClippyError> {
         let builds = &self.builds;
-        if let Some(why) = self.refuses(&pushed)? {
-            return Ok(Looked::NotHere(why));
+        let repo = &pushed.change.repo;
+        let lanes = Lanes::if_there(&self.build)?;
+        if !lanes.is_some_and(|lanes| lanes.has_clippy_here(repo)) {
+            return Ok(Looked::NotHere(format!(
+                "`clippy` in the row of {repo} in lanes.toml does not say `here`"
+            )));
         }
         if let Some(kept) = builds.kept(&pushed.change)? {
             return Ok(kept);
         }
-        let branch = (pushed.change.repo.clone(), BranchFolder::of(&pushed.branch));
-        let begun = builds
-            .begin(&branch, &pushed)
-            .map_err(ClippyError::Thread)?;
-        let Some(job) = begun else {
-            return Ok(Looked::Unknown);
+        let branch = (repo.clone(), BranchFolder::of(&pushed.branch));
+        let job = match builds.under_way(&branch, &pushed.change.head) {
+            Some(job) => job,
+            None if !pushed.handed().waits(&builds.members) => {
+                return Ok(Looked::Unknown);
+            }
+            None => {
+                if let Some(why) = self.foreign(&pushed)? {
+                    pushed.handed().let_go(&builds.members)?;
+                    return Ok(Looked::NotHere(why));
+                }
+                builds
+                    .begin(&branch, &pushed)
+                    .map_err(ClippyError::Thread)?
+            }
         };
         // Each that waits holds a thread of the daemon: one too many is told at once that the build goes on.
         let held = HeldAsk::of(&self.waiting, MOST_WAIT).ok();

@@ -7,6 +7,7 @@ use std::sync::{
 };
 
 use co_core::company::REPOSITORY;
+use co_github::GitHub;
 use co_ledger::decisions::KeptLedger;
 use co_messages::answer::Served;
 use co_review::{
@@ -225,7 +226,8 @@ impl Common<'_> {
             }),
             Arc::new(ClippyServed {
                 build: self.daemon.build.clone(),
-                reviewed: Arc::clone(&self.open_changes) as Arc<dyn Reviewed>,
+                github: Arc::clone(&self.github) as Arc<dyn GitHub + Send + Sync>,
+                copies: Mutex::new(self.daemon.mirrors(CopyUse::Pushes)),
                 builds: Arc::new(PushBuilds::of(
                     (
                         self.daemon.linter.state.clone(),

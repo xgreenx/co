@@ -444,7 +444,7 @@ impl Desk {
         why.map(|why| why.to_string())
     }
 
-    fn origin(&self) -> Source {
+    pub(crate) fn origin(&self) -> Source {
         Source {
             address: format!("file://{}/", self.state.path().join("origin").display()),
             protocol: "file",

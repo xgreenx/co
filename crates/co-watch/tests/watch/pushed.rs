@@ -1,11 +1,11 @@
 //! What clippy says of a commit that a member is about to push.
 
 use std::{
-    collections::BTreeSet,
     fs,
     path::PathBuf,
     sync::{
         Arc,
+        Mutex,
         atomic::AtomicUsize,
     },
     thread,
@@ -17,21 +17,21 @@ use co_callers::{
 };
 use co_core::{
     Build,
-    Repo,
     Sha,
     System,
     daemon::Serves as _,
 };
+use co_fixtures::github::{
+    FakeGitHub,
+    Repo as _,
+};
+use co_github::Mirrors;
 use co_watch::{
     callersindex::{
         IndexHeard,
         Pace,
         Place,
-        ReviewBase,
-        Reviewed,
-        UnderReview,
     },
-    openchanges::ReviewName,
     pointed::Pointed,
     pushed::{
         BranchFolder,
@@ -56,26 +56,13 @@ struct Clone {
     _heard: IndexHeard,
 }
 
-/// The open requests of a repository; none where they are not known yet.
-struct Requests(Option<Vec<UnderReview>>);
-
-impl Reviewed for Requests {
-    fn repositories(&self) -> BTreeSet<Repo> {
-        BTreeSet::new()
-    }
-
-    fn under_review(&self, _: &Repo) -> Option<Vec<UnderReview>> {
-        self.0.clone()
-    }
-}
-
 impl Clone {
     fn new() -> Clone {
-        Clone::among(|_| Some(Vec::new()))
+        Clone::beside(|_| FakeGitHub::default())
     }
 
-    /// One whose daemon knows the open requests that `open` gives of the clone's commit.
-    fn among(open: impl FnOnce(&Sha) -> Option<Vec<UnderReview>>) -> Clone {
+    /// One whose daemon asks the GitHub that `known` gives of the clone's commit.
+    fn beside(known: impl FnOnce(&Sha) -> FakeGitHub) -> Clone {
         let desk = Desk::new();
         let (path, base) = desk.main_of("o/r");
         let head = Desk::head(&path, 2);
@@ -91,7 +78,12 @@ impl Clone {
         Clone {
             served: Arc::new(ClippyServed {
                 build: Build::at(settings),
-                reviewed: Arc::new(Requests(open(&head))),
+                github: Arc::new(known(&head)),
+                copies: Mutex::new(Mirrors {
+                    folder: desk.state.path().join("copies"),
+                    source: desk.origin(),
+                    forks: Arc::default(),
+                }),
                 builds: Arc::new(builds),
                 waiting: AtomicUsize::new(0),
             }),
@@ -179,46 +171,56 @@ fn a_push_has_nothing_built_in_the_folder_of_main() {
     assert_eq!(clone.places(), [of_branch, of_branch]);
 }
 
-/// An open request of a stranger, or of ours, whose last commit is `head`.
-fn request(head: &Sha, ours: bool) -> UnderReview {
-    let name = "https://github.com/o/r/pull/7".parse().expect("a request");
-    UnderReview {
-        name: ReviewName::Request(name),
-        head: head.clone(),
-        base: ReviewBase::Branch("trunk".to_owned()),
-        ours,
-        branch: None,
-        below: None,
-        draft: false,
-        pushed: None,
-    }
-}
-
-/// Breaks: build a stranger's commit that a member's clone holds as our own code, itself or below a commit of the member's;
-/// or build one before it is known whose the open requests are.
+/// Breaks: build a commit that GitHub knows and no branch there holds, itself or below a commit of the member's; keep what was
+/// handed over of one; or refuse it once a branch holds it.
 #[test]
-fn a_stranger_s_commit_is_not_built_as_ours() {
-    let refused = |clone: &Clone, pushed: &Pushed| {
-        clone.desk.compiler.remarks(NOTHING);
-        clone.hands_over(pushed);
-        let Looked::NotHere(why) = clone.asks(pushed) else {
+fn a_commit_that_no_branch_of_ours_holds_is_not_built() {
+    let clone = Clone::beside(|head| FakeGitHub {
+        known: [head.clone()].into(),
+        ..FakeGitHub::default()
+    });
+    clone.desk.compiler.remarks(NOTHING);
+    let above = clone.at(&Desk::head(&clone.path, 3));
+    clone.path.run(&["branch", "-D", "wider"]);
+    let mut unsaid = clone.pushed.clone();
+    unsaid.commits.clear();
+    for pushed in [&clone.pushed, &above, &unsaid] {
+        let Looked::NotHere(why) = clone.pushes(pushed) else {
             panic!("it was looked at");
         };
-        assert!(clone.desk.compiler.asked().is_empty());
-        why
-    };
-    let clone = Clone::among(|head| Some(vec![request(head, false)]));
-    let above = clone.at(&Desk::head(&clone.path, 3));
-    for pushed in [&clone.pushed, &above] {
-        let why = refused(&clone, pushed);
-        assert!(why.contains("of a stranger"), "{why}");
+        assert!(why.contains("no branch there holds"), "{why}");
+        assert_eq!(clone.asks(pushed), Looked::Unknown);
     }
-    let clone = Clone::among(|_| None);
-    let why = refused(&clone, &clone.pushed);
-    assert!(why.contains("not known yet"), "{why}");
-    let clone = Clone::among(|head| Some(vec![request(head, true)]));
+    assert!(clone.desk.compiler.asked().is_empty());
+    let head = clone.pushed.change.head.as_str();
+    clone.path.run(&["branch", "lower", head]);
+    assert!(matches!(clone.pushes(&above), Looked::Said(_)));
+}
+
+/// Break: take a base that is not on the main branch, so that nothing below it is asked about.
+#[test]
+fn a_base_that_main_lacks_is_refused() {
+    let clone = Clone::new();
     clone.desk.compiler.remarks(NOTHING);
-    assert!(matches!(clone.pushes(&clone.pushed), Looked::Said(_)));
+    let mut pushed = clone.at(&Desk::head(&clone.path, 3));
+    pushed.change.base = clone.pushed.change.head.clone();
+    let Looked::NotHere(why) = clone.pushes(&pushed) else {
+        panic!("it was looked at");
+    };
+    assert!(why.contains("is not on the main branch"), "{why}");
+    assert!(clone.desk.compiler.asked().is_empty());
+}
+
+/// Break: build a commit though GitHub does not tell whether it holds it.
+#[test]
+fn a_commit_that_github_does_not_tell_of_is_not_built() {
+    let clone = Clone::beside(|_| FakeGitHub {
+        untold: true,
+        ..FakeGitHub::default()
+    });
+    clone.hands_over(&clone.pushed);
+    assert!(clone.served.serve(clone.pushed.clone()).is_err());
+    assert!(clone.desk.compiler.asked().is_empty());
 }
 
 /// Break: answer that nothing was found where clippy found something.

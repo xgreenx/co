@@ -189,6 +189,10 @@ pub type Meanwhile = Box<dyn FnOnce() + Send>;
 /// computes them.
 #[derive(Default)]
 pub struct FakeGitHub {
+    /// The commits that it holds, as [`GitHub::known`] tells them.
+    pub known: BTreeSet<Sha>,
+    /// Whether it does not tell which commits it holds.
+    pub untold: bool,
     /// Each PR by its link.
     pub prs: BTreeMap<String, PullRequest>,
     /// Whether the look at a merge's start, with the login that merges, shows no block where
@@ -1291,6 +1295,14 @@ impl GitHub for FakeGitHub {
                 "no compare of {base} with {head} in {repo}"
             ))),
         }
+    }
+
+    fn known(&self, _: &RepoName, commits: &BTreeSet<Sha>) -> Result<BTreeSet<Sha>> {
+        self.called("known", commits.len());
+        if self.untold {
+            return Err(Self::none("the commits".to_owned()));
+        }
+        Ok(self.known.intersection(commits).cloned().collect())
     }
 
     fn contains(&self, repo: &RepoName, ancestor: &Sha, head: &str) -> Result<bool> {
