@@ -1026,7 +1026,16 @@ fn a_check_that_failed_is_not_hidden_by_one_that_never_started() {
     let pr = reference("https://github.com/acme/site/pull/64");
     let job = "https://github.com/acme/site/actions/runs/7/job/9";
     let made = "https://github.com/acme/site/runs/9";
-    let named_twice = REFUSED.replace("Benchmarks", "Unit tests");
+    // Without suites of two workflows the newer check of a name stands for both.
+    let of = |event: &str| {
+        format!(
+            r#""name": "Unit tests", "checkSuite": {{"id": "{event}", "app": null,
+            "workflowRun": {{"event": "{event}", "workflow": {{"id": "checks"}}}}}},"#
+        )
+    };
+    let named_twice = REFUSED
+        .replace(r#""name": "Unit tests","#, &of("push"))
+        .replace(r#""name": "Benchmarks","#, &of("pull_request"));
     for (checks, pages, steps, refused) in [
         (
             REFUSED,
@@ -1309,13 +1318,15 @@ fn the_settings_name_the_required_checks_over_github() {
 
 /// A cancelled check is told from a failed one, one that runs from both, and the rules' checks are named whether they
 /// run or not. One that started after the last failure is owed since its start. Break: drop `baseRef` from
-/// checks.graphql; count a check that also failed as cancelled; take the time of the failed ones alone; or drop `status`
-/// from the query, and a check that waits seems to run; or count a completed status alone as no end, and one that GitHub
-/// gave up seems to run.
+/// checks.graphql; count a check that also failed as cancelled, or a cancelled one as never started; take the time of the
+/// failed ones alone; or drop `status` from the query, and a check that waits seems to run; or count a completed status
+/// alone as no end, and one that GitHub gave up seems to run.
 #[test]
 fn a_heads_checks_tell_the_cancelled_the_running_and_the_required() {
     let pr = reference("https://github.com/acme/site/pull/31");
-    let script = ScriptedGh::new(&[Answer::ok(CANCELLED), begun(&[])]);
+    // It was cancelled before it got a machine.
+    let unbegun = begun(&[("run-2", Some(0))]);
+    let script = ScriptedGh::new(&[Answer::ok(CANCELLED), unbegun]);
     let ci = script
         .gh()
         .checks(slice::from_ref(&pr))
@@ -1324,6 +1335,7 @@ fn a_heads_checks_tell_the_cancelled_the_running_and_the_required() {
         .clone();
     assert_eq!(ci.failing, ["tests on macos", "lints"]);
     assert_eq!(ci.cancelled, ["tests on macos"]);
+    assert_eq!(ci.refused, [""; 0]);
     // One that GitHub gave up told nothing, so a merge still waits for it.
     assert_eq!(ci.running, ["nightly", "tests on windows", "docs"]);
     let at =
