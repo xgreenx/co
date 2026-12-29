@@ -96,7 +96,7 @@ impl Case {
     fn keep(&self, commit: &Sha, lints: &str) {
         let index = format!(
             r#"{{"commit":"{commit}","items":[],
-                "lints":{{"finds":[],"stored":[],"copies":[],"uncalled":[]{lints}}}}}"#
+                "lints":{{"finds":[],"copies":[],"uncalled":[]{lints}}}}}"#
         );
         let index = Index::read(index.as_bytes()).expect("an index");
         self.shelf.keep(&index, None).expect("kept");
