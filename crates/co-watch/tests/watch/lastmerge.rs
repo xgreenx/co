@@ -454,7 +454,7 @@ fn the_looks_of_an_earlier_version_are_told_of_to_nobody() {
         }
         let ask = "Look whether it works.";
         let sends = &case.desk.duties.sends;
-        sends.ask("local_dev-2", ask, Wake::Now).unwrap();
+        sends.ask("local_dev-2", ask, &[], Wake::Now).unwrap();
         let record = format!(
             r#"{{"offered":{{"looks":["{TASK}/Menu"],"heard":{{"local_dev-2":"{AT}"}}}},
                 "{TASK}":{{"Menu":{{"merged":["{URL}"],"text":"{ask}","told":"{AT}","reminded":"{AT}"}}}}}}"#
