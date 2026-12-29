@@ -51,10 +51,12 @@ pub struct FormAt<'r> {
     pub live: &'r AtHead,
     /// What the lints say of the change; none where nobody asked them.
     pub linted: Option<&'r Linted>,
+    /// The position that the reviewer gives the review for; none for its own.
+    pub on_behalf: Option<&'r str>,
 }
 
 impl Company<'_, Store> {
-    /// The form of this session's review at `at` as `github` tells it, for the position `on_behalf` where it gives it for one: `to_answer` and
+    /// The form of this session's review at `at` as `github` tells it: `to_answer` and
     /// the earlier findings to judge, each without a judgement, the checks that its approve has to say, and the files that
     /// `co` offers to come back for.
     pub fn review_form(
@@ -62,7 +64,6 @@ impl Company<'_, Store> {
         github: &impl GitHub,
         at: FormAt<'_>,
         to_answer: &ToAnswer,
-        on_behalf: Option<&str>,
         clone: Option<PathBuf>,
     ) -> Result<ReviewForm, CompanyError> {
         let FormAt {
@@ -70,6 +71,7 @@ impl Company<'_, Store> {
             head,
             live,
             linted,
+            on_behalf,
         } = at;
         let files = &live.files;
         let Reviewer {

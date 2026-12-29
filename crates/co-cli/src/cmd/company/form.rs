@@ -166,10 +166,11 @@ impl<'p> Forms<'p> {
             head: &read.head_sha,
             live,
             linted: linted.as_ref(),
+            on_behalf,
         };
         let to_answer = asked.map(|asked| asked.to_answer).unwrap_or_default();
         let clone = env::current_dir().ok();
-        let form = co.review_form(github, at, &to_answer, on_behalf, clone)?;
+        let form = co.review_form(github, at, &to_answer, clone)?;
         Ok((form, to_answer))
     }
 }
