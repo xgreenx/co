@@ -2332,6 +2332,51 @@ fn a_request_with_rows_of_several_members_merges_by_a_merge_commit() -> Outcome 
     Ok(())
 }
 
+/// Breaks: count the members of the first task that links the request alone, and the parts of two tasks are squashed into one;
+/// or let its merge line tell the method of the settings.
+#[test]
+fn a_request_with_rows_of_two_tasks_merges_by_a_merge_commit() -> Outcome {
+    let desk = Desk::open()?.approved(URL)?;
+    let theirs = |role: &str| format!("dry-{role} (took; was free (developer))");
+    let [one, other] = ["developer", "peer"].map(theirs);
+    let of = |row: &str| PrRow {
+        url: pull(URL).into(),
+        row: row.to_owned(),
+        beside: Vec::new(),
+    };
+    let another = desk.open_task("Another")?;
+    desk.plan(&[("A", &one, "", "open")])?;
+    desk.plan_of(
+        &another,
+        &[("B", &one, "", "open"), ("C", &other, "", "open")],
+    )?;
+    desk.write_as("developer", of("A"))?;
+    let told = |merge| -> Outcome<AskedMethod> {
+        let mut github = joining(&[])?;
+        github.merge_state.get_mut(URL).ok_or("PR 9")?.methods = allowed(merge);
+        Ok(desk
+            .co("developer")
+            .asked_method(&github, &pull(URL), false)?)
+    };
+    let alone = desk.lands(false, allowed(true))?;
+    assert_ne!(alone, Ok(MergeMethod::Merge));
+    let by_the_settings = told(true)?;
+    assert_ne!(by_the_settings, AskedMethod::Merge);
+    assert!(alone.is_ok(), "{alone:?}");
+    let linked = PrLinked {
+        url: pull(URL).into(),
+        author: String::new(),
+    };
+    desk.write_to(&another, "manager", linked)?;
+    desk.write_to(&another, "manager", of("B"))?;
+    assert_eq!(desk.lands(false, allowed(true))?, alone, "one member");
+    desk.write_to(&another, "manager", of("C"))?;
+    assert_eq!(desk.lands(false, allowed(true))?, Ok(MergeMethod::Merge));
+    assert_eq!(told(true)?, AskedMethod::Merge, "its merge line");
+    assert_eq!(told(false)?, by_the_settings, "none is allowed");
+    Ok(())
+}
+
 /// PR 9 as a joint request, which links itself and `parts`. Each is open, and its one commit [`OLD`] is in the head's
 /// history.
 pub(crate) fn joining(parts: &[&str]) -> Outcome<FakeGitHub> {
