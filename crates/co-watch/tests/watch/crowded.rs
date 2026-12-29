@@ -1537,30 +1537,38 @@ fn a_draft_not_built_as_its_place_comes_is_marked_by_a_later_look() {
     assert_eq!(crowding.marked(), [pull(URL)]);
 }
 
-/// Break: leave a draft its place without a word to its author, whose push is heard while it is asked how the draft stands.
+/// Breaks: leave a draft its place without a word to its author, whose push is heard while it is asked how the draft stands; or
+/// call them to the place of one that left the line then, ready by hand or with its branch deleted.
 #[test]
 fn an_author_hears_of_the_place_of_a_draft_that_moved_on_as_it_came() {
-    let mut crowding = Crowding::drafted(&[open(5, "a.rs"), open(12, "b.rs")]);
-    assert!(crowding.asks_ready(false).is_some());
-    crowding.stand(Stands::Unbuilt);
-    crowding.has(vec![open(5, "a.rs"), draft()]);
-    let crowd = crowding.judge.0.clone();
-    let pushed = GitHubEvent {
+    let pushed = |letter: &str| GitHubEvent {
         branch: Some("change-9".to_owned()),
-        head: Some("c".repeat(40).parse().expect("a commit")),
+        head: Some(letter.repeat(40).parse().expect("a commit")),
         ..event(Kind::Push, None)
     };
-    let hears = move || crowd.line.hear(&pushed);
-    *crowding.marks.meanwhile.lock().expect("what happens") = Some(Box::new(hears));
-    let told = crowding.told();
-    assert!(
-        told.len() == 1
-            && told[0].0 == "local_developer"
-            && told[0].1.contains("is free for"),
-        "{told:?}"
-    );
-    assert_eq!(crowding.marked(), []);
-    assert_eq!(crowding.told(), []);
+    let ready = GitHubEvent {
+        number: Some(9),
+        ..event(Kind::PullRequest, Some(PrChange::Ready))
+    };
+    for (meanwhile, is_called) in
+        [(pushed("c"), true), (pushed("0"), false), (ready, false)]
+    {
+        let mut crowding = Crowding::drafted(&[open(5, "a.rs"), open(12, "b.rs")]);
+        assert!(crowding.asks_ready(false).is_some());
+        crowding.stand(Stands::Unbuilt);
+        crowding.has(vec![open(5, "a.rs"), draft()]);
+        let crowd = crowding.judge.0.clone();
+        let hears = move || crowd.line.hear(&meanwhile);
+        *crowding.marks.meanwhile.lock().expect("what happens") = Some(Box::new(hears));
+        let told = crowding.told();
+        let called = told.iter().filter(|(who, what)| {
+            who == "local_developer" && what.contains("is free for")
+        });
+        assert_eq!(called.count(), usize::from(is_called), "{told:?}");
+        assert_eq!(told.len(), usize::from(is_called), "{told:?}");
+        assert_eq!(crowding.marked(), []);
+        assert_eq!(crowding.told(), []);
+    }
 }
 
 /// Break: put a draft at the end of the line that gave its place back for a push, which then brought more than main.

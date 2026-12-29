@@ -229,8 +229,8 @@ impl<G: GitHub> Crowd<G> {
             Ok(Stands::Free) => self.marks.ready(own),
             // It goes on with the look that finds it built.
             Ok(Stands::Unbuilt) => {
-                let waits = self.line.waits_for_build(one);
-                return (!waits).then(|| one.call(most));
+                let keeps_place = self.line.waits_for_build(one);
+                return keeps_place.then(|| one.call(most));
             }
             Err(error) => Err(error),
         };
