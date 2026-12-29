@@ -751,16 +751,18 @@ impl Heard<'_> {
             self.log_ends();
             return Ok(None);
         }
-        let given_up = last.filter(|last| GIVEN_UP.contains(&last.as_str()));
-        if let (None, Some(why)) = (code, given_up) {
-            return Err(Stays::Here(why));
-        }
+        let given_up = last
+            .clone()
+            .filter(|last| code.is_none() && GIVEN_UP.contains(&last.as_str()));
         // The call ends with the job's code too.
         let ended = code.filter(|code| call.code() == Some(*code));
         if let Some(last) = last.filter(|_| ended.is_none()) {
             self.keeps(&last, &begun);
         }
         self.log_ends();
+        if let Some(why) = given_up {
+            return Err(Stays::Here(why));
+        }
         let code = ended.ok_or_else(|| self.lost())?;
         if self.each.is_none() {
             let told = self.parts.into_iter().map(|part| part.told(code, None));
