@@ -109,13 +109,17 @@ impl FailedHook {
             (Ok(Some(conversation)), Ok(home)) => Some((conversation, home)),
             _ => None,
         };
-        let read = whose
-            .as_ref()
-            .map(|(conversation, home)| Lines::of(home).take_read(conversation));
         let limit = ctx.company.env().0.get(OsStr::new(LIMIT)).cloned();
-        if let Some(limit) = limit.and_then(|limit| limit.to_str()?.parse::<usize>().ok())
-            && input.is_cut(limit)
-        {
+        let limit = limit.and_then(|limit| limit.to_str()?.parse::<usize>().ok());
+        let cut = limit.filter(|limit| input.is_cut(*limit));
+        // Which messages stood behind the cut nobody can tell. The line below leads to all, so it is said for all.
+        let read = whose.as_ref().map(|(conversation, home)| {
+            let output = input.error.as_deref().unwrap_or_default();
+            Lines::of(home).take_read(conversation, |id| {
+                cut.is_some() || output.contains(&id.to_string())
+            })
+        });
+        if let Some(limit) = cut {
             let mut line = format!(
                 "The end of this command's output is missing: only its first {limit} characters are here. If it changes \
                  nothing, run it again into a file, `<command> > <file> 2>&1`, and read the file's last lines."

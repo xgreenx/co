@@ -488,6 +488,46 @@ fn a_cut_output_that_read_messages_says_where_they_are() -> Result<(), Box<dyn E
     Ok(())
 }
 
+/// Of two calls that ran at once, a helper's for one, the one that ends first leaves the messages that the other marked read,
+/// whether it ended well or failed.
+/// Break: take the whole note with the first call; the second one's messages are not named.
+#[test]
+fn a_call_leaves_the_messages_that_the_one_beside_it_read() -> Result<(), Box<dyn Error>>
+{
+    let folder = tempfile::tempdir()?;
+    let file = folder.path().join("messages.txt");
+    fs::write(&file, "M-200013 from manager to dev-2 (dev-2) at 04:51\n")?;
+    let file = file.display();
+    let long =
+        format!(r#""tool_response":{{"stdout":"","persistedOutputPath":"{file}"}}"#);
+    let told = format!("The file {file} holds messages M-200013, which count as read");
+    for (name, first) in [
+        (
+            "post",
+            r#""tool_response":{"stdout":"M-200012 from lead-2"}"#,
+        ),
+        ("failed", r#""error":"Exit code 1\nM-200012 from lead-2""#),
+    ] {
+        let home = tempfile::tempdir()?;
+        let ids = ["M-200012".parse()?, "M-200013".parse()?];
+        Lines::of(&Home::at(home.path())).note_read(&"c-1".parse()?, &ids)?;
+        let ends = |name: &str, answer: &str| -> Result<String, Box<dyn Error>> {
+            let input = format!(
+                r#"{{"session_id":"c-1","tool_name":"Bash","tool_input":{{"command":"./morning.sh"}},{answer}}}"#
+            );
+            let out = hook_at(name, &input, Some("10000"), Some(home.path()))?;
+            Ok(String::from_utf8(out.stdout)?)
+        };
+        let said = ends(name, first)?;
+        assert!(!said.contains("as read"), "{name}: {said}");
+        let said = ends("post", &long)?;
+        assert!(said.contains(&told), "after {name}: {said}");
+        let said = ends("post", &long)?;
+        assert!(!said.contains("as read"), "told twice: {said}");
+    }
+    Ok(())
+}
+
 /// An input that does not read never holds the call: exit 0, nothing for the conversation, one line on standard error.
 #[test]
 fn a_failure_that_does_not_read_adds_nothing() -> Result<(), Box<dyn Error>> {
