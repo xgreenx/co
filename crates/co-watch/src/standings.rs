@@ -741,11 +741,11 @@ impl Told {
             .iter()
             .map(|(pr, kept)| (pr.clone(), kept.told.clone()))
             .collect();
+        let (mut activities, beside) = look.activities(&refs, carry);
         let (folds, carried) = look.folds(&listing, &refs, &checks, carry);
         let at_merge = || folds.values().flat_map(|fold| &fold.at_merge);
-        let mut states = look.states(&refs, &checks, at_merge());
+        let mut states = look.states(&refs, &checks, at_merge(), beside);
         let mut merges = look.merges(at_merge(), &checks, &states);
-        let mut activities = look.activities(&refs);
         let (whole, paused, unread) = (look.whole, look.paused, look.unread);
         let all = whole && unread.is_empty();
         let fault = look.fault.or_else(|| last.fault.clone().filter(|_| !all));
@@ -1080,12 +1080,13 @@ impl<'l> Look<'l> {
 
     /// Whether each of `prs` merges. It is asked again at another head, by `checks` or by the reviews `at_merge`, and once
     /// those checks stand otherwise that GitHub goes by: the required ones, and all of them together. The end of any other
-    /// moves nothing.
+    /// moves nothing. What this look was told `beside` another answer is asked for no more.
     fn states<'m>(
         &mut self,
         prs: &BTreeSet<PullRequestRef>,
         checks: &ByPr<Ci>,
         at_merge: impl Iterator<Item = &'m AtMerge>,
+        mut beside: ByPr<MergeState>,
     ) -> ByPr<Kept<MergeState>> {
         let (outside, last, heard) = (self.outside, self.last, self.heard);
         let before =
@@ -1131,17 +1132,33 @@ impl<'l> Look<'l> {
                     Heard::Nothing
                 }
             },
-            |due| outside.github.merge_states(due),
+            |due| {
+                beside.retain(|pr, _| due.contains(pr));
+                let left = |pr: &&PullRequestRef| !beside.contains_key(*pr);
+                let left: Vec<PullRequestRef> =
+                    due.iter().filter(left).cloned().collect();
+                if left.is_empty() {
+                    return Ok(beside.into());
+                }
+                let (told, unread) =
+                    Answers::past_limit(outside.github.merge_states(&left), &left)?
+                        .apart();
+                beside.extend(told);
+                Ok(Answers::new(beside, unread))
+            },
         )
     }
 
-    /// What was pushed to and written on each of `prs`.
-    fn activities(
+    /// What was pushed to and written on each of `prs`, and whether each that was asked about merges: what moves the one
+    /// mostly moves the other, so one question asks for both. It tells the two ends too, which `carry` takes.
+    fn activities<C: Carries + ?Sized>(
         &mut self,
         prs: &BTreeSet<PullRequestRef>,
-    ) -> ByPr<Kept<Arc<Activity>>> {
+        carry: &mut C,
+    ) -> (ByPr<Kept<Arc<Activity>>>, ByPr<MergeState>) {
         let (outside, events) = (self.outside, self.events());
-        self.renewed(
+        let mut merges = ByPr::new();
+        let activities = self.renewed(
             prs,
             |standing| standing.activity.clone(),
             |pr, _| {
@@ -1149,12 +1166,14 @@ impl<'l> Look<'l> {
                 spoken.map_or(Heard::Same, Heard::Moved)
             },
             |due| {
-                Ok(outside
-                    .github
-                    .activity(due)?
-                    .map(|_, one| Some(Arc::new(one))))
+                Ok(outside.github.looks(due)?.map(|pr, look| {
+                    carry.told(pr, &look.tips, Duration::ZERO);
+                    merges.insert(pr.clone(), look.merge);
+                    Some(Arc::new(look.activity))
+                }))
             },
-        )
+        );
+        (activities, merges)
     }
 
     /// The merge of each request `at_merge`, by `states`.
