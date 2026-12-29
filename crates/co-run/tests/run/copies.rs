@@ -234,7 +234,8 @@ fn the_copy_of_a_commit_s_run_goes_once_its_run_is_gone() -> Outcome {
 /// The words of a shell that print how a program of it stands among those of this machine: its niceness, and on macOS its
 /// base priority, 31 without a class and 20 in the class `utility`. `ps` tells the current priority alone, which the kernel
 /// lowers for a while where many programs want the processor. So the system's Perl asks the kernel, by `proc_info` (336) of
-/// a pid (2): for the handles of its threads (6), then for what the first one is (5), where `pth_priority` stands behind two times and six numbers.
+/// a pid (2): for the handles of its threads (6), then for what the first one is (5), where `pth_priority` stands
+/// behind two times and six numbers.
 const TELLS_LEVEL: &str = if cfg!(target_os = "macos") {
     r#"/usr/bin/perl -e 'my ($threads, $thread) = ("\0" x 8, "\0" x 112);
         syscall(336, 2, $$ + 0, 6, 0, $threads, 8) == 8 or die "no threads: $!";
