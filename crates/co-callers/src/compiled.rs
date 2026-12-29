@@ -1410,13 +1410,14 @@ impl Build<'_> {
                     .extend(facts.path(item.path).map(str::to_owned));
             }
         }
+        let manifest = message.manifest_path.as_deref().and_then(Path::parent);
         let folder = |of: Option<&Path>| {
             let folder = of.and_then(|of| workspace.within(of));
             folder.unwrap_or_default().to_owned()
         };
         let target = Target {
             package,
-            folder: folder.unwrap_or_default().to_owned(),
+            folder: folder(manifest),
             name,
             root: root.to_owned(),
             workspace: folder(Some(&workspace.folder)),
