@@ -28,6 +28,7 @@ const WRITTEN: &str = r#"
     "files":["src/lamp.rs"],
     "gaps":["no calls of pages"],
     "unread":{"the page":"no compiler"},
+    "ignored":{"the tool":"no such folder"},
     "outside":{"tool/":"tool"},
     "test_files":{"more":["checks/**"]},
     "lints":{
