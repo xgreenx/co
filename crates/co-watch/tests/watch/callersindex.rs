@@ -1313,8 +1313,8 @@ fn an_index_that_lacks_a_part_serves_and_is_made_again() {
         (0, None, true, 1, 1),
         (59, None, false, 1, 1),
         (60, Some(no), false, 2, 1),
-        (119, None, false, 2, 1),
-        (120, None, false, 3, 0),
+        (179, None, false, 2, 1),
+        (180, None, false, 3, 0),
         (24 * 60, None, true, 3, 0),
     ] {
         desk.compiler.set(|given| {
