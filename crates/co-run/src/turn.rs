@@ -655,8 +655,8 @@ impl Turn {
                 }
             }
             _ => {
-                match Files::of(&what.clone) {
-                    Ok(now) if Some(&now.tree) == what.tree.as_ref() => {}
+                match Files::tree_in(&what.clone) {
+                    Ok(now) if Some(&now) == what.tree.as_ref() => {}
                     Ok(_) => return End::Moved,
                     Err(error) => return End::Unstarted(error.to_string()),
                 }

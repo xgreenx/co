@@ -24,6 +24,7 @@ use co_core::{
     Build,
     Config,
     Event,
+    Home,
     Left,
     Paused,
     PrLinked,
@@ -447,6 +448,7 @@ impl Case {
             },
             runs: Runs::at(self.queue.path()).unwrap(),
             work: self.clones.dir().join("work"),
+            home: Home::at(self.clones.dir()),
             runner: Arc::new(AnySystem),
             co: PathBuf::from("bin/co"),
         };

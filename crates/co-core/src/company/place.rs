@@ -44,11 +44,6 @@ impl Place {
         home.path().join(&self.checkout)
     }
 
-    /// Whether the checkout at `git` is one of it.
-    pub fn holds(&self, git: &GitDir, home: &Home) -> bool {
-        GitDir::of(&self.folder(home)).is_some_and(|own| git.same_repository(&own))
-    }
-
     /// Its default branch, as the settings name it.
     pub fn default_branch(&self) -> DefaultBranch {
         DefaultBranch {
@@ -60,6 +55,49 @@ impl Place {
     /// The full name of its main branch.
     pub fn main_ref(&self) -> String {
         self.default_branch().in_clone()
+    }
+}
+
+/// Two rows of `[[repository]]` have checkouts of one origin, and a clone of that origin may be of either.
+#[derive(Clone, Debug, Error, PartialEq, Eq)]
+#[error(
+    "this clone's origin is that of {0} and of {1}: clone the folder of the one you mean"
+)]
+pub struct Either(pub Repo, pub Repo);
+
+impl GitDir {
+    /// That of `places`, below `home`, which it is a checkout or a clone of. A clone of one's folder is of that one; a clone
+    /// of the same origin is of the only one that has it.
+    pub fn place<'p>(
+        &self,
+        places: &'p [Place],
+        home: &Home,
+    ) -> Result<Option<&'p Place>, Either> {
+        let checkouts = places
+            .iter()
+            .filter_map(|place| Some((place, GitDir::of(&place.folder(home))?)));
+        let mut shared = Vec::new();
+        for (place, checkout) in checkouts {
+            if self.is_from(&checkout) {
+                return Ok(Some(place));
+            }
+            if self.shares_origin(&checkout) {
+                shared.push(place);
+            }
+        }
+        match shared.as_slice() {
+            [first, second, ..] => Err(Either(first.repo.clone(), second.repo.clone())),
+            one => Ok(one.first().copied()),
+        }
+    }
+
+    /// The repository that it is a checkout of: that of `places`, else the one of its origin at GitHub. None where neither
+    /// tells it, or two of `places` could be it.
+    pub fn repository(&self, places: &[Place], home: &Home) -> Option<Repo> {
+        let place = self.place(places, home).ok()?;
+        place
+            .map(|place| place.repo.clone())
+            .or_else(|| self.github_origin())
     }
 }
 

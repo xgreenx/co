@@ -197,7 +197,7 @@ impl<'v> Cast<'v> {
     /// The groups no verdict approves with every one of `checks` among its checks.
     pub fn unmet(&self, groups: &[Group], checks: &[String]) -> Vec<Group> {
         let counts = |v: &Verdict, group: &Group| {
-            v.role.is_in(group)
+            v.role.meets(group)
                 && v.decision == Decision::Approve
                 && checks.iter().all(|c| v.checks.contains(c))
         };
@@ -213,7 +213,7 @@ impl<'v> Cast<'v> {
         required
             .iter()
             .filter(|g| !g.iter().any(|r| r == TEAM_LEAD || r == MANAGER))
-            .filter(|g| !self.0.iter().any(|v| v.role.is_in(g)))
+            .filter(|g| !self.0.iter().any(|v| v.role.meets(g)))
             .cloned()
             .collect()
     }
@@ -1554,7 +1554,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         for group in task.required_at(&pr.subject(), &entries, sha) {
             let mut cast: IndexMap<&str, Decision> = IndexMap::new();
             for (member, verdict) in &ballots {
-                if verdict.role.is_in(&group) {
+                if verdict.role.meets(&group) {
                     cast.insert(member, verdict.decision);
                 }
             }

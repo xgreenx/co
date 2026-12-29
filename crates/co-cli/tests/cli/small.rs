@@ -271,6 +271,12 @@ impl Small {
                 ),
             }
         }
+        fs::write(
+            acts.join("acts.toml"),
+            format!("[program]\npath = [\"{}\"]\n", program.display()),
+        )?;
+        let refused = self.co(&run).expect_err("no folder").to_string();
+        assert!(refused.contains("it is no folder"), "{refused}");
         Ok(fs::remove_dir_all(&acts)?)
     }
 
@@ -296,17 +302,29 @@ impl Small {
         Ok(fs::write(&settings, before)?)
     }
 
-    /// A file of a part that nobody can read leaves the names of the settings, which `co update` reads. Break: refuse
-    /// for a part that nobody can tell.
+    /// A file of a part that nobody can read leaves the names of the settings, which `co update` reads, and a part that is
+    /// off is told with what adds it. Breaks: refuse for a part that nobody can tell; or bring another model than the
+    /// company names.
     fn tells_parts(&self) -> Outcome {
         let hooks = self.root().join(".claude/settings.json");
         fs::create_dir_all(hooks.parent().ok_or("no folder")?)?;
         let before = fs::read(&hooks).ok();
         fs::write(&hooks, "{ \"hooks\": ")?;
+        let memory = self.root().join("build/memory.toml");
+        let usual = fs::read_to_string(&memory)?;
+        let revision = "0123456789abcdef0123456789abcdef01234567";
+        fs::write(
+            &memory,
+            format!(
+                "{usual}\n[model]\nrepository = \"acme/small\"\nrevision = \"{revision}\"\npooling = \"mean\"\n"
+            ),
+        )?;
         let ran = self.run(&["settings"])?;
+        fs::write(&memory, usual)?;
         let told = String::from_utf8(ran.stderr)?;
         assert!(ran.status.success() && !ran.stdout.is_empty(), "{told}");
         assert!(told.contains("Claude Code's hooks: unknown: "), "{told}");
+        assert!(told.contains("co/acme/small/resolve/"), "{told}");
         assert!(told.contains("How to add a part: "), "{told}");
         match before {
             Some(before) => fs::write(&hooks, before)?,
@@ -467,6 +485,7 @@ impl Office {
             tests: Box::new(Untold),
             questions: Box::new(Quiet),
             stages: Box::new(Untold),
+            moves: Box::new(Untold),
         }
     }
 

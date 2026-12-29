@@ -737,7 +737,7 @@ impl Request {
                 None => return Ok(None),
             },
         };
-        for Landed { commit, pr } in
+        for Landed { commit, pr, .. } in
             mirror.landings(&since, base)?.into_iter().take(TRIED)
         {
             if conflicts(&commit)? {

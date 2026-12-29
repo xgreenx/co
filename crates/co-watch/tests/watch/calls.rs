@@ -53,6 +53,7 @@ use co_core::{
     Trigger,
     Verdict,
     WATCHER,
+    company::OWNER_WORD,
 };
 use co_fixtures::{
     clock::Hands,
@@ -1494,6 +1495,27 @@ fn the_reviews_of_a_request_show_how_each_stands_and_who_reads() {
     seats.github(Told { sha: NEXT, ..READY });
     seats.called();
     shows(&seats, [&read(SECOND, later), &read(LEAD, later)], 1);
+}
+
+/// Break: look for a verdict in a role of the group alone, and the page shows no review once the owner approved.
+#[test]
+fn the_owners_approve_stands_for_each_review() {
+    let mut seats = Seats::of(READY);
+    seats.called();
+    seats.verdict(OWNER_WORD, OWNER_WORD, Decision::Approve);
+    seats.called();
+    let reviews = seats.duty.board.reviews().remove(&pull(URL));
+    let given = ReviewStands::Given {
+        by: OWNER_WORD.to_owned(),
+        decision: Decision::Approve,
+        at: At::from(AT.parse::<jiff::Timestamp>().expect("a moment")),
+    };
+    let stands: Vec<ReviewStands> = reviews
+        .expect("it needs reviews")
+        .into_iter()
+        .map(|one| one.stands)
+        .collect();
+    assert_eq!(stands, [given.clone(), given]);
 }
 
 /// Break: take the first request of the list, and the one that waits longest goes on waiting.

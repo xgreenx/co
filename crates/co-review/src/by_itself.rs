@@ -343,7 +343,8 @@ impl Leaves {
                 | StopKind::Draft
                 | StopKind::Lints
                 | StopKind::Bond(Compares::Author)
-                | StopKind::Run => "its author clears it",
+                | StopKind::Run
+                | StopKind::Beside => "its author clears it",
                 StopKind::Held => "whose word ends the hold lets it go",
                 StopKind::Unread => "it passes",
                 StopKind::Review | StopKind::Bond(Compares::Reviewer(_)) => {
@@ -809,7 +810,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         if ci.passes_the_rules() {
             // A check that no rule requires holds no merge, and about a block that the checks deny the start asks GitHub.
             stops
-                .retain(|stop| !matches!(stop.kind, StopKind::Checks | StopKind::Denied));
+                .retain(|stop| !matches!(stop.kind, StopKind::Beside | StopKind::Denied));
         }
         leaves.extend(stops.into_iter().map(leaf));
         if standing.merge.status == MergeStatus::Unknown {

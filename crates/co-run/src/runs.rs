@@ -299,6 +299,9 @@ impl Standing {
     }
 }
 
+/// What runs are for: a task each, with the row that a run names.
+pub type Queued = BTreeSet<(TaskId, Option<String>)>;
+
 /// The runs somebody found over, which never come back: it reads none of them again. One that went alone is kept, for
 /// the order of the runs asks when it ended.
 #[derive(Debug, Default)]
@@ -926,13 +929,9 @@ impl Runs {
             .filter(|_| took.len() >= USUAL_FROM))
     }
 
-    /// What the runs of the member named `owner` that wait or go on, and that it goes on after, are for: a task, with the row
-    /// that each names. A run that names no task is left out. `over` is what the caller found over before.
-    pub fn queued(
-        &self,
-        owner: &str,
-        over: &mut Over,
-    ) -> Result<BTreeSet<(TaskId, Option<String>)>, RunsError> {
+    /// What the runs that wait or go on, and that their owner goes on after, are for, by the owner's name: a task, with the
+    /// row that each names. A run that names no task is left out. `over` is what the caller found over before.
+    pub fn queued(&self, over: &mut Over) -> Result<BTreeMap<String, Queued>, RunsError> {
         let seen = self.only(self.settled(), |id| !over.0.contains_key(&id))?;
         seen.iter().for_each(|run| over.keep(run));
         let stands = |state: &State| {
@@ -941,8 +940,17 @@ impl Runs {
         let of = seen.into_iter().filter(|run| stands(&run.state));
         let of = of
             .map(|run| run.entry.what)
-            .filter(|what| what.owner == owner && what.is_awaited());
-        Ok(of.filter_map(|what| Some((what.task?, what.row))).collect())
+            .filter(|what| what.is_awaited());
+        let mut queued: BTreeMap<String, Queued> = BTreeMap::new();
+        for what in of {
+            if let Some(task) = what.task {
+                queued
+                    .entry(what.owner)
+                    .or_default()
+                    .insert((task, what.row));
+            }
+        }
+        Ok(queued)
     }
 
     /// The runs from number `from` on that `asked` names, as [`Runs::all`] reads them; no other run's file is opened.

@@ -19,6 +19,7 @@ use co_core::{
     Build,
     Config,
     Decision,
+    Home,
     Left,
     Live,
     LookOpened,
@@ -714,6 +715,7 @@ impl Company {
             gives: KeepsRows,
             runs: self.runs(),
             work: self.desk.tasks.root().with_file_name("work"),
+            home: Home::at("/nowhere"),
             runner: Arc::new(AnySystem),
             co: "bin/co".into(),
         }

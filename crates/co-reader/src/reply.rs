@@ -275,7 +275,7 @@ impl Answerer {
         let prompt = format!("{PROMPT}\n{}", asking.rules);
         let bounds = Bounds {
             schema: SCHEMA,
-            dollars: &asking.dollars.to_string(),
+            dollars: Some(&asking.dollars.to_string()),
             looks: Some(servers),
         };
         self.paid(prompt.trim_end(), &bounds)

@@ -33,7 +33,10 @@ use toml::{
 
 use self::place::Rows;
 pub use self::{
-    place::Place,
+    place::{
+        Either,
+        Place,
+    },
     session::NoVariable,
 };
 use crate::{

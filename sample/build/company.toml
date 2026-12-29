@@ -5,7 +5,7 @@ sample = true
 [company]
 # The repository that holds this file and the company's records.
 repository = "your-login/your-company"
-# Its main branch, where it is not called `main`.
+# The main branch of the company's repository, where it is not called `main`.
 # main = "trunk"
 # The repository that holds co's own code.
 program = "xgreenx/co"
@@ -16,8 +16,9 @@ public = []
 # logins = ["a-colleague", "another-app[bot]"]
 
 [owner]
-# What co calls you, and your GitHub login.
+# What co calls you.
 name = "Owner"
+# Your GitHub login. Without one nothing on GitHub is your word.
 login = "your-login"
 # The address your commits carry in the clones of `public`: GitHub's `<id>+<login>@users.noreply.github.com`.
 email = "your-login@users.noreply.github.com"
@@ -26,7 +27,7 @@ email = "your-login@users.noreply.github.com"
 # login is yours, not a member's. Without an App the table is left out: no comment is an App's, and every unsigned note
 # of your login is yours.
 # [app]
-# login = "your-company-agent"
+# login = "my-agent"
 # since = 2026-01-01T00:00:00Z
 
 # Under your home folder: where this repository stands, and where the members' clones go.
@@ -53,7 +54,7 @@ daily = "daily"
 [usage]
 history_task = "T-0001"
 
-# A project of yours that stands on this computer and on no server, once for each: `co init --project <folder>` writes it.
+# A project of yours whose changes are merged on this computer and not on GitHub, once for each: `co init --project <folder>` writes it.
 # [[repository]]
 # name = "this.computer/shop"
 # checkout = "code/shop"

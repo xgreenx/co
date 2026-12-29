@@ -20,35 +20,6 @@ use crate::servers::WakeServers;
 
 /// The folder of review results in the work folder, where no member of its name works.
 const PASSES: &str = "review-pass";
-/// Built-in tools no card uses: artifacts and designs, schedules and pushes to the owner's devices, notebooks, LSP,
-/// the Skill tool (cards read a skill with cat), plugin and skill searches, and questions or plans for a person a wake
-/// turn does not have.
-pub const UNUSED_TOOLS: [&str; 23] = [
-    "Artifact",
-    "ArtifactComments",
-    "ArtifactData",
-    "DesignSync",
-    "CronCreate",
-    "CronDelete",
-    "CronList",
-    "ScheduleWakeup",
-    "RemoteTrigger",
-    "PushNotification",
-    "SendUserFile",
-    "NotebookEdit",
-    "LSP",
-    "Skill",
-    "SearchPlugins",
-    "SuggestPluginInstall",
-    "SuggestSkills",
-    "ListPlugins",
-    "ListSkills",
-    "SearchSkills",
-    "AskUserQuestion",
-    "EnterPlanMode",
-    "ExitPlanMode",
-];
-
 /// A member's name and its role's settings, which decide its session's flags.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Profile {
@@ -115,7 +86,7 @@ impl Profile {
     pub fn argv(&self, home: &Home, servers: &WakeServers) -> Vec<OsString> {
         let mut flags = vec![OsString::from(format!(
             "--disallowedTools={}",
-            UNUSED_TOOLS.join(",")
+            servers.unused_tools().join(",")
         ))];
         // A resumed claude does not take the effort its conversation ran at.
         flags.extend(
