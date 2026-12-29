@@ -1,11 +1,15 @@
-# How a runner of tests prints how many ran, so that the end of a run says it. `co` knows cargo, nextest and Playwright.
+# How a runner of tests tells how many ran, so that the end of a run says it. `co` knows cargo, nextest and Playwright.
 # `name` is the program as a command names it. Then either `summary`, the line that sums a run up, with `number`, each count
 # of tests in that line, or `each`, a line that stands for one test. Where no line fits, the end of the run says so.
+# `report` is for a program that writes its tests into a file: the file's `form`, `junit` or `jest`, and the `words` that ask
+# for it, with `{report}` for its place. A run on another machine whose command starts the program itself, also behind `npx`,
+# `exec` or `-m`, is counted by it and by no line.
 
 [[runner]]
 name = "pytest"
 summary = '^=*\s*(?:\d+ \w+(?:, \d+ \w+)*|no tests ran) in [\d.]+s(?: \([\d:]+\))?\s*=*$'
 number = '(\d+) (?:passed|failed|xfailed|xpassed)\b'
+report = { form = "junit", words = ["--junitxml={report}"] }
 
 [[runner]]
 name = "unittest"
@@ -16,11 +20,13 @@ number = '^Ran (\d+)'
 name = "jest"
 summary = '^Tests: +.*\d+ total$|^No tests found, exiting with code \d+$'
 number = '(\d+) (?:passed|failed)\b'
+report = { form = "jest", words = ["--json", "--outputFile={report}"] }
 
 [[runner]]
 name = "vitest"
 summary = '^(?:\S+ \S+: )? *Tests +\d+ \w+(?: \| \d+ \w+)* \(\d+\)$|^(?:\S+ \S+: )?No test files found, exiting with code \d+$'
 number = '(\d+) (?:passed|failed)\b'
+report = { form = "jest", words = ["--reporter=default", "--reporter=json", "--outputFile.json={report}"] }
 
 [[runner]]
 name = "forge"

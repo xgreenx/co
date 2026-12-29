@@ -42,7 +42,10 @@ use co_github::{
     WorkflowRun,
     github::GitHub,
 };
-use co_run::NamedTests;
+use co_run::{
+    NamedTests,
+    Runners,
+};
 use co_store::called::called;
 use jiff::Timestamp;
 use regex::{
@@ -62,7 +65,6 @@ use crate::{
         Tell,
     },
     quote::Quote,
-    runners::Runners,
     tried::{
         Tried,
         Tries,
