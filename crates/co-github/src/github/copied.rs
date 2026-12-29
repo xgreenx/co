@@ -7,14 +7,18 @@ use crate::github::pull_request::{
     FileDiff,
 };
 
-/// git's call for the files between two commits. What a setting could change is said here.
-pub(crate) const DIFF: [&str; 15] = [
+/// git's call for the files between two commits, before [`AS_GITHUB_DIFFS`].
+pub(crate) const DIFF: [&str; 6] = [
     "--no-replace-objects",
     "diff-tree",
     "-r",
     "-z",
     "--raw",
     "--full-index",
+];
+
+/// What has a diff of git read as GitHub's, whatever the settings of its user: each option that one could change.
+pub const AS_GITHUB_DIFFS: [&str; 9] = [
     "--no-color",
     "--no-ext-diff",
     "--no-textconv",

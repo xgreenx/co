@@ -143,6 +143,7 @@ pub use github::{
         Connections,
         Reach,
     },
+    copied::AS_GITHUB_DIFFS,
     counts::{
         Counted,
         CountedCall,

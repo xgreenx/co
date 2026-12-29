@@ -201,15 +201,15 @@ impl World {
 
     /// `co callers <args>` in a folder that is in no clone, with a `gh` that shows [`REQUEST`] from `base` to `head`.
     fn co_elsewhere(&self, (base, head): (&str, &str), args: &[&str]) -> Outcome<Done> {
-        self.co_shown((base, head), ("OPEN", (1, 1), "null"), args)
+        self.co_shown((base, head), ("OPEN", (1, 1, 0), "null"), args)
     }
 
-    /// The same where [`REQUEST`] is in `state`, changes as many `files` and has as many lines `added`, and merged as `landed`,
+    /// The same where [`REQUEST`] is in `state`, changes as many `files` and has as many lines `added` and `removed`, and merged as `landed`,
     /// GitHub's answer in JSON.
     fn co_shown(
         &self,
         (base, head): (&str, &str),
-        (state, (files, added), landed): (&str, (u64, u64), &str),
+        (state, (files, added, removed), landed): (&str, (u64, u64, u64), &str),
         args: &[&str],
     ) -> Outcome<Done> {
         let elsewhere = self.folder.path().join("elsewhere");
@@ -223,7 +223,7 @@ impl World {
              \"isCrossRepository\":false,\"headRefOid\":\"{head}\",\"mergeCommit\":{landed}}}}}}}}}\nEND\nexit;; esac\n\
              cat <<'END'\n{{\"url\":\"{REQUEST}\",\"headRefOid\":\"{head}\",\"baseRefName\":\"main\",\
              \"baseRefOid\":\"{base}\",\"author\":{{\"login\":\"somebody\"}},\"changedFiles\":{files},\"additions\":{added},\
-             \"deletions\":0,\"state\":\"{state}\",\"headRefName\":\"change\",\"isDraft\":false}}\nEND\n"
+             \"deletions\":{removed},\"state\":\"{state}\",\"headRefName\":\"change\",\"isDraft\":false}}\nEND\n"
         ))?;
         let path = env::var_os("PATH").unwrap_or_default();
         let paths = iter::once(tools).chain(env::split_paths(&path));
@@ -1220,7 +1220,7 @@ fn a_request_is_followed_by_its_link_in_any_folder() -> Outcome {
 
 /// Breaks: read a merged request by its own commits, which nobody builds any more; count what others merged before it; say that its
 /// head is built by itself; take the last of several commits for all of it; or take a merge for one of several, as part of what it
-/// brings was there before.
+/// brings was there before; or count its lines by the git settings of whoever asks, where GitHub counts them by its own.
 #[test]
 fn a_merged_request_is_read_as_what_its_merge_brought() -> Outcome {
     let mut world = World::new()?;
@@ -1239,6 +1239,13 @@ fn a_merged_request_is_read_as_what_its_merge_brought() -> Outcome {
     clone.run(&["switch", "-q", "-"]);
     clone.run(&["merge", "-q", "--no-ff", "-m", "both", "side"]);
     let joined = clone.head();
+    fs::write(clone.join("turns.txt"), "b\nc\nb\nc\n")?;
+    clone.commit_all("lines that repeat");
+    fs::write(clone.join("turns.txt"), "b\nb\nb\nc\n")?;
+    let turned = clone.commit_all("one of them changed");
+    // It counts two lines of that one.
+    let settings = "[diff]\n    algorithm = histogram\n";
+    fs::write(world.folder.path().join(".gitconfig"), settings)?;
     let copies = world.state()?.join("copies/callers/acme");
     fs::create_dir_all(&copies)?;
     clone.run(&[
@@ -1252,7 +1259,7 @@ fn a_merged_request_is_read_as_what_its_merge_brought() -> Outcome {
     let gone = commit_id("e");
     let ends = (world.base.as_str(), gone.as_str());
     let oid = format!(r#"{{"oid":"{landed}"}}"#);
-    let merged = ("MERGED", (1, 4), oid.as_str());
+    let merged = ("MERGED", (1, 4, 0), oid.as_str());
 
     let unbuilt = world.co_shown(ends, merged, &["traces", REQUEST])?;
     let short = &landed[..7];
@@ -1279,7 +1286,7 @@ fn a_merged_request_is_read_as_what_its_merge_brought() -> Outcome {
 
     // Its other commit changes another file, or the same one.
     for (files, added) in [(2, 4), (1, 5)] {
-        let of_several = ("MERGED", (files, added), oid.as_str());
+        let of_several = ("MERGED", (files, added, 0), oid.as_str());
         let refused = world.co_shown(ends, of_several, &["of", REQUEST])?;
         assert_eq!(refused.code, Some(1), "{refused}");
         let says = format!(
@@ -1289,10 +1296,14 @@ fn a_merged_request_is_read_as_what_its_merge_brought() -> Outcome {
         assert!(refused.stderr.contains(&says), "{refused}");
     }
     let oid = format!(r#"{{"oid":"{joined}"}}"#);
-    let of_merge = world.co_shown(ends, ("MERGED", (2, 5), &oid), &["of", REQUEST])?;
+    let of_merge = world.co_shown(ends, ("MERGED", (2, 5, 0), &oid), &["of", REQUEST])?;
     let says = format!("no call paths at {}: it is not built", &joined[..7]);
     assert!(of_merge.stderr.contains(&says), "{of_merge}");
-    let untold = world.co_shown(ends, ("MERGED", (1, 4), "null"), &["of", REQUEST])?;
+    let oid = format!(r#"{{"oid":"{turned}"}}"#);
+    let counted = world.co_shown(ends, ("MERGED", (1, 1, 1), &oid), &["of", REQUEST])?;
+    let says = format!("no call paths at {}: it is not built", &turned[..7]);
+    assert!(counted.stderr.contains(&says), "{counted}");
+    let untold = world.co_shown(ends, ("MERGED", (1, 4, 0), "null"), &["of", REQUEST])?;
     assert!(
         untold.stderr.contains("does not say which commit"),
         "{untold}"
@@ -1316,7 +1327,8 @@ fn a_closed_request_waits_for_no_build_of_an_open_one() -> Outcome {
         &copies.join("station.git").to_string_lossy(),
     ]);
     let ends = (world.base.as_str(), head.as_str());
-    let refused = world.co_shown(ends, ("CLOSED", (1, 1), "null"), &["of", REQUEST])?;
+    let refused =
+        world.co_shown(ends, ("CLOSED", (1, 1, 0), "null"), &["of", REQUEST])?;
     assert!(
         refused
             .stderr
