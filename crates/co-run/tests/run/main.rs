@@ -2005,9 +2005,10 @@ fn how_the_last_run_ended_is_unknown_past_a_record_that_nobody_can_read() {
     assert_eq!(last(), Some(LastTest::Passed(passed)), "one being added");
 }
 
-/// Breaks: look at each number up to the one that the file gives, or count past the largest one.
+/// Breaks, each in turn: look at each number up to the one that the file gives, for the last run or for the next one's turn; or
+/// count past the largest one.
 #[test]
-fn a_last_number_that_is_garbled_leaves_the_end_unknown_at_once() {
+fn a_last_number_that_is_garbled_holds_nothing_up() {
     let machine = Machine::new();
     let begun = SystemClock.now().into();
     let what = machine.what(&["true"]);

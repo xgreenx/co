@@ -104,6 +104,8 @@ use crate::{
 /// Held for the moment in which a run gets its number or its turn, so two never decide at once. It holds the last
 /// number given.
 const ORDER: &str = "order";
+/// How many numbers are looked for one by one: past that, reading the folder is quicker, and a garbled last number has no end.
+const ONE_BY_ONE: u64 = 10_000;
 /// Holds the number below which each run is over and says nothing more of the order, so that no look opens its files.
 const SETTLED: &str = "settled";
 /// How long a run told to end has before it is killed.
@@ -851,9 +853,11 @@ impl Runs {
     }
 
     /// The numbers of the folder's runs from `from` on, in their order. It looks for each number up to the last one given,
-    /// not through the whole folder, which holds the files of every run of a week.
+    /// not through the whole folder, which holds the files of every run of a week, unless they are more than [`ONE_BY_ONE`].
     fn ids_from(&self, from: u64) -> Result<Vec<u64>, RunsError> {
-        let Some(last) = self.last_given()? else {
+        let last = self.last_given()?;
+        let Some(last) = last.filter(|last| last.saturating_sub(from) <= ONE_BY_ONE)
+        else {
             return Ok(self.ids()?.into_iter().filter(|id| *id >= from).collect());
         };
         Ok((from.max(1)..=last)
