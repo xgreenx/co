@@ -3069,12 +3069,16 @@ fn a_repository_of_ours_comes_in_by_itself() {
 fn an_open_request_is_read_wherever_somebody_works() {
     let (desk, shop) = (Desk::new(), Shop::new());
     let ran: Repo = "our/ran".parse().expect("a repository");
-    for repo in [&ran.to_string(), "their/ran", "this.computer/shop"] {
+    let (origin, _) = desk.main_of("our/ran");
+    let head = Desk::head(&origin, 2);
+    for repo in ["their/ran", "this.computer/shop"] {
         desk.main_of(repo);
+    }
+    for repo in ["our/ran", "their/ran", "this.computer/shop"] {
         desk.run(repo, 1);
     }
     let request = |repo: &str| {
-        let link = format!("https://github.com/{repo}/pull/1");
+        let link = format!("https://github.com/{repo}/pull/7");
         OpenPull {
             pr: link.parse().expect("a link"),
             title: String::new(),
@@ -3087,7 +3091,7 @@ fn an_open_request_is_read_wherever_somebody_works() {
             ours: false,
             lines: 1,
             files: Vec::new(),
-            commits: vec![Desk::commit("b")],
+            commits: vec![head.clone()],
         }
     };
     let mut github = FakeGitHub::new();
