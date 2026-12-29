@@ -97,9 +97,11 @@ impl Patches<'_> {
                 Choice::made(&asks, &named, &without, company)
                     .map_err(|why| why.to_string())
             });
+            let mut not_known = BTreeSet::new();
             let tests = match picked {
-                Ok(Choice::Some(picked, _)) => {
+                Ok(Choice::Some { picked, untold, .. }) => {
                     all = picked.all();
+                    not_known = untold;
                     Some(picked.names().clone())
                 }
                 Ok(Choice::Nothing(_)) => Some(BTreeSet::new()),
@@ -117,6 +119,7 @@ impl Patches<'_> {
                 name: name.into_owned(),
                 tree: without.tree,
                 tests,
+                untold: not_known,
             };
             trials.push((changed, trial));
         }
@@ -148,6 +151,11 @@ impl Patches<'_> {
             "{picked} run on the change as it is and for the trials\n{}",
             why.unwrap_or_default()
         );
-        Ok(Choice::Some(picked, said))
+        Ok(Choice::Some {
+            picked,
+            // Each trial has its own.
+            untold: BTreeSet::new(),
+            said,
+        })
     }
 }

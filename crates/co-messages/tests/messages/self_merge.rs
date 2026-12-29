@@ -15,6 +15,7 @@ use co_github::{
 use co_messages::{
     button::Act,
     envelope::{
+        AnsweredBy,
         Kind,
         MergeAsk,
         MessageId,
@@ -78,16 +79,14 @@ impl Desk {
         let line = Outgoing {
             address: to.to_owned(),
             text: format!("Merge {}.", pull(number)),
-            kind: Kind::Ask,
-            no_deadline: false,
-            merge: Some(MergeAsk {
+            kind: Kind::Ask(AnsweredBy::Merge(MergeAsk {
                 pr: pull(number),
                 sha: HEAD.to_owned(),
                 tested_on: COMMIT.to_owned(),
-                joint: false,
                 unnamed: None,
                 by_itself: by_itself.then(|| ByItself { after: Vec::new() }),
-            }),
+            })),
+            no_deadline: false,
             about: None,
         };
         Desk::ask::<SendRoute, _>(self.sending.clone(), ME, &line)

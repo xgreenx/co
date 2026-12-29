@@ -232,7 +232,7 @@ impl Duty for LookTells {
                 "**Live looks did not see each row work.** Say of each how it goes on: whether its text stands, who mends \
                  what does not work, and whether a part without a word is looked at.{lines}"
             );
-            tells.push(Tell::ask(*lead, ask, Wake::Now));
+            tells.push(Tell::act(*lead, ask, Wake::Now));
             let failed = rows.iter().filter(|(fails, _)| *fails);
             let rows: String = failed.map(|(_, line)| line.as_str()).collect();
             if *lead != MANAGER && !rows.is_empty() {

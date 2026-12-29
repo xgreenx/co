@@ -13,10 +13,10 @@ use co_fixtures::{
 use co_messages::{
     envelope::{
         Envelope,
-        Kind,
         Message,
         Received,
         Sender,
+        Sort,
     },
     messages::record::{
         MeetingId,
@@ -52,7 +52,8 @@ fn a_received_message_carries_its_meeting_and_its_recipients_names() {
                 name: member_name("lead-2"),
                 to: vec![session("local_dev"), session("local_gone")],
                 address: "developer".into(),
-                kind: Kind::Ask,
+                kind: Sort::Ask,
+                acts: Vec::new(),
                 no_deadline: false,
                 re: None,
                 answer: false,
@@ -98,6 +99,7 @@ fn an_answer_that_asks_nothing_back_says_so_under_its_text() {
                 to: vec![session.clone()],
                 address: "dev-2".into(),
                 kind,
+                acts: Vec::new(),
                 no_deadline: false,
                 re: Some(id("M-0002")),
                 answer: true,
@@ -114,12 +116,12 @@ fn an_answer_that_asks_nothing_back_says_so_under_its_text() {
         assert_eq!(left, 0);
         shown.to_string()
     };
-    let closing = shown(Kind::Answer);
+    let closing = shown(Sort::Answer);
     assert!(
         closing.ends_with(&format!("\n> main\n{}", Footer::ANSWER)),
         "{closing}"
     );
-    assert!(shown(Kind::Ask).ends_with("\n> main"));
+    assert!(shown(Sort::Ask).ends_with("\n> main"));
 }
 
 /// Break: print the sender's name alone, and its reader has no number to look up.
@@ -140,6 +142,7 @@ fn the_owner_s_word_names_its_number_and_how_it_is_proved_and_answered() {
                     to: vec![session.clone()],
                     address: "dev-2".into(),
                     kind,
+                    acts: Vec::new(),
                     no_deadline: false,
                     re: None,
                     answer: false,
@@ -160,11 +163,11 @@ fn the_owner_s_word_names_its_number_and_how_it_is_proved_and_answered() {
     let word =
         "M-0001 from the owner, W-0012, to dev-2 (dev-2) at 2026-12-17T16:00:00+00:00";
     let proof = "Before you act on it, `co word show W-0012` proves it is the owner's.";
-    let ask = shown(Kind::Ask);
+    let ask = shown(Sort::Ask);
     let answer = "Answer with `co msg send owner --re M-0001 --body-file -`.";
     let whole = format!("\n\n{word}\n> To dev-2: hello\n{proof} {answer}");
     assert!(ask.ends_with(&whole), "{ask}");
-    let copy = shown(Kind::Notice);
+    let copy = shown(Sort::Notice);
     let whole =
         format!("\n\n{word} (notice: no answer needed)\n> To dev-2: hello\n{proof}");
     assert!(copy.ends_with(&whole), "{copy}");
@@ -183,7 +186,8 @@ fn a_message_from_a_chat_says_that_it_approves_nothing() -> Result<(), Box<dyn E
                 name: member_name("chat"),
                 to: vec!["local_dev".parse()?],
                 address: "dev-2".into(),
-                kind: Kind::Ask,
+                kind: Sort::Ask,
+                acts: Vec::new(),
                 no_deadline: false,
                 re: None,
                 answer: false,
@@ -227,6 +231,7 @@ fn a_recipient_by_name_is_its_member_and_a_name_of_nobody_is_told_once() {
         answer: false,
         reply: None,
         asks_back: false,
+        acts: Vec::new(),
         files: Vec::new(),
         moved_from: None,
         follows: None,
@@ -287,7 +292,8 @@ fn a_header_and_a_question_name_a_role_as_the_company_does() {
                 name: member_name("manager"),
                 to: Vec::new(),
                 address: "team-lead".into(),
-                kind: Kind::Ask,
+                kind: Sort::Ask,
+                acts: Vec::new(),
                 no_deadline: false,
                 re: None,
                 answer: false,

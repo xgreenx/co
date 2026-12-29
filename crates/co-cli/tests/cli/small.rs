@@ -61,6 +61,7 @@ use co_github::{
     Activity,
     AskAgain,
     Carry,
+    IssueText,
     Login,
     MergeMethod,
     MergeStatus,
@@ -547,7 +548,6 @@ impl Office {
         let request = MergeRequest {
             pr: pr.parse()?,
             sha: head.parse()?,
-            joint: false,
             unnamed: None,
             read: None,
             decision: None,
@@ -598,6 +598,11 @@ pub(crate) fn github(
         opener: Login::from(OWNER_LOGIN),
     };
     github.activities.insert(pr.to_owned(), activity);
+    let text = IssueText {
+        opened: "2026-12-17T10:00:00+00:00".parse()?,
+        body: None,
+    };
+    github.issue_texts.insert(pr.to_owned(), text);
     Ok(github)
 }
 

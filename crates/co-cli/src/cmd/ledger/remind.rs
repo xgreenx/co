@@ -18,7 +18,10 @@ use co_ledger::{
         Reminder,
     },
 };
-use co_messages::envelope::Kind;
+use co_messages::envelope::{
+    AnsweredBy,
+    Kind,
+};
 use co_store::{
     called::called,
     order::Subtask,
@@ -67,7 +70,7 @@ impl Broken {
             "A later look at {row} found that it works no more: {finding}\nOpen a row that mends it, first in the \
                  order, or say why not."
         );
-        company.tell(lead, text, Kind::Ask)
+        company.tell(lead, text, Kind::Ask(AnsweredBy::Words))
     }
 }
 

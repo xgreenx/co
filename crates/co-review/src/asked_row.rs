@@ -6,7 +6,10 @@ use std::{
 };
 
 use co_core::Refusal;
-use co_messages::msg::acted::Named;
+use co_messages::msg::acted::{
+    AskedAct,
+    Named,
+};
 use co_store::{
     order::Subtask,
     raised::TaskQuestions,
@@ -72,12 +75,13 @@ impl fmt::Display for AskedRow {
 }
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
-    /// The row that an ask of the caller's with `text` is about: `said`, which is one of its own; else the one of its own
-    /// that the text names; else the one that a request linked there is for; else the only one it holds. Two that the text
-    /// names, or that its requests are for, leave it open.
+    /// The row that an ask of the caller's for `acts` with `text` is about: `said`, which is one of its own; else the one
+    /// of its own that an act names; else the one that a request there is for; else the text's, in the same order; else the
+    /// only one it holds. Two of one kind leave it open.
     pub fn asked_row(
         &self,
         said: Option<Subtask>,
+        acts: &[AskedAct],
         text: &str,
     ) -> Result<AskedRow, CompanyError> {
         let roster = self.staff()?;
@@ -106,21 +110,27 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 .into()),
             };
         }
-        let (mut named, mut requested) = (BTreeSet::new(), BTreeSet::new());
-        for one in Named::in_text(text) {
-            match one {
-                Named::Row(row) if held.contains(&row) => {
-                    named.insert(row);
-                }
-                Named::Row(_) => {}
-                Named::Request(change) => {
-                    let of = held.iter().filter(|row| board.links(row, &change));
-                    requested.extend(of.cloned());
+        let own = |names: BTreeSet<Named>| {
+            let (mut named, mut requested) = (BTreeSet::new(), BTreeSet::new());
+            for one in names {
+                match one {
+                    Named::Row(row) if held.contains(&row) => {
+                        named.insert(row);
+                    }
+                    Named::Row(_) => {}
+                    Named::Request(change) => {
+                        let of = held.iter().filter(|row| board.links(row, &change));
+                        requested.extend(of.cloned());
+                    }
                 }
             }
-        }
-        let told = [named, requested, held]
+            [named, requested]
+        };
+        let asked = own(acts.iter().map(AskedAct::on).collect());
+        let told = asked
             .into_iter()
+            .chain(own(Named::in_text(text)))
+            .chain([held.clone()])
             .find(|rows| !rows.is_empty())
             .unwrap_or_default();
         let mut rows = told.iter();

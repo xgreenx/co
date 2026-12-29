@@ -176,7 +176,6 @@ impl Desk {
             pr: pull(URL),
             sha: HEAD.to_owned(),
             tested_on: None,
-            joint: false,
             unnamed: None,
             by_itself: Some(ByItself { after: vec![first] }),
             what: None,

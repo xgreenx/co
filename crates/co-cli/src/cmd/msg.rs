@@ -1,6 +1,5 @@
 //! `msg`: the company's messages, and the ringer that wakes their readers.
 
-pub(crate) mod asking;
 mod asks;
 mod changed;
 mod filtered;
@@ -50,7 +49,6 @@ use crate::{
 use clap::Subcommand;
 use co_core::{
     ARCHITECT,
-    AskedMethod,
     Build,
     CLAUDE_CHILD,
     CompanySession,
@@ -72,9 +70,13 @@ use co_core::{
 use co_github::GitHub;
 use co_messages::{
     envelope::MessageId,
+    msg::acted::AskedAct,
     queue::QueueCheck,
 };
-use co_review::asked_row::AskedRow;
+use co_review::{
+    asked_row::AskedRow,
+    merge::MergeWay,
+};
 use co_roles::knowledge::Checkout;
 use co_store::{
     order::Subtask,
@@ -136,7 +138,7 @@ pub enum MsgArgs {
 pub enum MsgCommand {
     /// The caller's own mail, asked of the store's daemon.
     #[command(flatten)]
-    Mail(Msg),
+    Mail(Box<Msg>),
     /// Ring and wake members for the co daemon's messages until stopped; launchd runs it, as no member's session.
     Ring(ring::Ring),
 }
@@ -171,19 +173,19 @@ impl Command for MsgArgs {
                     let mut co = company.reviewing()?;
                     Ok(co.empty_places(&github, pr, head)?)
                 };
-                let method = |pr: &PullRequestRef, joint: bool| {
+                let way = |pr: &PullRequestRef, sha: &Sha| {
                     let github = company.github()?;
-                    Ok(company.reviewing()?.asked_method(&github, pr, joint)?)
+                    Ok(company.reviewing()?.way(&github, pr, sha)?)
                 };
-                let rows = |said: Option<Subtask>, text: &str| {
-                    Ok(company.reviewing()?.asked_row(said, text)?)
+                let rows = |said: Option<Subtask>, acts: &[AskedAct], text: &str| {
+                    Ok(company.reviewing()?.asked_row(said, acts, text)?)
                 };
                 let daemon = desk.daemon()?;
                 let from = MergeFolder {
                     folder: Checkout::on_disk("."),
                     company: Checkout::on_disk(company.build().checkout()),
                 };
-                let to = match &msg {
+                let to = match msg.as_ref() {
                     Msg::Send(send) if send.asks_anew() => Some(send.to.clone()),
                     _ => None,
                 };
@@ -194,7 +196,7 @@ impl Command for MsgArgs {
                     daemon: &daemon,
                     github: &github,
                     merges: &merges,
-                    method: &method,
+                    way: &way,
                     from: &from,
                     places: &places,
                     rows: &rows,
@@ -370,8 +372,8 @@ pub type Opener<'a> = dyn Fn() -> Result<Box<dyn GitHub>, Refusal> + 'a;
 /// Reads the merge table of approvals.toml, only where a subcommand needs it.
 pub type Merges<'a> = dyn Fn() -> Result<MergeTable, Refusal> + 'a;
 
-/// Reads the method that a pull request's merge asks for, given whether its merge line says that it is a joint request.
-pub type Methods<'a> = dyn Fn(&PullRequestRef, bool) -> Result<AskedMethod, Refusal> + 'a;
+/// Reads how a pull request merges at the commit that its merge line names.
+pub type Ways<'a> = dyn Fn(&PullRequestRef, &Sha) -> Result<MergeWay, Refusal> + 'a;
 
 /// Reads the review groups a pull request still needs at a commit, its author's own approve left out; none while no
 /// approve counts there.
@@ -379,7 +381,8 @@ pub type EmptyPlaces<'a> =
     dyn Fn(&PullRequestRef, &Sha) -> Result<Option<Vec<Group>>, Refusal> + 'a;
 
 /// Reads which row of the sender's an ask is about: the one it names, else what the text tells.
-pub type AskedRows<'a> = dyn Fn(Option<Subtask>, &str) -> Result<AskedRow, Refusal> + 'a;
+pub type AskedRows<'a> =
+    dyn Fn(Option<Subtask>, &[AskedAct], &str) -> Result<AskedRow, Refusal> + 'a;
 
 /// What a msg command asks and where it prints.
 pub struct Mail<'a> {
@@ -389,8 +392,8 @@ pub struct Mail<'a> {
     pub github: &'a Opener<'a>,
     /// Reads the test runs a merge line should name.
     pub merges: &'a Merges<'a>,
-    /// Reads the merge method a merge line quotes.
-    pub method: &'a Methods<'a>,
+    /// Reads how a merge line's pull request merges, which the line quotes.
+    pub way: &'a Ways<'a>,
     /// Reads the settings files a merge line's pull request changes.
     pub from: &'a MergeFolder,
     /// Reads the reviews a merge line's pull request lacks.

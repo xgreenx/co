@@ -994,6 +994,7 @@ impl Mail<'_> {
             reply: None,
             moved_from: None,
             asks_back: false,
+            acts: Vec::new(),
             files: Vec::new(),
             follows: None,
             offer: false,

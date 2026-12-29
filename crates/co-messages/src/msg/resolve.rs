@@ -21,6 +21,7 @@ use crate::{
         Asking,
     },
     envelope::{
+        AnsweredBy,
         Kind,
         MessageId,
         Outgoing,
@@ -88,17 +89,21 @@ impl Answer<ResolveRoute> for Resolving {
                     address: to,
                     text,
                     kind: match (notice, ask) {
-                        (true, true) => {
+                        (true, Some(_)) => {
                             return Err(Refusal::new(
                                 "a notice asks nothing back: send one or the other",
                             ))
                         }
-                        (true, false) => Kind::Notice,
-                        (false, true) => Kind::Question,
-                        (false, false) => Kind::Answer,
+                        (_, Some(AnsweredBy::Merge(_))) => {
+                            return Err(Refusal::new(
+                                "a merge line is a message of its own, no answer",
+                            ))
+                        }
+                        (true, None) => Kind::Notice,
+                        (false, Some(by)) => Kind::Ask(by),
+                        (false, None) => Kind::Answer,
                     },
                     no_deadline: false,
-                    merge: None,
                     about,
                 };
                 match answer.address == OWNER_WORD {
@@ -154,7 +159,7 @@ impl Sending {
         }
         let reach = self.staff.reach()?;
         let directory = &reach.directory;
-        let asker = match sender {
+        let asker = match sender.clone() {
             Some(sender) => Some(
                 Asker {
                     item,
@@ -173,6 +178,13 @@ impl Sending {
             Some(asker) => self.wrote(asker, item, member, directory)?,
             None => false,
         };
+        // It answers nothing, so it has to say itself whether it asks.
+        if !own && sender.is_none() && matches!(answer.kind, Kind::Answer) {
+            return Err(Refusal::new(format!(
+                "{item} is no message of {to}'s to you, so this is a new one: send it with --notice where it asks nothing, \
+                 with --ask where words answer it, or with the act that does: --verdict, --link, --take or --end"
+            )));
+        }
         let answer = Outgoing {
             address: asker.clone().unwrap_or_else(|| to.to_owned()),
             ..answer
@@ -293,11 +305,12 @@ impl Sending {
         let to = to.as_str();
         let (sender, kind) = self.room.read(|mailroom| {
             mailroom.open_ask(member, item).map(|ask| {
-                let kind = match ask.wants_words() {
-                    true => Kind::Question,
-                    false => Kind::Ask,
+                // The merge line stays its author's, and an ask from before an ask said its acts has none to hand on.
+                let by = match ask.acts.is_empty() {
+                    true => AnsweredBy::Words,
+                    false => AnsweredBy::Acts(ask.acts.clone()),
                 };
-                (ask.sender.clone(), kind)
+                (ask.sender.clone(), Kind::Ask(by))
             })
         })?;
         let reach = self.staff.reach()?;
@@ -326,7 +339,6 @@ impl Sending {
             text,
             kind,
             no_deadline: false,
-            merge: None,
             about: None,
         };
         let resolves = Resolves {

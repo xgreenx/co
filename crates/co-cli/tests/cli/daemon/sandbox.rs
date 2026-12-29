@@ -66,7 +66,7 @@ fn a_program_started_in_a_terminal_is_a_member_and_no_other_process_is() {
     );
     let needs_a_name: [&[&str]; 4] = [
         &["msg", "inbox"],
-        &["msg", "send", "dev-1", "--body-file", "/dev/null"],
+        &["msg", "send", "dev-1", "--ask", "--body-file", "/dev/null"],
         &["take", "T-0001", "Brakes"],
         &["verdict", "T-0001", "route", "approve"],
     ];

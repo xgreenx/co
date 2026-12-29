@@ -65,6 +65,7 @@ fn sent(sender: &str, text: String) -> Record {
         answer: false,
         reply: None,
         asks_back: false,
+        acts: Vec::new(),
         moved_from: None,
         follows: None,
         offer: false,
