@@ -306,13 +306,14 @@ fn files_are_loaded_and_looked_through_once_for_all_tries() {
         for _ in 0..3 {
             assert!(attendant.settle(&heard, at(10)).is_err());
         }
+        // The files that were asked for since it was asked last.
         let loads = || {
             let calls = slack.calls().into_iter();
             calls.filter(|call| call.line.contains("/files/")).count()
         };
-        let before = loads();
+        assert_eq!(loads(), 1);
         attendant.settle(&heard, at(10)).expect("settled");
-        assert_eq!((office.looks(), loads()), (1, before));
+        assert_eq!((office.looks(), loads()), (1, 0));
         drop(attendant);
         let handed = office.did().into_iter().find_map(|did| match did {
             Did::Handed(task) => Some(task.files),
