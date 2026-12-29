@@ -16,11 +16,14 @@ use co_core::{
 };
 use co_fixtures::Program as _;
 
-/// `git status` by a git that names itself `version` and refuses each other command as one that it can't read.
-fn status_by(version: &str) -> Result<Result<Done, RunError>, Box<dyn Error>> {
+/// The exit code of a git that can't read its arguments.
+const MISREAD: i32 = 129;
+
+/// `git status` by a git that names itself `version` and ends each other command with `code`.
+fn status_by(version: &str, code: i32) -> Result<Result<Done, RunError>, Box<dyn Error>> {
     let bin = tempfile::tempdir()?;
     bin.path().join("git").script(&format!(
-        "#!/bin/sh\n[ \"$*\" = version ] && echo '{version}' && exit\necho 'unknown option' >&2\nexit 129\n"
+        "#!/bin/sh\n[ \"$*\" = version ] && echo '{version}' && exit\necho 'its words' >&2\nexit {code}\n"
     ))?;
     let mut env = Env::current();
     let path: OsString = format!("{}:/usr/bin:/bin", bin.path().display()).into();
@@ -33,7 +36,7 @@ fn status_by(version: &str) -> Result<Result<Done, RunError>, Box<dyn Error>> {
 #[test]
 fn a_git_that_is_too_old_is_named_with_the_version_it_needs() -> Result<(), Box<dyn Error>>
 {
-    let old = status_by("git version 2.39.5 (Apple Git-154)")?;
+    let old = status_by("git version 2.39.5 (Apple Git-154)", MISREAD)?;
     let said = old.map(|_| ()).map_err(|error| error.to_string());
     let needs = "git 2.39 is too old, co needs 2.42 or later: \
                  where it is Apple's, update Xcode or its command line tools";
@@ -41,14 +44,20 @@ fn a_git_that_is_too_old_is_named_with_the_version_it_needs() -> Result<(), Box<
     Ok(())
 }
 
-/// Break: take each command that git can't read for one of an old git, and its own words are lost.
+/// Break: name each git that can't read a command as too old, or an old one whatever it ended with, and its own words are
+/// lost.
 #[test]
-fn a_git_that_is_new_enough_answers_in_its_own_words() -> Result<(), Box<dyn Error>> {
-    for version in ["git version 2.42.0", "a git of another make"] {
-        let done = status_by(version)??;
+fn a_git_that_did_not_end_by_its_age_answers_in_its_own_words()
+-> Result<(), Box<dyn Error>> {
+    for (version, code) in [
+        ("git version 2.42.0", MISREAD),
+        ("a git of another make", MISREAD),
+        ("git version 2.39.5", 1),
+    ] {
+        let done = status_by(version, code)??;
         assert_eq!(
             (done.code, done.said().as_str()),
-            (Some(129), "unknown option"),
+            (Some(code), "its words"),
             "{version}"
         );
     }
