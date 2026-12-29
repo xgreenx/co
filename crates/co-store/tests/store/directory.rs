@@ -513,8 +513,8 @@ fn an_address_resolves_to_the_staff_then_an_id_a_name_and_a_role() {
 }
 
 /// A role leaves out the standing member of another role that has it in a task alone, and names it where nobody else
-/// has it. A manager of a task is one beside the standing one. Break: leave nobody out, and the standing release
-/// operator gets the developers' messages.
+/// has it. A manager of a task is one beside the standing one, who is the company's. Breaks: leave nobody out, and the
+/// standing release operator gets the developers' messages; or take a task's manager for the company's.
 #[test]
 fn a_role_leaves_out_a_standing_member_of_another_role() {
     let developing = task(
@@ -544,6 +544,7 @@ fn a_role_leaves_out_a_standing_member_of_another_role() {
     assert_eq!(named("release-operator"), ["local_rel"]);
     assert_eq!(named("code-owner"), ["local_rel"], "nobody else has it");
     assert_eq!(managers, ["local_m1", "local_m2", "local_standing"]);
+    assert_eq!(directory.manager(), Some("local_m1"), "the standing one");
 }
 
 #[test]
