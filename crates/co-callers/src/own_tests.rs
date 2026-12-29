@@ -11,6 +11,7 @@ use std::{
 use co_core::{
     RunError,
     TestCommand,
+    TestLanguage,
 };
 use serde::Deserialize;
 
@@ -31,32 +32,32 @@ const BESIDE: [&str; 4] = [INSTALLED, "test", "tests", "vendor"];
 /// The folder of a project of Foundry that holds its libraries.
 const LIBRARIES: &str = "lib/";
 /// The lock file of each program that starts a package's scripts, and how it starts the tests.
-const RUNNERS: [(&str, TestCommand); 4] = [
+const RUNNERS: [(&str, TestCommand); 6] = [
     ("pnpm-lock.yaml", TestCommand::Pnpm),
     ("yarn.lock", TestCommand::Yarn),
     ("bun.lock", TestCommand::Bun),
     ("bun.lockb", TestCommand::Bun),
+    ("package-lock.json", TestCommand::Npm),
+    ("npm-shrinkwrap.json", TestCommand::Npm),
 ];
 /// What the script says that `npm init` writes in place of tests.
 const PLACEHOLDER: &str = "no test specified";
 
 /// What names packages of Python alone: a builder of documentation has one too, without a test.
 const REQUIREMENTS: &str = "requirements.txt";
-/// The language of the tests beside it.
-const PYTHON: &str = "Python";
 
 /// The files that describe a project whose tests nobody runs by one known command, each with its language.
-const UNKNOWN: [(&str, &str); 10] = [
-    ("pyproject.toml", PYTHON),
-    ("setup.py", PYTHON),
-    (REQUIREMENTS, PYTHON),
-    ("go.mod", "Go"),
-    ("Gemfile", "Ruby"),
-    ("pom.xml", "Java"),
-    ("build.gradle", "Java"),
-    ("build.gradle.kts", "Java"),
-    ("mix.exs", "Elixir"),
-    ("composer.json", "PHP"),
+const UNKNOWN: [(&str, TestLanguage); 10] = [
+    ("pyproject.toml", TestLanguage::Python),
+    ("setup.py", TestLanguage::Python),
+    (REQUIREMENTS, TestLanguage::Python),
+    ("go.mod", TestLanguage::Go),
+    ("Gemfile", TestLanguage::Ruby),
+    ("pom.xml", TestLanguage::Java),
+    ("build.gradle", TestLanguage::Java),
+    ("build.gradle.kts", TestLanguage::Java),
+    ("mix.exs", TestLanguage::Elixir),
+    ("composer.json", TestLanguage::Php),
 ];
 
 /// The projects of a commit, by how their tests run.
@@ -64,12 +65,13 @@ const UNKNOWN: [(&str, &str); 10] = [
 pub struct FoundTests {
     /// The commands that are known.
     pub own: Vec<OwnTests>,
-    /// The folders of the projects that have none, as [`OwnTests::folder`] has one, each with the file that describes it.
-    pub unknown: BTreeMap<String, String>,
+    /// The projects that have none, by the folder, as [`OwnTests::folder`] has one, and the language, each with the file that
+    /// describes it.
+    pub unknown: BTreeMap<(String, TestLanguage), String>,
     /// The files that name packages of Python in a folder without a test of Python, below no other project of that language.
     pub untested: BTreeSet<String>,
-    /// The folders of the projects below one of tests or of what others wrote.
-    pub beside: BTreeSet<String>,
+    /// The projects below a folder of tests or of what others wrote, each by its folder and language.
+    pub beside: BTreeSet<(String, TestLanguage)>,
 }
 
 /// A command that runs every test of one project in a commit.
@@ -141,7 +143,7 @@ impl OwnTests {
                         command: format!("{} {WORKSPACE}", TestCommand::Cargo.words()),
                     });
                 } else {
-                    beside.insert(root.folder);
+                    beside.insert((root.folder, TestLanguage::Rust));
                 }
             }
         }
@@ -180,44 +182,46 @@ impl OwnTests {
             folder: folder.to_owned(),
             command: OwnTests::runner(folder, &paths).words().to_owned(),
         }));
-        let mut unknown = BTreeMap::new();
+        let mut unknown: BTreeMap<(String, TestLanguage), String> = BTreeMap::new();
         let mut untested = BTreeSet::new();
         for path in &paths {
             let at = path.rfind('/').map_or(0, |at| at + 1);
             let (folder, name) = path.split_at(at);
-            let language = UNKNOWN.iter().find(|(file, _)| *file == name);
-            match language {
+            let described = UNKNOWN.iter().find(|(file, _)| *file == name);
+            match described {
                 Some((REQUIREMENTS, _))
                     if is_own(folder) && !OwnTests::has_python(folder, &paths) =>
                 {
                     untested.insert(path.clone());
                 }
                 Some((_, language)) if is_own(folder) => {
-                    unknown.insert((*language, folder.to_owned()), name.to_owned());
+                    unknown.insert((folder.to_owned(), *language), name.to_owned());
                 }
                 None if name != PACKAGE => {}
                 _ => {
-                    beside.insert(folder.to_owned());
+                    let language =
+                        described.map_or(TestLanguage::JavaScript, |(_, own)| *own);
+                    beside.insert((folder.to_owned(), language));
                 }
             }
         }
-        beside.retain(|folder| {
+        beside.retain(|(folder, _)| {
             has_part(folder, &BESIDE)
                 && !has_part(folder, &[INSTALLED])
                 && !is_library(folder)
         });
-        let mut above: BTreeMap<&str, Option<String>> = BTreeMap::new();
-        unknown.retain(|(language, folder), _| {
+        let mut above: BTreeMap<TestLanguage, Option<String>> = BTreeMap::new();
+        unknown.retain(|(folder, language), _| {
             OwnTests::is_top(folder, above.entry(*language).or_default())
         });
         untested.retain(|path| {
-            let mut python = unknown.keys().filter(|(language, _)| *language == PYTHON);
-            !python.any(|(_, folder)| path.starts_with(folder))
+            let mut python = unknown
+                .keys()
+                .filter(|(_, language)| *language == TestLanguage::Python);
+            !python.any(|(folder, _)| path.starts_with(folder))
         });
-        let unknown = unknown.into_iter();
-        let unknown = unknown.map(|((_, folder), file)| (folder, file)).collect();
         let mut above = None;
-        beside.retain(|folder| OwnTests::is_top(folder, &mut above));
+        beside.retain(|(folder, _)| OwnTests::is_top(folder, &mut above));
         Ok(FoundTests {
             own,
             unknown,
@@ -242,9 +246,11 @@ impl OwnTests {
         })
     }
 
-    /// Whether `folder` lies below no earlier one; `last` is the last that did. A folder comes before those below it.
+    /// Whether `folder` lies below no other earlier one; `last` is the last that did. A folder comes before those below it.
     fn is_top(folder: &str, last: &mut Option<String>) -> bool {
-        let is_below = last.as_ref().is_some_and(|top| folder.starts_with(top));
+        let is_below = last
+            .as_ref()
+            .is_some_and(|top| folder != top && folder.starts_with(top));
         if !is_below {
             *last = Some(folder.to_owned());
         }
