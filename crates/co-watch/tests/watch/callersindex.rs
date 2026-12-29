@@ -1605,6 +1605,34 @@ fn a_head_is_built_once_in_the_folder_of_its_request() {
     assert_eq!(note.base, Some(main), "what it is compared with");
 }
 
+/// The index of a head tells nothing without that of the commit it is compared with. Breaks: go on with the head once a push
+/// cut the build of that commit off; leave both to the next pass; or pass over a head that has its own index alone.
+#[test]
+fn a_head_whose_base_was_cut_off_is_built_with_it_in_the_same_pass() {
+    for is_read in [false, true] {
+        let desk = Desk::new();
+        let (origin, first) = desk.main_of("o/r");
+        desk.project(&["o/r"]);
+        let head = Desk::head(&origin, 2);
+        let main = Desk::merged(&origin, 3);
+        let index =
+            |commit| Index::read(Desk::index(commit, "").as_bytes()).expect("an index");
+        desk.shelf().keep(&index(&main), None).expect("kept");
+        if is_read {
+            let shelf = desk.shelf();
+            shelf.keep(&index(&head), Some(&first)).expect("kept");
+        }
+        desk.compiler.set(|given| given.stops_main = true);
+        let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
+        duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
+        let asked = desk.compiler.asked();
+        let built: Vec<_> = asked.iter().map(|(_, commit)| &**commit).collect();
+        let due = [&first, &first, &head].map(Sha::as_str);
+        assert_eq!(built, due[..if is_read { 2 } else { 3 }]);
+        assert!(desk.shelf().holds(&first).expect("a look"));
+    }
+}
+
 /// Break: build the head of a request in another folder than the push of its branch did, which compiles all of it again.
 #[test]
 fn a_request_of_ours_is_built_in_the_folder_of_its_branch() {

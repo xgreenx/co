@@ -1236,8 +1236,11 @@ impl<G: GitHub> CallersIndex<G> {
             kept = kept.and(turns.save().map_err(CallersIndexError::from));
             let watched = self.watched(repo);
             let began = Instant::now();
-            tried.insert(head);
-            kept = kept.and(watched.build_request(next, now));
+            let built = watched.build_request(next, now);
+            if !matches!(built, Ok(Ended::Stopped)) {
+                tried.insert(head);
+            }
+            kept = kept.and(built.map(drop));
             let took = SignedDuration::try_from(began.elapsed());
             turns.lines.under_way = None;
             // One that fails ends early, and says nothing of the next.
@@ -1730,16 +1733,17 @@ impl<G: GitHub> Watched<'_, G> {
     }
 
     /// Reads the head of `request`, one of ours, and before it the commit of main where its branch began: what the head
-    /// brings is told by the two. The author waits for it, so no run of the queue goes first.
+    /// brings is told by the two. The author waits for it, so no run of the queue goes first. Where a push stops the first of
+    /// them, the head waits too: the push wants the place.
     fn build_request(
         &self,
         request: &UnderReview,
         now: Timestamp,
-    ) -> Result<(), CallersIndexError> {
+    ) -> Result<Ended, CallersIndexError> {
         let copy = self.copy();
         match self.fetched(&copy, request)? {
             Some(ends) => self.build_head((&copy, &ends), request, now),
-            None => Ok(()),
+            None => Ok(Ended::Answered),
         }
     }
 
@@ -1831,13 +1835,14 @@ impl<G: GitHub> Watched<'_, G> {
         (copy, ends): (&Mirror<'_>, &Ends),
         request: &UnderReview,
         now: Timestamp,
-    ) -> Result<(), CallersIndexError> {
+    ) -> Result<Ended, CallersIndexError> {
         let head = &request.head;
         let base = Watched::<G>::compared((copy, ends), request)?;
         let shelf = self.shelf();
         if let Some(why) = Watched::<G>::spared(copy, &shelf, head, base.as_ref())? {
             let by = base.as_ref().filter(|_| why.is_untouched());
-            return Ok(shelf.keep_none(head, by, why.clone())?);
+            shelf.keep_none(head, by, why.clone())?;
+            return Ok(Ended::Answered);
         }
         if let Some(base) = &base
             && shelf.is_due(base, None, now)?
@@ -1846,15 +1851,18 @@ impl<G: GitHub> Watched<'_, G> {
                 Some(nothing) => shelf.keep_none(base, None, nothing)?,
                 None => {
                     let at = (Place::Main, Pace::Awaited);
-                    self.build(at, &shelf, (base, None), now)?;
+                    let built = self.build(at, &shelf, (base, None), now)?;
+                    if built == Ended::Stopped {
+                        return Ok(built);
+                    }
                 }
             }
         }
         if !shelf.is_due(head, base.as_ref(), now)? {
-            return Ok(());
+            return Ok(Ended::Answered);
         }
         let at = (request.place(), Pace::Awaited);
-        self.build(at, &shelf, (head, base.as_ref()), now).map(drop)
+        self.build(at, &shelf, (head, base.as_ref()), now)
     }
 
     /// Keeps the traces of each request under review whose head has an index. One that gets none keeps none of the others
