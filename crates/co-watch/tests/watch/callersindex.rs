@@ -3116,7 +3116,9 @@ fn an_open_request_is_read_wherever_somebody_works() {
         duty.pass(&mut KeepsNothing, Desk::at(minutes))
             .expect("a pass");
     };
-    assert_eq!(lists(), 0, "nobody is known to work anywhere");
+    // Those of the projects, which stand from then on.
+    lists();
+    assert_eq!(told(), Some(Vec::new()), "nobody is known to work there");
     pass(2);
     assert_eq!(told(), None, "not listed yet");
     assert_eq!(lists(), 1, "that repository alone");
