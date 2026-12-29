@@ -905,7 +905,7 @@ impl Shelf {
             base: base.clone(),
             head: commit.clone(),
         };
-        for one in own.own(runner)? {
+        for one in own.commits(runner)? {
             let own = self.tests(&one)?;
             if let Some(own) = own.filter(|own| own.lacks.is_empty()) {
                 let by = (&own, after.as_ref());
@@ -1566,27 +1566,25 @@ impl Room for BTreeMap<Sha, Kept> {
     }
 }
 
-/// The commits of a change and those before it.
+/// The commits before a change.
 trait Before {
-    /// Its own, the last first.
-    fn own(&self, runner: &dyn CommandRunner) -> Result<Vec<Sha>, RunError>;
-
     /// Its base and those before that, the nearest first.
     fn before(&self, runner: &dyn CommandRunner) -> Result<Vec<Sha>, RunError>;
 }
 
 impl Before for Asked<'_> {
-    fn own(&self, runner: &dyn CommandRunner) -> Result<Vec<Sha>, RunError> {
-        let not = format!("^{}", self.base);
-        self.listed(&[self.head.as_str(), &not], runner)
-    }
-
     fn before(&self, runner: &dyn CommandRunner) -> Result<Vec<Sha>, RunError> {
         self.listed(&[self.base.as_str()], runner)
     }
 }
 
 impl Asked<'_> {
+    /// The commits of the change, the last first.
+    pub fn commits(&self, runner: &dyn CommandRunner) -> Result<Vec<Sha>, RunError> {
+        let not = format!("^{}", self.base);
+        self.listed(&[self.head.as_str(), &not], runner)
+    }
+
     /// The commits that `from` names to `git rev-list`, the last first.
     fn listed(
         &self,

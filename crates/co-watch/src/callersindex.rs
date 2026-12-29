@@ -180,6 +180,23 @@ impl UnderReview {
         }
     }
 
+    /// The last commits of those among the `open` that the change of another one may stand on, which `is_own` tells: requests of
+    /// ours. A ready one was let go by the lints, and a merge of the change would bring what they still ask of a draft, so only
+    /// a change that `is_draft` itself leaves that to it.
+    pub(crate) fn below(
+        open: &[UnderReview],
+        is_own: impl Fn(&UnderReview) -> bool,
+        is_draft: bool,
+    ) -> BTreeSet<Sha> {
+        let others = open.iter().filter(|one| {
+            one.ours
+                && one.name.pull_request().is_some()
+                && !is_own(one)
+                && (is_draft || !one.draft)
+        });
+        others.map(|one| one.head.clone()).collect()
+    }
+
     /// The folder that its head is built in.
     fn place(&self) -> Place {
         match &self.branch {
