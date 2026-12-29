@@ -28,6 +28,7 @@ use co_store::roster::StartedPrograms;
 use co_watch::{
     alsochanged::AlsoChangedRoute,
     callersindex::Reviewed,
+    clonetexts::TextsServed,
     conflicts::given::{
         GivenRoute,
         Givens,
@@ -225,6 +226,10 @@ impl Common<'_> {
                 reviewed: Arc::clone(&self.open_changes) as Arc<dyn Reviewed>,
                 news: Arc::clone(&self.indexes),
             }),
+            Arc::new(TextsServed::of(
+                self.daemon.linter.clone(),
+                self.daemon.home.members_dir(&self.daemon.id),
+            )),
             Arc::new(ClippyServed {
                 build: self.daemon.build.clone(),
                 github: Arc::clone(&self.github) as Arc<dyn GitHub + Send + Sync>,

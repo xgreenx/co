@@ -23,6 +23,7 @@ mod broughtby;
 pub mod callersindex;
 pub mod calls;
 pub mod checks;
+pub mod clonetexts;
 pub mod conflicts;
 pub mod costs;
 pub mod crowded;

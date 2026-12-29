@@ -151,10 +151,10 @@ impl Answers for Here {
 }
 
 /// Says that a reader has begun, and reads the files once it is let go, or after so long.
-struct Held {
-    began: Sender<()>,
-    go: Mutex<Receiver<()>>,
-    most: Duration,
+pub(crate) struct Held {
+    pub(crate) began: Sender<()>,
+    pub(crate) go: Mutex<Receiver<()>>,
+    pub(crate) most: Duration,
 }
 
 impl Answers for Held {
@@ -243,9 +243,9 @@ pub(crate) struct Case {
     pub(crate) build: Build,
     now: Timestamp,
     /// Whether the system starts a fence.
-    fences: bool,
+    pub(crate) fences: bool,
     /// Whether nothing reads outside of it.
-    is_closed: bool,
+    pub(crate) is_closed: bool,
     /// How long a pass begins with heads from outside.
     outside: Duration,
 }
@@ -332,7 +332,7 @@ impl Case {
         self.desk.tasks.root().join("lints")
     }
 
-    fn origin(&self) -> PathBuf {
+    pub(crate) fn origin(&self) -> PathBuf {
         self.root().join("origin").join(format!("{REPO}.git"))
     }
 
@@ -551,7 +551,7 @@ impl Case {
     }
 
     /// The linter with settings by which each lint of the change asks.
-    fn asks(&self) -> Linter {
+    pub(crate) fn asks(&self) -> Linter {
         let build = self.root().join("build");
         fs::create_dir_all(&build).expect("a folder");
         fs::write(build.join("lints.toml"), "").expect("the settings");
@@ -1715,7 +1715,7 @@ fn a_head_that_can_not_be_read_is_read_later() {
 }
 
 /// The text of a function `name` that is large.
-fn large(name: &str) -> String {
+pub(crate) fn large(name: &str) -> String {
     format!("function {name}() {{\n{}}}\n", "  go();\n".repeat(201))
 }
 
@@ -2183,14 +2183,15 @@ fn the_change_of_a_clone_is_told_by_its_build_alone() {
         head,
     };
     let of = (&case.shelf(), &rules, &HeadBuild::Never);
-    let linted = Linter::in_clone(of, &asked, &paths.into());
+    let gap = Err(Gap::Tool("no daemon runs".to_owned()));
+    let linted = Linter::in_clone(of, &asked, &paths.into(), gap);
     let [found] = linted.finds.as_slice() else {
         panic!("not one find: {linted:?}");
     };
     assert_eq!(found.file, NEXT.file);
     let unread = linted.unread().expect("a line");
     let another = "`ab.ts`, `onchain/new.sol`: its path has a sign that is left out here";
-    let not_parsed = "`site/lamp.ts`: a clone's texts are not parsed";
+    let not_parsed = "`site/lamp.ts`: no daemon runs";
     for said in [another, not_parsed] {
         assert!(unread.contains(said), "{unread}");
     }

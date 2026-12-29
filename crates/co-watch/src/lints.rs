@@ -191,8 +191,6 @@ const ASK_AGAIN: &str =
     "whose this one is is not known yet, so ask again in a few minutes";
 /// What is said of a request while nobody read which are open in its repository.
 const UNKNOWN: &str = "which requests are open in its repository is not read yet";
-/// What is said of the other lints for a change of a clone.
-const NOT_PARSED: &str = "a clone's texts are not parsed, since nobody knows who wrote them: the lints read those of a request, `co callers lints <its link>`";
 /// What is said there of the guards of its contracts.
 const NO_GUARDS: &str = "the guards of the contracts: not checked, since they are tried for a request of ours alone";
 /// The most bytes of code that are read at once, of a change or of a repository: they are held in memory several times.
@@ -555,7 +553,7 @@ impl Linter {
             Linter::read((rules, reader), clone, ends, sides.iter().copied())
         };
         self.guests.one(read).unwrap_or_else(|error| {
-            let why = "the text of a request from outside is read in a sandbox alone";
+            let why = "the text of somebody else's change is read in a sandbox alone";
             let why = format!("{why}: {error}");
             let gap = match error {
                 NoReader::Waits => Gap::NotYet(why),
@@ -569,20 +567,37 @@ impl Linter {
         })
     }
 
+    /// What the lints that parse texts say of the change between two commits of `clone`, a copy of what a member handed over:
+    /// nobody knows who wrote it, so it is parsed in the fence.
+    pub(crate) fn of_copy(
+        &self,
+        clone: &Path,
+        ends: (&Sha, &Sha),
+    ) -> Result<Linted, LintError> {
+        let rules = LintRules::of(&self.build)?;
+        let compare = Compare::listed(clone, ends, &System::default())?;
+        let mut linted = self.read_fenced(&rules, clone, ends, compare.sides())?;
+        linted.origin = Origin::NotKnown;
+        Ok(linted.cut())
+    }
+
     /// What the lints of `rules` say of `asked`, a change to the files `touched` in a clone that a member stands in: those
-    /// that a compiler reads files for, by the indexes on `shelf` and as its build is `built`. The others do not look, and each
-    /// file says so.
+    /// that a compiler reads files for, by the indexes on `shelf` and as its build is `built`. The others said `texts`; where
+    /// nobody parsed them, each file has that gap.
     pub fn in_clone(
         (shelf, rules, built): (&Shelf, &LintRules, &HeadBuild),
         asked: &Asked<'_>,
         touched: &BTreeSet<&str>,
+        texts: Result<Linted, Gap>,
     ) -> Linted {
         let mut linted = Linted {
             origin: Origin::NotKnown,
             ..Linted::default()
         };
-        for path in touched {
-            linted.miss_text(rules, path, &Gap::Tool(NOT_PARSED.to_owned()));
+        if let Err(gap) = &texts {
+            for path in touched {
+                linted.miss_text(rules, path, gap);
+            }
         }
         Linter::by_compiler(
             (shelf, rules, (Origin::NotKnown, built)),
@@ -590,7 +605,8 @@ impl Linter {
             touched,
             &mut linted,
         );
-        let mut linted = linted.cut();
+        // The daemon cut the texts' own answer.
+        let mut linted = linted.cut().join(texts.unwrap_or_default());
         linted.leave_guards(rules, touched, NO_GUARDS);
         linted
     }
