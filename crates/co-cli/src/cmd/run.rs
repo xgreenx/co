@@ -933,10 +933,29 @@ impl fmt::Display for Told {
     }
 }
 
+/// A run that may be queued.
+struct Ready {
+    what: Box<What>,
+    /// What its owner reads before its number.
+    before: String,
+    /// Where it waits, in words.
+    waits: String,
+}
+
+/// What a command given to the queue comes to.
+enum Found {
+    /// It runs.
+    Runs(Ready),
+    /// GitHub's jobs answered it.
+    Answered(Answer),
+    /// Its change affects no test, so there is nothing to run; in words.
+    Nothing(String),
+}
+
 /// What became of a command given to the queue.
 enum Added {
-    /// It waits in the queue by this number; where and how, in words.
-    Queued(u64, String),
+    /// It waits in the queue; by which number, where and how, in words.
+    Queued(String),
     /// GitHub's jobs answered it, so nothing waits.
     Answered(Answer),
     /// Its change affects no test, so there is nothing to run; in words.
@@ -946,7 +965,7 @@ enum Added {
 impl fmt::Display for Added {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Added::Queued(_, said) | Added::Nothing(said) => f.write_str(said),
+            Added::Queued(said) | Added::Nothing(said) => f.write_str(said),
             Added::Answered(answer) => {
                 writeln!(
                     f,
@@ -1073,6 +1092,33 @@ impl AddArgs {
         lanes: &Lanes,
         ground: &Ground,
     ) -> Result<(Option<Repo>, Added), Refusal> {
+        let (repo, found) = self.found(queue, lanes, ground)?;
+        let added = match found {
+            Found::Runs(ready) => {
+                let Ready {
+                    what,
+                    before,
+                    waits,
+                } = ready;
+                let id = queue.start(*what)?;
+                let log = queue.runs.log(id);
+                let said =
+                    format!("{before}run {id} {waits}; its output: {}\n", log.display());
+                Added::Queued(said)
+            }
+            Found::Answered(answer) => Added::Answered(answer),
+            Found::Nothing(said) => Added::Nothing(said),
+        };
+        Ok((repo, added))
+    }
+
+    /// What becomes of it over `ground`, before anything is queued.
+    fn found(
+        self,
+        queue: &Queue<'_, '_>,
+        lanes: &Lanes,
+        ground: &Ground,
+    ) -> Result<(Option<Repo>, Found), Refusal> {
         lanes.admits(&self.command)?;
         let front = self
             .front
@@ -1118,7 +1164,7 @@ impl AddArgs {
             Choice::Unasked => (None, String::new()),
             Choice::All(said) => (None, said),
             Choice::Some(picked, said) => (Some(picked), said),
-            Choice::Nothing(said) => return Ok((files.repo, Added::Nothing(said))),
+            Choice::Nothing(said) => return Ok((files.repo, Found::Nothing(said))),
         };
         let store = queue.company.reader()?;
         let owner = match &self.push {
@@ -1151,6 +1197,8 @@ impl AddArgs {
                 .filter(|front| front.alone)
                 .and_then(|front| front.part),
             in_turn: None,
+            carries: Vec::new(),
+            carried_by: None,
             picked,
             trial: self.trial,
             push: self.push.map(|push| OfPush::Checks(push.run)),
@@ -1235,7 +1283,7 @@ impl AddArgs {
         let mut sent = goes(&what);
         let github = match queue.github(&what, lanes, &ground.heads) {
             Ok(Some(Said::Answered(answer))) => {
-                return Ok((what.repo, Added::Answered(answer)))
+                return Ok((what.repo, Found::Answered(answer)))
             }
             said => {
                 // A request's own check gives the answer soon.
@@ -1295,14 +1343,15 @@ impl AddArgs {
             true => ", where short runs go first, three for each long one,",
             false => "",
         };
-        let id = queue.start(what)?;
-        let log = queue.runs.log(id);
-        let said = format!(
-            "{tests}{github}{untold}{shared}{here}run {id} waits in the {lane} lane{order} for {}, {keep}; its output: {}\n",
-            starts.display(),
-            log.display()
-        );
-        Ok((repo, Added::Queued(id, said)))
+        let ready = Ready {
+            what: Box::new(what),
+            before: format!("{tests}{github}{untold}{shared}{here}"),
+            waits: format!(
+                "waits in the {lane} lane{order} for {}, {keep}",
+                starts.display()
+            ),
+        };
+        Ok((repo, Found::Runs(ready)))
     }
 }
 
@@ -1414,6 +1463,9 @@ impl fmt::Display for Listed<'_> {
         write!(f, "{id} {state} {minutes} min, {} lane", what.lane)?;
         if let Some(place) = place.filter(|place| *place > 1) {
             write!(f, ", place {place}")?;
+        }
+        if let Some(first) = what.carried_by {
+            write!(f, ", in the job of run {first}")?;
         }
         if *quiet {
             f.write_str(", quiet")?;
@@ -1616,6 +1668,8 @@ impl HoldArgs {
             part: self.span.or(longest),
             github: None,
             in_turn: None,
+            carries: Vec::new(),
+            carried_by: None,
             picked: None,
             push: None,
             trial: false,

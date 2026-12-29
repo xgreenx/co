@@ -221,8 +221,8 @@ struct RepoRun {
     ci: Option<Ci>,
     /// The toolchain of rustup that formats its code, such as `nightly-2026-08-10`; without it the one that builds it.
     format: Option<String>,
-    /// What checks a commit before it is pushed: the runs of one step go side by side, and the next step starts once each
-    /// of them passed. Without it, what the manifest at the top of the clone asks for.
+    /// What checks a commit before it is pushed: the runs of one step go whatever becomes of the others, and the next step
+    /// starts once each of them passed. Without it, what the manifest at the top of the clone asks for.
     push: Option<Vec<Vec<Program>>>,
     /// What a member starts by hand of the runs that a push makes by itself; all of them but Clippy without it.
     by_hand: Option<ByHand>,
