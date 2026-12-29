@@ -27,7 +27,6 @@ mod helper;
 #[cfg(feature = "test-helpers")]
 pub mod knowledge;
 #[cfg(feature = "test-helpers")]
-mod level;
 #[cfg(feature = "test-helpers")]
 pub mod logs;
 #[cfg(feature = "test-helpers")]
@@ -64,11 +63,6 @@ pub use any_system::AnySystem;
 pub use exits::ExitsWithin;
 #[cfg(feature = "test-helpers")]
 pub use helper::Helper;
-#[cfg(feature = "test-helpers")]
-pub use level::{
-    TELLS_LEVEL,
-    level_behind,
-};
 #[cfg(feature = "test-helpers")]
 pub use names::{
     company_session,

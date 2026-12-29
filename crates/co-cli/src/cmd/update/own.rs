@@ -68,7 +68,6 @@ use super::{
     },
     next::Out,
     proofs::Proofs,
-    stepsback::StepsBack,
     version::{
         At as _,
         Halt,
@@ -321,7 +320,7 @@ impl InQueue<'_, '_, '_> {
                 toolchain: toolchain.root(),
                 carried: Carried::OURS,
                 serves: Some(env!("CO_COMMIT")).filter(|commit| !commit.is_empty()),
-                runner: StepsBack::of(&runner),
+                runner: &runner,
             };
             does(&here, &wanted.commit.rev)
         })
