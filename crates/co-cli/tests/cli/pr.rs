@@ -1350,7 +1350,7 @@ fn a_help_prints_as_it_stands_and_names_its_time() {
 /// marks of the base; or say nothing of the code that no lint reads.
 #[test]
 fn a_diff_prints_the_prs_change_from_its_clone() {
-    let case = Case::new();
+    let (case, _company) = Case::new().refusing();
     let checkout = Checkout::on(BRANCH);
     checkout.commit(".gitattributes", "made.json linguist-generated\n");
     let base = checkout.commit("a.txt", "one\n");
