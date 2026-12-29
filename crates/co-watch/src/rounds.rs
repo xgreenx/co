@@ -47,6 +47,7 @@ use co_store::{
         Entry,
         Task,
         Turn,
+        Turns,
     },
 };
 use jiff::Timestamp;
@@ -77,7 +78,7 @@ const BEFORE: Duration = Duration::from_secs(24 * 60 * 60);
 const AGAIN: Duration = Duration::from_secs(5 * 60);
 
 /// The duty: one pass at each change of a task.
-pub struct Rounds {
+pub struct RoundTells {
     /// The staff, whose tasks and roster the pass reads.
     pub staff: Arc<KeptStaff>,
     /// The mailroom, whose store tells of each change of a task.
@@ -224,10 +225,9 @@ impl Open {
         &self,
         sha: Option<&Sha>,
         to: &str,
-        carry: &mut Carry<'_>,
+        turns: &mut Turns<'_, '_, Carry<'_>>,
     ) -> Result<Vec<(Given, String)>, CarryError> {
         let (task, change) = (&self.task, &self.change);
-        let mut turns = task.turns(carry);
         let lead = turns.reviews(change, sha)?.get(task.judge(change)).copied();
         let ballots = turns.ballots(&change.subject(), sha, None)?;
         let mut objecting = turns.objectors(change, sha, None)?;
@@ -293,6 +293,7 @@ impl Open {
             ref mut carry,
         } = *pass;
         let (task, change) = (&self.task, &self.change);
+        let mut turns = task.turns(carry);
         let (mut texts, mut due) = (Vec::new(), None);
         let thread = task.thread(&change.subject());
         let head = task.head_of(&change.subject(), &thread);
@@ -307,13 +308,13 @@ impl Open {
             if let Some(left) =
                 round.sha.replace(head.clone()).filter(|left| left != head)
             {
-                let mut asked = self.standing(Some(&left), to, carry)?;
+                let mut asked = self.standing(Some(&left), to, &mut turns)?;
                 asked.retain(|(given, _)| round.owes(given, since));
                 if !asked.is_empty() {
                     tell(&mut round, &left, asked, End::Pushed(head));
                 }
             }
-            let mut asked = self.standing(Some(head), to, carry)?;
+            let mut asked = self.standing(Some(head), to, &mut turns)?;
             asked.retain(|(given, _)| round.owes(given, since));
             if !asked.is_empty() {
                 let there = thread
@@ -324,7 +325,7 @@ impl Open {
                     .chain(asked.iter().map(|(given, _)| given.at))
                     .min();
                 let over = first.map_or(now, |first| Timestamp::from(first) + ROUND);
-                let seats = task.turns(carry).unanswered(change)?;
+                let seats = turns.unanswered(change)?;
                 if seats.is_empty() {
                     tell(&mut round, head, asked, End::Whole);
                 } else if over <= now {
@@ -343,7 +344,7 @@ impl Open {
     }
 }
 
-impl Duty for Rounds {
+impl Duty for RoundTells {
     const REST: Duration = STORE_REST;
     const NAME: &'static str = "rounds";
     const EVERY: Duration = EVERY;
@@ -385,7 +386,7 @@ impl Duty for Rounds {
             now,
             carry: kept.carry(),
         };
-        let mut tells = Vec::new();
+        let mut moved = Vec::new();
         for one in open {
             let name = one.change.to_string();
             let round = before.remove(&name).unwrap_or_default();
@@ -398,8 +399,16 @@ impl Duty for Rounds {
             if let Some(rests) = rests {
                 told.rounds.insert(name, round);
                 self.looked.seen.insert(one.change, rests);
-                continue;
+            } else {
+                moved.push((one, name, round, events));
             }
+        }
+        let prs = moved
+            .iter()
+            .filter_map(|(one, ..)| one.change.pull_request());
+        pass.carry.expect(&prs.collect::<Vec<_>>());
+        let mut tells = Vec::new();
+        for (one, name, round, events) in moved {
             match one.look(round.clone(), &mut pass) {
                 Ok(found) => {
                     told.rounds.insert(name, found.round.clone());

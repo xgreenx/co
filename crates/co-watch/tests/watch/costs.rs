@@ -168,6 +168,10 @@ use co_watch::{
     recalls::Pushes,
     reminders::DueReminders,
     resolved::Resolved,
+    rounds::{
+        self,
+        RoundTells,
+    },
     rowfree::{
         Limits,
         Rowfree,
@@ -371,19 +375,24 @@ enum Requests {
     Approved,
     /// Open, with its author's approve and its reviewer's at its head: it waits for its lead.
     WaitsForLead,
+    /// Open, with its reviewer's `changes` at its head, whose round goes on.
+    Asked,
     Merged,
 }
 
 impl Requests {
     fn state(self) -> PrState {
         match self {
-            Requests::Open | Requests::Approved | Requests::WaitsForLead => PrState::Open,
+            Requests::Open
+            | Requests::Approved
+            | Requests::WaitsForLead
+            | Requests::Asked => PrState::Open,
             Requests::Merged => PrState::Merged,
         }
     }
 
-    /// Who approved each, one in a position.
-    fn approvers(self) -> &'static [(&'static str, &'static str)] {
+    /// Who gave a verdict on each, one in a position.
+    fn judges(self) -> &'static [(&'static str, &'static str)] {
         match self {
             Requests::Open | Requests::Merged => &[],
             Requests::Approved => &[
@@ -393,6 +402,18 @@ impl Requests {
             Requests::WaitsForLead => {
                 &[(MEMBER, "developer"), ("local_second", "developer")]
             }
+            Requests::Asked => &[("local_second", "developer")],
+        }
+    }
+
+    /// What each of them said.
+    fn decision(self) -> Decision {
+        match self {
+            Requests::Asked => Decision::Changes,
+            Requests::Open
+            | Requests::Approved
+            | Requests::WaitsForLead
+            | Requests::Merged => Decision::Approve,
         }
     }
 
@@ -404,12 +425,15 @@ impl Requests {
             Prepared::new("costs-approved", |root| Requests::Approved.fill(root));
         static WAITS: Prepared =
             Prepared::new("costs-waits", |root| Requests::WaitsForLead.fill(root));
+        static ASKED: Prepared =
+            Prepared::new("costs-asked", |root| Requests::Asked.fill(root));
         static MERGED: Prepared =
             Prepared::new("costs-merged", |root| Requests::Merged.fill(root));
         match self {
             Requests::Open => &OPEN,
             Requests::Approved => &APPROVED,
             Requests::WaitsForLead => &WAITS,
+            Requests::Asked => &ASKED,
             Requests::Merged => &MERGED,
         }
     }
@@ -501,12 +525,12 @@ impl Company {
             }
         }
         let company = Company::over(desk, size, state);
-        company.approved_by(requests.approvers());
+        company.judged_by(requests.judges(), requests.decision());
         company
     }
 
-    /// Each request has an approve of each of `members`, one in a position, at its head.
-    fn approved_by(&self, members: &[(&str, &str)]) {
+    /// Each request has the `decision` of each of `members`, one in a position, at its head.
+    fn judged_by(&self, members: &[(&str, &str)], decision: Decision) {
         let tasks = self.desk.tasks.store().reading().tasks().unwrap();
         for task in tasks.iter() {
             for pr in task.linked_prs() {
@@ -522,7 +546,7 @@ impl Company {
                             vec!["team-lead".to_owned()],
                         ]
                         .into(),
-                        ..verdict_of(role, Decision::Approve)
+                        ..verdict_of(role, decision)
                     };
                     self.desk
                         .tasks
@@ -598,6 +622,16 @@ impl Company {
             github: Arc::clone(&self.github),
             settings: configured(config, StaffLimits::default()),
             looked: Looked::default(),
+        }
+    }
+
+    fn round_tells(&self) -> RoundTells {
+        RoundTells {
+            staff: self.staff(),
+            room: Arc::clone(&self.desk.room),
+            carry: self.desk.carry(&self.github),
+            settings: settings(StaffLimits::default()),
+            looked: rounds::Looked::default(),
         }
     }
 
@@ -1014,6 +1048,17 @@ fn the_lead_last_duty_asks_for_all_requests_at_once() {
         company.turns(company.lead_last())
     });
     line(LeadLast::<FakeGitHub>::NAME).holds_costs(&few, &many);
+}
+
+/// Breaks: ask for the ends of each request by a call of its own; count its verdicts again for each question about them; or
+/// read it again though nothing happened there.
+#[test]
+fn the_rounds_duty_asks_for_all_requests_at_once() {
+    let [few, many] = [FEW, MANY].map(|size| {
+        let company = Company::of(size, Requests::Asked);
+        company.turns(company.round_tells())
+    });
+    line(RoundTells::NAME).holds_costs(&few, &many);
 }
 
 #[test]

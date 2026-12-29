@@ -39,7 +39,7 @@ use co_watch::{
     },
     rounds::{
         Looked,
-        Rounds,
+        RoundTells,
         RoundsTold,
     },
 };
@@ -65,7 +65,7 @@ const ARCHITECT: (&str, &str) = ("architect", "architect");
 /// The staffed task, whose developer wrote PR 9 that its three other positions read, and the duty over it.
 struct Reviews {
     desk: Desk,
-    duty: Rounds,
+    duty: RoundTells,
 }
 
 impl Reviews {
@@ -77,10 +77,10 @@ impl Reviews {
     }
 
     /// The duty as a daemon starts it.
-    fn started(desk: &Desk) -> Rounds {
+    fn started(desk: &Desk) -> RoundTells {
         let mut github = FakeGitHub::new();
         github.add(URL, HEAD, &[]);
-        Rounds {
+        RoundTells {
             staff: Arc::new(KeptStaff::of(Arc::clone(desk.store.reading()))),
             room: Arc::clone(&desk.room),
             carry: desk.carry(&Arc::new(github)),
