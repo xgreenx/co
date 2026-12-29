@@ -129,6 +129,8 @@ impl TriesGuards for Switched {
             public: false,
             part: None,
             in_turn: Some(turn),
+            carries: Vec::new(),
+            carried_by: None,
             picked: None,
             push: None,
             trial: false,

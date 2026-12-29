@@ -156,6 +156,8 @@ impl Queue {
                 public: false,
                 part: None,
                 in_turn: None,
+                carries: Vec::new(),
+                carried_by: None,
                 picked: None,
                 push: None,
                 trial: false,
