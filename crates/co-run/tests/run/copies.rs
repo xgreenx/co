@@ -21,6 +21,7 @@ use co_run::{
     Lane,
     Lanes,
     Places,
+    ProgramFolders,
     State,
     What,
 };
@@ -81,7 +82,11 @@ fn a_run_of_a_commit_alone_finds_the_program_that_goes_with_it() -> Outcome {
             away: NonZeroUsize::MIN,
         };
         assert!(turn.wait(places, &stop, &news, &SystemClock)?);
-        turn.run(Starts::Copy(Box::new(copies)), &SystemClock)?;
+        turn.run(
+            Starts::Copy(Box::new(copies)),
+            &ProgramFolders::default(),
+            &SystemClock,
+        )?;
         assert_eq!(queue.runs.one(id)?.state, State::Ended(End::Passed));
         assert_eq!(fs::read_to_string(&said)?, says);
         let at = fs::read_to_string(queue.path("said.at"))?;

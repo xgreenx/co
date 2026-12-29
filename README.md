@@ -214,7 +214,7 @@ Each file of the settings, those it leaves out too, is explained in its example,
 | [`tests.toml`](crates/co-fixtures/build/tests.toml) | how each runner of tests prints how many ran, beside cargo, nextest and Playwright, which `co` knows |
 | [`times.toml`](crates/co-fixtures/build/times.toml) | how long a row may take, by its points |
 | [`triggers.toml`](crates/co-fixtures/build/triggers.toml) | the hints a session gets at a certain command or output |
-| [`shell.toml`](crates/co-fixtures/build/shell.toml) | whose containers get labels, which commands are refused, and the folders macOS keeps from them |
+| [`shell.toml`](crates/co-fixtures/build/shell.toml) | whose containers get labels, where programs are looked for, which commands are refused, and the folders macOS keeps from them |
 | [`slack.toml`](crates/co-fixtures/build/slack.toml) | who may ask and give tasks through the company's application in Slack |
 | [`memory.toml`](crates/co-fixtures/build/memory.toml), [`notes.toml`](crates/co-fixtures/build/notes.toml), [`reader.toml`](crates/co-fixtures/build/reader.toml) | the notes that members leave each other |
 | [`outside.toml`](crates/co-fixtures/build/outside.toml) | the questions about calls to other services |

@@ -252,16 +252,19 @@ impl Checkout {
             first.extend_from_slice(&folder.quoted());
             first.push(b':');
         }
-        let [cargo, foundry] = &tools.hidden;
         let mut line = b"case \":$PATH:\" in :".to_vec();
         line.extend_from_slice(&first);
         line.extend_from_slice(
-            b"*) ;; *) PATH=$(printf %s \"$PATH\" | awk -v RS=: -v ORS=: -v a=",
+            b"*) ;; *) PATH=$(printf %s \"$PATH\" | awk -v RS=: -v ORS=:",
         );
-        line.extend_from_slice(&cargo.quoted());
-        line.extend_from_slice(b" -v b=");
-        line.extend_from_slice(&foundry.quoted());
-        line.extend_from_slice(b" '$0 != a && $0 != b'); export PATH=");
+        let mut stays = vec!["1".to_owned()];
+        for (at, hidden) in tools.hidden.iter().enumerate() {
+            line.extend_from_slice(format!(" -v f{at}=").as_bytes());
+            line.extend_from_slice(&hidden.quoted());
+            stays.push(format!("$0 != f{at}"));
+        }
+        let stays = format!(" '{}'); export PATH=", stays.join(" && "));
+        line.extend_from_slice(stays.as_bytes());
         line.extend_from_slice(&first);
         line.extend_from_slice(b"\"${PATH%:}\" ;; esac\n");
         line

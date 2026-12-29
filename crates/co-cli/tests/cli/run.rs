@@ -73,6 +73,7 @@ use co_run::{
     Adder,
     Kept,
     KeptPrograms,
+    ProgramFolders,
     Readers,
     Runs,
     Search as _,
@@ -188,7 +189,8 @@ impl Case {
             .expect("a rustup");
         let home = Home::at(self.home.path());
         let store = StoreId::of(self.folder.root()).expect("a store");
-        let kept = KeptPrograms::of(&home, &home.state_dir(&store));
+        let kept =
+            KeptPrograms::of(&home, &home.state_dir(&store), ProgramFolders::default());
         let forge = self.path(".foundry/bin/forge");
         fs::create_dir_all(forge.parent().expect("a folder")).expect("its folder");
         forge
@@ -981,7 +983,8 @@ fn a_run_of_a_commit_meets_nothing_that_another_run_left() {
 }
 
 /// Breaks: look for programs where whoever adds the run does; hand on a variable of theirs that names a program; lay the
-/// files by a git that reads their settings; start a program from a folder that is not kept; leave out what was done; wait
+/// files by a git that reads their settings; start a program from a folder that is not kept; leave out what was done, or a
+/// folder of the settings without a word; wait
 /// for somebody to make the folder of the run; or do the same to a run of the folder's own files.
 #[test]
 fn a_run_of_a_commit_takes_no_program_that_its_caller_names() {
@@ -1015,10 +1018,16 @@ fn a_run_of_a_commit_takes_no_program_that_its_caller_names() {
     let of_commit = ["--commit", commit.trim()];
     let keeps = |folder: &str| {
         let table = format!(
-            "[lock]\non = true\nwho = {{ only = [\"one\"] }}\nplaces = []\nkept = [\"{folder}\"]\n"
+            "program_folders = [\"~/.cargo/bin\", \"~/.node/bin\", \"~/.open/bin\", \"~/.gone/bin\"]\n\n\
+             [lock]\non = true\nwho = {{ only = [\"one\"] }}\nplaces = []\nkept = [\"{folder}\", \"~/.node\"]\n"
         );
         fs::write(company.at("build/shell.toml"), table).expect("the table");
     };
+    for folder in [".node/bin", ".node/lib", ".open/bin"] {
+        fs::create_dir_all(case.path(folder)).expect("a folder");
+    }
+    fs::write(case.path(".node/lib/npm.js"), "").expect("a program");
+    symlink("../lib/npm.js", case.path(".node/bin/npm")).expect("a link");
 
     keeps("~/.cargo/bin");
     let place = case.copy("short-commit");
@@ -1033,8 +1042,13 @@ fn a_run_of_a_commit_takes_no_program_that_its_caller_names() {
     assert_eq!(rest, format!("C|{}|", temporary.display()), "{journal}");
     let programs = programs.canonicalize().expect("a folder");
     let folders: Vec<&str> = path.split(':').collect();
-    assert_eq!(folders.first().map(Path::new), Some(programs.as_path()));
-    let others = folders.iter().skip(1).filter(|one| {
+    let home = case.home.path().canonicalize().expect("the home");
+    let kept = [programs, home.join(".node/bin")];
+    assert_eq!(
+        folders[..2],
+        kept.each_ref().map(|one| one.to_str().expect("text"))
+    );
+    let others = folders.iter().skip(2).filter(|one| {
         !["/usr/bin", "/bin", "/usr/sbin", "/sbin"].contains(one)
             && !one.ends_with("/Developer/usr/bin")
             && !one.ends_with("/XcodeDefault.xctoolchain/usr/bin")
@@ -1042,6 +1056,13 @@ fn a_run_of_a_commit_takes_no_program_that_its_caller_names() {
     assert_eq!(others.count(), 0, "{journal}");
     let looks = format!("it looks for its programs in {path}\n");
     assert!(log.contains(&looks), "{log}");
+    for (folder, why) in [
+        (".open/bin", "is not kept whole by the lock"),
+        (".gone/bin", "is not there"),
+    ] {
+        let said = format!("`program_folders`: {} {why}\n", home.join(folder).display());
+        assert!(log.contains(&said), "{log}");
+    }
     let mut lines = log.lines();
     let left = lines.find_map(|line| {
         line.strip_prefix("it does not get these variables of its caller: ")
@@ -1068,6 +1089,13 @@ fn a_run_of_a_commit_takes_no_program_that_its_caller_names() {
         settings.display()
     );
     assert!(case.journal().ends_with(&theirs), "{}", case.journal());
+    let node = format!(":{}", case.path(".node/bin").display());
+    let line = case.journal().lines().last().map(str::to_owned);
+    assert!(
+        line.is_some_and(|line| line.contains(&node)),
+        "{}",
+        case.journal()
+    );
 }
 
 /// Break: look through the folders of programs for a run of the folder's own files too.
@@ -2293,6 +2321,31 @@ fn co_cargo_formats_with_the_toolchain_that_the_settings_name() {
         case.journal(),
         "cargo +nightly-2026-08-10 fmt --all\ncargo +nightly-2026-08-10 fmt --check\ncargo tree\n"
     );
+}
+
+/// Breaks: look for rustup where no line of the settings names it, or start cargo with none found.
+#[test]
+fn co_cargo_finds_rustup_in_the_folders_of_the_settings() {
+    let (company, case) = Case::scripted("");
+    let moved = case.path(".tools/bin");
+    fs::create_dir_all(&moved).expect("a folder");
+    fs::rename(case.path(".cargo/bin/rustup"), moved.join("rustup")).expect("a move");
+    let tree = |folder: &str| {
+        let table = format!("program_folders = [\"~/.none/bin\", \"{folder}\"]\n");
+        fs::write(company.at("build/shell.toml"), table).expect("the table");
+        let mut command = case.co(&case.path("clone"), "ada");
+        command.args(["cargo", "tree"]).output().expect("co runs")
+    };
+    let found = tree("~/.tools/bin");
+    assert!(found.status.success(), "{found:?}");
+    assert_eq!(case.journal(), "cargo tree\n");
+    let lost = tree("~/.cargo/bin");
+    let said = String::from_utf8_lossy(&lost.stderr);
+    assert!(
+        said.contains("holds rustup: .none/bin, .cargo/bin"),
+        "{said}"
+    );
+    assert_eq!(case.journal(), "cargo tree\n");
 }
 
 /// `co playwright` starts Playwright as npx finds it in the project: a test that the queue starts goes into it as `npx

@@ -304,6 +304,8 @@ pub struct Places {
     work: Place,
     /// The company's main branch.
     main: Place,
+    /// The folders where programs are looked for, below the home.
+    programs: Vec<Place>,
     /// The address of the owner's commits in a clone of a repository strangers read, where the settings name one.
     email: Option<Place>,
     /// The repositories strangers read.
@@ -325,19 +327,29 @@ pub enum PlacesError {
 }
 
 impl Places {
-    /// The places that the settings of the checkout at `root` give.
-    pub fn at(root: &Path) -> Result<Places, PlacesError> {
+    /// The places that the settings of the checkout at `root` give, with the folders `programs` below the home.
+    pub fn at<'p>(
+        root: &Path,
+        programs: impl IntoIterator<Item = &'p str>,
+    ) -> Result<Places, PlacesError> {
         let file = root.join("build/company.toml");
         let text = fs::read_to_string(&file)?;
-        Ok(Places::of(&Settings::read(&file, &text)?)?)
+        Ok(Places::of(&Settings::read(&file, &text)?, programs)?)
     }
 
-    /// The places `settings` give; a place a shell text would misread is refused.
-    pub fn of(settings: &Settings) -> Result<Places, Unsafe> {
+    /// The places `settings` give, with the folders `programs` below the home; a place a shell text would misread is refused.
+    pub fn of<'p>(
+        settings: &Settings,
+        programs: impl IntoIterator<Item = &'p str>,
+    ) -> Result<Places, Unsafe> {
         Ok(Places {
             checkout: settings.checkout.parse()?,
             work: settings.work.parse()?,
             main: settings.main.parse()?,
+            programs: programs
+                .into_iter()
+                .map(str::parse)
+                .collect::<Result<_, _>>()?,
             email: settings.email.as_deref().map(str::parse).transpose()?,
             public: settings.public_repositories.clone(),
         })
@@ -345,7 +357,13 @@ impl Places {
 
     /// `template` with each place in it.
     fn fill(&self, template: &str) -> String {
+        let programs: String = self
+            .programs
+            .iter()
+            .map(|folder| format!("$HOME/{}:", folder.0))
+            .collect();
         let filled = template
+            .replace("@PROGRAMS@", &programs)
             .replace("@CHECKOUT@", &self.checkout.0)
             .replace("@WORK@", &self.work.0)
             .replace("@MAIN@", &self.main.0);

@@ -17,6 +17,7 @@ use std::{
         PermissionsExt as _,
     },
     path::{
+        Component,
         Path,
         PathBuf,
     },
@@ -598,6 +599,24 @@ impl Unremovable {
     }
 }
 
+/// A link in a folder whose path holds none.
+trait Leads {
+    /// The path that its text `to` names. None where a `..` follows a name: what that climbs from is the end of the name,
+    /// which may be a link itself.
+    fn leads(&self, to: &Path) -> Option<PathBuf>;
+}
+
+impl Leads for Path {
+    fn leads(&self, to: &Path) -> Option<PathBuf> {
+        let climbs = |part: &Component<'_>| *part == Component::ParentDir;
+        let up = to.components().take_while(climbs).count();
+        let below: PathBuf = to.components().skip(up).collect();
+        let from = self.parent()?.ancestors().nth(up)?;
+        let plain = !below.components().any(|part| climbs(&part));
+        plain.then(|| from.join(below))
+    }
+}
+
 impl Lock {
     /// Whether no locked command writes to `path`, in `home`, or below it.
     pub fn keeps(&self, path: &Path, home: &Path) -> bool {
@@ -618,8 +637,11 @@ impl Lock {
         each_below(&[folder.to_owned()], |path, meta| {
             let end = match meta.is_symlink() {
                 true => {
-                    let end = fs::read_link(&path).of(&path)?;
-                    let end = path.with_file_name(end);
+                    let to = fs::read_link(&path).of(&path)?;
+                    let Some(end) = path.leads(&to) else {
+                        whole = false;
+                        return Ok(());
+                    };
                     if !straight(&end)? {
                         whole = false;
                         return Ok(());
