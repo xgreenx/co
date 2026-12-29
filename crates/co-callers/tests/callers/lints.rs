@@ -1163,6 +1163,37 @@ fn what_a_lint_says_is_cut() -> Outcome {
     Ok(())
 }
 
+/// What the lints say of a change that they looked at.
+struct Seen {
+    /// Each find by its lint and its key.
+    finds: Vec<(String, String)>,
+    unread: BTreeMap<String, Unseen>,
+    before: BTreeMap<String, String>,
+    fault: Option<String>,
+}
+
+impl Seen {
+    fn of(brought: Brought) -> Outcome<Seen> {
+        match brought {
+            Brought::Looked {
+                finds,
+                unread,
+                before,
+                fault,
+            } => Ok(Seen {
+                finds: finds
+                    .into_iter()
+                    .map(|find| (find.lint, find.key))
+                    .collect(),
+                unread,
+                before,
+                fault,
+            }),
+            other => Err(format!("{other:?}").into()),
+        }
+    }
+}
+
 /// A function `name` with a block that stands too deep.
 fn deep(name: &str) -> String {
     let (opens, ends) = ("if a { ".repeat(6), "} ".repeat(6));
@@ -1207,20 +1238,8 @@ fn what_needs_no_types_is_found_where_the_code_does_not_compile() -> Outcome {
         };
         let touched = BTreeSet::from(["src/lib.rs", "src/apart.rs"]);
         let brought = shelf.brings(&asked, &touched, &System::default())?;
-        let Brought::Looked {
-            finds,
-            unread,
-            before,
-            fault,
-        } = brought
-        else {
-            return Err(format!("{brought:?}").into());
-        };
-        let finds: Vec<_> = finds
-            .into_iter()
-            .map(|find| (find.lint, find.key))
-            .collect();
-        Ok((finds, unread, before, fault))
+        let seen = Seen::of(brought)?;
+        Ok((seen.finds, seen.unread, seen.before, seen.fault))
     };
     let both = ["src/apart.rs", "src/lib.rs"]
         .map(|file| (file.to_owned(), Unseen::ByTypes))
@@ -1282,22 +1301,12 @@ fn the_first_code_of_a_repository_is_all_new() -> Outcome {
         };
         let touched = BTreeSet::from(["src/lib.rs", "stray.rs"]);
         let brought = shelf.brings(&asked, &touched, &System::default())?;
-        let Brought::Looked {
-            finds,
-            unread,
-            before,
-            fault,
-        } = brought
-        else {
-            return Err(format!("{brought:?}").into());
-        };
-        assert_eq!(before, BTreeMap::new());
-        assert_eq!(unread.get("stray.rs"), Some(&Unseen::ByAll));
-        let nested = finds
-            .into_iter()
-            .filter(|find| find.lint.starts_with("nested"));
-        let nested: Vec<_> = nested.map(|find| (find.lint, find.key)).collect();
-        Ok((nested, unread.contains_key("src/lib.rs"), fault))
+        let mut seen = Seen::of(brought)?;
+        assert_eq!(seen.before, BTreeMap::new());
+        assert_eq!(seen.unread.get("stray.rs"), Some(&Unseen::ByAll));
+        seen.finds.retain(|(lint, _)| lint.starts_with("nested"));
+        let is_unread = seen.unread.contains_key("src/lib.rs");
+        Ok((seen.finds, is_unread, seen.fault))
     };
     let new = ["nested-deep", "nested-too-deep"]
         .map(|lint| (lint.to_owned(), "new".to_owned()));
