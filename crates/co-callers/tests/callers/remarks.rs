@@ -200,7 +200,7 @@ fn another_workspace_of_a_commit_refuses_nothing() -> Outcome {
     let told = program.told()?;
     assert_eq!((told.said.len(), told.unread.len()), (1, 0), "{told:?}");
     assert!(
-        !told.is_clean() && beside(&told, "tool/src/lib.rs"),
+        !told.is_clean() && beside(&told, "--> src/lib.rs"),
         "{told:?}"
     );
 
