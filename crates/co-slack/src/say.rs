@@ -38,6 +38,8 @@ const NOTICE: &str = "Written by an AI. Please check it before you rely on it.";
 const OUTSIDE: &str = "I answer only in the company's own channels.";
 /// The most links beside a text: a block of Slack's holds ten parts.
 const LINKS: usize = 10;
+/// The deepest indent of a list. Slack names no bound; a deeper list stands there too.
+const DEEPEST: usize = 4;
 
 /// A text on its way out.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -180,7 +182,7 @@ impl Rich {
                         Some(_) => Bullets::Ordered,
                         None => Bullets::Bullet,
                     },
-                    indent: *depth,
+                    indent: (*depth).min(DEEPEST),
                     offset: first.map_or(0, |first| first.saturating_sub(1)),
                     elements: points.iter().map(|point| Rich::section(point)).collect(),
                 },
@@ -256,6 +258,19 @@ impl<'a> Post<'a> {
             metadata: Mark::of(mark),
         }
     }
+
+    /// The same with the words of `utterance` in one paragraph, its lists as lines and nothing in bold.
+    fn plain(mut self, utterance: &Utterance) -> Post<'a> {
+        let words = Run {
+            text: utterance.leaving().text(),
+            look: Look::default(),
+        };
+        let said = Block::RichText {
+            elements: vec![Rich::section(&[words])],
+        };
+        self.blocks.splice(..1, [said]);
+        self
+    }
 }
 
 impl Slack {
@@ -282,7 +297,8 @@ impl Slack {
         match self.standing(person)? {
             SlackStanding::Member => Ok(self.post(
                 person.workspace(),
-                &Post::of(person.user(), None, mark, utterance),
+                Post::of(person.user(), None, mark, utterance),
+                utterance,
             )?),
             SlackStanding::Outside => Err(Unsaid::Overheard),
         }
@@ -320,13 +336,15 @@ impl Slack {
     ) -> Result<ChatMessage, SlackCallError> {
         let conversation = &spot.conversation;
         let post = Post::of(conversation.id(), Some(spot.thread), &spot.mark, utterance);
-        self.post(conversation.workspace(), &post)
+        self.post(conversation.workspace(), post, utterance)
     }
 
+    /// Sends `post`, which says `utterance`, and once more in its plain form where Slack refuses the first.
     fn post(
         &self,
         workspace: &SlackWorkspace,
-        post: &Post<'_>,
+        post: Post<'_>,
+        utterance: &Utterance,
     ) -> Result<ChatMessage, SlackCallError> {
         #[derive(Deserialize)]
         struct Posted {
@@ -334,7 +352,21 @@ impl Slack {
             ts: SlackTime,
         }
         let method = "chat.postMessage";
-        let posted: Posted = self.write(method, post)?;
+        let posted: Posted = match self.write(method, &post) {
+            Err(error) if error.is_form() => {
+                tracing::warn!(%error, "slack: a post goes out in its plain form");
+                let plain = post.plain(utterance);
+                let posted = self.write(method, &plain);
+                if let Err(error) = &posted
+                    && error.is_form()
+                {
+                    let (channel, thread) = (plain.channel, plain.thread_ts);
+                    tracing::error!(%error, %workspace, channel, ?thread, "slack: a post is lost, refused in its plain form too");
+                }
+                posted?
+            }
+            posted => posted?,
+        };
         let conversation: Result<SlackConversation, SlackIdError> =
             format!("{workspace}/{}", posted.channel).parse();
         Ok(ChatMessage::Slack {
