@@ -610,15 +610,21 @@ fn a_run_whose_names_are_gone_or_others_never_starts() -> Outcome {
 #[test]
 fn a_job_whose_names_nobody_read_stays() -> Outcome {
     let bench = Bench::open()?;
-    let what = bench.tries(&[("one", &[("src/rules.rs", "rule two\n")])])?;
-    let queue = Queue::new();
-    let place = queue.runs.add(what, SystemClock.now().into())?;
-    let read = queue.runs.one(place.id())?.entry.what;
-    let stays = bench.job(&read).err().ok_or("it goes")?.to_string();
-    assert_eq!(
-        stays,
-        "the names of its tests lie beside the run's file and were not read"
-    );
-    queue.leaves(place);
+    let tries = bench.tries(&[("one", &[("src/rules.rs", "rule two\n")])])?;
+    let picks = What {
+        picked: PickedTests::of(["tests::one".to_owned()].into(), 9),
+        ..tries.clone()
+    };
+    for what in [tries, picks] {
+        let queue = Queue::new();
+        let place = queue.runs.add(what, SystemClock.now().into())?;
+        let read = queue.runs.one(place.id())?.entry.what;
+        let stays = bench.job(&read).err().ok_or("it goes")?.to_string();
+        assert_eq!(
+            stays,
+            "the names of its tests lie beside the run's file and were not read"
+        );
+        queue.leaves(place);
+    }
     Ok(())
 }
