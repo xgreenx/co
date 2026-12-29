@@ -1093,11 +1093,11 @@ fn a_commits_test_for_macos_is_the_managers_in_a_terminal() {
     assert!(listed.contains("manager"), "{listed}");
 }
 
-/// Breaks: let a member say it; refuse it to the manager in a terminal; or leave the folder.
+/// Breaks: let a member say it; refuse it to the manager in a terminal; or leave what was compiled.
 #[test]
 fn the_manager_alone_has_a_request_compiled_from_nothing() {
     let (_company, case) = Case::copied("");
-    let kept = case.copy("kept-commit").join("short/ada/engine").join("r7");
+    let kept = case.copy("kept-commit").join("short/ada/engine/r7/target");
     fs::create_dir_all(&kept).expect("a folder");
     let words = ["anew", "ada/engine", "--request", "7"];
     let said = case.refused("ada", &words);

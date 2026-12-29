@@ -10,6 +10,7 @@ use co_core::{
     ConfigError,
 };
 use co_run::{
+    KeptBuild,
     Lanes,
     Runs,
     RunsError,
@@ -38,6 +39,8 @@ pub struct LeftCopies {
     pub build: Build,
     /// The queue.
     pub runs: Runs,
+    /// What else is compiled on this machine and goes last.
+    pub beside: Vec<KeptBuild>,
 }
 
 impl Duty for LeftCopies {
@@ -57,8 +60,11 @@ impl Duty for LeftCopies {
         for folder in self.runs.clear_left_copies()? {
             tracing::info!(folder = %folder.display(), "the copy of a run that was cut off is gone");
         }
-        for folder in self.runs.keep_room(&Lanes::of(&self.build)?)? {
-            tracing::info!(folder = %folder.display(), "what runs compiled is gone, for its room on the disk");
+        for folder in self
+            .runs
+            .keep_room(&Lanes::of(&self.build)?, &self.beside)?
+        {
+            tracing::info!(folder = %folder.display(), "what was compiled there is gone, for its room on the disk");
         }
         Ok(Vec::new())
     }

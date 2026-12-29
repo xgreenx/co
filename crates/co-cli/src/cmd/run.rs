@@ -177,6 +177,10 @@ use crate::{
     cmd::{
         hook::shelltoml::ShellToml,
         lock::LockArgs,
+        update::{
+            BUILDS,
+            version::Way,
+        },
     },
 };
 
@@ -237,7 +241,8 @@ pub enum RunCommand {
     /// Let nothing start for a time, or until the hold is taken out (manager, team lead).
     Hold(HoldArgs),
     /// Have the next run of a commit of a pull request compile all from nothing (manager): what its runs compiled goes.
-    /// Without a request that of the main branch goes, and that of each request with it, which began as its copy.
+    /// Without a request that of the main branch goes, and that of each request with it, which began as its copy; of `co`'s
+    /// own repository also what its versions and their tests for macOS were built from.
     Anew(AnewArgs),
     /// Start a GitHub workflow run once more after it ended (manager), by the login that merges: never for a fork, a
     /// deployment, a run started by hand, or one with a workflow, action or script that names who started the run, a
@@ -1873,7 +1878,12 @@ impl AnewArgs {
             )));
         }
         let line = self.request.map_or(Line::Main, Line::Request);
-        let went = queue.runs.compile_anew(&self.repo, line)?;
+        let of_versions = self.repo.as_str() == PROGRAM_REPOSITORY && line == Line::Main;
+        let beside = match of_versions {
+            true => Way::kept_builds(&company.home()?.work().join(BUILDS)).into(),
+            false => Vec::new(),
+        };
+        let went = queue.runs.compile_anew(&self.repo, line, &beside)?;
         Ok(match went.as_slice() {
             [] => "no run left anything compiled there\n".to_owned(),
             went => went

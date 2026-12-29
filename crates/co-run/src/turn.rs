@@ -907,8 +907,7 @@ impl Turn {
             }
         };
         let build_named = copy.as_ref().and_then(|copy| {
-            let words = words.iter().chain(&named).cloned().collect::<Vec<_>>();
-            let named = copy.names_build(&words);
+            let named = copy.names_build(&words, named.as_deref());
             named
                 .inspect_err(|error| {
                     tracing::warn!(%error, "co run: whether it compiles anew is not known");

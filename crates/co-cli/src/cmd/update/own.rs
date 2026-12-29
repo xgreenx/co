@@ -45,7 +45,10 @@ use co_github::{
     Checked,
     Commit,
 };
-use co_run::What;
+use co_run::{
+    KeptBuild,
+    What,
+};
 use co_sys::FileLock;
 use co_watch::train::End;
 use jiff::Timestamp;
@@ -55,6 +58,7 @@ use serde::{
 };
 
 use super::{
+    fencetests,
     fetch::Version,
     here::{
         Built,
@@ -361,6 +365,17 @@ impl Way<'_> {
     /// What each build writes at its end, in the update's folder `builds`.
     pub(crate) fn built_file(builds: &Path) -> PathBuf {
         Proofs::folder_in(builds).join(BUILT)
+    }
+
+    /// Where the versions and their tests for macOS alone are compiled, in the update's folder `builds`.
+    pub(crate) fn kept_builds(builds: &Path) -> [KeptBuild; 2] {
+        let folder = Proofs::folder_in(builds);
+        [(fencetests::FOLDER, fencetests::LOCK), (FOLDER, LOCK)].map(|(build, lock)| {
+            KeptBuild {
+                folder: folder.join(build),
+                lock: folder.join(lock),
+            }
+        })
     }
 
     /// The newest of `later`, the commits of `repo`'s main after a version, newest first, that this machine builds: its

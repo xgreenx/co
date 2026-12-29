@@ -14,7 +14,13 @@ use co_watch::{
 };
 
 use super::Starting;
-use crate::cmd::daemon::common::Common;
+use crate::cmd::{
+    daemon::common::Common,
+    update::{
+        BUILDS,
+        version::Way,
+    },
+};
 
 impl Starting<'_> {
     /// Starts [`RunsOver`], [`LeftBranches`], [`LeftCopies`], [`HostedEnds`] and [`RunEnds`].
@@ -47,6 +53,7 @@ impl Starting<'_> {
             self.start(LeftCopies {
                 build: daemon.build.clone(),
                 runs: runs.clone(),
+                beside: Way::kept_builds(&daemon.home.work().join(BUILDS)).into(),
             })?;
             if let Some(heard) = hosted_heard {
                 self.start(HostedEnds {

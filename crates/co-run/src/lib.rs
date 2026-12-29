@@ -135,6 +135,7 @@ pub use lanes::{
     Started,
     WholeRun,
 };
+pub use left::KeptBuild;
 pub use lent::{
     LentError,
     LentRepo,

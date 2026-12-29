@@ -3,6 +3,7 @@
 use std::{
     collections::BTreeSet,
     fs,
+    io::ErrorKind,
     path::{
         Path,
         PathBuf,
@@ -14,10 +15,14 @@ use std::{
 };
 
 use co_core::{
+    BeginsAnother,
     IfThere as _,
     Repo,
 };
-use co_sys::OwnFolder as _;
+use co_sys::{
+    FileLock,
+    OwnFolder as _,
+};
 
 use crate::{
     copies::{
@@ -33,6 +38,7 @@ use crate::{
     },
     standing::{
         KEPT,
+        LeftBehind as _,
         Standing,
     },
 };
@@ -58,15 +64,40 @@ enum Kind {
     Main,
 }
 
+/// A folder outside the queue that holds what is compiled anew where it is missing.
+#[derive(Clone, Debug)]
+pub struct KeptBuild {
+    /// It.
+    pub folder: PathBuf,
+    /// The file that whoever builds there has locked.
+    pub lock: PathBuf,
+}
+
+impl KeptBuild {
+    /// Its lock; none while somebody builds there.
+    fn take(&self) -> Result<Option<FileLock>, RunsError> {
+        FileLock::try_open(&self.lock).map_err(RunsError::io(&self.lock))
+    }
+
+    fn remove(&self) -> Result<(), RunsError> {
+        self.folder
+            .remove_own()
+            .map_err(RunsError::io(&self.folder))
+    }
+}
+
 impl Runs {
-    /// Removes the copies of runs of a commit that no run uses, and gives their folders. One of a kept folder rests again.
+    /// Removes the copies of runs of a commit that no run uses, and gives their folders. One of a kept folder rests again, and
+    /// one that was cut off while it was copied goes.
     ///
     /// Each is renamed while the caller holds the queue's order, in which alone a run gets its place, and removed after it:
     /// gigabytes go without a run that waits for them, and one that starts meanwhile lays its copy anew. A folder that does not
     /// go is an error once all others went.
     pub fn clear_left_copies(&self) -> Result<Vec<PathBuf>, RunsError> {
         let copies = self.folder().with_file_name(FOLDER);
-        if Runs::filled(&copies)?.is_empty() {
+        if Runs::filled(&copies)?.is_empty()
+            && Runs::halves(&copies, &BTreeSet::new())?.is_empty()
+        {
             return Ok(Vec::new());
         }
         let order = self.order()?;
@@ -93,6 +124,15 @@ impl Runs {
             match Runs::put_aside(&copies, &folder, &name) {
                 Ok(gone) => {
                     left.push(folder);
+                    leaving.push(gone);
+                }
+                Err(error) => stays = stays.and(Err(error)),
+            }
+        }
+        for half in Runs::halves(&copies, &used)? {
+            match Runs::put_aside(&copies, &half, &format!("half{OF_COMMIT}")) {
+                Ok(gone) => {
+                    left.push(half);
                     leaving.push(gone);
                 }
                 Err(error) => stays = stays.and(Err(error)),
@@ -129,7 +169,7 @@ impl Runs {
                     .elapsed()
                     .is_ok_and(|rested| rested < RESTS);
                 if over && !lately {
-                    leaving.push(Runs::put_aside(&copies, &folder, &line.name())?);
+                    leaving.push(Runs::put_line_aside(&copies, &folder, line)?);
                 }
             }
         }
@@ -140,13 +180,19 @@ impl Runs {
         Ok(())
     }
 
-    /// Removes the kept folder of `line` of `repo` at each place, and with that of the main branch those that began as its
-    /// copies; gives those that went. Refused while a run is at one of the places.
+    /// Has the next run of `line` of `repo` find nothing compiled at each place, and with the main branch each that began as
+    /// its copy, and the builds `beside`; gives the folders that went. Refused while a run is at one of them.
     pub fn compile_anew(
         &self,
         repo: &Repo,
         line: Line,
+        beside: &[KeptBuild],
     ) -> Result<Vec<PathBuf>, RunsError> {
+        let mut locks = Vec::new();
+        for build in beside.iter().filter(|build| build.folder.exists()) {
+            let busy = || RunsError::Building(build.folder.display().to_string());
+            locks.push((build, build.take()?.ok_or_else(busy)?));
+        }
         let copies = self.folder().with_file_name(FOLDER);
         let order = self.order()?;
         let used = self.used_copies()?;
@@ -167,27 +213,59 @@ impl Runs {
             // One of a run that was cut off may stand there.
             let standing = Standing::of(&copies, &named(&place));
             standing.leave().map_err(RunsError::io(&place))?;
-            for (other, folder) in Runs::lines(&place.join(repo.to_string()))? {
+            let of_repo = place.join(repo.to_string());
+            for (other, folder) in Runs::lines(&of_repo)? {
                 if line == Line::Main || other == line {
-                    leaving.push(Runs::put_aside(&copies, &folder, &other.name())?);
-                    went.push(folder);
+                    let held = folder.holds_any();
+                    leaving.push(Runs::put_line_aside(&copies, &folder, other)?);
+                    went.extend(held.then_some(folder));
                 }
+            }
+            if let Line::Request(_) = line
+                && of_repo.exists()
+            {
+                // Where none stands, its next run begins with a copy of the main branch's.
+                let empty = of_repo.join(line.name());
+                fs::create_dir(&empty).map_err(RunsError::io(&empty))?;
             }
         }
         drop(order);
         for folder in leaving {
             folder.remove_own().map_err(RunsError::io(&folder))?;
         }
+        for (build, lock) in locks {
+            build.remove()?;
+            went.push(build.folder.clone());
+            drop(lock);
+        }
         Ok(went)
     }
 
-    /// Has output go until the disk holds what a run under `lanes` needs and some more.
-    pub fn keep_room(&self, lanes: &Lanes) -> Result<Vec<PathBuf>, RunsError> {
-        self.give_room(lanes.room(), None)
+    /// Has output go until the disk holds what a run under `lanes` needs and some more: that of the runs first, then the builds
+    /// `beside` at which nobody is.
+    pub fn keep_room(
+        &self,
+        lanes: &Lanes,
+        beside: &[KeptBuild],
+    ) -> Result<Vec<PathBuf>, RunsError> {
+        let room = lanes.room();
+        let mut went = self.give_room(room, None)?;
+        for build in beside {
+            if !build.folder.exists() || !room.is_short(self.folder(), false)? {
+                continue;
+            }
+            if let Some(lock) = build.take()? {
+                build.remove()?;
+                went.push(build.folder.clone());
+                drop(lock);
+            }
+        }
+        Ok(went)
     }
 
     /// The same under `room`, for the run that `waits` with its kept folder where it has one: no more goes than it needs,
-    /// and of the folders at its place all but its own may.
+    /// and of the folders at its place all but its own may. A run of a member may not touch what a run of a commit compiled,
+    /// and starts where there is room all the same.
     pub(crate) fn give_room(
         &self,
         room: Room,
@@ -208,7 +286,19 @@ impl Runs {
             let Some(first) = may_go.into_iter().next() else {
                 break
             };
-            let gone = Runs::put_aside(&copies, &first.folder, "output")?;
+            let name = match first.kind {
+                Kind::Lane => "output".to_owned(),
+                Kind::Request | Kind::Main => format!("output{OF_COMMIT}"),
+            };
+            let gone = match Runs::put_aside(&copies, &first.folder, &name) {
+                Err(RunsError::Io { source, .. })
+                    if waits.is_some()
+                        && source.kind() == ErrorKind::PermissionDenied =>
+                {
+                    break
+                }
+                gone => gone?,
+            };
             drop(order);
             gone.remove_own().map_err(RunsError::io(&gone))?;
             went.push(first.folder);
@@ -231,18 +321,18 @@ impl Runs {
             }
         }
         for rests in Runs::resting(copies, used)? {
-            for owner in Runs::folders(&rests)? {
-                for repo in Runs::folders(&owner)? {
-                    let lines = Runs::lines(&repo)?.into_iter();
-                    outputs.extend(lines.map(|(line, folder)| Output {
-                        kind: match line {
-                            Line::Main => Kind::Main,
-                            Line::Request(_) | Line::Other => Kind::Request,
-                        },
-                        used: Runs::used_at(&folder),
-                        folder,
-                    }));
-                }
+            for repo in Runs::of_repos(&rests)? {
+                let mut lines = Runs::lines(&repo)?;
+                // An empty one says that its next run compiles all.
+                lines.retain(|(_, folder)| folder.holds_any());
+                outputs.extend(lines.into_iter().map(|(line, folder)| Output {
+                    kind: match line {
+                        Line::Main => Kind::Main,
+                        Line::Request(_) | Line::Other => Kind::Request,
+                    },
+                    used: Runs::used_at(&folder),
+                    folder,
+                }));
             }
         }
         Ok(outputs)
@@ -259,6 +349,31 @@ impl Runs {
             !used.contains(&format!("{place}{OF_COMMIT}"))
         });
         Ok(places)
+    }
+
+    /// The folder of each repository in that of a place.
+    fn of_repos(rests: &Path) -> Result<Vec<PathBuf>, RunsError> {
+        let mut repos = Vec::new();
+        for owner in Runs::folders(rests)? {
+            repos.extend(Runs::folders(&owner)?);
+        }
+        Ok(repos)
+    }
+
+    /// The copies of kept folders that are not whole, at each place at which no run is.
+    fn halves(copies: &Path, used: &BTreeSet<String>) -> Result<Vec<PathBuf>, RunsError> {
+        let mut halves = Vec::new();
+        for rests in Runs::resting(copies, used)? {
+            for repo in Runs::of_repos(&rests)? {
+                halves.extend(Runs::folders(&repo)?);
+            }
+        }
+        let is_half = |folder: &PathBuf| {
+            let name = folder.file_name().unwrap_or_default().to_string_lossy();
+            name.ends_with(<Path as BeginsAnother>::HALF)
+        };
+        halves.retain(is_half);
+        Ok(halves)
     }
 
     /// The kept folders in that of a repository.
@@ -296,14 +411,21 @@ impl Runs {
             .unwrap_or(SystemTime::UNIX_EPOCH)
     }
 
-    /// Renames `folder` to one of `copies` that is on its way out, and gives that.
+    /// The same for the kept folder of `line`.
+    fn put_line_aside(
+        copies: &Path,
+        folder: &Path,
+        line: Line,
+    ) -> Result<PathBuf, RunsError> {
+        Runs::put_aside(copies, folder, &format!("{}{OF_COMMIT}", line.name()))
+    }
+
+    /// Renames `folder` to one of `copies` that is on its way out, and gives that. The lock of a company keeps from a member
+    /// each `name` that ends as that of a commit's run.
     fn put_aside(copies: &Path, folder: &Path, name: &str) -> Result<PathBuf, RunsError> {
-        let name = name.strip_suffix(OF_COMMIT).unwrap_or(name);
         // Another call may still remove the one that went before.
         let gone = (1..)
-            .map(|number: u64| {
-                copies.join(format!("{LEAVING}{number}-{name}{OF_COMMIT}"))
-            })
+            .map(|number: u64| copies.join(format!("{LEAVING}{number}-{name}")))
             .find(|path| !path.exists())
             .unwrap_or_else(|| copies.join(LEAVING));
         folder.open_own();
@@ -311,7 +433,8 @@ impl Runs {
         Ok(gone)
     }
 
-    /// The names of the copies of runs of a commit in `copies` that hold anything, or that can't be looked into.
+    /// The names of the copies of runs of a commit in `copies` that hold anything, or that can't be looked into, and of all
+    /// that is on its way out.
     fn filled(copies: &Path) -> Result<BTreeSet<String>, RunsError> {
         let Some(listed) = fs::read_dir(copies)
             .if_there()
@@ -330,10 +453,8 @@ impl Runs {
                     held.is_some_and(|mut held| held.next().is_some())
                 })
             };
-            if name.ends_with(OF_COMMIT)
-                && name != KEPT
-                && (name.starts_with(LEAVING) || holds(&entry.path()))
-            {
+            let is_of_commit = name.ends_with(OF_COMMIT) && name != KEPT;
+            if name.starts_with(LEAVING) || (is_of_commit && holds(&entry.path())) {
                 filled.insert(name);
             }
         }

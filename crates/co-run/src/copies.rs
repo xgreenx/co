@@ -492,8 +492,12 @@ impl Copy {
     }
 
     /// All that decides which packages of others the command of `words` compiles there: the lock file, the manifests and
-    /// cargo's settings, as git has them, the toolchain and the settings of the queue.
-    pub(crate) fn names_build(&self, words: &[String]) -> Result<String, CopyError> {
+    /// cargo's settings, as git has them, the `toolchain` that was named and the settings of the queue.
+    pub(crate) fn names_build(
+        &self,
+        words: &[String],
+        toolchain: Option<&str>,
+    ) -> Result<String, CopyError> {
         let files = [
             "*Cargo.toml",
             "*Cargo.lock",
@@ -504,7 +508,8 @@ impl Copy {
         let mut all = Sha256::new();
         for part in [
             files,
-            words.join("\0"),
+            Builds::deciding(words).join("\0"),
+            toolchain.unwrap_or_default().to_owned(),
             toml::to_string(&self.building.cargo)?,
             format!("{:?} {:?}", self.building.env, self.jobs),
         ] {
@@ -520,12 +525,11 @@ impl Copy {
         named: &str,
         log: &Path,
     ) -> Result<BTreeSet<String>, CopyError> {
-        let said = fs::read(log).map_err(CopyError::io(log))?;
         let target = self.output.folder();
         if !target.is_dir() {
             return Ok(BTreeSet::new());
         }
-        Builds::over(&target).compiled_anew(named, &String::from_utf8_lossy(&said))
+        Builds::over(&target).compiled_anew(named, log)
     }
 
     /// Leaves it once nothing of the run goes on: what the next run may find stays.

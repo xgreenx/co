@@ -124,6 +124,7 @@ impl OfLine {
         }
         fs::create_dir_all(&self.of_repo).map_err(CopyError::io(&self.of_repo))?;
         let finds = match (own.exists(), main.exists()) {
+            (true, _) if !own.holds_any() => "nothing compiled",
             (true, _) => "what the run before on this work compiled",
             (false, true) => {
                 main.begin(&own)?;
@@ -131,7 +132,7 @@ impl OfLine {
             }
             (false, false) => {
                 fs::create_dir(&own).map_err(CopyError::io(&own))?;
-                "nothing compiled"
+                "nothing compiled, nor does a run at the head of the main branch have a folder here to begin with"
             }
         };
         let named = own.with_extension("line");
@@ -165,12 +166,19 @@ impl OfLine {
 }
 
 /// What a run leaves in its folder.
-trait LeftBehind {
+pub(crate) trait LeftBehind {
+    /// Whether anything lies in it.
+    fn holds_any(&self) -> bool;
+
     /// Ends each program of this user that was started from a file in it, and waits until it is gone.
     fn end_programs(&self) -> io::Result<()>;
 }
 
 impl LeftBehind for Path {
+    fn holds_any(&self) -> bool {
+        fs::read_dir(self).is_ok_and(|mut held| held.next().is_some())
+    }
+
     #[expect(
         clippy::disallowed_methods,
         reason = "the system tells nobody but its parent when a process is gone"

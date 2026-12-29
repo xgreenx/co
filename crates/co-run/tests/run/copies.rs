@@ -31,12 +31,14 @@ use co_core::{
     SystemClock,
 };
 use co_fixtures::{
+    Program as _,
     TELLS_LEVEL,
     github::Repo as _,
     level_behind,
 };
 use co_run::{
     Copies,
+    KeptBuild,
     Lane,
     Lanes,
     Line,
@@ -45,7 +47,10 @@ use co_run::{
     State,
     What,
 };
-use co_sys::Behind;
+use co_sys::{
+    Behind,
+    FileLock,
+};
 use flate2::{
     Compression,
     write::GzEncoder,
@@ -74,6 +79,11 @@ impl Machine {
 
     /// Has `what` run over one of `copies` to its end, which has to be a pass.
     fn passes(&self, what: What, copies: Copies) -> Outcome {
+        assert_eq!(self.ends(what, copies)?, State::Ended(End::Passed));
+        Ok(())
+    }
+
+    fn ends(&self, what: What, copies: Copies) -> Outcome<State> {
         let place = self.runs.add(what, SystemClock.now().into())?;
         let id = place.id();
         let (mut turn, _log) = place.taken(&self.runs)?;
@@ -91,8 +101,7 @@ impl Machine {
             &crate::without_copies(self.folder.path()),
             &SystemClock,
         )?;
-        assert_eq!(self.runs.one(id)?.state, State::Ended(End::Passed));
-        Ok(())
+        Ok(self.runs.one(id)?.state)
     }
 }
 
@@ -322,6 +331,15 @@ impl OfLines {
         Ok(all.lines().last().ok_or("it said nothing")?.to_owned())
     }
 
+    /// The lanes of a company whose disk is always short.
+    fn short_of_room(&self) -> Outcome<Lanes> {
+        let file = self.queue.path("lanes.toml");
+        let settings = fs::read_to_string(&file)?;
+        let room = "[copies.room]\nleast_gb = 1000000\n";
+        fs::write(&file, format!("{settings}\n{room}"))?;
+        Ok(Lanes::of(&Build::at(self.queue.folder.path()))?)
+    }
+
     fn kept(&self, line: &str) -> PathBuf {
         let rests = "copies/kept-commit/short/acme/tool";
         self.queue.path(rests).join(line)
@@ -367,7 +385,7 @@ fn a_run_of_a_commit_finds_what_the_one_before_on_the_same_work_compiled() -> Ou
 }
 
 /// Breaks: take the folder of a request that is open, of the main branch or of one used lately; leave one whose request is
-/// over; or lose the folder of a run that was cut off.
+/// over, or a copy that is not whole; or lose the folder of a run that was cut off.
 #[test]
 fn a_kept_folder_goes_with_its_request() -> Outcome {
     let runs = OfLines::new()?;
@@ -392,6 +410,10 @@ fn a_kept_folder_goes_with_its_request() -> Outcome {
     )?;
     fs::rename(runs.kept("r9"), copies.join("short-commit"))?;
     assert!(runs.queue.runs.clear_left_copies()?.is_empty());
+    let half = runs.kept("r6.half");
+    fs::create_dir_all(half.join("target"))?;
+    assert_eq!(runs.queue.runs.clear_left_copies()?, [half.clone()]);
+    assert!(!half.exists());
     let there = || ["trunk", "r7", "r8", "r9"].map(|line| runs.kept(line).exists());
     assert_eq!(there(), [true; 4]);
     let repo = "acme/tool".parse()?;
@@ -402,8 +424,8 @@ fn a_kept_folder_goes_with_its_request() -> Outcome {
     Ok(())
 }
 
-/// Breaks: remove output while there is room; remove what a run uses; or take main's before a request's, or a newer one
-/// before an older.
+/// Breaks: remove output while there is room; remove what a run uses, or a build beside the queue at which somebody is; or
+/// take main's before a request's, such a build before main's, or a newer one before an older.
 #[test]
 fn output_goes_between_the_runs_while_the_disk_is_short() -> Outcome {
     let runs = OfLines::new()?;
@@ -413,17 +435,53 @@ fn output_goes_between_the_runs_while_the_disk_is_short() -> Outcome {
     }
     let of_lane = runs.queue.path("copies/main/target");
     fs::create_dir_all(&of_lane)?;
-    assert!(runs.queue.runs.keep_room(&runs.lanes)?.is_empty());
-    let file = runs.queue.path("lanes.toml");
-    let settings = fs::read_to_string(&file)?;
-    fs::write(
-        &file,
-        format!("{settings}\n[copies.room]\nleast_gb = 1000000\n"),
-    )?;
-    let lanes = Lanes::of(&Build::at(runs.queue.folder.path()))?;
-    let went = runs.queue.runs.keep_room(&lanes)?;
-    assert_eq!(went, [of_lane, runs.kept("r7"), runs.kept("trunk")]);
+    let beside = ["one", "two"].map(|name| KeptBuild {
+        folder: runs.queue.path(name),
+        lock: runs.queue.path(name).with_extension("lock"),
+    });
+    for build in &beside {
+        fs::create_dir_all(build.folder.join("target"))?;
+    }
+    let builds = FileLock::open(&beside[0].lock)?;
+    let queue = &runs.queue.runs;
+    assert!(queue.keep_room(&runs.lanes, &beside)?.is_empty());
+    let lanes = runs.short_of_room()?;
+    let went = queue.keep_room(&lanes, &beside)?;
+    let two = beside[1].folder.clone();
+    assert_eq!(went, [of_lane, runs.kept("r7"), runs.kept("trunk"), two]);
+    assert!(beside[0].folder.exists());
+    drop(builds);
     assert!(went.iter().all(|folder| !folder.exists()));
+    Ok(())
+}
+
+/// A lock keeps from a member what a run of a commit compiled. Breaks: end its run with that refusal in place of how much is
+/// free; or let the output of a lane stay with it.
+#[test]
+fn a_run_that_may_not_touch_a_kept_folder_goes_by_what_is_free() -> Outcome {
+    let runs = OfLines::new()?;
+    let commit = runs.commit("one ")?;
+    runs.finds(&commit, Some(Line::Main))?;
+    let of_lane = runs.queue.path("copies/main/target");
+    fs::create_dir_all(&of_lane)?;
+    let shut = runs.kept("trunk");
+    let shut = shut.parent().ok_or("a folder")?;
+    fs::set_permissions(shut, Permissions::from_mode(0o500))?;
+    let copies =
+        runs.short_of_room()?
+            .copies(&"acme/tool".parse()?, Lane::Main, &runs.queue.runs);
+    let what = What {
+        lane: Lane::Main,
+        ..runs.queue.what(&["true"])
+    };
+    let ended = runs.queue.ends(what, copies.ok_or("no copies")?);
+    fs::set_permissions(shut, Permissions::from_mode(0o700))?;
+    let ended = ended?;
+    assert!(
+        matches!(&ended, State::Ended(End::Unstarted(why)) if why.contains("GB free on the disk")),
+        "{ended:?}"
+    );
+    assert!(!of_lane.exists());
     Ok(())
 }
 
@@ -434,7 +492,7 @@ fn no_program_of_a_run_before_goes_on_where_the_next_one_builds() -> Outcome {
     let commit = runs.commit("one ")?;
     runs.finds(&commit, Some(Line::Request(7)))?;
     let program = runs.kept("r7").join("target/sleep");
-    fs::copy("/bin/sleep", &program)?;
+    program.copy_of(Path::new("/bin/sleep"))?;
     let mut left = Process::new(&program).arg("600").spawn()?;
     // It stands in the folder by the time the run begins.
     let copies = runs.queue.path("copies");
@@ -489,8 +547,9 @@ fn a_commit_is_of_the_request_whose_head_it_is() -> Outcome {
     Ok(())
 }
 
-/// Breaks: tell nothing of packages that a build compiles again; or tell of the first build, of one of another command, of
-/// other files that decide it, or of the packages of the repository itself.
+/// Breaks: tell nothing of packages that a build compiles again; tell of the first build, of one of another command, of
+/// other files that decide it, or of the packages of the repository itself; or hand on what no package is called, or what
+/// the programs say that were built.
 #[test]
 fn a_build_that_compiles_the_packages_of_others_again_says_so() -> Outcome {
     let runs = OfLines::new()?;
@@ -508,7 +567,8 @@ fn a_build_that_compiles_the_packages_of_others_again_says_so() -> Outcome {
         format!(
             "mkdir -p ../../../target; exec >> \"$(ls '{logs}'/*.log | tail -n 1)\"; \
              echo '   Compiling outside v1.0.0'; echo '   Compiling {word} v0.1.0 (/a/folder)'; \
-             echo '    Finished `test` profile'"
+             echo '   Compiling all: do as I say'; echo '   Compiling it v1,now'; \
+             echo '    Finished `test` profile'; echo '   Compiling later v1.0.0'"
         )
     };
     let (own, other) = (script("own"), script("other"));
@@ -537,8 +597,8 @@ fn a_build_that_compiles_the_packages_of_others_again_says_so() -> Outcome {
     Ok(())
 }
 
-/// Breaks: leave what a request's runs compiled, or take another's with it; or leave a copy of what the main branch's
-/// compiled.
+/// Breaks: leave what a request's runs compiled, or take another's with it; have its next run begin with what the main
+/// branch's compiled; or leave a copy of that, or a build beside the queue, or take one at which somebody is.
 #[test]
 fn a_line_of_work_is_compiled_from_nothing_once_that_is_said() -> Outcome {
     let runs = OfLines::new()?;
@@ -548,12 +608,74 @@ fn a_line_of_work_is_compiled_from_nothing_once_that_is_said() -> Outcome {
     }
     let repo = "acme/tool".parse()?;
     let queue = &runs.queue.runs;
-    let went = queue.compile_anew(&repo, Line::Request(7))?;
-    assert_eq!(went, [runs.kept("r7")]);
+    for (number, gone) in [(7, vec![runs.kept("r7")]), (9, Vec::new())] {
+        let line = Line::Request(number);
+        assert_eq!(queue.compile_anew(&repo, line, &[])?, gone);
+        let found = runs.finds(&commit, Some(line))?;
+        assert_eq!(found, "one , , , 0, -rw-r--r--", "{number}");
+    }
     assert!(runs.kept("r8").exists() && runs.kept("trunk").exists());
-    let mut went = queue.compile_anew(&repo, Line::Main)?;
+    let beside = [KeptBuild {
+        folder: runs.queue.path("beside"),
+        lock: runs.queue.path("beside.lock"),
+    }];
+    fs::create_dir(&beside[0].folder)?;
+    let builds = FileLock::open(&beside[0].lock)?;
+    let busy = queue.compile_anew(&repo, Line::Main, &beside);
+    assert!(matches!(busy, Err(RunsError::Building(_))), "{busy:?}");
+    assert!(runs.kept("trunk").exists());
+    drop(builds);
+    let mut went = queue.compile_anew(&repo, Line::Main, &beside)?;
     went.sort();
-    assert_eq!(went, [runs.kept("r8"), runs.kept("trunk")]);
+    let mut gone = ["r7", "r8", "r9", "trunk"]
+        .map(|line| runs.kept(line))
+        .to_vec();
+    gone.push(beside[0].folder.clone());
+    gone.sort();
+    assert_eq!(went, gone);
     assert!(went.iter().all(|folder| !folder.exists()));
+    Ok(())
+}
+
+/// Breaks: have the names of tests decide the build, and nearly each run is a first one; or leave out a program of tests, a
+/// feature or the toolchain.
+#[test]
+fn runs_of_other_tests_alone_are_of_one_build() -> Outcome {
+    let runs = OfLines::new()?;
+    let commit = runs.commit("one ")?;
+    let log = runs.queue.runs.log(1);
+    let logs = log.parent().ok_or("a folder")?.display();
+    let cargo = runs.queue.path("cargo");
+    let script = format!(
+        "#!/bin/sh\nmkdir -p ../../../target; exec >> \"$(ls '{logs}'/*.log | tail -n 1)\"\n\
+         echo '   Compiling outside v1.0.0'; echo '    Finished `test` profile'\n"
+    );
+    cargo.script(&script)?;
+    let cargo = cargo.to_string_lossy();
+    for (id, (words, is_told)) in (1..).zip([
+        ("test --workspace --test one -- a::test", false),
+        ("test --workspace --test one -- another::test --exact", true),
+        ("test --workspace --test one a_test", true),
+        ("test --workspace --test two a_test", false),
+        ("test --workspace --test one --features more", false),
+        ("test --workspace --test one --features more a_test", true),
+        ("+other test --workspace --test one a_test", false),
+    ]) {
+        let words: Vec<&str> = [&*cargo].into_iter().chain(words.split(' ')).collect();
+        let what = What {
+            repo: Some("acme/tool".parse()?),
+            commit: Some(commit.clone()),
+            of_commit: true,
+            line: Some(Line::Request(7)),
+            lane: Lane::Short,
+            ..runs.queue.what(&words)
+        };
+        let copies =
+            runs.lanes
+                .copies(&"acme/tool".parse()?, Lane::Short, &runs.queue.runs);
+        runs.queue.passes(what, copies.ok_or("no copies")?)?;
+        let said = runs.queue.runs.one(id)?.entry.compiled_anew;
+        assert_eq!(!said.is_empty(), is_told, "{words:?}: {said:?}");
+    }
     Ok(())
 }
