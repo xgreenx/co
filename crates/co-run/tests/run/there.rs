@@ -722,7 +722,7 @@ fn what_clippy_calls_safe_goes_into_the_files_as_they_stand() -> Outcome {
         "{log}"
     );
     let offer = format!(
-        "`co run mend {id}` makes the rewrites that the compiler calls safe, in src/lib.rs, src/other.rs;"
+        "`co run mend {id}` makes the rewrites that the compiler calls safe for what this run compiled, in src/lib.rs, src/other.rs;"
     );
     assert!(log.contains(&offer), "{log}");
 
@@ -790,6 +790,54 @@ fn a_file_is_found_from_the_top_of_its_workspace_alone() -> Outcome {
         assert_eq!(fs::read_to_string(bench.clone.join(file))?, MENDED);
         bench.put(file, TOOL)?;
     }
+    Ok(())
+}
+
+/// Breaks: take a file's rewrites whole or not at all, so that one which another run made already keeps the rest out; call that
+/// one left; or keep silent of a place that changed since.
+#[test]
+fn two_runs_that_share_a_rewrite_are_both_made() -> Outcome {
+    let (queue, bench) = (Queue::new(), Bench::open()?);
+    let text = |second: &str, last: &str| -> String {
+        let lines = (1..=40).map(|line| match line {
+            2 => format!("{second}\n"),
+            35 => format!("{last}\n"),
+            line => format!("line {line}\n"),
+        });
+        lines.collect()
+    };
+    let file = "src/lib.rs";
+    bench.commit(&[(file, &text("two", "last"))])?;
+    for (id, second, last) in [(1, "TWO", "last"), (2, "TWO", "LAST")] {
+        bench.put(file, text(second, last))?;
+        let patch = bench.git(&["diff", "--no-color", "--no-ext-diff"])? + "\n";
+        let kept = queue.runs.log(id).with_extension("patch");
+        fs::create_dir_all(kept.parent().ok_or("a folder")?)?;
+        fs::write(kept, patch)?;
+    }
+    bench.put(file, text("two", "last"))?;
+    let mended = |id| -> Outcome<(Vec<String>, Vec<String>, Vec<String>)> {
+        let mends = queue.runs.mends(id)?.ok_or("a patch")?;
+        let mended = mends
+            .apply(&bench.clone, &System::default())
+            .map_err(|why| why.to_string())?;
+        Ok((mended.files, mended.held, mended.left))
+    };
+    let (one, none) = (vec![file.to_owned()], Vec::new());
+    let made = (one.clone(), none.clone(), none.clone());
+    assert_eq!(mended(1)?, made);
+    assert_eq!(mended(2)?, made);
+    assert_eq!(
+        fs::read_to_string(bench.clone.join(file))?,
+        text("TWO", "LAST")
+    );
+    assert_eq!(mended(2)?, (none.clone(), one.clone(), none.clone()));
+    bench.put(file, text("two", "mine"))?;
+    assert_eq!(mended(2)?, (one.clone(), none, one));
+    assert_eq!(
+        fs::read_to_string(bench.clone.join(file))?,
+        text("TWO", "mine")
+    );
     Ok(())
 }
 

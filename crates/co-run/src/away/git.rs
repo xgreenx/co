@@ -293,6 +293,12 @@ impl Git<'_> {
         Ok(done.succeeded())
     }
 
+    /// Whether the clone's files hold what `patch` puts into them.
+    pub(crate) fn has_applied(&self, patch: &str) -> Result<bool, Stays> {
+        let done = self.run(&["apply", "--reverse", "--check"], patch, None)?;
+        Ok(done.succeeded())
+    }
+
     /// The files of `tree`, or of a commit's, by their paths, each with its id.
     pub(crate) fn files(&self, tree: &Sha) -> Result<BTreeMap<String, String>, Stays> {
         self.held_as(tree, |_| true)

@@ -289,7 +289,7 @@ fn a_push_names_the_command_that_makes_the_safe_rewrites() {
 
     let tells = pushes.tells(1);
     assert!(
-        tells.contains("  - `co run mend 2` makes the rewrites that the compiler calls safe, in lamp;"),
+        tells.contains("  - `co run mend 2` makes the rewrites that the compiler calls safe for what this run compiled, in lamp;"),
         "{tells}"
     );
     let others = pushes.case.refused("grace", &["mend", "2"]);
@@ -304,9 +304,12 @@ fn a_push_names_the_command_that_makes_the_safe_rewrites() {
     assert_eq!(holds(), "bulb\n");
     assert_eq!(clone.head(), head);
     let again = pushes.case.passes("ada", &["mend", "2"]);
+    assert_eq!(again, "nothing to do, they hold it already: lamp\n");
+    fs::write(clone.join("lamp"), "candle").expect("a file");
+    let changed = pushes.case.passes("ada", &["mend", "2"]);
     assert_eq!(
-        again,
-        "left as they are, since they changed or hold it already: lamp\n"
+        changed,
+        "not rewritten where they changed since: lamp; run Clippy again for what is left\n"
     );
     let none = pushes.case.refused("ada", &["mend", "3"]);
     assert!(none.contains("offers no rewrite"), "{none}");
