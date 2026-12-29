@@ -72,6 +72,8 @@ pub(crate) const MOVED: &str = "refs/co/tasks-moved";
 const REFS: [&str; 3] = [HEADS, MARK, SEEN];
 /// The folder in the checkout's git folder where the repository stands that does not serve.
 const ASIDE: &str = "co-tasks";
+/// How old a lock on the note is when a program that died left it: git keeps one for the time of a write.
+const LEFT_OVER: Duration = Duration::from_secs(300);
 /// What keeps the checkout's fetches from the store's branch.
 const PASSED_OVER: &str = "^refs/heads/tasks";
 /// The setting with what a fetch brings.
@@ -531,7 +533,14 @@ impl ReadStore {
         let lock = note.with_extension("lock");
         let mut held = match File::create_new(&lock) {
             Ok(held) => held,
-            Err(error) if error.kind() == ErrorKind::AlreadyExists => return Ok(()),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+                let laid = fs::metadata(&lock).and_then(|lock| lock.modified()).ok();
+                let age = laid.and_then(|laid| laid.elapsed().ok());
+                if age.is_some_and(|age| age > LEFT_OVER) {
+                    tracing::warn!(lock = %lock.display(), "co_store::store::ReadStore::note_apart: a lock left over keeps the note of the store's move from its file");
+                }
+                return Ok(());
+            }
             Err(error) => return Err(StoreError::io_at(&lock, error)),
         };
         let laid = match GitDir::of(&checkout).and_then(|git| git.commit(MOVED)) {

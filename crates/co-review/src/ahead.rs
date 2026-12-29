@@ -107,7 +107,7 @@ impl Ahead {
             })
     }
 
-    /// The runs of `workflow` that a push to `branch`, the default one of `repo`, started.
+    /// The runs of `workflow` that test `branch`, the default one of `repo`, the newest first.
     pub(crate) fn runs(
         &self,
         github: &impl GitHub,
@@ -115,7 +115,7 @@ impl Ahead {
         workflow: &str,
     ) -> Result<Vec<WorkflowRun>, GitHubError> {
         self.runs.get((repo.clone(), workflow.to_owned()), || {
-            github.runs(repo, workflow, "push", Some(branch))
+            github.main_runs(repo, workflow, branch)
         })
     }
 

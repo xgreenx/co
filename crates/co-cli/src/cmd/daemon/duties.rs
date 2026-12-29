@@ -325,7 +325,13 @@ const TIMED: &[Timed] = &[
         start: |starting| starting.rounds(),
     },
     Timed {
-        names: &["hosted-ends", "left-branches", "run-ends", "runs-over"],
+        names: &[
+            "hosted-ends",
+            "left-branches",
+            "left-copies",
+            "run-ends",
+            "runs-over",
+        ],
         start: |starting| starting.run_ends(),
     },
     Timed {

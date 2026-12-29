@@ -150,6 +150,49 @@ fn a_command_whose_check_crashes_is_refused() -> Outcome {
     Ok(())
 }
 
+/// Breaks: know the short names or the other spellings of the shipped programs alone; read those of one row alone; or take a
+/// command for the queue's that it does not start.
+#[test]
+fn a_build_is_known_by_each_name_that_its_row_gives_it() -> Outcome {
+    let desk = Desk::open("")?;
+    let settings = "programs = [\"cargo test\", \"npx playwright test\", \"lamp build\"]\nby_hand = []\n\
+                    [start.lamp]\nstart = [\"lamp\"]\naliases = { b = \"build\" }\n\
+                    spelled = [[\"pnpm\", \"exec\", \"lamp\"]]\noptions_after = true\nvalued = [\"--root\"]\n\
+                    [start.crates]\nstart = [\"cargo\"]\n";
+    fs::write(desk.build.path().join("lanes.toml"), settings)?;
+    for (line, queued) in [
+        ("lamp b --all", "lamp build --all"),
+        ("/opt/lamp --root shop b", "lamp build --root shop"),
+        ("pnpm exec lamp b", "lamp build"),
+        ("cargo t engine", "cargo test engine"),
+        ("playwright test", "npx playwright test"),
+        ("npm exec playwright test", "npx playwright test"),
+        ("pnpm exec playwright test", "npx playwright test"),
+        (
+            "pnpm playwright test a.spec.ts",
+            "npx playwright test a.spec.ts",
+        ),
+    ] {
+        let decision = desk
+            .answer(line)?
+            .ok_or_else(|| format!("{line}: a refusal"))?;
+        let why = decision.permission_decision_reason.ok_or("a reason")?;
+        assert!(
+            why.contains(&format!("`co run add --task <task> -- {queued}`")),
+            "{line}: {why}"
+        );
+    }
+    for line in [
+        "lamp c",
+        "lamp b --help",
+        "pnpm exec lamps b",
+        "playwright show-report",
+    ] {
+        assert_eq!(desk.answer(line)?, None, "{line}");
+    }
+    Ok(())
+}
+
 /// Breaks: read the line's first command alone; leave a `$(…)` in quotes unread; judge a session that is no member's; let a list that does not read refuse.
 #[test]
 fn a_build_that_a_member_starts_past_the_queue_is_refused_with_the_line_that_queues_it()

@@ -719,7 +719,7 @@ impl Program {
             "{} {lists:?}",
             String::from_utf8_lossy(&made.stderr)
         );
-        Ok(Index::read(&fs::read(self.index())?)?)
+        Ok(Index::read(fs::read(self.index())?.as_slice())?)
     }
 }
 
@@ -744,7 +744,7 @@ fn reaches(file: &str, old: &str, new: &str) -> Outcome<Reaches> {
     assert_eq!(text.matches(old).count(), 1, "{old:?} stands there once");
     clone.path().put(file, &text.replace(old, new))?;
     let head = clone.path().commit_all("a change");
-    let own = Index::read(&INDEX)?.commit().to_string();
+    let own = Index::read(INDEX.as_slice())?.commit().to_string();
     let index = String::from_utf8(INDEX.clone())?.replace(&own, &head);
     let asked = Asked {
         clone: clone.path(),
@@ -1101,7 +1101,7 @@ fn a_crate_is_refused_for_what_clippy_and_our_lint_find() -> Outcome {
         let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../../clippy/check.sh");
         let mut check = Command::new("sh");
         check
-            .args([script, "1.100.1", "--offline"])
+            .args([script, "1.101.0", "--offline"])
             .current_dir(world.path())
             .env("CO_CLIPPY", &*crate::CLIPPY)
             .env("CARGO_TARGET_DIR", world.path().join("target"));
@@ -1903,7 +1903,7 @@ fn the_clone_stays_as_it_is_and_its_edits_out_of_the_index() -> Outcome {
         "{}",
         String::from_utf8_lossy(&made.stderr)
     );
-    let own = Index::read(&INDEX)?.commit().to_string();
+    let own = Index::read(INDEX.as_slice())?.commit().to_string();
     let without_edit = String::from_utf8(INDEX.clone())?.replace(&own, &commit);
     assert_eq!(fs::read_to_string(program.index())?, without_edit);
     assert_eq!(times()?, before);
@@ -2338,6 +2338,56 @@ fn a_folder_that_git_ignores_is_no_fault_of_a_change() -> Outcome {
     Ok(())
 }
 
+/// Breaks: let a change off that itself makes a workspace need a folder which git ignores, where the commit before it was read;
+/// read nothing of the change that mends the settings alone; or take an index that lacks all code for one that names callers.
+#[test]
+fn a_change_that_first_needs_an_ignored_folder_is_at_fault() -> Outcome {
+    const TOP: &str = "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[workspace]\nexclude = [\"tool\"]\n";
+    const TOOL: &str = "[package]\nname = \"tool\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[workspace]\nexclude = [\"source\"]\n\n[dependencies]\n";
+    let program = Program::of(&[
+        ("Cargo.toml", TOP),
+        ("src/lib.rs", ""),
+        (".gitignore", "/tool/source\n"),
+        ("tool/Cargo.toml", TOOL),
+        (
+            "tool/Cargo.lock",
+            "version = 4\n\n[[package]]\nname = \"tool\"\nversion = \"0.1.0\"\n",
+        ),
+        ("tool/src/lib.rs", "pub fn turn() {}\n"),
+    ])?;
+    let whole = program.indexed()?;
+    let laid = format!("{TOOL}laid = {{ path = \"source/laid\" }}\n");
+    program.write("tool/Cargo.toml", &laid)?;
+    let broken = program.indexed()?;
+    program.write("tool/src/lib.rs", "pub fn turns() {}\n")?;
+    let later = program.indexed()?;
+    let state = tempfile::tempdir()?;
+    let shelf = Shelf::of(state.path(), &"a/shop".parse()?);
+    shelf.keep(&whole, None)?;
+    shelf.keep(&broken, Some(whole.commit()))?;
+    shelf.keep(&later, Some(broken.commit()))?;
+    let fault = shelf.fault(broken.commit(), None)?;
+    let told = "The code below `tool/` was not read";
+    assert!(
+        fault.as_ref().is_some_and(|why| why.contains(told)),
+        "{fault:?}"
+    );
+    // The next change finds the folder unread.
+    assert_eq!(shelf.fault(later.commit(), None)?, None);
+    let with_callers =
+        shelf.last_with_callers(program.path(), later.commit(), &System::default())?;
+    assert_eq!(with_callers.as_ref(), Some(whole.commit()));
+    program.write("tool/Cargo.toml", TOOL)?;
+    let mended = program.indexed()?;
+    let asked = Asked {
+        clone: program.path(),
+        base: later.commit().clone(),
+        head: mended.commit().clone(),
+    };
+    assert_eq!(shelf.touches_code(&asked, &System::default())?, Some(true));
+    Ok(())
+}
+
 /// Breaks: hold a commit for one that does not compile where something ended the compiler, and never read it again; or do so
 /// where another package's build script was compiled by then and had not run.
 #[test]
@@ -2740,7 +2790,7 @@ fn started_from_a_hook_it_writes_nothing_to_the_clone() -> Outcome {
     assert_eq!(clone.head(), second);
     assert_eq!(fs::read(&index)?, staged);
     assert_eq!(
-        Index::read(&fs::read(program.index())?)?
+        Index::read(fs::read(program.index())?.as_slice())?
             .commit()
             .to_string(),
         first

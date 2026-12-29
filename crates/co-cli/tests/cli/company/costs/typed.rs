@@ -495,6 +495,7 @@ pub(super) const UNMEASURED: &[&str] = &[
     "shape ask",
     "shape not",
     "shape taken",
+    "slack done",
     "slack drop",
     "slack forget",
     "slack key",

@@ -33,7 +33,9 @@ held = true
 # require, and where these require none, each that ran.
 # `most_ready`, how many pull requests of it may be ready at once: five without it. `most_drafts`, how many
 # drafts there may be beside them: three without it. `most_points`, how many points the rows of one of them have together
-# at most where several finished changes go into it: eight without it. `conflicts_ahead`, whether a member hears ahead
+# at most where several finished changes go into it: eight without it. `most_joined`, how many changes that serve no
+# feature in common go into one of them at most: three without it. `most_lines`, how many lines a change whose rows have no
+# points has at most to go in with others: 1500 without it. `conflicts_ahead`, whether a member hears ahead
 # of a conflict: no without it. The author of a request hears that it conflicts with a ready one before that one merges, and
 # whoever takes a row which ready one to begin on top of.
 [[main]]

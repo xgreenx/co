@@ -31,13 +31,17 @@ use co_facts::{
     Use,
     Variant,
 };
-use rustc_attr_ir::CfgEntry;
+use rustc_attr_ir::{
+    Attribute,
+    AttributeKind,
+    CfgEntry,
+    find_attr,
+};
 use rustc_data_structures::base_n::{
     CASE_INSENSITIVE,
     ToBaseN as _,
 };
 use rustc_hir::{
-    Attribute,
     BinOpKind,
     BodyId,
     Expr,
@@ -50,7 +54,6 @@ use rustc_hir::{
     PatExprKind,
     PatKind,
     Path,
-    attrs::AttributeKind,
     def::{
         DefKind,
         Res,
@@ -60,7 +63,6 @@ use rustc_hir::{
         LOCAL_CRATE,
         LocalDefId,
     },
-    find_attr,
     intravisit::{
         self,
         Visitor,
@@ -71,7 +73,7 @@ use rustc_middle::{
     traits::ImplSource,
     ty::{
         self,
-        GenericArgsRef,
+        GenericArgs,
         Instance,
         InstanceKind,
         TraitRef,
@@ -100,7 +102,6 @@ use rustc_span::{
 
 use crate::{
     REFUSES,
-    kept::Kept,
     lints::Lints as _,
     loops::{
         Loops,
@@ -419,14 +420,6 @@ impl<'tcx> Reads<'tcx> for TyCtxt<'tcx> {
             left_out,
             finds,
             free: free.into_iter().map(|(_, free)| free).collect(),
-            stored: match self.sess.is_test_crate() {
-                true => Vec::new(),
-                false => self.stored(),
-            },
-            carriers: self.of_program(Kept::carriers),
-            passed: self.of_program(Kept::passed),
-            constants: self.of_program(Kept::constants),
-            readers: self.readers(),
             runs: written.runs,
             files: written.files,
             items,
@@ -585,10 +578,12 @@ impl<'tcx> Reads<'tcx> for TyCtxt<'tcx> {
                 Attribute::Parsed(AttributeKind::DocComment { span, .. }) => Some(*span),
                 Attribute::Parsed(_) => None,
                 // A macro may write the brackets around what it was given.
-                Attribute::Unparsed(written) if written.span.from_expansion() => {
-                    Some(written.path.span)
+                Attribute::Tool(written) | Attribute::DeriveHelper(written) => {
+                    match written.span.from_expansion() {
+                        true => Some(written.path.span),
+                        false => Some(written.span),
+                    }
                 }
-                Attribute::Unparsed(written) => Some(written.span),
             });
         let lines = spans
             .map(|span| self.lines(span))
@@ -1080,7 +1075,7 @@ impl<'b, 'tcx> Body<'b, 'tcx> {
     }
 
     /// Takes in a use of the function or constant `of`, generic over `args`.
-    fn call(&mut self, of: DefId, args: GenericArgsRef<'tcx>, span: Span) {
+    fn call(&mut self, of: DefId, args: GenericArgs<'tcx>, span: Span) {
         if let Some(of) = self.tcx.trait_of_assoc(of) {
             self.add(of, span, How::Held);
         }
@@ -1107,7 +1102,7 @@ impl<'b, 'tcx> Body<'b, 'tcx> {
     /// trait of each. `seen` are the traits asked so far.
     fn handed(
         &mut self,
-        (id, args): (DefId, GenericArgsRef<'tcx>),
+        (id, args): (DefId, GenericArgs<'tcx>),
         span: Span,
         seen: &mut HashSet<TraitRef<'tcx>>,
     ) {

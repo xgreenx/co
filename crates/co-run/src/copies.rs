@@ -58,7 +58,9 @@ use crate::{
 };
 
 /// The folder of the copies, beside the queue's.
-const FOLDER: &str = "copies";
+pub(crate) const FOLDER: &str = "copies";
+/// How the name of the copy of a run of a commit ends.
+pub(crate) const OF_COMMIT: &str = "-commit";
 /// How much further than the first run of its lane one beside it steps back.
 const FURTHER: u8 = 10;
 /// What cargo starts in the compiler's place: empty, it starts the compiler itself, whatever its settings name.
@@ -270,14 +272,7 @@ impl Copies {
     pub(crate) fn at(&self, what: &What, place: usize) -> Copy {
         let (lane, beside) = (what.lane, place > 1);
         let commit = what.commit.clone().filter(|_| what.of_commit);
-        let mut name = lane.to_string();
-        if beside {
-            name = format!("{name}-{place}");
-        }
-        if commit.is_some() {
-            name.push_str("-commit");
-        }
-        let folder = self.folder.join(name);
+        let folder = self.folder.join(what.copy_name(place));
         let half = |jobs: NonZeroUsize| {
             NonZeroUsize::new(jobs.get() / 2).unwrap_or(NonZeroUsize::MIN)
         };
@@ -299,6 +294,20 @@ impl Copies {
             own: self.own.clone(),
             commit,
         }
+    }
+}
+
+impl What {
+    /// The name of its copy at `place` of its lane.
+    pub(crate) fn copy_name(&self, place: usize) -> String {
+        let mut name = self.lane.to_string();
+        if place > 1 {
+            name = format!("{name}-{place}");
+        }
+        if self.of_commit {
+            name.push_str(OF_COMMIT);
+        }
+        name
     }
 }
 

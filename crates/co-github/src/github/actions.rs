@@ -129,6 +129,8 @@ pub struct WorkflowRun {
     pub id: u64,
     /// The workflow file.
     pub workflow: String,
+    /// The event that started it.
+    pub event: RunEvent,
     /// Its commit.
     pub head: Sha,
     /// The repo it ran from, lowercase; empty once that is gone.
@@ -253,6 +255,8 @@ impl fmt::Display for RunStatus {
 pub enum RunEvent {
     /// `pull_request`: a pull request opened or got a commit.
     PullRequest,
+    /// `schedule`: a time came. It tests the default branch, whatever merged since the last one.
+    Schedule,
     /// `workflow_dispatch`: started by hand, with inputs that GitHub doesn't tell again.
     WorkflowDispatch,
     /// `repository_dispatch`: started by another program, with a payload that GitHub doesn't tell again.

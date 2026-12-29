@@ -83,6 +83,7 @@ use co_github::{
     PostId,
     PrText,
     PullRequest,
+    Reason,
     RollupState,
     RunStand,
     SearchHit,
@@ -383,12 +384,14 @@ pub struct FakeGitHub {
 }
 
 /// The calls of one read of [`GitHub`].
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Called {
     /// How many there were.
     pub calls: usize,
     /// How many pull requests they asked about in all; a call about anything else counts one.
     pub items: usize,
+    /// Why they were made, where the caller says so.
+    pub whys: BTreeSet<String>,
 }
 
 /// How long a read a [`Together`] holds waits for the others before it fails.
@@ -640,6 +643,9 @@ impl FakeGitHub {
         let called = called.entry(read).or_default();
         called.calls += 1;
         called.items += items;
+        called
+            .whys
+            .extend(Reason::here().map(|why| why.to_string()));
     }
 
     /// How often `asked` was read.
@@ -1560,6 +1566,15 @@ impl GitHub for FakeGitHub {
         Ok(runs.get(&asked).cloned().unwrap_or_default())
     }
 
+    fn queued_runs(
+        &self,
+        repo: &RepoName,
+        workflow: &str,
+        branch: &str,
+    ) -> Result<Vec<WorkflowRun>> {
+        self.runs(repo, workflow, "merge_group", Some(branch))
+    }
+
     fn workflow_run(&self, run: &RunRef, workflow: &str) -> Result<WorkflowRun> {
         self.called("workflow_run", 1);
         let kept = self.followed_runs.lock().whole();
@@ -1637,7 +1652,7 @@ impl GitHub for FakeGitHub {
     fn merged(
         &self,
         repo: &RepoName,
-        head: &Sha,
+        head: &str,
         after: Option<&Sha>,
     ) -> Result<Vec<Landed>> {
         self.called("merged", 1);
@@ -1648,7 +1663,9 @@ impl GitHub for FakeGitHub {
             .unwrap_or_default();
         Ok(commits
             .into_iter()
-            .skip_while(|merged| merged.commit != *head)
+            .skip_while(|one| {
+                !head.starts_with("refs/heads/") && one.commit.as_str() != head
+            })
             .take_while(|merged| Some(&merged.commit) != after)
             .collect())
     }

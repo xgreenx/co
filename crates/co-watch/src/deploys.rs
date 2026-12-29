@@ -470,7 +470,7 @@ impl<G: GitHub, S: Staffed> Deploys<G, S> {
         if own.len() == 1 {
             return Ok(own);
         }
-        let landed = self.github.merged(repo, head, None)?;
+        let landed = self.github.merged(repo, head.as_str(), None)?;
         let brought = landed.into_iter().find(|landed| landed.commit == *head);
         let Some(pr) = brought.and_then(|landed| landed.pr) else {
             return Ok(BTreeSet::new());

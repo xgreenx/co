@@ -776,7 +776,7 @@ fn a_ref_is_a_name_that_git_takes() {
         "1.2.3",
         "a+b",
     ] {
-        assert!(RefName::try_from(name).is_ok(), "{name}");
+        assert!(name.parse::<RefName>().is_ok(), "{name}");
     }
     let strange = [
         "",
@@ -804,7 +804,7 @@ fn a_ref_is_a_name_that_git_takes() {
         "b repo:other/x OR",
     ];
     for name in strange {
-        assert!(RefName::try_from(name).is_err(), "{name}");
+        assert!(name.parse::<RefName>().is_err(), "{name}");
     }
     let ask = r#"{"open_pr": {"repo": "acme/r", "branch": "b repo:other/x OR"}}"#;
     assert!(serde_json::from_str::<Read>(ask).is_err());

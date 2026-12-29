@@ -9,7 +9,15 @@ use co_core::{
 use co_sys::Behind;
 
 /// Starts each program behind those that somebody waits for.
-pub(crate) struct StepsBack<'r>(pub(crate) &'r dyn CommandRunner);
+#[derive(Clone, Copy)]
+pub struct StepsBack<'r>(&'r dyn CommandRunner);
+
+impl<'r> StepsBack<'r> {
+    /// It starts them by `runner`.
+    pub fn of(runner: &'r dyn CommandRunner) -> StepsBack<'r> {
+        StepsBack(runner)
+    }
+}
 
 impl CommandRunner for StepsBack<'_> {
     fn run(&self, command: &Command) -> Result<Done, RunError> {

@@ -293,6 +293,7 @@ impl Reader for Contracts<'_> {
             files: Some(BTreeSet::new()),
             gaps: unruled.into_iter().collect(),
             unread: BTreeMap::new(),
+            ignored: BTreeMap::new(),
             absent: BTreeSet::new(),
             later: false,
             outside: None,

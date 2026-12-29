@@ -457,7 +457,7 @@ It names each language that the newest commit holds, what the project gets, and 
 
 | Language | It is read where the commit holds | What the machine needs |
 |---|---|---|
-| **Rust** | a `Cargo.toml` | `rustup toolchain install 1.100.1 --profile minimal` |
+| **Rust** | a `Cargo.toml` | `rustup toolchain install 1.101.0 --profile minimal` |
 | **JavaScript and TypeScript** | a script below a `package.json` or a `tsconfig.json` | the folder `~/.local/share/co-typescript` with `node`, a link to Node 22 or newer, and `typescript` 7.1.2 |
 | **Solidity** | a contract that is no test and no library | a version of solc that the project names or that its `pragma` lines allow, installed by forge or by `svm install` |
 
@@ -471,7 +471,7 @@ It names each language that the newest commit holds, what the project gets, and 
 - **A package that asks a network or a database** goes there too, as `[[package]]` with the `name` of the crate that defines the call and the `calls` that ask: `ask-in-loop` then names a loop that calls one for each item. In `sends` stand the calls that write to a chain or wait for that: a loop of them is no find, and neither is a read of an item right before the call that sends it. A package of npm is a `[[module]]` there, by its name without what follows it in an import, with `default` for a call of the package itself and, in `gives`, those of its `calls` that answer with a client. The usual ones are known, in [this file](crates/co-callers/src/lints/packages.toml).
 - **What serves tests alone** is told by cargo's kind of a crate, and for a script by the folders `test`, `tests`, `e2e` and `__tests__` or by `.test.` and `.spec.` in its name. For a contract the folders `mocks`, `script`, `scripts` and `fixtures`, one whose name ends in `-fixtures`, and a name with `.t.` or `.s.` tell it too. A project says more under `[tests]` in its `callers.toml`: `files`, patterns of paths in any language, and `features`, the features of cargo that only tests switch on, which take the place of the usual names such as `test-helpers`.
 - **Which files a test reads** is told by the texts and names in its code, and for a build script by what it prints to cargo; one that prints no `rerun-if` line reads every file of its package but the code, and what its texts name. A test that reads the packages of its workspace is known by the crate `cargo_metadata` or by `cargo metadata`, by no other library.
-- **A change of a type that serde stores** is asked about by `stored-form` where older data no longer reads. A test ends the question: a value of the version before in `tests/stored/<the type's path with dots>.json`, such as `shop.log.Take.json`, or `.jsonl` with one on each line, where each later one goes beside the older, and a test that names this file itself and reads it by the program's own reader. No text shows a change of an `untagged` type or of one with a `flatten` field: `stored-unprovable` asks about that, so that `stored-form` may refuse. A `stored.toml` at the top tells what no other version reads, as [this repository's](stored.toml) does.
+- **A type that a program saves,** one that serde writes and reads, is asked about by `stored-form` once a change alters it or takes it away: does backward compatibility matter for this change? A type that only moved is not asked about, nor is a field that serde skips.
 - **A type of another package whose form misleads** goes there as `[[type]]`, with the `name` as `<crate>::<name>`, whether it is a `value` and `why`. `free-function` names a function whose first parameter is an object. A value is a type of another package that has a comparison or is made of a list, such as a text, a number or a list; a record with public fields is none. `clippy/check.sh` reads no such row.
 - **A new version of `co`** whose clippy or `co-facts` changed reads each main branch and each open pull request anew, and compiles every crate of the project once more for it. What the version before read serves until then.
 - **A part that cannot be read**, such as a crate that does not compile, leaves the rest: one line names it with the reason. Where the cause may pass, such as no network, it is tried five times in all, after waits of 1, 2, 4 and 8 hours; after the fifth the reason says that it was tried five times, and no other try comes.
@@ -484,16 +484,16 @@ It names each language that the newest commit holds, what the project gets, and 
 
 ```sh
 cargo +nightly-2026-08-10 fmt --all -- --check
-clippy/check.sh 1.100.1 --locked --all-targets
+clippy/check.sh 1.101.0 --locked --all-targets
 cargo test --locked
 ```
 
-The second and some of the tests need our clippy, which `clippy/1.100.1` holds. It links the compiler itself and is built once for each change of it, in two to three minutes:
+The second and some of the tests need our clippy, which `clippy/1.101.0` holds. It links the compiler itself and is built once for each change of it, in two to three minutes:
 
 ```sh
-rustup component add --toolchain 1.100.1 rustc-dev llvm-tools
-clippy/fetch.sh 1.100.1
-(cd clippy/1.100.1 && cargo build --release --locked)
+rustup component add --toolchain 1.101.0 rustc-dev llvm-tools
+clippy/fetch.sh 1.101.0
+(cd clippy/1.101.0 && cargo build --release --locked)
 ```
 
 The nightly is for the format alone, since `rustfmt.toml` has options that the stable one passes over: `rustup toolchain install nightly-2026-08-10 --profile minimal --component rustfmt` brings it. All else runs on the toolchain that `rust-toolchain.toml` names.

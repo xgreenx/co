@@ -14,9 +14,11 @@ use rustc_ast::{
         TokenTree,
     },
 };
-use rustc_attr_ir::AttrArgs;
-use rustc_hir::{
+use rustc_attr_ir::{
+    AttrArgs,
     Attribute,
+};
+use rustc_hir::{
     HirId,
     def::DefKind,
     def_id::LocalDefId,
@@ -33,6 +35,8 @@ use crate::facts::{
 
 /// The derives by which they are known.
 const DERIVES: [&str; 5] = ["Args", "Deserialize", "Parser", "Subcommand", "ValueEnum"];
+/// The derive that is told beside one of them: such a type is saved and read again.
+const WRITES: &str = "Serialize";
 /// The attributes that say more of them.
 const ATTRIBUTES: [&str; 4] = ["arg", "command", "serde", "value"];
 
@@ -71,9 +75,9 @@ impl<'tcx> Shaped<'tcx> for TyCtxt<'tcx> {
                 from.as_str().starts_with("clap") || from.as_str().starts_with("serde")
             })
             .map(|of| self.item_name(of).to_string())
-            .filter(|name| DERIVES.contains(&name.as_str()))
+            .filter(|name| name == WRITES || DERIVES.contains(&name.as_str()))
             .collect();
-        if derives.is_empty() {
+        if derives.iter().all(|name| name == WRITES) {
             return None;
         }
         let is_enum = self.def_kind(id) == DefKind::Enum;
@@ -133,7 +137,7 @@ impl<'tcx> Shaped<'tcx> for TyCtxt<'tcx> {
     fn given(self, id: HirId) -> Vec<Given> {
         let attributes = self.hir_attrs(id).iter();
         let given = attributes.filter_map(|attribute| {
-            let Attribute::Unparsed(written) = attribute else {
+            let Attribute::DeriveHelper(written) = attribute else {
                 return None;
             };
             let word = written.path.segments.last()?.as_str().to_owned();

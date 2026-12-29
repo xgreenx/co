@@ -90,9 +90,7 @@ pub use index::{
 pub use lints::{
     IN_LOOP,
     NOT_KNOWN,
-    SHOWN,
     STORED,
-    UNPROVABLE,
 };
 pub use making::{
     MakeError,

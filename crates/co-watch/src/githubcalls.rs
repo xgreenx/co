@@ -37,6 +37,7 @@ use co_github::{
     Part,
     Payer,
     Quota,
+    Reason,
     Route,
     Times,
 };
@@ -123,6 +124,9 @@ pub struct Call {
     pub quota: Quota,
     /// The part.
     pub part: Part,
+    /// Why it asked, where it says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<Reason>,
     /// The route.
     pub route: Route,
     /// How many.
@@ -253,6 +257,7 @@ impl GitHubCalls {
                 payer,
                 quota,
                 part,
+                why,
                 route,
             },
             times,
@@ -261,6 +266,7 @@ impl GitHubCalls {
             payers.entry(payer).or_default().push(Call {
                 quota,
                 part,
+                why,
                 route,
                 times,
             });
@@ -483,6 +489,38 @@ impl RunsOut {
 #[derive(Clone, Debug, Default)]
 struct Sums(BTreeMap<Part, BTreeMap<Route, Times>>);
 
+/// The calls of the parts that say why they ask, by part, route and reason.
+#[derive(Default)]
+struct Reasons<'c>(BTreeMap<&'c Part, BTreeMap<&'c Route, BTreeMap<&'c Reason, u64>>>);
+
+impl<'c> Reasons<'c> {
+    fn of(calls: impl IntoIterator<Item = &'c Call>) -> Reasons<'c> {
+        let mut reasons = Reasons::default();
+        for call in calls {
+            if let Some(why) = &call.why {
+                let routes = reasons.0.entry(&call.part).or_default();
+                let whys = routes.entry(&call.route).or_default();
+                *whys.entry(why).or_default() += call.times.calls;
+            }
+        }
+        reasons
+    }
+
+    /// The lines on `part`, one for each route, with the reason of most calls first.
+    fn lines(&self, part: &Part) -> Vec<String> {
+        let routes = self.0.get(part).into_iter().flatten();
+        let lines = routes.map(|(route, whys)| {
+            let mut whys: Vec<_> = whys.iter().collect();
+            whys.sort_by_key(|(_, calls)| Reverse(**calls));
+            let whys = whys
+                .into_iter()
+                .map(|(why, calls)| format!("{calls} for {why}"));
+            format!("    {route}: {}", whys.collect::<Vec<_>>().join(", "))
+        });
+        lines.collect()
+    }
+}
+
 impl Sums {
     fn of<'c>(calls: impl IntoIterator<Item = &'c Call>) -> Sums {
         let mut sums = Sums::default();
@@ -646,8 +684,12 @@ impl fmt::Display for Report {
                     unnamed.join(", ")
                 )?;
             }
+            let reasons = Reasons::of(minutes.iter().flat_map(|minute| &minute.calls));
             for (part, routes) in sums.parts() {
                 writeln!(f, "  {part}: {routes}")?;
+                for line in reasons.lines(part) {
+                    writeln!(f, "{line}")?;
+                }
             }
             if self.day {
                 // The minutes stand in their order, so those of one hour stand together.

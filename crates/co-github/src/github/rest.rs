@@ -363,6 +363,7 @@ impl Run {
         WorkflowRun {
             id: self.id,
             workflow: workflow.to_owned(),
+            event: self.event,
             head_repo: self.head_repo(),
             head: self.head_sha,
             url: self.html_url,

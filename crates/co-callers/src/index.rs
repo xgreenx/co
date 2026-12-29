@@ -30,6 +30,7 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
+    io::Read,
     mem,
     ops::Not,
     path::PathBuf,
@@ -39,7 +40,7 @@ use std::{
 pub const MAKER: &str = env!("CO_CALLERS_CODE");
 
 /// The number of the form in which a file holds an [`Index`]. An older version's file is read as long as its number is this.
-pub(crate) const FORM: u32 = 7;
+pub(crate) const FORM: u32 = 8;
 
 /// Who calls whom at one commit. Whoever renames, removes or adds a field here or in a type that it holds, or gives one
 /// another sense, raises [`FORM`]: else an older file reads as if it held nothing there.
@@ -58,6 +59,9 @@ pub struct Index {
     /// What the commit itself keeps the compiler from reading, a clause each, with why.
     #[serde(default)]
     pub(crate) unread: BTreeMap<String, String>,
+    /// The same of what needs a folder that the commit's own `.gitignore` keeps out of it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) ignored: BTreeMap<String, String>,
     /// Where a program would stand that reads some of what is missing: nothing stands there.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub(crate) absent: BTreeSet<PathBuf>,
@@ -78,14 +82,25 @@ pub struct Index {
     #[serde(default)]
     pub(crate) shapes: Option<Vec<Shape>>,
     /// Its tests, until a shelf keeps them apart from it; none where nothing was compiled.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing)]
     pub(crate) tests: Option<Tests>,
     /// What clippy says of the commit, until a shelf keeps it apart from it; none where no compiler looked at all of it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing)]
     pub(crate) remarks: Option<Remarks>,
     /// Who made it, by the place where it was kept.
     #[serde(skip)]
     pub(crate) source: Source,
+}
+
+/// An index with all that was found with it.
+#[derive(Serialize)]
+struct Whole<'i> {
+    #[serde(flatten)]
+    index: &'i Index,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tests: Option<&'i Tests>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    remarks: Option<&'i Remarks>,
 }
 
 /// A function, a constant or a type.
@@ -268,10 +283,12 @@ impl Index {
             }
         }
         self.gaps.iter_mut().for_each(Cut::cut);
-        self.unread = mem::take(&mut self.unread)
-            .into_iter()
-            .map(|(part, why)| (cut(part), cut(why)))
-            .collect();
+        for parts in [&mut self.unread, &mut self.ignored] {
+            *parts = mem::take(parts)
+                .into_iter()
+                .map(|(part, why)| (cut(part), cut(why)))
+                .collect();
+        }
         self.files = self.files.map(|files| files.into_iter().map(cut).collect());
         self.outside = self.outside.map(|outside| {
             let outside = outside.into_iter();
@@ -325,8 +342,9 @@ impl Index {
             NoPart::InCommit(why) => {
                 self.unread.insert(what, why);
             }
-            // The gap is told, and no change is blamed for it.
-            NoPart::Ignored(_) => {}
+            NoPart::Ignored(why) => {
+                self.ignored.insert(what, why);
+            }
             NoPart::NotInstalled { absent, .. } => self.lack(absent),
             NoPart::NoNetwork(_) | NoPart::ForNow(_) => self.later = true,
         }
@@ -399,6 +417,7 @@ impl Index {
         part.gaps.retain(|gap| !self.gaps.contains(gap));
         self.gaps.extend(part.gaps);
         self.unread.extend(part.unread);
+        self.ignored.extend(part.ignored);
         self.lack(part.absent);
         self.later |= part.later;
         match (&mut self.lints, part.lints) {
@@ -409,13 +428,17 @@ impl Index {
         self.remarks = self.remarks.take().or(part.remarks);
     }
 
-    /// The index as a file holds it.
+    /// The index as one file, with what a shelf keeps apart from it.
     pub fn written(&self) -> serde_json::Result<Vec<u8>> {
-        serde_json::to_vec(self)
+        serde_json::to_vec(&Whole {
+            index: self,
+            tests: self.tests.as_ref(),
+            remarks: self.remarks.as_ref(),
+        })
     }
 
-    /// The index that `bytes` hold.
-    pub fn read(bytes: &[u8]) -> serde_json::Result<Index> {
-        serde_json::from_slice(bytes)
+    /// The index that `file` holds. Its text is larger than the index itself, so it is parsed as it is read.
+    pub fn read(file: impl Read) -> serde_json::Result<Index> {
+        serde_json::from_reader(file)
     }
 }

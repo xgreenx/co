@@ -141,8 +141,8 @@ fn a_commit_names_each_compiler_that_this_program_brings_and_no_other() -> Outco
     let names = |channel: &str| {
         Compiler::named_in(&format!("[toolchain]\nchannel = \"{channel}\"\n"))
     };
-    assert_eq!(names("1.100.1")?, Compiler::SERVES);
-    assert_eq!(names("1.101.0")?, Compiler::V1_101_0);
+    assert_eq!(names("1.101.0")?, Compiler::SERVES);
+    assert_eq!(names("1.100.1")?, Compiler::V1_100_1);
     for channel in ["1.101", "stable", "1.99.0"] {
         let refused = names(channel);
         assert!(
@@ -153,17 +153,17 @@ fn a_commit_names_each_compiler_that_this_program_brings_and_no_other() -> Outco
     Ok(())
 }
 
-/// Breaks: lay the next compiler in the folder of the one that serves; or fetch the parts of one for the other.
+/// Breaks: lay the compiler before in the folder of the one that serves; or fetch the parts of one for the other.
 #[test]
 fn each_compiler_lies_in_a_folder_of_its_own_and_has_its_own_parts() -> Outcome {
     let server = Server::open()?;
     let serves = server.whole();
-    let next = OwnToolchains {
-        compiler: Compiler::V1_101_0,
+    let before = OwnToolchains {
+        compiler: Compiler::V1_100_1,
         ..serves.clone()
     };
     serves.laid(&server)?;
-    next.laid(&server)?;
+    before.laid(&server)?;
     assert_eq!(server.lies("")?, ["1.100.1", "1.101.0", "lock"]);
     for compiler in Compiler::KNOWN {
         let of = serves.with(compiler);

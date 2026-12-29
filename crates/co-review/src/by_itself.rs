@@ -204,7 +204,8 @@ pub enum Leaves {
     },
     /// Nothing names the checks on the branch it goes into: no row of `runs.toml`, nor a rule at GitHub.
     #[error(
-        "GitHub requires no check on {0}, and no [[main]] row of runs.toml names one"
+        "nothing says whether {0} is red: have GitHub require its checks, by a ruleset of that branch with \"Require status \
+         checks to pass\", or name them in a [[main]] row of runs.toml"
     )]
     Unwatched(String),
     /// None of the checks that are required on the branch it goes into has a result on its last commits.
@@ -379,9 +380,6 @@ impl Leaves {
             Leaves::CutChecks { .. } | Leaves::CutCommits { .. } => {
                 "a [[main]] row in runs.toml that names a workflow clears it"
             }
-            Leaves::Unwatched(_) => {
-                "a rule at GitHub that requires a check on that branch clears it, or a row in runs.toml"
-            }
             Leaves::After(_) | Leaves::Work(_) | Leaves::Unsettled | Leaves::Running => {
                 "it passes"
             }
@@ -392,6 +390,7 @@ impl Leaves {
             | Leaves::Commit { .. }
             | Leaves::Person { .. }
             | Leaves::Stranger { .. }
+            | Leaves::Unwatched(_)
             | Leaves::Unchecked => "it merges by hand",
         }
     }
@@ -649,10 +648,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     ) -> Result<Found, CompanyError> {
         let Judging {
             lines,
-            mains,
             files,
             ahead,
             own,
+            ..
         } = *by;
         let listing = self.store.as_ref().tasks()?;
         let Some(task) = listing.task_of(&pr.into()) else {
@@ -680,14 +679,14 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         };
         let state = self.state_ahead(github, ahead, pr)?;
         let request = Self::request(&line, sha);
-        let (judged, act) = self.judged(github, (mains, ahead), &request, &state)?;
+        let (judged, act) = self.judged(github, by, &request, &state)?;
         leaves.extend(judged);
         if own {
             leaves.retain(|why| !matches!(why, Leaves::ByHand(_)));
         }
         let mut checked = None;
         if leaves.is_empty() {
-            match Leaves::files(files, &request, self.only_settings(&state))? {
+            match Leaves::files(files, &request, self.only_settings(files, pr, &state))? {
                 Ok(told) => checked = told,
                 Err(left) => leaves.push(left),
             }
@@ -743,12 +742,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             decision: None,
             reverts: None,
         };
+        leaves.extend(self.judged(github, by, &request, &state)?.0);
         leaves.extend(
-            self.judged(github, (by.mains, by.ahead), &request, &state)?
-                .0,
+            Leaves::files(by.files, &request, self.only_settings(by.files, pr, &state))?
+                .err(),
         );
-        leaves
-            .extend(Leaves::files(by.files, &request, self.only_settings(&state))?.err());
         Ok(Found::short(None, leaves))
     }
 
@@ -781,10 +779,16 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             .map(drop)
     }
 
-    /// Whether the settings check is the only check of a request that stands as `state` has it: GitHub requires none, and
-    /// the settings take this one.
-    fn only_settings(&self, state: &State) -> bool {
+    /// Whether the settings check is the only check of `pr`, which stands as `state` has it: GitHub requires none, the
+    /// settings take this one, and `files` makes it for that repository.
+    fn only_settings(
+        &self,
+        files: &impl HeadFiles,
+        pr: &PullRequestRef,
+        state: &State,
+    ) -> bool {
         state.standing.ci.required.is_empty()
+            && files.checks(&pr.repo)
             && self.config.approvals.merge.takes_settings_check()
     }
 
@@ -800,16 +804,21 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }
     }
 
-    /// What `request`, which stands as `state` has it, leaves to a person at the head it names, where `mains`
-    /// names the checks on each default branch and `ahead` holds what was read before; and its merge, none where its
-    /// repository allows none of the kind.
+    /// What `request`, which stands as `state` has it, leaves to a person at the head it names, by what `by` tells beside
+    /// its lines; and its merge, none where its repository allows none of the kind.
     fn judged(
         &self,
         github: &impl GitHub,
-        (mains, ahead): (&[MainRow], &Ahead),
+        by: &Judging<'_, impl MergeLines, impl HeadFiles>,
         request: &MergeRequest,
         state: &State,
     ) -> Result<(Vec<Leaves>, Option<Act>), CompanyError> {
+        let Judging {
+            mains,
+            files: check,
+            ahead,
+            ..
+        } = *by;
         let pr = &request.pr;
         state.holds.as_ref().map_err(Refusal::clone)?;
         let mut leaves: Vec<Leaves> = Vec::new();
@@ -866,7 +875,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         {
             leaves.push(Leaves::Running);
         }
-        let only_settings = self.only_settings(state);
+        let only_settings = self.only_settings(check, pr, state);
         if !only_settings
             && (ci.required.is_empty()
                 || matches!(ci.required_checks(), RequiredChecks::Absent(_)))
