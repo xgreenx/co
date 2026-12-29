@@ -371,6 +371,34 @@ impl Here {
         }
     }
 
+    /// The commit before the one that `pull` merged as, `landed`. Refused where that one changes fewer files than the request:
+    /// its commits were then put on the branch one by one, and where the first begins is not told.
+    fn before_merge(&self, pull: &PullRequest, landed: &Sha) -> Result<Sha, Refusal> {
+        let before = self.named(&format!("{landed}^"))?;
+        let list = [
+            "diff",
+            "--name-only",
+            "-M",
+            "-z",
+            before.as_str(),
+            landed.as_str(),
+        ];
+        let changed = self.ran(&list)?.checked()?.stdout;
+        let changed = changed
+            .split(|byte| *byte == 0)
+            .filter(|path| !path.is_empty());
+        match u64::try_from(changed.count()).is_ok_and(|files| files < pull.changed_count)
+        {
+            true => Err(Refusal::new(format!(
+                "co callers: {} merged as several commits, of which {} is the last: name the one before the first with \
+                 `--since <commit>`",
+                pull.reference,
+                landed.short_sha()
+            ))),
+            false => Ok(before),
+        }
+    }
+
     /// The commit that `name` stands for here.
     fn named(&self, name: &str) -> Result<Sha, Refusal> {
         let commit = format!("{name}^{{commit}}");
