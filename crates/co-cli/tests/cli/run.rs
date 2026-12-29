@@ -208,10 +208,7 @@ impl Case {
                  echo \"$HOME/.rustup/toolchains/$t/bin/cargo\"\n"
             ))
             .expect("a rustup");
-        let home = Home::at(self.home.path());
-        let store = StoreId::of(self.folder.root()).expect("a store");
-        let kept =
-            KeptPrograms::of(&home, &home.state_dir(&store), ProgramFolders::default());
+        let kept = self.kept();
         let forge = self.path(".foundry/bin/forge");
         fs::create_dir_all(forge.parent().expect("a folder")).expect("its folder");
         forge
@@ -225,6 +222,29 @@ impl Case {
                 .expect("a copy");
         }
         kept.lay(&Kept::Forge).expect("a copy of forge");
+    }
+
+    /// The daemon's copies.
+    fn kept(&self) -> KeptPrograms {
+        let home = Home::at(self.home.path());
+        let store = StoreId::of(self.folder.root()).expect("a store");
+        KeptPrograms::of(&home, &home.state_dir(&store), ProgramFolders::default())
+    }
+
+    /// Has the cargo and the forge of the user's folders refuse to start, as the lock has them, and leaves no other on the
+    /// PATH of `co run add <args>` by `name`, which it gives.
+    fn closed(&self, name: &str, args: &[&str]) -> Command {
+        fs::remove_file(self.path("bin/cargo")).ok();
+        let refuses = "#!/bin/sh\necho 'Operation not permitted' >&2\nexit 1\n";
+        self.path(".cargo/bin/cargo")
+            .script(refuses)
+            .expect("a cargo");
+        let mut command = self.command(&self.path("clone"), name, &["add"]);
+        let bin = self.path("bin");
+        command
+            .args(args)
+            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()));
+        command
     }
 
     /// A company of its own whose settings give the clone's repository `setting`, the script of a lane.
@@ -1085,6 +1105,8 @@ fn a_run_of_a_commit_takes_no_program_that_its_caller_names() {
     let programs = case.path(".cargo/bin");
     fs::create_dir_all(&programs).expect("a folder");
     fs::copy(case.path("bin/cargo"), programs.join("cargo")).expect("a program");
+    // This cargo is a program of its own, none of rustup's, so it has no copy.
+    fs::remove_file(programs.join("rustup")).expect("removed");
     // By these settings git looks for the clone where nothing is.
     let settings = case.path("settings");
     let elsewhere = format!(
@@ -2895,6 +2917,124 @@ fn a_light_command_starts_the_copy_of_the_folder_s_toolchain() {
             programs.display(),
             own.display()
         )
+    );
+}
+
+/// A run starts the daemon's copy where the original refuses: over the clone, over the lane's copy and for a commit, with
+/// the toolchain that its folder or its caller's variable names, whose programs all that it starts finds. Breaks: start
+/// the original in one of them; let a caller name the toolchain of a commit's run; or put the toolchain's own cargo first.
+#[test]
+fn a_run_starts_the_copy_of_the_toolchain_that_is_named() {
+    let test = ["--", "cargo", "test", "-p", "engine", "a_name"];
+    let clone = || Case::scripted("");
+    let copy = || Case::copied("exit 1");
+    type Made<'a> = &'a dyn Fn() -> (Renamed, Case);
+    let cases: [(Made<'_>, bool, Option<&str>, &str); 4] = [
+        (&clone, false, None, "cargo"),
+        (&clone, false, Some(FORMAT), "cargo +nightly-2026-08-10"),
+        (&copy, false, None, "cargo"),
+        (&copy, true, Some(FORMAT), "cargo"),
+    ];
+    for (at, (made, of_commit, variable, says)) in cases.into_iter().enumerate() {
+        let (company, case) = made();
+        case.locks(&company, true, "~/.cargo/bin");
+        fs::write(case.path("clone/read.rs"), "").expect("a file");
+        let commit = case.path("clone").commit_all("a change");
+        let commit = ["--mac", "macos", "--commit", commit.trim()];
+        let commit = if of_commit { &commit[..] } else { &[] };
+        let mut add = case.closed("ada", &[commit, &test[..]].concat());
+        add.envs(variable.map(|named| ("RUSTUP_TOOLCHAIN", named)));
+        let ran = add.output().expect("co runs");
+        let said = String::from_utf8_lossy(&ran.stderr);
+        assert!(ran.status.success(), "{at}: {said}");
+        case.passed(1);
+        assert_eq!(
+            case.journal(),
+            format!("{says} test -p engine a_name\n"),
+            "{at}"
+        );
+        let toolchain = if says == "cargo" { STABLE } else { FORMAT };
+        let copies = case.kept().copies.join("cargo").join(toolchain);
+        let got = fs::read_to_string(case.path("got")).expect("what cargo got");
+        let first = Path::new(got.lines().next().expect("a folder"));
+        assert_eq!(
+            first.canonicalize().expect("a folder"),
+            copies.canonicalize().expect("the copy's folder"),
+            "{at}: {got}"
+        );
+        let names = format!("RUSTUP_TOOLCHAIN={toolchain}");
+        assert!(got.lines().any(|line| line == names), "{at}: {got}");
+    }
+}
+
+/// A run of a member to whom the lock closes the shared registry unpacks into the sessions' own CARGO_HOME; one of a team
+/// lead, whom the lock does not hold, takes nothing that a session wrote. Breaks: give either the other's.
+#[test]
+fn a_run_unpacks_where_the_lock_lets_its_member_write() {
+    for (name, theirs) in [("ada", true), ("lead", false)] {
+        let (company, case) = Case::scripted("");
+        case.locks(&company, true, "~/.cargo/registry");
+        let mut add =
+            case.closed(name, &["--", "cargo", "test", "-p", "engine", "a_name"]);
+        let shared = case.path(".cargo");
+        let ran = add.env("CARGO_HOME", &shared).output().expect("co runs");
+        let said = String::from_utf8_lossy(&ran.stderr);
+        assert!(ran.status.success(), "{name}: {said}");
+        case.passed(1);
+        let store = StoreId::of(case.folder.root()).expect("a store");
+        let own = Home::at(case.home.path()).members_dir(&store).join("cargo");
+        let home = if theirs { &own } else { &shared };
+        let got = fs::read_to_string(case.path("got")).expect("what cargo got");
+        let names = format!("CARGO_HOME={}", home.display());
+        assert!(got.lines().any(|line| line == names), "{name}: {got}");
+        assert_eq!(own.is_dir(), theirs, "{name}");
+    }
+}
+
+/// Breaks: start Foundry's own forge in a run, which the lock refuses.
+#[test]
+fn a_run_starts_the_copy_of_forge() {
+    let (company, case) = Case::scripted("");
+    let lanes = company.at("build/lanes.toml");
+    let settings = fs::read_to_string(&lanes).expect("the settings");
+    let programs = settings.replacen("programs = [", "programs = [\"forge test\", ", 1);
+    fs::write(&lanes, programs).expect("the settings");
+    let journal = case.path("journal");
+    let says = format!("#!/bin/sh\necho \"$0 $*\" >> '{}'\n", journal.display());
+    case.path(".foundry/bin/forge")
+        .script(&says)
+        .expect("a forge");
+    let copy = case.kept().lay(&Kept::Forge).expect("a copy");
+    let ran = case
+        .closed("ada", &["--", "forge", "test"])
+        .output()
+        .expect("co runs");
+    let said = String::from_utf8_lossy(&ran.stderr);
+    assert!(ran.status.success(), "{said}");
+    case.passed(1);
+    assert_eq!(case.journal(), format!("{} test\n", copy.display()));
+}
+
+/// Where rustup names no toolchain, the run starts the cargo of its PATH, and its log says why it has no copy. Breaks: end
+/// the run there, or say nothing.
+#[test]
+fn a_run_without_a_copy_starts_the_cargo_of_its_path_and_says_why() {
+    let (_company, case) = Case::scripted("");
+    let mut add = case.closed("ada", &["--", "cargo", "test", "-p", "engine", "a_name"]);
+    let rustup = "#!/bin/sh\necho 'no default toolchain' >&2\nexit 1\n";
+    case.path(".cargo/bin/rustup")
+        .script(rustup)
+        .expect("a rustup");
+    let ran = add.output().expect("co runs");
+    let said = String::from_utf8_lossy(&ran.stderr);
+    assert!(ran.status.success(), "{said}");
+    case.ended(1);
+    let log = Home::at(case.home.path()).work().join("runs/1.log");
+    let log = fs::read_to_string(log).expect("the log");
+    assert!(
+        log.contains("cargo starts without the daemon's copy: rustup names no toolchain here: no default toolchain")
+            && log.contains("Operation not permitted"),
+        "{log}"
     );
 }
 

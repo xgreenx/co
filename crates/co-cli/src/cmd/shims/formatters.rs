@@ -28,6 +28,7 @@ use co_run::{
     KeptPrograms,
     PastBuilds as _,
     ProgramFolders,
+    RUSTUP,
     Toolchain,
 };
 use serde::{
@@ -36,7 +37,6 @@ use serde::{
 };
 
 use super::workflow::SolidityCheck;
-use crate::cmd::run::start::RUSTUP;
 
 /// How long one of them has for the files of a commit.
 const TIMEOUT: Duration = Duration::from_secs(60);

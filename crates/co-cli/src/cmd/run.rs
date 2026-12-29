@@ -103,6 +103,7 @@ use co_run::{
     PickedTests,
     Place,
     Places,
+    Programs,
     Quiet,
     Readers,
     Reports,
@@ -900,18 +901,8 @@ impl<'c, 'e> Queue<'c, 'e> {
         if !is_cargo || self.company.var(TOOLCHAIN).is_some() {
             return Ok(None);
         }
-        let home = self.company.home()?;
-        let toolchains = KeptPrograms::toolchains_of(home);
-        // The lock holds members alone.
-        let Some(role) = &what.adder.role else {
-            return Ok(None);
-        };
-        let closed = LockArgs::table(self.company)?.is_some_and(|lock| {
-            lock.on
-                && lock.who.holds(&what.owner, role.as_str())
-                && lock.keeps(&toolchains, home.path())
-        });
-        if !closed {
+        let toolchains = KeptPrograms::toolchains_of(self.company.home()?);
+        if !self.closes(what, &toolchains)? {
             return Ok(None);
         }
         let Some(pinned) = what.pinned()? else {
@@ -920,6 +911,29 @@ impl<'c, 'e> Queue<'c, 'e> {
         pinned
             .lacking(&toolchains)
             .map_err(|error| Refusal::new(format!("{}: {error}", toolchains.display())))
+    }
+
+    /// Whether the lock keeps `path` from being written by whoever added `what`. It holds members alone.
+    fn closes(&self, what: &What, path: &Path) -> Result<bool, Refusal> {
+        let Some(role) = &what.adder.role else {
+            return Ok(false);
+        };
+        let home = self.company.home()?;
+        Ok(LockArgs::table(self.company)?.is_some_and(|lock| {
+            lock.on
+                && lock.who.holds(&what.owner, role.as_str())
+                && lock.keeps(path, home.path())
+        }))
+    }
+
+    /// The CARGO_HOME of a run here of `what`: the sessions' own where the lock closes the shared one to its member, since
+    /// cargo unpacks into it. Nobody whom the lock does not hold builds what a member's command could write there.
+    fn cargo_home(&self, what: &What) -> Result<Option<PathBuf>, Refusal> {
+        let shared = self.company.home()?.path().join(".cargo/registry");
+        if what.of_commit || !self.closes(what, &shared)? {
+            return Ok(None);
+        }
+        self.company.sessions_cargo().map(Some)
     }
 
     /// The script that starts the runs of `repo` in `lane`, in the company's main checkout.
@@ -1871,7 +1885,15 @@ impl TurnArgs {
             )
         };
         let stop = StaffHold::of(queue.company, &what)?;
-        let folders = ShellToml::folders(queue.company.build());
+        let mut programs = Programs {
+            kept: KeptPrograms::of(
+                queue.company.home()?,
+                &queue.company.state_dir()?,
+                ShellToml::folders(queue.company.build()),
+            ),
+            lays: &queue.company.lays(),
+            cargo_home: None,
+        };
         let mut turn = Turn::take(queue.runs.clone(), entry, io::stdin())?
             .heeding(quiet)
             .ended_after(silence);
@@ -1910,7 +1932,13 @@ impl TurnArgs {
                 Some(lanes) => queue.starts_of(&what, turn.lane(), lanes)?,
                 None => Starts::Folder,
             };
-            let Some(back) = turn.run(starts, &folders, &SystemClock)? else {
+            if turn.lane().is_here() {
+                programs.cargo_home = queue
+                    .cargo_home(&what)
+                    .inspect_err(|error| tracing::warn!(%error, "co run: it takes the shared CARGO_HOME"))
+                    .unwrap_or_default();
+            }
+            let Some(back) = turn.run(starts, &programs, &SystemClock)? else {
                 break;
             };
             turn = back;

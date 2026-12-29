@@ -81,7 +81,7 @@ use crate::{
         Out,
         What,
     },
-    folders::ProgramFolders,
+    first::Programs,
     lanes::{
         Lane,
         Places,
@@ -392,13 +392,13 @@ impl Turn {
         self.runs.standing(&self.entry, places, over)
     }
 
-    /// Runs the command, where `starts` says and with `folders` behind the others on PATH, and records how it ended. Gives
-    /// back a run that the other machine did not take, with its number: it waits in its lane here next, or for that
-    /// machine where it goes nowhere else.
+    /// Runs the command, where `starts` says and with `programs` on PATH, and records how it ended. Gives back
+    /// a run that the other machine did not take, with its number: it waits in its lane here next, or for that machine
+    /// where it goes nowhere else.
     pub fn run(
         mut self,
         starts: Starts<'_>,
-        folders: &ProgramFolders,
+        programs: &Programs<'_>,
         clock: &impl Clock,
     ) -> Result<Option<Turn>, TurnError> {
         let away = self.lane() == Lane::Away;
@@ -416,7 +416,7 @@ impl Turn {
         } else if away && !matches!(starts, Starts::Script(_)) {
             End::Unstarted("its repository has no script for another machine".to_owned())
         } else {
-            self.command(starts, folders)
+            self.command(starts, programs)
         };
         match end {
             End::Unstarted(_) if self.lane() == Lane::Clippy => {
@@ -814,7 +814,8 @@ impl Turn {
         }
     }
 
-    fn command(&mut self, starts: Starts<'_>, folders: &ProgramFolders) -> End {
+    fn command(&mut self, starts: Starts<'_>, programs: &Programs<'_>) -> End {
+        let folders = programs.folders();
         let cache = match &starts {
             // A quiet run has a server of its own, in the class it is meant for.
             Starts::Copy(copies) if !self.entry.quiet => {
@@ -853,7 +854,7 @@ impl Turn {
         if quiet {
             words = self.quiet.words(words);
         }
-        let mut output = None;
+        let mut copy = None;
         let mut command = match (starts, &what.tree) {
             (Starts::Script(script), Some(tree)) => {
                 let mut command = Command::new(script);
@@ -870,15 +871,10 @@ impl Turn {
                 command
             }
             (Starts::Copy(copies), Some(tree)) => {
-                let copy = copies.at(what, self.entry.place.unwrap_or(1));
-                match copy.command(what, tree, &words, folders) {
+                let laid = copies.at(what, self.entry.place.unwrap_or(1));
+                match laid.command(what, tree, &words, folders) {
                     Ok(command) => {
-                        if let Some(told) = copy.told(&command)
-                            && let Err(error) = writeln!(io::stdout(), "{told}")
-                        {
-                            tracing::warn!(%error, "co run: a line of the log is not written");
-                        }
-                        output = Some(copy.into_output());
+                        copy = Some(laid);
                         command
                     }
                     Err(error) => return End::Unstarted(error.to_string()),
@@ -913,6 +909,22 @@ impl Turn {
                 command
             }
         };
+        if let Some(home) = &programs.cargo_home
+            && !away
+            && !what.of_commit
+        {
+            command.env("CARGO_HOME", home);
+        }
+        let mut told = match away {
+            true => Vec::new(),
+            false => programs.come_first(&mut command),
+        };
+        told.extend(copy.as_ref().and_then(|copy| copy.told(&command)));
+        for line in told {
+            if let Err(error) = writeln!(io::stdout(), "{line}") {
+                tracing::warn!(%error, "co run: a line of the log is not written");
+            }
+        }
         if quiet {
             command.envs(self.quiet.env());
         }
@@ -958,8 +970,8 @@ impl Turn {
             let passed = read && ended.as_ref().is_ok_and(|status| status.success());
             self.name_programs(passed);
         }
-        if let Some(output) = output {
-            output.give_back();
+        if let Some(copy) = copy {
+            copy.into_output().give_back();
         }
         match ended {
             Ok(status) if status.success() => End::Passed,
