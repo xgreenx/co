@@ -9,6 +9,10 @@ use co_facts::{
     How,
     Item,
 };
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use std::{
     collections::{
         BTreeMap,
@@ -42,8 +46,52 @@ pub(crate) struct Target {
     pub(crate) name: String,
     /// Its first file, by its path in the repository.
     pub(crate) root: String,
+    /// The folder of the workspace by which it was compiled.
+    pub(crate) workspace: String,
     /// What cargo builds it for.
     pub(crate) role: Role,
+    /// What cargo makes of it.
+    pub(crate) made: Made,
+}
+
+/// What cargo makes of a crate, each but the library by cargo's name for it.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub(crate) enum Made {
+    /// What other crates can name the items of.
+    Library,
+    Program(String),
+    Test(String),
+    Example(String),
+    Bench(String),
+}
+
+impl Made {
+    /// Its test program in `package`, as nextest names it.
+    pub(crate) fn tested_as(&self, package: &str) -> String {
+        match self {
+            Made::Library => package.to_owned(),
+            Made::Test(name) => format!("{package}::{name}"),
+            Made::Program(name) => format!("{package}::bin/{name}"),
+            Made::Example(name) => format!("{package}::example/{name}"),
+            Made::Bench(name) => format!("{package}::bench/{name}"),
+        }
+    }
+
+    /// Its own name; the library's is not kept.
+    pub(crate) fn name(&self) -> Option<&String> {
+        match self {
+            Made::Library => None,
+            Made::Program(name)
+            | Made::Test(name)
+            | Made::Example(name)
+            | Made::Bench(name) => Some(name),
+        }
+    }
+
+    /// Whether code writes its name as `name`.
+    pub(crate) fn is_named(&self, name: &str) -> bool {
+        self.name().is_none_or(|own| own.replace('-', "_") == name)
+    }
 }
 
 /// The names of each file, in the form of an indexer's.

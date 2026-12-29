@@ -2,7 +2,10 @@
 
 use crate::{
     compiled::Compiled,
-    facts::Crates,
+    facts::{
+        Crates,
+        Made,
+    },
     index::{
         Cut,
         EachText,
@@ -40,6 +43,8 @@ struct About<'c> {
     serves: bool,
     public: bool,
     text: Option<&'c str>,
+    /// Cargo's name for the program that holds it.
+    program: Option<&'c str>,
 }
 
 impl<'c> Known<'c> {
@@ -53,6 +58,9 @@ impl<'c> Known<'c> {
                     about.serves |= target.serves(facts);
                     about.public |= item.public;
                     about.text = about.text.or(item.text.as_deref());
+                    if let Made::Program(name) = &target.made {
+                        about.program = Some(name);
+                    }
                 }
                 for shape in &facts.shapes {
                     let symbol = crates.symbol(number, &shape.path, How::Held);
@@ -92,6 +100,11 @@ impl<'c> Known<'c> {
     /// The text that the constant `symbol` holds.
     pub(crate) fn text(&self, symbol: &str) -> Option<&'c str> {
         self.items.get(symbol)?.text
+    }
+
+    /// Cargo's name for the program that holds `symbol`; none for code of a library.
+    pub(crate) fn program(&self, symbol: &str) -> Option<&'c str> {
+        self.items.get(symbol)?.program
     }
 
     /// The type `symbol`, where clap or serde reads it.

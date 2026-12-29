@@ -1,4 +1,4 @@
-//! What a change of the manifests does to what cargo builds, by their texts and that of `Cargo.lock`: no cargo is started.
+//! What a change of the manifests does to what cargo builds, by their texts and that of each `Cargo.lock`: no cargo is started.
 
 use crate::{
     links::Links,
@@ -147,55 +147,65 @@ impl Cargos for Value {
     }
 }
 
-/// The manifests of a repository's packages and its `Cargo.lock`, on one side of a change.
+/// The manifests of a repository's packages and workspaces and each `Cargo.lock`, on one side of a change.
 struct Side {
-    /// The one at the top and that of each package, by their files.
+    /// Each manifest by its file.
     manifests: BTreeMap<String, Value>,
-    lock: Option<Value>,
+    /// The folder of the workspace of each.
+    workspaces: BTreeMap<String, String>,
+    /// Each `Cargo.lock` that reads, by the folder of its workspace.
+    locks: BTreeMap<String, Value>,
 }
 
 impl Side {
-    /// Those of `files`, by their `texts`; none where one does not read.
-    fn of(files: &BTreeSet<String>, texts: &Texts) -> Option<Side> {
+    /// Those of `links`, by their `texts`; none where a manifest does not read.
+    fn of(links: &Links, texts: &Texts) -> Option<Side> {
         let read = |file: &str| {
             let text = texts.get(file)?;
             Some(text.parse().ok().map(Value::Table))
         };
-        let manifests = files
-            .iter()
+        let workspaces = Manifests::by_workspace(links);
+        let manifests = workspaces
+            .keys()
             .filter_map(|file| Some(read(file)?.map(|one| (file.clone(), one))));
+        let locks = links.workspaces().into_iter().filter_map(|folder| {
+            let lock = read(&Ids::led(folder, LOCK)?)??;
+            Some((folder.to_owned(), lock))
+        });
         Some(Side {
             manifests: manifests.collect::<Option<_>>()?,
-            lock: read(LOCK).flatten(),
+            locks: locks.collect(),
+            workspaces,
         })
     }
 
-    /// What the workspace says of the dependency `name`.
-    fn of_workspace(&self, name: &str) -> Option<&Value> {
-        let top = self.manifests.get(MANIFEST)?;
-        top.get(WORKSPACE)?.get(NORMAL)?.get(name)
+    /// What the workspace of the manifest `file` says of the dependency `name`.
+    fn of_workspace(&self, file: &str, name: &str) -> Option<&Value> {
+        let root = Ids::led(self.workspaces.get(file)?, MANIFEST)?;
+        let root = self.manifests.get(&root)?;
+        root.get(WORKSPACE)?.get(NORMAL)?.get(name)
     }
 
-    /// The package that the dependency `name` means, of which its manifest says `says`.
-    fn package_of<'s>(&'s self, name: &'s str, says: &'s Value) -> &'s str {
+    /// The package that the dependency `name` of the manifest `file` means, of which that says `says`.
+    fn package_of<'s>(&'s self, file: &str, name: &'s str, says: &'s Value) -> &'s str {
         let real = |says: &'s Value| says.get("package")?.as_str();
         real(says)
-            .or_else(|| self.of_workspace(name).and_then(real))
+            .or_else(|| self.of_workspace(file, name).and_then(real))
             .unwrap_or(name)
     }
 
     /// The files of all packages that are built for the machine that compiles: macros, what a build script uses, and what
     /// these use.
     fn for_the_host(&self) -> BTreeSet<&str> {
-        let used = |manifest: &'_ Value, of: &str| -> Vec<String> {
+        let used = |file: &str, manifest: &'_ Value, of: &str| -> Vec<String> {
             let own = manifest.dependencies().into_iter();
             own.filter(|(kind, ..)| *kind == of)
-                .map(|(_, name, says)| self.package_of(name, says).to_owned())
+                .map(|(_, name, says)| self.package_of(file, name, says).to_owned())
                 .collect()
         };
         let mut open: Vec<String> = Vec::new();
-        for manifest in self.manifests.values() {
-            open.extend(used(manifest, BUILD));
+        for (file, manifest) in &self.manifests {
+            open.extend(used(file, manifest, BUILD));
             open.extend(
                 manifest
                     .name()
@@ -208,20 +218,22 @@ impl Side {
             let own = self.manifests.iter();
             for (file, manifest) in own.filter(|(_, one)| one.name() == Some(&package)) {
                 if found.insert(file.as_str()) {
-                    open.extend(used(manifest, NORMAL));
+                    open.extend(used(file, manifest, NORMAL));
                 }
             }
         }
         found
     }
 
-    /// Whether the workspace's dependency `name` is one package of others, which comes from no git and in one version.
-    fn is_of_others(&self, name: &str) -> bool {
-        let Some(says) = self.of_workspace(name) else {
+    /// Whether the dependency `name` that the workspace of the manifest `file` gives is one package of others, which comes
+    /// from no git and in one version.
+    fn is_of_others(&self, file: &str, name: &str) -> bool {
+        let Some(says) = self.of_workspace(file, name) else {
             return false;
         };
-        let real = self.package_of(name, says);
-        let packages = self.lock.as_ref().and_then(|lock| lock.get("package"));
+        let real = self.package_of(file, name, says);
+        let lock = self.workspaces.get(file).and_then(|of| self.locks.get(of));
+        let packages = lock.and_then(|lock| lock.get("package"));
         let packages = packages.and_then(Value::as_array).into_iter().flatten();
         let mut own =
             packages.filter(|one| one.get("name").and_then(Value::as_str) == Some(real));
@@ -229,7 +241,7 @@ impl Side {
         source.is_some_and(|source| !source.starts_with("git+")) && own.next().is_none()
     }
 
-    /// The packages beside that of `file` that ask for `name` always, with no feature of their own, and as `kind` or for more
+    /// The packages beside that of `file` in its workspace that ask for `name` always, with no feature of their own, and as `kind` or for more
     /// than that, but for those of `host`; by their files.
     fn asked_beside(
         &self,
@@ -240,7 +252,10 @@ impl Side {
     ) -> BTreeSet<&str> {
         let own = self.manifests.iter().filter(|(one, manifest)| {
             let asks = |kind: &str| manifest.plain(kind).contains(name);
-            *one != file && !host.contains(one.as_str()) && (asks(NORMAL) || asks(kind))
+            *one != file
+                && self.workspaces.get(*one) == self.workspaces.get(file)
+                && !host.contains(one.as_str())
+                && (asks(NORMAL) || asks(kind))
         });
         own.map(|(file, _)| file.as_str()).collect()
     }
@@ -250,24 +265,35 @@ impl Side {
 pub(crate) struct Manifests([Side; 2]);
 
 impl Manifests {
-    /// The files that tell them: the manifest at the top, that of each package of `links`, and `Cargo.lock`.
+    /// The files that tell them: the manifest of each package and each workspace of `links`, and each `Cargo.lock`.
     pub(crate) fn files(links: &Links) -> BTreeSet<String> {
-        let own = links.packages.keys();
-        let own = own.filter_map(|folder| Ids::led(folder, MANIFEST));
-        own.chain([MANIFEST, LOCK].map(str::to_owned)).collect()
+        let locks = links.workspaces().into_iter();
+        let locks = locks.filter_map(|folder| Ids::led(folder, LOCK));
+        locks
+            .chain(Manifests::by_workspace(links).into_keys())
+            .collect()
+    }
+
+    /// The manifest of each package and each workspace of `links`, with the folder of its workspace.
+    fn by_workspace(links: &Links) -> BTreeMap<String, String> {
+        let roots = links.workspaces().into_iter().map(|root| (root, root));
+        let homes = links.packages.iter();
+        let homes =
+            homes.map(|(folder, home)| (folder.as_str(), home.workspace.as_str()));
+        let all = roots.chain(homes);
+        all.filter_map(|(folder, of)| Some((Ids::led(folder, MANIFEST)?, of.to_owned())))
+            .collect()
     }
 
     /// Those of `links` by the texts of each side; none where one does not read.
     pub(crate) fn of(links: &Links, was: &Texts, now: &Texts) -> Option<Manifests> {
-        let mut files = Manifests::files(links);
-        files.remove(LOCK);
-        Some(Manifests([Side::of(&files, was)?, Side::of(&files, now)?]))
+        Some(Manifests([Side::of(links, was)?, Side::of(links, now)?]))
     }
 
     /// The files of the packages of `links` that are built for the machine that compiles, by their `texts`: their code runs as
     /// others are compiled.
     pub(crate) fn for_the_host(links: &Links, texts: &Texts) -> BTreeSet<String> {
-        let side = Side::of(&Manifests::files(links), texts);
+        let side = Side::of(links, texts);
         let host = side.as_ref().map(Side::for_the_host).unwrap_or_default();
         host.into_iter().map(str::to_owned).collect()
     }
@@ -294,7 +320,7 @@ impl Manifests {
             }
         }
         for manifest in &mut both {
-            self.forget_unused(manifest);
+            self.forget_unused(file, manifest);
         }
         let [old, new] = both;
         old == new
@@ -304,17 +330,22 @@ impl Manifests {
     fn asked_anyway(&self, file: &str, kind: &str, name: &str) -> bool {
         let [was, now] = self.0.each_ref().map(|side| {
             let host = side.for_the_host();
-            let may = !host.contains(file) && side.is_of_others(name);
+            let may = !host.contains(file) && side.is_of_others(file, name);
             may.then(|| side.asked_beside(file, &host, kind, name))
         });
         was.zip(now)
             .is_some_and(|(was, now)| !was.is_disjoint(&now))
     }
 
-    /// Takes out what a workspace's `manifest` says of dependencies that no package names on either side.
-    fn forget_unused(&self, manifest: &mut Value) {
-        let all = self.0.iter().flat_map(|side| side.manifests.values());
+    /// Takes out what the `manifest` of a workspace, which `file` holds, says of dependencies that none of its packages names on
+    /// either side.
+    fn forget_unused(&self, file: &str, manifest: &mut Value) {
+        let all = self.0.iter().flat_map(|side| {
+            let own = side.manifests.iter();
+            own.filter(|(one, _)| side.workspaces.get(*one) == side.workspaces.get(file))
+        });
         let used: BTreeSet<&str> = all
+            .map(|(_, manifest)| manifest)
             .flat_map(Cargos::dependencies)
             .map(|(_, name, _)| name)
             .collect();

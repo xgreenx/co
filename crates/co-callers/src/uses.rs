@@ -39,10 +39,14 @@ use crate::{
         Name,
         NameKind,
         Names,
+        Programs,
         TooMany,
     },
     testcode::TestFiles,
-    texts::MOST_TEXT,
+    texts::{
+        Files,
+        MOST_TEXT,
+    },
 };
 
 /// How long one git may take.
@@ -311,11 +315,12 @@ impl Uses<'_> {
         }
         let known = match read {
             Read::Compiled { before, after } => {
-                before.shapes.as_ref().zip(after.shapes.as_ref())
+                let shapes = before.shapes.as_ref().zip(after.shapes.as_ref());
+                shapes.zip(Some((&before.commit, &after.commit)))
             }
             Read::Not(_) => None,
         };
-        let Some((before, after)) = known else {
+        let Some(((before, after), (base, head))) = known else {
             let why = match read {
                 Read::Not(why) => why,
                 Read::Compiled { .. } => READ_BY_HAND,
@@ -328,7 +333,8 @@ impl Uses<'_> {
         let touched: BTreeSet<&str> = changed.iter().map(String::as_str).collect();
         let of_change = |shapes: &[Shape]| {
             let shapes = shapes.iter();
-            Names::of(shapes.filter(|shape| touched.contains(shape.file.as_str())))
+            let shapes = shapes.filter(|shape| touched.contains(shape.file.as_str()));
+            Names::of(shapes, &Programs::default())
         };
         let (old, new) = (of_change(before), of_change(after));
         let newcomers = new.newcomers(&old);
@@ -344,9 +350,17 @@ impl Uses<'_> {
         });
         let altered: Vec<_> = altered.collect();
         let of_commands = |kind| matches!(kind, NameKind::Command | NameKind::Option);
+        let all = |shapes: &[Shape], commit: &Sha| {
+            let programs = Programs::of(&Files {
+                clone: self.clone,
+                commit,
+                runner,
+            })?;
+            Ok::<_, RunError>(Names::of(shapes, &programs))
+        };
         let (before, after) =
             match altered.iter().any(|(name, ..)| of_commands(name.kind)) {
-                true => (Names::of(before), Names::of(after)),
+                true => (all(before, base)?, all(after, head)?),
                 false => Default::default(),
             };
         let (commands, plain): (Vec<_>, Vec<_>) = altered

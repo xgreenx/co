@@ -995,9 +995,11 @@ impl Way<'_> {
             // Its commit undoes them with the pin, and git has them ready for it.
             Made::Merge(_) => {
                 let undone = there
-                    .git(&["diff", "--cached", "--name-only"])
+                    .git(&["diff", "--cached", "--name-only", "-z"])
                     .at(Stage::Pin)?;
-                let beside = undone.lines().filter(|path| ![PIN, LOCKED].contains(path));
+                let beside = undone
+                    .split_terminator('\0')
+                    .filter(|path| ![PIN, LOCKED].contains(path));
                 beside.map(str::to_owned).collect()
             }
         };

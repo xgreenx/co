@@ -9,6 +9,7 @@ use crate::{
     Opened,
     checkout::CheckoutError,
     facts::{
+        Made,
         Role,
         Target,
     },
@@ -336,6 +337,17 @@ impl Built {
         self.kind
             .iter()
             .any(|kind| kind.ends_with("lib") || kind == "proc-macro")
+    }
+
+    fn made(&self) -> Made {
+        let name = self.name.clone();
+        match self {
+            _ if self.is_library() => Made::Library,
+            _ if self.is("test") => Made::Test(name),
+            _ if self.is("example") => Made::Example(name),
+            _ if self.is("bench") => Made::Bench(name),
+            _ => Made::Program(name),
+        }
     }
 
     fn is(&self, what: &str) -> bool {
@@ -1400,14 +1412,19 @@ impl Build<'_> {
                     .extend(facts.path(item.path).map(str::to_owned));
             }
         }
-        let folder = message.manifest_path.as_deref().and_then(Path::parent);
-        let folder = folder.and_then(|folder| workspace.within(folder));
+        let manifest = message.manifest_path.as_deref().and_then(Path::parent);
+        let folder = |of: Option<&Path>| {
+            let folder = of.and_then(|of| workspace.within(of));
+            folder.unwrap_or_default().to_owned()
+        };
         let target = Target {
             package,
-            folder: folder.unwrap_or_default().to_owned(),
+            folder: folder(manifest),
             name,
             root: root.to_owned(),
+            workspace: folder(Some(&workspace.folder)),
             role: built.role(),
+            made: built.made(),
         };
         read.compiled.facts.entry(target).or_default().push(facts);
         Ok(())
