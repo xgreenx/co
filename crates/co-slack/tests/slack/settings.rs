@@ -237,6 +237,33 @@ fn a_person_goes_by_the_name_the_settings_give_them() {
 }
 
 #[test]
+fn a_file_without_the_team_s_bounds_reads_with_the_usual_ones() {
+    let limits = with("").limits;
+    let team = (
+        limits.team_an_hour,
+        limits.team_person_an_hour,
+        limits.team_reserve(),
+    );
+    assert_eq!(team, (10, 3, 3));
+}
+
+/// Break: refuse a small hour for a reserve that the file doesn't name.
+#[test]
+fn an_hour_smaller_than_the_usual_reserve_reads_and_keeps_all_of_it() {
+    for most in 0..=2 {
+        let written = SETTINGS.replace(
+            "tasks_a_day = 20",
+            &format!("tasks_a_day = 20\nteam_an_hour = {most}"),
+        );
+        let limits = written
+            .parse::<SlackSettings>()
+            .expect("the settings read")
+            .limits;
+        assert_eq!((limits.team_an_hour, limits.team_reserve()), (most, most));
+    }
+}
+
+#[test]
 fn everybody_can_never_be_given_the_right_to_give_tasks() {
     assert!(
         refused("company = \"read\"", "company = \"write\"")
@@ -410,6 +437,11 @@ fn settings_nobody_can_go_by_are_refused_with_the_line_to_mend() {
             "kept_for_writers = 20",
             "kept_for_writers = 61",
             "kept_for_writers is more than day",
+        ),
+        (
+            "tasks_a_day = 20",
+            "tasks_a_day = 20\nteam_an_hour = 2\nteam_kept_for_writers = 3",
+            "team_kept_for_writers is more than team_an_hour",
         ),
         (
             "an_answer = 0.05",

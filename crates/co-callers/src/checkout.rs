@@ -27,7 +27,7 @@ use std::{
 pub(crate) const CHECKOUT: &str = "checkout";
 
 /// How long git may take for a step.
-const GIT: Duration = Duration::from_secs(60);
+pub(crate) const GIT: Duration = Duration::from_secs(60);
 
 /// What git holds while it writes its settings, the list of files and the commit.
 const LOCKS: [&str; 3] = ["config.lock", "index.lock", "HEAD.lock"];

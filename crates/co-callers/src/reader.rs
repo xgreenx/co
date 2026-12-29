@@ -45,6 +45,9 @@ pub enum NoPart {
     /// The commit itself gives none, whenever it is tried.
     #[error("{0}")]
     InCommit(String),
+    /// It needs a folder that the commit's own `.gitignore` keeps out of it: nobody's fault, whenever it is tried.
+    #[error("{0}")]
+    Ignored(String),
     /// A program that this machine has not would read it.
     #[error("{why}")]
     NotInstalled {

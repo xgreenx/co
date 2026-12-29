@@ -147,13 +147,19 @@ impl ApiKey {
     }
 
     /// The environment of a session this key pays for: [`bare`] of `caller`, at home in `home`, a folder without a
-    /// sign-in, so that a refused key ends the session. It writes nowhere else.
+    /// sign-in, so that a refused key ends the session. It writes nowhere else, and claude leaves out the
+    /// calls that no answer needs: telemetry, error reports and the look for a newer version. [`Headless`] leaves these on
+    /// for the sessions of the company's own.
     pub(crate) fn session(&self, caller: &Env, home: &Path) -> Env {
         let mut env = caller.bare();
         env.0.remove(&OsString::from("USER"));
         for name in ["HOME", "CLAUDE_CONFIG_DIR", "TMPDIR", "CLAUDE_CODE_TMPDIR"] {
             env.0.insert(name.into(), home.into());
         }
+        env.0.insert(
+            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC".into(),
+            "1".into(),
+        );
         env.0
             .insert("ANTHROPIC_API_KEY".into(), self.0.clone().into());
         env

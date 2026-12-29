@@ -11,6 +11,7 @@ mod calls;
 mod chat_answers;
 mod chat_members;
 mod chat_news;
+mod chat_questions;
 mod chat_released;
 mod chat_tasks;
 mod checked_push;

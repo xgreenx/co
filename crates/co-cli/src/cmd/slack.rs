@@ -39,12 +39,14 @@ use crate::{
     cmd::update::Job,
 };
 
+pub mod answer;
 pub mod application;
 pub mod handed;
 pub mod key;
 pub mod members;
 pub mod merged;
 pub mod news;
+pub mod questions;
 pub mod released;
 pub mod shelf;
 pub mod site;
@@ -70,9 +72,10 @@ pub enum SlackCommand {
     Look(SlackLook),
     /// Take the application's two tokens and its API key from the owner, who types them in a terminal; nothing shows them.
     Key,
-    /// Say something in the thread of a task that came from Slack: its team lead or the manager.
+    /// Say something in the thread of a task that came from Slack: its team lead or the manager. Or answer a question from
+    /// Slack: the manager, who first sees who will read it.
     Say(Say),
-    /// Turn down a task from Slack that is not open yet, and tell its thread: the manager.
+    /// Turn down a task from Slack that is not open yet, or a question, and tell its thread: the manager.
     #[command(name = "drop")]
     Drops(Drops),
     /// Delete a message's record and the application's answer to it: the manager.

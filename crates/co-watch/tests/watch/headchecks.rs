@@ -316,15 +316,22 @@ fn checks_are_read_every_five_minutes_once_an_event_was_missed() {
         Known::new(known.path()),
         Carry::monotonic(),
     );
-    let (missing, _missed) = mpsc::sync_channel(1);
+    let (missing, missed) = mpsc::sync_channel(1);
+    let (arrived, heard) = mpsc::sync_channel(1);
     let route = Misses {
         missing,
+        arrived,
         carry: Arc::new(carry),
         checks: Arc::clone(&asked.checks),
     };
     asked.hears(Kind::CheckSuite, false);
     assert_eq!([0, 6].map(|at| asked.reads_at(at)), [1, 1]);
     route.serve(()).expect("it is told");
+    assert_eq!(
+        [missed, heard].map(|told| told.try_iter().count()),
+        [1, 1],
+        "a missed delivery reached the listener"
+    );
     assert_eq!([7, 13].map(|at| asked.reads_at(at)), [2, 3]);
     asked.hears(Kind::CheckSuite, false);
     assert_eq!([14, 20].map(|at| asked.reads_at(at)), [4, 4]);

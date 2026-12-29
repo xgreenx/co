@@ -8,6 +8,7 @@ use std::{
 
 use co_core::{
     At,
+    ChatTaskId,
     QuestionId,
     Refusal,
     WATCHER,
@@ -108,6 +109,43 @@ impl Answer<TakenRoute> for Sending {
             sender: reach.directory.label(to).to_owned(),
             question: self.room.read(|mailroom| mailroom.question_of(id)),
         })
+    }
+}
+
+impl Mailroom {
+    /// Each open ask that came from a chat, one that was handed on too: its number there, who owes the answer, and the
+    /// message.
+    fn chat_asks(&self) -> impl Iterator<Item = (ChatTaskId, &str, MessageId)> {
+        self.open_asks().into_iter().filter_map(|(member, ask)| {
+            Some((self.asker(ask).parse().ok()?, member, ask.sent.id))
+        })
+    }
+
+    /// The numbers from a chat that a member owes an answer to.
+    pub fn chats_owed(&self) -> BTreeSet<ChatTaskId> {
+        self.chat_asks().map(|(chat, ..)| chat).collect()
+    }
+
+    /// Whether a member owes `chat` an answer.
+    pub fn owes_chat(&self, chat: ChatTaskId) -> bool {
+        self.chat_asks().any(|(owed, ..)| owed == chat)
+    }
+
+    /// What ends the asks that brought `chats`: a mark of each member who holds one; none where nobody does.
+    pub fn marks_chats(&self, chats: &BTreeSet<ChatTaskId>, at: At) -> Vec<Record> {
+        self.chat_asks()
+            .filter(|(chat, ..)| chats.contains(chat))
+            .map(|(chat, member, id)| {
+                Record::Taken(Taken {
+                    id,
+                    by: member.to_owned(),
+                    to: chat.to_string(),
+                    at,
+                    acts: Vec::new(),
+                    missed: Vec::new(),
+                })
+            })
+            .collect()
     }
 }
 

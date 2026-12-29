@@ -11,6 +11,10 @@ use co_fixtures::{
     github::Repo as _,
     renamed::Renamed,
 };
+use co_run::{
+    Kept,
+    ProgramRelease,
+};
 
 use crate::run::Case;
 
@@ -92,6 +96,13 @@ impl Clone {
             .replace("NAME", name)
             .replace("CODE", &code.to_string());
         program.script(&text).expect("a program");
+    }
+
+    /// Has the daemon's copy of the forge of `release` laid: where it lies.
+    fn lays_forge(&self, release: &str) -> PathBuf {
+        let release = ProgramRelease::leading(release).expect("a release");
+        let copy = self.case.kept().lay(&Kept::ForgeOf(release));
+        copy.expect("a copy")
     }
 
     fn writes(&self, name: &str, text: &str) {
@@ -317,12 +328,14 @@ fn a_toolchain_that_is_none_of_rustup_s_own_formats_nothing() {
 
 /// Breaks: format Solidity wherever a `foundry.toml` stands, or where a workflow only names the command or writes with it;
 /// take the workflow's release before the job's; take the forge on PATH for the release that the workflow
-/// checks with; start forge outside the folder of its settings; or stop a commit where the release is not there.
+/// checks with; start the release's own forge, which the lock may refuse, in place of the daemon's copy; start forge outside the folder of its settings; or stop a commit where the release is not there.
 #[test]
 fn solidity_is_formatted_by_the_forge_that_checks_its_format() {
     let clone = Clone::open("");
     clone.has("bin/forge", "another forge", 0);
-    clone.has(".foundry/versions/v1.8.5/forge", "forge 1.8.5", 0);
+    // It notes the path by which it was started.
+    clone.has(".foundry/versions/v1.8.5/forge", "'\"$0\"'", 0);
+    let copy = clone.lays_forge("1.8.5");
     for folder in ["contracts/src", ".github/workflows"] {
         fs::create_dir_all(clone.folder.join(folder)).expect("a folder");
     }
@@ -357,15 +370,20 @@ fn solidity_is_formatted_by_the_forge_that_checks_its_format() {
             text.replace("  ", " ")
         );
     }
-    let told = "forge 1.8.5 fmt in contracts\n".repeat(2);
-    assert_eq!(clone.case.journal(), told);
+    let once = format!("{} fmt in contracts\n", copy.display());
+    assert_eq!(clone.case.journal(), once.repeat(2));
+    clone.has(".foundry/versions/v1.8.6/forge", "no copy", 0);
 
     for (workflow, why) in [
         (checks.clone(), "names Foundry's release"),
         (named("stable"), "names Foundry's release"),
         (named("v1.8.5-rc1"), "names Foundry's release"),
         (named("v1.8"), "names Foundry's release"),
-        (named("v1.7.1"), "/v1.7.1/forge is not there"),
+        (
+            named("v1.7.1"),
+            "forge of Foundry's release 1.7.1 is not installed",
+        ),
+        (named("v1.8.6"), "daemon"),
     ] {
         let said = commits(&workflow, &format!("no  format by\n{workflow}"));
         assert!(
@@ -378,8 +396,7 @@ fn solidity_is_formatted_by_the_forge_that_checks_its_format() {
         checks
     );
     assert_eq!(commits(&near, "the  nearest\n"), formatted);
-    let told = told + "forge 1.8.5 fmt in contracts\n";
-    assert_eq!(clone.case.journal(), told);
+    assert_eq!(clone.case.journal(), once.repeat(3));
 }
 
 /// Breaks: start the Biome that the clone brings, or one of another release; say nothing where it does not read its
@@ -464,6 +481,7 @@ fn a_formatter_without_an_end_keeps_no_other_s_work_back() {
     let forge = clone.case.path(".foundry/versions/v1.8.5/forge");
     fs::create_dir_all(forge.parent().expect("a folder")).expect("its folder");
     fs::write(forge, "no program\n").expect("a file");
+    clone.lays_forge("1.8.5");
     let half = "#!/bin/sh\nfor file do :; done\n[ \"$1\" = lint ] && exit\nprintf ha > \"$file\"\nkill -9 $$\n";
     let biome = clone.case.path(".local/share/co-biome/2.6.11/biome");
     fs::create_dir_all(biome.parent().expect("a folder")).expect("its folder");
@@ -483,7 +501,7 @@ fn a_formatter_without_an_end_keeps_no_other_s_work_back() {
     );
     // Of several reasons the first is said.
     assert!(
-        said.contains("versions/v1.8.5/forge did not start"),
+        said.contains("kept/foundry/1.8.5/forge did not start"),
         "{said}"
     );
     assert_eq!(clone.committed("b.rs"), "b file\n");

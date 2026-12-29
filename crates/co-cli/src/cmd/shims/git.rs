@@ -127,12 +127,7 @@ impl GitArgs {
             // Standard error may be closed; git still runs.
             writeln!(io::stderr(), "co: {advice}").ok();
         }
-        let format = {
-            let build = company.build();
-            let home = company.records_home();
-            home.and_then(|home| Format::before(git, &call, (&cwd, &home), build))
-        };
-        let said = match format {
+        let said = match Format::before(company, git, &call, &cwd) {
             Ok(Some(format)) => format.run(),
             Ok(None) => Ok(None),
             Err(why) => Err(why),

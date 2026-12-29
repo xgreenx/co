@@ -137,6 +137,7 @@ use co_watch::{
         KnowsDesigns,
         KnowsSides,
         KnowsSizes,
+        LeaveRoute,
         Looked,
         ReadingRoute,
         SeatTakes,
@@ -554,6 +555,13 @@ impl Seats {
             url.map(|name| name.parse().unwrap()),
         );
         taken.map_err(|refusal| refusal.to_string())
+    }
+
+    /// `member` gives its seat of `url` back.
+    fn leave(&self, member: &str, url: &str) -> Result<String, String> {
+        let url = url.parse().unwrap();
+        let left = Answer::<LeaveRoute>::answer(&self.takes(), &asking(member), url);
+        left.map_err(|refusal| refusal.to_string())
     }
 
     /// Since when `member` has the review.
@@ -1050,6 +1058,41 @@ fn a_push_before_the_verdict_calls_nobody_again() {
     seats.github(Told { sha: NEXT, ..READY });
     assert_eq!(seats.called(), Vec::<String>::new());
     assert_eq!([FIRST, LEAD].map(|member| seats.open(member)), [1, 0]);
+}
+
+/// Breaks: go by the commit that GitHub told last though its readers judged a newer one, and they are called for the older;
+/// or ask GitHub again at each pass after a verdict.
+#[test]
+fn a_verdict_at_a_newer_commit_calls_nobody_for_the_older_one() {
+    let mut seats = Seats::of(READY);
+    seats.called();
+    seats.take(FIRST, None).unwrap();
+    seats.called();
+    let judged = |seats: &Seats, sha: &str| {
+        let verdict = Verdict {
+            sha: Some(commit_id(sha)),
+            ..verdict_of("developer", Decision::Approve)
+        };
+        seats.desk.tasks.clock().set(seats.desk.duties.clock.now());
+        seats.write(FIRST, verdict);
+    };
+    seats.desk.at("2026-12-17T10:06:00Z");
+    // GitHub's event of the push comes later.
+    seats.reads(Arc::new(Told { sha: NEXT, ..READY }.into()));
+    judged(&seats, NEXT);
+    assert_eq!(seats.called(), [""; 0]);
+    assert_eq!(seats.open(FIRST), 0);
+
+    seats.desk.at("2026-12-17T10:07:00Z");
+    judged(&seats, HEAD);
+    let read = |seats: &mut Seats| {
+        seats.called();
+        let calls = seats.duty.github.take_calls();
+        calls.get("heads").map_or(0, |heads| heads.calls)
+    };
+    read(&mut seats);
+    seats.desk.at("2026-12-17T10:07:10Z");
+    assert_eq!([read(&mut seats), read(&mut seats)], [0, 0]);
 }
 
 /// Break: read with a carry of its own at each pass, and GitHub is asked for the base at every line of the task's log.
@@ -1904,6 +1947,101 @@ fn a_seat_without_a_verdict_goes_back_to_the_role_after_a_quarter_of_an_hour() {
         assert_eq!(seats.called(), Vec::<String>::new());
         seats.take(SECOND, None).unwrap();
     }
+}
+
+/// Breaks: leave the seat its reader's until the time ends; hand it to the one who gave it back, as its last reader; tell them
+/// of it again at that commit, or never after a push; or keep their ask.
+#[test]
+fn a_seat_given_back_is_the_roles_at_once_and_not_its_givers_at_that_commit() {
+    let mut seats = Seats::of(READY);
+    seats.verdict(FIRST, "developer", Decision::Approve);
+    seats.github(Told { sha: NEXT, ..READY });
+    assert_eq!(seats.called(), [FIRST, LEAD], "its last reader has it");
+    seats.second("dry-second", Presence::Idle);
+    assert_eq!(
+        seats.leave(FIRST, URL),
+        Ok(format!("{URL} is open to its role again."))
+    );
+    assert_eq!((seats.open(FIRST), seats.reading(FIRST)), (0, None));
+    let twice = seats.leave(FIRST, URL).unwrap_err();
+    assert!(twice.contains("you have no review"), "{twice}");
+    assert_eq!(seats.hears(FIRST), None, "nor as its turn ends");
+    assert_eq!(seats.called(), [SECOND]);
+
+    // Who took it lets the time pass, and its giver still hears nothing.
+    seats.take(SECOND, None).unwrap();
+    assert_eq!(seats.called(), [""; 0]);
+    seats.is(SECOND, "developer", Presence::Off);
+    for at in ["2026-12-17T10:21:00Z", "2026-12-17T10:24:00Z"] {
+        seats.desk.at(at);
+        assert!(!seats.called().contains(&FIRST.to_owned()), "{at}");
+    }
+    let third = "dddddddddddddddddddddddddddddddddddddddd";
+    seats.github(Told {
+        sha: third,
+        ..READY
+    });
+    assert!(seats.called().contains(&FIRST.to_owned()), "after a push");
+    seats.take(FIRST, None).unwrap();
+}
+
+/// Breaks: keep a seat closed that is given back and taken by another before a pass; or forget there who gave it back.
+#[test]
+fn a_seat_given_back_can_be_taken_before_the_next_pass() {
+    let mut seats = Seats::of(READY);
+    seats.second("dry-second", Presence::Working);
+    seats.called();
+    seats.take(FIRST, None).unwrap();
+    seats.called();
+    seats.leave(FIRST, URL).unwrap();
+    seats.take(SECOND, Some(URL)).unwrap();
+    assert_eq!(seats.called(), [""; 0]);
+    assert_eq!((seats.open(FIRST), seats.open(SECOND)), (0, 1));
+    assert!(seats.reading(SECOND).is_some());
+
+    seats.leave(SECOND, URL).unwrap();
+    seats.take(FIRST, Some(URL)).unwrap();
+    assert_eq!(seats.called(), [""; 0]);
+    assert!(
+        seats.reading(FIRST).is_some(),
+        "who gave it back may take it"
+    );
+}
+
+/// Break: give who heard of a seat, took it and gave it back the time to take it, and the next one hears later.
+#[test]
+fn a_seat_given_back_before_a_pass_saw_it_taken_waits_for_nobody() {
+    let mut seats = Seats::of(READY);
+    seats.second("dry-second", Presence::Idle);
+    assert_eq!(seats.called(), [FIRST, LEAD]);
+    seats.take(FIRST, None).unwrap();
+    seats.leave(FIRST, URL).unwrap();
+    assert_eq!(seats.called(), [SECOND]);
+}
+
+/// Break: open the seat for its earlier reader, whose ask moved on, and who reads now loses theirs.
+#[test]
+fn who_had_a_seat_before_its_ask_moved_gives_nothing_back() {
+    let mut seats = Seats::of(READY);
+    seats.second("dry-second", Presence::Working);
+    seats.called();
+    let text = seats.take(FIRST, None).unwrap();
+    seats.close(FIRST);
+    let sends = &seats.desk.duties.sends;
+    sends.ask(SECOND, &text, Wake::Now).unwrap();
+    assert!(seats.leave(FIRST, URL).unwrap_err().contains("no review"));
+    assert_eq!(seats.open(SECOND), 1);
+}
+
+/// Break: take the seat from the one who alone can fill it, and the next pass calls them again.
+#[test]
+fn who_alone_can_fill_a_seat_does_not_give_it_back() {
+    let mut seats = Seats::of(READY);
+    seats.is(LEAD, "team-lead", Presence::Off);
+    seats.called();
+    let refused = seats.leave(LEAD, URL).unwrap_err();
+    assert!(refused.contains("stays yours"), "{refused}");
+    assert_eq!(seats.open(LEAD), 1);
 }
 
 /// Break: give the seat back to the last reader, who let its time pass, at the pass after the one that opened it.

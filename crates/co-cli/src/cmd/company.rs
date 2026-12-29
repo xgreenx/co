@@ -173,7 +173,10 @@ pub use push::{
 pub use resolve::ResolveArgs;
 pub use route::RouteArgs;
 pub use says::SaysArgs;
-pub use seat::SeatArgs;
+pub use seat::{
+    SeatArgs,
+    SeatLeaveArgs,
+};
 pub use shape::ShapeArgs;
 pub use state::StateArgs;
 pub use step::StepArgs;
@@ -260,6 +263,7 @@ handed! {
     pub enum ChangeArgs {
         Open(OpenArgs),
         Take(SeatArgs),
+        Leave(SeatLeaveArgs),
         Merge(LandArgs),
     }
 }
@@ -279,6 +283,7 @@ handed! {
         Pass(PassArgs),
         Helped(HelpedArgs),
         Take(SeatArgs),
+        Leave(SeatLeaveArgs),
         Propose(ProposeArgs),
         First(FirstArgs),
         Apart(ApartArgs),

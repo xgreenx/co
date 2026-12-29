@@ -1,5 +1,5 @@
-//! The sessions whose commands start under the lock of macOS, and those under the lock that closes reading alone,
-//! written down for the script that starts them.
+//! The sessions whose commands start under the lock of macOS, those under the lock that closes reading alone, and those
+//! under none, written down for the script that starts them.
 
 use std::{
     collections::BTreeSet,
@@ -9,8 +9,9 @@ use std::{
 };
 
 use co_command::lock::{
+    Lock,
     LockFolder,
-    LockedMembers,
+    Readers,
 };
 use co_core::{
     Build,
@@ -45,18 +46,29 @@ pub struct LockedSessions {
     pub staff: Arc<KeptStaff>,
 }
 
+/// The ids of the members' sessions, by how their commands start.
+#[derive(Default)]
+struct Ids {
+    /// Under the whole lock.
+    held: BTreeSet<String>,
+    /// Under the lock that closes reading alone.
+    readers: BTreeSet<String>,
+    /// Under none.
+    free: BTreeSet<String>,
+}
+
 impl LockedSessions {
-    /// The ids of each session of a member whom `who` holds, and of each one it leaves out: the app's, and each Claude
-    /// conversation the member runs, ran last or joined with. The table alone says who is free, a manager too. Members are
-    /// the staff, each by its role there, and the managers whom an open task alone names.
-    fn ids(&self, who: &LockedMembers) -> Result<[BTreeSet<String>; 2], Refusal> {
+    /// The ids of each session of a member: the app's, and each Claude conversation the member runs, ran last or joined
+    /// with. Of a free member the app's alone is free, and each conversation is a reader's. The table alone says who is
+    /// free, a manager too. Members are the staff, each by its role there, and the managers whom an open task alone names.
+    fn ids(&self, lock: &Lock) -> Result<Ids, Refusal> {
         let directory = self.staff.members()?.directory;
         let records = SessionRecords(self.home.claude_sessions())
             .all()
             .map_err(Refusal::of)?;
         let ringer =
             RingState::read(&RingState::file(&self.home)).map_err(Refusal::of)?;
-        let [mut held, mut left] = [BTreeSet::new(), BTreeSet::new()];
+        let mut sorted = Ids::default();
         let staff = directory.staff.iter();
         let staff = staff.map(|(member, role)| (member, role.as_str()));
         let managers = directory.roles.get(MANAGER).into_iter().flatten();
@@ -65,12 +77,7 @@ impl LockedSessions {
             .map(|member| (member, MANAGER));
         for (member, role) in staff.chain(of_tasks) {
             let name = directory.names.get(member).unwrap_or(member);
-            let ids = if who.holds(name, role) {
-                &mut held
-            } else {
-                &mut left
-            };
-            ids.insert(member.clone());
+            let mut ids = BTreeSet::from([member.clone()]);
             ids.extend(
                 ringer
                     .current(&records, &directory, member)
@@ -86,8 +93,24 @@ impl LockedSessions {
                 ran.flat_map(|record| record.conversations())
                     .map(str::to_owned),
             );
+            let is_free = |readers: &Readers| {
+                readers
+                    .who
+                    .as_ref()
+                    .is_some_and(|who| !who.holds(name, role))
+            };
+            if lock.who.holds(name, role) {
+                sorted.held.append(&mut ids);
+            } else if lock.readers.as_ref().is_some_and(is_free) {
+                // The app's id reaches each command of the session, whichever conversation it runs.
+                ids.remove(member);
+                sorted.readers.append(&mut ids);
+                sorted.free.insert(member.clone());
+            } else if lock.readers.is_some() {
+                sorted.readers.append(&mut ids);
+            }
         }
-        Ok([held, left])
+        Ok(sorted)
     }
 }
 
@@ -105,21 +128,28 @@ impl Duty for LockedSessions {
         ]
     }
 
-    /// Writes the list whole. Where a source does not read, the last one stands: nobody's lock comes off by a fault.
+    /// Writes each list whole. Where a source does not read, the last one stands: nobody's lock comes off by a fault.
     fn pass(&mut self, (): &mut (), _now: Timestamp) -> Result<Vec<Tell>, Refusal> {
         let shell = ShellToml::of(&Build::at(self.build.clone())).map_err(Refusal::of)?;
         if let Some(lock) = shell.lock {
-            let [held, left] = self.ids(&lock.who)?;
-            // Without `[lock.readers]` those the lock leaves out stand outside it. The held stand on the readers' list
-            // too, where a session on both is held whole: whichever way a member moves, between the two writes each of
-            // its sessions stands on one list at least.
-            let readers = match lock.readers {
-                Some(_) => left.union(&held).cloned().collect(),
-                None => BTreeSet::new(),
-            };
+            let Ids {
+                held,
+                mut readers,
+                free,
+            } = self.ids(&lock)?;
+            // Without `[lock.readers]` nobody stands on the readers' list. With it the held stand there too, where a
+            // session on both is held whole: whoever moves between the two locks stands on one list at least between
+            // the writes. The free are written between the two, so whoever is held from now on is free no more by then.
+            if lock.readers.is_some() {
+                readers.extend(held.iter().cloned());
+            }
             let folder = LockFolder::of(&self.home).map_err(Refusal::of)?;
-            let readers = readers.iter().map(String::as_str);
-            folder.readers(readers).map_err(Refusal::of)?;
+            folder
+                .readers(readers.iter().map(String::as_str))
+                .map_err(Refusal::of)?;
+            folder
+                .free(free.iter().map(String::as_str))
+                .map_err(Refusal::of)?;
             folder
                 .sessions(held.iter().map(String::as_str))
                 .map_err(Refusal::of)?;

@@ -2850,8 +2850,8 @@ fn the_main_checkout_follows_main_unless_something_holds_it_back() -> Outcome {
 }
 
 /// Breaks: ask no entry for a switch that is off, a list that names nobody among them, or for a `mode` that its file leaves
-/// out; take the lints for silent where their file says nothing; ask one of a company without the file; or leave an entry
-/// whose switch is on.
+/// out; take the lints for silent where their file says nothing; ask one of a company without the file; leave an entry
+/// whose switch is on; or refuse one whose switch is gone.
 #[test]
 fn a_switch_that_is_off_has_its_entry() -> Outcome {
     let checkout = Checkout::open()?;
@@ -2927,7 +2927,14 @@ fn a_switch_that_is_off_has_its_entry() -> Outcome {
         ("lints.toml", "asked"),
         ("shell.toml", "lock.on"),
     ];
-    fs::write(&entries, all.map(|(file, key)| entry(file, key)).concat())?;
+    let all = all.map(|(file, key)| entry(file, key)).concat();
+    // The version before asks for the entry of a switch that this one no longer has.
+    fs::write(&entries, format!("{all}{}", entry("disk.toml", "gone")))?;
+    assert_eq!(faults()?, Vec::<String>::new());
+    let found = Found::at(checkout.0.path(), &home, &env, &StaffRoll::Unread)?;
+    let gone = "Nothing wrong: build/unreleased.toml: gone: disk.toml has no switch `gone`: take its entry out";
+    assert!(found.to_string().contains(gone), "{found}");
+    fs::write(&entries, all)?;
     assert_eq!(faults()?, Vec::<String>::new());
     let lock = "[lock]\non = true\nwho = { only = [\"one\"] }\nplaces = []\n";
     fs::write(&shell, lock)?;
@@ -3348,6 +3355,17 @@ fn a_merge_tells_a_member_the_staff_lacks_and_refuses_a_lock_that_names_nobody()
         return Err(format!("let through: {refused:?}").into());
     };
     assert!(why.contains("[lock] names develper"), "{why}");
+
+    let table = "[lock]\non = false\nwho = { all-but = [\"developer\"] }\nplaces = []\n\n[lock.readers]\nwho = { all-but = [\"manger\"] }\nopen = []\n";
+    let misspelt = origin.commit("main~0", "build/shell.toml", table)?;
+    let refused = origin.lets_by(COMPANY, &misspelt, &staff)?;
+    let Err(why) = refused else {
+        return Err(format!("let through: {refused:?}").into());
+    };
+    assert!(
+        why.contains("[lock.readers] names manger") && !why.contains("names developer"),
+        "{why}"
+    );
     Ok(())
 }
 
