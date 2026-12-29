@@ -214,9 +214,8 @@ impl ForMacos for Command {
         };
         // Its answer is the variable and its value.
         let answer = String::from_utf8_lossy(&said.stdout);
-        let oldest = answer.trim().strip_prefix(OLDEST);
-        match oldest.and_then(|rest| rest.strip_prefix('=')) {
-            Some(oldest) if said.status.success() => {
+        match answer.trim().split_once('=') {
+            Some((_, oldest)) if said.status.success() => {
                 self.env(OLDEST, oldest);
                 None
             }
