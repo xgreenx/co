@@ -885,7 +885,8 @@ impl fmt::Display for Told {
 /// Which tests a change affects is not known, so none ran: why, in one clause.
 #[derive(Debug, Error)]
 #[error(
-    "no test ran: {0}.\nNothing is tested by this. `--all \"<why>\"` runs every test"
+    "no test ran: {0}.\nPush the commit, which gets its list then, or name the test: `cargo test --workspace --test <file> \
+     <name>`. `--all \"<why>\"` runs every test"
 )]
 struct Untold(String);
 

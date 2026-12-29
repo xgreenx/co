@@ -2925,12 +2925,23 @@ fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect()
 
     // Only a list of the changed files tells what this affects.
     fs::write(clone.join("src/lib.rs"), format!("#![no_std]\n{ENGINE}")).expect("a file");
+    let of_file = [
+        "add",
+        "--",
+        "cargo",
+        "test",
+        "--workspace",
+        "--test",
+        "other",
+    ];
     for words in [
         &every[..],
+        &of_file[..],
         &["add", "--trial", "--", "cargo", "test", "--workspace"],
     ] {
         let said = case.refused("ada", words);
         assert!(said.contains("no test ran: "), "{said}");
+        assert!(said.contains("or name the test: "), "{said}");
     }
     fs::write(clone.join("src/lib.rs"), lib.replace("    1", "    3")).expect("a file");
 
