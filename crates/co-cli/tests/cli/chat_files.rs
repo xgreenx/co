@@ -153,7 +153,7 @@ fn a_file_is_looked_at_again_before_it_is_kept() -> Outcome {
         assert!(got[0].text.contains(line), "{}", got[0].text);
     }
     let named = GivenFile {
-        name: secret.clone().into(),
+        name: secret.into(),
         ..file(1, OTHER)
     };
     assert_eq!(office.tasks.hand(&task(4, vec![named]))?, Handover::Taken);
