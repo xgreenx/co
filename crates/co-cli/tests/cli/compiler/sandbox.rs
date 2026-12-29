@@ -21,7 +21,7 @@ pub(crate) const TESTED: &str = match option_env!("TESTED_CLIPPY") {
     Some(named) => named,
     None => concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../clippy/1.100.1/target/release/co-clippy"
+        "/../../clippy/1.101.0/target/release/co-clippy"
     ),
 };
 
@@ -71,7 +71,7 @@ impl Endless {
     fn make(&self, more: &[&str]) -> io::Result<std::process::Child> {
         let clippy = option_env!("TESTED_CLIPPY").unwrap_or(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../clippy/1.100.1/target/release/co-clippy"
+            "/../../clippy/1.101.0/target/release/co-clippy"
         ));
         Command::new("/bin/sh")
             .args(["-c", "\"$@\"; ended=$?; : > \"$0\"; exit $ended"])

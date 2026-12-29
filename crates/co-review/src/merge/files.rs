@@ -4,6 +4,7 @@
 use co_core::{
     PullRequestRef,
     Refusal,
+    Repo,
     daemon::Route,
 };
 
@@ -11,6 +12,9 @@ use crate::merge::MergeRequest;
 
 /// The check of the files a request's merge makes, before it merges.
 pub trait HeadFiles {
+    /// Whether it checks the merges into `repo`.
+    fn checks(&self, repo: &Repo) -> bool;
+
     /// What the check finds in the files `request`'s merge makes; refused where it cannot check them.
     fn lets(&self, request: &MergeRequest) -> Result<Files, Refusal>;
 }

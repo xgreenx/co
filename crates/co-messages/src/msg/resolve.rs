@@ -308,7 +308,8 @@ impl Sending {
         let to = to.as_str();
         let (sender, kind) = self.room.read(|mailroom| {
             mailroom.open_ask(member, item).map(|ask| {
-                // The merge line stays its author's. A member's ask from before an ask said its acts has none to hand on.
+                // The merge line stays its author's. A member's ask from before an ask said its acts has none to hand on,
+                // nor has the daemon's word to a lead.
                 let by = match ask.acts.as_slice() {
                     [] => AnsweredBy::Words,
                     acts => AnsweredBy::Acts(acts.to_vec()),

@@ -29,7 +29,8 @@ use co_github::{
 };
 
 /// Breaks: read the settings of the folder that the command runs in and not of the main checkout; list a feature whose switch is
-/// on; keep silent of one that is off without an entry, or of a file that does not read; or of what this program cannot tell.
+/// on, or whose switch is gone; keep silent of the entry of such a one, of a switch that is off without an entry, or of a file
+/// that does not read; or of what this program cannot tell.
 #[test]
 fn it_lists_what_the_settings_keep_off() -> Result<(), Box<dyn Error>> {
     let home = tempfile::tempdir()?;
@@ -69,6 +70,21 @@ fn it_lists_what_the_settings_keep_off() -> Result<(), Box<dyn Error>> {
     let off = told()?;
     assert!(off.starts_with("Switched off: 25\n"), "{off}");
     assert!(!off.contains("notes in one place"), "{off}");
+
+    let entries = checkout.join("build/unreleased.toml");
+    let text = fs::read_to_string(&entries)?;
+    let gone = "[[feature]]\nname = \"old\"\ndoes = \"b\"\nwhy = \"c\"\nneeds = \"d\"\nby = \"e\"\n\
+                switch = { file = \"disk.toml\", key = \"gone\" }\n";
+    fs::write(&entries, format!("{text}\n{gone}"))?;
+    let off = told()?;
+    assert!(off.starts_with("Switched off: 27\n"), "{off}");
+    assert!(!off.contains("- old: "), "{off}");
+    assert!(
+        off.contains(
+            "\nbuild/unreleased.toml: old: disk.toml has no switch `gone`: take its entry out once this version serves\n"
+        ),
+        "{off}"
+    );
 
     let second_look = checkout.join("build/second-look.toml");
     let text = fs::read_to_string(&second_look)?;

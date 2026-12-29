@@ -243,10 +243,10 @@ impl Blockers for KeptBlockers {
 }
 
 impl Kept {
-    /// Takes the index of `store` as it is now when the journal changed since the last look.
+    /// Takes the index of `store` as it is now when the journal changed since the last look, or where there is none.
     fn refresh(&mut self, store: &ReadStore) -> Result<(), Refusal> {
         let written = store.written().map_err(Reach::unread)?;
-        if self.written.as_ref() == Some(&written) {
+        if written.is_some() && self.written.as_ref() == Some(&written) {
             return Ok(());
         }
         let index = store.index().map_err(Reach::unread)?;

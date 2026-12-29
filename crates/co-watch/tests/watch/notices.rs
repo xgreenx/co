@@ -764,6 +764,15 @@ pub(crate) fn run_ended(sha: &str) -> Box<RawValue> {
     to_raw_value(&event).expect("an event's JSON")
 }
 
+/// The event of a push to `branch` of the task's repo.
+pub(crate) fn pushed(branch: &str) -> Box<RawValue> {
+    let mut event: GitHubEvent =
+        serde_json::from_str(run_ended(&"a".repeat(40)).get()).expect("an event");
+    event.kind = Kind::Push;
+    event.branch = Some(branch.to_owned());
+    to_raw_value(&event).expect("an event's JSON")
+}
+
 /// The run `attempt` of the task's repo's release workflow at [`MERGE`], started from `from`, as `status` and
 /// `conclusion` say.
 fn run(from: &str, status: &str, conclusion: &str, attempt: u64) -> ActionsRun {

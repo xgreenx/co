@@ -30,6 +30,7 @@ use co_github::{
     Conclusion,
     GitHubError,
     JobAttempt,
+    RunEvent,
     RunStatus,
     WorkflowRun,
 };
@@ -158,6 +159,7 @@ fn live_run(i: u64, conclusion: &str, workflow: &str) -> WorkflowRun {
         head: "a".repeat(40).parse().expect("a sha"),
         head_repo: REPO.to_owned(),
         workflow: workflow.into(),
+        event: RunEvent::Other,
         url: format!("https://github.com/{REPO}/actions/runs/{i}"),
         started: at("2026-10-31T13:58:27Z") + Duration::from_secs(i * 86_400),
         changed: at("2026-10-31T13:58:27Z") + Duration::from_secs(i * 86_400),
@@ -759,6 +761,7 @@ mod held {
             let listed = self.actions.listed.entry(workflow.clone()).or_default();
             listed.retain(|run| run.id != i);
             listed.push(WorkflowRun {
+                event: RunEvent::Other,
                 id: i,
                 head: "a".repeat(40).parse().expect("a sha"),
                 head_repo: SITE.to_owned(),
@@ -882,6 +885,18 @@ mod held {
             ),
             ("FAIL src/lamp.test.js (5.213 s)", "src/lamp.test.js"),
             ("FAIL server src/lamp.test.js", "src/lamp.test.js"),
+            (
+                " FAIL  app/(shop)/[id]/page.test.tsx > page > is lit",
+                "app/(shop)/[id]/page.test.tsx",
+            ),
+            (
+                "FAIL app/[...all]/$lamp+layout.test.tsx (5.213 s)",
+                "app/[...all]/$lamp+layout.test.tsx",
+            ),
+            (
+                "test at app/[id]/page.test.mjs:5:33",
+                "app/[id]/page.test.mjs",
+            ),
             ("test at tests/lamp.test.ts:5:33886", "tests/lamp.test.ts"),
             (
                 "      location: '/home/lamp/tests/lamp.test.mjs:3:47'",
@@ -895,6 +910,10 @@ mod held {
             (
                 "[FAIL: panic: assertion failed (0x01)] testLit(uint256) (runs: 3, \u{3bc}: 1, ~: 1)",
                 "testLit(uint256)",
+            ),
+            (
+                "[FAIL: EvmError: Revert] testLit((uint256,address)[],bytes) (runs: 3, \u{3bc}: 1, ~: 1)",
+                "testLit((uint256,address)[],bytes)",
             ),
         ] {
             let log =
@@ -1079,6 +1098,7 @@ mod held {
                 head: "a".repeat(40).parse().expect("a sha"),
                 head_repo: REPO.to_owned(),
                 workflow: "uptime.yml".into(),
+                event: RunEvent::Other,
                 url: "u".into(),
                 started: at("2026-12-04T20:21:00Z"),
                 changed: at("2026-12-04T20:21:00Z"),

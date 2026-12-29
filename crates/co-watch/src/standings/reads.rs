@@ -3,8 +3,10 @@
 //! stands until that list reads.
 
 use std::{
+    collections::BTreeSet,
     convert::Infallible,
     io,
+    mem,
     sync::Arc,
     time::Duration,
 };
@@ -31,7 +33,7 @@ use crate::{
 pub struct RequestReads {
     /// The open requests, as the last look left them.
     pub requests: Arc<OpenRequests>,
-    /// What came of that look and of the last lists.
+    /// What came of that look and of the last lists. A list that is asked for no longer stays here as one that works.
     pub tried: Vec<Tried>,
 }
 
@@ -65,7 +67,18 @@ impl Duty for RequestReads {
             to: TEAM_LEAD.to_owned(),
             failed: fault.map(str::to_owned),
         });
-        self.tried = looked.into_iter().chain(listed).collect();
+        let mut tried: Vec<Tried> = looked.into_iter().chain(listed).collect();
+        let asked: BTreeSet<TryKey> = tried.iter().map(|one| one.key.clone()).collect();
+        let left = mem::take(&mut self.tried).into_iter();
+        // At each pass, not at the first alone: a turn may not save that it works.
+        tried.extend(
+            left.filter(|one| !asked.contains(&one.key))
+                .map(|one| Tried {
+                    failed: None,
+                    ..one
+                }),
+        );
+        self.tried = tried;
         Ok(Vec::new())
     }
 

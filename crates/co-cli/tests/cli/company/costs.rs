@@ -286,7 +286,7 @@ impl Firm {
         fs::remove_dir_all(&calls).expect("the calls are read");
         let github = Called {
             calls: made.iter().filter(|call| call.starts_with("gh ")).count(),
-            items: 0,
+            ..Called::default()
         };
         let told = |name: &str| {
             ran.err
@@ -475,8 +475,13 @@ fn a_verdict_asks_github_once_for_each_thing() {
     for key in ["architect", "peer"] {
         let ((), Cost { calls, .. }) =
             Cost::of(&desk.github, || drop(desk.judge(key, &["approve"])));
-        let once = Called { calls: 1, items: 1 };
-        let each = ["changed_files", "pull_request", "tips"].map(|read| (read, once));
+        let once = Called {
+            calls: 1,
+            items: 1,
+            ..Called::default()
+        };
+        let each = ["changed_files", "pull_request", "tips"];
+        let each = each.map(|read| (read, once.clone()));
         assert_eq!(calls, BTreeMap::from(each), "{key}");
     }
 }

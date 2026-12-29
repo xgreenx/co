@@ -41,6 +41,7 @@ pub mod touched;
 pub mod work;
 
 use std::{
+    cmp::Reverse,
     collections::{
         BTreeMap,
         BTreeSet,
@@ -219,10 +220,51 @@ pub trait GitHub: Sync {
         event: &str,
         branch: Option<&str>,
     ) -> Result<Vec<WorkflowRun>>;
+    /// The newest runs of a workflow file by which the merge queue before `branch` tested a group of pull requests, newest
+    /// first. The commit of a group that failed or was taken out never comes to the branch.
+    fn queued_runs(
+        &self,
+        repo: &Repo,
+        workflow: &str,
+        branch: &str,
+    ) -> Result<Vec<WorkflowRun>>;
+    /// The newest runs of a workflow file that test `branch`, the main one of `repo`: those that a push or a schedule started
+    /// there, and those of its merge queue whose commit came there. The run of the newest commit is first, and of two of one
+    /// commit the later one: a schedule tests an older commit after a queue began with the next. No pull request's run is
+    /// among them, as a fork may call its branch the same.
+    fn main_runs(
+        &self,
+        repo: &Repo,
+        workflow: &str,
+        branch: &str,
+    ) -> Result<Vec<WorkflowRun>> {
+        let mut runs = self.runs(repo, workflow, "push", Some(branch))?;
+        let scheduled = self.runs(repo, workflow, "schedule", Some(branch))?;
+        let mut queued = self.queued_runs(repo, workflow, branch)?;
+        // Pushes alone run in the order of their commits.
+        let landed = match scheduled.is_empty() && queued.is_empty() {
+            true => Vec::new(),
+            false => self.merged(repo, &format!("refs/heads/{branch}"), None)?,
+        };
+        let places: HashMap<Sha, usize> = landed
+            .into_iter()
+            .enumerate()
+            .map(|(place, landed)| (landed.commit, place))
+            .collect();
+        queued.retain(|run| places.contains_key(&run.head));
+        runs.extend(scheduled);
+        runs.extend(queued);
+        runs.sort_by_key(|run| {
+            let place = places.get(&run.head).copied();
+            (place.unwrap_or(usize::MAX), Reverse(run.id))
+        });
+        Ok(runs)
+    }
     /// The run `run` of the file `workflow`, at its latest attempt.
     fn workflow_run(&self, run: &RunRef, workflow: &str) -> Result<WorkflowRun>;
-    /// The newest commits of a branch from `head` back to before `after`, newest first, at most 100.
-    fn merged(&self, repo: &Repo, head: &Sha, after: Option<&Sha>)
+    /// The newest commits of a branch from `head`, one of them or the branch's full name, back to before `after`, newest
+    /// first, at most 100.
+    fn merged(&self, repo: &Repo, head: &str, after: Option<&Sha>)
     -> Result<Vec<Landed>>;
     /// The newest pull requests of `repo` that the account `author` opened, in any state, up to [`Opened::MOST`].
     fn opened_by(&self, repo: &Repo, author: &str) -> Result<Vec<Opened>>;

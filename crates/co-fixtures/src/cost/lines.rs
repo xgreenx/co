@@ -522,6 +522,10 @@ const UNMEASURED: &[(&str, &str)] = &[
         "it asks git for the branches that runs pushed, whatever tasks there are",
     ),
     (
+        "left-copies",
+        "it lists the folder of the copies that runs start over, whatever tasks there are",
+    ),
+    (
         "left-free",
         "it stands in `co-cli`, out of reach of the tests that count",
     ),

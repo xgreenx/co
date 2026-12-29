@@ -22,6 +22,7 @@ use co_core::{
     Sha,
     TEAM_LEAD,
 };
+use co_github::Commit;
 use co_messages::messages::record::Wake;
 use jiff::Timestamp;
 use serde::{
@@ -47,8 +48,6 @@ use crate::{
 
 /// How often the duty looks with no news, for an event that never came.
 const PACE: Duration = Duration::from_secs(60 * 60);
-/// The branch whose commits are tested.
-const MAIN: &str = "main";
 /// As many calls in a row that ran no tests are told.
 const TOLD_AT: u32 = 2;
 
@@ -137,7 +136,7 @@ impl Hears for ChecksNews {
         if event.kind == Kind::WorkflowRun
             && event.repo == self.program
             && !event.going
-            && event.branch.as_deref() == Some(MAIN)
+            && event.branch.as_deref() == Some(Commit::MAIN)
             && event
                 .workflow
                 .as_ref()

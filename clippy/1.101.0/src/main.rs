@@ -17,8 +17,6 @@ extern crate rustc_session;
 extern crate rustc_span;
 
 mod facts;
-mod forms;
-mod kept;
 mod lints;
 mod loops;
 mod opens;
@@ -141,7 +139,7 @@ fn main() -> ExitCode {
                 Ok(parses) => parses,
                 Err(error) => early.early_fatal(format!("no files to parse: {error}")),
             };
-            rustc_driver::run_compiler(&parses.words(), &mut parses);
+            rustc_driver::compiler_entrypoint(&parses.words(), &mut parses);
             return ExitCode::SUCCESS;
         }
         let given = |option: &str| {
@@ -154,7 +152,7 @@ fn main() -> ExitCode {
             words.extend(["--sysroot".to_owned(), root]);
         }
         if asks {
-            rustc_driver::run_compiler(&words, &mut Plain);
+            rustc_driver::compiler_entrypoint(&words, &mut Plain);
         } else {
             words.extend(["--cfg", "clippy"].map(str::to_owned));
             // A crate that denies a lint is read all the same, since its own compiler may not know that lint.
@@ -163,7 +161,7 @@ fn main() -> ExitCode {
                 None => ["--cap-lints", "warn"],
             };
             words.extend(lints.map(str::to_owned));
-            rustc_driver::run_compiler(&words, &mut Clippy);
+            rustc_driver::compiler_entrypoint(&words, &mut Clippy);
         }
         ExitCode::SUCCESS
     })

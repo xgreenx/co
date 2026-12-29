@@ -1649,7 +1649,10 @@ fn what_proves_a_page_reads_as_github_gives_it() {
 
     let rev = sha("0ff0ed5dbabfffab11fc959175e6c1012fb71ace");
     let landed = asked(include_str!("fixtures/landed.json"));
-    let landed = landed.gh().merged(&site, &rev, None).expect("the commits");
+    let landed = landed
+        .gh()
+        .merged(&site, rev.as_str(), None)
+        .expect("the commits");
     assert_eq!(
         landed[0],
         Landed {

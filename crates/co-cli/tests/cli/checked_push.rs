@@ -873,6 +873,34 @@ fn a_push_answers_with_the_lints_and_the_ways_to_what_it_changes() {
     assert!(!tells.contains("command `lit`"), "{tells}");
 }
 
+/// Breaks: say nothing where the other machine ran Clippy, so that its author takes the silence for a clean answer; hold the push
+/// for it; or say it of a commit that the lints read.
+#[test]
+fn a_push_says_that_the_lints_did_not_look_where_no_build_here_ended() {
+    let pushes = Pushes::with(&format!("{CHECKS}\nclippy = \"here\""));
+    let modes = "[lint.free-function]\nmode = \"refuse\"\n";
+    fs::write(pushes.company.at("build/lints.toml"), modes).expect("the settings");
+    pushes.keeps(&pushes.clone().run(&["rev-parse", "main"]), "");
+    let stand_in = StandIn {
+        home: pushes.case.home.path(),
+        tasks: pushes.case.folder.root(),
+    };
+    stand_in.serve(|_: Request<Pushed>| {
+        Answer::of(&Looked::NotHere("its build failed".to_owned()))
+    });
+    let silent = "The lints did not look: this commit has no build here";
+    let (is_pushed, said) = pushes.ends(&["push", "origin", "lights"]);
+    assert!(is_pushed, "{said}");
+    assert!(said.contains(silent), "{said}");
+    assert_eq!(pushes.tip(LIGHTS), pushes.clone().head());
+
+    let read = pushes.builds("fn lit() {\n    1;\n}\nfn dim() {\n    1;\n}\n", "");
+    let (is_pushed, said) = pushes.ends(&["push", "origin", "lights"]);
+    assert!(is_pushed, "{said}");
+    assert!(!said.contains("The lints did not look"), "{said}");
+    assert_eq!(pushes.tip(LIGHTS), read);
+}
+
 /// Breaks: leave the tests out where Clippy failed, so that their author mends twice; push all the same; name one place alone;
 /// leave out the `main` that the check was merged with; or list the push without the check that refused it.
 #[test]

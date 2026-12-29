@@ -35,7 +35,7 @@ use crate::{
 /// The settings' name in the build folder.
 const LINTS: &str = "lints.toml";
 /// The names of lints that are gone: settings that still name one read, and it is off.
-const GONE: [&str; 1] = ["loosened-check"];
+const GONE: [&str; 2] = ["loosened-check", "stored-unprovable"];
 /// How the names of Rust's files end.
 const RUST: &[&str] = &[".rs"];
 /// How the names of contracts end.
@@ -237,16 +237,7 @@ impl Lint {
         },
         Lint {
             name: "stored-form",
-            question: "Does this read what the version before wrote?",
-            starts: LintMode::Told,
-            reads: &[],
-            compiled: RUST,
-            needs_types: true,
-            finds: Finds::InChange,
-        },
-        Lint {
-            name: "stored-unprovable",
-            question: "No test can show that this reads what the version before wrote. How do you know that it does?",
+            question: "Does backward compatibility matter for this change?",
             starts: LintMode::Told,
             reads: &[],
             compiled: RUST,

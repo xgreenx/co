@@ -65,6 +65,7 @@ use co_github::{
     ReviewDecision,
     ReviewState,
     RollupState,
+    RunEvent,
     RunStatus,
     Touched,
     WorkflowRun,
@@ -842,6 +843,7 @@ pub(crate) fn pushed(
     Ok(WorkflowRun {
         id,
         workflow: workflow.to_owned(),
+        event: RunEvent::Other,
         head: OLDER.parse()?,
         head_repo: REPO.to_owned(),
         url: format!("https://github.com/{REPO}/actions/runs/{id}"),
@@ -1022,15 +1024,21 @@ fn a_branch_without_a_row_is_red_by_the_checks_that_it_requires() -> Outcome {
     Ok(())
 }
 
+/// The word on a branch of which nothing says how it stands: it names the rule that would.
+fn unwatched() -> String {
+    format!(
+        "nothing says whether {TRUNK} is red: have GitHub require its checks, by a ruleset of that branch with \"Require \
+         status checks to pass\", or name them in a [[main]] row of runs.toml"
+    )
+}
+
 /// Break: take a repository without a row and without a rule for one whose checks pass.
 #[test]
 fn a_branch_whose_checks_nobody_named_leaves_the_request_to_a_person() -> Outcome {
     let mut request = Complete::open()?;
     request.mains.clear();
     request.ci()?.required.clear();
-    let unwatched = format!(
-        "GitHub requires no check on {TRUNK}, and no [[main]] row of runs.toml names one"
-    );
+    let unwatched = unwatched();
     let unchecked = "no check is required of it, or none ran at its head";
     assert_eq!(request.leaves()?, [unchecked, &unwatched]);
     Ok(())
@@ -1454,9 +1462,10 @@ fn a_conflict_with_main_is_told_as_what_keeps_a_request() -> Outcome {
     Ok(())
 }
 
-/// Breaks: count a check that was not made as passed, whether it can't run or knows nothing of the repository; let it
-/// stand beside a check that GitHub requires; pass over a job that runs all the same, or a branch whose jobs are named;
-/// or merge without the line that tells of the pass.
+/// Breaks: count a check that was not made as passed, whether it can't run or knows nothing of the repository, or
+/// leave out there which rule is missing or tell it twice; let it stand beside a check that GitHub requires; pass
+/// over a job that runs all the same, or a branch whose jobs are named; or merge without the line that tells of the
+/// pass.
 #[test]
 fn the_settings_check_stands_where_github_requires_none() -> Outcome {
     let passes = || Complete::unchecked(Ok(Files::Clean(PASSES.to_owned())));
@@ -1471,18 +1480,22 @@ fn the_settings_check_stands_where_github_requires_none() -> Outcome {
         ["a stale command"]
     );
     let unchecked = "no check is required of it, or none ran at its head";
-    assert_eq!(
-        Complete::unchecked(Ok(Files::Elsewhere))?.leaves()?,
-        [unchecked]
-    );
+    let unwatched = unwatched();
+    let mut request = Complete::unchecked(Ok(Files::Elsewhere))?;
+    assert_eq!(request.leaves()?, [unchecked, &unwatched]);
+    let Standing::Left { why, .. } = request.found()?.standing() else {
+        return Err("a person merges what nobody checks".into());
+    };
+    let by_hand = |why: &str| format!("{why} (it merges by hand)");
+    assert_eq!(why, [unchecked, &unwatched].map(by_hand));
+    request.lines = Lines(BTreeMap::new());
+    let told = Complete::told(&request.tried()?);
+    assert!(told.contains(&unwatched), "without a line: {told:?}");
     let unmade = Complete::unchecked(Err("the fetch failed".to_owned()))?.found();
     assert!(unmade.is_err_and(|error| error.to_string().contains("the fetch failed")));
 
     let mut request = passes()?;
     request.desk = Complete::on(Desk::open()?.approved(URL)?)?;
-    let unwatched = format!(
-        "GitHub requires no check on {TRUNK}, and no [[main]] row of runs.toml names one"
-    );
     assert_eq!(
         request.leaves()?,
         [unchecked, &unwatched],

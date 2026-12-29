@@ -49,7 +49,8 @@ retargeter = { "*" = "owner" }
 # `co pr merge` of a pull request at whose last commit GitHub runs no check and requires none. `co` finds the
 # command itself: `cargo test --workspace`, `forge test`, or the script `test` of `package.json`. A project with other tests
 # gets a row of its own with `repo`, `folder` and `run`. It stands in place of what `co` finds in that folder of the
-# language that `run` tests, or of every language there where its program tells none, as `make` does. The top is
+# language that `run` tests, or of every language there where its program tells none, as `make` does. A script that tests
+# several languages is started by its own name, `./test.py`: `python3 test.py` speaks for Python alone. The top is
 # `folder = "."`, and `run = ""` says that there are no tests. `globs` names the paths that ask for it, else each change
 # does. A row with `repo`, `globs` and `run` and no `folder` stands in place of every command there. Without this row a
 # change merges untested.

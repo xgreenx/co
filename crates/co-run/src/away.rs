@@ -8,6 +8,7 @@ use std::{
         BTreeSet,
     },
     fmt,
+    io,
     num::NonZeroUsize,
     path::{
         Path,
@@ -262,6 +263,17 @@ impl Stays {
     /// That a job has no end of its own, and nothing is known of what it said.
     pub(crate) fn lost() -> Stays {
         Stays::Lost(Vec::new())
+    }
+
+    /// The same; for a job that has begun, with why its files did not all go over.
+    fn without_files(self, error: &io::Error) -> Stays {
+        match self {
+            Stays::Lost(mut told) => {
+                told.push(format!("the files did not all go over: {error}"));
+                Stays::Lost(told)
+            }
+            Stays::Here(_) | Stays::Amiss(_) | Stays::Shut(_) => self,
+        }
     }
 
     /// That git did not read a commit, for `error`.

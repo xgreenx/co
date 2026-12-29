@@ -10,6 +10,8 @@ fn a_command_has_the_language_of_its_program() {
         ("forge test", Some(TestLanguage::Solidity)),
         ("npm test", Some(TestLanguage::JavaScript)),
         ("./gradlew test", Some(TestLanguage::Java)),
+        ("python3 test.py", Some(TestLanguage::Python)),
+        ("./test.py", None),
         ("make test", None),
         ("", None),
     ];

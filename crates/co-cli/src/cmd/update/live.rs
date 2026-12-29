@@ -423,7 +423,7 @@ impl Live<'_> {
     fn next(&self, named: &Commit, out: &mut dyn Write) -> Result<Option<Next>, Refusal> {
         let unread =
             |e| Refusal::new(format!("cannot read what {} merged: {e}", named.repo));
-        let tip = self.here().tip(&named.url(), "main")?;
+        let tip = self.here().tip(&named.url(), Commit::MAIN)?;
         let tip =
             tip.ok_or_else(|| Refusal::new(format!("{} has no main", named.repo)))?;
         let held = self.github.contains(&named.repo, &named.rev, tip.as_str());
@@ -435,7 +435,7 @@ impl Live<'_> {
         }
         let mut brings = self
             .github
-            .merged(&named.repo, &tip, Some(&named.rev))
+            .merged(&named.repo, tip.as_str(), Some(&named.rev))
             .map_err(unread)?;
         while let Some(first) = brings.first() {
             let newest = Commit {

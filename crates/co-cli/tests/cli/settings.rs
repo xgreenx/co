@@ -2932,7 +2932,7 @@ fn a_switch_that_is_off_has_its_entry() -> Outcome {
     fs::write(&entries, format!("{all}{}", entry("disk.toml", "gone")))?;
     assert_eq!(faults()?, Vec::<String>::new());
     let found = Found::at(checkout.0.path(), &home, &env, &StaffRoll::Unread)?;
-    let gone = "Nothing wrong: build/unreleased.toml: gone: disk.toml has no switch `gone`: take its entry out";
+    let gone = "Nothing wrong: build/unreleased.toml: gone: disk.toml has no switch `gone`: take its entry out once this version serves";
     assert!(found.to_string().contains(gone), "{found}");
     fs::write(&entries, all)?;
     assert_eq!(faults()?, Vec::<String>::new());
@@ -3413,7 +3413,7 @@ impl Shop {
                 "all",
             ],
         )?;
-        shop.lay("home/.rustup/toolchains/1.100.1/bin/cargo", "")?;
+        shop.lay("home/.rustup/toolchains/1.101.0/bin/cargo", "")?;
         shop.setting("questions.toml", ASKS_WAYS)?;
         Ok(shop)
     }
@@ -3477,7 +3477,7 @@ fn a_rust_project_is_set_up_by_one_command() -> Outcome {
     let (code, said) = shop.set_up()?;
     assert_eq!(code, Some(3), "{said}");
     assert!(
-        said.contains("`rustup toolchain install 1.100.1 --profile minimal`"),
+        said.contains("`rustup toolchain install 1.101.0 --profile minimal`"),
         "{said}"
     );
     Ok(())

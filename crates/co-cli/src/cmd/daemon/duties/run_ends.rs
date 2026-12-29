@@ -8,6 +8,7 @@ use co_run::Runs as Queue;
 use co_watch::{
     hostedends::HostedEnds,
     leftbranches::LeftBranches,
+    leftcopies::LeftCopies,
     runends::RunEnds,
     runsover::RunsOver,
 };
@@ -16,7 +17,7 @@ use super::Starting;
 use crate::cmd::daemon::common::Common;
 
 impl Starting<'_> {
-    /// Starts [`RunsOver`], [`LeftBranches`], [`HostedEnds`] and [`RunEnds`].
+    /// Starts [`RunsOver`], [`LeftBranches`], [`LeftCopies`], [`HostedEnds`] and [`RunEnds`].
     pub(crate) fn run_ends(&mut self) -> Result<(), Refusal> {
         let Common {
             daemon,
@@ -43,6 +44,7 @@ impl Starting<'_> {
                 runs: runs.clone(),
                 runner: Arc::new(System::default()),
             })?;
+            self.start(LeftCopies { runs: runs.clone() })?;
             if let Some(heard) = hosted_heard {
                 self.start(HostedEnds {
                     github: daemon.github(),

@@ -634,7 +634,7 @@ impl Way<'_> {
 
     /// The newest commit on the main of the repository of `of`; none where it has no main.
     pub(crate) fn tip(&self, of: &Commit) -> Result<Option<Sha>, Refusal> {
-        self.main().tip(&of.url(), "main")
+        self.main().tip(&of.url(), Commit::MAIN)
     }
 
     /// The newest version after `named` that is out or that this machine built, else what it builds itself; nothing where a
@@ -646,10 +646,10 @@ impl Way<'_> {
         let tip =
             tip.ok_or_else(|| Refusal::new(format!("{} has no main", named.repo)))?;
         let tags = Tags::of(&main.git(&["ls-remote", "--tags", &url])?);
-        let merged = self
-            .update
-            .github
-            .merged(&named.repo, &tip, Some(&named.rev));
+        let merged =
+            self.update
+                .github
+                .merged(&named.repo, tip.as_str(), Some(&named.rev));
         let mut without = Vec::new();
         for landed in merged.map_err(Refusal::of)? {
             if known
@@ -790,7 +790,7 @@ impl Way<'_> {
             "fetch",
             "--quiet",
             address.trim(),
-            "+refs/heads/main:refs/heads/main",
+            &format!("+refs/heads/{0}:refs/heads/{0}", Commit::MAIN),
         ])?;
         drop(lock);
         Ok(history)

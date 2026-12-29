@@ -212,12 +212,17 @@ impl<D: Disk> Duty for DiskSpace<D> {
             Bytes(self.room.of(mark))
         );
         let written = Written::since(&self.work, now - LATELY)?;
-        if !written.0.is_empty() {
-            let work = self.work.display();
-            text += &format!(
-                " The folders of `{work}` that took the most in the last day, without what clones share:\n"
-            );
-        }
+        let work = self.work.display();
+        text += &match written.0.is_empty() {
+            true => format!(
+                " No folder of `{work}` took any in the last day, as far as this can tell:"
+            ),
+            false => {
+                format!(" The folders of `{work}` that took the most in the last day:")
+            }
+        };
+        text += " it looks at the files in folders that changed since then, so one written further in an unchanged \
+                 folder is not counted, nor is what clones share.\n";
         for (folder, bytes) in written.largest(NAMED) {
             text += &format!("\n- `{}`: {}", folder.display(), Bytes(bytes));
         }

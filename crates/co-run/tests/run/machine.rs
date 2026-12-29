@@ -80,7 +80,7 @@ impl Bench {
         let folder = self.folder.path().display();
         let said: String = lines
             .iter()
-            .map(|line| format!("printf '%b\\n' '{line}'\n"))
+            .map(|line| format!("printf '%b\\n' '{}'\n", line.replace('\'', r"'\''")))
             .collect();
         let machine = self.machine(&format!(
             "cat > '{folder}/sent'\nenv > '{folder}/env'\n{said}exit {code}\n"
@@ -89,10 +89,19 @@ impl Bench {
     }
 
     fn run(&self, machine: &Machine) -> Outcome<(Result<i32, Stays>, String)> {
+        self.sends(machine, || Ok(Parcel::Tar(b"the files".to_vec())))
+    }
+
+    /// The same with `files` for what goes over.
+    fn sends(
+        &self,
+        machine: &Machine,
+        files: impl Fn() -> Result<Parcel, Stays>,
+    ) -> Outcome<(Result<i32, Stays>, String)> {
         let mut log = Vec::new();
         let ended = machine.run(
             &self.job,
-            |_| Ok(Parcel::Tar(b"the files".to_vec())),
+            |_| files(),
             &self.waits(),
             &mut [Part {
                 command: &self.job.command,
@@ -429,6 +438,33 @@ fn a_machine_that_is_closed_or_silent_ran_nothing() -> Outcome {
     Ok(())
 }
 
+/// Break: wait for the program of a call that said its last line for as long as it runs.
+#[test]
+fn a_call_that_stays_after_its_last_line_has_no_end() -> Outcome {
+    let bench = Bench::cargo()?;
+    let stays = bench.machine(&format!(
+        "cat > /dev/null\necho '{STARTED}'\necho '{PASSED}'\necho '{}'\nexec > /dev/null\nexec sleep 60\n",
+        ended(0)
+    ))?;
+    let began = Instant::now();
+    assert_eq!(bench.run(&stays)?.0, lost(&[PASSED, &ended(0)]));
+    assert!(began.elapsed() < Duration::from_secs(30));
+    Ok(())
+}
+
+/// Break: drop the error of the write that sends the files.
+#[test]
+fn a_call_that_takes_no_files_says_why() -> Outcome {
+    let bench = Bench::cargo()?;
+    let machine =
+        bench.machine(&format!("echo '{STARTED}'\necho Compiling\nexit 1\n"))?;
+    // More than a pipe holds, so the write is under way when the call ends.
+    let files = || Ok(Parcel::Tar(vec![b'x'; 4_000_000]));
+    let why = "the files did not all go over: Broken pipe (os error 32)";
+    assert_eq!(bench.sends(&machine, files)?.0, lost(&["Compiling", why]));
+    Ok(())
+}
+
 /// The answers are those of `server/host/job.py`, to a red run and to an order that it does not take. Breaks: read the end
 /// from another line; call a machine that refuses closed.
 #[test]
@@ -457,6 +493,29 @@ fn a_run_waits_for_its_place_longer_than_a_machine_has_to_open() -> Outcome {
         ..bench.machine(&script)?
     };
     assert_eq!(bench.run(&slow)?.0, Ok(0));
+    Ok(())
+}
+
+/// Breaks: call the machine lost, also where the job was cut in the middle of a line; or hear those words from a job that came to
+/// its end.
+#[test]
+fn a_job_that_the_machine_gives_up_runs_here_for_its_reason() -> Outcome {
+    let bench = Bench::cargo()?;
+    for why in [
+        "the build server's image lacks what these files need",
+        "the build server's machine ran out of memory",
+    ] {
+        assert_eq!(bench.says(&[STARTED, why], 70)?.0, here(why));
+        let cut = format!("test shop::opens ... {why}");
+        assert_eq!(bench.says(&[STARTED, &cut], 70)?.0, here(why));
+        let red = [
+            STARTED,
+            why,
+            "test result: FAILED. 1 passed; 1 failed",
+            &ended(101),
+        ];
+        assert_eq!(bench.says(&red, 101)?.0, Ok(101));
+    }
     Ok(())
 }
 

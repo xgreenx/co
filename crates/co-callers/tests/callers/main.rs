@@ -27,7 +27,6 @@ mod sandbox;
 mod scriptlints;
 mod sent;
 mod solidity;
-mod stored;
 mod suites;
 mod uses;
 mod versions;
@@ -67,6 +66,10 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
+    io::{
+        self,
+        Read as _,
+    },
     path::PathBuf,
     sync::LazyLock,
     time::{
@@ -83,13 +86,13 @@ pub(crate) const NOWHERE: &str = "/nowhere";
 pub(crate) static CLIPPY: LazyLock<PathBuf> = LazyLock::new(|| {
     let made = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../clippy/1.100.1/target/release/co-clippy"
+        "/../../clippy/1.101.0/target/release/co-clippy"
     );
     let clippy = PathBuf::from(option_env!("TESTED_CLIPPY").unwrap_or(made));
     assert!(
         clippy.is_file(),
-        "no clippy at {}. Build it: `rustup toolchain install 1.100.1 --profile minimal --component rustc-dev,llvm-tools`, \
-         `sh clippy/fetch.sh 1.100.1`, then `cargo build --release --locked` in clippy/1.100.1",
+        "no clippy at {}. Build it: `rustup toolchain install 1.101.0 --profile minimal --component rustc-dev,llvm-tools`, \
+         `sh clippy/fetch.sh 1.101.0`, then `cargo build --release --locked` in clippy/1.101.0",
         clippy.display()
     );
     clippy
@@ -412,11 +415,17 @@ fn a_change_is_read_without_a_program_of_the_clone() {
 #[test]
 fn an_index_is_the_same_once_it_was_written_and_read() {
     let index = Post::new().index;
-    let written = serde_json::to_vec(&index).expect("written");
-    assert_eq!(
-        serde_json::from_slice::<Index>(&written).expect("read"),
-        index
-    );
+    let written = index.written().expect("written");
+    assert_eq!(Index::read(written.as_slice()).expect("read"), index);
+}
+
+/// Breaks: hold the whole text of an index before any of it is parsed.
+#[test]
+fn an_index_is_parsed_as_it_is_read() {
+    let mut rest = io::repeat(b' ').take(1 << 20);
+    let refused = Index::read(b"{]".chain(&mut rest)).expect_err("no index");
+    assert!(refused.is_syntax(), "{refused}");
+    assert_eq!(rest.limit(), 1 << 20, "it read on behind the fault");
 }
 
 #[test]

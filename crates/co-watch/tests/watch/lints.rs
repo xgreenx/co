@@ -8,6 +8,7 @@ use std::{
     },
     fs,
     mem,
+    ops::Range,
     path::PathBuf,
     slice,
     sync::{
@@ -38,9 +39,7 @@ use co_callers::{
     Index,
     NOT_KNOWN,
     NoIndex,
-    SHOWN,
     Shelf,
-    UNPROVABLE,
     Why,
 };
 use co_core::{
@@ -472,7 +471,7 @@ impl Case {
             .collect();
         format!(
             r#"{{"commit":"{commit}","items":[],"files":{files},
-                "lints":{{"finds":[{}],"stored":[],"copies":[],"uncalled":[]}}}}"#,
+                "lints":{{"finds":[{}],"copies":[],"uncalled":[]}}}}"#,
             finds.join(",")
         )
     }
@@ -913,52 +912,6 @@ fn a_package_that_nobody_knows_is_looked_at_by_hand() {
     assert_eq!(case.said_by(&off, &head).by_hand(), None);
 }
 
-/// Breaks: ask about it, or say nothing of it; or tell of it where the lint is off.
-#[test]
-fn a_change_of_stored_data_that_a_test_shows_is_looked_at_by_hand() {
-    let case = Case::new();
-    let head = case.push(NEXT.file, "pub fn next(row: &Row) {}\n");
-    let shown = Found {
-        lint: SHOWN,
-        line: 1,
-        says: "`Row` needs `n`: shown by `old`",
-        ..NEXT
-    };
-    case.built(&head, &[shown]);
-    let told = case.said_by(&case.asks(), &head).by_hand();
-    let line = format!("- {}:1: `Row` needs `n`: shown by `old`\n", NEXT.file);
-    assert_eq!(told, Some(line));
-    let mut off = case.asks();
-    let build = case.root().join("off");
-    fs::create_dir_all(&build).expect("a folder");
-    let mode = "[lint.stored-form]\nmode = \"off\"\n";
-    fs::write(build.join("lints.toml"), mode).expect("the settings");
-    off.build = Build::at(build);
-    assert_eq!(case.said_by(&off, &head).by_hand(), None);
-}
-
-/// Breaks: say nothing of it; or refuse it with what a test ends, so that no author gets it out of a draft.
-#[test]
-fn a_change_of_stored_data_that_no_test_can_show_is_asked_about_and_not_refused() {
-    let mut case = Case::new();
-    let head = case.push(NEXT.file, "pub fn next(row: &Row) {}\n");
-    let unprovable = Found {
-        lint: UNPROVABLE,
-        says: "`Row` needs `n`",
-        ..NEXT
-    };
-    case.built(&head, &[unprovable]);
-    let build = case.root().join("stored");
-    fs::create_dir_all(&build).expect("a folder");
-    let modes = "[lint.stored-form]\nmode = \"refuse\"\n\n[lint.stored-unprovable]\nmode = \"ask\"\n";
-    fs::write(build.join("lints.toml"), modes).expect("the settings");
-    case.build = Build::at(build);
-    let linted = case.says(&head);
-    let rules = LintRules::of(&case.build).expect("the settings");
-    assert!(linted.asks(&rules), "{linted:?}");
-    assert_eq!(case.stops(&linted), None);
-}
-
 /// Breaks: let a request wait for a build that no pass makes, as one that no task links; or end the wait of a stranger's, or
 /// while the requests are not known.
 #[test]
@@ -1050,8 +1003,8 @@ fn a_change_of_scripts_alone_is_told_what_its_build_finds() {
 }
 
 /// Breaks: ask about what the request below adds, by the route or by the duty; or ask nothing where that one is a stranger's,
-/// is a draft below a ready one, is not held, stands at the same commit, or is an earlier commit of the request itself; or read a
-/// stranger's text for it outside of the fence.
+/// is a draft below a ready one, is not held, stands at the same commit, or is an earlier commit of the request itself; read a
+/// stranger's text for it outside of the fence; or start a program for each of the open requests.
 #[test]
 fn what_a_request_below_adds_is_asked_about_there_alone() {
     let text =
@@ -1120,6 +1073,21 @@ fn what_a_request_below_adds_is_asked_about_there_alone() {
     let both = [own, other(7, &below, true)].map(draft);
     *case.open.0.lock().expect("the requests") = Some(both.to_vec());
     assert_eq!(case.says(&head).finds, [], "both are drafts");
+    System::tell_ended(Used::ended);
+    let programs = |beside: Range<u64>| {
+        let mut open = vec![other(9, &head, true)];
+        open.extend(beside.map(|number| {
+            let lines = 230 + number as usize;
+            other(number, &case.push("page.js", &text(lines)), true)
+        }));
+        *case.open.0.lock().expect("the requests") = Some(open);
+        let before = Used::so_far().programs;
+        assert_eq!(case.says(&head).finds.len(), 1, "it stands on none");
+        Used::so_far().programs - before
+    };
+    let beside_one = programs(20..21);
+    assert!(beside_one > 0, "git was asked on another thread");
+    assert_eq!(programs(30..36), beside_one);
 }
 
 /// Breaks: ask git about each other open request by itself.
