@@ -2854,8 +2854,8 @@ fn the_main_checkout_follows_main_unless_something_holds_it_back() -> Outcome {
 }
 
 /// Breaks: ask no entry for a switch that is off, a list that names nobody among them, or for a `mode` that its file leaves
-/// out; take the lints for silent where their file says nothing; ask one of a company without the file; or leave an entry
-/// whose switch is on.
+/// out; take the lints for silent where their file says nothing; ask one of a company without the file; leave an entry
+/// whose switch is on; or refuse one whose switch is gone.
 #[test]
 fn a_switch_that_is_off_has_its_entry() -> Outcome {
     let checkout = Checkout::open()?;
@@ -2935,7 +2935,14 @@ fn a_switch_that_is_off_has_its_entry() -> Outcome {
         ("shell.toml", "refuse_crashed"),
         ("shell.toml", "lock.on"),
     ];
-    fs::write(&entries, all.map(|(file, key)| entry(file, key)).concat())?;
+    let all = all.map(|(file, key)| entry(file, key)).concat();
+    // The version before asks for the entry of a switch that this one no longer has.
+    fs::write(&entries, format!("{all}{}", entry("disk.toml", "gone")))?;
+    assert_eq!(faults()?, Vec::<String>::new());
+    let found = Found::at(checkout.0.path(), &home, &env, &StaffRoll::Unread)?;
+    let gone = "Nothing wrong: build/unreleased.toml: gone: disk.toml has no switch `gone`: take its entry out once this version serves";
+    assert!(found.to_string().contains(gone), "{found}");
+    fs::write(&entries, all)?;
     assert_eq!(faults()?, Vec::<String>::new());
     fs::write(&shell, "closed = true\n")?;
     assert_eq!(

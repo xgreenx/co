@@ -623,6 +623,19 @@ impl Desk {
         duty
     }
 
+    /// Has a command point at a change of `repo` in the clone at `path`.
+    fn points_at(&self, repo: &str, path: &Path) {
+        let pointed = Pointed {
+            repo: repo.parse().expect("a repository"),
+            base: Desk::head(path, 7),
+            head: Desk::head(path, 8),
+        };
+        let members = self.state.path().join("members");
+        pointed
+            .hand_over(path, &members, &System::default())
+            .expect("handed over");
+    }
+
     pub(crate) fn duty(
         &self,
         github: FakeGitHub,
@@ -2026,19 +2039,6 @@ impl Yard {
         self.settle();
     }
 
-    /// Has a command point at a change of `repo` in the clone at `path`.
-    fn points_at(&self, repo: &str, path: &Path) {
-        let pointed = Pointed {
-            repo: repo.parse().expect("a repository"),
-            base: Desk::head(path, 7),
-            head: Desk::head(path, 8),
-        };
-        let members = self.desk.state.path().join("members");
-        pointed
-            .hand_over(path, &members, &System::default())
-            .expect("handed over");
-    }
-
     /// What answers the authors of `open`, and who merges them.
     fn served(&self, open: &[UnderReview]) -> TurnServed {
         TurnServed {
@@ -2227,7 +2227,7 @@ fn a_change_that_a_command_points_at_goes_before_a_stranger_s_build_that_keeps_i
 {
     let (mut yard, open) = Yard::busy_with(&[(2, 2)]);
     assert_eq!(yard.pass(120, &open), [Place::Stranger(2)]);
-    yard.points_at("o/r", &yard.origin);
+    yard.desk.points_at("o/r", &yard.origin);
     yard.desk
         .compiler
         .set(|given| given.holds_strangers = false);
@@ -2246,9 +2246,9 @@ fn a_change_that_a_command_points_at_goes_before_a_stranger_s_build_that_keeps_i
 fn a_head_of_ours_that_is_known_once_the_first_pass_goes_on_is_built_in_it() {
     let mut yard = Yard::new();
     let open = Open(vec![yard.ours(5, 3)]);
-    yard.points_at("o/r", &yard.origin);
+    yard.desk.points_at("o/r", &yard.origin);
     let (elsewhere, _) = yard.desk.main_of("z/z");
-    yard.points_at("z/z", &elsewhere);
+    yard.desk.points_at("z/z", &elsewhere);
     let compiler = yard.desk.compiler.clone();
     yard.duty.reviewed = Arc::new(NotYetTold(Comes { open, compiler }));
     yard.duty
@@ -2269,7 +2269,7 @@ fn a_stranger_s_build_that_keeps_its_place_goes_on_beside_a_change_pointed_at_el
     let (mut yard, open) = Yard::busy_with(&[(2, 2)]);
     assert_eq!(yard.pass(120, &open), [Place::Stranger(2)]);
     let (elsewhere, _) = yard.desk.main_of("far/away");
-    yard.points_at("far/away", &elsewhere);
+    yard.desk.points_at("far/away", &elsewhere);
     let pointed = [Left::ByOthers, Left::ByItsStart].map(|left| Place::Pointed { left });
     assert_eq!(yard.pass(121, &open), pointed);
     yard.frees(2);
@@ -2714,10 +2714,15 @@ impl NewVersion {
 
     /// What a daemon that starts anew builds: each by its name.
     fn pass(&self) -> Vec<&'static str> {
+        self.pass_with(Arc::new(Open(self.open.clone())))
+    }
+
+    /// The same where `reviewed` tells the requests.
+    fn pass_with(&self, reviewed: Arc<dyn Reviewed>) -> Vec<&'static str> {
         let two = &self.queue.two;
         let before = two.asked().len();
         let mut duty = two.desk.duty(FakeGitHub::new(), &[]);
-        duty.reviewed = Arc::new(Open(self.open.clone()));
+        duty.reviewed = reviewed;
         let pass = || duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
         drop(panic::catch_unwind(AssertUnwindSafe(pass)));
         let [new, main] = &two.mains;
@@ -2731,7 +2736,7 @@ impl NewVersion {
         asked
             .map(|(_, commit)| {
                 let mut of = named.iter().filter(|(sha, _)| sha.as_str() == commit);
-                of.next().expect("one of them").1
+                of.next().map_or("pointed", |(_, name)| *name)
             })
             .collect()
     }
@@ -2755,6 +2760,22 @@ fn a_main_branch_never_read_goes_before_what_is_only_built_again() {
         }
         assert_eq!(version.pass(), ["main", "fresh", "new", "again"]);
     }
+}
+
+/// Break: ask only as a pass begins which main branches there are. A start knows no request yet, so all heads would be built
+/// again before that branch.
+#[test]
+fn a_main_branch_never_read_goes_first_where_the_first_pass_learns_of_it_late() {
+    let version = NewVersion::new();
+    let desk = &version.queue.two.desk;
+    let (elsewhere, _) = desk.main_of("z/z");
+    desk.points_at("z/z", &elsewhere);
+    let late = NotYetTold(Comes {
+        open: Open(version.open.clone()),
+        compiler: desk.compiler.clone(),
+    });
+    let order = ["pointed", "pointed", "main", "fresh", "new", "again"];
+    assert_eq!(version.pass_with(Arc::new(late)), order);
 }
 
 /// Break: take the main branch for read since the version before read it, and every push and request there is compared with

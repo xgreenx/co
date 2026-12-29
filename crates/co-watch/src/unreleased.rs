@@ -191,12 +191,14 @@ impl Unreleased {
     }
 
     /// The features beside them that do not serve as the switches in `switched` stand: one whose switch is on serves,
-    /// whatever its entry says.
+    /// whatever its entry says, and one whose switch is gone is told by [`Unreleased::gone`].
     pub fn off(&self, switched: &Switched) -> impl Iterator<Item = &Feature> {
         self.features.iter().filter(|feature| {
-            let switch = feature.switch.as_ref();
-            let stands = switch.and_then(|switch| switched.stands(switch));
-            feature.trial.is_none() && stands != Some(SwitchPosition::On)
+            let is_off = feature.switch.as_ref().is_none_or(|switch| {
+                let stands = switched.stands(switch);
+                stands.is_some_and(|stands| stands != SwitchPosition::On)
+            });
+            feature.trial.is_none() && is_off
         })
     }
 
@@ -212,8 +214,23 @@ impl Unreleased {
             .collect()
     }
 
-    /// What of the entries is not true of the switches in `switched`: one whose switch is on without a trial, one that names no
-    /// switch of its file, and each switch that is off without one.
+    /// Each entry whose file has no such switch, as when this program knows it no longer. No fault: the version before asks
+    /// for the entry until this one serves. Where the key is only spelled wrong, [`Unreleased::unsaid`] has the switch.
+    pub fn gone(&self, switched: &Switched) -> Vec<String> {
+        let gone = self.features.iter().filter_map(|feature| {
+            let switch = feature.switch.as_ref()?;
+            switched.stands(switch).is_none().then(|| {
+                format!(
+                    "{}: {} has no switch `{}`: take its entry out once this version serves",
+                    feature.name, switch.file, switch.key
+                )
+            })
+        });
+        gone.collect()
+    }
+
+    /// What of the entries is not true of the switches in `switched`: one whose switch is on without a trial, one that names
+    /// none, and each switch that is off without one.
     pub fn faults(&self, switched: &Switched) -> Vec<String> {
         let entries = self.features.iter().filter_map(|feature| {
             let name = &feature.name;
@@ -227,8 +244,7 @@ impl Unreleased {
                 Some(SwitchPosition::On) if !is_tried => {
                     Some(format!("{name} is on, by {switch}: take its entry out"))
                 }
-                Some(_) => None,
-                None => Some(format!("{name}: {} has no switch `{}`", switch.file, switch.key)),
+                Some(_) | None => None,
             }
         });
         let unsaid = self.unsaid(switched).into_iter().map(|switch| {

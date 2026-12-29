@@ -104,6 +104,18 @@ impl Company<'_> {
         |program| Ok(ask::<LayRoute>(self.daemon()?, program, LAY)?)
     }
 
+    /// The daemon's copy of `program`, laid where none stands or the original changed: where it lies.
+    pub(crate) fn kept_copy(&self, program: &Kept) -> Result<PathBuf, Refusal> {
+        let folders = ShellToml::folders(self.build());
+        Programs {
+            kept: KeptPrograms::of(self.home()?, &self.state_dir()?, folders),
+            lays: &self.lays(),
+            cargo_home: None,
+            closed: Vec::new(),
+        }
+        .copy(program)
+    }
+
     /// The CARGO_HOME that members' commands write inside the lock, laid where it is not there yet, with what cargo left
     /// half unpacked in it moved aside.
     pub(crate) fn sessions_cargo(&self) -> Result<PathBuf, Refusal> {
@@ -279,13 +291,7 @@ impl StartCommand {
         let named = asked.formatter((&folder, home), lanes);
         let toolchain = kept.toolchain(&rustup, &folder, named.as_deref())?;
         let programs = kept.programs(&toolchain)?;
-        let copy = Programs {
-            kept,
-            lays: &ctx.company.lays(),
-            cargo_home: None,
-            closed: Vec::new(),
-        }
-        .copy(&Kept::Cargo(toolchain))?;
+        let copy = ctx.company.kept_copy(&Kept::Cargo(toolchain))?;
         let cargo_home = ctx.company.sessions_cargo()?;
         let Env(mut env) = Env::current().without_builds().without_toolchain();
         // The toolchain's own programs first: cargo finds rustc, cargo-fmt and rustfmt there, and cargo-fmt reads the
@@ -306,15 +312,7 @@ impl StartCommand {
     /// code.
     fn forge(ctx: &Context<'_>, words: &[String]) -> Result<ExitCode, Refusal> {
         let folders = ShellToml::folders(ctx.company.build());
-        let (home, state) = (ctx.company.home()?, ctx.company.state_dir()?);
-        let kept = KeptPrograms::of(home, &state, folders.clone());
-        let copy = Programs {
-            kept,
-            lays: &ctx.company.lays(),
-            cargo_home: None,
-            closed: Vec::new(),
-        }
-        .copy(&Kept::Forge)?;
+        let copy = ctx.company.kept_copy(&Kept::Forge)?;
         Ok(process::Command::new(copy)
             .args(words)
             .here_and_now("forge", &folders))

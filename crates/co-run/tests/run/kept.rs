@@ -173,6 +173,38 @@ fn forge_has_a_copy_of_its_own() {
     assert!(matches!(linked, Err(KeptError::Outside(..))), "{linked:?}");
 }
 
+/// The forge of each release has a copy of its own, laid from that release's folder; one that is not installed has none, and
+/// an ask by a text that is no release does not read. Breaks: lay the forge in the folder of programs for a release, lay two
+/// releases into one place, or take a path for a release.
+#[test]
+fn the_forge_of_each_release_has_a_copy_of_its_own() {
+    let machine = Machine::new();
+    let versions = machine.home.path().join(".foundry/versions");
+    machine.put(&machine.home.path().join(".foundry/bin/forge"), "usual");
+    let asked = |release: &str| {
+        serde_json::from_str::<Kept>(&format!("{{\"forge_of\":\"{release}\"}}"))
+    };
+    let kept = machine.kept();
+    let releases = ["1.7.1", "1.8.5"];
+    let copies = releases.map(|release| {
+        machine.put(&versions.join(format!("v{release}/forge")), release);
+        let forge = asked(release).expect("a release");
+        let copy = kept.lay(&forge).expect("laid");
+        assert_eq!(kept.ready(&forge).expect("a look"), Some(copy.clone()));
+        copy
+    });
+    let held = copies.map(|copy| fs::read_to_string(copy).expect("the copy"));
+    assert_eq!(held, releases);
+    let missing = kept.lay(&asked("1.8.6").expect("a release"));
+    assert!(
+        matches!(missing, Err(KeptError::Missing(..))),
+        "{missing:?}"
+    );
+    for text in ["../1.8.5", "1.8.5/..", "v1.8.5", "1.8", "1..5", "stable"] {
+        assert!(asked(text).is_err(), "{text}");
+    }
+}
+
 /// The toolchain is the one whose cargo `rustup which` names, once that lies in rustup's toolchains; a path of its own,
 /// as `path =` of `rust-toolchain.toml` names, is refused; rustup is asked with its downloads off, so a folder's
 /// toolchain file installs nothing. Breaks: take a toolchain from outside rustup's folder, or ask rustup with downloads on.

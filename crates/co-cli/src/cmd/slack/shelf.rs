@@ -123,7 +123,8 @@ enum Unread {
     Site(#[from] SiteUnread),
     /// Its settings say that it is read as it is live, and not where that is told.
     #[error(
-        "which commit is live is not known: write its site, `at = {{ live = {{ site = \"https://example.com\" }} }}`"
+        "which commit is live is not known: write its site, `at = {{ live = {{ site = \"https://example.com\" }} }}`, and take \
+         out `requests = true`: a source that is read as it is live can't tell of its pull requests"
     )]
     NoSite,
     /// No commit that the site names stands on its main branch, or more than one does.
@@ -146,7 +147,7 @@ struct Gathered {
 impl<G: GitHub + Send + Sync> ShelfSources<G> {
     /// What `listed` opens. What can't be read stays out.
     fn gather(&self, listed: &[SlackSource]) -> Gathered {
-        let stocks: Vec<Option<Stock>> = thread::scope(|scope| {
+        let stocks: Vec<Result<Stock, Unread>> = thread::scope(|scope| {
             let reading: Vec<_> = listed
                 .iter()
                 .map(|source| scope.beside(move || self.stock(source)))
@@ -156,11 +157,9 @@ impl<G: GitHub + Send + Sync> ShelfSources<G> {
                     .join()
                     .unwrap_or_else(|panicked| panic::resume_unwind(panicked));
                 let repo = &source.repository;
-                stock
-                    .inspect_err(
-                        |error| tracing::warn!(%repo, %error, "slack: a source stays out"),
-                    )
-                    .ok()
+                stock.inspect_err(
+                    |error| tracing::warn!(%repo, %error, "slack: a source stays out"),
+                )
             });
             read.collect()
         });
@@ -174,15 +173,17 @@ impl<G: GitHub + Send + Sync> ShelfSources<G> {
                     .ok()
             })
             .collect();
-        let whole =
-            stocks.iter().all(Option::is_some) && pages.iter().all(Option::is_some);
+        // One whose settings name no site is mended by a change of them alone, which has the shelf gathered anew.
+        let settled =
+            |stock: &Result<Stock, Unread>| matches!(stock, Ok(_) | Err(Unread::NoSite));
+        let whole = stocks.iter().all(settled) && pages.iter().all(Option::is_some);
         let mut shelf = Shelf {
             pages: pages.into_iter().flatten().flatten().collect(),
             ..Shelf::default()
         };
         for (source, stock) in listed.iter().zip(stocks) {
             let repository = &source.repository;
-            let Some(stock) = stock else {
+            let Ok(stock) = stock else {
                 let out = source.open.iter();
                 shelf
                     .out
@@ -206,6 +207,10 @@ impl<G: GitHub + Send + Sync> ShelfSources<G> {
     /// repository's own people opened.
     fn stock(&self, source: &SlackSource) -> Result<Stock, Unread> {
         let repo = &source.repository;
+        let site = match &source.at {
+            SlackRevision::Main => None,
+            SlackRevision::Live { site } => Some(site.as_ref().ok_or(Unread::NoSite)?),
+        };
         let main = self.github.repo_default_branch(repo)?;
         let copies = match source.private {
             true => &self.signed,
@@ -214,12 +219,9 @@ impl<G: GitHub + Send + Sync> ShelfSources<G> {
         let copy = copies.of(repo);
         copy.fetch(&BTreeSet::from([main.clone()]), &BTreeSet::new())?;
         let tip = copy.base(&main)?;
-        let (commit, version) = match &source.at {
-            SlackRevision::Main => (tip, ReadVersion::Main),
-            SlackRevision::Live { site: None } => return Err(Unread::NoSite),
-            SlackRevision::Live { site: Some(site) } => {
-                (self.live(&copy, site, &main, &tip)?, ReadVersion::Live)
-            }
+        let (commit, version) = match site {
+            None => (tip, ReadVersion::Main),
+            Some(site) => (self.live(&copy, site, &main, &tip)?, ReadVersion::Live),
         };
         let newest = if source.open.iter().any(|open| open.requests) {
             self.github.newest(repo)?

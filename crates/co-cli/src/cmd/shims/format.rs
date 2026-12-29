@@ -16,7 +16,6 @@ use co_command::git::{
     GitShim,
 };
 use co_core::{
-    Build,
     CommandRunner as _,
     Done,
     GitDir,
@@ -34,7 +33,10 @@ use super::formatters::{
     Formatted,
     Formatters,
 };
-use crate::cmd::hook::shelltoml::ShellToml;
+use crate::{
+    Company,
+    cmd::hook::shelltoml::ShellToml,
+};
 
 /// The options of `git commit` with which it tells what it would do and commits nothing.
 const TELLS: [&str; 4] = ["--dry-run", "--short", "--porcelain", "--long"];
@@ -79,6 +81,7 @@ impl Taken {
 
 /// The format of the files that `commit` takes.
 pub(crate) struct Format<'a> {
+    company: &'a Company<'a>,
     git: GitShim<'a>,
     commit: &'a GitCall,
     /// The commit's own options of git, in the folder `root`.
@@ -94,12 +97,12 @@ pub(crate) struct Format<'a> {
 
 impl<'a> Format<'a> {
     /// The format of what `commit` commits from `cwd`; none where it is no commit or keeps its hooks out.
-    /// The settings in `build` name the toolchain that formats the repository's Rust, and the folders of programs.
+    /// The settings of `company` name the toolchain that formats the repository's Rust, and the folders of programs.
     pub(crate) fn before(
+        company: &'a Company<'a>,
         git: GitShim<'a>,
         commit: &'a GitCall,
-        (cwd, home): (&Path, &Home),
-        build: &Build,
+        cwd: &Path,
     ) -> Result<Option<Format<'a>>, Refusal> {
         let tells =
             |word: &OsString| word == "-n" || TELLS.iter().any(|tells| word == tells);
@@ -109,8 +112,9 @@ impl<'a> Format<'a> {
         {
             return Ok(None);
         }
+        let (build, home) = (company.build(), company.records_home()?);
         let repo = GitDir::of(&commit.folder(cwd))
-            .and_then(|git| git.repository(places(), home));
+            .and_then(|git| git.repository(places(), &home));
         let toolchain = match repo {
             Some(repo) => Lanes::of(build)?.formatter(&repo).map(str::to_owned),
             None => None,
@@ -124,13 +128,14 @@ impl<'a> Format<'a> {
             .and_then(|git| fs::read_to_string(git.own().join("MERGE_HEAD")).ok())
             .unwrap_or_default();
         Ok(Some(Format {
+            company,
             git,
             commit,
             there,
             root: root.into(),
             joined: joined.lines().map(str::to_owned).collect(),
             toolchain,
-            home: home.clone(),
+            home,
             folders: ShellToml::folders(build),
         }))
     }
@@ -178,6 +183,7 @@ impl<'a> Format<'a> {
 
     fn formatters(&self) -> Formatters<'_> {
         Formatters::new(
+            self.company,
             self.git.env,
             (&self.home, &self.folders),
             self.toolchain.as_deref(),

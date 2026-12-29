@@ -1,5 +1,6 @@
-//! The daemon's copies of each toolchain's cargo and of forge, which a session starts for the light commands while the
-//! lock refuses the originals: one folder for each, with the copy and the original's stamp at the time it was laid.
+//! The daemon's copies of each toolchain's cargo and of forge, which a session starts for the light commands and the format
+//! of a commit while the lock refuses the originals: one folder for each, with the copy and the original's stamp at the time
+//! it was laid.
 
 use std::{
     ffi::OsStr,
@@ -55,7 +56,10 @@ use sha2::{
 use tempfile::NamedTempFile;
 use thiserror::Error;
 
-use crate::ProgramFolders;
+use crate::{
+    ProgramFolders,
+    ProgramRelease,
+};
 
 /// The program a toolchain builds with, in its folder `bin`.
 pub(crate) const CARGO: &str = "cargo";
@@ -65,6 +69,9 @@ pub const RUSTUP: &str = "rustup";
 
 /// Foundry's program that builds and tests contracts.
 pub(crate) const FORGE: &str = "forge";
+
+/// The folder below the user's home where Foundry keeps its releases, each in a folder with a `v` before its number.
+const FOUNDRIES: &str = ".foundry/versions";
 
 /// The words that have `cp` clone folders without copying their bytes, where the file system can.
 #[cfg(target_os = "macos")]
@@ -173,8 +180,10 @@ impl fmt::Display for Toolchain {
 pub enum Kept {
     /// The cargo of one of rustup's toolchains.
     Cargo(Toolchain),
-    /// Foundry's forge.
+    /// Foundry's forge, the one in a folder of programs.
     Forge,
+    /// The forge of one of Foundry's releases.
+    ForgeOf(ProgramRelease),
 }
 
 impl Kept {
@@ -182,7 +191,7 @@ impl Kept {
     fn name(&self) -> &'static str {
         match self {
             Kept::Cargo(_) => CARGO,
-            Kept::Forge => FORGE,
+            Kept::Forge | Kept::ForgeOf(_) => FORGE,
         }
     }
 }
@@ -192,6 +201,7 @@ impl fmt::Display for Kept {
         match self {
             Kept::Cargo(toolchain) => write!(f, "cargo of the toolchain `{toolchain}`"),
             Kept::Forge => f.write_str(FORGE),
+            Kept::ForgeOf(release) => write!(f, "forge of Foundry's release {release}"),
         }
     }
 }
@@ -275,7 +285,8 @@ pub struct KeptPrograms {
     pub home: PathBuf,
     /// The folders of programs, of which the first that holds forge gives it.
     pub folders: ProgramFolders,
-    /// The daemon's folder of copies: one folder in it for each toolchain's cargo, and one for forge.
+    /// The daemon's folder of copies: one folder in it for each toolchain's cargo, one for forge, and one for the
+    /// forge of each release.
     pub copies: PathBuf,
 }
 
@@ -385,6 +396,9 @@ impl KeptPrograms {
         match kept {
             Kept::Cargo(toolchain) => self.copies.join(CARGO).join(&toolchain.0),
             Kept::Forge => self.copies.join(FORGE),
+            Kept::ForgeOf(release) => {
+                self.copies.join("foundry").join(release.to_string())
+            }
         }
     }
 
@@ -399,6 +413,9 @@ impl KeptPrograms {
                 let holding = self.folders.holding(FORGE, &self.home).next();
                 let folder = holding.ok_or_else(|| KeptError::Missing(kept.clone()))?;
                 (folder, PathBuf::new())
+            }
+            Kept::ForgeOf(release) => {
+                (self.home.join(FOUNDRIES), format!("v{release}").into())
             }
         })
     }

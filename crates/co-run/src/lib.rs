@@ -32,6 +32,7 @@ mod programs;
 mod push;
 mod quiet;
 mod reader;
+mod release;
 mod report;
 mod room;
 mod runners;
@@ -157,6 +158,10 @@ pub use quiet::Quiet;
 pub use reader::{
     Reader,
     Reading,
+};
+pub use release::{
+    NoProgramRelease,
+    ProgramRelease,
 };
 pub use report::{
     Report,

@@ -57,6 +57,9 @@ impl Command for UnreleasedArgs {
         let tried: Vec<_> = unreleased.tried().collect();
         let mut told = String::new();
         UnreleasedArgs::part(&mut told, "Switched off", &off);
+        for entry in unreleased.gone(&switched) {
+            let _ = writeln!(told, "build/{}: {entry}", Unreleased::FILE);
+        }
         for file in unread {
             let _ = writeln!(
                 told,
