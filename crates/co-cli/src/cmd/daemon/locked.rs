@@ -1,5 +1,5 @@
-//! The sessions whose commands start under the lock of macOS, and those under the lock that closes reading alone,
-//! written down for the script that starts them.
+//! The sessions whose commands start under the lock of macOS, those under the lock that closes reading alone, and those
+//! under none, written down for the script that starts them.
 
 use std::{
     collections::BTreeSet,
@@ -49,18 +49,30 @@ pub struct LockedSessions {
     pub staff: Arc<KeptStaff>,
 }
 
+/// The ids of the members' sessions, by how their commands start.
+#[derive(Default)]
+struct Ids {
+    /// Under the whole lock.
+    held: BTreeSet<String>,
+    /// Under the lock that closes reading alone.
+    readers: BTreeSet<String>,
+    /// Under none.
+    free: BTreeSet<String>,
+}
+
 impl LockedSessions {
-    /// The ids of each session of a member whom `lock` holds whole, and of each one that its readers' lock holds: the
-    /// app's, and each Claude conversation the member runs, ran last or joined with. The table alone says who is free, a
-    /// manager too. Members are the staff, each by its role there, and the managers whom an open task alone names.
-    fn ids(&self, lock: &Lock) -> Result<[BTreeSet<String>; 2], Refusal> {
+    /// The ids of each session of a member: the app's, and each Claude conversation the member runs, ran last or joined
+    /// with. Of a free member only the app's and the present conversation are free, and the others are a reader's. The
+    /// table alone says who is free, a manager too. Members are the staff, each by its role there, and the managers whom
+    /// an open task alone names.
+    fn ids(&self, lock: &Lock) -> Result<Ids, Refusal> {
         let directory = self.staff.members()?.directory;
         let records = SessionRecords(self.home.claude_sessions())
             .all()
             .map_err(Refusal::of)?;
         let ringer =
             RingState::read(&RingState::file(&self.home)).map_err(Refusal::of)?;
-        let [mut held, mut readers] = [BTreeSet::new(), BTreeSet::new()];
+        let mut sorted = Ids::default();
         let staff = directory.staff.iter();
         let staff = staff.map(|(member, role)| (member, role.as_str()));
         let managers = directory.roles.get(MANAGER).into_iter().flatten();
@@ -69,22 +81,11 @@ impl LockedSessions {
             .map(|member| (member, MANAGER));
         for (member, role) in staff.chain(of_tasks) {
             let name = directory.names.get(member).unwrap_or(member);
-            let reads = |readers: &Readers| {
-                readers.who.as_ref().is_none_or(|who| who.holds(name, role))
-            };
-            let ids = if lock.who.holds(name, role) {
-                &mut held
-            } else if lock.readers.as_ref().is_some_and(reads) {
-                &mut readers
-            } else {
-                continue;
-            };
-            ids.insert(member.clone());
-            ids.extend(
-                ringer
-                    .current(&records, &directory, member)
-                    .map(|id| id.to_string()),
-            );
+            let current = ringer
+                .current(&records, &directory, member)
+                .map(|id| id.to_string());
+            let mut ids = BTreeSet::from([member.clone()]);
+            ids.extend(current.clone());
             let joined = directory
                 .aliases
                 .iter()
@@ -95,8 +96,26 @@ impl LockedSessions {
                 ran.flat_map(|record| record.conversations())
                     .map(str::to_owned),
             );
+            let is_free = |readers: &Readers| {
+                readers
+                    .who
+                    .as_ref()
+                    .is_some_and(|who| !who.holds(name, role))
+            };
+            if lock.who.holds(name, role) {
+                sorted.held.append(&mut ids);
+            } else if lock.readers.as_ref().is_some_and(is_free) {
+                // A conversation that joined may be anybody's, so none is free by that.
+                let own = current.filter(|id| !directory.aliases.contains_key(id));
+                let free: BTreeSet<_> = own.into_iter().chain([member.clone()]).collect();
+                ids.retain(|id| !free.contains(id));
+                sorted.readers.append(&mut ids);
+                sorted.free.extend(free);
+            } else if lock.readers.is_some() {
+                sorted.readers.append(&mut ids);
+            }
         }
-        Ok([held, readers])
+        Ok(sorted)
     }
 }
 
@@ -117,21 +136,28 @@ impl Duty for LockedSessions {
         vec![table, self.home.claude_sessions()]
     }
 
-    /// Writes the list whole. Where a source does not read, the last one stands: nobody's lock comes off by a fault.
+    /// Writes each list whole. Where a source does not read, the last one stands: nobody's lock comes off by a fault.
     fn pass(&mut self, (): &mut (), _now: Timestamp) -> Result<Vec<Tell>, Refusal> {
         let shell = ShellToml::of(&Build::at(self.build.clone())).map_err(Refusal::of)?;
         if let Some(lock) = shell.lock {
-            let [held, readers] = self.ids(&lock)?;
+            let Ids {
+                held,
+                mut readers,
+                free,
+            } = self.ids(&lock)?;
             // Without `[lock.readers]` nobody stands on the readers' list. With it the held stand there too, where a
             // session on both is held whole: whoever moves between the two locks stands on one list at least between
-            // the two writes.
-            let readers = match lock.readers {
-                Some(_) => readers.union(&held).cloned().collect(),
-                None => BTreeSet::new(),
-            };
+            // the writes. The free are written between the two, so whoever is held from now on is free no more by then.
+            if lock.readers.is_some() {
+                readers.extend(held.iter().cloned());
+            }
             let folder = LockFolder::of(&self.home).map_err(Refusal::of)?;
-            let readers = readers.iter().map(String::as_str);
-            folder.readers(readers).map_err(Refusal::of)?;
+            folder
+                .readers(readers.iter().map(String::as_str))
+                .map_err(Refusal::of)?;
+            folder
+                .free(free.iter().map(String::as_str))
+                .map_err(Refusal::of)?;
             folder
                 .sessions(held.iter().map(String::as_str))
                 .map_err(Refusal::of)?;

@@ -21,16 +21,18 @@ listed() {
   done < "$D/$1"
   [ -n "$id" ]
 }
-# A session on both lists is held by the whole lock. Each lock has its sign: the whole one closes both signs, the
+# A session on more lists is held by the whole lock first, and is free before it is a reader's. Each lock has its sign: the whole one closes both signs, the
 # reading one its own alone, so a member's line started in a reader's is put under the whole lock.
 if listed sessions; then profile=$D/profile.sb sign=$D/sign
   # The variables of the whole lock alone.
 @OWN_VARS@
-elif listed readers; then profile=$D/profile-read.sb sign=$D/sign-read
+elif listed free; then profile=
+elif @READS@; then profile=$D/profile-read.sb sign=$D/sign-read
 else exec "$shell" -c "$1"
 fi
-# The table's variables hold under either lock: they name where a program reads what the lock leaves it.
+# The table's variables hold under either lock and for the free: they name where a program reads what is meant for it.
 @VARS@
+[ -n "$profile" ] || exec "$shell" -c "$1"
 for need in /usr/bin/sandbox-exec "$profile" "$sign"; do
   [ -e "$need" ] || { echo "co lock: $need is missing, so nothing runs; tell your team lead, who runs \`co settings lay\`" >&2; exit 126; }
 done

@@ -83,7 +83,8 @@ impl Home {
         let lock = LockFolder::of(&HomeFolder::at(&folder))?;
         lock.lay(&toml::from_str::<Lock>(TABLE)?)?;
         lock.sessions(["a-talk", "b-talk", "both", "member", "second"])?;
-        lock.readers(["lead", "both"])?;
+        lock.readers(["lead", "both", "c-talk"])?;
+        lock.free(["chief", "both"])?;
         Ok(Home {
             folder,
             lock,
@@ -601,7 +602,7 @@ fn a_line_started_under_the_reading_lock_is_locked_by_its_own_session() -> Outco
     Ok(())
 }
 
-/// Break: look at `readers` first in the script, and the session on both lists writes a kept file.
+/// Break: look at `readers` or `free` first in the script, and the session on each list writes a kept file.
 #[test]
 #[cfg(target_os = "macos")]
 fn a_session_on_both_lists_is_held_by_the_whole_lock() -> Outcome {
@@ -692,6 +693,53 @@ fn a_session_that_is_not_locked_runs_as_without_the_lock() -> Outcome {
             "{session:?}"
         );
     }
+    Ok(())
+}
+
+/// Whom the table names free runs bare, in a conversation that is a reader's by itself too, and a session on no list is a
+/// reader's then. Under a lock already, a line started for the free one stays there. Breaks: run whoever is on no list
+/// bare, and each new session reads the places; or look at `readers` first, and the free one is held by an old
+/// conversation.
+#[test]
+#[cfg(target_os = "macos")]
+fn a_session_on_no_list_is_free_only_where_the_table_names_no_reader() -> Outcome {
+    let home = Home::open()?;
+    let word = "cat keys/shut/word";
+    let read = (true, "made up".to_owned());
+    let named = TABLE.replace(
+        "readers = {",
+        "readers = { who = { all-but = [\"chief\"] },",
+    );
+    home.lock.lay(&toml::from_str::<Lock>(&named)?)?;
+    for ids in [["chief", ""], ["chief", "c-talk"]] {
+        assert_eq!(home.runs_in(ids, word)?, read, "{ids:?}");
+    }
+    for ids in [
+        ["new", ""],
+        ["", ""],
+        ["lead", ""],
+        ["", "c-talk"],
+        ["both", ""],
+    ] {
+        let (went, said) = home.runs_in(ids, word)?;
+        assert!(!went && !said.contains("made up"), "{ids:?}: {said}");
+    }
+    let script = home.lock.script();
+    let as_chief = format!(
+        "CLAUDE_CODE_HOST_SESSION_ID=chief '{}' '{word}'",
+        script.display()
+    );
+    for session in ["member", "lead", "new"] {
+        let (went, said) = home.runs(session, &as_chief)?;
+        assert!(!went && !said.contains("made up"), "{session}: {said}");
+    }
+    let path = format!("{}/work/a word\n", home.folder.display());
+    for session in ["chief", "new"] {
+        let said = home.runs(session, "echo \"$OWN_CONFIG\"")?;
+        assert_eq!(said, (true, path.clone()), "{session}");
+    }
+    fs::remove_file(home.folder.join(".local/state/co/lock/free"))?;
+    assert!(!home.runs("chief", word)?.0, "free by no list");
     Ok(())
 }
 

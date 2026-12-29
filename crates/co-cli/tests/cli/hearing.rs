@@ -54,6 +54,7 @@ use co_cli::cmd::{
 use co_command::lock::LockFolder;
 use co_core::{
     Home,
+    Joined,
     Pid,
     SessionRecord,
     StaffLimits,
@@ -983,52 +984,78 @@ fn the_members_the_lock_leaves_out_are_readers_where_the_table_says_so()
     Ok(())
 }
 
-/// Whom the table leaves out of both locks stands on neither list, and the others stay readers; one whom the whole lock
-/// holds stays on both, whatever the readers' own `who` says. Breaks: go by the lock's `who` alone; or take the readers'
-/// word for one who is held.
+/// Whom the table leaves out of both locks is free by the app's session and the present conversation alone: one that ran
+/// before or joined is a reader's. The others stay readers, and one whom the whole lock holds is free by nothing. Breaks:
+/// free each conversation that ran or joined; take the readers' `who` for one who is held; or keep the list of the free
+/// once the table names nobody.
 #[test]
-fn the_readers_lock_holds_those_it_names() -> Result<(), Box<dyn Error>> {
-    let company = Company::new();
-    let record = SessionRecord {
-        host_session_id: Some(DEV.to_owned()),
-        session_id: Some(CLAUDE.to_owned()),
-        ..SessionRecord::default()
+fn a_free_member_is_free_by_its_session_and_present_conversation()
+-> Result<(), Box<dyn Error>> {
+    const BEFORE: &str = "0f7d5c1e-6a0b-4a55-9d3e-2b1c4d5e6f70";
+    const JOINED: &str = "5b8e2f3a-1c4d-4e6f-8a9b-0c1d2e3f4a5b";
+    let folder = TaskFolder::open();
+    let home = folder.suite().root();
+    let staff = format!("{}\n{}\n", HIRED[0], HIRED[1]);
+    Company::write(&folder.root().join("staff/events.jsonl"), &staff);
+    let task = folder.create("The manager's", &session(MANAGER));
+    let joined = Joined {
+        claude_session: JOINED.to_owned(),
     };
-    company.record(1, &record);
-    let lists = company.path(".local/state/co/lock");
-    let store = Arc::new(Store::folder(company.path("tasks")));
+    folder.append(&task.id, &session(MANAGER), joined.into(), None)?;
+    for (pid, claude, at) in [(1, BEFORE, 1), (2, MANAGER_CLAUDE, 2)] {
+        let record = SessionRecord {
+            host_session_id: Some(MANAGER.to_owned()),
+            session_id: Some(claude.to_owned()),
+            updated_at: Some(at),
+            ..SessionRecord::default()
+        };
+        let record = serde_json::to_string(&record)?;
+        Company::write(&home.join(format!(".claude/sessions/{pid}.json")), &record);
+    }
     let mut duty = LockedSessions {
-        build: company.path("build"),
-        home: Home::at(company.home.path()),
-        staff: Arc::new(KeptStaff::of(Arc::clone(store.reading()))),
+        build: home.join("build"),
+        home: Home::at(home),
+        staff: Arc::new(KeptStaff::of(Arc::clone(folder.shared().reading()))),
     };
     let mut listed = |who: &str,
                       readers: &str|
-     -> Result<[BTreeSet<String>; 2], Box<dyn Error>> {
+     -> Result<[BTreeSet<String>; 3], Box<dyn Error>> {
         let table = format!(
             "[lock]\non = true\nwho = {{ {who} }}\nplaces = []\nreaders = {{ {readers}open = [] }}\n"
         );
-        Company::write(&company.path("build/shell.toml"), &table);
+        Company::write(&home.join("build/shell.toml"), &table);
         duty.pass(&mut (), Timestamp::now())?;
         let read = |name: &str| {
-            fs::read_to_string(lists.join(name))
+            fs::read_to_string(home.join(".local/state/co/lock").join(name))
                 .map(|text| text.lines().map(str::to_owned).collect())
         };
-        Ok([read("sessions")?, read("readers")?])
+        Ok([read("sessions")?, read("readers")?, read("free")?])
     };
-    let dev = BTreeSet::from([DEV.to_owned(), CLAUDE.to_owned()]);
-    let none = "only = []";
+    let ids = |ids: &[&str]| -> BTreeSet<String> {
+        ids.iter().map(|id| (*id).to_owned()).collect()
+    };
+    let none = BTreeSet::new();
+    let all = ids(&[MANAGER, MANAGER_CLAUDE, BEFORE, JOINED, DEV]);
+    let but_manager = "who = { all-but = [\"manager\"] }, ";
 
-    let [held, all] = listed(none, "")?;
-    assert_eq!(held, BTreeSet::new());
-    assert!(all.is_superset(&dev) && all != dev, "{all:?}");
-    let [held, readers] = listed(none, "who = { all-but = [\"dev-1\"] }, ")?;
-    assert_eq!(held, BTreeSet::new());
-    assert_eq!(readers, &all - &dev, "dev-1 alone is free of both");
-    let [held, readers] =
-        listed("only = [\"dev-1\"]", "who = { all-but = [\"dev-1\"] }, ")?;
-    assert_eq!(held, dev);
-    assert_eq!(readers, all, "the held are readers too");
+    assert_eq!(
+        listed("only = []", but_manager)?,
+        [
+            none.clone(),
+            ids(&[BEFORE, JOINED, DEV]),
+            ids(&[MANAGER, MANAGER_CLAUDE])
+        ]
+    );
+    assert_eq!(
+        listed("only = [\"manager\"]", but_manager)?,
+        [
+            ids(&[MANAGER, MANAGER_CLAUDE, BEFORE, JOINED]),
+            all.clone(),
+            none.clone()
+        ]
+    );
+    listed("only = []", but_manager)?;
+    assert_eq!(listed("only = []", "")?, [none.clone(), all, none]);
     Ok(())
 }
 
