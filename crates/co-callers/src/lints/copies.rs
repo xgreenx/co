@@ -270,15 +270,16 @@ impl Copies {
             let files: Vec<(&str, usize)> = files
                 .filter_map(|places| Some((places.first()?.file.as_str(), places.len())))
                 .collect();
-            for block in &alike.blocks {
-                for (file, places) in &files {
-                    if *file == block.file && *places == 1 {
-                        continue;
-                    }
-                    let extent = shared.entry((&block.file, file)).or_default();
-                    extent.blocks += 1;
-                    extent.lines += block.lines;
-                }
+            let pairs = alike.blocks.iter().flat_map(|block| {
+                let others = files
+                    .iter()
+                    .filter(move |(file, places)| *file != block.file || *places > 1);
+                others.map(move |(file, _)| (block, *file))
+            });
+            for (block, file) in pairs {
+                let extent = shared.entry((&block.file, file)).or_default();
+                extent.blocks += 1;
+                extent.lines += block.lines;
             }
         }
         shared
