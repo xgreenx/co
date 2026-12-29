@@ -1,6 +1,7 @@
 //! What Claude Code's own rules say of the lock's paths.
 
 use std::{
+    collections::BTreeSet,
     fmt,
     fs::FileType,
     path::Path,
@@ -155,16 +156,49 @@ impl fmt::Display for Unruled {
     }
 }
 
+/// The path of a `Read` rule that no place of the lock covers: the rule holds Claude Code's own tools alone.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Unplaced(LockedPath);
+
+impl fmt::Display for Unplaced {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} has a `Read` rule and is in no `places` of the lock: a command reads it. Add it there, unless a program that a command starts needs it",
+            self.0
+        )
+    }
+}
+
 impl ToolRules {
+    /// The rules that deny a path, as far as the lock's table can spell them.
+    fn denied(&self, home: &Path) -> impl Iterator<Item = Denied> {
+        let rules = self.permissions.deny.iter();
+        rules.filter_map(move |text| Denied::of(text, home))
+    }
+
+    /// The paths of the `Read` rules here that no place of `lock` in `home` covers.
+    pub fn unplaced(&self, lock: &Lock, home: &Home) -> BTreeSet<Unplaced> {
+        let home = home.path();
+        let places = lock.places.iter().filter_map(|place| place.reach(home));
+        let places: Vec<Regex> = places.collect();
+        self.denied(home)
+            .filter(|rule| rule.tool == Tool::Read)
+            .map(|rule| rule.path)
+            .filter(|path| {
+                let spelled = path.spelled(home);
+                !places
+                    .iter()
+                    .any(|place| place.is_match(&spelled.to_string_lossy()))
+            })
+            .map(Unplaced)
+            .collect()
+    }
+
     /// The paths of `lock` in `home` that have no rule here: a closed path needs a rule for `Read`, a kept one for `Edit` or `Read`.
     pub fn unruled(&self, lock: &Lock, home: &Home) -> Vec<Unruled> {
         let home = home.path();
-        let denied: Vec<Denied> = self
-            .permissions
-            .deny
-            .iter()
-            .filter_map(|text| Denied::of(text, home))
-            .collect();
+        let denied: Vec<Denied> = self.denied(home).collect();
         let stands = |place: &LockedPath| {
             let found = match place.0.contains('*') {
                 true => None,

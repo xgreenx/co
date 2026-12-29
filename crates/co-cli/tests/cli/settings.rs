@@ -725,7 +725,7 @@ fn a_checkout_is_asked_what_every_company_s_must_hold() -> Outcome {
             settings,
             "hook write || true",
             "hook wrote || true",
-            "no hook as `co hook settings` prints it: PreToolUse for Bash|",
+            "no hook as `co hook settings` prints it: PreToolUse for Write|Edit|MultiEdit: ",
         ),
         (
             settings,
@@ -743,7 +743,7 @@ fn a_checkout_is_asked_what_every_company_s_must_hold() -> Outcome {
             settings,
             "hook write || true\",",
             "hook write || true\", \"async\": true,",
-            "no hook as `co hook settings` prints it: PreToolUse for Bash|",
+            "no hook as `co hook settings` prints it: PreToolUse for Write|Edit|MultiEdit: ",
         ),
         (
             "build/git-hooks/public.config",
@@ -1094,6 +1094,28 @@ fn the_room_co_asks_for_is_checked_with_its_file() -> Outcome {
         matches!(faults.as_slice(), [fault] if fault.contains("checks.toml") && fault.contains("falls from mark to mark")),
         "{faults:#?}"
     );
+    Ok(())
+}
+
+/// A `Read` rule closes its path to Claude's own tools alone, so one whose path the lock leaves open to commands is told, and
+/// is no fault: a program of the company's may have to read there. Break: call it a fault, or say nothing.
+#[test]
+fn a_read_rule_without_a_place_in_the_lock_is_told_and_no_fault() -> Outcome {
+    let checkout = Checkout::open()?;
+    let lock =
+        "[lock]\non = false\nwho = { all-but = [\"manager\"] }\nplaces = [\"~/keys\"]\n";
+    let rules =
+        r#"{ "permissions": { "deny": ["Read(~/keys/**)", "Read(~/seals/**)"] },"#;
+    fs::write(checkout.0.path().join("build/shell.toml"), lock)?;
+    let checkout = checkout.turned(".claude/settings.json", "{", rules)?;
+
+    assert_eq!(checkout.faults()?, [""; 0]);
+    let said = checkout.said()?;
+    assert!(
+        said.contains(".claude/settings.json: ~/seals has"),
+        "{said}"
+    );
+    assert!(!said.contains("~/keys has"), "{said}");
     Ok(())
 }
 

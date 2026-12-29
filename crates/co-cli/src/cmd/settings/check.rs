@@ -826,7 +826,8 @@ impl Found {
     /// The lock of macOS stands in `home` as `[lock]` of the checkout's `shell.toml` has it. What differs is told: a
     /// change of the table is laid after it merged. What reads all the same in a closed place is no state of the checkout:
     /// `co lock check` looks for it. A table that does not read is told with the others. One by which no lock is laid is
-    /// wrong. The table and the rules of Claude Code name the same paths: a difference is wrong.
+    /// wrong. So is a path of the table without its rule of Claude Code's; a `Read` rule without its place is told, since
+    /// a program that a command starts may need the path.
     fn lock(&mut self, build: &Build, home: &Home) {
         let Ok(Some(lock)) = ShellToml::of(build).map(|shell| shell.lock) else {
             return;
@@ -838,6 +839,9 @@ impl Found {
                 let unruled = rules.unruled(&lock, home);
                 self.wrong
                     .extend(unruled.iter().map(|path| format!("{SETTINGS}: {path}")));
+                let unplaced = rules.unplaced(&lock, home);
+                self.told
+                    .extend(unplaced.iter().map(|path| format!("{SETTINGS}: {path}")));
             }
             Some(Err(e)) if e.is_data() => self.wrong.push(format!("{SETTINGS}: {e}")),
             Some(Err(_)) | None => {}
