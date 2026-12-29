@@ -1386,7 +1386,7 @@ impl Crowding {
 }
 
 /// Breaks: have its author ask again once the build is there; mark it before; mark it twice; count it among those that
-/// hold a place while it is not built; or look for its build no sooner than for a place.
+/// hold a place while it is not built; look for its build by a timer; or leave its look to the next pass, though its end rings.
 #[test]
 fn a_draft_whose_build_comes_later_is_marked_ready_by_itself() {
     let mut crowding = Crowding::drafted(&[open(5, "a.rs")]);
@@ -1399,14 +1399,14 @@ fn a_draft_whose_build_comes_later_is_marked_ready_by_itself() {
         .refused_at(None, &["d.rs"], "", tip("door", "d"));
     assert_eq!(door, None, "it keeps nobody from the second place");
     let now: Timestamp = NOW.parse().expect("a time");
-    assert_eq!(
-        crowding.duty.next(now),
-        Some(now + SignedDuration::from_mins(1))
-    );
+    assert_eq!(crowding.duty.next(now), None);
     assert_eq!(crowding.told(), []);
     assert_eq!(crowding.marked(), []);
 
     crowding.stand(Stands::Free);
+    let mut news = crowding.duty.news().expect("news").expect("a bell");
+    crowding.judge.0.line.bell().ring();
+    news.wait().expect("it rings");
     let told = crowding.told();
     assert!(
         told.len() == 1 && told[0].0 == "local_developer",
@@ -1641,8 +1641,8 @@ fn a_push_that_github_does_not_tell_of_yet_waits_for_the_next_look() {
     assert_eq!(crowding.in_line(), ["change-9", "door"]);
 }
 
-/// Breaks: leave its author waiting without a word; tell them at each look; or take it out of the line, though a later look
-/// may read it.
+/// Breaks: leave its author waiting without a word; tell them at each look; take it out of the line, though a later look
+/// may read it; or read it again no sooner than for a place, since nothing announces that it would.
 #[test]
 fn an_author_hears_once_that_the_draft_was_not_read() {
     let mut crowding = Crowding::drafted(&[open(5, "a.rs")]);
@@ -1660,6 +1660,9 @@ fn an_author_hears_once_that_the_draft_was_not_read() {
     );
     assert_eq!(crowding.told(), []);
     assert_eq!(crowding.marked(), []);
+    let now: Timestamp = NOW.parse().expect("a time");
+    let again = now + SignedDuration::from_mins(1);
+    assert_eq!(crowding.duty.next(now), Some(again));
 
     crowding.stand(Stands::Free);
     assert_eq!(crowding.told().len(), 1);

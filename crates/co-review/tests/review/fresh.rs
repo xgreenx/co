@@ -1,10 +1,7 @@
 //! Whose memory still holds a row they ended, until they begin an empty conversation.
 
 use std::{
-    collections::{
-        BTreeMap,
-        BTreeSet,
-    },
+    collections::BTreeMap,
     error::Error,
     fs::{
         self,
@@ -28,7 +25,6 @@ use co_core::{
     Found,
     Left,
     LookEnded,
-    LookOpened,
     MANAGER,
     PrRow,
     PushRef,
@@ -398,7 +394,7 @@ fn a_member_keeps_its_memory_while_it_writes_a_row_it_took_beside() -> Outcome {
 }
 
 /// Who may take no row before an empty conversation is always one that begins it. Breaks: refuse a take by the ended row
-/// alone; read the board without how far its rows are, and a last look holds the conversation; or take a stopped row for
+/// alone; read the board without how far its rows are, and a merged row holds the conversation; or take a stopped row for
 /// one with nothing to write.
 #[test]
 fn a_take_waits_for_an_empty_conversation_that_begins() -> Outcome {
@@ -535,35 +531,6 @@ fn a_member_that_waits_takes_no_row_and_hears_of_none() -> Outcome {
     desk.begins("dev-row", "c-2", CLEARED, true)?;
     assert_eq!(desk.piece("dev-row", Ended)?.as_deref(), Some("F"));
     desk.co("dev-row").take(desk.id(), "F")?;
-    Ok(())
-}
-
-/// Break: give a last look to a member whose memory of its row goes first.
-#[test]
-fn a_member_that_waits_gets_no_look_before_its_empty_conversation() -> Outcome {
-    let desk = desk(ForWhom::Every(Every::All))?;
-    desk.plan(&[("F", "free (developer)", "any", "open")])?;
-    desk.begins("dev-row", "c-1", HEARD, false)?;
-    let desk = desk.later();
-    desk.logs_end("dev-row", "A", None)?;
-    let opened = LookOpened {
-        row: "F".to_owned(),
-        requests: BTreeSet::from([pull("https://github.com/acme/shop/pull/7").into()])
-            .into(),
-    };
-    desk.write_as(MANAGER, opened)?;
-    let free = [Subtask {
-        task: desk.id().clone(),
-        row: "F".to_owned(),
-    }];
-    let gets = || -> Outcome<bool> {
-        let staff = Roster::of(desk.store())?;
-        let member = staff.member("dev-row").ok_or("a member")?;
-        Ok(desk.co(TEAM_LEAD).look_at_rest(member, &staff, &free)?)
-    };
-    assert!(!gets()?, "its memory goes first");
-    desk.begins("dev-row", "c-2", CLEARED, true)?;
-    assert!(gets()?);
     Ok(())
 }
 

@@ -19,6 +19,7 @@ use co_core::{
     ChangeName,
     Decision,
     Home,
+    LastTest,
     MANAGER,
     PrRow,
     PrState,
@@ -65,7 +66,6 @@ use co_review::{
     },
     opened::Branch,
     tested::{
-        EndedRun,
         TestRuns,
         Tested,
         Untested,
@@ -103,7 +103,7 @@ pub(crate) struct Shop {
 /// What a test says of the machine's runs and of the company's settings.
 struct Machine {
     /// The last run of any command, by the tree it was over.
-    run: Option<(String, EndedRun)>,
+    run: Option<(String, LastTest)>,
     /// Each command that was asked for, with its folder.
     asked: RefCell<Vec<(PathBuf, String)>>,
     /// Since when the last one was asked for.
@@ -118,7 +118,7 @@ impl TestRuns for Machine {
         folder: &Path,
         words: &str,
         since: At,
-    ) -> Result<Option<EndedRun>, Refusal> {
+    ) -> Result<Option<LastTest>, Refusal> {
         let asked = (folder.to_owned(), words.to_owned());
         self.asked.borrow_mut().push(asked);
         self.since.set(Some(since));
@@ -540,7 +540,8 @@ fn commits_that_no_reviewer_was_shown_stop_the_merge() -> Outcome {
     Ok(())
 }
 
-/// Breaks: ask for no run; take one over other files; or take a failed one for a passed one.
+/// Breaks: ask for no run; take one over other files; or take a failed one, or one whose end
+/// nobody knows, for a passed one.
 #[test]
 fn a_test_that_the_table_asks_for_passes_on_the_very_files_first() -> Outcome {
     let mut shop = Shop::over(Desk::open()?.with_merge_table(TESTED)?, SHOP)?;
@@ -549,15 +550,18 @@ fn a_test_that_the_table_asks_for_passes_on_the_very_files_first() -> Outcome {
     let why = shop.refuses(change)?;
     assert!(why.contains("ask for a run of `make test`"), "{why}");
     assert!(why.contains("T-0001 --all \"why\" -- make test`"), "{why}");
-    let run = |passed| EndedRun { id: 7, passed };
     let tree = |of: &str| shop.git(&["rev-parse", &format!("{of}^{{tree}}")]);
     let (own, other) = (tree("brakes"), tree("master"));
-    shop.asks.run = Some((other, run(true)));
+    shop.asks.run = Some((other, LastTest::Passed(7)));
     shop.refuses(change)?;
-    shop.asks.run = Some((own.clone(), run(false)));
+    shop.asks.run = Some((own.clone(), LastTest::Failed(7)));
     let why = shop.refuses(change)?;
     assert!(why.contains("run 7 of `make test` failed"), "{why}");
-    shop.asks.run = Some((own, run(true)));
+    shop.asks.run = Some((own.clone(), LastTest::Unknown(7)));
+    let why = shop.refuses(change)?;
+    assert!(why.contains("the record of run 7 does not read"), "{why}");
+    assert!(why.contains("T-0001 --all \"why\" -- make test`"), "{why}");
+    shop.asks.run = Some((own, LastTest::Passed(7)));
     let base = shop
         .git(&["log", "-1", "--format=%cI", "master"])
         .parse::<Timestamp>()?;
@@ -583,13 +587,7 @@ fn every_test_of_each_project_runs_before_a_merge() -> Outcome {
                `[[gate.merge.tested]]` with `repo = \"this.computer/shop\"`";
     assert!(why.contains(row), "{why}");
     let own = shop.git(&["rev-parse", "brakes^{tree}"]);
-    shop.asks.run = Some((
-        own,
-        EndedRun {
-            id: 7,
-            passed: true,
-        },
-    ));
+    shop.asks.run = Some((own, LastTest::Passed(7)));
     shop.asks.asked.take();
     let cleared = shop.clears("team-lead", change)?;
     assert_eq!(cleared.told().runs, [7, 7]);
@@ -612,13 +610,7 @@ fn a_list_of_packages_without_a_test_holds_no_merge_and_is_named() -> Outcome {
         shop.pushes("docs/requirements.txt", "sphinx\n")?;
         let change = shop.reviewed()?;
         let own = shop.git(&["rev-parse", "brakes^{tree}"]);
-        shop.asks.run = Some((
-            own,
-            EndedRun {
-                id: 7,
-                passed: true,
-            },
-        ));
+        shop.asks.run = Some((own, LastTest::Passed(7)));
         let merge = shop.clears("team-lead", change)?.told();
         assert_eq!(merge.runs, [7]);
         let told = merge.unasked.unwrap_or_default();
@@ -645,10 +637,7 @@ fn a_row_of_a_folder_speaks_of_that_folder_alone() -> Outcome {
         shop.pushes("api/pyproject.toml", "")?;
         shop.pushes("tests/page/package.json", "{}")?;
         let change = shop.reviewed()?;
-        let run = EndedRun {
-            id: 7,
-            passed: true,
-        };
+        let run = LastTest::Passed(7);
         shop.asks.run = Some((shop.git(&["rev-parse", "brakes^{tree}"]), run));
         match shop.clears("team-lead", change) {
             Ok(cleared) => {
@@ -764,8 +753,12 @@ fn a_head_stands_by_the_runs_that_its_files_ask_for() -> Outcome {
     ));
 
     let tree = shop.git(&["rev-parse", "brakes^{tree}"]);
-    for (passed, is_tested) in [(false, false), (true, true)] {
-        shop.asks.run = Some((tree.clone(), EndedRun { id: 7, passed }));
+    for (last, is_tested) in [
+        (LastTest::Failed(7), false),
+        (LastTest::Unknown(7), false),
+        (LastTest::Passed(7), true),
+    ] {
+        shop.asks.run = Some((tree.clone(), last));
         let stands = stands(&shop, &built, false)?;
         assert_eq!(
             stands

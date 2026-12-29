@@ -28,6 +28,11 @@ use co_core::{
     RunError,
     System,
 };
+use co_docker::{
+    Docker as Dockers,
+    TRIMMER,
+    UNHURRIED,
+};
 use co_fixtures::{
     Program as _,
     github::FakeGitHub,
@@ -409,6 +414,8 @@ struct Docker {
     space: Arc<Mutex<Option<String>>>,
     kept: Arc<Mutex<Option<String>>>,
     on: Arc<AtomicBool>,
+    /// Whether it has the image that a look at the disk runs from.
+    has_image: Arc<AtomicBool>,
 }
 
 impl Docker {
@@ -418,6 +425,7 @@ impl Docker {
             space: Arc::default(),
             kept: Arc::default(),
             on: Arc::new(AtomicBool::new(true)),
+            has_image: Arc::new(AtomicBool::new(true)),
         };
         docker.takes(taken);
         docker
@@ -444,10 +452,16 @@ impl CommandRunner for Docker {
     fn run(&self, command: &Command) -> Result<Done, RunError> {
         let asked = command.argv()[1..].join(" ");
         let on = self.on.load(Ordering::Relaxed);
-        let said = if asked.starts_with("system df") {
+        let has_image = self.has_image.load(Ordering::Relaxed);
+        let said = if asked.starts_with("image ls") {
+            Some(if has_image { "sha256:391b\n" } else { "" }.to_owned())
+        } else if asked.starts_with("system df") {
             self.kept.lock().expect("what it keeps").clone()
+        } else if asked.contains("--entrypoint /usr/sbin/fstrim") {
+            None
         } else if asked.contains("--entrypoint /bin/df") {
-            self.space.lock().expect("the space").clone()
+            let space = self.space.lock().expect("the space").clone();
+            space.filter(|_| has_image)
         } else {
             Some("6.8.0".to_owned())
         };
@@ -549,6 +563,45 @@ fn a_record_of_times_alone_reads_and_writes_back_as_it_was() {
             .len(),
         1
     );
+}
+
+/// Breaks: say it in Docker's words, and nobody reads what brings the image; or say it of a Docker that fails with the image
+/// there, or of one that is off.
+#[test]
+fn a_look_or_a_trim_without_its_image_names_what_fetches_it() {
+    let docker = Docker::with(20.0);
+    let fetches = format!("`docker pull {TRIMMER}` fetches it");
+    let looks = || {
+        Dockers::of_account(&docker)
+            .space()
+            .map_err(|error| error.to_string())
+    };
+    let trims = || {
+        let gave = Dockers::of_account(&docker).give_back(UNHURRIED);
+        gave.map_err(|error| error.to_string())
+    };
+
+    docker.has_image.store(false, Ordering::Relaxed);
+    for why in [looks().map(drop), trims().map(drop)] {
+        assert!(
+            why.as_ref().is_err_and(|why| why.contains(&fetches)),
+            "{why:?}"
+        );
+    }
+
+    docker.has_image.store(true, Ordering::Relaxed);
+    *docker.space.lock().expect("the space") = None;
+    for why in [looks().map(drop), trims().map(drop)] {
+        assert!(
+            why.as_ref().is_err_and(|why| !why.contains("docker pull")),
+            "{why:?}"
+        );
+    }
+
+    docker.has_image.store(false, Ordering::Relaxed);
+    docker.on.store(false, Ordering::Relaxed);
+    assert_eq!(looks(), Ok(None));
+    assert!(trims().is_err_and(|why| !why.contains("docker pull")));
 }
 
 /// Break: take every failed look for Docker being off, and a check that no longer reads the disk is never noticed.

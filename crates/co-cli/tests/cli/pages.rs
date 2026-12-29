@@ -331,7 +331,9 @@ fn a_task_s_page_says_what_the_looks_that_closed_its_rows_saw() {
     let pages = TellsPages(folder.kept(mail.path()));
     let page = pages.serve(task.parse().expect("a task")).expect("a page");
     let (_, closed) = page
-        .split_once("Last looks that closed a row:\n  Oven: somebody saw at ")
+        .split_once(
+            "What was seen of rows once they were merged:\n  Oven: somebody saw at ",
+        )
         .unwrap_or_else(|| panic!("{page}"));
     let (oven, rest) = closed.split_once('\n').expect("a line");
     assert!(oven.ends_with(" that it works: it bakes"), "{oven}");

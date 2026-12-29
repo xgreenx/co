@@ -6,6 +6,7 @@ use co_core::{
     At,
     Env,
     Home,
+    LastTest,
     Refusal,
     Sha,
 };
@@ -20,7 +21,6 @@ use co_messages::answer::{
 use co_review::{
     change::Checkout,
     tested::{
-        EndedRun,
         TellsTested,
         TestRuns,
         Tested,
@@ -48,9 +48,8 @@ impl TestRuns for HomeRuns<'_> {
         folder: &Path,
         words: &str,
         since: At,
-    ) -> Result<Option<EndedRun>, Refusal> {
-        let last = Runs::home(self.0)?.last_of(tree, folder, words, since)?;
-        Ok(last.map(|(id, passed)| EndedRun { id, passed }))
+    ) -> Result<Option<LastTest>, Refusal> {
+        Ok(Runs::home(self.0)?.last_of(tree, folder, words, since)?)
     }
 
     fn whole_run(&self, words: &str) -> String {

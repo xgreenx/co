@@ -12,6 +12,10 @@ layer = 0
 # The most lines its source may have, a full thousand: a change here builds every crate again.
 lines = 17000
 
+[lib]
+test = false
+bench = false
+
 [dependencies]
 # caseless: `default_case_fold_str`, Unicode's full case folding, for branch names and recalled words.
 caseless.workspace = true

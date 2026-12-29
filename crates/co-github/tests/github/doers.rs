@@ -340,11 +340,11 @@ fn opened(login: &str, kind: &str) -> Answer {
     Answer::ok(stdout.replace(r#""node_id""#, &user))
 }
 
-/// What GitHub would write below the title of a squash.
-fn squash_text(body: &str) -> Answer {
+/// What GitHub would write below the title of a squash into `base`.
+fn squash_text(body: &str, base: &str) -> Answer {
     let body = body.replace('\n', "\\n");
     Answer::ok(format!(
-        r#"{{"data":{{"node":{{"viewerMergeBodyText":"{body}"}}}}}}"#
+        r#"{{"data":{{"node":{{"baseRefName":"{base}","viewerMergeBodyText":"{body}"}}}}}}"#
     ))
 }
 
@@ -366,7 +366,7 @@ fn a_squash_of_a_request_that_the_app_opened_is_signed_off_by_it() {
             approves: false,
         };
         let mut answers = vec![open(), passed(), opened(login, kind)];
-        answers.extend(body.map(squash_text));
+        answers.extend(body.map(|body| squash_text(body, "main")));
         answers.extend([Answer::ok("{}"), pull(HEAD, "main", Some(OWNER_LOGIN))]);
         let script = ScriptedGh::new(&answers);
         let company = Company::new(script.gh());
@@ -402,6 +402,41 @@ fn a_squash_of_a_request_that_the_app_opened_is_signed_off_by_it() {
     ];
     for (how, login, kind, name) in own_words {
         assert_eq!(merges(how, login, kind, None), body(name, None), "{login}");
+    }
+}
+
+/// GitHub gave this answer for a merged request; only its names and words were changed. Breaks, each in turn: read the
+/// branch or the text from another field.
+#[test]
+fn the_text_and_the_branch_of_a_squash_read_as_github_gives_them() {
+    for (base, goes) in [("main", true), ("next", false)] {
+        let squash = include_str!("fixtures/squash.json");
+        let squash = squash.replace(r#""main""#, &format!(r#""{base}""#));
+        let script = ScriptedGh::new(&[
+            open(),
+            passed(),
+            opened(BOT_LOGIN, "Bot"),
+            Answer::ok(squash),
+            Answer::ok("{}"),
+            pull(HEAD, "main", Some(OWNER_LOGIN)),
+        ]);
+        let company = Company::new(script.gh());
+        let seen = company
+            .doers()
+            .start(&merge(), &doer("owner"), &before(OWNER_LOGIN));
+        assert_eq!(matches!(seen, Seen::Done { .. }), goes, "{base}: {seen:?}");
+        assert_eq!(script.writes(), usize::from(goes), "{base}");
+        if goes {
+            let sent = script.body(5);
+            let end = format!(
+                r"Co-authored-by: Ann <ann@example.com>\nSigned-off-by: {BOT_LOGIN} <7+{BOT_LOGIN}@users.noreply.github.com>"
+            );
+            assert!(
+                sent.contains(r"* fix: close the gate\n\nIt stood open."),
+                "{sent}"
+            );
+            assert!(sent.contains(&end), "{sent}");
+        }
     }
 }
 
@@ -1302,6 +1337,36 @@ fn nothing_starts_once_the_base_or_the_head_has_changed() {
             .start(&merge(), &doer("owner"), &before(OWNER_LOGIN));
         assert!(matches!(seen, Seen::NotDone { .. }), "{seen:?}");
         assert_eq!(script.writes(), 0);
+    }
+}
+
+/// Somebody turns the pull request to another branch while its merge starts. Breaks, each in turn: compare the branch at
+/// the first look alone; or not where the text of the squash is read last.
+#[test]
+fn a_merge_turned_to_another_branch_at_its_last_read_is_not_sent() {
+    let turned = || pull(HEAD, "release", None);
+    let by_app = || opened(BOT_LOGIN, "Bot");
+    let text = || squash_text("Why.", "release");
+    for (pressed, answers) in [
+        (false, vec![open(), passed(), turned(), turned()]),
+        (true, vec![open(), turned(), turned(), turned()]),
+        (false, vec![open(), passed(), by_app(), text(), turned()]),
+    ] {
+        let script = ScriptedGh::new(&answers);
+        let company = Company::new(script.gh());
+        let before = Before {
+            pressed,
+            ..before(OWNER_LOGIN)
+        };
+        let seen = company.doers().start(&merge(), &doer("owner"), &before);
+        assert_eq!(script.writes(), 0, "{seen:?}");
+        let Seen::NotDone { why } = seen else {
+            panic!("{seen:?}")
+        };
+        assert_eq!(
+            why,
+            "it now merges into release, and you were asked about main"
+        );
     }
 }
 

@@ -19,7 +19,11 @@ impl SolidityPath for str {
 
     fn is_beside_deployed(&self) -> bool {
         let (folders, name) = self.rsplit_once('/').unwrap_or(("", self));
-        let beside = |folder: &str| matches!(folder, "mocks" | "script" | "scripts");
+        let beside = |folder: &str| {
+            matches!(folder, "fixtures" | "mocks" | "script" | "scripts")
+                || folder.ends_with("-fixtures")
+                || folder.ends_with("_fixtures")
+        };
         self.is_solidity()
             && (self.is_test()
                 || folders.split('/').any(beside)

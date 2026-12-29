@@ -91,6 +91,7 @@ use crate::{
         Duty,
         News,
         Tell,
+        news::Bell,
     },
     event::GitHubEvent,
     hook::Kind,
@@ -183,7 +184,7 @@ impl ReviewBase {
 
 impl UnderReview {
     /// Keeps on `shelf` why its head, compared with `base`, is not built.
-    fn keep_spared(
+    pub(crate) fn keep_spared(
         &self,
         shelf: &Shelf,
         base: Option<&Sha>,
@@ -221,7 +222,7 @@ impl UnderReview {
     }
 
     /// The folder that its head is built in.
-    fn place(&self) -> Place {
+    pub(crate) fn place(&self) -> Place {
         match &self.branch {
             Some(branch) => Place::Branch(BranchFolder::of(branch)),
             None if self.ours => Place::Request(self.name.number()),
@@ -496,6 +497,8 @@ pub struct IndexHeard {
     ends: Arc<BuildEnds>,
     /// What a command asked for that is built now.
     pointed: Arc<Mutex<Option<PointedBuild>>>,
+    /// Has the line of finished drafts looked at, where one may wait for a build.
+    drafts: Bell,
     /// How many pushes are built or wait for it, by their repository.
     wanted: Arc<Mutex<BTreeMap<Repo, usize>>>,
 }
@@ -532,10 +535,11 @@ impl IndexHeard {
 }
 
 impl IndexNews {
-    /// What hears, and what the duty takes from it: both wait in `room`.
-    pub fn of(room: Arc<Room>) -> (IndexNews, IndexHeard) {
+    /// What hears, and what the duty takes from it: both wait in `room`, and ring `drafts` once a build gave its answer.
+    pub fn of(room: Arc<Room>, drafts: Bell) -> (IndexNews, IndexHeard) {
         let heard = IndexHeard {
             room,
+            drafts,
             count: Arc::default(),
             pushed: Arc::default(),
             ends: Arc::default(),
@@ -553,6 +557,11 @@ impl IndexNews {
             wanted,
             repo: repo.clone(),
         }
+    }
+
+    /// Tells that a commit has its index, or the reason why it gets none.
+    pub(crate) fn kept(&self) {
+        self.0.drafts.ring();
     }
 
     /// Has the duty look for what a command handed over.
@@ -1212,11 +1221,11 @@ impl<G: GitHub> CallersIndex<G> {
         }
     }
 
-    /// Whether the main branch of `repo` goes before the heads that are only built again: it was never read, and no build of it
-    /// ended the daemon.
+    /// Whether the main branch of `repo` goes before the heads that are only built again: this program did not read it, and no
+    /// build of it ended the daemon.
     fn goes_first(&self, repo: &Repo, turns: &Turns) -> Result<bool, CallersIndexError> {
         Ok(turns.lines.cut_mains.place(repo).is_none()
-            && self.watched(repo).shelf().is_new()?)
+            && self.watched(repo).main_is_unread()?)
     }
 
     /// Builds the head of each open request of ours that is due in `round` and not among `tried`, in the order that [`Waiting::ours`]
@@ -1292,6 +1301,7 @@ impl<G: GitHub> CallersIndex<G> {
             let built = self.heard.ends.during_own(build);
             if !matches!(built, Ok(Ended::Stopped)) {
                 tried.insert(head);
+                self.heard.drafts.ring();
             }
             kept = kept.and(built.map(drop));
             let took = SignedDuration::try_from(began.elapsed());
@@ -1324,7 +1334,8 @@ impl<G: GitHub> CallersIndex<G> {
             head: None,
         };
         self.aside.remove(&own);
-        let is_first = self.goes_first(repo, turns)?;
+        let is_first = turns.lines.cut_mains.place(repo).is_none()
+            && self.watched(repo).shelf().is_new()?;
         let main = self.main_of(repo, now)?;
         let newest = match self.stood(repo, &main) {
             Some(newest) => newest,
@@ -1366,6 +1377,8 @@ impl<G: GitHub> CallersIndex<G> {
         if matches!(built, Ok(Ended::Stopped)) {
             // It goes on once the push that wanted the place is built.
             self.looked.remove(repo);
+        } else {
+            self.heard.drafts.ring();
         }
         saved
             .and(built.map(drop))
@@ -1653,6 +1666,48 @@ impl<G: GitHub> CallersIndex<G> {
     }
 }
 
+/// The commits that `copy` holds, whose indexes are on `shelf`.
+pub(crate) struct Commits<'c> {
+    pub(crate) copy: &'c Mirror<'c>,
+    pub(crate) shelf: &'c Shelf,
+}
+
+impl Commits<'_> {
+    /// Why nothing can be read at `commit`; none where something can.
+    fn nothing(&self, commit: &Sha) -> Option<NoIndex> {
+        Readers::nothing_at(self.copy.git_dir(), commit, &System::default())
+            .map(NoIndex::Never)
+    }
+
+    /// Whether code differs between the two. Where git gives no answer it may, and the build says why.
+    fn differ(&self, (from, to): (&Sha, &Sha)) -> Result<bool, CallersIndexError> {
+        let asked = Asked {
+            clone: self.copy.git_dir(),
+            base: from.clone(),
+            head: to.clone(),
+        };
+        let touches = self.shelf.touches_code(&asked, &System::default())?;
+        Ok(touches.unwrap_or(true))
+    }
+
+    /// Why the head of a request, compared with `base`, is not built: there is nothing to read, or the request changes nothing
+    /// of it. None where it is built.
+    pub(crate) fn spared(
+        &self,
+        head: &Sha,
+        base: Option<&Sha>,
+    ) -> Result<Option<NoIndex>, CallersIndexError> {
+        if let Some(nothing) = self.nothing(head) {
+            return Ok(Some(nothing));
+        }
+        let Some(base) = base else {
+            return Ok(None);
+        };
+        let changes = self.differ((base, head))?;
+        Ok((!changes).then_some(NoIndex::Never(Why::Untouched)))
+    }
+}
+
 impl<G: GitHub> Watched<'_, G> {
     fn shelf(&self) -> Shelf {
         Shelf::of(&self.duty.state, self.repo)
@@ -1689,6 +1744,23 @@ impl<G: GitHub> Watched<'_, G> {
         Ok(copy.base(main)?)
     }
 
+    /// Whether this program has no index of the main branch, nor of a commit before its newest one, and never said why.
+    fn main_is_unread(&self) -> Result<bool, CallersIndexError> {
+        let shelf = self.shelf();
+        if shelf.is_new()? {
+            return Ok(true);
+        }
+        let Some(newest) = shelf.main()? else {
+            return Ok(false);
+        };
+        if shelf.note(&newest)?.is_some() {
+            return Ok(false);
+        }
+        let copy = self.copy();
+        let last = shelf.last_indexed(copy.git_dir(), &newest, &System::default())?;
+        Ok(last.is_none())
+    }
+
     /// `newest`, that of the main branch, where it is to be read. Where nothing can be read there, that is kept, and no build
     /// is due. None is either where no code changed since the last index: the first request with code that is compared with it
     /// has it built.
@@ -1699,7 +1771,11 @@ impl<G: GitHub> Watched<'_, G> {
         if !shelf.is_due(&newest, None, now)? {
             return Ok(None);
         }
-        if let Some(nothing) = Watched::<G>::nothing(&copy, &newest) {
+        let commits = Commits {
+            copy: &copy,
+            shelf: &shelf,
+        };
+        if let Some(nothing) = commits.nothing(&newest) {
             shelf.keep_none(&newest, None, nothing)?;
             return Ok(None);
         }
@@ -1708,51 +1784,11 @@ impl<G: GitHub> Watched<'_, G> {
         let is_told = match last {
             // One that lacks a part serves until its next try.
             Some(last) => {
-                !shelf.is_due(&last, None, now)?
-                    && !Watched::<G>::changes_code(&copy, &shelf, (&last, &newest))?
+                !shelf.is_due(&last, None, now)? && !commits.differ((&last, &newest))?
             }
             None => false,
         };
         Ok((!is_told).then_some(newest))
-    }
-
-    /// That `commit` of `copy` holds nothing to read; none where it does. Where git gives no answer, the build says why.
-    fn nothing(copy: &Mirror<'_>, commit: &Sha) -> Option<NoIndex> {
-        Readers::nothing_at(copy.git_dir(), commit, &System::default())
-            .map(NoIndex::Never)
-    }
-
-    /// Whether code differs between the two `commits` of `copy`. Where git gives no answer it may, and the build says why.
-    fn changes_code(
-        copy: &Mirror<'_>,
-        shelf: &Shelf,
-        (from, to): (&Sha, &Sha),
-    ) -> Result<bool, CallersIndexError> {
-        let asked = Asked {
-            clone: copy.git_dir(),
-            base: from.clone(),
-            head: to.clone(),
-        };
-        let touches = shelf.touches_code(&asked, &System::default())?;
-        Ok(touches.unwrap_or(true))
-    }
-
-    /// Why the head of a request, compared with `base`, is not built: `copy` holds nothing to read there, or the request
-    /// changes nothing of it. None where it is built. The index of `base` is on the shelf `bases`.
-    fn spared(
-        copy: &Mirror<'_>,
-        bases: &Shelf,
-        head: &Sha,
-        base: Option<&Sha>,
-    ) -> Result<Option<NoIndex>, CallersIndexError> {
-        if let Some(nothing) = Watched::<G>::nothing(copy, head) {
-            return Ok(Some(nothing));
-        }
-        let Some(base) = base else {
-            return Ok(None);
-        };
-        let changes = Watched::<G>::changes_code(copy, bases, (base, head))?;
-        Ok((!changes).then_some(NoIndex::Never(Why::Untouched)))
     }
 
     /// Makes the index of `commit` at `at` and keeps it on `shelf`, or why there is none; `base` is the commit that it is
@@ -1868,15 +1904,17 @@ impl<G: GitHub> Watched<'_, G> {
         let base = Watched::<G>::compared((&copy, &ends), request)?;
         let shelf = request.shelf(&self.duty.state);
         let bases = self.shelf();
-        let why = Watched::<G>::spared(&copy, &bases, &request.head, base.as_ref())?;
-        if let Some(why) = why {
+        let commits = Commits {
+            copy: &copy,
+            shelf: &bases,
+        };
+        if let Some(why) = commits.spared(&request.head, base.as_ref())? {
             request.keep_spared(&shelf, base.as_ref(), why)?;
             return Ok(None);
         }
         let with_base = match &base {
             Some(base) => {
-                bases.is_due(base, None, now)?
-                    && Watched::<G>::nothing(&copy, base).is_none()
+                bases.is_due(base, None, now)? && commits.nothing(base).is_none()
             }
             None => false,
         };
@@ -1900,14 +1938,18 @@ impl<G: GitHub> Watched<'_, G> {
         let head = &request.head;
         let base = Watched::<G>::compared((copy, ends), request)?;
         let shelf = self.shelf();
-        if let Some(why) = Watched::<G>::spared(copy, &shelf, head, base.as_ref())? {
+        let commits = Commits {
+            copy,
+            shelf: &shelf,
+        };
+        if let Some(why) = commits.spared(head, base.as_ref())? {
             request.keep_spared(&shelf, base.as_ref(), why)?;
             return Ok(Ended::Answered);
         }
         if let Some(base) = &base
             && shelf.is_due(base, None, now)?
         {
-            match Watched::<G>::nothing(copy, base) {
+            match commits.nothing(base) {
                 Some(nothing) => shelf.keep_none(base, None, nothing)?,
                 None => {
                     let at = (Place::Main, Pace::Awaited);

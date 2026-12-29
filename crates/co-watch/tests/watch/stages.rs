@@ -20,8 +20,6 @@ use co_core::{
     HelpGiven,
     LookEnded,
     LookOpened,
-    LookTaken,
-    LookWaits,
     PrDecided,
     PrHelped,
     PrJoined,
@@ -29,7 +27,6 @@ use co_core::{
     PrRow,
     PrSettled,
     PrState,
-    SeenOnce,
     Sha,
     StaffLimits,
     TakeSaid,
@@ -1193,12 +1190,13 @@ fn a_merge_of_another_repository_is_not_called_live() {
     assert_eq!(stages.stage_of("Oven"), Some(Stage::Merged), "{stages:#?}");
 }
 
-/// Breaks: call a row its builder's while somebody looks at it, or because a step is open; leave out who has the look, or
-/// what it waits for; keep what a failed one saw from whoever reads the order; or call the row live while it is mended.
+/// Breaks: keep what somebody saw of a row that does not work from whoever reads the order; or call it merged while it is
+/// mended.
 #[test]
-fn a_merged_row_says_who_looks_and_what_a_failed_look_saw() {
+fn a_merged_row_says_what_was_seen_where_it_does_not_work() {
     let epic = Epic::open();
     epic.merges(URL);
+    epic.does("Print it");
     let reads = epic.reads(github());
     let oven = |stage: Stage, short: &str, next: &str| {
         let stages = reads.serve(Ask::default()).expect("the store reads");
@@ -1223,20 +1221,7 @@ fn a_merged_row_says_who_looks_and_what_a_failed_look_saw() {
         row: row(),
         requests: BTreeSet::from([pull(URL).into()]).into(),
     }));
-    let free = "its last look is free since 2026-12-17T10:00:00";
-    oven(Stage::Merged, "merged, last look", free);
-    says(Body::from(LookTaken {
-        row: row(),
-        name: "rel-1".to_owned(),
-    }));
-    says(Body::from(LookWaits {
-        row: row(),
-        on: "a guest".to_owned(),
-        seen: Some(SeenOnce::Event("the door opens".to_owned())),
-        shown: Vec::new(),
-    }));
-    let waits = "waits for: a guest, to be seen once this happened: the door opens";
-    oven(Stage::Merged, "merged, last look", waits);
+    oven(Stage::Merged, "merged", "merged");
     says(Body::from(LookEnded {
         row: row(),
         found: Found::Fails("it stays cold".to_owned()),

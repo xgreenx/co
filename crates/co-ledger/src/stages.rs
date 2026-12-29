@@ -91,11 +91,9 @@ pub struct ShownAt<'s> {
 }
 
 impl<'s> Shown<'s> {
-    /// Its stage alone: `in review`, `as last known: in review` or `live, last look by rel-1`.
+    /// Its stage alone: `in review`, or `as last known: in review`.
     pub fn stage(&self) -> String {
-        let looker = self.standing.looker.as_ref();
-        let by = looker.map_or(String::new(), |name| format!(" by {name}"));
-        format!("{}{}{by}", self.mark(), self.standing.stage)
+        format!("{}{}", self.mark(), self.standing.stage)
     }
 
     /// How it reads at `now`.
@@ -161,9 +159,6 @@ pub struct Standing {
     pub time: Option<TimeUsed>,
     /// What comes next, and who does it.
     pub next: String,
-    /// The session name of who has its last look; none in the answer of an older daemon.
-    #[serde(default)]
-    pub looker: Option<String>,
     /// What the owner reads of it; none in the answer of an older daemon.
     #[serde(default)]
     pub for_owner: Option<OwnerWords>,
@@ -225,7 +220,6 @@ impl Standing {
             steps: steps.map(StepsDone::from),
             time,
             next: stood.next.to_string(),
-            looker: None,
             for_owner: Some(stood.next.for_owner()),
             late: None,
             merged: stood.merged,
@@ -251,18 +245,13 @@ impl Standing {
         self
     }
 
-    /// This, with what the last look at `row` of `task` came to so far.
+    /// This, with what was found of `row` of `task` once it was merged.
     #[must_use]
     pub fn with_look(mut self, task: &Task, row: &str) -> Standing {
         let Some(tells) = task.look_tells(row) else {
             return self;
         };
-        let look = task.open_look(row);
-        self.next = match look {
-            Some(_) => tells,
-            None => format!("{tells}; {}", self.next),
-        };
-        self.looker = look.and_then(|look| Some(look.holder.as_ref()?.name.clone()));
+        self.next = format!("{tells}; {}", self.next);
         self
     }
 }
@@ -319,7 +308,7 @@ impl Stages {
 }
 
 impl fmt::Display for Counted {
-    /// The furthest first: `2 live, last look; 1 in review`.
+    /// The furthest first: `2 live; 1 in review`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let counted: Vec<String> = self
             .0

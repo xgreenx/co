@@ -1,20 +1,21 @@
 //! `tests.toml`: how the runners of tests tell how many ran.
 
-use std::sync::LazyLock;
+use std::sync::{
+    Arc,
+    LazyLock,
+};
 
 use co_core::{
     AsSeen as _,
     Build,
     ConfigError,
     EveryLine as _,
-    pattern,
 };
 use regex::Regex;
 use serde::Deserialize;
 
 use crate::report::{
     Reporter,
-    Reports,
     Tested,
     Written,
 };
@@ -24,21 +25,38 @@ const FILE: &str = "tests.toml";
 /// The options with which a run of tests runs none.
 const RUNS_NONE: [&str; 3] = ["--no-run", "--list", "--help"];
 
-/// How many tests ended, as cargo's own runner, nextest and Playwright sum them up.
-static TALLY: LazyLock<Regex> = pattern!(
-    r"^test result: \w+\. (\d+) passed; (\d+) failed;|^\s+Summary \[ *[\d.]+s\] (\d+) tests? run:|^  (\d+) (?:passed|failed|flaky)(?: \([\d.]+\w+\))?$"
-);
+/// The runners that co ships.
+#[expect(
+    clippy::expect_used,
+    reason = "each test of a count reads the file, which no user can change"
+)]
+static SHIPPED: LazyLock<Vec<Runner>> = LazyLock::new(|| {
+    let shipped: Rows = toml::from_str(include_str!("runners.toml"))
+        .expect("the file of this folder reads");
+    shipped.runner
+});
 
-/// The runners that the settings name.
+/// The runners whose tests are counted: those of the settings, then those that co ships.
+#[derive(Clone, Debug)]
+pub struct Runners(Arc<[Runner]>);
+
+/// Those that co ships.
+impl Default for Runners {
+    fn default() -> Runners {
+        Runners(SHIPPED.as_slice().into())
+    }
+}
+
+/// A file of them.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Runners {
+struct Rows {
     #[serde(default)]
     runner: Vec<Runner>,
 }
 
 /// One runner.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(try_from = "Row")]
 struct Runner {
     name: String,
@@ -48,7 +66,7 @@ struct Runner {
 }
 
 /// How its output tells the number of tests.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 enum Counts {
     /// By a line that sums the run up: the first group of each match of `number` there is a count of tests.
     Summed { summary: Regex, number: Regex },
@@ -70,7 +88,9 @@ struct Row {
 /// Why a row tells no number of tests.
 #[derive(Debug, thiserror::Error)]
 enum RowError {
-    #[error("the runner {0:?} needs either `summary` and `number`, or `each`")]
+    #[error(
+        "the runner {0:?} needs either `summary` and `number`, or `each`; one that co knows may have `report` alone"
+    )]
     Neither(String),
     #[error("the `number` of the runner {0:?} has no group that holds the number")]
     NoGroup(String),
@@ -105,6 +125,12 @@ impl TryFrom<Row> for Runner {
                 }
             }
             (None, None, Some(each)) => Counts::Each(Regex::new(&each)?),
+            (None, None, None) if report.is_some() => {
+                let Some(known) = SHIPPED.iter().find(|known| known.name == name) else {
+                    return Err(RowError::Neither(name));
+                };
+                known.counts.clone()
+            }
             _ => return Err(RowError::Neither(name)),
         };
         let reporter = report.map(|written| Reporter::of(&name, written));
@@ -138,12 +164,23 @@ impl Counts {
 }
 
 impl Runners {
-    /// The runners in `build`; none without the file.
+    /// The runners of `build`, before those that co ships.
     pub fn of(build: &Build) -> Result<Runners, ConfigError> {
-        Ok(build.read_if_there(FILE)?.unwrap_or_default())
+        let rows: Option<Rows> = build.read_if_there(FILE)?;
+        let mut runners = rows.unwrap_or_default().runner;
+        let own = runners.len();
+        for known in SHIPPED.iter() {
+            if !runners[..own]
+                .iter()
+                .any(|runner| runner.name == known.name)
+            {
+                runners.push(known.clone());
+            }
+        }
+        Ok(Runners(runners.into()))
     }
 
-    /// The same; none, with a warning, where the file does not read.
+    /// The same; those that co ships, with a warning, where the file does not read.
     pub fn readable(build: &Build) -> Runners {
         Runners::of(build).unwrap_or_else(|error| {
             tracing::warn!(%error, "co_run::runners::Runners::readable: the runners of tests do not read");
@@ -152,35 +189,28 @@ impl Runners {
     }
 
     /// How those that write a report do so.
-    pub fn reports(&self) -> Reports {
-        let reporters = self.runner.iter();
-        Reports::of(reporters.filter_map(|runner| runner.reporter.clone()))
+    pub(crate) fn reporters(&self) -> impl Iterator<Item = &Reporter> {
+        self.0.iter().filter_map(|runner| runner.reporter.as_ref())
     }
 
-    /// How many tests `line` of a run's output tells of; none where no runner prints such a line.
-    fn told(&self, line: &str) -> Option<u64> {
-        self.runner
-            .iter()
-            .find_map(|runner| runner.counts.told(line))
+    /// How many tests `line` tells of, as the runner `name` prints it.
+    pub(crate) fn told_by(&self, name: &str, line: &str) -> Option<u64> {
+        let runner = self.0.iter().find(|runner| runner.name == name)?;
+        runner.counts.told(&line.shown())
     }
 
-    /// How many tests ended in all, as cargo, nextest, Playwright and each of these tell it in a run's `output`; none where
-    /// none does. A line counts once.
+    /// How many tests `line` tells of, by the first runner that prints such a one: it counts once.
+    pub(crate) fn told(&self, line: &str) -> Option<u64> {
+        let line = line.shown();
+        self.0.iter().find_map(|runner| runner.counts.told(&line))
+    }
+
+    /// How many tests a run's `output` tells of, of every program that it started; none where no line does.
     pub fn ran(&self, output: &str) -> Option<u64> {
         let lines = output.every_line().into_iter();
-        let counts = lines.filter_map(|line| {
-            let line = line.shown();
-            Runners::tallied(&line).or_else(|| self.told(&line))
-        });
-        counts.reduce(u64::saturating_add)
-    }
-
-    /// How many tests `line` sums up, as cargo, nextest and Playwright do; none where it is no such line.
-    fn tallied(line: &str) -> Option<u64> {
-        let found = TALLY.captures(line)?;
-        let counts = found.iter().skip(1).flatten();
-        let counts = counts.filter_map(|count| count.as_str().parse::<u64>().ok());
-        Some(counts.fold(0, u64::saturating_add))
+        lines
+            .filter_map(|line| self.told(line))
+            .reduce(u64::saturating_add)
     }
 
     /// What the `output` of `command` tells of its tests; none where it tells of none and the command runs none.
@@ -193,7 +223,7 @@ impl Runners {
     pub fn run_by(&self, command: &[String]) -> bool {
         let named = |word: &String| {
             let program = word.rsplit('/').next().unwrap_or(word);
-            program == "test" || self.runner.iter().any(|runner| runner.name == program)
+            program == "test" || self.0.iter().any(|runner| runner.name == program)
         };
         command.iter().any(named)
             && !command

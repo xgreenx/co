@@ -8,7 +8,10 @@ use std::{
     path::Path,
 };
 
-use co_core::RunError;
+use co_core::{
+    RunError,
+    TestCommand,
+};
 use serde::Deserialize;
 
 use crate::{
@@ -19,10 +22,8 @@ use crate::{
 
 /// What describes a package of JavaScript or TypeScript.
 const PACKAGE: &str = "package.json";
-/// Runs every test of a workspace of cargo.
-const CARGO: &str = "cargo test --workspace";
-/// Runs every test of a project of Foundry.
-const FORGE: &str = "forge test";
+/// The option with which cargo takes every crate of a workspace.
+const WORKSPACE: &str = "--workspace";
 /// The folder of the packages that a project installs.
 const INSTALLED: &str = "node_modules";
 /// The folders whose packages are libraries, or files of a test.
@@ -30,14 +31,12 @@ const BESIDE: [&str; 4] = [INSTALLED, "test", "tests", "vendor"];
 /// The folder of a project of Foundry that holds its libraries.
 const LIBRARIES: &str = "lib/";
 /// The lock file of each program that starts a package's scripts, and how it starts the tests.
-const RUNNERS: [(&str, &str); 4] = [
-    ("pnpm-lock.yaml", "pnpm test"),
-    ("yarn.lock", "yarn test"),
-    ("bun.lock", "bun run test"),
-    ("bun.lockb", "bun run test"),
+const RUNNERS: [(&str, TestCommand); 4] = [
+    ("pnpm-lock.yaml", TestCommand::Pnpm),
+    ("yarn.lock", TestCommand::Yarn),
+    ("bun.lock", TestCommand::Bun),
+    ("bun.lockb", TestCommand::Bun),
 ];
-/// The same where no such file stands.
-const NPM: &str = "npm test";
 /// What the script says that `npm init` writes in place of tests.
 const PLACEHOLDER: &str = "no test specified";
 
@@ -139,7 +138,7 @@ impl OwnTests {
                 if is_own(&root.folder) {
                     own.push(OwnTests {
                         folder: root.folder,
-                        command: CARGO.to_owned(),
+                        command: format!("{} {WORKSPACE}", TestCommand::Cargo.words()),
                     });
                 } else {
                     beside.insert(root.folder);
@@ -148,7 +147,7 @@ impl OwnTests {
         }
         own.extend(contracts.iter().map(|folder| OwnTests {
             folder: (*folder).to_owned(),
-            command: FORGE.to_owned(),
+            command: TestCommand::Forge.words().to_owned(),
         }));
         let packages = paths.iter().filter(|path| {
             path.strip_suffix(PACKAGE).is_some_and(|folder| {
@@ -179,7 +178,7 @@ impl OwnTests {
         }
         own.extend(tested.into_iter().map(|folder| OwnTests {
             folder: folder.to_owned(),
-            command: OwnTests::runner(folder, &paths).to_owned(),
+            command: OwnTests::runner(folder, &paths).words().to_owned(),
         }));
         let mut unknown = BTreeMap::new();
         let mut untested = BTreeSet::new();
@@ -252,8 +251,8 @@ impl OwnTests {
         !is_below
     }
 
-    /// How the tests of the package in `folder` start, by the nearest lock file in it or above it.
-    fn runner(folder: &str, paths: &[String]) -> &'static str {
+    /// How the tests of the package in `folder` start, by the nearest lock file in it or above it; by npm without one.
+    fn runner(folder: &str, paths: &[String]) -> TestCommand {
         Path::new(folder)
             .ancestors()
             .find_map(|above| {
@@ -265,6 +264,6 @@ impl OwnTests {
                     .iter()
                     .find_map(|(lock, starts)| held(lock).then_some(*starts))
             })
-            .unwrap_or(NPM)
+            .unwrap_or(TestCommand::Npm)
     }
 }

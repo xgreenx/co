@@ -60,8 +60,8 @@ impl fmt::Display for Stage {
             Stage::InReview => "in review",
             Stage::ReadyToMerge => "ready to merge",
             Stage::Unreleased => "merged, waits for a version",
-            Stage::Merged => "merged, last look",
-            Stage::Live => "live, last look",
+            Stage::Merged => "merged",
+            Stage::Live => "live",
         })
     }
 }
@@ -172,9 +172,9 @@ pub enum Next {
     Merge,
     /// A version that holds it serves.
     Serve,
-    /// Its member finds out whether it serves, and ends it, or goes on with its next part.
+    /// It ends by itself, or its member goes on with its next part: nobody can tell which version holds it.
     Confirm,
-    /// Its member looks at it live and ends it, or goes on with its next part.
+    /// It is live and ends by itself, or its member goes on with its next part.
     Look,
 }
 
@@ -297,8 +297,8 @@ impl Next {
             Next::Check => "it was approved, and its checks still ran",
             Next::Merge => "it was approved, to be merged next",
             Next::Serve => "it was merged and waited for the next version of co",
-            Next::Confirm => "it was merged, and nobody had looked yet whether it serves",
-            Next::Look => "it was live, and waited for a last look",
+            Next::Confirm => "it was merged, to end by itself",
+            Next::Look => "it was live",
         };
         words.to_owned()
     }
@@ -447,8 +447,8 @@ impl fmt::Display for Next {
             Next::Check => f.write_str("is approved, its checks still run"),
             Next::Merge => f.write_str("is approved, is merged next"),
             Next::Serve => f.write_str("is merged, waits for the next version of co"),
-            Next::Confirm => f.write_str("is merged, its member looks whether it serves"),
-            Next::Look => f.write_str("is live, its member looks at it a last time"),
+            Next::Confirm => f.write_str("is merged and ends by itself"),
+            Next::Look => f.write_str("is live and ends by itself"),
         }
     }
 }

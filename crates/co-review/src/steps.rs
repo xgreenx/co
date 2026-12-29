@@ -41,9 +41,10 @@ use crate::{
     },
 };
 
-/// What the last step of a row is, for whoever writes its steps.
-pub const ONE_LOOK: &str = "The step `live:` is one look. What takes time is measured on a copy, in a step before the merge; what only \
-                            time shows is a reminder, which holds no row: `co remind add <YYYY-MM-DD> \"<what to see>\" --row <task>/<row>`.";
+/// What a row waits for no more once its last request merged, for whoever writes its steps.
+pub const ENDS_MERGED: &str = "A row is done at its last merge: no step `live:` holds it, and its tests show that it works. What takes \
+                               time is measured on a copy, in a step before the merge; what only time shows is a reminder, which \
+                               holds no row: `co remind add <YYYY-MM-DD> \"<what to see>\" --row <task>/<row>`.";
 
 /// A row whose steps hold more than one merge to come, so more than one request.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -189,7 +190,7 @@ impl Company<'_> {
         let wanted = StepList::wanted(points);
         if !wanted.contains(&list.iter().len()) {
             return Err(Refusal::new(format!(
-                "{} steps for {row}: a row of its size has {} to {}, the last of them how one sees that it works",
+                "{} steps for {row}: a row of its size has {} to {}",
                 list.iter().len(),
                 wanted.start(),
                 wanted.end()
@@ -256,14 +257,14 @@ impl Company<'_> {
         let wanted = StepList::wanted(first.points);
         let ids: Vec<String> = new.iter().map(|row| format!("`{}`", row.id())).collect();
         let example = match wanted.contains(&1) {
-            true => "- live: <how one sees that it works>",
+            true => "- merged: <what the pull request brings>",
             false => {
-                "- <what is done first>\n- merged: <what the pull request brings>\n- live: <how one sees that it works>"
+                "- <what is done first>\n- <what is done next>\n- merged: <what the pull request brings>"
             }
         };
         Some(Refusal::new(format!(
             "a new row comes with the steps in which it is built, and {} came without: write them into a file and add \
-             `--steps-file <the file>`. `{}` takes {} to {}, a line each:\n{example}\n{ONE_LOOK}\nWith a whole plan.md the row's name \
+             `--steps-file <the file>`. `{}` takes {} to {}, a line each:\n{example}\n{ENDS_MERGED}\nWith a whole plan.md the row's name \
              stands on a line above its steps, and in a file of features they are the row's `steps`. A row that had \
              another name takes its steps along: `- from {}/<the name before>` alone.",
             ids.join(", "),

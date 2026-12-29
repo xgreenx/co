@@ -34,6 +34,7 @@ mod hook_room;
 mod https_address;
 mod ids;
 mod json;
+mod last_test;
 mod launchd;
 mod lenient;
 mod live;
@@ -60,6 +61,7 @@ mod solidity;
 mod staff;
 mod stored;
 mod subject;
+mod test_command;
 mod test_path;
 mod text;
 mod there;
@@ -249,6 +251,7 @@ pub use ids::{
     TaskId,
 };
 pub use json::StoreJson;
+pub use last_test::LastTest;
 pub use launchd::LaunchdJob;
 pub use lenient::{
     Lenient,
@@ -398,6 +401,7 @@ pub use subject::{
     Subject,
     SubjectError,
 };
+pub use test_command::TestCommand;
 pub use test_path::TestPath;
 pub use text::{
     Beginning,

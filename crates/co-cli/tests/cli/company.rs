@@ -250,7 +250,6 @@ use co_watch::{
         Tell,
     },
     event::ApprovedRoute,
-    lastmerge::Looks as _,
     lints::{
         LintAsk,
         LintRoute,
@@ -464,12 +463,6 @@ impl Offers {
             .pass(&mut self.told, Timestamp::now())
             .expect("a pass");
         Offers::by_key(tells)
-    }
-
-    /// The names of the members at rest, whom a look may go to.
-    fn at_rest(&self) -> Vec<String> {
-        let members = self.duty.offers.at_rest().expect("who is at rest");
-        members.into_iter().map(|one| one.name).collect()
     }
 
     /// What the rows that nobody took tell at `now`, each with its member's key or its address.
@@ -1122,6 +1115,11 @@ fn action(args: &[&str]) -> CompanyArgs {
     Line::try_parse_from(["co"].iter().chain(args))
         .expect("a task action")
         .action
+}
+
+/// Whether the command line reads `co <args>` as a task action.
+pub(crate) fn is_action(args: &[&str]) -> bool {
+    Line::try_parse_from(["co"].iter().chain(args)).is_ok()
 }
 
 /// co-fixtures' staffed task with PR 9 at [`HEAD`] changing `build/approvals.toml`, a gate path, on a fake GitHub, so

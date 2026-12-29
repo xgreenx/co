@@ -544,6 +544,20 @@ impl Desk {
         Ok(())
     }
 
+    /// `lines` appended to the staffed task by the member `key` in one write.
+    pub(crate) fn write_all_as(&self, key: &str, lines: &[Body]) -> Outcome {
+        let session = member(key);
+        let writer = Writer {
+            session: &session,
+            routing: &self.config.routing,
+            carry: &mut NoCarry,
+        };
+        let mut lines = lines.iter().cloned();
+        self.store()
+            .advance::<LoadError>(&self.task, |_, _| Ok(lines.next()), writer)?;
+        Ok(())
+    }
+
     /// Its peer's and its team lead's approve of the PR `url` at [`HEAD`], all it needs.
     pub(crate) fn approved(self, url: &str) -> Outcome<Desk> {
         for (key, role) in [("peer", "developer"), ("team-lead", "team-lead")] {

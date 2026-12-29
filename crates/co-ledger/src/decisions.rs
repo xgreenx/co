@@ -63,6 +63,7 @@ pub use recall::{
     Hits,
     Numbered,
     Recall,
+    Relay,
     Tier,
     Unit,
 };

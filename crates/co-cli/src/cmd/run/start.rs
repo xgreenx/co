@@ -283,6 +283,7 @@ impl StartCommand {
             kept,
             lays: &ctx.company.lays(),
             cargo_home: None,
+            closed: Vec::new(),
         }
         .copy(&Kept::Cargo(toolchain))?;
         let cargo_home = ctx.company.sessions_cargo()?;
@@ -311,6 +312,7 @@ impl StartCommand {
             kept,
             lays: &ctx.company.lays(),
             cargo_home: None,
+            closed: Vec::new(),
         }
         .copy(&Kept::Forge)?;
         Ok(process::Command::new(copy)

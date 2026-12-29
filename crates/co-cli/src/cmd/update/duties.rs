@@ -177,7 +177,7 @@ const MOST: usize = 10;
 /// How often one thing may be told.
 const TWICE: usize = 2;
 /// The duties that tell members of single rows. A first pass asks the builders of merged rows whether more is to come,
-/// and each free row and each last look goes from one member to the next: both grow with the plans.
+/// and each free row goes from one member to the next: both grow with the plans.
 const OF_ROWS: [&str; 3] = [lastmerge::NAME, resolved::NAME, LeftFree::NAME];
 /// The duties that tell of this machine, or of what no member can do in a copy.
 const NOT_OF_THE_VERSION: [&str; 2] = [diskspace::NAME, LeftFree::NAME];

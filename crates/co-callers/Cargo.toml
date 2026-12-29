@@ -12,6 +12,7 @@ layer = 1
 
 [lib]
 test = false
+bench = false
 
 # Outside `src`, whose code names what makes an index: the daemon makes none by this program.
 [[bin]]

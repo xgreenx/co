@@ -1,19 +1,12 @@
-//! How a member stands: at a look, at work or free, whether it was put to rest, and what each of its rows waits for.
+//! How a member stands: at work or free, whether it was put to rest, and what each of its rows waits for.
 
-use std::collections::{
-    BTreeMap,
-    BTreeSet,
-};
+use std::collections::BTreeMap;
 
 use co_core::{
     Doing,
-    LookOpened,
     Paused,
 };
-use co_fixtures::{
-    pr,
-    tasks::pull,
-};
+use co_fixtures::pr;
 use co_ledger::stages::{
     Stages,
     Standing,
@@ -123,25 +116,6 @@ fn a_request_without_a_row_is_for_a_row_that_goes_on() -> Outcome {
     let now = desk.dev_row()?;
     assert_eq!((now.doing(), now.rests()), (Doing::Free, true));
     assert!(now.has_request());
-    Ok(())
-}
-
-/// Break: let a row hide the look, and its member hears of a piece before it looked.
-#[test]
-fn a_look_comes_before_a_row() -> Outcome {
-    let desk = desk()?;
-    desk.plan(&[
-        ("A", "free (developer)", "any", "open"),
-        ("B", "dev-row", "any", "open"),
-    ])?;
-    let opened = LookOpened {
-        row: "A".to_owned(),
-        requests: BTreeSet::from([pull(pr!(21)).into()]).into(),
-    };
-    desk.write_as("dev-two", opened)?;
-    assert_eq!(desk.dev_row()?.doing(), Doing::Works);
-    desk.co("dev-row").take_look(desk.id(), "A")?;
-    assert_eq!(desk.dev_row()?.doing(), Doing::Looks);
     Ok(())
 }
 

@@ -401,7 +401,7 @@ impl Opened<'_> {
                     command: part.command,
                     log: Log::of(&mut *part.log, machine.kept),
                     offers: &mut *part.offers,
-                    tests: Tests::of(part.command, &job.reports),
+                    tests: Tests::of(part.command, &job.runners),
                     lacks: false,
                     has_begun: false,
                     ending: None,

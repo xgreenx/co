@@ -3,14 +3,10 @@
 use std::{
     fs,
     path::PathBuf,
-    sync::{
-        Arc,
-        Mutex,
-    },
+    sync::Arc,
 };
 
 use co_core::{
-    Refusal,
     Repo,
     Sha,
     company::PROGRAM_REPOSITORY,
@@ -33,8 +29,6 @@ use co_github::{
 use co_watch::program::{
     Built,
     Program,
-    Served,
-    Serving,
 };
 use tempfile::TempDir;
 
@@ -63,30 +57,6 @@ impl Program for Holding {
 
     fn brought(&self, _: &str) -> Result<Vec<Arrived>, GitHubError> {
         Ok(Vec::new())
-    }
-}
-
-/// What serves, as a test last put it.
-#[derive(Default)]
-pub(crate) struct Programs(Mutex<Served>);
-
-impl Programs {
-    /// The one of `repo` is now the one built at `commit`, of which `github` tells.
-    pub(crate) fn puts(&self, github: &Arc<FakeGitHub>, repo: &Repo, commit: &str) {
-        let program = Arc::new(Holding::of(github, repo, commit));
-        let mut served = self.0.lock().unwrap();
-        served.programs.insert(repo.clone(), program);
-    }
-
-    /// Nobody can tell what else serves.
-    pub(crate) fn unread(&self) {
-        self.0.lock().unwrap().unread = Some(Refusal::new("no settings"));
-    }
-}
-
-impl Serving for Programs {
-    fn now(&self) -> Served {
-        self.0.lock().unwrap().clone()
     }
 }
 

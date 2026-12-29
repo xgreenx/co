@@ -291,8 +291,6 @@ pub(crate) struct Board<'r> {
     /// Who was put to rest.
     roster: &'r Roster,
     tasks: Vec<OpenTask<'r>>,
-    /// The tasks with an open last look, closed ones too.
-    looked: Vec<Arc<Task>>,
     /// What their rows wait for.
     pub(crate) waits: Waits,
     /// The place of each row in the one order they are offered in.
@@ -327,9 +325,6 @@ impl<'r> Board<'r> {
             .tasks
             .sort_by(|one, other| orders.by_task(one, other));
         let waits = Waits::of(&listing.tasks, plan, told)?;
-        let looked = listing.tasks.iter();
-        let looked = looked.filter(|task| task.looked_rows().next().is_some());
-        let looked = looked.cloned().collect();
         let open = listing.tasks.into_iter().filter(|task| task.open());
         let sole = |row: &Row| {
             let mut owners = roster
@@ -345,10 +340,7 @@ impl<'r> Board<'r> {
                 .filter(|row| row.open())
                 .cloned();
             let rows: Vec<Row> = rows.collect();
-            // One that somebody looks at live counts among nobody's rows.
-            let built =
-                |row: &Row| sole(row).filter(|_| task.open_look(row.id()).is_none());
-            let owners = rows.iter().map(built).collect();
+            let owners = rows.iter().map(&sole).collect();
             OpenTask { task, rows, owners }
         };
         let tasks: Vec<OpenTask<'_>> = open.map(read).collect();
@@ -357,7 +349,6 @@ impl<'r> Board<'r> {
         Ok(Board {
             roster,
             tasks,
-            looked,
             waits,
             places,
             allowance,
@@ -391,7 +382,6 @@ impl<'r> Board<'r> {
         let own = self.tasks.iter().filter_map(|open| open.own(member, self));
         MemberNow {
             tasks: own.collect(),
-            look: self.looks(member),
             allowance: self.allowance,
             put_to_rest: self.roster.rest_of(&member.name).cloned(),
         }
@@ -519,26 +509,6 @@ impl<'r> Board<'r> {
         let tasks = self.tasks.iter().map(|open| &open.task);
         tasks
             .flat_map(|task| task.events.iter().map(|event| (task.id.as_str(), &**event)))
-    }
-
-    /// Whether `member` has the last look at a row, of whatever task, a closed one too, that neither the owner's hold nor a
-    /// person holds.
-    fn looks(&self, member: &Member) -> bool {
-        self.looked.iter().any(|task| {
-            let held = |row: &str| {
-                let mut rows = self.waits.rows(&task.id).iter();
-                self.hold.is_some_and(|hold| hold.holds(&task.id, row))
-                    || rows.any(|one| {
-                        one.id() == row && !one.ended() && one.on_hold().is_some()
-                    })
-            };
-            let mut looks = task.looked_rows().filter(|row| !held(row));
-            looks.any(|row| {
-                let look = task.open_look(row);
-                let holder = look.and_then(|look| look.holder.as_ref());
-                holder.is_some_and(|one| one.member == member.session)
-            })
-        })
     }
 
     /// Whether the leads heard already that `member` has no row after `rows`.
