@@ -3,10 +3,7 @@
 
 use std::{
     cmp::Reverse,
-    collections::{
-        BTreeMap,
-        BTreeSet,
-    },
+    collections::BTreeMap,
     fmt,
     slice,
 };
@@ -114,33 +111,54 @@ pub struct Commit {
     pub rev: Sha,
 }
 
-/// Commits of a main branch, by how their checks stand.
+/// How the checks of a commit on main stand. Of several runs the greatest tells.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Standing {
+    /// GitHub ended them for a newer commit, or never began them.
+    Dropped,
+    /// They failed.
+    Failed,
+    /// They go on.
+    UnderWay,
+    /// They passed.
+    Passed,
+}
+
+/// The newest commits of a main branch, by how their checks stand.
 #[derive(Debug, Default)]
-pub struct Checked {
-    /// Those that passed.
-    pub passed: BTreeSet<Sha>,
-    /// Those whose checks have not ended.
-    pub under_way: BTreeSet<Sha>,
-    /// Those of which a run ended without passing.
-    pub fell: BTreeSet<Sha>,
+pub struct Checked(BTreeMap<Sha, Standing>);
+
+impl FromIterator<(Sha, Standing)> for Checked {
+    fn from_iter<I: IntoIterator<Item = (Sha, Standing)>>(runs: I) -> Checked {
+        let mut checked = BTreeMap::new();
+        for (rev, standing) in runs {
+            let known = checked.entry(rev).or_insert(standing);
+            *known = standing.max(*known);
+        }
+        Checked(checked)
+    }
 }
 
 impl Checked {
-    /// Whether nothing passed at `rev` and nothing goes on there, but a run ended.
-    pub fn failed(&self, rev: &Sha) -> bool {
-        self.fell.contains(rev)
-            && !self.passed.contains(rev)
-            && !self.under_way.contains(rev)
+    /// How those of `rev` stand; none where they are not among the newest.
+    pub fn of(&self, rev: &Sha) -> Option<Standing> {
+        self.0.get(rev).copied()
     }
 
-    /// The one of `later`, commits of main, newest first, to build a program of. One whose checks go on comes before an
-    /// older one that passed; of several it is the oldest, for GitHub checks one commit of main at a time and drops one that
-    /// waits for a newer one.
+    /// The one of `later`, commits of main, newest first, to build a program of: one whose checks go on, else the newest
+    /// that passed. Of several that go on it is the oldest, for GitHub checks one commit of main at a time and drops one that
+    /// waits for a newer one. Where the checks of a commit after the newest that passed failed, that one comes first: the
+    /// commits after a red one are likely to be red too.
     pub fn to_build<'l>(&self, later: &'l [Sha]) -> Option<&'l Sha> {
-        let passed = later.iter().position(|rev| self.passed.contains(rev));
+        let is = |rev: &Sha, standing| self.of(rev) == Some(standing);
+        let passed = later.iter().position(|rev| is(rev, Standing::Passed));
         let newer = &later[..passed.unwrap_or(later.len())];
-        let goes_on = newer.iter().rfind(|rev| self.under_way.contains(rev));
-        goes_on.or(passed.map(|at| &later[at]))
+        let passed = passed.map(|at| &later[at]);
+        if passed.is_some() && newer.iter().any(|rev| is(rev, Standing::Failed)) {
+            return passed;
+        }
+        let goes_on = newer.iter().rfind(|rev| is(rev, Standing::UnderWay));
+        goes_on.or(passed)
     }
 }
 
@@ -175,15 +193,30 @@ impl Commit {
         repo: &Repo,
         github: &(impl GitHub + ?Sized),
     ) -> Result<Checked, GitHubError> {
-        let mut checked = Checked::default();
-        for run in github.runs(repo, Commit::checks(), "push", Some(Commit::MAIN))? {
-            match run.conclusion {
-                Some(Conclusion::Success) => checked.passed.insert(run.head),
-                None => checked.under_way.insert(run.head),
-                Some(_) => checked.fell.insert(run.head),
+        let runs = github.runs(repo, Commit::checks(), "push", Some(Commit::MAIN))?;
+        let standings = runs.into_iter().map(|run| {
+            let standing = match run.conclusion {
+                Some(Conclusion::Success) => Standing::Passed,
+                None => Standing::UnderWay,
+                Some(Conclusion::Cancelled) => Standing::Dropped,
+                Some(_) => Standing::Failed,
             };
-        }
-        Ok(checked)
+            (run.head, standing)
+        });
+        Ok(standings.collect())
+    }
+
+    /// How its checks stand where [`Commit::checked_on_main`] does not name it, for its newer ones are too many. Refused
+    /// where GitHub does not tell.
+    pub fn old_standing(
+        &self,
+        github: &(impl GitHub + ?Sized),
+    ) -> Result<Standing, CommitError> {
+        Ok(match self.on_main(github)? {
+            Outcome::Passed => Standing::Passed,
+            Outcome::Red(_) => Standing::Failed,
+            Outcome::Open { .. } => Standing::Dropped,
+        })
     }
 
     /// Its repository's address.

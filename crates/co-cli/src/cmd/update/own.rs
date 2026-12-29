@@ -44,6 +44,7 @@ use co_core::{
 use co_github::{
     Checked,
     Commit,
+    Standing,
 };
 use co_run::{
     KeptBuild,
@@ -399,6 +400,18 @@ impl Way<'_> {
         Commit::checked_on_main(repo, self.update.github).map_err(Refusal::of)
     }
 
+    /// How the checks of `commit` stand, which `checked` need not name any more.
+    pub(crate) fn standing(
+        &self,
+        commit: &Commit,
+        checked: &Checked,
+    ) -> Result<Standing, Refusal> {
+        match checked.of(&commit.rev) {
+            Some(standing) => Ok(standing),
+            None => commit.old_standing(self.update.github).map_err(Refusal::of),
+        }
+    }
+
     /// `commit`, which passed its checks.
     pub(crate) fn proven(&self, commit: Commit) -> Result<Wanted, Refusal> {
         commit.prove(self.update.github).map_err(Refusal::of)?;
@@ -427,7 +440,7 @@ impl Way<'_> {
         }
         let checked = self.checked(&than.repo)?;
         let mut later = later.into_iter().map(|landed| landed.commit);
-        let newest = later.find(|rev| checked.passed.contains(rev));
+        let newest = later.find(|rev| checked.of(rev) == Some(Standing::Passed));
         let newest = newest.map(|rev| Commit {
             repo: than.repo.clone(),
             rev,
@@ -498,17 +511,18 @@ impl Way<'_> {
         self.writes(MISSED, &text)
     }
 
-    /// Ends the build that goes on where the checks of its commit failed.
-    pub(crate) fn ends_failed(&self, named: &Commit) -> Result<(), Refusal> {
+    /// Ends the build that goes on where the checks of its commit ended without passing.
+    pub(crate) fn ends_failed(&self, checked: &Checked) -> Result<(), Refusal> {
         let Some(building) = self.reads::<Sha>(BUILDING)? else {
             return Ok(());
         };
-        if self.locks_build()?.is_some() || !self.checked(&named.repo)?.failed(&building)
-        {
+        let standing = checked.of(&building);
+        let ended = matches!(standing, Some(Standing::Failed | Standing::Dropped));
+        if !ended || self.locks_build()?.is_some() {
             return Ok(());
         }
         self.builds
-            .stop(&format!("the checks of {building} failed"))?;
+            .stop(&format!("the checks of {building} did not pass"))?;
         // Another call may have begun the next one.
         let Some(_lock) = self.locks_build()? else {
             return Ok(());
@@ -535,15 +549,23 @@ impl Way<'_> {
     pub(crate) fn proven_faulty(
         &self,
         named: &Commit,
+        checked: &Checked,
     ) -> Result<Option<(Sha, String)>, Refusal> {
         let Some(Unproven { commit, why }) = self.reads(UNPROVEN)? else {
             return Ok(None);
         };
-        let checked = self.checked(&named.repo)?;
-        if checked.failed(&commit) {
-            self.forgets(UNPROVEN)?;
-        }
-        Ok(checked.passed.contains(&commit).then_some((commit, why)))
+        let commit = Commit {
+            repo: named.repo.clone(),
+            rev: commit,
+        };
+        Ok(match self.standing(&commit, checked)? {
+            Standing::Passed => Some((commit.rev, why)),
+            Standing::UnderWay => None,
+            Standing::Failed | Standing::Dropped => {
+                self.forgets(UNPROVEN)?;
+                None
+            }
+        })
     }
 
     /// Forgets the build that failed, once its version was left.
@@ -652,7 +674,11 @@ impl Way<'_> {
     }
 
     /// Writes `text` to the file `name` of the folder.
-    fn writes(&self, name: &str, text: &dyn fmt::Display) -> Result<(), Refusal> {
+    pub(crate) fn writes(
+        &self,
+        name: &str,
+        text: &dyn fmt::Display,
+    ) -> Result<(), Refusal> {
         let file = self.folder().join(name);
         file.replace_with(text.to_string().as_bytes())
             .map_err(|e| Refusal::new(format!("{}: {e}", file.display())))

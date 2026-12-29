@@ -5310,6 +5310,8 @@ struct ByMachine {
     passed: Vec<bool>,
     /// The places of those whose checks go on.
     checking: Vec<usize>,
+    /// The places of those that GitHub's list of the newest runs lacks: the runs of the commit alone tell.
+    old: Vec<usize>,
     /// Whether the checks that went on failed meanwhile.
     fell: AtomicBool,
     /// Why builds were ended that went on.
@@ -5832,30 +5834,41 @@ impl ByMachine {
     /// Has `github` tell of it, whose main holds the commits `merged`, the newest first.
     fn at(&self, merged: &str, github: &mut FakeGitHub) {
         let commits: Vec<_> = merged.lines().rev().skip(1).collect();
-        let runs =
-            commits
-                .iter()
-                .zip(&self.passed)
-                .enumerate()
-                .map(|(place, (rev, passed))| WorkflowRun {
-                    id: 7,
-                    workflow: "ci.yml".to_owned(),
-                    event: RunEvent::Other,
-                    head: sha(rev),
-                    head_repo: PROGRAM_REPOSITORY.to_owned(),
-                    url: String::new(),
-                    started: Timestamp::UNIX_EPOCH.into(),
-                    changed: Timestamp::UNIX_EPOCH.into(),
-                    conclusion: match passed {
-                        true => Some(Conclusion::Success),
-                        false if self.checking.contains(&place) => {
-                            let fell = self.fell.load(Ordering::SeqCst);
-                            fell.then_some(Conclusion::Failure)
-                        }
-                        false => Some(Conclusion::Cancelled),
-                    },
-                    attempt: 1,
-                });
+        for place in self.old.iter().filter(|place| !self.passed[**place]) {
+            let red = ActionsRun {
+                id: 8,
+                conclusion: Some(Conclusion::Failure),
+                ..checked(commits[*place])
+            };
+            let repo = PROGRAM_REPOSITORY.to_owned();
+            github.attempts.insert((repo.clone(), red.id), red.jobs());
+            let at = (repo, commits[*place].to_owned());
+            github.head_runs_at.insert(at, vec![red]);
+        }
+        let runs = commits
+            .iter()
+            .zip(&self.passed)
+            .enumerate()
+            .filter(|(place, _)| !self.old.contains(place))
+            .map(|(place, (rev, passed))| WorkflowRun {
+                id: 7,
+                workflow: "ci.yml".to_owned(),
+                event: RunEvent::Other,
+                head: sha(rev),
+                head_repo: PROGRAM_REPOSITORY.to_owned(),
+                url: String::new(),
+                started: Timestamp::UNIX_EPOCH.into(),
+                changed: Timestamp::UNIX_EPOCH.into(),
+                conclusion: match passed {
+                    true => Some(Conclusion::Success),
+                    false if self.checking.contains(&place) => {
+                        let fell = self.fell.load(Ordering::SeqCst);
+                        fell.then_some(Conclusion::Failure)
+                    }
+                    false => Some(Conclusion::Cancelled),
+                },
+                attempt: 1,
+            });
         let repo: &str = &PROGRAM_REPOSITORY;
         let asked = [repo, "ci.yml", "push", "main"].map(str::to_owned);
         let known = github.workflow_runs.get_mut().expect("its runs");
@@ -6049,20 +6062,62 @@ fn a_version_is_built_beside_its_checks_and_tried_after_them() {
     assert_eq!(versions.here.taken(), [""; 0]);
 }
 
-/// Break: end with what stood before another call knocked, which no news tells again.
+/// More commits landed since the last call than GitHub lists. Breaks: take what the list lacks for a commit that passed, or for
+/// one whose checks go on, so that no later version comes; say nothing of a failed build whose checks passed.
+#[test]
+fn a_commit_that_the_newest_runs_lack_is_asked_for_alone() {
+    let faults = || Unbuilt::Faulty(MakeError::Refused("no program".to_owned()));
+    for (fails, passes) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut versions = Versions::without_releases([true, false, false]);
+        versions.here.checking = vec![2];
+        if fails {
+            versions.here.fails.lock().whole().push(faults());
+        }
+        assert_eq!(versions.end(), End::Newest);
+        assert_eq!(versions.here.taken(), versions.commits[2..]);
+
+        versions.here.checking.clear();
+        versions.here.old = vec![2];
+        versions.here.passed[2] = passes;
+        let end = versions.end();
+        let taken = versions.here.taken();
+        match (fails, passes) {
+            (true, true) => assert!(matches!(end, End::Stopped(_)), "{end:?}"),
+            _ => assert!(matches!(end, End::Opened(_)), "{end:?}"),
+        }
+        let other = (!passes).then(|| versions.commits[1].clone());
+        assert_eq!(taken, Vec::from_iter(other), "{fails} {passes}");
+    }
+}
+
+/// Break: go round without an end after a knock that was not written whole.
+#[test]
+fn an_empty_knock_is_none() {
+    let versions = Versions::without_releases([false; 3]);
+    let folder = versions.checkout._folder.path().join("co-update/versions");
+    fs::create_dir_all(&folder).expect("a folder");
+    fs::write(folder.join("knock"), "").expect("a file");
+    let said = versions.go("next").expect("an answer");
+    assert_eq!(said.matches("nothing newer than").count(), 1, "{said}");
+}
+
+/// Break: end with what stood before another call knocked, which no news tells again; look again for the daemon alone.
 #[test]
 fn a_call_that_heard_a_knock_looks_again() {
     let mut versions = Versions::without_releases([true, false, false]);
     versions.here.checking = vec![2];
     assert_eq!(versions.end(), End::Newest);
     let folder = versions.checkout._folder.path().join("co-update/versions");
-    let knock = Timestamp::now() + Duration::from_secs(2);
-    fs::write(folder.join("knock"), knock.to_string()).expect("a file");
+    for by_itself in [true, false] {
+        versions.by_itself = by_itself;
+        let knock = Timestamp::now() + Duration::from_secs(2);
+        fs::write(folder.join("knock"), knock.to_string()).expect("a file");
 
-    let said = versions.go("next").expect("an answer");
+        let said = versions.go("next").expect("an answer");
 
-    assert!(said.matches("the checks of main-").count() > 1, "{said}");
-    assert!(Timestamp::now() >= knock);
+        assert!(said.matches("the checks of main-").count() > 1, "{said}");
+        assert!(Timestamp::now() >= knock);
+    }
 }
 
 /// Breaks: try the program of a commit whose checks failed; build none in its place.
@@ -6101,7 +6156,7 @@ fn a_build_ends_once_the_checks_of_its_commit_failed() {
         assert_eq!(stopped(), [""; 0], "its checks go on");
         versions.here.fell.store(true, Ordering::SeqCst);
         versions.once();
-        let why = format!("the checks of {} failed", versions.commits[2]);
+        let why = format!("the checks of {} did not pass", versions.commits[2]);
         assert_eq!(stopped(), [why]);
         end.send(()).expect("the build");
         build.join().expect("the build");
