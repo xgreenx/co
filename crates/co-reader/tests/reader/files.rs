@@ -266,8 +266,8 @@ fn packed(objects: &[String]) -> Vec<u8> {
     [about.as_bytes(), &stream, b"\nendstream\nendobj\n"].concat()
 }
 
-/// Breaks: go by the bytes alone; count the objects outside a packed stream alone; or give each PDF of a message thirty
-/// pages of its own.
+/// Breaks: go by the bytes alone; count the objects outside a packed stream alone; pass over a page whose name is spelled
+/// by codes; or give each PDF of a message thirty pages of its own.
 #[test]
 fn a_pdf_of_too_many_pages_is_left_out() {
     for form in [plain, packed] {
@@ -280,6 +280,26 @@ fn a_pdf_of_too_many_pages_is_left_out() {
         assert_eq!(room.left(&twenty), None);
         assert_eq!(room.left(&twenty), Some(LeftOut::Long));
         assert_eq!(room.left(&form(&objects(10))), None);
+    }
+    for form in [plain, packed] {
+        let spelled = |pages| {
+            let objects = objects(pages).into_iter();
+            let objects = objects.map(|object| {
+                object
+                    .replace("/Page", "/P#61ge")
+                    .replace("/Catalog", "/C#61t#61log")
+                    .replace("/Kids", "/#4bids")
+            });
+            form(&objects.collect::<Vec<_>>())
+        };
+        assert_eq!(left(&spelled(30)), None);
+        let one = concat!(
+            "901 0 obj <</Type/Catalog/Pages 902 0 R>> endobj\n",
+            "902 0 obj <</Type/Pages/Kids[903 0 R]>> endobj\n",
+            "903 0 obj <</Type/Page>> endobj\n",
+        );
+        let both = [&spelled(31), one.as_bytes()].concat();
+        assert_eq!(left(&both), Some(LeftOut::Long));
     }
     let file = GivenFile {
         number: 2,

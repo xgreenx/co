@@ -1,6 +1,7 @@
 //! How many pages a PDF has, by the tree that its catalog names.
 
 use std::{
+    borrow::Cow,
     collections::HashMap,
     io::Read as _,
     str::{
@@ -12,7 +13,10 @@ use std::{
 
 use co_core::pattern;
 use flate2::read::ZlibDecoder;
-use regex::bytes::Regex;
+use regex::bytes::{
+    Captures,
+    Regex,
+};
 
 /// Where an object begins, by its number.
 static OBJECT: LazyLock<Regex> = pattern!(bytes r"(?-u)\b(\d{1,10})\s+\d{1,5}\s+obj\b");
@@ -30,6 +34,9 @@ static PACKED: LazyLock<Regex> = pattern!(bytes r"(?-u)/Type\s*/ObjStm\b");
 /// Where the first of them begins in it.
 static FIRST: LazyLock<Regex> = pattern!(bytes r"(?-u)/First\s+(\d{1,10})\b");
 static NUMBER: LazyLock<Regex> = pattern!(bytes r"(?-u)\d+");
+/// A letter that a name spells by its code: `/P#61ge` is `/Page`.
+static LETTER: LazyLock<Regex> =
+    pattern!(bytes r"(?-u)#(4[1-9A-Fa-f]|5[0-9Aa]|6[1-9A-Fa-f]|7[0-9Aa])");
 
 /// How many pages a PDF has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,6 +105,7 @@ impl Tree {
                 Some(end) => (&rest[..end.start()], &rest[end.end()..]),
                 None => (rest, &rest[rest.len()..]),
             };
+            let words = &*Tree::spelled(words);
             match PACKED.is_match(words) {
                 false => tree.add(own, words),
                 true => {
@@ -110,6 +118,15 @@ impl Tree {
             }
         }
         Some(tree)
+    }
+
+    /// `words` with each letter of a name as itself.
+    fn spelled(words: &[u8]) -> Cow<'_, [u8]> {
+        LETTER.replace_all(words, |found: &Captures<'_>| {
+            let code = str::from_utf8(&found[1]).ok();
+            let letter = code.and_then(|code| u8::from_str_radix(code, 16).ok());
+            letter.map_or_else(|| found[0].to_vec(), |letter| vec![letter])
+        })
     }
 
     /// Adds the object `own`, which says `words`, where it is of the tree.
@@ -143,7 +160,7 @@ impl Tree {
         let ends = places.iter().skip(1).map(|&[_, place]| place as usize);
         let ends = ends.chain([objects.len()]);
         for (&[own, place], end) in places.iter().zip(ends) {
-            self.add(own, objects.get(place as usize..end)?);
+            self.add(own, &Tree::spelled(objects.get(place as usize..end)?));
         }
         Some(())
     }
