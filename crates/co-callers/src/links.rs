@@ -165,7 +165,8 @@ impl Spoken {
     pub(crate) fn add(&mut self, facts: &Facts, item: &Item) {
         let texts = item.says.iter().flat_map(|said| &said.texts);
         self.texts.extend(texts.cloned());
-        let uses = item.uses.iter().chain(item.loops.iter().flatten());
+        let in_loops = item.loops.iter().flatten().map(|call| &call.calls);
+        let uses = item.uses.iter().chain(in_loops);
         let paths = uses.filter_map(|used| facts.path(used.path));
         let names = paths
             .flat_map(|path| path.paths())

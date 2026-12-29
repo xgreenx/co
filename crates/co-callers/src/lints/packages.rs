@@ -49,6 +49,9 @@ pub(crate) struct Package {
     /// The names of its calls that ask; none where it asks nobody.
     #[serde(default)]
     calls: Vec<String>,
+    /// The names of those that send a write, or wait for it: each has to be sent by itself.
+    #[serde(default)]
+    sends: Vec<String>,
     /// The parts of which a call's path holds one where it asks; none where the name alone tells.
     #[serde(default)]
     within: Vec<String>,
@@ -64,6 +67,9 @@ pub(crate) struct Module {
     /// The names of its calls that ask, `default` for what it is called by itself; none where it asks nobody.
     #[serde(default)]
     calls: Vec<String>,
+    /// The names of those that send a write, or wait for it: each has to be sent by itself.
+    #[serde(default)]
+    sends: Vec<String>,
     /// Those of `calls` that answer with a client, whose calls ask as well.
     #[serde(default)]
     gives: Vec<String>,
@@ -104,12 +110,19 @@ impl Package {
         }
     }
 
-    /// Whether the call of `path` asks.
-    fn asks(&self, path: &str) -> bool {
+    /// What the call of `path` asks.
+    fn asking(&self, path: &str) -> Asking {
         let name = last(path);
-        self.calls.iter().any(|call| call == name)
-            && (self.within.is_empty()
-                || self.within.iter().any(|part| path.contains(part.as_str())))
+        let is_meant = self.within.is_empty()
+            || self.within.iter().any(|part| path.contains(part.as_str()));
+        let has = |calls: &[String]| is_meant && calls.iter().any(|call| call == name);
+        if has(&self.calls) {
+            Asking::Asks
+        } else if has(&self.sends) {
+            Asking::Sends
+        } else {
+            Asking::Nobody
+        }
     }
 }
 
@@ -118,6 +131,8 @@ impl Package {
 pub(crate) enum Asking {
     /// Another machine or program.
     Asks,
+    /// Another machine, to write there: no other call can do it for this one.
+    Sends,
     /// Nobody.
     Nobody,
     /// Nobody told: the package leads to a socket, and no row names it.
@@ -129,23 +144,30 @@ pub(crate) enum Asking {
 pub(crate) struct Packages<'p> {
     /// The rows of its own, which go before ours.
     pub(crate) own: &'p [Package],
-    /// Its crates of other people that lead to a socket.
-    pub(crate) leads: &'p BTreeSet<String>,
+    /// Its crates of other people that lead to a socket, by the folder of each workspace.
+    pub(crate) leads: &'p BTreeMap<String, BTreeSet<String>>,
 }
 
 impl<'p> Packages<'p> {
-    /// What the call of `path` asks.
-    pub(crate) fn asking(&self, path: &str) -> Asking {
+    /// What the call of `path` asks, in a crate of the workspace in the folder `workspace`.
+    pub(crate) fn asking(&self, path: &str, workspace: &str) -> Asking {
         let of = crate_of(path);
         let row = |rows: &'p [Package]| {
             let fits = rows.iter().filter_map(|row| Some((row.fits(of)?, row)));
             fits.max_by_key(|(closely, _)| *closely).map(|(_, row)| row)
         };
         match row(self.own).or_else(|| row(&PUBLIC.package)) {
-            Some(row) if row.asks(path) => Asking::Asks,
-            Some(_) => Asking::Nobody,
-            None if self.leads.contains(of) => Asking::NotKnown,
+            Some(row) => row.asking(path),
+            None if self.leads(of, workspace) => Asking::NotKnown,
             None => Asking::Nobody,
+        }
+    }
+
+    /// Whether the crate `of` leads to a socket by the lock of `workspace`, or by any where that has none that reads.
+    fn leads(&self, of: &str, workspace: &str) -> bool {
+        match self.leads.get(workspace) {
+            Some(own) => own.contains(of),
+            None => self.leads.values().any(|leads| leads.contains(of)),
         }
     }
 }

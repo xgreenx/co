@@ -66,6 +66,9 @@ pub trait OwnFolder {
 
     /// Removes the folder with all in it, also where a program that wrote there closed a folder of it. None there is no error.
     fn remove_own(&self) -> io::Result<()>;
+
+    /// Lets this user into the folder itself, as far as the system does, and leaves those in it as they are. It follows no link.
+    fn open_own(&self);
 }
 
 /// A folder that a program may have closed.
@@ -92,6 +95,13 @@ impl OwnFolder for Path {
             removed => removed,
         }
     }
+
+    fn open_own(&self) {
+        if self.symlink_metadata().is_ok_and(|found| found.is_dir()) {
+            // Whatever stays closed is told by what is done with it next.
+            fs::set_permissions(self, Permissions::from_mode(0o700)).ok();
+        }
+    }
 }
 
 impl Closed for Path {
@@ -99,8 +109,7 @@ impl Closed for Path {
         if !self.symlink_metadata().is_ok_and(|found| found.is_dir()) {
             return;
         }
-        // Whatever stays closed is told by the removal.
-        fs::set_permissions(self, Permissions::from_mode(0o700)).ok();
+        self.open_own();
         for entry in fs::read_dir(self).into_iter().flatten().flatten() {
             entry.path().open_up();
         }
