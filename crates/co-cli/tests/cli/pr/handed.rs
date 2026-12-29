@@ -305,13 +305,24 @@ fn a_second_call_hands_in_what_changed_in_the_form() -> Result<(), Box<dyn Error
     ];
     let ran = case.co("developer", &newer, &checkout.path());
     assert_eq!(ran.code, Some(0), "{}{}", ran.out, ran.err);
-    hand();
-    let task = case.task();
-    let look = task.look_of("Lock").ok_or("nobody said how to see it")?;
-    assert_eq!(
-        (look.how.as_str(), look.shows.as_str()),
-        ("co usage", "a sum")
-    );
+    let left: &[(&str, &str)] = &[];
+    let emptied = [
+        (r#""look":"co usage""#, r#""look":"""#),
+        (r#""shows":"a sum""#, r#""shows":"""#),
+    ];
+    let changed = [("co usage", "co usage --all")];
+    for (change, how) in [
+        (left, "co usage"),
+        (&emptied, "co usage"),
+        (&changed, "co usage --all"),
+    ] {
+        writes(change)?;
+        hand();
+        let task = case.task();
+        let look = task.look_of("Lock").ok_or("nobody said how to see it")?;
+        let said = (look.how.as_str(), look.shows.as_str());
+        assert_eq!(said, (how, "a sum"), "{change:?}");
+    }
 
     let found = r#""findings": [{"where": "docs/flow.md:1", "text": "a typo that a crafted case meets, a small fix", "severity": "low", "trigger": "crafted", "fix": "small", "rule": "RC-01"}]"#;
     writes(&[(r#""findings": []"#, found)])?;
