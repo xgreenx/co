@@ -2,8 +2,13 @@
 //! closes the folder of the originals to the run's member and may refuse them to all that the run starts.
 
 use std::{
+    collections::BTreeMap,
     env,
-    ffi::OsStr,
+    ffi::{
+        OsStr,
+        OsString,
+    },
+    io,
     path::{
         Path,
         PathBuf,
@@ -14,6 +19,7 @@ use std::{
 use co_core::{
     Env,
     Refusal,
+    StartsAlone as _,
 };
 
 use crate::{
@@ -174,6 +180,49 @@ struct Cargo {
     /// The folder of the toolchain's own programs.
     programs: PathBuf,
     toolchain: String,
+}
+
+/// The variable that names the oldest macOS a program is to run on. A C build script asks Xcode where it is not set, which
+/// takes minutes on a busy machine.
+const OLDEST: &str = "MACOSX_DEPLOYMENT_TARGET";
+
+/// A command that may build for macOS.
+pub(crate) trait ForMacos {
+    /// Names the oldest macOS to its C build scripts, where it does not yet: the one that the rustc of its own PATH builds for.
+    /// The line says why it stays unnamed. A PATH without a rustc needs none.
+    fn for_the_oldest_macos(&mut self) -> Option<String>;
+}
+
+impl ForMacos for Command {
+    fn for_the_oldest_macos(&mut self) -> Option<String> {
+        let set: BTreeMap<OsString, OsString> = self
+            .get_envs()
+            .filter_map(|(name, value)| Some((name.to_owned(), value?.to_owned())))
+            .collect();
+        if !cfg!(target_os = "macos") || set.contains_key(OsStr::new(OLDEST)) {
+            return None;
+        }
+        let mut rustc = Command::new("rustc");
+        rustc.args(["--print", "deployment-target"]).env_clear();
+        rustc.envs(set);
+        rustc.current_dir(self.get_current_dir().unwrap_or(Path::new(".")));
+        let unnamed = |why: &str| Some(format!("{OLDEST} stays unset: {why}"));
+        let said = match rustc.output_alone() {
+            Ok(said) => said,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
+            Err(error) => return unnamed(&format!("rustc did not start: {error}")),
+        };
+        // Its answer is the variable and its value.
+        let answer = String::from_utf8_lossy(&said.stdout);
+        let oldest = answer.trim().strip_prefix(OLDEST);
+        match oldest.and_then(|rest| rest.strip_prefix('=')) {
+            Some(oldest) if said.status.success() => {
+                self.env(OLDEST, oldest);
+                None
+            }
+            _ => unnamed(String::from_utf8_lossy(&said.stderr).trim()),
+        }
+    }
 }
 
 /// The line of a run's log for a `program` that has no copy.
