@@ -1384,9 +1384,9 @@ impl StartInput {
         }
         let roster = Roster::of(&**company.reader()?)?;
         let session = &company.session()?.id;
-        let Some(running) = roster.running.get(session) else {
+        if !roster.running.contains_key(session) {
             return Ok(Start::Same);
-        };
+        }
         let written = || -> Result<Option<Began>, Refusal> {
             let served = &company.config()?.routing.fresh_start;
             let fresh = FreshStart {
