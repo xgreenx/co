@@ -258,21 +258,45 @@ impl Joins for Use {
     }
 }
 
-/// The calls that one turn of a loop makes, each with the variables of the turn that it is given.
-pub(crate) struct Turn(pub(crate) BTreeMap<Used, Vec<u32>>);
+/// What one turn of a loop does with a call.
+pub(crate) struct InTurn {
+    /// Where the call ends in the code; none of one that has no such place of its own.
+    pub(crate) ends: Option<u32>,
+    /// The variables of the turn that it is given.
+    pub(crate) given: Vec<u32>,
+    /// Whether it is given what a turn before set.
+    pub(crate) carried: bool,
+}
+
+/// The calls that one turn of a loop makes.
+pub(crate) struct Turn(pub(crate) BTreeMap<Used, InTurn>);
 
 impl Turn {
-    /// They, with the number of each path in `paths`.
+    /// They in the order in which they end, with the number of each path in `paths`.
     fn told(self, paths: &mut Paths) -> Vec<LoopCall> {
-        let mut told: Vec<LoopCall> = Vec::new();
-        for (used, given) in self.0 {
+        let mut told: Vec<(Option<u32>, LoopCall)> = Vec::new();
+        for (used, turn) in self.0 {
             let calls = used.numbered(paths);
-            // Two of one place are given the same.
-            if !told.last_mut().is_some_and(|last| last.calls.joins(&calls)) {
-                told.push(LoopCall { calls, given });
+            // The turn does the same with two of one place.
+            if !told
+                .last_mut()
+                .is_some_and(|(_, last)| last.calls.joins(&calls))
+            {
+                let InTurn {
+                    ends,
+                    given,
+                    carried,
+                } = turn;
+                let call = LoopCall {
+                    calls,
+                    given,
+                    carried,
+                };
+                told.push((ends, call));
             }
         }
-        told
+        told.sort_by_key(|(ends, _)| *ends);
+        told.into_iter().map(|(_, call)| call).collect()
     }
 }
 

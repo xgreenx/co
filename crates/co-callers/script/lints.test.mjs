@@ -183,14 +183,16 @@ const packaged = (lint, lines, body, more = {}) =>
   finds(lint, { 'package.json': NEEDS, 'a.ts': `${lines}\nexport const all = async (ids: number[]) => {\n  for (const id of ids) ${body}\n}\n`, ...more }, KNOWN).map((one) => one.replace(/^\S+ /, ''))
 
 // Breaks: name a loop of writes, or a read of an item that the same turn writes; or leave out a function that reads and writes where no
-// read stands above it, a read of what no turn changes, a second write, or a read of what a write answered.
+// read stands above it, a read of what no turn changes, a second write, or a read of what a write answered. Or: name a read before a
+// write that takes what the last turn's gave.
 test('a loop that has to ask in turn is no find', () => {
   const lines = `import { ask, write } from 'gull'
 declare const other: number
+let last = 0
 const change = async (id: number) => { if (id) await write(id) }
 const settle = async (id: number) => { await write(id); await ask(id) }`
   const asks = (body) => packaged('ask-in-loop', lines, `{ ${body} }`)
-  for (const body of ['await write(id)', 'await change(id)', 'await ask(id); await write(id)', 'const to = id + 1; await ask(to); await change(to)', 'await ask(id); await settle(id)', 'await write(await ask(id))'])
+  for (const body of ['await write(id)', 'await change(id)', 'await ask(id); await write(id)', 'const to = id + 1; await ask(to); await change(to)', 'await ask(id); await settle(id)', 'await write(await ask(id))', 'await ask(id); last = await write(id, last)'])
     assert.deepEqual(asks(body), [], body)
   const settles = ['`settle` runs once for each item and reaches `ask`']
   for (const body of ['await settle(id)', 'await ask(id); await change(id); await settle(id)']) assert.deepEqual(asks(body), settles, body)
