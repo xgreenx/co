@@ -45,6 +45,7 @@ use std::{
         ExitCode,
         Stdio,
     },
+    slice,
     sync::{
         Arc,
         LazyLock,
@@ -6089,7 +6090,7 @@ fn the_whole_suite_runs_once_at_the_newest_numbered_version() {
         panic!("{end:?}")
     };
     assert_eq!(commit.as_str(), highest);
-    assert_eq!(versions.here.taken(), [highest.clone()]);
+    assert_eq!(versions.here.taken(), slice::from_ref(highest));
     whole();
     assert_eq!(
         versions.here.taken(),
