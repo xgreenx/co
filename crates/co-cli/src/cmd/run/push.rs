@@ -108,6 +108,8 @@ const WAITS: &str = "This call ends once it is pushed or refused, and prints all
 /// The same of a push that another member started, who alone gets that message.
 const WAITS_ALONG: &str = "This call ends once it is pushed or refused, and prints all that was found. Cut off, it hears \
                            no more of it: push again.";
+/// Why neither the lints nor the ways to a change can be told.
+const NO_BUILD: &str = "this commit has no build here";
 /// How many places of one failed check its message names.
 const PLACES: usize = 40;
 
@@ -732,12 +734,13 @@ impl PushRun<'_, '_, '_> {
         })
     }
 
-    /// What the lints find by the build that Clippy made of the commit here. A fault of theirs holds no push: the request stays a
-    /// draft until they looked.
+    /// What the lints find by the build that Clippy made of the commit here; that they did not look, where the other machine
+    /// ran it and there is none. A fault of theirs holds no push: the request stays a draft until they looked.
     fn finds(&self) -> Finds {
-        let built = Built::of(self.queue.company, self.what);
-        let finds = built.and_then(|built| match built {
+        let company = self.queue.company;
+        let finds = Built::of(company, self.what).and_then(|built| match built {
             Some(built) => built.finds(self.to),
+            None if company.lint_rules()?.ask() => Err(Refusal::new(NO_BUILD)),
             None => Ok(Finds::default()),
         });
         match finds {
@@ -759,7 +762,7 @@ impl PushRun<'_, '_, '_> {
         let built = Built::of(self.queue.company, self.what);
         let reached = built.and_then(|built| match built {
             Some(built) => built.reached(self.to),
-            None if due => Err(Refusal::new("this commit has no build here")),
+            None if due => Err(Refusal::new(NO_BUILD)),
             None => Ok(None),
         });
         match reached {
