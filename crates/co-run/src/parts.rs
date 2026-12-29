@@ -1,7 +1,10 @@
 //! The order of the runs that wait, in which the parts of one measurement let others go between them, and a few named tests go
-//! before whole suites on another machine.
+//! before whole suites on another machine, where the trials of changes leave places free.
 
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    num::NonZeroUsize,
+};
 
 use co_core::At;
 use jiff::{
@@ -14,6 +17,7 @@ use crate::{
         Entry,
         State,
     },
+    picked::PickedTests,
     runs::Seen,
 };
 
@@ -139,6 +143,33 @@ impl Parts {
             *has.entry(&entry.what.owner).or_default() += 1;
             turns.push(entry);
         }
+    }
+
+    /// Those of `waiting` that start now on another machine with so many `places`, in the order of their turns. The runs of
+    /// trials hold fewer than half of the places, one at least, but for those with a reason to go in front: they go on for
+    /// an hour, and what others wait for finds a free place beside them.
+    pub(crate) fn next<'e>(
+        &self,
+        going: &[&'e Entry],
+        waiting: impl IntoIterator<Item = &'e Entry>,
+        places: NonZeroUsize,
+    ) -> Vec<&'e Entry> {
+        let free = places.get().saturating_sub(going.len());
+        let tries =
+            |run: &Entry| run.what.picked.as_ref().is_some_and(PickedTests::tries);
+        let mut trying = going.iter().filter(|run| tries(run)).count();
+        let mut turns = self.fair(going.iter().copied(), waiting);
+        turns.retain(|entry| {
+            if !tries(entry) {
+                return true;
+            }
+            let (is_behind, _) = self.place(entry);
+            let goes = !is_behind || trying == 0 || (trying + 1) * 2 < places.get();
+            trying += usize::from(goes);
+            goes
+        });
+        turns.truncate(free);
+        turns
     }
 
     /// How many of the long runs that wait on another machine among `seen` may still wait when a short one added now has its
