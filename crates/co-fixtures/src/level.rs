@@ -4,9 +4,15 @@ use std::process::Command;
 
 use co_core::StartsAlone as _;
 
-/// The words of a shell that print it of the shell itself: its niceness, and on macOS its priority, which its class sets.
+/// The words of a shell that print it of a program of the shell: its niceness, and on macOS its base priority, which its class
+/// sets. `ps` tells the current priority alone, which the kernel lowers for a while where many programs want the processor.
+/// So the system's Perl asks the kernel, by `proc_info` (336) of a pid (2): for the handles of its threads (6), then for what
+/// the first one is (5), where `pth_priority` stands behind two times and five numbers.
 pub const TELLS_LEVEL: &str = if cfg!(target_os = "macos") {
-    "ps -o pri=,nice= -p $$"
+    r#"/usr/bin/perl -e 'my ($threads, $thread) = ("\0" x 8, "\0" x 112);
+        syscall(336, 2, $$ + 0, 6, 0, $threads, 8) == 8 or die "no threads: $!";
+        syscall(336, 2, $$ + 0, 5, unpack("Q", $threads), $thread, 112) == 112 or die "no thread: $!";
+        print((unpack("QQi6", $thread))[7], " ", getpriority(0, 0), "\n")'"#
 } else {
     "nice"
 };
