@@ -807,6 +807,35 @@ fn a_change_is_built_from_each_commit_that_it_is_asked_from() -> Outcome {
     Ok(())
 }
 
+/// Break: say that the lints did not look, as of a change that nobody builds, once the last commit has its index and the first
+/// waits for its own.
+#[test]
+fn a_change_whose_first_commit_is_built_now_is_not_read_yet() -> Outcome {
+    let mut world = World::new()?;
+    let company = Renamed::open()?;
+    company.at("").init("main");
+    world.program = company.at("bin/co");
+    world.program.copy_of(Path::new(env!("CARGO_BIN_EXE_co")))?;
+    fs::write(company.at("build/lints.toml"), "")?;
+    let clone = world.folder.path().join("station");
+    fs::write(clone.join("src/one.rs"), "fn f(_: &Row) {}\n")?;
+    let head = clone.commit_all("one");
+    let shelf = Shelf::of(&world.state()?, &"acme/station".parse()?).pointed();
+    let index = format!(r#"{{"commit":"{head}","items":[],"files":null}}"#);
+    shelf.keep(&Index::read(index.as_bytes())?, None)?;
+    StandIn {
+        home: world.folder.path(),
+        tasks: &world.folder.path().join("tasks"),
+    }
+    .serve(|_: Request<PointAsk>| Answer::of(&Pointing::UnderWay));
+    let told = world.co(&["lints", "--since", &world.base])?;
+    assert!(
+        told.stdout.contains("the daemon builds the change now"),
+        "{told}"
+    );
+    Ok(())
+}
+
 /// Break: hand over no start whose index is there without the list of its tests, though the daemon would make that.
 #[test]
 fn a_start_with_an_index_and_no_list_of_its_tests_is_handed_over_once() -> Outcome {

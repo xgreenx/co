@@ -471,8 +471,9 @@ fn a_lint_that_came_with_an_update_is_no_fault_of_the_change() -> Outcome {
     folder.update("before");
     assert_eq!(brought()?, Brought::NotYet, "its base is on its way");
     shelf.keep(&index(&head, "")?, Some(&base))?;
-    assert!(
-        matches!(brought()?, Brought::Not { .. }),
+    assert_eq!(
+        brought()?,
+        Brought::NoBase,
         "this version read the head, and no commit before it"
     );
     shelf.keep(&index(&base, "")?, None)?;
