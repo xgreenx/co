@@ -2940,7 +2940,7 @@ fn a_switch_that_is_off_has_its_entry() -> Outcome {
     fs::write(&entries, format!("{all}{}", entry("disk.toml", "gone")))?;
     assert_eq!(faults()?, Vec::<String>::new());
     let found = Found::at(checkout.0.path(), &home, &env, &StaffRoll::Unread)?;
-    let gone = "Nothing wrong: build/unreleased.toml: gone: disk.toml has no switch `gone`: take its entry out";
+    let gone = "Nothing wrong: build/unreleased.toml: gone: disk.toml has no switch `gone`: take its entry out once this version serves";
     assert!(found.to_string().contains(gone), "{found}");
     fs::write(&entries, all)?;
     assert_eq!(faults()?, Vec::<String>::new());
