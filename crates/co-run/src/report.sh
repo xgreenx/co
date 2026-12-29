@@ -2,6 +2,7 @@
 # report.sh <mark> <kind> <command>…
 #   job: starts its test programs by this script again, which CO_REPORT and CO_MARK hand on. builds: the same, and after a
 #     failure it asks cargo whether a package is missing.
+#   junit, jest: one test program of the settings, whose words name the file of its report as `<mark>file`.
 #   nextest, cargo, forge, playwright: one test program. What it reports of its tests goes between the marks as it is.
 # report.sh <mark> turn <report> <code>: the same of a forge that ended already.
 set -u
@@ -61,6 +62,11 @@ case $kind in
     # A project's own setting wins over this one.
     printf '[profile.default.junit]\npath = "%s"\nstore-failure-output = false\n' "$report" > "$place/nextest.toml"
     set -- "${@:1:3}" --tool-config-file "co:$place/nextest.toml" "${@:4}"
+    ;;
+  junit | jest)
+    words=()
+    for word in "$@"; do words+=("${word//${mark}file/$report}"); done
+    set -- "${words[@]}"
     ;;
   playwright)
     export PLAYWRIGHT_JSON_OUTPUT_NAME=$report
