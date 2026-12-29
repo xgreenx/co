@@ -192,7 +192,7 @@ fn each_trial_is_tested_on_the_change_without_its_own_rule_alone() -> Outcome {
             "| a file comes and one goes | no test fell |",
             "| the third \\| last | no test fell |",
             "| it compiles | it does not compile: error[E0425]: cannot find `rule` |",
-            "| it ends | no end in 5 minutes |",
+            "| it ends | its tests had not ended after 5 minutes: they take longer, or one never ends |",
             "| it does the second | `tests::two` fell |",
         ],
         "{log}"

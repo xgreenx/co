@@ -125,7 +125,6 @@ impl Patches<'_> {
         };
         if let Some(why) = &unlisted
             && named.whole_crates()
-            && named.packages.is_empty()
         {
             return Err(Refusal::new(format!(
                 "nothing runs: {why}, so each trial runs every test that the command names. Name the test files that have to \

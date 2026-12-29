@@ -3023,7 +3023,7 @@ fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect()
 }
 
 /// Breaks: refuse a commit that has no list, or a test file that its list lacks; keep a trial there to the tests that are known;
-/// or take a test that the command names.
+/// take a test that the command names; or run a whole crate for each trial.
 #[test]
 fn a_trial_that_no_list_tells_of_runs_every_test_of_the_named_files() {
     let (company, case) = Case::scripted("away = \"away\"");
@@ -3062,6 +3062,16 @@ fn a_trial_that_no_list_tells_of_runs_every_test_of_the_named_files() {
         said.contains("`--trial` and `--trials` pick the tests themselves"),
         "{said}"
     );
+
+    for whole in ["", "-p engine"] {
+        let words = trials(whole);
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        let said = case.refused("ada", &words);
+        assert!(
+            said.contains("Name the test files that have to notice"),
+            "{said}"
+        );
+    }
 
     let runs = Runs::home(&Home::at(case.home.path())).expect("the queue");
     let store = StoreId::of(case.folder.root()).expect("a store");

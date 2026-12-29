@@ -76,7 +76,9 @@ impl fmt::Display for Tried {
             }
             Tried::Unreached => f.write_str("no known test reaches it"),
             Tried::Unbuilt(error) => write!(f, "it does not compile: {error}"),
-            Tried::Endless => f.write_str("no end in 5 minutes"),
+            Tried::Endless => f.write_str(
+                "its tests had not ended after 5 minutes: they take longer, or one never ends",
+            ),
             Tried::Unsure(said) => write!(f, "no answer: {said}"),
             Tried::Untold => f.write_str("no answer"),
         }
