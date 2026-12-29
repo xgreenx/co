@@ -203,6 +203,9 @@ pub enum ActsError {
         /// Why.
         source: Box<TomlError>,
     },
+    /// The folder of the acts' locks can't be had.
+    #[error("the folder of the acts' locks can't be had: {0}")]
+    Locks(#[source] io::Error),
     /// A doer is none, or can't stand at its place.
     #[error("{ACTS}, {place}: {source}")]
     Doer {

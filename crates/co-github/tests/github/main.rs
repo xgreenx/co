@@ -4,6 +4,7 @@
 mod act;
 mod action_file;
 mod activity;
+mod acts_folder;
 mod apart;
 mod by_daemon;
 mod carry;

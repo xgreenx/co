@@ -145,7 +145,7 @@ fn the_packages_of_a_project_reach_the_script_before_ours() -> Outcome {
     let place = Place::that_writes(TOLD)?;
     station.scripts(place.path())?;
     let given = fs::read_to_string(place.path().join("given"))?;
-    let own = r#""modules":[[{"name":"@gull/*","calls":["ask"],"gives":["ask"]},{"name":"axios","calls":[],"gives":[]}],[{"name":"axios","calls":["default","#;
+    let own = r#""modules":[[{"name":"@gull/*","calls":["ask"],"sends":[],"gives":["ask"]},{"name":"axios","calls":[],"sends":[],"gives":[]}],[{"name":"axios","calls":["default","#;
     assert!(given.contains(own), "{given}");
     Ok(())
 }

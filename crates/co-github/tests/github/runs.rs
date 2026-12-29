@@ -116,6 +116,23 @@ fn the_runs_of_a_main_branch_stand_in_the_order_of_its_commits() {
     }
 }
 
+/// Both answers are GitHub's own of 29 December 2026, for a public repository with a merge queue, cut to a few runs and
+/// commits, with other names and commits in them. Five groups came to the branch, and the one that failed did not. Break: look
+/// for the groups under another name than GitHub gives their branches.
+#[test]
+fn the_runs_of_a_merge_queue_read_as_github_gives_them() {
+    let script = ScriptedGh::new(&[
+        page(&[]),
+        page(&[]),
+        Answer::ok(include_str!("fixtures/queue-runs.json")),
+        Answer::ok(include_str!("fixtures/queue-commits.json")),
+    ]);
+    let runs = script.gh().main_runs(&repo("o/r"), "main.yml", "main");
+    let runs = runs.expect("the runs");
+    let ids: Vec<u64> = runs.iter().map(|run| run.id).collect();
+    assert_eq!(ids, [500, 499, 498, 497, 496]);
+}
+
 /// Break: read the branch's commits for them too.
 #[test]
 fn a_main_branch_with_runs_of_pushes_alone_costs_no_read_of_its_commits() {

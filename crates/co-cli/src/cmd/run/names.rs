@@ -22,15 +22,16 @@ impl Search for NameSearch {
         readers: Readers,
     ) -> Result<Option<String>, String> {
         let NameSearch(names) = self;
-        // A remote of no clone, so that only `base` counts as sent.
-        let push = format!("refs/heads/changes {commit} refs/heads/changes {base}\n");
-        let finds = names
-            .push(clone, "away", &push)
-            .and_then(|finds| match readers {
-                Readers::Anybody => Ok(finds),
-                Readers::Machine => names.news(clone, base.as_str(), finds),
-            })
-            .map_err(|error| error.to_string())?;
+        let finds = match readers {
+            Readers::Anybody => {
+                // A remote of no clone, so that only `base` counts as sent.
+                let push =
+                    format!("refs/heads/changes {commit} refs/heads/changes {base}\n");
+                names.push(clone, "away", &push)
+            }
+            Readers::Machine => names.change(clone, base.as_str(), commit.as_str()),
+        };
+        let finds = finds.map_err(|error| error.to_string())?;
         Ok((!finds.is_empty()).then(|| finds.to_string()))
     }
 }

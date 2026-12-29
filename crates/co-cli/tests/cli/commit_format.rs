@@ -480,7 +480,7 @@ fn a_formatter_without_an_end_keeps_no_other_s_work_back() {
     );
     let forge = clone.case.path(".foundry/versions/v1.8.5/forge");
     fs::create_dir_all(forge.parent().expect("a folder")).expect("its folder");
-    fs::write(forge, "no program\n").expect("a file");
+    fs::write(forge, "#!/no/such/program\n").expect("a file");
     clone.lays_forge("1.8.5");
     let half = "#!/bin/sh\nfor file do :; done\n[ \"$1\" = lint ] && exit\nprintf ha > \"$file\"\nkill -9 $$\n";
     let biome = clone.case.path(".local/share/co-biome/2.6.11/biome");

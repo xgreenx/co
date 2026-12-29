@@ -186,15 +186,16 @@ impl<H: Http, C: Clock> App<H, C> {
             let quiet = came + silence;
             let idle = quiet.min(last + waits.steady);
             if idle <= now {
-                let why = if quiet <= now {
-                    silence += silence.min(waits.longest);
-                    Why::Silence
-                } else {
-                    Why::Steady
-                };
+                let silent = quiet <= now;
+                let why = if silent { Why::Silence } else { Why::Steady };
                 failed = !self.ask(asked, why);
                 reached = false;
                 last = Instant::now();
+                if silent {
+                    // By the time that passed: the ask may have outlasted several waits.
+                    let lasted = last - came;
+                    silence = lasted + lasted.min(waits.longest);
+                }
                 continue;
             }
             let next = due.map_or(idle, |(at, _)| at.min(idle));

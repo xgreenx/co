@@ -24,12 +24,11 @@ use crate::github::{
 const COMPARED: u64 = 128 * 1024 * 1024;
 /// The variable that names git's list of commits whose parents a copy lacks.
 pub(crate) const SHALLOW: &str = "GIT_SHALLOW_FILE";
-/// The settings under which git takes each commit as it was written. A line in a file of the copy could else give it other
-/// parents, or put another object in its place. No file can stand at the two paths; of a list of grafts that opens, an empty
+/// The settings, beside those of `Tool::own_git`, under which git takes each commit as it was written. A line in a file
+/// of the copy could else give it other parents. No file can stand at the two paths; of a list of grafts that opens, an empty
 /// one too, git prints a hint each time.
-pub(crate) const AS_THEY_STAND: [(&str, &str); 3] = [
+pub(crate) const AS_THEY_STAND: [(&str, &str); 2] = [
     ("GIT_GRAFT_FILE", "/dev/null/grafts"),
-    ("GIT_NO_REPLACE_OBJECTS", "1"),
     (SHALLOW, "/dev/null/shallow"),
 ];
 

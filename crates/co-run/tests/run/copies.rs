@@ -160,8 +160,8 @@ fn a_run_of_a_commit_builds_for_the_macos_that_its_rustc_names() -> Outcome {
 }
 
 /// Breaks: leave the copy of a commit's run that was cut off; take one from a run that goes on, or from the lane's other
-/// runs; leave what a removal that was cut off had renamed; or leave others for one that does not go, or one for a folder that
-/// a test closed in it.
+/// runs; leave what a removal that was cut off had renamed; leave others for one that does not go; or leave one that is closed
+/// itself, to a look or to a new name, or that has a closed folder in it.
 #[test]
 fn the_copy_of_a_commit_s_run_goes_once_its_run_is_gone() -> Outcome {
     let queue = Machine::new();
@@ -187,18 +187,20 @@ fn the_copy_of_a_commit_s_run_goes_once_its_run_is_gone() -> Outcome {
     assert!(turn.wait(places, &stop, &news, &SystemClock)?);
     let (used, others) = (laid("main-commit")?, laid("main")?);
     let (left, renamed) = (laid("short-commit")?, laid("left-1-short-commit")?);
-    fs::set_permissions(&renamed, Permissions::from_mode(0o000))?;
     let folder = |output: &PathBuf| output.parent().map(PathBuf::from);
-    assert_eq!(
-        queue.runs.clear_left_copies()?,
-        Vec::from_iter(folder(&left))
-    );
+    let shut = [(laid("read-commit")?, 0o500), (left, 0o000)];
+    let gone = Vec::from_iter(shut.iter().filter_map(|(output, _)| folder(output)));
+    for (copy, (_, mode)) in gone.iter().zip(&shut) {
+        fs::set_permissions(copy, Permissions::from_mode(*mode))?;
+    }
+    fs::set_permissions(&renamed, Permissions::from_mode(0o000))?;
+    assert_eq!(queue.runs.clear_left_copies()?, gone);
     assert!(used.exists() && others.exists());
-    assert!(!left.exists() && !renamed.exists());
+    assert!(!renamed.exists() && gone.iter().all(|copy| !copy.exists()));
     // Its process dies: nobody writes an end.
     drop(turn);
     let stays = queue.path("copies").join("left-1-away-commit");
-    fs::write(&stays, "no folder")?;
+    fs::write(queue.path("copies").join("away-commit"), "no folder")?;
     let refused = queue.runs.clear_left_copies();
     assert!(matches!(refused, Err(RunsError::Io { path, .. }) if path == stays));
     assert!(!used.exists() && others.exists());

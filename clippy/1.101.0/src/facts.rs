@@ -26,6 +26,7 @@ use co_facts::{
     How,
     Item,
     Kind,
+    LoopCall,
     Paths,
     Use,
     Variant,
@@ -186,9 +187,10 @@ pub(crate) trait Reads<'tcx> {
 pub(crate) struct Used {
     path: String,
     line: u32,
-    pub(crate) how: How,
-    /// The last, so that one place's two stand together.
+    how: How,
+    /// The last two, so that all of one place stand together.
     sure: bool,
+    called: bool,
 }
 
 impl Used {
@@ -197,13 +199,29 @@ impl Used {
         self.line == line && self.path.rsplit("::").next() == Some(name)
     }
 
+    /// Whether a function runs there.
+    pub(crate) fn is_called(&self) -> bool {
+        self.called
+    }
+
     /// Its line, from 1.
     pub(crate) fn line(&self) -> u32 {
         self.line
     }
+
+    /// It with the number of its path in `paths`.
+    fn numbered(self, paths: &mut Paths) -> Use {
+        Use {
+            path: paths.number(self.path),
+            line: self.line,
+            how: self.how,
+            sure: self.sure,
+            called: self.called,
+        }
+    }
 }
 
-/// The uses of one item or loop.
+/// The uses of one item.
 trait Uses {
     /// They, with the number of each path in `paths`.
     fn told(self, paths: &mut Paths) -> Vec<Use>;
@@ -213,23 +231,48 @@ impl Uses for BTreeSet<Used> {
     fn told(self, paths: &mut Paths) -> Vec<Use> {
         let mut uses: Vec<Use> = Vec::new();
         for used in self {
-            let used = Use {
-                path: paths.number(used.path),
-                line: used.line,
-                how: used.how,
-                sure: used.sure,
-            };
-            match uses.last_mut() {
-                Some(last)
-                    if (last.path, last.line, last.how)
-                        == (used.path, used.line, used.how) =>
-                {
-                    last.sure |= used.sure
-                }
-                _ => uses.push(used),
+            let used = used.numbered(paths);
+            if !uses.last_mut().is_some_and(|last| last.joins(&used)) {
+                uses.push(used);
             }
         }
         uses
+    }
+}
+
+/// A use that takes in another one of its place.
+trait Joins {
+    /// Whether `more` is the same use of the same line, which it then takes in.
+    fn joins(&mut self, more: &Use) -> bool;
+}
+
+impl Joins for Use {
+    fn joins(&mut self, more: &Use) -> bool {
+        let is_same =
+            (self.path, self.line, self.how) == (more.path, more.line, more.how);
+        if is_same {
+            self.sure |= more.sure;
+            self.called |= more.called;
+        }
+        is_same
+    }
+}
+
+/// The calls that one turn of a loop makes, each with the variables of the turn that it is given.
+pub(crate) struct Turn(pub(crate) BTreeMap<Used, Vec<u32>>);
+
+impl Turn {
+    /// They, with the number of each path in `paths`.
+    fn told(self, paths: &mut Paths) -> Vec<LoopCall> {
+        let mut told: Vec<LoopCall> = Vec::new();
+        for (used, given) in self.0 {
+            let calls = used.numbered(paths);
+            // Two of one place are given the same.
+            if !told.last_mut().is_some_and(|last| last.calls.joins(&calls)) {
+                told.push(LoopCall { calls, given });
+            }
+        }
+        told
     }
 }
 
@@ -254,7 +297,7 @@ fn kind_of(kind: DefKind) -> Option<Kind> {
 impl<'tcx> Reads<'tcx> for TyCtxt<'tcx> {
     fn leave_facts(self) -> io::Result<()> {
         let mut uses: HashMap<LocalDefId, BTreeSet<Used>> = HashMap::new();
-        let mut loops: HashMap<LocalDefId, Vec<BTreeSet<Used>>> = HashMap::new();
+        let mut loops: HashMap<LocalDefId, Vec<Turn>> = HashMap::new();
         let mut standard: HashMap<LocalDefId, HashSet<DefId>> = HashMap::new();
         for owner in self.hir_body_owners() {
             let Some(item) = self
@@ -337,7 +380,7 @@ impl<'tcx> Reads<'tcx> for TyCtxt<'tcx> {
                     .remove(&id)
                     .unwrap_or_default()
                     .into_iter()
-                    .map(|calls| calls.told(&mut paths))
+                    .map(|turn| turn.told(&mut paths))
                     .collect(),
                 uses: uses.told(&mut paths),
                 standard: self.digest_of(standard.remove(&id).unwrap_or_default()),
@@ -780,6 +823,7 @@ impl<'tcx> Heads<'tcx> for TyCtxt<'tcx> {
                     line,
                     how: How::Held,
                     sure: true,
+                    called: false,
                 }),
         );
         for (of, line) in types {
@@ -788,6 +832,7 @@ impl<'tcx> Heads<'tcx> for TyCtxt<'tcx> {
                 line,
                 how: How::Held,
                 sure: true,
+                called: false,
             }));
         }
     }
@@ -826,6 +871,7 @@ impl<'tcx> Visitor<'tcx> for Aliases<'_, 'tcx> {
                 line: self.tcx.lines(path.span).1,
                 how: How::Held,
                 sure: true,
+                called: false,
             });
         }
         intravisit::walk_path(self, path);
@@ -903,6 +949,13 @@ impl<'b, 'tcx> Body<'b, 'tcx> {
                 self.visit_expr(on);
                 self.perhaps(|own| arms.iter().for_each(|arm| own.visit_arm(arm)));
             }
+            // It leaves with an error, which it turns into the function's own.
+            ExprKind::Match(on, arms, MatchSource::TryDesugar(_)) => {
+                self.visit_expr(on);
+                if self.runs == Runs::Once {
+                    self.perhaps(|own| arms.iter().for_each(|arm| own.visit_arm(arm)));
+                }
+            }
             ExprKind::Binary(by, left, right)
                 if matches!(by.node, BinOpKind::And | BinOpKind::Or) =>
             {
@@ -925,6 +978,7 @@ impl<'b, 'tcx> Body<'b, 'tcx> {
                 line,
                 how: How::Held,
                 sure: true,
+                called: false,
             }));
         self.standard
     }
@@ -938,7 +992,8 @@ impl<'b, 'tcx> Body<'b, 'tcx> {
         // A closure or a `static` inside of a function, as `tracing` writes one, does not run that function.
         let runs =
             |id: DefId| matches!(self.tcx.def_kind(id), DefKind::Fn | DefKind::AssocFn);
-        if runs(item) && !runs(id) {
+        let is_run = runs(id);
+        if runs(item) && !is_run {
             return;
         }
         let id = item;
@@ -953,6 +1008,7 @@ impl<'b, 'tcx> Body<'b, 'tcx> {
                 line: self.tcx.lines(span).1,
                 how,
                 sure: !self.maybe && !self.left,
+                called: how != How::Held && is_run,
             });
         }
     }
@@ -1117,8 +1173,8 @@ impl<'tcx> Visitor<'tcx> for Body<'_, 'tcx> {
             if expr.waits() {
                 return;
             }
-            if let Some([over, _]) = expr.each_item(self.typeck, self.tcx) {
-                return self.visit_expr(over);
+            if let Some(each) = expr.each_item(self.typeck, self.tcx) {
+                return self.visit_expr(each.over);
             }
         }
         let of = self.typeck.expr_ty(expr);
