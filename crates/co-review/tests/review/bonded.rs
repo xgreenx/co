@@ -16,6 +16,7 @@ use co_fixtures::tasks::{
     HEAD,
     REPO,
     URL,
+    assigned,
     commit_id,
     linked,
     pull,
@@ -501,8 +502,7 @@ fn a_merge_of_what_both_compared_asks_nobody_again() -> Outcome {
     Ok(())
 }
 
-/// The reviewer that compared it takes the request over. Breaks: count what its author now compared as a reviewer's look; or
-/// name its first author, who wrote a part of it.
+/// The reviewer that compared it takes the request over. Break: count what its author now compared as a reviewer's look.
 #[test]
 fn an_author_is_no_reviewer_of_its_own_request() -> Outcome {
     let mut case = Case::of_bond()?;
@@ -515,12 +515,10 @@ fn an_author_is_no_reviewer_of_its_own_request() -> Outcome {
     assert_eq!(case.unfitting()?, []);
     case.desk.write_as("peer", linked(URL))?;
     case.is_for(URL, "Stream")?;
-    for key in ["team-lead", "developer"] {
-        let approve = approve(URL, key, &["developer", "team-lead"]);
-        case.desk.write_as(key, approve)?;
-    }
+    let approve = approve(URL, "developer", &["developer", "team-lead"]);
+    case.desk.write_as("developer", approve)?;
     let left = case.unfitting()?;
-    let last = Compares::Reviewer(Some("local_team-lead".to_owned()));
+    let last = Compares::Reviewer(Some("local_developer".to_owned()));
     assert!(matches!(&left[..], [(by, _)] if *by == last), "{left:?}");
     Ok(())
 }
@@ -534,7 +532,13 @@ fn who_wrote_a_part_by_another_task_is_no_reviewer_of_the_other_side() -> Outcom
         case.github = merge::github();
         case.push(HEAD, &["fn main() {}"]);
         case.opened("c")?;
-        for (key, role) in [("team-lead", "team-lead"), ("peer", "developer")] {
+        let second = assigned("developer", "local_second", "dry-second");
+        case.desk.write_as("manager", second)?;
+        for (key, role) in [
+            ("second", "developer"),
+            ("team-lead", "team-lead"),
+            ("peer", "developer"),
+        ] {
             let approve = approve(URL, role, &["developer", "team-lead"]);
             case.desk.write_as(key, approve)?;
         }
@@ -560,16 +564,10 @@ fn who_wrote_a_part_by_another_task_is_no_reviewer_of_the_other_side() -> Outcom
         for body in [Body::from(taken), joined.into()] {
             case.desk.write_to(&other, "peer", body)?;
         }
-        let left = case.stops()?;
+        let left = case.unfitting()?;
         let last = Compares::Reviewer(Some("local_team-lead".to_owned()));
-        // Their approve fills no seat any more, which is a stop of its own.
-        let bonds = left.iter().filter_map(|stop| match &stop.kind {
-            StopKind::Bond(by) => Some(by),
-            _ => None,
-        });
-        assert_eq!(
-            bonds.collect::<Vec<_>>(),
-            [&last],
+        assert!(
+            matches!(&left[..], [(by, _)] if *by == last),
             "{has_compared}: {left:?}"
         );
     }
