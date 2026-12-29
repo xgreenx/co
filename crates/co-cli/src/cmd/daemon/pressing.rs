@@ -148,6 +148,7 @@ use co_watch::{
     },
     stages::StageReads,
     standings::OpenRequests,
+    state::StateError,
     turns::TurnServed,
 };
 
@@ -670,12 +671,13 @@ impl Daemon {
         &self,
         room: &Arc<Room>,
         staff: &Arc<KeptStaff>,
-    ) -> MergeLooks<LiveLines> {
+    ) -> Result<MergeLooks<LiveLines>, StateError> {
         let judge = LiveLines {
             looks: self.looks(room, &self.github(), Arc::clone(staff) as _),
             kept: None,
         };
         MergeLooks::of(
+            self.home.state_dir(&self.id).join("merge-looks.json"),
             judge,
             Arc::clone(room),
             Arc::clone(staff),
