@@ -589,12 +589,13 @@ impl Office<'_> {
 
     /// The units recall searches, in the order ties keep: `docs/decisions.md`, each task's files, each task's
     /// meetings, the company's own texts, then with `mail` the messages, the store's own and then each of `mail` it does
-    /// not hold, and each task's review threads. A task whose texts stay with its members gives none to any other caller.
+    /// not hold, and each task's review threads, with those that do not read. A task whose texts stay with its members gives
+    /// none to any other caller.
     fn units(
         &self,
         staffed: &Staffed,
         mail: Option<&[Received]>,
-    ) -> Result<Vec<Unit>, Refusal> {
+    ) -> Result<Searched, Refusal> {
         let folders = self.store.folders()?.into_iter();
         let tasks: Vec<TaskId> = folders
             .filter_map(|folder| folder.parse().ok())
@@ -628,6 +629,7 @@ impl Office<'_> {
             }
         }
         units.extend(Guide::all(self.build)?.iter().flat_map(Unit::of_guide));
+        let mut unread = Vec::new();
         if let Some(mail) = mail {
             let logged = Unit::of_messages(&self.store.read_log(MESSAGES)?)?;
             let held: HashSet<String> =
@@ -648,29 +650,39 @@ impl Office<'_> {
                     .filter(|unit| !held.contains(&unit.file)),
             );
             for task in &tasks {
-                let folder = self.store.root().join(task.as_str()).join("threads");
-                let entries = fs::read_dir(&folder)
-                    .if_there()
-                    .map_err(|e| Refusal::new(format!("{}: {e}", folder.display())))?;
-                let mut threads: Vec<String> = entries
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Result::ok)
-                    .map(|entry| entry.file_name().to_string_lossy().into_owned())
-                    .filter(|name| name.ends_with(".md"))
-                    .collect();
-                threads.sort();
-                for name in threads {
-                    let text = self.store.text_at(&format!("{task}/threads/{name}"))?;
-                    units.extend(Unit::of_thread(task, &name, &text));
-                }
+                self.threads(task, &mut units, &mut unread);
             }
         }
-        Ok(units)
+        Ok(Searched { units, unread })
+    }
+
+    /// Adds the review threads of `task` to `units`, in the order of their names, and to `unread` a line for each that
+    /// does not read.
+    fn threads(&self, task: &TaskId, units: &mut Vec<Unit>, unread: &mut Vec<String>) {
+        let place = format!("{task}/threads");
+        let entries = match fs::read_dir(self.store.root().join(&place)).if_there() {
+            Ok(entries) => entries,
+            Err(error) => return unread.push(format!("{place}: {error}")),
+        };
+        let mut names = Vec::new();
+        for entry in entries.into_iter().flatten() {
+            match entry {
+                Ok(entry) => names.push(entry.file_name().to_string_lossy().into_owned()),
+                Err(error) => unread.push(format!("{place}: {error}")),
+            }
+        }
+        names.retain(|name| name.ends_with(".md"));
+        names.sort();
+        for name in names {
+            match self.store.text_at(&format!("{place}/{name}")) {
+                Ok(text) => units.extend(Unit::of_thread(task, &name, &text)),
+                Err(error) => unread.push(format!("{place}/{name}: {error}")),
+            }
+        }
     }
 
     /// The `limit` best of the records the caller may read, with `mail` its messages among them, and where older answers
-    /// stand when none of the owner's words is among them.
+    /// stand when none of the owner's words is among them. Before those stands each review thread that did not read.
     fn recalled(
         &self,
         recall: &Recall,
@@ -678,7 +690,7 @@ impl Office<'_> {
         limit: usize,
     ) -> Result<(Hits, String), Refusal> {
         let staffed = Staffed::of(self.store, self.build)?;
-        let units = self.units(&staffed, mail)?;
+        let Searched { units, unread } = self.units(&staffed, mail)?;
         let ledger =
             Ledger::of(self.store)?.shown(|task| staffed.shows(task, self.session));
         let hits = recall.search(&ledger, &units, &self.asker(&staffed)?, limit);
@@ -686,8 +698,16 @@ impl Office<'_> {
             true => self.older(&staffed)?,
             false => String::new(),
         };
-        Ok((hits, older))
+        let unread = unread.iter().map(|one| format!("not searched: {one}\n"));
+        Ok((hits, unread.collect::<String>() + &older))
     }
+}
+
+/// What recall searches.
+struct Searched {
+    units: Vec<Unit>,
+    /// The review threads that do not read, each with why.
+    unread: Vec<String>,
 }
 
 impl RecallArgs {
