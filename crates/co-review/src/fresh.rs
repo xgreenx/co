@@ -792,7 +792,8 @@ impl FreshStart<'_> {
             };
             let own = task.names.get(task.member_id(session));
             let plan = store.plan(&task.id)?;
-            let planned = plan.rows().iter().find(|one| one.id() == row.row);
+            let rows = plan.rows();
+            let planned = rows.iter().find(|one| one.id() == row.row);
             let take = planned.and_then(|one| task.take_of(one));
             // Whoever has it now writes of it.
             if !take.is_some_and(|take| own == Some(&take.name)) {

@@ -197,7 +197,9 @@ pub(super) const TYPED: &[Typed] = &[
         0,
         "the staff's log, which names who asks",
     )]),
-    typed("developer", "take $TASK Bar").may(&[PLANS, STAMPS]),
+    typed("developer", "take $TASK Bar")
+        .may(&[PLANS, STAMPS])
+        .then(&[NAMED]),
     // It ends with 1: the row builds no point of the owner.
     typed("developer", "point $TASK Bar 'P-0001.1=as asked' || [ $? = 1 ]").may(&[NAMED]),
     typed(
