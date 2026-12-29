@@ -86,7 +86,6 @@ use co_run::{
     Lanes,
     PastBuilds as _,
     Runs,
-    RunsError,
 };
 use co_sys::{
     Behind,
@@ -359,8 +358,13 @@ impl Compiles for OwnCompiler {
         if let Err(error) = self.let_go_but(open) {
             tracing::warn!(%error, "what the builds of repositories out of work left stays");
         }
-        if let Err(error) = self.let_runs_go_but(open) {
-            tracing::warn!(%error, "what the runs of requests that are over compiled stays");
+    }
+
+    fn keep_runs_of(&self, repo: &Repo, open: &BTreeSet<u64>) {
+        let gone =
+            Runs::home(&self.home).and_then(|runs| runs.let_requests_go(repo, open));
+        if let Err(error) = gone {
+            tracing::warn!(%repo, %error, "what the runs of requests that are over compiled stays");
         }
     }
 }
@@ -796,22 +800,6 @@ impl OwnCompiler {
             Err(_) if is_stopped => Err(Unmade::Stopped),
             made => made.map_err(|why| lacking.told(why)),
         }
-    }
-
-    /// Removes what the queue's runs compiled for each request that `open` leaves out.
-    fn let_runs_go_but(&self, open: &OpenPlaces) -> Result<(), RunsError> {
-        let runs = Runs::home(&self.home)?;
-        for (repo, places) in open {
-            let Some(places) = places else { continue };
-            let numbers = places.iter().filter_map(|place| match place {
-                Place::Request(number)
-                | Place::Stranger(number)
-                | Place::StrangersBase(number) => Some(*number),
-                Place::Main | Place::Branch(_) | Place::Pointed { .. } => None,
-            });
-            runs.let_requests_go(repo, &numbers.collect())?;
-        }
-        Ok(())
     }
 
     /// Removes the folder of each repository that `open` leaves out, and in the others each that it leaves out, but for those

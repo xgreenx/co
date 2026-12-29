@@ -366,6 +366,9 @@ pub trait Compiles: Send + Sync {
     /// those of the open requests, which it names. That of a branch of ours that had none yet rests a while first. All of a
     /// repository stays whose open requests are not known, which it names with none.
     fn keep_only(&self, open: &BTreeMap<Repo, Option<BTreeSet<Place>>>);
+
+    /// Removes what the queue's runs compiled for each request of `repo` but the `open` ones.
+    fn keep_runs_of(&self, repo: &Repo, open: &BTreeSet<u64>);
 }
 
 /// The folder that the commits of one change are built in which a command pointed at: what the first build finds there of
@@ -1133,6 +1136,12 @@ impl<G: GitHub> CallersIndex<G> {
             .into_iter()
             .map(|repo| {
                 let requests = self.reviewed.under_review(&repo);
+                if let Some(open) = &requests {
+                    // A place of ours is its branch's and names no request.
+                    let open = open.iter().filter_map(|one| one.name.pull_request());
+                    let open = open.map(|request| request.number).collect();
+                    self.compiler.keep_runs_of(&repo, &open);
+                }
                 let places =
                     requests.map(|open| open.iter().map(UnderReview::place).collect());
                 (repo, places)
