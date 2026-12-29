@@ -149,9 +149,13 @@ pub(crate) struct WorkedOn {
 }
 
 impl WorkedOn {
-    /// What `events` tell, a member's own with their tasks, the oldest first.
-    fn of(events: &[(&Task, &Event)]) -> WorkedOn {
-        let mut worked = WorkedOn::default();
+    /// What `events` tell, a member's own with their tasks, the oldest first, after its conversation began with the rows
+    /// `began`.
+    fn of(began: BTreeMap<Subtask, At>, events: &[(&Task, &Event)]) -> WorkedOn {
+        let mut worked = WorkedOn {
+            rows: began,
+            next: None,
+        };
         for (task, event) in events {
             let Ok(id) = task.id.parse() else {
                 continue;
@@ -178,22 +182,94 @@ impl WorkedOn {
                     worked.rows.remove(&row);
                     continue;
                 }
-                Body::Finished(finished) => vec![finished.row.clone()],
-                Body::LookLater(later) => vec![later.row.clone()],
-                Body::PrRow(row) => {
-                    iter::once(&row.row).chain(&row.beside).cloned().collect()
-                }
-                Body::PrLinked(linked) => {
-                    let pr = linked.url.of(*task).first();
-                    task.rows_of(&*pr, Of::Any).to_vec()
-                }
-                _ => continue,
+                _ => WorkedOn::rows_of(task, event),
             };
             for row in &rows {
                 worked.rows.insert(named(row), event.at);
             }
         }
         worked
+    }
+
+    /// The rows of `task` that a member worked on where the log has `event` of it, a take and a let-go aside. Its verdict on
+    /// its own request is the last that it writes of a round of mending.
+    fn rows_of(task: &Task, event: &Event) -> Vec<String> {
+        match &event.body {
+            Body::Finished(finished) => vec![finished.row.clone()],
+            Body::LookLater(later) => vec![later.row.clone()],
+            Body::PrRow(row) => {
+                iter::once(&row.row).chain(&row.beside).cloned().collect()
+            }
+            Body::PrLinked(linked) => {
+                let pr = linked.url.of(task).first();
+                task.rows_of(&*pr, Of::Any).to_vec()
+            }
+            Body::Verdict(verdict) => match verdict.subject.of(task).link() {
+                Some(pr) if Judged::is_own(task, event, pr) => {
+                    task.rows_of(pr, Of::Any).to_vec()
+                }
+                _ => Vec::new(),
+            },
+            _ => Vec::new(),
+        }
+    }
+
+    /// The piece that `session` took last before its conversation began, where nothing in the log of `tasks` says that it went
+    /// on with it before: the conversation began with it.
+    fn began_with(
+        tasks: &[Arc<Task>],
+        session: &str,
+        since: At,
+    ) -> BTreeMap<Subtask, At> {
+        let last = tasks.iter().filter_map(|task| {
+            let own = task.names.get(task.member_id(session))?;
+            let takes = task.row_takes.values();
+            let own = takes.filter(|take| take.name == *own && take.at <= since);
+            Some((own.map(|take| take.at).max()?, task))
+        });
+        let Some((_, task)) = last.max_by_key(|(at, _)| *at) else {
+            return BTreeMap::new();
+        };
+        let Ok(id) = task.id.parse::<TaskId>() else {
+            return BTreeMap::new();
+        };
+        let own = task
+            .events
+            .iter()
+            .rev()
+            .filter(|event| event.at <= since && event.session == session);
+        let mut after: Vec<&Event> = Vec::new();
+        for event in own {
+            after.push(event);
+            if matches!(&event.body, Body::Taken(taken) if taken.said.joins.is_none()) {
+                break;
+            }
+        }
+        let mut piece: Vec<&String> = Vec::new();
+        for event in after.into_iter().rev() {
+            match &event.body {
+                Body::Taken(taken) => match &taken.said.joins {
+                    Some(row) if !piece.contains(&row) => {}
+                    _ => piece.push(&taken.row),
+                },
+                Body::Left(left) => piece.retain(|row| **row != left.row),
+                Body::Summed(summed) if piece.contains(&&summed.row) => piece.clear(),
+                _ => {
+                    let rows = WorkedOn::rows_of(task, event);
+                    if rows.iter().any(|row| piece.contains(&row)) {
+                        piece.clear();
+                    }
+                }
+            }
+        }
+        let rows = piece.into_iter().map(|row| {
+            let row = Subtask {
+                task: id.clone(),
+                row: row.clone(),
+            };
+            (row, since)
+        });
+        rows.collect()
     }
 }
 
@@ -287,13 +363,18 @@ impl<'t> Judged<'t> {
         let Some(pr) = verdict.subject.of(task).link() else {
             return;
         };
-        if task.self_reviewer(pr) == Some(task.member_id(&event.session)) {
+        if Judged::is_own(task, event, pr) {
             return;
         }
         let last = self.0.entry(pr).or_insert((task, event));
         if last.1.at < event.at {
             *last = (task, event);
         }
+    }
+
+    /// Whether whoever wrote `event` of `task` is the author of `pr`.
+    fn is_own(task: &Task, event: &Event, pr: &PullRequestRef) -> bool {
+        task.self_reviewer(pr) == Some(task.member_id(&event.session))
     }
 
     /// What they come to by `rule`. One that goes into another round is still in work, so its member keeps its memory for
@@ -639,11 +720,15 @@ impl FreshStart<'_> {
             |task, event| Some((event.session.as_str(), (task, event))),
             |session, told| own.entry(session).or_default().push(told),
         );
-        let worked = own.into_iter().map(|(session, mut events)| {
+        let mut since = self.since();
+        since.retain(|session, _| one.is_none_or(|one| one == *session));
+        let worked = since.into_iter().map(|(session, since)| {
+            let mut events = own.remove(session).unwrap_or_default();
             // The newest first within a task: turned round, those of one moment stand as the log has them.
             events.reverse();
             events.sort_by_key(|(_, event)| event.at);
-            (session.to_owned(), WorkedOn::of(&events))
+            let began = WorkedOn::began_with(tasks, session, since);
+            (session.to_owned(), WorkedOn::of(began, &events))
         });
         worked.collect()
     }

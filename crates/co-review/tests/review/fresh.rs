@@ -29,6 +29,7 @@ use co_core::{
 use co_fixtures::tasks::{
     REPO,
     commit_id,
+    linked,
     pull,
     step,
     subject,
@@ -543,6 +544,92 @@ fn the_next_piece_begins_in_an_empty_conversation() -> Outcome {
     assert!(third.contains("take the next row there"), "{third}");
     desk.begins("dev-row", "c-2", CLEARED, true)?;
     assert_eq!(desk.over(None)?, [""; 0], "the empty one holds C alone");
+    Ok(())
+}
+
+/// Mending what a review asked for is work on the row, though all that the log has of it is the author's own verdict; the
+/// verdict on another's request is none. Breaks: count links and ends alone; or take any verdict for work on a row.
+#[test]
+fn a_conversation_that_mended_a_row_ends_at_the_next_piece() -> Outcome {
+    let judged = |author: &str| -> Outcome<Vec<String>> {
+        let mut desk = desk(ForWhom::Every(Every::All))?;
+        let taken = "dev-row (took; was free (developer))";
+        desk.plan(&[("A", taken, "any", "open"), ("B", taken, "any", "open")])?;
+        desk.begins("dev-row", "c-1", HEARD, false)?;
+        let start: Timestamp = LATER.parse()?;
+        desk.go_to(start);
+        desk.write_as("dev-row", takes("A"))?;
+        let shop = "https://github.com/acme/shop/pull/12";
+        desk.write_as(author, linked(shop))?;
+        desk.write_as(
+            author,
+            PrRow {
+                url: pull(shop).into(),
+                row: "A".to_owned(),
+                beside: Vec::new(),
+            },
+        )?;
+        desk.go_to(start + Duration::from_secs(60));
+        desk.co("dev-row")
+            .sum_up(desk.id(), "A", "It is with its reviewers.")?;
+        desk.begins("dev-row", "c-2", "2026-12-17T11:02:00+00:00", true)?;
+        desk.go_to(start + Duration::from_secs(180));
+        desk.judges("dev-row", 12, "b")?;
+        desk.go_to(start + Duration::from_secs(240));
+        desk.write_as("dev-row", takes("B"))?;
+        let due = desk.due(None)?;
+        Ok(due
+            .into_values()
+            .flat_map(|due| due.unsummed)
+            .map(|row| row.row)
+            .collect())
+    };
+    assert_eq!(judged("dev-row")?, ["A"]);
+    assert_eq!(judged("dev-two")?, [""; 0]);
+    Ok(())
+}
+
+/// A conversation that began with a piece worked on it, whatever the log has of that. Breaks: count what the log has since it
+/// began alone; or count a piece that an earlier one has written of.
+#[test]
+fn a_conversation_that_began_with_a_piece_ends_at_the_next_one() -> Outcome {
+    let desk_at_b = || -> Outcome<Desk> {
+        let mut desk = desk(ForWhom::Every(Every::All))?;
+        let taken = "dev-row (took; was free (developer))";
+        desk.plan(&[
+            ("A", taken, "any", "open"),
+            ("B", taken, "any", "open"),
+            ("C", taken, "any", "open"),
+        ])?;
+        desk.begins("dev-row", "c-1", HEARD, false)?;
+        desk.go_to(LATER.parse()?);
+        desk.write_as("dev-row", takes("A"))?;
+        desk.write_as("dev-row", takes("B"))?;
+        Ok(desk)
+    };
+    let start: Timestamp = LATER.parse()?;
+    let after = |seconds: u64| start + Duration::from_secs(seconds);
+    let unsummed = |desk: &Desk| -> Outcome<Vec<String>> {
+        let due = desk.due(None)?.into_values();
+        Ok(due
+            .flat_map(|due| due.unsummed)
+            .map(|row| row.row)
+            .collect())
+    };
+    let mut desk = desk_at_b()?;
+    desk.begins("dev-row", "c-2", "2026-12-17T11:01:00+00:00", true)?;
+    assert_eq!(desk.over(None)?, [""; 0], "it goes on with B");
+    desk.go_to(after(120));
+    desk.write_as("dev-row", takes("C"))?;
+    assert_eq!(unsummed(&desk)?, ["B"]);
+
+    let mut desk = desk_at_b()?;
+    desk.go_to(after(30));
+    desk.co("dev-row").sum_up(desk.id(), "B", "It is built.")?;
+    desk.begins("dev-row", "c-3", "2026-12-17T11:01:00+00:00", true)?;
+    desk.go_to(after(120));
+    desk.write_as("dev-row", takes("C"))?;
+    assert_eq!(desk.over(None)?, [""; 0], "it knows of B no more");
     Ok(())
 }
 
