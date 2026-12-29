@@ -454,14 +454,14 @@ impl StopInput {
             .flatten();
         let begun = rest.as_ref().is_some_and(|rest| !rest.rows.is_empty());
         let piece = match due {
-            Some(due) if !matches!(due.over, Over::Rested(_)) => {
-                (!due.noted()).then(|| due.asks_note())
-            }
+            Some(due) if !matches!(due.over, Over::Rested(_)) => Some(due)
+                .filter(|due| !due.noted())
+                .and_then(Due::asks_note),
             _ if begun => None,
             // One with a next piece does not rest.
             due => self
                 .next_piece(ctx, daemon)
-                .or_else(|| due.filter(|due| !due.noted()).map(Due::asks_note)),
+                .or_else(|| due.filter(|due| !due.noted()).and_then(Due::asks_note)),
         };
         let news = ask::<NewsRoute>(daemon, &(), DEADLINE)
             .inspect_err(|error| tracing::warn!(%error, "co hook stop: the news of the caller's tasks was not read"))

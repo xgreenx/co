@@ -9,8 +9,10 @@ use co_messages::{
         WATCHER,
         left_open::LeftOpen,
         record::{
+            Parked,
             PrHold,
             Record,
+            Until,
         },
         room::Room,
     },
@@ -68,6 +70,35 @@ fn a_member_rests_while_no_message_needs_what_it_knows() {
     assert!(!rests(PEER), "the answer waits for it");
     room.add(vec![read(8, PEER)]).expect("an append");
     assert!(rests(PEER));
+}
+
+/// Breaks: call a member done that has a message to read or an ask in hand; or keep it from that for an ask that it parked,
+/// for a notice, or for an ask of its own.
+#[test]
+fn a_member_has_done_all_that_reached_it() {
+    const PEER: &str = "local_peer";
+    let room = Log::started().opened();
+    let done = || room.read(|mailroom| mailroom.has_done(PEER));
+    let add = |record: Record| room.add(vec![record]).expect("an append");
+    let Record::Sent(mut notice) = sent(5, LEAD, PEER) else {
+        unreachable!("a message")
+    };
+    notice.notice = true;
+    add(Record::Sent(notice));
+    add(sent(6, PEER, LEAD));
+    assert!(done(), "it waits for another");
+    add(sent(7, LEAD, PEER));
+    assert!(!done(), "it has not read the ask");
+    add(read(7, PEER));
+    assert!(!done(), "it owes an answer");
+    add(Record::Parked(Parked {
+        id: id(7),
+        by: PEER.to_owned(),
+        at: "2026-12-17T16:00:00+00:00".parse().expect("a moment"),
+        until: Until::Answer(id(6)),
+        reason: "Waits for the lead.".to_owned(),
+    }));
+    assert!(done(), "it parked the ask");
 }
 
 /// Breaks: name an ask that was answered, or one that the member owes; or somebody else's hold.

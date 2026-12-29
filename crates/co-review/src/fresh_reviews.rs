@@ -1,5 +1,5 @@
-//! `fresh.toml`: after how many requests of others that a member judged its conversation ends, and how long a one at rest
-//! goes on after its cache.
+//! `fresh.toml`: after how many requests of others that a member judged its conversation ends, how long a one at rest goes on
+//! after its cache, and how long a team lead's grows.
 
 use std::{
     num::NonZeroU8,
@@ -35,6 +35,8 @@ pub struct FreshReviews {
     pub latest: NonZeroU8,
     /// When a member at rest begins an empty conversation; never where the company does not say.
     pub rest: Option<FreshRest>,
+    /// When a team lead begins an empty conversation; never where the company does not say.
+    pub leads: Option<FreshLeads>,
 }
 
 impl Switches for FreshReviews {
@@ -42,12 +44,17 @@ impl Switches for FreshReviews {
         let FreshReviews {
             members,
             rest,
+            leads,
             after: _,
             latest: _,
         } = self;
-        [("for", members.is_anybody()), ("rest", rest.is_some())]
-            .map(|(key, is_on)| (key.to_owned(), is_on.into()))
-            .into()
+        [
+            ("for", members.is_anybody()),
+            ("rest", rest.is_some()),
+            ("leads", leads.is_some()),
+        ]
+        .map(|(key, is_on)| (key.to_owned(), is_on.into()))
+        .into()
     }
 }
 
@@ -60,6 +67,14 @@ pub struct FreshRest {
     /// How long after its last call the cache holds it.
     #[serde(deserialize_with = "unsigned_duration::required::deserialize")]
     pub cached: Duration,
+}
+
+/// `[leads]`: the conversation of a team lead that is too long to read again at each call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FreshLeads {
+    /// The tokens above which.
+    pub over: u64,
 }
 
 /// The last call of the model in a member's conversation.
@@ -93,6 +108,8 @@ struct Written {
     latest: NonZeroU8,
     #[serde(default)]
     rest: Option<FreshRest>,
+    #[serde(default)]
+    leads: Option<FreshLeads>,
 }
 
 /// Numbers of reviews of which the latest comes first.
@@ -112,6 +129,7 @@ impl TryFrom<Written> for FreshReviews {
             after,
             latest,
             rest,
+            leads,
         } = written;
         match latest < after {
             true => Err(LatestFirst { after, latest }),
@@ -120,6 +138,7 @@ impl TryFrom<Written> for FreshReviews {
                 after,
                 latest,
                 rest,
+                leads,
             }),
         }
     }

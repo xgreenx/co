@@ -57,6 +57,7 @@ use co_review::{
         Tells,
     },
     fresh_reviews::{
+        FreshLeads,
         FreshRest,
         FreshReviews,
         LastCall,
@@ -584,6 +585,7 @@ fn rule(members: ForWhom, after: u8, latest: u8) -> FreshReviews {
         after: number(after),
         latest: number(latest),
         rest: None,
+        leads: None,
     }
 }
 
@@ -615,6 +617,10 @@ fn the_settings_say_whose_reviews_end_a_conversation_and_how_many() -> Outcome {
         fs::write(build.path().join("fresh.toml"), written)?;
         read().expect_err(bad);
     }
+    let leads = "[leads]\nover = 200000\n";
+    fs::write(build.path().join("fresh.toml"), format!("{good}{leads}"))?;
+    let read_leads = read()?.and_then(|rule| rule.leads);
+    assert_eq!(read_leads, Some(FreshLeads { over: 200_000 }));
     Ok(())
 }
 
@@ -683,6 +689,40 @@ fn a_long_conversation_at_rest_ends_once_its_cache_does() -> Outcome {
     assert_eq!(due("dev-row", cold)?, None, "it writes row A");
     desk.begins("dev-row", "c-2", CLEARED, true)?;
     assert_eq!(due("dev-row", cold)?, None, "it took A before this one");
+    Ok(())
+}
+
+/// Breaks: end a team lead's conversation at the bound itself, in the middle of a review, or only once a note stands; end a
+/// developer's by the same rule; or send the lead to a note that it never wrote.
+#[test]
+fn a_team_leads_long_conversation_ends_without_a_note() -> Outcome {
+    let desk = desk(ForWhom::Every(Every::All))?;
+    let (roster, now) = (Roster::of(desk.store())?, desk.store().now());
+    let due = |key: &str, tokens: u64| -> Outcome<Option<Due>> {
+        let member = roster.by_session(&format!("local_{key}")).ok_or(key)?;
+        let last = LastCall {
+            tokens,
+            at: now,
+            limited: false,
+        };
+        let rule = FreshLeads { over: 200_000 };
+        Ok(rule.due(member, HEARD.parse()?, last, Path::new("/work")))
+    };
+    assert_eq!(due(TEAM_LEAD, 200_000)?, None);
+    assert_eq!(due("dev-row", 200_001)?, None);
+    let over = due(TEAM_LEAD, 200_001)?.ok_or("it is long")?;
+    assert!(over.clears(), "the cache and a note play no part");
+    assert_eq!(over.asks_note(), None);
+    let reviews = |reviews| LeftOpen {
+        reviews,
+        ..LeftOpen::default()
+    };
+    assert_eq!(over.clone().leaving(reviews(true)), None);
+    let begins = over.leaving(reviews(false)).ok_or("no review")?.begins();
+    assert!(
+        begins.contains("co staff overview") && !begins.contains("next.md"),
+        "{begins}"
+    );
     Ok(())
 }
 
@@ -805,12 +845,12 @@ fn a_review_under_way_keeps_the_memory_and_the_next_conversation_hears_what_is_o
     assert!(
         due("dev-row")?
             .asks_note()
-            .contains("Write nothing about the reviews")
+            .is_some_and(|note| note.contains("Write nothing about the reviews"))
     );
     assert!(
         due("dev-two")?
             .asks_note()
-            .contains("each open request with its link")
+            .is_some_and(|note| note.contains("each open request with its link"))
     );
     let row = due("dev-two")?
         .leaving(reading.clone())

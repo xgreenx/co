@@ -93,6 +93,7 @@ use co_core::{
     StaffList,
     StaffRow,
     SystemClock,
+    TEAM_LEAD,
     Way,
     company::OWNER,
     daemon::{
@@ -3118,6 +3119,73 @@ fn a_member_that_ended_a_row_begins_an_empty_conversation_and_loses_no_message()
     assert!(
         !begun.ids.is_empty() || begun.wait_s > 0,
         "the message waits for it: {begun:?}"
+    );
+    serving.crash();
+    Ok(())
+}
+
+/// A team lead's long conversation ends between two pieces of work, with no note, whatever the cache holds.
+/// Breaks: hold a lead to the rule of a member at rest; clear while it owes an answer; or ask it for a note.
+#[test]
+fn a_team_leads_long_conversation_ends_between_two_pieces_of_work()
+-> Result<(), Box<dyn Error>> {
+    let rule = "for = []\nafter = 13\nlatest = 15\n[leads]\nover = 200000\n";
+    let lab = Lab::installed_with(|build| fs::write(build.join("fresh.toml"), rule))?;
+    let serving = lab.serving_build(OWN_BUILD, &lab.home.path().join("main/build"));
+    let since: At = "2026-12-18T09:00:00+00:00".parse()?;
+    lab.staff(Change::Hired {
+        at: since,
+        session: "local_peer".to_owned(),
+        name: "dev-2".to_owned(),
+        role: TEAM_LEAD.to_owned(),
+        harness: "claude".to_owned(),
+    })?;
+    lab.staff(Change::Began(Began {
+        at: since,
+        session: "local_peer".to_owned(),
+        conversation: LAST.to_owned(),
+        empty: false,
+    }))?;
+    let project = Home::at(lab.home.path()).claude_projects().join("project");
+    fs::create_dir_all(&project)?;
+    let called = |tokens: u64| {
+        let at = Timestamp::now();
+        let line = format!(
+            r#"{{"type": "assistant", "timestamp": "{at}", "message": {{"usage": {{"cache_read_input_tokens": {tokens}}}}}}}"#
+        );
+        fs::write(project.join(format!("{LAST}.jsonl")), format!("{line}\n"))
+    };
+    called(200_000)?;
+    assert_eq!(lab.prompted(LAST).clear, None, "it is short");
+    called(200_001)?;
+    let file = lab.home.path().join("words.md");
+    fs::write(&file, "Which bolts?\n")?;
+    let file = file.to_str().ok_or("a path in UTF-8")?;
+    let asked = ["msg", "send", "dev-2", "--ask", "--body-file", file];
+    let asked = lab.run_as("local_dev", &asked).sent();
+    assert_eq!(lab.prompted(LAST).clear, None, "it has a message to read");
+    assert_eq!(lab.run(&["msg", "read", &asked]).code, Some(0));
+    assert_eq!(lab.prompted(LAST).clear, None, "it owes an answer");
+    let answer = [
+        "msg",
+        "send",
+        "dev-1",
+        "--re",
+        &asked,
+        "--notice",
+        "--body-file",
+        file,
+    ];
+    lab.run(&answer).sent();
+    let stop = format!(
+        r#"{{"session_id": "{LAST}", "hook_event_name": "Stop", "stop_hook_active": false}}"#
+    );
+    let ran = lab.run_fed(&stop, &["hook", "stop"]);
+    assert_eq!((ran.code, ran.out.as_str()), (Some(0), ""), "{}", ran.err);
+    let first = lab.prompted(LAST).clear.ok_or("it clears")?;
+    assert!(
+        first.contains("you read 200001 tokens at each call"),
+        "{first}"
     );
     serving.crash();
     Ok(())
