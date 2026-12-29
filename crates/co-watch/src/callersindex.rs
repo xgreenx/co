@@ -1207,11 +1207,11 @@ impl<G: GitHub> CallersIndex<G> {
         }
     }
 
-    /// Whether the main branch of `repo` goes before the heads that are only built again: it was never read, and no build of it
-    /// ended the daemon.
+    /// Whether the main branch of `repo` goes before the heads that are only built again: this program did not read it, and no
+    /// build of it ended the daemon.
     fn goes_first(&self, repo: &Repo, turns: &Turns) -> Result<bool, CallersIndexError> {
         Ok(turns.lines.cut_mains.place(repo).is_none()
-            && self.watched(repo).shelf().is_new()?)
+            && self.watched(repo).main_is_unread()?)
     }
 
     /// Builds the head of each open request of ours that is due in `round` and not among `tried`, in the order that [`Waiting::ours`]
@@ -1319,7 +1319,8 @@ impl<G: GitHub> CallersIndex<G> {
             head: None,
         };
         self.aside.remove(&own);
-        let is_first = self.goes_first(repo, turns)?;
+        let is_first = turns.lines.cut_mains.place(repo).is_none()
+            && self.watched(repo).shelf().is_new()?;
         let main = self.main_of(repo, now)?;
         let newest = match self.stood(repo, &main) {
             Some(newest) => newest,
@@ -1682,6 +1683,23 @@ impl<G: GitHub> Watched<'_, G> {
         let copy = self.copy();
         copy.fetch(&[main.to_owned()].into(), &BTreeSet::new())?;
         Ok(copy.base(main)?)
+    }
+
+    /// Whether this program has no index of the main branch, nor of a commit before its newest one, and never said why.
+    fn main_is_unread(&self) -> Result<bool, CallersIndexError> {
+        let shelf = self.shelf();
+        if shelf.is_new()? {
+            return Ok(true);
+        }
+        let Some(newest) = shelf.main()? else {
+            return Ok(false);
+        };
+        if shelf.note(&newest)?.is_some() {
+            return Ok(false);
+        }
+        let copy = self.copy();
+        let last = shelf.last_indexed(copy.git_dir(), &newest, &System::default())?;
+        Ok(last.is_none())
     }
 
     /// `newest`, that of the main branch, where it is to be read. Where nothing can be read there, that is kept, and no build

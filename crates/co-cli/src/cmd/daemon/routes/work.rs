@@ -244,7 +244,9 @@ impl Common<'_> {
                     (
                         self.daemon.linter.state.clone(),
                         self.daemon.home.members_dir(&self.daemon.id),
+                        self.daemon.mirrors(CopyUse::Pushes).folder,
                     ),
+                    Arc::clone(&self.open_changes) as Arc<dyn Reviewed>,
                     Arc::clone(&self.compiler),
                     Arc::clone(&self.indexes),
                 )),

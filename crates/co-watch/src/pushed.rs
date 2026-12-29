@@ -33,9 +33,11 @@ use std::{
 
 use co_callers::{
     NoIndex,
+    Readers,
     Reading,
     Remarks,
     Shelf,
+    ShelfError,
     Why,
 };
 use co_core::{
@@ -76,6 +78,7 @@ use crate::{
         IndexNews,
         Pace,
         Place,
+        Reviewed,
         Unmade,
     },
     pointed::{
@@ -213,6 +216,10 @@ pub struct PushBuilds {
     state: PathBuf,
     /// The folder of the members' own files.
     members: PathBuf,
+    /// The daemon's copies of the repositories, which hold each commit of main that a push began at.
+    copies: PathBuf,
+    /// Tells the requests that are compared with a commit of main.
+    reviewed: Arc<dyn Reviewed>,
     compiler: Arc<dyn Compiles>,
     /// Has the duty go on with what gave way.
     news: Arc<IndexNews>,
@@ -223,10 +230,11 @@ pub struct PushBuilds {
 }
 
 impl PushBuilds {
-    /// Those below `state`, of what stands below `members`. What was handed over before any
+    /// Those below `state`, of what stands below `members`, beside the `copies` of the repositories. What was handed over before any
     /// push that still waits goes.
     pub fn of(
-        (state, members): (PathBuf, PathBuf),
+        (state, members, copies): (PathBuf, PathBuf, PathBuf),
+        reviewed: Arc<dyn Reviewed>,
         compiler: Arc<dyn Compiles>,
         news: Arc<IndexNews>,
     ) -> PushBuilds {
@@ -234,6 +242,8 @@ impl PushBuilds {
         PushBuilds {
             state,
             members,
+            copies,
+            reviewed,
             compiler,
             news,
             jobs: Mutex::default(),
@@ -289,17 +299,25 @@ impl PushBuilds {
         Ok(job)
     }
 
-    /// Builds `pushed`, which is `job` of `branch`, and lets go what was handed over of it.
+    /// Builds `pushed`, which is `job` of `branch`, once no other push of the repository is built, and lets go what was handed
+    /// over of it. Whoever pushed has the answer before the bases of other requests are read, and the next push after it.
     fn build(&self, (branch, job): (&Branch, &Arc<Job>), pushed: &Pushed) {
+        let repo = &pushed.change.repo;
         // Until its index is kept, so that the duty does not build the commit too.
-        let wanted = self.news.wants(&pushed.change.repo);
+        let wanted = self.news.wants(repo);
+        let turn = Arc::clone(self.turns.lock().whole().entry(repo.clone()).or_default());
+        let turn = turn.lock().whole();
         let built = AssertUnwindSafe(|| self.head((branch, job), pushed));
         let looked = match panic::catch_unwind(built) {
             Ok(Ok(looked)) => looked,
             Ok(Err(error)) => Looked::NotHere(error.to_string()),
             Err(_) => Looked::NotHere("its build panicked".to_owned()),
         };
-        drop(wanted);
+        let bases = self.unread_bases(repo).unwrap_or_else(|error| {
+            tracing::warn!(%repo, %error, "which bases of open requests were not read is not known");
+            BTreeSet::new()
+        });
+        let held = (!bases.is_empty()).then_some((turn, wanted));
         self.let_go(pushed);
         let mut jobs = self.jobs.lock().whole();
         job.ended.get_or_init(|| looked);
@@ -308,7 +326,71 @@ impl PushBuilds {
         }
         drop(jobs);
         self.ended.notify_all();
+        let copy = Mirrors::git_dir(&self.copies, repo);
+        for base in &bases {
+            let read = || self.read_base(repo, (Place::Main, &copy), base);
+            match panic::catch_unwind(AssertUnwindSafe(read)) {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => {
+                    tracing::warn!(%repo, %base, %error, "the base of an open request was not read");
+                }
+                Err(_) => {
+                    tracing::warn!(%repo, %base, "the build of an open request's base panicked");
+                }
+            }
+        }
+        drop(held);
         self.news.point();
+    }
+
+    /// The commits of main that open requests of ours in `repo` are compared with and that are to be read, though the heads of
+    /// these requests were.
+    fn unread_bases(&self, repo: &Repo) -> Result<BTreeSet<Sha>, ShelfError> {
+        let shelf = Shelf::of(&self.state, repo);
+        let now = Timestamp::now();
+        let mut unread = BTreeSet::new();
+        let open = self.reviewed.under_review(repo).unwrap_or_default();
+        for request in open.iter().filter(|request| request.ours) {
+            let note = shelf.note(&request.head)?;
+            let base = note
+                .filter(|note| note.has_index())
+                .and_then(|note| note.base);
+            if let Some(base) = base
+                && shelf.is_due(&base, None, now)?
+            {
+                unread.insert(base);
+            }
+        }
+        Ok(unread)
+    }
+
+    /// Reads `base`, a commit of main in `repo` that the repository at `copy` holds, in the folder of `place`, where it is to
+    /// be read. What may pass is not kept: the next push tries it again.
+    fn read_base(
+        &self,
+        repo: &Repo,
+        (place, copy): (Place, &Path),
+        base: &Sha,
+    ) -> Result<(), CallersIndexError> {
+        let shelf = Shelf::of(&self.state, repo);
+        let now = Timestamp::now();
+        if !shelf.is_due(base, None, now)? {
+            return Ok(());
+        }
+        if let Some(nothing) = Readers::nothing_at(copy, base, &System::default()) {
+            shelf.keep_none(base, None, NoIndex::Never(nothing))?;
+            return Ok(());
+        }
+        let made = self
+            .compiler
+            .index(repo, (place, Pace::Awaited), copy, base);
+        if let Err(why @ (Unmade::ForNow(_) | Unmade::Stopped)) = &made {
+            tracing::warn!(%repo, %base, %why, "a base was not read");
+            return Ok(());
+        }
+        let built = Built { shelf: &shelf, now };
+        built.keep(made, (base, None))?;
+        Ok(())
     }
 
     /// Lets go what was handed over of `pushed`.
@@ -318,16 +400,15 @@ impl PushBuilds {
         }
     }
 
-    /// Builds the commit of `pushed`, once no other push of the repository is built: the copy of its files is made then too, so
-    /// that those that wait take no room. A newer commit of the branch that came meanwhile takes its place.
+    /// Builds the commit of `pushed` in the repository's turn: the copy of its files is made then too, so that those that wait
+    /// take no room. The commit of main where its branch began is read before it, since the lints tell what the push adds to
+    /// that: in the folder of the branch, as a caller named it. A newer commit of the branch that came meanwhile takes its place.
     fn head(
         &self,
         (branch, job): (&Branch, &Arc<Job>),
         pushed: &Pushed,
     ) -> Result<Looked, ClippyError> {
         let Pointed { repo, base, head } = &pushed.change;
-        let turn = Arc::clone(self.turns.lock().whole().entry(repo.clone()).or_default());
-        let turn = turn.lock().whole();
         if !job.is_last(branch, &self.jobs.lock().whole()) {
             return Ok(Looked::replaced());
         }
@@ -336,16 +417,23 @@ impl PushBuilds {
                 .handed()
                 .copied(&self.members, &self.state, &System::default())?;
         self.compiler.yields(repo);
-        let at = (Place::Branch(branch.1), Pace::Awaited);
-        let made = self.compiler.index(repo, at, &copy.git_dir, head);
+        let place = Place::Branch(branch.1);
+        let base = (base != head).then_some(base);
+        if let Some(base) = base {
+            self.read_base(repo, (place, &copy.git_dir), base)?;
+            if !job.is_last(branch, &self.jobs.lock().whole()) {
+                return Ok(Looked::replaced());
+            }
+        }
+        let made = self
+            .compiler
+            .index(repo, (place, Pace::Awaited), &copy.git_dir, head);
         drop(copy);
-        drop(turn);
         // What may pass is not kept: the head of the request is tried again at once.
         if let Err(why @ (Unmade::ForNow(_) | Unmade::Stopped)) = &made {
             return Ok(Looked::NotHere(why.to_string()));
         }
         let shelf = Shelf::of(&self.state, repo);
-        let base = (base != head).then_some(base);
         let built = Built {
             shelf: &shelf,
             now: Timestamp::now(),
