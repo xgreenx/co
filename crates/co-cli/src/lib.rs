@@ -715,7 +715,7 @@ impl Cli {
             let program = clap::Command::new(name.clone())
                 .about(format!(
                     "{name} with its own words, read by no shell: what the queue starts goes into it, a light command starts \
-                     at once, and the rest is refused"
+                     at once, and the rest is refused, or runs as typed where the program's row says so"
                 ))
                 .disable_help_flag(true)
                 .disable_version_flag(true);

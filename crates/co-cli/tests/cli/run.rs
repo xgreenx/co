@@ -2712,6 +2712,47 @@ fn a_program_of_the_settings_starts_at_once_or_through_the_queue() {
     assert_eq!(case.journal(), "just --list\njust -q build --help\n");
 }
 
+/// `pnpm test` goes into the queue and ends with its code; every other pnpm command becomes the real pnpm with its words,
+/// its exit code and the caller's PATH, where a build that a script starts still meets its stand-in. Without a real pnpm
+/// it ends with 127. Breaks: refuse `pnpm install`; start the stand-in again; take the stand-ins off PATH; ask for a word
+/// behind the name; or start the test at once.
+#[test]
+fn pnpm_queues_its_tests_and_runs_the_rest_as_typed() {
+    let case = Case::new();
+    let journal = case.path("journal").display().to_string();
+    for name in ["cargo", "pnpm"] {
+        case.path(&format!("builds/{name}"))
+            .script(&format!(
+                "#!/bin/sh\n# co shim\necho \"stand-in {name} $*\" >> '{journal}'\n"
+            ))
+            .expect("a stand-in");
+    }
+    let gone = case.stand_in("pnpm", &["install"]);
+    assert_eq!(gone.status.code(), Some(127));
+    assert_eq!(case.journal(), "");
+    case.path("bin/pnpm")
+        .script(&format!(
+            "#!/bin/sh\necho \"pnpm $*\" >> '{journal}'\n[ \"$1\" != build ] || cargo build\n\
+             [ \"$1\" != lint ] || exit 3\n"
+        ))
+        .expect("a program");
+    for (words, code) in [
+        (&["install", "--frozen-lockfile"][..], 0),
+        (&["build"], 0),
+        (&["lint"], 3),
+        (&[], 0),
+    ] {
+        let ran = case.stand_in("pnpm", words);
+        assert_eq!(ran.status.code(), Some(code), "{words:?}: {ran:?}");
+    }
+    let typed = "pnpm install --frozen-lockfile\npnpm build\nstand-in cargo build\npnpm lint\npnpm \n";
+    assert_eq!(case.journal(), typed);
+    let queued = case.stand_in("pnpm", &["test", "--run"]);
+    assert_eq!(queued.status.code(), Some(i32::from(QUEUED)), "{queued:?}");
+    case.ended(1);
+    assert_eq!(case.journal(), format!("{typed}pnpm test --run\n"));
+}
+
 /// A mistyped command gets clap's hint, also where the settings don't read, which is said beside it. Breaks: answer with
 /// a list of programs, or stop at the settings.
 #[test]

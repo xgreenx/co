@@ -1,6 +1,7 @@
 //! `co cargo`, `co forge`, `co playwright` and each other program of the table of started ones: the program with its own
 //! words, as the stand-ins in `bin/builds` name them. What `lanes.toml` has the queue start goes into it, as `co run add`
-//! puts it there; a light command starts at once, and the rest is refused, a stand-in's call too.
+//! puts it there; a light command starts at once, and the rest is refused, a stand-in's call too, or runs as it is typed
+//! where the program's row says so.
 
 use std::{
     env,
@@ -10,6 +11,7 @@ use std::{
         Write as _,
     },
     iter,
+    os::unix::process::CommandExt as _,
     path::{
         Path,
         PathBuf,
@@ -88,7 +90,7 @@ pub struct StartArgs {
     #[arg(long)]
     stand_in: bool,
     /// The program's own words.
-    #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
+    #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
     words: Vec<String>,
 }
 
@@ -202,6 +204,9 @@ impl CliCommand for StartCommand {
         }
         let judged = asked.judged();
         if !lanes.queues(&judged) {
+            if program.row().runs_rest_as_typed() {
+                return Self::as_typed(&program, &words);
+            }
             if let Some((verb, option)) = program.past_clone(&asked) {
                 return Err(Refusal::new(format!(
                     "`{name} {verb}` writes in the clone it starts in alone: leave out `{option}`"
@@ -318,6 +323,31 @@ impl StartCommand {
             .here_and_now("forge", &folders))
     }
 
+    /// Becomes the real `program` with `words`, so its input, its signals and its exit code are its own; returns only where
+    /// it does not start. PATH stays the caller's: a build that a script of the project starts meets its stand-in.
+    fn as_typed(program: &Started<'_>, words: &[String]) -> Result<ExitCode, Refusal> {
+        let folder = env::current_dir()
+            .map_err(|error| Refusal::new(format!("no folder: {error}")))?;
+        let (first, before) = program.here();
+        let error = match Env::current().which_real(first, &folder) {
+            // `bin/co` set the variable for this call alone.
+            Some(real) => process::Command::new(real)
+                .args(before)
+                .args(words)
+                .env_remove(CHECKOUT)
+                .exec(),
+            None => io::ErrorKind::NotFound.into(),
+        };
+        Ok(Self::unstarted(program.name(), &error))
+    }
+
+    /// Says why the program `name` did not start: the exit code of a shell that finds none.
+    fn unstarted(name: &str, error: &io::Error) -> ExitCode {
+        // Standard error may be closed; the exit code still says it did not start.
+        writeln!(io::stderr(), "co {name}: {error}").ok();
+        ExitCode::from(127)
+    }
+
     /// Starts the real `program` with `words` here and now, past its shim on PATH: its own exit code.
     fn now(ctx: &Context<'_>, program: &Started<'_>, words: &[String]) -> ExitCode {
         let (first, before) = program.here();
@@ -353,11 +383,7 @@ impl HereAndNow for process::Command {
                     .and_then(|code| u8::try_from(code).ok())
                     .unwrap_or(1),
             ),
-            Err(error) => {
-                // Standard error may be closed; the exit code still says it did not start.
-                writeln!(io::stderr(), "co {name}: {error}").ok();
-                ExitCode::from(127)
-            }
+            Err(error) => StartCommand::unstarted(name, &error),
         }
     }
 }

@@ -10,6 +10,8 @@
 # instead        the way on for a command that is refused
 # aliases        its short names of commands
 # valued         its options before a command that take the next word, besides cargo's
+# rest_as_typed  what the queue does not start becomes the program with the words and the environment of the caller, and
+#                nothing is refused
 
 [start.cargo]
 start = ["cargo"]
@@ -36,6 +38,17 @@ start = ["npx", "playwright"]
 here = ["npx", "--yes=false", "playwright"]
 light = ["show-report", "show-trace", "help"]
 options_after = true
+
+# A package manager starts whatever a project's scripts name: `programs` of `lanes.toml` says which of it the queue starts.
+[start.pnpm]
+start = ["pnpm"]
+aliases = { t = "test" }
+valued = ["-C", "--dir", "--filter"]
+rest_as_typed = true
+
+[start.npx]
+start = ["npx"]
+rest_as_typed = true
 
 # What a program may not do, by the file name of any word that starts it, whatever its row is called. `[guard.<program>]` of
 # `lanes.toml` adds to these.

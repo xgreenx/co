@@ -119,6 +119,8 @@ pub struct Start {
     aliases: BTreeMap<String, String>,
     #[serde(default)]
     valued: Vec<String>,
+    #[serde(default)]
+    rest_as_typed: bool,
 }
 
 /// What a program may not do for a member.
@@ -155,6 +157,11 @@ impl Start {
     /// Whether `here` is never read, since a copy of the daemon's starts in its place.
     pub fn is_here_unread(&self) -> bool {
         self.here.is_some() && self.source() != Source::Path
+    }
+
+    /// Whether what the queue doesn't start runs as it is typed.
+    pub fn runs_rest_as_typed(&self) -> bool {
+        self.rest_as_typed
     }
 
     /// Its commands and options that start at once.
@@ -389,7 +396,8 @@ impl Lanes {
         let rows: Vec<&Start> = rows
             .filter(|row| command.starts_with(&row.start.0))
             .collect();
-        let anywhere = rows.is_empty() || rows.iter().any(|row| row.options_after);
+        let reads = |row: &&Start| row.options_after || row.rest_as_typed;
+        let anywhere = rows.is_empty() || rows.iter().any(reads);
         let mut own = command.iter().take_while(|word| *word != "--");
         let asks = |word: &str| HELP.contains(&word) || ALONE.contains(&word);
         anywhere && own.any(|word| asks(word))
