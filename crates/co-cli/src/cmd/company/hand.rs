@@ -390,6 +390,12 @@ impl HandsIn<'_, '_> {
         Ok(self.form.write(&self.path)?)
     }
 
+    /// Keeps with the form that how to see its rows live is said, so that the next call sees what its author changes in it.
+    fn looks_are_said(&mut self) -> Result<(), Refusal> {
+        self.form.looks_are_said();
+        Ok(self.form.write(&self.path)?)
+    }
+
     /// The rows of which `task` does not tell how to see them live as the form does.
     fn unsaid(&self, task: &Task) -> Vec<(String, LookWords)> {
         let looks = self.filled.looks.iter();
@@ -570,8 +576,12 @@ impl Writes for HandsIn<'_, '_> {
                 Ok(stands)
             }
             Step::Link => {
-                Ok(self.unsaid(&store.load(task.as_str())?).is_empty()
-                    && self.linked()?)
+                let stands = self.unsaid(&store.load(task.as_str())?).is_empty()
+                    && self.linked()?;
+                if stands {
+                    self.looks_are_said()?;
+                }
+                Ok(stands)
             }
             Step::Review => {
                 let stands = self.reviewed(&store.load(task.as_str())?)
@@ -597,7 +607,10 @@ impl Writes for HandsIn<'_, '_> {
                 self.gh(&["pr", "edit", &link, "--body-file", "-"], &text)?;
                 self.text_is_written()
             }
-            Step::Link => self.link(),
+            Step::Link => {
+                self.link()?;
+                self.looks_are_said()
+            }
             Step::Review => {
                 self.review()?;
                 self.review_is_handed_in()
