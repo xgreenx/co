@@ -168,12 +168,12 @@ impl Sends<'_> {
             let unbuilt = both.spawn(|| job.unbuilt(&what.clone, runner));
             let left_out =
                 both.spawn(|| job.left_out(&what.command, &what.clone, runner));
-            let mut offers = Offers::default();
+            let mut offers = Offers::of(what);
             let code = machine.run(&job, files, waits, (&mut offers, log))?;
             let patch = match code {
                 0 => None,
                 _ => offers
-                    .patch(&git, &job.commit, &what.folder)
+                    .patch(&git, &job.commit, what)
                     .unwrap_or_else(|why| {
                         tracing::warn!(%why, "co run: what the compiler offers to rewrite is lost");
                         None
