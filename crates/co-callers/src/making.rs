@@ -38,6 +38,7 @@ use co_core::{
     RunError,
     Sha,
 };
+use co_sys::OwnFolder as _;
 use flate2::{
     Compression,
     read::GzDecoder,
@@ -251,8 +252,11 @@ impl Making<'_> {
             target.leave().map_err(io_at(&target))?;
             fs::rename(&aside, &target).map_err(io_at(&aside))?;
         }
-        folder.keeps_only(&[CODE, TARGET, STORE])?;
-        folder.join(STORE).keeps_only(&PACKAGES)?;
+        folder
+            .keep_only(&[CODE, TARGET, STORE])
+            .map_err(io_at(&folder))?;
+        let store = folder.join(STORE);
+        store.keep_only(&PACKAGES).map_err(io_at(&store))?;
         Ok(folder)
     }
 
@@ -444,26 +448,4 @@ impl Making<'_> {
 pub(crate) fn io_at(path: &Path) -> impl FnOnce(io::Error) -> MakeError + use<> {
     let path = path.to_owned();
     move |source| MakeError::Io { path, source }
-}
-
-/// A folder of which a build takes over some parts alone.
-trait KeepsOnly {
-    /// Takes away all that it holds but what `kept` names. One that is not there holds nothing.
-    fn keeps_only(&self, kept: &[&str]) -> Result<(), MakeError>;
-}
-
-impl KeepsOnly for Path {
-    fn keeps_only(&self, kept: &[&str]) -> Result<(), MakeError> {
-        let Some(held) = fs::read_dir(self).if_there().map_err(io_at(self))? else {
-            return Ok(());
-        };
-        for one in held {
-            let one = one.map_err(io_at(self))?;
-            if !kept.iter().any(|name| one.file_name() == *name) {
-                let path = one.path();
-                path.leave().map_err(io_at(&path))?;
-            }
-        }
-        Ok(())
-    }
 }

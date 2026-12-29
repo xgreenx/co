@@ -168,9 +168,6 @@ impl OfLine {
 trait LeftBehind {
     /// Ends each program of this user that was started from a file in it, and waits until it is gone.
     fn end_programs(&self) -> io::Result<()>;
-
-    /// Removes all in it but what `stays` names. One that is not there holds nothing; a link or a file in its place goes.
-    fn keep_only(&self, stays: &[&str]) -> io::Result<()>;
 }
 
 impl LeftBehind for Path {
@@ -205,25 +202,5 @@ impl LeftBehind for Path {
             }
             thread::sleep(LOOKS);
         }
-    }
-
-    fn keep_only(&self, stays: &[&str]) -> io::Result<()> {
-        let Some(is) = fs::symlink_metadata(self).if_there()? else {
-            return Ok(());
-        };
-        if !is.is_dir() {
-            return fs::remove_file(self);
-        }
-        for one in fs::read_dir(self)? {
-            let one = one?;
-            if stays.iter().any(|name| one.file_name() == *name) {
-                continue;
-            }
-            match one.file_type()?.is_dir() {
-                true => one.path().remove_own()?,
-                false => fs::remove_file(one.path())?,
-            }
-        }
-        Ok(())
     }
 }
