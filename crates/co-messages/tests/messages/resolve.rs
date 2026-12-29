@@ -276,7 +276,7 @@ impl Secrets for Password {
 }
 
 /// GitHub as a park reads it: PR 13 merged, PR 14 unread, PR 15 open at its first read and merged at every later one,
-/// every other open.
+/// PR 16 closed unmerged, PR 17 merged with no commit named yet, every other open.
 #[derive(Default)]
 struct Prs {
     reads_of_15: AtomicUsize,
@@ -287,10 +287,11 @@ struct Prs {
 impl Settlements for Prs {
     fn settled(&self, pr: &PullRequestRef) -> Result<Option<Ending>, Refusal> {
         match pr.number {
-            13 => Ok(Some(Ending::Merged("ada".to_owned()))),
+            13 | 17 => Ok(Some(Ending::Merged("ada".to_owned()))),
             14 => Err(Refusal::new("gh: HTTP 502")),
             15 => Ok((self.reads_of_15.fetch_add(1, Ordering::SeqCst) > 0)
                 .then(|| Ending::Merged("ada".to_owned()))),
+            16 => Ok(Some(Ending::Closed)),
             _ => Ok(None),
         }
     }
@@ -300,7 +301,10 @@ impl Settlements for Prs {
             head: "1".repeat(40),
             commit: "c".repeat(40),
         };
-        Ok(self.settled(pr)?.map(|_| Settling::Merged(Some(merge))))
+        Ok(self.settled(pr)?.map(|ending| match ending {
+            Ending::Closed => Settling::Closed,
+            _ => Settling::Merged((pr.number != 17).then_some(merge)),
+        }))
     }
 
     fn run(&self, run: &RunRef) -> Result<RunStand, Refusal> {
@@ -1131,15 +1135,19 @@ impl Desk {
 
     /// LEAD's merge line for `pr`, sent to ME.
     fn merge_line(&self, pr: &str) -> SentTo {
+        self.lines(line_for(pr)).expect("a merge line")
+    }
+
+    /// LEAD's merge line that asks `merge`, sent to ME, or why it is refused.
+    fn lines(&self, merge: MergeAsk) -> Result<SentTo, String> {
         let line = Outgoing {
             address: "me".to_owned(),
-            text: format!("Merge {pr}."),
-            kind: Kind::Ask(AnsweredBy::Merge(line_for(pr))),
+            text: format!("Merge {}.", merge.pr),
+            kind: Kind::Ask(AnsweredBy::Merge(merge)),
             no_deadline: false,
             about: None,
         };
         Desk::ask::<SendRoute, _>(self.sending.clone(), LEAD, &line)
-            .expect("a merge line")
     }
 
     /// The files that go with an answer.
@@ -1360,16 +1368,17 @@ fn an_open_ask_names_the_review_that_answers_it() {
     assert_eq!(reviews, [Some(asked), None, None, None]);
 }
 
-/// Break: look at the pull request only when it merges, and the line stands in its reader's queue for good.
+/// PR 15 is open at the read before its line logs and merged at the next. Break: drop the read after the line, and it
+/// stands in its reader's queue for good.
 #[test]
-fn a_merge_line_that_comes_after_the_merge_is_answered() {
+fn a_merge_line_whose_pull_request_merges_while_it_logs_is_answered() {
     let desk = Desk::new();
     desk.gate(BOSS, Gate::On).expect("the manager's gate");
-    let line = desk.merge_line("https://github.com/ada/company/pull/13");
+    let line = desk.merge_line("https://github.com/ada/company/pull/15");
     assert_eq!(desk.open(ME), []);
     assert!(desk.room.read(|mailroom| mailroom.answered(line.id)));
     let told = format!(
-        "https://github.com/ada/company/pull/13 merged at {}.",
+        "https://github.com/ada/company/pull/15 merged at {}.",
         "c".repeat(40)
     );
     let heard = desk.room.read(|mailroom| {
@@ -2448,6 +2457,47 @@ fn an_answer_that_is_a_merge_line_is_refused() {
     }
     let refused = desk.resolve(ME, answer).expect_err("a merge line");
     assert!(refused.contains("a message of its own"), "{refused}");
+}
+
+/// Breaks: log the line before its pull request is read, and its author hears of a merge that another message tells it of;
+/// leave out the head, and nobody looks at what merged in place of the head that the line names.
+#[test]
+fn a_merge_line_for_a_pull_request_that_is_over_is_refused_and_reaches_nobody() {
+    let desk = Desk::new();
+    let pr = |number: u64| format!("https://github.com/ada/company/pull/{number}");
+    let commit = "c".repeat(40);
+    let merged = format!("not sent: {} merged already at {commit}", pr(13));
+    assert_eq!(desk.lines(line_for(&pr(13))), Err(format!("{merged}.")));
+
+    let other = MergeAsk {
+        sha: "3".repeat(40),
+        ..line_for(&pr(13))
+    };
+    let head = "1".repeat(40);
+    let refused = format!(
+        "{merged} from head {head}, not {} as your merge line names: check what merged.",
+        other.sha
+    );
+    assert_eq!(desk.lines(other), Err(refused));
+
+    for (number, how) in [(16, "is closed unmerged"), (17, "merged already")] {
+        let refused = format!("not sent: {} {how}.", pr(number));
+        assert_eq!(desk.lines(line_for(&pr(number))), Err(refused));
+    }
+    for member in [ME, LEAD] {
+        let reached = desk
+            .room
+            .read(|mailroom| mailroom.traffic().reached(member));
+        assert_eq!(reached.len(), 0, "{member} hears nothing");
+    }
+}
+
+/// Break: refuse a line whose pull request did not read, and nobody asks for a merge while GitHub is away.
+#[test]
+fn a_merge_line_goes_out_where_its_pull_request_does_not_read() {
+    let desk = Desk::new();
+    let line = desk.merge_line("https://github.com/ada/company/pull/14");
+    assert!(!desk.room.read(|mailroom| mailroom.answered(line.id)));
 }
 
 /// What a merge line for `pr` asks.
