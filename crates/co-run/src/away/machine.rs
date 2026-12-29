@@ -808,9 +808,11 @@ impl Heard<'_> {
             self.log_ends();
             return Ok(None);
         }
-        let given_up = last
-            .clone()
-            .filter(|last| code.is_none() && GIVEN_UP.contains(&last.as_str()));
+        // It says so right behind what the job wrote last, which may be half a line.
+        let given_up = last.as_deref().filter(|_| code.is_none()).and_then(|last| {
+            let mut reasons = GIVEN_UP.into_iter();
+            reasons.find(|why| last.ends_with(why))
+        });
         // The call ends with the job's code too.
         let ended = code.filter(|code| call.code() == Some(*code));
         if let Some(last) = last.filter(|_| ended.is_none()) {
@@ -818,7 +820,7 @@ impl Heard<'_> {
         }
         self.log_ends();
         if let Some(why) = given_up {
-            return Err(Stays::Here(why));
+            return Err(Stays::Here(why.to_owned()));
         }
         let code = ended.ok_or_else(|| self.lost())?;
         if self.each.is_none() {

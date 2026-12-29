@@ -460,7 +460,8 @@ fn a_run_waits_for_its_place_longer_than_a_machine_has_to_open() -> Outcome {
     Ok(())
 }
 
-/// Breaks: call the machine lost, or hear those words from a job that came to its end.
+/// Breaks: call the machine lost, also where the job was cut in the middle of a line; or hear those words from a job that came to
+/// its end.
 #[test]
 fn a_job_that_the_machine_gives_up_runs_here_for_its_reason() -> Outcome {
     let bench = Bench::cargo()?;
@@ -469,6 +470,8 @@ fn a_job_that_the_machine_gives_up_runs_here_for_its_reason() -> Outcome {
         "the build server's machine ran out of memory",
     ] {
         assert_eq!(bench.says(&[STARTED, why], 70)?.0, here(why));
+        let cut = format!("test shop::opens ... {why}");
+        assert_eq!(bench.says(&[STARTED, &cut], 70)?.0, here(why));
         let red = [
             STARTED,
             why,
