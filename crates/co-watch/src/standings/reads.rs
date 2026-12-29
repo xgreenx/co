@@ -1,0 +1,64 @@
+//! Whether GitHub's answers on the open requests read, as a duty tells what it tried: one that does not read, such as the
+//! time of a merge, is a failure that stands until a look is told everything.
+
+use std::{
+    convert::Infallible,
+    io,
+    sync::Arc,
+    time::Duration,
+};
+
+use co_core::TEAM_LEAD;
+use co_messages::messages::room::Part;
+use jiff::Timestamp;
+
+use super::OpenRequests;
+use crate::{
+    duty::{
+        Duty,
+        News,
+        Tell,
+        news::CountNews,
+    },
+    tried::Tried,
+};
+
+/// The duty: after each look at GitHub, whether it was told how the open requests stand.
+pub struct RequestReads {
+    /// The open requests, as the last look left them.
+    pub requests: Arc<OpenRequests>,
+    /// What came of that look.
+    pub tried: Vec<Tried>,
+}
+
+impl Duty for RequestReads {
+    /// A look may come each few seconds, and what fails is told after an hour.
+    const REST: Duration = Duration::from_secs(60);
+    const NAME: &'static str = "request-reads";
+    const EVERY: Duration = Duration::from_secs(60 * 60);
+    type Told = ();
+    type Error = Infallible;
+
+    fn news(&self) -> io::Result<Option<Box<dyn News>>> {
+        let looks = CountNews::since(None, &self.requests.room, |room, _| {
+            room.moves(Part::Looks)
+        });
+        Ok(Some(Box::new(looks)))
+    }
+
+    fn pass(&mut self, (): &mut (), _: Timestamp) -> Result<Vec<Tell>, Infallible> {
+        let told = self.requests.told();
+        // Before the first look nothing was tried.
+        let looked = told.at().map(|_| Tried {
+            what: "the read of how the open requests stand".to_owned(),
+            to: TEAM_LEAD.to_owned(),
+            failed: told.fault.clone(),
+        });
+        self.tried = looked.into_iter().collect();
+        Ok(Vec::new())
+    }
+
+    fn tried(&self) -> &[Tried] {
+        &self.tried
+    }
+}

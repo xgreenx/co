@@ -541,6 +541,10 @@ const UNMEASURED: &[(&str, &str)] = &[
         "recordings",
         "it reads the queue and two folders for each repository in work, and asks git where one of these or main moved, whatever tasks there are",
     ),
+    (
+        "request-reads",
+        "it reads what the last look at GitHub left in memory",
+    ),
     ("safeguards", "it reads transcripts"),
     (
         "slow-builds",
