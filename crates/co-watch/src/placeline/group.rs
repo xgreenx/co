@@ -8,6 +8,7 @@ use co_core::{
     PullRequestRef,
     Repo,
 };
+use co_github::crowd::JoinLimits;
 use co_messages::messages::record::Wake;
 use serde::{
     Deserialize,
@@ -128,11 +129,11 @@ impl Finished {
             && !plans.in_order(self, other)
     }
 
-    /// Puts those of `line` that wait in `repo` together, for `most` points in one request, and says who hears of it, those
+    /// Puts those of `line` that wait in `repo` together, within the `limits` of one request, and says who hears of it, those
     /// too of the groups that `parted`.
     pub(crate) fn group(
         line: &mut [Finished],
-        (repo, most): (&Repo, u32),
+        (repo, limits): (&Repo, JoinLimits),
         parted: Vec<Parted>,
         plans: &impl Plans,
     ) -> Vec<Tell> {
@@ -142,7 +143,7 @@ impl Finished {
             .collect();
         let fits = |all: &[&Finished]| {
             let pieces = all.iter().filter_map(|one| pieces.get(&one.tip.branch));
-            Piece::together(pieces, most).is_ok()
+            Piece::together(pieces, limits).is_ok()
         };
         for at in 0..line.len() {
             let one = &line[at];

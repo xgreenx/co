@@ -191,12 +191,14 @@ impl Unreleased {
     }
 
     /// The features beside them that do not serve as the switches in `switched` stand: one whose switch is on serves,
-    /// whatever its entry says.
+    /// whatever its entry says, and one whose switch is gone is told by [`Unreleased::gone`].
     pub fn off(&self, switched: &Switched) -> impl Iterator<Item = &Feature> {
         self.features.iter().filter(|feature| {
-            let switch = feature.switch.as_ref();
-            let stands = switch.and_then(|switch| switched.stands(switch));
-            feature.trial.is_none() && stands != Some(SwitchPosition::On)
+            let is_off = feature.switch.as_ref().is_none_or(|switch| {
+                let stands = switched.stands(switch);
+                stands.is_some_and(|stands| stands != SwitchPosition::On)
+            });
+            feature.trial.is_none() && is_off
         })
     }
 
@@ -219,7 +221,7 @@ impl Unreleased {
             let switch = feature.switch.as_ref()?;
             switched.stands(switch).is_none().then(|| {
                 format!(
-                    "{}: {} has no switch `{}`: take its entry out",
+                    "{}: {} has no switch `{}`: take its entry out once this version serves",
                     feature.name, switch.file, switch.key
                 )
             })

@@ -80,7 +80,7 @@ impl Bench {
         let folder = self.folder.path().display();
         let said: String = lines
             .iter()
-            .map(|line| format!("printf '%b\\n' '{line}'\n"))
+            .map(|line| format!("printf '%b\\n' '{}'\n", line.replace('\'', r"'\''")))
             .collect();
         let machine = self.machine(&format!(
             "cat > '{folder}/sent'\nenv > '{folder}/env'\n{said}exit {code}\n"
@@ -493,6 +493,29 @@ fn a_run_waits_for_its_place_longer_than_a_machine_has_to_open() -> Outcome {
         ..bench.machine(&script)?
     };
     assert_eq!(bench.run(&slow)?.0, Ok(0));
+    Ok(())
+}
+
+/// Breaks: call the machine lost, also where the job was cut in the middle of a line; or hear those words from a job that came to
+/// its end.
+#[test]
+fn a_job_that_the_machine_gives_up_runs_here_for_its_reason() -> Outcome {
+    let bench = Bench::cargo()?;
+    for why in [
+        "the build server's image lacks what these files need",
+        "the build server's machine ran out of memory",
+    ] {
+        assert_eq!(bench.says(&[STARTED, why], 70)?.0, here(why));
+        let cut = format!("test shop::opens ... {why}");
+        assert_eq!(bench.says(&[STARTED, &cut], 70)?.0, here(why));
+        let red = [
+            STARTED,
+            why,
+            "test result: FAILED. 1 passed; 1 failed",
+            &ended(101),
+        ];
+        assert_eq!(bench.says(&red, 101)?.0, Ok(101));
+    }
     Ok(())
 }
 

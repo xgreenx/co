@@ -1091,15 +1091,12 @@ enum Added {
     Answered(Answer),
     /// Its change affects no test, so there is nothing to run; in words.
     Nothing(String),
-    /// Which tests its change affects is not known, so none runs.
-    Untold(Untold),
 }
 
 impl fmt::Display for Added {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Added::Queued(said) | Added::Nothing(said) => f.write_str(said),
-            Added::Untold(untold) => writeln!(f, "{untold}"),
             Added::Answered(answer) => {
                 writeln!(
                     f,
@@ -1235,7 +1232,7 @@ impl AddArgs {
             }
             Found::Answered(answer) => Added::Answered(answer),
             Found::Nothing(said) => Added::Nothing(said),
-            Found::Untold(untold) => Added::Untold(untold),
+            Found::Untold(untold) => return Err(Refusal::of(untold)),
         };
         Ok((repo, added))
     }
@@ -1951,10 +1948,7 @@ impl CliCommand for RunCommand {
     ) -> Result<ExitCode, Refusal> {
         let queue = || Queue::of(&ctx.company);
         let said = match self {
-            RunCommand::Add(args) => match args.run(&queue()?)? {
-                Added::Untold(untold) => return Err(Refusal::of(untold)),
-                added => added.to_string(),
-            },
+            RunCommand::Add(args) => args.run(&queue()?)?.to_string(),
             RunCommand::List(args) => args.run(&queue()?)?,
             RunCommand::Out(args) => args.run(&queue()?)?,
             RunCommand::Mend(args) => args.run(&queue()?)?,

@@ -37,6 +37,7 @@ use co_core::{
     Refusal,
     Replace as _,
     Repo,
+    RunRef,
     Sha,
     ShortSha as _,
     Switches,
@@ -49,7 +50,10 @@ use co_core::{
         Settings,
     },
 };
-use co_github::Commit;
+use co_github::{
+    Commit,
+    GitHub,
+};
 use co_messages::queue::QueueCheck;
 use co_store::{
     order::Subtask,
@@ -1045,7 +1049,15 @@ impl Way<'_> {
             .within(CHECKED)
             .git(&["push", "--quiet", &main.address()?, &to])
             .at(Stage::Request)?;
-        let body = next.body(&trials, &laid, took, ours.is_some());
+        let body = next.body(
+            &trials,
+            &Shown {
+                laid: &laid,
+                took,
+                ours: ours.is_some(),
+                unpassed: next.unpassed(self.update.github),
+            },
+        );
         let offer = Offer {
             repo: &main.repository()?,
             branch: &next.branch,
@@ -1407,6 +1419,18 @@ enum Made {
     Merge(Sha),
 }
 
+/// What the request of a version tells of it beside its commit.
+struct Shown<'a> {
+    /// The texts that it lays, which come with the request.
+    laid: &'a [String],
+    /// How long the program's own trial ran.
+    took: Option<Duration>,
+    /// Whether this machine built it.
+    ours: bool,
+    /// The lines on the checks that did not pass at its commit.
+    unpassed: String,
+}
+
 /// The version to go to.
 pub(crate) struct Next {
     /// The commit of origin's main that its request stands on.
@@ -1508,15 +1532,37 @@ impl Next {
         }
     }
 
-    /// The text of its request, which brings the texts `laid` too; `took` is how long the program's own trial
-    /// ran, and `ours` whether this machine built it.
-    fn body(
-        &self,
-        trials: &Trials,
-        laid: &[String],
-        took: Option<Duration>,
-        ours: bool,
-    ) -> String {
+    /// A line for each run at its commit that did not pass. An answer that GitHub fails to give is said there too: it holds
+    /// no request up.
+    fn unpassed(&self, github: &dyn GitHub) -> String {
+        match self.commit.unpassed(github) {
+            Ok(runs) => runs
+                .iter()
+                .map(|run| {
+                    let link = RunRef {
+                        repo: self.commit.repo.clone(),
+                        id: run.id,
+                    };
+                    let (workflow, state) = (run.workflow(), run.state());
+                    format!(
+                        "- `{workflow}` has not passed at this commit, {state}: {link}\n"
+                    )
+                })
+                .collect(),
+            Err(why) => {
+                format!("- Which checks did not pass at this commit: {why}\n")
+            }
+        }
+    }
+
+    /// The text of its request.
+    fn body(&self, trials: &Trials, shown: &Shown<'_>) -> String {
+        let Shown {
+            laid,
+            took,
+            ours,
+            unpassed,
+        } = shown;
         let (why, changes) = match &self.made {
             Made::Release(version) => (
                 format!("The company's `co` moves to version {version}."),
@@ -1540,7 +1586,7 @@ impl Next {
             let took = took.as_secs();
             format!("- The program served a manager and two members on a store of its own, in {took} s.\n")
         });
-        let unsigned = match (&self.made, ours) {
+        let unsigned = match (&self.made, *ours) {
             (Made::Release(_), true) => {
                 "- What built the program: this company's own machine did, and GitHub has no signed record of it.\n"
             }
@@ -1553,8 +1599,8 @@ impl Next {
             .collect();
         format!(
             "{why}\n\n**Changes**\n- `{PIN}` names {}/commit/{} in place of `{}`. {changes}{laid}\n\n\
-             **Verified**\n- The commit is on `main` of its repository, and its checks passed there.\n- The program reads \
-             the settings of this request.\n{served}{passed}\n**Not verified**\n{unsigned}- The program on the live store: `co version` \
+             **Verified**\n- The commit is on `main` of its repository, and its `ci` passed there.\n- The program reads \
+             the settings of this request.\n{served}{passed}\n**Not verified**\n{unpassed}{unsigned}- The program on the live store: `co version` \
              looks at it once it serves.\n",
             self.commit.url(),
             self.commit.rev,

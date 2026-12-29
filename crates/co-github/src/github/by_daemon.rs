@@ -7,6 +7,7 @@ use std::{
     },
     fmt::Display,
     path::Path,
+    str::FromStr,
     time::Duration,
 };
 
@@ -205,10 +206,10 @@ impl TryFrom<String> for RefName {
     }
 }
 
-impl TryFrom<&str> for RefName {
-    type Error = NoRefName;
+impl FromStr for RefName {
+    type Err = NoRefName;
 
-    fn try_from(name: &str) -> Result<RefName, NoRefName> {
+    fn from_str(name: &str) -> Result<RefName, NoRefName> {
         name.to_owned().try_into()
     }
 }
@@ -705,7 +706,7 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
                 let repo = repo.clone();
                 let named = match text.parse() {
                     Ok(number) => Named::Number(number),
-                    Err(_) => Named::Branch(text.try_into()?),
+                    Err(_) => Named::Branch(text.parse()?),
                 };
                 Ok(Read::PullRequest { repo, named })
             },
@@ -819,8 +820,8 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
             || {
                 Ok(Read::Compare {
                     repo: repo.clone(),
-                    base: base.try_into()?,
-                    head: head.try_into()?,
+                    base: base.parse()?,
+                    head: head.parse()?,
                 })
             },
         )
@@ -909,7 +910,7 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
             || {
                 Ok(Read::BranchChecks {
                     repo: repo.clone(),
-                    branch: branch.try_into()?,
+                    branch: branch.parse()?,
                 })
             },
         )
@@ -921,7 +922,7 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
             || {
                 Ok(Read::Guarded {
                     repo: repo.clone(),
-                    branch: branch.try_into()?,
+                    branch: branch.parse()?,
                 })
             },
         )
@@ -933,7 +934,7 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
             || {
                 Ok(Read::OpenPr {
                     repo: repo.clone(),
-                    branch: branch.try_into()?,
+                    branch: branch.parse()?,
                 })
             },
         )
@@ -969,6 +970,15 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
         self.alone(|github| github.runs(repo, workflow, event, branch))
     }
 
+    fn queued_runs(
+        &self,
+        repo: &Repo,
+        workflow: &str,
+        branch: &str,
+    ) -> Result<Vec<WorkflowRun>> {
+        self.alone(|github| github.queued_runs(repo, workflow, branch))
+    }
+
     fn workflow_run(&self, run: &RunRef, workflow: &str) -> Result<WorkflowRun> {
         self.alone(|github| github.workflow_run(run, workflow))
     }
@@ -976,7 +986,7 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
     fn merged(
         &self,
         repo: &Repo,
-        head: &Sha,
+        head: &str,
         after: Option<&Sha>,
     ) -> Result<Vec<Landed>> {
         self.alone(|github| github.merged(repo, head, after))
@@ -1032,7 +1042,7 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
                 Ok(Read::FileTexts {
                     repo: repo.clone(),
                     paths: paths.iter().map(|path| (*path).to_owned()).collect(),
-                    at: git_ref.try_into()?,
+                    at: git_ref.parse()?,
                 })
             },
         )

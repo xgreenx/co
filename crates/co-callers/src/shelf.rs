@@ -77,7 +77,9 @@ use std::{
         self,
         BufRead as _,
         BufReader,
+        BufWriter,
         ErrorKind,
+        IntoInnerError,
         Read as _,
         Write as _,
     },
@@ -209,6 +211,9 @@ pub enum Reading {
     Index {
         /// What the commit itself keeps the compiler from reading, a clause each, with why.
         unread: BTreeMap<String, String>,
+        /// The same of what needs a folder that the commit's own `.gitignore` keeps out of it.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        ignored: BTreeMap<String, String>,
         /// When it is made again, where something that may pass kept a part out of it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         again: Option<Timestamp>,
@@ -299,7 +304,10 @@ impl Note {
 
     /// Whether the commit itself keeps a part out of its index, so that a change of a setting alone may bring that.
     fn lacks_part(&self) -> bool {
-        matches!(&self.reading, Reading::Index { unread, .. } if !unread.is_empty())
+        matches!(
+            &self.reading,
+            Reading::Index { unread, ignored, .. } if !unread.is_empty() || !ignored.is_empty()
+        )
     }
 
     /// Whether an index stands behind it that names what somebody may call.
@@ -652,10 +660,12 @@ impl Shelf {
         let index = fuller.as_ref().unwrap_or(index);
         let reading = Reading::Index {
             unread: index.unread.clone(),
+            ignored: index.ignored.clone(),
             again,
             absent: index.absent.clone(),
             lacks: index.lacks_now(),
-            bare: index.items.is_empty() && !index.unread.is_empty(),
+            bare: index.items.is_empty()
+                && !(index.unread.is_empty() && index.ignored.is_empty()),
         };
         self.folder.make_own().map_err(failed(&self.folder))?;
         if let Some(tests) = &index.tests {
@@ -666,12 +676,7 @@ impl Shelf {
             let path = self.path_of_remarks(index.commit());
             path.pack(&serde_json::to_vec(remarks).map_err(garbled(&path))?)?;
         }
-        let index = Index {
-            tests: None,
-            remarks: None,
-            ..index.clone()
-        };
-        self.write((index.commit(), base), reading, index.written())
+        self.write((index.commit(), base), reading, Some(index))
     }
 
     /// Keeps what `own` holds of `commit`; false where a build at `now` tells more of it, its list of tests too.
@@ -733,7 +738,7 @@ impl Shelf {
         base: Option<&Sha>,
         why: NoIndex,
     ) -> Result<(), ShelfError> {
-        self.write((commit, base), Reading::None(why), Ok(Vec::new()))
+        self.write((commit, base), Reading::None(why), None)
     }
 
     /// Keeps that `head`, compared with `base`, touches no code, as its request goes into `into`, beside what else that was
@@ -757,14 +762,14 @@ impl Shelf {
             tries: 0,
             reading: Reading::None(NoIndex::Never(Why::Untouched)),
         };
-        self.write_note(head, note, Ok(Vec::new()))
+        self.write_note(head, note, None)
     }
 
     fn write(
         &self,
         (commit, base): (&Sha, Option<&Sha>),
         reading: Reading,
-        index: serde_json::Result<Vec<u8>>,
+        index: Option<&Index>,
     ) -> Result<(), ShelfError> {
         let tries = match reading.waits() {
             true => self.tries(commit)?.saturating_add(1),
@@ -784,14 +789,13 @@ impl Shelf {
         &self,
         commit: &Sha,
         note: Note,
-        index: serde_json::Result<Vec<u8>>,
+        index: Option<&Index>,
     ) -> Result<(), ShelfError> {
         self.folder.make_own().map_err(failed(&self.folder))?;
         let path = self.path(commit);
         let mut bytes = serde_json::to_vec(&Written::V1(note)).map_err(garbled(&path))?;
         bytes.push(b'\n');
-        bytes.extend(index.map_err(garbled(&path))?);
-        path.pack(&bytes)
+        path.pack_all(&bytes, index)
     }
 
     /// Keeps that `newest` is the newest commit of the main branch.
@@ -1203,11 +1207,15 @@ impl Shelf {
             Some((
                 base,
                 Reading::Index {
-                    unread,
+                    mut unread,
+                    ignored,
                     again: None,
                     ..
                 },
-            )) => (base, unread),
+            )) => {
+                unread.extend(ignored);
+                (base, unread)
+            }
             Some((base, Reading::None(NoIndex::Never(Why::NoCode)))) => {
                 (base, BTreeMap::new())
             }
@@ -1216,9 +1224,13 @@ impl Shelf {
         Ok(match head.reading {
             Reading::None(NoIndex::Never(Why::Hindered(why))) => Some(why),
             Reading::None(_) => None,
-            Reading::Index { unread, .. } => {
+            Reading::Index {
+                unread, ignored, ..
+            } => {
+                let mut broken = bases.broken(base, &before, unread)?;
+                broken.extend(bases.taken(base, ignored)?);
                 let mut by_reason = BTreeMap::<String, Vec<String>>::new();
-                for (part, why) in bases.broken(base, &before, unread)? {
+                for (part, why) in broken {
                     by_reason.entry(why).or_default().push(part);
                 }
                 let new: Vec<String> = by_reason
@@ -1258,6 +1270,24 @@ impl Shelf {
                 .is_none_or(|part| read.iter().any(|file| part.covers(file)))
         });
         Ok(unread)
+    }
+
+    /// Those of the parts `ignored` by a change in which `base` did read a file.
+    fn taken(
+        &self,
+        base: &Sha,
+        mut ignored: BTreeMap<String, String>,
+    ) -> Result<BTreeMap<String, String>, ShelfError> {
+        if ignored.is_empty() {
+            return Ok(ignored);
+        }
+        let read = self.read(base)?.and_then(|index| index.files);
+        let read = read.unwrap_or_default();
+        ignored.retain(|part, _| {
+            Missing::of(part)
+                .is_some_and(|part| read.iter().any(|file| part.covers(file)))
+        });
+        Ok(ignored)
     }
 
     /// The projects of contracts to which the change of `asked` adds a guard, each with a switch at it; none where the lints
@@ -1483,9 +1513,7 @@ impl Shelf {
         if !file.note(&path)?.has_index() {
             return Ok(None);
         }
-        let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes).map_err(failed(&path))?;
-        let index = Index::read(&bytes).map_err(garbled(&path))?;
+        let index = Index::read(file).map_err(unread(&path))?;
         Ok(Some(Index {
             source: self.source,
             ..index
@@ -1787,7 +1815,12 @@ trait Packed {
     fn files(&self) -> Result<Vec<(String, PathBuf)>, ShelfError>;
 
     /// Writes `bytes`.
-    fn pack(&self, bytes: &[u8]) -> Result<(), ShelfError>;
+    fn pack(&self, bytes: &[u8]) -> Result<(), ShelfError> {
+        self.pack_all(bytes, None)
+    }
+
+    /// Writes `bytes` and the `index` behind them, which is packed as it is written.
+    fn pack_all(&self, bytes: &[u8], index: Option<&Index>) -> Result<(), ShelfError>;
 
     /// Whether the file is there.
     fn is_there(&self) -> Result<bool, ShelfError>;
@@ -1815,11 +1848,16 @@ impl Packed for PathBuf {
             .collect()
     }
 
-    fn pack(&self, bytes: &[u8]) -> Result<(), ShelfError> {
-        let mut packed = GzEncoder::new(Vec::new(), Compression::default());
-        let packed = packed.write_all(bytes).and_then(|()| packed.finish());
-        self.replace_synced(&packed.map_err(failed(self))?)
-            .map_err(failed(self))
+    fn pack_all(&self, bytes: &[u8], index: Option<&Index>) -> Result<(), ShelfError> {
+        let packed = GzEncoder::new(Vec::new(), Compression::default());
+        let mut packed = BufWriter::new(packed);
+        packed.write_all(bytes).map_err(failed(self))?;
+        if let Some(index) = index {
+            serde_json::to_writer(&mut packed, index).map_err(unread(self))?;
+        }
+        let packed = packed.into_inner().map_err(IntoInnerError::into_error);
+        let packed = packed.and_then(GzEncoder::finish).map_err(failed(self))?;
+        self.replace_synced(&packed).map_err(failed(self))
     }
 
     fn is_there(&self) -> Result<bool, ShelfError> {
@@ -1854,6 +1892,15 @@ fn failed(path: &Path) -> impl FnOnce(io::Error) -> ShelfError {
 fn garbled(path: &Path) -> impl FnOnce(serde_json::Error) -> ShelfError {
     let path = path.to_owned();
     move |source| ShelfError::Garbled { path, source }
+}
+
+/// The error of the file `path` that was parsed as it was read: of the file itself, or of its text.
+fn unread(path: &Path) -> impl FnOnce(serde_json::Error) -> ShelfError {
+    let path = path.to_owned();
+    move |source| match source.is_io() {
+        true => failed(&path)(source.into()),
+        false => garbled(&path)(source),
+    }
 }
 
 /// The list of a commit of main, with what its tests ran there where that was recorded.

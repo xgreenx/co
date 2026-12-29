@@ -89,6 +89,13 @@ fn the_settings_say_what_a_lint_does() {
     }
     let unknown = rules("[lint.free-functions]\n").expect_err("no such lint");
     assert_eq!(unknown, "lints.toml: there is no lint free-functions");
+    let ended = rules("[lint.stored-unprovable]\nmode = \"off\"\n");
+    assert_eq!(
+        ended
+            .expect("an older version's lint")
+            .mode("stored-unprovable"),
+        LintMode::Off
+    );
 }
 
 /// Breaks: hand a lint a file of another language; or let one that can't read a file keep the finds of another back.

@@ -252,8 +252,40 @@ pub struct Few {
     pub most: usize,
     /// How many drafts there are at most beside them, whatever they are for and whoever opens them.
     pub most_drafts: usize,
-    /// How many points the rows of one of them have together at most, where several changes go into it.
-    pub most_points: u32,
+    /// What one of them may hold.
+    pub limits: JoinLimits,
+}
+
+/// What goes into one pull request at most, where the changes in it serve no feature in common.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct JoinLimits {
+    /// How many changes.
+    pub changes: usize,
+    /// How many points their rows have together.
+    pub points: u32,
+    /// How many lines a change has whose rows have no points.
+    pub lines: u64,
+}
+
+impl Default for JoinLimits {
+    /// That of a repository without a row.
+    fn default() -> JoinLimits {
+        JoinLimits {
+            changes: MainRow::most_joined(),
+            points: MainRow::most_points(),
+            lines: MainRow::most_lines(),
+        }
+    }
+}
+
+impl From<&MainRow> for JoinLimits {
+    fn from(row: &MainRow) -> JoinLimits {
+        JoinLimits {
+            changes: row.most_joined,
+            points: row.most_points,
+            lines: row.most_lines,
+        }
+    }
 }
 
 impl Few {
@@ -263,7 +295,7 @@ impl Few {
         Few {
             most: row.map_or(MainRow::most_ready(), |row| row.most_ready),
             most_drafts: row.map_or(MainRow::most_drafts(), |row| row.most_drafts),
-            most_points: row.map_or(MainRow::most_points(), |row| row.most_points),
+            limits: row.map(JoinLimits::from).unwrap_or_default(),
         }
     }
 }

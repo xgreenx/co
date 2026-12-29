@@ -68,6 +68,66 @@ fn a_run_reads_alone_by_its_link() {
     assert!(script.calls()[0].contains(&"repos/o/r/actions/runs/5".to_owned()));
 }
 
+/// A page of runs, each by its number, commit, event and branch.
+fn page(runs: &[(&str, &str, &str, &str)]) -> Answer {
+    let runs = runs.iter().map(|(id, commit, event, branch)| {
+        run(id, "1")
+            .replace(HEAD, &commit.repeat(40))
+            .replace("pull_request", event)
+            .replace(r#""t9""#, &format!("{branch:?}"))
+    });
+    let runs: Vec<String> = runs.collect();
+    Answer::ok(format!(r#"{{"workflow_runs": [{}]}}"#, runs.join(",")))
+}
+
+/// Main holds `d`, `c` and `b`, the newest first; `a` lies further back, and the group of `e` was taken out of the queue. The
+/// nightly of `c` began after the queue's run of `d`. Breaks: order them by their ids alone; count the group that never
+/// came, or that of another branch; or leave out the nightly of `a`, which GitHub itself calls a run of main.
+#[test]
+fn the_runs_of_a_main_branch_stand_in_the_order_of_its_commits() {
+    let group = |base: &str, n: u8| format!("gh-readonly-queue/{base}/pr-{n}-0abc");
+    let (own, other) = (group("main", 7), group("main/old", 8));
+    let script = ScriptedGh::new(&[
+        page(&[("2", "b", "push", "main")]),
+        page(&[
+            ("9", "c", "schedule", "main"),
+            ("1", "a", "schedule", "main"),
+        ]),
+        page(&[
+            ("8", "e", "merge_group", &own),
+            ("6", "d", "merge_group", &other),
+            ("5", "d", "merge_group", &own),
+        ]),
+        Answer::ok(include_str!("fixtures/merged.json")),
+    ]);
+    let runs = script.gh().main_runs(&repo("o/r"), "ci.yml", "main");
+    let runs = runs.expect("the runs");
+    let ids: Vec<u64> = runs.iter().map(|run| run.id).collect();
+    assert_eq!(ids, [5, 9, 2, 1]);
+    assert_eq!(runs[1].event, RunEvent::Schedule);
+    let asked: Vec<String> = script.calls().iter().map(|argv| argv.concat()).collect();
+    for (asked, part) in asked.iter().zip([
+        "event=push&branch=main",
+        "event=schedule&branch=main",
+        "event=merge_group&per_page=100",
+        "refs/heads/main",
+    ]) {
+        assert!(asked.contains(part), "{asked}");
+    }
+}
+
+/// Break: read the branch's commits for them too.
+#[test]
+fn a_main_branch_with_runs_of_pushes_alone_costs_no_read_of_its_commits() {
+    let pushes = [("2", "b", "push", "main"), ("3", "c", "push", "main")];
+    let script = ScriptedGh::new(&[page(&pushes), page(&[]), page(&[])]);
+    let runs = script.gh().main_runs(&repo("o/r"), "ci.yml", "main");
+    let runs = runs.expect("the runs");
+    let ids: Vec<u64> = runs.iter().map(|run| run.id).collect();
+    assert_eq!(ids, [3, 2]);
+    assert_eq!(script.calls().len(), 3);
+}
+
 /// `Gh::run_stand` tells whether a run waits for a person, who answered, and how it ended.
 mod run_stand {
     use super::*;
@@ -394,7 +454,7 @@ mod jobs {
         let answer = include_str!("fixtures/merged.json");
         let merged = |after: Option<&str>| {
             let script = ScriptedGh::new(&[Answer::ok(answer)]);
-            let head = "d".repeat(40).parse().expect("a sha");
+            let head = "d".repeat(40);
             let after = after.map(|after| after.repeat(40).parse().expect("a sha"));
             let landed = script
                 .gh()

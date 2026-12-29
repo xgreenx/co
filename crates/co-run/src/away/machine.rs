@@ -100,6 +100,11 @@ const MERGED: &str = ", merged with main at ";
 /// What the machine says, before anything of the job runs, of a difference that its files do not take.
 const UNAPPLIED: &str =
     "the difference does not apply to the main of the build server's image";
+/// What the machine says last where it gives a job up: its end says nothing of the code.
+const GIVEN_UP: [&str; 2] = [
+    "the build server's image lacks what these files need",
+    "the build server's machine ran out of memory",
+];
 
 /// How forge says that a compiler is not there. It ends with the same code as for a contract that does not compile.
 const FORGE_LACKS: &str = "error sending request for url";
@@ -822,12 +827,20 @@ impl Heard<'_> {
             self.log_ends();
             return Ok(None);
         }
+        // It says so right behind what the job wrote last, which may be half a line.
+        let given_up = last.as_deref().filter(|_| code.is_none()).and_then(|last| {
+            let mut reasons = GIVEN_UP.into_iter();
+            reasons.find(|why| last.ends_with(why))
+        });
         // The call ends with the job's code too.
         let ended = code.filter(|code| call.code() == Some(*code));
         if let Some(last) = last.filter(|_| ended.is_none()) {
             self.keeps(&last, &begun);
         }
         self.log_ends();
+        if let Some(why) = given_up {
+            return Err(Stays::Here(why.to_owned()));
+        }
         let code = ended.ok_or_else(|| self.lost())?;
         if self.each.is_none() {
             let told = self.parts.into_iter().map(|part| part.told(code, None));

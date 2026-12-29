@@ -9,6 +9,8 @@
 # options_after  it reads its own options behind a command as it does before one
 # instead        the way on for a command that is refused
 # aliases        its short names of commands
+# spelled        other words that start it, as a shell takes them. The hook that keeps builds in the queue reads them, `start`
+#                and `aliases`, so a line typed by hand is known by each
 # valued         its options before a command that take the next word, besides cargo's
 
 [start.cargo]
@@ -34,6 +36,7 @@ valued = ["--root", "--config-path"]
 [start.playwright]
 start = ["npx", "playwright"]
 here = ["npx", "--yes=false", "playwright"]
+spelled = [["playwright"], ["npm", "exec", "playwright"], ["pnpm", "exec", "playwright"], ["pnpm", "playwright"]]
 light = ["show-report", "show-trace", "help"]
 options_after = true
 

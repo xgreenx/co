@@ -2,9 +2,7 @@
 
 pub(crate) mod asks;
 mod copies;
-mod forms;
 mod free;
-mod kept;
 mod packages;
 mod places;
 mod stored;
@@ -14,7 +12,7 @@ use self::{
     asks::Asks,
     copies::Copies,
     free::Values,
-    stored::Changes as _,
+    stored::Saved as _,
     uncalled::Uncalled,
 };
 pub use self::{
@@ -22,20 +20,10 @@ pub use self::{
         IN_LOOP,
         NOT_KNOWN,
     },
-    stored::{
-        SHOWN,
-        STORED,
-        UNPROVABLE,
-    },
+    stored::STORED,
 };
 pub(crate) use self::{
     free::TypeRow,
-    kept::{
-        Kept,
-        MARKS,
-        MOST_OLDER,
-        TEXTS,
-    },
     packages::{
         Lock,
         Module,
@@ -63,7 +51,7 @@ use co_core::SolidityPath as _;
 use co_facts::{
     Find,
     Free,
-    Stored,
+    Shape,
 };
 use serde::{
     Deserialize,
@@ -80,11 +68,6 @@ use std::collections::{
 pub(crate) struct Lints {
     /// The places that each lint asks about.
     finds: Vec<Find>,
-    /// The types that serde writes and reads.
-    stored: Vec<Stored>,
-    /// What becomes of what they write; none in an index that an older version made.
-    #[serde(default)]
-    pub(crate) kept: Option<Kept>,
     /// The blocks that stand somewhere else too.
     copies: Copies,
     /// What nothing outside tests names.
@@ -124,6 +107,16 @@ impl Index {
                 || lints.has_parsed(file)
         };
         let mut finds = after.since(lints, touched, &is_known);
+        if let (Some(stood), Some(stand)) = (&before.shapes, &self.shapes) {
+            // Nobody can tell what became of a type in a file that did not compile.
+            let is_read = |file: &str| {
+                !after.has_parsed(file) && (self.gaps.is_empty() || !self.lacks(file))
+            };
+            let saved = Shape::changed(stood, stand).into_iter();
+            finds.extend(saved.filter(|find| {
+                touched.contains(find.file.as_str()) && is_read(&find.file)
+            }));
+        }
         let uncalled = Uncalled::since(&after.uncalled, &self.items, &before.items);
         // A file that `before` lacks and that stood there may have held the same, which nobody can tell. One that the change
         // leaves alone stood there, and so did one that a parser read.
@@ -190,18 +183,12 @@ impl Lints {
                 find.key = format!("{} {times}", find.key);
             }
         }
-        let stored: BTreeSet<&Stored> = compiled
-            .products()
-            .chain(&compiled.scripts)
-            .flat_map(|facts| &facts.stored)
-            .collect();
         let runs: BTreeSet<_> = with_scripts()
             .flat_map(|facts| &facts.runs)
             .chain(parsed.clone().flat_map(|parsed| &parsed.runs))
             .collect();
         Lints {
             finds,
-            stored: stored.into_iter().cloned().collect(),
             copies: Copies::among(&runs.into_iter().collect::<Vec<_>>()),
             uncalled: Uncalled::among((items, served), &handed, named),
             built: compiled
@@ -265,8 +252,6 @@ impl Lints {
     /// Takes in what the lints of another language found in the same commit.
     pub(crate) fn join(&mut self, more: Lints) {
         self.finds.extend(more.finds);
-        self.stored.extend(more.stored);
-        self.kept = self.kept.take().or(more.kept);
         self.copies.extend(more.copies);
         self.uncalled.extend(more.uncalled);
         self.scripts = self.scripts.take().or(more.scripts);
@@ -286,11 +271,6 @@ impl Lints {
         is_known: &dyn Fn(&str) -> bool,
     ) -> Vec<Find> {
         let mut new: Vec<Find> = self.new_places(before);
-        let none = Kept::default();
-        new.extend(Stored::changed(
-            (&before.stored, before.kept.as_ref().unwrap_or(&none)),
-            (&self.stored, self.kept.as_ref().unwrap_or(&none)),
-        ));
         new.extend(self.copies.added(&before.copies, is_known));
         new.retain(|find| touched.contains(find.file.as_str()));
         for (after, before) in [

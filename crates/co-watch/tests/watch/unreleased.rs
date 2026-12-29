@@ -184,7 +184,7 @@ fn an_entry_and_its_switch_say_the_same() {
 }
 
 /// Breaks: refuse the entry of a switch that this program no longer has, which the version before asks for; keep silent of
-/// it; or take a switch that stands, or the file that is not there, for a gone one.
+/// it; list its feature as switched off; or take a switch that stands, or the file that is not there, for a gone one.
 #[test]
 fn an_entry_whose_switch_is_gone_is_told_and_no_fault() {
     let desk = Desk::new();
@@ -194,9 +194,11 @@ fn an_entry_whose_switch_is_gone_is_told_and_no_fault() {
     assert_eq!(
         unreleased.gone(&without),
         [
-            "unused code: lints.toml has no switch `lint.unused-code.mode`: take its entry out"
+            "unused code: lints.toml has no switch `lint.unused-code.mode`: take its entry out once this version serves"
         ]
     );
+    let rest = ["- rest: gives a member an empty conversation"];
+    assert_eq!(heads(unreleased.off(&without)), rest);
     for with in [switched(&[(LINTS, &STANDS)]), switched(&[])] {
         assert_eq!(unreleased.gone(&with), Vec::<String>::new());
     }
@@ -215,15 +217,17 @@ fn a_switch_that_is_off_without_an_entry_is_named() {
     assert_eq!(unreleased.unsaid(&switched), ["`rest` of shell.toml"]);
 }
 
-/// Breaks: keep silent of an entry that nothing ends; or refuse a trial that no switch ends.
+/// Breaks: keep silent of an entry that nothing ends, or leave it out of what is off; or refuse a trial that no switch ends.
 #[test]
 fn an_entry_without_a_switch_has_a_last_day() {
     let desk = Desk::new();
     let entry = "[[feature]]\nname = \"a\"\ndoes = \"b\"\nwhy = \"c\"\nneeds = \"d\"\nby = \"e\"\n";
     let trial = "trial = { until = \"2026-12-20\", lead = \"ann\" }\n";
     let none = Switched::default();
+    let unnamed = desk.unreleased(entry);
+    assert_eq!(unnamed.off(&none).count(), 1);
     assert_eq!(
-        desk.unreleased(entry).faults(&none),
+        unnamed.faults(&none),
         ["a names no switch, and no trial with a last day: nobody sees when it is on"]
     );
     let tried = desk.unreleased(&format!("{entry}{trial}"));

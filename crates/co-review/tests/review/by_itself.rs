@@ -65,6 +65,7 @@ use co_github::{
     ReviewDecision,
     ReviewState,
     RollupState,
+    RunEvent,
     RunStatus,
     Touched,
     WorkflowRun,
@@ -842,6 +843,7 @@ pub(crate) fn pushed(
     Ok(WorkflowRun {
         id,
         workflow: workflow.to_owned(),
+        event: RunEvent::Other,
         head: OLDER.parse()?,
         head_repo: REPO.to_owned(),
         url: format!("https://github.com/{REPO}/actions/runs/{id}"),

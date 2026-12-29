@@ -23,6 +23,7 @@ use co_core::{
     TEAM_LEAD,
     company::MAIN,
 };
+use co_github::Commit;
 use co_messages::messages::record::Wake;
 use jiff::Timestamp;
 use serde::{
@@ -43,7 +44,6 @@ use crate::{
     },
     event::GitHubEvent,
     hook::Kind,
-    program,
     prs::Hears,
 };
 
@@ -153,7 +153,7 @@ impl Hears for TrainNews {
                     && event.workflow.as_ref().is_none_or(|file| {
                         *file == self.releases
                             || *file == self.tests
-                                && event.branch.as_deref() == Some(program::MAIN)
+                                && event.branch.as_deref() == Some(Commit::MAIN)
                     })
             }
             Kind::Push => {

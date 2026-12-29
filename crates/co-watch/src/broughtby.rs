@@ -32,7 +32,7 @@ impl<G: GitHub> BroughtBy for G {
     ) -> Result<BTreeMap<Sha, PullRequestRef>, GitHubError> {
         let mut by = BTreeMap::new();
         while let Some(newest) = commits.pop() {
-            for landed in self.merged(repo, &newest, None)? {
+            for landed in self.merged(repo, newest.as_str(), None)? {
                 commits.retain(|commit| *commit != landed.commit);
                 by.extend(landed.pr.map(|pr| (landed.commit, pr)));
             }

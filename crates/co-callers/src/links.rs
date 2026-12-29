@@ -518,6 +518,11 @@ impl Piece {
         self.name.ends_with("().")
     }
 
+    /// Whether it may read `file`, by the texts in it.
+    pub(crate) fn may_read(&self, file: &str) -> bool {
+        self.reads.iter().any(|reads| reads.covers(file))
+    }
+
     /// The package and the crate that it is part of.
     fn built_in(&self) -> (&str, &str) {
         let made = self.name.split_once(' ').map_or("", |(made, _)| made);

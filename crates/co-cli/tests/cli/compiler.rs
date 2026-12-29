@@ -1550,7 +1550,7 @@ fn the_program_before_the_compiler_stays_at_one_path_as_long_as_the_clippy() -> 
 fn a_build_has_the_clippy_named_then_the_carried_one_then_the_one_beside() -> Outcome {
     let world = tempfile::tempdir()?;
     let laid = tempfile::tempdir()?;
-    let beside = world.path().join("co-clippy-1.100.1");
+    let beside = world.path().join("co-clippy-1.101.0");
     fs::write(&beside, "")?;
     let program = world.path().join("co");
     let plain = Env::default();
