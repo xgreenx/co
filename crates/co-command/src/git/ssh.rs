@@ -29,7 +29,7 @@ use co_core::{
 use thiserror::Error;
 
 /// The transports of a git that may reach a host by ssh, as `GIT_ALLOW_PROTOCOL` takes them.
-pub(super) const TRANSPORTS: &str = "https:file:ssh";
+pub(crate) const TRANSPORTS: &str = "https:file:ssh";
 /// The variable whose command git starts in place of ssh. It wins over `core.sshCommand`.
 const COMMAND: &str = "GIT_SSH_COMMAND";
 /// The variable that says how that command takes its words. Without it git tries the command first, and a setting of the
@@ -358,7 +358,7 @@ impl SshCheck {
 
     /// Has a git that runs with `env` start the check. The person's own command waits there for the check, also where a git
     /// started this git with the check already.
-    pub(super) fn stands_in(&self, env: &mut Env) {
+    pub(crate) fn stands_in(&self, env: &mut Env) {
         let given = env.0.insert(COMMAND.into(), self.0.clone());
         match given {
             Some(check) if SshCheck::is(&check) => {}
