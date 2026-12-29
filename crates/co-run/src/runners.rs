@@ -1,8 +1,13 @@
 //! `tests.toml`: how the runners of tests tell how many ran.
 
+use std::sync::LazyLock;
+
 use co_core::{
+    AsSeen as _,
     Build,
     ConfigError,
+    EveryLine as _,
+    pattern,
 };
 use regex::Regex;
 use serde::Deserialize;
@@ -10,6 +15,7 @@ use serde::Deserialize;
 use crate::report::{
     Reporter,
     Reports,
+    Tested,
     Written,
 };
 
@@ -17,6 +23,11 @@ use crate::report::{
 const FILE: &str = "tests.toml";
 /// The options with which a run of tests runs none.
 const RUNS_NONE: [&str; 3] = ["--no-run", "--list", "--help"];
+
+/// How many tests ended, as cargo's own runner, nextest and Playwright sum them up.
+static TALLY: LazyLock<Regex> = pattern!(
+    r"^test result: \w+\. (\d+) passed; (\d+) failed;|^\s+Summary \[ *[\d.]+s\] (\d+) tests? run:|^  (\d+) (?:passed|failed|flaky)(?: \([\d.]+\w+\))?$"
+);
 
 /// The runners that the settings name.
 #[derive(Debug, Default, Deserialize)]
@@ -147,10 +158,33 @@ impl Runners {
     }
 
     /// How many tests `line` of a run's output tells of; none where no runner prints such a line.
-    pub fn told(&self, line: &str) -> Option<u64> {
+    fn told(&self, line: &str) -> Option<u64> {
         self.runner
             .iter()
             .find_map(|runner| runner.counts.told(line))
+    }
+
+    /// How many tests ended, as cargo, nextest and Playwright tell it in a run's `output`, or else one of these; none where none
+    /// does.
+    pub fn ran(&self, output: &str) -> Option<u64> {
+        let lines = output.every_line().into_iter();
+        let lines: Vec<String> = lines.map(|line| line.shown()).collect();
+        let tallies = lines.iter().filter_map(|line| {
+            let found = TALLY.captures(line)?;
+            let counts = found.iter().skip(1).flatten();
+            let counts = counts.filter_map(|count| count.as_str().parse::<u64>().ok());
+            Some(counts.fold(0, u64::saturating_add))
+        });
+        let told = || lines.iter().filter_map(|line| self.told(line));
+        tallies
+            .reduce(u64::saturating_add)
+            .or_else(|| told().reduce(u64::saturating_add))
+    }
+
+    /// What the `output` of `command` tells of its tests; none where it tells of none and the command runs none.
+    pub(crate) fn tested(&self, command: &[String], output: &str) -> Option<Tested> {
+        let ran = self.ran(output).map(Tested::Ran);
+        ran.or_else(|| self.run_by(command).then_some(Tested::Unknown))
     }
 
     /// Whether `command` runs tests: a word of it is `test` or the name of a runner.
