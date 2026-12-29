@@ -187,5 +187,7 @@ fn a_log_is_read_without_its_colours() {
     assert_eq!(read, FileContent::Read(plain));
     let secret = format!("ghp_\x1b[1m{}\x1b[0m\n", "a1".repeat(18));
     assert_eq!(left(secret.as_bytes()), Some(LeftOut::Credential));
-    assert_eq!(left(b"a bell \x07"), Some(LeftOut::Kind));
+    for none in [&b"\x1b[0m\x07"[..], b"PK\x03\x04\xff"] {
+        assert_eq!(left(none), Some(LeftOut::Kind));
+    }
 }
