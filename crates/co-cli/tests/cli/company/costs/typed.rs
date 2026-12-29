@@ -182,6 +182,7 @@ pub(super) const TYPED: &[Typed] = &[
             GH_AND_GIT,
         ])
         .then(&[LOGS, STAMPS, VERDICTS, GH_AND_GIT]),
+    typed("developer", "pr says $PR --alone main").may(&[ASKED_OF_GITHUB, GH_AND_GIT]),
     typed("team-lead", "pr tag $PR security").may(&[LOGS, STAMPS]),
     typed("team-lead", "pr helped $PR mended --took 10m").may(&[LOGS, STAMPS]),
     // It ends with 1: no lint of the company runs.
