@@ -1372,8 +1372,8 @@ impl Company<'_> {
                     because: said.because.take(),
                     whole: said.whole.clone().filter(|_| InWork::big(row)),
                     mend: said.mend.take(),
-                    // What one take gives is one piece.
-                    joins: match row.id() == rows[0].id() {
+                    // What one take gives is one piece, and the request that takes its row by a link is work under way.
+                    joins: match row.id() == rows[0].id() && board.is_some() {
                         true => joins.clone(),
                         false => Some(rows[0].id().to_owned()),
                     },

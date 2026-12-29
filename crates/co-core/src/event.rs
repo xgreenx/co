@@ -382,8 +382,8 @@ pub struct TakeSaid {
     /// What of its own broke live, which it mends before the piece it has in work.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mend: Option<String>,
-    /// The row of its own whose request these go into; none for another piece of work, which its member begins in an
-    /// empty conversation.
+    /// The row of its own whose request these go into, itself where the request stands already; none for another piece of
+    /// work, which its member begins in an empty conversation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub joins: Option<String>,
 }
