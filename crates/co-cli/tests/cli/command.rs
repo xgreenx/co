@@ -596,7 +596,7 @@ fn a_row_that_the_owners_stop_lets_go_on_goes_on_over_its_word() {
     let theirs = "https://github.com/ada/engine/pull/7";
     let plan = format!(
         "| task | owner | files | state |\n|---|---|---|---|\n| Oven: its part | ada | a.rs | open |\n\
-         | Theirs: the review of {theirs} | ada | none, a review | open |\n\
+         | Theirs: the review of {theirs} | ada | review {theirs} | open |\n\
          | Mends: what {theirs} lacks | ada | b.rs | open |\n"
     );
     let peer = Sender::Member("local_peer".parse().expect("a session"));

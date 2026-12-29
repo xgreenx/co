@@ -111,9 +111,9 @@ impl Desk {
 #[test]
 fn a_run_that_a_row_waits_for_is_recorded_once_it_is_over() {
     let mut desk = Desk::open(&[
-        "| Bake | dry-peer | run 1 | waiting |",
+        "| Bake | dry-peer | run 1 | open |",
         "| Cool | dry-peer | | held (until run 2 is over) |",
-        "| Sell | dry-peer | run 900 | waiting |",
+        "| Sell | dry-peer | run 900 | open |",
         "| Past | dry-peer | run 901 | done |",
     ]);
     let (first, second) = (desk.run(), desk.run());

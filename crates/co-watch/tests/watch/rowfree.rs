@@ -1010,7 +1010,7 @@ fn a_stop_that_excepts_a_row_leaves_no_review_of_a_request_from_outside_with_its
         let case = Case::new();
         let plan = format!(
             "| task | owner | files | after | state |\n|---|---|---|---|---|\n\
-             | Menu: {url} | dry-peer (took; was free (developer)) | none, a review | | open |\n"
+             | Menu: {url} | dry-peer (took; was free (developer)) | review {url} | | open |\n"
         );
         fs::write(case.desk.store.root().join(TASK).join("plan.md"), plan).unwrap();
         if from_outside {

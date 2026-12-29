@@ -194,7 +194,7 @@ impl OtherRows for Closed {
 fn a_merged_request_of_the_owner_ends_the_row_and_the_log_says_so() -> Outcome {
     let desk = desk(&[
         "| A. one | free (developer) | | open |",
-        "| B. two | dev-two | A | waiting |",
+        "| B. two | dev-two | A | open |",
     ])?;
     desk.co("dev-row").take(desk.id(), "A")?;
     desk.settled("dev-row", ONE, PrState::Merged)?;
@@ -206,10 +206,7 @@ fn a_merged_request_of_the_owner_ends_the_row_and_the_log_says_so() -> Outcome {
         plan.contains("| A. one | dev-row (took; was free (developer)) | | done |"),
         "{plan}"
     );
-    assert!(
-        plan.contains("| B. two | dev-two | A | waiting |"),
-        "{plan}"
-    );
+    assert!(plan.contains("| B. two | dev-two | A | open |"), "{plan}");
     let finished = Finished {
         row: "A".into(),
         results: vec![ONE.into()],
@@ -564,12 +561,12 @@ fn only_a_row_that_waited_for_this_one_alone_starts() -> Outcome {
     let desk = desk(&[
         "| A. one | dev-row | | open |",
         "| B. two | dev-two | | open |",
-        "| C. three | dev-two | A, B | waiting |",
-        "| D. four | dev-two | A | parked (a yes) |",
+        "| C. three | dev-two | A, B | open |",
+        "| D. four | dev-two | A | held (a yes) |",
     ])?;
     let other = desk.open_task("Another")?;
     let plan = format!(
-        "| task | owner | after | state |\n|---|---|---|---|\n| E. five | dev-two | {} A | waiting |\n",
+        "| task | owner | after | state |\n|---|---|---|---|\n| E. five | dev-two | {} A | open |\n",
         desk.task
     );
     fs::write(desk.store().root().join(&other).join("plan.md"), plan)?;

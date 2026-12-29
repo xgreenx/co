@@ -32,7 +32,6 @@ use co_core::{
     ChangeName,
     Config,
     Decision,
-    PrState,
     PullRequestRef,
     Refusal,
     Sha,
@@ -42,11 +41,11 @@ use co_core::{
 };
 use co_fixtures::{
     github::{
-        ALL_METHODS,
         FakeGitHub,
         OWNER_LOGIN,
         Repo as _,
         ci_at,
+        open_state,
         opened,
     },
     tasks::{
@@ -64,7 +63,6 @@ use co_github::{
     Carry,
     Login,
     MergeMethod,
-    MergeState,
     MergeStatus,
     RollupState,
 };
@@ -591,18 +589,7 @@ pub(crate) fn github(
     let mut ci = ci_at(head, Some(RollupState::Success), branch, "main");
     ci.passed = vec!["tests".to_owned()];
     github.ci.insert(pr.to_owned(), ci);
-    let state = MergeState {
-        status: MergeStatus::Clean,
-        decision: None,
-        rebaseable: true,
-        state: PrState::Open,
-        stacked_on: None,
-        into_default: true,
-        by_itself: false,
-        landed: None,
-        vetoers: Vec::new(),
-        methods: ALL_METHODS,
-    };
+    let state = open_state(MergeStatus::Clean);
     github.merge_state.insert(pr.to_owned(), state);
     let activity = Activity {
         pushed: None,

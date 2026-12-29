@@ -1616,7 +1616,7 @@ fn a_run_for_the_review_of_a_request_from_outside_goes_under_a_stop() {
     let plan = format!(
         "| task | owner | files | after | points | feature | state |\n|---|---|---|---|---|---|---|\n\
          | Brakes: its part | grace |  |  | 1 |  | open |\n\
-         | Theirs: the review of {theirs} | ada | ada/engine: none, a review |  | 1 |  | open |\n\
+         | Theirs: the review of {theirs} | ada | review {theirs} |  | 1 |  | open |\n\
          | Mends: what {theirs} lacks | ada | ada/engine: a.rs |  | 1 |  | open |\n"
     );
     case.planned(&plan);

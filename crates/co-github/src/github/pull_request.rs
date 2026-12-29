@@ -224,8 +224,10 @@ pub struct MergeState {
     pub state: PrState,
     /// Where its base is another open PR's head branch, that PR's link: merged now, it would land there.
     pub stacked_on: Option<PullRequestRef>,
-    /// Whether its base is the repo's default branch.
-    pub into_default: bool,
+    /// The branch it merges into.
+    pub base: String,
+    /// The repo's default branch.
+    pub default_branch: String,
     /// The merge methods its repo allows.
     pub methods: MergeMethods,
     /// Whether somebody set GitHub to merge it by itself, once nothing its base's rules ask is missing.
@@ -240,6 +242,11 @@ pub struct MergeState {
 }
 
 impl MergeState {
+    /// Whether its base is the repo's default branch.
+    pub fn into_default(&self) -> bool {
+        self.base == self.default_branch
+    }
+
     /// Whether somebody asks for changes: one of the repository's people, or a reviewer its rules count.
     pub fn asks_changes(&self) -> bool {
         !self.vetoers.is_empty()

@@ -20,13 +20,13 @@ use co_core::{
 };
 use co_fixtures::{
     github::{
-        ALL_METHODS,
         Batch,
         FakeGitHub,
         Read,
         Together,
         app,
         ci_at,
+        open_state,
     },
     pr,
     tasks::{
@@ -94,18 +94,7 @@ impl Answers {
         ci.passed = vec!["tests".to_owned()];
         Answers {
             ci,
-            merge: MergeState {
-                status: MergeStatus::Clean,
-                decision: None,
-                rebaseable: true,
-                state: PrState::Open,
-                stacked_on: None,
-                into_default: true,
-                by_itself: false,
-                landed: None,
-                vetoers: Vec::new(),
-                methods: ALL_METHODS,
-            },
+            merge: open_state(MergeStatus::Clean),
             notes: Vec::new(),
         }
     }
@@ -632,7 +621,7 @@ fn a_pr_on_another_branch_than_the_default_one_does_not_merge_now() -> Outcome {
         let mut answers = Answers::passing();
         answers.merge.status = status;
         answers.merge.stacked_on = stacked_on.map(str::parse).transpose()?;
-        answers.merge.into_default = false;
+        answers.merge.base = "next".to_owned();
         let printed = answers.state(&desk, URL)?;
         assert!(
             printed.contains(&format!("\nmergeable: {says}\n")),

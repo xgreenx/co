@@ -216,7 +216,7 @@ fn told(to: &str, text: &str) -> (String, bool, String) {
 /// Break: drop the results from the message, or tell the owner while one of the two names is open.
 #[test]
 fn a_row_that_waited_for_two_is_told_at_the_end_of_the_second_with_what_both_left() {
-    let last = "| Last: the page | dry-peer | Mark, Runs | waiting |";
+    let last = "| Last: the page | dry-peer | Mark, Runs | open |";
     let desk = Desk::waits(&[
         "| Mark | dry-developer | | open |",
         "| Runs | dry-team-lead | | open |",
@@ -251,12 +251,12 @@ fn the_first_pass_gives_the_lead_one_list_and_rings_no_owner() {
     let desk = Desk::waits(&[
         "| Mark | dry-developer | | done |",
         "| Gone | dry-developer | | dropped |",
-        "| Last | dry-peer | Mark | waiting |",
+        "| Last | dry-peer | Mark | open |",
         "| Lost | dry-peer | Gone | open |",
         "| Free | dry-peer | | open |",
         "| Held | dry-peer | Free | open |",
     ]);
-    let list = "Unfinished rows whose wait is over, or never ends:\n- T-0001 `Last`, waiting: `Mark` has come\n- T-0001 \
+    let list = "Unfinished rows whose wait is over, or never ends:\n- T-0001 `Last`, open: `Mark` has come\n- T-0001 \
                 `Lost`, open: `Gone` (dropped) never comes\n";
     assert_eq!(desk.heard(), [told(LEAD, list)]);
     assert_eq!(desk.heard(), []);
@@ -311,7 +311,7 @@ fn a_drafts_page_is_asked_of_the_lead_with_what_to_write() {
 /// Break: offer a free row while it waits, offer it at each pass, or say nothing where nobody can take it.
 #[test]
 fn a_free_row_is_offered_once_when_its_wait_ends() {
-    let free = "| Last | free (developer) | Mark | waiting |";
+    let free = "| Last | free (developer) | Mark | open |";
     let (open, done) = (
         ["| Mark | dry-developer | | open |", free],
         ["| Mark | dry-developer | | done |", free],
@@ -644,7 +644,7 @@ fn a_record_of_the_waiting_rows_alone_offers_none_but_those() {
 /// offer it again at a later pass, and a member hears of it twice.
 #[test]
 fn a_row_that_comes_free_while_its_takers_work_is_offered_to_nobody() {
-    let free = "| Last | free (developer) | Mark | waiting |";
+    let free = "| Last | free (developer) | Mark | open |";
     let desk = Desk::waits(&["| Mark | dry-developer | | open |", free]);
     assert_eq!(desk.heard(), []);
     desk.after(&["| Mark | dry-developer | | done |", free]);
@@ -663,14 +663,14 @@ fn a_stop_that_excepts_a_row_keeps_no_review_of_a_request_from_outside() {
     let plan = |mark: &str, state: &str| {
         let review = |name: &str, url: &str, after: &str, state: &str| {
             format!(
-                "| {name}: {url} | free (developer) | none, a review | {after} | {state} | 1 |\n"
+                "| {name}: {url} | free (developer) | review {url} | {after} | {state} | 1 |\n"
             )
         };
         format!(
             "| task | owner | files | after | state | points |\n|---|---|---|---|---|---|\n\
              | Mark | dry-developer | a.rs | | {mark} | 1 |\n{}{}{}{}",
-            review("Ours", ours, "Mark", "waiting"),
-            review("Theirs", theirs, "Mark", "waiting"),
+            review("Ours", ours, "Mark", "open"),
+            review("Theirs", theirs, "Mark", "open"),
             review("Wet", ours, "", state),
             review("Damp", theirs, "", state),
         )
@@ -748,7 +748,7 @@ fn a_held_row_is_the_lead_s_and_an_edit_says_that_the_plan_names_nothing_more() 
 #[test]
 fn a_row_of_a_paused_task_is_told_when_the_task_goes_on() {
     let (last, free) = (
-        "| Last | dry-peer | Mark | waiting |",
+        "| Last | dry-peer | Mark | open |",
         "| Free | free (developer) | | open |",
     );
     let desk = Desk::waits(&["| Mark | dry-developer | | open |", last]);
@@ -824,7 +824,7 @@ fn a_row_that_ends_a_second_time_opens_its_followers_again() {
 /// Break: look for a name in the plans alone, and a row whose line left its plan holds its followers for good.
 #[test]
 fn a_row_that_ended_and_left_its_plan_opens_what_waited_for_it() {
-    let last = "| Last | dry-peer | Mark | waiting |";
+    let last = "| Last | dry-peer | Mark | open |";
     let desk = Desk::waits(&["| Mark | dry-developer | | open |", last]);
     assert_eq!(desk.heard(), []);
     desk.finished("Mark", "docs/mark.md");
@@ -901,7 +901,7 @@ fn a_row_that_somebody_gave_up_reaches_the_lead_with_the_reason() {
 /// Breaks: tell the lead of the split row alone; or leave out which rows came in its place.
 #[test]
 fn a_row_that_waits_for_a_split_row_of_another_task_reaches_its_lead() {
-    let desk = Desk::waits(&["| Last | dry-peer | T-0002 Menu | waiting |"]);
+    let desk = Desk::waits(&["| Last | dry-peer | T-0002 Menu | open |"]);
     let other = desk.tasks.create("Another", &session(MANAGER)).id;
     let plan = |state: &str| {
         let text = format!(
@@ -937,7 +937,7 @@ fn a_row_that_waits_for_a_split_row_of_another_task_reaches_its_lead() {
 /// Break: let a row left open in a closed task count as one that may still end, and its followers wait for good unheard.
 #[test]
 fn a_row_left_open_in_a_closed_task_is_asked_of_the_lead_once() {
-    let last = "| Last | dry-peer | T-0002 Mark | waiting |";
+    let last = "| Last | dry-peer | T-0002 Mark | open |";
     let desk = Desk::waits(&[last]);
     let other = desk.tasks.create("Another", &session(MANAGER)).id;
     assert_eq!(other, "T-0002");
@@ -958,7 +958,7 @@ fn a_row_left_open_in_a_closed_task_is_asked_of_the_lead_once() {
 #[test]
 fn a_row_waits_for_a_request_until_it_is_merged() {
     let (one, two, three) = (pr!(31), pr!(32), pr!(33));
-    let desk = Desk::waits(&[&format!("| Last | dry-peer | {one} | waiting |")]);
+    let desk = Desk::waits(&[&format!("| Last | dry-peer | {one} | open |")]);
     desk.settled(one, PrState::Open);
     assert_eq!(desk.heard(), []);
     desk.settled(one, PrState::Merged);
@@ -967,7 +967,7 @@ fn a_row_waits_for_a_request_until_it_is_merged() {
     );
     assert_eq!(desk.heard(), [told(PEER, &text)]);
     desk.settled(two, PrState::Closed);
-    desk.after(&[&format!("| Last | dry-peer | {two}, {three} | waiting |")]);
+    desk.after(&[&format!("| Last | dry-peer | {two}, {three} | open |")]);
     let heard: Vec<String> = desk.heard().into_iter().map(|(_, _, text)| text).collect();
     assert_eq!(heard.len(), 2, "{heard:?}");
     assert!(heard[0].starts_with(&format!(

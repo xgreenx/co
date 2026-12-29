@@ -9,6 +9,7 @@ mod points;
 mod shares;
 mod stage;
 mod state;
+mod state_cell;
 mod typed;
 mod waits;
 
@@ -76,6 +77,11 @@ pub use stage::{
     Stood,
 };
 pub use state::RowState;
+pub use state_cell::{
+    DROPPED,
+    NoState,
+    StateCell,
+};
 pub use typed::{
     Typed,
     Untyped,
@@ -95,23 +101,12 @@ use crate::{
     task::Take,
 };
 
-/// The `state` of a plan row whose work is over; any other value, an empty cell included, leaves it open.
-const CLOSED: [&str; 2] = [DONE, DROPPED];
-/// The `state` of a plan row whose work is in.
-const DONE: &str = "done";
-/// The `state` of a plan row nobody does.
-pub const DROPPED: &str = "dropped";
-
 /// A markdown table row, and the separator under its header.
 static ROW: LazyLock<Regex> = pattern!(r"^\s*\|.*\|\s*$");
 static RULE: LazyLock<Regex> = pattern!(r"^\s*\|[\s:|]*-[\s:|-]*\|\s*$");
 /// A fenced code block's opening or closing line: its run of three or more backticks or tildes, which a closing line
 /// matches in character and at least in length.
 static FENCE: LazyLock<Regex> = pattern!(r"^\s{0,3}(`{3,}|~{3,})");
-/// A row's name behind the words that say that its own row waits for it: `once Core has merged`.
-static BEHIND: LazyLock<Regex> = pattern!(
-    r"\b(?i:once|after|waits\s+for|wait\s+for)\s+(?:(?:the\s+)?row\s+)?`?(?P<row>[A-Z][\w-]*)"
-);
 /// A markdown link with its text, or a bare URL: it points at a repository without saying the row works in it.
 static LINK: LazyLock<Regex> = pattern!(r"\[[^\]]*\]\([^)]*\)|<?https?://[^\s>]+>?");
 /// A path or glob in a files cell, `build/co/task.py` or `docs/*.md`, or a file name with its extension.
@@ -120,8 +115,8 @@ static PATHS: LazyLock<Regex> = pattern!(r"[\w.*-]+(?:/[\w.*-]+)+|[\w-]+\.[A-Za-
 static IN_TURN: LazyLock<Regex> = pattern!(
     r"(?<repo>[\w.-]+(?:/[\w.-]+)?):(?:\s|$)|[\w.*-]+(?:/[\w.*-]+)+|[\w-]+\.[A-Za-z]\w*"
 );
-/// The end of the files cell of a row whose work is to read a request and to change nothing.
-static READS_ALONE: LazyLock<Regex> = pattern!(r"(?i)\bnone, a review\s*$");
+/// What the files cell of a row whose whole work is to review a request begins with; the request's link follows.
+const REVIEW: &str = "review ";
 /// Parenthesised text in an owner cell, a note beside its owners.
 static PARENS: LazyLock<Regex> = pattern!(r"\([^()]*\)");
 /// The column that lists what a row waits for, each by its name alone.
@@ -138,13 +133,6 @@ pub(crate) const FEATURE: &str = "feature";
 const ORDERS: [&str; 5] = [NEEDS, POINTS, FEATURE, SHARES, "runs in parallel with"];
 /// The columns of the files a row owns.
 const FILES: [&str; 2] = ["files it owns", "files"];
-/// A row's name that calls it a release or a report, whose own work starts once the others' is in.
-static LAST: LazyLock<Regex> = pattern!(r"(?i)^\W*(?:release|report)\b");
-/// The state of an open row somebody can work on or has in a pull request: `open` or a word for work that goes on, alone
-/// or with the request's link.
-static AT_WORK: LazyLock<Regex> = pattern!(
-    r"(?i)^(?:(?:open|working|in work|in progress|(?:in )?review)(?:\s*\(.*https?://\S+/pull/\d.*)?)?$"
-);
 static ANY_WORD: LazyLock<Regex> = pattern!(r"\w");
 
 /// A letter, digit or `_`, as a regex's `\w` reads one.
@@ -283,52 +271,38 @@ impl Row {
         )
     }
 
-    /// Whether its text says that it comes after `other`: `once Core has merged`.
-    fn says_after(&self, other: &Row) -> bool {
-        let mut named = BEHIND.captures_iter(&self.label);
-        named.any(|found| {
-            found
-                .name("row")
-                .is_some_and(|row| Row::id_of(row.as_str()) == other.id())
-        })
-    }
-
-    /// Whether its name, with or without its id, starts with `release` or `report`.
-    fn comes_last(&self) -> bool {
-        let named = self.label.trim_start();
-        let rest = named
-            .split_once(char::is_whitespace)
-            .map_or("", |(_, rest)| rest);
-        LAST.is_match(named) || LAST.is_match(rest)
-    }
-
     /// What of it says who does which part of the work, and when.
     fn split(&self) -> (&str, &str, Option<Points>, &[Need]) {
         (&self.owner, &self.files, self.points, &self.needs)
     }
 
-    /// Its state where that holds the row: `held (…)`, or any other word than those for work that goes on. Not
-    /// `waiting`, which [`Row::held`] reads with what the row names.
-    pub fn on_hold(&self) -> Option<&str> {
-        let state = self
-            .state
+    /// Where its state cell says that it stands: open in a table without that column. An error where the cell is none of
+    /// the forms of [`StateCell`].
+    pub fn stated(&self) -> Result<StateCell<'_>, NoState> {
+        self.state
             .as_deref()
-            .filter(|state| !AT_WORK.is_match(state));
-        state.filter(|_| !self.is_waiting())
+            .map_or(Ok(StateCell::Open), StateCell::try_from)
     }
 
-    /// The request whose review is the row's whole work: the first that its label links, where its files cell ends with
-    /// `none, a review`.
+    /// Its state cell where that holds the row: `held (…)`, or a text of no known form, which nobody may take for open.
+    pub fn on_hold(&self) -> Option<&str> {
+        match self.stated() {
+            Ok(StateCell::Held(_)) | Err(_) => self.state.as_deref(),
+            Ok(StateCell::Open | StateCell::Done(_) | StateCell::Dropped(_)) => None,
+        }
+    }
+
+    /// The request whose review is the row's whole work: its files cell reads `review <link>`.
     pub fn review_of(&self) -> Option<PullRequestRef> {
-        let reads = READS_ALONE.is_match(&self.files);
-        reads
-            .then(|| PullRequestRef::linked(&self.label).next())
-            .flatten()
+        self.files.trim().strip_prefix(REVIEW)?.parse().ok()
     }
 
     /// Whether the files cell names the repository, in any case, by its `owner/name` or its name alone, though not as
     /// a folder of a path; a link names none.
     pub fn names_repo(&self, repo: &Repo) -> bool {
+        if let Some(request) = self.review_of() {
+            return request.repo == *repo;
+        }
         let files = LINK.replace_all(&self.files, "").to_lowercase();
         [repo.as_str(), repo.name()]
             .iter()
@@ -472,37 +446,24 @@ impl Row {
         }
     }
 
-    /// The state cell in lower case; empty for none.
-    fn standing(&self) -> String {
-        self.state.as_deref().unwrap_or_default().to_lowercase()
-    }
-
     /// Whether it names an owner and is not over.
     pub fn open(&self) -> bool {
         ANY_WORD.is_match(&self.owner) && !self.ended()
     }
 
-    /// Whether nothing of it is left to do: its state is done or dropped, alone or with a note behind it, as
-    /// `done (<link>)` has one.
+    /// Whether nothing of it is left to do: its state is done or dropped.
     pub fn ended(&self) -> bool {
-        CLOSED.iter().any(|closed| self.opens_with(closed))
-    }
-
-    /// Whether its state is `closed`, alone or with a note behind it.
-    fn opens_with(&self, closed: &str) -> bool {
-        let state = self.standing();
-        let more = state.strip_prefix(closed);
-        more.is_some_and(|more| !more.starts_with(name_char))
+        self.done() || self.dropped()
     }
 
     /// Whether it was given up: it is over and nothing of it was done.
     pub fn dropped(&self) -> bool {
-        self.ended() && !self.done()
+        matches!(self.stated(), Ok(StateCell::Dropped(_)))
     }
 
     /// Whether it is over and was done.
     pub fn done(&self) -> bool {
-        self.opens_with(DONE)
+        matches!(self.stated(), Ok(StateCell::Done(_)))
     }
 
     /// A label as one line of a list: its first [`LISTED`] characters, `…` where more were cut.
@@ -1118,35 +1079,18 @@ impl Plan {
     }
 
     /// The open rows here that `before` did not hold open and that wait for other open rows here, each with those
-    /// rows' ids; without a release or a report, which has nothing to start with before the others end. A row is
-    /// matched as [`Plan::new_to`] matches one.
+    /// rows' ids; without one marked `[no build]`, which needs no type or endpoint of another. A row is matched as
+    /// [`Plan::new_to`] matches one.
     pub fn waiting_since(&self, before: &Plan) -> Vec<(Row, BTreeSet<String>)> {
-        self.opened_behind(before, Row::waits_for)
-    }
-
-    /// The same rows, each with the other open rows here that its text says it comes after and its `after` cell leaves out.
-    pub fn said_to_wait_since(&self, before: &Plan) -> Vec<(Row, BTreeSet<String>)> {
-        self.opened_behind(before, |row, other| {
-            row.id() != other.id() && row.says_after(other) && !row.waits_for(other)
-        })
-    }
-
-    /// The open rows here that `before` did not hold open, each with the open rows here that it is `behind`; none that is
-    /// behind no row.
-    fn opened_behind(
-        &self,
-        before: &Plan,
-        behind: impl Fn(&Row, &Row) -> bool,
-    ) -> Vec<(Row, BTreeSet<String>)> {
         let (old, rows) = (before.open_rows(), self.open_rows());
         let key = Key::of(before, self);
         let held: BTreeSet<&str> = old.iter().map(|row| key.row(row)).collect();
         let opened = rows
             .iter()
-            .filter(|row| !held.contains(key.row(row)) && !row.comes_last());
+            .filter(|row| !held.contains(key.row(row)) && row.builds() != Some(false));
         opened
             .map(|row| {
-                let first = rows.iter().filter(|other| behind(row, other));
+                let first = rows.iter().filter(|other| row.waits_for(other));
                 (
                     row.clone(),
                     first

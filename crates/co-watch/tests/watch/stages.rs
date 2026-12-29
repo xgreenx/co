@@ -705,7 +705,7 @@ fn a_branch_frees_the_review_of_a_request_from_outside_under_a_stop() {
     let outside = pr!(77);
     let owner = "dry-developer (took; was free (developer))";
     let plan = format!(
-        "| task | owner | files | state |\n|---|---|---|---|\n| Oven. {outside} | {owner} | none, a review | open |\n\
+        "| task | owner | files | state |\n|---|---|---|---|\n| Oven. {outside} | {owner} | review {outside} | open |\n\
          | Door: it opens | {owner} | – | open |\n"
     );
     fs::write(epic.folder.root().join(&epic.task).join("plan.md"), plan).expect("a plan");

@@ -151,6 +151,24 @@ pub fn opened(reference: PullRequestRef, head: impl AsRef<str>) -> PullRequest {
     }
 }
 
+/// How GitHub merges an open request into its repository's default branch, `status` as its `mergeStateStatus`, with nothing
+/// against it.
+pub fn open_state(status: MergeStatus) -> MergeState {
+    MergeState {
+        status,
+        decision: None,
+        rebaseable: true,
+        state: PrState::Open,
+        stacked_on: None,
+        base: "main".to_owned(),
+        default_branch: "main".to_owned(),
+        by_itself: false,
+        landed: None,
+        vetoers: Vec::new(),
+        methods: ALL_METHODS,
+    }
+}
+
 /// CI on `head` of the App's PR from `branch` into `base`, with `state` and no check named.
 pub fn ci_at(
     head: impl AsRef<str>,
