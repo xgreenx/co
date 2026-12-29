@@ -5,6 +5,7 @@ use std::{
     fs,
     io::Read as _,
     os::unix::fs::symlink,
+    path::Path,
     time::{
         Duration,
         Instant,
@@ -35,6 +36,7 @@ use nix::{
 };
 
 use super::{
+    CALLED,
     Machine as Queue,
     OFFERS,
     SAYS,
@@ -219,16 +221,34 @@ impl Clippy<'_> {
 /// A run whose call is a script.
 pub(crate) trait SentBy {
     /// Adds `what`, sent by a call that is this shell script.
-    fn sent_by(&self, bench: &Bench, what: What, call: &str) -> Outcome<u64>;
+    fn sent_by(&self, bench: &Bench, what: What, call: &str) -> Outcome<u64> {
+        self.sent_with(bench, what, call, &[])
+    }
+
+    /// The same with `more` in the environment of the run's process.
+    fn sent_with(
+        &self,
+        bench: &Bench,
+        what: What,
+        call: &str,
+        more: &[(&str, &Path)],
+    ) -> Outcome<u64>;
 }
 
 impl SentBy for Queue {
-    fn sent_by(&self, bench: &Bench, what: What, call: &str) -> Outcome<u64> {
+    fn sent_with(
+        &self,
+        bench: &Bench,
+        what: What,
+        call: &str,
+        more: &[(&str, &Path)],
+    ) -> Outcome<u64> {
         bench
             .folder()
             .join("call")
             .script(&format!("#!/bin/sh\n{call}\n"))?;
-        Ok(self.add_with(what, &[(THERE, bench.folder())]))
+        let there = (THERE, bench.folder());
+        Ok(self.add_with(what, &[&[there], more].concat()))
     }
 }
 
@@ -254,6 +274,35 @@ fn the_files_go_as_they_were_when_the_run_was_added() -> Outcome {
         "{}",
         queue.output(id)
     );
+    Ok(())
+}
+
+/// Breaks: call the other machine only once GitHub has said what it shows; or send anything of a run that then stays here.
+#[test]
+fn the_call_begins_before_github_answers_and_carries_nothing_until_then() -> Outcome {
+    for (file, goes) in [("kept.txt", true), ("Cargo.lock", false)] {
+        let (queue, bench) = (Queue::new(), Bench::open()?);
+        let edited = bench.of(bench.edited(file, "edited\n")?)?;
+        let (pipe, sent) = (queue.pipe("called"), bench.folder().join("sent"));
+        // The end of its input is the end of a call that was asked for nothing.
+        let call = format!(
+            "echo up > '{}'\nread -r order || {{ echo nothing > '{sent}'; exit; }}\necho \"$order\" > '{sent}'\n\
+             echo 'base none'\ncat > /dev/null\n{STARTED}\n{PASSED}\n{}",
+            pipe.display(),
+            ends(0),
+            sent = sent.display(),
+        );
+        let what = What {
+            server: Some("an outsider's code".to_owned()),
+            ..edited
+        };
+        let id = queue.sent_with(&bench, what, &call, &[(CALLED, &pipe)])?;
+        let ended = queue.ended(id);
+        let log = queue.output(id);
+        assert_eq!(ended == State::Ended(End::Passed), goes, "{log}");
+        let sent = fs::read_to_string(sent).unwrap_or_default();
+        assert_eq!(sent.contains("\"commit\""), goes, "{sent}");
+    }
     Ok(())
 }
 
@@ -635,9 +684,10 @@ fn a_program_that_the_clone_names_while_the_run_waits_starts_not() -> Outcome {
     }
     for (held, form) in [("none", "tar\n"), (base.as_str(), "diff\n")] {
         let queue = Queue::new();
+        let hears = bench.hears(held);
+        let (order, answers) = hears.split_once('\n').ok_or("no answer")?;
         let call = format!(
-            "{named}{}\n{STARTED}\n{PASSED}\n{}",
-            bench.hears(held),
+            "{order}\n{named}{answers}\n{STARTED}\n{PASSED}\n{}",
             ends(0)
         );
         let id = queue.sent_by(&bench, bench.run(&TEST)?, &call)?;
