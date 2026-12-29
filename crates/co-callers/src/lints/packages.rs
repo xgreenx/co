@@ -35,7 +35,9 @@ static PUBLIC: LazyLock<Known> = LazyLock::new(|| {
 struct Known {
     /// The packages that open a socket themselves.
     sockets: Vec<String>,
+    #[serde(deserialize_with = "rows")]
     package: Vec<Package>,
+    #[serde(deserialize_with = "rows")]
     module: Vec<Module>,
 }
 
@@ -80,6 +82,51 @@ impl Module {
     pub(crate) fn public() -> &'static [Module] {
         &PUBLIC.module
     }
+}
+
+/// What is known of a package, in whatever language.
+pub(crate) trait Row {
+    /// Its name.
+    fn name(&self) -> &str;
+    /// The names of its calls that ask, and of those that send a write.
+    fn calls(&self) -> [&[String]; 2];
+}
+
+impl Row for Package {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn calls(&self) -> [&[String]; 2] {
+        [&self.calls, &self.sends]
+    }
+}
+
+impl Row for Module {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn calls(&self) -> [&[String]; 2] {
+        [&self.calls, &self.sends]
+    }
+}
+
+/// Rows of which none names one call as an ask and as a write.
+pub(crate) fn rows<'de, D: Deserializer<'de>, R: Row + Deserialize<'de>>(
+    found: D,
+) -> Result<Vec<R>, D::Error> {
+    let rows = Vec::<R>::deserialize(found)?;
+    for row in &rows {
+        let [asks, sends] = row.calls();
+        if let Some(twice) = asks.iter().find(|call| sends.contains(call)) {
+            return Err(D::Error::custom(format!(
+                "`{twice}` of `{}` stands in `calls` and in `sends`: a call asks or writes",
+                row.name()
+            )));
+        }
+    }
+    Ok(rows)
 }
 
 /// The name of a package's crate.
