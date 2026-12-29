@@ -7,6 +7,7 @@ use std::{
         File,
     },
     io::{
+        self,
         BufRead as _,
         BufReader,
     },
@@ -1488,6 +1489,27 @@ fn a_project_that_no_settings_name_asks_the_other_machine_and_then_runs_here() {
     assert_eq!(case.journal(), "cargo test a_name\n".repeat(2));
 }
 
+/// A `gh` that knows one open request, somebody's.
+pub(crate) trait OpenRequest {
+    /// Writes one that answers with request 7, which holds `commit`, from a fork or not. Each question about the open ones
+    /// leaves a line in the file `gh.asked` beside it.
+    fn answers_open(&self, commit: &str, fork: bool) -> io::Result<()>;
+}
+
+impl OpenRequest for Path {
+    fn answers_open(&self, commit: &str, fork: bool) -> io::Result<()> {
+        let answer = format!(
+            r#"{{"data":{{"repository":{{"pullRequests":{{"nodes":[{{"number":7,"title":"One","body":"","isDraft":false,
+            "createdAt":"2026-12-20T10:00:00Z","headRefName":"one","baseRefName":"main","isCrossRepository":{fork},
+            "author":{{"login":"somebody","__typename":"User"}},"additions":1,"deletions":0,"files":{{"nodes":[]}},
+            "commits":{{"nodes":[{{"commit":{{"oid":"{commit}"}}}}]}}}}]}}}}}}}}"#
+        );
+        self.script(&format!(
+            "#!/bin/sh\ncase \"$*\" in *isCrossRepository*) echo >> \"$0.asked\";; esac\ncat <<'END'\n{answer}\nEND\n"
+        ))
+    }
+}
+
 /// Breaks: start the code of a stranger's request, or work on top of it, before the owner lets it; let a member say that he
 /// did; stop the manager; or start it where GitHub does not say whose the commits are.
 #[test]
@@ -1506,15 +1528,8 @@ fn a_stranger_s_commit_starts_by_the_manager_alone() {
     clone.holds_origins("main", &main);
     let strangers = commit("of a stranger");
     let answers = |fork: bool| {
-        let answer = format!(
-            r#"{{"data":{{"repository":{{"pullRequests":{{"nodes":[{{"number":7,"title":"One","body":"","isDraft":false,
-            "createdAt":"2026-12-20T10:00:00Z","headRefName":"one","baseRefName":"main","isCrossRepository":{fork},
-            "author":{{"login":"somebody","__typename":"User"}},"additions":1,"deletions":0,"files":{{"nodes":[]}},
-            "commits":{{"nodes":[{{"commit":{{"oid":"{strangers}"}}}}]}}}}]}}}}}}}}"#
-        );
-        case.path("bin/gh")
-            .script(&format!("#!/bin/sh\ncat <<'END'\n{answer}\nEND\n"))
-            .expect("a gh");
+        let gh = case.path("bin/gh");
+        gh.answers_open(&strangers, fork).expect("a gh");
     };
     let test = ["--", "cargo", "test", "a_name"];
     let add = [&["add"], &test[..]].concat();

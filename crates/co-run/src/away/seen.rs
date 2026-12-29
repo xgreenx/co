@@ -59,7 +59,7 @@ pub(crate) struct Shown {
 }
 
 impl Shown {
-    /// The heads of all branches and pull requests.
+    /// The commits of all of them.
     pub(crate) fn heads(&self) -> BTreeSet<Sha> {
         self.refs.values().cloned().collect()
     }

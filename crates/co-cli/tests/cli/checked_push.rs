@@ -117,6 +117,7 @@ use crate::{
         Case,
         ENGINE,
         Engine as _,
+        OpenRequest as _,
         TOOLCHAINS,
         TWO_TESTS,
     },
@@ -618,6 +619,26 @@ fn a_push_sends_the_commit_it_checked_once_each_check_passed() {
         pushes.clone().run(&["config", "--get", &key])
     };
     assert_eq!([follows("remote"), follows("merge")], ["origin", LIGHTS]);
+}
+
+/// Breaks: take the words by which a push names the other machine for the owner's yes, so that a manager's push runs a
+/// stranger's commit; or ask GitHub whose it is for each check.
+#[test]
+fn a_manager_s_push_starts_no_check_of_a_stranger_s_commit() {
+    let pushes = Pushes::new();
+    let gh = pushes.case.path("bin/gh");
+    gh.answers_open(&pushes.clone().head(), true).expect("a gh");
+    pushes.commits("bulb");
+    let mut push = pushes.case.co(&pushes.clone(), "manager");
+    let push = push.args(["git", "--", "push", "origin", "HEAD"]);
+    let ran = push.output().expect("co runs");
+    let said = String::from_utf8(ran.stderr).expect("text");
+    assert!(!ran.status.success(), "{said}");
+    assert!(said.contains("comes from a stranger's fork"), "{said}");
+    assert_eq!(pushes.checked(), Vec::<String>::new());
+    assert_eq!(pushes.tip(LIGHTS), "");
+    let asked = fs::read_to_string(pushes.case.path("bin/gh.asked"));
+    assert_eq!(asked.expect("the questions").lines().count(), 1);
 }
 
 /// What the daemon is asked during a push.

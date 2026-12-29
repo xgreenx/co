@@ -119,6 +119,7 @@ use co_watch::{
         Lints,
         LintsServed,
         LintsTold,
+        OUTSIDE,
         PushedTo,
         StopsAsk,
         ToDraft,
@@ -912,8 +913,8 @@ fn a_package_that_nobody_knows_is_looked_at_by_hand() {
     assert_eq!(case.said_by(&off, &head).by_hand(), None);
 }
 
-/// Breaks: let a request wait for a build that no pass makes, as one that no task links or a
-/// stranger's; or end the wait while the requests are not known.
+/// Breaks: let a request wait for a build that no pass makes, as one that no task links; or end the wait of a stranger's, or
+/// while the requests are not known.
 #[test]
 fn a_head_that_nobody_builds_does_not_wait() {
     let case = Case::new();
@@ -927,7 +928,7 @@ fn a_head_that_nobody_builds_does_not_wait() {
     for (requests, waits) in [
         (Some(known), true),
         (None, true),
-        (Some(vec![stranger_s]), false),
+        (Some(vec![stranger_s]), true),
         (Some(Vec::new()), false),
     ] {
         *open() = requests.clone();
@@ -1931,8 +1932,8 @@ fn without_a_fence_a_stranger_s_text_is_unread_and_keeps_its_merge() {
     assert_eq!(case.looks.stops(&pr, &head, &case.unread()), None);
 }
 
-/// Breaks: let a stranger's request merge before the lints looked, or with a find of one that refuses; or make it a draft, or
-/// write to anybody of it, as is done of ours.
+/// Breaks: let a stranger's request merge before the lints looked, or with a find of one that refuses; have it wait for a
+/// build, which none makes; or make it a draft, or write to anybody of it, as is done of ours.
 #[test]
 fn a_find_keeps_the_merge_of_a_stranger_s_request_and_nobody_is_told() {
     let mut case = Case::new();
@@ -1941,7 +1942,10 @@ fn a_find_keeps_the_merge_of_a_stranger_s_request_and_nobody_is_told() {
     let pr = URL.parse().expect("a pull request");
     case.pass(&head);
     let stop = case.looks.stops(&pr, &head, &UnreadFiles::default());
-    assert!(matches!(stop, Some(Gap::NotYet(_))), "no build: {stop:?}");
+    let Some(Gap::Tool(why)) = stop else {
+        panic!("no build: {stop:?}")
+    };
+    assert!(why.contains(OUTSIDE), "{why}");
     case.built(&head, &[NEXT]);
     for _ in 0..3 {
         assert_eq!(case.pass(&head).0, Vec::new());

@@ -52,6 +52,7 @@ use co_core::{
     GitDir,
     MANAGER,
     Pid,
+    PullRequestRef,
     Refusal,
     Refuses,
     Repo,
@@ -76,7 +77,6 @@ use co_github::{
     ActionsRun,
     GitHub as _,
     Part,
-    PullRequestRef,
 };
 use co_messages::{
     msg::order::OnRun,
