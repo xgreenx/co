@@ -429,6 +429,16 @@ fn a_session_is_its_member_by_its_id_or_the_claude_session_that_joined() {
     assert_eq!(directory.member(&session("local_other", None)), None);
 }
 
+/// Breaks: name the manager for a member's session, or for one that nobody has.
+#[test]
+fn the_managers_session_alone_names_a_manager() {
+    let directory = directory();
+    assert_eq!(directory.manager_in(&session(MGR, None)), Some(MGR));
+    for other in [DEV, LEAD, "local_standing", "local_unknown"] {
+        assert_eq!(directory.manager_in(&session(other, None)), None, "{other}");
+    }
+}
+
 /// The Claude sessions a member joined from keep the order the task recorded the joins, so the newest join is the last a
 /// reader finds; a session joined again keeps its first place. Break: keep the aliases in a `BTreeMap`, and `c-aa` sorts
 /// first.

@@ -524,7 +524,7 @@ impl<'c, 'e> Queue<'c, 'e> {
 
     /// Whether the manager calls.
     fn is_manager(&self) -> Result<bool, Refusal> {
-        if self.company.typed_for()?.is_some() {
+        if self.company.unsandboxed_manager()?.is_some() {
             return Ok(true);
         }
         let store = self.company.reader()?;
@@ -1399,7 +1399,7 @@ impl AddArgs {
                 // The manager reads the commit first, and its test starts a sandbox, which none does inside a member's.
                 let is_read = self.commit.is_some() && self.mac.as_deref() == Some(MACOS);
                 let manager = match is_read {
-                    true => queue.company.typed_for()?,
+                    true => queue.company.unsandboxed_manager()?,
                     false => None,
                 };
                 match manager {
@@ -1964,7 +1964,8 @@ impl HoldArgs {
 impl AnewArgs {
     fn run(self, queue: &Queue<'_, '_>) -> Result<String, Refusal> {
         let company = queue.company;
-        if company.typed_for()?.is_none() && company.manager(company.reader()?)?.is_none()
+        if company.unsandboxed_manager()?.is_none()
+            && company.manager(company.reader()?)?.is_none()
         {
             return Err(Refusal::new(format!(
                 "the {} alone says what is compiled from nothing",

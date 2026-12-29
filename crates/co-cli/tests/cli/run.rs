@@ -41,6 +41,7 @@ use co_core::{
     Build,
     Env,
     Home,
+    Pid,
     PrOutside,
     RoleKey,
     RunRef,
@@ -91,6 +92,7 @@ use co_store::{
         Change,
         Except,
         FOLDER,
+        StartedPrograms,
     },
     store::{
         StoreError,
@@ -316,6 +318,25 @@ impl Case {
             .expect("a program");
         fs::write(case.path("clone/Cargo.toml"), "[workspace]\n").expect("the manifest");
         (company, case)
+    }
+
+    /// The case whose company has another machine for what runs on Linux, and a commit in its clone.
+    fn with_a_commit() -> (Renamed, Case, String) {
+        let (company, case) = Case::copied("");
+        case.settings(
+            &company,
+            "[leaves]\nmachine = \"work/other\"\nunseen = []\nthreads = 4\n",
+        );
+        let commit = case.path("clone").commit_all("a change");
+        let commit = commit.trim().to_owned();
+        (company, case, commit)
+    }
+
+    /// The words that add a test of `commit` that macOS alone answers.
+    fn of_commit(commit: &str) -> [&str; 9] {
+        [
+            "add", "--mac", "macos", "--commit", commit, "--", "cargo", "test", "a_name",
+        ]
     }
 
     /// The case whose clone has a test that starts a sandbox, `a_door_stays_shut`.
@@ -962,7 +983,7 @@ fn a_test_that_starts_a_sandbox_is_asked_of_the_manager() {
     let said = case.refused("ada", &words);
     let place = clone.canonicalize().expect("the clone");
     let run = format!(
-        "- In a terminal outside any sandbox, since a run starts in the sandbox of whoever adds it: cd {} && co run add --task T-0001 --commit {} --mac macos -- cargo test stays_shut -- '$name'\n",
+        "- Outside any sandbox, since a run starts in the sandbox of whoever adds it: cd {} && co run add --task T-0001 --commit {} --mac macos -- cargo test stays_shut -- '$name'\n",
         place.display(),
         commit.trim()
     );
@@ -1109,6 +1130,34 @@ fn a_commits_test_for_macos_is_the_managers_in_a_terminal() {
     assert_eq!(case.journal(), "as it was read\n");
     let listed = case.passes("ada", &["list", "--all"]);
     assert!(listed.contains("manager"), "{listed}");
+}
+
+/// Breaks: take the test of a commit from a member's session; refuse it to the manager's; or take a program that runs as the
+/// manager of a store that `CO_STORE` names for the company's.
+#[test]
+fn a_commits_test_for_macos_is_taken_from_the_managers_session_alone() {
+    let (_company, case, commit) = Case::with_a_commit();
+    let words = Case::of_commit(&commit);
+    let said = case.refused("ada", &words);
+    assert!(
+        said.contains("what cannot run on Linux is the chef's"),
+        "{said}"
+    );
+
+    let home = Home::at(case.home.path());
+    let store = StoreId::of(case.folder.root()).expect("a store");
+    let programs = StartedPrograms::of(&home.state_dir(&store));
+    let own = Pid::own().read().expect("this process").start();
+    let manager = "manager".parse().expect("a name");
+    programs.keep(&manager, &own).expect("a record");
+    let ran = case.typed(&words);
+    let said = String::from_utf8_lossy(&ran.stderr);
+    assert!(!ran.status.success(), "{said}");
+    assert!(said.contains("run inside a Claude Code session"), "{said}");
+    fs::remove_dir_all(home.state_dir(&store).join("started")).expect("no program");
+
+    case.passes("manager", &words);
+    case.ended(1);
 }
 
 /// Breaks: let a member say it; refuse it to the manager in a terminal; or leave what was compiled.
