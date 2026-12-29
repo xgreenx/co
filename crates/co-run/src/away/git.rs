@@ -25,6 +25,7 @@ use co_core::{
     IfThere as _,
     RunError,
     Sha,
+    Wording,
     pattern,
 };
 use jiff::Timestamp;
@@ -46,10 +47,13 @@ static CAME: LazyLock<Regex> = pattern!(r"^(\w+)\t.*branch '([^']+)' of ");
 
 /// What a log says of a commit that git made in the clone.
 static MADE: LazyLock<Regex> = pattern!(
-    r"^(commit|cherry-pick|revert|rebase( -i)? \((pick|reword|edit|squash|fixup|continue)\))[ :]"
+    r"^(commit|cherry-pick|revert|rebase( -i)? \((pick|reword|edit|squash|fixup|continue)\))[ :]|: Merge made by "
 );
-/// How it ends where git took a commit that was there.
-const TAKEN: &str = ": fast-forward";
+/// What it says where git took a commit that was there.
+const TAKEN: Wording = Wording::new(
+    ": fast-forward",
+    "a log of git has a commit and a text, and no field for how it came",
+);
 
 /// The message of a commit that no branch holds.
 const MESSAGE: &str = "Changes\n";
@@ -287,7 +291,7 @@ impl Git<'_> {
         }
         let log = String::from_utf8_lossy(&log.stdout);
         let made = log.lines().filter_map(|line| line.split_once(' '));
-        let made = made.filter(|(_, how)| MADE.is_match(how) && !how.ends_with(TAKEN));
+        let made = made.filter(|(_, how)| MADE.is_match(how) && !TAKEN.is_in(how));
         made.map(|(commit, _)| Git::id(commit)).collect()
     }
 

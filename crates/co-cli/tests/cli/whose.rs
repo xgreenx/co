@@ -173,6 +173,15 @@ fn a_commit_that_github_holds_for_nobody_is_a_stranger_s_but_for_the_clone_s_own
     assert_eq!(case.stranger(true), None, "GitHub does not hold it");
     case.github.known.insert(pushed_over.clone());
     assert_eq!(case.stranger(true), None, "made in the clone");
+    let clone = case.clone();
+    clone.run(&["checkout", "-q", "-b", "side", "HEAD~1"]);
+    fs::write(clone.join("side.md"), "side").expect("a file");
+    clone.commit_all("side");
+    clone.run(&["merge", "-q", "--no-edit", pushed_over.as_str()]);
+    let merge: Sha = clone.head().parse().expect("a commit");
+    case.github.known.insert(merge);
+    assert_eq!(case.stranger(true), None, "merged in the clone");
+    clone.run(&["checkout", "-q", "-B", "side", pushed_over.as_str()]);
     case.fetched();
     let nobodys = Some(Stranger::Nobodys(pushed_over));
     assert_eq!(case.stranger(true), nobodys);

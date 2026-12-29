@@ -71,14 +71,10 @@ impl<G: GitHub> Whose<'_, G> {
         if own.is_empty() {
             return Ok(None);
         }
-        match self
-            .look
-            .as_ref()
-            .map(|look| look.beyond_branches(clone, commit))
-        {
-            Some(Ok(beyond)) => own = beyond,
-            // Nothing says what the branches hold, so each commit is looked for.
-            None | Some(Err(_)) => {}
+        // Where nothing says what the branches hold, each commit is looked for.
+        let look = self.look.as_ref();
+        if let Some(Ok(beyond)) = look.map(|look| look.beyond_branches(clone, commit)) {
+            own = beyond;
         }
         if own.is_empty() {
             return Ok(None);
