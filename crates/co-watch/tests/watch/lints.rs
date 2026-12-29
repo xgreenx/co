@@ -1112,12 +1112,14 @@ fn what_a_request_below_adds_is_asked_about_there_alone() {
 /// Breaks: ask git about each other open request by itself.
 #[test]
 fn many_open_requests_cost_a_look_no_more_than_one() {
-    let text = |name: &str| format!("export const page = 1\n{}", large(name));
+    let text =
+        |lines: usize| format!("function page() {{\n{}}}\n", "  go();\n".repeat(lines));
     let mut case = Case::new();
     case.build = case.asks().build;
     let refuse = "[lint.growing-function]\nmode = \"refuse\"\n";
     fs::write(case.root().join("build/lints.toml"), refuse).expect("the settings");
-    let heads = ["f", "g", "h"].map(|name| case.push("a.ts", &text(name)));
+    case.base = case.push("a.ts", &text(195));
+    let heads = [215, 216, 217].map(|lines| case.push("a.ts", &text(lines)));
     let later: Vec<Sha> = (0..20)
         .map(|n| case.push("b.ts", &format!("export const b = {n}\n")))
         .collect();
@@ -1140,8 +1142,16 @@ fn many_open_requests_cost_a_look_no_more_than_one() {
         let open = [request(9, head)].into_iter().chain(others).collect();
         *case.open.0.lock().expect("the requests") = Some(open);
         let before = Used::so_far().programs;
-        assert!(!case.says(head).finds.is_empty());
-        Used::so_far().programs - before
+        let finds = case.says(head).finds;
+        let spent = Used::so_far().programs - before;
+        // Without one of a lint that reads one file at a time, no other request is asked about.
+        assert!(
+            finds
+                .iter()
+                .any(|find| find.lint.as_str() == "growing-function"),
+            "{finds:?}"
+        );
+        spent
     };
     System::tell_ended(Used::ended);
     // The first look fetches the repository.
