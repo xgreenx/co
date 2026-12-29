@@ -28,6 +28,7 @@ pub(crate) struct Manifest {
 #[serde(default)]
 struct Workspace {
     members: Vec<String>,
+    exclude: Vec<String>,
     dependencies: BTreeMap<String, Need>,
 }
 
@@ -60,7 +61,20 @@ enum Need {
 impl Manifest {
     /// The one in `folder`; none where there is none that reads.
     pub(crate) fn of(folder: &Path) -> Option<Manifest> {
-        toml::from_str(&fs::read_to_string(folder.join("Cargo.toml")).ok()?).ok()
+        Manifest::read(&fs::read_to_string(folder.join("Cargo.toml")).ok()?)
+    }
+
+    /// The one that `text` is; none where it does not read.
+    pub(crate) fn read(text: &str) -> Option<Manifest> {
+        toml::from_str(text).ok()
+    }
+
+    /// Whether it is the root of the workspace that the package in `folder`, a path from here, belongs to.
+    pub(crate) fn holds(&self, folder: &Path) -> bool {
+        self.workspace.as_ref().is_some_and(|workspace| {
+            let mut excluded = workspace.exclude.iter();
+            !excluded.any(|own| folder.starts_with(own.trim_start_matches("./")))
+        })
     }
 
     /// Whether it is the root of a workspace.

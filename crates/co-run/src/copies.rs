@@ -3,6 +3,7 @@
 
 use std::{
     collections::BTreeMap,
+    env::JoinPathsError,
     ffi::OsStr,
     fs::{
         self,
@@ -39,7 +40,10 @@ use toml::{
 };
 
 use crate::{
-    builds::PastBuilds as _,
+    builds::{
+        PastBuilds as _,
+        VariableName as _,
+    },
     cache::PORT,
     entry::What,
     room::{
@@ -107,6 +111,19 @@ pub enum CopyError {
     /// The settings for cargo are none.
     #[error("the settings of cargo in `[copies]`: {0}")]
     Cargo(#[from] NotToml),
+    /// The folders of programs that a run of a commit looks in can't stand on PATH.
+    #[error("the folders of programs of a run of a commit: {0}")]
+    Path(#[from] JoinPathsError),
+    /// None of those folders holds the program.
+    #[error(
+        "`{program}` is in no folder of programs that a run of a commit looks in: {path}"
+    )]
+    NoProgram {
+        /// The program.
+        program: String,
+        /// The folders.
+        path: String,
+    },
 }
 
 impl CopyError {
@@ -125,6 +142,15 @@ pub struct Copies {
     repo: Repo,
     building: Building,
     carried: Option<Carried>,
+    own: Option<Own>,
+}
+
+/// What a run of a commit stands on in place of its caller's environment.
+#[derive(Clone, Debug, PartialEq)]
+struct Own {
+    home: PathBuf,
+    /// The folders where it looks for its programs, before those of macOS.
+    programs: Vec<PathBuf>,
 }
 
 /// A program that the copy of a run of a commit gets.
@@ -147,6 +173,8 @@ pub(crate) struct Copy {
     building: Building,
     carried: Option<Carried>,
     output: Output,
+    /// What a run of a commit stands on; none where a run takes its caller's environment.
+    own: Option<Own>,
     /// The commit whose run has it for itself: no other run's files, git or build output are ever in it.
     commit: Option<Sha>,
 }
@@ -159,6 +187,16 @@ impl Copies {
             repo: repo.clone(),
             building,
             carried: None,
+            own: None,
+        }
+    }
+
+    /// The same, where a run of a commit takes no variable of its caller that names a program or its settings: its home is
+    /// `home`, and it looks for its programs in `programs` and the folders of macOS alone.
+    pub fn standing_alone(self, home: PathBuf, programs: Vec<PathBuf>) -> Copies {
+        Copies {
+            own: Some(Own { home, programs }),
+            ..self
         }
     }
 
@@ -206,6 +244,7 @@ impl Copies {
             nice: if beside { NICE_BESIDE } else { NICE },
             building: self.building.clone(),
             carried: self.carried.filter(|_| commit.is_some()),
+            own: self.own.clone().filter(|_| commit.is_some()),
             commit,
         }
     }
@@ -235,6 +274,17 @@ impl Copy {
         tree: &Sha,
         words: &[String],
     ) -> Result<process::Command, CopyError> {
+        let env = self.env()?;
+        if let (Some(_), Some(program)) = (&self.own, what.command.first())
+            && !program.contains('/')
+            && env.which_real(program, &self.place).is_none()
+        {
+            let path = env.0.get(OsStr::new("PATH")).cloned().unwrap_or_default();
+            return Err(CopyError::NoProgram {
+                program: program.clone(),
+                path: path.to_string_lossy().into_owned(),
+            });
+        }
         self.output.make_room()?;
         match &self.commit {
             Some(commit) => self.bring(&what.clone, commit),
@@ -243,11 +293,10 @@ impl Copy {
         self.set_cargo()?;
         let mut command = process::Command::new("nice");
         command.arg("-n").arg(self.nice.to_string()).args(words);
-        let env = Env::current().real().for_repo().with_programs();
         let env = env
             .0
             .into_iter()
-            .filter(|(name, _)| !Copy::is_callers(name));
+            .filter(|(name, _)| !name.is_among(CALLERS));
         command.env_clear().envs(env).envs(&self.building.env);
         if let Some(jobs) = self.jobs {
             command.env("RUST_TEST_THREADS", jobs.to_string());
@@ -258,6 +307,10 @@ impl Copy {
             command
                 .env(WRAPPER, "")
                 .env(CARGO, self.place.join("cargo"));
+            // Its name is short: the path of a socket below it has room for about 100 characters.
+            let temporary = self.place.join("t");
+            fs::create_dir(&temporary).map_err(CopyError::io(&temporary))?;
+            command.env("TMPDIR", temporary);
         }
         if let Some(carried) = &self.carried {
             command.env(carried.named, carried.lay(&self.place)?);
@@ -266,29 +319,48 @@ impl Copy {
         Ok(command)
     }
 
+    /// What a run over it gets of its caller's environment, with the PATH where it finds its programs.
+    fn env(&self) -> Result<Env, JoinPathsError> {
+        let env = Env::current();
+        Ok(match &self.own {
+            Some(own) => env.of_commit(&own.home, &own.programs)?.real(),
+            None => env.for_repo().real().with_programs(),
+        })
+    }
+
+    /// Where a run of a commit looks for its programs, and the names of its caller's variables that it does not get; none
+    /// for another run.
+    pub(crate) fn told(&self, command: &process::Command) -> Option<String> {
+        self.own.as_ref()?;
+        let set: BTreeMap<_, _> = command.get_envs().collect();
+        let path = set.get(OsStr::new("PATH")).copied().flatten();
+        let left: Vec<String> = Env::current()
+            .0
+            .keys()
+            .filter(|name| !set.contains_key(name.as_os_str()))
+            .map(|name| name.to_string_lossy().into_owned())
+            .collect();
+        Some(format!(
+            "it looks for its programs in {}\nit does not get these variables of its caller: {}",
+            path.unwrap_or_default().to_string_lossy(),
+            left.join(", ")
+        ))
+    }
+
     /// Its build output.
     pub(crate) fn into_output(self) -> Output {
         self.output
-    }
-
-    fn is_callers(name: &OsStr) -> bool {
-        name.to_str().is_some_and(|name| {
-            let is = |callers: &&str| {
-                name == *callers || callers.ends_with('_') && name.starts_with(callers)
-            };
-            CALLERS.iter().any(is)
-        })
     }
 
     /// Makes the copy hold the files of `tree`, a tree of `clone`, and no other. A file that is the same stays as it is,
     /// so cargo builds again only what changed.
     fn lay(&self, clone: &Path, tree: &Sha) -> Result<(), CopyError> {
         // A clone that is gone by now, or has the tree no more, says nothing of the copy.
-        Copy::git(
+        self.git(
             clone,
             &["rev-parse", "-q", "--verify", &format!("{tree}^{{tree}}")],
         )?;
-        let objects = Copy::git(
+        let objects = self.git(
             clone,
             &[
                 "rev-parse",
@@ -359,7 +431,7 @@ impl Copy {
             None => Ok(()),
         }
         .map_err(CopyError::io(&own))?;
-        Copy::git(&self.files, &["init", "-q", "-b", "main", "--template="])?;
+        self.git(&self.files, &["init", "-q", "-b", "main", "--template="])?;
         Ok(())
     }
 
@@ -379,16 +451,20 @@ impl Copy {
     fn own_git(&self, args: &[&str]) -> Result<String, CopyError> {
         let git = format!("--git-dir={}", self.files.join(".git").display());
         let files = format!("--work-tree={}", self.files.display());
-        Copy::git(
+        self.git(
             &self.files,
             &[&[git.as_str(), files.as_str()], args].concat(),
         )
     }
 
-    /// What `git <args>` prints in `folder`. No hook that a command left there runs.
-    fn git(folder: &Path, args: &[&str]) -> Result<String, CopyError> {
+    /// What `git <args>` prints in `folder`. No hook that a command left there runs. The one of a run of a commit reads no
+    /// settings of a user.
+    fn git(&self, folder: &Path, args: &[&str]) -> Result<String, CopyError> {
         let own = ["-c", "user.name=co", "-c", "user.email=co@localhost"];
-        let env = Env::current().real().for_repo();
+        let env = match &self.own {
+            Some(_) => self.env()?.own_git(),
+            None => Env::current().real().for_repo(),
+        };
         let done = SteadyGit::default()
             .run(
                 &Command::git([&own, args].concat(), DEADLINE)

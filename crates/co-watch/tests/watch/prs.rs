@@ -123,6 +123,7 @@ impl Board {
                 },
                 at: None,
                 by: String::new(),
+                base: "main".to_owned(),
                 branch: "t010-board-prs".into(),
                 fork: false,
                 head: commit_id(head),

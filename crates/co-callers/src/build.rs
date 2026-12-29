@@ -26,7 +26,11 @@ use crate::{
     links::Links,
     lints::{
         Elsewhere,
+        Kept,
         Lints,
+        MARKS,
+        MOST_OLDER,
+        TEXTS,
     },
     loaded::{
         self,
@@ -117,6 +121,12 @@ pub enum BuildError {
     /// The entry points do not read.
     #[error("`{RULES}` does not read: {}: {}", .0.to_string().lines().next().unwrap_or_default(), .0.message())]
     Rules(#[from] TomlError),
+    /// What no other version reads does not read.
+    #[error("`{MARKS}` does not read: {0}")]
+    Marks(TomlError),
+    /// The texts of older versions are too many to be examples.
+    #[error("the texts below `{TEXTS}` take more than {} MB", MOST_OLDER >> 20)]
+    MuchOlder,
     /// They are not held at once.
     #[error("its code, its pages and their settings take more than {} MB", MOST_TEXT >> 20)]
     TooMuch,
@@ -298,6 +308,20 @@ impl Index {
             .map(|(item, _)| (item.file.clone(), item.name.clone()))
             .collect();
         index.tests = Some(tests);
+        let kept = match Kept::of(compiled, &files, index.tests.as_ref()) {
+            Err(BuildError::Marks(_)) if compiled.others => {
+                index.gaps.push(format!("Its {MARKS} does not read."));
+                Kept::default()
+            }
+            Err(why @ BuildError::MuchOlder) if compiled.others => {
+                index.gaps.push(format!("Not read: {why}."));
+                Kept::default()
+            }
+            kept => kept?,
+        };
+        if let Some(lints) = &mut index.lints {
+            lints.kept = Some(kept);
+        }
         Ok(match compiled.others {
             true => index.cut(),
             false => index,
