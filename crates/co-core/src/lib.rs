@@ -33,6 +33,7 @@ mod home;
 mod hook_room;
 mod ids;
 mod json;
+mod last_test;
 mod launchd;
 mod lenient;
 mod live;
@@ -244,6 +245,7 @@ pub use ids::{
     TaskId,
 };
 pub use json::StoreJson;
+pub use last_test::LastTest;
 pub use launchd::LaunchdJob;
 pub use lenient::{
     Lenient,
