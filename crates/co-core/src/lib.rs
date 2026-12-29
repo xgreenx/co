@@ -60,6 +60,7 @@ mod settings_stamp;
 mod sha;
 mod solidity;
 mod staff;
+mod stand;
 mod stored;
 mod subject;
 mod test_command;
@@ -361,8 +362,10 @@ pub use row_id::{
     WordId,
 };
 pub use sandbox_tests::{
+    MAC_TESTED,
     MAC_TESTS,
     SANDBOX_TESTS,
+    SANDBOX_WORDS,
 };
 pub use scope::{
     InScope,
@@ -387,6 +390,11 @@ pub use staff::{
     StaffList,
     StaffRoute,
     StaffRow,
+};
+pub use stand::{
+    BeginsAnother,
+    NotBegun,
+    Stand,
 };
 pub use stored::{
     Opened,

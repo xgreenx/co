@@ -4,6 +4,7 @@
 # hold for it and for each job; root installs the packages of Ubuntu that it writes into ~/packages; <name>.root.sh, where
 # there is one, runs then as root; <name>.build.sh, where there is one, builds the checkout, here and in next.sh;
 # <name>.job.sh as `dev` in each job, after its files came in, with the job's command as its words.
+# With main.pack in its folder the checkout is made from that, without a clone.
 # With a commit as $2 it is the machine of a repository without files of its own: any.sh prepares it at that commit, and
 # nothing of the repository runs while there is a network.
 set -euo pipefail
@@ -37,12 +38,22 @@ install -m 0644 "$own.sh" /home/dev/prepare.sh
 install -m 0644 tools.sh /home/dev/tools.sh
 # What builds main is root's: no code of main puts another file in its place.
 install -m 0644 tools.sh /usr/local/lib/build-tools.sh
+install -m 0644 main.sh /usr/local/lib/build-main.sh
 [ ! -e "$own.build.sh" ] || install -m 0644 "$own.build.sh" /usr/local/lib/build-checkout.sh
 as_dev() { env -i $(cat /etc/build-environment) setpriv --reuid=dev --regid=dev --init-groups --no-new-privs "$@"; }
 cd /home/dev
 as_dev git config --global user.name Build
 as_dev git config --global user.email build@localhost
-if [ -z "${2:-}" ]; then
+if [ -e /root/build/main.pack ]; then
+  # A private repository: nothing here can sign in for it. Its public submodules come from GitHub, below.
+  as_dev git init -q checkout
+  cd checkout
+  as_dev git remote add origin "https://github.com/$1"
+  install -m 0600 -o dev -g dev /root/build/main.pack ../main.pack
+  as_dev bash /usr/local/lib/build-main.sh ../main.pack
+  rm ../main.pack
+  as_dev env GIT_TERMINAL_PROMPT=0 git submodule -q update --init --recursive
+elif [ -z "${2:-}" ]; then
   as_dev git clone -q --recurse-submodules "https://github.com/$1" checkout
   cd checkout
 else

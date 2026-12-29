@@ -66,6 +66,13 @@ impl Layout {
         &self.pieces
     }
 
+    /// Adds the plain `words` as a paragraph below.
+    pub(crate) fn push(&mut self, words: String) {
+        let look = Look::default();
+        self.pieces
+            .push(Piece::Paragraph(vec![Run { text: words, look }]));
+    }
+
     /// Writes `line` as a point below its number, into the list that stands last where it goes on with that.
     fn point(&mut self, line: Vec<Run>, number: Option<u64>, at: usize) {
         if let Some(Piece::List {

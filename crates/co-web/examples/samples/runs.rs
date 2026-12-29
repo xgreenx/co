@@ -147,6 +147,7 @@ impl Queue {
             place: None,
             quiet: false,
             slow_server: None,
+            compiled_anew: Default::default(),
             cleared: None,
             unsent: None,
             tested: None,

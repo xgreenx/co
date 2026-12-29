@@ -88,8 +88,14 @@ static WAITS: LazyLock<Regex> = pattern!(r"^waits ([0-9]{1,4})$");
 /// The machine's first line of a job and its last. Both hold one word, new for each job, that the job never sees: it could
 /// print an end of its own.
 static STARTED: LazyLock<Regex> = pattern!(r"^started [0-9]+ ([0-9a-f]{32})$");
-/// The machine's answer to a job that may go as a difference: the commit whose files it holds, where it knows.
-static BASE: LazyLock<Regex> = pattern!(r"^base (?:([0-9a-f]{40})|none)$");
+/// The machine's answer to a job that may go as a difference: the commit whose files it holds, where it knows, and for a
+/// private repository the `main` that it keeps for the next image.
+static BASE: LazyLock<Regex> =
+    pattern!(r"^base (?:([0-9a-f]{40})|none)(?: main ([0-9a-f]{40}|none))?$");
+/// Its answer to a `main` that it took.
+static KEPT: LazyLock<Regex> = pattern!(r"^kept ([0-9a-f]{40})$");
+/// Its word that it does not take a call, ever or for now, and why.
+static UNTAKEN: LazyLock<Regex> = pattern!(r"^refused(?<now> for now)?: (?<why>.*)$");
 static ENDED: LazyLock<Regex> = pattern!(r"^ended ([0-9a-f]{32}) ([0-9]{1,3}) [0-9]+$");
 
 /// How the log begins once the machine works on the job; the commit follows.
@@ -162,6 +168,38 @@ impl fmt::Display for Joins {
     }
 }
 
+/// What the machine holds of a job's repository, as it says before the files go.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Holds {
+    /// The commit that its image was made from, where it knows.
+    pub base: Option<Sha>,
+    /// What it keeps for the next image of a private repository; none where it says nothing of it.
+    pub main: Option<HeldMain>,
+}
+
+/// The `main` that the machine keeps for an image: none before the first came.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeldMain(Option<Sha>);
+
+impl HeldMain {
+    /// Its commit.
+    pub fn commit(&self) -> Option<&Sha> {
+        self.0.as_ref()
+    }
+}
+
+impl Holds {
+    /// What `line` says; none where it is no such answer.
+    fn read(line: &str) -> Option<Holds> {
+        let said = BASE.captures(line)?;
+        let commit = |at| said.get(at).map(|commit| commit.as_str().parse().ok());
+        Some(Holds {
+            base: commit(1).flatten(),
+            main: commit(2).map(HeldMain),
+        })
+    }
+}
+
 /// The first line of a call, which asks for the job; the files follow it.
 #[derive(Serialize)]
 struct Asked<'a> {
@@ -169,6 +207,18 @@ struct Asked<'a> {
     commit: &'a Sha,
     command: &'a [String],
     send: &'static str,
+    /// That strangers do not read the repository.
+    private: bool,
+}
+
+/// The first line of a call that brings the `main` of a private repository; its pack follows.
+#[derive(Serialize)]
+struct Brings<'a> {
+    repository: &'a Repo,
+    commit: &'a Sha,
+    private: bool,
+    /// The one whose place it takes.
+    keeps: Option<&'a Sha>,
 }
 
 /// How a call reaches the machine.
@@ -293,7 +343,7 @@ impl Machine {
     pub fn run(
         &self,
         job: &Job,
-        files: impl Fn(Option<&Sha>) -> Result<Parcel, Stays>,
+        files: impl Fn(&Holds) -> Result<Parcel, Stays>,
         waits: &Path,
         parts: &mut [Part<'_>],
     ) -> Result<Vec<Result<Ended, Stays>>, Stays> {
@@ -316,14 +366,16 @@ impl Machine {
         Stays::Shut("the other machine is closed or silent".to_owned())
     }
 
-    /// Why `line` in the place of a job's start sends the run elsewhere: a job that is refused is refused again.
+    /// Why `line` in the place of a job's start sends the run elsewhere: a job that is refused is refused again, but for one
+    /// that waits for its image.
     fn untaken(line: &str) -> Stays {
-        match line.strip_prefix("refused: ") {
-            Some(why) => Stays::Here(format!(
-                "the other machine refuses the job: {}",
-                why.shown()
-            )),
-            None => Machine::closed(),
+        let Some(refused) = UNTAKEN.captures(line) else {
+            return Machine::closed();
+        };
+        let why = refused["why"].shown();
+        match refused.name("now") {
+            Some(_) => Stays::Shut(format!("the other machine is not ready: {why}")),
+            None => Stays::Here(format!("the other machine refuses the job: {why}")),
         }
     }
 }
@@ -343,7 +395,7 @@ impl Opened<'_> {
     pub(crate) fn run(
         self,
         job: &Job,
-        files: impl Fn(Option<&Sha>) -> Result<Parcel, Stays>,
+        files: impl Fn(&Holds) -> Result<Parcel, Stays>,
         waits: &Path,
         parts: &mut [Part<'_>],
     ) -> Result<Vec<Result<Ended, Stays>>, Stays> {
@@ -362,15 +414,53 @@ impl Opened<'_> {
         ends.ok_or_else(|| Stays::Lost(vec![UNAPPLIED.to_owned()]))
     }
 
+    /// Brings `files`, the pack of `main` of the private repository `repo`, in the place of `kept`.
+    pub(crate) fn keeps(
+        self,
+        (repo, main): (&Repo, &Sha),
+        kept: &HeldMain,
+        files: &[u8],
+    ) -> Result<(), Stays> {
+        let asked = Brings {
+            repository: repo,
+            commit: main,
+            private: true,
+            keeps: kept.commit(),
+        };
+        let mut line = serde_json::to_vec(&asked)
+            .map_err(|error| Stays::Here(format!("the call is not written: {error}")))?;
+        line.push(b'\n');
+        let Opened {
+            machine,
+            call,
+            mut to,
+            lines,
+        } = self;
+        // Where the machine refuses, it reads no further: its word tells why.
+        let went = to
+            .write_all(&line)
+            .and_then(|()| to.write_all(files))
+            .and_then(|()| to.end());
+        let said = lines.recv_timeout(machine.opens).map_err(|_| match went {
+            Ok(()) => call.closed(),
+            Err(error) => call.closed().without_files(&error),
+        })?;
+        match KEPT.captures(&said) {
+            Some(took) if took[1] == *main.as_str() => Ok(()),
+            Some(_) | None => Err(Machine::untaken(&said)),
+        }
+    }
+
     /// One call for `job`. None where its files went as a difference that the machine did not take.
     fn once(
         self,
         job: &Job,
-        files: &impl Fn(Option<&Sha>) -> Result<Parcel, Stays>,
+        files: &impl Fn(&Holds) -> Result<Parcel, Stays>,
         waits: &Path,
         parts: &mut [Part<'_>],
     ) -> Result<Option<Vec<Result<Ended, Stays>>>, Stays> {
-        let difference = job.shown.is_some();
+        // Of a private repository the machine has to say first that it knows it as one.
+        let difference = job.shown.is_some() || job.private.is_some();
         let asked = Asked {
             repository: &job.repo,
             commit: &job.commit,
@@ -379,6 +469,7 @@ impl Opened<'_> {
                 true => "diff",
                 false => "tar",
             },
+            private: job.private.is_some(),
         };
         let mut sent = serde_json::to_vec(&asked)
             .map_err(|error| Stays::Here(format!("the job is not written: {error}")))?;
@@ -422,13 +513,15 @@ impl Opened<'_> {
                     .ok()
                     .and_then(|()| heard.place(waits))
                     .ok_or_else(|| call.closed())?;
-                let base = BASE
-                    .captures(&first)
-                    .ok_or_else(|| Machine::untaken(&first))?;
-                let base = base.get(1).and_then(|base| base.as_str().parse().ok());
-                files(base.as_ref())?
+                let mut holds =
+                    Holds::read(&first).ok_or_else(|| Machine::untaken(&first))?;
+                // A job whose difference it did not take goes whole, a private one too, which asks this way each time.
+                if job.shown.is_none() {
+                    holds.base = None;
+                }
+                files(&holds)?
             }
-            false => files(None)?,
+            false => files(&Holds::default())?,
         };
         if let Parcel::Difference(_, joins) = &parcel {
             heard.joins = joins.clone();

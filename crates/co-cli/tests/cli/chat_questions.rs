@@ -93,7 +93,7 @@ use crate::{
 };
 
 /// The question of `user` in the channel of the team, written as message `n` of its own thread.
-fn question(user: &str, n: u32, words: &str) -> Outcome<TeamQuestion> {
+pub(crate) fn question(user: &str, n: u32, words: &str) -> Outcome<TeamQuestion> {
     let mut by = asker(user);
     by.place = SlackPlace::Channel("T0EXAMPLE/C0TEAM".parse()?);
     Ok(TeamQuestion {
@@ -103,6 +103,7 @@ fn question(user: &str, n: u32, words: &str) -> Outcome<TeamQuestion> {
         words: ChatWords::from(words.to_owned()),
         before: Vec::new(),
         after: Vec::new(),
+        files: Vec::new(),
     })
 }
 

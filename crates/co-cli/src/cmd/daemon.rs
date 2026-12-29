@@ -141,7 +141,10 @@ use co_github::{
     Work,
 };
 use co_messages::{
-    answer::Identify,
+    answer::{
+        Identify,
+        Served,
+    },
     members::KeptStaff,
     messages::{
         mailroom::{
@@ -240,7 +243,6 @@ use super::{
     msg::ring::Machine,
     offer::LiveOffers,
     slack::{
-        handed::HandedFile,
         members::Members,
         merged::{
             Merged,
@@ -249,17 +251,17 @@ use super::{
             TellsRules,
             TellsSettings,
         },
-        released::ReleasedTasks,
-        shelf::{
-            ShelfSources,
-            TellsShelf,
-        },
+        shelf::TellsShelf,
         tasks::{
             CancelsTasks,
             ChatTasks,
             TakesQuestions,
             TakesTasks,
             TellsNews,
+        },
+        try_answers::{
+            BasisRoute,
+            TellsBasis,
         },
     },
 };
@@ -442,6 +444,36 @@ struct SlackDoor {
     listener: UnixListener,
     /// What is handed in there.
     tasks: Arc<ChatTasks>,
+}
+
+/// The company's side of the chat, for the application at its door and for members at the daemon's socket.
+struct Chat {
+    /// What an answer keeps to.
+    rules: Arc<TellsRules>,
+    /// What answers are drawn from.
+    shelf: Arc<TellsShelf<Gh>>,
+    /// The tasks and questions from there.
+    tasks: Arc<ChatTasks>,
+}
+
+impl Chat {
+    /// What it answers to members; `identify` names each.
+    fn handlers(&self, identify: &Arc<dyn Identify>) -> Vec<Arc<dyn Handler>> {
+        let members = Members {
+            tasks: Arc::clone(&self.tasks),
+        };
+        let basis = TellsBasis {
+            settings: Arc::clone(&self.tasks.settings),
+            rules: Arc::clone(&self.rules),
+            shelf: Arc::clone(&self.shelf),
+        };
+        let mut handlers = members.handlers(identify);
+        handlers.push(Arc::new(Served::<BasisRoute, _>::of(
+            basis,
+            Arc::clone(identify),
+        )));
+        handlers
+    }
 }
 
 /// `handler`, for the company's application in Slack alone.
@@ -871,11 +903,25 @@ impl Daemon {
         let (missing, missed) = mpsc::sync_channel(1);
         let docker = self.docker(&room, &kept)?;
         let common = Common::of(self, Arc::clone(&room), kept, docker.as_ref())?;
-        let chat = (self.serves == Serves::Company).then(|| self.chat(common.now()));
-        let members = chat.as_ref().map(|tasks| Members {
-            tasks: Arc::clone(tasks),
+        let chat = (self.serves == Serves::Company)
+            .then(|| self.chat(common.now(), Arc::clone(&common.words)));
+        let chat = chat.map(|tasks| Chat {
+            rules: Arc::new(TellsRules(Merged::of(
+                Env::current(),
+                self.main.clone(),
+                RULES,
+            ))),
+            shelf: Arc::new(TellsShelf::of(
+                Arc::clone(&tasks.settings),
+                common.slack_sources(),
+                Arc::new(common.released()),
+                Arc::new(SystemClock),
+            )),
+            tasks,
         });
-        let (server, tended) = common.server(arriving, missing, members)?;
+        let handlers = chat.as_ref().map(|chat| chat.handlers(&common.identify));
+        let (server, tended) =
+            common.server(arriving, missing, handlers.unwrap_or_default())?;
         let duties = Starting::over(&common)?;
         let moves = Moves::start(Arc::clone(&room), self.sources()?).map_err(|e| {
             Refusal::new(format!(
@@ -888,11 +934,7 @@ impl Daemon {
             socket: self.socket(),
         }
         .bind()?;
-        let slack = chat
-            .map(|tasks| {
-                self.slack_door(common.slack_sources(), common.released(), tasks)
-            })
-            .transpose()?;
+        let slack = chat.map(|chat| self.slack_door(chat)).transpose()?;
         let sends = self.sends(&common.room, &common.staff, Arc::clone(&common.clock));
         let calls = self.calls_door(Arc::clone(&common.identify), sends)?;
         tracing::debug!(
@@ -925,9 +967,10 @@ impl Daemon {
     }
 
     /// The tasks from the chat, for the company as it is `now`.
-    fn chat(&self, now: Now) -> Arc<ChatTasks> {
+    fn chat(&self, now: Now, words: Arc<Words>) -> Arc<ChatTasks> {
         Arc::new(ChatTasks {
-            file: HandedFile::of(&self.home.state_dir(&self.id)),
+            file: Arc::clone(&now.chat),
+            words,
             settings: Arc::new(Merged::of(Env::current(), self.main.clone(), SETTINGS)),
             tables: self.settings.clone(),
             now,
@@ -963,25 +1006,16 @@ impl Daemon {
         Ok(Some((calls, listener)))
     }
 
-    /// The door of the company's application in Slack, bound beside the daemon's socket, where it answers from
-    /// `sources` and what is `released`, and takes `tasks`.
-    fn slack_door(
-        &self,
-        sources: ShelfSources<Gh>,
-        released: ReleasedTasks,
-        tasks: Arc<ChatTasks>,
-    ) -> Result<SlackDoor, Refusal> {
-        let settings = Arc::clone(&tasks.settings);
-        let rules = Merged::of(Env::current(), self.main.clone(), RULES);
-        let shelf = TellsShelf::of(
-            Arc::clone(&settings),
-            sources,
-            Arc::new(released),
-            Arc::new(SystemClock),
-        );
+    /// The door of the company's application in Slack, bound beside the daemon's socket.
+    fn slack_door(&self, chat: Chat) -> Result<SlackDoor, Refusal> {
+        let Chat {
+            rules,
+            shelf,
+            tasks,
+        } = chat;
         let handlers = [
-            kept(TellsSettings(settings)),
-            kept(TellsRules(rules)),
+            kept(TellsSettings(Arc::clone(&tasks.settings))),
+            kept(rules),
             kept(shelf),
             kept(TakesTasks(Arc::clone(&tasks))),
             kept(TakesQuestions(Arc::clone(&tasks))),

@@ -95,6 +95,7 @@ impl Door {
             commit: "1".repeat(40).parse()?,
             command: ["cargo", "test"].map(str::to_owned).into(),
             shown: None,
+            private: None,
             hosted: None,
             runners: Runners::default(),
         };
@@ -248,6 +249,7 @@ fn a_shut_door_is_no_reason_to_run_here() -> Outcome {
         commit: "1".repeat(40).parse()?,
         command: vec!["cargo".to_owned()],
         shown: None,
+        private: None,
         hosted: None,
         runners: Runners::default(),
     };

@@ -32,6 +32,7 @@ use self::{
         Forgets,
         Say,
     },
+    try_answers::TriesAnswers,
 };
 use crate::{
     Checked,
@@ -47,11 +48,13 @@ pub mod key;
 pub mod members;
 pub mod merged;
 pub mod news;
+pub mod posted;
 pub mod questions;
 pub mod released;
 pub mod shelf;
 pub mod site;
 pub mod tasks;
+pub mod try_answers;
 
 /// `co slack`.
 #[derive(Debug, Args)]
@@ -73,6 +76,10 @@ pub enum SlackCommand {
     Look(SlackLook),
     /// Take the application's two tokens and its API key from the owner, who types them in a terminal; nothing shows them.
     Key,
+    /// Put the questions of a file to the application's answerer, as somebody in a channel would, and print what it says. It
+    /// answers from what serves now, on your own sign-in to Claude. Slack, the team and the record hear nothing of it.
+    #[command(name = "ask")]
+    TriesAnswers(TriesAnswers),
     /// Say something in the thread of a task that came from Slack: its team lead or the manager. Or answer a question from
     /// Slack: the manager, who first sees who will read it.
     Say(Say),
@@ -101,7 +108,10 @@ impl Command for SlackArgs {
     /// The application waits on no one's queue: launchd starts it.
     fn queue(&self) -> QueueCheck {
         match self.act {
-            None | Some(SlackCommand::Look(_) | SlackCommand::Key) => QueueCheck::Read,
+            None
+            | Some(
+                SlackCommand::Look(_) | SlackCommand::Key | SlackCommand::TriesAnswers(_),
+            ) => QueueCheck::Read,
             Some(
                 SlackCommand::Say(_)
                 | SlackCommand::Finishes(_)
@@ -119,6 +129,7 @@ impl Command for SlackArgs {
         match (self.act, self.door) {
             (Some(SlackCommand::Look(look)), _) => look.run(ctx),
             (Some(SlackCommand::Key), _) => SlackKeys::renew(ctx),
+            (Some(SlackCommand::TriesAnswers(tries)), _) => tries.run(ctx),
             (Some(SlackCommand::Say(say)), _) => say.run(ctx),
             (Some(SlackCommand::Finishes(finishes)), _) => finishes.run(ctx),
             (Some(SlackCommand::Drops(drops)), _) => drops.run(ctx),

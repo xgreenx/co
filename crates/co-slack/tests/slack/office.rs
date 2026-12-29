@@ -19,7 +19,10 @@ use co_core::{
 use co_reader::{
     Ask,
     AskError,
+    FileContent,
+    GivenFile,
     Leaving,
+    LeftOut,
     Replied,
     Reply as Answer,
     ReplyError,
@@ -185,6 +188,10 @@ pub struct Office {
     pub news: Mutex<Option<Awaited>>,
     /// How often its sources don't come before they do.
     pub shut: Mutex<u32>,
+    /// The numbers of the files that show a credential.
+    pub credentials: Vec<u32>,
+    /// The files that each question came with, as the model got them.
+    read: Mutex<Vec<Vec<GivenFile>>>,
     did: Mutex<Vec<Did>>,
 }
 
@@ -209,8 +216,15 @@ impl Office {
             pause: Mutex::default(),
             news: Mutex::default(),
             shut: Mutex::default(),
+            credentials: Vec::new(),
+            read: Mutex::default(),
             did: Mutex::default(),
         }
+    }
+
+    /// The files of each question that the model answered.
+    pub fn read(&self) -> Vec<Vec<GivenFile>> {
+        self.read.lock().expect("the files").clone()
     }
 
     fn note(&self, did: Did) {
@@ -277,6 +291,10 @@ impl Mind for &Office {
     fn reply(&self, asked: &ChatQuestion<'_>) -> Result<Replied, ReplyError> {
         assert_eq!(asked.rules, "Name the unit.");
         self.note(Did::Replied);
+        self.read
+            .lock()
+            .expect("the files")
+            .push(asked.files.to_vec());
         if let Some((began, goes_on)) = self.pause.lock().expect("the pause").take() {
             began.send(()).expect("the test waits");
             goes_on.recv().expect("the test goes on");
@@ -288,6 +306,14 @@ impl Mind for &Office {
             },
             spent: Default::default(),
         })
+    }
+
+    fn clean(&self, files: &mut [GivenFile], _: &SlackSettings) {
+        for file in files {
+            if self.credentials.contains(&file.number) {
+                file.content = FileContent::Left(LeftOut::Credential);
+            }
+        }
     }
 }
 
