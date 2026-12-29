@@ -1902,8 +1902,8 @@ fn a_failed_look_keeps_what_was_told_and_its_time() {
 }
 
 /// A merge state is asked again once an event may have moved it, its head moved or GitHub was working it out. Breaks,
-/// each in turn: ask at each look; ask at each event of the repository; pass over a push to its base, a check of its
-/// commit, or another request that merged; never ask again; keep the state of another head, of `Unknown`, or of a
+/// each in turn: ask at each look; ask at each event of the repository; pass over a push to its base, a review of it, or
+/// another request that merged; never ask again; keep the state of another head, of `Unknown`, or of a
 /// request that GitHub's answer leaves out.
 #[test]
 fn a_merge_state_is_asked_again_only_where_it_may_have_moved() {
@@ -1918,7 +1918,11 @@ fn a_merge_state_is_asked_again_only_where_it_may_have_moved() {
     let (times, told) = asked(&desk, &clean(), &Told::default(), &none);
     assert_eq!(times, 1);
     assert_eq!(asked(&desk, &clean(), &told, &none).0, 0, "nothing moved");
-    assert_eq!(asked(&desk, &clean(), &told, &here).0, 1, "an event came");
+    assert_eq!(
+        asked(&desk, &clean(), &told, &here).0,
+        0,
+        "it stands the same"
+    );
     let suite = |head: &str| GitHubEvent {
         number: None,
         head: Some(commit_id(head)),
@@ -1935,8 +1939,9 @@ fn a_merge_state_is_asked_again_only_where_it_may_have_moved() {
         ..event(Kind::Push)
     };
     for (event, times) in [
-        (suite(HEAD), 1),
+        (suite(HEAD), 0),
         (suite(MERGED), 0),
+        (event(Kind::PullRequestReview), 1),
         (other(PrChange::State), 1),
         (other(PrChange::Pushed), 0),
         (other(PrChange::Aside), 0),
@@ -1952,7 +1957,7 @@ fn a_merge_state_is_asked_again_only_where_it_may_have_moved() {
         merge_state: [].into(),
         ..clean()
     };
-    let left_out = asked(&desk, &hidden, &told, &here).1;
+    let left_out = asked(&desk, &hidden, &told, &moved(Kind::PullRequest)).1;
     assert!(
         left_out
             .of(&pull(URL))
@@ -1987,6 +1992,55 @@ fn a_merge_state_is_asked_again_only_where_it_may_have_moved() {
         desk.write(role, there);
     }
     assert_eq!(asked(&desk, &clean(), &told, &none).0, 1, "another head");
+}
+
+/// GitHub's word on a merge rests on the required checks, and on how all of them ended. Breaks: ask at the end of each
+/// check; wait for the checks that no rule asks for; or pass over a required one that ended or runs again.
+#[test]
+fn a_merge_state_is_asked_again_once_the_checks_it_rests_on_stand_otherwise() {
+    let mut desk = Desk::open();
+    desk.at_merge();
+    let names = |names: &[&str]| -> Vec<String> {
+        names.iter().map(|name| (*name).to_owned()).collect()
+    };
+    let stands = |state: RollupState, running: &[&str], passed: &[&str]| Ci {
+        required: names(&["ci"]),
+        running: names(running),
+        passed: names(passed),
+        ..ci(HEAD, state, &[])
+    };
+    let (runs, ends) = (RollupState::Pending, RollupState::Success);
+    let begun = stands(runs, &["ci", "docs", "macOS"], &[]);
+    let aside = stands(runs, &["ci", "macOS"], &["docs"]);
+    let tested = stands(runs, &["macOS"], &["ci", "docs"]);
+    let whole = stands(ends, &[], &["ci", "docs", "macOS"]);
+    let free = |ci: &Ci| Ci {
+        required: Vec::new(),
+        ..ci.clone()
+    };
+    let check = moved(Kind::CheckRun);
+    for (case, before, after, times) in [
+        ("a check that no rule asks for", &begun, &aside, 0),
+        ("the required one, while another runs", &aside, &tested, 1),
+        ("the last one", &tested, &whole, 1),
+        ("the required one runs again", &whole, &aside, 1),
+        (
+            "where no rule asks for any",
+            &free(&begun),
+            &free(&aside),
+            1,
+        ),
+    ] {
+        let last = desk.look(
+            &github(before.clone()),
+            &mut NoCarry,
+            &Told::default(),
+            &MovedRepos::default(),
+        );
+        let github = github(after.clone());
+        desk.look(&github, &mut NoCarry, &last, &check);
+        assert_eq!(github.batched(Batch::MergeStates).len(), times, "{case}");
+    }
 }
 
 /// Checks are asked again only once an event may have moved the request or its head, a verdict names another head, or
@@ -2510,7 +2564,7 @@ fn a_look_says_why_it_asks() {
     let unread = "not read yet";
     assert_eq!(whys(&github, 0, &none), [unread, unread]);
     assert_eq!(whys(&github, 1, &none), ["", ""]);
-    assert_eq!(whys(&github, 2, &moved(Kind::CheckRun)), ["a check", ""]);
+    assert_eq!(whys(&github, 2, &moved(Kind::CheckRun)), ["", ""]);
     let words = "words on it";
     assert_eq!(whys(&github, 3, &moved(Kind::IssueComment)), [words, words]);
     let late = "an answer right after its event";
