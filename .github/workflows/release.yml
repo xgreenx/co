@@ -174,9 +174,10 @@ jobs:
       - name: Build it
         # It links the compiler itself, whose parts the toolchain leaves out.
         run: |
-          sh .github/again.sh rustup toolchain install 1.100.1 --profile minimal --component rustc-dev,llvm-tools
-          sh .github/again.sh sh clippy/fetch.sh 1.100.1
-          cd clippy/1.100.1
+          rust=$(sh .github/rust.sh)
+          sh .github/again.sh rustup toolchain install "$rust" --profile minimal --component rustc-dev,llvm-tools
+          sh .github/again.sh sh clippy/fetch.sh "$rust"
+          cd "clippy/$rust"
           cargo build --release --locked
           strip -x -o "$RUNNER_TEMP/co-clippy" target/release/co-clippy
           gzip -9n "$RUNNER_TEMP/co-clippy"
@@ -342,7 +343,7 @@ jobs:
         run: |
           release="$RUNNER_TEMP/release"
           cp LICENSE.md "$release"
-          sh .github/again.sh sh clippy/fetch.sh 1.100.1
+          sh .github/again.sh sh clippy/fetch.sh "$(sh .github/rust.sh)"
           python3 -I licences/licences.py aarch64-apple-darwin > "$release/co-licences.txt"
           cd "$release"
           shasum -a 256 "$PROGRAM" > "$PROGRAM.sha256"

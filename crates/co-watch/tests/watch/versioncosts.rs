@@ -839,6 +839,52 @@ fn a_way_back_tells_nothing_again() {
     drop(meter);
 }
 
+/// Breaks: set the first stretch alone against the dearest before; tell at each pass, or again what the first stretch told;
+/// tell of a few dear stretches among the others, of as few before, or of a version in which more commands ran.
+#[test]
+fn a_rise_that_stays_is_told_once_below_the_dearest_stretch_before() {
+    let meter = meter();
+    let of = |version, began, runs, core: u64| Stretch {
+        whole: Cost {
+            own_us: core * 1_000_000,
+            ..Cost::default()
+        },
+        ..stretch(version, began, (runs, 50), 0)
+    };
+    let mixed = [100, 400, 100, 100, 100];
+    let few = [110, 110, 390, 390, 110];
+    for (before, runs, later, tells) in [
+        (&mixed[..], 100, [220; 5], [0, 0, 0, 0, 1, 0]),
+        (&mixed, 100, few, [0; 6]),
+        (&mixed, 250, [220; 5], [0; 6]),
+        (&mixed[..4], 100, [220; 5], [0; 6]),
+        (&[100; 5], 100, [220; 5], [1, 0, 0, 0, 0, 0]),
+    ] {
+        let kitchen = Kitchen::open();
+        for (began, core) in (0..).zip(before) {
+            kitchen.keeps(&of("1.0", began, 100, *core));
+        }
+        let mut told = CostsTold::default();
+        let mut hears = Vec::new();
+        for (began, core) in (0..).zip(later) {
+            kitchen.keeps(&of("2.0", 10 + 2 * began, runs, core));
+            let until = at(11 + 2 * began);
+            let mut duty = kitchen.duty("2.0", until);
+            hears.extend(duty.pass(&mut told, until + MINUTE));
+        }
+        let mut again = kitchen.duty("2.0", at(30));
+        hears.extend(again.pass(&mut told, at(30) + MINUTE));
+        let counts: Vec<usize> = hears.iter().map(Vec::len).collect();
+        assert_eq!(counts, tells, "{before:?}, then {later:?} with {runs} runs");
+        for tell in hears.iter().flatten() {
+            assert_eq!(tell.address, TEAM_LEAD);
+            let said = "**the whole daemon:** 220.0 s of processor time, before 100.0 s of processor time; 2.2 times as much";
+            assert!(tell.text.contains(said), "{}", tell.text);
+        }
+    }
+    drop(meter);
+}
+
 /// Break: fail the pass.
 #[test]
 fn a_team_lead_hears_of_them_all_where_no_request_is_known() {

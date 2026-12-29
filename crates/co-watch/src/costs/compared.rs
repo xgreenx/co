@@ -286,6 +286,47 @@ impl Compared {
         found
     }
 
+    /// What a team lead hears where the middle of `own`, stretches of the version, costs clearly more processor time than that
+    /// of all the stretches before, by the stretch and by the command that ran; none where the first one told it already. The
+    /// parts that seldom run count here: a stretch without them is one of those in the middle.
+    pub(crate) fn rise(&self, own: &[Stretch]) -> Option<Tell> {
+        let is_told =
+            |one: &Costlier| one.what == Costed::Whole && one.measure == Measure::Core;
+        if self.before.len() < own.len() || self.costlier().iter().any(is_told) {
+            return None;
+        }
+        let middle = |stretches: &[Stretch], of: fn(&Stretch) -> f64| {
+            let mut costs: Vec<f64> = stretches.iter().map(of).collect();
+            costs.sort_by(f64::total_cmp);
+            costs.get(costs.len() / 2).copied().unwrap_or_default()
+        };
+        let paces: [fn(&Stretch) -> f64; 2] = [
+            |one| one.whole.core_us() as f64 * one.times(),
+            |one| one.whole.core_us() as f64 / one.runs().max(1) as f64,
+        ];
+        let [before, each_before] = paces.map(|pace| middle(&self.before, pace));
+        let [now, each_now] = paces.map(|pace| middle(own, pace));
+        let is_more = now - before >= Measure::Core.worth()
+            && now >= before * TIMES
+            && each_now >= each_before * TIMES;
+        let rise = is_more.then(|| Costlier {
+            what: Costed::Whole,
+            measure: Measure::Core,
+            before,
+            now,
+            each: (each_before > 0.0).then_some((each_before, each_now)),
+        })?;
+        let text = format!(
+            "co {} costs clearly more all the time: the middle of its first {} full eight minutes against the middle of those \
+             of the versions before it ({}):\n{rise}\nFind out why, and mend it or answer why it is worth that. `co costs` \
+             shows all of it.",
+            self.now.version,
+            own.len(),
+            self.earlier(),
+        );
+        Some(Tell::act(TEAM_LEAD.to_owned(), text, Wake::Now))
+    }
+
     /// The stretches of each version before.
     fn versions(&self) -> impl Iterator<Item = &[Stretch]> {
         self.before.chunk_by(|a, b| a.version == b.version)
