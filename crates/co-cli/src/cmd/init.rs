@@ -98,6 +98,8 @@ static PLACEHOLDERS: LazyLock<Regex> = pattern!(
 );
 /// The oldest git that a company works with: it makes the tasks' branch and folder in one step.
 const OLDEST_GIT: GitVersion = GitVersion(2, 42);
+/// Apple's git, which a run of a commit starts, whatever git PATH names.
+const APPLES_GIT: &str = "/usr/bin/git";
 /// How long one git of `co init` may run.
 const GIT: Duration = Duration::from_secs(30);
 /// How long `gh` may take to name its account.
@@ -209,6 +211,11 @@ pub enum InitError {
         "git {0} is too old, co needs {OLDEST_GIT} or later: `brew install git` on a Mac, https://git-scm.com/downloads elsewhere"
     )]
     OldGit(GitVersion),
+    /// Apple's git is older than [`OLDEST_GIT`].
+    #[error(
+        "Apple's git {0} is too old, co needs {OLDEST_GIT} or later there too, whatever git PATH names: update Xcode or its command line tools"
+    )]
+    OldApplesGit(GitVersion),
     /// git names no value for a setting the company needs.
     #[error(
         "git names no {key}: `git config --global {key} \"<{what}>\"`, then `co init` again"
@@ -575,12 +582,37 @@ impl Folder {
         Ok(String::from_utf8_lossy(&done.stdout).trim().to_owned())
     }
 
-    /// Refuses a git older than [`OLDEST_GIT`]; one that names its version in another way passes.
+    /// Refuses a git older than [`OLDEST_GIT`], on macOS Apple's too; one that names its version in another way passes, and
+    /// so does an Apple's that is not there.
     fn new_enough(&self) -> Result<(), InitError> {
+        if let Some(found) = self.apples_git()
+            && found < OLDEST_GIT
+        {
+            return Err(InitError::OldApplesGit(found));
+        }
         match self.git(&["version"])?.parse() {
             Ok(found) if found < OLDEST_GIT => Err(InitError::OldGit(found)),
             Ok(_) | Err(NoGitVersion) => Ok(()),
         }
+    }
+
+    /// The version of Apple's git; none on another system, and where Apple's tools are not installed: there it would open a
+    /// window that offers them.
+    fn apples_git(&self) -> Option<GitVersion> {
+        let tools = Env::developer_folder().join("usr/bin/git");
+        if !cfg!(target_os = "macos") || !tools.is_file() {
+            return None;
+        }
+        let command =
+            Command::new([APPLES_GIT, "version"].map(str::to_owned), GIT).cwd(&self.0);
+        let done = System::default()
+            .run(&command)
+            .and_then(|done| done.checked())
+            .inspect_err(
+                |error| tracing::warn!(%error, "co init: Apple's git tells no version"),
+            )
+            .ok()?;
+        String::from_utf8_lossy(&done.stdout).trim().parse().ok()
     }
 
     /// The value of git's setting `key`, which the company needs.
