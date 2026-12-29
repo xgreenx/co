@@ -306,9 +306,14 @@ impl MergeArgs {
             source: Source::github(co.build.fetches_as()),
             forks: Arc::default(),
         };
-        let doers =
-            CompanyDoers::installed(github, co.build, &settings, &home, &store, copies)?
-                .signed_by(place.app());
+        let doers = CompanyDoers::installed(
+            github,
+            co.build,
+            &settings,
+            (&home, &store),
+            copies,
+        )?
+        .signed_by(place.app());
         let mains = place.mains().or_else(|why| {
             out.print(format_args!(
                 "whether a main branch is red is not known: {why}\n"

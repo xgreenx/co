@@ -104,8 +104,7 @@ impl CompanyDoers {
         github: &Arc<Gh>,
         build: &Build,
         settings: &Settings,
-        home: &Home,
-        store: &StoreId,
+        (home, store): (&Home, &StoreId),
         copies: Mirrors,
     ) -> Result<CompanyDoers, ActsError> {
         let program = env::current_exe()

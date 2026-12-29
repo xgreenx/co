@@ -65,8 +65,7 @@ impl Common<'_> {
             &self.github,
             &daemon.build,
             &daemon.settings,
-            &daemon.home,
-            &daemon.id,
+            (&daemon.home, &daemon.id),
             daemon.mirrors(CopyUse::Reverts),
         );
         let acts = Acts::installed(&daemon.build).map_err(|error| error.to_string())?;
