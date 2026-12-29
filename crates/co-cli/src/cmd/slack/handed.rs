@@ -130,7 +130,7 @@ impl Told {
             NewsKind::Task(news) => {
                 news.kind.waits_for_release() && held.contains(&news.thread)
             }
-            NewsKind::Forget { .. } => false,
+            NewsKind::Question(_) | NewsKind::Forget { .. } => false,
         }
     }
 }

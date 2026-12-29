@@ -164,6 +164,15 @@ pub struct SlackLimits {
     pub tasks_a_day: NonZeroU32,
     /// The most characters of a task.
     pub task_characters: NonZeroUsize,
+    /// The most questions in an hour that go on to the team.
+    #[serde(default = "SlackLimits::team_an_hour")]
+    pub team_an_hour: NonZeroU32,
+    /// The most of them from one person.
+    #[serde(default = "SlackLimits::team_person_an_hour")]
+    pub team_person_an_hour: NonZeroU32,
+    /// How many of them only those who give tasks may ask.
+    #[serde(default = "SlackLimits::team_kept_for_writers")]
+    pub team_kept_for_writers: u32,
     /// How many are answered at once.
     pub at_once: NonZeroUsize,
     /// The most one answer may cost, in dollars at list price.
@@ -171,6 +180,21 @@ pub struct SlackLimits {
     /// How long one answer may take.
     #[serde(deserialize_with = "unsigned_duration::required::deserialize")]
     pub answer_within: Duration,
+}
+
+/// The bounds of what goes on to the team, where the file names none.
+impl SlackLimits {
+    fn team_an_hour() -> NonZeroU32 {
+        NonZeroU32::new(10).expect("ten is not zero")
+    }
+
+    fn team_person_an_hour() -> NonZeroU32 {
+        NonZeroU32::new(3).expect("three is not zero")
+    }
+
+    fn team_kept_for_writers() -> u32 {
+        3
+    }
 }
 
 /// Who answers.
@@ -255,6 +279,8 @@ enum Unusable {
     Path { repository: Repo, path: PathBuf },
     #[error("limits: kept_for_writers is more than day")]
     Kept,
+    #[error("limits: team_kept_for_writers is more than team_an_hour")]
+    KeptForTeam,
     #[error("limits: dollars_an_answer is no price")]
     Price,
     #[error("limits: answer_within is no time")]
@@ -336,6 +362,9 @@ impl TryFrom<SlackFile> for SlackSettings {
         let limits = file.limits;
         if limits.kept_for_writers > limits.day.get() {
             return Err(Unusable::Kept);
+        }
+        if limits.team_kept_for_writers > limits.team_an_hour.get() {
+            return Err(Unusable::KeptForTeam);
         }
         if !(limits.dollars_an_answer.is_finite() && limits.dollars_an_answer > 0.0) {
             return Err(Unusable::Price);

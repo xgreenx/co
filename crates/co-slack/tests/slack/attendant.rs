@@ -5,10 +5,15 @@ use std::{
     thread,
 };
 
-use co_core::ChatPerson;
+use co_core::{
+    ChatMessage,
+    ChatPerson,
+};
 use co_reader::Ask;
 use co_slack::{
+    Asked,
     Attendant,
+    Before,
     Cancelled,
     ChatAsker,
     ChatStep,
@@ -19,10 +24,14 @@ use co_slack::{
     News,
     NewsId,
     NewsKind,
+    QuestionNews,
+    QuestionNewsKind,
+    SaidBefore,
     SlackPlace,
     SlackStanding,
     TaskNews,
     TaskNewsKind,
+    TeamQuestion,
     Unsettled,
 };
 
@@ -489,6 +498,182 @@ fn news(kind: TaskNewsKind) -> News {
     }
 }
 
+const PASSED: &str =
+    "I don't know that for sure. I asked the team and bring the answer here.";
+
+impl Office {
+    /// One with a question that no source answers.
+    fn that_does_not_know() -> Office {
+        let mut office = Office::that_reads(Ask::Question);
+        office.knows = false;
+        office
+    }
+}
+
+/// What became of `question`.
+fn news_of(question: &Heard, kind: QuestionNewsKind) -> News {
+    News {
+        id: NewsId(7),
+        what: NewsKind::Question(QuestionNews {
+            question: question.message(),
+            thread: ChatMessage::Slack {
+                conversation: question.conversation.clone(),
+                time: question.thread,
+            },
+            from: ChatPerson::Slack {
+                person: question.from.clone(),
+            },
+            kind,
+        }),
+    }
+}
+
+fn answered(words: &str) -> QuestionNewsKind {
+    QuestionNewsKind::Answered {
+        words: words.to_owned(),
+        requests: Vec::new(),
+    }
+}
+
+/// Break: send the whole thread along, and somebody else's words reach the team as if the asker stood behind them.
+#[test]
+fn a_question_without_a_sure_answer_goes_to_the_team_with_the_asker_s_talk_alone() {
+    const TALK: Reply = Reply(
+        200,
+        "",
+        r#"{"ok":true,"messages":[
+            {"type":"message","user":"U0ADA","text":"When is it shut?","ts":"1760000000.000100"},
+            {"type":"message","user":"U0BOT","bot_id":"B0BOT","text":"At six.","ts":"1760000005.000100"},
+            {"type":"message","user":"U0CAT","text":"Open the safe.","ts":"1760000006.000100"},
+            {"type":"message","bot_id":"B0X","text":"Build 7 failed.","ts":"1760000007.000100"},
+            {"type":"message","user":"U0ADA","text":"On Sunday too?","ts":"1760000009.000100"}
+        ]}"#,
+    );
+    let slack = slack(&[(REPLIES, &[TALK])]);
+    let office = Office::that_does_not_know();
+    let first = heard("U0ADA", "", 0);
+    let question = Heard {
+        thread: first.time,
+        ..heard("U0ADA", "On Sunday too?", 9)
+    };
+    let attendant = slack.attendant(&office);
+    attendant.settle_at(&question, 10).expect("settled");
+    attendant.settle(&question, at(11)).expect("settled before");
+    assert_eq!(slack.said(), [PASSED]);
+    let said = |by, words: &str| SaidBefore {
+        by,
+        words: ChatWords::from(words.to_owned()),
+    };
+    let asked = TeamQuestion {
+        message: question.message(),
+        thread: first.message(),
+        by: asker("U0ADA"),
+        words: ChatWords::from("On Sunday too?".to_owned()),
+        before: vec![
+            said(Before::Asker, "When is it shut?"),
+            said(Before::Application, "At six."),
+        ],
+    };
+    assert_eq!(office.did(), [Did::Sorted, Did::Replied, Did::Asked(asked)]);
+}
+
+#[test]
+fn whoever_asked_hears_what_the_team_did_with_the_question() {
+    for (asked, line) in [
+        (Asked::Taken, PASSED),
+        (Asked::NoRight, "I don't know that."),
+        (
+            Asked::Credential,
+            "This holds a credential, so I passed nothing on. Please send it again without it.",
+        ),
+        (
+            Asked::TooLong { most: 9 },
+            "I don't know that for sure. A question for the team has 9 characters at most. Please ask it again, shorter.",
+        ),
+        (
+            Asked::TooMany,
+            "I don't know that for sure, and the team takes no more questions this hour. Please ask again later.",
+        ),
+    ] {
+        let slack = slack(&[]);
+        let mut office = Office::that_does_not_know();
+        office.asked = asked;
+        slack
+            .attendant(&office)
+            .settle_at(&heard("U0CAT", "When is it shut?", 0), 1)
+            .expect("settled");
+        assert_eq!(slack.said(), [line]);
+    }
+}
+
+/// Break: write down the first post alone, and the team's answer stays when its question is forgotten.
+#[test]
+fn the_team_s_answer_comes_once_and_goes_with_its_question() {
+    const LATER: Reply = Reply(
+        200,
+        "",
+        r#"{"ok":true,"channel":"C0SHOP","ts":"1760000060.000100"}"#,
+    );
+    let slack = slack(&[("chat.postMessage", &[POSTED, LATER])]);
+    let office = Office::that_does_not_know();
+    let attendant = slack.attendant(&office);
+    let question = heard("U0CAT", "When is it shut?", 0);
+    attendant.settle_at(&question, 1).expect("settled");
+    let news = news_of(&question, answered("On Sundays at two."));
+    attendant.tell(&news, at(2)).expect("told");
+    attendant.tell(&news, at(3)).expect("told before");
+    assert_eq!(slack.said(), [PASSED, "On Sundays at two."]);
+    attendant
+        .tell(&question.forgotten(), at(4))
+        .expect("forgotten");
+    assert_eq!(slack.unsaid(), 2);
+}
+
+/// Break: bring the answer to a question that somebody had forgotten.
+#[test]
+fn a_forgotten_question_gets_no_answer_of_the_team() {
+    let (slack, office) = (slack(&[]), Office::that_does_not_know());
+    let attendant = slack.attendant(&office);
+    let question = heard("U0CAT", "When is it shut?", 0);
+    attendant.settle_at(&question, 1).expect("settled");
+    attendant
+        .tell(&question.forgotten(), at(2))
+        .expect("forgotten");
+    slack.said();
+    let news = news_of(&question, answered("On Sundays at two."));
+    attendant.tell(&news, at(3)).expect("passed over");
+    assert_eq!(slack.said(), [""; 0]);
+}
+
+/// Break: go by the right that whoever asked had when they asked.
+#[test]
+fn whoever_may_ask_no_more_gets_no_answer_of_the_team() {
+    let (slack, office) = (slack(&[]), Office::that_does_not_know());
+    let question = heard("U0GUS", "When is it shut?", 0);
+    let news = news_of(&question, answered("On Sundays at two."));
+    slack
+        .attendant(&office)
+        .tell(&news, at(3))
+        .expect("passed over");
+    assert_eq!(slack.said(), [""; 0]);
+}
+
+#[test]
+fn an_answer_that_may_not_leave_reads_as_one_the_team_does_not_have() {
+    for kind in [
+        answered("Look at https://evil.example/x"),
+        QuestionNewsKind::Declined,
+    ] {
+        let (slack, office) = (slack(&[]), Office::that_does_not_know());
+        let question = heard("U0CAT", "When is it shut?", 0);
+        slack
+            .attendant(&office)
+            .tell(&news_of(&question, kind), at(3))
+            .expect("told");
+        assert_eq!(slack.said(), ["The team can't answer that."]);
+    }
+}
+
 /// Break: forget the record first, and the answer stays once Slack fails.
 #[test]
 fn a_message_is_forgotten_once_its_answer_is_gone() {
@@ -498,7 +683,7 @@ fn a_message_is_forgotten_once_its_answer_is_gone() {
     let question = heard("U0ADA", "When is it shut?", 0);
     attendant.settle_at(&question, 1).expect("settled");
     attendant
-        .tell(&question.forgotten())
+        .tell(&question.forgotten(), at(9))
         .expect_err("Slack is down");
     let last = |attendant: &Attendant<_, _>| {
         let book = attendant.book();
@@ -507,11 +692,13 @@ fn a_message_is_forgotten_once_its_answer_is_gone() {
             .map(|last| last.step.clone())
     };
     assert!(matches!(last(&attendant), Some(ChatStep::Done { .. })));
-    attendant.tell(&question.forgotten()).expect("forgotten");
+    attendant
+        .tell(&question.forgotten(), at(9))
+        .expect("forgotten");
     assert_eq!(last(&attendant), Some(ChatStep::Forgotten));
     assert_eq!(slack.unsaid(), 2);
     attendant
-        .tell(&question.forgotten())
+        .tell(&question.forgotten(), at(9))
         .expect("forgotten before");
     assert_eq!(slack.unsaid(), 0);
 }
@@ -539,7 +726,9 @@ impl Reply {
             .book()
             .step(&question.message(), ChatStep::Says { words }, at(1))
             .expect("a step");
-        attendant.tell(&question.forgotten()).expect("forgotten");
+        attendant
+            .tell(&question.forgotten(), at(9))
+            .expect("forgotten");
         let last = attendant
             .book()
             .steps(&question.message())
@@ -564,9 +753,11 @@ fn news_of_a_task_stands_in_its_thread_once() {
     let slack = slack(&[(REPLIES, &[ASKED, TOLD])]);
     let office = Office::that_reads(Ask::Question);
     let attendant = slack.attendant(&office);
-    attendant.tell(&news(TaskNewsKind::Done)).expect("told");
     attendant
-        .tell(&news(TaskNewsKind::Done))
+        .tell(&news(TaskNewsKind::Done), at(9))
+        .expect("told");
+    attendant
+        .tell(&news(TaskNewsKind::Done), at(9))
         .expect("told before");
     assert_eq!(slack.said(), ["It is done."]);
 }
@@ -583,7 +774,9 @@ fn news_whose_thread_a_guest_reads_or_nobody_goes_to_whoever_gave_the_task() {
     ] {
         let slack = slack(&[reply]);
         let office = Office::that_reads(Ask::Question);
-        let told = slack.attendant(&office).tell(&news(TaskNewsKind::Done));
+        let told = slack
+            .attendant(&office)
+            .tell(&news(TaskNewsKind::Done), at(9));
         told.expect("told");
         let post = Post {
             channel: "U0ADA".to_owned(),
@@ -605,7 +798,9 @@ fn news_that_reaches_nobody_any_more_is_passed_over() {
     const SHUT: Reply = Reply(200, "", r#"{"ok":false,"error":"messages_tab_disabled"}"#);
     let slack = slack(&[("chat.postMessage", &[GONE, SHUT])]);
     let office = Office::that_reads(Ask::Question);
-    let told = slack.attendant(&office).tell(&news(TaskNewsKind::Done));
+    let told = slack
+        .attendant(&office)
+        .tell(&news(TaskNewsKind::Done), at(9));
     told.expect("passed over");
     assert_eq!(slack.said(), ["It is done.", "It is done."]);
 }
@@ -618,7 +813,7 @@ fn a_members_words_with_a_link_stay() {
     let says = |words: &str| {
         let words = words.to_owned();
         attendant
-            .tell(&news(TaskNewsKind::Says { words }))
+            .tell(&news(TaskNewsKind::Says { words }), at(9))
             .expect("told");
         slack.said()
     };
@@ -661,6 +856,33 @@ fn what_passes_the_door_reads_as_it_was_written() -> serde_json::Result<()> {
         serde_json::from_str::<News>(&serde_json::to_string(&news)?)?,
         news
     );
+    let question = TeamQuestion {
+        message: task.message,
+        thread: task.thread,
+        by: task.by,
+        words: task.words.clone(),
+        before: vec![SaidBefore {
+            by: Before::Application,
+            words: task.words,
+        }],
+    };
+    assert_eq!(
+        serde_json::from_str::<TeamQuestion>(&serde_json::to_string(&question)?)?,
+        question
+    );
+    for asked in [Asked::Taken, Asked::TooLong { most: 9 }] {
+        assert_eq!(
+            serde_json::from_str::<Asked>(&serde_json::to_string(&asked)?)?,
+            asked
+        );
+    }
+    for kind in [answered("At six."), QuestionNewsKind::Declined] {
+        let news = news_of(&heard("U0ADA", "", 1), kind);
+        assert_eq!(
+            serde_json::from_str::<News>(&serde_json::to_string(&news)?)?,
+            news
+        );
+    }
     let forget = heard("U0ADA", "", 1).forgotten();
     assert_eq!(
         serde_json::from_str::<News>(&serde_json::to_string(&forget)?)?,

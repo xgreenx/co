@@ -64,6 +64,61 @@ pub struct ChatTask {
     pub words: ChatWords,
 }
 
+/// Somebody's question that no source answers for sure, for whoever answers in the team's place.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TeamQuestion {
+    /// The message, which names the question: asked twice, it is one.
+    pub message: ChatMessage,
+    /// The first message of its thread.
+    pub thread: ChatMessage,
+    /// Who asks.
+    pub by: ChatAsker,
+    /// The question.
+    pub words: ChatWords,
+    /// What the asker and the application said before it in its thread, the oldest first. Nobody else's words are there.
+    pub before: Vec<SaidBefore>,
+}
+
+/// Something said before a question.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SaidBefore {
+    /// Who said it.
+    pub by: Before,
+    /// The words.
+    pub words: ChatWords,
+}
+
+/// Who said something before a question.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Before {
+    /// Whoever asks.
+    Asker,
+    /// The application.
+    Application,
+}
+
+/// What the team did with a question.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Asked {
+    /// Somebody answers it, and the answer comes as news.
+    Taken,
+    /// Whoever wrote it may not ask there.
+    NoRight,
+    /// It holds a credential, so none of it is kept.
+    Credential,
+    /// It is too long.
+    TooLong {
+        /// The most characters of one.
+        most: usize,
+    },
+    /// The team takes no more questions within this hour.
+    TooMany,
+}
+
 /// What the team did with somebody's words.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
@@ -131,11 +186,42 @@ pub struct News {
 pub enum NewsKind {
     /// Something became of a task: it is said.
     Task(TaskNews),
+    /// A question has its answer, or gets none.
+    Question(QuestionNews),
     /// A message is to be forgotten: its answer goes out of the chat, and its record is deleted.
     Forget {
         /// The message.
         message: ChatMessage,
     },
+}
+
+/// What became of a question from a chat.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct QuestionNews {
+    /// The message that asked.
+    pub question: ChatMessage,
+    /// The first message of its thread.
+    pub thread: ChatMessage,
+    /// Who asked.
+    pub from: ChatPerson,
+    /// What became of it.
+    pub kind: QuestionNewsKind,
+}
+
+/// What became of a question.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum QuestionNewsKind {
+    /// It has an answer.
+    Answered {
+        /// The answer, which the application checks once more.
+        words: String,
+        /// The pull requests that show it.
+        requests: Vec<PullRequestRef>,
+    },
+    /// The team can't answer it.
+    Declined,
 }
 
 /// Something that became of a task from a chat.
@@ -210,6 +296,8 @@ pub trait Team: Send + Sync {
     fn rules(&self) -> Result<Arc<str>, TeamShut>;
     /// Hands somebody's words in.
     fn hand(&self, task: &ChatTask) -> Result<Handover, TeamShut>;
+    /// Asks the team what no source answers.
+    fn ask(&self, question: &TeamQuestion) -> Result<Asked, TeamShut>;
     /// Cancels the task that `task` gave, as `by` wants.
     fn cancel(&self, task: &ChatMessage, by: &ChatAsker) -> Result<Cancelled, TeamShut>;
     /// The news after `after`, all that is kept without one, the oldest first. It returns once there is any.
