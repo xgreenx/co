@@ -180,10 +180,11 @@ fn mislinked() -> Outcome<Desk> {
         author: String::new(),
     };
     desk.write_as("security-auditor", linked)?;
-    desk.write_as(
-        "security-auditor",
-        Pr::approve(OTHER, "security-auditor", Some(Scope::Whole)),
-    )?;
+    let review = Verdict {
+        required: vec![vec!["security-auditor".to_owned()]].into(),
+        ..Pr::approve(OTHER, "security-auditor", Some(Scope::Whole))
+    };
+    desk.write_as("security-auditor", review)?;
     Ok(desk)
 }
 
@@ -220,6 +221,36 @@ fn an_author_takes_its_pr_from_the_reviewer_who_linked_it() -> Outcome {
         .own(&pull(OTHER), Some(&commit_id(HEAD)));
     assert_eq!(own.map(|own| own.role.as_str()), Some("developer"));
     assert_eq!(task.reviewed(), Vec::<&str>::new());
+    Ok(())
+}
+
+/// The typed review that the author of a PR gives in a position whose review the PR does not need is its self-review:
+/// nobody else links the PR as its own. Break: count typed fields as the author's own of a developer alone.
+#[test]
+fn a_typed_self_review_of_any_position_keeps_the_pr_its_author_s() -> Outcome {
+    let desk = Desk::open()?;
+    let linked = PrLinked {
+        url: pull(OTHER).into(),
+        author: String::new(),
+    };
+    desk.write_as("architect", linked)?;
+    let review = Verdict {
+        required: vec![vec!["security-auditor".to_owned()]].into(),
+        ..Pr::approve(OTHER, "architect", Some(Scope::Whole))
+    };
+    desk.write_as("architect", review)?;
+    assert!(desk.store().load(&desk.task)?.self_reviewed(&pull(OTHER)));
+    let refused = desk
+        .co("developer")
+        .link(&desk.task, &Pr::at(OTHER)?)
+        .refused();
+    assert_eq!(
+        refused,
+        format!(
+            "{OTHER} is already linked to {} by dry-architect, who gave its self-review.",
+            desk.task
+        )
+    );
     Ok(())
 }
 
