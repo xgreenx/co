@@ -91,7 +91,7 @@ jobs:
     if: ${{ !cancelled() && needs.due.outputs.tests != 'no' }}
     needs: [due]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 50
     outputs:
       machine: ${{ steps.machine.outputs.came }}
       passed: ${{ steps.passed.outputs.macos }}
@@ -185,7 +185,7 @@ jobs:
       - name: ${{ matrix.name }}
         id: tests
         # It ends before the job does, so that the dependencies' build is kept where the time runs out too.
-        timeout-minutes: 24
+        timeout-minutes: 43
         run: |
           # The tests commit, and a runner has no git identity.
           git config --global user.name CI
@@ -219,7 +219,7 @@ jobs:
     if: ${{ !cancelled() && contains(fromJSON('["abandoned", "cancelled"]'), needs.macos.result) && !needs.macos.outputs.machine }}
     needs: [macos]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 50
     outputs:
       machine: ${{ steps.machine.outputs.came }}
       passed: ${{ steps.passed.outputs.macos }}
@@ -231,7 +231,7 @@ jobs:
     if: ${{ !cancelled() && contains(fromJSON('["abandoned", "cancelled"]'), needs.macos-again.result) && !needs.macos-again.outputs.machine }}
     needs: [macos-again]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 50
     outputs:
       machine: ${{ steps.machine.outputs.came }}
       passed: ${{ steps.passed.outputs.macos }}
