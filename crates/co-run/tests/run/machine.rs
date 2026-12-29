@@ -20,7 +20,7 @@ use co_run::{
     Parcel,
     Part,
     Reach,
-    Reports,
+    Runners,
     Stays,
 };
 use tempfile::TempDir;
@@ -47,7 +47,7 @@ impl Bench {
                 commit: COMMIT.parse()?,
                 shown: None,
                 hosted: None,
-                reports: Reports::default(),
+                runners: Runners::default(),
                 command: command.iter().map(|word| (*word).to_owned()).collect(),
             },
             kept: 2_000_000,

@@ -351,6 +351,7 @@ impl PushBuilds {
             now: Timestamp::now(),
         };
         built.keep(made, (head, base))?;
+        self.news.kept();
         Ok(self.kept(&pushed.change)?.unwrap_or_else(|| {
             Looked::NotHere("a part of it was not looked at".to_owned())
         }))

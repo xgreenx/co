@@ -284,7 +284,6 @@ impl<'d> Common<'d> {
         let (runs, runs_heard) =
             RunNews::of(daemon.parts.deploys.clone(), Arc::clone(&underway));
         let (conflicts, conflicts_heard) = ConflictNews::of();
-        let (indexes, indexes_heard) = IndexNews::of(Arc::clone(&room));
         let (train, train_heard) = TrainNews::of(
             PROGRAM_REPOSITORY.parse()?,
             (Release::workflow(), Commit::CHECKS),
@@ -294,6 +293,12 @@ impl<'d> Common<'d> {
             ChecksNews::of(PROGRAM_REPOSITORY.parse()?, Commit::CHECKS);
         let (main, main_heard) = MainNews::of(REPOSITORY.parse()?);
         let clock = Arc::new(SystemClock);
+        let line = Arc::new(PlaceLine::open(
+            daemon.home.state_dir(&daemon.id).join(PlaceLine::FILE),
+            Arc::clone(&room),
+            clock.clone(),
+        )?);
+        let (indexes, indexes_heard) = IndexNews::of(Arc::clone(&room), line.bell());
         let hearing = StoreHearing::of(&daemon.home, Arc::clone(&staff), clock.clone())
             .keeping(daemon.saved_reads());
         let github = daemon.github();
@@ -359,11 +364,7 @@ impl<'d> Common<'d> {
             checks: Arc::clone(&checks),
             board: board.clone(),
             standings: Arc::clone(&standings),
-            line: Arc::new(PlaceLine::open(
-                daemon.home.state_dir(&daemon.id).join(PlaceLine::FILE),
-                Arc::clone(&room),
-                clock.clone(),
-            )?),
+            line,
             secrets: Arc::new(daemon.settings.clone()),
             clock: clock.clone(),
             runs: queue.clone(),

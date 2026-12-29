@@ -90,6 +90,7 @@ use crate::{
         Duty,
         News,
         Tell,
+        news::Bell,
     },
     event::GitHubEvent,
     hook::Kind,
@@ -497,6 +498,8 @@ pub struct IndexHeard {
     ends: Arc<BuildEnds>,
     /// What a command asked for that is built now.
     pointed: Arc<Mutex<Option<PointedBuild>>>,
+    /// Has the line of finished drafts looked at, where one may wait for a build.
+    drafts: Bell,
     /// How many pushes are built or wait for it, by their repository.
     wanted: Arc<Mutex<BTreeMap<Repo, usize>>>,
 }
@@ -533,10 +536,11 @@ impl IndexHeard {
 }
 
 impl IndexNews {
-    /// What hears, and what the duty takes from it: both wait in `room`.
-    pub fn of(room: Arc<Room>) -> (IndexNews, IndexHeard) {
+    /// What hears, and what the duty takes from it: both wait in `room`, and ring `drafts` once a build gave its answer.
+    pub fn of(room: Arc<Room>, drafts: Bell) -> (IndexNews, IndexHeard) {
         let heard = IndexHeard {
             room,
+            drafts,
             count: Arc::default(),
             pushed: Arc::default(),
             ends: Arc::default(),
@@ -554,6 +558,11 @@ impl IndexNews {
             wanted,
             repo: repo.clone(),
         }
+    }
+
+    /// Tells that a commit has its index, or the reason why it gets none.
+    pub(crate) fn kept(&self) {
+        self.0.drafts.ring();
     }
 
     /// Has the duty look for what a command handed over.
@@ -1287,6 +1296,7 @@ impl<G: GitHub> CallersIndex<G> {
             let built = self.heard.ends.during_own(build);
             if !matches!(built, Ok(Ended::Stopped)) {
                 tried.insert(head);
+                self.heard.drafts.ring();
             }
             kept = kept.and(built.map(drop));
             let took = SignedDuration::try_from(began.elapsed());
@@ -1361,6 +1371,8 @@ impl<G: GitHub> CallersIndex<G> {
         if matches!(built, Ok(Ended::Stopped)) {
             // It goes on once the push that wanted the place is built.
             self.looked.remove(repo);
+        } else {
+            self.heard.drafts.ring();
         }
         saved
             .and(built.map(drop))

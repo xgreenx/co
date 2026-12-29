@@ -313,7 +313,7 @@ impl Turn {
         Turn { silence, ..self }
     }
 
-    /// The same, whose tests `runners` count too, beside cargo, nextest and Playwright.
+    /// The same, whose tests `runners` count.
     pub fn counted_by(self, runners: Runners) -> Turn {
         Turn { runners, ..self }
     }

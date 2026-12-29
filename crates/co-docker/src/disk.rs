@@ -82,10 +82,20 @@ pub enum TrimError {
     /// The call failed.
     #[error(transparent)]
     Run(#[from] RunError),
+    /// The image it runs from is not here.
+    #[error(transparent)]
+    NoImage(#[from] NoImage),
     /// It ended without the number of bytes.
     #[error("fstrim named no bytes: {0:?}")]
     Unread(String),
 }
+
+/// [`TRIMMER`] is not on this machine, and nothing fetches it by itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "the image that Docker's disk is looked at and trimmed from is not here: `docker pull {TRIMMER}` fetches it"
+)]
+pub struct NoImage;
 
 /// The disk within Docker's machine, as its own system counts it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -190,6 +200,7 @@ impl Docker<'_> {
             Ok(done) => done.stdout,
             // A Docker that answers nothing else is off; one that does has a fault to tell.
             Err(_) if self.kernel().is_err() => return Ok(None),
+            Err(_) if self.lacks_trimmer() => return Err(NoImage.into()),
             Err(error) => return Err(error.into()),
         };
         Ok(Some(String::from_utf8_lossy(&printed).parse()?))
@@ -204,10 +215,21 @@ impl Docker<'_> {
         Ok(kept.collect::<Result<_, _>>()?)
     }
 
+    /// Whether Docker answers that it has no [`TRIMMER`]: it lists none, and fails where it answers nothing.
+    fn lacks_trimmer(&self) -> bool {
+        let argv = ["image", "ls", "--quiet", "--no-trunc", TRIMMER];
+        self.call(argv, LOOK)
+            .is_ok_and(|done| done.stdout.trim_ascii().is_empty())
+    }
+
     /// Gives the machine the space that Docker no longer uses, given up on after `within`, and answers how many bytes
     /// that was.
     pub fn give_back(&self, within: Duration) -> Result<u64, TrimError> {
-        let printed = self.call(TRIM.map(str::to_owned), within)?.stdout;
+        let printed = match self.call(TRIM.map(str::to_owned), within) {
+            Ok(done) => done.stdout,
+            Err(_) if self.lacks_trimmer() => return Err(NoImage.into()),
+            Err(error) => return Err(error.into()),
+        };
         let printed = String::from_utf8_lossy(&printed);
         // `/disk: 46.9 GiB (50320146432 bytes) trimmed`
         let bytes = printed

@@ -1,0 +1,59 @@
+# How the runners of tests that `co` knows print how many ran. A row of the company's `tests.toml` takes the place of the one
+# of its name here.
+#
+# name     the program as a command names it, with its word for tests where it does other things too
+# summary  a line that sums a run up, with `number`, each count of tests in that line
+# each     a line that stands for one test, in place of these two
+# alone    where such a line stands in an output, the lines of runners without this word count nothing: a test may have
+#          printed them
+
+# A failed test's own output is indented by nextest, so the line begins the row.
+[[runner]]
+name = "cargo test"
+summary = '^test result: \w+\. \d+ passed; \d+ failed\b'
+number = '(\d+) (?:passed|failed)\b'
+alone = true
+
+# After a stop at the first failure it says `5/9 tests run`.
+[[runner]]
+name = "nextest run"
+summary = '^\s+Summary \[ *[\d.]+s\] \d+(?:/\d+)? tests? run:'
+number = '\] (\d+)'
+alone = true
+
+[[runner]]
+name = "playwright test"
+summary = '^  \d+ (?:passed|failed|flaky)(?: \([\d.]+\w+\))?$'
+number = '^  (\d+)'
+alone = true
+
+[[runner]]
+name = "forge test"
+summary = '^Ran \d+ test suites? in .+ \(\d+ total tests\)$|^(?:Warning: no tests match the provided pattern|No tests (?:found in project!|match))'
+number = '(\d+) (?:tests passed|failed)\b'
+
+# A script of several packages puts the package before each line.
+[[runner]]
+name = "vitest"
+summary = '^(?:(?:\S+ )?\S+: )? *Tests +(?:no tests|\d+ \w+(?: \| \d+ \w+)* \(\d+\))$|^(?:(?:\S+ )?\S+: )?No test files found, exiting with code \d+$'
+number = '(\d+) (?:passed|failed)\b'
+
+[[runner]]
+name = "jest"
+summary = '^Tests: +.*\d+ total$|^No tests found, exiting with code \d+$'
+number = '(\d+) (?:passed|failed)\b'
+
+[[runner]]
+name = "pytest"
+summary = '^=*\s*(?:\d+ \w+(?:, \d+ \w+)*|no tests ran) in [\d.]+s(?: \([\d:]+\))?\s*=*$'
+number = '(\d+) (?:passed|failed|xfailed|xpassed)\b'
+
+[[runner]]
+name = "unittest"
+summary = '^Ran \d+ tests? in [\d.]+s$'
+number = '^Ran (\d+)'
+
+# It tells its tests with `-v` alone.
+[[runner]]
+name = "go test"
+each = '^=== RUN   [^/\s]+$'

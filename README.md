@@ -211,7 +211,7 @@ Each file of the settings, those it leaves out too, is explained in its example,
 | [`checks.toml`](crates/co-fixtures/build/checks.toml), `checks` | what the daemon checks on a timer, and who hears of it |
 | [`prices.toml`](crates/co-fixtures/build/prices.toml) | what a million tokens of a model cost, beside [the list prices of the usual ones](crates/co-usage/src/prices.toml) |
 | [`budget.toml`](crates/co-fixtures/build/budget.toml) | where the accounts' use of a weekly budget is read, for a word when it runs out early |
-| [`tests.toml`](crates/co-fixtures/build/tests.toml) | how each runner of tests tells how many ran, by its report or its last line, beside cargo, nextest and Playwright, which `co` knows |
+| [`tests.toml`](crates/co-fixtures/build/tests.toml) | how each runner of tests tells how many ran, by its report or its last line, beside those that `co` [knows](crates/co-run/src/runners.toml) |
 | [`times.toml`](crates/co-fixtures/build/times.toml) | how long a row may take, by its points, and how long a call for a review waits |
 | [`triggers.toml`](crates/co-fixtures/build/triggers.toml) | the hints a session gets at a certain command or output |
 | [`shell.toml`](crates/co-fixtures/build/shell.toml) | whose containers get labels, where programs are looked for, which commands are refused, and the folders macOS keeps from them |
@@ -378,7 +378,7 @@ exec "$(dirname "$0")/../co" gh-app gh "$@"
 
 ### launchd
 
-Launchd starts `bin/co daemon` at each login and again whenever it ends; a Claude Code session may not start it. Its job's label is `prefix` under `[launchd]` of `company.toml`, `co` where that table is left out, then `.daemon`, so that `co update` restarts it onto a new version. Its `PATH` has to hold `git`, `gh` and each program that `programs` of `build/lanes.toml` names: a run whose program is not on it ends "not run" and names the program and the `PATH`. With `example.co` for the prefix, write `~/Library/LaunchAgents/example.co.daemon.plist`:
+Launchd starts `bin/co daemon` at each login and again whenever it ends; a Claude Code session may not start it. Its job's label is `prefix` under `[launchd]` of `company.toml`, `co` where that table is left out, then `.daemon`, so that `co update` restarts it onto a new version. Its `PATH` has to hold `git`, `gh` and each program that `co run add` starts, those of `programs` in `build/lanes.toml` too: a run whose program is not on it ends "not run" and names the program and the `PATH`. With `example.co` for the prefix, write `~/Library/LaunchAgents/example.co.daemon.plist`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>

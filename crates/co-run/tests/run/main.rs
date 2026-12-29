@@ -288,7 +288,7 @@ fn a_run() {
                 let lanes = Lanes::of(&Build::at(there)).expect("the settings");
                 Starts::There(Box::new(Sends {
                     leaves: lanes.leaving().expect("what may leave").clone(),
-                    reports: co_run::Reports::default(),
+                    runners: co_run::Runners::default(),
                     github,
                     search: &away::Finds,
                     runner: Arc::new(away::AfterCall::of(std::env::var_os(CALLED))),

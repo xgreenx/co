@@ -105,7 +105,6 @@ use co_run::{
     Places,
     Quiet,
     Readers,
-    Reports,
     Runners,
     Runs,
     RunsError,
@@ -692,7 +691,7 @@ impl<'c, 'e> Queue<'c, 'e> {
         };
         let away = Away {
             leaves,
-            reports: &self.reports(),
+            runners: &self.runners(),
             github: GITHUB,
             search: self,
             runner: &System::default(),
@@ -700,10 +699,9 @@ impl<'c, 'e> Queue<'c, 'e> {
         away.goes(what, SystemClock.now().into())
     }
 
-    /// The test programs that the settings name and that write a report; none where those do not read, and a run then says that it
-    /// does not know how many tests ran.
-    fn reports(&self) -> Reports {
-        Runners::readable(self.company.build()).reports()
+    /// By which the tests of a run are counted.
+    fn runners(&self) -> Runners {
+        Runners::readable(self.company.build())
     }
 
     /// Refuses a run over files of a public repository that name this company: the push would refuse them after the wait.
@@ -793,7 +791,7 @@ impl<'c, 'e> Queue<'c, 'e> {
             };
             return Ok(Starts::There(Box::new(Sends {
                 leaves: leaves.clone(),
-                reports: self.reports(),
+                runners: self.runners(),
                 github: GITHUB,
                 search: self,
                 runner: Arc::new(System::default()),
