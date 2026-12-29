@@ -10,6 +10,8 @@ pub mod design;
 mod diff;
 mod finish;
 mod first;
+mod form;
+mod hand;
 mod hand_up;
 mod handover;
 mod helped;
@@ -150,6 +152,12 @@ pub use design::DesignArgs;
 pub use diff::DiffArgs;
 pub use finish::FinishArgs;
 pub use first::FirstArgs;
+pub use form::Forms;
+pub use hand::{
+    HandArgs,
+    Step,
+    Writes,
+};
 pub use hand_up::HandUpArgs;
 pub use handover::HandoverArgs;
 pub use helped::HelpedArgs;
@@ -283,6 +291,7 @@ handed! {
         State(StateArgs),
         Merge(MergeArgs),
         Push(PushArgs),
+        Hand(HandArgs),
         Link(LinkArgs),
         Join(JoinArgs),
         Tag(TagArgs),

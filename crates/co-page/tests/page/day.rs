@@ -43,13 +43,16 @@ use co_core::{
     daemon::Serves as _,
     details::Details,
 };
-use co_fixtures::tasks::{
-    assigned,
-    linked,
-    numbered,
-    pull,
-    step,
-    subject,
+use co_fixtures::{
+    movers::FoundLast,
+    tasks::{
+        assigned,
+        linked,
+        numbered,
+        pull,
+        step,
+        subject,
+    },
 };
 use co_messages::members::KeptStaff;
 use co_page::day::{
@@ -137,6 +140,7 @@ impl TellsQuestions for Asked {
 pub(crate) struct Page {
     pub(crate) home: TempDir,
     pub(crate) questions: Arc<Asked>,
+    pub(crate) movers: Arc<FoundLast>,
     pub(crate) days: Days,
 }
 
@@ -163,6 +167,7 @@ impl Page {
             },
             home,
             questions: Arc::default(),
+            movers: Arc::new(FoundLast::of(None)),
         };
         for task in ["T-0001", "T-0008"] {
             page.log(task, 0, "local_manager", created());

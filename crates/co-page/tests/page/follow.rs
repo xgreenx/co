@@ -101,7 +101,12 @@ fn moved(marks: Marks, part: Part) -> Marks {
         Part::Runs => moved.runs += 1,
         // The table alone shows a look at GitHub, a served merge, a seat and who waits for a place, by `page.stream`, and the page
         // nothing of a chat.
-        Part::Looks | Part::Served | Part::Line | Part::Seats | Part::Chat => {}
+        Part::Looks
+        | Part::Movers
+        | Part::Served
+        | Part::Line
+        | Part::Seats
+        | Part::Chat => {}
     }
     moved
 }

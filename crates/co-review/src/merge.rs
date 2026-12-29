@@ -60,6 +60,9 @@ use co_github::{
 use co_lints::Gap;
 use co_messages::queue::HeldPr;
 use co_store::{
+    Comes,
+    Does,
+    Mover,
     called::called,
     task::{
         Listing,
@@ -419,6 +422,31 @@ pub enum StopKind {
 }
 
 impl StopKind {
+    /// Who lifts a stop of this kind.
+    fn mover(&self) -> Mover {
+        match self {
+            StopKind::Draft => Mover::Author(Does::Finish),
+            StopKind::Conflict => Mover::Author(Does::Solve),
+            StopKind::Lints | StopKind::Beside => Mover::Author(Does::Mend),
+            StopKind::Veto { .. } => Mover::Author(Does::Answer),
+            StopKind::ForGood
+            | StopKind::Rule
+            | StopKind::Denied
+            | StopKind::Bond(Compares::Author) => Mover::Author(Does::Clear),
+            StopKind::Run => Mover::Author(Does::HandIn),
+            StopKind::Held => Mover::Holder,
+            StopKind::Unread => Mover::Nobody(Comes::Lints),
+            StopKind::Review | StopKind::Bond(Compares::Reviewer(_)) => {
+                Mover::Reviewers(Vec::new())
+            }
+            StopKind::Owners(_) => Mover::Owner,
+            StopKind::Company
+            | StopKind::ToRead
+            | StopKind::Checks
+            | StopKind::Approval => Mover::Merger,
+        }
+    }
+
     /// The request whose merge is the owner's, where that is the stop.
     fn owners(&self) -> Option<&PullRequestRef> {
         match self {
@@ -483,11 +511,30 @@ pub struct Stop {
     pub kind: StopKind,
     /// What it is, as `co pr merge` prints it.
     pub why: String,
+    /// Who lifts it, where its cause says more than its kind.
+    by: Option<Mover>,
 }
 
 impl Stop {
     pub(crate) fn new(kind: StopKind, why: String) -> Stop {
-        Stop { kind, why }
+        Stop {
+            kind,
+            why,
+            by: None,
+        }
+    }
+
+    /// The same, which `mover` lifts; as its kind says where there is none.
+    fn by(self, mover: impl Into<Option<Mover>>) -> Stop {
+        Stop {
+            by: mover.into(),
+            ..self
+        }
+    }
+
+    /// Who lifts it.
+    pub(crate) fn mover(&self) -> Mover {
+        self.by.clone().unwrap_or_else(|| self.kind.mover())
     }
 
     /// Its author has not marked `pr` ready.
@@ -1250,7 +1297,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 "the {} asked for changes on {pr} that aren't made yet.",
                 called(MANAGER)
             );
-            stops.push(Stop::company(why));
+            stops.push(Stop::company(why).by(Mover::Author(Does::Answer)));
         }
         let reviews = github.reviews(pr)?;
         let vetoers = GitHubReview::vetoers(&reviews);
@@ -1259,13 +1306,18 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         for blocked in merge.blocks().filter(|blocked| *blocked != Blocked::CiRed) {
             let why = format!("{pr} does not merge: {blocked}.");
             match blocked {
-                Blocked::After(base) => stops.push(Stop::company(format!(
-                    "{pr} merges after {base}, its base."
-                ))),
-                Blocked::OtherBase => stops.push(Stop::company(format!(
-                    "{pr} would merge into {}, not the repo's default branch: retarget it first.",
-                    ci.base
-                ))),
+                Blocked::After(base) => {
+                    let why = format!("{pr} merges after {base}, its base.");
+                    let other = Mover::Nobody(Comes::Other(base));
+                    stops.push(Stop::company(why).by(other));
+                }
+                Blocked::OtherBase => {
+                    let why = format!(
+                        "{pr} would merge into {}, not the repo's default branch: retarget it first.",
+                        ci.base
+                    );
+                    stops.push(Stop::company(why).by(Mover::Author(Does::Clear)));
+                }
                 Blocked::Draft if ci.draft => {} // told above
                 // Read below.
                 Blocked::RequiredCheck
@@ -1277,11 +1329,15 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 {
                     stops.push(Stop::new(StopKind::Denied, why));
                 }
-                Blocked::ChangesRequested if !vetoers.is_empty() => by_rule = true, // told below, by name
+                Blocked::ChangesRequested if !vetoers.is_empty() => by_rule = true, /* told below, by name */
                 Blocked::NeedsApproval => stops.push(Stop::new(StopKind::Approval, why)),
                 Blocked::Draft => stops.push(Stop::new(StopKind::Draft, why)),
                 Blocked::Behind | Blocked::RequiredCheck | Blocked::ChangesRequested => {
-                    stops.push(Stop::new(StopKind::Rule, why));
+                    let by = match blocked {
+                        Blocked::RequiredCheck => state.standing.checks_mover(),
+                        _ => None,
+                    };
+                    stops.push(Stop::new(StopKind::Rule, why).by(by));
                 }
                 Blocked::Conflicts => stops.push(Stop::new(StopKind::Conflict, why)),
                 Blocked::CiRed => {
@@ -1298,13 +1354,12 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }
         let untested = ci.untested();
         if !untested.is_empty() {
-            stops.push(Stop::company(format!(
-                "{pr} is {}.",
-                RequiredChecks::Untested(untested)
-            )));
+            let why = format!("{pr} is {}.", RequiredChecks::Untested(untested));
+            stops.push(Stop::company(why).by(Mover::Nobody(Comes::Checks)));
         }
         if let Some(Tested::Owed(why)) = &state.tests {
-            stops.push(Stop::company(format!("{pr} does not merge yet: {why}")));
+            let why = format!("{pr} does not merge yet: {why}");
+            stops.push(Stop::company(why).by(Mover::Author(Does::Clear)));
         }
         if state.reviews.is_some() {
             // Read again at the merge, where the store's reviews are not at hand.
@@ -1313,7 +1368,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             if let Some(lacks) = lacks {
                 let yes = self.asks_a_yes(&pr.clone().into(), sha)?;
                 let why = format!("{pr} has {lacks}.{yes}");
-                stops.push(Stop::new(StopKind::Review, why));
+                let by = state.approved.mover(state.at);
+                stops.push(Stop::new(StopKind::Review, why).by(by));
             }
         }
         let runs = self.unnamed(github, request, state)?.into_iter();
@@ -1329,7 +1385,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             false => StopKind::Checks,
         };
         let checks = state.unread_checks(request.look(state.at));
-        stops.extend(checks.map(|why| Stop::new(kind, why)));
+        let by = state.standing.checks_mover();
+        stops.extend(checks.map(|why| Stop::new(kind.clone(), why).by(by.clone())));
         // Read last and only where nothing else stops it for sure, since an unread head is read from GitHub.
         let may_pass = stops
             .iter()

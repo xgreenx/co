@@ -2,6 +2,7 @@
 
 use std::{
     env,
+    path::Path,
     process::ExitCode,
 };
 
@@ -80,7 +81,7 @@ pub struct LinkArgs {
     /// The row of the task's plan it is for, once for each of several, in place of those named before; your only open
     /// row there without it. The link takes it for you.
     #[arg(long)]
-    row: Vec<String>,
+    pub(crate) row: Vec<String>,
     /// The merged request that this one repairs, whoever wrote it: it is then for the rows of that one, ended or not, and
     /// needs no row of yours. Work beyond the repair takes a row of its own.
     #[arg(long, value_name = "MERGED", conflicts_with = "row")]
@@ -93,18 +94,18 @@ pub struct LinkArgs {
     /// How you build a point of the owner that a row names which the link takes for you, once for each, as `co take` asks:
     /// `P-0001.2=as asked`, `P-0001.2=changed: <what>; why: <why>` or `P-0001.2=in <row>: <why>`.
     #[arg(long = "point", value_name = "point=answer", conflicts_with = "mends")]
-    points: Vec<AnsweredPoint>,
+    pub(crate) points: Vec<AnsweredPoint>,
     /// How to see one row work once it is live, in one line: the command to run, or where to look. The reviewers read it
     /// with the change, and whoever looks at the end goes by it. The row is the one that --row names, or the only one of
     /// the PR; on a PR that is linked, whoever took the row says it, and nothing else of the link changes.
     #[arg(long, value_name = "command|where", requires = "shows")]
-    look: Option<OneLine>,
+    pub(crate) look: Option<OneLine>,
     /// What that has to show, in one line.
     #[arg(long, value_name = "what", requires = "look")]
-    shows: Option<OneLine>,
+    pub(crate) shows: Option<OneLine>,
     /// Your answers to the questions the link printed, a JSON file of the list it printed; - reads standard input.
     #[arg(long)]
-    answers: Option<BodyFile>,
+    pub(crate) answers: Option<BodyFile>,
     /// Print the questions past the limit too.
     #[arg(long)]
     all: bool,
@@ -142,6 +143,62 @@ impl<G: GitHub> AsksAuthor<'_, G> {
         let given = self.answers.map(|answers| Answering { answers, owner });
         let told = co.ask_author(self.github, at, given, self.all)?;
         post.asked(co, at, &told)
+    }
+}
+
+impl LinkArgs {
+    /// The link of `url` to `id`, with nothing said of it.
+    pub(crate) fn of(id: TaskId, url: PullRequestRef) -> LinkArgs {
+        LinkArgs {
+            id,
+            url,
+            head: None,
+            branch: None,
+            row: Vec::new(),
+            mends: None,
+            decision: None,
+            points: Vec::new(),
+            look: None,
+            shows: None,
+            answers: None,
+            all: false,
+        }
+    }
+
+    /// What the checkout `folder` stands on.
+    pub(crate) fn here(
+        place: &crate::Company<'_>,
+        folder: &Path,
+    ) -> Result<LinkedFrom, Refusal> {
+        let git = place.git()?;
+        let branch = Some(git.current_branch(folder)?);
+        Ok(LinkedFrom {
+            branch: branch.filter(|branch| !branch.is_empty()),
+            head: git.commit(folder, "HEAD")?,
+        })
+    }
+
+    /// The link of `pr` to `id` from `from`, with what `github` tells of it.
+    pub(crate) fn gathered(
+        co: &Company<'_>,
+        github: &impl GitHub,
+        id: &TaskId,
+        (pr, from): (PullRequest, LinkedFrom),
+    ) -> Result<Link, Refusal> {
+        let default = if co.base_rule(&pr) {
+            Some(github.repo_default_branch(&pr.reference.repo)?)
+        } else {
+            None
+        };
+        let files = github.changed_files(&pr)?;
+        let pushed = co.read_on_push(github, id.as_str(), &pr, &files)?;
+        Ok(Link {
+            files,
+            default,
+            pr,
+            from,
+            pushed,
+        })
     }
 }
 
@@ -251,35 +308,16 @@ impl Command for LinkArgs {
             post.unagreed(Consent::questions(co.build, &github, &url, id.as_str()))?;
             return Ok(ExitCode::SUCCESS);
         }
-        let on = |branch: String| Some(branch).filter(|branch| !branch.is_empty());
         let from = match head {
             Some(head) => LinkedFrom {
-                branch: branch.and_then(on),
+                branch: branch.filter(|branch| !branch.is_empty()),
                 head: Some(head),
             },
-            None => {
-                let git = place.git()?;
-                LinkedFrom {
-                    branch: on(git.current_branch(&cwd)?),
-                    head: git.commit(&cwd, "HEAD")?,
-                }
-            }
+            None => LinkArgs::here(place, &cwd)?,
         };
         let pr = github.pull_request(Some(&url.to_string()), None, &cwd)?;
-        let default = if co.base_rule(&pr) {
-            Some(github.repo_default_branch(&pr.reference.repo)?)
-        } else {
-            None
-        };
-        let files = github.changed_files(&pr)?;
-        let pushed = co.read_on_push(&github, id.as_str(), &pr, &files)?;
-        let linked = Link {
-            files,
-            default,
-            pr,
-            from,
-            pushed: pushed.clone(),
-        };
+        let linked = LinkArgs::gathered(co, &github, &id, (pr, from))?;
+        let pushed = linked.pushed.clone();
         let pr = linked.pr.clone();
         let linked = co.link(id.as_str(), &linked)?;
         let task = &linked.task;

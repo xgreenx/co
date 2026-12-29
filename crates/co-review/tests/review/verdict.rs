@@ -2537,13 +2537,14 @@ impl Clone {
     ) -> Result<String, CompanyError> {
         let change = diff::Change::try_from(&self.pr())?;
         let clone = self.checkout();
-        self.bench.co(key).diff(&DiffAsk {
+        let shown = self.bench.co(key).diff(&DiffAsk {
             change: &change,
             clone: &clone,
             whole: &Whole::of(&change, &clone)?,
             since,
             on_behalf,
-        })
+        })?;
+        Ok(shown.to_string())
     }
 
     /// The tree diff `start..end` as the seat reads it.

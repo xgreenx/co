@@ -33,6 +33,7 @@ use crate::{
         Company,
         CompanyError,
     },
+    form::Asks,
     sets::Questions,
     verdict::Judgment,
 };
@@ -44,19 +45,28 @@ const HOW: &str = r#"Answer each by its number in the findings file of your verd
 "bonds": [{"bond": 1, "compared": "<what>", "finding": 1}]"#;
 
 /// The other sides that a reviewer has still to compare.
-struct ToCompare<'p> {
-    points: &'p [AskedPoint],
+pub(crate) struct ToCompare<'q> {
+    points: Vec<AskedPoint>,
     /// The numbers of those compared.
     compared: Vec<usize>,
     /// The question about each.
-    text: &'p str,
+    text: &'q str,
 }
 
 impl ToCompare<'_> {
     /// Those that are open, each with its number.
     fn open(&self) -> impl Iterator<Item = (usize, &AskedPoint)> {
-        let all = (1..).zip(self.points);
+        let all = (1..).zip(&self.points);
         all.filter(|(number, _)| !self.compared.contains(number))
+    }
+
+    /// Those that are open, as a form asks them.
+    pub(crate) fn puts(&self) -> Vec<Asks> {
+        let puts = self.open().map(|(number, point)| Asks {
+            number,
+            asks: Asks::words(&point.place, self.text),
+        });
+        puts.collect()
     }
 }
 
@@ -75,27 +85,24 @@ impl fmt::Display for ToCompare<'_> {
 
 impl Company<'_, Store> {
     /// The other sides of the change at `texts` that this session has to compare as `asker`, as it reads them, recorded
-    /// as put at their newest commits; empty where none is open. A change whose other sides do not read is reviewed all
+    /// as put at their newest commits; none where none is open. A change whose other sides do not read is reviewed all
     /// the same.
-    pub(crate) fn sides_open<G: GitHub>(
+    pub(crate) fn sides_open<'q, G: GitHub>(
         &self,
         texts: &HeadTexts<'_, G>,
-        questions: &Questions,
+        questions: &'q Questions,
         asker: &Asker,
-    ) -> String {
-        let Some(asked) = questions.bonds() else {
-            return String::new();
-        };
+    ) -> Option<ToCompare<'q>> {
+        let asked = questions.bonds()?;
         match self.put_sides(texts, questions, &asker.role) {
-            Ok(points) => ToCompare {
-                points: &points,
+            Ok(points) => (!points.is_empty()).then(|| ToCompare {
+                points,
                 compared: Vec::new(),
                 text: &asked.text,
-            }
-            .to_string(),
+            }),
             Err(why) => {
                 tracing::warn!(%why, "co-review: the other sides of a change were not put, and its verdict waits for none");
-                String::new()
+                None
             }
         }
     }
@@ -166,6 +173,8 @@ impl Company<'_, Store> {
                     finding: given.finding,
                 };
                 let answer = named.among(&points, asked).and_then(|point| {
+                    let now = Asks::words(&point.place, &settings.text);
+                    named.still(given.asks.as_deref(), &now)?;
                     let compared = GivenGrounds::Cannot(given.compared.clone());
                     let grounds = texts.grounds(&named, &compared)?;
                     self.clean(&grounds.to_string())?;
@@ -193,7 +202,7 @@ impl Company<'_, Store> {
                 .push(self.row(at, RowBody::SidesAnswered { role, answers }));
         }
         let left = ToCompare {
-            points: &points,
+            points,
             compared,
             text: &settings.text,
         };

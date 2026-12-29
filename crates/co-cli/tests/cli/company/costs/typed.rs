@@ -184,6 +184,10 @@ pub(super) const TYPED: &[Typed] = &[
         .then(&[LOGS, STAMPS, VERDICTS, GH_AND_GIT]),
     typed("developer", "look built $TASK Menu $TASK/Bar || [ $? = 1 ]").may(&[NAMED]),
     typed("developer", "pr says $PR --waits main").may(&[ASKED_OF_GITHUB, GH_AND_GIT]),
+    // It writes the blank form, which names the row; typed again, it is refused for the gaps.
+    typed("developer", "pr hand $PR")
+        .may(&[LOGS, STAMPS, ASKED_OF_GITHUB, GH_AND_GIT])
+        .then(&[NAMED, ASKED_OF_GITHUB, GH_AND_GIT]),
     typed("team-lead", "pr tag $PR security").may(&[LOGS, STAMPS]),
     typed("team-lead", "pr helped $PR mended --took 10m").may(&[LOGS, STAMPS]),
     typed("manager", "pr hand-up $PR why").may(&[LOGS, STAMPS]),

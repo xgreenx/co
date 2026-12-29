@@ -10,6 +10,7 @@ use std::{
         PathBuf,
     },
     process::ExitCode,
+    str::FromStr,
 };
 
 use clap::Args;
@@ -36,6 +37,7 @@ use co_core::{
 use co_github::{
     GitHub,
     Lent,
+    PullRequest,
     Source,
 };
 use co_lints::Linted;
@@ -58,6 +60,7 @@ use co_review::{
         Callers,
         NoCallers,
         Ring,
+        ToReview,
     },
     change::{
         AtHand,
@@ -102,6 +105,7 @@ use co_store::{
     task::{
         Carries,
         CarryError,
+        ROUND,
         Task,
         Tasks as _,
         Who,
@@ -113,7 +117,6 @@ use co_watch::{
         ReadingRoute,
     },
     lints::LintAsk,
-    rounds::ROUND,
 };
 
 use super::{
@@ -121,6 +124,10 @@ use super::{
     Keys,
     Post,
     Recorded,
+    form::{
+        Forms,
+        HandIn,
+    },
 };
 use crate::{
     Checked,
@@ -139,13 +146,41 @@ use crate::{
     },
 };
 
-/// Record this session's role verdict, which answers the PR author's open ask for that review.
+/// What a verdict begins with: the link of a pull request whose form is handed in, or the task of the thing judged.
+#[derive(Clone, Debug)]
+pub enum Judges {
+    /// The form of this pull request.
+    Form(PullRequestRef),
+    /// Something of this task.
+    Of(TaskId),
+}
+
+impl FromStr for Judges {
+    type Err = Refusal;
+
+    fn from_str(text: &str) -> Result<Judges, Refusal> {
+        match text.starts_with("https://") {
+            true => text.parse().map(Judges::Form).map_err(Refusal::of),
+            false => text.parse().map(Judges::Of).map_err(Refusal::of),
+        }
+    }
+}
+
+/// Record this session's role verdict, which answers the PR author's open ask for that review: `co verdict <link>` hands in
+/// the form that `co pr take <link>` wrote. A form with gaps, or of an earlier head, records nothing and says why.
 #[derive(Debug, Args)]
 pub struct VerdictArgs {
-    /// The task.
-    pub id: TaskId,
+    /// The link of the pull request whose form you filled in, alone; or the task, before what you judge of it.
+    pub judges: Judges,
     /// PR link, `release:<owner/repo>@<tag>`, `push:<owner/repo>@<branch>`, or `route`.
-    pub subject: Subject,
+    pub subject: Option<Subject>,
+    #[command(flatten)]
+    said: Said,
+}
+
+/// What a verdict says.
+#[derive(Clone, Debug, Default, Args)]
+pub(crate) struct Said {
     /// approve or changes; none with --findings, which holds it. With neither, a pull request's reviewer reads the
     /// questions of its role, and no verdict is recorded.
     pub decision: Option<Decision>,
@@ -188,13 +223,17 @@ pub struct VerdictArgs {
 }
 
 impl Command for VerdictArgs {
-    /// A `changes` stops the work it judges; an approve, a route agreement and a release or push verdict step forward.
+    /// A `changes` stops the work it judges; an approve, a route agreement and a release or push verdict step forward. A form
+    /// is read first, and then handed in as a command of its own ([`HandIn`]), which its decision checks.
     fn queue(&self) -> QueueCheck {
+        if let Judges::Form(_) = self.judges {
+            return QueueCheck::Resolve;
+        }
         let typed = || {
-            let findings = Findings::load(self.findings.as_deref()?).ok()?;
+            let findings = Findings::load(self.said.findings.as_deref()?).ok()?;
             Some(findings.decision())
         };
-        match self.decision.or_else(typed) {
+        match self.said.decision.or_else(typed) {
             Some(Decision::Changes) => QueueCheck::Stop(Stop::Changes),
             Some(Decision::Approve) | None => QueueCheck::Forward,
         }
@@ -202,12 +241,11 @@ impl Command for VerdictArgs {
 
     /// Its pull request; a verdict on a release, a push or a route waits on each unread message.
     fn about(&self) -> Option<About> {
-        match &self.subject {
-            Subject::PullRequest(pr) => Some(About::requests([pr])),
-            Subject::Change(_)
-            | Subject::Release(_)
-            | Subject::Push(_)
-            | Subject::Route => None,
+        match (&self.judges, &self.subject) {
+            (Judges::Form(pr), _) | (_, Some(Subject::PullRequest(pr))) => {
+                Some(About::requests([pr]))
+            }
+            (Judges::Of(_), _) => None,
         }
     }
 
@@ -216,6 +254,29 @@ impl Command for VerdictArgs {
         ctx: &mut Context<'_>,
         checked: Checked<Self>,
     ) -> Result<ExitCode, Refusal> {
+        let store = ctx.company.store(&checked)?;
+        match self.judged(&ctx.company, store)? {
+            Judged::Form(form) => ctx.run(*form),
+            given @ Judged::Given(_) => given.on_github(ctx, &checked),
+        }
+    }
+}
+
+/// What a command line judges, read.
+pub enum Judged {
+    /// What it says itself.
+    Given(Box<Given>),
+    /// What a form says.
+    Form(Box<HandIn>),
+}
+
+impl Judged {
+    /// Records the verdict as the session of `ctx`, whose command is `checked`, reading GitHub.
+    pub(crate) fn on_github<C>(
+        self,
+        ctx: &mut Context<'_>,
+        checked: &Checked<C>,
+    ) -> Result<ExitCode, Refusal> {
         let place = &ctx.company;
         let github = place.github()?.with_reserve();
         let reads = VerdictReads {
@@ -223,8 +284,99 @@ impl Command for VerdictArgs {
             carry: Box::new(place.carry()?.map(Lent::lenient)),
             source: Source::github(place.build().fetches_as()),
         };
-        self.record(place, place.store(&checked)?, reads, &mut *ctx.out)?;
+        self.record(place, place.store(checked)?, reads, &mut *ctx.out)?;
         Ok(ExitCode::SUCCESS)
+    }
+
+    /// Records the verdict through `store` as `place`'s session, and prints then what the member's earlier reviews missed,
+    /// which its next verdict answers for.
+    pub fn record(
+        self,
+        place: &crate::Company<'_>,
+        store: &Store,
+        reads: VerdictReads<'_, impl GitHub>,
+        out: &mut dyn Write,
+    ) -> Result<(), Refusal> {
+        match self {
+            Judged::Given(given) => given.write(place, store, reads, out)?,
+            Judged::Form(form) => form.record(place, store, reads, out)?,
+        }
+        // The verdict is recorded: a question that can't be read holds nothing up.
+        if let Ok(overlooked) = place.acting(store)?.overlooked() {
+            out.print(overlooked)?;
+        }
+        Ok(())
+    }
+}
+
+impl VerdictArgs {
+    /// What it judges: a form is read from the work folder of the member that `place`'s session is.
+    pub fn judged(
+        self,
+        place: &crate::Company<'_>,
+        store: &Store,
+    ) -> Result<Judged, Refusal> {
+        let VerdictArgs {
+            judges,
+            subject,
+            said,
+        } = self;
+        match (judges, subject) {
+            (Judges::Of(id), Some(subject)) => Ok(Judged::Given(Box::new(Given {
+                id,
+                subject,
+                typed: said.typed()?,
+                said,
+            }))),
+            (Judges::Form(pr), None) => {
+                let forms = Forms::of(place, store, said.on_behalf.clone())?;
+                Ok(Judged::Form(Box::new(HandIn::of(&forms, &pr, said)?)))
+            }
+            (Judges::Of(id), None) => Err(Refusal::new(format!(
+                "`co verdict {id}` names nothing to judge: a pull request's link, `release:…`, `push:…` or `route`"
+            ))),
+            (Judges::Form(pr), Some(_)) => Err(Refusal::new(format!(
+                "the task comes first: `co verdict <task> {pr} …`; `co verdict {pr}` alone hands its form in"
+            ))),
+        }
+    }
+}
+
+/// The questions about the pull request `read` that this session answers as its reviewer.
+pub(crate) struct Asking<'r, G> {
+    pub(crate) place: &'r crate::Company<'r>,
+    pub(crate) co: &'r Company<'r>,
+    pub(crate) github: &'r G,
+    pub(crate) source: &'r Source,
+    pub(crate) read: &'r PullRequest,
+    pub(crate) on_behalf: Option<&'r str>,
+}
+
+impl<G: GitHub> Asking<'_, G> {
+    /// Them, recorded as asked in `task`; none where the settings hold none for a reviewer. Its callers are followed in the
+    /// current directory where that is a clone.
+    pub(crate) fn asked(&self, task: &TaskId) -> Result<Option<ToReview>, Refusal> {
+        let PullRequest {
+            reference: pr,
+            head_sha: head,
+            base_sha,
+            ..
+        } = self.read;
+        let commits: Vec<&Sha> = [head].into_iter().chain(base_sha).collect();
+        let clone = env::current_dir()
+            .ok()
+            .map(|here| AtHand::of(Checkout::at(here), self.source, &pr.repo, &commits));
+        let followed = InClone::now(self.place).zip(clone.as_ref());
+        let followed = followed.map(|(one, clone)| one.over(clone.checkout(), self.read));
+        let callers: &dyn Callers = followed.as_ref().map_or(&NoCallers, |one| one);
+        let at = AskedAt {
+            task_id: task.as_str(),
+            pr,
+            sha: head,
+            callers,
+            linted: None,
+        };
+        Ok(self.co.ask_reviewer(self.github, at, self.on_behalf)?)
     }
 }
 
@@ -238,7 +390,60 @@ pub struct VerdictReads<'g, G> {
     pub source: Source,
 }
 
-impl VerdictArgs {
+impl Said {
+    /// The review of the file that `--findings` names.
+    fn typed(&self) -> Result<Option<Findings>, Refusal> {
+        let read = self.findings.as_deref().map(Findings::load).transpose();
+        read.map_err(|e| Refusal::new(format!("--findings {e}")))
+    }
+}
+
+impl crate::Company<'_> {
+    /// What the lints say of `pr` between `base` and `head`; none where nobody is asked about it, or nobody tells: the log
+    /// says why.
+    pub(crate) fn lints_say(
+        &self,
+        pr: &PullRequestRef,
+        base: Sha,
+        head: Sha,
+    ) -> Option<Linted> {
+        let linted = self.lint_rules().and_then(|rules| match rules.ask() {
+            true => {
+                let repo = pr.repo.clone();
+                let pr = Some(pr.clone());
+                self.linted_at(&LintAsk {
+                    repo,
+                    base,
+                    head,
+                    pr,
+                })
+                .map(Some)
+            }
+            false => Ok(None),
+        });
+        linted.unwrap_or_else(|error| {
+            tracing::warn!(%error, %pr, "co_cli::cmd::company::verdict: the lints did not look at the change");
+            None
+        })
+    }
+}
+
+/// A verdict to record.
+pub struct Given {
+    pub(crate) id: TaskId,
+    pub(crate) subject: Subject,
+    /// Its typed fields, read.
+    pub(crate) typed: Option<Findings>,
+    pub(crate) said: Said,
+}
+
+impl Given {
+    /// The current directory, where that is a clone of `repo`.
+    pub(crate) fn clone_here(repo: &Repo) -> Option<PathBuf> {
+        let here = env::current_dir().ok()?;
+        (GitDir::of(&here)?.github_origin().as_ref() == Some(repo)).then_some(here)
+    }
+
     /// The clone the review is measured in, with the head and the base of `pr` as `live` has them: the one named, else the
     /// current directory where that is a clone of the repository.
     fn at_hand(
@@ -247,11 +452,8 @@ impl VerdictArgs {
         pr: &PullRequestRef,
         live: Option<&Live>,
     ) -> Option<AtHand> {
-        let named = self.clone.clone().or_else(|| {
-            let here = env::current_dir().ok()?;
-            (GitDir::of(&here)?.github_origin().as_ref() == Some(&pr.repo))
-                .then_some(here)
-        })?;
+        let named = self.said.clone.clone();
+        let named = named.or_else(|| Given::clone_here(&pr.repo))?;
         let commits: Vec<&Sha> = live.map(Live::commits).unwrap_or_default();
         let at_hand = AtHand::of(Checkout::at(named), source, &pr.repo, &commits);
         let into = live.and_then(|live| Some((live.base.as_deref()?, live.base_sha())));
@@ -263,7 +465,7 @@ impl VerdictArgs {
 
     /// The clone that a change without a pull request is read in: the one named, else the current directory.
     fn here(&self) -> Result<Checkout, Refusal> {
-        let here = match &self.clone {
+        let here = match &self.said.clone {
             Some(clone) => clone.clone(),
             None => env::current_dir()
                 .map_err(|e| Refusal::new(format!("no working folder: {e}")))?,
@@ -294,8 +496,9 @@ impl VerdictArgs {
                     clone,
                     whole: &Whole::of(&change, clone)?,
                     since: false,
-                    on_behalf: self.on_behalf.as_deref(),
+                    on_behalf: self.said.on_behalf.as_deref(),
                 })?
+                .to_string()
             }
         })
     }
@@ -313,29 +516,23 @@ impl VerdictArgs {
         let co = place.acting(store)?;
         if read.unready()
             && let Some(refused) =
-                co.too_early(self.id.as_str(), pr, self.on_behalf.as_deref())?
+                co.too_early(self.id.as_str(), pr, self.said.on_behalf.as_deref())?
         {
             return Err(refused);
         }
         let head = read.head_sha.clone();
-        if let Some(sha) = self.sha.as_ref().filter(|sha| **sha != head) {
+        if let Some(sha) = self.said.sha.as_ref().filter(|sha| **sha != head) {
             return Err(Refusal::new(format!("{pr} is at {head}, not at {sha}.")));
         }
-        let commits: Vec<&Sha> = [&head].into_iter().chain(&read.base_sha).collect();
-        let clone = env::current_dir()
-            .ok()
-            .map(|here| AtHand::of(Checkout::at(here), source, &pr.repo, &commits));
-        let followed = InClone::now(place).zip(clone.as_ref());
-        let followed = followed.map(|(one, clone)| one.over(clone.checkout(), &read));
-        let callers: &dyn Callers = followed.as_ref().map_or(&NoCallers, |one| one);
-        let at = AskedAt {
-            task_id: self.id.as_str(),
-            pr,
-            sha: &head,
-            callers,
-            linted: None,
+        let asking = Asking {
+            place,
+            co: &co,
+            github,
+            source,
+            read: &read,
+            on_behalf: self.said.on_behalf.as_deref(),
         };
-        let asked = co.ask_reviewer(github, at, self.on_behalf.as_deref())?;
+        let asked = asking.asked(&self.id)?.map(|asked| asked.said);
         // The questions stand without the words of before.
         let early = self.early(place, pr, EarlyDoes::Read);
         let early = early.inspect_err(|error| {
@@ -345,7 +542,7 @@ impl VerdictArgs {
             Some(early) => Some(format!("{}{early}", asked.unwrap_or_default())),
             None => asked,
         };
-        let word = match co.reviewer(pr, self.on_behalf.as_deref()) {
+        let word = match co.reviewer(pr, self.said.on_behalf.as_deref()) {
             Ok(reviewer) => co.word_asked(&reviewer.task, pr, reviewer.role.as_str())?,
             // The verdict itself says why.
             Err(CompanyError::Refused(_)) => None,
@@ -370,7 +567,7 @@ impl VerdictArgs {
     ) -> Result<Option<Early>, Refusal> {
         let asked = EarlyAsk {
             pr: pr.clone(),
-            on_behalf: self.on_behalf.clone(),
+            on_behalf: self.said.on_behalf.clone(),
             does,
         };
         Ok(ask::<EarlyRoute>(place.daemon()?, &asked, ANSWER)?)
@@ -387,38 +584,33 @@ impl VerdictArgs {
         approves: bool,
     ) -> Result<Option<String>, Refusal> {
         let head = live
-            .zip(self.sha.as_ref())
+            .zip(self.said.sha.as_ref())
             .and_then(|(live, sha)| live.at(sha));
-        let role = match co.reviewer(pr, self.on_behalf.as_deref()) {
+        let role = match co.reviewer(pr, self.said.on_behalf.as_deref()) {
             Ok(reviewer) => Some(reviewer.role),
             // The verdict itself says why.
             Err(CompanyError::Refused(_)) => None,
             Err(other) => return Err(other.into()),
         };
-        let mut unsaid: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-        if approves && let Some((head, role)) = head.zip(role) {
-            for path in &head.files {
-                for (asked, check) in co.config.approvals.merge.asks(&pr.repo, path) {
-                    let paths = unsaid.entry(check).or_default();
-                    if role.as_str() == asked && !paths.contains(&path.as_str()) {
-                        paths.push(path);
-                    }
-                }
+        let mut unsaid = match head.zip(role).filter(|_| approves) {
+            Some((head, role)) => {
+                let merge = &co.config.approvals.merge;
+                merge.asked_of(&pr.repo, role.as_str(), &head.files)
             }
-        }
-        unsaid.retain(|check, paths| {
-            !paths.is_empty() && !self.checks.0.iter().any(|said| said == check)
-        });
+            None => BTreeMap::new(),
+        };
+        unsaid.retain(|check, _| !self.said.checks.0.iter().any(|said| said == check));
         let asked: Vec<String> = unsaid
             .iter()
             .map(|(check, paths)| format!("`{check}`: {}", paths.join(", ")))
             .collect();
         let asked = asked.join("; ");
-        match &self.critical {
+        match &self.said.critical {
             None if unsaid.is_empty() => Ok(None),
             None => {
                 let lacks: Vec<&str> = unsaid.into_keys().collect();
                 let checks: Vec<&str> = self
+                    .said
                     .checks
                     .0
                     .iter()
@@ -456,7 +648,7 @@ impl VerdictArgs {
         words: Early,
     ) -> Result<(), Refusal> {
         let Some(refused) =
-            co.too_early(self.id.as_str(), pr, self.on_behalf.as_deref())?
+            co.too_early(self.id.as_str(), pr, self.said.on_behalf.as_deref())?
         else {
             return Ok(());
         };
@@ -486,33 +678,15 @@ impl VerdictArgs {
         if !approves || !task.prs.contains_key(pr) || task.outside.contains_key(pr) {
             return None;
         }
-        let head = self.sha.clone()?;
+        let head = self.said.sha.clone()?;
         let base = live?.at(&head)?.base_sha.clone()?;
-        let linted = place.lint_rules().and_then(|rules| match rules.ask() {
-            true => {
-                let repo = pr.repo.clone();
-                let pr = Some(pr.clone());
-                place
-                    .linted_at(&LintAsk {
-                        repo,
-                        base,
-                        head,
-                        pr,
-                    })
-                    .map(Some)
-            }
-            false => Ok(None),
-        });
-        linted.unwrap_or_else(|error| {
-            tracing::warn!(%error, %pr, "co_cli::cmd::company::verdict: the lints did not look at the change");
-            None
-        })
+        place.lints_say(pr, base, head)
     }
 
     /// Since when this session has the review of the change judged. A daemon that does not tell holds no verdict up.
     fn taken(&self, place: &crate::Company<'_>) -> Option<At> {
         let change = self.subject.change()?;
-        if self.on_behalf.is_some() {
+        if self.said.on_behalf.is_some() {
             return None;
         }
         let told = place
@@ -546,27 +720,10 @@ impl VerdictArgs {
         reads.collect()
     }
 
-    /// Records the verdict as [`VerdictArgs::write`] does, and prints then what the member's earlier reviews missed, which
-    /// its next verdict answers for.
-    pub fn record(
-        self,
-        place: &crate::Company<'_>,
-        store: &Store,
-        reads: VerdictReads<'_, impl GitHub>,
-        out: &mut dyn Write,
-    ) -> Result<(), Refusal> {
-        self.write(place, store, reads, out)?;
-        // The verdict is recorded: a question that can't be read holds nothing up.
-        if let Ok(overlooked) = place.acting(store)?.overlooked() {
-            out.print(overlooked)?;
-        }
-        Ok(())
-    }
-
     /// Records the verdict through `store` as `place`'s session, reading GitHub through `reads`, and prints what it
     /// recorded. On a linked PR it prints the thread, then sends the round's findings back to the developer once every
     /// seat has answered the head, or tells the team lead the approvals are complete, and names whom the writer wakes.
-    fn write(
+    pub(crate) fn write(
         self,
         place: &crate::Company<'_>,
         store: &Store,
@@ -578,14 +735,13 @@ impl VerdictArgs {
             carry,
             source,
         } = reads;
-        let typed = match &self.findings {
-            Some(path) => Some(
-                Findings::load(path)
-                    .map_err(|e| Refusal::new(format!("--findings {e}")))?,
-            ),
-            None => None,
-        };
-        let text = self.body_file.as_ref().map(BodyFile::read).transpose()?;
+        let typed = &self.typed;
+        let text = self
+            .said
+            .body_file
+            .as_ref()
+            .map(BodyFile::read)
+            .transpose()?;
         let held = match &self.subject {
             Subject::Change(_) => Some(store.load(self.id.as_str())?),
             Subject::PullRequest(_)
@@ -606,11 +762,11 @@ impl VerdictArgs {
             place.holding(self.here()?, &opened.repo, &commits)
         });
         let here = here.transpose()?;
-        let bare = self.decision.is_none() && typed.is_none() && text.is_none();
+        let bare = self.said.decision.is_none() && typed.is_none() && text.is_none();
         if let Some(pr) = pr
             && bare
-            && self.note.is_empty()
-            && self.checks.0.is_empty()
+            && self.said.note.is_empty()
+            && self.said.checks.0.is_empty()
             && let Some(asked) = self.before(place, store, (github, &source), pr)?
         {
             return out.print(asked);
@@ -640,7 +796,7 @@ impl VerdictArgs {
             carry,
             ..place.acting(store)?
         };
-        let live = match (pr, &self.sha) {
+        let live = match (pr, &self.said.sha) {
             (Some(pr), Some(sha)) => {
                 let reads = Reads {
                     github,
@@ -665,12 +821,12 @@ impl VerdictArgs {
                     Refusal::new(format!("--findings {}: {e}", path.display()))
                 })
             };
-            let findings = self.findings.as_ref().map(read).transpose()?;
+            let findings = self.said.findings.as_ref().map(read).transpose()?;
             let words = Early {
                 at: store.now().into(),
-                sha: self.sha.clone(),
-                decision: self.decision,
-                note: self.note.clone(),
+                sha: self.said.sha.clone(),
+                decision: self.said.decision,
+                note: self.said.note.clone(),
                 text: text.clone(),
                 findings,
             };
@@ -678,7 +834,10 @@ impl VerdictArgs {
         }
         let critical = match pr {
             Some(pr) => {
-                let decision = typed.as_ref().map(Findings::decision).or(self.decision);
+                let decision = typed
+                    .as_ref()
+                    .map(Findings::decision)
+                    .or(self.said.decision);
                 self.critical(
                     &co,
                     pr,
@@ -695,12 +854,12 @@ impl VerdictArgs {
         let judgment = Judgment {
             task_id: self.id.as_str(),
             subject: &self.subject,
-            decision: self.decision,
-            sha: self.sha.as_ref(),
-            checks: &self.checks.0,
-            note: &self.note,
-            on_behalf: self.on_behalf.as_deref(),
-            name: &self.name,
+            decision: self.said.decision,
+            sha: self.said.sha.as_ref(),
+            checks: &self.said.checks.0,
+            note: &self.said.note,
+            on_behalf: self.said.on_behalf.as_deref(),
+            name: &self.said.name,
             text: text.as_deref(),
             live: live.as_ref(),
             typed: typed.as_ref(),
@@ -711,7 +870,10 @@ impl VerdictArgs {
             reading: &reading,
             tasks: None,
         };
-        let approves = typed.as_ref().map(Findings::decision).or(self.decision)
+        let approves = typed
+            .as_ref()
+            .map(Findings::decision)
+            .or(self.said.decision)
             == Some(Decision::Approve);
         let linked = match pr {
             Some(pr) => Some((pr, store.load(self.id.as_str())?)),
@@ -729,7 +891,7 @@ impl VerdictArgs {
         let refused = weighed.refused;
         let tasks = match refused {
             Some(_) => None,
-            None => Some(co.judge_reviews(&self.id, &self.met)?),
+            None => Some(co.judge_reviews(&self.id, &self.said.met)?),
         };
         let judgment = Judgment {
             judged: &weighed.judged,
@@ -780,7 +942,7 @@ impl VerdictArgs {
             Some(pr) if approves => {
                 let head = live
                     .as_ref()
-                    .zip(self.sha.as_ref())
+                    .zip(self.said.sha.as_ref())
                     .and_then(|(live, sha)| live.at(sha));
                 let files = head.map(|head| head.files.as_slice()).unwrap_or_default();
                 co.word_unsaid(&task, (pr, files), recorded.body)?
@@ -831,7 +993,7 @@ impl VerdictArgs {
         out.print(format_args!("thread: {}\n", written.thread.display()))?;
         let head = live
             .as_ref()
-            .zip(self.sha.as_ref())
+            .zip(self.said.sha.as_ref())
             .and_then(|(live, sha)| live.at(sha));
         if approves
             && let Some((pr, head)) = pr.zip(head)
@@ -843,7 +1005,7 @@ impl VerdictArgs {
         // A verdict at any other commit leaves the head without a review, so the ask for one stays open.
         let at_head = live
             .as_ref()
-            .is_some_and(|live| self.sha.as_ref() == Some(&live.head));
+            .is_some_and(|live| self.said.sha.as_ref() == Some(&live.head));
         if at_head && let Some(pr) = pr {
             let asked = Asked { task: &task, pr };
             Post::landed(

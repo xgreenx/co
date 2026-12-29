@@ -50,6 +50,7 @@ use co_review::{
     },
 };
 use co_store::task::Tasks as _;
+use co_watch::mergelooks::Awaits;
 use jiff::civil::Date;
 
 use crate::{
@@ -352,6 +353,7 @@ impl fmt::Display for Looked {
             at,
             old,
             failed,
+            ..
         }) = self;
         write!(f, "{}\njudged at {at}", text.trim_end())?;
         if *old {
@@ -370,6 +372,23 @@ impl fmt::Display for Looked {
 pub(crate) struct Tried<'f> {
     pub(crate) url: &'f PullRequestRef,
     pub(crate) found: &'f Found,
+}
+
+impl Tried<'_> {
+    /// The same, as it is kept for whoever asks.
+    pub(crate) fn awaits(&self) -> Awaits {
+        Awaits {
+            text: self.to_string(),
+            mover: self.found.mover(),
+            lacks: self.found.lacks.clone(),
+            head: self.found.head.clone(),
+            silent: self
+                .found
+                .line
+                .as_ref()
+                .is_some_and(|line| line.by_itself.is_some()),
+        }
+    }
 }
 
 impl fmt::Display for Tried<'_> {

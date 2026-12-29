@@ -183,10 +183,12 @@ pub use recall::{
 pub use shape::ShapeTold;
 pub use turn::{
     Asking,
+    Asks,
     Cast,
     Earlier,
     Entry,
     OpenFinding,
+    ROUND,
     Round,
     SINCE_LINKS,
     SINCE_SHARE,

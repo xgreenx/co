@@ -1039,6 +1039,25 @@ fn who_names_the_type_is_told_beside_a_direct_call() {
     assert_eq!(callers, [("deliver", false), ("read_settings", true)]);
 }
 
+/// Breaks: name what an unchanged line of a changed function uses, or what the change alters itself.
+#[test]
+fn what_an_added_line_uses_is_told_with_its_lines() {
+    let calls = (
+        "        deliver();\n    }\n}\n\npub struct Watch",
+        "        deliver();\n        size();\n    }\n}\n\npub struct Watch",
+    );
+    let names: &[Name] = &[("        size();", "size().", None)];
+    let named = |changes: &[(&str, &str)]| {
+        let post = Post::new();
+        let head = post.change_with(changes, names);
+        let named = post.reaches(&post.base, head).named;
+        let told = named.into_iter().map(|one| (one.name, one.body.len()));
+        told.collect::<Vec<_>>()
+    };
+    assert_eq!(named(&[calls]), [("size".to_owned(), 3)]);
+    assert_eq!(named(&[calls, ("    1;", "    4;")]), []);
+}
+
 /// A module of tests inside the program, a function for tests alone and a new benchmark are no callers and no change;
 /// a folder whose name ends in `tests` is the program's.
 #[test]

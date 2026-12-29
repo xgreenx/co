@@ -265,7 +265,7 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
             notes.push("No approval counts for this version yet.".to_owned());
         }
         let mut blocks = Vec::new();
-        for Stop { kind, why } in stops {
+        for Stop { kind, why, .. } in stops {
             match kind {
                 StopKind::ForGood => blocks.push(why),
                 StopKind::Conflict if merges.is_some() => {

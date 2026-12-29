@@ -16,6 +16,10 @@ use std::{
         Condvar,
         Mutex,
         MutexGuard,
+        atomic::{
+            AtomicU64,
+            Ordering,
+        },
     },
     thread,
 };
@@ -26,6 +30,7 @@ use co_core::{
     PullRequestRef,
     Refusal,
     Repo,
+    Sha,
     Whole as _,
 };
 use co_github::Part;
@@ -35,13 +40,25 @@ use co_messages::{
         Asking,
     },
     members::KeptStaff,
-    messages::room::Room,
+    messages::{
+        mailroom::Mailroom,
+        room::{
+            Part as RoomPart,
+            Room,
+        },
+    },
     queue::{
         MergeLook,
         MergeLookRoute,
     },
 };
-use co_store::task::Task;
+use co_store::{
+    Lack,
+    LastMover,
+    Mover,
+    Movers,
+    task::Task,
+};
 use jiff::{
     SignedDuration,
     Timestamp,
@@ -52,6 +69,10 @@ use serde::{
 };
 
 use crate::{
+    duty::{
+        News,
+        news::CountNews,
+    },
     event::{
         GitHubEvent,
         PrChange,
@@ -68,10 +89,34 @@ use crate::{
 /// How long a judgement stands without an event: one may have been lost.
 const STANDS: SignedDuration = SignedDuration::from_mins(10);
 
+/// How long one stands while nobody asks and no reviewer has the move: a round of reviews ends by time alone.
+const RESTS: SignedDuration = SignedDuration::from_hours(1);
+
 /// Reads a request on GitHub and judges it.
 pub trait LooksAtMerges: Send + Sync + 'static {
-    /// What would keep `pr` from merging by itself now, in words.
-    fn look(&self, pr: &PullRequestRef) -> Result<String, Refusal>;
+    /// What the looks at several requests have in common; the default holds nothing, and a look reads it itself.
+    type Ahead: Default;
+
+    /// What a look at each of `prs` needs, asked in one go.
+    fn ahead(&self, prs: &[PullRequestRef]) -> Self::Ahead;
+
+    /// What would keep `pr` from merging by itself now, with what was read `ahead`.
+    fn look(&self, pr: &PullRequestRef, ahead: &Self::Ahead) -> Result<Awaits, Refusal>;
+}
+
+/// What a request was found to wait for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Awaits {
+    /// What keeps it from merging by itself, in words.
+    pub text: String,
+    /// Whose move it waits for.
+    pub mover: Mover,
+    /// All that it lacks.
+    pub lacks: Vec<Lack>,
+    /// Its newest commit; none where it was not read as far.
+    pub head: Option<Sha>,
+    /// Whether its merge line says that it merges by itself, and so rang nobody.
+    pub silent: bool,
 }
 
 /// Hears of a request whose reviews are all in.
@@ -89,7 +134,7 @@ pub trait HearsLints: Send + Sync {
 /// A judgement that was made.
 #[derive(Clone)]
 struct Made {
-    text: String,
+    awaits: Awaits,
     /// When it began, and what was said of the request then.
     begun: Begun,
     /// Whether an event came since.
@@ -100,6 +145,8 @@ struct Made {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Words {
     text: String,
+    /// Whose move it waits for; none in those of an earlier version.
+    mover: Option<Mover>,
     /// When it began.
     at: At,
 }
@@ -116,8 +163,8 @@ struct Says {
 #[derive(Default)]
 struct Slot {
     made: Option<Made>,
-    /// Why the last judgement was none.
-    failed: Option<Refusal>,
+    /// Why the last judgement was none, and when that was.
+    failed: Option<(Refusal, At)>,
     /// Whether one is being made, and whether an event came since it began.
     runs: Option<bool>,
 }
@@ -143,6 +190,8 @@ struct Looks<J> {
     /// The branches that requests go into, as the events of these named them.
     bases: Mutex<BTreeSet<(Repo, String)>>,
     ended: Condvar,
+    /// How many events made a judgement old or asked for a first one.
+    heard: AtomicU64,
 }
 
 /// A judgement that began.
@@ -173,6 +222,7 @@ impl<J: LooksAtMerges> MergeLooks<J> {
             words: Mutex::new(words),
             bases: Mutex::default(),
             ended: Condvar::new(),
+            heard: AtomicU64::default(),
         })))
     }
 
@@ -231,30 +281,39 @@ impl<J: LooksAtMerges> MergeLooks<J> {
         &self,
         pr: &PullRequestRef,
         begun: Begun,
-        judges: impl FnOnce() -> Result<(T, String), Refusal>,
+        judges: impl FnOnce() -> Result<(T, Awaits), Refusal>,
     ) -> Result<T, Refusal> {
         let at = begun.at;
         let looked = panic::catch_unwind(AssertUnwindSafe(judges));
+        let kept = self.before(pr).and_then(|words| words.mover);
         let mut slots = self.slots();
         let slot = slots.entry(pr.clone()).or_default();
+        let lacks = |made: &Made| made.awaits.lacks.clone();
+        let before = slot.made.as_ref().map(lacks);
         let moved = slot.runs.take().unwrap_or(true);
         slot.failed = match &looked {
-            Ok(Ok((_, text))) => {
+            Ok(Ok((_, awaits))) => {
                 slot.made = Some(Made {
-                    text: text.clone(),
+                    awaits: awaits.clone(),
                     begun,
                     moved,
                 });
                 None
             }
-            Ok(Err(why)) => Some(why.clone()),
+            Ok(Err(why)) => Some((why.clone(), at)),
             Err(_) => None,
         };
+        let news = slot.made.as_ref().map(lacks) != before;
         drop(slots);
         self.0.ended.notify_all();
-        if let Ok(Ok((_, text))) = &looked {
-            let text = text.clone();
-            self.writes(pr, Words { text, at });
+        if moved || news {
+            self.rings();
+        }
+        if let Ok(Ok((_, awaits))) = &looked {
+            self.writes(pr, awaits.clone().at(at));
+            if kept.as_ref() != Some(&awaits.mover) {
+                self.0.room.moved(RoomPart::Movers);
+            }
         }
         looked
             .unwrap_or_else(|panicked| panic::resume_unwind(panicked))
@@ -294,18 +353,100 @@ impl<J: LooksAtMerges> MergeLooks<J> {
         })
     }
 
-    /// Judges each request that an open task links and that was never judged, one after the other.
-    pub(crate) fn judges_new(&self) -> Result<(), Refusal> {
+    /// Has the duty look that judges what is old.
+    fn rings(&self) {
+        self.0.heard.fetch_add(1, Ordering::SeqCst);
+        self.0.room.wake();
+    }
+
+    /// What wakes that duty: a change of a task, which links requests and holds their reviews, and an event that made a
+    /// judgement old.
+    pub(crate) fn wakes(&self) -> Box<dyn News> {
+        let looks = Arc::clone(&self.0);
+        let count = move |room: &Room, _: &Mailroom| {
+            [
+                room.moves(RoomPart::Store),
+                looks.heard.load(Ordering::SeqCst),
+            ]
+        };
+        Box::new(CountNews::since(None, &self.0.room, count))
+    }
+
+    /// When the judgement in `slot` is made anew though nothing told of a change.
+    fn stands_until(slot: &Slot) -> Option<Timestamp> {
+        if let Some((_, at)) = &slot.failed {
+            return Some(Timestamp::from(*at) + STANDS);
+        }
+        let made = slot.made.as_ref()?;
+        let rests = match made.awaits.mover {
+            Mover::Reviewers(_) => STANDS,
+            _ => RESTS,
+        };
+        Some(Timestamp::from(made.begun.at) + rests)
+    }
+
+    /// Whether the duty judges `pr` now: never judged by this daemon, or something of it changed, or that was long ago.
+    fn is_due(&self, pr: &PullRequestRef) -> Result<bool, Refusal> {
+        let now = self.0.clock.now();
+        let says = self.says(pr)?;
+        let slots = self.slots();
+        let Some(slot) = slots.get(pr) else {
+            return Ok(true);
+        };
+        if slot.runs.is_some() {
+            return Ok(false);
+        }
+        let late = Self::stands_until(slot).is_none_or(|until| until <= now);
+        let changed = |made: &Made| made.moved || made.begun.says != says;
+        Ok(late || slot.failed.is_none() && slot.made.as_ref().is_some_and(changed))
+    }
+
+    /// What each request that is judged was found to wait for; none where it was not read, or something changed since.
+    pub(crate) fn found(&self) -> Vec<(PullRequestRef, Option<Awaits>)> {
+        let slots = self.slots();
+        let found = |slot: &Slot| {
+            let made = slot.made.as_ref().filter(|made| !made.moved)?;
+            slot.failed.is_none().then(|| made.awaits.clone())
+        };
+        slots
+            .iter()
+            .map(|(pr, slot)| (pr.clone(), found(slot)))
+            .collect()
+    }
+
+    /// When the next judgement is due though nothing tells of a change; none where there is none.
+    pub(crate) fn next(&self) -> Option<Timestamp> {
+        self.slots()
+            .values()
+            .filter(|slot| slot.runs.is_none())
+            .filter_map(Self::stands_until)
+            .min()
+    }
+
+    /// Judges each open request of an open task that is due, one after the other, with what they have in common read once.
+    pub(crate) fn judges_due(&self) -> Result<(), Refusal> {
         let linked: BTreeSet<PullRequestRef> = self.0.staff.read(|index, _| {
             let open = index.tasks().filter(|task| task.open());
             open.flat_map(Task::unsettled_prs).cloned().collect()
         })?;
-        for pr in &linked {
-            if self.before(pr).is_some() || !self.is_new(pr) || !self.is_open(pr)? {
-                continue;
+        // One that ended waits for nobody, and its judgement would come due for ever.
+        self.slots()
+            .retain(|pr, slot| slot.runs.is_some() || linked.contains(pr));
+        let mut due = Vec::new();
+        for pr in linked {
+            if self.is_due(&pr)? && self.is_open(&pr)? {
+                due.push(pr);
             }
-            if let Some(begun) = self.begins(pr, |slot| slot.made.is_none())? {
-                self.judges(pr, begun);
+        }
+        let ahead = match due.as_slice() {
+            [] | [_] => J::Ahead::default(),
+            several => self.0.judge.ahead(several),
+        };
+        for pr in &due {
+            if self.is_open(pr)?
+                && let Some(begun) = self.begins(pr, |_| true)?
+            {
+                self.judges(pr, begun, &ahead);
             }
         }
         Ok(())
@@ -315,7 +456,7 @@ impl<J: LooksAtMerges> MergeLooks<J> {
     pub fn keeps<T>(
         &self,
         pr: &PullRequestRef,
-        judges: impl FnOnce() -> Result<(T, String), Refusal>,
+        judges: impl FnOnce() -> Result<(T, Awaits), Refusal>,
     ) -> Result<T, Refusal> {
         match self.begins(pr, |_| true)? {
             Some(begun) => self.ends(pr, begun, judges),
@@ -323,9 +464,9 @@ impl<J: LooksAtMerges> MergeLooks<J> {
         }
     }
 
-    /// Judges `pr`, which `begun` began.
-    fn judges(&self, pr: &PullRequestRef, begun: Begun) {
-        let looked = self.ends(pr, begun, || Ok(((), self.0.judge.look(pr)?)));
+    /// Judges `pr`, which `begun` began, with what was read `ahead`.
+    fn judges(&self, pr: &PullRequestRef, begun: Begun, ahead: &J::Ahead) {
+        let looked = self.ends(pr, begun, || Ok(((), self.0.judge.look(pr, ahead)?)));
         if let Err(why) = looked {
             tracing::warn!(%pr, %why, "co_watch::mergelooks: a request is not judged");
         }
@@ -337,9 +478,12 @@ impl<J: LooksAtMerges> MergeLooks<J> {
             return Ok(());
         };
         let (looks, of) = (self.clone(), pr.clone());
-        let started = thread::Builder::new()
-            .name("merge look".to_owned())
-            .spawn(move || Part::here().does(|| looks.judges(&of, begun)));
+        let started =
+            thread::Builder::new()
+                .name("merge look".to_owned())
+                .spawn(move || {
+                    Part::here().does(|| looks.judges(&of, begun, &J::Ahead::default()))
+                });
         if let Err(error) = started {
             self.slots().entry(pr.clone()).or_default().runs = None;
             self.0.ended.notify_all();
@@ -366,7 +510,7 @@ impl<J: LooksAtMerges> MergeLooks<J> {
     /// The first judgement of `pr`, which the caller waits for; whoever else asks meanwhile waits for the same.
     fn first(&self, pr: &PullRequestRef) -> Result<Made, Refusal> {
         if let Some(begun) = self.begins(pr, |slot| slot.made.is_none())? {
-            self.judges(pr, begun);
+            self.judges(pr, begun, &J::Ahead::default());
         }
         let runs = |slots: &mut BTreeMap<PullRequestRef, Slot>| {
             slots.get(pr).is_some_and(|slot| slot.runs.is_some())
@@ -377,17 +521,35 @@ impl<J: LooksAtMerges> MergeLooks<J> {
             Some(made) => Ok(made),
             None => Err(slot
                 .and_then(|slot| slot.failed.clone())
+                .map(|(why, _)| why)
                 .unwrap_or_else(|| Refusal::new(format!("{pr} was not judged")))),
         }
     }
 }
 
-impl Made {
-    fn words(self) -> Words {
+impl Awaits {
+    /// The words of it for the next daemon, where it was judged `at` a moment.
+    fn at(self, at: At) -> Words {
         Words {
             text: self.text,
-            at: self.begun.at,
+            mover: Some(self.mover),
+            at,
         }
+    }
+}
+
+impl<J: LooksAtMerges> Movers for MergeLooks<J> {
+    fn mover(&self, pr: &PullRequestRef) -> Option<LastMover> {
+        let Some(made) = self.made(pr) else {
+            let mover = self.before(pr)?.mover?;
+            return Some(LastMover { mover, old: true });
+        };
+        // What cannot be read may have changed.
+        let same = self.says(pr).is_ok_and(|says| says == made.begun.says);
+        Some(LastMover {
+            old: made.moved || !same,
+            mover: made.awaits.mover,
+        })
     }
 }
 
@@ -403,13 +565,13 @@ impl<J: LooksAtMerges> Answer<MergeLookRoute> for MergeLooks<J> {
         let (words, old) = match (self.made(&pr), before) {
             (Some(made), _) => {
                 let old = self.is_old(&pr, &made)?;
-                (made.words(), old)
+                (made.awaits.at(made.begun.at), old)
             }
             (None, Some(before)) => (before, true),
             (None, None) => {
                 let made = self.first(&pr)?;
                 let old = self.is_old(&pr, &made)?;
-                (made.words(), old)
+                (made.awaits.at(made.begun.at), old)
             }
         };
         // A look that succeeds takes it out, so it is newer than the words.
@@ -419,9 +581,10 @@ impl<J: LooksAtMerges> Answer<MergeLookRoute> for MergeLooks<J> {
         }
         Ok(MergeLook {
             text: words.text,
+            mover: words.mover,
             at: words.at,
             old,
-            failed: failed.map(|why| why.reason().to_owned()),
+            failed: failed.map(|(why, _)| why.reason().to_owned()),
         })
     }
 }
@@ -448,6 +611,7 @@ impl<J: LooksAtMerges> HearsLints for MergeLooks<J> {
             slot.made.iter_mut().for_each(|made| made.moved = true);
             slot.runs.iter_mut().for_each(|moved| *moved = true);
         }
+        self.rings();
     }
 }
 
@@ -479,6 +643,7 @@ impl<J: LooksAtMerges> Hears for MergeLooks<J> {
             Kind::CheckSuite | Kind::CheckRun | Kind::WorkflowRun
         );
         let of_all = ends || is_base || checks && event.number.is_none();
+        let mut old = false;
         for (pr, slot) in self.slots().iter_mut() {
             let here = pr.repo == event.repo && (of_all || request.as_ref() == Some(pr));
             let waits = |says: &Says| {
@@ -492,11 +657,16 @@ impl<J: LooksAtMerges> Hears for MergeLooks<J> {
                 .filter(|made| here || waits(&made.begun.says))
             {
                 made.moved = true;
+                old = true;
             }
             // What the line of one that is judged now waits for is not kept yet.
             if let Some(moved) = slot.runs.as_mut().filter(|_| here || ends) {
                 *moved = true;
+                old = true;
             }
+        }
+        if old {
+            self.rings();
         }
         let first = |pr: &PullRequestRef| !ends && self.is_new(pr);
         if let Some(pr) = &request

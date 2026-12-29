@@ -132,6 +132,7 @@ use co_watch::{
     leftapprovals::LeftApprovalsDuty,
     lints::HeadLooks,
     mergelooks::{
+        Awaits,
         LooksAtMerges,
         MergeLooks,
     },
@@ -341,10 +342,16 @@ pub struct LiveLines {
 }
 
 impl LooksAtMerges for LiveLines {
-    fn look(&self, pr: &PullRequestRef) -> Result<String, Refusal> {
-        self.judging(pr, &LinesAhead::default(), |company, by| {
+    type Ahead = LinesAhead;
+
+    fn ahead(&self, prs: &[PullRequestRef]) -> LinesAhead {
+        LineJudges::ahead(self, prs)
+    }
+
+    fn look(&self, pr: &PullRequestRef, ahead: &LinesAhead) -> Result<Awaits, Refusal> {
+        self.judging(pr, ahead, |company, by| {
             let found = &company.tried(&*self.looks.github, by, pr)?;
-            Ok(Tried { url: pr, found }.to_string())
+            Ok(Tried { url: pr, found }.awaits())
         })
     }
 }
@@ -483,12 +490,12 @@ impl LineJudges for LiveLines {
             }
             let mut found = || {
                 let found = company.by_itself(&*self.looks.github, by, pr)?;
-                let words = Tried {
+                let awaits = Tried {
                     url: pr,
                     found: &found,
                 }
-                .to_string();
-                Ok((found, words))
+                .awaits();
+                Ok((found, awaits))
             };
             let found = match &self.kept {
                 Some(kept) => kept.keeps(pr, found)?,

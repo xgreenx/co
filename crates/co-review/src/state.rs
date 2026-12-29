@@ -58,15 +58,21 @@ use co_github::{
 };
 use co_messages::queue::HeldPr;
 use co_store::{
+    Comes,
+    Does,
+    LastMover,
+    Mover,
     called::called,
     task::{
         Approvals,
+        Asks,
         ChangedPaths,
         Judge,
         Listing,
         MissingError,
         OwnChecks,
         Pin,
+        ROUND,
         Said,
         TagNote,
         Task,
@@ -78,6 +84,7 @@ use indexmap::{
     IndexMap,
     IndexSet,
 };
+use jiff::Timestamp;
 use serde::{
     Deserialize,
     Serialize,
@@ -288,6 +295,9 @@ impl Route for StateRoute {
 pub struct Remembered {
     /// [`State`] in words.
     pub text: String,
+    /// Whose move it waits for; none where nobody looked yet, and for one that ended.
+    #[serde(default)]
+    pub next: Option<LastMover>,
     /// When GitHub told the oldest part of it.
     pub at: At,
     /// The head it is told at, and the branch; none from a daemon that does not say.
@@ -336,7 +346,11 @@ impl fmt::Display for JustPushed {
 
 impl fmt::Display for Remembered {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        writeln!(f, "{}as GitHub told it at {}", self.text, self.at)
+        f.write_str(&self.text)?;
+        if let Some(next) = &self.next {
+            writeln!(f, "next: {next}")?;
+        }
+        writeln!(f, "as GitHub told it at {}", self.at)
     }
 }
 
@@ -389,6 +403,8 @@ pub struct Approved {
     /// The review groups the PR needs that none of them meets, those a path or a tag asks for first; none while they do
     /// not name what it needs.
     pub missing: Option<Vec<Group>>,
+    /// What its review waits for beside those.
+    asks: Option<Asks>,
 }
 
 impl Approved {
@@ -434,13 +450,33 @@ impl Approved {
         let said = turns
             .said(pr, Some(head), listing.iter())
             .map_err(MissingError::Carry)?;
+        let asks = turns.asks(pr, head).map_err(MissingError::Carry)?;
         Ok(Approved {
+            asks,
             by: by.into_iter().map(str::to_owned).collect(),
             missing: missing
                 .map(|groups| own.asked_first(pr, task, groups))
                 .transpose()?,
             said,
         })
+    }
+
+    /// Whose move the review is `now`, while it lacks something. `changes` are its author's once the round is over, so
+    /// that one push answers them all.
+    pub(crate) fn mover(&self, now: At) -> Mover {
+        match &self.asks {
+            Some(Asks::Own) => Mover::Author(Does::Review),
+            Some(Asks::Lead) => Mover::Lead,
+            Some(Asks::Again(positions)) => Mover::Reviewers(positions.clone()),
+            Some(Asks::Changes { first, silent }) => {
+                let over = Timestamp::from(*first) + ROUND <= Timestamp::from(now);
+                match over || silent.is_empty() {
+                    true => Mover::Author(Does::Answer),
+                    false => Mover::Reviewers(silent.clone()),
+                }
+            }
+            None => Mover::Reviewers(self.missing.clone().unwrap_or_default()),
+        }
     }
 
     /// The reviews the change needs and lacks, in words, if any.
@@ -537,6 +573,15 @@ impl Standing {
         self.activity.notes.iter().filter(move |note| {
             note.asks() && pushed.is_none_or(|pushed| note.since() > pushed)
         })
+    }
+
+    /// Whose move its checks are: its author's where one failed, nobody's while they run; none once they are through.
+    pub(crate) fn checks_mover(&self) -> Option<Mover> {
+        if self.ci.red() {
+            return Some(Mover::Author(Does::Mend));
+        }
+        let runs = self.ci.outcome().is_none();
+        runs.then_some(Mover::Nobody(Comes::Checks))
     }
 
     /// Whether GitHub calls the PR blocked by a rule though each check that the rules of its base require passed. It answers

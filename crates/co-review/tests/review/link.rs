@@ -176,6 +176,35 @@ fn a_pr_of_another_repo_does_not_link() -> Outcome {
     Ok(())
 }
 
+/// Breaks: record the link while only asking whether it would stand; or pass one that the link refuses.
+#[test]
+fn a_link_is_tried_without_a_write() -> Outcome {
+    let desk = Desk::open()?;
+    let link = Pr::at(OTHER)?;
+    let mut co = desk.co("developer");
+    assert!(co.unlinkable(&desk.task, &link).is_none());
+    assert!(
+        !desk
+            .store()
+            .load(&desk.task)?
+            .prs
+            .contains_key(&pull(OTHER))
+    );
+
+    let elsewhere = LinkedFrom {
+        branch: Some("another".to_owned()),
+        ..link.from.clone()
+    };
+    let link = Link {
+        from: elsewhere,
+        ..link
+    };
+    let tried = co.unlinkable(&desk.task, &link).map(|why| why.to_string());
+    let linked = co.link(&desk.task, &link).refused();
+    assert_eq!(tried, Some(linked));
+    Ok(())
+}
+
 /// A desk whose task names the security auditor, a reviewer, as the author of [`OTHER`], with its typed
 /// approve there.
 fn mislinked() -> Outcome<Desk> {

@@ -148,74 +148,94 @@ impl Company<'_> {
     /// becomes that change's one link, with every verdict given under either name.
     pub fn link(&mut self, task_id: &str, link: &Link) -> Result<Linked, CompanyError> {
         let store = self.store;
-        store.write(|write| {
-            let task = write.load(task_id)?;
-            let pr = &link.pr.reference;
-            let linking = self.linkable(write, &task, pr)?;
-            // One that it links already becomes the link of no other task's change.
-            let stands = task.opened_on(&pr.repo, &link.pr.head_branch).is_some();
-            let shows = match linking == Linking::Again && !stands {
-                true => None,
-                false => self.shows(write, &task, &link.pr)?,
-            };
-            if linking == Linking::Again && shows.is_none() {
-                let task = self.reads_kind(write, task, pr, &link.files)?;
-                return Ok(Linked {
-                    task,
-                    routed: false,
-                    shows,
-                });
-            }
-            link.from.links(&link.pr)?;
-            self.designs_alone(&task, &link.pr.reference.repo, &link.files)?;
-            self.unstacked(link)?;
-            let writes_design = link.pr.draft && !task.design_seats(pr).is_empty();
-            let outside = link.pr.outside();
-            if !outside {
-                let tags: Vec<Group> = task
-                    .tagged
-                    .get(pr)
-                    .into_iter()
-                    .flat_map(|tags| tags.values().flatten().cloned())
-                    .collect();
-                let groups =
-                    self.config
-                        .required(&pr.repo, &link.files, GateName::Merge, &tags);
-                // Whoever writes a design is one of the roles that it calls.
-                if matches!(linking, Linking::Corrects(_)) && !writes_design {
-                    self.seatless(&task, pr, &groups)?;
-                }
-                self.only_reviewer(write, pr, &groups, &self.session.id)?;
-            }
-            let author = if outside {
-                link.pr.author.to_string()
-            } else {
-                String::new()
-            };
-            let named = match shows {
-                Some(change) => ChangeShown {
-                    change,
-                    url: pr.clone(),
-                }
-                .into(),
-                None => PrLinked {
-                    url: pr.clone().into(),
-                    author,
-                }
-                .into(),
-            };
-            let routed = task.route.is_some();
-            let task = self.append(write, task_id, named, None)?;
-            self.reads_kind(write, task, pr, &link.files)?;
-            if let Some(pushed) = &link.pushed {
-                self.append(write, task_id, pushed.clone().into(), None)?;
-            }
-            let linked = self.advanced(write, task_id, &Seen::default())?;
-            Ok(Linked {
-                routed: !routed && linked.route.is_some(),
-                task: linked,
+        store.write(|write| self.link_in(write, task_id, link))
+    }
+
+    /// Why [`Company::link`] would refuse `link`; none where it would not. Nothing is written.
+    pub fn unlinkable(&mut self, task_id: &str, link: &Link) -> Option<CompanyError> {
+        let store = self.store;
+        let mut passes = false;
+        let tried: Result<(), CompanyError> = store.write(|write| {
+            self.link_in(write, task_id, link)?;
+            passes = true;
+            // Only an error keeps a write from the store.
+            Err(Refusal::new("tried, not linked").into())
+        });
+        tried.err().filter(|_| !passes)
+    }
+
+    fn link_in(
+        &mut self,
+        write: &mut Write<'_>,
+        task_id: &str,
+        link: &Link,
+    ) -> Result<Linked, CompanyError> {
+        let task = write.load(task_id)?;
+        let pr = &link.pr.reference;
+        let linking = self.linkable(write, &task, pr)?;
+        // One that it links already becomes the link of no other task's change.
+        let stands = task.opened_on(&pr.repo, &link.pr.head_branch).is_some();
+        let shows = match linking == Linking::Again && !stands {
+            true => None,
+            false => self.shows(write, &task, &link.pr)?,
+        };
+        if linking == Linking::Again && shows.is_none() {
+            let task = self.reads_kind(write, task, pr, &link.files)?;
+            return Ok(Linked {
+                task,
+                routed: false,
                 shows,
-            })
+            });
+        }
+        link.from.links(&link.pr)?;
+        self.designs_alone(&task, &link.pr.reference.repo, &link.files)?;
+        self.unstacked(link)?;
+        let writes_design = link.pr.draft && !task.design_seats(pr).is_empty();
+        let outside = link.pr.outside();
+        if !outside {
+            let tags: Vec<Group> = task
+                .tagged
+                .get(pr)
+                .into_iter()
+                .flat_map(|tags| tags.values().flatten().cloned())
+                .collect();
+            let groups =
+                self.config
+                    .required(&pr.repo, &link.files, GateName::Merge, &tags);
+            // Whoever writes a design is one of the roles that it calls.
+            if matches!(linking, Linking::Corrects(_)) && !writes_design {
+                self.seatless(&task, pr, &groups)?;
+            }
+            self.only_reviewer(write, pr, &groups, &self.session.id)?;
+        }
+        let author = if outside {
+            link.pr.author.to_string()
+        } else {
+            String::new()
+        };
+        let named = match shows {
+            Some(change) => ChangeShown {
+                change,
+                url: pr.clone(),
+            }
+            .into(),
+            None => PrLinked {
+                url: pr.clone().into(),
+                author,
+            }
+            .into(),
+        };
+        let routed = task.route.is_some();
+        let task = self.append(write, task_id, named, None)?;
+        self.reads_kind(write, task, pr, &link.files)?;
+        if let Some(pushed) = &link.pushed {
+            self.append(write, task_id, pushed.clone().into(), None)?;
+        }
+        let linked = self.advanced(write, task_id, &Seen::default())?;
+        Ok(Linked {
+            routed: !routed && linked.route.is_some(),
+            task: linked,
+            shows,
         })
     }
 

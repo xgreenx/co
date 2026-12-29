@@ -267,6 +267,14 @@ impl InClone {
         }
     }
 
+    /// The same for the change that starts at `since`, a commit that its head holds.
+    pub fn since(self, since: Sha) -> InClone {
+        InClone {
+            base: Some(since),
+            ..self
+        }
+    }
+
     /// Where the change that ends at `head` starts.
     fn start(&self, head: &Sha) -> Result<Sha, Refusal> {
         match &self.base {

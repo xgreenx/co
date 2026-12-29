@@ -596,6 +596,34 @@ fn a_malformed_findings_file_is_refused_naming_its_field() -> Outcome {
     Ok(())
 }
 
+/// Break: name the first gap of a file alone, so that its reviewer hands it in once for each.
+#[test]
+fn a_file_with_several_gaps_is_refused_once_naming_each() -> Outcome {
+    let text = r#"{"decision": "", "read": "whole",
+        "findings": [{"where": "a.py:1", "text": "", "severity": "low", "trigger": "realistic", "fix": "small", "rule": "none"}],
+        "components": [{"name": "n", "held": true, "why": "w", "shown": ["a.py:1"]}, {"name": "m", "held": true, "why": ""}],
+        "prior": [{"finding": 1, "fixed": true}, {"finding": 2, "fixed": null}],
+        "own": [{"question": "cost", "shown": ""}],
+        "traces": [{"trace": 1, "cannot": ""}],
+        "back": []}"#;
+    let refusal = Desk::new()?.refused(text)?;
+    let starts = [
+        "the findings.decision: ",
+        "the findings.findings[0].text: is blank",
+        "the findings.components[1].why: is blank",
+        "the findings.prior[1].fixed: ",
+        "the findings.own[0].shown: is blank",
+        "the findings.traces[0].cannot: is blank",
+        "the findings.back: is empty",
+    ];
+    let lines: Vec<&str> = refusal.lines().collect();
+    assert_eq!(lines.len(), starts.len(), "{refusal}");
+    for (line, start) in lines.iter().zip(starts) {
+        assert!(line.starts_with(start), "{start}: {refusal}");
+    }
+    Ok(())
+}
+
 /// A list or object where a word belongs is refused naming its field.
 #[test]
 fn a_list_or_object_where_a_word_belongs_is_refused_naming_its_field() -> Outcome {

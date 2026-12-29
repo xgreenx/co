@@ -66,6 +66,8 @@ use co_messages::{
     },
 };
 use co_store::{
+    Mover,
+    Movers,
     Row,
     order::Subtask,
     raised::TaskQuestions,
@@ -136,6 +138,8 @@ pub struct Nexts {
     pub settings: Settings,
     /// What GitHub last told of the open requests.
     pub standings: Arc<OpenRequests>,
+    /// Whose move each open request waits for.
+    pub movers: Arc<dyn Movers>,
     /// The members' holds on pull requests.
     pub holds: Arc<dyn Answer<HoldsRoute>>,
     /// The caller's open items.
@@ -169,6 +173,7 @@ impl Answer<NextRoute> for Nexts {
             staff: Some(&self.staff),
             limits: &set.limits,
             told: Some(&told),
+            movers: Some(&*self.movers),
             conflicts: conflicts.as_ref().ok(),
             holds: &|prs| self.holds.answer(asking, prs),
             questions: &|tasks| self.raised.answer(asking, tasks),
@@ -673,6 +678,8 @@ pub struct Reads<'r> {
     pub limits: &'r StaffLimits,
     /// What GitHub last told of the open requests.
     pub told: Option<&'r Told>,
+    /// Whose move each open request waits for; none where nobody judges them.
+    pub movers: Option<&'r dyn Movers>,
     /// The requests that conflict with their base; none where the record of them did not read.
     pub conflicts: Option<&'r ConflictsTold>,
     /// The decisions; none where they did not read.
@@ -1151,6 +1158,8 @@ struct Merging {
     mergers: BTreeMap<PullRequestRef, Merger>,
     /// The PRs at their merge turn GitHub did not tell all of, each with what.
     untold: BTreeMap<PullRequestRef, Unknown>,
+    /// Whose move each one is that was judged and did not change since: nothing else of these is asked.
+    movers: BTreeMap<PullRequestRef, Mover>,
 }
 
 impl Merging {
@@ -1166,6 +1175,13 @@ impl Merging {
         carry: &mut C,
     ) -> Merging {
         let mut merging = Merging::default();
+        if let Some(movers) = reads.movers {
+            let open = tasks.iter().filter(|task| task.open());
+            let judged = open
+                .flat_map(|task| task.unsettled_prs())
+                .filter_map(|pr| Some((pr.clone(), movers.current(pr)?)));
+            merging.movers.extend(judged);
+        }
         let Some(told) = reads.told else {
             return merging;
         };
@@ -1174,7 +1190,9 @@ impl Merging {
             let managed = task.managed_by(member);
             let mut turns = task.turns(carry);
             for pr in task.unsettled_prs() {
-                if !managed && task.developer(pr, gone) != Some(member) {
+                if !managed && task.developer(pr, gone) != Some(member)
+                    || merging.movers.contains_key(pr)
+                {
                     continue;
                 }
                 let Ok(Some(turn)) = turns.turn(pr) else {
@@ -1249,5 +1267,9 @@ impl Merges for Merging {
 
     fn state(&self, pr: &PullRequestRef) -> Option<MergeState> {
         self.states.get(pr).cloned()
+    }
+
+    fn mover(&self, pr: &PullRequestRef) -> Option<Mover> {
+        self.movers.get(pr).cloned()
     }
 }

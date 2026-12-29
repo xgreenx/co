@@ -1,6 +1,8 @@
 //! `co pr link`, `merge`, `tag` and `diff` as `co` takes them on its command line: what each prints and
 //! writes.
 
+mod handed;
+
 use std::{
     collections::{
         BTreeMap,
@@ -115,10 +117,14 @@ use co_lints::{
 };
 use co_messages::{
     envelope::{
+        AnsweredBy,
         Kind,
+        MergeAsk,
         Outgoing,
         SendRoute,
         SentTo,
+        ShowRoute,
+        Sort,
         StandsRoute,
     },
     messages::record::MergeLine,
@@ -130,6 +136,7 @@ use co_messages::{
     },
     queue::{
         Item,
+        LastMergeLinesRoute,
         OpenRoute,
     },
 };
@@ -177,6 +184,10 @@ use co_store::{
     },
 };
 use co_watch::{
+    calls::{
+        TakeRoute,
+        Taken,
+    },
     crowded::{
         CrowdAsk,
         CrowdRoute,
@@ -211,6 +222,7 @@ use tempfile::TempDir;
 
 use crate::{
     decided::Decides as _,
+    msg::received,
     ran::{
         Ran,
         short_home,
@@ -233,6 +245,9 @@ const LATER: &str = concat!("https://github.com/", account!(), "/", name!(), "/p
 const SHOP: &str = "https://github.com/ada/shop/pull/4";
 /// The branch the checkout and PR 31 share.
 pub(crate) const BRANCH: &str = "t-link";
+
+/// What the stand-in daemon says of a review that a member took.
+const TAKEN: &str = "yours: the review of a page";
 
 /// What `gh pr view` prints of a PR.
 #[derive(Serialize)]
@@ -274,6 +289,37 @@ pub(crate) struct Case {
     put: Arc<Mutex<Vec<question::Change>>>,
     /// Whether the daemon hands out a token of the App, and reads GitHub for what takes the owner's login.
     hands: Arc<AtomicBool>,
+}
+
+/// The id of the message that the stand-in daemon took after `at` others.
+fn number(at: usize) -> String {
+    format!("M-{:04}", at + 1)
+}
+
+/// The same as an ask holds it.
+fn quoted(at: usize) -> String {
+    format!("\"{}\"", number(at))
+}
+
+/// A sent message as the daemon's records have it.
+trait AsLine {
+    /// The merge line that it is, by its author; none where it is none.
+    fn line(&self, at: usize) -> Option<MergeLine>;
+}
+
+impl AsLine for Outgoing {
+    fn line(&self, at: usize) -> Option<MergeLine> {
+        let Kind::Ask(AnsweredBy::Merge(ask)) = &self.kind else {
+            return None;
+        };
+        let MergeAsk {
+            pr, sha, by_itself, ..
+        } = ask;
+        Some(MergeLine {
+            by_itself: by_itself.clone(),
+            ..line(&number(at), &pr.to_string(), sha)
+        })
+    }
 }
 
 impl Case {
@@ -336,6 +382,25 @@ impl Case {
             }
             if asked.route == MovesRoute::NAME {
                 return Answer::of(&Moves::default());
+            }
+            if asked.route == LastMergeLinesRoute::NAME {
+                let sent = sent.lock().expect("the messages");
+                let lines = sent.iter().enumerate();
+                let last = lines.filter_map(|(at, sent)| sent.line(at)).next_back();
+                return Answer::of(&Vec::from_iter(last));
+            }
+            if asked.route == ShowRoute::NAME {
+                let sent = sent.lock().expect("the messages");
+                let mut numbered = sent.iter().enumerate();
+                let shown = numbered.find(|(at, _)| asked.ask.get() == quoted(*at));
+                let (at, shown) = shown.expect("a message that was sent");
+                return Answer::of(&received(&number(at), Sort::Ask, &shown.text));
+            }
+            if asked.route == TakeRoute::NAME {
+                return Answer::of(&Taken {
+                    change: pull(NEW).into(),
+                    said: TAKEN.to_owned(),
+                });
             }
             if asked.route == TokenRoute::NAME && hands.load(Ordering::Relaxed) {
                 return Answer::of(&Handed::Token(Secret("a-token".to_owned())));
@@ -1376,6 +1441,35 @@ fn a_diff_prints_the_prs_change_from_its_clone() {
     assert!(!ran.out.contains("[1]"), "{}", ran.out);
 }
 
+/// Breaks: print the change in place of the files; name a file that is not there; show three lines around a change; or leave
+/// out what `co pr diff` prints beside it.
+#[test]
+fn a_diff_is_written_to_files_as_a_reviewer_reads_it() -> Result<(), Box<dyn Error>> {
+    let case = Case::new();
+    let checkout = Checkout::on(BRANCH);
+    let code = |last: &str| {
+        let steps: String = (0..20).map(|step| format!("    step({step});\n")).collect();
+        format!("fn run() {{\n{steps}    {last}();\n}}\n")
+    };
+    let base = checkout.commit("a.rs", &code("one"));
+    let head = checkout.commit("a.rs", &code("two"));
+    case.gh(&head, &base);
+    let clone = checkout.path().display().to_string();
+    let words = ["pr", "diff", NEW, "--clone", &clone, "--into", "read"];
+    let folder = tempfile::tempdir()?;
+    let ran = case.co("developer", &words, folder.path());
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+    let parts = ran.out.lines().map(fs::read_to_string);
+    let parts = parts.collect::<Result<Vec<String>, _>>()?;
+    let first = parts.first().ok_or("a part")?;
+    assert!(first.contains(&format!("head: {head}")), "{first}");
+    assert!(first.contains("     step(0);"), "{first}");
+    assert!(first.contains("-    one();\n+    two();"), "{first}");
+    assert!(first.contains("not known here"), "{first}");
+    assert!(parts.concat().contains("### a.rs"), "{}", ran.out);
+    Ok(())
+}
+
 /// Breaks: look for the commits in the folder alone; or write to it.
 #[test]
 fn a_diff_reads_in_any_folder_by_the_daemons_copy() -> Result<(), Box<dyn Error>> {
@@ -1631,6 +1725,7 @@ fn a_state_the_daemon_keeps_is_printed_without_github() {
         (ran.out, case.gh_calls().is_empty())
     };
     let kept = Remembered {
+        next: None,
         text: format!("{NEW}: open\n"),
         at: "2026-12-17T10:00:00+00:00".parse().expect("a moment"),
         head: None,
@@ -1674,6 +1769,7 @@ fn a_state_has_what_the_settings_check_finds_and_the_place_in_line() {
     let printed = |found: Option<&str>, place: Option<&str>| {
         let case = Case::alone();
         let kept = Remembered {
+            next: None,
             text: format!("{NEW}: open\n"),
             at: "2026-12-17T10:00:00+00:00".parse().expect("a moment"),
             head: None,
@@ -1727,6 +1823,7 @@ fn a_state_after_a_push_names_the_new_head_and_not_the_one_before() {
         let branch = format!("refs/remotes/origin/{BRANCH}");
         git(&clone, &["update-ref", &branch, pushed]);
         let kept = keeps.then(|| Remembered {
+            next: None,
             text: format!("{NEW}: open\n"),
             at: "2026-12-17T10:00:00+00:00".parse().expect("a moment"),
             head: Some(Head {

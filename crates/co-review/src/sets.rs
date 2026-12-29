@@ -442,6 +442,14 @@ impl Questions {
             .unwrap_or_default()
     }
 
+    /// The words of the question `name`, one about what a lint finds where it is `of_lint`.
+    pub(crate) fn words(&self, of_lint: bool, name: &QuestionName) -> Option<&str> {
+        match of_lint {
+            true => self.lints.question(name.as_str()),
+            false => self.text(name),
+        }
+    }
+
     /// The words of the question `name`.
     pub(crate) fn text(&self, name: &QuestionName) -> Option<&str> {
         let of_calls = self
