@@ -742,7 +742,7 @@ impl<G: GitHub> Conflicts<G> {
             .to_string();
             Some(match request.draft {
                 true => Tell::notice(owned.to.as_str(), text, Wake::Ride),
-                false => Tell::ask(owned.to.as_str(), text, Wake::Now),
+                false => Tell::act(owned.to.as_str(), text, Wake::Now),
             })
         };
         let mut all: Vec<Tell> = tells.into_iter().filter_map(tell).collect();

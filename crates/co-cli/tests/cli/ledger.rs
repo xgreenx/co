@@ -164,6 +164,7 @@ use co_messages::{
         Message,
         Received,
         Sender,
+        Sort,
     },
     messages::{
         mailroom::{
@@ -894,7 +895,7 @@ fn a_decision_that_asks_for_nothing_goes_to_its_tasks_lead() -> Outcome {
     let told = recorded.notices();
     let told: Vec<_> = told
         .iter()
-        .map(|told| (told.address.as_str(), told.kind))
+        .map(|told| (told.address.as_str(), told.kind.clone()))
         .collect();
     assert_eq!(told, [("local_team-lead", Kind::Notice)], "it rings nobody");
     let wider = desk.recorded("manager", decision("Be briefer"))?;
@@ -1101,7 +1102,8 @@ fn mail(
                 name: member_name(name),
                 to: vec![format!("local_{address}").parse()?],
                 address: address.to_owned(),
-                kind: Kind::Notice,
+                kind: Sort::Notice,
+                acts: Vec::new(),
                 no_deadline: false,
                 re: None,
                 answer: false,

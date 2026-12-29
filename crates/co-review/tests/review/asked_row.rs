@@ -8,6 +8,7 @@ use co_fixtures::{
     pr,
     tasks::pull,
 };
+use co_messages::msg::acted::AskedAct;
 use co_review::{
     asked_row::AskedRow,
     wanted::Wanted,
@@ -31,11 +32,11 @@ impl Desk {
     /// What an ask of dev-row's with `text` is about, `said` by its `--row`, in the words its sender reads.
     fn ask_of_dev_row(&self, said: Option<&str>, text: &str) -> Outcome<AskedRow> {
         let said = said.map(str::parse::<Subtask>).transpose()?;
-        Ok(self.co("dev-row").asked_row(said, text)?)
+        Ok(self.co("dev-row").asked_row(said, &[], text)?)
     }
 }
 
-/// Breaks: read a step before the one above it; take a row that the sender does not hold, one that it holds no more, or one
+/// Breaks: read a step before the one above it; read the text before the acts; take a row that the sender does not hold, one that it holds no more, or one
 /// of two; or guess where nothing tells the row.
 #[test]
 fn an_ask_is_about_the_row_that_its_sender_names_or_else_its_text_does() -> Outcome {
@@ -130,5 +131,17 @@ fn an_ask_is_about_the_row_that_its_sender_names_or_else_its_text_does() -> Outc
         one(&a),
         "the row before the request"
     );
+    let for_act = |act| desk.co("dev-row").asked_row(None, &[act], &text);
+    assert_eq!(
+        for_act(AskedAct::Take(b.clone()))?,
+        one(&b),
+        "an act's row before the text's"
+    );
+    assert_eq!(
+        for_act(AskedAct::Verdict(pull(of_b).into()))?,
+        one(&b),
+        "an act's request before the text's row"
+    );
+    assert_eq!(for_act(AskedAct::Take(c))?, one(&a), "none of its own");
     Ok(())
 }

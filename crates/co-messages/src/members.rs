@@ -17,7 +17,6 @@ use std::{
 };
 
 use co_core::{
-    At,
     Build,
     CompanySession,
     FileStamp,
@@ -55,7 +54,10 @@ use crate::{
         OwnersBlocker,
     },
     msg::{
-        acted::Acts,
+        acted::{
+            Acts,
+            OwedAct,
+        },
         awaited::Blockers,
         traffic::Works,
     },
@@ -285,8 +287,8 @@ impl Owing for KeptStaff {
         .collect()
     }
 
-    fn acts(&self, since: At) -> Result<Acts, Refusal> {
-        self.read(|index, _| Acts::since(index, since))
+    fn acts(&self, owed: &[OwedAct]) -> Result<Acts, Refusal> {
+        self.read(|index, _| Acts::of(index, owed))
     }
 }
 

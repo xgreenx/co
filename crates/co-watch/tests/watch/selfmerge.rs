@@ -622,6 +622,7 @@ fn a_complete_line_waits_the_time_its_company_gives_a_hold() {
                 no_deadline: false,
                 moved_from: None,
                 asks_back: false,
+                acts: Vec::new(),
                 files: Vec::new(),
                 follows: None,
                 offer: false,

@@ -239,7 +239,7 @@ impl Look<'_> {
                  your commits there, tells its author and closes yours.\n- Does yours merge within minutes, or that one? \
                  Then leave it. This comes once."
             );
-            Some((pr.clone(), Tell::ask(member.to_owned(), text, Wake::Now)))
+            Some((pr.clone(), Tell::act(member.to_owned(), text, Wake::Now)))
         };
         let young = done.iter().enumerate().skip(most);
         young

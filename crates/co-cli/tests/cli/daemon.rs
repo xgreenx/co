@@ -135,6 +135,7 @@ use co_messages::{
         Through,
     },
     envelope::{
+        AnsweredBy,
         DueAsk,
         DueRoute,
         InboxAsk,
@@ -847,9 +848,8 @@ impl Asker {
         let outgoing = Outgoing {
             address: "dev-2".to_owned(),
             text,
-            kind: Kind::Ask,
+            kind: Kind::Ask(AnsweredBy::Words),
             no_deadline: false,
-            merge: None,
             about: None,
         };
         let answer = ask::<SendRoute>(&socket, &outgoing, DEADLINE)
@@ -913,9 +913,8 @@ impl Asker {
                 let outgoing = Outgoing {
                     address: "dev-2".to_owned(),
                     text: "Review PR 9?".to_owned(),
-                    kind: Kind::Ask,
+                    kind: Kind::Ask(AnsweredBy::Words),
                     no_deadline: false,
-                    merge: None,
                     about: None,
                 };
                 let answer = ask::<SendRoute>(&socket, &outgoing, DEADLINE)
@@ -1596,7 +1595,7 @@ fn the_stop_hook_blocks_a_turn_s_end_with_the_unread_messages_text_quoted() {
     ends(stop);
     let notice = send("main moved", &["--notice"]);
     ends(stop);
-    let unread = send(planted, &[]);
+    let unread = send(planted, &["--ask"]);
     let reason = blocked();
     assert!(reason.starts_with("Company messages for you. "), "{reason}");
     assert!(
@@ -1641,7 +1640,7 @@ fn the_stop_hook_blocks_a_turn_s_end_with_the_unread_messages_text_quoted() {
     ends(stop);
 
     assert_eq!(co("local_boss", &["msg", "gate", "on"]).code, Some(0));
-    let ask = send("which base?", &[]);
+    let ask = send("which base?", &["--ask"]);
     assert_eq!(co("local_peer", &["msg", "read", &ask]).code, Some(0));
     let reason = blocked();
     assert!(
@@ -1661,58 +1660,6 @@ fn the_stop_hook_blocks_a_turn_s_end_with_the_unread_messages_text_quoted() {
             down.err
         );
     }
-}
-
-/// Through the co binary and a real daemon: a member whose last message asks a manager something and holds nobody hears
-/// of it as its turn ends, once. It hears nothing where the manager has to answer, wrote to it since, or where the
-/// message asks nothing or asks no lead.
-/// Breaks: ask no `turn.rest`; leave out what was said, and each turn's end names the message again; count no word back,
-/// and an answered question is named; leave the roles out, and a question to a developer is named.
-#[test]
-fn a_turn_s_end_names_once_a_question_to_a_manager_that_holds_nobody() {
-    let lab = Lab::open();
-    let serving = lab.serving_by_home();
-    let stop = r#"{"hook_event_name": "Stop", "stop_hook_active": false}"#;
-    let says = || {
-        let ran = lab.run_fed(stop, &["hook", "stop"]);
-        assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
-        (!ran.out.is_empty()).then(|| {
-            let block: Block = serde_json::from_str(&ran.out)
-                .unwrap_or_else(|e| panic!("{e}: {}", ran.out));
-            block.reason
-        })
-    };
-    let send = |session: &str, to: &str, text: &str| {
-        let file = lab.home.path().join(format!("{}.md", text.len()));
-        fs::write(&file, format!("{text}\n")).unwrap_or_else(|e| panic!("{e}"));
-        let file = file.to_str().unwrap_or_else(|| panic!("a path in UTF-8"));
-        let flags: &[&str] = if text.ends_with('!') {
-            &[]
-        } else {
-            &["--notice"]
-        };
-        let args = [&["msg", "send", to, "--body-file", file], flags].concat();
-        lab.run_as(session, &args).sent()
-    };
-
-    assert_eq!(says(), None, "it sent nothing");
-    send("local_peer", "boss", "The base has moved.");
-    assert_eq!(says(), None, "it asks nothing");
-    send("local_peer", "dev-1", "Which base do I take?");
-    assert_eq!(says(), None, "a developer is asked");
-    let asked = send("local_peer", "boss", "Which of the two bases do I take?");
-    let said = says().unwrap_or_else(|| panic!("nothing said"));
-    let line = format!("{asked} asks boss something, and nothing holds them to it. ");
-    assert!(said.starts_with(&line), "{said}");
-    assert_eq!(says(), None, "it was said");
-
-    send("local_peer", "boss", "And which of the two tests do I run?");
-    let word = send("local_boss", "dev-2", "The first of the two.");
-    assert_eq!(lab.run(&["msg", "read", &word]).code, Some(0));
-    assert_eq!(says(), None, "the manager wrote back");
-    send("local_peer", "boss", "Which one goes first? Please say!");
-    assert_eq!(says(), None, "the manager has to answer");
-    drop(serving);
 }
 
 /// The daemon lends a command its carry; where GitHub answers it nothing, it says so and refuses nothing. Break: leave the
@@ -1785,7 +1732,11 @@ fn under_the_gate_an_ask_holds_its_member_s_turn_until_answered_handed_on_or_par
         let file = lab.home.path().join(format!("{text}.md"));
         fs::write(&file, format!("{text}?\n")).unwrap_or_else(|e| panic!("{e}"));
         let file = file.to_str().unwrap_or_else(|| panic!("a path in UTF-8"));
-        co("local_dev", &["msg", "send", "dev-2", "--body-file", file]).sent()
+        co(
+            "local_dev",
+            &["msg", "send", "dev-2", "--ask", "--body-file", file],
+        )
+        .sent()
     };
     let read =
         |id: &str| assert_eq!(co("local_peer", &["msg", "read", id]).code, Some(0));
@@ -1960,8 +1911,11 @@ fn the_post_hook_adds_a_line_sent_mid_turn_to_the_next_tool_result_once_quoted()
         let file = lab.home.path().join(format!("{}.md", text.len()));
         fs::write(&file, format!("{text}\n")).unwrap_or_else(|e| panic!("{e}"));
         let file = file.to_str().unwrap_or_else(|| panic!("a path in UTF-8"));
-        lab.run_as("local_dev", &["msg", "send", "dev-2", "--body-file", file])
-            .sent()
+        lab.run_as(
+            "local_dev",
+            &["msg", "send", "dev-2", "--ask", "--body-file", file],
+        )
+        .sent()
     };
     let tool = r#"{"session_id": "5f1c-a7", "hook_event_name": "PostToolUse", "tool_name": "Bash", "tool_response": {"stdout": "ok"}}"#;
     let subagent = r#"{"session_id": "5f1c-a7", "agent_id": "a91", "hook_event_name": "PostToolUse", "tool_name": "Read"}"#;
@@ -2067,7 +2021,7 @@ fn a_mods_call_in_an_idle_session_leaves_the_message_for_its_wake() {
     let body = lab.home.path().join("ask.md");
     fs::write(&body, "Review PR 9?").unwrap_or_else(|e| panic!("{e}"));
     let body = body.to_str().unwrap_or_else(|| panic!("a path in UTF-8"));
-    let ask = ["msg", "send", "dev-2", "--body-file", body];
+    let ask = ["msg", "send", "dev-2", "--ask", "--body-file", body];
     lab.run_as("local_dev", &ask).sent();
     for tool in ["list_sessions", "get_session", "set_session_title"] {
         let call = format!(
@@ -2163,8 +2117,11 @@ fn the_post_hook_leaves_a_message_that_does_not_fit_beside_the_rules_to_the_next
         let file = lab.home.path().join("message.md");
         fs::write(&file, text).unwrap_or_else(|e| panic!("{e}"));
         let file = file.to_str().unwrap_or_else(|| panic!("a path in UTF-8"));
-        lab.run_as("local_dev", &["msg", "send", "dev-2", "--body-file", file])
-            .sent()
+        lab.run_as(
+            "local_dev",
+            &["msg", "send", "dev-2", "--ask", "--body-file", file],
+        )
+        .sent()
     };
 
     co(start, &["staff", "card", "--hook"]);
@@ -3022,7 +2979,7 @@ fn a_long_conversation_at_rest_ends_with_its_cache() -> Result<(), Box<dyn Error
     let file = lab.home.path().join("words.md");
     fs::write(&file, "Which bolts?\n")?;
     let file = file.to_str().ok_or("a path in UTF-8")?;
-    let asked = ["msg", "send", "dev-2", "--body-file", file];
+    let asked = ["msg", "send", "dev-2", "--ask", "--body-file", file];
     let asked = lab.run_as("local_dev", &asked).sent();
     assert_eq!(lab.run(&["msg", "read", &asked]).code, Some(0));
     assert_eq!(lab.prompted(LAST).clear, None, "it owes an answer");

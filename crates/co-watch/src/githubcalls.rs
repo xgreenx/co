@@ -404,7 +404,7 @@ impl Duty for GitHubCalls {
                     continue;
                 };
                 if told.0.insert(key.clone(), out.limit.reset).is_none() {
-                    tells.push(Tell::ask(DEVELOPER, out.said(&key), Wake::Now));
+                    tells.push(Tell::act(DEVELOPER, out.said(&key), Wake::Now));
                 }
             }
         }

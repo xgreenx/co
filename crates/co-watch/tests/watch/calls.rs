@@ -105,6 +105,7 @@ use co_messages::{
         Unasked,
     },
     envelope::{
+        AnsweredBy,
         Asking,
         Kind,
         MessageId,
@@ -121,6 +122,7 @@ use co_messages::{
         room::Part,
         taken::Taken as Marked,
     },
+    msg::acted::AskedAct,
     send::Sending,
 };
 use co_store::roster::Change;
@@ -631,6 +633,7 @@ impl Seats {
             to: WATCHER.to_owned(),
             at: now,
             acts: Vec::new(),
+            missed: Vec::new(),
         };
         let ids: Vec<MessageId> = self.desk.room.read(|mailroom| {
             mailroom.inbox(member).queue().map(|sent| sent.id).collect()
@@ -666,11 +669,21 @@ impl Seats {
             text: text.to_owned(),
             kind,
             no_deadline: false,
-            merge: None,
             about: None,
         };
         called.answer(&asking(AUTHOR), ask)
     }
+}
+
+/// An ask that words answer.
+fn asks() -> Kind {
+    Kind::Ask(AnsweredBy::Words)
+}
+
+/// An ask for the verdict on PR 9.
+fn judge() -> Kind {
+    let verdict = AskedAct::Verdict(pull(URL).into());
+    Kind::Ask(AnsweredBy::Acts(vec![verdict]))
 }
 
 /// An event of PR 9.
@@ -1976,8 +1989,13 @@ fn who_works_on_the_requests_row_is_not_called_for_it() {
     seats.write(AUTHOR, row);
     assert_eq!(seats.called(), [SECOND, LEAD]);
     let help = format!("Which test shows the menu of {URL}?");
-    assert_eq!(seats.by_hand("dry-peer", &help, Kind::Ask), None);
-    assert!(seats.by_hand("dry-second", &help, Kind::Ask).is_some());
+    assert_eq!(seats.by_hand("dry-peer", &help, judge()), None);
+    assert!(seats.by_hand("dry-second", &help, judge()).is_some());
+    assert_eq!(
+        seats.by_hand("dry-second", &help, asks()),
+        None,
+        "a question reaches who has the seat"
+    );
 }
 
 /// Breaks: pass over the author of now alone, in the calls or in a take.
@@ -2097,7 +2115,7 @@ fn a_question_about_a_request_is_no_call_for_it() {
         ..READY
     });
     let question = format!("Which test shows the menu of {URL}?");
-    assert_eq!(seats.by_hand("dry-peer", &question, Kind::Ask), None);
+    assert_eq!(seats.by_hand("dry-peer", &question, asks()), None);
     let conflict = format!("{URL} conflicts with `main`.");
     seats
         .desk
@@ -2243,21 +2261,22 @@ fn an_author_asks_no_reader_by_hand_whom_the_duty_calls() {
     let review = format!("Please review {URL}.");
     let mut seats = Seats::of(READY);
     seats.called();
-    let refused = seats.by_hand("dry-peer", &review, Kind::Ask).unwrap();
+    let refused = seats.by_hand("dry-peer", &review, judge()).unwrap();
     assert!(
         refused.contains("Whoever of that role is free takes it"),
         "{refused}"
     );
     seats.take(FIRST, None).unwrap();
-    let refused = seats.by_hand("dry-peer", &review, Kind::Ask).unwrap();
+    let refused = seats.by_hand("dry-peer", &review, judge()).unwrap();
     assert!(
         refused.contains("dry-peer has it") && refused.contains("--re M-"),
         "{refused}"
     );
     for (to, text, kind) in [
         ("dry-peer", review.as_str(), Kind::Notice),
-        ("dry-peer", "Which menu is the new one?", Kind::Ask),
-        ("dry-architect", review.as_str(), Kind::Ask),
+        ("dry-peer", "Which menu is the new one?", asks()),
+        ("dry-peer", review.as_str(), asks()),
+        ("dry-architect", review.as_str(), judge()),
     ] {
         assert_eq!(seats.by_hand(to, text, kind), None, "{to}: {text}");
     }
@@ -2275,23 +2294,19 @@ fn who_asks_for_a_review_of_a_draft_is_told_so() {
     let review = format!("Please review {URL}.");
     let question = format!("Which menu does {URL} show first?");
     for (to, text, kind, told) in [
-        ("dry-peer", review.as_str(), Kind::Ask, true),
-        (
-            "dry-peer",
-            &format!("{URL} needs your approve."),
-            Kind::Ask,
-            true,
-        ),
-        ("dry-peer", &question, Kind::Ask, false),
+        ("dry-peer", review.as_str(), judge(), true),
+        ("dry-peer", "Is the menu right?", judge(), true),
+        ("dry-peer", &review, asks(), false),
+        ("dry-peer", &question, asks(), false),
         ("dry-peer", &review, Kind::Notice, false),
-        ("dry-developer", &review, Kind::Ask, false),
+        ("dry-developer", &review, judge(), false),
     ] {
         let sent = seats.sends(to, text, kind).unwrap();
         assert_eq!(sent.draft.is_some(), told, "{to}: {text}");
     }
     seats.github(READY);
     seats.called();
-    let refused = seats.by_hand("dry-peer", &review, Kind::Ask).unwrap();
+    let refused = seats.by_hand("dry-peer", &review, judge()).unwrap();
     assert!(refused.contains("ask nobody by hand"), "{refused}");
 }
 

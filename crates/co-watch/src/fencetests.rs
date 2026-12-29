@@ -254,7 +254,7 @@ impl SuiteTestsTold {
                          {}\n{why}",
                         T::AGAIN
                     );
-                    Tell::ask(TEAM_LEAD, told, Wake::Now)
+                    Tell::act(TEAM_LEAD, told, Wake::Now)
                 });
             }
         };
@@ -295,7 +295,7 @@ impl SuiteTestsTold {
             "{told}{before} Nothing waits for them. What they said: {}",
             said.display()
         );
-        Some(Tell::ask(TEAM_LEAD, told, Wake::Now))
+        Some(Tell::act(TEAM_LEAD, told, Wake::Now))
     }
 }
 

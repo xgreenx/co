@@ -133,6 +133,7 @@ use co_lints::{
 };
 use co_messages::{
     envelope::{
+        AnsweredBy,
         Envelope,
         Kind,
         Message,
@@ -145,6 +146,7 @@ use co_messages::{
         Sender,
         SentTo,
         ShowRoute,
+        Sort,
         StandsRoute,
     },
     files::{
@@ -388,7 +390,6 @@ impl Post {
             text: text.clone(),
             kind: Kind::Notice,
             no_deadline: false,
-            merge: None,
             about: None,
         });
         self.1.lock().expect("the queue").resolved.push(resolve);
@@ -502,7 +503,8 @@ fn word(id: MessageId, sender: &str) -> Received {
                 name: member_name("lead-1"),
                 to: vec!["local_peer".parse().expect("a session")],
                 address: "local_peer".to_owned(),
-                kind: Kind::Notice,
+                kind: Sort::Notice,
+                acts: Vec::new(),
                 no_deadline: false,
                 re: None,
                 answer: false,
