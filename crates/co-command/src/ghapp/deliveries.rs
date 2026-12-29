@@ -58,8 +58,8 @@ pub struct Waits {
 }
 
 impl Waits {
-    /// The daemon's: a missed event comes ten minutes late at the most, for six asks an hour while the listener keeps
-    /// missing some, while a silence lasts, and while all is well.
+    /// The daemon's: a missed event comes ten minutes late at the most, for six asks an hour while all is well or a silence
+    /// lasts, and up to twelve while the listener keeps missing some, as a steady ask may come just before a due one.
     pub const DAEMON: Waits = Waits {
         quiet: Duration::from_secs(300),
         first: ANSWERED.unsigned_abs(),
