@@ -2727,8 +2727,14 @@ fn pnpm_queues_its_tests_and_runs_the_rest_as_typed() {
             ))
             .expect("a stand-in");
     }
-    let gone = case.stand_in("pnpm", &["install"]);
-    assert_eq!(gone.status.code(), Some(127));
+    // The machine may have a pnpm of its own on PATH.
+    let gone = case
+        .co(&case.path("clone"), "ada")
+        .env("PATH", case.path("builds"))
+        .args(["pnpm", "--stand-in", "install"])
+        .output()
+        .expect("co runs");
+    assert_eq!(gone.status.code(), Some(127), "{gone:?}");
     assert_eq!(case.journal(), "");
     case.path("bin/pnpm")
         .script(&format!(
