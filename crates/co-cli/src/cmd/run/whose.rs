@@ -30,7 +30,7 @@ pub struct Whose<'a, G> {
     pub files: &'a Files,
     /// What GitHub shows of the repository, where that was asked already.
     pub look: Option<Look>,
-    /// Asks for that where it was not, once a commit seems to be a stranger's.
+    /// Asks for that where it was not, once no open request of ours says whose a commit is.
     pub looks: &'a dyn Fn(&Repo) -> Look,
 }
 
@@ -39,7 +39,7 @@ pub struct Whose<'a, G> {
 pub enum Stranger {
     /// They are in this request, which comes from a stranger's fork.
     Request(PullRequestRef),
-    /// GitHub holds this one, and no branch, no request and no log of the clone says whose it is: so stands what somebody
+    /// GitHub holds this one, and no branch, no tag, no request and no log of the clone says whose it is: so stands what somebody
     /// pushed over.
     Nobodys(Sha),
 }
@@ -50,8 +50,8 @@ impl fmt::Display for Stranger {
             Stranger::Request(pr) => write!(f, "{pr} comes from a stranger's fork"),
             Stranger::Nobodys(commit) => write!(
                 f,
-                "GitHub holds {} in no branch and no request, as it does what a stranger pushed over, so nobody can say whose it \
-                 is. If it is yours, `git push -o unchecked=\"<why>\"` to a branch of the repository says so. Else it counts as a \
+                "GitHub holds {} in no branch, no tag and no request, as it does what a stranger pushed over, so nobody can say \
+                 whose it is. If it is yours, `git push -o unchecked=\"<why>\"` to a branch of the repository says so. Else it counts as a \
                  stranger's",
                 commit.short_sha()
             ),
@@ -60,8 +60,8 @@ impl fmt::Display for Stranger {
 }
 
 impl<G: GitHub> Whose<'_, G> {
-    /// Why the last commit, or one before it, counts as a stranger's; none where all are ours. One is ours that a branch of the
-    /// repository holds, or an open or merged request that is no stranger's, whatever other request lists it too.
+    /// Why the last commit, or one before it, counts as a stranger's; none where all are ours. One is ours that a branch or a
+    /// tag of the repository holds, or an open or merged request that is no stranger's, whatever other request lists it too.
     pub fn stranger(&self) -> Result<Option<Stranger>, Refusal> {
         let (Some(repo), Some(commit)) = (&self.files.repo, &self.files.commit) else {
             return Ok(None);
@@ -72,9 +72,13 @@ impl<G: GitHub> Whose<'_, G> {
             return Ok(None);
         }
         // Where nothing says what the branches hold, each commit is looked for.
-        let look = self.look.as_ref();
-        if let Some(Ok(beyond)) = look.map(|look| look.beyond_branches(clone, commit)) {
-            own = beyond;
+        let but_for_branches = |own: &mut BTreeSet<Sha>, look: &Look| {
+            if let Ok(beyond) = look.beyond_branches(clone, commit) {
+                own.retain(|one| beyond.contains(one));
+            }
+        };
+        if let Some(look) = &self.look {
+            but_for_branches(&mut own, look);
         }
         if own.is_empty() {
             return Ok(None);
@@ -85,12 +89,22 @@ impl<G: GitHub> Whose<'_, G> {
         for one in ours.iter().flat_map(|one| &one.commits) {
             own.remove(one);
         }
+        if own.is_empty() {
+            return Ok(None);
+        }
+        let look = match &self.look {
+            Some(look) => look.clone(),
+            None => {
+                let look = (self.looks)(repo);
+                but_for_branches(&mut own, &look);
+                look
+            }
+        };
         let asked = (repo, commit, theirs.as_slice());
-        let Some(found) = self.among(asked, &own, self.look.as_ref())? else {
+        let Some(found) = self.among(asked, &own, &look)? else {
             return Ok(None);
         };
-        // The clone may lag behind the branch that holds them, and without the other machine nobody asked for the branches.
-        let look = self.look.clone().unwrap_or_else(|| (self.looks)(repo));
+        // The clone may lag behind the branch that holds them.
         match look.beyond_every_branch(clone, commit) {
             Ok(beyond) => own.retain(|one| beyond.contains(one)),
             Err(error) => {
@@ -98,26 +112,32 @@ impl<G: GitHub> Whose<'_, G> {
                 return Ok(Some(found));
             }
         }
-        self.among(asked, &own, Some(&look))
+        // A stranger's open request may list what a merged one of ours brought.
+        let carried = self.github.carriers(repo, &own)?;
+        own.retain(|one| {
+            let prs = carried.get(one);
+            !prs.is_some_and(|prs| prs.iter().any(|pr| pr.ours))
+        });
+        self.among(asked, &own, &look)
     }
 
     /// Which of `own`, the last `commit` and those before it, counts as a stranger's: by `theirs`, the open requests of
-    /// strangers, and where a `look` came, by the closed ones and by what GitHub holds besides.
+    /// strangers, and by `look`, the closed ones and what GitHub holds besides.
     fn among(
         &self,
         (repo, commit, theirs): (&Repo, &Sha, &[&OpenPull]),
         own: &BTreeSet<Sha>,
-        look: Option<&Look>,
+        look: &Look,
     ) -> Result<Option<Stranger>, Refusal> {
         let lists = |one: &&&OpenPull| one.commits.iter().any(|sha| own.contains(sha));
         if let Some(one) = theirs.iter().find(lists) {
             return Ok(Some(Stranger::Request(one.pr.clone())));
         }
-        let numbers = match look.map(|look| look.requests(own)) {
-            Some(Err(why @ Stays::Shut(_))) => return Err(Refusal::of(why)),
+        let numbers = match look.requests(own) {
+            Err(why @ Stays::Shut(_)) => return Err(Refusal::of(why)),
             // No stranger has a fork of what GitHub shows to none.
-            None | Some(Err(_)) => return Ok(None),
-            Some(Ok(numbers)) => numbers,
+            Err(_) => return Ok(None),
+            Ok(numbers) => numbers,
         };
         let headed: Vec<PullRequestRef> = numbers
             .into_iter()
@@ -131,10 +151,7 @@ impl<G: GitHub> Whose<'_, G> {
         {
             return Ok(Some(Stranger::Request(pr)));
         }
-        let left = look
-            .map(|look| look.unclaimed(&self.files.clone, commit, own))
-            .transpose()?
-            .unwrap_or_default();
+        let left = look.unclaimed(&self.files.clone, commit, own)?;
         if left.is_empty() {
             return Ok(None);
         }

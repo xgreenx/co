@@ -67,11 +67,13 @@ use co_store::{
 
 use crate::fixture::{
     Desk,
+    HOLDS_TOKEN,
     LATER,
     Outcome,
     Refused,
     also,
     question,
+    token,
     unanswered,
 };
 
@@ -182,7 +184,7 @@ fn a_member_that_gave_a_row_back_held_it() -> Outcome {
 }
 
 /// The daemon gives a row back by the take it read. Break: leave the take's moment unasked, and it frees a row whose
-/// member took it anew meanwhile.
+/// member took it anew meanwhile. Or record the last run's command with the credential in it.
 #[test]
 fn a_row_is_given_back_only_from_the_take_that_was_read() -> Outcome {
     let desk = desk()?;
@@ -222,6 +224,25 @@ fn a_row_is_given_back_only_from_the_take_that_was_read() -> Outcome {
         .take_back(desk.id(), taken, left.clone())?;
     assert_eq!(row.owner, "free (developer)");
     assert_alike!(task.row_lefts.get("A"), Some(&left));
+
+    desk.co("dev-9").take(desk.id(), "A")?;
+    let taken = desk
+        .store()
+        .load(&desk.task)?
+        .row_takes
+        .get("A")
+        .map(|take| take.at);
+    let secret = Left {
+        done: format!("run 8 of `cargo test --token {}`: passed", token()),
+        ..left.clone()
+    };
+    let (task, row) = desk.co("watcher").take_back(desk.id(), taken, secret)?;
+    assert_eq!(row.owner, "free (developer)");
+    let kept = Left {
+        done: "what `co` knows of it holds a credential".to_owned(),
+        ..left
+    };
+    assert_alike!(task.row_lefts.get("A"), Some(&kept));
     Ok(())
 }
 
@@ -241,11 +262,47 @@ fn a_row_another_member_took_is_not_let_go() -> Outcome {
     assert!(
         !desk
             .co("dev-10")
-            .may_leave(desk.id(), "A")
+            .may_leave(desk.id(), "A", &leaving()?)
             .refused()
             .is_empty()
     );
-    assert!(desk.co("dev-9").may_leave(desk.id(), "A").is_ok());
+    assert!(
+        desk.co("dev-9")
+            .may_leave(desk.id(), "A", &leaving()?)
+            .is_ok()
+    );
+    Ok(())
+}
+
+/// A let-go with a credential in any of its texts is refused before its question is asked, and the row stays taken.
+/// Break: leave one text out of the check, and it goes into the record.
+#[test]
+fn a_let_go_that_holds_a_credential_is_refused() -> Outcome {
+    let desk = desk()?;
+    let texts: [fn(&mut HowFar) -> &mut String; 5] = [
+        |far| &mut far.done,
+        |far| &mut far.left,
+        |far| &mut far.tried,
+        |far| &mut far.known,
+        |far| &mut far.changes,
+    ];
+    let summaries = texts.map(|text| {
+        let mut far = summary();
+        *text(&mut far) = token();
+        Leaving::of(far)
+    });
+    for leaving in summaries.into_iter().chain([Leaving::back(token(), None)]) {
+        let leaving = leaving?;
+        let mut co = desk.co("dev-9");
+        let asked = co.may_leave(desk.id(), "A", &leaving).refused();
+        assert_eq!(asked, HOLDS_TOKEN);
+        let left = co.leave(desk.id(), "A", leaving).refused();
+        assert_eq!(left, HOLDS_TOKEN);
+    }
+    assert!(
+        desk.file("plan.md")
+            .contains("| A. the gate | dev-9 (took; was free (developer)) | open |")
+    );
     Ok(())
 }
 
