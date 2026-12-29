@@ -1374,12 +1374,12 @@ fn a_private_repository_goes_to_our_machine_and_nowhere_else() -> Outcome {
     for shown in [
         What {
             public: true,
-            ..changed.clone()
+            ..changed
         },
         What {
             github: Some(Host::Linux),
             public: true,
-            ..what.clone()
+            ..what
         },
     ] {
         let stays = asks(&bench, &shown)?;
