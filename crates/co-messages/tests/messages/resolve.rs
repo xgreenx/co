@@ -29,6 +29,7 @@ use co_core::{
     RunRef,
     StaffLimits,
     TaskId,
+    WATCHER,
     daemon::{
         Caller,
         Handler,
@@ -1335,7 +1336,7 @@ fn asks_older_than_the_gate_hold_nothing_and_their_member_is_told_them_once_by_i
 
 /// An ask for the verdict on one pull request names it with its sender, whatever its text says; the merge of that pull
 /// request answers a merge line. Breaks: name the review of a merge line, and a verdict answers it; or go by the text's
-/// link in an ask for words.
+/// link in an ask for words, or of the watcher.
 #[test]
 fn an_open_ask_names_the_review_that_answers_it() {
     let desk = Desk::new();
@@ -1352,6 +1353,21 @@ fn an_open_ask_names_the_review_that_answers_it() {
     judge(vec![verdict(&pr), verdict(&other)]);
     desk.send(LEAD, "me", &format!("Which test of {PR} shows it?"));
     desk.merge_line(PR);
+    let watchers = Sent {
+        sender: WATCHER.to_owned(),
+        name: WATCHER.to_owned(),
+        asks_back: true,
+        ..desk
+            .room
+            .logged(desk.send(LEAD, "me", &format!("Nobody can review {PR}.")))
+    };
+    let id = watchers.id.next();
+    desk.room
+        .append(
+            |_| Ok::<_, Never>((vec![Record::Sent(Sent { id, ..watchers })], ())),
+            |_, ()| (),
+        )
+        .expect("the watcher's ask");
 
     let reviews: Vec<Option<ReviewAsk>> = desk
         .open(ME)
@@ -1365,7 +1381,7 @@ fn an_open_ask_names_the_review_that_answers_it() {
         pr,
         sender: LEAD.to_owned(),
     };
-    assert_eq!(reviews, [Some(asked), None, None, None]);
+    assert_eq!(reviews, [Some(asked), None, None, None, None, None]);
 }
 
 /// PR 15 is open at the read before its line logs and merged at the next. Break: drop the read after the line, and it
@@ -2339,8 +2355,7 @@ fn a_new_message_may_ask_for_words_and_keeps_that_when_handed_on() {
     assert!(desk.room.logged(handed).wants_words());
 }
 
-/// Breaks: drop the acts from the message, and they end nothing; or from the ask as it is handed on; or hand on the daemon's
-/// call for a review as a question.
+/// Breaks: drop the acts from the message, and they end nothing; or from the ask as it is handed on.
 #[test]
 fn an_ask_for_acts_keeps_them_when_handed_on_and_one_from_before_asks_for_words() {
     let desk = Desk::new();
@@ -2386,19 +2401,6 @@ fn an_ask_for_acts_keeps_them_when_handed_on_and_one_from_before_asks_for_words(
     desk.room.add(vec![Record::Sent(before)]).expect("it logs");
     let handed = desk.resolved(ME, hand(id)).id;
     assert!(desk.room.logged(handed).wants_words());
-
-    let call = Sent {
-        id: desk.room.read(|mailroom| mailroom.next_id()),
-        sender: "co-watch".to_owned(),
-        text: format!("Your turn: {PR}."),
-        asks_back: true,
-        acts: Vec::new(),
-        ..desk.room.logged(sent.id)
-    };
-    let (id, verdict) = (call.id, acts[0].clone());
-    desk.room.add(vec![Record::Sent(call)]).expect("it logs");
-    let handed = desk.resolved(ME, hand(id)).id;
-    assert_eq!(desk.room.logged(handed).acts, [verdict]);
 }
 
 /// Break: send it as an ask that says nothing of its answer.

@@ -2156,6 +2156,7 @@ fn what_a_stranger_wrote_comes_out_cut() {
     case.base = case.push("a\\b.ts", &format!("function {name}() {{}}\n"));
     case.write("onchain/lo\\ng.sol", &" ".repeat(1024 * 1024 + 1));
     case.write("onchain/ne\nw.sol", "contract New {}\n");
+    case.write("ne\nw.go", "package main\n");
     let head = case.push("a\\b.ts", &large(&name));
     case.opened_outside();
     case.pass(&head);
@@ -2173,6 +2174,9 @@ fn what_a_stranger_wrote_comes_out_cut() {
     );
     let whys = linted.looks.values().flat_map(|gaps| gaps.values());
     let mut said: Vec<&str> = whys.map(Gap::why).collect();
+    let unread = linted.unread_code.as_deref().expect("the Go file");
+    assert!(unread.contains("in Go (1 file)"), "{unread}");
+    said.push(unread);
     for found in &linted.finds {
         said.extend([&*found.find.key, &*found.find.says]);
     }

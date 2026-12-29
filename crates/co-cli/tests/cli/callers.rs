@@ -490,6 +490,19 @@ fn the_lints_of_a_change_in_a_clone_are_printed() -> Outcome {
     let nothing = world.co(&["lints", "--since", &head])?;
     let said = "No lint reads a file that it changes.\n";
     assert_eq!(nothing.stdout, said, "{nothing}");
+    let base = clone.run(&["rev-parse", "HEAD"]);
+    fs::write(clone.join("main.go"), "package main\n")?;
+    clone.commit_all("another language");
+    let other = world.co(&["lints", "--since", &base])?;
+    let line = "- no lint reads its code in Go (1 file): \"main.go\"\n";
+    assert_eq!(other.stdout, format!("{said}{line}"), "{other}");
+    let both = world.co(&["lints", "--since", &head])?;
+    assert!(both.stdout.ends_with(line), "{both}");
+    fs::write(clone.join("small.ts"), calls(204))?;
+    clone.commit_all("it grows on");
+    let beside = world.co(&["lints", "--since", &base])?;
+    assert!(beside.stdout.contains("`small.ts`: "), "{beside}");
+    assert!(beside.stdout.ends_with(line), "{beside}");
     Ok(())
 }
 

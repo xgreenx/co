@@ -332,7 +332,8 @@ impl Target {
 
 impl Ended {
     /// What the end of `said`, all that a test program wrote, tells; none without a line of its results, or where that names
-    /// not every test that failed.
+    /// not every test that failed. Its words are read since a test program tells its results as JSON on a nightly compiler
+    /// alone.
     fn of(said: &str) -> Option<Ended> {
         let (_, results) = said.rsplit_once("\ntest result: ")?;
         let (_, counts) = results.lines().next()?.split_once(". ")?;

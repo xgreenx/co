@@ -168,6 +168,42 @@ fn a_compiler_reads_rust_scripts_and_contracts_for_the_lints() {
     assert!(reads("notes.md").is_empty());
 }
 
+/// Breaks: say nothing of a language that no lint knows, or of one whose lints are off; take a text, settings, a picture or a
+/// lock file for code; name every file; or say it where nobody is asked.
+#[test]
+fn code_that_no_lint_reads_is_counted_by_its_language() {
+    let on = rules("").expect("they read");
+    let read = ["src/a.rs", "app/b.ts", "src/Gate.sol"];
+    let texts = [
+        "README.md",
+        "go.mod",
+        "Cargo.lock",
+        "a.toml",
+        "b.json",
+        "c.png",
+        "LICENSE",
+    ];
+    assert_eq!(on.unread_code(read.into_iter().chain(texts)), None);
+    let mixed = ["b.py", "z.go", "src/a.rs", "a.go", "README.md", "c.go"];
+    assert_eq!(
+        on.unread_code(mixed).as_deref(),
+        Some(
+            r#"no lint reads its code in Go (3 files), Python (1 file): "z.go", "a.go", "c.go" and 1 more"#
+        )
+    );
+    let without = |gone: &dyn Fn(&Lint) -> bool| {
+        let gone = Lint::ALL.iter().filter(|lint| gone(lint));
+        let off = gone.map(|lint| format!("[lint.{}]\nmode = \"off\"\n", lint.name));
+        rules(&off.collect::<String>()).expect("they read")
+    };
+    assert_eq!(without(&|_| true).unread_code(mixed), None);
+    let off = without(&|lint| lint.reads("a.rs"));
+    assert_eq!(
+        off.unread_code(["a.rs"]).as_deref(),
+        Some(r#"no lint reads its code in Rust (1 file): "a.rs""#)
+    );
+}
+
 /// Break: refuse the sums of compilers that the settings of an earlier version hold.
 #[test]
 fn settings_of_an_earlier_version_read() {
