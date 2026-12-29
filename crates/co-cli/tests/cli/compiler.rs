@@ -604,6 +604,13 @@ fn only_the_first_build_of_others_in_a_folder_gives_a_list_of_tests() -> Outcome
         (
             "nobody/station",
             Place::Pointed {
+                left: Left::ByItself,
+            },
+            true,
+        ),
+        (
+            "nobody/station",
+            Place::Pointed {
                 left: Left::ByItsStart,
             },
             false,
@@ -1025,7 +1032,8 @@ fn what_a_command_asked_a_dead_daemon_for_goes_on() -> Outcome {
     let world = cut.world.path();
     let made = thread::scope(|scope| {
         let next = scope.spawn(|| Cut::asks(world, pointed, "a").ok());
-        cut.ends()?;
+        // It goes on for a moment, in which the next daemon asks, and fails where that one stops it.
+        cut.ends_by("sleep 0.5\n[ -e \"$3.stop\" ] && exit 1\nnever $$")?;
         next.join().map_err(|_| io::Error::other("it panicked"))
     })?;
     let pids = cut.pids()?;
