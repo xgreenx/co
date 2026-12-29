@@ -182,6 +182,12 @@ impl Reading {
     /// Reads `event`, which is `written` so.
     fn read(&mut self, event: Event<'_>, written: &str) {
         match event {
+            // `__init__` is a name: only stars are bold.
+            Event::Start(Tag::Strong) | Event::End(TagEnd::Strong)
+                if written.starts_with('_') =>
+            {
+                self.say("__", self.code);
+            }
             Event::Start(Tag::Strong) => self.bold += 1,
             Event::End(TagEnd::Strong) => self.bold = self.bold.saturating_sub(1),
             // The stars of `2*3*4` and the sign of `> 5` mean something: they stay.

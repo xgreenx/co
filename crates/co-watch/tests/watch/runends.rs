@@ -2,6 +2,7 @@
 
 use std::{
     fs,
+    os::unix::fs::symlink,
     path::PathBuf,
     sync::Arc,
     time::Duration,
@@ -135,6 +136,17 @@ impl Case {
         fs::write(file, serde_json::to_string(&entry).expect("a document"))
             .expect("its file");
         self.runs.leaves(place);
+    }
+
+    /// Whom a pass told, and what, that finds a folder where the file `name` of the queue stands, which nobody can read.
+    fn told_without(&self, name: &str) -> Vec<(String, String)> {
+        let [file, aside] = [name, "aside"].map(|name| self.folder.path().join(name));
+        fs::rename(&file, &aside).expect("the file is put aside");
+        fs::create_dir(&file).expect("a folder in its place");
+        let told = self.told();
+        fs::remove_dir(&file).expect("the folder goes");
+        fs::rename(&aside, &file).expect("the file is back");
+        told
     }
 
     /// Whom a pass told, and what.
@@ -421,6 +433,74 @@ fn a_member_hears_once_how_its_run_ended() {
     assert_eq!(case.told(), case.notice(3, UNCOUNTED));
 }
 
+/// Breaks: leave out a run whose record did not read at one pass, one that was open before or a new one, and the mark goes
+/// past it by the run after it.
+#[test]
+fn a_run_whose_record_did_not_read_once_is_told_by_the_next_pass() {
+    let case = Case::new();
+    let [open, after] = [(); 2].map(|()| case.add(ADA));
+    assert_eq!(case.told(), []);
+    case.end(open, End::Failed(Some(101)));
+    case.end(after, End::Failed(Some(1)));
+    assert_eq!(
+        case.told_without("1.json"),
+        case.notice(2, "failed, exit code 1")
+    );
+    assert_eq!(case.told(), case.notice(1, "failed, exit code 101"));
+    let [new, after] = [(); 2].map(|()| case.add(ADA));
+    case.end(new, End::Failed(Some(101)));
+    case.end(after, End::Failed(Some(1)));
+    assert_eq!(
+        case.told_without("3.json"),
+        case.notice(4, "failed, exit code 1")
+    );
+    assert_eq!(case.told(), case.notice(3, "failed, exit code 101"));
+    assert_eq!(case.told(), []);
+}
+
+/// Breaks: keep the notice back with the log, or say nothing of a log that did not read.
+#[test]
+fn a_run_whose_log_does_not_read_is_told_all_the_same() {
+    let case = Case::new();
+    let [uncounted, counted] = [(); 2].map(|()| case.add(ADA));
+    assert_eq!(case.told(), []);
+    case.end(uncounted, End::Failed(Some(101)));
+    let state = "failed, exit code 101, its output does not read";
+    assert_eq!(case.told_without("1.log"), case.notice(1, state));
+    case.end_as(counted, End::Passed, Some(Tested::Ran(3)));
+    assert_eq!(
+        case.told_without("2.log"),
+        case.notice(2, "passed, 3 tests ran")
+    );
+}
+
+/// Breaks: end the pass at a push of which nothing tells who reads its end, and no other run is told either; or drop it.
+#[test]
+fn a_push_whose_reader_is_not_known_is_told_by_the_next_pass() {
+    let case = Case::new();
+    let target = Target {
+        remote: "https://github.com/ada/engine.git".to_owned(),
+        refs: ["refs/heads/lights".to_owned()].into(),
+    };
+    let what = What {
+        push: Some(OfPush::Sends(target)),
+        ..Case::what(ADA, &["cargo", "test"])
+    };
+    let push = case.runs.add(what, now()).expect("a place");
+    let own = case.add(ADA);
+    drop(case.runs.reader(push.id()).expect("a command that is gone"));
+    assert_eq!(case.told(), []);
+    case.end(push, End::Failed(Some(1)));
+    case.end(own, End::Failed(Some(101)));
+    // A link to itself is no file that opens.
+    let reads = case.folder.path().join("1.reads");
+    fs::remove_file(&reads).expect("the command's file goes");
+    symlink("1.reads", &reads).expect("a link");
+    assert_eq!(case.told(), case.notice(2, "failed, exit code 101"));
+    fs::remove_file(&reads).expect("the link goes");
+    assert_eq!(case.told(), case.notice(1, "failed, exit code 1"));
+}
+
 #[test]
 fn a_member_hears_that_its_run_died() {
     let case = Case::new();
@@ -452,7 +532,8 @@ fn a_run_taken_out_is_told_unless_its_owner_did_it() {
     );
 }
 
-/// Breaks: tell it at each pass; or tell it before the hold's turn came.
+/// Breaks: tell it at each pass, or again after one at which its record did not read; or tell it before the hold's turn
+/// came.
 #[test]
 fn a_member_hears_once_that_its_hold_began() {
     let case = Case::new();
@@ -469,6 +550,7 @@ fn a_member_hears_once_that_its_hold_began() {
         "**Your hold 1 of the queue has begun:** nothing starts here until {end}."
     );
     assert_eq!(case.told(), [("local_ada".to_owned(), text)]);
+    assert_eq!(case.told_without("1.json"), []);
     assert_eq!(case.told(), []);
 }
 

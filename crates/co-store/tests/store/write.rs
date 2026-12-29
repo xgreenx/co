@@ -2412,7 +2412,7 @@ fn a_store_whose_first_commit_git_refuses_is_started_by_the_next_write() {
     let error = store.start().expect_err("git commits for nobody");
     assert!(error.to_string().contains("empty ident name"), "{error}");
     assert!(!main.join(".tasks").exists());
-    git(&main, &["config", "--unset", "user.name"]);
+    git(&main, &["config", "user.name", "t"]);
     store.start().expect("a store");
     assert_eq!(
         git(&main, &["ls-tree", "-r", "--name-only", "tasks"]).trim(),

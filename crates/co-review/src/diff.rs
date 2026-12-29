@@ -14,6 +14,7 @@ use co_core::{
     Tags,
 };
 use co_github::PullRequest;
+use co_lints::LintRules;
 use co_store::{
     called::called,
     store::ReadStore,
@@ -235,6 +236,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             Checkout::listed(files).trim_end_matches('\n').to_owned(),
         ]);
         lines.extend(Generated::told(generated));
+        // Settings that don't read keep nobody from the change.
+        if let Ok(rules) = LintRules::of(self.build) {
+            lines.extend(rules.unread_code(files.iter().map(String::as_str)));
+        }
         if let Some(reviewer) = &reviewer {
             lines.extend(Self::own(reviewer, change));
             lines.extend(Self::to_answer(reviewer, change)?);

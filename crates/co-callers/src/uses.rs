@@ -6,7 +6,6 @@ use std::{
         BTreeSet,
         VecDeque,
     },
-    ffi::OsStr,
     fmt,
     iter,
     path::{
@@ -17,6 +16,7 @@ use std::{
 };
 
 use co_core::{
+    CodePath as _,
     Command,
     CommandRunner,
     Env,
@@ -131,12 +131,6 @@ pub struct Found {
     /// tell.
     pub unread: Vec<String>,
 }
-
-/// The endings of the files of code in other languages than Rust, whose names nobody reads.
-const OTHER_CODE: [&str; 20] = [
-    "c", "cc", "cpp", "cs", "go", "h", "hpp", "java", "js", "jsx", "kt", "mjs", "php",
-    "py", "rb", "scala", "sol", "swift", "ts", "tsx",
-];
 
 /// How many names of files [`FileNames`] tells.
 const FILES_TOLD: usize = 5;
@@ -406,24 +400,16 @@ impl Uses<'_> {
         // A letter for what became of a file, then its name.
         let mut parts = told.split_terminator('\0');
         let files = iter::from_fn(|| parts.next().zip(parts.next()));
-        let ending = |file: &str| {
-            Path::new(file)
-                .extension()
-                .and_then(OsStr::to_str)
-                .map(str::to_owned)
-        };
         let (mut rust, mut other) = (Vec::new(), Vec::new());
         for (became, file) in files.filter(|(_, file)| !tests.hold(file)) {
-            match ending(file).as_deref() {
-                Some("rs") => rust.push(Touched {
+            match file.code_language() {
+                Some("Rust") => rust.push(Touched {
                     file: file.to_owned(),
                     stood: became != "A",
                     stands: became != "D",
                 }),
-                Some(ending) if OTHER_CODE.contains(&ending) => {
-                    other.push(file.to_owned())
-                }
-                _ => {}
+                Some(_) => other.push(file.to_owned()),
+                None => {}
             }
         }
         Ok((rust, other))

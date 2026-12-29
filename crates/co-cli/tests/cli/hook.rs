@@ -240,10 +240,11 @@ fn shell(command: &str, stdout: &str) -> ToolCall {
     }
 }
 
-/// Break: take a message's text for work on the request it names, or a number of any command for a request's.
+/// Breaks: take a message's text for work on the request it names; or a number for a request's that another command of the
+/// line takes, or an option.
 #[test]
 fn a_command_names_the_requests_it_works_on() {
-    let cases: [(&str, &[u64]); 9] = [
+    let cases: [(&str, &[u64]); 16] = [
         ("gh pr view 202 -R acme/site", &[202]),
         (
             "co pr diff https://github.com/acme/site/pull/202 --since",
@@ -268,6 +269,16 @@ fn a_command_names_the_requests_it_works_on() {
         ),
         ("sleep 30; tail -5 run.log", &[]),
         ("co msg show 202", &[]),
+        ("gh pr view 12 | head -40", &[12]),
+        ("gh pr view 12 | tail -n 40", &[12]),
+        ("gh pr list --limit 40 -R acme/site", &[]),
+        ("gh -R acme/site pr checks 12 --watch -i 30", &[12]),
+        ("for n in 7 8; do gh pr checks $n | head -40; done", &[7, 8]),
+        (
+            "for run in 9001 9002; do gh run view $run; done; gh pr diff 12",
+            &[12],
+        ),
+        ("n=12; gh pr view $n; co run out 40122; echo pr 5", &[12]),
     ];
     for (command, requests) in cases {
         assert_eq!(
