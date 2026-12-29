@@ -2397,6 +2397,7 @@ fn a_head_of_texts_that_goes_into_two_branches_is_looked_at_once_for_each() {
     let main = Desk::merged(&origin, 3);
     origin.run(&["branch", "newer", main.as_str()]);
     let head = Desk::texts(&origin, "wider");
+    origin.run(&["update-ref", "refs/pull/8/head", head.as_str()]);
     let into = |number: u32, branch: &str| UnderReview {
         name: format!("https://github.com/o/r/pull/{number}")
             .parse()
