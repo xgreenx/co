@@ -44,6 +44,7 @@ mod picks;
 mod ran;
 mod reaches;
 mod reader;
+mod remarks;
 mod rules;
 mod scip;
 mod script;
@@ -131,6 +132,7 @@ pub use reader::{
     Reader,
     Readers,
 };
+pub use remarks::Remarks;
 pub use scip::NotScip;
 pub use script::is_script;
 pub use sent::{

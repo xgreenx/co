@@ -298,6 +298,7 @@ impl Index {
             .map(|(item, _)| (item.file.clone(), item.name.clone()))
             .collect();
         index.tests = Some(tests);
+        index.remarks = compiled.remarks();
         Ok(match compiled.others {
             true => index.cut(),
             false => index,
@@ -317,6 +318,7 @@ impl Index {
             lints: None,
             shapes: None,
             tests: None,
+            remarks: None,
             source: Source::Run,
         }
     }

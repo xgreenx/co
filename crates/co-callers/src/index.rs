@@ -7,6 +7,7 @@ use crate::{
     Source,
     lints::Lints,
     reader::Taken as _,
+    remarks::Remarks,
     tests::Tests,
 };
 use co_core::Sha;
@@ -71,6 +72,9 @@ pub struct Index {
     /// Its tests, until a shelf keeps them apart from it; none where nothing was compiled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) tests: Option<Tests>,
+    /// What clippy says of the commit, until a shelf keeps it apart from it; none where no compiler looked at all of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) remarks: Option<Remarks>,
     /// Who made it, by the place where it was kept.
     #[serde(skip)]
     pub(crate) source: Source,
@@ -356,6 +360,7 @@ impl Index {
             (lints, more) => *lints = lints.take().or(more),
         }
         self.shapes = self.shapes.take().or(part.shapes);
+        self.remarks = self.remarks.take().or(part.remarks);
     }
 
     /// The index as a file holds it.

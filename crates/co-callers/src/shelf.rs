@@ -5,6 +5,7 @@ use crate::{
     Affected,
     Answer,
     Asked,
+    Compiler,
     Files,
     Find,
     Found,
@@ -26,6 +27,7 @@ use crate::{
         Record,
     },
     reader::Taken as _,
+    remarks::Remarks,
     script::holds_code,
     tests::Tests,
 };
@@ -111,6 +113,11 @@ const RAN: &str = ".ran-1.gz";
 const _: () = assert!(RECORD == 1, "the ending of a record's file names its form");
 /// How many bytes those of all commits may take together before one goes that none needs.
 const MOST_OF_TESTS: u64 = 64 * 1024 * 1024;
+/// How the ending of the file begins of what clippy says of a commit; clippy's version follows. Its number is that of the
+/// file's form.
+const REMARKS: &str = ".clippy-1-";
+/// How many bytes those of all commits may take together before one goes that none needs.
+const MOST_OF_REMARKS: u64 = 16 * 1024 * 1024;
 /// The file that names the newest commit of main.
 const MAIN: &str = "main.json";
 /// What programs before this one kept beside the indexes.
@@ -557,6 +564,7 @@ impl Shelf {
         base: Option<&Sha>,
         again: Option<Timestamp>,
     ) -> Result<(), ShelfError> {
+        let remarks = index.remarks.as_ref();
         let before = again.map(|_| self.read(index.commit())).transpose()?;
         let fuller = before.flatten().filter(|one| one.reads_beyond(index));
         let fuller = fuller.map(Index::waits_on);
@@ -567,14 +575,18 @@ impl Shelf {
             absent: index.absent.clone(),
             lacks: index.lacks_now(),
         };
-        let Some(tests) = &index.tests else {
-            return self.write(index.commit(), base, reading, index.written());
-        };
         self.folder.make_own().map_err(failed(&self.folder))?;
-        let path = self.path_of_tests(index.commit());
-        path.pack(&tests.written().map_err(garbled(&path))?)?;
+        if let Some(tests) = &index.tests {
+            let path = self.path_of_tests(index.commit());
+            path.pack(&tests.written().map_err(garbled(&path))?)?;
+        }
+        if let Some(remarks) = remarks {
+            let path = self.path_of_remarks(index.commit());
+            path.pack(&serde_json::to_vec(remarks).map_err(garbled(&path))?)?;
+        }
         let index = Index {
             tests: None,
+            remarks: None,
             ..index.clone()
         };
         self.write(index.commit(), base, reading, index.written())
@@ -730,6 +742,8 @@ impl Shelf {
         needed.extend(newest);
         self.kept(&self.ending())?.make_room(&needed, MOST)?;
         self.kept(TESTS)?.make_room(&needed, MOST_OF_TESTS)?;
+        self.kept(&Shelf::remarked())?
+            .make_room(&needed, MOST_OF_REMARKS)?;
         self.kept(RAN)?.make_room(&needed, MOST_OF_TESTS)
     }
 
@@ -1202,6 +1216,21 @@ impl Shelf {
         self.folder.join(format!("{commit}{RAN}"))
     }
 
+    /// What clippy says of `commit`; none where the one that serves did not look at all of it.
+    pub fn remarks(&self, commit: &Sha) -> Result<Option<Remarks>, ShelfError> {
+        let path = self.path_of_remarks(commit);
+        self.or_none(path.unpack(|bytes| serde_json::from_slice(bytes)))
+    }
+
+    fn path_of_remarks(&self, commit: &Sha) -> PathBuf {
+        self.folder.join(format!("{commit}{}", Shelf::remarked()))
+    }
+
+    /// The ending of the file of what clippy says of a commit: what another version of it says is none.
+    fn remarked() -> String {
+        format!("{REMARKS}{}{ENDING}", Compiler::SERVES.version())
+    }
+
     fn path_of_tests(&self, commit: &Sha) -> PathBuf {
         self.folder.join(format!("{commit}{TESTS}"))
     }
@@ -1236,7 +1265,9 @@ impl Shelf {
     /// Whether this program reads the file `name` by its ending alone.
     fn is_known(&self, name: &str) -> bool {
         name.ends_with(&self.ending())
-            || [TESTS, RAN].iter().any(|own| name.ends_with(own))
+            || [TESTS, RAN, &Shelf::remarked()]
+                .iter()
+                .any(|own| name.ends_with(own))
     }
 
     /// The files with this `ending`, by their commits.
