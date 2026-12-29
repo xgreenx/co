@@ -785,6 +785,8 @@ pub struct Compiled {
     pub(crate) off: BTreeMap<String, String>,
     /// What clippy says of the crates of its workspaces.
     pub(crate) said: Remarks,
+    /// What it says of the workspace at the root alone, once that one was read.
+    root: Option<Looked>,
     /// Which other compiler the project names, where a part was not read by this one.
     pub(crate) other_rust: Option<String>,
     /// What stands in the files that no crate names; none where each is named.
@@ -795,10 +797,32 @@ pub struct Compiled {
     pub(crate) others: bool,
 }
 
+/// What clippy says of workspaces.
+#[derive(Clone, Debug)]
+struct Looked {
+    said: Remarks,
+    /// Whether nothing that may pass kept a part from being looked at.
+    is_whole: bool,
+}
+
 impl Compiled {
     /// What clippy says of the commit; none where other people wrote it, or where something that may pass kept a part from
-    /// being looked at and nothing is said of the rest.
+    /// being looked at and nothing is said of the rest. `cargo clippy` at the root looks at the workspace there alone, so with
+    /// that one read what is said of another one stands beside.
     pub(crate) fn remarks(&self) -> Option<Remarks> {
+        let all = self.looked();
+        let Looked { said, is_whole } = match &self.root {
+            Some(root) => Looked {
+                said: root.said.clone().with_beside(all.said),
+                is_whole: root.is_whole,
+            },
+            None => all,
+        };
+        (!self.others && (is_whole || !said.is_clean())).then_some(said)
+    }
+
+    /// What clippy says of all its workspaces.
+    fn looked(&self) -> Looked {
         let mut said = self.said.clone();
         let parts = [&self.unread, &self.apart, &self.no_tests, &self.beside];
         let mut is_whole = true;
@@ -810,7 +834,7 @@ impl Compiled {
                 _ => is_whole = false,
             }
         }
-        (!self.others && (is_whole || !said.is_clean())).then_some(said)
+        Looked { said, is_whole }
     }
 
     /// Of how many crates it has the facts.
@@ -1172,6 +1196,9 @@ impl Build<'_> {
             }
             so_far.done.insert(read.folder);
             so_far.room = read.room;
+            if folder.is_empty() {
+                so_far.compiled.root = Some(read.compiled.looked());
+            }
             so_far.compiled.join(read.compiled);
         }
         Ok(())
