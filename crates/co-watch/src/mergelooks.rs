@@ -226,10 +226,6 @@ impl<J: LooksAtMerges> MergeLooks<J> {
     ) -> Result<T, Refusal> {
         let at = begun.at;
         let looked = panic::catch_unwind(AssertUnwindSafe(judges));
-        if let Ok(Ok((_, text))) = &looked {
-            let text = text.clone();
-            self.writes(pr, Words { text, at });
-        }
         let mut slots = self.slots();
         let slot = slots.entry(pr.clone()).or_default();
         let moved = slot.runs.take().unwrap_or(true);
@@ -247,6 +243,10 @@ impl<J: LooksAtMerges> MergeLooks<J> {
         };
         drop(slots);
         self.0.ended.notify_all();
+        if let Ok(Ok((_, text))) = &looked {
+            let text = text.clone();
+            self.writes(pr, Words { text, at });
+        }
         looked
             .unwrap_or_else(|panicked| panic::resume_unwind(panicked))
             .map(|(found, _)| found)
@@ -370,7 +370,9 @@ impl<J: LooksAtMerges> Answer<MergeLookRoute> for MergeLooks<J> {
                 "{pr} is linked to no task, so it is not judged: `co pr link` links it"
             )));
         }
-        let (words, old) = match (self.made(&pr), self.before(&pr)) {
+        // The kept words are looked up first: those of a judgement that ends meanwhile are not of the daemon before.
+        let before = self.before(&pr);
+        let (words, old) = match (self.made(&pr), before) {
             (Some(made), _) => {
                 let old = self.is_old(&pr, &made)?;
                 (made.words(), old)
