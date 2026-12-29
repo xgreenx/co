@@ -661,13 +661,13 @@ fn a_row_of_a_folder_speaks_of_that_folder_alone() -> Outcome {
     assert!(why.contains("the tests of `api/pyproject.toml`"), "{why}");
     let both = [
         of_folder("api", "cargo test --workspace"),
-        of_folder("api", "<the command of its tests>"),
+        of_folder("api", "<the command of its tests in Python>"),
     ];
     assert!(why.contains(&both.concat()), "{why}");
 
     let rows = both
         .concat()
-        .replace("<the command of its tests>", "make test");
+        .replace("<the command of its tests in Python>", "make test");
     let (asked, told) = merged(&rows)?;
     assert_eq!(
         asked,
@@ -711,6 +711,56 @@ fn a_row_of_a_folder_speaks_of_that_folder_alone() -> Outcome {
         told.contains("in place of `cargo test --workspace` at the top and of `cargo test --workspace` in `api`"),
         "{told}"
     );
+    Ok(())
+}
+
+/// Breaks: let the row of one language silence another in its folder; name one language alone; or print a row again that stands.
+#[test]
+fn a_row_speaks_of_the_language_that_its_command_runs() -> Outcome {
+    let row = |run: &str| {
+        format!(
+            "\n[[gate.merge.tested]]\nrepo = \"this.computer/shop\"\nfolder = \"api\"\nrun = \"{run}\"\n"
+        )
+    };
+    let shop = |rows: &str| -> Outcome<Shop> {
+        let shop = Shop::over(Desk::open()?.asking_every_test(rows)?, SHOP)?;
+        shop.pushes("api/Cargo.toml", "")?;
+        shop.pushes("api/Cargo.lock", "")?;
+        shop.pushes("api/go.mod", "module api\n")?;
+        shop.pushes("api/pyproject.toml", "")?;
+        Ok(shop)
+    };
+    let (cargo, go) = (row("cargo test --workspace"), row("go test ./..."));
+    let of_python = row("<the command of its tests in Python>");
+
+    let none = shop("")?;
+    let why = none.refuses(none.reviewed()?)?;
+    assert!(
+        why.contains("`api/pyproject.toml` and `api/go.mod`"),
+        "{why}"
+    );
+    let of_go = row("<the command of its tests in Go>");
+    let every = [cargo.as_str(), &of_python, &of_go].concat();
+    assert!(why.contains(&every), "{why}");
+
+    let one = shop(&go)?;
+    let why = one.refuses(one.reviewed()?)?;
+    assert!(why.contains("the tests of `api/pyproject.toml`."), "{why}");
+    assert!(why.contains(&[cargo, of_python].concat()), "{why}");
+
+    let mut both = shop(&[go, row("pytest")].concat())?;
+    let change = both.reviewed()?;
+    let own = both.git(&["rev-parse", "brakes^{tree}"]);
+    both.asks.run = Some((own, LastTest::Passed(7)));
+    both.clears("team-lead", change)?;
+    let asked: Vec<String> = both
+        .asks
+        .asked
+        .take()
+        .into_iter()
+        .map(|(_, command)| command)
+        .collect();
+    assert_eq!(asked, ["go test ./...", "pytest", "cargo test --workspace"]);
     Ok(())
 }
 
