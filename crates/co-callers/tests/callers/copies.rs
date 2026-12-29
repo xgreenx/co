@@ -5,10 +5,8 @@ use crate::{
         Program,
         Written as _,
     },
-    readers::{
-        Place,
-        TOLD,
-    },
+    readers::TOLD,
+    scriptlints::Place,
 };
 use co_callers::Index;
 use co_core::{
@@ -27,7 +25,6 @@ use std::{
         self,
         AssertUnwindSafe,
     },
-    path::Path,
 };
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
