@@ -213,6 +213,17 @@ impl CompileError {
         }
     }
 
+    /// Whether it is an error of the compiler or of cargo at a line of a file.
+    fn names_a_place(&self) -> bool {
+        match self {
+            CompileError::Run(RunError::Failed { stderr, .. })
+            | CompileError::Theirs(RunError::Failed { stderr, .. }) => {
+                stderr.place().is_some()
+            }
+            _ => false,
+        }
+    }
+
     /// Whether the commit itself gives no index, whenever it is tried: cargo refuses it without a sign of what may pass, has
     /// nothing to compile, or takes more memory or folder than the fence lets it. Anything else may pass, such as a network
     /// that fails or, where people of ours wrote the code, a build that ran out of time. Another try at the code of others
@@ -838,36 +849,45 @@ struct Looked {
     is_whole: bool,
 }
 
+impl Looked {
+    /// The same, with why each of `parts` was not looked at.
+    fn and(mut self, parts: &BTreeMap<String, NoPart>) -> Looked {
+        for (place, why) in parts {
+            match why {
+                NoPart::InCommit(why) => {
+                    self.said.unread.insert(format!("`{place}`: {why}"));
+                }
+                _ => self.is_whole = false,
+            }
+        }
+        self
+    }
+}
+
 impl Compiled {
     /// What clippy says of the commit; none where other people wrote it, or where something that may pass kept a part from
     /// being looked at and nothing is said of the rest. `cargo clippy` at the root looks at the workspace there alone, so with
-    /// that one read what is said of another one stands beside.
+    /// that one read what is said of another one stands beside. One of which nothing was read is told there only by an error
+    /// with a place in its files: else it may need what no commit holds, and the index names it as a gap.
     pub(crate) fn remarks(&self) -> Option<Remarks> {
-        let all = self.looked();
         let Looked { said, is_whole } = match &self.root {
             Some(root) => Looked {
-                said: root.said.clone().with_beside(all.said),
+                said: root.said.clone().with_beside(self.looked().said),
                 is_whole: root.is_whole,
             },
-            None => all,
+            None => self.looked().and(&self.apart),
         };
         (!self.others && (is_whole || !said.is_clean())).then_some(said)
     }
 
-    /// What clippy says of all its workspaces.
+    /// What clippy says of all its workspaces but those `apart`.
     fn looked(&self) -> Looked {
-        let mut said = self.said.clone();
-        let parts = [&self.unread, &self.apart, &self.no_tests, &self.beside];
-        let mut is_whole = true;
-        for (place, why) in parts.into_iter().flatten() {
-            match why {
-                NoPart::InCommit(why) => {
-                    said.unread.insert(format!("`{place}`: {why}"));
-                }
-                _ => is_whole = false,
-            }
-        }
-        Looked { said, is_whole }
+        let looked = Looked {
+            said: self.said.clone(),
+            is_whole: true,
+        };
+        let parts = [&self.unread, &self.no_tests, &self.beside];
+        parts.into_iter().fold(looked, Looked::and)
     }
 
     /// Of how many crates it has the facts.
@@ -1065,6 +1085,13 @@ impl Build<'_> {
             // Another try may give the outermost, which holds the most.
             if so_far.done.is_empty() && first.is_none() && !why.lies_in_commit() {
                 return Err(brought.lacking(why, self.whose, self.other_rust(&files)));
+            }
+            if !so_far.done.is_empty()
+                && let NoPart::InCommit(told) = &unread
+                && why.names_a_place()
+            {
+                let told = format!("`{folder}`: {told}");
+                so_far.compiled.said.unread.insert(told);
             }
             first.get_or_insert_with(|| (folder.clone(), why));
             so_far.leaves(folder, unread);
