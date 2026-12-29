@@ -259,7 +259,7 @@ fn clippy_of_a_push_is_said_here_where_the_settings_say_so() {
         check("ada/other", clippy, of_push.clone()),
         What {
             lane: Lane::Main,
-            ..check("ada/engine", clippy, of_push.clone())
+            ..check("ada/engine", clippy, of_push)
         },
     ] {
         assert!(!lanes.says_here(&other), "{other:?}");
