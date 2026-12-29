@@ -984,6 +984,22 @@ fn a_test_that_starts_a_sandbox_is_asked_of_the_manager() {
     );
 }
 
+/// Breaks: queue it for a member; leave out the message for the manager; or refuse it where no other machine takes the rest.
+#[test]
+fn a_test_for_macos_alone_is_asked_of_the_manager_where_a_server_takes_the_rest() {
+    let test = ["add", "--mac", "macos", "--", "cargo", "test", "opens"];
+    let (_company, case) = Case::with_a_door();
+    let said = case.refused("ada", &test);
+    assert!(
+        said.contains("what cannot run on Linux is the chef's"),
+        "{said}"
+    );
+    assert!(said.contains("co msg send manager --ask"), "{said}");
+    let (_company, case) = Case::copied("");
+    case.passes("ada", &test);
+    case.ended(1);
+}
+
 /// Whoever read a commit starts it and nothing else. Breaks: run the files that lie in the clone; start a program that the
 /// clone's own settings or attributes name; run what the clone puts in the commit's place; take another commit for one that the clone lacks; or start in the clone's
 /// folder.

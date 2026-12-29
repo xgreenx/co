@@ -196,6 +196,7 @@ use hand::HandArgs;
 use macos::{
     AskedFor as _,
     MACOS,
+    Managers,
 };
 use names::NameSearch;
 use order::OrderArgs;
@@ -1291,6 +1292,7 @@ impl AddArgs {
         let store = queue.company.reader()?;
         // What another compiled there is of commits that the manager read, so nobody else's run meets it.
         let mut line = None;
+        let mut is_managers = false;
         let owner = match &self.push {
             Some(push) => push.owner.clone(),
             None => {
@@ -1302,6 +1304,7 @@ impl AddArgs {
                 };
                 match manager {
                     Some(manager) => {
+                        is_managers = true;
                         line = files.repo.as_ref().zip(files.commit.as_ref()).map(
                             |ground| Line::of(ground, GITHUB, &SteadyGit::default()),
                         );
@@ -1350,8 +1353,16 @@ impl AddArgs {
         {
             tracing::debug!(%error, "co run: GitHub's jobs are not asked for yet");
         }
+        // Where no other machine takes the rest, a member runs it here as any other.
+        let is_macos = what.mac.as_deref() == Some(MACOS) && what.push.is_none();
+        if is_macos && !is_managers {
+            let away = queue.starts(what.repo.as_ref(), Lane::Away, lanes)?;
+            if matches!(away, Starts::There(_)) {
+                return Err(what.asked_for(Managers::Macos)?);
+            }
+        }
         if queue.hosted(&what, lanes)? {
-            return Err(what.asked_for()?);
+            return Err(what.asked_for(Managers::Sandbox)?);
         }
         if lanes.leaves(&what) {
             what.lane = Lane::Away;
