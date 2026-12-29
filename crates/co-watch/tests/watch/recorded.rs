@@ -31,7 +31,6 @@ use co_core::{
 };
 use co_fixtures::github::Repo as _;
 use co_run::{
-    Adder,
     End,
     Entry,
     InTurn,
@@ -224,29 +223,10 @@ impl World {
     /// The same, which gets the words of `in_turn`.
     fn adds(&self, command: &[&str], in_turn: Option<InTurn>) -> Outcome<u64> {
         let what = What {
-            owner: "ada".to_owned(),
-            adder: Adder::default(),
-            task: None,
-            row: None,
             repo: Some(self.repo.clone()),
-            clone: PathBuf::from("/work/r"),
-            folder: PathBuf::new(),
-            commit: None,
-            of_commit: false,
-            tree: None,
-            command: command.iter().map(|word| (*word).to_owned()).collect(),
             lane: Lane::Away,
-            front: None,
-            alone: false,
-            mac: None,
-            server: None,
-            public: false,
-            part: None,
             in_turn,
-            picked: None,
-            push: None,
-            trial: false,
-            github: None,
+            ..What::of("ada", "/work/r", command.iter().copied())
         };
         Ok(self.queue.add(what, self.now)?)
     }

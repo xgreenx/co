@@ -113,6 +113,17 @@ impl WithoutGuards for Linted {
 }
 
 impl Company<'_> {
+    /// What the lints say of `pr` where it is not known to be ours; none of one that is, or where its base was not read. No
+    /// test runs for it.
+    pub(crate) fn linted_outside(
+        &self,
+        pr: &PullRequest,
+    ) -> Result<Option<Linted>, Refusal> {
+        let asked = LintAsk::of(pr).map(|change| self.linted_at(&change));
+        let linted = asked.transpose()?;
+        Ok(linted.filter(|linted| !linted.origin.is_ours() || !pr.author.opened_by_us()))
+    }
+
     /// What the lints say of `pr`; none where its base was not read. The tests of its contracts run here for a request of ours
     /// alone.
     pub(crate) fn linted(&self, pr: &PullRequest) -> Result<Option<Linted>, Refusal> {
@@ -120,7 +131,7 @@ impl Company<'_> {
             return Ok(None);
         };
         let mut linted = self.linted_at(&change)?;
-        if linted.outside || !pr.author.opened_by_us() {
+        if !linted.origin.is_ours() || !pr.author.opened_by_us() {
             return Ok(Some(linted));
         }
         let folder = env::current_dir()
@@ -211,7 +222,7 @@ impl Company<'_> {
         };
         let linted = self.linted_at(&change)?;
         let unread = linted.unread_by_tool(&self.lint_rules()?);
-        Ok((unread, linted.outside.then_some(change.head)))
+        Ok((unread, (!linted.origin.is_ours()).then_some(change.head)))
     }
 
     /// When the build of the index of `pr`'s head comes, for its author: before what nobody waits for from now on.

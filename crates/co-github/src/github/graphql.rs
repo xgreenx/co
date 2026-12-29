@@ -30,6 +30,7 @@ mod newest;
 mod open;
 mod paths;
 mod release;
+mod repositories;
 mod settled;
 mod squash;
 mod state;
@@ -73,6 +74,10 @@ pub(crate) use paths::PathsRaw;
 pub(crate) use release::{
     RELEASE,
     ReleaseAt,
+};
+pub(crate) use repositories::{
+    OwnerRaw,
+    REPOSITORIES,
 };
 pub(crate) use settled::SettledRaw;
 pub(crate) use squash::{

@@ -22,6 +22,7 @@ use co_core::{
     Decision,
     Home,
     Left,
+    Live,
     LookOpened,
     PrRow,
     PrSettled,
@@ -758,7 +759,7 @@ impl Company {
         let staff = self.staff();
         let (news, board) = (
             CallNews::of(Arc::clone(&self.desk.room)),
-            CallBoard::default(),
+            CallBoard::of(Live::default()),
         );
         let drafts = Arc::new(Seats::drafts(&self.desk, &staff, &board, &news));
         Calls {
@@ -834,7 +835,12 @@ impl Company {
     }
 
     fn crowded(&self) -> Crowded<FakeGitHub> {
-        Judge::over(&self.desk, Arc::clone(&self.github), CallBoard::default()).duty()
+        Judge::over(
+            &self.desk,
+            Arc::clone(&self.github),
+            CallBoard::of(Live::default()),
+        )
+        .duty()
     }
 
     /// The duty over a merge line on each request.

@@ -3210,10 +3210,9 @@ fn the_company_s_own_reviews_are_not_told() {
         ..review(&app().to_string(), 8, ReviewState::Approved)
     };
     let agent = GitHubReview {
-        body: "Changes requested by the security-auditor agent: see the PR's thread."
-            .into(),
+        body: format!("Approved at {} by the company agent.", "5c".repeat(20)),
         association: Association::Owner,
-        ..review(OWNER_LOGIN, 9, ReviewState::ChangesRequested)
+        ..review(OWNER_LOGIN, 9, ReviewState::Approved)
     };
     let github = FakeGitHub {
         posted: [(URL.to_owned(), vec![app, agent])].into(),
@@ -4109,6 +4108,7 @@ fn passed_ci_of_a_head_without_a_workflow_is_told_with_no_further_event() {
         let now = Stopped.now();
         let waits = Ci {
             running: vec![Ci::FIRST_WORKFLOW.to_owned()],
+            awaits_first: true,
             checks: vec![HeadCheck {
                 name: "DCO".to_owned(),
                 stands: CheckStands::Ended {

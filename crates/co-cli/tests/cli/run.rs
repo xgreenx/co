@@ -819,7 +819,7 @@ fn a_test_that_starts_a_sandbox_is_asked_of_the_manager() {
         commit.trim()
     );
     for part in [
-        "co msg send manager --body-file - <<'ASK'\n",
+        "co msg send manager --ask --body-file - <<'ASK'\n",
         commit.trim(),
         &run,
     ] {
@@ -3127,7 +3127,7 @@ fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect()
     assert!(case.journal().ends_with(picked));
     // Cargo itself says that there is no such file.
     let said = case.passes("ada", &of("other", &[]));
-    assert!(said.contains("the list has no test in `other`"), "{said}");
+    assert!(said.contains("the list has no test in `other`: it has none at this commit, or did not compile"), "{said}");
     case.ended(6);
     assert!(
         case.journal()

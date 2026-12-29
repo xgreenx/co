@@ -90,7 +90,9 @@ use crate::{
             NewestRaw,
             OPEN,
             OpenRaw,
+            OwnerRaw,
             RELEASE,
+            REPOSITORIES,
             ReleaseAt,
             SQUASH,
             SettledRaw,
@@ -183,8 +185,16 @@ pub struct Gh {
     files: Mutex<HashMap<String, KeptFiles>>,
     /// The copies of the repositories; none where GitHub alone is asked.
     pub(crate) copies: Option<Arc<dyn TellsCompares>>,
+    /// Who keeps how the checks of each head stand; none where GitHub is asked each time.
+    checked: Option<Arc<dyn TellsChecks>>,
     /// What tests each main branch, asked at each look.
     mains: Box<dyn Fn() -> Vec<MainRow> + Send + Sync>,
+}
+
+/// Who tells how the checks at the heads of pull requests stand in place of GitHub.
+pub trait TellsChecks: Send + Sync {
+    /// How those of each of `prs` stand; none where it can't tell yet, and GitHub is asked.
+    fn checks(&self, prs: &[PullRequestRef]) -> Option<Result<Answers<Ci>>>;
 }
 
 /// An open PR's paths, with the base and head they were read at.
@@ -215,6 +225,7 @@ impl Gh {
             },
             files: Mutex::new(HashMap::new()),
             copies: None,
+            checked: None,
             mains: Box::new(Vec::new),
         }
     }
@@ -284,6 +295,14 @@ impl Gh {
         }
     }
 
+    /// The same, asking `checked` how the checks of a head stand; a write asks GitHub all the same.
+    pub fn checked_by(self, checked: Arc<dyn TellsChecks>) -> Self {
+        Self {
+            checked: Some(checked),
+            ..self
+        }
+    }
+
     /// The same, counting its calls in `counts`.
     pub fn counted_in(self, counts: Counts) -> Self {
         Self {
@@ -302,6 +321,40 @@ impl Gh {
             mains: Box::new(mains),
             ..self
         }
+    }
+
+    /// How the checks at the heads of `prs` stand at GitHub now, whatever is kept of them: for a write that rests on them.
+    pub(crate) fn checks_now(&self, prs: &[PullRequestRef]) -> Result<Answers<Ci>> {
+        let (mut read, mut unread) = self.api.pull_requests::<ChecksRaw>(prs)?.apart();
+        let untold = read.extract_if(.., |_, raw| !raw.tells_all());
+        let untold: Vec<PullRequestRef> = untold.map(|(pr, _)| pr).collect();
+        unread.extend(Unread::all(&untold, GitHubError::Unasked));
+        let failed: Vec<&str> = read.values().flat_map(ChecksRaw::failed_runs).collect();
+        let refused = match self.api.holder().refused_runs(&failed) {
+            Ok(refused) => refused,
+            // A read of its own, on the login `gh` holds: a request without a failed run needs none of it.
+            Err(error) => {
+                let told = read.extract_if(.., |_, raw| {
+                    ChecksRaw::failed_runs(raw).next().is_some()
+                });
+                let red: Vec<PullRequestRef> = told.map(|(pr, _)| pr).collect();
+                if read.is_empty() {
+                    return Err(error);
+                }
+                unread.extend(Unread::all(&red, error));
+                HashSet::new()
+            }
+        };
+        let now = SystemClock.now().into();
+        Ok(Answers::new(read, unread).map(|pr, raw| {
+            let settled = raw.based_on_default();
+            let ci = Ci::of(raw, &refused, now)?;
+            Some(if settled {
+                self.as_set(&pr.repo, ci)
+            } else {
+                ci
+            })
+        }))
     }
 
     /// The same, reading on the login `gh` holds once the App's limit is used up: for a verdict and a merge, which
@@ -507,36 +560,8 @@ impl GitHub for Gh {
     }
 
     fn checks(&self, prs: &[PullRequestRef]) -> Result<Answers<Ci>> {
-        let (mut read, mut unread) = self.api.pull_requests::<ChecksRaw>(prs)?.apart();
-        let untold = read.extract_if(.., |_, raw| !raw.tells_all());
-        let untold: Vec<PullRequestRef> = untold.map(|(pr, _)| pr).collect();
-        unread.extend(Unread::all(&untold, GitHubError::Unasked));
-        let failed: Vec<&str> = read.values().flat_map(ChecksRaw::failed_runs).collect();
-        let refused = match self.api.holder().refused_runs(&failed) {
-            Ok(refused) => refused,
-            // A read of its own, on the login `gh` holds: a request without a failed run needs none of it.
-            Err(error) => {
-                let told = read.extract_if(.., |_, raw| {
-                    ChecksRaw::failed_runs(raw).next().is_some()
-                });
-                let red: Vec<PullRequestRef> = told.map(|(pr, _)| pr).collect();
-                if read.is_empty() {
-                    return Err(error);
-                }
-                unread.extend(Unread::all(&red, error));
-                HashSet::new()
-            }
-        };
-        let now = SystemClock.now().into();
-        Ok(Answers::new(read, unread).map(|pr, raw| {
-            let settled = raw.based_on_default();
-            let ci = Ci::of(raw, &refused, now)?;
-            Some(if settled {
-                self.as_set(&pr.repo, ci)
-            } else {
-                ci
-            })
-        }))
+        let kept = self.checked.as_ref().and_then(|kept| kept.checks(prs));
+        kept.unwrap_or_else(|| self.checks_now(prs))
     }
 
     fn merge_states(&self, prs: &[PullRequestRef]) -> Result<Answers<MergeState>> {
@@ -924,6 +949,17 @@ impl GitHub for Gh {
         let most = Opened::MOST.to_string();
         let asked = ["--limit", &most, "--json", Opened::FIELDS];
         self.api.of(repo).json(&[&words[..], &asked].concat())
+    }
+
+    fn repositories(&self, owner: &str) -> Result<Vec<Repo>> {
+        let found: OwnerRaw = self
+            .api
+            .holder()
+            .graphql(REPOSITORIES, &[("owner", owner)])?;
+        found.repos().ok_or_else(|| GitHubError::Shape {
+            what: format!("the repositories of {owner}"),
+            answer: "no such account".to_owned(),
+        })
     }
 
     fn open_pulls(&self, repo: &Repo) -> Result<Vec<OpenPull>> {

@@ -108,6 +108,20 @@ impl Project {
         Ok(project)
     }
 
+    /// One whose build script is [`leaves_one`] and compiled already, by a build in which it returned at once: the time of
+    /// the next build is the script's run, however long the compiler took.
+    fn whose_script_is_compiled(then: &str) -> Outcome<Project> {
+        let main = "fn main() {\n";
+        let returns =
+            "    if !std::path::Path::new(\"runs\").exists() {\n        return;\n    }\n";
+        let script = leaves_one(then).replacen(main, &format!("{main}{returns}"), 1);
+        let project = Project::of(&[("build.rs", &script)])?;
+        project.compiled(Bounds::default())??;
+        // A script that names no file runs again once any file of its package is new.
+        project.write("runs", "")?;
+        Ok(project)
+    }
+
     fn write(&self, file: &str, text: &str) -> Outcome {
         self.clone.path().put(file, text)
     }
@@ -1021,7 +1035,7 @@ fn code_of_others_that_does_not_compile_is_told_in_our_words() -> Outcome {
 /// Breaks: let the watch pass over the time; tell that the next build would end so too.
 #[test]
 fn a_build_that_never_ends_is_ended() -> Outcome {
-    let project = Project::of(&[("build.rs", &leaves_one("loop {}"))])?;
+    let project = Project::whose_script_is_compiled("loop {}")?;
     let began = Instant::now();
     let (ended, is_final) = project.ended(Bounds {
         time: Duration::from_secs(20),
@@ -1042,7 +1056,7 @@ fn a_build_that_never_ends_is_ended() -> Outcome {
 /// Break: end the first process alone, or none before the time is over.
 #[test]
 fn a_build_that_is_told_to_stop_ends_with_all_it_started() -> Outcome {
-    let project = Project::of(&[("build.rs", &leaves_one("loop {}"))])?;
+    let project = Project::whose_script_is_compiled("loop {}")?;
     let (kept, began) = (project.kept()?, Instant::now());
     let pid = kept.join("moment/pid");
     let stop = kept.with_extension(STOP);
@@ -1116,7 +1130,7 @@ fn a_build_that_starts_program_after_program_is_ended() -> Outcome {
         std::fs::write(format!(\"{}/started\", std::env::var(\"TMPDIR\").unwrap()), started.to_string()).unwrap();
     }
     loop {}";
-    let project = Project::of(&[("build.rs", &leaves_one(then))])?;
+    let project = Project::whose_script_is_compiled(then)?;
     let refused = project.refused(Bounds {
         time: Duration::from_secs(60),
         processes: 60,

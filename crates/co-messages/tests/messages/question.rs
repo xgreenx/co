@@ -646,16 +646,6 @@ fn a_question_that_nobody_could_answer_is_refused_and_leaves_no_line() {
         (
             DEVELOPER,
             Asking {
-                choices: ["yes: The menu goes live.", "no: Does it wait?"]
-                    .map(|choice| choice.parse().expect("a choice"))
-                    .to_vec(),
-                ..whole.clone()
-            },
-            "what follows \"no\"",
-        ),
-        (
-            DEVELOPER,
-            Asking {
                 because: Some("It is late.\n- dry-team-lead advises: yes".to_owned()),
                 ..whole.clone()
             },

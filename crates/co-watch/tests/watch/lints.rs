@@ -85,6 +85,7 @@ use co_lints::{
     Lint,
     LintRules,
     Linted,
+    Origin,
     Reader,
     Sides,
 };
@@ -1732,14 +1733,17 @@ fn only_a_request_known_to_be_ours_is_read_outside_the_fence() {
     case.build = case.asks().build;
     let head = case.push("a.ts", &large("f"));
     let ours = case.says(&head);
-    assert!(!ours.finds.is_empty() && !ours.outside, "{ours:?}");
+    assert!(!ours.finds.is_empty() && ours.origin.is_ours(), "{ours:?}");
     case.is_closed = true;
     let closed = case.says(&head);
     assert!(closed.has_gaps() && closed.finds.is_empty(), "{closed:?}");
 
     case.opened_outside();
     let early = case.says(&head);
-    assert!(early.outside && early.finds.is_empty(), "{early:?}");
+    assert!(
+        early.origin == Origin::Outside && early.finds.is_empty(),
+        "{early:?}"
+    );
     let unread = early.unread().expect("a line");
     assert!(
         unread.contains("`a.ts`: the lints have not looked"),
@@ -1748,7 +1752,10 @@ fn only_a_request_known_to_be_ours_is_read_outside_the_fence() {
     case.pass(&head);
     case.fences = false;
     let kept = case.says(&head);
-    assert!(kept.outside && !kept.finds.is_empty(), "{kept:?}");
+    assert!(
+        kept.origin == Origin::Outside && !kept.finds.is_empty(),
+        "{kept:?}"
+    );
 
     case.fences = true;
     let known = case.open.0.lock().expect("the requests").take();
@@ -1761,7 +1768,7 @@ fn only_a_request_known_to_be_ours_is_read_outside_the_fence() {
     *case.open.0.lock().expect("the requests") = Some(Vec::new());
     let unlisted = case.says(&head);
     assert!(
-        unlisted.outside && !unlisted.finds.is_empty(),
+        unlisted.origin == Origin::NotKnown && !unlisted.finds.is_empty(),
         "{unlisted:?}"
     );
 }
@@ -1773,15 +1780,31 @@ fn an_ask_that_names_no_request_is_ours_only_at_the_head_of_an_open_change() {
     let case = Case::new();
     let head = case.push(NEXT.file, "pub fn next(row: &Row) {}\n");
     let unnamed = |case: &Case, head: &Sha| case.said_of((&case.linter(), head), None);
-    assert!(unnamed(&case, &head).outside, "a request's, left out");
+    assert_eq!(
+        unnamed(&case, &head).origin,
+        Origin::NotKnown,
+        "a request's, left out"
+    );
     case.opened_outside();
-    assert!(unnamed(&case, &head).outside, "a stranger's");
+    assert_eq!(
+        unnamed(&case, &head).origin,
+        Origin::NotKnown,
+        "a stranger's"
+    );
 
     let case = Case::new();
     let before = case.push(NEXT.file, "pub fn next(row: Row) {}\n");
     let opened = case.opens("pub fn next(row: &Row) {}\n");
-    assert!(!unnamed(&case, &opened).outside, "a member's change");
-    assert!(unnamed(&case, &before).outside, "another commit");
+    assert_eq!(
+        unnamed(&case, &opened).origin,
+        Origin::Ours,
+        "a member's change"
+    );
+    assert_eq!(
+        unnamed(&case, &before).origin,
+        Origin::NotKnown,
+        "another commit"
+    );
 }
 
 /// Breaks: parse a stranger's text without a fence; keep still about it; let its merge through unread; or keep it once a team
@@ -1946,7 +1969,7 @@ fn the_wait_for_another_s_texts_counts_into_the_time_of_a_request() {
         };
         let read = || {
             linter
-                .linted(&ask, &[], HeadBuild::Never)
+                .linted(&ask, &[], (Origin::NotKnown, HeadBuild::Never))
                 .expect("it answers")
         };
         let second = thread::scope(|scope| {
@@ -2170,7 +2193,27 @@ fn the_guards_of_a_stranger_s_contracts_are_left_to_who_reads_them() {
         by_hand.contains("the guards of the contracts: not checked"),
         "{by_hand}"
     );
+    assert!(!by_hand.contains("ask again"), "{by_hand}");
     assert!(!linted.has_gaps(), "{linted:?}");
+}
+
+/// Breaks: say nothing of the guards that nobody tried while the open requests are not known; or take the request for one from
+/// outside then, so that its author is not told to ask again.
+#[test]
+fn whose_a_request_is_that_is_not_known_yet_is_said() {
+    let mut case = Case::new();
+    case.build = case.asks().build;
+    let head = case.push_built("onchain/here.sol", "contract Here {}\n");
+    let known = case.open.0.lock().expect("the requests").take();
+    assert!(known.is_some());
+    let linted = case.says(&head);
+    assert_eq!(linted.origin, Origin::NotKnown);
+    let by_hand = linted.by_hand().expect("a line");
+    assert!(
+        by_hand.contains("the guards of the contracts: not checked")
+            && by_hand.contains("not known yet, so ask again"),
+        "{by_hand}"
+    );
 }
 
 /// Break: ask nothing of a request by somebody outside the company, so that no lint stands in the way of it.

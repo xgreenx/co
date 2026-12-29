@@ -495,6 +495,21 @@ mod jobs {
         );
     }
 
+    /// Break: take an account that GitHub does not know for one without a repository.
+    #[test]
+    fn an_account_lists_its_repositories_and_one_that_is_not_there_none() {
+        let answer = r#"{"data":{"repositoryOwner":{"repositories":{"nodes":[{"nameWithOwner":"Acme/Site"},{"nameWithOwner":"acme/garden"}]}}}}"#;
+        let gone = r#"{"data":{"repositoryOwner":null}}"#;
+        let script = ScriptedGh::new(&[Answer::ok(answer), Answer::ok(gone)]);
+        let repos = script.gh().repositories("acme").expect("the repositories");
+        assert_eq!(repos, [repo("acme/site"), repo("acme/garden")]);
+        let refused = script.gh().repositories("nobody").expect_err("no account");
+        assert!(
+            refused.to_string().contains("the repositories of nobody"),
+            "{refused}"
+        );
+    }
+
     /// The answer has the shape of one that GitHub gave, with other names. Break: take a fork's for the repository's own, a
     /// draft for a ready one, or the added lines for all.
     #[test]

@@ -199,7 +199,7 @@ Each file of the settings, those it leaves out too, is explained in its example,
 | [`roles.toml`](crates/co-fixtures/build/roles.toml), [`templates`](crates/co-fixtures/build/templates), [`briefs`](crates/co-fixtures/build/briefs), `docs/org.md` | the roles, and the texts their prompts are made from |
 | [`routing.toml`](crates/co-fixtures/build/routing.toml) | which reviews a change needs, who is asked, and which members hear of their next piece |
 | [`approvals.toml`](crates/co-fixtures/build/approvals.toml) | who merges and releases what, and what no stored text may hold |
-| [`app.toml`](crates/co-fixtures/build/app.toml) | the GitHub App's id, key file and installations |
+| [`app.toml`](crates/co-fixtures/build/app.toml) | the GitHub App's id, key file and installations, and the port where its webhook arrives |
 | [`aws.toml`](crates/co-fixtures/build/aws.toml) | the AWS accounts a member gets short sessions of, and what cuts each |
 | [`reviews.toml`](crates/co-fixtures/build/reviews.toml), [`limits.toml`](crates/co-fixtures/build/limits.toml) | the roles that review, what a member never takes, and the words that keep an ask with its reader |
 | [`second-look.toml`](crates/co-fixtures/build/second-look.toml) | who reads a request again after a push |
@@ -212,7 +212,7 @@ Each file of the settings, those it leaves out too, is explained in its example,
 | [`prices.toml`](crates/co-fixtures/build/prices.toml) | what a million tokens of a model cost, beside [the list prices of the usual ones](crates/co-usage/src/prices.toml) |
 | [`budget.toml`](crates/co-fixtures/build/budget.toml) | where the accounts' use of a weekly budget is read, for a word when it runs out early |
 | [`tests.toml`](crates/co-fixtures/build/tests.toml) | how each runner of tests prints how many ran, beside cargo, nextest and Playwright, which `co` knows |
-| [`times.toml`](crates/co-fixtures/build/times.toml) | how long a row may take, by its points |
+| [`times.toml`](crates/co-fixtures/build/times.toml) | how long a row may take, by its points, and how long a call for a review waits |
 | [`triggers.toml`](crates/co-fixtures/build/triggers.toml) | the hints a session gets at a certain command or output |
 | [`shell.toml`](crates/co-fixtures/build/shell.toml) | whose containers get labels, which commands are refused, and the folders macOS keeps from them |
 | [`slack.toml`](crates/co-fixtures/build/slack.toml) | who may ask and give tasks through the company's application in Slack |
@@ -240,7 +240,7 @@ Each file of the settings, those it leaves out too, is explained in its example,
 Write your GitHub login for `your-login`, your repository's name for `your-company`, and your own name for `Owner` in `company.toml`. A company whose owner has no account at GitHub leaves out `login` under `[owner]`: nothing on GitHub is the owner's word then. `grep -rnE 'your-|"Owner"' build .claude/settings.json` finds them. Then take out the line `sample = true`: `co` refuses the settings while it stands.
 - **The folders:** `checkout` in `company.toml` is where the repository stands under `$HOME`; every hook looks for `co` there. `work` is where the members' clones go: make that folder. In `approvals.toml`, `[store] writer` and `clones` are the same two, written with `~/`.
 - **The home:** `co` takes the account's home from the user database, not from `$HOME`. `~/` in the settings means that folder, and two companies of one account can't be kept apart by setting `$HOME`.
-- **Without an App,** leave `[app]` out of `company.toml`: no comment is then an App's, and every unsigned note of your login is yours. With one, `login` is its name and `since` the moment from which an unsigned note of your login counts as yours, not as a member's.
+- **Without an App,** leave `[app]` out of `company.toml`: no comment is then an App's, and every unsigned note of your login is yours. With one, `login` is its name and `since` the moment from which a note of your login counts as yours, except an approval of exactly `Approved at <commit> by the company agent.`
 - **More of the settings:** copy the file from `crates/co-fixtures/build` and replace what is the example's: `grep -rnwiE 'ada|acme' build` finds it. An `alerts.toml` without a cluster says `cluster = []`. A member that runs another vendor's program (`harness.toml`) does not start without an App.
 - **More roles:** `co` knows nine by name: `manager`, `team-lead`, `developer`, `reviewer`, `architect`, `security-auditor`, `performance-engineer`, `code-owner` and `release-operator`. Of these a company needs only `manager`: it has the duties of each one that `roles.toml` leaves out, and without a `reviewer` a developer reads a colleague's pull request by the developer's text. `co` refuses settings that ask a review or an agreement of a role `roles.toml` lacks. Any other role is yours to name. To call one of the nine otherwise, write `called = "captain"` in its row, `[role.team-lead]`: every message, card and page then says captain, and `co` takes either word. Settings, `--json` and what `co` stores keep the key. A new name holds after the next `co update`. Each stands in `roles.toml` and in one row of `docs/org.md`, and has a text of its own in `agents` and a part of its brief in `build/templates/brief/<role>.md`. One that takes tasks or gives verdicts also stands in the list `roles` of `approvals.toml`, beside each rule there that names it.
 
@@ -310,7 +310,7 @@ A small change, from its branch to `main`. `gh` has to be signed in. In `approva
    ```sh
    /path/to/company/bin/co pr link T-0001 <link>
    /path/to/company/bin/co verdict T-0001 <link> approve --sha <the head>
-   echo "Please review <link>." | /path/to/company/bin/co msg send rev-1 --body-file -
+   echo "Please review <link>." | /path/to/company/bin/co msg send rev-1 --ask --body-file -
    ```
    Without a pull request, `co change open T-0001 --body-file <what it changes and why>` on that branch gives the change a number, `C-0001`, and calls its reviewers. They read it with `co pr diff C-0001`, and give their verdicts by the number: `co verdict T-0001 C-0001`. A pull request opened later becomes the same change by `co pr link`: the verdicts at its commit count on, and it merges as below.
 2. **The reviewer** reads the change in a clone of its own that holds the head, and writes its review to a file:
@@ -371,7 +371,7 @@ exec "$(dirname "$0")/co" gh-app "$@"
 # bin/shims/gh: stands before the real gh on a session's PATH
 exec "$(dirname "$0")/../co" gh-app gh "$@"
 ```
-**To hear from GitHub at once** (optional), keep `bin/co webhook` running beside the daemon. Without it nobody is told of a merge, a review, a comment or a finished check as it happens: the daemon finds the review requests, the watched issues and the awaited merges at its next start, and `co pr state` and `co pr merge` ask GitHub themselves. The program listens on `127.0.0.1:18795`, so a tunnel of yours has to bring it what GitHub sends:
+**To hear from GitHub at once** (optional), keep `bin/co webhook` running beside the daemon. Without it nobody is told of a merge, a review, a comment or a finished check as it happens: the daemon finds the review requests, the watched issues and the awaited merges at its next start, and `co pr state` and `co pr merge` ask GitHub themselves. The program listens on port 18795 of `127.0.0.1`, or on the one that `port` in `app.toml` names; it reads that as it starts. A tunnel of yours has to bring it what GitHub sends, and each company on one computer needs a port of its own:
 - **On the App's page:** the webhook address is the tunnel's, ending in `/github`. Its secret is 64 hex characters, such as `openssl rand -hex 32` prints.
 - **On your Mac:** the same 64 characters, with no line break after them, stand in `github-webhook-secret` in the folder `watcher` of your `work` folder, mode 600.
 - **Events:** pull requests, their reviews and review comments, issues, issue comments, pushes, check suites, check runs and workflow runs. For the last three the App also needs read access to checks and actions.
@@ -414,7 +414,7 @@ Is your `bin/co` a script that starts `bin/co-current`, the program of `co updat
 ```sh
 bin/co staff hire <its session id> developer --name dev-1
 bin/co assign T-0001 developer <its session id> --name dev-1
-echo "Say in one line that you are here." | bin/co msg send dev-1 --body-file -
+echo "Say in one line that you are here." | bin/co msg send dev-1 --ask --body-file -
 ```
 It gets both messages at its next prompt, and its card at each start. Its answer comes with your first session's next prompt, or with `bin/co msg inbox` there.
 

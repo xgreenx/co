@@ -85,12 +85,6 @@ pub struct ToolInput {
 }
 
 impl ToolInput {
-    /// Whether Bash's command line marks messages read: `co msg inbox`, for each one it prints, or `co msg read`.
-    pub fn marks_read(&self) -> bool {
-        let marks = |line: &str| line.contains("msg inbox") || line.contains("msg read");
-        self.command.as_deref().is_some_and(marks)
-    }
-
     /// The words of Bash's command line, split at blanks, quotes and shell operators.
     fn words(&self) -> impl Iterator<Item = &str> {
         self.command.as_deref().into_iter().flat_map(|line| {
@@ -118,13 +112,6 @@ pub struct ToolResponse {
     /// The id of the command where it went to the background.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background_task_id: Option<String>,
-}
-
-/// The message whose header `line` is, as `co msg` prints one: `<id> from <sender> to <members> at <time>`.
-fn message_id(line: &str) -> Option<MessageId> {
-    let (id, rest) = line.split_once(" from ")?;
-    let id = id.parse().ok()?;
-    (rest.contains(" to ") && rest.contains(" at ")).then_some(id)
 }
 
 /// A pull request as a link or a ref's path names it.
@@ -181,38 +168,34 @@ impl ToolCall {
             .collect()
     }
 
-    /// The line that names each message in the file the call's output went to, when the call marked messages read:
-    /// nothing brings them again, and the conversation holds the file's first lines alone. A file that does not read
-    /// is named without them.
-    pub fn messages_in_file(&self) -> Option<String> {
+    /// The line that names each of `read`, the messages that `co msg` marked read in this call, which the file of the call's
+    /// output holds: nothing brings them again, and the conversation holds the file's first lines alone. Where two calls ran
+    /// at once each names its own; a file that does not read is named with all.
+    pub fn messages_in_file(&self, read: &[MessageId]) -> Option<String> {
         let file = self
             .tool_response
             .as_ref()?
             .persisted_output_path
             .as_deref()?;
-        if !self.tool_input.marks_read() {
+        if read.is_empty() {
             return None;
         }
-        let ids = match fs::read(file) {
-            Ok(output) => {
-                let output = String::from_utf8_lossy(&output);
-                let ids: Vec<String> = output
-                    .lines()
-                    .filter_map(message_id)
-                    .map(|id| id.to_string())
-                    .collect();
-                if ids.is_empty() {
-                    return None;
-                }
-                format!("messages {}", ids.join(", "))
-            }
-            Err(error) => {
-                tracing::warn!(%file, %error, "co hook post: a long output's file did not read");
-                "the messages this call printed".to_owned()
-            }
-        };
+        let output = fs::read(file).inspect_err(|error| {
+            tracing::warn!(%file, %error, "co hook post: a long output's file did not read");
+        });
+        let output = output.ok();
+        let output = output.as_deref().map(String::from_utf8_lossy);
+        let ids: Vec<String> = read
+            .iter()
+            .map(MessageId::to_string)
+            .filter(|id| output.as_ref().is_none_or(|output| output.contains(id)))
+            .collect();
+        if ids.is_empty() {
+            return None;
+        }
+        let ids = ids.join(", ");
         Some(format!(
-            "The file {file} holds {ids}, which count as read now, so nothing brings them again. Read them there before \
+            "The file {file} holds messages {ids}, which count as read now, so nothing brings them again. Read them there before \
              your next step."
         ))
     }

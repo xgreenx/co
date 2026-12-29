@@ -1676,29 +1676,14 @@ impl HoldArgs {
             )));
         }
         let id = queue.start(What {
-            owner: caller.name,
-            task: None,
-            row: None,
-            repo: None,
-            clone: queue.company.main_checkout()?,
-            folder: PathBuf::new(),
-            commit: None,
-            of_commit: false,
-            tree: None,
-            command: Vec::new(),
-            lane: Lane::Main,
             front: Some(self.because),
             alone: true,
-            mac: None,
-            server: None,
-            public: false,
             part: self.span.or(longest),
-            github: None,
-            in_turn: None,
-            picked: None,
-            push: None,
-            trial: false,
-            adder: Adder::default(),
+            ..What::of(
+                caller.name,
+                queue.company.main_checkout()?,
+                Vec::<String>::new(),
+            )
         })?;
         Ok(format!(
             "hold {id} starts once what runs now has ended; `co run out {id} --because …` ends it\n"

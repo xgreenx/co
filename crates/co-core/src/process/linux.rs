@@ -70,6 +70,16 @@ impl Pid {
     }
 }
 
+impl Proc {
+    /// Each process that this user may read.
+    pub fn every() -> Vec<Proc> {
+        let named = fs::read_dir("/proc").into_iter().flatten().flatten();
+        named
+            .filter_map(|entry| Pid(entry.file_name().to_str()?.parse().ok()?).read())
+            .collect()
+    }
+}
+
 fn nul_words(raw: &[u8]) -> Vec<String> {
     let mut words: Vec<String> = raw
         .split(|&b| b == 0)

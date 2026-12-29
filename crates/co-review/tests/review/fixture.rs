@@ -29,7 +29,6 @@ use co_core::{
     Clock,
     CompanyRoles,
     Config,
-    Created,
     Decision,
     ForWhom,
     Globs,
@@ -52,6 +51,7 @@ use co_core::{
 use co_fixtures::{
     store::Clones,
     tasks::{
+        OpensTasks as _,
         REPO,
         TaskFolder,
         URL,
@@ -510,27 +510,9 @@ impl Desk {
 
     /// A new task `title` on the company's repo, which the manager opens; its id.
     pub(crate) fn open_task(&self, title: &str) -> Outcome<String> {
-        let manager = member("manager");
-        let mut writer = Writer {
-            session: &manager,
-            routing: &self.config.routing,
-            carry: &mut NoCarry,
-        };
-        Ok(self
-            .store()
-            .write(|write| {
-                write.create(
-                    Created {
-                        title: title.to_owned(),
-                        repos: vec![REPO.into()],
-                        differs: None,
-                    },
-                    "",
-                    writer.again(),
-                    &self.build,
-                )
-            })?
-            .id)
+        let company = (&self.config.routing, &self.build);
+        let opened = self.store().open_task(title, &member("manager"), company)?;
+        Ok(opened.id)
     }
 
     /// `body` appended to the staffed task by the member `key`, as the store takes it with no check.

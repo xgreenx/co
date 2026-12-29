@@ -25,7 +25,7 @@ impl fmt::Display for Ask<'_> {
         write!(
             f,
             "the {} reads the change and runs it in a terminal outside any sandbox. Say in one line what the change does, and send:\n\
-             co msg send {MANAGER} --body-file - <<'ASK'\n\
+             co msg send {MANAGER} --ask --body-file - <<'ASK'\n\
              Please read this change and run its test, which macOS alone answers.\n\
              - The change: <what it does>\n\
              - Commit {commit} in {}\n\

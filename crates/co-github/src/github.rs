@@ -12,6 +12,7 @@ pub mod blocked;
 pub mod by_daemon;
 pub mod checkout;
 pub mod commit;
+pub(crate) mod company_approval;
 pub mod connection;
 mod copied;
 pub mod counts;
@@ -223,6 +224,8 @@ pub trait GitHub: Sync {
     fn branch_checks(&self, repo: &Repo, branch: &str) -> Result<BranchChecks>;
     /// The open and merged pull requests of `repo` that changed last, up to a hundred.
     fn newest(&self, repo: &Repo) -> Result<Vec<Headline>>;
+    /// The repositories of the account `owner` that are not archived, up to a hundred, the one pushed to last first.
+    fn repositories(&self, owner: &str) -> Result<Vec<Repo>>;
     /// The open pull requests of `repo`, up to a hundred, the one that changed last first.
     fn open_pulls(&self, repo: &Repo) -> Result<Vec<OpenPull>>;
     /// The annotations of a check run.

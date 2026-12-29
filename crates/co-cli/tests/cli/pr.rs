@@ -95,6 +95,7 @@ use co_lints::{
     Gap,
     LintName,
     Linted,
+    Origin,
 };
 use co_messages::{
     envelope::{
@@ -426,7 +427,7 @@ impl Case {
     fn gh(&self, head: &str, base: &str) {
         let author = Author {
             login: APP_LOGIN,
-            is_bot: false,
+            is_bot: true,
         };
         self.gh_by(head, base, &author);
     }
@@ -1131,17 +1132,20 @@ fn a_first_link_that_routes_a_task_says_so_and_tells_its_team_lead_once() {
 #[test]
 fn a_link_for_a_members_last_row_tells_its_team_lead() {
     let case = Case::new();
-    let hired = Change::Hired {
-        at: "2026-12-17T10:00:00+00:00".parse().expect("a moment"),
-        session: "local_developer".into(),
-        name: "dry-developer".into(),
-        role: "developer".into(),
-        harness: "claude".into(),
-    };
-    let line = hired.line().expect("a roster line");
+    // The second one is there to review what the first one links.
+    let lines = ["developer", "second"].map(|key| {
+        let hired = Change::Hired {
+            at: "2026-12-17T10:00:00+00:00".parse().expect("a moment"),
+            session: format!("local_{key}"),
+            name: format!("dry-{key}"),
+            role: "developer".into(),
+            harness: "claude".into(),
+        };
+        hired.line().expect("a roster line")
+    });
     let store = case.folder.store();
     store
-        .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line.clone()]))
+        .log(FOLDER, "staff", |_| Ok::<_, StoreError>(lines.to_vec()))
         .expect("the staff's log");
     let plan =
         "| task | owner | state |\n|---|---|---|\n| A. lock | dry-developer | open |\n";
@@ -1475,12 +1479,16 @@ fn a_diff_of_a_request_from_outside_ends_with_what_the_lints_say() {
     });
     assert!(of_an_app.contains(to_post), "{of_an_app}");
     // The App of the company that the settings name.
-    let ours = read(Author {
+    let app = || Author {
         login: "app/lin-app",
         is_bot: true,
-    });
+    };
+    let ours = read(app());
     assert!(ours.contains("+contract A { uint a; }"), "{ours}");
     assert!(!ours.contains("the lint"), "{ours}");
+    says.lock().expect("the answer").origin = Origin::Outside;
+    let of_a_fork = read(app());
+    assert!(of_a_fork.contains(to_post), "{of_a_fork}");
 }
 
 /// Break: start gh without the empty settings: it ends at the login that it may not read, and each command here fails.
@@ -3298,7 +3306,7 @@ fn a_team_lead_lets_a_file_of_a_stranger_s_request_pass() {
     stand_in.serve(|asked: Request<Box<RawValue>>| {
         match asked.route == LintRoute::NAME {
             true => Answer::of(&Linted {
-                outside: true,
+                origin: Origin::Outside,
                 ..missed(Gap::Tool("a crate can't be fetched".to_owned()))
             }),
             false => Answer::of(&Vec::<Item>::new()),

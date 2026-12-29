@@ -525,7 +525,7 @@ fn decision(words: &str) -> DecisionAdd {
     DecisionAdd {
         said: Some("2026-11-26".parse().expect("a day")),
         source: Some("chat:1".parse().expect("a place")),
-        settles: "s".into(),
+        settles: Some("s".into()),
         task: None,
         reach: reach("company", None, "replaced"),
         replaces: Some(Replaces::Nothing),
@@ -2467,7 +2467,7 @@ fn a_closed_tasks_decisions_stay_with_its_members() -> Outcome {
     let task: TaskId = "T-0008".parse()?;
     let settled = |words: &str, settles: &str, reach: ReachFlags| DecisionAdd {
         task: Some(task.clone()),
-        settles: settles.to_owned(),
+        settles: Some(settles.to_owned()),
         reach,
         ..decision(words)
     };
@@ -2544,7 +2544,7 @@ fn a_decision_that_lacks_an_answer_is_asked_for_all_of_them_at_once() -> Outcome
     desk.add(
         "manager",
         DecisionAdd {
-            settles: "the board ships on Friday".into(),
+            settles: Some("the board ships on Friday".into()),
             reach: reach(&desk.task, Some("A"), "rows"),
             ..decision("ship it on Friday")
         },
@@ -2552,7 +2552,7 @@ fn a_decision_that_lacks_an_answer_is_asked_for_all_of_them_at_once() -> Outcome
     let asked = desk.add(
         "manager",
         DecisionAdd {
-            settles: "the board's colour is blue".into(),
+            settles: Some("the board's colour is blue".into()),
             task: Some(desk.task.parse()?),
             reach: ReachFlags {
                 whom: Some("task".parse()?),
@@ -2581,33 +2581,31 @@ fn a_decision_that_lacks_an_answer_is_asked_for_all_of_them_at_once() -> Outcome
     Ok(())
 }
 
-/// A line that only asks says nothing to a member who reads it later. Break: take any line.
+/// Whether the owner's words settle something is said by who records them. Breaks: record without that answer, or ask without
+/// naming how words that only ask are put down; or take a decision for a question by its wording.
 #[test]
-fn a_settles_line_that_only_asks_is_refused() -> Outcome {
+fn whoever_records_a_decision_says_that_it_settles_something() -> Outcome {
     let desk = Desk::open();
+    let unsaid = DecisionAdd {
+        settles: None,
+        ..decision("w")
+    };
+    let asked = desk
+        .add("manager", unsaid)
+        .expect_err("a question")
+        .to_string();
+    assert!(asked.starts_with("Nothing is recorded yet."), "{asked}");
+    assert!(asked.contains("\n--settles "), "{asked}");
+    assert!(asked.contains("--because question"), "{asked}");
+    assert!(asked.contains(" --settles '…' "), "{asked}");
+    assert_eq!(desk.log("decisions")?, "");
     for settles in [
-        "the board ships on Friday?",
-        "which train stops at the lake",
-        "May a passenger bring a bicycle",
+        "Which train stops at the lake is the driver's to say",
+        "May brings the bicycles back",
+        "Is the board late? Then it ships on Friday",
     ] {
         let add = DecisionAdd {
-            settles: settles.into(),
-            ..decision("w")
-        };
-        assert_eq!(
-            desk.add("manager", add).map_err(|r| r.to_string()),
-            Err(format!(
-                "this line only asks: write what {OWNER} decided, as a sentence with its full stop"
-            ))
-        );
-    }
-    for settles in [
-        "when the lunch bell rings: at noon",
-        "When the kettle boils, no second cup",
-        "Whose cup is chipped is asked to bring another.",
-    ] {
-        let add = DecisionAdd {
-            settles: settles.into(),
+            settles: Some(settles.into()),
             ..decision("w")
         };
         desk.add("manager", add)?;
@@ -2721,7 +2719,7 @@ fn a_row_s_list_holds_what_holds_for_it() -> Outcome {
     ];
     for (rows, ends, settles) in cases {
         let add = DecisionAdd {
-            settles: settles.into(),
+            settles: Some(settles.into()),
             reach: reach(&desk.task, Some(rows), ends),
             ..decision("his words")
         };
@@ -2790,7 +2788,7 @@ fn what_anybody_may_read_waits_for_no_other_tasks_log() -> Outcome {
     let desk = Desk::open();
     fs::write(desk.folder.root().join(&desk.task).join("plan.md"), ROWS)?;
     let add = DecisionAdd {
-        settles: "ship A".into(),
+        settles: Some("ship A".into()),
         reach: reach(&desk.task, Some("A"), "rows"),
         ..decision("his words")
     };

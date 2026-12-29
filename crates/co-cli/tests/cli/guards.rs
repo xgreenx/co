@@ -42,9 +42,11 @@ use co_fixtures::{
     },
     tasks::REPO,
 };
-use co_lints::Linted;
+use co_lints::{
+    Linted,
+    Origin,
+};
 use co_run::{
-    Adder,
     End,
     Entry,
     InTurn,
@@ -94,7 +96,10 @@ fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
     daemon.serve(
         move |asked: Request<Box<RawValue>>| match asked.route.as_str() {
             LintRoute::NAME => Answer::of(&Linted {
-                outside: is_outside.load(Ordering::Relaxed),
+                origin: match is_outside.load(Ordering::Relaxed) {
+                    true => Origin::Outside,
+                    false => Origin::Ours,
+                },
                 ..Linted::default()
             }),
             // Its queue is empty.
@@ -176,29 +181,14 @@ fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
         v: 1,
         id: 1,
         what: What {
-            owner: "dry-developer".to_owned(),
-            task: None,
-            row: None,
             repo: REPO.parse().ok(),
-            clone: clone.clone(),
             folder: "chain".into(),
             commit: Some(asked.head),
-            of_commit: false,
             tree: Some(tree),
-            command: ["forge", "test"].map(str::to_owned).into(),
             lane: Lane::Away,
-            front: None,
-            alone: false,
-            mac: None,
             server: Some("it tries them".to_owned()),
-            public: false,
-            part: None,
             in_turn: Some(turn),
-            picked: None,
-            push: None,
-            trial: false,
-            adder: Adder::default(),
-            github: None,
+            ..What::of("dry-developer", &clone, ["forge", "test"])
         },
         added: at,
         passes: None,

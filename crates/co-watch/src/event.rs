@@ -67,7 +67,9 @@ pub enum PrChange {
     Pushed,
     /// It is a draft no more.
     Ready,
-    /// Anything else, such as a title, a label or a review asked for: it stays open at the same head.
+    /// Its title or its base was changed, or it is a draft again.
+    Edited,
+    /// Anything else, such as its text, a label or a review asked for: it stays open at the same head.
     Aside,
 }
 

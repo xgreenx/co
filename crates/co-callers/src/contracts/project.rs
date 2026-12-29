@@ -235,20 +235,24 @@ impl Remapped {
             return Ok(());
         }
         self.learned = true;
+        let mut stand = Vec::new();
         for lib in &libs {
-            for name in whole.names(&format!("{folder}{lib}/"))? {
-                let at = format!("{lib}/{name}/");
-                let listed = format!("{folder}{at}{REMAPPINGS}");
-                let listed = whole.texts([listed.as_str()])?.into_values();
-                for line in listed.flat_map(|text| listed_in(&text)) {
-                    if let Some((prefix, target)) = line.split_once('=') {
-                        self.learn(format!("{prefix}={at}{target}"));
-                    }
+            let names = whole.names(&format!("{folder}{lib}/"))?;
+            stand.extend(names.iter().map(|name| format!("{lib}/{name}/")));
+        }
+        let listed = stand.iter().map(|at| format!("{folder}{at}{REMAPPINGS}"));
+        let listed: Vec<String> = listed.collect();
+        let texts = whole.texts(listed.iter().map(String::as_str))?;
+        for (at, listed) in stand.iter().zip(&listed) {
+            let lines = texts.get(listed).map(|text| listed_in(text));
+            for line in lines.unwrap_or_default() {
+                if let Some((prefix, target)) = line.split_once('=') {
+                    self.learn(format!("{prefix}={at}{target}"));
                 }
-                let inner = format!("{lib}/{name}/lib");
-                for name in whole.names(&format!("{folder}{inner}/"))? {
-                    self.learn_library((folder, &inner, &name), whole)?;
-                }
+            }
+            let inner = format!("{at}lib");
+            for name in whole.names(&format!("{folder}{inner}/"))? {
+                self.learn_library((folder, &inner, &name), whole)?;
             }
         }
         Ok(())
@@ -386,6 +390,16 @@ impl<'p> Folders<'p> {
         found.extend(self.settled.keys());
         found.into_iter().collect()
     }
+
+    /// The settings of each of `projects`, folders of `whole`, by their files.
+    pub(crate) fn settings(
+        projects: &[&str],
+        whole: &mut Whole<'_>,
+    ) -> Result<Texts, NoPart> {
+        let files = projects.iter().flat_map(|folder| Project::settings(folder));
+        let files: Vec<String> = files.collect();
+        whole.texts(files.iter().map(String::as_str))
+    }
 }
 
 impl Project {
@@ -401,17 +415,22 @@ impl Project {
             && !path.split('/').any(|part| part == PACKAGES)
     }
 
-    /// The project in `folder`, one of `folders`, of `whole`, whose commit holds `paths`.
+    /// The files that say how the project in `folder` is built.
+    fn settings(folder: &str) -> [String; 2] {
+        [SETTINGS, REMAPPINGS].map(|file| format!("{folder}{file}"))
+    }
+
+    /// The project in `folder`, one of `folders`, of `whole`, whose commit holds `paths` and `settings`, those of all its
+    /// projects.
     pub(crate) fn read(
         folder: &str,
-        (paths, folders): (&[String], &Folders<'_>),
+        (paths, folders, settings): (&[String], &Folders<'_>, &Texts),
         whole: &mut Whole<'_>,
     ) -> Result<Project, NoContracts> {
-        let settings = [SETTINGS, REMAPPINGS].map(|file| format!("{folder}{file}"));
-        let texts = whole.texts(settings.iter().map(String::as_str))?;
-        let has_settings = texts.contains_key(&settings[0]);
+        let files = Project::settings(folder);
+        let has_settings = settings.contains_key(&files[0]);
         let [settings, listed] =
-            settings.map(|file| texts.get(&file).cloned().unwrap_or_default());
+            files.map(|file| settings.get(&file).cloned().unwrap_or_default());
         let profile = Profile::read(&settings).map_err(|_| NoContracts::Settings)?;
         // Without settings any folder may hold them.
         let src = match has_settings {
@@ -491,16 +510,13 @@ impl Project {
                 };
                 let imports = IMPORT.captures_iter(&text);
                 for import in imports.filter_map(|found| Some(found.get(1)?.as_str())) {
-                    match self.resolved(from, import, whole)? {
-                        Some(name) => {
-                            open.insert(name.clone());
-                            self.importers
-                                .entry(name)
-                                .or_default()
-                                .insert(from.to_owned());
-                        }
-                        None => absent.push((import.to_owned(), from.to_owned())),
-                    }
+                    let Some(name) = self.resolved(from, import, whole)? else {
+                        absent.push((import.to_owned(), from.to_owned()));
+                        continue;
+                    };
+                    open.insert(name.clone());
+                    let importers = self.importers.entry(name).or_default();
+                    importers.insert(from.to_owned());
                 }
                 self.texts.insert(from.to_owned(), text);
             }

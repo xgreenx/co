@@ -33,6 +33,7 @@ use co_core::{
     company::{
         APP_LOGIN,
         BLOCKING_LABEL,
+        LOGINS,
         OWNER_LOGIN,
     },
     pattern,
@@ -44,6 +45,7 @@ use co_github::{
     Carried,
     GitHub,
     GitHubError,
+    Login,
     MergeState,
     SearchKind,
 };
@@ -102,9 +104,14 @@ pub static REVIEW_REQUESTED: LazyLock<Option<String>> = LazyLock::new(|| {
 });
 /// The search for open PRs GitHub reports approved.
 const APPROVED: &str = "--review=approved";
-/// Whom the company's PRs open from: one search each; none for an account the company does not have.
-static OURS: [fn() -> Option<&'static str>; 2] =
-    [|| OWNER_LOGIN.get(), || APP_LOGIN.get()];
+/// Whom the company's PRs open from, as a search names each: one search for one.
+static OURS: LazyLock<Vec<String>> = LazyLock::new(|| {
+    let accounts = OWNER_LOGIN.get().into_iter().chain(APP_LOGIN.get());
+    let accounts = accounts.chain(LOGINS.iter().copied());
+    accounts
+        .map(|login| Login::from(login).searched())
+        .collect()
+});
 /// How long a gripe may stand open before the owner hears of it.
 const GRIPES_REST: SignedDuration = SignedDuration::from_hours(7 * 24);
 /// Every command that needs a message reads all of them; archiving the read and answered ones is due over this.
@@ -213,7 +220,7 @@ type Prs = Vec<(PullRequestRef, Item)>;
 #[derive(Clone, Debug, Default)]
 pub struct Searches {
     /// The company's open PRs, one list for each search of [`OURS`], in its order.
-    ours: [Prs; OURS.len()],
+    ours: Vec<Prs>,
     /// Open PRs GitHub reports approved.
     approved: Prs,
     /// Open PRs that request the owner's review.
@@ -245,10 +252,10 @@ impl Searches {
         let prs = &prs;
         let blocking = format!("--label={BLOCKING_LABEL}");
         thread::scope(|scope| {
-            let ours = OURS.map(|login| {
-                login()
-                    .map(|login| scope.beside(move || prs(&format!("--author={login}"))))
-            });
+            let ours: Vec<_> = OURS
+                .iter()
+                .map(|login| scope.beside(move || prs(&format!("--author={login}"))))
+                .collect();
             // A search without an account would be one of all of GitHub: only those by the owner's login run then.
             let owned = !accounts.is_empty();
             let approved = owned.then(|| scope.beside(|| prs(APPROVED)));
@@ -259,12 +266,10 @@ impl Searches {
                 true => found(SearchKind::Issues, &blocking),
                 false => Ok(Vec::new()),
             };
-            let [first, second] =
-                ours.map(|search| search.map(ScopedAnswer::joined).transpose());
-            let [first, second] =
-                [first?.unwrap_or_default(), second?.unwrap_or_default()];
+            // Each is waited for before the first error leaves.
+            let ours: Vec<_> = ours.into_iter().map(ScopedAnswer::joined).collect();
             Ok(Searches {
-                ours: [first, second],
+                ours: ours.into_iter().collect::<Result<_, _>>()?,
                 approved: approved
                     .map(ScopedAnswer::joined)
                     .transpose()?

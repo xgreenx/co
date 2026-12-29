@@ -16,7 +16,6 @@ use co_github::{
     RunEvent,
 };
 use co_run::{
-    Adder,
     Host,
     HostedEnd,
     Lane,
@@ -90,29 +89,10 @@ impl Desk {
     /// A run of tests by their name.
     fn named() -> What {
         What {
-            owner: "local_ada".to_owned(),
-            task: None,
-            row: None,
             repo: Some(REPO.parse().expect("a repository")),
-            clone: PathBuf::from("/work/engine"),
-            folder: PathBuf::new(),
-            commit: None,
-            of_commit: false,
-            tree: None,
-            command: NAMED.split(' ').map(str::to_owned).collect(),
             lane: Lane::Away,
-            front: None,
-            alone: false,
-            mac: None,
-            server: None,
             public: true,
-            part: None,
-            in_turn: None,
-            picked: None,
-            push: None,
-            trial: false,
-            adder: Adder::default(),
-            github: None,
+            ..What::of("local_ada", "/work/engine", NAMED.split(' '))
         }
     }
 

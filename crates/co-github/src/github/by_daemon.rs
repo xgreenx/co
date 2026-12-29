@@ -983,6 +983,10 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
         self.alone(|github| github.newest(repo))
     }
 
+    fn repositories(&self, owner: &str) -> Result<Vec<Repo>> {
+        self.alone(|github| github.repositories(owner))
+    }
+
     fn open_pulls(&self, repo: &Repo) -> Result<Vec<OpenPull>> {
         self.read(
             |github| github.open_pulls(repo),
