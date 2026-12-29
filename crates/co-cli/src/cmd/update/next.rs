@@ -820,18 +820,22 @@ impl Way<'_> {
             "--no-renames",
             "--diff-filter=A",
             "--name-only",
+            "-z",
             "--format=%x00%H",
         ];
         let told = there.git(&[&log[..], &[&range, "--", NOTES]].concat())?;
+        // Nothing stands before the name of each commit, and each file and the name end with a zero byte.
+        let mut words = told.split('\0');
+        let mut rev = "";
         let mut notes = Vec::new();
-        for commit in told.split('\0').skip(1) {
-            let mut lines = commit.lines().filter(|line| !line.is_empty());
-            let rev = lines.next().unwrap_or_default();
-            for path in lines {
-                let from = format!("{rev}:{path}");
-                let text = there.git(&["show", &from])?;
-                notes.push(Note { from, text });
+        while let Some(word) = words.next() {
+            if word.is_empty() {
+                rev = words.next().unwrap_or_default();
+                continue;
             }
+            let from = format!("{rev}:{}", word.strip_prefix('\n').unwrap_or(word));
+            let text = there.git(&["show", &from])?;
+            notes.push(Note { from, text });
         }
         Ok(notes)
     }

@@ -3,10 +3,12 @@
 //! learns nothing of it here.
 
 use std::{
+    collections::VecDeque,
     ffi::{
         OsStr,
         OsString,
     },
+    fmt,
     fs::{
         self,
         File,
@@ -446,10 +448,87 @@ impl Handed<'_> {
 pub enum Pointing {
     /// Its last commit is the head of an open request of ours, whose build the daemon begins by itself.
     Soon,
-    /// It was handed over, and its build goes on or waits.
+    /// It was handed over, and its build goes on.
     UnderWay,
+    /// It was handed over, and its build begins after these.
+    Behind(Before),
     /// Nothing of it waits: it was not handed over yet, or its build ended.
     Rests,
+}
+
+/// The builds that go before that of a change which a command pointed at. It shows as when that begins: `after 2 other builds`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Before {
+    /// Whether the daemon is at its own work, whose builds nobody counts.
+    pub own: bool,
+    /// How many other changes stand before it that a command pointed at, the one that is built now with them.
+    pub others: usize,
+}
+
+impl fmt::Display for Before {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("after ")?;
+        if self.own {
+            f.write_str("builds of its own")?;
+        }
+        if self.own && self.others > 0 {
+            f.write_str(" and ")?;
+        }
+        match self.others {
+            0 => Ok(()),
+            1 => f.write_str("1 other build"),
+            others => write!(f, "{others} other builds"),
+        }
+    }
+}
+
+/// The changes that commands pointed at, in the order in which the daemon builds them.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Line {
+    /// The one that is built now; none while the daemon is at its own work.
+    now: Option<Pointed>,
+    /// Those that it builds next.
+    next: VecDeque<Pointed>,
+}
+
+impl Line {
+    /// `changes` stand in it now, and none of them is built yet.
+    pub(crate) fn of(changes: Vec<Pointed>) -> Line {
+        Line {
+            now: None,
+            next: changes.into(),
+        }
+    }
+
+    /// The next of them, whose build begins.
+    pub(crate) fn begin(&mut self) -> Option<Pointed> {
+        self.now = self.next.pop_front();
+        self.now.clone()
+    }
+
+    /// The build that went on ended.
+    pub(crate) fn end(&mut self) {
+        self.now = None;
+    }
+
+    /// How `pointed` stands among those that were `handed` over. One that came since the line was made is built after it.
+    fn stands(&self, pointed: &Pointed, handed: &[Pointed]) -> Pointing {
+        if self.now.as_ref() == Some(pointed) {
+            return Pointing::UnderWay;
+        }
+        let in_line = || self.now.iter().chain(&self.next);
+        let came = handed
+            .iter()
+            .filter(|one| !in_line().any(|other| other == *one));
+        match in_line().chain(came).position(|one| one == pointed) {
+            Some(others) => Pointing::Behind(Before {
+                own: self.now.is_none(),
+                others,
+            }),
+            // Its build ended meanwhile.
+            None => Pointing::Rests,
+        }
+    }
 }
 
 /// `callers.point`: how a change stands that a command points at. Where it was handed over, the answer comes with the end of
@@ -519,7 +598,7 @@ impl Serves for PointServed {
             });
         }
         self.news.point();
-        // Each that waits holds a thread of the daemon: one too many is told at once that the build goes on.
+        // Each that waits holds a thread of the daemon: one too many is told at once how it stands.
         let place = || HeldAsk::of(&self.waiting, MOST_WAIT).ok();
         let held = waits.then(place).flatten();
         let longest = if held.is_some() {
@@ -530,10 +609,12 @@ impl Serves for PointServed {
         let ended = self
             .news
             .ends_within(longest, || pointed.waits(&self.members));
-        Ok(if ended {
-            Pointing::Rests
-        } else {
-            Pointing::UnderWay
-        })
+        if ended {
+            return Ok(Pointing::Rests);
+        }
+        // Read before the files: one whose build ended by then has left both.
+        let line = self.news.line();
+        let handed = Pointed::all(&self.members, Timestamp::now());
+        Ok(line.stands(&pointed, &handed))
     }
 }

@@ -95,6 +95,7 @@ use co_watch::{
         LintRoute,
     },
     pointed::{
+        Before,
         PointAsk,
         PointRoute,
         Pointed,
@@ -107,6 +108,7 @@ use tempfile::TempDir;
 
 use crate::{
     done::Done,
+    ran::short_home,
     stand_in::{
         Answer,
         StandIn,
@@ -138,7 +140,7 @@ struct World {
 
 impl World {
     fn new() -> Outcome<World> {
-        let folder = tempfile::tempdir()?;
+        let folder = short_home();
         fs::create_dir(folder.path().join("tasks"))?;
         let clone = folder.path().join("station");
         fs::create_dir_all(clone.join("src"))?;
@@ -256,6 +258,11 @@ impl World {
 
     /// Keeps an index of `commit` with two tests: one of `main`, one of nothing.
     fn tested(&self, commit: &str) -> Outcome {
+        self.tested_as(commit, r#""reads":[]}]"#)
+    }
+
+    /// The same where `last` ends the test of nothing.
+    fn tested_as(&self, commit: &str, last: &str) -> Outcome {
         self.kept(&format!(
             r#"{{"commit":"{commit}","items":[],"tests":{{"commit":"{commit}","files":[],"left_out":[["src/mac.rs","it_wakes"]],
                 "lacks":[],"scripts":{{}},"links":{{"packages":{{"":{{"name":"station","workspace":"",
@@ -265,7 +272,7 @@ impl World {
                 {{"package":"station","name":"station it_runs().","file":"tests/main.rs","first":1,"last":4,
                   "test":"station::main","for_tests":true,"uses":[0],"by_trait":[],"means":0,"stands_for":null,"reads":[]}},
                 {{"package":"station","name":"station it_brakes().","file":"tests/main.rs","first":6,"last":9,
-                  "test":"station::main","for_tests":true,"uses":[],"by_trait":[],"means":0,"stands_for":null,"reads":[]}}]}}}}}}"#
+                  "test":"station::main","for_tests":true,"uses":[],"by_trait":[],"means":0,"stands_for":null,{last}}}}}}}"#
         ))
     }
 
@@ -309,6 +316,20 @@ fn the_tests_of_a_change_are_printed_by_program_and_name() -> Outcome {
     Ok(())
 }
 
+/// Break: leave out of the list a test that starts its own program where nothing tells what that runs.
+#[test]
+fn a_test_that_starts_its_own_program_is_named_in_the_list() -> Outcome {
+    let world = World::new()?;
+    world.tested_as(&world.base, r#""reads":[],"starts_unnamed":true}]"#)?;
+    let clone = world.folder.path().join("station");
+    fs::write(clone.join("src/main.rs"), "fn main() {\n    1;\n}\n")?;
+    clone.commit_all("a number");
+    let some = world.co(&["tests"])?;
+    let line = "\nNot known, since it starts its own program and nothing tells what that runs: station::main it_brakes.\n";
+    assert!(some.stdout.contains(line), "{some}");
+    Ok(())
+}
+
 /// Breaks: refuse a clone whose repository no setting names; hand its change over where the daemon builds it by itself, or
 /// before it is asked; hand over again
 /// what builds already; take the end of the build for no answer; send whoever has no daemon to wait for
@@ -332,8 +353,14 @@ fn a_clone_that_nobody_named_is_answered_by_a_build_of_its_own() -> Outcome {
     let shelf = Shelf::of(&world.state()?, &pointed.repo).pointed();
     let index = format!(r#"{{"commit":"{head}","items":[{FRESH}]}}"#);
     let index = Index::read(index.as_bytes())?;
+    let one = Before {
+        own: false,
+        others: 1,
+    };
     // Whether each ask waits, and its answer, the last first.
     let mut stands = vec![
+        (true, Pointing::Behind(one)),
+        (false, Pointing::Behind(one)),
         (true, Pointing::UnderWay),
         (false, Pointing::UnderWay),
         (false, Pointing::Rests),
@@ -377,6 +404,9 @@ fn a_clone_that_nobody_named_is_answered_by_a_build_of_its_own() -> Outcome {
     assert_eq!(built.stdout, expected, "{built}");
     let long = world.co(&["tests"])?;
     assert!(long.stderr.contains("the daemon builds it now"), "{long}");
+    let behind = world.co(&["tests"])?;
+    let said = "the daemon builds it after 1 other build";
+    assert!(behind.stderr.contains(said), "{behind}");
     assert!(
         !pack.exists(),
         "what builds already is not handed over again"
@@ -827,12 +857,20 @@ fn a_change_whose_first_commit_is_built_now_is_not_read_yet() -> Outcome {
         home: world.folder.path(),
         tasks: &world.folder.path().join("tasks"),
     }
-    .serve(|_: Request<PointAsk>| Answer::of(&Pointing::UnderWay));
-    let told = world.co(&["lints", "--since", &world.base])?;
-    assert!(
-        told.stdout.contains("the daemon builds the change now"),
-        "{told}"
-    );
+    .serve({
+        let two = Pointing::Behind(Before {
+            own: false,
+            others: 2,
+        });
+        // Each command asks twice; the last answers come first.
+        let mut stands = vec![two, two, Pointing::UnderWay, Pointing::UnderWay];
+        move |_: Request<PointAsk>| Answer::of(&stands.pop().expect("one more answer"))
+    });
+    for when in ["now", "after 2 other builds"] {
+        let told = world.co(&["lints", "--since", &world.base])?;
+        let said = format!("the daemon builds the change {when}");
+        assert!(told.stdout.contains(&said), "{told}");
+    }
     Ok(())
 }
 

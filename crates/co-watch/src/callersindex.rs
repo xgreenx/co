@@ -100,6 +100,7 @@ use crate::{
         ReviewName,
     },
     pointed::{
+        Line,
         Pointed,
         PointedError,
     },
@@ -168,9 +169,30 @@ impl ReviewBase {
             ReviewBase::Commit(_) => None,
         }
     }
+
+    /// The branch or the commit.
+    pub(crate) fn name(&self) -> &str {
+        match self {
+            ReviewBase::Branch(name) => name,
+            ReviewBase::Commit(commit) => commit.as_str(),
+        }
+    }
 }
 
 impl UnderReview {
+    /// Keeps on `shelf` why its head, compared with `base`, is not built.
+    fn keep_spared(
+        &self,
+        shelf: &Shelf,
+        base: Option<&Sha>,
+        why: NoIndex,
+    ) -> Result<(), ShelfError> {
+        match why.is_untouched() {
+            true => shelf.keep_untouched(&self.head, base, self.base.name().to_owned()),
+            false => shelf.keep_none(&self.head, None, why),
+        }
+    }
+
     /// Whose it is.
     pub(crate) fn origin(&self) -> Origin {
         match self.ours {
@@ -351,8 +373,8 @@ pub struct IndexNews(IndexHeard);
 /// Tells each end of a build that a command pointed at.
 #[derive(Default)]
 struct BuildEnds {
-    /// Held while one ends.
-    ending: Mutex<()>,
+    /// Those that wait and the one that goes on. Held while one ends.
+    line: Mutex<Line>,
     ended: Condvar,
 }
 
@@ -398,12 +420,17 @@ impl IndexNews {
         longest: Duration,
         waits: impl Fn() -> bool,
     ) -> bool {
-        let BuildEnds { ending, ended } = &*self.0.ends;
-        let guard = ending.lock().whole();
-        let waited = ended.wait_timeout_while(guard, longest, |()| waits());
+        let BuildEnds { line, ended } = &*self.0.ends;
+        let guard = line.lock().whole();
+        let waited = ended.wait_timeout_while(guard, longest, |_| waits());
         let (guard, passed) = waited.whole();
         drop(guard);
         !passed.timed_out()
+    }
+
+    /// What the daemon builds of what commands pointed at, now and next.
+    pub(crate) fn line(&self) -> Line {
+        self.0.ends.line.lock().whole().clone()
     }
 }
 
@@ -1166,7 +1193,13 @@ impl<G: GitHub> CallersIndex<G> {
         time: &Passing,
     ) -> Result<(), CallersIndexError> {
         let mut kept = Ok(());
-        for pointed in Pointed::all(&self.members, time.now()) {
+        let ends = Arc::clone(&self.heard.ends);
+        *ends.line.lock().whole() = Line::of(Pointed::all(&self.members, time.now()));
+        loop {
+            let begun = ends.line.lock().whole().begin();
+            let Some(pointed) = begun else {
+                return kept;
+            };
             let now = time.now();
             let built = self.build_one_pointed(&pointed, now).or_else(|error| {
                 let (repo, head) = (&pointed.repo, &pointed.head);
@@ -1183,10 +1216,11 @@ impl<G: GitHub> CallersIndex<G> {
                     false => shelf.keep_none(head, None, why),
                 }
             });
-            let ending = self.heard.ends.ending.lock().whole();
+            let mut line = ends.line.lock().whole();
             let gone = pointed.let_go(&self.members);
-            drop(ending);
-            self.heard.ends.ended.notify_all();
+            line.end();
+            drop(line);
+            ends.ended.notify_all();
             kept = kept.and(built.map_err(Into::into));
             kept = kept.and(gone.map_err(Into::into));
             kept = kept.and(self.build_ours(
@@ -1196,7 +1230,6 @@ impl<G: GitHub> CallersIndex<G> {
                 time,
             ));
         }
-        kept
     }
 
     fn build_one_pointed(
@@ -1596,8 +1629,7 @@ impl<G: GitHub> Watched<'_, G> {
         let bases = self.shelf();
         let why = Watched::<G>::spared(&copy, &bases, &request.head, base.as_ref())?;
         if let Some(why) = why {
-            let by = base.as_ref().filter(|_| why.is_untouched());
-            shelf.keep_none(&request.head, by, why.clone())?;
+            request.keep_spared(&shelf, base.as_ref(), why)?;
             return Ok(None);
         }
         let with_base = match &base {
@@ -1628,8 +1660,7 @@ impl<G: GitHub> Watched<'_, G> {
         let base = Watched::<G>::compared((copy, ends), request)?;
         let shelf = self.shelf();
         if let Some(why) = Watched::<G>::spared(copy, &shelf, head, base.as_ref())? {
-            let by = base.as_ref().filter(|_| why.is_untouched());
-            return Ok(shelf.keep_none(head, by, why.clone())?);
+            return Ok(request.keep_spared(&shelf, base.as_ref(), why)?);
         }
         if let Some(base) = &base
             && shelf.is_due(base, None, now)?

@@ -76,6 +76,8 @@ use crate::{
 
 /// The most a call of git or gh may take.
 const CALL: Duration = Duration::from_secs(120);
+/// So often a join writes its line into a text that others write into at the same time.
+const WRITES: usize = 3;
 
 /// Put the commits of this folder's branch onto the branch of an open PR, each with its author, so that both have one
 /// set of checks, one set of reviews and one merge. The PR's text names what was joined, its author is told, and a PR of
@@ -147,7 +149,7 @@ impl Command for JoinArgs {
             ))?;
             return Ok(ExitCode::SUCCESS);
         };
-        let mut into = open.swap_remove(at);
+        let into = open.swap_remove(at);
         if into.fork {
             return Err(Refusal::new(format!(
                 "{url} comes from a fork, whose branch is not ours"
@@ -323,22 +325,31 @@ impl Command for JoinArgs {
             return Err(open_no_more());
         }
         if again.is_some() {
-            // Its author may have written in the text during the checks.
+            // The checks took minutes, in which it may have left the list.
             let open = github.open_pulls(&url.repo);
             let open = open.map_err(|why| piece.unread(&url, &why))?;
-            let fresh = open.into_iter().find(|one| one.pr == url);
-            into = fresh.ok_or_else(open_no_more)?;
+            if !open.iter().any(|one| one.pr == url) {
+                return Err(open_no_more());
+            }
         }
         // The commits stand there now: what fails from here on is said, and the rest still runs.
         let mut post = Post {
             place,
             out: &mut *ctx.out,
         };
+        let reads = || {
+            let open = github.open_pulls(&url.repo)?;
+            let there = open.into_iter().find(|one| one.pr == url);
+            there
+                .map(|one| one.body)
+                .ok_or_else(|| Refusal::new(format!("{url} is open no more")))
+        };
+        let edits = |text: &str| {
+            let edit = ["pr", "edit", &url.to_string(), "--body-file", "-"];
+            here.gh(&edit, text)
+        };
         Post::landed(
-            here.gh(
-                &["pr", "edit", &url.to_string(), "--body-file", "-"],
-                &piece.listed(&into.body),
-            ),
+            piece.writes(reads, edits),
             format!("the text of {url}, which names what was joined"),
         );
         if author != co.session.id {
@@ -638,7 +649,7 @@ impl Tree<'_> {
             "--no-edit",
             own,
         ]) {
-            let files = here.git(&["diff", "--name-only", "--diff-filter=U"])?;
+            let files = here.git(&["diff", "--name-only", "-z", "--diff-filter=U"])?;
             if files.is_empty() {
                 return Err(why.into());
             }
@@ -647,7 +658,7 @@ impl Tree<'_> {
                 "nothing is pushed: your commits and those of {} change the same lines of {}. Merge origin/{branch} into \
                  your branch, solve them there and run this again",
                 into.pr,
-                files.lines().collect::<Vec<_>>().join(", ")
+                files.split_terminator('\0').collect::<Vec<_>>().join(", ")
             )));
         }
         Ok(here.git(&["rev-parse", "HEAD"])?)
@@ -682,8 +693,40 @@ impl Piece<'_> {
         ))
     }
 
-    /// `body` with the piece in its list of what was joined, which stands at its end.
-    fn listed(&self, body: &str) -> String {
+    /// Has `edits` write the piece into the text that `reads` finds, and looks whether it stands there: another join that
+    /// had read the text before may have written over it.
+    fn writes(
+        &self,
+        reads: impl Fn() -> Result<String, Refusal>,
+        edits: impl Fn(&str) -> Result<(), Refusal>,
+    ) -> Result<(), Refusal> {
+        let mut held = reads()?;
+        for _ in 0..WRITES {
+            let Some(text) = self.listed(&held) else {
+                return Ok(());
+            };
+            edits(&text)?;
+            let now = reads().map_err(|why| {
+                Refusal::new(format!(
+                    "it was written, and whether it still stands there did not read: {why}"
+                ))
+            })?;
+            // GitHub answers with the text from before the write: written once more, it could end what came since.
+            if now == held {
+                return Ok(());
+            }
+            held = now;
+        }
+        match self.listed(&held) {
+            None => Ok(()),
+            Some(_) => Err(Refusal::new(format!(
+                "others wrote over it {WRITES} times: add your piece there by hand"
+            ))),
+        }
+    }
+
+    /// `body` with the piece in its list of what was joined, which stands at its end; none where it stands there already.
+    fn listed(&self, body: &str) -> Option<String> {
         let mut text = body.trim_end().to_owned();
         let first = self
             .joined
@@ -694,9 +737,8 @@ impl Piece<'_> {
             Some(own) => (own.title.as_str(), format!(", from {}", own.pr)),
             None => (first, FromBranch(self.branch).to_string()),
         };
-        // An earlier join that broke off may have written it.
         if text.lines().any(|had| had.ends_with(&from)) {
-            return text;
+            return None;
         }
         if !text.contains(JOINED) {
             text.push_str("\n\n");
@@ -706,7 +748,7 @@ impl Piece<'_> {
         text.push('\n');
         text.push_str(&format!("- {what}{from}"));
         text.push('\n');
-        text
+        Some(text)
     }
 
     /// What the author of `into` reads.

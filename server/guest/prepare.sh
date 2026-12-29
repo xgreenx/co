@@ -69,9 +69,15 @@ install -m 0644 next.sh /usr/local/lib/build-next.sh
 install -m 0644 build-runner.service /etc/systemd/system/
 systemctl enable -q build-runner.service
 # Nothing of its own starts in a job's machine or waits for a network there.
-systemctl disable -q apt-daily.timer apt-daily-upgrade.timer unattended-upgrades.service snapd.service ssh.service \
-  systemd-networkd-wait-online.service 2>/dev/null || true
-systemctl mask -q systemd-networkd-wait-online.service
+systemctl disable -q apt-daily.timer apt-daily-upgrade.timer unattended-upgrades.service ssh.service 2>/dev/null || true
+# The first line's units come before the runner in the order of a start, the others beside it.
+systemctl mask -q lvm2-monitor.service snapd.apparmor.service systemd-binfmt.service systemd-timesyncd.service \
+  apport.service ModemManager.service rsyslog.service snapd.seeded.service snapd.service snapd.socket udisks2.service \
+  systemd-networkd-wait-online.service
 touch /etc/cloud/cloud-init.disabled
+# The kernel holds the drivers of its disk, so it starts without an initrd, whose reading and unpacking take two seconds.
+root=$(findmnt -no PARTUUID /)
+echo "GRUB_FORCE_PARTUUID=${root:?}" > /etc/default/grub.d/40-force-partuuid.cfg
+update-grub
 apt-get clean
 fstrim -a
