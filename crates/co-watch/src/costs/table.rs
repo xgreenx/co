@@ -17,7 +17,7 @@ use super::{
 pub struct Table {
     /// The stretch.
     pub stretch: Stretch,
-    /// The versions' first full stretches, once there are two.
+    /// The version's first full stretch and those of the versions before, once there are some.
     pub compared: Option<Compared>,
 }
 
