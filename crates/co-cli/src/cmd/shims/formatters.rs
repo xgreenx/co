@@ -161,6 +161,20 @@ impl Formatted {
         }
     }
 
+    /// `files`, which a formatter changed that ended with `done`.
+    fn by((files, done): (BTreeSet<String>, Done)) -> Formatted {
+        Formatted {
+            files,
+            why: (!done.succeeded()).then(|| Formatted::first_lines(&done)),
+        }
+    }
+
+    /// Adds what `other` says of other files.
+    fn join(&mut self, other: Formatted) {
+        self.files.extend(other.files);
+        self.why = self.why.take().or(other.why);
+    }
+
     /// The first two lines of what `done` told of a fault; of Biome's words, the first two that it marks as one.
     fn first_lines(done: &Done) -> String {
         let told = String::from_utf8_lossy(&done.stderr);
@@ -229,11 +243,8 @@ impl<'a> Formatters<'a> {
     }
 
     /// Formats `files` of the repository in `root`, each by the settings nearest to it; one that no settings speak of stays.
-    pub(crate) fn run(
-        &self,
-        root: &Path,
-        files: &[String],
-    ) -> Result<Formatted, Refusal> {
+    /// What one of them says or lacks keeps nothing of the others' work back.
+    pub(crate) fn run(&self, root: &Path, files: &[String]) -> Formatted {
         let is_file = |file: &&String| {
             fs::symlink_metadata(root.join(file)).is_ok_and(|found| found.is_file())
         };
@@ -248,15 +259,13 @@ impl<'a> Formatters<'a> {
         }
         let mut formatted = Formatted::default();
         for ((by, settings), files) in work {
-            let one = match by {
-                Formatter::Rustfmt => self.rust(root, &settings, &files)?,
-                Formatter::Forge => self.solidity(root, &settings, &files)?,
-                Formatter::Biome => self.scripts(root, &settings, &files)?,
-            };
-            formatted.files.extend(one.files);
-            formatted.why = formatted.why.or(one.why);
+            formatted.join(match by {
+                Formatter::Rustfmt => self.rust(root, &settings, &files),
+                Formatter::Forge => self.solidity(root, &settings, &files),
+                Formatter::Biome => self.scripts(root, &settings, &files),
+            });
         }
-        Ok(formatted)
+        formatted
     }
 
     /// The folder below `root` whose settings have `by` format `file`; none where the repository leaves its format open.
@@ -293,22 +302,19 @@ impl<'a> Formatters<'a> {
     }
 
     /// Has rustfmt format `files` of the folder `root`, each by the edition of its crate.
-    fn rust(
-        &self,
-        root: &Path,
-        settings: &Path,
-        files: &[String],
-    ) -> Result<Formatted, Refusal> {
+    fn rust(&self, root: &Path, settings: &Path, files: &[String]) -> Formatted {
         let toolchain = match self.toolchain {
             Some(named) => named.to_owned(),
             None => {
                 let folder = root.join(settings);
                 let own = match self.toolchain_of(&folder) {
                     Ok(own) => own.to_string(),
-                    Err(why) => return Ok(Formatted::not(why)),
+                    Err(why) => return Formatted::not(why),
                 };
-                if let Some(why) = self.passes_over(&folder, &own)? {
-                    return Ok(Formatted::not(why));
+                match self.passes_over(&folder, &own) {
+                    Ok(None) => {}
+                    Ok(Some(why)) => return Formatted::not(why),
+                    Err(error) => return Formatted::not(error.to_string()),
                 }
                 own
             }
@@ -325,12 +331,14 @@ impl<'a> Formatters<'a> {
         }
         let mut formatted = Formatted::default();
         for (edition, files) in editions {
-            let one =
-                self.rustfmt((root, settings), &toolchain, edition.as_deref(), &files)?;
-            formatted.files.extend(one.files);
-            formatted.why = formatted.why.or(one.why);
+            formatted.join(self.rustfmt(
+                (root, settings),
+                &toolchain,
+                edition.as_deref(),
+                &files,
+            ));
         }
-        Ok(formatted)
+        formatted
     }
 
     /// The toolchain that the repository names for `folder`, one of rustup's own; else why none of its programs is started.
@@ -357,7 +365,7 @@ impl<'a> Formatters<'a> {
             format!("+{toolchain}"),
             "--help=config".to_owned(),
         ];
-        let told = self.starts(folder, words)?;
+        let told = System::default().run(&self.rustup(folder, words))?;
         if !told.succeeded() {
             return Ok(Some(Formatted::first_lines(&told)));
         }
@@ -380,17 +388,16 @@ impl<'a> Formatters<'a> {
         }))
     }
 
-    /// Starts rustfmt's `words` in `folder`.
-    fn starts(
+    /// The call of rustfmt's `words` in `folder`.
+    fn rustup(
         &self,
         folder: &Path,
         words: impl IntoIterator<Item = String>,
-    ) -> Result<Done, Refusal> {
+    ) -> Command<'static> {
         let mut env = self.env.clone();
         // rustup says that a toolchain is not there, and fetches none.
         env.0.insert("RUSTUP_AUTO_INSTALL".into(), "0".into());
-        let command = Command::new(words, TIMEOUT).cwd(folder).env(env);
-        Ok(System::default().run(&command)?)
+        Command::new(words, TIMEOUT).cwd(folder).env(env)
     }
 
     /// Has the rustfmt of `toolchain` format `files` of the folder `root` by `edition`, and none of the modules that one names in files of
@@ -401,13 +408,13 @@ impl<'a> Formatters<'a> {
         toolchain: &str,
         edition: Option<&str>,
         files: &[&String],
-    ) -> Result<Formatted, Refusal> {
+    ) -> Formatted {
         let toolchain = format!("+{toolchain}");
         let edition = edition.map(|edition| ["--edition", edition]);
         let words = ["rustfmt"]
             .into_iter()
             .chain([toolchain.as_str()])
-            .chain(["-l", "--config", "skip_children=true"])
+            .chain(["--config", "skip_children=true"])
             .chain(edition.into_iter().flatten())
             .chain(["--"])
             .map(str::to_owned)
@@ -416,115 +423,113 @@ impl<'a> Formatters<'a> {
                     .iter()
                     .map(|file| root.join(file).display().to_string()),
             );
-        let done = self.starts(&root.join(settings), words)?;
-        let changed = String::from_utf8_lossy(&done.stdout)
-            .lines()
-            .filter_map(|line| Path::new(line).strip_prefix(root).ok())
-            .map(|path| path.display().to_string())
-            .collect();
+        let command = self.rustup(&root.join(settings), words);
         // It formats the others where one does not read as Rust, and names that one in its second line.
-        Ok(Formatted {
-            files: changed,
-            why: (!done.succeeded()).then(|| Formatted::first_lines(&done)),
-        })
+        Formatters::writes(root, &command, files).map_or_else(|not| not, Formatted::by)
     }
 
     /// Has forge format `files` of the folder `root` by the `foundry.toml` in `settings`, where a workflow has their format
     /// checked.
-    fn solidity(
-        &self,
-        root: &Path,
-        settings: &Path,
-        files: &[String],
-    ) -> Result<Formatted, Refusal> {
+    fn solidity(&self, root: &Path, settings: &Path, files: &[String]) -> Formatted {
         let Some(check) = SolidityCheck::of(root) else {
-            return Ok(Formatted::default());
+            return Formatted::default();
         };
         let release = check.foundry.as_deref().and_then(Release::leading);
         let Some(Release(release)) = release else {
-            return Ok(Formatted::not(
+            return Formatted::not(
                 "no `FOUNDRY_VERSION` of the workflow with `forge fmt --check` names Foundry's release",
-            ));
+            );
         };
         let below = Path::new(FOUNDRIES).join(format!("v{release}/forge"));
         let forge = match self.program(&below) {
             Ok(forge) => forge,
-            Err(not) => return Ok(not),
+            Err(not) => return not,
         };
         let words = [forge, "fmt".to_owned()];
-        let (files, done) = self.writes(root, settings, &words, files)?;
-        let why = (!done.succeeded()).then(|| Formatted::first_lines(&done));
-        Ok(Formatted { files, why })
+        let command = self.over((root, settings), &words, files);
+        Formatters::writes(root, &command, files).map_or_else(|not| not, Formatted::by)
     }
 
     /// Has Biome mend what it calls safe to mend in `files` of the folder `root`, and format them, by its settings in
     /// `settings`.
-    fn scripts(
-        &self,
-        root: &Path,
-        settings: &Path,
-        files: &[String],
-    ) -> Result<Formatted, Refusal> {
+    fn scripts(&self, root: &Path, settings: &Path, files: &[String]) -> Formatted {
         let lockfile = Formatters::nearest(root, &settings.join("_"), &LOCKFILE)
             .map(|folder| root.join(folder).join(LOCKFILE[0]))
             .and_then(|lockfile| fs::read_to_string(lockfile).ok())
             .unwrap_or_default();
         let Some(Release(release)) = Release::behind(LOCKED, &lockfile) else {
-            return Ok(Formatted::not("no `pnpm-lock.yaml` names Biome's release"));
+            return Formatted::not("no `pnpm-lock.yaml` names Biome's release");
         };
         let biome = match self.program(&Path::new(BIOMES).join(release).join("biome")) {
             Ok(biome) => biome,
-            Err(not) => return Ok(not),
+            Err(not) => return not,
         };
-        let words = |verb: &str| {
-            [
+        let writes = |verb: &str| {
+            let words = [
                 &biome,
                 verb,
                 "--write",
                 "--no-errors-on-unmatched",
                 "--files-ignore-unknown=true",
             ]
-            .map(str::to_owned)
+            .map(str::to_owned);
+            Formatters::writes(root, &self.over((root, settings), &words, files), files)
         };
         // It fails for each find that it leaves to the author too, and the repository's checks tell those.
-        let (mended, _) = self.writes(root, settings, &words("lint"), files)?;
-        let (formatted, done) = self.writes(root, settings, &words("format"), files)?;
-        let why = (!done.succeeded()).then(|| Formatted::first_lines(&done));
-        Ok(Formatted {
-            files: mended.into_iter().chain(formatted).collect(),
-            why,
-        })
+        let mended = match writes("lint") {
+            Ok((mended, _)) => mended,
+            Err(not) => return not,
+        };
+        let mut formatted = writes("format").map_or_else(|not| not, Formatted::by);
+        formatted.files.extend(mended);
+        formatted
     }
 
-    /// Starts `words` with the paths of `files` in the folder `settings`; which of them it wrote anew, and how it ended.
-    fn writes(
+    /// The call of `words` with the paths of `files` of the folder `root`, in its folder `settings`.
+    fn over(
         &self,
-        root: &Path,
-        settings: &Path,
+        (root, settings): (&Path, &Path),
         words: &[String],
         files: &[String],
-    ) -> Result<(BTreeSet<String>, Done), Refusal> {
-        let held = || -> Vec<Option<Vec<u8>>> {
-            let paths = files.iter().map(|file| root.join(file));
-            paths.map(|path| fs::read(path).ok()).collect()
-        };
-        let before = held();
+    ) -> Command<'static> {
         let paths = files.iter().map(|file| root.join(file));
-        let words = words
-            .iter()
-            .cloned()
-            .chain(paths.map(|path| path.display().to_string()));
-        let command = Command::new(words, TIMEOUT)
+        let paths = paths.map(|path| path.display().to_string());
+        Command::new(words.iter().cloned().chain(paths), TIMEOUT)
             .cwd(root.join(settings))
-            .env(self.env.clone());
-        let done = System::default().run(&command)?;
-        let changed = files
-            .iter()
-            .zip(before.into_iter().zip(held()))
-            .filter(|(_, (before, now))| before != now)
-            .map(|(file, _)| file.clone())
-            .collect();
-        Ok((changed, done))
+            .env(self.env.clone())
+    }
+
+    /// Runs `command`, which formats `files` of the folder `root` where they stand; which of them it wrote anew, and how it
+    /// ended. One that comes to no end of its own may leave a file half written: each is put back, and why is said.
+    fn writes(
+        root: &Path,
+        command: &Command<'_>,
+        files: &[impl AsRef<str>],
+    ) -> Result<(BTreeSet<String>, Done), Formatted> {
+        let read = |file: &str| fs::read(root.join(file)).ok();
+        let before = files.iter().map(AsRef::as_ref);
+        let before: Vec<(&str, Option<Vec<u8>>)> =
+            before.map(|file| (file, read(file))).collect();
+        let ended = System::default().run(command);
+        let changed = before.into_iter().filter(|(file, was)| read(file) != *was);
+        let why = match ended {
+            Ok(Done {
+                signal: Some(signal),
+                ..
+            }) => format!("a signal ended its formatter, {signal}"),
+            Ok(done) => {
+                return Ok((changed.map(|(file, _)| file.to_owned()).collect(), done));
+            }
+            Err(error) => error.to_string(),
+        };
+        for (file, was) in changed {
+            if let Some(was) = was
+                && let Err(error) = fs::write(root.join(file), was)
+            {
+                tracing::warn!(%error, file, "co git: a file is not as it was before its formatter");
+            }
+        }
+        Err(Formatted::not(why))
     }
 }
 

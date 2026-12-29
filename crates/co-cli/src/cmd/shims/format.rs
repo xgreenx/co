@@ -2,6 +2,7 @@
 //! file from its format is said, and the commit goes on.
 
 use std::{
+    collections::BTreeSet,
     ffi::OsString,
     fs,
     path::{
@@ -83,6 +84,8 @@ pub(crate) struct Format<'a> {
     /// The commit's own options of git, in the folder `root`.
     there: GitCall,
     root: PathBuf,
+    /// The commits that a merge joins to the branch, where this commit ends one.
+    joined: Vec<String>,
     toolchain: Option<String>,
     /// The home and the folders in it where the formatters are looked for.
     home: Home,
@@ -117,11 +120,15 @@ impl<'a> Format<'a> {
         let root = String::from_utf8_lossy(&root.stdout).trim_end().to_owned();
         let own = commit.own().iter().cloned();
         let there = GitCall::of(own.chain(["-C".into(), root.clone().into()]));
+        let joined = GitDir::of(Path::new(&root))
+            .and_then(|git| fs::read_to_string(git.own().join("MERGE_HEAD")).ok())
+            .unwrap_or_default();
         Ok(Some(Format {
             git,
             commit,
             there,
             root: root.into(),
+            joined: joined.lines().map(str::to_owned).collect(),
             toolchain,
             home: home.clone(),
             folders: ShellToml::folders(build),
@@ -141,7 +148,8 @@ impl<'a> Format<'a> {
         // git says itself, as it commits, that there is nothing to commit or that a word is wrong.
         let told = System::default().run(&question)?;
         let taken = Taken::of(&told.stdout);
-        let (whole, parted) = (self.whole(&taken.whole)?, self.parted(&taken.parted)?);
+        let whole = self.whole(&self.own(taken.whole, &[])?)?;
+        let parted = self.parted(&self.own(taken.parted, &["--cached"])?)?;
         let files: Vec<String> = whole.files.into_iter().chain(parted.files).collect();
         let formatted = (!files.is_empty())
             .then(|| format!("formatted for this commit: {}", files.join(", ")));
@@ -150,6 +158,22 @@ impl<'a> Format<'a> {
             left.map(|why| format!("a file of this commit keeps its format: {why}"));
         let said: Vec<String> = formatted.into_iter().chain(left).collect();
         Ok((!said.is_empty()).then(|| said.join("; ")))
+    }
+
+    /// Those of `files` that no side of a merge brought as they are: the others are not this commit's to format. `place` has
+    /// git look at the index in place of the folder.
+    fn own(&self, files: Vec<String>, place: &[&str]) -> Result<Vec<String>, Refusal> {
+        let mut own = files;
+        for side in &self.joined {
+            if own.is_empty() {
+                break;
+            }
+            let names = ["--no-renames", "--name-only", "-z", side, "--"];
+            let told = self.told(&[&["diff"], place, &names].concat(), "")?;
+            let changed: BTreeSet<&[u8]> = told.stdout.split(|byte| *byte == 0).collect();
+            own.retain(|file| changed.contains(file.as_bytes()));
+        }
+        Ok(own)
     }
 
     fn formatters(&self) -> Formatters<'_> {
@@ -162,10 +186,9 @@ impl<'a> Format<'a> {
 
     /// Formats `files` where they stand.
     fn whole(&self, files: &[String]) -> Result<Formatted, Refusal> {
-        let formatted = self.formatters().run(&self.root, files)?;
+        let formatted = self.formatters().run(&self.root, files);
         if !formatted.files.is_empty() {
-            let paths: Vec<&str> = formatted.files.iter().map(String::as_str).collect();
-            self.told(&["update-index", "-z", "--stdin"], paths.join("\0"))?;
+            self.takes(&self.there, &formatted.files)?;
         }
         Ok(formatted)
     }
@@ -184,39 +207,24 @@ impl<'a> Format<'a> {
         let paths = [settings.stdout, files.join("\0").into_bytes()].concat();
         let prefix = format!("--prefix={}/", folder.display());
         self.told(&["checkout-index", "-z", "--stdin", &prefix], paths)?;
-        let formatted = self.formatters().run(&folder, files)?;
+        let formatted = self.formatters().run(&folder, files);
         if formatted.files.is_empty() {
             return Ok(formatted);
         }
-        let copies: Vec<String> = formatted
-            .files
-            .iter()
-            .map(|path| folder.join(path).display().to_string())
-            .collect();
-        let write = ["hash-object", "-w", "--no-filters", "--stdin-paths"];
-        let objects = self.told(&write, copies.join("\n"))?;
-        let objects = String::from_utf8_lossy(&objects.stdout).into_owned();
-        let named: Vec<String> = formatted
-            .files
-            .iter()
-            .map(|path| format!(":(literal){path}"))
-            .collect();
-        let named: Vec<&str> = named.iter().map(String::as_str).collect();
-        let stand =
-            self.told(&[&["ls-files", "-s", "-z", "--"], &named[..]].concat(), "")?;
-        let stand = String::from_utf8_lossy(&stand.stdout).into_owned();
-        // Both go by the paths' order. An entry is `<mode> <object> <stage>`, a tab and the path.
-        let entries: String = stand
-            .split_terminator('\0')
-            .zip(objects.lines())
-            .filter_map(|(entry, object)| {
-                let (fields, path) = entry.split_once('\t')?;
-                let mode = fields.split(' ').next()?;
-                Some(format!("{mode} {object}\t{path}\0"))
-            })
-            .collect();
-        self.told(&["update-index", "-z", "--index-info"], entries)?;
+        // Taken from the copies as from the folder, a file goes through the filters that its attributes name.
+        let own = self.there.own().iter().cloned();
+        let copied = GitCall::of(own.chain(["--work-tree".into(), folder.into()]));
+        self.takes(&copied, &formatted.files)?;
         Ok(formatted)
+    }
+
+    /// Puts `files` into the index as they stand in the folder of `call`.
+    fn takes(&self, call: &GitCall, files: &BTreeSet<String>) -> Result<(), Refusal> {
+        let paths: Vec<&str> = files.iter().map(String::as_str).collect();
+        let words = ["update-index", "-z", "--stdin"];
+        let question = self.git.question(call, &words)?.input(paths.join("\0"));
+        System::default().run(&question)?.checked()?;
+        Ok(())
     }
 
     /// What git answers `words` with in the repository's folder, given `input`.

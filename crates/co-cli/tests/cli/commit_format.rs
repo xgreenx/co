@@ -14,7 +14,7 @@ use co_fixtures::{
 
 use crate::run::Case;
 
-/// A `rustfmt` that takes the files after `--`: it writes each run of spaces as one, names the files it changed, and
+/// A `rustfmt` that takes the files after `--`: it writes each run of spaces as one, and
 /// refuses one with `BROKEN`. It knows the one setting `max_width`. It notes its other words, and whether the settings stand in its folder.
 const RUSTFMT: &str = r#"#!/bin/sh
 if [ "$2" = --help=config ]; then
@@ -34,7 +34,7 @@ for file do
     continue
   fi
   sed 's/  */ /g' "$file" > "$file.new"
-  if cmp -s "$file" "$file.new"; then rm "$file.new"; else mv "$file.new" "$file"; echo "$file"; fi
+  if cmp -s "$file" "$file.new"; then rm "$file.new"; else mv "$file.new" "$file"; fi
 done
 exit $code
 "#;
@@ -146,7 +146,7 @@ fn a_commit_formats_what_it_takes_and_no_other_file() {
     assert_eq!(clone.holds("b.rs"), "b  file\n");
     assert_eq!(
         clone.case.journal(),
-        "rustfmt +nightly-2026-08-10 -l --config skip_children=true with settings\n"
+        "rustfmt +nightly-2026-08-10 --config skip_children=true with settings\n"
     );
 
     assert_eq!(
@@ -212,7 +212,7 @@ fn a_file_is_formatted_by_the_edition_of_its_crate() {
 
     let told = |edition: &str| {
         format!(
-            "rustfmt +nightly-2026-08-10 -l --config skip_children=true{edition} with settings\n"
+            "rustfmt +nightly-2026-08-10 --config skip_children=true{edition} with settings\n"
         )
     };
     let each = ["", " --edition 2015", " --edition 2018", " --edition 2021"].map(told);
@@ -270,7 +270,7 @@ fn a_repository_that_our_settings_name_nowhere_is_formatted_by_its_own() {
     let said = clone.commits(&["-a"]);
     assert_eq!(said, "co: formatted for this commit: b.rs\n");
     assert_eq!(clone.committed("b.rs"), "b file\n");
-    let told = "rustfmt +stable -l --config skip_children=true with settings\n";
+    let told = "rustfmt +stable --config skip_children=true with settings\n";
     assert_eq!(clone.case.journal(), told);
 
     clone.writes(
@@ -446,4 +446,88 @@ fn scripts_are_formatted_by_the_biome_of_the_lockfile_that_no_clone_brings() {
         said.contains("keeps its format: × Found an unknown key"),
         "{said}"
     );
+}
+
+/// Breaks: let the one that does not start, or that a signal ends, take the others' work out of the commit; or commit what
+/// it wrote half.
+#[test]
+fn a_formatter_without_an_end_keeps_no_other_s_work_back() {
+    let clone = Clone::open("format = \"nightly-2026-08-10\"");
+    clone.writes("foundry.toml", "");
+    clone.writes("biome.json", "{}\n");
+    clone.writes("pnpm-lock.yaml", "  '@biomejs/biome@2.6.11':\n");
+    fs::create_dir_all(clone.folder.join(".github/workflows")).expect("a folder");
+    clone.writes(
+        ".github/workflows/ci.yml",
+        "env:\n  FOUNDRY_VERSION: v1.8.5\njobs:\n  ci:\n    steps:\n      - run: forge fmt --check\n",
+    );
+    let forge = clone.case.path(".foundry/versions/v1.8.5/forge");
+    fs::create_dir_all(forge.parent().expect("a folder")).expect("its folder");
+    fs::write(forge, "no program\n").expect("a file");
+    let half = "#!/bin/sh\nfor file do :; done\n[ \"$1\" = lint ] && exit\nprintf ha > \"$file\"\nkill -9 $$\n";
+    let biome = clone.case.path(".local/share/co-biome/2.6.11/biome");
+    fs::create_dir_all(biome.parent().expect("a folder")).expect("its folder");
+    biome.script(half).expect("a program");
+    clone.writes("b.rs", "b  file\n");
+    clone.writes("c.sol", "c  file\n");
+    clone.writes("d.ts", "d  file\n");
+    clone.folder.run(&["add", "."]);
+
+    let said = clone.commits(&[]);
+
+    assert!(
+        said.starts_with(
+            "co: formatted for this commit: b.rs; a file of this commit keeps"
+        ),
+        "{said}"
+    );
+    assert_eq!(clone.committed("b.rs"), "b file\n");
+    assert_eq!(clone.committed("c.sol"), "c  file\n");
+    assert_eq!(clone.committed("d.ts"), "d  file\n");
+    assert_eq!(clone.folder.run(&["status", "--porcelain"]), "");
+}
+
+/// Break: store the copy of a file that is staged in part as it stands, and the commit holds the form of the folder.
+#[test]
+fn a_file_staged_in_part_goes_through_its_filters() {
+    let clone = Clone::open("format = \"nightly-2026-08-10\"");
+    clone.writes(".gitattributes", "*.rs text eol=crlf\n");
+    clone.writes("b.rs", "b  file\r\nmore\r\n");
+    clone.folder.run(&["add", "."]);
+    let beside = "b  file\r\nmore  beside\r\n";
+    clone.writes("b.rs", beside);
+
+    clone.commits(&[]);
+
+    assert_eq!(clone.committed("b.rs"), "b file\nmore\n");
+    assert_eq!(clone.holds("b.rs"), beside);
+    assert_eq!(clone.folder.run(&["diff", "--cached", "--name-only"]), "");
+}
+
+/// Breaks: format all that the end of a merge takes, and it changes files that the other side alone wrote, staged in part or
+/// not; or format nothing there.
+#[test]
+fn the_end_of_a_merge_formats_only_what_no_side_brought() {
+    let clone = Clone::open("format = \"nightly-2026-08-10\"");
+    let main = clone.folder.run(&["rev-parse", "--abbrev-ref", "HEAD"]);
+    clone.folder.run(&["checkout", "-q", "-b", "other"]);
+    clone.writes("theirs.rs", "their  file\n");
+    clone.writes("parted.rs", "their  file\n");
+    clone.writes("b.rs", "b of theirs\n");
+    clone.folder.commit_all("theirs");
+    clone.folder.run(&["checkout", "-q", main.trim()]);
+    clone.writes("b.rs", "b of ours\n");
+    clone.folder.commit_all("ours");
+    let merge = ["merge", "-q", "--no-commit", "other"];
+    assert!(clone.folder.git(&merge).is_err(), "both changed b.rs");
+    clone.writes("b.rs", "b  of both\n");
+    clone.folder.run(&["add", "b.rs"]);
+    clone.writes("parted.rs", "their  file\nmore\n");
+
+    let said = clone.commits(&[]);
+
+    assert_eq!(said, "co: formatted for this commit: b.rs\n");
+    assert_eq!(clone.committed("b.rs"), "b of both\n");
+    assert_eq!(clone.committed("theirs.rs"), "their  file\n");
+    assert_eq!(clone.committed("parted.rs"), "their  file\n");
 }
