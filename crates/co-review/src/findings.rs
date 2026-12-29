@@ -2,8 +2,8 @@
 //! each finding with its severity, its trigger and its fix, the components the diff can affect and, after the reviewer's own
 //! verdicts, its judgement of each finding still open there (`given` names the verdict where it is not the last of them):
 //! `fixed`, `withdrawn` by who raised it, `wrong` by the team lead's word, left by the owner's `decision`, or, with none of
-//! these, still open. An approve holds findings of a low
-//! severity alone. `lifts` judges the findings of other members of its role the same way, and ends their `changes`
+//! these, still open: one from before findings said a severity is then written as a finding of this review too, at the same
+//! file. An approve holds findings of a low severity alone. `lifts` judges the findings of other members of its role the same way, and ends their `changes`
 //! ([`crate::lifts`]). co checks the fields, renders the thread text and keeps the tags
 //! on the verdict. `read` is the reviewer's own word on what it read: the whole change, or only the change since its
 //! own last verdict. `answers` judges the author's answers to the questions its change was asked, `own` answers those
@@ -796,8 +796,8 @@ impl Findings {
         self.unjudged(&lift.prior, &format!("{}'s", lift.by()), &[before])
     }
 
-    /// Why `prior` does not judge each open finding of `before`, verdicts which are `whose`, once; or an approve leaves
-    /// one open that says no severity.
+    /// Why `prior` does not judge each open finding of `before`, verdicts which are `whose`, once; or one that says no
+    /// severity stays open and no finding of this review at the same file takes its place, one for each.
     fn unjudged(
         &self,
         prior: &[Prior],
@@ -847,20 +847,28 @@ impl Findings {
                 list(&unjudged)
             )));
         }
-        let is_old = |p: &&Prior| {
-            let held = before.iter().find(|one| Some(one.at) == p.given.or(last));
-            let tags =
-                held.and_then(|one| one.verdict.findings.get(p.finding.checked_sub(1)?));
-            p.became.is_none() && tags.is_some_and(|tags| tags.severity.is_none())
-        };
-        let left = prior.iter().find(is_old);
-        left.filter(|_| self.decision.0 == Decision::Approve).map(|p| {
-            Refusal::new(format!(
-                "approve leaves finding {} of {whose} verdicts open, which says no severity: write it as a finding of \
-                 this review with one, and the decision goes by that",
-                p.finding
-            ))
-        })
+        let old = prior.iter().filter(|p| p.became.is_none()).filter_map(|p| {
+            let held = before.iter().find(|one| Some(one.at) == p.given.or(last))?;
+            let tags = held.verdict.findings.get(p.finding.checked_sub(1)?)?;
+            tags.severity.is_none().then_some((p.finding, tags))
+        });
+        let mut files: Vec<Option<&str>> = self
+            .findings
+            .iter()
+            .map(|finding| Place(&finding.place.0).word())
+            .collect();
+        for (number, tags) in old {
+            let file = Place(&tags.place).word();
+            let Some(at) = files.iter().position(|named| *named == file) else {
+                return Some(Refusal::new(format!(
+                    "finding {number} of {whose} verdicts stays open and says no severity, so nobody would hear of it \
+                     again: write it as a finding of this review with one, at {}",
+                    file.unwrap_or("its file")
+                )));
+            };
+            files.swap_remove(at);
+        }
+        None
     }
 
     /// The verdict's thread message: each finding numbered with its tags, the components, then the judgements of earlier
