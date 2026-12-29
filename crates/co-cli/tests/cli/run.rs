@@ -622,7 +622,11 @@ fn a_list_of_numbers_tells_of_these_runs_alone() {
 fn a_listed_run_says_how_many_tests_ran() {
     let case = Case::new();
     let file = Home::at(case.home.path()).work().join("runs/1.json");
-    case.tests(1);
+    case.passes(
+        "ada",
+        &["add", "--", "cargo", "test", "-p", "engine", "a_name"],
+    );
+    case.ended(1);
     let ended: Entry =
         serde_json::from_slice(&fs::read(&file).expect("its file")).expect("a run");
     let test = ended.what.command.clone();
