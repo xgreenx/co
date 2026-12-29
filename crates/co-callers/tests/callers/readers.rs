@@ -43,7 +43,7 @@ const RUST: &str = "fn main() {\n    depart();\n}\n\nfn depart() {\n    drop(1);
 const PAGE: &str = "export function low() {\n  return 1\n}\n\nexport function top() {\n  return low()\n}\n";
 
 /// What the script tells of the page.
-const TOLD: &str = r#"{
+pub(crate) const TOLD: &str = r#"{
   "symbols": ["scip-typescript npm . . page/`page.js`/", "scip-typescript npm . . page/`page.js`/low().",
     "scip-typescript npm . . page/`page.js`/top()."],
   "files": [{"file": "page/page.js", "names": [[1, 0, 0, 1, 8], [1, 16, 1, 1, 3], [5, 16, 2, 5, 7], [6, 9, 1]]}],
@@ -342,7 +342,7 @@ fn a_checkout_that_was_cut_off_goes_on() -> Outcome {
     let station = Station::of_two()?;
     let place = Place::that_writes(TOLD)?;
     station.written(place.path())?;
-    let code = station.kept.path().join("code");
+    let code = station.kept.path().join("checkout");
     for left in [
         ".git/config.lock",
         ".git/index.lock",
@@ -387,7 +387,7 @@ fn a_commit_that_takes_too_much_is_not_read() -> Outcome {
             matches!(&refused, Err(NoPart::InCommit(said)) if said == why),
             "{why}: {refused:?}"
         );
-        assert!(!station.kept.path().join("code").exists(), "{why}");
+        assert!(!station.kept.path().join("checkout").exists(), "{why}");
     }
     Ok(())
 }
