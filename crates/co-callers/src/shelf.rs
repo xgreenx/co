@@ -722,8 +722,8 @@ impl Shelf {
 
     /// The tests that a change can affect which left main at `base` and whose files are those of `tree`, a commit or a tree
     /// of git, in a folder at `commit`: by the list of the nearest commit at or before `base` that has one, and by that of
-    /// `tree`. Where these do not tell, by way of the last commit of the change up to `commit` that has a list. None where no
-    /// commit of main has one.
+    /// `tree`. Where these do not tell, by way of the last commit of the change up to `commit` that has a whole list. None
+    /// where no commit of main has one.
     pub fn picked(
         &self,
         clone: &Path,
@@ -745,8 +745,10 @@ impl Shelf {
             head: commit.clone(),
         };
         for one in own.own(runner)? {
-            if let Some(own) = self.tests(&one)? {
-                return Ok(Some(nearest.through(&own, picked, clone, runner)?));
+            let own = self.tests(&one)?;
+            if let Some(own) = own.filter(|own| own.lacks.is_empty()) {
+                let by = (&own, after.as_ref());
+                return Ok(Some(nearest.through(by, picked, clone, runner)?));
             }
         }
         Ok(Some(picked))
@@ -1501,17 +1503,17 @@ impl Nearest {
         self.tests.picked(clone, tree, by, runner)
     }
 
-    /// Those of a change, which `straight` holds as this alone tells it, by way of `own`, the list of one of its commits: what
-    /// affects a test between main and the change does so before that commit or after it.
+    /// Those of a change with the list `change`, which `straight` holds as this alone tells it, by way of `own`, the list of one
+    /// of its commits: what affects a test between main and the change does so before that commit or after it.
     fn through(
         &self,
-        own: &Tests,
+        (own, change): (&Tests, Option<&Tests>),
         straight: Affected,
         clone: &Path,
         runner: &dyn CommandRunner,
     ) -> Result<Affected, RunError> {
         let before = self.picked(clone, (&own.commit, Some(own)), runner)?;
-        let after = own.picked(clone, &straight.head, (None, None), runner)?;
+        let after = own.picked(clone, &straight.head, (None, change), runner)?;
         let Affected {
             mut known,
             mut left_out,

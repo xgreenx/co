@@ -46,17 +46,13 @@ pub(crate) struct Parts {
     pub(crate) imports: BTreeSet<Import>,
 }
 
-/// A name that a file uses for something that stands elsewhere: the module inside the file where the `use` stands, what stands
-/// before it, the path and the name.
+/// A name that a file uses for something that stands elsewhere.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct Import([String; 4]);
-
-impl Import {
-    /// Whether it stands for some builds alone: the compiler may not have met it.
-    pub(crate) fn is_for_some(&self) -> bool {
-        let Import([module, before, ..]) = self;
-        !module.is_empty() || before.contains("cfg")
-    }
+pub(crate) struct Import {
+    /// The module inside the file where the `use` stands, what stands before it, the path and the name.
+    place: [String; 4],
+    /// Whether it may stand for some builds alone: the compiler may not have met it.
+    pub(crate) is_for_some: bool,
 }
 
 /// What a part is, whatever its text says.
@@ -71,20 +67,16 @@ pub(crate) struct Key {
     pub(crate) kind: Kind,
 }
 
-impl Key {
-    /// Whether it may stand for some builds alone by what its file says at it, or by a module inside the file.
-    pub(crate) fn is_for_some(&self, text: &str) -> bool {
-        !self.module.is_empty() || text.contains("cfg")
-    }
-}
-
 /// The kinds of parts.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Kind {
     /// A function, a constant, a type, a trait, a macro, or an item of a trait.
     Item,
     /// An `impl` that holds nothing.
-    Empty,
+    Empty {
+        /// Whether it may stand for some builds alone, by its attributes or by a module inside the file.
+        is_for_some: bool,
+    },
     /// The call of a macro that makes items.
     Call,
     /// A module, by its attributes: its items are parts of their own.
@@ -117,8 +109,6 @@ pub(crate) struct Differs<'p> {
     pub(crate) was: Vec<RangeInclusive<u32>>,
     /// Whether it was a test in each of these places.
     pub(crate) was_test: bool,
-    /// Whether it may stand for some builds alone.
-    pub(crate) is_for_some: bool,
     /// Its places after.
     pub(crate) is: Vec<RangeInclusive<u32>>,
     pub(crate) now: Now,
@@ -145,6 +135,9 @@ trait Attributes {
 
     /// Whether one of them is a macro, which may write other code out of what it stands at.
     fn rewrite(&self) -> bool;
+
+    /// Whether one of them may have the compiler leave out what it stands at.
+    fn choose_builds(&self) -> bool;
 }
 
 impl Attributes for [Attribute] {
@@ -160,6 +153,11 @@ impl Attributes for [Attribute] {
             let first = one.path().segments.first();
             !first.is_some_and(|first| PLAIN.contains(&first.ident.to_string().as_str()))
         })
+    }
+
+    fn choose_builds(&self) -> bool {
+        self.iter()
+            .any(|one| one.path().is_ident("cfg") || one.path().is_ident("cfg_attr"))
     }
 }
 
@@ -480,7 +478,6 @@ impl Parts {
                 key,
                 was: was.iter().map(|part| part.lines.clone()).collect(),
                 was_test: are_tests(was),
-                is_for_some: was.iter().chain(is).any(|part| key.is_for_some(&part.text)),
                 is: is.iter().map(|part| part.lines.clone()).collect(),
                 is_alone,
                 now: match is.is_empty() {
@@ -592,8 +589,10 @@ impl Parts {
                 UseTree::Rename(name) => (name.rename.to_string(), path(&name.ident)),
             };
             let module = module.to_owned();
-            self.imports
-                .insert(Import([module, before.clone(), path, name]));
+            self.imports.insert(Import {
+                is_for_some: !module.is_empty() || item.attrs.choose_builds(),
+                place: [module, before.clone(), path, name],
+            });
         }
     }
 
@@ -609,7 +608,9 @@ impl Parts {
         };
         if item.items.is_empty() {
             let text = item.to_token_stream();
-            return self.add(within.key(&"", Kind::Empty), &text, item.span());
+            let is_for_some = !around.module.is_empty() || item.attrs.choose_builds();
+            let kind = Kind::Empty { is_for_some };
+            return self.add(within.key(&"", kind), &text, item.span());
         }
         for part in &item.items {
             let (name, text) = match part {

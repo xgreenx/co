@@ -193,7 +193,7 @@ impl World {
     /// Keeps an index of `commit` with two tests: one of `main`, one of nothing.
     fn tested(&self, commit: &str) -> Outcome {
         self.kept(&format!(
-            r#"{{"commit":"{commit}","items":[],"tests":{{"commit":"{commit}","left_out":[["src/mac.rs","it_wakes"]],
+            r#"{{"commit":"{commit}","items":[],"tests":{{"commit":"{commit}","files":[],"left_out":[["src/mac.rs","it_wakes"]],
                 "lacks":[],"scripts":{{}},"links":{{"packages":{{"":"station"}},"pieces":[
                 {{"package":"station","name":"station main().","file":"src/main.rs","first":1,"last":1,"test":null,
                   "for_tests":false,"uses":[],"by_trait":[],"means":0,"stands_for":null,"reads":[]}},

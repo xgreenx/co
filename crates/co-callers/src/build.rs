@@ -300,6 +300,7 @@ impl Index {
             let (links, spoken) = Links::of(&compiled.facts, &crates);
             let mut tests = Tests::of(links, &spoken, &compiled.builds, &files)?;
             tests.lacks.extend(lacks);
+            tests.files = index.files.iter().flatten().cloned().collect();
             let left_out = compiled.left_out().into_iter().filter(|(_, test)| *test);
             tests.left_out = left_out
                 .map(|(item, _)| (item.file.clone(), item.name.clone()))

@@ -3,6 +3,7 @@
 use co_callers::{
     Affected,
     Index,
+    NoList,
     Picked,
     RECORD,
     RanFunction,
@@ -436,6 +437,14 @@ impl Base {
         Ok(self.shelf.keep(&Index::read(index.as_bytes())?, None)?)
     }
 
+    /// Keeps a list for `commit` that has nothing of `kit`.
+    fn lacks(&self, commit: &Sha) -> Outcome {
+        let index = r#"{"commit":"COMMIT","items":[],"tests":{"commit":"COMMIT","files":[],"left_out":[],"lacks":["`kit` does not compile."],
+            "scripts":{},"links":{"packages":{},"pieces":[]}}}"#;
+        let index = index.replace("COMMIT", commit.as_str());
+        Ok(self.shelf.keep(&Index::read(index.as_bytes())?, None)?)
+    }
+
     /// What the files as they stand in `tree` pick.
     fn affected_by(&self, tree: &Sha) -> Outcome<Affected> {
         let (clone, runner) = (self.program.path(), System::default());
@@ -540,8 +549,8 @@ trait Names {
     /// Their names and why whole packages or programs are among them.
     fn with_whole(self) -> Outcome<(Vec<String>, Vec<String>)>;
 
-    /// Which change asks for the list of its files.
-    fn unlisted(self) -> Outcome<String>;
+    /// The change that asks for the list of its files.
+    fn unlisted(self) -> Outcome<NoList>;
 }
 
 impl Names for Picked {
@@ -559,13 +568,13 @@ impl Names for Picked {
                 Ok((tests.into_iter().map(|test| test.name).collect(), whole))
             }
             Picked::All(why) => Err(format!("all: {why}").into()),
-            Picked::Unlisted(what) => Err(format!("no list: {what}").into()),
+            Picked::Unlisted(no_list) => Err(no_list.to_string().into()),
         }
     }
 
-    fn unlisted(self) -> Outcome<String> {
+    fn unlisted(self) -> Outcome<NoList> {
         match self {
-            Picked::Unlisted(what) => Ok(what),
+            Picked::Unlisted(no_list) => Ok(no_list),
             picked => Err(format!("{picked:?}").into()),
         }
     }
@@ -627,7 +636,7 @@ fn a_name_that_means_another_item_changes_the_function_that_writes_it() -> Outco
         ("cmp::max as", "cmp::min as", &["one_is_chosen"]),
     ] {
         let change = Change(KIT_LIB, old, new);
-        let what = base.affected(&change)?.picked.unlisted()?;
+        let what = base.affected(&change)?.picked.unlisted()?.what;
         assert!(what.contains(KIT_LIB), "{new}: {what}");
         assert_eq!(base.picked_compiled(&change)?, tests, "{new}");
     }
@@ -684,7 +693,7 @@ fn what_no_piece_holds_picks_by_who_is_built_with_it() -> Outcome {
     ];
     for (file, old, new, says) in of_code {
         let found = base.affected(&Change(file, old, new))?;
-        let what = found.picked.unlisted()?;
+        let what = found.picked.unlisted()?.what;
         assert!(what.contains(says), "{what}");
     }
     let profile = "\"3\"\n[profile.dev]\nopt-level = 1\n";
@@ -721,7 +730,8 @@ fn what_no_piece_holds_picks_by_who_is_built_with_it() -> Outcome {
     Ok(())
 }
 
-/// Breaks: pick by a list that is not whole; or take what the change's own list lacks for tests that are gone.
+/// Breaks: pick by a list that is not whole; take what the change's own list lacks for tests that are gone; or run every test
+/// for it, or say that there is none.
 #[test]
 fn a_list_that_lacks_something_picks_every_test() -> Outcome {
     let base = Base::of(&FILES)?;
@@ -729,7 +739,7 @@ fn a_list_that_lacks_something_picks_every_test() -> Outcome {
     let index = |lacks: &str| {
         Index::read(
             format!(
-                r#"{{"commit":"{commit}","items":[],"tests":{{"commit":"{commit}","left_out":[],"lacks":[{lacks}],"scripts":{{}},
+                r#"{{"commit":"{commit}","items":[],"tests":{{"commit":"{commit}","files":[],"left_out":[],"lacks":[{lacks}],"scripts":{{}},
                     "links":{{"packages":{{}},"pieces":[]}}}}}}"#
             )
             .as_bytes(),
@@ -742,12 +752,16 @@ fn a_list_that_lacks_something_picks_every_test() -> Outcome {
     let of_kit = Base::of(&FILES)?;
     let change = Change(KIT_LIB, "    10\n", "    30\n");
     let head = of_kit.head(&change, false)?;
-    let lacking = r#"{"commit":"HEAD","items":[],"tests":{"commit":"HEAD","left_out":[],"lacks":["`kit` does not compile"],"scripts":{},
-        "links":{"packages":{},"pieces":[]}}}"#;
-    let lacking = lacking.replace("HEAD", head.as_str());
-    of_kit.shelf.keep(&Index::read(lacking.as_bytes())?, None)?;
+    of_kit.lacks(&head)?;
     let names = of_kit.affected_by(&head)?.picked.one_by_one()?;
     assert_eq!(names, ["it_stands_alone", "the_program_runs"]);
+    let more = Change(KIT_LIB, "    10\n", "    fn more() {}\n    10\n");
+    let head = of_kit.head(&more, false)?;
+    let no_list = of_kit.affected_by(&head)?.picked.unlisted()?;
+    assert_eq!(no_list.lacks, None);
+    of_kit.lacks(&head)?;
+    let no_list = of_kit.affected_by(&head)?.picked.unlisted()?;
+    assert_eq!(no_list.lacks.as_deref(), Some("`kit` does not compile."));
     base.shelf
         .keep(&index("\"`yard` does not compile\"")?, None)?;
     let found = base.affected_by(&whole.head)?;
@@ -1045,20 +1059,29 @@ fn a_new_test_is_picked_by_its_name_and_one_that_is_gone_is_not() -> Outcome {
 }
 
 /// Breaks: take code that the compiler left out where the index was made for code that no test runs, though the change is compiled
-/// there too, an `impl` without an item and a `use` among it; take one that it met for such; or leave a test that it
+/// there too, an `impl` without an item and a `use` among it, also where the line that brings in its file tells it; take one that
+/// it met for such, as one that names a module `cfg`; or leave a test that it
 /// left out from those of its package, and say so neither there nor elsewhere; or pick others for a change of that test.
 #[test]
 fn code_for_another_system_picks_every_test_of_its_package() -> Outcome {
     let elsewhere = "#[cfg(target_os = \"none\")]\npub fn elsewhere() -> u8 {\n    1\n}\n\n\
                      #[cfg(target_os = \"none\")]\n#[test]\nfn it_runs_elsewhere() {\n    assert_eq!(elsewhere(), 1);\n}\n";
-    let library = format!("{KIT}\n{elsewhere}");
-    let mut files = FILES;
+    let library = format!(
+        "{KIT}\n{elsewhere}\n#[cfg(target_os = \"none\")]\nmod off;\npub mod names;\n"
+    );
+    let mut files = FILES.to_vec();
     for (file, text) in &mut files {
         if *file == KIT_LIB {
             *text = &library;
         }
     }
+    let one = "pub use crate::near::Step as Other;\n";
+    files.extend(["kit/src/off.rs", "kit/src/names.rs"].map(|file| (file, one)));
     let base = Base::of(&files)?;
+    for (file, many) in [("kit/src/off.rs", 23), ("kit/src/names.rs", 0)] {
+        let found = base.affected_compiled(&Change(file, "near", "far"))?;
+        assert_eq!(found.picked.with_whole()?.0.len(), many, "{file}");
+    }
     let found = base.affected_compiled(&Change(
         KIT_LIB,
         "    1\n}\n\n#[cfg",
@@ -1077,6 +1100,13 @@ fn code_for_another_system_picks_every_test_of_its_package() -> Outcome {
     let elsewhere = "#[cfg(target_os = \"none\")]\n";
     for (new, many) in [
         (format!("{marks}impl Marks for Fake {{}}\n\n{before}"), 0),
+        (
+            format!(
+                "pub mod cfg {{\n    pub struct Own;\n}}\n\n{marks}impl Marks for cfg::Own {{}}\n\n{before}"
+            ),
+            0,
+        ),
+        (format!("/// A cfg.\nuse std::fmt;\n\n{before}"), 0),
         (
             format!("{marks}{elsewhere}impl Marks for Fake {{}}\n\n{before}"),
             23,
@@ -1195,7 +1225,7 @@ fn code_of_any_depth_is_read_or_asks_for_its_list() -> Outcome {
         let modules = ["mod a { ", "}"].map(|one| one.repeat(deep)).concat();
         let new = format!("{modules}\n\n{before}");
         let found = base.affected(&Change(KIT_LIB, before, &new))?;
-        let what = found.picked.unlisted()?;
+        let what = found.picked.unlisted()?.what;
         assert!(what.contains(says), "{deep} modules: {what}");
     }
     Ok(())
@@ -1490,7 +1520,8 @@ fn a_trial_of_new_code_picks_by_the_list_of_its_commit() -> Outcome {
 }
 
 /// Breaks: ask for the list of a change whose last commit has one, though it changes the bodies of functions alone since; tell
-/// what differs since that commit, or what the commit brought, alone; or do without a list where more differs.
+/// what differs since that commit, or what the commit brought, alone; do without a list where more differs; or take a later one
+/// that is not whole.
 #[test]
 fn a_change_is_told_by_way_of_its_last_commit_that_has_a_list() -> Outcome {
     let base = Base::of(&FILES)?;
@@ -1513,7 +1544,13 @@ fn a_change_is_told_by_way_of_its_last_commit_that_has_a_list() -> Outcome {
         ["a_lock_is_held", "it_stands_alone", "the_program_runs"]
     );
     let deeper = laid(&lib.replace("drop(7)", "drop(7);\n        fn new() {}"))?;
-    base.affected_by(&deeper)?.picked.unlisted()?;
+    assert_eq!(base.affected_by(&deeper)?.picked.unlisted()?.lacks, None);
+    for one in [&since, &deeper] {
+        base.lacks(one)?;
+    }
+    assert_eq!(base.affected_by(&since)?.picked.one_by_one()?, names);
+    let no_list = base.affected_by(&deeper)?.picked.unlisted()?;
+    assert!(no_list.lacks.is_some(), "{no_list:?}");
     Ok(())
 }
 
@@ -2114,7 +2151,7 @@ cases! {{ case_one case_two }}
     ));
     let base = Base::of(&files)?;
     let of_a_macro = Change(KIT_KIT, "case_two }", "case_two case_three }");
-    let what = base.affected(&of_a_macro)?.picked.unlisted()?;
+    let what = base.affected(&of_a_macro)?.picked.unlisted()?.what;
     assert!(what.contains("`cases!`"), "{what}");
     let own = "impl Held {\n    pub fn size(&self) -> u8 {\n        9\n    }\n}\n\npub struct Held";
     let glob = "pub fn drop(_: u8) {\n    panic!()\n}\n\npub struct Step;";
@@ -2143,8 +2180,8 @@ cases! {{ case_one case_two }}
 fn a_body_that_reaches_outside_of_itself_asks_for_its_list() -> Outcome {
     let edition = "version = \"0.1.0\"\nedition = \"2024\"\n";
     let [kit, makes, writes, yard] = [
-        ("kit", "[dependencies]\nmakes = { path = \"../makes\" }\n[build-dependencies]\nyard = { path = \"../yard\" }\n"),
-        ("makes", "[lib]\nproc-macro = true\n[dependencies]\nwrites = { path = \"../writes\" }\n"),
+        ("kit", "[dependencies]\nmakes = { path = \"../tests/makes\" }\n[build-dependencies]\nyard = { path = \"../yard\" }\n"),
+        ("makes", "[lib]\nproc-macro = true\n[dependencies]\nwrites = { path = \"../../writes\" }\n"),
         ("writes", ""),
         ("yard", ""),
     ]
@@ -2152,7 +2189,7 @@ fn a_body_that_reaches_outside_of_itself_asks_for_its_list() -> Outcome {
     let base = Base::of(&[
         (
             "Cargo.toml",
-            "[workspace]\nmembers = [\"kit\", \"makes\", \"writes\", \"yard\"]\nresolver = \"3\"\n",
+            "[workspace]\nmembers = [\"kit\", \"tests/makes\", \"writes\", \"yard\"]\nresolver = \"3\"\n",
         ),
         ("kit/Cargo.toml", &kit),
         ("kit/build.rs", "fn main() {\n    drop(yard::forms());\n}\n"),
@@ -2200,9 +2237,9 @@ fn it_is_plain() {
 fn nothing_is_met() {}
 ",
         ),
-        ("makes/Cargo.toml", &makes),
+        ("tests/makes/Cargo.toml", &makes),
         (
-            "makes/src/lib.rs",
+            "tests/makes/src/lib.rs",
             "use proc_macro::TokenStream;
 
 #[proc_macro_attribute]
@@ -2231,10 +2268,19 @@ pub fn same(_: TokenStream, code: TokenStream) -> TokenStream {
         (KIT_LIB, "    4\n", "    24\n"),
         (KIT_LIB, "        5\n", "        25\n"),
     ] {
-        let what = base.affected(&Change(file, old, new))?.picked.unlisted()?;
+        let what = base
+            .affected(&Change(file, old, new))?
+            .picked
+            .unlisted()?
+            .what;
         assert!(what.contains(KIT_LIB), "{new}: {what}");
     }
     for change in [
+        Change(
+            "tests/makes/src/lib.rs",
+            "    code\n",
+            "    drop(1);\n    code\n",
+        ),
         Change("writes/src/lib.rs", "drop(1)", "drop(2)"),
         Change("yard/src/lib.rs", "    1\n", "    2\n"),
     ] {

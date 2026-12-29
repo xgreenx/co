@@ -28,6 +28,7 @@ use crate::{
     tests::{
         Affected,
         EXAMPLES,
+        NoList,
         Picked,
         SCRIPT,
         Test,
@@ -88,6 +89,8 @@ struct Change<'c> {
     pieces: Pieces<'c>,
     /// The code after the change with its pieces, where it is compiled.
     after: Option<(&'c Links, Pieces<'c>)>,
+    /// The files that the compiler read on each side that it compiled.
+    files: Vec<&'c BTreeSet<String>>,
     ids: &'c Ids,
     sides: &'c Sides,
     found: Found,
@@ -126,8 +129,9 @@ impl Tests {
         runner: &dyn CommandRunner,
     ) -> Result<Affected, RunError> {
         let links = &self.links;
+        let lacks = after.and_then(|after| after.lacks.first());
         // What a list lacks would be taken for what is gone.
-        let after = after.filter(|after| after.lacks.is_empty());
+        let after = after.filter(|_| lacks.is_none());
         let [files, now] = [&self.commit, tree].map(|commit| Files {
             clone,
             commit,
@@ -189,6 +193,11 @@ impl Tests {
             scripts: &self.scripts,
             pieces: Pieces::of(links),
             after: after.map(|after| (&after.links, Pieces::of(&after.links))),
+            files: [Some(self), after]
+                .into_iter()
+                .flatten()
+                .map(|side| &side.files)
+                .collect(),
             ids: &now_ids,
             sides: &sides,
             found: Found::default(),
@@ -215,6 +224,9 @@ impl Tests {
             change
                 .found
                 .picked(links, record, after.map(|after| &after.links));
+        if let Picked::Unlisted(no_list) = &mut affected.picked {
+            no_list.lacks = lacks.cloned();
+        }
         if let Picked::Some { tests, .. } = &affected.picked {
             for (place, test) in left_out {
                 if tests.contains(&test) {
@@ -345,7 +357,8 @@ impl Sides {
             let own = home.and_then(|(folder, _)| Ids::led(folder, MANIFEST));
             let is_for_host = own.is_some_and(|own| self.host.contains(&own));
             // What a project's settings name beside cargo's own folders counts as code here: more tests run by that.
-            let is_test = || TestFiles::default().hold(file);
+            let below = home.and_then(|(folder, _)| file.strip_prefix(folder));
+            let is_test = || below.is_some_and(|below| TestFiles::default().hold(below));
             if file.ends_with(".rs") && is_for_host && !is_test() {
                 return Some(format!(
                     "`{file}` differs, code that runs as other code is compiled"
@@ -409,8 +422,9 @@ impl<'c> Change<'c> {
             }
             // Where the change is compiled, the code says what it means by a name.
             let mut imports = was.imports.symmetric_difference(&now.imports);
-            let is_compiled = self.after.is_some();
-            if imports.any(|import| !is_compiled || import.is_for_some()) {
+            let is_told = self.after.is_some()
+                && self.files.iter().any(|files| files.contains(*file));
+            if imports.any(|import| !is_told || import.is_for_some) {
                 self.whole_crate(file, &format!("a `use` in `{file}` differs"));
             }
         }
@@ -595,7 +609,9 @@ impl<'c> Change<'c> {
             }
             _ if is_compiled && is_met => true,
             Kind::Item if !is_met => is_compiled && part.now == Now::Test,
-            Kind::Empty => is_compiled && self.is_met(file) && !part.is_for_some,
+            Kind::Empty { is_for_some } => {
+                is_compiled && self.is_met(file) && !is_for_some
+            }
             Kind::Item => part.is_alone,
             Kind::Call => false,
         };
@@ -604,7 +620,7 @@ impl<'c> Change<'c> {
                 Kind::Rest | Kind::Item => format!("`{}` in `{file}` differs", key.name),
                 Kind::Module => format!("`mod {}` in `{file}` differs", key.name),
                 Kind::Call => format!("`{}!` in `{file}` differs", key.name),
-                Kind::Empty => format!("an `impl` in `{file}` differs"),
+                Kind::Empty { .. } => format!("an `impl` in `{file}` differs"),
             };
             self.whole_crate(file, &what);
         }
@@ -729,7 +745,7 @@ impl Found {
         after: Option<&Links>,
     ) -> Picked {
         if let Some(what) = self.unlisted {
-            return Picked::Unlisted(what);
+            return Picked::Unlisted(NoList { what, lacks: None });
         }
         let [used, used_by_tests] = links.used_packages();
         let using = |of: &BTreeMap<&str, BTreeSet<&str>>, package: &str| -> Vec<String> {

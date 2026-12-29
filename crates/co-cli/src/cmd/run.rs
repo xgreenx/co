@@ -35,7 +35,10 @@ use clap::{
     Args,
     Subcommand,
 };
-use co_callers::TESTED_CLIPPY;
+use co_callers::{
+    NoList,
+    TESTED_CLIPPY,
+};
 use co_command::names::{
     Going,
     Names,
@@ -885,10 +888,14 @@ impl fmt::Display for Told {
 /// Which tests a change affects is not known, so none ran: why, in one clause.
 #[derive(Debug, Error)]
 #[error(
-    "no test ran: {0}.\nPush the commit, which gets its list then, or name the test: `cargo test --workspace --test <file> \
-     <name>`. `--all \"<why>\"` runs every test"
+    "no test ran: {0}.\n{next}, or name the test: `cargo test --workspace --test <file> <name>`. `--all \"<why>\"` runs every \
+     test",
+    next = match .0.lacks {
+        Some(_) => "Mend that and push",
+        None => "Push the commit, which gets its list then",
+    }
 )]
-struct Untold(String);
+struct Untold(NoList);
 
 impl Refuses for Untold {}
 
@@ -1081,11 +1088,8 @@ impl AddArgs {
             Choice::All(said) => (None, said),
             Choice::Some(picked, said) => (Some(picked), said),
             Choice::Nothing(said) => return Ok((files.repo, Added::Nothing(said))),
-            Choice::Unlisted(what) => {
-                let why = format!(
-                    "{what}, and its files have no list by the compiler, which alone tells the tests of that"
-                );
-                return Ok((files.repo, Added::Untold(Untold(why))));
+            Choice::Unlisted(no_list) => {
+                return Ok((files.repo, Added::Untold(Untold(no_list))));
             }
         };
         let store = queue.company.reader()?;

@@ -1,6 +1,7 @@
 //! Which tests `co run add` of every test, or of whole test files or crates, keeps to: those that the change in its folder can affect.
 
 use co_callers::{
+    NoList,
     Picked,
     Shelf,
     Since,
@@ -47,8 +48,8 @@ pub(crate) enum Choice {
     Some(PickedTests, String),
     /// None, since none can notice the change.
     Nothing(String),
-    /// None, since only the list of its files would tell which, and there is none: which change asks for it, in one clause.
-    Unlisted(String),
+    /// None, since only the list of its files would tell which, and there is no whole one.
+    Unlisted(NoList),
 }
 
 impl Choice {
