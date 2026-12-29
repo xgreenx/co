@@ -832,13 +832,29 @@ fn each_test_for_macos_alone_stands_where_it_is_run() -> Result<(), Box<dyn Erro
     Ok(())
 }
 
-/// A change of these starts the tests for macOS alone. Break: rename one of them, and its changes start none.
+/// A change of these starts the tests for macOS alone. Breaks: rename one of them, and its changes start none; or say in a file
+/// that is not listed what a fence lets through.
 #[test]
-fn the_code_that_the_tests_for_macos_answer_for_is_there() -> Result<(), Box<dyn Error>> {
+fn the_code_that_the_tests_for_macos_answer_for_is_listed() -> Result<(), Box<dyn Error>>
+{
     let workspace = Workspace::read()?;
     let root = &workspace.0.workspace_root;
     let gone = MAC_TESTED.iter().filter(|path| !root.join(path).exists());
     assert_eq!(gone.collect::<Vec<_>>(), Vec::<&&str>::new());
+    let mut unlisted = Vec::new();
+    for package in workspace.0.workspace_packages() {
+        for path in Workspace::sources(package, "src")? {
+            let shown = path.strip_prefix(root)?;
+            let text = fs::read_to_string(&path)?;
+            let opens = ["May {", "Fence::around("];
+            if opens.iter().any(|word| text.contains(word))
+                && !MAC_TESTED.iter().any(|listed| shown.starts_with(listed))
+            {
+                unlisted.push(shown.display().to_string());
+            }
+        }
+    }
+    assert_eq!(unlisted, Vec::<String>::new(), "name it in `MAC_TESTED`");
     Ok(())
 }
 
