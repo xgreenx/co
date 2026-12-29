@@ -201,13 +201,27 @@ impl World {
 
     /// `co callers <args>` in a folder that is in no clone, with a `gh` that shows [`REQUEST`] from `base` to `head`.
     fn co_elsewhere(&self, (base, head): (&str, &str), args: &[&str]) -> Outcome<Done> {
+        self.co_shown((base, head), ("OPEN", 1, "null"), args)
+    }
+
+    /// The same where [`REQUEST`] is in `state`, changes as many `files`, and merged as `landed`, GitHub's answer in JSON.
+    fn co_shown(
+        &self,
+        (base, head): (&str, &str),
+        (state, files, landed): (&str, u64, &str),
+        args: &[&str],
+    ) -> Outcome<Done> {
         let elsewhere = self.folder.path().join("elsewhere");
         let tools = self.folder.path().join("tools");
         fs::create_dir_all(&elsewhere)?;
         fs::create_dir_all(&tools)?;
         tools.join("gh").stand_in(&format!(
-            "#!/bin/sh\ncat <<'END'\n{{\"url\":\"{REQUEST}\",\"headRefOid\":\"{head}\",\"baseRefName\":\"main\",\
-             \"baseRefOid\":\"{base}\",\"author\":{{\"login\":\"somebody\"}},\"changedFiles\":1,\"state\":\"OPEN\",\
+            "#!/bin/sh\ncase \"$*\" in *graphql*) cat <<'END'\n{{\"data\":{{\"p0\":{{\"pullRequest\":{{\"state\":\"{state}\",\
+             \"title\":\"One\",\"author\":{{\"login\":\"somebody\",\"__typename\":\"User\"}},\"authorAssociation\":\"MEMBER\",\
+             \"mergedAt\":null,\"mergedBy\":null,\"closedAt\":null,\"baseRefName\":\"main\",\"headRefName\":\"change\",\
+             \"isCrossRepository\":false,\"headRefOid\":\"{head}\",\"mergeCommit\":{landed}}}}}}}}}\nEND\nexit;; esac\n\
+             cat <<'END'\n{{\"url\":\"{REQUEST}\",\"headRefOid\":\"{head}\",\"baseRefName\":\"main\",\
+             \"baseRefOid\":\"{base}\",\"author\":{{\"login\":\"somebody\"}},\"changedFiles\":{files},\"state\":\"{state}\",\
              \"headRefName\":\"change\",\"isDraft\":false}}\nEND\n"
         ))?;
         let path = env::var_os("PATH").unwrap_or_default();
@@ -1200,6 +1214,111 @@ fn a_request_is_followed_by_its_link_in_any_folder() -> Outcome {
     for others in ["src/other.rs", "src/later.rs"] {
         assert!(!uses.stdout.contains(others), "{uses}");
     }
+    Ok(())
+}
+
+/// Breaks: read a merged request by its own commits, which nobody builds any more; count what others merged before it; say that its
+/// head is built by itself; take the last of several commits for all of it; or take a merge for one of several, as part of what it
+/// brings was there before.
+#[test]
+fn a_merged_request_is_read_as_what_its_merge_brought() -> Outcome {
+    let mut world = World::new()?;
+    let company = Renamed::open()?;
+    company.at("").init("main");
+    world.program = company.at("bin/co");
+    world.program.copy_of(Path::new(env!("CARGO_BIN_EXE_co")))?;
+    fs::write(company.at("build/lints.toml"), "")?;
+    let clone = world.folder.path().join("station");
+    fs::write(clone.join("src/other.rs"), "fn below() {\n    1;\n}\n")?;
+    let below = clone.commit_all("merged before it");
+    let landed = world.freshened()?;
+    clone.run(&["switch", "-q", "-c", "side", &below]);
+    fs::write(clone.join("src/side.rs"), "fn side() {}\n")?;
+    clone.commit_all("on a side branch");
+    clone.run(&["switch", "-q", "-"]);
+    clone.run(&["merge", "-q", "--no-ff", "-m", "both", "side"]);
+    let joined = clone.head();
+    let copies = world.state()?.join("copies/callers/acme");
+    fs::create_dir_all(&copies)?;
+    clone.run(&[
+        "clone",
+        "-q",
+        "--bare",
+        ".",
+        &copies.join("station.git").to_string_lossy(),
+    ]);
+    // Its own head is nowhere, as that of a branch that is gone.
+    let gone = commit_id("e");
+    let ends = (world.base.as_str(), gone.as_str());
+    let oid = format!(r#"{{"oid":"{landed}"}}"#);
+    let merged = ("MERGED", 1, oid.as_str());
+
+    let unbuilt = world.co_shown(ends, merged, &["traces", REQUEST])?;
+    let short = &landed[..7];
+    let says = format!("no call paths at {short}: it is not built: the daemon builds it");
+    assert!(unbuilt.stderr.contains(&says), "{unbuilt}");
+    let lints = world.co_shown(ends, merged, &["lints", REQUEST])?;
+    let by_commit = world.co(&["lints", &landed, "--since", &below])?;
+    assert_eq!(lints.code, Some(0), "{lints}");
+    assert_eq!(lints.stdout, by_commit.stdout, "{lints}");
+
+    let other = r#"{"name":"below","at":{"file":"src/other.rs","line":1},"first":1,"last":3,"is_type":false,"test":false,
+        "tested":false,"callers":[]}"#;
+    world.indexed(&landed, &format!("{FRESH},{other}"))?;
+    let of = world.co_shown(ends, merged, &["of", REQUEST])?;
+    let expected =
+        format!("No entry point known for 1: fresh.\nBy the index of {short}.\n");
+    assert_eq!(of.stdout, expected, "{of}");
+    let since = world.co_shown(
+        ends,
+        merged,
+        &["of", REQUEST, "--since", world.base.as_str()],
+    )?;
+    assert!(since.stdout.contains("known for 2: "), "{since}");
+
+    let of_several = ("MERGED", 2, oid.as_str());
+    let refused = world.co_shown(ends, of_several, &["of", REQUEST])?;
+    assert_eq!(refused.code, Some(1), "{refused}");
+    let says = format!(
+        "changes 1 of its 2 files; its other commits may stand below that one. `--since {below}`"
+    );
+    assert!(refused.stderr.contains(&says), "{refused}");
+    let oid = format!(r#"{{"oid":"{joined}"}}"#);
+    let of_merge = world.co_shown(ends, ("MERGED", 2, &oid), &["of", REQUEST])?;
+    let says = format!("no call paths at {}: it is not built", &joined[..7]);
+    assert!(of_merge.stderr.contains(&says), "{of_merge}");
+    let untold = world.co_shown(ends, ("MERGED", 1, "null"), &["of", REQUEST])?;
+    assert!(
+        untold.stderr.contains("does not say which commit"),
+        "{untold}"
+    );
+    Ok(())
+}
+
+/// Break: promise a build by itself of the head of a request that was closed.
+#[test]
+fn a_closed_request_waits_for_no_build_of_an_open_one() -> Outcome {
+    let world = World::new()?;
+    let head = world.freshened()?;
+    let copies = world.state()?.join("copies/callers/acme");
+    fs::create_dir_all(&copies)?;
+    let clone = world.folder.path().join("station");
+    clone.run(&[
+        "clone",
+        "-q",
+        "--bare",
+        ".",
+        &copies.join("station.git").to_string_lossy(),
+    ]);
+    let ends = (world.base.as_str(), head.as_str());
+    let refused = world.co_shown(ends, ("CLOSED", 1, "null"), &["of", REQUEST])?;
+    assert!(
+        refused
+            .stderr
+            .contains("the daemon builds it, and none runs"),
+        "{refused}"
+    );
+    assert!(!refused.stderr.contains("open request"), "{refused}");
     Ok(())
 }
 

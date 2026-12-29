@@ -8,6 +8,11 @@ use crate::{
     NoPart,
     Opened,
     checkout::CheckoutError,
+    copy::{
+        CODE,
+        Copy,
+        Differing,
+    },
     facts::{
         Made,
         Role,
@@ -16,6 +21,7 @@ use crate::{
     fence::{
         Bounds,
         Fence,
+        LeftIn,
     },
     fenced::{
         Fenced,
@@ -55,6 +61,7 @@ use co_core::{
     Refuses,
     RunError,
     Sha,
+    Wording,
 };
 use co_facts::{
     ENDING,
@@ -62,10 +69,7 @@ use co_facts::{
     Kind,
     Parsed,
 };
-use serde::{
-    Deserialize,
-    de::IgnoredAny,
-};
+use serde::Deserialize;
 use serde_json::value::RawValue;
 use std::{
     collections::{
@@ -118,17 +122,22 @@ const MOST_FACTS: u64 = 256 * 1024 * 1024;
 const LOCK: &str = "Cargo.lock";
 /// The most bytes of it that are read.
 const MOST_LOCK: u64 = 16 * 1024 * 1024;
+/// What is said of one of ours that lacks what a `Cargo.toml` asks for.
+const BEHIND: &str = "error: its Cargo.lock is behind its Cargo.toml";
+/// The file in a build's folder that stands while what is built there may come of files that a build script wrote into a copy
+/// that is gone: cargo takes such a script for done, so all are to run again.
+const AGAIN: &str = "again";
 
 /// Why a repository gave no facts.
 #[derive(Debug, thiserror::Error)]
 pub enum CompileError {
     /// The code does not compile, or git or cargo gave no answer.
     #[error(transparent)]
-    Run(#[from] RunError),
+    Run(Refused),
     /// The compiling of other people's code gave nothing. It ran by itself, so their code ended it, by a bound of the fence
     /// too.
     #[error(transparent)]
-    Theirs(RunError),
+    Theirs(Refused),
     /// Cargo has nothing to compile there.
     #[error(transparent)]
     Nothing(#[from] NoWorkspace),
@@ -147,9 +156,6 @@ pub enum CompileError {
     /// Cargo took a crate for built whose facts are not there. All is built anew the next time.
     #[error("no facts {} by the clippy of this program: its build is taken away, so run it again", .0.display())]
     NoFacts(PathBuf),
-    /// The packages of other people's code were not fetched, and this machine reaches nothing itself.
-    #[error("this machine has no network now, so the packages were not fetched")]
-    NoNetwork,
     /// The facts take more than this program reads.
     #[error("the facts of its crates take more than {} MB", MOST_FACTS >> 20)]
     TooMuch,
@@ -182,9 +188,15 @@ impl Refuses for CompileError {}
 impl From<CheckoutError> for CompileError {
     fn from(error: CheckoutError) -> CompileError {
         match error {
-            CheckoutError::Git(refused) => CompileError::Run(refused),
+            CheckoutError::Git(refused) => refused.into(),
             CheckoutError::Io { path, source } => CompileError::Io { path, source },
         }
+    }
+}
+
+impl From<RunError> for CompileError {
+    fn from(error: RunError) -> CompileError {
+        CompileError::Run(error.into())
     }
 }
 
@@ -203,8 +215,9 @@ impl CompileError {
     /// Why the workspace that it was said of is not read, where the others may be; none where it stops them too.
     fn of_one_workspace(&self) -> Option<NoPart> {
         match self {
-            CompileError::Run(refused) => Some(refused.no_part(false)),
-            CompileError::Theirs(refused) => Some(refused.no_part(true)),
+            CompileError::Run(refused) | CompileError::Theirs(refused) => {
+                Some(refused.no_part())
+            }
             CompileError::Parsed(_) => Some(NoPart::ForNow(self.to_string())),
             CompileError::Manifests | CompileError::Fenced(FencedError::Linked) => {
                 Some(NoPart::InCommit(self.to_string()))
@@ -216,16 +229,26 @@ impl CompileError {
     /// Whether it is an error of the compiler or of cargo at a line of a file.
     fn names_a_place(&self) -> bool {
         match self {
-            CompileError::Run(RunError::Failed { stderr, .. })
-            | CompileError::Theirs(RunError::Failed { stderr, .. }) => {
-                stderr.place().is_some()
+            CompileError::Run(refused) | CompileError::Theirs(refused) => {
+                refused.names_a_place
             }
             _ => false,
         }
     }
 
-    /// Whether the commit itself gives no index, whenever it is tried: cargo refuses it without a sign of what may pass, has
-    /// nothing to compile, or takes more memory or folder than the fence lets it. Anything else may pass, such as a network
+    /// Whether a package did not come, or a submodule.
+    pub(crate) fn is_away(&self) -> bool {
+        match self {
+            CompileError::Run(refused) | CompileError::Theirs(refused) => {
+                refused.fault == Fault::Away
+            }
+            CompileError::Lacking { why, .. } => why.is_away(),
+            _ => false,
+        }
+    }
+
+    /// Whether the commit itself gives no index, whenever it is tried: cargo refuses its manifests or its code, has nothing
+    /// to compile, or takes more memory or folder than the fence lets it. Anything else may pass, such as a network
     /// that fails or, where people of ours wrote the code, a build that ran out of time. Another try at the code of others
     /// would let them keep this machine at work.
     pub fn lies_in_commit(&self) -> bool {
@@ -233,10 +256,10 @@ impl CompileError {
             CompileError::Nothing(NoWorkspace::Run(
                 RunError::TooMuch { .. } | RunError::PastBound(_),
             )) => true,
-            CompileError::Run(refused) => !refused.may_pass(),
-            CompileError::Theirs(_) | CompileError::TooMuch | CompileError::Manifests => {
-                true
+            CompileError::Run(refused) | CompileError::Theirs(refused) => {
+                !refused.may_pass()
             }
+            CompileError::TooMuch | CompileError::Manifests => true,
             CompileError::Lacking { why, .. } => why.lies_in_commit(),
             CompileError::Submodules(why) => matches!(why, NoPart::InCommit(_)),
             CompileError::Nothing(nothing) => !matches!(nothing, NoWorkspace::Run(_)),
@@ -245,22 +268,143 @@ impl CompileError {
     }
 }
 
-/// The way to other machines.
-struct Network;
+/// Whose fault it is that cargo refused, by the step that it was at and by its messages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Fault {
+    /// The commit's, whenever it is tried.
+    Commit,
+    /// The commit's, which uses what only a nightly takes.
+    Nightly,
+    /// Nobody's that is known: a package did not come, which another try may get.
+    Away,
+    /// This machine's, which another try may find mended.
+    Machine,
+}
 
-impl Network {
-    /// Whether this machine reaches the registry of crates by itself.
-    fn is_there(runner: &dyn CommandRunner) -> bool {
-        let words = [
-            "curl",
-            "--silent",
-            "--fail",
-            "--max-time",
-            "20",
-            "https://index.crates.io/config.json",
-        ];
-        let asked = Command::new(words.map(str::to_owned), ASK);
-        runner.run(&asked).is_ok_and(|done| done.succeeded())
+/// Why a step of a build gave nothing.
+#[derive(Debug, thiserror::Error)]
+#[error("{error}")]
+pub struct Refused {
+    /// What the program that ran it said.
+    error: RunError,
+    fault: Fault,
+    /// Whether the compiler names a line of a file for its first error.
+    names_a_place: bool,
+}
+
+/// A program that tells nothing of the code, such as git, or one that a bound ended.
+impl From<RunError> for Refused {
+    fn from(error: RunError) -> Refused {
+        let fault = match error {
+            RunError::TooMuch { .. } | RunError::PastBound(_) => Fault::Commit,
+            _ => Fault::Machine,
+        };
+        Refused {
+            error,
+            fault,
+            names_a_place: false,
+        }
+    }
+}
+
+impl Refused {
+    /// Cargo's word for a package that asks for a login, which builds have none of.
+    const NO_KEY: Wording = Wording::new(
+        "failed to authenticate",
+        "cargo ends with 101 for each package that it does not get",
+    );
+
+    /// How the system tells that the disk is full.
+    const FULL: Wording = Wording::new(
+        "No space left on device",
+        "the compiler tells it as an error of its own, without a code",
+    );
+
+    /// A step of cargo that ended as `error`, by the `fault` that the step tells; one that a bound ended goes by that.
+    fn of(error: RunError, fault: Fault) -> Refused {
+        match error {
+            RunError::Failed { .. } => Refused {
+                error,
+                fault,
+                names_a_place: false,
+            },
+            error => error.into(),
+        }
+    }
+
+    /// The compiling, where the packages are there already, of which the compiler tells the first `error`. Without one, and
+    /// where no build script failed, something ended the compiler.
+    fn compiling(
+        refused: RunError,
+        error: Option<&CodeError<'_>>,
+        is_script: bool,
+    ) -> Refused {
+        let names_a_place = error.is_some_and(|error| error.names_a_place);
+        let is_full = !names_a_place && Refused::FULL.is_in(&refused.to_string());
+        let fault = match error {
+            Some(error) if error.asks_for_nightly => Fault::Nightly,
+            _ if is_full => Fault::Machine,
+            None if !is_script => Fault::Machine,
+            _ => Fault::Commit,
+        };
+        Refused {
+            names_a_place,
+            ..Refused::of(refused, fault)
+        }
+    }
+
+    /// The same of code of others, which is compiled once: they choose what that costs. A fetch costs little.
+    fn of_others(self) -> Refused {
+        Refused {
+            fault: match self.fault {
+                Fault::Machine => Fault::Commit,
+                fault => fault,
+            },
+            ..self
+        }
+    }
+
+    /// Why the part that it was to read is missing.
+    fn no_part(&self) -> NoPart {
+        match self.may_pass() {
+            true => NoPart::ForNow(self.first_error()),
+            false => NoPart::InCommit(self.first_error()),
+        }
+    }
+
+    /// Whether the same commit may be read at another time.
+    fn may_pass(&self) -> bool {
+        matches!(self.fault, Fault::Away | Fault::Machine)
+    }
+
+    /// The first error that it wrote, with its place in the code or the last of its causes; else why there was no answer.
+    fn first_error(&self) -> String {
+        let RunError::Failed { stderr, .. } = &self.error else {
+            return self.to_string();
+        };
+        let mut lines = stderr.since_first_error();
+        let Some(error) = lines.next() else {
+            return self.to_string();
+        };
+        if let Some(place) = stderr.place() {
+            return format!("{error}, at {place}");
+        }
+        // Cargo tells each cause below the one before, from the outermost to what went wrong.
+        let causes = lines
+            .take_while(|line| !line.starts_with("error"))
+            .collect::<Vec<_>>();
+        if causes.iter().any(|line| Refused::NO_KEY.is_in(line))
+            && let Some(package) = error.split('`').nth(1)
+        {
+            return format!(
+                "error: the package `{package}` needs a key, and builds here have none"
+            );
+        }
+        // Of a program that failed, its own words say more than how it ended.
+        match causes.of_script().or(causes.innermost()) {
+            Some(cause) => format!("{error}: {}", cause.trim()),
+            None => error.to_owned(),
+        }
     }
 }
 
@@ -285,11 +429,33 @@ struct Remark {
     level: String,
     message: String,
     /// The lint or the error that it is of.
-    code: Option<IgnoredAny>,
+    code: Option<Code>,
     rendered: Option<String>,
+    /// The places that it is about; an error in the code has one.
+    #[serde(default)]
+    spans: Vec<Span>,
     /// What it adds to that, a rewrite too.
     #[serde(default)]
     children: Vec<Beside>,
+}
+
+/// The name of a lint, or the number of an error.
+#[derive(Debug, Deserialize)]
+struct Code {
+    code: String,
+}
+
+/// An error that the compiler finds in a crate.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CodeError<'m> {
+    /// The crate's first file.
+    file: &'m Path,
+    /// It as it is shown.
+    shown: &'m str,
+    /// Whether it names a line of a file.
+    names_a_place: bool,
+    /// Whether a stable compiler refuses there what a nightly takes.
+    pub(crate) asks_for_nightly: bool,
 }
 
 /// A line's remark as the compiler wrote it. The line around it names the folder of the build, another one each time.
@@ -309,17 +475,47 @@ struct Beside {
 /// A place that it speaks of.
 #[derive(Debug, Deserialize)]
 struct Span {
+    /// Its file.
+    file_name: String,
     /// How sure the compiler is of the rewrite that it offers there.
     suggestion_applicability: Option<String>,
 }
 
 impl Message {
-    /// The crate in which the compiler finds an error, by its first file, and the error as it is shown.
-    pub(crate) fn error(&self) -> Option<(&Path, &str)> {
+    /// The number of the error that a stable compiler gives for what only a nightly takes.
+    const FOR_NIGHTLY: &str = "E0554";
+
+    /// The error that the compiler finds in the crate.
+    pub(crate) fn error(&self) -> Option<CodeError<'_>> {
         let remark = self.message.as_ref()?;
         let is_error = remark.level.starts_with("error");
         let shown = remark.rendered.as_deref().filter(|_| is_error)?;
-        Some((&*self.target.as_ref()?.src_path, shown))
+        let code = remark.code.as_ref();
+        Some(CodeError {
+            file: &self.target.as_ref()?.src_path,
+            shown,
+            names_a_place: !remark.spans.is_empty(),
+            asks_for_nightly: code.is_some_and(|code| code.code == Message::FOR_NIGHTLY),
+        })
+    }
+
+    /// The packages of which cargo compiled the build script and has no message that it ran: it failed, or one that it waits
+    /// for did.
+    pub(crate) fn unrun(messages: &[Message]) -> BTreeSet<&str> {
+        let built = messages.iter().filter(|one| one.is_script());
+        let ran = messages
+            .iter()
+            .filter(|one| one.reason == "build-script-executed");
+        let ran: BTreeSet<&str> =
+            ran.filter_map(|one| one.package_id.as_deref()).collect();
+        let built = built.filter_map(|one| one.package_id.as_deref());
+        built.filter(|id| !ran.contains(id)).collect()
+    }
+
+    fn is_script(&self) -> bool {
+        let built = self.target.as_ref();
+        self.reason == "compiler-artifact"
+            && built.is_some_and(|built| built.is("custom-build"))
     }
 
     /// What clippy says of the crate, as it is shown.
@@ -330,6 +526,12 @@ impl Message {
             .any(|level| remark.level.starts_with(level));
         let is_told = is_told && !remark.is_count();
         remark.rendered.as_deref().filter(|_| is_told)
+    }
+
+    /// Whether it is about a place in a file that `is` so.
+    fn is_of_any(&self, is: impl Fn(&str) -> bool) -> bool {
+        let mut spans = self.message.iter().flat_map(|remark| &remark.spans);
+        spans.any(|span| is(&span.file_name))
     }
 
     /// The crate that it tells the end of, by its first file, and whether that was compiled with its tests.
@@ -463,6 +665,22 @@ struct Dependency {
     path: Option<PathBuf>,
 }
 
+impl Metadata {
+    /// What cargo says of the workspace of the folder `at`, asked with `words` too.
+    fn of(
+        at: &Path,
+        words: &[&str],
+        env: &Env,
+        runner: &dyn CommandRunner,
+    ) -> Result<Metadata, CompileError> {
+        let asked = ["cargo", "metadata", "--format-version=1"];
+        let words = asked.iter().chain(words).map(|word| (*word).to_owned());
+        let command = Command::new(words, ASK).cwd(at).env(env.clone());
+        let told = runner.run(&command)?.checked()?.stdout;
+        Ok(serde_json::from_slice(&told)?)
+    }
+}
+
 impl Package {
     /// Whether its features that are on by themselves are all that `built` needs.
     fn compiles(&self, built: &Built) -> bool {
@@ -503,14 +721,16 @@ impl Package {
 /// Why cargo refused a workspace, crate by crate.
 struct Faults<'f> {
     /// What it said of the whole.
-    whole: &'f RunError,
+    whole: &'f Refused,
     /// Whether other people wrote the code, so that nothing but that is told.
     others: bool,
     /// The first error of each crate, by its first file.
-    each: BTreeMap<&'f Path, &'f str>,
+    each: BTreeMap<&'f Path, CodeError<'f>>,
     /// The crates that were compiled, as [`Message::made`] tells of them.
     made: &'f BTreeSet<(&'f Path, bool)>,
     packages: &'f [Package],
+    /// Those of which a build script did not run, by cargo's ids.
+    scripts: BTreeSet<&'f str>,
 }
 
 impl Faults<'_> {
@@ -520,19 +740,26 @@ impl Faults<'_> {
             true => None,
             false => self.of(package, part),
         };
-        match (own, self.whole) {
-            (Some(own), RunError::Failed { program, code, .. }) => RunError::Failed {
-                program: program.clone(),
-                code: *code,
-                stderr: own.to_owned(),
+        match (own, &self.whole.error) {
+            (Some(own), RunError::Failed { program, code, .. }) => {
+                let (shown, error) = match &own {
+                    Own::Code(error) => (error.shown, Some(error)),
+                    Own::Cargo(shown) => (*shown, None),
+                };
+                let refused = RunError::Failed {
+                    program: program.clone(),
+                    code: *code,
+                    stderr: shown.to_owned(),
+                };
+                Refused::compiling(refused, error, self.scripts.contains(&*package.id))
+                    .no_part()
             }
-            .no_part(false),
-            _ => self.whole.no_part(self.others),
+            _ => self.whole.no_part(),
         }
     }
 
     /// The error of the crate itself, else of what it needs; none where that is a package from elsewhere.
-    fn of(&self, package: &Package, part: &Path) -> Option<&str> {
+    fn of(&self, package: &Package, part: &Path) -> Option<Own<'_>> {
         let is_whole = package.manifest_path.parent() == Some(part);
         let targets = package.targets.iter();
         let mut code = targets.clone().filter(|built| built.gives(Part::Code));
@@ -541,16 +768,18 @@ impl Faults<'_> {
             false => self.each.get(part),
         };
         own.copied()
+            .map(Own::Code)
             .or_else(|| self.ended(package))
             .or_else(|| self.of_needed(package))
             .or_else(|| {
                 let mut targets = targets;
-                targets.find_map(|built| self.each.get(&*built.src_path).copied())
+                let own = targets.find_map(|built| self.each.get(&*built.src_path));
+                own.copied().map(Own::Code)
             })
     }
 
     /// The error of the first library that `package` needs, itself or through others, and that was not compiled.
-    fn of_needed(&self, package: &Package) -> Option<&str> {
+    fn of_needed(&self, package: &Package) -> Option<Own<'_>> {
         let mut seen = BTreeSet::new();
         let mut open = vec![package];
         while let Some(package) = open.pop() {
@@ -572,7 +801,7 @@ impl Faults<'_> {
                 if is_made || !seen.insert(folder) {
                     continue;
                 }
-                let own = self.each.get(&*library.src_path).copied();
+                let own = self.each.get(&*library.src_path).copied().map(Own::Code);
                 if let Some(own) = own.or_else(|| self.ended(needed)) {
                     return Some(own);
                 }
@@ -582,25 +811,31 @@ impl Faults<'_> {
         None
     }
 
-    /// What cargo says of `package` where its build script failed, or where the compiler ended without an error of the code.
-    fn ended(&self, package: &Package) -> Option<&str> {
-        const BEGINS: [&str; 2] = [
-            "error: could not compile `",
-            "error: failed to run custom build command for `",
-        ];
-        let RunError::Failed { stderr, .. } = self.whole else {
+    /// What cargo says of `package` where the compiler tells no error of it: its build script failed, or something ended the
+    /// compiler. Cargo names a package between two `\``, some with a version behind it.
+    fn ended(&self, package: &Package) -> Option<Own<'_>> {
+        let RunError::Failed { stderr, .. } = &self.whole.error else {
             return None;
         };
-        let mut errors = stderr.errors();
-        errors.find(|error| {
-            let mut named = BEGINS
-                .iter()
-                .filter_map(|begins| error.strip_prefix(begins));
-            let is_named = named
-                .any(|rest| rest.split([' ', '`']).next() == Some(package.name.as_str()));
-            is_named && error.contains("Caused by:")
-        })
+        let mut targets = package.targets.iter();
+        if targets.any(|built| self.each.contains_key(&*built.src_path)) {
+            return None;
+        }
+        let names = |error: &&str| {
+            let named = error.lines().next().and_then(|line| line.split('`').nth(1));
+            let named = named.and_then(|named| named.split(' ').next());
+            named == Some(package.name.as_str())
+        };
+        stderr.errors().find(names).map(Own::Cargo)
     }
+}
+
+/// Why a crate was not compiled.
+enum Own<'f> {
+    /// The compiler finds an error in it, or in one that it needs.
+    Code(CodeError<'f>),
+    /// Cargo tells it.
+    Cargo(&'f str),
 }
 
 /// A workspace of the checkout as cargo takes it.
@@ -613,6 +848,8 @@ struct Workspace {
     members: Vec<String>,
     /// The same, with their crates.
     packages: Vec<Package>,
+    /// What its build scripts wrote beside the sources.
+    differing: Differing,
 }
 
 impl Workspace {
@@ -621,11 +858,44 @@ impl Workspace {
         file.strip_prefix(&self.code).ok()?.to_str()
     }
 
-    /// Whether `file` stands in the repository, and then names it from there on: the compiler names files from the
-    /// workspace's folder on.
+    /// Whether `file` stands in the repository as it was compiled, and then names it from there on: the compiler names files
+    /// from the workspace's folder on.
     fn is_ours(&self, file: &mut String) -> bool {
         let ours = self.within(&self.folder.join(&*file)).map(str::to_owned);
+        let ours = ours.filter(|ours| !self.differing.holds(ours));
         ours.map(|ours| *file = ours).is_some()
+    }
+
+    /// The files of the build scripts that a compile here may run and that stand in the repository, those of packages outside
+    /// the workspace too.
+    fn scripts(
+        &self,
+        env: &Env,
+        runner: &dyn CommandRunner,
+    ) -> Result<Vec<String>, CompileError> {
+        let told = Metadata::of(&self.folder, &["--locked"], env, runner)?;
+        let built = told.packages.iter().flat_map(|package| &package.targets);
+        let scripts = built.filter(|built| built.is("custom-build"));
+        Ok(scripts
+            .filter_map(|script| self.within(&script.src_path).map(str::to_owned))
+            .collect())
+    }
+
+    /// Whether a build script wrote `file` anew, which the compiler names from the workspace's folder on.
+    fn is_changed(&self, file: &str) -> bool {
+        self.within(&self.folder.join(file))
+            .is_some_and(|file| self.differing.holds(file))
+    }
+
+    /// A file of the commit that a build script wrote anew and of which `facts` tell; none where they tell of the commit's
+    /// own text alone.
+    fn changed_in(&self, facts: &Facts) -> Option<&str> {
+        let mut files = facts.files.iter().filter_map(|file| {
+            self.differing
+                .changed
+                .get(self.within(&self.folder.join(file))?)
+        });
+        files.next().map(String::as_str)
     }
 
     /// The build script of our package with cargo's `id`, with the package's folder, as if nothing were known of what it
@@ -696,6 +966,15 @@ impl Workspace {
             }
         }
         true
+    }
+
+    /// Whether a package that one of it needs is to stand in a folder that the commit lacks.
+    fn lacks_a_folder(&self) -> bool {
+        let mut needed = self.packages.iter().flat_map(|one| &one.dependencies);
+        needed.any(|one| {
+            let is_gone = |path: &PathBuf| !path.join("Cargo.toml").exists();
+            one.path.as_ref().is_some_and(is_gone)
+        })
     }
 
     /// Whether each library, program and test is among the ones `made`.
@@ -939,6 +1218,14 @@ pub(crate) struct SoFar {
     room: u64,
     /// The incremental folders that the next build takes up.
     kept: Kept,
+    /// The copy in which it compiles.
+    copy: Copy,
+    /// Whether all build scripts are to run again.
+    again: bool,
+    /// Whether one wrote beside its sources in this build.
+    differed: bool,
+    /// Whether a workspace was passed over, whose scripts may not have run.
+    passed_over: bool,
     /// What they gave.
     compiled: Compiled,
 }
@@ -975,6 +1262,7 @@ impl SoFar {
             false => &mut self.compiled.apart,
         };
         into.insert(folder, why);
+        self.passed_over = true;
     }
 }
 
@@ -1038,6 +1326,19 @@ impl Build<'_> {
         commit: &Sha,
         runner: &dyn CommandRunner,
     ) -> Result<Compiled, CompileError> {
+        let compiled = self.run_in_copies(commit, runner);
+        // The next build lays none before this one is away.
+        if let Err(error) = Copy::of(self.folder).leave() {
+            tracing::warn!(%error, "the copy that was compiled stays");
+        }
+        compiled
+    }
+
+    fn run_in_copies(
+        &self,
+        commit: &Sha,
+        runner: &dyn CommandRunner,
+    ) -> Result<Compiled, CompileError> {
         let Workspaces { each, linked } = Workspaces::of(self.clone, commit, runner)?;
         let began = Instant::now();
         let files = Files {
@@ -1049,13 +1350,28 @@ impl Build<'_> {
             true => self.brought(&files, began)?,
             false => Brought::default(),
         };
-        files.lay_with(&self.code(), self.whose, &brought.held)?;
+        let copy = Copy::of(self.folder);
+        if self.whose.bounds().is_some() {
+            // What a build left running that was cut would write on in its copy.
+            let folder = self.folder.canonicalize().map_err(io_at(self.folder))?;
+            LeftIn(&folder).end().map_err(FencedError::from)?;
+        }
+        // Before git lays the next commit: that copy came from what the checkout holds now.
+        copy.renew_changed(&copy.differing()?)?;
+        files.lay_with(copy.checkout(), self.whose, &brought.held)?;
+        let again = self.folder.join(AGAIN);
+        let was_cut = again.try_exists().map_err(io_at(&again))?;
+        fs::write(&again, "").map_err(io_at(&again))?;
         let mut so_far = SoFar {
             began,
             done: BTreeSet::new(),
             left: Left::default(),
             room: MOST_FACTS,
             kept: Kept::default(),
+            copy,
+            again: was_cut,
+            differed: false,
+            passed_over: false,
             compiled: Compiled {
                 others: self.whose.is_others(),
                 ..Compiled::default()
@@ -1083,7 +1399,11 @@ impl Build<'_> {
                 return Err(why);
             };
             // Another try may give the outermost, which holds the most.
-            if so_far.done.is_empty() && first.is_none() && !why.lies_in_commit() {
+            if so_far.done.is_empty()
+                && first.is_none()
+                && !why.lies_in_commit()
+                && !why.is_away()
+            {
                 return Err(brought.lacking(why, self.whose, self.other_rust(&files)));
             }
             if !so_far.done.is_empty()
@@ -1111,6 +1431,10 @@ impl Build<'_> {
                 Some(unread) => so_far.compiled.unparsed = Some(unread),
                 None => return Err(why),
             },
+        }
+        // Where a script writes beside its sources, or has not run since a build was cut, all run again the next time.
+        if !so_far.again || was_cut && !so_far.differed && !so_far.passed_over {
+            fs::remove_file(&again).map_err(io_at(&again))?;
         }
         let mut compiled = so_far.compiled;
         // Of a workspace that may be read at another time it is not known which folders are its own. Where none was read, the
@@ -1231,7 +1555,7 @@ impl Build<'_> {
         let asks_for_nightly = match &stable {
             Ok(read) => read.as_ref().is_some_and(|read| read.asks_for_nightly),
             Err(CompileError::Run(refused) | CompileError::Theirs(refused)) => {
-                refused.asks_for_nightly()
+                refused.fault == Fault::Nightly
             }
             Err(_) => false,
         };
@@ -1273,6 +1597,7 @@ impl Build<'_> {
         runner: &dyn CommandRunner,
     ) -> Result<Option<Read>, CompileError> {
         let at = self.code().join(folder);
+        // Cargo writes a lock file here, and no script ran yet.
         let fenced = self.fenced(folder, so_far, runner)?;
         let outer = runner;
         let compiles = fenced
@@ -1285,50 +1610,44 @@ impl Build<'_> {
         if nightly {
             env.0.insert(UNSTABLE.into(), "1".into());
         }
-        let theirs = |error| match error {
+        let theirs = |error: CompileError| match error {
             CompileError::Run(refused) if self.whose.is_others() => {
-                CompileError::Theirs(refused)
+                CompileError::Theirs(refused.of_others())
             }
             other => other,
         };
-        if fenced.is_some() || !locked {
-            let mut bare = env.clone();
-            // Cargo asks the compiler for its version through it, and in the fetch no program of ours starts.
-            bare.0.remove(OsStr::new(WRAPPER));
-            let fetch = |locked: bool| {
-                let words = ["cargo", "fetch"].into_iter();
-                let words = words.chain(locked.then_some("--locked")).map(str::to_owned);
-                let fetch = Command::new(words, BUILD).cwd(&at).env(bare.clone());
-                let step = if locked { Step::Fetch } else { Step::Lock };
-                let fetches = fenced.as_ref().map(|fenced| fenced.step(step, outer));
-                let fetches = fetches
-                    .as_ref()
-                    .map_or(outer, |steps| steps as &dyn CommandRunner);
-                fetches.run(&fetch).and_then(Done::checked)
-            };
-            let fetched = match fetch(locked) {
-                // Cargo mends it in our checkout, as it writes one that the commit lacks.
-                Err(refused)
-                    if self.whose.is_others()
-                        && locked
-                        && refused.first_error() == Step::BEHIND =>
-                {
-                    fetch(false)
-                }
-                fetched => fetched,
-            };
-            if let Err(refused) = fetched {
-                let is_word = refused.asks_for_nightly();
-                if self.whose.is_others() && !is_word && !Network::is_there(outer) {
-                    return Err(CompileError::NoNetwork);
-                }
-                return Err(theirs(refused.into()));
-            }
-        }
-        let workspace = self.workspace(&at, &env, runner).map_err(theirs)?;
+        let mut workspace = self.workspace(&at, &env, nightly, runner).map_err(theirs)?;
         if so_far.done.contains(&workspace.folder) {
             return Ok(None);
         }
+        let mut bare = env.clone();
+        // Cargo asks the compiler for its version through it, and in the fetch no program of ours starts.
+        bare.0.remove(OsStr::new(WRAPPER));
+        let before = self.lock(&workspace.folder);
+        // Not `--locked`: cargo tells a lock file that lacks what a manifest asks for by its words alone, so what it writes to
+        // our checkout tells it.
+        let fetch = ["cargo", "fetch"].map(str::to_owned);
+        let fetch = Command::new(fetch, BUILD).cwd(&at).env(bare);
+        let fetches = fenced.as_ref().map(|fenced| fenced.step(Step::Lock, outer));
+        let fetches = fetches
+            .as_ref()
+            .map_or(outer, |steps| steps as &dyn CommandRunner);
+        if let Err(refused) = fetches.run(&fetch).and_then(Done::checked) {
+            let fault = match workspace.lacks_a_folder() {
+                true => Fault::Commit,
+                false => Fault::Away,
+            };
+            return Err(theirs(CompileError::Run(Refused::of(refused, fault))));
+        }
+        if locked && !self.whose.is_others() && self.lock(&workspace.folder) != before {
+            let refused = RunError::Failed {
+                program: "cargo".to_owned(),
+                code: None,
+                stderr: BEHIND.to_owned(),
+            };
+            return Err(CompileError::Run(Refused::of(refused, Fault::Commit)));
+        }
+        so_far.copy.hand_on(folder, LOCK, MOST_LOCK)?;
         let others = self.whose.is_others();
         let mut read = Read {
             folder: workspace.folder.clone(),
@@ -1346,14 +1665,21 @@ impl Build<'_> {
         let mut targets = TARGETS.to_vec();
         let mut built = workspace.packages.iter().flat_map(|one| &one.targets);
         targets.extend(built.any(Built::is_library).then_some(LIBRARY));
-        let mut done = match workspace.check(&targets, &env, runner) {
+        let checked = self.check(&mut workspace, &targets, (&env, runner), so_far);
+        let mut done = match checked.map_err(theirs)? {
             Ok(done) => done,
             // Without the tests the time may do.
             Err(refused) => {
-                let done = workspace
-                    .check(&[], &env, runner)
-                    .map_err(|refused| theirs(refused.into()))?;
-                let why = refused.no_part(others);
+                let done = self
+                    .check(&mut workspace, &[], (&env, runner), so_far)
+                    .and_then(|done| Ok(done?))
+                    .map_err(theirs)?;
+                let why = Refused::from(refused);
+                let why = match others {
+                    true => why.of_others(),
+                    false => why,
+                };
+                let why = why.no_part();
                 read.compiled.no_tests.insert(folder.to_owned(), why);
                 done
             }
@@ -1367,34 +1693,44 @@ impl Build<'_> {
         let made = messages.iter().filter_map(Message::made).collect();
         read.compiled.off = workspace.off(&made);
         let mut each = BTreeMap::new();
-        for (file, error) in messages.iter().filter_map(Message::error) {
-            each.entry(file).or_insert(error);
+        for error in messages.iter().filter_map(Message::error) {
+            each.entry(error.file).or_insert(error);
         }
         if !others && !done.succeeded() {
             // Cargo tells after them which crates did not compile.
             let mut told = messages
                 .iter()
                 .filter_map(Message::error)
-                .map(|(_, error)| error)
+                .map(|error| error.shown)
                 .collect::<Vec<_>>()
                 .join("\n");
             told.push('\n');
             done.stderr.splice(..0, told.into_bytes());
         }
         if let Err(refused) = done.checked() {
+            let mut errors = messages.iter().filter_map(Message::error);
+            let first = errors.clone().next();
+            let scripts = Message::unrun(&messages);
+            let refused =
+                Refused::compiling(refused, first.as_ref(), !scripts.is_empty());
+            let refused = match others {
+                true => refused.of_others(),
+                false => refused,
+            };
+            let asks = errors.any(|error| error.asks_for_nightly);
             // For an example alone the rest is not compiled in another way.
-            read.asks_for_nightly = !nightly
-                && refused.asks_for_nightly()
-                && !workspace.is_all_but_beside(&made);
+            read.asks_for_nightly =
+                !nightly && asks && !workspace.is_all_but_beside(&made);
             let faults = Faults {
                 whole: &refused,
                 others,
                 each,
                 made: &made,
                 packages: &workspace.packages,
+                scripts,
             };
             if !workspace.tell_missing(&faults, &mut read.compiled) {
-                return Err(theirs(refused.into()));
+                return Err(theirs(CompileError::Run(refused)));
             }
         }
         let top = workspace.within(&workspace.folder);
@@ -1402,6 +1738,7 @@ impl Build<'_> {
             let id = message.package_id.as_ref();
             if id.is_some_and(|id| workspace.members.contains(id))
                 && let Some(text) = message.remark()
+                && !message.is_of_any(|file| workspace.is_changed(file))
             {
                 let said = &mut read.compiled.said;
                 said.hear(text);
@@ -1419,8 +1756,38 @@ impl Build<'_> {
         // The next build compiles it both ways again, whichever is taken.
         so_far.kept.folders.append(&mut read.kept.folders);
         so_far.kept.untold.append(&mut read.kept.untold);
-        read.compiled.leads = self.leads(&at);
+        read.compiled.leads = self.leads(&so_far.copy.checkout().join(folder));
         Ok(Some(read))
+    }
+
+    /// What `cargo check` of the `targets` says in a copy where no script ran yet. What the scripts wrote there beside the
+    /// sources is noted before anything else happens: the files of the commit that they changed are new to the next compile,
+    /// and all of them run again before it, since their files go with the copy.
+    fn check(
+        &self,
+        workspace: &mut Workspace,
+        targets: &[&str],
+        (env, runner): (&Env, &dyn CommandRunner),
+        so_far: &mut SoFar,
+    ) -> Result<Result<Done, RunError>, CompileError> {
+        let copy = &mut so_far.copy;
+        if copy.has_run() {
+            copy.fresh()?;
+        }
+        if so_far.again {
+            for script in workspace.scripts(env, runner)? {
+                copy.renew(&script)?;
+            }
+            copy.fresh()?;
+        }
+        copy.runs();
+        let done = workspace.check(targets, env, runner);
+        let differing = copy.differing()?;
+        copy.renew_changed(&differing)?;
+        so_far.differed |= !differing.is_empty();
+        so_far.again |= so_far.differed;
+        workspace.differing.join(differing);
+        Ok(done)
     }
 
     /// Takes in the crate that `message` tells of.
@@ -1496,6 +1863,12 @@ impl Build<'_> {
                 false => file,
             }));
         };
+        if let Some(changed) = workspace.changed_in(&facts) {
+            let why = format!("a build script writes its file `{changed}` anew");
+            let why = NoPart::InCommit(why);
+            read.compiled.unread.insert(root.to_owned(), why);
+            return Ok(());
+        }
         workspace.keeps_ours(&mut facts);
         // What a build script writes stands in no file of the repository.
         let items = mem::take(&mut facts.items);
@@ -1590,36 +1963,43 @@ impl Build<'_> {
 
     /// The crates that lead to a socket by the `Cargo.lock` in `workspace`; none where that does not read.
     fn leads(&self, workspace: &Path) -> BTreeSet<String> {
-        let mut text = String::new();
-        let read = workspace
-            .join(LOCK)
-            .open_below(self.folder)
-            .is_some_and(|file| file.take(MOST_LOCK).read_to_string(&mut text).is_ok());
-        let lock = if read { Lock::read(&text).ok() } else { None };
-        lock.map(|lock| lock.leads()).unwrap_or_default()
+        self.lock(workspace)
+            .map(|lock| lock.leads())
+            .unwrap_or_default()
     }
 
-    /// The checkout.
+    /// The `Cargo.lock` in `workspace`; none where that does not read.
+    fn lock(&self, workspace: &Path) -> Option<Lock> {
+        let mut text = String::new();
+        let file = workspace.join(LOCK).open_below(self.folder)?;
+        file.take(MOST_LOCK).read_to_string(&mut text).ok()?;
+        Lock::read(&text).ok()
+    }
+
+    /// The copy of the checkout in which cargo compiles.
     fn code(&self) -> PathBuf {
-        self.folder.join("code")
+        self.folder.join(CODE)
     }
 
     fn target(&self) -> PathBuf {
         self.folder.join("target")
     }
 
-    /// The fence around the build of the workspace in `folder`; none where it needs none.
+    /// The fence around the build of the workspace in `folder`, with a new copy of the checkout; none where it needs none.
     fn fenced(
         &self,
         folder: &str,
         so_far: &mut SoFar,
         runner: &dyn CommandRunner,
-    ) -> Result<Option<Fenced>, FencedError> {
+    ) -> Result<Option<Fenced>, CompileError> {
         let code = self.code();
         let Some(bounds) = self.whose.bounds() else {
+            so_far.copy.fresh()?;
             return Ok(None);
         };
-        let variables = so_far.left.variables(&code, folder)?;
+        let checkout = so_far.copy.checkout();
+        let variables = so_far.left.variables(checkout, &code, folder)?;
+        so_far.copy.fresh()?;
         let fencing = Fencing {
             folder: self.folder,
             code: &code,
@@ -1629,11 +2009,12 @@ impl Build<'_> {
             toolchain: self.toolchain,
             wraps: Some([self.program, self.clippy]),
             others: self.whose.is_others(),
+            in_a_copy: true,
             opened: self.opened,
             bounds,
             began: so_far.began,
         };
-        fencing.stand(variables, runner).map(Some)
+        Ok(Some(fencing.stand(variables, runner)?))
     }
 
     /// The environment of a build, by our compiler whatever the project names.
@@ -1680,22 +2061,39 @@ impl Build<'_> {
         Ok(env)
     }
 
+    /// The workspace of the folder `at`. Cargo reads the manifests alone, so what it refuses lies in the commit. Where it
+    /// takes them as a `nightly` does, that is what they ask for.
     fn workspace(
         &self,
         at: &Path,
         env: &Env,
+        nightly: bool,
         runner: &dyn CommandRunner,
     ) -> Result<Workspace, CompileError> {
-        let words =
-            ["cargo", "metadata", "--no-deps", "--format-version=1"].map(str::to_owned);
-        let command = Command::new(words, ASK).cwd(at).env(env.clone());
-        let told = runner.run(&command)?.checked()?.stdout;
-        let told: Metadata = serde_json::from_slice(&told)?;
+        let told = Metadata::of(at, &["--no-deps"], env, runner).map_err(|refused| {
+            let CompileError::Run(Refused {
+                error: error @ RunError::Failed { .. },
+                ..
+            }) = refused
+            else {
+                return refused;
+            };
+            let mut unstable = env.clone();
+            unstable.0.insert(UNSTABLE.into(), "1".into());
+            let is_nightly =
+                !nightly && Metadata::of(at, &["--no-deps"], &unstable, runner).is_ok();
+            let fault = match is_nightly {
+                true => Fault::Nightly,
+                false => Fault::Commit,
+            };
+            CompileError::Run(Refused::of(error, fault))
+        })?;
         Ok(Workspace {
             folder: told.workspace_root,
             code: self.code().canonicalize().map_err(io_at(&self.code()))?,
             members: told.workspace_members,
             packages: told.packages,
+            differing: Differing::default(),
         })
     }
 }
@@ -1736,98 +2134,19 @@ fn io_at(path: &Path) -> impl FnOnce(io::Error) -> CompileError + '_ {
     }
 }
 
-/// What a refused run of the compiler or of cargo says of the code.
-trait FirstError {
-    /// Cargo's word for a package that asks for a login, which builds have none of.
-    const NO_KEY: &str = "failed to authenticate";
-
-    /// Why the part that it was to read is missing. What others wrote is tried once, so it lies in their commit.
-    fn no_part(&self, others: bool) -> NoPart {
-        match !others && self.may_pass() {
-            true => NoPart::ForNow(self.first_error()),
-            false => NoPart::InCommit(self.first_error()),
-        }
-    }
-
-    /// Whether the same commit may be read at another time. Each try compiles anew, so a refusal counts only by a sign of it.
-    fn may_pass(&self) -> bool;
-
-    /// The first error that it wrote, with its place in the code or the last of its causes; else why there was no answer.
-    fn first_error(&self) -> String;
-
-    /// Whether one of its errors is that a stable compiler refuses what a nightly takes.
-    fn asks_for_nightly(&self) -> bool;
-}
-
-impl FirstError for RunError {
-    fn first_error(&self) -> String {
-        let RunError::Failed { stderr, .. } = self else {
-            return self.to_string();
-        };
-        let mut lines = stderr.since_first_error();
-        let Some(error) = lines.next() else {
-            return self.to_string();
-        };
-        if let Some(place) = stderr.place() {
-            return format!("{error}, at {place}");
-        }
-        // Cargo tells each cause below the one before, from the outermost to what went wrong.
-        let causes = lines
-            .take_while(|line| !line.starts_with("error"))
-            .collect::<Vec<_>>();
-        // What asks for a login says so, or goes by ssh, which needs one.
-        let needs_key = causes
-            .iter()
-            .any(|line| line.contains(Self::NO_KEY) || line.contains("update ssh://"));
-        if needs_key && let Some(package) = error.split('`').nth(1) {
-            return format!(
-                "error: the package `{package}` needs a key, and builds here have none"
-            );
-        }
-        let last = causes.iter().rposition(|line| *line == "Caused by:");
-        let told = last.and_then(|last| causes.get(last + 1).copied());
-        // Of a program that failed, its own words say more than how it ended.
-        match causes.of_script().or(told) {
-            Some(cause) => format!("{error}: {}", cause.trim()),
-            None => error.to_owned(),
-        }
-    }
-
-    fn may_pass(&self) -> bool {
-        const SIGNS: [&str; 5] = [
-            // Cargo's words for what it gets from another machine. Those below them differ from system to system.
-            "unable to update https://",
-            "unable to update registry",
-            "failed to download",
-            // This machine's.
-            "No space left on device",
-            "SIGKILL",
-        ];
-        match self {
-            // Another program than cargo tells nothing of the code.
-            RunError::Failed {
-                program,
-                code: Some(_),
-                stderr,
-            } if program == "cargo" => {
-                stderr.place().is_none()
-                    && !stderr.contains(Self::NO_KEY)
-                    && SIGNS.iter().any(|sign| stderr.contains(sign))
-            }
-            RunError::TooMuch { .. } | RunError::PastBound(_) => false,
-            _ => true,
-        }
-    }
-
-    fn asks_for_nightly(&self) -> bool {
-        matches!(self, RunError::Failed { stderr, .. } if Step::asks_for_nightly(stderr))
-    }
-}
+/// What stands above each cause that cargo tells.
+const CAUSED: Wording = Wording::new(
+    "Caused by:",
+    "cargo writes why a package did not come as lines alone; they are quoted, and nothing goes by them",
+);
 
 /// The lines that cargo writes below an error.
 trait Causes {
     /// What a build script wrote as it failed: what it panicked with, else its last line; none where no script wrote one.
     fn of_script(&self) -> Option<&str>;
+
+    /// The last cause: what went wrong first.
+    fn innermost(&self) -> Option<&str>;
 }
 
 impl Causes for [&str] {
@@ -1843,6 +2162,11 @@ impl Causes for [&str] {
             !(line.starts_with("  thread '") && line.contains(" panicked at "))
         });
         panicked.nth(1).or_else(|| wrote.last())
+    }
+
+    fn innermost(&self) -> Option<&str> {
+        let last = self.iter().rposition(|line| CAUSED.is_in(line))?;
+        self.get(last + 1).copied()
     }
 }
 

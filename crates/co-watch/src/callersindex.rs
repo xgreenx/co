@@ -41,6 +41,7 @@ use co_callers::{
     Readers,
     Shelf,
     ShelfError,
+    TRIES,
     TraceShelf,
     Why,
 };
@@ -121,8 +122,6 @@ use crate::{
 
 /// How often the main branch of each repository is looked at, and so the least time between two builds of one.
 const EVERY: Duration = Duration::from_secs(10 * 60);
-/// How long a commit is left alone whose build failed for a cause that may pass.
-const AGAIN: Duration = Duration::from_secs(60 * 60);
 /// How long a build waits for the runs of the queue before it goes beside them.
 const WAITS: Duration = Duration::from_secs(60 * 60);
 /// How long what a command asked for waits until GitHub tells the head of a request of ours that was pushed.
@@ -808,7 +807,10 @@ impl Built<'_> {
         index: &Index,
         base: Option<&Sha>,
     ) -> Result<(), CallersIndexError> {
-        let again = index.may_grow().then(|| self.now + AGAIN);
+        let again = match index.may_grow() {
+            true => self.shelf.next_try(index.commit(), self.now)?,
+            false => None,
+        };
         Ok(self.shelf.keep_until(index, base, again)?)
     }
 
@@ -819,6 +821,7 @@ impl Built<'_> {
         made: Result<Index, Unmade>,
         (commit, base): (&Sha, Option<&Sha>),
     ) -> Result<Ended, CallersIndexError> {
+        let again = self.shelf.next_try(commit, self.now)?;
         let why = match made {
             Ok(index) => {
                 self.keep_index(&index, base)?;
@@ -826,12 +829,14 @@ impl Built<'_> {
             }
             Err(Unmade::Stopped) => return Ok(Ended::Stopped),
             Err(Unmade::ByCommit(why)) => NoIndex::Never(Why::Hindered(why)),
-            Err(Unmade::ForNow(why)) => NoIndex::NotNow {
-                why,
-                again: self.now + AGAIN,
+            Err(Unmade::ForNow(why)) => match again {
+                Some(again) => NoIndex::NotNow { why, again },
+                None => NoIndex::Never(Why::Hindered(format!(
+                    "{why}; it was tried {TRIES} times"
+                ))),
             },
         };
-        if !self.shelf.put_off(commit, base, self.now + AGAIN)? {
+        if !self.shelf.put_off(commit, base, again)? {
             self.shelf.keep_none(commit, base, why)?;
         }
         Ok(Ended::Answered)

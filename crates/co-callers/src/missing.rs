@@ -28,9 +28,12 @@ pub(crate) enum Missing<'s> {
 
 /// A language that is read by itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Language {
+pub enum Language {
+    /// Rust.
     Rust,
+    /// JavaScript and TypeScript.
     Scripts,
+    /// Solidity.
     Solidity,
 }
 

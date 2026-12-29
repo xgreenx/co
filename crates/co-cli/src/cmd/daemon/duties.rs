@@ -20,6 +20,7 @@ mod design_drafts;
 mod disk_clean;
 mod disk_space;
 mod fence_tests;
+mod first_looks;
 mod follow_main;
 mod github_calls;
 mod gripes;
@@ -170,6 +171,10 @@ const TIMED: &[Timed] = &[
     Timed {
         names: &["fence-tests"],
         start: |starting| starting.fence_tests(),
+    },
+    Timed {
+        names: &["first-looks"],
+        start: |starting| starting.first_looks(),
     },
     Timed {
         names: &["follow-main"],

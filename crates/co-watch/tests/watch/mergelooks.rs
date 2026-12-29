@@ -20,6 +20,7 @@ use std::{
 };
 
 use co_core::{
+    Clock as _,
     Decision,
     LintsPassed,
     PrSettled,
@@ -36,8 +37,10 @@ use co_fixtures::{
         HEAD,
         TaskFolder,
         URL,
+        linked,
         pull,
         session,
+        step,
         verdict_of,
     },
 };
@@ -54,7 +57,10 @@ use co_messages::{
             MergeLine,
             Record,
         },
-        room::Room,
+        room::{
+            Part,
+            Room,
+        },
     },
     queue::MergeLook,
 };
@@ -64,12 +70,15 @@ use co_store::{
         Change,
         FOLDER,
     },
+    task::Step,
 };
 use co_watch::{
+    duty::Duty as _,
     event::{
         GitHubEvent,
         PrChange,
     },
+    firstlooks::FirstLooks,
     hook::Kind,
     mergelooks::{
         HearsComplete as _,
@@ -127,7 +136,13 @@ impl LooksAtMerges for Judge {
             .whole()
             .send(look)
             .expect("the test listens");
-        self.says.lock().whole().recv().expect("the test answers")
+        // A look that no test awaits fails, and does not wait for ever.
+        let said = self
+            .says
+            .lock()
+            .whole()
+            .recv_timeout(Duration::from_secs(20));
+        said.expect("the test answers")
     }
 }
 
@@ -576,6 +591,90 @@ fn a_request_that_was_never_judged_is_judged_at_its_first_event() {
     desk.looks.hear(&of(PrChange::Aside));
     desk.looks.hear(&of(PrChange::Aside));
     desk.is_judged_anew();
+}
+
+impl Desk {
+    /// The duty that judges a linked request before anybody asks.
+    fn first_looks(&self) -> FirstLooks<Judge> {
+        FirstLooks {
+            looks: self.looks.clone(),
+            room: Arc::clone(&self.room),
+        }
+    }
+
+    /// The requests that the next pass of the duty judges, for which the judge says `says`, one after the other.
+    fn judges_ahead(self, says: &[&str]) -> (Desk, Vec<PullRequestRef>) {
+        for text in says {
+            self.says(text);
+        }
+        let pass = self.first_looks().pass(&mut (), self.clock.now());
+        assert!(pass.expect("a pass").is_empty(), "it tells nobody");
+        let judged = self.began.try_iter().map(|look| look.pr).collect();
+        (self, judged)
+    }
+}
+
+/// Breaks: leave a linked request to its first event or to whoever asks; judge one again at each change of a task, or after
+/// a start of the daemon; or miss one that is linked later.
+#[test]
+fn a_linked_request_is_judged_once_before_any_event_and_before_anybody_asks() {
+    let (desk, judged) = Desk::open().judges_ahead(&["first"]);
+    assert_eq!(judged, [pull(URL)]);
+    assert_eq!(desk.told(), ("first".to_owned(), false));
+
+    desk.tasks
+        .append("T-0001", &session("local_developer"), linked(OTHER), None)
+        .expect("a link");
+    let (desk, judged) = desk.judges_ahead(&["other"]);
+    assert_eq!(judged, [pull(OTHER)]);
+    let look = desk.looks.ask(OTHER).expect("a judgement");
+    assert_eq!((look.text.as_str(), look.old), ("other", false));
+
+    let (_, judged) = desk.anew().judges_ahead(&[]);
+    assert_eq!(judged, []);
+}
+
+/// Breaks: judge a request that merged by another task's word; one whose task is done; or one again whose judgement failed.
+#[test]
+fn a_request_that_ended_or_failed_is_not_judged_ahead() {
+    let desk = Desk::open();
+    let other = desk.tasks.create("Another", &session("local_manager"));
+    let merged = PrSettled {
+        url: pull(URL).into(),
+        state: PrState::Merged,
+    };
+    for body in [linked(URL), merged.into()] {
+        desk.tasks
+            .append(&other.id, &session("local_developer"), body, None)
+            .expect("a merge");
+    }
+    assert_eq!(desk.judges_ahead(&[]).1, []);
+
+    let desk = Desk::open();
+    let done = step(Step::Done, "finished: the last pull request merged");
+    desk.tasks
+        .append("T-0001", &session("local_manager"), done, None)
+        .expect("an end");
+    assert_eq!(desk.judges_ahead(&[]).1, []);
+
+    let desk = Desk::open();
+    desk.says
+        .send(Err(Refusal::new("GitHub is away")))
+        .expect("the judge listens");
+    let (desk, judged) = desk.judges_ahead(&[]);
+    assert_eq!(judged, [pull(URL)]);
+    assert_eq!(desk.judges_ahead(&[]).1, []);
+}
+
+/// Break: go through the linked requests once an hour alone.
+#[test]
+fn a_change_of_a_task_brings_the_look_at_what_is_linked() {
+    let desk = Desk::open();
+    let news = desk.first_looks().news().expect("the news");
+    let mut news = news.expect("a source of news");
+    news.wait().expect("the first look");
+    desk.room.moved(Part::Store);
+    news.wait().expect("a look at the change");
 }
 
 impl Desk {

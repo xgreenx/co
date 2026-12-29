@@ -6,6 +6,7 @@ mod checkout;
 mod code;
 mod compiled;
 mod contracts;
+mod copies;
 mod doors;
 mod form;
 mod free;

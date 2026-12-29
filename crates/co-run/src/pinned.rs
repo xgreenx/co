@@ -78,15 +78,20 @@ impl What {
 }
 
 impl Pinned {
+    /// The one of `channel` with nothing beside its compiler and cargo.
+    pub fn of(channel: &str) -> Pinned {
+        Pinned {
+            channel: channel.to_owned(),
+            components: Vec::new(),
+            targets: Vec::new(),
+        }
+    }
+
     /// What `text` names; `bare` where it may be the name alone.
     fn read(text: &str, bare: bool) -> Option<Pinned> {
         let pinned = match toml::from_str::<ToolchainToml>(text) {
             Ok(file) => file.toolchain,
-            Err(_) if bare => Pinned {
-                channel: text.trim().to_owned(),
-                components: Vec::new(),
-                targets: Vec::new(),
-            },
+            Err(_) if bare => Pinned::of(text.trim()),
             Err(_) => return None,
         };
         // The names go into a command that somebody runs.

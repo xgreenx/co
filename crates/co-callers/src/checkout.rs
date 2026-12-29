@@ -23,6 +23,9 @@ use std::{
     time::Duration,
 };
 
+/// The folder of the checkout, in that of a build. Nothing of the project runs in it.
+pub(crate) const CHECKOUT: &str = "checkout";
+
 /// How long git may take for a step.
 const GIT: Duration = Duration::from_secs(60);
 
@@ -52,7 +55,7 @@ impl Refuses for CheckoutError {}
 
 impl CheckoutError {
     /// Of a path, the error that names it.
-    fn at(path: &Path) -> impl FnOnce(io::Error) -> CheckoutError + use<> {
+    pub(crate) fn at(path: &Path) -> impl FnOnce(io::Error) -> CheckoutError + use<> {
         let path = path.to_owned();
         move |source| CheckoutError::Io { path, source }
     }

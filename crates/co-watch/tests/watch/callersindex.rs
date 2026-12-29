@@ -1279,6 +1279,41 @@ fn a_commit_that_does_not_compile_is_told_and_tried_once() {
     assert_eq!(desk.missing(), None);
 }
 
+/// Breaks: try a commit each hour for ever whose build ends for something that may pass; wait no longer after each try; or
+/// end without a word of how often it was tried.
+#[test]
+fn a_commit_is_tried_five_times_with_growing_waits() {
+    let desk = Desk::new();
+    desk.main_of("o/r");
+    desk.project(&["o/r"]);
+    let head = Desk::commit("b");
+    desk.settle(&head);
+    desk.compiler.set(|given| {
+        given.refuses = Some("error: no package".to_owned());
+        given.may_pass = true;
+    });
+    for (hours, asked) in [
+        (0, 1),
+        (1, 2),
+        (2, 2),
+        (3, 3),
+        (6, 3),
+        (7, 4),
+        (14, 4),
+        (15, 5),
+        (200, 5),
+    ] {
+        // Each after a start of the daemon.
+        let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
+        duty.pass(&mut KeepsNothing, Desk::at(hours * 60))
+            .expect("a pass");
+        assert_eq!(desk.compiler.asked().len(), asked, "after {hours} hours");
+        let why = desk.missing().expect("a reason");
+        assert_eq!(why.contains("the next try is at"), asked < 5, "{why}");
+        assert_eq!(why.contains("it was tried 5 times"), asked == 5, "{why}");
+    }
+}
+
 /// Breaks: keep an index for good that lacks what another try may give; try it before an hour went; throw it away where that
 /// try gives nothing; go on after one that gave all; or leave the request with the traces of the first.
 #[test]
@@ -1292,8 +1327,8 @@ fn an_index_that_lacks_a_part_serves_and_is_made_again() {
         (0, None, true, 1, 1),
         (59, None, false, 1, 1),
         (60, Some(no), false, 2, 1),
-        (119, None, false, 2, 1),
-        (120, None, false, 3, 0),
+        (179, None, false, 2, 1),
+        (180, None, false, 3, 0),
         (24 * 60, None, true, 3, 0),
     ] {
         desk.compiler.set(|given| {

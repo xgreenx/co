@@ -36,7 +36,6 @@ use co_run::{
     SlowServer,
     Target,
     Tested,
-    Trial,
     USUAL_BACK,
     What,
 };
@@ -741,8 +740,7 @@ fn a_run_that_fell_silent_is_told_with_its_last_line() {
     );
 }
 
-/// Breaks: leave out a count of nothing, and a name that no test has reads as a pass; or add the line of another runner,
-/// which a test may have printed, to cargo's.
+/// Breaks: leave out a count of nothing, and a name that no test has reads as a pass.
 #[test]
 fn a_passed_run_says_how_many_tests_ran() {
     let case = Case::new();
@@ -764,10 +762,6 @@ fn a_passed_run_says_how_many_tests_ran() {
              test result: FAILED. 0 passed; 1 failed; 0 ignored\n"
                 .to_owned(),
             ", 2 tests ran",
-        ),
-        (
-            "Ran 7 tests in 0.1s\n".to_owned() + &result(1),
-            ", 1 test ran",
         ),
         (
             "  1 flaky\n  49 passed (52.9s)\n".to_owned(),
@@ -820,7 +814,8 @@ fn a_run_says_the_number_of_tests_that_the_other_machine_told() {
 }
 
 /// The logs are what each program printed over a few small tests, or over none. Breaks: count a skipped test or a test's own
-/// parts; read a run of none as one that tells nothing; or let a run pass without a word that its tests are not counted.
+/// parts; read a run of none as one that tells nothing; count cargo's tests alone where another runner
+/// ran beside it; or let a run pass without a word that its tests are not counted.
 #[test]
 fn the_settings_tell_how_other_runners_count() {
     let case = Case::new();
@@ -898,6 +893,13 @@ fn the_settings_tell_how_other_runners_count() {
             "forge test --match-contract Lid",
             include_str!("logs/forge-none.log"),
             ", no test ran",
+        ),
+        (
+            "make test",
+            "test result: ok. 3 passed; 0 failed; 0 ignored\n\
+             packages/door test:       Tests  26 passed (26)\n\
+             packages/oven test:       Tests  1 failed | 15 passed (16)\n",
+            ", 45 tests ran",
         ),
         ("go test ./...", "ok  \texample.com/oven\t0.671s\n", untold),
         ("node_modules/.bin/jest", "", untold),
@@ -1004,33 +1006,6 @@ fn a_run_that_switched_guards_off_names_those_that_no_test_missed() {
     case.build = Build::at(build.path());
     let text = case.told_of(what, log, End::Passed);
     assert!(text.contains("run `co pr link` again"), "{text}");
-}
-
-/// Breaks: leave the author to look for the answer in the output; or give a table where the tests failed on the change as
-/// it is.
-#[test]
-fn a_run_of_trials_tells_what_fell_for_each() {
-    let case = Case::new();
-    let trials = ["it stops", "it goes"].map(|name| Trial {
-        name: name.to_owned(),
-        tree: "a".repeat(40).parse().expect("a tree"),
-        tests: Some([name.replace(' ', "_")].into()),
-    });
-    let what = What {
-        picked: PickedTests::trying(trials.into(), 9),
-        ..Case::what(ADA, &["cargo", "test"])
-    };
-    let log = "test result: ok. 2 passed; 0 failed; 0 ignored\ntrials: 2\n1 fell it_stops\n2 held 0\n";
-    let text = case.told_of(what.clone(), log, End::Failed(Some(1)));
-    let table = "| Taken out | What fell |\n> |---|---|\n> | it stops | `it_stops` fell |\n> | it goes | no test fell |";
-    assert!(text.replace("\n|", "\n> |").contains(table), "{text}");
-    let log =
-        "test it_goes ... FAILED\ntest result: FAILED. 1 passed; 1 failed; 0 ignored\n";
-    let text = case.told_of(what, log, End::Failed(Some(100)));
-    assert!(
-        !text.contains("Taken out") && text.contains("it_goes"),
-        "{text}"
-    );
 }
 
 /// Break: let the end of a member's run ride along until a run is over that the member does not wait for.

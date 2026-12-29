@@ -27,10 +27,7 @@ use serde::{
 
 use crate::{
     in_turn::Turns,
-    runners::{
-        Runners,
-        Tally,
-    },
+    runners::Runners,
 };
 
 /// What the machine runs around a command.
@@ -449,7 +446,7 @@ pub(crate) struct Tests {
     now: Option<Started>,
     runners: Runners,
     /// By the lines of a command that the script does not tell.
-    tally: Tally,
+    ran: Option<u64>,
     /// Of the programs that ended; none where the command says nothing of any.
     tested: Option<Tested>,
     turns: Option<Turns>,
@@ -473,7 +470,7 @@ impl Tests {
             covered,
             now: None,
             runners: runners.clone(),
-            tally: Tally::default(),
+            ran: None,
             // A script may start a program that nobody told of here, whose words alone tell it.
             tested: (covered && !Report::is_script(command)).then_some(begins),
             turns: None,
@@ -486,7 +483,7 @@ impl Tests {
     /// What is known of its tests; none where no program is told and no line tells of any.
     pub(crate) fn tested(&self) -> Option<Tested> {
         let cut = self.now.as_ref().map(|_| Tested::Unknown);
-        let told = self.tally.ran().map(Tested::Ran);
+        let told = self.ran.map(Tested::Ran);
         let known = self.tested.into_iter().chain(told).chain(cut);
         known.reduce(Tested::and)
     }
@@ -498,7 +495,8 @@ impl Tests {
             let told = runner.and_then(|name| self.runners.told_by(name, line));
             now.told = now.told.into_iter().chain(told).reduce(u64::saturating_add);
         } else if !self.covered {
-            self.tally.read(&self.runners, line);
+            let told = self.runners.told(line);
+            self.ran = self.ran.into_iter().chain(told).reduce(u64::saturating_add);
         }
     }
 

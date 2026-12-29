@@ -836,35 +836,6 @@ fn a_list_of_the_change_picks_the_tests_that_start_their_own_program() -> Outcom
     Ok(())
 }
 
-/// Breaks: leave them out of a trial; or run one that a record leads elsewhere.
-#[test]
-fn a_trial_runs_the_tests_that_start_their_own_program_by_no_name() -> Outcome {
-    let base = starting_itself()?;
-    let (clone, runner) = (base.program.path(), System::default());
-    let lib = fs::read_to_string(clone.join(KIT_LIB))?;
-    let laid = |text: &str| -> Outcome<Sha> {
-        base.program.write(KIT_LIB, text)?;
-        Ok(clone.commit_all("a change").parse()?)
-    };
-    let without = laid(&lib.replace("    10\n", "    30\n"))?;
-    let commit = laid(&lib.replace("chosen(8, 9)", "chosen(18, 9)"))?;
-    let tree = laid(&lib)?;
-    let unnamed = |tree: &Sha| -> Outcome<Vec<String>> {
-        let since = base.shelf.since(clone, (&base.commit, &commit), &runner)?;
-        let picked = since.ok_or("no list")?.picked(tree, &runner)?;
-        Ok(picked.unnamed().into_iter().map(str::to_owned).collect())
-    };
-    let both = UNNAMED;
-    assert_eq!(unnamed(&tree)?, both, "without a list of the commit");
-    base.lists(&commit)?;
-    assert_eq!(unnamed(&tree)?, both);
-    assert_eq!(unnamed(&without)?, both);
-
-    base.record_of("shop::again", &[("nothing_names_it", &["pub fn makes("])])?;
-    assert_eq!(unnamed(&without)?, both[..1]);
-    Ok(())
-}
-
 /// Breaks: pick nothing for a change that no piece of code holds, or say nothing of why; pick less for a file that builds
 /// everything; or anything for one that nobody reads.
 #[test]
@@ -1925,54 +1896,6 @@ fn a_test_is_picked_by_what_it_ran() -> Outcome {
     Ok(())
 }
 
-/// Breaks: hold a trial against main alone, so that one which takes back all that its commit brought picks nothing, and any other
-/// what the whole commit picks; go past what the tests of main ran; or drop a test that the commit's list alone knows.
-#[test]
-fn a_trial_picks_what_it_changes_of_its_commit() -> Outcome {
-    let base = Base::of(&FILES)?;
-    let (clone, runner) = (base.program.path(), System::default());
-    let lib = fs::read_to_string(clone.join(KIT_LIB))?;
-    let of_disk = "1\n    }\n}\n\npub struct Fake";
-    let brings = |lib: &str| lib.replace(of_disk, &of_disk.replacen('1', "21", 1));
-    let laid = |text: &str| -> Outcome<Sha> {
-        base.program.write(KIT_LIB, text)?;
-        Ok(clone.commit_all("a change").parse()?)
-    };
-    let more = lib.replace("    10\n", "    30\n");
-    let [taken, main] = [laid(&more)?, laid(&lib)?];
-    let commit = laid(&brings(&more))?;
-    let picked = |tree: &Sha| -> Outcome<Vec<String>> {
-        let since = base.shelf.since(clone, (&base.commit, &commit), &runner)?;
-        match since.ok_or("no list")?.picked(tree, &runner)?.picked {
-            Picked::Some { tests, .. } => {
-                Ok(tests.into_iter().map(|test| test.name).collect())
-            }
-            all => Err(format!("{all:?}").into()),
-        }
-    };
-    let both = ["a_disk_is_written", "it_stands_alone", "the_program_runs"];
-    assert_eq!(picked(&main)?, both, "without a list of the commit");
-
-    base.lists(&commit)?;
-    assert_eq!(picked(&main)?, both);
-    assert_eq!(picked(&taken)?, both[..1]);
-    base.program.write(KIT_LIB, &lib)?;
-    base.record(&[
-        ("a_disk_is_written", &["pub fn writes("]),
-        (
-            "a_step_is_gone",
-            &["impl Store for Disk {\n    fn put(&self) -> u8 {"],
-        ),
-    ])?;
-    assert!(!picked(&taken)?.contains(&both[0].to_owned()));
-
-    // Such as one that a macro makes: main's list can't tell that the commit brings it.
-    let own = "a_macro_brings_it";
-    base.lists_as(&commit, &[(both[0], own)])?;
-    assert!(picked(&taken)?.contains(&own.to_owned()));
-    Ok(())
-}
-
 /// Breaks: hold a change against the last commit with a record, and so run the tests of all that main brought since; or
 /// leave a record aside for a newer list that tells more tests.
 #[test]
@@ -2012,36 +1935,6 @@ fn an_older_record_decides_where_it_tells_fewer_tests() -> Outcome {
     Ok(())
 }
 
-/// Breaks: hold a trial against main alone, which knows neither a function that the commit adds nor who calls it; or say of a
-/// commit whose list lacks something that it has none.
-#[test]
-fn a_trial_of_new_code_picks_by_the_list_of_its_commit() -> Outcome {
-    let base = Base::of(&FILES)?;
-    let old = "pub fn alone() -> u8 {\n    10\n}\n";
-    let new = |value: u8| {
-        format!(
-            "pub fn alone() -> u8 {{\n    more()\n}}\n\nfn more() -> u8 {{\n    {value}\n}}\n"
-        )
-    };
-    let commit = base.head(&Change(KIT_LIB, old, &new(44)), true)?;
-    let tree = base.head(&Change(KIT_LIB, old, &new(45)), false)?;
-    let runner = System::default();
-    let since =
-        base.shelf
-            .since(base.program.path(), (&base.commit, &commit), &runner)?;
-    let found = since.ok_or("no list")?.picked(&tree, &runner)?;
-    let names = found.picked.one_by_one()?;
-    assert_eq!(names, ["it_stands_alone", "the_program_runs"]);
-    base.lacks(&commit)?;
-    let since =
-        base.shelf
-            .since(base.program.path(), (&base.commit, &commit), &runner)?;
-    let found = since.ok_or("no list")?.picked(&tree, &runner)?;
-    let no_list = found.picked.unlisted()?;
-    assert!(no_list.lacks.is_some(), "{no_list:?}");
-    Ok(())
-}
-
 /// Breaks: ask for the list of a change whose last commit has one, though it changes the bodies of functions alone since; tell
 /// what differs since that commit, or what the commit brought, alone; do without a list where more differs; or take a later one
 /// that is not whole.
@@ -2074,31 +1967,6 @@ fn a_change_is_told_by_way_of_its_last_commit_that_has_a_list() -> Outcome {
     assert_eq!(base.affected_by(&since)?.picked.one_by_one()?, names);
     let no_list = base.affected_by(&deeper)?.picked.unlisted()?;
     assert!(no_list.lacks.is_some(), "{no_list:?}");
-    Ok(())
-}
-
-/// Breaks: ask main which files of a trial no code names: one that the trial takes back is none there, and one that the commit alone
-/// brings is.
-#[test]
-fn a_trial_tells_the_unread_files_that_it_changes_itself() -> Outcome {
-    let mut files = FILES.to_vec();
-    files.extend([("notes/one.txt", "one\n"), ("notes/two.txt", "one\n")]);
-    let base = Base::of(&files)?;
-    let (clone, runner) = (base.program.path(), System::default());
-    let laid = |one: &str, two: &str| -> Outcome<Sha> {
-        base.program.write("notes/one.txt", one)?;
-        base.program.write("notes/two.txt", two)?;
-        Ok(clone.commit_all("notes").parse()?)
-    };
-    let commit = laid("two\n", "two\n")?;
-    let tree = laid("one\n", "two\n")?;
-    let unread = || -> Outcome<Vec<String>> {
-        let since = base.shelf.since(clone, (&base.commit, &commit), &runner)?;
-        Ok(since.ok_or("no list")?.picked(&tree, &runner)?.unread)
-    };
-    assert_eq!(unread()?, ["notes/one.txt"], "without a list of the commit");
-    base.lists(&commit)?;
-    assert_eq!(unread()?, ["notes/one.txt"]);
     Ok(())
 }
 

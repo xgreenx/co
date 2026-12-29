@@ -1346,6 +1346,38 @@ fn a_push_s_reviews_count_on_the_request_of_its_branch_at_that_commit() -> Outco
     Ok(())
 }
 
+/// Breaks: go by the groups that a verdict records, of which one on a push has none, and the request lacks an approve
+/// though all were given; or take the push's approves for all that its files need.
+#[test]
+fn a_request_lacks_the_reviews_alone_that_its_push_had_not() -> Outcome {
+    let mut github = github(LEFT, &[]);
+    github
+        .files
+        .insert(OTHER.to_owned(), vec![WORKFLOW.to_owned()]);
+    let lacks = |given: &[&str]| -> Outcome<Option<String>> {
+        let given: Vec<_> = given
+            .iter()
+            .map(|role| (*role, Decision::Approve))
+            .collect();
+        let desk = let_go(&given)?;
+        let peer = Verdict {
+            subject: Subject::Push(feature()).into(),
+            base_sha: None,
+            ..verdict_of("developer", Decision::Approve)
+        };
+        desk.write_as("peer", peer)?;
+        desk.linked_after(Pr::on(OTHER, "feature", &[WORKFLOW])?, &github)?;
+        let mut co = desk.co("team-lead");
+        Ok(co.lacks_at(&github, &pull(OTHER), &commit_id(HEAD))?)
+    };
+    assert_eq!(lacks(&["security-auditor", "team-lead"])?, None);
+    assert_eq!(
+        lacks(&["team-lead"])?.as_deref(),
+        Some("no approval of its newest version by security-auditor")
+    );
+    Ok(())
+}
+
 /// Break: ask the request's own task alone for who wrote a part, and a verdict on the push stands though its giver took a row
 /// of another task that went into the request.
 #[test]
