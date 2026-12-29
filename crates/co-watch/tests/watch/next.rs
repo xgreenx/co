@@ -2250,6 +2250,57 @@ fn merge_times_that_do_not_read_fail_the_duty_until_they_do() {
     assert_eq!(round.reads(), [None]);
 }
 
+/// Breaks: log alone that a list does not read; take a used-up limit for a failure, or have it end one; have the first list
+/// that reads end the failure of another; or wake nobody when one fails.
+#[test]
+fn a_list_of_open_requests_that_does_not_read_fails_the_duty_until_it_does() {
+    let mut round = Round::of(ci(HEAD, RollupState::Success, &[]));
+    let build = TempDir::new().expect("a folder");
+    let projects = "yard = [\"acme-yard/*\"]\n";
+    fs::write(build.path().join("projects.toml"), projects).expect("written");
+    round.looks.settings = Settings::from(SettingsSet {
+        build: Build::at(build.path()),
+        config: round.desk.config.clone(),
+        limits: StaffLimits::default(),
+    });
+    let repo = pull(URL).repo;
+    round.standings.work_goes_on_in([repo.clone()].into());
+    // Whether the lists of the account and of the repository fail once GitHub answers so, and whether that wakes the duty.
+    let mut after = |hides: bool, owned: bool, paused: bool| {
+        let mut github = github(ci(HEAD, RollupState::Success, &[]));
+        github.hidden.extend(hides.then(|| repo.clone()));
+        let yard = owned.then(|| ("acme-yard".to_owned(), Vec::new()));
+        github.repositories_of.extend(yard);
+        if paused {
+            let owners = [repo.owner(), "acme-yard"].map(str::to_owned);
+            github.paused.extend(owners);
+        }
+        round.looks.github = Arc::new(github);
+        round.desk.folder.clock().pass(Duration::from_secs(5 * 60));
+        let looks = round.standings.looked();
+        round.standings.list_open(&round.looks);
+        let mut duty = RequestReads {
+            requests: Arc::clone(&round.standings),
+            tried: Vec::new(),
+        };
+        let Ok(_) = duty.pass(&mut (), round.looks.store.now());
+        let lists = duty.tried().iter().filter(|one| one.key.name == "list");
+        let failed: BTreeMap<String, bool> = lists
+            .filter_map(|one| Some((one.key.of.clone()?, one.failed.is_some())))
+            .collect();
+        assert_eq!(failed.len(), 2, "{failed:?}");
+        let fails = [failed["acme-yard"], failed[&repo.to_string()]];
+        (fails, round.standings.looked() > looks)
+    };
+    // An account whose list read once is not asked for it again.
+    assert_eq!(after(false, false, true), ([false; 2], true), "a limit");
+    assert_eq!(after(true, false, false), ([true; 2], true));
+    assert_eq!(after(false, false, true), ([true; 2], false), "a limit");
+    assert_eq!(after(true, true, false), ([false, true], true));
+    assert_eq!(after(false, true, false), ([false; 2], true));
+    assert_eq!(after(false, true, false), ([false; 2], false));
+}
+
 /// A read may tell of some requests and leave others out, each for its own reason. Breaks: pass over those left out; take
 /// a used-up limit, or a request that is asked about later, for a failure; or have one of these end a failure.
 #[test]

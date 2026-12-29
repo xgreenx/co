@@ -408,7 +408,7 @@ impl Keeper {
     fn open(&mut self) {
         let path = self.keeping.file.clone();
         let opened = StateFile::<Kept>::open_or_set_aside(path, |error| {
-            tracing::error!(%error, "docker: the holds do not read, so nobody holds the machine");
+            tracing::error!(%error, holds = "unread", "docker: the holds do not read, so nobody holds the machine");
             self.tell(
                 MANAGER,
                 &format!("The holds of Docker's machine do not read, so it counts as held by nobody: {error}"),
@@ -420,7 +420,7 @@ impl Keeper {
                 self.file = Some(file);
             }
             Err(error) => {
-                tracing::error!(%error, "docker: the holds are kept in memory alone")
+                tracing::error!(%error, holds_file = "closed", "docker: the holds are kept in memory alone")
             }
         }
     }
@@ -436,7 +436,7 @@ impl Keeper {
             self.serve(true);
             let due = self.due();
             if let Err(error) = self.kernel.wake_at(due) {
-                tracing::error!(%error, "docker: no end of a hold is heard any more");
+                tracing::error!(%error, holds_end = "unheard", "docker: no end of a hold is heard any more");
             }
             let Ok(first) = heard.recv() else { return };
             let mut changed = false;
@@ -488,7 +488,7 @@ impl Keeper {
             Ok(on) if on.is_empty() => Power::Off,
             Ok(_) => Power::On,
             Err(error) => {
-                tracing::error!(%error, "docker: whether the machine runs is not known");
+                tracing::error!(%error, power = "unknown", "docker: whether the machine runs is not known");
                 Power::Unknown
             }
         };
@@ -525,7 +525,7 @@ impl Keeper {
         if let Some(file) = &mut self.file
             && let Err(error) = file.save(&self.kept)
         {
-            tracing::error!(%error, "docker: the holds did not save");
+            tracing::error!(%error, holds_save = "failed", "docker: the holds did not save");
         }
         let stands = Stands {
             power: self.power,
@@ -823,7 +823,7 @@ impl Keeper {
                     }
                 }
                 Err(error) => {
-                    tracing::error!(%error, "docker: which machines run is not known")
+                    tracing::error!(%error, running = "unknown", "docker: which machines run is not known")
                 }
             }
             self.look();
