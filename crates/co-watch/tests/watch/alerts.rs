@@ -649,6 +649,21 @@ fn a_source_without_a_cluster_reads() {
     assert!(source(before).is_err());
 }
 
+/// Break: drop a misspelt key in silence, so that a line of the file does nothing.
+#[test]
+fn a_key_of_the_alerts_that_nobody_knows_is_named() {
+    let rows = ALERTS.find("[[cluster]]").expect("the clusters");
+    let (before, clusters) = ALERTS.split_at(rows);
+    for text in [
+        format!("{before}dayly = \"07:00\"\n{clusters}"),
+        format!("{before}{clusters}dayly = \"07:00\"\n"),
+    ] {
+        let refused = source(&text).expect_err("a key that nobody knows");
+        let why = refused.to_string();
+        assert!(why.contains("unknown field `dayly`"), "{why}");
+    }
+}
+
 /// `build/alerts.toml`'s names are matched in Alertmanager's filter as written, so a name is a plain identifier.
 #[test]
 fn an_alert_name_that_is_no_identifier_is_refused() {
