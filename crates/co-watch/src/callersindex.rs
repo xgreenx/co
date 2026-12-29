@@ -23,7 +23,6 @@ use std::{
         Mutex,
         OnceLock,
         atomic::{
-            AtomicBool,
             AtomicU64,
             Ordering,
         },
@@ -482,7 +481,7 @@ pub struct Building {
     /// What it does as one of ours is to begin.
     pub stand: Stand,
     /// Whether one of ours waits for its place.
-    pub is_awaited: Arc<AtomicBool>,
+    pub is_awaited: Arc<Mutex<bool>>,
 }
 
 /// What the build of a stranger's head does as one of ours is to begin.
@@ -1055,9 +1054,9 @@ impl<G: GitHub> CallersIndex<G> {
             kept = kept.and(self.build_stranger_s(turns, theirs));
             let (waiting, free): (Vec<_>, Vec<_>) = left
                 .into_iter()
-                .partition(|one| self.is_taken(one.name.repo()) && !merges(one));
+                .partition(|one| !merges(one) && self.awaits(one.name.repo()));
             for one in waiting {
-                self.stand_aside(UnderWay {
+                self.aside.insert(UnderWay {
                     repo: one.name.repo().clone(),
                     head: Some(Head::of(one)),
                 });
@@ -1124,8 +1123,8 @@ impl<G: GitHub> CallersIndex<G> {
             self.waits.remove(repo);
             return Ok(());
         };
-        if self.is_taken(repo) {
-            self.stand_aside(own);
+        if self.awaits(repo) {
+            self.aside.insert(own);
             return Ok(());
         }
         let since = *self.waits.entry(repo.clone()).or_insert(now);
@@ -1233,25 +1232,18 @@ impl<G: GitHub> CallersIndex<G> {
             .then(|| self.watched(repo).copy().base(main).ok())?
     }
 
-    /// Has `build`, one of ours, wait for the stranger's which keeps its place. The end of that one brings the next pass.
-    fn stand_aside(&mut self, build: UnderWay) {
-        if let Some(building) = &self.building {
-            building.is_awaited.store(true, Ordering::SeqCst);
-            // One that ended just before this rang for nobody.
-            if building.ended.get().is_some() {
-                self.heard.ring();
-            }
-        }
-        self.aside.insert(build);
-    }
-
-    /// Whether a stranger's build that keeps its place goes on in the folder of `repo`.
-    fn is_taken(&self, repo: &Repo) -> bool {
-        self.building.as_ref().is_some_and(|building| {
-            building.stand.keeps_place()
-                && building.ended.get().is_none()
-                && building.name.repo() == repo
-        })
+    /// Has one of ours in `repo` wait for the stranger's build that keeps its place there, whose end then brings the next pass;
+    /// `false` where none goes on.
+    fn awaits(&self, repo: &Repo) -> bool {
+        let keeps = |one: &&Building| one.stand.keeps_place() && one.name.repo() == repo;
+        self.building
+            .as_ref()
+            .filter(keeps)
+            .is_some_and(|building| {
+                // Said before the end is looked for: one that comes in between rings.
+                *building.is_awaited.lock().whole() = true;
+                building.ended.get().is_none()
+            })
     }
 
     /// Ends the build of a stranger's head that goes on, since one of ours is to begin in `repo`. One that keeps its place
@@ -1349,7 +1341,7 @@ impl<G: GitHub> CallersIndex<G> {
         let part = Part::here();
         let ended = Arc::new(OnceLock::new());
         let (end, heard) = (Arc::clone(&ended), self.heard.clone());
-        let is_awaited = Arc::<AtomicBool>::default();
+        let is_awaited = Arc::<Mutex<bool>>::default();
         let awaited = Arc::clone(&is_awaited);
         let run = move || {
             let ran = AssertUnwindSafe(|| part.does(|| build.run(now)));
@@ -1359,7 +1351,7 @@ impl<G: GitHub> CallersIndex<G> {
             };
             let ended = end.get_or_init(|| ran.unwrap_or_else(Ended::Unkept));
             // One whose answer was not kept is due again at once: where none of ours waits, the next look tries it.
-            if !matches!(ended, Ended::Unkept(_)) || awaited.load(Ordering::SeqCst) {
+            if !matches!(ended, Ended::Unkept(_)) || *awaited.lock().whole() {
                 heard.ring();
             }
         };
