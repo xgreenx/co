@@ -17,13 +17,14 @@ use co_core::{
     At,
     CommandRunner,
     Repo,
-    Sha,
 };
 
 use super::{
     Away,
     Ended,
     Goes,
+    HeldMain,
+    Holds,
     Job,
     Leaves,
     Look,
@@ -70,7 +71,8 @@ impl Sends<'_> {
     /// Begins to ask GitHub what it shows of `repo`, the repository of `clone`; none where no machine takes a run.
     pub fn look(&self, clone: &Path, repo: &Repo) -> Option<Look> {
         let machine = self.machine.is_ok();
-        machine.then(|| Look::begin(self.github, Arc::clone(&self.runner), clone, repo))
+        let asked = (repo, self.leaves.here.is_some());
+        machine.then(|| Look::begin(self.github, Arc::clone(&self.runner), clone, asked))
     }
 
     /// Where `what`, added at `since`, runs, by `look` where GitHub was asked already.
@@ -103,11 +105,6 @@ impl Sends<'_> {
             search: self.search,
             runner: &*self.runner,
         }
-    }
-
-    /// Whether a test that `what` picks starts a sandbox, so that no run that a session holds can pass it.
-    pub fn hosts(&self, what: &What) -> Result<bool, Stays> {
-        self.away().hosts(what)
     }
 
     /// Has GitHub's machines run `job` for run `id`, by the branch `name`, which ends with it.
@@ -202,6 +199,36 @@ impl Sends<'_> {
             .collect())
     }
 
+    /// Has `machine` hold the `main` of `job`'s private repository for its next image, by a call of its own, and gives the line
+    /// that tells of it; none where that machine has it. What the search finds in that `main` keeps the run here: its files
+    /// hold the same. A machine that says nothing of a `main` would take a private repository for one that strangers read.
+    fn keeps_main(
+        &self,
+        machine: &Machine,
+        git: &Git<'_>,
+        job: &Job,
+        kept: Option<&HeldMain>,
+    ) -> Result<Option<String>, Stays> {
+        let Some(main) = &job.private else {
+            return Ok(None);
+        };
+        let Some(kept) = kept else {
+            return Err(Stays::here(
+                "the other machine knows no private repository yet: its `setup.sh` is of an earlier version",
+            ));
+        };
+        if kept.commit() == Some(main) {
+            return Ok(None);
+        }
+        let files = self.away().main_of(git, main)?;
+        let call = machine.call();
+        let went = call.and_then(|call| call.keeps((&job.repo, main), kept, &files));
+        Ok(Some(match went {
+            Ok(()) => format!("away: main at {main} went over for the next image"),
+            Err(why) => format!("away: main did not go over for the image: {why}"),
+        }))
+    }
+
     /// The one call for `jobs`, `opened` where there was a machine, each that of the run of `runs` at its place.
     fn together(
         &self,
@@ -223,9 +250,12 @@ impl Sends<'_> {
         let objects = Objects::of(&git)?;
         // The commit, or the tree of its merge, whose files went over.
         let ran = RefCell::new(job.commit.clone());
+        // What became of the `main` that the machine keeps for the next image.
+        let kept = RefCell::new(None);
         // Its difference where one from the commit that the machine has may go, else all files.
-        let files = |held: Option<&Sha>| {
-            if let Some((held, main)) = held.zip(job.shown.as_ref())
+        let files = |holds: &Holds| {
+            kept.replace(self.keeps_main(machine, &git, &job, holds.main.as_ref())?);
+            if let Some((held, main)) = holds.base.as_ref().zip(job.shown.as_ref())
                 && objects.compares(held, &job.commit, main)?
             {
                 let (goes, joins) = objects.joined(held, &job.commit)?;
@@ -260,7 +290,17 @@ impl Sends<'_> {
                     offers,
                 })
                 .collect();
-            let ends = opened.run(&job, files, waits, &mut parts)?;
+            let ends = opened.run(&job, files, waits, &mut parts);
+            let kept = kept.take().unwrap_or_default();
+            let ends = ends.map_err(|why| match why {
+                Stays::Here(why) if !kept.is_empty() => {
+                    Stays::Here(format!("{why}; {kept}"))
+                }
+                Stays::Shut(why) if !kept.is_empty() => {
+                    Stays::Shut(format!("{why}; {kept}"))
+                }
+                why => why,
+            })?;
             let unbuilt = unbuilt.join().unwrap_or_else(|_| {
                 "away: whether code for macOS alone changed is not known".to_owned()
             });
@@ -279,7 +319,7 @@ impl Sends<'_> {
                     let patch = failed.then(|| {
                         offers.patch_if_kept(&git, (&job.commit, &differs), run.what)
                     });
-                    run.tell([&left_out, &unbuilt]);
+                    run.tell([&left_out, &unbuilt, &kept]);
                     Ok(Came {
                         code,
                         tested,
@@ -303,7 +343,7 @@ pub(crate) struct Sent<'a> {
 
 impl Sent<'_> {
     /// Writes each of `lines` that says something at the end of its output.
-    fn tell(&mut self, lines: [&str; 2]) {
+    fn tell(&mut self, lines: [&str; 3]) {
         for line in lines.into_iter().filter(|line| !line.is_empty()) {
             if let Err(error) = writeln!(self.log, "{line}") {
                 tracing::warn!(%error, "co run: a line of the log is not written");

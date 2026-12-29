@@ -275,6 +275,19 @@ impl Names {
         self.news(clone, base, finds)
     }
 
+    /// The credentials that `commit` of `clone` holds beyond `base`, for readers who may know all else.
+    pub fn secrets(
+        &self,
+        clone: &Path,
+        base: &str,
+        commit: &str,
+    ) -> Result<Finds, NamesError> {
+        let known = self.git.changed(clone, base, commit)?;
+        let mut finds = Finds::default();
+        self.read_range(clone, &[commit, "--not", base], &known, &mut finds)?;
+        Ok(finds.credentials())
+    }
+
     /// Those of `finds` that tell more than the commit `base` of `clone` does. A name of the company's that `base` holds, letter
     /// for letter, tells nothing more; an id, a session, a skill, a path of a home, an address and a credential always do.
     pub fn news(

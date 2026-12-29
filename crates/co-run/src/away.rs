@@ -1,6 +1,6 @@
-//! Which run may leave this machine: its files are those of a commit that a stranger reads at GitHub now, or such a
-//! commit's with changes of text that the search before a push passes, and its command is one that text answers, in plain
-//! words. The files go there with the words, so what nobody released yet stays.
+//! Which run may leave this machine: its files are those of a pushed commit, or such a commit's with changes of text that the
+//! search before a push passes, and its command is one that text answers, in plain words. A private repository goes to the
+//! company's own machine alone, and only where the settings name it. What nobody released yet goes where no stranger reads it.
 
 use std::{
     collections::{
@@ -19,20 +19,19 @@ use std::{
 use co_core::{
     At,
     CommandRunner,
-    CompanyRoles,
     Refuses,
     Repo,
-    RoleKey,
     Sha,
 };
-use serde::Deserialize;
+use serde::{
+    Deserialize,
+    Deserializer,
+    de::IgnoredAny,
+};
 
 use crate::{
     each::Each,
-    entry::{
-        Adder,
-        What,
-    },
+    entry::What,
     lanes::{
         NamedTests,
         Program,
@@ -68,6 +67,8 @@ pub use hosted::{
 };
 pub use machine::{
     Ended,
+    HeldMain,
+    Holds,
     Joins,
     Machine,
     Parcel,
@@ -104,23 +105,13 @@ const SUBMODULE: &str = "160000";
 const TEXT: [&str; 2] = ["100644", "100755"];
 const NO_FILE: &str = "000000";
 
-/// `[leaves.guarded]` of `lanes.toml`: whose changes of which repositories stay here until they are pushed, though those of
-/// others go.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Guarded {
-    roles: BTreeSet<RoleKey>,
-    repositories: BTreeSet<Repo>,
-}
+/// A key that an earlier version read and this one passes over.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Gone;
 
-impl Guarded {
-    /// Whether changes of `repo` that `adder` tests stay. Those of an adder without a known role stay too; each may send
-    /// theirs by saying so.
-    fn keeps(&self, repo: &Repo, adder: &Adder) -> bool {
-        let named = |role: &RoleKey| self.roles.contains(role);
-        self.repositories.contains(repo)
-            && !adder.sends
-            && adder.role.as_ref().is_none_or(named)
+impl<'de> Deserialize<'de> for Gone {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Gone, D::Error> {
+        IgnoredAny::deserialize(from).map(|IgnoredAny| Gone)
     }
 }
 
@@ -130,18 +121,17 @@ impl Guarded {
 pub struct Leaves {
     /// The folder of the other machine below the home folder: its `address`, its host key and the key that hands in jobs.
     pub(crate) machine: Option<PathBuf>,
-    /// The repositories whose runs go there by themselves, as do those of one that the settings name nowhere. For any other
-    /// its `away` script sends them.
-    #[serde(default)]
-    pub(crate) repositories: BTreeSet<Repo>,
+    /// The repositories whose runs stay on this machine: every other one goes, a private one too. Without this list a private
+    /// one stays.
+    here: Option<BTreeSet<Repo>>,
     /// The commands that text answers.
     pub(crate) programs: Vec<Program>,
-    /// The repositories whose changes may go before they are pushed; of any other its pushed commits go alone.
-    #[serde(default)]
-    unpushed: BTreeSet<Repo>,
-    /// Those of them of which some members' changes stay all the same.
-    #[serde(default)]
-    guarded: Guarded,
+    #[serde(default, rename = "repositories")]
+    _repositories: Gone,
+    #[serde(default, rename = "unpushed")]
+    _unpushed: Gone,
+    #[serde(default, rename = "guarded")]
+    _guarded: Gone,
     /// How a part of a branch's name begins whose work nobody outside may see before it is merged.
     unseen: Vec<String>,
     /// The reasons to go ahead whose runs any machine answers; every other needs this one.
@@ -161,22 +151,22 @@ pub struct Leaves {
 }
 
 impl Leaves {
-    /// Whether the changes of `repo` may go before they are pushed.
-    pub fn changes_of(&self, repo: &Repo) -> bool {
-        self.unpushed.contains(repo)
+    /// Whether the runs of `repo` stay on this machine.
+    pub(crate) fn stays(&self, repo: &Repo) -> bool {
+        self.here.as_ref().is_some_and(|here| here.contains(repo))
     }
 
-    /// Each name in `guarded` that guards nothing: a role that `roles` lacks, or a repository whose changes stay anyway.
-    pub fn idle_guards(&self, roles: &CompanyRoles) -> Vec<String> {
-        let Guarded {
-            roles: guarded,
-            repositories,
-        } = &self.guarded;
-        let unknown = guarded.iter().filter(|role| !roles.has(role.as_str()));
-        let unknown = unknown.map(|role| format!("{role}, no role of roles.toml"));
-        let idle = repositories.difference(&self.unpushed);
-        let idle = idle.map(|repo| format!("{repo}, which `unpushed` does not name"));
-        unknown.chain(idle).collect()
+    /// Whether a test that `what` picks starts a sandbox, so that no run that a session holds can pass it, on this machine
+    /// either.
+    pub fn hosts(&self, what: &What, runner: &dyn CommandRunner) -> Result<bool, Stays> {
+        let (Some(repo), Some(tree)) = (&what.repo, &what.tree) else {
+            return Ok(false);
+        };
+        let Some(hosted) = self.hosted(repo) else {
+            return Ok(false);
+        };
+        let git = Git::of(&what.clone, runner);
+        Ok(hosted.picked(&git, tree, &what.command)?.is_some())
     }
 
     /// How the tests of `repo` that start a sandbox are known.
@@ -292,6 +282,8 @@ pub struct Job {
     /// The [`main`](Shown::main) that GitHub shows to strangers, where the difference from a commit of its line, or of the
     /// commit's own, may go in place of all files.
     pub shown: Option<Sha>,
+    /// The `main` of a private repository, which the other machine gets from here for its image; none for a public one.
+    pub private: Option<Sha>,
     /// The words of the command.
     pub command: Vec<String>,
     /// Which of GitHub's machines run it, once the commit is pushed to a branch of its own; none for the other machine.
@@ -359,6 +351,8 @@ pub enum Readers {
     Anybody,
     /// The company's own machine alone.
     Machine,
+    /// That machine, which works on a private repository: its files may name the company, and hold no secret.
+    Within,
 }
 
 /// The search before a push, for what strangers may not read.
@@ -426,6 +420,11 @@ impl Away<'_> {
         else {
             return Err(Stays::here("it is of no commit"));
         };
+        if self.leaves.stays(repo) {
+            return Err(Stays::Here(format!(
+                "the settings keep {repo} on this machine"
+            )));
+        }
         let git = Git::of(&what.clone, self.runner);
         let github = GitHub {
             address: self.github,
@@ -433,7 +432,7 @@ impl Away<'_> {
         };
         let shown = match look {
             Some(look) => look.came(),
-            None => github.shown(&git, repo),
+            None => github.shown(&git, (repo, self.leaves.here.is_some())),
         }?;
         let files = Files {
             own: git.beyond(commit, &shown.heads)?,
@@ -444,7 +443,7 @@ impl Away<'_> {
             shown,
         };
         if what.github.is_some() {
-            let (goes, shows) = self.leaving(what, repo, &files, Readers::Anybody)?;
+            let (goes, shows) = self.leaving(&files, Readers::Anybody)?;
             if !shows && !what.public {
                 return Err(Stays::here(
                     "GitHub does not show these files yet; `--public` lets everybody read them there while it runs",
@@ -457,6 +456,7 @@ impl Away<'_> {
                 // found by it.
                 commit: git.commit_now(&goes, &git.tree_of(&goes)?)?,
                 shown: None,
+                private: None,
                 command,
                 hosted: what.github,
                 runners: self.runners.clone(),
@@ -466,7 +466,7 @@ impl Away<'_> {
             true => Readers::Anybody,
             false => Readers::Machine,
         };
-        let (goes, _) = self.leaving(what, repo, &files, readers)?;
+        let (goes, _) = self.leaving(&files, readers)?;
         let builds_rust = what.command.first().is_some_and(|word| word == "cargo");
         let pinned = |commit| self.pinned(&git, commit, builds_rust);
         if pinned(&goes)? != pinned(&files.shown.main)? {
@@ -503,6 +503,7 @@ impl Away<'_> {
         Ok(Job {
             repo: repo.clone(),
             commit,
+            private: files.shown.private.then(|| files.shown.main.clone()),
             // The files that a run in turn lays go whole.
             shown: what.in_turn.is_none().then_some(files.shown.main),
             command,
@@ -512,45 +513,78 @@ impl Away<'_> {
     }
 
     /// The commit of `files` that may leave for `readers`, and whether GitHub shows it.
-    fn leaving(
-        &self,
-        what: &What,
-        repo: &Repo,
-        files: &Files<'_>,
-        readers: Readers,
-    ) -> Result<(Sha, bool), Stays> {
-        self.unseen(files)?;
+    fn leaving(&self, files: &Files<'_>, readers: Readers) -> Result<(Sha, bool), Stays> {
+        if readers == Readers::Anybody {
+            if files.shown.private {
+                return Err(Stays::here("GitHub shows its repository to no stranger"));
+            }
+            self.unseen(files)?;
+        }
         let public = files.public()?;
         if files.git.tree_of(&public)? == *files.tree {
+            if files.shown.private {
+                self.searched_whole(files.git, &files.shown.main, files.tree)?;
+            }
             return Ok((public, true));
         }
-        if !self.leaves.changes_of(repo) {
-            return Err(Stays::Here(format!(
-                "what {repo} holds no pushed commit of stays on this machine: git push"
-            )));
+        let readers = match files.shown.private {
+            true => Readers::Within,
+            false => readers,
+        };
+        let made = self.changes(files, &public, readers)?;
+        if files.shown.private {
+            self.searched_whole(
+                files.git,
+                &files.shown.main,
+                &files.git.tree_of(&made)?,
+            )?;
         }
-        if self.leaves.guarded.keeps(repo, &what.adder) {
-            let whose = match &what.adder.role {
-                Some(role) => format!("of the role {role}"),
-                None => "of nobody whose role is known".to_owned(),
-            };
-            return Err(Stays::Here(format!(
-                "changes {whose} in {repo} stay on this machine until they are pushed; `--server \"<why>\"` lets this run go"
-            )));
-        }
-        Ok((self.changes(files, &public, readers)?, false))
+        Ok((made, false))
     }
 
-    /// Whether a test that `what` picks starts a sandbox, so that no run that a session holds can pass it.
-    pub fn hosts(&self, what: &What) -> Result<bool, Stays> {
-        let (Some(repo), Some(tree)) = (&what.repo, &what.tree) else {
-            return Ok(false);
-        };
-        let Some(hosted) = self.leaves.hosted(repo) else {
-            return Ok(false);
-        };
-        let git = Git::of(&what.clone, self.runner);
-        Ok(hosted.picked(&git, tree, &what.command)?.is_some())
+    /// Passes all that `tree` of a private repository holds beyond `base`: nobody searched a commit of its branches because
+    /// strangers read it.
+    fn searched_whole(&self, git: &Git<'_>, base: &Sha, tree: &Sha) -> Result<(), Stays> {
+        self.searched(git, base, &git.commit(base, tree)?, Readers::Within)
+    }
+
+    /// The `main` of a private repository as the other machine takes it for its image, once the search passed over each file
+    /// of it and its message.
+    pub(crate) fn main_of(&self, git: &Git<'_>, main: &Sha) -> Result<Vec<u8>, Stays> {
+        let (nothing, whole) = git.by_itself(main)?;
+        self.searched(git, &nothing, &whole, Readers::Within)
+            .map_err(|why| match why {
+                Stays::Here(why) => Stays::Here(format!("{why}, in its main")),
+                why => why,
+            })?;
+        git.packed(main)
+    }
+
+    /// Passes what `commit` changes on `base` where the search finds nothing that `readers` may not read.
+    fn searched(
+        &self,
+        git: &Git<'_>,
+        base: &Sha,
+        commit: &Sha,
+        readers: Readers,
+    ) -> Result<(), Stays> {
+        match self.search.finds(git.clone, base, commit, readers) {
+            Ok(None) => Ok(()),
+            Ok(Some(found)) => {
+                let found: Vec<&str> = found
+                    .lines()
+                    .map(str::trim)
+                    .filter(|line| !line.is_empty())
+                    .collect();
+                let found: String = found.join("; ").chars().take(300).collect();
+                Err(Stays::Here(format!(
+                    "the search before a push stops its changes: {found}"
+                )))
+            }
+            Err(why) => Err(Stays::Shut(format!(
+                "the search before a push did not run: {why}"
+            ))),
+        }
     }
 
     /// The words that the other machine gets: `what`'s own, in its folder.
@@ -652,7 +686,7 @@ impl Away<'_> {
             .collect())
     }
 
-    /// Refuses what GitHub does not show and nobody released: a commit that no branch holds; the work of a hidden branch,
+    /// Refuses what strangers may not read yet: a commit that no branch holds; the work of a hidden branch,
     /// where the clone stood on it since the run was added or where it shares a commit of `own` with the run's; and a file
     /// of theirs that is one of such a branch's own.
     fn unseen(&self, files: &Files<'_>) -> Result<(), Stays> {
@@ -685,8 +719,8 @@ impl Away<'_> {
             ])?;
             if holding.is_empty() {
                 return Err(Stays::Amiss(
-                    "GitHub does not show its commit, and no branch holds it: --mac unpublished for work on a finding \
-                     that is not public yet, else git switch -c <branch>"
+                    "GitHub does not show its commit, and no branch holds it: git switch -c <branch>, or for work on a \
+                     finding that is not public yet let the run go without `--public`"
                         .to_owned(),
                 ));
             }
@@ -776,23 +810,8 @@ impl Away<'_> {
             return Err(unread(change));
         }
         let made = git.commit(base, &tree)?;
-        match self.search.finds(git.clone, base, &made, readers) {
-            Ok(None) => Ok(made),
-            Ok(Some(found)) => {
-                let found: Vec<&str> = found
-                    .lines()
-                    .map(str::trim)
-                    .filter(|line| !line.is_empty())
-                    .collect();
-                let found: String = found.join("; ").chars().take(300).collect();
-                Err(Stays::Here(format!(
-                    "the search before a push stops its changes: {found}"
-                )))
-            }
-            Err(why) => Err(Stays::Shut(format!(
-                "the search before a push did not run: {why}"
-            ))),
-        }
+        self.searched(git, base, &made, readers)?;
+        Ok(made)
     }
 }
 
