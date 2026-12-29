@@ -545,10 +545,11 @@ impl Case {
         }
     }
 
-    /// Has the compiler have read no code of `commit`, by a fault of that one: `why`.
-    pub(crate) fn lacks_its_code(&self, commit: &Sha, why: &str) {
+    /// Has the compiler have read no code of `commit`: `why`. By a fault of that one, or for now, where `later` it may.
+    pub(crate) fn lacks_its_code(&self, commit: &Sha, why: &str, later: bool) {
         let part = "The code of the top folder was not read";
-        let lacks = format!(r#""items":[],"unread":{{"{part}":"{why}"}}"#);
+        let lacks =
+            format!(r#""items":[],"later":{later},"unread":{{"{part}":"{why}"}}"#);
         let index = Case::written(commit, &[], "[]").replacen(r#""items":[]"#, &lacks, 1);
         let index = Index::read(index.as_bytes()).expect("an index");
         self.shelf().keep(&index, None).expect("kept");
@@ -2260,6 +2261,34 @@ fn a_stranger_s_unread_files_are_kept_up_to_a_number() {
     let pr = URL.parse().expect("a pull request");
     let stop = case.looks.stops(&pr, &head, &named);
     assert!(stop.is_some(), "no pass lets the rest go");
+}
+
+/// Breaks: hold a stranger's request for more files than are kept, each unread by a fault of the commit before it; or let one
+/// go by such a file whose name is cut, where another file may stand.
+#[test]
+fn a_fault_before_a_stranger_s_change_holds_it_for_a_cut_name_alone() {
+    let at = |name: &str| format!("onchain/program/src/{name}.rs");
+    for (last, holds) in [("last", false), ("a\u{200b}b", true)] {
+        let mut case = Case::new();
+        let text = |speed| format!("pub const SPEED: u8 = {speed};\n");
+        let push = |case: &Case, speed| {
+            for n in 0..1100 {
+                case.write(&at(&format!("f{n}")), &text(speed));
+            }
+            case.push(&at(last), &text(speed))
+        };
+        case.base = push(&case, 1);
+        let head = push(&case, 2);
+        case.opened_outside();
+        case.lacks_its_code(&case.base, "error: no `rail` beside it", false);
+        case.built(&head, &[]);
+        case.pass(&head);
+        let looks = case.says(&head).looks;
+        assert_eq!(looks.values().map(BTreeMap::len).max(), Some(1001));
+        let pr = URL.parse().expect("a pull request");
+        let stop = case.looks.stops(&pr, &head, &UnreadFiles::default());
+        assert_eq!(stop.is_some(), holds, "{stop:?}");
+    }
 }
 
 /// Breaks: tell a find at the name that is left of its path once that is cut, where another file may stand, and say nothing of

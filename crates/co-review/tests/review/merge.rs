@@ -1845,15 +1845,21 @@ fn a_refused_merge_tells_whether_the_lints_alone_kept_it() -> Outcome {
     Ok(())
 }
 
-/// Breaks: let another member than the team lead pass a file, or one that no fault of the tool keeps; take a pass without a
+/// Breaks: let another member than the team lead pass a file, or one that no such fault keeps; take a pass without a
 /// reason; or ask nothing of the store at the merge.
 #[test]
 fn a_file_that_the_tool_can_not_read_keeps_a_merge_until_a_team_lead_lets_it_pass()
 -> Outcome {
+    for gap in [Gap::Tool, Gap::Base] {
+        keeps_until_passed(gap("no such crate".to_owned()))?;
+    }
+    Ok(())
+}
+
+/// Has `gap` keep a merge until the team lead lets its file pass.
+fn keeps_until_passed(gap: Gap) -> Outcome {
     let desk = Desk::open()?.approved(URL)?;
-    desk.lints
-        .0
-        .replace(Some(Gap::Tool("no such crate".to_owned())));
+    desk.lints.0.replace(Some(gap));
     let merge = || {
         let github = github();
         let merge = Merge {

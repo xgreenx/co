@@ -127,7 +127,7 @@ fn a_fault_of_the_commit_before_a_change_is_told_as_its_own() {
         let mut case = Case::new();
         let mut told = LintGapsTold::default();
         let head = case.push(OLD, "pub fn old(row: &Row) { row.old() }\n");
-        case.lacks_its_code(&case.base, "error: no `rail` beside it");
+        case.lacks_its_code(&case.base, "error: no `rail` beside it", false);
         if outside {
             case.opened_outside();
         }
@@ -156,6 +156,23 @@ fn a_fault_of_the_commit_before_a_change_is_told_as_its_own() {
         let passed = case.unread();
         assert_eq!(case.looks.stops(&pull(URL).into(), &head, &passed), None);
     }
+}
+
+/// Break: call what a later try may read in the commit before a change a fault of that commit.
+#[test]
+fn what_a_later_try_may_read_is_no_fault_of_the_commit_before() {
+    let mut case = Case::new();
+    let head = case.push(
+        "onchain/program/src/lib.rs",
+        "pub fn old(row: &Row) { row.old() }\n",
+    );
+    case.lacks_its_code(&case.base, "error: no network", true);
+    case.built(&head, &[]);
+    case.pass(&head);
+    let stop = case
+        .looks
+        .stops(&pull(URL).into(), &head, &UnreadFiles::default());
+    assert!(matches!(stop, Some(Gap::Tool(_))), "{stop:?}");
 }
 
 /// Breaks: ask a team lead for the files that they let pass between the first look and the second.
