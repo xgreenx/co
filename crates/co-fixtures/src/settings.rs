@@ -13,6 +13,7 @@ use co_core::{
     Limit,
     Never,
     StaffLimits,
+    StartsAlone as _,
 };
 use co_store::{
     roster::{
@@ -65,7 +66,7 @@ pub fn with(part: &str, other: &str, child: &str) {
             "--nocapture",
             "--test-threads=1",
         ])
-        .output()
+        .output_alone()
         .expect("the copy runs");
 
     let said = String::from_utf8_lossy(&ran.stdout);
