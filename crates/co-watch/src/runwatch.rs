@@ -26,6 +26,7 @@ use co_core::{
     Live,
     MANAGER,
     Repo,
+    Wording,
     company::OWNER,
     pattern,
 };
@@ -112,6 +113,11 @@ static ERROR_PLACE: LazyLock<Regex> = pattern!(r"^\s*--> (\S+:\d+:\d+)$");
 /// A test that panicked, and where; its words stand below.
 static PANIC: LazyLock<Regex> =
     pattern!(r"^\s*thread '([^']+)' (?:\(\d+\) )?panicked at (\S+:\d+:\d+):$");
+/// How GitHub's runner ends the log of a job.
+const LAST_LINE: Wording = Wording::new(
+    "Cleaning up orphan processes",
+    "GitHub tells a job as completed while its log may still lack the last lines",
+);
 /// How many lines below an error or a panic are searched for its place and its words.
 const UNDER: usize = 8;
 /// How many of its last lines stand for a log that names no place.
@@ -722,9 +728,10 @@ impl JobLog<'_> {
         }
     }
 
-    /// Whether it holds the last line that GitHub's runner writes of a job.
+    /// Whether its last line is the one with which GitHub's runner ends a job.
     pub fn is_whole(&self) -> bool {
-        self.0.trim_end().ends_with(" Cleaning up orphan processes")
+        let last = self.0.trim_end().lines().next_back();
+        last.is_some_and(|line| LAST_LINE.is_in(line))
     }
 
     /// How the tests that `named` picks ended; none where a crate, a suite or a name of it has no test here, since the

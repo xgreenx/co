@@ -154,6 +154,7 @@ pub use shelf::{
     Shelf,
     ShelfError,
     Since,
+    TRIES,
     TraceShelf,
     Unseen,
     Why,

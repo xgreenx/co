@@ -119,7 +119,7 @@ impl Reader for Build<'_> {
         self.index(at.commit, at.runner).map_err(|error| {
             let why = error.sentence();
             match error {
-                CompileError::NoNetwork => NoPart::NoNetwork(why),
+                error if error.is_away() => NoPart::NoNetwork(why),
                 CompileError::Submodules(why) => why,
                 error if self.whose.is_others() || error.lies_in_commit() => {
                     NoPart::InCommit(why)

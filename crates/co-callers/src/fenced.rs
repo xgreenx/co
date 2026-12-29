@@ -4,10 +4,7 @@ use crate::{
     Lent,
     Opened,
     Started,
-    compiled::{
-        Message,
-        Said as _,
-    },
+    compiled::Message,
     fence::{
         Bounds,
         Fence,
@@ -53,12 +50,6 @@ use std::{
         Instant,
     },
 };
-
-/// How cargo tells of a build script that failed.
-const SCRIPT_FAILED: Wording = Wording::new(
-    "failed to run custom build command",
-    "cargo has a message of a build script that ran, and none of one that failed",
-);
 
 /// How the system tells of what a fence refuses.
 const NOT_PERMITTED: Wording = Wording::new(
@@ -198,12 +189,6 @@ pub(crate) enum Step {
 }
 
 impl Step {
-    /// What is said of a fetch that failed over code of others since their `Cargo.lock` lacks what a `Cargo.toml` asks for.
-    pub(crate) const BEHIND: &str = "error: its Cargo.lock is behind its Cargo.toml";
-
-    /// The mark of the compiler's error where a stable one meets what only a nightly takes.
-    const REFUSES_UNSTABLE: &str = "error[E0554]";
-
     /// What is said of code of others that uses what a stable compiler refuses.
     const UNSTABLE: &str =
         "error: the code asks for a nightly Rust, and does not compile here";
@@ -212,48 +197,29 @@ impl Step {
     /// and for a connection.
     const REFUSED: &str = "error: a build script that it needs was refused: here one writes to its `OUT_DIR` alone, and has no network";
 
-    /// Whether build scripts alone failed in what cargo has `done`, one of them as the system refused it something.
-    fn is_refused_script(done: &Done) -> bool {
-        let told = String::from_utf8_lossy(&done.stderr);
-        let is_refused = told
-            .errors()
-            .any(|error| SCRIPT_FAILED.is_in(error) && NOT_PERMITTED.is_in(error));
-        let said = String::from_utf8_lossy(&done.stdout);
-        let mut messages = said
-            .lines()
-            .filter_map(|line| serde_json::from_str::<Message>(line).ok());
-        is_refused && messages.all(|message| message.error().is_none())
-    }
-
-    /// Whether `told`, what cargo or the compiler says, is that a stable one refuses what a nightly takes.
-    pub(crate) fn asks_for_nightly(told: &str) -> bool {
-        const SIGNS: [&str; 4] = [
-            Step::REFUSES_UNSTABLE,
-            Step::UNSTABLE,
-            // Cargo's own words of a manifest, and of an option.
-            "requires a nightly version of Cargo",
-            "only accepted on the nightly channel",
-        ];
-        SIGNS.iter().any(|sign| told.contains(sign))
-    }
-
     /// What is said of a step that failed over code of others as `done` tells, in the form in which cargo tells an error.
     /// Their code writes what cargo says, so none of that is told.
     fn failed(self, done: &Done) -> &'static str {
-        // The compiler's errors are among cargo's messages.
-        let told = [&done.stderr, &done.stdout].map(|told| String::from_utf8_lossy(told));
-        match self {
-            Step::Fetch | Step::Lock | Step::Compile
-                if told.iter().any(|told| Step::asks_for_nightly(told)) =>
+        if self != Step::Compile {
+            return "error: a package of it is not to be had: only what everybody may fetch by https is";
+        }
+        let said = String::from_utf8_lossy(&done.stdout);
+        let messages: Vec<Message> = said
+            .lines()
+            .filter_map(|line| serde_json::from_str(line).ok())
+            .collect();
+        let errors: Vec<_> = messages.iter().filter_map(Message::error).collect();
+        let told = String::from_utf8_lossy(&done.stderr);
+        match errors.iter().any(|error| error.asks_for_nightly) {
+            true => Step::UNSTABLE,
+            false
+                if errors.is_empty()
+                    && !Message::unrun(&messages).is_empty()
+                    && NOT_PERMITTED.is_in(&told) =>
             {
-                Step::UNSTABLE
+                Step::REFUSED
             }
-            Step::Fetch if told[0].contains("--locked was passed") => Step::BEHIND,
-            Step::Fetch | Step::Lock | Step::Source => {
-                "error: a package of it is not to be had: only what everybody may fetch by https is"
-            }
-            Step::Compile if Step::is_refused_script(done) => Step::REFUSED,
-            Step::Compile => "error: the code does not compile here, without a network",
+            false => "error: the code does not compile here, without a network",
         }
     }
 }
