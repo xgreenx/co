@@ -463,8 +463,11 @@ const setTo = (tree, node) => {
 
 /** What tells a name from another one: what it means, else its letters. */
 const identity = (name) => meaning(name)?.id ?? name.text
+/** The names that each value is worked out of, as far as they were asked for. */
+const workedOutOf = new Map()
 /** The names that `value` is worked out of, through each `const` on the way. */
 const sources = (value) => {
+  if (workedOutOf.has(value)) return workedOutOf.get(value)
   const [found, passed] = [new Set(), new Set()]
   const visit = (node) => {
     if (ast.isCallExpression(node) && ast.isIdentifier(node.expression) && isLibrary(meaning(node.expression) ?? {})) return node.arguments.forEach(visit)
@@ -478,6 +481,7 @@ const sources = (value) => {
     else found.add(identity(name))
   }
   visit(value)
+  workedOutOf.set(value, found)
   return found
 }
 /** Those of `flags` that stand for one state: one worked out of another and of something besides them is a result, and what it

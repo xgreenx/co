@@ -11,7 +11,10 @@ use std::{
     sync::{
         Arc,
         Mutex,
-        atomic::AtomicUsize,
+        atomic::{
+            AtomicUsize,
+            Ordering,
+        },
     },
     thread,
     time::SystemTime,
@@ -177,6 +180,17 @@ impl Clone {
         assert!(wait.expect("an answer").is_some());
     }
 
+    /// Opens a draft at `head`, whose index is kept, and which is compared with `base`.
+    fn compares(&self, head: &Sha, base: &Sha) {
+        let index = Desk::index_with_tests(head);
+        self.shelf().keep(&index, Some(base)).expect("kept");
+        let draft = UnderReview {
+            draft: true,
+            ..self.desk.request(head)
+        };
+        self.opened.0.lock().expect("them").push(draft);
+    }
+
     /// Where the files of its commit lie once it handed them over.
     fn pack(&self) -> PathBuf {
         let Pointed { base, head, .. } = &self.pushed.change;
@@ -189,6 +203,14 @@ impl Clone {
         let mut pushed = self.pushed.clone();
         pushed.change.head = head.clone();
         pushed.commits.insert(head.clone());
+        pushed
+    }
+
+    /// The push of a commit that gives `n`, and whose branch began at `base`.
+    fn from(&self, base: &Sha, n: u32) -> Pushed {
+        let mut pushed = self.at(&Desk::head(&self.path, n));
+        pushed.change.base = base.clone();
+        pushed.commits = [pushed.change.head.clone()].into();
         pushed
     }
 
@@ -212,6 +234,12 @@ impl Clone {
 
     fn shelf(&self) -> Shelf {
         Shelf::of(self.desk.state.path(), &self.pushed.change.repo)
+    }
+
+    /// Each commit that was built so far, in order.
+    fn built(&self) -> Vec<String> {
+        let asked = self.desk.compiler.asked().into_iter();
+        asked.map(|(_, commit)| commit).collect()
     }
 
     /// The folder in which each build so far went on.
@@ -508,9 +536,8 @@ fn the_base_of_a_push_is_read_once_and_before_it() {
     let next = clone.at(&Desk::head(&clone.path, 3));
     clone.pushes(&next);
     let Pointed { base, head, .. } = &clone.pushed.change;
-    let built = clone.desk.compiler.asked().into_iter();
-    let built: Vec<String> = built.map(|(_, commit)| commit).collect();
-    assert_eq!(built, [base, head, &next.change.head].map(Sha::to_string));
+    let due = [base, head, &next.change.head];
+    assert_eq!(clone.built(), due.map(Sha::to_string));
     assert!(clone.shelf().holds(base).expect("a look"));
 }
 
@@ -521,27 +548,60 @@ fn the_base_of_an_open_request_is_read_before_the_next_push() {
     let clone = Clone::new();
     clone.desk.compiler.remarks(NOTHING);
     let Pointed { base, head, .. } = &clone.pushed.change;
-    let index = Desk::index_with_tests(head);
-    clone.shelf().keep(&index, Some(base)).expect("kept");
-    let draft = UnderReview {
-        draft: true,
-        ..clone.desk.request(head)
-    };
-    clone.opened.0.lock().expect("them").push(draft);
+    clone.compares(head, base);
     let newer = Desk::merged(&clone.path, 5);
-    let pushes = [6, 7].map(|n| {
-        let mut pushed = clone.at(&Desk::head(&clone.path, n));
-        pushed.change.base = newer.clone();
-        pushed.commits = [pushed.change.head.clone()].into();
-        pushed
-    });
+    let pushes = [6, 7].map(|n| clone.from(&newer, n));
     for pushed in &pushes {
         clone.pushes(pushed);
     }
     let [first, second] = pushes.map(|pushed| pushed.change.head);
-    let built = clone.desk.compiler.asked().into_iter();
-    let built: Vec<String> = built.map(|(_, commit)| commit).collect();
-    assert_eq!(built, [&newer, &first, base, &second].map(Sha::to_string));
+    let due = [&newer, &first, base, &second];
+    assert_eq!(clone.built(), due.map(Sha::to_string));
+}
+
+/// Break: read each base of the open requests before the push that waits.
+#[test]
+fn a_push_that_waits_goes_before_the_second_base() {
+    let clone = Clone::new();
+    clone.desk.compiler.remarks(NOTHING);
+    let Pointed { base, head, .. } = &clone.pushed.change;
+    let mut bases = [base.clone(), Desk::merged(&clone.path, 5)];
+    clone.compares(head, &bases[0]);
+    clone.compares(&Desk::head(&clone.path, 6), &bases[1]);
+    bases.sort();
+    let newer = Desk::merged(&clone.path, 7);
+    let [first, second] = [8, 9].map(|n| clone.from(&newer, n));
+    clone.desk.compiler.halts(Some(&bases[0]));
+    clone.pushes(&first);
+    clone.desk.compiler.begins(&bases[0]);
+    clone.hands_over(&second);
+    // With too many that wait it is answered as soon as it stands in line.
+    clone.served.waiting.store(1 << 10, Ordering::Relaxed);
+    assert_eq!(clone.asks(&second), Looked::UnderWay);
+    clone.served.waiting.store(0, Ordering::Relaxed);
+    clone.desk.compiler.halts(None);
+    assert!(matches!(clone.asks(&second), Looked::Said(_)));
+    clone.desk.compiler.begins(&bases[1]);
+    let [first, second] = [first, second].map(|pushed| pushed.change.head);
+    let due = [&newer, &first, &bases[0], &second, &bases[1]];
+    assert_eq!(clone.built(), due.map(Sha::to_string));
+}
+
+/// Break: try a base that gave nothing for now again after each push.
+#[test]
+fn a_base_that_gives_nothing_for_now_is_left_to_the_duty() {
+    let clone = Clone::new();
+    let Pointed { base, head, .. } = &clone.pushed.change;
+    clone.compares(head, base);
+    clone.desk.compiler.lacks_at(base, "no room");
+    let newer = Desk::merged(&clone.path, 5);
+    let pushes = [6, 7, 8].map(|n| clone.from(&newer, n));
+    for pushed in &pushes {
+        clone.pushes(pushed);
+    }
+    let [first, second, third] = pushes.map(|pushed| pushed.change.head);
+    let due = [&newer, &first, base, &second, &third];
+    assert_eq!(clone.built(), due.map(Sha::to_string));
 }
 
 /// Breaks: leave a merge that waits for its build alone behind the pushes; build its head after the push; build it again at
@@ -557,10 +617,8 @@ fn a_head_whose_merge_waits_is_read_before_the_push() {
         assert!(matches!(clone.pushes(pushed), Looked::Said(_)));
     }
     let Pointed { base, head, .. } = &clone.pushed.change;
-    let built = clone.desk.compiler.asked().into_iter();
-    let built: Vec<String> = built.map(|(_, commit)| commit).collect();
     let due = [base, head, &merges, &next.change.head];
-    assert_eq!(built, due.map(Sha::to_string));
+    assert_eq!(clone.built(), due.map(Sha::to_string));
 }
 
 /// Breaks: ring for the push's own commit alone, and a draft in line that waits for the base, or for the head that merges,
