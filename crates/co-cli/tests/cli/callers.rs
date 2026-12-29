@@ -204,7 +204,7 @@ impl World {
         let tools = self.folder.path().join("tools");
         fs::create_dir_all(&elsewhere)?;
         fs::create_dir_all(&tools)?;
-        tools.join("gh").script(&format!(
+        tools.join("gh").stand_in(&format!(
             "#!/bin/sh\ncat <<'END'\n{{\"url\":\"{REQUEST}\",\"headRefOid\":\"{head}\",\"baseRefName\":\"main\",\
              \"baseRefOid\":\"{base}\",\"author\":{{\"login\":\"somebody\"}},\"changedFiles\":1,\"state\":\"OPEN\",\
              \"headRefName\":\"change\",\"isDraft\":false}}\nEND\n"

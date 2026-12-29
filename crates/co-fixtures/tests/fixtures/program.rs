@@ -9,15 +9,15 @@ use std::{
 
 use co_fixtures::Program as _;
 
-/// Breaks: write each script into a file of its own, which macOS checks at its first start; run it under the name of the
+/// Breaks: write each stand-in into a file of its own, which macOS checks at its first start; run it under the name of the
 /// program that it links to; leave out its arguments; or keep the text of an earlier one.
 #[test]
-fn every_script_is_one_program_with_a_text_of_its_own() -> Result<(), Box<dyn Error>> {
+fn every_stand_in_is_one_program_with_a_text_of_its_own() -> Result<(), Box<dyn Error>> {
     let folder = tempfile::tempdir()?;
     let (one, other) = (folder.path().join("one"), folder.path().join("other"));
-    one.script("#!/bin/sh\necho before\n")?;
+    one.stand_in("#!/bin/sh\necho before\n")?;
     for path in [&one, &other] {
-        path.script("#!/bin/sh\necho \"$0 $# $2\"\nexit 3\n")?;
+        path.stand_in("#!/bin/sh\necho \"$0 $# $2\"\nexit 3\n")?;
         let ran = Command::new(path).args(["a", "b c"]).output()?;
         assert_eq!(ran.status.code(), Some(3), "{ran:?}");
         let said = String::from_utf8(ran.stdout)?;
@@ -30,13 +30,15 @@ fn every_script_is_one_program_with_a_text_of_its_own() -> Result<(), Box<dyn Er
     Ok(())
 }
 
-/// Break: leave the text of a shell's script beside one for another program.
+/// A script may be copied and linked. Breaks: keep the text of a stand-in that was here before; or make a stand-in of one for
+/// another program than the shell.
 #[test]
-fn a_script_for_another_program_stands_whole_in_its_file() -> Result<(), Box<dyn Error>> {
+fn a_script_stands_whole_in_its_file() -> Result<(), Box<dyn Error>> {
     let folder = tempfile::tempdir()?;
     let path = folder.path().join("one");
-    path.script("#!/bin/sh\necho before\n")?;
+    path.stand_in("#!/bin/sh\necho before\n")?;
     let text = "#!/usr/bin/env cat\nafter\n";
+    assert!(path.stand_in(text).is_err());
     path.script(text)?;
     assert_eq!(fs::read_to_string(&path)?, text);
     assert_eq!(path.text()?, text);

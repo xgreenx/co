@@ -2133,7 +2133,7 @@ impl Joining {
         case.tools
             .path()
             .join("gh")
-            .script(&script.join("\n"))
+            .stand_in(&script.join("\n"))
             .expect("the stand-in gh");
         Joining {
             case,
@@ -3094,10 +3094,10 @@ fn a_join_that_broke_off_after_its_push_is_ended_by_the_next_one() {
     let script = gh.text().expect("the stand-in gh");
     let broken = script.replace("\"pr view \"*) echo", "\"pr view \"*) exit 1; echo");
     assert_ne!(script, broken);
-    gh.script(&broken).expect("one that does not answer");
+    gh.stand_in(&broken).expect("one that does not answer");
     assert_ne!(joining.joins().code, Some(0));
     assert_eq!(joining.theirs().lines().count(), 3, "the push went through");
-    gh.script(&script).expect("one that answers");
+    gh.stand_in(&script).expect("one that answers");
     let ran = joining.joins();
     let calls = joining.case.gh_calls();
     assert!(
@@ -3247,7 +3247,7 @@ fn one_more_is_counted_outside_a_clone_and_when_it_is_opened_again() {
     let told = format!("in\n*/issues/*) echo '{text}' ;;\n\"pr view");
     let with_text = script.replacen("in\n\"pr view", &told, 1);
     assert_ne!(with_text, script);
-    gh.script(&with_text).expect("the stand-in gh");
+    gh.stand_in(&with_text).expect("the stand-in gh");
     let home = short_home();
     let stand_in = StandIn {
         home: home.path(),
@@ -3299,7 +3299,7 @@ fn one_more_is_counted_outside_a_clone_and_when_it_is_opened_again() {
 
     let closed_draft = with_text.replacen(r#""isDraft":false"#, r#""isDraft":true"#, 1);
     assert_ne!(closed_draft, with_text);
-    gh.script(&closed_draft).expect("the stand-in gh");
+    gh.stand_in(&closed_draft).expect("the stand-in gh");
     let ran = case.co("developer", &reopen, nowhere.path());
     assert!(ran.err.contains("A draft: true. On Some"), "{}", ran.err);
 }

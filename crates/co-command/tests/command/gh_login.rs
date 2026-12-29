@@ -141,7 +141,7 @@ impl GhFolder {
             "#!/bin/sh\ncase \"$1 $2\" in\n'alias list') printf '%s\\n' 'pc: pr comment' 'v: pr view' 'p: pr' 'w: pr --web' \
              \"sh: '!gh pr merge 9'\" ;;\n'repo view') {view} ;;\nesac\n"
         );
-        gh.script(&script).expect("the fake gh");
+        gh.stand_in(&script).expect("the fake gh");
         GhFolder {
             dir,
             gh,

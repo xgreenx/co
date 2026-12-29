@@ -289,7 +289,7 @@ fn a_pr_stacks_on_the_open_pr_that_heads_its_base() {
 fn the_queries_for_many_prs_go_out_together() {
     let dir = TempDir::new().expect("a temporary folder");
     let gh = dir.path().join("gh");
-    gh.script(
+    gh.stand_in(
         r#"#!/bin/sh
 met=$(dirname "$0")/met
 mkfifo "$met" 2>/dev/null

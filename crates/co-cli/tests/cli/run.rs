@@ -539,7 +539,7 @@ impl Case {
         ]
         .join("\n");
         self.path("bin/gh")
-            .script(&script)
+            .stand_in(&script)
             .expect("the stand-in gh");
     }
 
@@ -1266,7 +1266,7 @@ fn a_whole_run_that_github_does_not_take_says_why() {
         r#""status":"in_progress","conclusion":null"#,
     );
     assert_ne!(going, over);
-    gh.script(&going).expect("the stand-in gh");
+    gh.stand_in(&going).expect("the stand-in gh");
     let whole = [
         "add",
         "--front",
@@ -1452,7 +1452,7 @@ fn one_call_asks_github_for_the_jobs_of_a_commit_once() {
     let script = gh.text().expect("the stand-in gh");
     // A run's own process asks again at its turn, so each line names the process that asks.
     let notes = format!("#!/bin/sh\necho \"$PPID $*\" >> '{}'\n", asked.display());
-    gh.script(&script.replacen("#!/bin/sh\n", &notes, 1))
+    gh.stand_in(&script.replacen("#!/bin/sh\n", &notes, 1))
         .expect("the stand-in gh");
     let said = case.passes(
         "ada",
@@ -1575,7 +1575,7 @@ fn a_run_taken_out_says_what_goes_on_at_github() {
         // As the process of a run lays it before it pushes.
         fs::write(runs.join(format!("{commit}.github")), format!("{id}\n"))
             .expect("a file");
-        gh.script(script).expect("the stand-in gh");
+        gh.stand_in(script).expect("the stand-in gh");
         let id = id.to_string();
         let said = case.passes("ada", &["out", &id, "--because", "answered"]);
         let rest = said.strip_prefix(&format!("run {id} is out\n"));
@@ -1584,7 +1584,7 @@ fn a_run_taken_out_says_what_goes_on_at_github() {
         assert_eq!(rest.is_empty(), says.is_empty(), "{said}");
     }
 
-    gh.script(&going).expect("the stand-in gh");
+    gh.stand_in(&going).expect("the stand-in gh");
     case.passes("ada", &["add", "--", "cargo", "check"]);
     let here = case.passes("ada", &["out", "6", "--because", "answered"]);
     assert_eq!(here, "run 6 is out\n");

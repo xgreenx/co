@@ -26,11 +26,15 @@ use std::{
 /// writing, even earlier at this path, goes to every child another of its threads forks meanwhile, and Linux runs no
 /// file that is open for writing ("Text file busy").
 pub trait Program {
-    /// The script `text`. One for `/bin/sh` is a link to a program that is there since the build, and its text stands beside
-    /// it: macOS checks each new program at its first start, one after another, which takes seconds where many tests run.
+    /// The script `text`.
     fn script(&self, text: &str) -> io::Result<()>;
 
-    /// The text of the script here.
+    /// The script `text` for `/bin/sh`, which stays in this place: it is a link to a program that is there since the build,
+    /// and its text stands beside it. macOS checks each new program at its first start, one after another, so where many
+    /// tests run one waits for longer than `gh` may take.
+    fn stand_in(&self, text: &str) -> io::Result<()>;
+
+    /// The text of the script or stand-in here.
     fn text(&self) -> io::Result<String>;
 
     /// A copy of the program `from`.
@@ -42,12 +46,16 @@ pub trait Program {
 }
 
 impl Program for Path {
+    fn stand_in(&self, text: &str) -> io::Result<()> {
+        if !text.starts_with("#!/bin/sh\n") {
+            return Err(io::Error::other("a stand-in is a script for /bin/sh"));
+        }
+        fs::write(beside(self)?, text)?;
+        Writer::link(self)?.end()
+    }
+
     fn script(&self, text: &str) -> io::Result<()> {
         let beside = beside(self)?;
-        if text.starts_with("#!/bin/sh\n") {
-            fs::write(beside, text)?;
-            return Writer::link(self)?.end();
-        }
         if beside.exists() {
             fs::remove_file(beside)?;
         }
@@ -76,7 +84,7 @@ impl Program for Path {
         let reads = "#!/bin/sh\nlogin=${GH_CONFIG_DIR:-$HOME/.config/gh}/hosts.yml\n\
                      if [ -e \"$login\" ] && [ ! -r \"$login\" ]; then\n\
                      echo \"failed to read configuration: open $login: permission denied\" >&2; exit 1\nfi\n";
-        self.script(&self.text()?.replacen("#!/bin/sh\n", reads, 1))
+        self.stand_in(&self.text()?.replacen("#!/bin/sh\n", reads, 1))
     }
 }
 
