@@ -266,8 +266,8 @@ impl ToolCall {
             || self.diffs_rust()
     }
 
-    /// Whether the call showed the conversation the skill `file`: a Read of it, a `cat` in a line that
-    /// sends no output elsewhere, or the Skill tool loading its folder. Paths compare by their last two parts, the folder and the file,
+    /// Whether the call showed the conversation the skill `file`: a Read of it, a `cat` whose
+    /// output goes nowhere else, or the Skill tool loading its folder. Paths compare by their last two parts, the folder and the file,
     /// as `~`, `$HOME` and an absolute path all name it.
     pub fn reads_skill(&self, file: &Path) -> bool {
         let tail = |path: &Path| {
@@ -293,10 +293,15 @@ impl ToolCall {
             }
             _ if self.went_to_a_file() => false,
             _ => {
-                let kept = given.command.as_deref();
-                let kept = kept.is_some_and(|line| !line.contains(['|', '>']));
-                kept && given.words().any(|word| word == "cat")
-                    && given.words().any(named)
+                // What goes to standard error, or runs only where the command before it failed, sends no output of `cat` away.
+                let line = given.command.as_deref().unwrap_or_default();
+                let line = line.replace("2>&1", " ").replace("2>", " ");
+                let line = line.replace("||", ";").replace("&&", ";");
+                line.split([';', '\n']).any(|part| {
+                    !part.contains(['|', '>'])
+                        && ToolInput::split(part).any(|word| word == "cat")
+                        && ToolInput::split(part).any(named)
+                })
             }
         }
     }
