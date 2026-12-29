@@ -1254,38 +1254,60 @@ fn a_change_is_compared_with_the_files_that_it_does_not_touch() {
     );
 }
 
-/// Breaks: ask about a copy in a file that the default branch calls generated; take the word of the branch that a request
-/// goes into, or of the request itself; or leave out why its own word does not count.
+/// Breaks: ask about a copy in a file that the default branch calls generated, in a request into another branch too; take the
+/// word of the branch that such a one goes into, or of the request itself; leave out why its own word does not count; or have
+/// git read what a stranger wrote there.
 #[test]
 fn a_copy_in_a_file_that_a_program_writes_is_asked_of_nobody() {
     let marks = "onchain/here.sol linguist-generated\n";
-    let finds = |marked_before: bool, into_default: bool| -> Vec<String> {
+    let finds = |marked_by: &str, request: &str| -> Vec<String> {
+        let into_default = request == "into the default branch";
         let mut case = Case::new();
-        if marked_before {
+        if marked_by == "the default branch" {
             case.write(".gitattributes", marks);
         }
         case.base = case.push("onchain/there.sol", &contract("THERE"));
+        let main = case.base.clone();
+        if marked_by == "the branch below" {
+            case.write(".gitattributes", marks);
+        }
+        let below = case.push("README.md", "below\n");
+        if !into_default {
+            case.base = below;
+        }
         case.write(".gitattributes", marks);
         let head = case.push_built("onchain/here.sol", &contract("HERE"));
+        let git = |args: &[&str]| case.origin().git(args).expect("git");
+        git(&["branch", "change", head.as_str()]);
+        git(&["reset", "-q", "--hard", main.as_str()]);
         if let Some(open) = &mut *case.open.0.lock().expect("the requests") {
             for own in open {
                 own.below = into_default.then(|| "change".to_owned());
             }
         }
-        let linted = case.said_by(&case.asks(), &head);
+        case.build = case.asks().build;
+        if request == "from outside" {
+            case.opened_outside();
+            case.pass(&head);
+        }
+        let linted = case.says(&head);
+        assert!(!linted.has_gaps(), "{linted:?}");
         linted.finds.iter().map(ToString::to_string).collect()
     };
-    assert_eq!(finds(true, true), [""; 0]);
-    let into_another = finds(true, false);
-    assert_eq!(into_another.len(), 1, "{into_another:?}");
-    let by_itself = finds(false, true);
-    let [find] = by_itself.as_slice() else {
-        panic!("one place: {by_itself:?}")
-    };
-    assert!(
-        find.ends_with("which counts once the default branch says so"),
-        "{find}"
-    );
+    for request in ["into the default branch", "into another", "from outside"] {
+        assert_eq!(finds("the default branch", request), [""; 0]);
+        for marked_by in ["the branch below", "the request"] {
+            let found = finds(marked_by, request);
+            let [find] = found.as_slice() else {
+                panic!("one place, marked by {marked_by}: {found:?}")
+            };
+            assert_eq!(
+                find.ends_with("which counts once the default branch says so"),
+                request != "from outside",
+                "{find}"
+            );
+        }
+    }
 }
 
 /// A block that stands in a file whose path has other than ASCII letters, which git quotes in a list of lines. Breaks: read

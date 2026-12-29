@@ -114,7 +114,12 @@ impl<'c, 'e> Built<'c, 'e> {
             .map_err(|error| Refusal::new(format!("this program's file: {error}")))?;
         let by = (&rules, &reader, (&self.shelf, &HeadBuild::Soon));
         let asked = self.asked(&self.base);
-        let made = Written::of(&asked, compare.sides()).map_err(Refusal::of)?;
+        let made = Written::of(
+            &self.here.clone,
+            (Some(&self.base), Some(&self.head)),
+            compare.sides(),
+        )
+        .map_err(Refusal::of)?;
         let linted = Linter::of_ours(by, &asked, (&compare, &made), || self.below(to))
             .map_err(Refusal::of)?;
         let asked = [linted.asked(&rules), linted.unread()];
