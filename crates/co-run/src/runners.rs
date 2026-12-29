@@ -164,21 +164,23 @@ impl Runners {
             .find_map(|runner| runner.counts.told(line))
     }
 
-    /// How many tests ended, as cargo, nextest and Playwright tell it in a run's `output`, or else one of these; none where none
-    /// does.
+    /// How many tests ended in all, as cargo, nextest, Playwright and each of these tell it in a run's `output`; none where
+    /// none does. A line counts once.
     pub fn ran(&self, output: &str) -> Option<u64> {
         let lines = output.every_line().into_iter();
-        let lines: Vec<String> = lines.map(|line| line.shown()).collect();
-        let tallies = lines.iter().filter_map(|line| {
-            let found = TALLY.captures(line)?;
-            let counts = found.iter().skip(1).flatten();
-            let counts = counts.filter_map(|count| count.as_str().parse::<u64>().ok());
-            Some(counts.fold(0, u64::saturating_add))
+        let counts = lines.filter_map(|line| {
+            let line = line.shown();
+            Runners::tallied(&line).or_else(|| self.told(&line))
         });
-        let told = || lines.iter().filter_map(|line| self.told(line));
-        tallies
-            .reduce(u64::saturating_add)
-            .or_else(|| told().reduce(u64::saturating_add))
+        counts.reduce(u64::saturating_add)
+    }
+
+    /// How many tests `line` sums up, as cargo, nextest and Playwright do; none where it is no such line.
+    fn tallied(line: &str) -> Option<u64> {
+        let found = TALLY.captures(line)?;
+        let counts = found.iter().skip(1).flatten();
+        let counts = counts.filter_map(|count| count.as_str().parse::<u64>().ok());
+        Some(counts.fold(0, u64::saturating_add))
     }
 
     /// What the `output` of `command` tells of its tests; none where it tells of none and the command runs none.

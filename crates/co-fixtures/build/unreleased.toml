@@ -167,14 +167,6 @@ by = "manager"
 switch = { file = "fresh.toml", key = "rest" }
 
 [[feature]]
-name = "the last question of a review"
-does = "ends every review with one question, whatever the role"
-why = "a new company has not seen yet what its reviews leave out"
-needs = "a question that every reviewer can answer"
-by = "team-lead"
-switch = { file = "questions.toml", key = "closing" }
-
-[[feature]]
 name = "ways without a test"
 does = "asks the author about each way from an entry point down to the change that no test goes through"
 why = "it needs the index of who calls what, which a new company has not built"

@@ -41,6 +41,7 @@ use co_messages::{
         MergeLookRoute,
     },
 };
+use co_store::task::Task;
 use jiff::{
     SignedDuration,
     Timestamp,
@@ -291,6 +292,23 @@ impl<J: LooksAtMerges> MergeLooks<J> {
         slot.is_none_or(|slot| {
             slot.made.is_none() && slot.runs.is_none() && slot.failed.is_none()
         })
+    }
+
+    /// Judges each request that an open task links and that was never judged, one after the other.
+    pub(crate) fn judges_new(&self) -> Result<(), Refusal> {
+        let linked: BTreeSet<PullRequestRef> = self.0.staff.read(|index, _| {
+            let open = index.tasks().filter(|task| task.open());
+            open.flat_map(Task::unsettled_prs).cloned().collect()
+        })?;
+        for pr in &linked {
+            if self.before(pr).is_some() || !self.is_new(pr) || !self.is_open(pr)? {
+                continue;
+            }
+            if let Some(begun) = self.begins(pr, |slot| slot.made.is_none())? {
+                self.judges(pr, begun);
+            }
+        }
+        Ok(())
     }
 
     /// Gives what `judges` finds of `pr`, and keeps its words, unless somebody judges it for a member right now.

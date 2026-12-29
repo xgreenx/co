@@ -679,6 +679,11 @@ impl Program {
         self.kept.path().join("index.json")
     }
 
+    /// The folder that its build is kept in.
+    pub(crate) fn kept(&self) -> &Path {
+        self.kept.path()
+    }
+
     /// The clone.
     pub(crate) fn path(&self) -> &Path {
         self.clone.path()
@@ -1396,7 +1401,7 @@ fn a_build_goes_on_where_one_was_cut_while_git_wrote() -> Outcome {
     ])?;
     program.indexed()?;
     for lock in ["config.lock", "index.lock", "HEAD.lock"] {
-        fs::write(program.kept.path().join("code/.git").join(lock), "")?;
+        fs::write(program.kept.path().join("checkout/.git").join(lock), "")?;
         program.write("src/lib.rs", &format!("//! {lock}\n"))?;
         let commit = program.clone.path().commit_all(lock).parse()?;
         assert_eq!(*program.index_of(&commit)?.commit(), commit, "{lock}");
@@ -1486,7 +1491,7 @@ fn a_submodule_is_built_at_the_commit_that_is_named() -> Outcome {
     );
     // Whatever stands in the list, nothing goes but below the files.
     let outside = program.kept.path().join("outside");
-    let own = program.kept.path().join("code/.git/own");
+    let own = program.kept.path().join("checkout/.git/own");
     fs::create_dir(&outside)?;
     fs::create_dir(&own)?;
     let list = [
@@ -1497,7 +1502,7 @@ fn a_submodule_is_built_at_the_commit_that_is_named() -> Outcome {
         ".GIT/own",
         "",
     ];
-    let laid = program.kept.path().join("code/.git/submodules-laid");
+    let laid = program.kept.path().join("checkout/.git/submodules-laid");
     fs::write(laid, list.join("\n"))?;
     assert_eq!(built(FILLS, Some(0), &nowhere)?, Ok(()));
     assert!(outside.exists() && own.exists());
@@ -1619,7 +1624,7 @@ fn a_commit_and_its_submodules_have_one_bound_on_the_disk() -> Outcome {
         let why = "the files of the commit take more than 2048 MB";
         assert_eq!(refused.sentence(), why, "{which}");
         assert!(refused.lies_in_commit(), "{which}");
-        assert!(!program.kept.path().join("code").exists(), "{which}");
+        assert!(!program.kept.path().join("checkout").exists(), "{which}");
     }
     Ok(())
 }
@@ -2167,6 +2172,149 @@ fn only_what_may_pass_brings_another_try() -> Outcome {
     Ok(())
 }
 
+/// Runs what the system runs, with a cargo that tells its errors in another tongue: what a program quotes stays.
+struct Reworded;
+
+impl CommandRunner for Reworded {
+    fn run(&self, command: &co_core::Command) -> Result<Done, RunError> {
+        let done = System::default().run(command)?;
+        let said = String::from_utf8_lossy(&done.stderr);
+        let said: Vec<String> = said
+            .lines()
+            .map(|line| match line.split_once('`') {
+                Some((_, quoted)) if line.starts_with("error") => {
+                    format!("error: non `{quoted}")
+                }
+                None if line.starts_with("error") => "error: non".to_owned(),
+                _ => line.replace("Caused by:", "Perche:"),
+            })
+            .collect();
+        Ok(Done {
+            stderr: said.join("\n").into_bytes(),
+            ..done
+        })
+    }
+}
+
+/// Runs what the system runs, but that something ends each compiler: cargo tells that in its own words alone, after these
+/// messages.
+struct Killed(&'static str);
+
+impl CommandRunner for Killed {
+    fn run(&self, command: &co_core::Command) -> Result<Done, RunError> {
+        if !command.argv().iter().any(|word| word == "check") {
+            return System::default().run(command);
+        }
+        Ok(Done {
+            program: "cargo".to_owned(),
+            code: Some(101),
+            signal: None,
+            stdout: format!(
+                "{}{{\"reason\":\"build-finished\",\"success\":false}}\n",
+                self.0
+            )
+            .into_bytes(),
+            stderr: b"error: non `shop` (lib)\n".to_vec(),
+        })
+    }
+}
+
+/// Breaks: tell by a sentence of cargo whether another try is worth its time, so that a new version of it changes the answer.
+#[test]
+fn whose_fault_it_is_goes_by_no_sentence_of_cargo() -> Outcome {
+    const TOP: &str =
+        "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
+    let away =
+        format!("{TOP}[dependencies]\nlaid = {{ git = \"https://127.0.0.1:1/laid\" }}\n");
+    let gone = format!("{TOP}[dependencies]\nlaid = {{ path = \"laid\" }}\n");
+    let lock = "version = 4\n\n[[package]]\nname = \"shop\"\nversion = \"0.1.0\"\n";
+    let script = "fn main() { std::process::exit(1) }\n";
+    for (what, manifest, build, code, lies) in [
+        ("a manifest", "[package]\nname = 1\n", None, "", true),
+        ("a folder", &gone, None, "", true),
+        ("a host", &away, None, "", false),
+        ("the code", TOP, None, "fn shut( {}\n", true),
+        ("a script", TOP, Some(script), "", true),
+    ] {
+        let mut files = vec![
+            ("Cargo.lock", lock),
+            ("src/lib.rs", code),
+            (".cargo/config.toml", "[net]\nretry = 0\n"),
+            ("Cargo.toml", TOP),
+        ];
+        files.extend(build.map(|build| ("build.rs", build)));
+        let program = Program::of(&files)?;
+        program.write("Cargo.toml", manifest)?;
+        let commit = program.path().commit_all("what fails").parse()?;
+        for runner in [&System::default() as &dyn CommandRunner, &Reworded] {
+            let is_final = match program.build().run(&commit, runner) {
+                Ok(compiled) => {
+                    let index = Index::of_compiled(
+                        program.path(),
+                        commit.clone(),
+                        &compiled,
+                        runner,
+                    )?;
+                    !index.may_grow()
+                }
+                Err(refused) => refused.lies_in_commit(),
+            };
+            assert_eq!(is_final, lies, "{what}");
+        }
+    }
+    Ok(())
+}
+
+/// Breaks: hold a commit for one that does not compile where something ended the compiler, and never read it again; or do so
+/// where another package's build script was compiled by then and had not run.
+#[test]
+fn a_compiler_that_something_ended_is_started_again() -> Outcome {
+    let program = Program::new()?;
+    let commit = program.path().commit_all("the program").parse()?;
+    let unrun = r#"{"reason":"compiler-artifact","package_id":"path+file:///away/aside#aside@0.1.0","target":{"name":"build-script-build","kind":["custom-build"],"src_path":"/away/aside/build.rs"},"profile":{"test":false}}
+"#;
+    for messages in ["", unrun] {
+        let made = program.build().run(&commit, &Killed(messages)).map(drop);
+        let refused = made.expect_err("nothing was compiled");
+        assert!(!refused.lies_in_commit(), "{messages}: {refused}");
+    }
+    program.build().run(&commit, &System::default())?;
+    Ok(())
+}
+
+/// Breaks: read a commit of ours whose lock file lacks what a manifest asks for, though nobody can build that as it stands;
+/// take the file that cargo mended in the checkout for the commit's at the next try; or look for it by a path that has a link in
+/// it, which cargo's own has not.
+#[test]
+fn a_lock_file_behind_its_manifest_is_told_at_each_try() -> Outcome {
+    let program = Program::new()?;
+    let shop = fs::read_to_string(program.path().join("shop/Cargo.toml"))?;
+    let later = shop.replace("version = \"0.1.0\"", "version = \"0.2.0\"");
+    assert_ne!(later, shop);
+    program.write("shop/Cargo.toml", &later)?;
+    let commit = program.path().commit_all("without its lock file").parse()?;
+    let beside = tempfile::tempdir()?;
+    let linked = beside.path().join("linked");
+    symlink(program.kept.path(), &linked)?;
+    let machine = System::default();
+    for folder in [program.kept.path(), program.kept.path(), &linked] {
+        let build = Build {
+            folder,
+            ..program.build()
+        };
+        let compiled = build.run(&commit, &machine)?;
+        let index =
+            Index::of_compiled(program.path(), commit.clone(), &compiled, &machine)?;
+        assert_eq!(
+            index.lacks()?,
+            "error: its Cargo.lock is behind its Cargo.toml",
+            "{}",
+            folder.display()
+        );
+    }
+    Ok(())
+}
+
 /// Breaks: tell the first line of cargo's error alone, which names the package and not what is wrong with it; or compile the
 /// commit again for a folder that it does not hold.
 #[test]
@@ -2308,7 +2456,7 @@ fn code_without_a_workspace_is_told_so() -> Outcome {
         let done = program.compile(&program.clone.path().commit_all("less"))?;
         let told = String::from_utf8_lossy(&done.stderr).into_owned();
         assert!(!done.status.success() && told.contains(said), "{told}");
-        assert!(!program.kept.path().join("code").exists());
+        assert!(!program.kept.path().join("checkout").exists());
         Ok(())
     };
     let clone = program.clone.path();

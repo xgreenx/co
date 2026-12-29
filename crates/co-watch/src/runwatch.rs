@@ -26,6 +26,7 @@ use co_core::{
     Live,
     MANAGER,
     Repo,
+    Wording,
     company::OWNER,
     pattern,
 };
@@ -86,6 +87,8 @@ const RUN_LINES: usize = 20;
 /// What a held row's failure adds: its alert holds over several runs and has no task yet.
 /// A job log line's timestamp prefix, as GitHub writes it.
 static STAMP: LazyLock<Regex> = pattern!(r"^\x{feff}?\d{4}-\d\d-\d\dT[\d:.]+Z ?");
+// The patterns below read a job's log, which is text alone: GitHub's annotations name a failed step, and neither its tests nor
+// its crates.
 /// A test's end as nextest prints it, `FAIL [   0.006s] (12/80) crate::binary module::test`: its status, its crate, its
 /// binary and its name. `[> 60.000s]` is of a test that goes on. Only what a crate, a binary and a path of modules hold:
 /// a pull request's own test prints what it likes, and a name goes into a message.
@@ -109,6 +112,11 @@ static ERROR_PLACE: LazyLock<Regex> = pattern!(r"^\s*--> (\S+:\d+:\d+)$");
 /// A test that panicked, and where; its words stand below.
 static PANIC: LazyLock<Regex> =
     pattern!(r"^\s*thread '([^']+)' (?:\(\d+\) )?panicked at (\S+:\d+:\d+):$");
+/// How GitHub's runner ends the log of a job.
+const LAST_LINE: Wording = Wording::new(
+    "Cleaning up orphan processes",
+    "GitHub tells a job as completed while its log may still lack the last lines",
+);
 /// How many lines below an error or a panic are searched for its place and its words.
 const UNDER: usize = 8;
 /// How many of its last lines stand for a log that names no place.
@@ -697,9 +705,10 @@ impl JobLog<'_> {
         }
     }
 
-    /// Whether it holds the last line that GitHub's runner writes of a job.
+    /// Whether its last line is the one with which GitHub's runner ends a job.
     pub fn is_whole(&self) -> bool {
-        self.0.trim_end().ends_with(" Cleaning up orphan processes")
+        let last = self.0.trim_end().lines().next_back();
+        last.is_some_and(|line| LAST_LINE.is_in(line))
     }
 
     /// How the tests that `named` picks ended; none where a crate, a suite or a name of it has no test here, since the

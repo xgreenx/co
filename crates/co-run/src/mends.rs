@@ -118,7 +118,7 @@ impl Mends {
         clone: &Path,
         runner: &dyn CommandRunner,
     ) -> Result<Mended, Stays> {
-        let git = Git { clone, runner };
+        let git = Git::of(clone, runner);
         let mut mended = Mended::default();
         let patches = |mends: &[Mend]| -> String {
             mends.iter().map(|mend| mend.patch.as_str()).collect()

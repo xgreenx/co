@@ -328,7 +328,7 @@ impl Job {
         let Some(tests) = NamedTests::of(command) else {
             return Ok(BTreeSet::new());
         };
-        let code = MacCode::of(&Git { clone, runner }, &self.commit)?;
+        let code = MacCode::of(&Git::of(clone, runner), &self.commit)?;
         Ok(code.picked(&tests))
     }
 
@@ -338,7 +338,7 @@ impl Job {
         clone: &Path,
         runner: &dyn CommandRunner,
     ) -> Result<BTreeSet<String>, Stays> {
-        MacCode::unbuilt(&Git { clone, runner }, &self.commit)
+        MacCode::unbuilt(&Git::of(clone, runner), &self.commit)
     }
 }
 
@@ -416,19 +416,11 @@ impl Away<'_> {
         else {
             return Err(Stays::here("it is of no commit"));
         };
-        let git = Git {
-            clone: &what.clone,
-            runner: self.runner,
-        };
+        let git = Git::of(&what.clone, self.runner);
         let github = GitHub {
             address: self.github,
             runner: self.runner,
         };
-        let trials = what.picked.as_ref().filter(|picked| picked.tries());
-        let laid = trials
-            .map(|trials| trials.laid(&git, tree, &self.leaves.pins))
-            .transpose()?;
-        let tree = laid.as_ref().unwrap_or(tree);
         let shown = match look {
             Some(look) => look.came(),
             None => github.shown(&git, repo),
@@ -494,10 +486,7 @@ impl Away<'_> {
                 command.truncate(command.len() - what.command.len());
                 let mut own = Nextest::instead(&git, &goes, what)?;
                 Offers::asked_of(&mut own);
-                command.extend(match trials {
-                    Some(trials) => trials.command(own, what.folder.components().count()),
-                    None => own,
-                });
+                command.extend(own);
                 (goes, command)
             }
         };
@@ -550,10 +539,7 @@ impl Away<'_> {
         let Some(hosted) = self.leaves.hosted(repo) else {
             return Ok(false);
         };
-        let git = Git {
-            clone: &what.clone,
-            runner: self.runner,
-        };
+        let git = Git::of(&what.clone, self.runner);
         Ok(hosted.picked(&git, tree, &what.command)?.is_some())
     }
 
@@ -643,7 +629,7 @@ impl Away<'_> {
         commit: &Sha,
         builds_rust: bool,
     ) -> Result<Vec<String>, Stays> {
-        let entries = git.read(&["ls-tree", "-r", "-z", commit.as_str()])?;
+        let entries = git.listed(commit)?;
         let named = |entry: &&str| {
             let file = entry.rsplit(['\t', '/']).next().unwrap_or_default();
             let is_read = !builds_rust || !Package::OF_NODE.contains(&file);
@@ -747,16 +733,10 @@ impl Away<'_> {
         } = files;
         let mut known = git.names(&["ls-files", "-z"])?;
         if git.sha("HEAD")? != **commit {
-            known.extend(git.names(&[
-                "ls-tree",
-                "-r",
-                "-z",
-                "--name-only",
-                commit.as_str(),
-            ])?);
+            known.extend(git.paths(commit)?);
         }
         let left: Vec<String> = git
-            .names(&["ls-tree", "-r", "-z", "--name-only", tree.as_str()])?
+            .paths(tree)?
             .into_iter()
             .filter(|path| {
                 path.split('/').any(|part| part == LEFT_BEHIND) && !known.contains(path)

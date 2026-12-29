@@ -62,7 +62,7 @@ impl Look {
         let (address, clone, repo) = (address.to_owned(), clone.to_owned(), repo.clone());
         Look(Begun::by(move || {
             let (address, clone, runner) = (address.as_str(), clone.as_path(), &*runner);
-            GitHub { address, runner }.shown(&Git { clone, runner }, &repo)
+            GitHub { address, runner }.shown(&Git::of(clone, runner), &repo)
         }))
     }
 

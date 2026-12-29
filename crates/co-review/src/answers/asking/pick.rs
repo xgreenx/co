@@ -118,8 +118,7 @@ enum Turn {
 }
 
 impl<'r> Past<'r> {
-    /// The questions of `of_role` for this review: those it was asked before, else the ones whose turn it is, and the
-    /// closing one.
+    /// The questions of `of_role` for this review: those it was asked before, else the ones whose turn it is.
     pub(crate) fn pick<'q>(&self, of_role: OfRole<'q>) -> Pick<'q> {
         if let Some((line, asked)) = self.asked_here() {
             let before = Past {
@@ -127,7 +126,7 @@ impl<'r> Past<'r> {
                 ..*self
             };
             let led = before.led(&before.asked());
-            let questions = of_role.all.iter().chain(&of_role.closing);
+            let questions = of_role.all.iter();
             let mut kept: Vec<(usize, Picked<'q>)> = questions
                 .filter_map(|question| {
                     let place = asked.iter().position(|name| name == question.name)?;
@@ -283,7 +282,7 @@ impl<'q> OfRole<'q> {
         self.turns(&Before::default())
     }
 
-    /// The questions whose turn it is after the reviews `before`, and the closing one.
+    /// The questions whose turn it is after the reviews `before`.
     fn turns(&self, before: &Before<'_>) -> Vec<Picked<'q>> {
         let changed = |scope: &&InScope| {
             !before
@@ -323,13 +322,10 @@ impl<'q> OfRole<'q> {
             turns.push((turn, question));
         }
         turns.sort_by_key(|(turn, _)| *turn);
-        let picked = turns
+        turns
             .into_iter()
-            .map(|(_, question)| question)
-            .take(self.places);
-        picked
-            .chain(&self.closing)
-            .map(|question| Picked::of(question, &before.led))
+            .take(self.places)
+            .map(|(_, question)| Picked::of(question, &before.led))
             .collect()
     }
 }
