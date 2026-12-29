@@ -1377,8 +1377,8 @@ impl Build<'_> {
                 && let Some(text) = message.remark()
             {
                 let said = &mut read.compiled.said;
-                if said.hear(text)
-                    && message.message.as_ref().is_some_and(Remark::is_offer)
+                said.hear(text);
+                if message.message.as_ref().is_some_and(Remark::is_offer)
                     && let Some(top) = top
                     && let Ok(Verbatim { message }) = serde_json::from_str(line)
                 {

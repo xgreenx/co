@@ -90,17 +90,16 @@ impl Remarks {
     }
 
     /// Takes in `text`, which another crate may have given too: a library is compiled with its tests and without them.
-    /// Whether it is one more of those that are kept.
-    pub(crate) fn hear(&mut self, text: &str) -> bool {
+    pub(crate) fn hear(&mut self, text: &str) {
         if self.said.contains(text) {
-            return false;
+            return;
         }
         let held: usize = self.said.iter().map(String::len).sum();
         if held + text.len() > MOST {
             self.more += 1;
-            return false;
+        } else {
+            self.said.insert(text.to_owned());
         }
-        self.said.insert(text.to_owned())
     }
 
     /// Takes in `remark`, by which the compiler offers a rewrite in the workspace at `folder`.
