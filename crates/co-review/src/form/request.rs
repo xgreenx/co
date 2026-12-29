@@ -1,9 +1,12 @@
 //! The form of a request: what its author still says before it goes to its reviewers. `co pr hand <link>` writes it and hands
 //! it in.
 
-use std::path::{
-    Path,
-    PathBuf,
+use std::{
+    collections::BTreeMap,
+    path::{
+        Path,
+        PathBuf,
+    },
 };
 
 use co_core::{
@@ -64,6 +67,7 @@ use crate::{
         Company,
         CompanyError,
     },
+    findings::Prior,
     look::LookWords,
     outside::QuestionName,
 };
@@ -104,10 +108,22 @@ pub struct RequestForm {
     /// Its author's own review.
     review: Entries,
     merge: Box<RawValue>,
-    /// The mark of the review that was handed in at this head, which `co` writes: one that its author changed since has
-    /// another.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    handed: Option<String>,
+    /// What of it stands in the company's store, which `co` writes.
+    #[serde(default)]
+    handed: Handed,
+}
+
+/// The marks of what a form says as the store has it: what its author changed since has another. A mark holds no word of
+/// the form, which an edit of the whole file would change too.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Handed {
+    /// The review that was handed in at this head.
+    #[serde(default)]
+    review: Option<String>,
+    /// How to see each row live.
+    #[serde(default)]
+    looks: BTreeMap<String, String>,
 }
 
 /// A row that the request is for.
@@ -122,6 +138,15 @@ struct FormRow {
     /// What that has to show.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     shows: Option<String>,
+}
+
+impl FormRow {
+    /// The mark of how to see it live.
+    fn mark(&self) -> String {
+        let text = |said: &Option<String>| said.clone().unwrap_or_default();
+        let said = format!("{}\n{}", text(&self.look), text(&self.shows));
+        hex::encode(Sha256::digest(said))
+    }
 }
 
 /// A question on the change with its author's answer: one of the fields after `asks`.
@@ -325,9 +350,14 @@ impl RequestForm {
         self.text = None;
     }
 
-    /// The mark of its author's review as the form has it, whatever white space stands between.
+    /// The mark of its author's review as the form has it, whatever white space stands between. An earlier finding that it
+    /// leaves open says nothing new.
     fn review_mark(&self) -> Result<String, FormError> {
-        let said = (&self.checks, &self.critical, &self.review);
+        let mut review = self.review.clone();
+        review
+            .prior
+            .retain(|raw| raw.says::<Prior>().is_some_and(|prior| prior.ends()));
+        let said = (&self.checks, &self.critical, &review);
         let mut text = serde_json::to_string(&said).map_err(FormError::Unwritten)?;
         text.retain(|one| !one.is_whitespace());
         Ok(hex::encode(Sha256::digest(text)))
@@ -335,14 +365,24 @@ impl RequestForm {
 
     /// Takes its author's review for handed in.
     pub fn review_is_handed_in(&mut self) -> Result<(), FormError> {
-        self.handed = Some(self.review_mark()?);
+        self.handed.review = Some(self.review_mark()?);
         Ok(())
     }
 
     /// Whether its author changed the review since it was handed in at this head.
     pub fn review_changed(&self) -> Result<bool, FormError> {
         let mark = self.review_mark()?;
-        Ok(self.handed.as_ref().is_some_and(|handed| *handed != mark))
+        Ok(self
+            .handed
+            .review
+            .as_ref()
+            .is_some_and(|handed| *handed != mark))
+    }
+
+    /// Takes how to see its rows live for said.
+    pub fn looks_are_said(&mut self) {
+        let rows = self.rows.iter().filter_map(|row| row.says::<FormRow>());
+        self.handed.looks = rows.map(|row| (row.row.clone(), row.mark())).collect();
     }
 
     /// This form, which nobody filled in, with what `old` holds and still stands after `moved`; none where both are of one
@@ -353,8 +393,14 @@ impl RequestForm {
         moved: Option<&Moved>,
     ) -> Result<RequestForm, FormError> {
         let changed = old.review_changed()?;
-        let handed = old.handed.clone().filter(|_| moved.is_none());
-        let rows: Vec<FormRow> = old.rows.iter().filter_map(|row| row.says()).collect();
+        let handed = Handed {
+            review: old.handed.review.clone().filter(|_| moved.is_none()),
+            looks: self.handed.looks,
+        };
+        // Of a row whose words its author left as they were, the task has the newest.
+        let mut rows: Vec<FormRow> =
+            old.rows.iter().filter_map(|row| row.says()).collect();
+        rows.retain(|row| old.handed.looks.get(&row.row) != Some(&row.mark()));
         let rows = self.rows.into_iter().map(|raw| {
             let Some(blank) = raw.says::<FormRow>() else {
                 return Ok(raw);
@@ -427,7 +473,7 @@ impl RequestForm {
         };
         let mut form = written().map_err(FormError::Unwritten)?;
         // What `co` itself asks anew or no more is no change of its author's.
-        if form.handed.is_some() && !changed {
+        if form.handed.review.is_some() && !changed {
             form.review_is_handed_in()?;
         }
         Ok(form)
@@ -645,7 +691,7 @@ impl Company<'_, Store> {
             .iter()
             .map(|one| answered::ToAnswer::of(&task, &change, one));
         let written = || {
-            Ok::<_, serde_json::Error>(RequestForm {
+            let mut form = RequestForm {
                 request: request.clone(),
                 task: id.clone(),
                 head: head.clone(),
@@ -668,8 +714,10 @@ impl Company<'_, Store> {
                     after: Vec::new(),
                     runs: runs.collect(),
                 })?,
-                handed: None,
-            })
+                handed: Handed::default(),
+            };
+            form.looks_are_said();
+            Ok::<_, serde_json::Error>(form)
         };
         Ok(written().map_err(Refusal::of)?)
     }

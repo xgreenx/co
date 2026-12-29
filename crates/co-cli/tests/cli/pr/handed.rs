@@ -209,7 +209,8 @@ fn a_request_is_handed_in_by_its_form_alone() -> Result<(), Box<dyn Error>> {
 
 /// Breaks: write the form's text over one that was edited on GitHub since; send a merge line twice; or keep the first line
 /// where its author changed what the merge waits for, who merges it or what it is good for, at the same head; or keep the
-/// first review or how to see the row live where its author changed that, or write one of them twice.
+/// first review or how to see the row live where its author changed that, or write one of them twice; put the form's words on
+/// how to see the row live over newer ones; or write a review again for a finding that it leaves open.
 #[test]
 fn a_second_call_hands_in_what_changed_in_the_form() -> Result<(), Box<dyn Error>> {
     let case = Case::new();
@@ -297,6 +298,33 @@ fn a_second_call_hands_in_what_changed_in_the_form() -> Result<(), Box<dyn Error
         assert_eq!(look.how, "co costs --all", "{call}");
     }
     assert_eq!(reviews(), first + 1, "the review is the same");
+
+    let newer = [
+        "pr", "link", &case.task, NEW, "--row", "Lock", "--look", "co usage", "--shows",
+        "a sum",
+    ];
+    let ran = case.co("developer", &newer, &checkout.path());
+    assert_eq!(ran.code, Some(0), "{}{}", ran.out, ran.err);
+    hand();
+    let task = case.task();
+    let look = task.look_of("Lock").ok_or("nobody said how to see it")?;
+    assert_eq!(
+        (look.how.as_str(), look.shows.as_str()),
+        ("co usage", "a sum")
+    );
+
+    let found = r#""findings": [{"where": "docs/flow.md:1", "text": "a typo that a crafted case meets, a small fix", "severity": "low", "trigger": "crafted", "fix": "small", "rule": "RC-01"}]"#;
+    writes(&[(r#""findings": []"#, found)])?;
+    hand();
+    assert_eq!(reviews(), first + 2, "with a finding");
+    let words = ["pr", "hand", NEW, "--row", &row];
+    let asked = case.co("developer", &words, &checkout.path());
+    assert_ne!(asked.code, Some(0), "is it mended? {}", asked.out);
+    writes(&[(r#""fixed":null"#, r#""fixed":false"#)])?;
+    for call in ["answered", "handed in"] {
+        hand();
+        assert_eq!(reviews(), first + 2, "{call}");
+    }
     Ok(())
 }
 
