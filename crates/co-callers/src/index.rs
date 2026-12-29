@@ -58,6 +58,9 @@ pub struct Index {
     /// What the commit itself keeps the compiler from reading, a clause each, with why.
     #[serde(default)]
     pub(crate) unread: BTreeMap<String, String>,
+    /// The same of what needs a folder that the commit's own `.gitignore` keeps out of it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) ignored: BTreeMap<String, String>,
     /// Where a program would stand that reads some of what is missing: nothing stands there.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub(crate) absent: BTreeSet<PathBuf>,
@@ -268,10 +271,12 @@ impl Index {
             }
         }
         self.gaps.iter_mut().for_each(Cut::cut);
-        self.unread = mem::take(&mut self.unread)
-            .into_iter()
-            .map(|(part, why)| (cut(part), cut(why)))
-            .collect();
+        for parts in [&mut self.unread, &mut self.ignored] {
+            *parts = mem::take(parts)
+                .into_iter()
+                .map(|(part, why)| (cut(part), cut(why)))
+                .collect();
+        }
         self.files = self.files.map(|files| files.into_iter().map(cut).collect());
         self.outside = self.outside.map(|outside| {
             let outside = outside.into_iter();
@@ -325,8 +330,9 @@ impl Index {
             NoPart::InCommit(why) => {
                 self.unread.insert(what, why);
             }
-            // The gap is told, and no change is blamed for it.
-            NoPart::Ignored(_) => {}
+            NoPart::Ignored(why) => {
+                self.ignored.insert(what, why);
+            }
             NoPart::NotInstalled { absent, .. } => self.lack(absent),
             NoPart::NoNetwork(_) | NoPart::ForNow(_) => self.later = true,
         }
@@ -399,6 +405,7 @@ impl Index {
         part.gaps.retain(|gap| !self.gaps.contains(gap));
         self.gaps.extend(part.gaps);
         self.unread.extend(part.unread);
+        self.ignored.extend(part.ignored);
         self.lack(part.absent);
         self.later |= part.later;
         match (&mut self.lints, part.lints) {

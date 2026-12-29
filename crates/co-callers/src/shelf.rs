@@ -209,6 +209,9 @@ pub enum Reading {
     Index {
         /// What the commit itself keeps the compiler from reading, a clause each, with why.
         unread: BTreeMap<String, String>,
+        /// The same of what needs a folder that the commit's own `.gitignore` keeps out of it.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        ignored: BTreeMap<String, String>,
         /// When it is made again, where something that may pass kept a part out of it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         again: Option<Timestamp>,
@@ -299,7 +302,10 @@ impl Note {
 
     /// Whether the commit itself keeps a part out of its index, so that a change of a setting alone may bring that.
     fn lacks_part(&self) -> bool {
-        matches!(&self.reading, Reading::Index { unread, .. } if !unread.is_empty())
+        matches!(
+            &self.reading,
+            Reading::Index { unread, ignored, .. } if !unread.is_empty() || !ignored.is_empty()
+        )
     }
 
     /// Whether an index stands behind it that names what somebody may call.
@@ -652,6 +658,7 @@ impl Shelf {
         let index = fuller.as_ref().unwrap_or(index);
         let reading = Reading::Index {
             unread: index.unread.clone(),
+            ignored: index.ignored.clone(),
             again,
             absent: index.absent.clone(),
             lacks: index.lacks_now(),
@@ -1203,11 +1210,15 @@ impl Shelf {
             Some((
                 base,
                 Reading::Index {
-                    unread,
+                    mut unread,
+                    ignored,
                     again: None,
                     ..
                 },
-            )) => (base, unread),
+            )) => {
+                unread.extend(ignored);
+                (base, unread)
+            }
             Some((base, Reading::None(NoIndex::Never(Why::NoCode)))) => {
                 (base, BTreeMap::new())
             }
@@ -1216,9 +1227,13 @@ impl Shelf {
         Ok(match head.reading {
             Reading::None(NoIndex::Never(Why::Hindered(why))) => Some(why),
             Reading::None(_) => None,
-            Reading::Index { unread, .. } => {
+            Reading::Index {
+                unread, ignored, ..
+            } => {
+                let mut broken = bases.broken(base, &before, unread)?;
+                broken.extend(bases.taken(base, ignored)?);
                 let mut by_reason = BTreeMap::<String, Vec<String>>::new();
-                for (part, why) in bases.broken(base, &before, unread)? {
+                for (part, why) in broken {
                     by_reason.entry(why).or_default().push(part);
                 }
                 let new: Vec<String> = by_reason
@@ -1258,6 +1273,24 @@ impl Shelf {
                 .is_none_or(|part| read.iter().any(|file| part.covers(file)))
         });
         Ok(unread)
+    }
+
+    /// Those of the parts `ignored` by a change in which `base` did read a file.
+    fn taken(
+        &self,
+        base: &Sha,
+        mut ignored: BTreeMap<String, String>,
+    ) -> Result<BTreeMap<String, String>, ShelfError> {
+        if ignored.is_empty() {
+            return Ok(ignored);
+        }
+        let read = self.read(base)?.and_then(|index| index.files);
+        let read = read.unwrap_or_default();
+        ignored.retain(|part, _| {
+            Missing::of(part)
+                .is_some_and(|part| read.iter().any(|file| part.covers(file)))
+        });
+        Ok(ignored)
     }
 
     /// The projects of contracts to which the change of `asked` adds a guard, each with a switch at it; none where the lints
