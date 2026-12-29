@@ -50,6 +50,7 @@ use crate::{
     cmd::hook::{
         call::ToolCall,
         closed::{
+            Text,
             Unsaid as _,
             searched,
         },
@@ -248,7 +249,7 @@ impl Heard {
         let (calls, ran, speaks) = match &given.command {
             Some(command) => {
                 let filled = Ran::with_known_variables(command, "~");
-                let inner = commands(&filled);
+                let inner = Inner::each(&Ran::without_heredocs(&filled));
                 let speaks = inner.iter().any(|inner| inner.ran.speaks());
                 let ran = inner.iter().map(Inner::plain).collect();
                 let calls = if speaks {
@@ -434,6 +435,12 @@ pub(crate) struct Inner {
 }
 
 impl Inner {
+    /// Each command `line` runs, those inside its quotes too, as in `echo "$(curl x)"`.
+    fn each(line: &str) -> Vec<Inner> {
+        let hidden = Text::hidden(line).into_iter().flat_map(Inner::each);
+        commands(line).into_iter().chain(hidden).collect()
+    }
+
     /// Its words, the program by its name alone, without the text it carries.
     fn plain(&self) -> Plain {
         let words = iter::once(self.ran.program.as_str()).chain(self.ran.works_on());

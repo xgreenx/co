@@ -2712,6 +2712,16 @@ enum Within {
 }
 
 impl Text {
+    /// Each line that `line` runs inside its quotes or backticks, where [`Ran::all`] reads no command.
+    pub(crate) fn hidden(line: &str) -> Vec<&str> {
+        let each = Text::Line.inner(line).into_iter();
+        each.flat_map(|inner| match inner.hidden {
+            true => vec![inner.line],
+            false => Text::hidden(inner.line),
+        })
+        .collect()
+    }
+
     /// The commands `text` runs inside its words, each with those inside it. One that stays open runs to the end.
     pub(crate) fn inner(self, text: &str) -> Vec<Inner<'_>> {
         let mut found = Vec::new();

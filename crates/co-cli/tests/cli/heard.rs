@@ -205,7 +205,7 @@ fn a_missed_event_says_why() {
 
 /// An answer counts with the words of the command that gave it and without the words it must not hold, a failed call's
 /// too; what a call that speaks prints is no answer. Breaks: hear what `co msg`
-/// prints; or take a path or a pattern that holds the command for the command.
+/// prints; take a path or a pattern that holds the command for the command; or miss one that runs inside quotes.
 #[test]
 fn an_answer_is_heard_with_the_words_of_its_command() {
     let mut refused = event(On::Answer, &["[remote rejected]", "workflow"]);
@@ -213,6 +213,12 @@ fn an_answer_is_heard_with_the_words_of_its_command() {
     refused.lacks = vec!["dry run".to_owned()];
     let text = "! [remote  rejected]\n main (refusing to update Workflow x)";
     assert!(Heard::call(&ran("git push 2>&1 | tail -3", text)).fires(&refused));
+    for command in ["echo \"$(git push 2>&1)\"", "echo $(echo \"`git push`\")"] {
+        assert!(
+            Heard::call(&ran(command, text)).fires(&refused),
+            "{command}"
+        );
+    }
     let mut failed = ran("git push", "");
     failed.tool_response = None;
     failed.error = Some(format!("Exit code 1\n{text}"));
@@ -223,6 +229,7 @@ fn an_answer_is_heard_with_the_words_of_its_command() {
         ("co msg show 7 # git push", text.to_owned()),
         ("C=/w/bin/co; git push; $C recall push", text.to_owned()),
         ("tail '/w/git push/log'", text.to_owned()),
+        ("echo '$(git push)'", text.to_owned()),
         ("grep 'git push' log", text.to_owned()),
     ] {
         assert!(
