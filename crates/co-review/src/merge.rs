@@ -661,15 +661,16 @@ impl State {
             })
     }
 
-    /// What the checks still owe: the failed ones by name, those that GitHub never started apart, that they failed where
-    /// GitHub names none, or that some run.
+    /// What the checks still owe: the failed ones by name, those that GitHub never started apart and those billing kept from
+    /// starting aside, that they failed where GitHub names none, or that some run.
     fn owed_checks(&self) -> Option<String> {
         let ci = &self.standing.ci;
         let (unstarted, failed): (Vec<&str>, Vec<&str>) = ci
             .failing
             .iter()
+            .filter(|name| !ci.refused.contains(name))
             .map(String::as_str)
-            .partition(|name| ci.refused.iter().any(|refused| refused == name));
+            .partition(|name| ci.unstarted.iter().any(|unstarted| unstarted == name));
         let named = [
             ("these checks failed", failed),
             ("GitHub never started these", unstarted),

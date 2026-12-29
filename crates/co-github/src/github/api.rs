@@ -3,7 +3,7 @@
 use std::{
     collections::{
         BTreeMap,
-        HashSet,
+        HashMap,
     },
     mem,
     thread,
@@ -40,6 +40,7 @@ use crate::github::{
         Failure,
         Fragment,
         InRepository,
+        NeverStarted,
         Nodes,
         Unstarted,
     },
@@ -474,10 +475,13 @@ impl Calls<'_> {
         self.ask(|app| Ok(self.api.answer(query, texts, app)?.data))
     }
 
-    /// Which of `runs`, check runs by id, are jobs that GitHub never started: `Unstarted::BATCH` of them per
+    /// Which of `runs`, check runs by id, are jobs that GitHub never started, each with why: `Unstarted::BATCH` of them per
     /// query, and no query for none.
-    pub(crate) fn unstarted(&self, runs: &[&str]) -> Result<HashSet<String>> {
-        let mut unstarted = HashSet::new();
+    pub(crate) fn unstarted(
+        &self,
+        runs: &[&str],
+    ) -> Result<HashMap<String, NeverStarted>> {
+        let mut unstarted = HashMap::new();
         for batch in runs.chunks(Unstarted::BATCH) {
             let ids: Vec<String> = batch.iter().map(|id| literal(id)).collect();
             let (text, name) = (Unstarted::TEXT, Unstarted::NAME);
@@ -486,8 +490,13 @@ impl Calls<'_> {
                 ids.join(", ")
             );
             let answer: Nodes<Option<Unstarted>> = self.graphql(&query, &[])?;
-            unstarted
-                .extend(answer.nodes.into_iter().flatten().filter_map(Unstarted::id));
+            unstarted.extend(
+                answer
+                    .nodes
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Unstarted::why),
+            );
         }
         Ok(unstarted)
     }

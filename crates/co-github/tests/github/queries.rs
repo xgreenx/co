@@ -957,37 +957,79 @@ const REFUSED: &str = include_str!("../checks/refused-for-billing.json");
 /// A made-up answer for PR 23: its docs check ran and exited 1.
 const FAILED: &str = include_str!("../checks/failed-on-code.json");
 
-/// GitHub's answer for check runs, each a job by its id with how many steps it began; null for one that is gone.
+/// GitHub's answer for check runs, each a job by its id with how many steps it began, one without a step refused for
+/// billing; null for one that is gone.
 fn begun(runs: &[(&str, Option<u32>)]) -> Answer {
     let node = |(id, steps): &(&str, Option<u32>)| {
         steps.map_or("null".to_owned(), |steps| {
+            let said = if steps == 0 { UNPAID } else { "" };
             let page = "https://github.com/acme/site/actions/runs/7/job/9";
-            check_run(id, steps, page)
+            check_run(id, steps, page, said)
         })
     };
     let nodes: Vec<String> = runs.iter().map(node).collect();
     Answer::ok(format!(r#"{{"data": {{"nodes": [{}]}}}}"#, nodes.join(",")))
 }
 
-/// The check run `id` of the run 7 with the number 9, `steps` and its `page`.
-fn check_run(id: &str, steps: u32, page: &str) -> String {
+/// What GitHub notes on a job that it did not start, for the account's billing.
+const UNPAID: &str = "The job was not started because recent account payments have failed or your spending limit needs to be increased.";
+
+/// The check run `id` of the run 7 with the number 9, `steps`, its `page` and what GitHub `said` first of it.
+fn check_run(id: &str, steps: u32, page: &str, said: &str) -> String {
     format!(
         r#"{{"id": "{id}", "databaseId": 9, "detailsUrl": "{page}", "steps": {{"totalCount": {steps}}},
+        "annotations": {{"nodes": [{{"message": "{said}"}}]}},
         "checkSuite": {{"workflowRun": {{"databaseId": 7}}}}}}"#
     )
 }
 
-/// GitHub's answer for the three failed runs of [`REFUSED`].
-fn unbegun() -> Answer {
-    begun(&["run-1", "run-2", "run-3"].map(|run| (run, Some(0))))
+/// GitHub's answer for the three failed runs of [`REFUSED`], each a job without a step of which it said what `said` holds.
+fn unbegun(said: [&str; 3]) -> Answer {
+    let page = "https://github.com/acme/site/actions/runs/7/job/9";
+    let runs = ["run-1", "run-2", "run-3"].iter().zip(said);
+    let nodes: Vec<String> = runs
+        .map(|(id, said)| check_run(id, 0, page, said))
+        .collect();
+    Answer::ok(format!(r#"{{"data": {{"nodes": [{}]}}}}"#, nodes.join(",")))
 }
 
-/// A job GitHub never started reads failed and refused, and its PR is not red; one that ran and failed is red. Break: ask no
-/// steps of a failed run, and PR 64 reads red though none of its code ran.
+/// A job that GitHub never started for another reason, such as a deployment that a person refused, is red. Breaks: take each
+/// job without a step for one refused for billing, or give it no name of its own.
 #[test]
-fn a_job_github_never_started_is_not_red() {
+fn a_job_never_started_for_another_reason_is_red() {
+    let pr = reference("https://github.com/acme/site/pull/64");
+    for (said, refused, unstarted) in [
+        (
+            [""; 3],
+            &[][..],
+            &["Unit tests", "Benchmarks", "Release build"][..],
+        ),
+        (
+            [UNPAID, "", UNPAID],
+            &["Unit tests", "Release build"],
+            &["Benchmarks"],
+        ),
+    ] {
+        let script = ScriptedGh::new(&[Answer::ok(REFUSED), unbegun(said)]);
+        let read = script
+            .gh()
+            .checks(slice::from_ref(&pr))
+            .and_then(Answers::whole);
+        let ci = &read.expect("the checks")[&pr];
+        assert_eq!(ci.refused, refused);
+        assert_eq!(ci.unstarted, unstarted);
+        assert!(ci.red());
+        // The first run alone tells when it ended.
+        assert_eq!(ci.failed.is_some(), said[0].is_empty());
+    }
+}
+
+/// A job GitHub never started for the account's billing reads failed and refused, and its PR is not red; one that ran and
+/// failed is red. Break: ask nothing of a failed run, and PR 64 reads red though none of its code ran.
+#[test]
+fn a_job_refused_for_billing_is_not_red() {
     let pr = "https://github.com/acme/site/pull/64";
-    let script = ScriptedGh::new(&[Answer::ok(REFUSED), unbegun()]);
+    let script = ScriptedGh::new(&[Answer::ok(REFUSED), unbegun([UNPAID; 3])]);
     let checks = script
         .gh()
         .checks(&[reference(pr)])
@@ -997,6 +1039,7 @@ fn a_job_github_never_started_is_not_red() {
     assert_eq!(ci.state, Some(RollupState::Failure));
     assert_eq!(ci.failing, ["Unit tests", "Benchmarks", "Release build"]);
     assert_eq!(ci.refused, ci.failing);
+    assert_eq!(ci.unstarted, [""; 0]);
     assert!(!ci.red());
     let query = script.query(1);
     assert!(
@@ -1004,6 +1047,7 @@ fn a_job_github_never_started_is_not_red() {
         "{query}"
     );
     assert!(query.contains("steps(first: 1) { totalCount }"), "{query}");
+    assert!(query.contains("annotations(first: 1)"), "{query}");
 
     let pr = "https://github.com/acme/site/pull/23";
     let checks = ScriptedGh::new(&[Answer::ok(FAILED), begun(&[("run-1", Some(4))])])
@@ -1021,7 +1065,8 @@ fn a_job_github_never_started_is_not_red() {
 
 /// A program may make a check run in the name of a workflow's run: it has no steps, and fails all the same. Two workflows may
 /// each run a check of one name, and the one that ran failed. Breaks: take each check run without steps for a job that never
-/// started, or a name for refused where another check of it ran and failed.
+/// started, though GitHub's words on it speak of billing, or a name for refused where another check of it ran and failed, or
+/// was not started for another reason.
 #[test]
 fn a_check_that_failed_is_not_hidden_by_one_that_never_started() {
     let pr = reference("https://github.com/acme/site/pull/64");
@@ -1053,7 +1098,7 @@ fn a_check_that_failed_is_not_hidden_by_one_that_never_started() {
     ] {
         let runs = ["run-1", "run-2", "run-3"].iter().zip(pages).zip(steps);
         let nodes: Vec<String> = runs
-            .map(|((id, page), steps)| check_run(id, steps, page))
+            .map(|((id, page), steps)| check_run(id, steps, page, UNPAID))
             .collect();
         let told = format!(r#"{{"data": {{"nodes": [{}]}}}}"#, nodes.join(","));
         let script = ScriptedGh::new(&[Answer::ok(checks), Answer::ok(told)]);
@@ -1176,7 +1221,7 @@ const STATUSES: &str = include_str!("../checks/statuses-failed-apart.json");
 
 /// CI is red since the first of its failing checks ended: a check that fails after it leaves that time, a rerun moves
 /// it. Break: read the last one's end, and each check that fails beside the first is a new failure; count the jobs
-/// GitHub never started, and a rerun beside one of them ends at the same time; ask the steps of a run that
+/// refused for billing, and a rerun beside one of them ends at the same time; ask the steps of a run that
 /// passed, and it costs a connection. Beside it stands the last one's end: break it as the first's.
 #[test]
 fn ci_is_red_since_the_first_check_that_ran_and_failed() {
@@ -1205,10 +1250,10 @@ fn ci_is_red_since_the_first_check_that_ran_and_failed() {
             Some("2026-12-02T07:31:50+00:00"),
         ),
         (
-            vec![Answer::ok(REFUSED), unbegun()],
+            vec![Answer::ok(REFUSED), unbegun([UNPAID; 3])],
             billed,
             None,
-            Some("2026-11-09T10:15:42+00:00"),
+            None,
         ),
     ] {
         let script = ScriptedGh::new(&answers);
@@ -1336,7 +1381,7 @@ fn a_heads_checks_tell_the_cancelled_the_running_and_the_required() {
         .clone();
     assert_eq!(ci.failing, ["tests on macos", "lints"]);
     assert_eq!(ci.cancelled, ["tests on macos"]);
-    assert_eq!(ci.refused, [""; 0]);
+    assert_eq!((ci.refused.len(), ci.unstarted.len()), (0, 0));
     // One that GitHub gave up told nothing, so a merge still waits for it.
     assert_eq!(ci.running, ["nightly", "tests on windows", "docs"]);
     let at =
@@ -1722,7 +1767,7 @@ fn the_required_checks_of_a_head_decide_how_it_stands() {
 #[test]
 fn a_failure_beside_a_refused_run_is_red() {
     let pr = "https://github.com/acme/site/pull/64";
-    let checks = ScriptedGh::new(&[Answer::ok(REFUSED), unbegun()])
+    let checks = ScriptedGh::new(&[Answer::ok(REFUSED), unbegun([UNPAID; 3])])
         .gh()
         .checks(&[reference(pr)])
         .and_then(Answers::whole)

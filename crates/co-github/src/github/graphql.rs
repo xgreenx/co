@@ -83,7 +83,10 @@ pub(crate) use tips::{
     Newest,
     TipsRaw,
 };
-pub(crate) use unstarted::Unstarted;
+pub(crate) use unstarted::{
+    NeverStarted,
+    Unstarted,
+};
 
 /// A fragment on `PullRequest`, its text, and how many PRs one query asks it for: GitHub caps a query's cost.
 pub(crate) trait Fragment: DeserializeOwned + Send {

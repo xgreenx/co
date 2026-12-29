@@ -3861,6 +3861,26 @@ fn ci_red_only_from_runs_refused_for_billing_is_not_told() {
     assert_eq!(watched.next(), watched.merged());
 }
 
+/// Break: count a job that GitHub never started for another reason as one refused for billing, and the author of a request
+/// that waits for it hears nothing.
+#[test]
+fn ci_red_only_from_a_job_that_never_started_is_told() {
+    let unstarted = Ci {
+        unstarted: vec!["test".to_owned()],
+        ..ci(RollupState::Failure, &["test"])
+    };
+    let github = FakeGitHub {
+        ci: [(URL.to_owned(), unstarted)].into(),
+        ..FakeGitHub::new()
+    };
+    let watched = Watched::of(github);
+
+    watched.event(Kind::CheckSuite, Some(9));
+
+    let red = format!("{}: {URL}: CI red at 0123456: test", watched.task);
+    assert_eq!(watched.next(), watched.to_developer(red));
+}
+
 /// Break: drop a red rollup whose failing runs are partly refused for billing, and the check that ran and failed goes
 /// untold.
 #[test]

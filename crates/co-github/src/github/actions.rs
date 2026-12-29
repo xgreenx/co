@@ -16,7 +16,7 @@ use serde::{
 use crate::github::stamp::Stamp;
 
 /// What GitHub notes on a job that it did not start because of the account's billing. No field tells it from a job whose
-/// deployment a person refused, so these words alone decide whether managers are asked to pay.
+/// deployment a person refused, so these words alone decide whether managers are asked to pay and whether it holds a merge.
 const BILLING: [&str; 2] = ["spending limit", "account payments have failed"];
 
 /// A workflow run.

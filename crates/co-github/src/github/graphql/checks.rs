@@ -1,7 +1,7 @@
 //! How the checks of a PR's head stand.
 
 use std::{
-    collections::HashSet,
+    collections::HashMap,
     hash::Hash,
 };
 
@@ -20,6 +20,7 @@ use crate::github::{
     graphql::{
         Author,
         Fragment,
+        NeverStarted,
         Nodes,
         PR_BATCH,
         merge_state::BranchRef,
@@ -235,11 +236,11 @@ fn first_of_each<N: Eq + Hash + Into<String>>(
 }
 
 impl Ci {
-    /// From one PR of the Checks fragment and the ids of the jobs that GitHub never started, `unstarted`, as
-    /// they stand at `now`; None for a PR with no commit.
+    /// From one PR of the Checks fragment and the jobs that GitHub never started, `unstarted`, by the ids of their check
+    /// runs, as they stand at `now`; None for a PR with no commit.
     pub(crate) fn of(
         raw: ChecksRaw,
-        unstarted: &HashSet<String>,
+        unstarted: &HashMap<String, NeverStarted>,
         now: At,
     ) -> Option<Self> {
         let into_default = raw.based_on_default();
@@ -254,31 +255,39 @@ impl Ci {
         };
         let contexts = rollup.map(Rollup::newest).unwrap_or_default();
         let runs = || contexts.iter().copied();
-        let refused = |c: &Context| {
-            !c.cancelled() && c.run().is_some_and(|run| unstarted.contains(run))
+        let never = |c: &Context| {
+            let run = c.run().filter(|_| !c.cancelled())?;
+            unstarted.get(run).copied()
         };
-        // Two workflows may each run a check of one name.
-        let ran_and_failed =
-            |name: &str| runs().any(|c| c.name() == name && c.failed() && !refused(c));
+        let refused = |c: &Context| never(c) == Some(NeverStarted::Billing);
+        // Two workflows may each run a check of one name: none where one of them ran and failed.
+        let why = |name: &str| {
+            let mut failed = runs().filter(|c| c.name() == name && c.failed());
+            failed.try_fold(NeverStarted::Billing, |why, c| Some(why.max(never(c)?)))
+        };
+        let failing = first_of_each(runs().filter(|c| c.failed()).map(Context::name));
+        let kept = |by: NeverStarted| {
+            let names = failing.iter().filter(|name| why(name) == Some(by));
+            names.cloned().collect()
+        };
         let failed_itself =
             |name: &str| runs().any(|c| c.name() == name && c.failed() && !c.cancelled());
         let failed = || {
-            let ran = runs().filter(|c| c.failed() && !refused(c));
-            ran.filter_map(Context::ended)
+            let red = runs().filter(|c| c.failed() && !refused(c));
+            red.filter_map(Context::ended)
         };
         Some(Self {
             head: commit.oid,
             draft: raw.is_draft,
             state,
-            failing: first_of_each(runs().filter(|c| c.failed()).map(Context::name)),
-            refused: first_of_each(
-                runs()
-                    .filter(|c| refused(c))
-                    .map(Context::name)
-                    .filter(|name| !ran_and_failed(name)),
-            ),
+            refused: kept(NeverStarted::Billing),
+            unstarted: kept(NeverStarted::Otherwise),
+            failing,
             failed: failed().min(),
-            last_owed: runs().filter_map(Context::owed).max(),
+            last_owed: runs()
+                .filter(|c| !refused(c))
+                .filter_map(Context::owed)
+                .max(),
             cancelled: first_of_each(
                 runs()
                     .filter(|c| c.cancelled())

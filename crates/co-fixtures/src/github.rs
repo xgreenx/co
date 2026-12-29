@@ -164,6 +164,7 @@ pub fn ci_at(
         state,
         failing: Vec::new(),
         refused: Vec::new(),
+        unstarted: Vec::new(),
         failed: None,
         last_owed: None,
         cancelled: Vec::new(),

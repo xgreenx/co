@@ -522,7 +522,7 @@ impl GitHub for Gh {
                     return Err(error);
                 }
                 unread.extend(Unread::all(&red, error));
-                HashSet::new()
+                HashMap::new()
             }
         };
         let now = SystemClock.now().into();
