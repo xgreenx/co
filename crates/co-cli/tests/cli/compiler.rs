@@ -1601,6 +1601,7 @@ fn a_cause_that_may_pass_is_told_alone() -> Outcome {
     let path = world.path().canonicalize()?;
     let compiler = compiler(&path, &[])?;
     fs::create_dir_all(compiler.home.path().join("files"))?;
+    fs::create_dir_all(compiler.build.path())?;
     let program = path.join("co");
     let compiler = OwnCompiler {
         program: program.clone(),
