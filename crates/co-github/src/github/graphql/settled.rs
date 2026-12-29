@@ -33,6 +33,7 @@ pub(crate) struct SettledRaw {
     merged_at: Option<Stamp>,
     merged_by: Option<Named>,
     closed_at: Option<Stamp>,
+    base_ref_name: String,
     head_ref_name: Option<String>,
     is_cross_repository: bool,
     head_ref_oid: Sha,
@@ -65,6 +66,7 @@ impl From<SettledRaw> for Settlement {
                 .filter(|_| merged)
                 .map(|a| a.login.to_string())
                 .unwrap_or_default(),
+            base: raw.base_ref_name,
             branch: raw.head_ref_name.unwrap_or_default(),
             fork: raw.is_cross_repository,
             head: raw.head_ref_oid,

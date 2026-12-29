@@ -357,6 +357,13 @@ impl MergeTable {
         *self.retargeter.of(repo)
     }
 
+    /// Whether a branch may stand on another one of the repo: commits that land anew conflict with those that it holds, and its
+    /// author has to move its base.
+    pub fn stacks(&self, repo: &Repo) -> bool {
+        self.method_of(repo) != AskedMethod::Rebase
+            && self.retargeter_of(repo) == Account::App
+    }
+
     /// Whether the author's own approve stands for the reviews each of the repo's PRs needs, in `task`.
     pub fn on_own_checks(&self, repo: &Repo, task: &str) -> bool {
         self.own_checks

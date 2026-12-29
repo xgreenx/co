@@ -76,6 +76,7 @@ fn opened(member: bool) -> Head {
         author: Login::from("someone"),
         member,
         base: "main".to_owned(),
+        branch: "feature".to_owned(),
         deleted_base: None,
         asked: Vec::new(),
     }

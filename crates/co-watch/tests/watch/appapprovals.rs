@@ -280,6 +280,7 @@ fn shown(opener: &str, draft: bool, reviews: Vec<GitHubReview>) -> FakeGitHub {
         author: Login::from(opener),
         member: false,
         base: "main".into(),
+        branch: "feature".to_owned(),
         deleted_base: None,
         asked: Vec::new(),
     };

@@ -895,3 +895,103 @@ fn a_push_whose_tests_nothing_tells_runs_none_and_says_so() {
     let told = pushes.told().expect("words of its checks");
     assert!(told.contains("no test ran: "), "{told}");
 }
+
+impl Pushes {
+    /// Has the clone know its branch as pushed, and main one commit further, which holds `text` in `file`; that commit.
+    fn main_moves(&self, file: &str, text: &str) -> String {
+        let clone = self.clone();
+        clone.run(&["update-ref", "refs/remotes/origin/lights", "HEAD"]);
+        clone.run(&["checkout", "-q", "--detach", "origin/main"]);
+        fs::write(clone.join(file), text).expect("a file");
+        clone.commit_paths(&[file], "main goes on");
+        let main = clone.head();
+        clone.holds_origins("main", &main);
+        clone.run(&["checkout", "-q", "lights"]);
+        main
+    }
+
+    /// Merges the main branch that the clone knows into its branch; the clone.
+    fn takes_main_in(&self) -> PathBuf {
+        let clone = self.clone();
+        clone.run(&["merge", "-q", "--no-edit", "origin/main"]);
+        clone
+    }
+}
+
+/// What a clone goes through before its push.
+type Before = fn(&Pushes);
+
+/// What the hint of a push that was not needed begins with.
+const NOT_NEEDED: &str = "co: this push only takes `main` in, and nothing conflicted.";
+
+/// Break: say nothing, or refuse the push.
+#[test]
+fn a_push_that_only_takes_main_in_is_told_that_it_was_not_needed() {
+    let pushes = Pushes::new();
+    pushes.main_moves("road", "road");
+    pushes.takes_main_in();
+    let said = pushes.waits(&["push", "origin", "HEAD"]);
+    assert!(said.contains(NOT_NEEDED), "{said}");
+}
+
+/// One commit goes to both. Break: judge the first branch alone.
+#[test]
+fn a_push_of_two_branches_hears_no_hint() {
+    let pushes = Pushes::new();
+    pushes.main_moves("road", "road");
+    pushes.takes_main_in();
+    let said = pushes.waits(&["push", "origin", "HEAD", "HEAD:refs/heads/lamps"]);
+    assert!(!said.contains(NOT_NEEDED), "{said}");
+}
+
+/// Breaks: say it of a merge that solved a conflict, of one that was changed by hand, of a commit beside it, of another
+/// branch taken in, or of the first push of a branch.
+#[test]
+fn a_push_with_work_of_its_own_hears_no_hint() {
+    let cases: [(&str, Before); 5] = [
+        ("a conflict", |pushes| {
+            let main = pushes.main_moves("lamp", "another lamp");
+            let clone = pushes.clone();
+            clone.run(&["merge", "-q", "--no-commit", "-s", "ours", &main]);
+            fs::write(clone.join("lamp"), "both lamps").expect("a file");
+            clone.commit_paths(&["lamp"], "both");
+        }),
+        ("a merge changed by hand", |pushes| {
+            pushes.main_moves("road", "road");
+            let clone = pushes.clone();
+            clone.run(&["merge", "-q", "--no-commit", "--no-ff", "origin/main"]);
+            fs::write(clone.join("road"), "a wider road").expect("a file");
+            clone.commit_paths(&["road"], "wider");
+        }),
+        ("a commit beside it", |pushes| {
+            pushes.main_moves("road", "road");
+            pushes.takes_main_in();
+            pushes.commits("bulb");
+        }),
+        ("another branch", |pushes| {
+            let other = pushes.main_moves("road", "road");
+            let clone = pushes.clone();
+            clone.run(&["update-ref", "refs/remotes/origin/roads", &other]);
+            clone.run(&[
+                "update-ref",
+                "refs/remotes/origin/main",
+                &format!("{other}~1"),
+            ]);
+            clone.run(&["merge", "-q", "--no-edit", "origin/roads"]);
+        }),
+        ("a first push", |pushes| {
+            pushes.main_moves("road", "road");
+            pushes.takes_main_in().run(&[
+                "update-ref",
+                "-d",
+                "refs/remotes/origin/lights",
+            ]);
+        }),
+    ];
+    for (what, does) in cases {
+        let pushes = Pushes::new();
+        does(&pushes);
+        let said = pushes.waits(&["push", "origin", "HEAD"]);
+        assert!(!said.contains(NOT_NEEDED), "{what}: {said}");
+    }
+}

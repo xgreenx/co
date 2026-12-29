@@ -84,6 +84,10 @@ use crate::{
     cmd::shims::push_stop::Held,
 };
 
+mod catch_up;
+
+use catch_up::CatchUp;
+
 /// Why the checks of a push never run on this machine.
 const THERE: &str = "a push is checked on the other machine";
 /// How long the other machine may take none of the checks before the commit goes without them.
@@ -240,6 +244,19 @@ impl Pushing<'_, '_> {
         let sends = queue.sends(&checking, &push)?;
         if words.sets_upstream() {
             self.git.follow(&call, &remote, &sent)?;
+        }
+        if let ([(only, _)], Some(main)) = (branches.as_slice(), main.as_deref())
+            && let Some(branch) = only.branch()
+        {
+            let place = (self.git, &call, clone.checkout());
+            // A hint alone: the push goes on without it.
+            match CatchUp::of(place, (branch, commit), main) {
+                Ok(Some(hint)) => self.says(&format!("co: {hint}\n")),
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::warn!(%error, "whether a push only takes the main branch in is not known");
+                }
+            }
         }
         // Nothing refuses it from here on, so the one under way goes only for one that starts.
         self.unsent(&queue.replaced(&under_way, &checking)?);
