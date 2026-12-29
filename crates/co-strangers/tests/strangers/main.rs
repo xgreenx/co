@@ -31,6 +31,10 @@ use std::{
     },
 };
 
+use co_callers::{
+    CLIPPY,
+    Compiler,
+};
 use co_core::Home;
 use tempfile::{
     Builder,
@@ -50,8 +54,9 @@ const STARTS: Duration = Duration::from_secs(120);
 struct Project {
     address: &'static str,
     commit: &'static str,
-    /// Each question of `co callers`, with what its answer names; nothing where any answer will do.
-    names: [(&'static str, Option<&'static str>); 3],
+    /// Each question of `co callers`, with what its answer names; nothing where any answer will do. Which tests a change can
+    /// affect is known of Rust alone.
+    names: &'static [(&'static str, Option<&'static str>)],
 }
 
 const PROJECTS: [Project; 3] = [
@@ -59,7 +64,7 @@ const PROJECTS: [Project; 3] = [
     Project {
         address: "https://github.com/sharkdp/hexyl",
         commit: "04d74bae472653625165eec1628afa2fcbc1cdbf",
-        names: [
+        names: &[
             ("of", Some("src/main.rs")),
             ("tests", Some("tests")),
             ("lints", None),
@@ -69,9 +74,8 @@ const PROJECTS: [Project; 3] = [
     Project {
         address: "https://github.com/transmissions11/solmate",
         commit: "80d48c6f466a02458dad94ac72e19d0d3b51ca64",
-        names: [
+        names: &[
             ("of", Some("SafeTransferLib")),
-            ("tests", Some("SafeTransferLib")),
             ("lints", Some("src/utils/SafeTransferLib.sol")),
         ],
     },
@@ -79,20 +83,44 @@ const PROJECTS: [Project; 3] = [
     Project {
         address: "https://github.com/sindresorhus/ky",
         commit: "7b7dab8ea124193839700bab0ced7014d38d9080",
-        names: [
-            ("of", Some("Ky")),
-            ("tests", Some("test/")),
-            ("lints", None),
-        ],
+        names: &[("of", Some("Ky")), ("lints", None)],
     },
 ];
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
+/// The program to try.
+struct Tried {
+    program: PathBuf,
+    /// The clippy that reads Rust for it; none for a release, which carries its own.
+    clippy: Option<PathBuf>,
+}
+
+impl Tried {
+    /// The one that `CO_PROGRAM` names, else the development build of the checkout `top` with the clippy that was built there.
+    fn of(top: &Path) -> Tried {
+        match env::var_os(PROGRAM) {
+            Some(release) => Tried {
+                program: release.into(),
+                clippy: None,
+            },
+            None => Tried {
+                program: top.join("target/debug/co"),
+                clippy: Some(
+                    top.join("clippy")
+                        .join(Compiler::SERVES.version())
+                        .join("target/release/co-clippy"),
+                ),
+            },
+        }
+    }
+}
+
 /// A user's first company, with its daemon. Its end removes what co kept for it.
 struct Newcomer {
     home: TempDir,
     co: PathBuf,
+    clippy: Option<PathBuf>,
     kept: [PathBuf; 2],
     daemon: Option<Daemon>,
 }
@@ -114,8 +142,8 @@ impl Daemon {
 }
 
 impl Newcomer {
-    /// One with the program at `program`; refused for a user who has a company, whose state it would write into.
-    fn with(program: &Path) -> Outcome<Newcomer> {
+    /// One with the program `tried`; refused for a user who has a company, whose state it would write into.
+    fn with(tried: Tried) -> Outcome<Newcomer> {
         let user = Home::of_user()?;
         let kept = KEPT.map(|folder| user.path().join(folder));
         if let Some(there) = kept.iter().find(|folder| folder.exists()) {
@@ -126,10 +154,11 @@ impl Newcomer {
         let mut newcomer = Newcomer {
             co: home.path().join("co"),
             home,
+            clippy: tried.clippy,
             kept,
             daemon: None,
         };
-        fs::copy(program, &newcomer.co)?;
+        fs::copy(&tried.program, &newcomer.co)?;
         fs::create_dir(newcomer.company())?;
         for (name, value) in [
             ("user.name", "A Stranger"),
@@ -173,6 +202,7 @@ impl Newcomer {
         command
             .current_dir(folder)
             .env("GIT_CONFIG_GLOBAL", self.home.path().join("gitconfig"))
+            .envs(self.clippy.iter().map(|clippy| (CLIPPY, clippy)))
             .stdin(Stdio::null());
         command
     }
@@ -275,15 +305,13 @@ impl Drop for Newcomer {
 /// a setting that `co init` does not write.
 #[test]
 fn a_new_company_reads_public_projects() -> Outcome {
-    let top = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let top = fs::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))?;
     let ran = Command::new("sh")
         .arg("scripts/stranger/compilers.sh")
         .current_dir(&top)
         .status()?;
     assert!(ran.success(), "{ran}");
-    let program =
-        env::var_os(PROGRAM).map_or_else(|| top.join("target/debug/co"), PathBuf::from);
-    let newcomer = Newcomer::with(Path::new(&program))?;
+    let newcomer = Newcomer::with(Tried::of(&top))?;
     let mut lacks = Vec::new();
     for project in &PROJECTS {
         match newcomer.reads(project) {
