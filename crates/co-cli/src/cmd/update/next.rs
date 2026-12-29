@@ -804,7 +804,7 @@ impl Way<'_> {
             "fetch",
             "--quiet",
             address.trim(),
-            "+refs/heads/main:refs/heads/main",
+            &format!("+refs/heads/{0}:refs/heads/{0}", Commit::MAIN),
         ])?;
         drop(lock);
         Ok(history)
