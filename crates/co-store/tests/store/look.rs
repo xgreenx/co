@@ -195,6 +195,7 @@ fn a_look_goes_with_a_new_take_and_stays_beside_a_done_row() {
             seen: None,
             parts: Vec::new(),
             met: Vec::new(),
+            beside: None,
         };
         let task = case.after("local_builder", finished);
         assert_eq!(task.open_look("Menu").is_some(), stays);
@@ -336,6 +337,7 @@ fn a_look_answers_for_the_sentences_that_the_row_ended_with() {
             part("It prints.", Some("Print")),
         ],
         met: Vec::new(),
+        beside: None,
     };
     let task = case.after("local_builder", finished);
     let plan = Plan::from(PLAN);

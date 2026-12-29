@@ -221,6 +221,7 @@ fn a_merged_request_of_the_owner_ends_the_row_and_the_log_says_so() -> Outcome {
             row: None,
         }],
         met: Vec::new(),
+        beside: None,
     };
     let task = desk.task()?;
     let said = task.events.iter().filter(
@@ -1223,6 +1224,7 @@ fn a_row_counts_no_run_from_before_an_end_that_somebody_else_wrote() -> Outcome 
         seen: None,
         parts: Vec::new(),
         met: Vec::new(),
+        beside: None,
     };
     desk.write_as("manager", end)?;
     let ended = desk.task()?.events.last().ok_or("the end")?.at;

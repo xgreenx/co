@@ -375,17 +375,19 @@ impl Company<'_> {
         task_id: &TaskId,
         opened: LookOpened,
     ) -> Result<Vec<EndWord>, CompanyError> {
-        match self.end_by_merges(task_id, &opened)? {
+        match self.end_by_merges(task_id, &opened, None)? {
             Some(closed) => self.end_words(task_id, &opened, &closed),
             None => Ok(Vec::new()),
         }
     }
 
-    /// [`Company::end_merged`] without its words: the row as it ended, none where this ended nothing.
+    /// [`Company::end_merged`] without its words: the row as it ended, none where this ended nothing. `beside` is the row whose
+    /// requests built it too.
     fn end_by_merges(
         &mut self,
         task_id: &TaskId,
         opened: &LookOpened,
+        beside: Option<&Subtask>,
     ) -> Result<Option<Closed>, CompanyError> {
         let store = self.store;
         let questions = self.questions_of(&store.tasks()?.tasks)?;
@@ -416,7 +418,10 @@ impl Company<'_> {
             let (_, by) = self.looker(&task, &*self.staff()?);
             let results = requests.iter().map(ToString::to_string).collect();
             let end = RowEnd {
-                finished: Company::whole(&row, results, None),
+                finished: Finished {
+                    beside: beside.map(ToString::to_string),
+                    ..Company::whole(&row, results, None)
+                },
                 row,
                 by: &by,
                 before: &before,
@@ -449,15 +454,7 @@ impl Company<'_> {
         for one in built {
             let plan = store.plan(one.task.as_str())?;
             let waits = Company::one_row(&one.task, &plan, &[&one.row])?;
-            let why = match waits.taker() {
-                _ if waits.ended() => Some("is over already".to_owned()),
-                _ if !waits.rows_before(&one.task).any(|before| before == of) => {
-                    Some(format!("does not wait for {of}"))
-                }
-                Some(member) => Some(format!("is {member}'s: tell them what is built")),
-                None => None,
-            };
-            if let Some(why) = why {
+            if let Some(why) = Company::not_beside(&waits, &one.task, &of) {
                 return Err(Refusal::new(format!("{one} {why}.")).into());
             }
             ends.push((one, waits));
@@ -468,7 +465,8 @@ impl Company<'_> {
                 row: waits.id().to_owned(),
                 requests: requests.clone().into(),
             };
-            if let Some(closed) = self.end_by_merges(&one.task, &opened)? {
+            let closed = self.end_by_merges(&one.task, &opened, Some(&of))?;
+            if let Some(closed) = closed {
                 over.push(BuiltBeside {
                     row: one.clone(),
                     meant: waits.meant_for().into_iter().map(str::to_owned).collect(),
@@ -477,6 +475,18 @@ impl Company<'_> {
             }
         }
         Ok(over)
+    }
+
+    /// Why the builder of the row `of` can't end `row` of `task` as built by the same requests; none where it can.
+    pub(crate) fn not_beside(row: &Row, task: &TaskId, of: &Subtask) -> Option<String> {
+        match row.taker() {
+            _ if row.ended() => Some("is over already".to_owned()),
+            _ if !row.rows_before(task).any(|before| before == *of) => {
+                Some(format!("does not wait for {of}"))
+            }
+            Some(member) => Some(format!("is {member}'s: tell them what is built")),
+            None => None,
+        }
     }
 
     /// Refuses whoever did not build `row` of `task`: only its builder knows what its requests hold.
@@ -494,7 +504,10 @@ impl Company<'_> {
     }
 
     /// The requests of `row` of `task`, all merged; refused while one is open.
-    fn merged_of(task: &Task, row: &Row) -> Result<BTreeSet<ChangeName>, Refusal> {
+    pub(crate) fn merged_of(
+        task: &Task,
+        row: &Row,
+    ) -> Result<BTreeSet<ChangeName>, Refusal> {
         let merged = task.merged_rows(None);
         let merged = merged.get(row.id()).ok_or_else(|| {
             Refusal::new(format!(
@@ -557,6 +570,7 @@ impl Company<'_> {
             seen,
             parts: parts.map(|says| PartEnd { says, row: None }).collect(),
             met: Vec::new(),
+            beside: None,
         }
     }
 

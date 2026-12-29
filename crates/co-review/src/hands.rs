@@ -16,6 +16,7 @@ use co_core::{
     CompanyRoles,
     Designs,
     Event,
+    Finished,
     LookOpened,
     MANAGER,
     PrSettled,
@@ -24,6 +25,7 @@ use co_core::{
     RoleNames,
     SECURITY_AUDITOR,
     TEAM_LEAD,
+    TaskId,
     company::OWNER_WORD,
     daemon::Route,
 };
@@ -37,7 +39,10 @@ use co_messages::answer::Asking;
 use co_store::{
     Row,
     log::LogRow as _,
-    order,
+    order::{
+        self,
+        Subtask,
+    },
     roster::{
         self,
         Directory,
@@ -430,7 +435,7 @@ impl Giver<'_> {
                     return Err(self.poses(&taken.role));
                 }
             }
-            Body::Finished(finished) => self.may_end(task, path, &finished.row)?,
+            Body::Finished(finished) => self.may_finish(task, path, finished)?,
             Body::Left(left) => self.may_end(task, path, &left.row)?,
             Body::LookOpened(look) => {
                 self.may_look_again(handed, (task, path), look)?;
@@ -511,6 +516,62 @@ impl Giver<'_> {
             true => Ok(()),
             false => Err(self.theirs(&task, format!("row {row}"))),
         }
+    }
+
+    /// Refused as [`Giver::may_end`] tells, but for the end of a row that this member built beside its own.
+    fn may_finish(
+        &self,
+        task: &str,
+        path: &str,
+        end: &Finished,
+    ) -> Result<(), NotHanded> {
+        let ends = self.may_end(task, path, &end.row);
+        match (&ends, &end.beside) {
+            (Err(NotHanded::Theirs { .. }), Some(of))
+                if self.built_beside(task, path, (end, of))? =>
+            {
+                Ok(())
+            }
+            _ => ends,
+        }
+    }
+
+    /// Whether this member built the row `of`, for which the row that `end` ends in `task` waits, and `end` names the merged
+    /// requests of that one.
+    fn built_beside(
+        &self,
+        task: &str,
+        path: &str,
+        (end, of): (&Finished, &str),
+    ) -> Result<bool, NotHanded> {
+        let unread = |error: &dyn fmt::Display| NotHanded::unread(path, error);
+        let of: Subtask = of.parse().map_err(|error| unread(&error))?;
+        let task: TaskId = task.parse().map_err(|error| unread(&error))?;
+        let named = Row::id_of(&end.row);
+        let row_of = |task: &TaskId, id: &str| -> Result<Option<Row>, NotHanded> {
+            let plan = self.store.plan(task.as_str());
+            let plan = plan.map_err(|error| unread(&error))?;
+            Ok(plan.every().iter().find(|row| row.id() == id).cloned())
+        };
+        let (Some(own), Some(row)) = (row_of(&of.task, &of.row)?, row_of(&task, named)?)
+        else {
+            return Ok(false);
+        };
+        let built = self.store.shared(of.task.as_str());
+        let built = built.map_err(|error| unread(&error))?;
+        let names = [
+            Some(self.name()),
+            built.names.get(self.asking.member.as_str()).cloned(),
+        ];
+        let took = built.take_of(&own);
+        let is_builder = took
+            .is_some_and(|take| names.iter().flatten().any(|name| *name == take.name));
+        let merged = Company::merged_of(&built, &own).is_ok_and(|requests| {
+            let requests = requests.iter().map(ToString::to_string);
+            requests.collect::<BTreeSet<_>>() == end.results.iter().cloned().collect()
+        });
+        let waits = Company::not_beside(&row, &task, &of).is_none();
+        Ok(is_builder && merged && waits && end.dropped.is_none())
     }
 
     /// Refused where neither `co look again` nor the end of its row by hand, which stands in the same write `handed`, would

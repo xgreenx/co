@@ -732,6 +732,7 @@ impl Company<'_> {
                 seen,
                 parts,
                 met,
+                beside: None,
             };
             let end = RowEnd {
                 row,

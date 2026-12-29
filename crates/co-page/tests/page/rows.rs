@@ -461,6 +461,7 @@ fn each_feature_says_how_far_it_is_and_the_counts_agree() {
         seen: None,
         parts: Vec::new(),
         met: Vec::new(),
+        beside: None,
     };
     page.log("T-0001", 1, "local_manager", cart.into());
     let said = FeatureSaid {

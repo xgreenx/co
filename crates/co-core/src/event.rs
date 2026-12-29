@@ -319,6 +319,10 @@ pub struct Finished {
     /// What went wrong in its work, by the company's records, with what its owner said of each.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub met: Vec<MetEnd>,
+    /// The row whose builder says that its merged requests built this one too, as `T-0001/Menu`; none of a row that ended for
+    /// itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub beside: Option<String>,
 }
 
 /// The work on a plan row is merged and its builder is done with it: somebody else looks whether it works.
