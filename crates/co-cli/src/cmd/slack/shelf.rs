@@ -123,7 +123,8 @@ enum Unread {
     Site(#[from] SiteUnread),
     /// Its settings say that it is read as it is live, and not where that is told.
     #[error(
-        "which commit is live is not known: write its site, `at = {{ live = {{ site = \"https://example.com\" }} }}`"
+        "which commit is live is not known: write its site, `at = {{ live = {{ site = \"https://example.com\" }} }}`, and take \
+         out `requests = true`: a source that is read as it is live can't tell of its pull requests"
     )]
     NoSite,
     /// No commit that the site names stands on its main branch, or more than one does.
