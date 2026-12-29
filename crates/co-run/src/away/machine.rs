@@ -459,7 +459,8 @@ impl Opened<'_> {
         waits: &Path,
         parts: &mut [Part<'_>],
     ) -> Result<Option<Vec<Result<Ended, Stays>>>, Stays> {
-        let difference = job.shown.is_some();
+        // Of a private repository the machine has to say first that it knows it as one.
+        let difference = job.shown.is_some() || job.private.is_some();
         let asked = Asked {
             repository: &job.repo,
             commit: &job.commit,

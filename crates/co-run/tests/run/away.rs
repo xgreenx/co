@@ -104,7 +104,14 @@ impl Search for Finds {
             ])
             .output()
             .map_err(|error| error.to_string())?;
-        let changes = String::from_utf8_lossy(&changes.stdout);
+        let told = Command::new("git")
+            .arg("-C")
+            .arg(clone)
+            .args(["log", "--format=%B", &format!("{base}..{commit}")])
+            .output()
+            .map_err(|error| error.to_string())?;
+        let changes = [changes.stdout, told.stdout].concat();
+        let changes = String::from_utf8_lossy(&changes);
         let mut stops = vec!["our-secret-name"];
         stops.extend((readers == Readers::Anybody).then_some("our-known-name"));
         stops.extend((readers != Readers::Within).then_some("our-name"));
@@ -1346,7 +1353,23 @@ impl CommandRunner for Hides {
     }
 }
 
-/// Breaks: ask as a stranger alone; send a private repository without a list of those that stay, or one that it names; let
+/// GitHub, which hides a repository from a stranger and says this to the clone's own git.
+struct SignsIn(&'static str);
+
+impl CommandRunner for SignsIn {
+    fn run(&self, command: &co_core::Command) -> Result<Done, RunError> {
+        match command
+            .argv()
+            .first()
+            .is_some_and(|git| git == "/usr/bin/git")
+        {
+            true => Hides.run(command),
+            false => Says(self.0).run(command),
+        }
+    }
+}
+
+/// Breaks: ask as a stranger alone; let the clone's settings name another place for GitHub; send a private repository without a list of those that stay, or one that it names; let
 /// GitHub's machines or anybody have one; or search what a branch changes only where no branch holds it at GitHub.
 #[test]
 fn a_private_repository_goes_to_our_machine_and_nowhere_else() -> Outcome {
@@ -1367,9 +1390,15 @@ fn a_private_repository_goes_to_our_machine_and_nowhere_else() -> Outcome {
         (Some(&job.commit), job.shown),
         (what.commit.as_ref(), Some(main.clone()))
     );
-    assert_eq!(job.private, Some(main));
+    assert_eq!(job.private, Some(main.clone()));
     assert_eq!(bench.job(&what)?.private, None);
 
+    let at = bench.folder.path().display();
+    let other = format!("url.file://{at}/other.insteadOf");
+    bench.git(&["config", &other, &format!("file://{at}/github")])?;
+    assert_eq!(asks(&bench, &what)??.private, Some(main));
+
+    let unread = what.clone();
     let changed = bench.of(bench.edited("kept.txt", "our-name\n")?)?;
     assert!(asks(&bench, &changed)?.is_ok(), "only a secret stops it");
     bench.stays("stops its changes: kept.txt:1: our-name", &changed)?;
@@ -1386,6 +1415,29 @@ fn a_private_repository_goes_to_our_machine_and_nowhere_else() -> Outcome {
     ] {
         let stays = asks(&bench, &shown)?;
         assert!(matches!(stays, Err(Stays::Here(why)) if why.contains("no stranger")));
+    }
+
+    for (said, reason) in [
+        (
+            "fatal: could not read Username for 'https://github.com'",
+            "no sign-in for https",
+        ),
+        (
+            "remote: Repository not found.",
+            "does not read its repository",
+        ),
+        (
+            "fatal: Authentication failed for 'https://github.com'",
+            "does not read its repository",
+        ),
+    ] {
+        let stays = bench.asks(&Finds, &SignsIn(said), |away| {
+            away.job(&unread, added, None)
+        })?;
+        assert!(
+            matches!(&stays, Err(Stays::Here(why)) if why.contains(reason)),
+            "{stays:?}"
+        );
     }
 
     bench.git(&["reset", "-q", "--hard"])?;

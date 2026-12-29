@@ -285,7 +285,7 @@ fn the_files_go_as_they_were_when_the_run_was_added() -> Outcome {
 }
 
 /// Breaks: say nothing of a private repository; leave its `main` to be fetched there; bring one that the machine has; bring one
-/// that the search stops, or the run whose files hold the same; or keep from the run's owner what became of it.
+/// that the search stops, or the run whose files hold the same; send files to a machine that takes them for public ones; or keep from the run's owner what became of it.
 #[test]
 fn a_private_repository_s_main_goes_over_once_for_the_next_image() -> Outcome {
     let bench = Bench::with(&format!("{SETTINGS}here = []\n"))?;
@@ -296,7 +296,7 @@ fn a_private_repository_s_main_goes_over_once_for_the_next_image() -> Outcome {
         let call = format!(
             "read -r order\ncase $order in\n*'\"keeps\"'*) printf '%s\\n' \"$order\" > '{brought}'; cat >> '{brought}'; \
              echo \"$order\" | sed 's/.*\"commit\":\"\\([0-9a-f]*\\)\".*/kept \\1/'; exit;;\n\
-             *'\"private\":true'*) echo 'base none main {holds}';;\nesac\n\
+             *'\"private\":true'*) echo 'base none{holds}';;\nesac\n\
              cat > '{sent}'\n{STARTED}\n{PASSED}\n{}",
             ends(0),
             brought = brought.display(),
@@ -309,10 +309,10 @@ fn a_private_repository_s_main_goes_over_once_for_the_next_image() -> Outcome {
     };
     let older = "d".repeat(40);
     for (holds, keeps) in [
-        ("none", "null".to_owned()),
-        (older.as_str(), format!("\"{older}\"")),
+        (" main none".to_owned(), "null".to_owned()),
+        (format!(" main {older}"), format!("\"{older}\"")),
     ] {
-        let (end, log) = runs(&bench, holds)?;
+        let (end, log) = runs(&bench, &holds)?;
         assert_eq!(end, State::Ended(End::Passed), "{log}");
         assert!(log.contains(&format!("main at {main} went over")), "{log}");
         let sent = fs::read(&brought)?;
@@ -327,21 +327,37 @@ fn a_private_repository_s_main_goes_over_once_for_the_next_image() -> Outcome {
         assert!(pack.starts_with("PACK"));
         fs::remove_file(&brought)?;
     }
-    let (_, log) = runs(&bench, main.as_str())?;
+    let (_, log) = runs(&bench, &format!(" main {main}"))?;
     assert!(!brought.exists() && !log.contains("went over"), "{log}");
 
+    let stays = |bench: &Bench, holds: &str, why: &str| -> Outcome {
+        fs::remove_file(bench.folder().join("sent"))?;
+        let (end, log) = runs(bench, holds)?;
+        assert_ne!(end, State::Ended(End::Passed));
+        assert!(
+            log.contains("away: here, since") && log.contains(why),
+            "{log}"
+        );
+        let sent = fs::read(bench.folder().join("sent"))?;
+        assert!(!brought.exists() && sent.is_empty(), "its files went");
+        Ok(())
+    };
+    stays(&bench, "", "knows no private repository yet")?;
+
+    bench.git(&[
+        "commit",
+        "-q",
+        "--no-verify",
+        "--allow-empty",
+        "-m",
+        "our-secret-name",
+    ])?;
+    bench.push("trunk")?;
+    stays(&bench, " main none", "in its main")?;
     bench.commit(&[("kept.txt", "our-secret-name\n")])?;
     bench.push("trunk")?;
     bench.commit(&[("src/plain.rs", "fn local() {}\n")])?;
-    fs::remove_file(bench.folder().join("sent"))?;
-    let (end, log) = runs(&bench, "none")?;
-    assert_ne!(end, State::Ended(End::Passed));
-    assert!(
-        log.contains("here, since the search") && log.contains("in its main"),
-        "{log}"
-    );
-    let sent = fs::read(bench.folder().join("sent"))?;
-    assert!(!brought.exists() && sent.is_empty(), "its files went");
+    stays(&bench, " main none", "in its main")?;
     Ok(())
 }
 

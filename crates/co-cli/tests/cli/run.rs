@@ -314,7 +314,7 @@ impl Case {
         let lanes = company.at("build/lanes.toml");
         let settings = fs::read_to_string(&lanes).expect("the settings");
         let of = "[repo.\"ada/engine\"]";
-        let leaves = "[leaves]\nprograms = [\"cargo test\"]\nunseen = []\nthreads = 4\n\n\
+        let leaves = "[leaves]\nmachine = \"work/other\"\nprograms = [\"cargo test\"]\nunseen = []\nthreads = 4\n\n\
                       [leaves.hosted.\"ada/engine\"]\nstarts = [\"sandbox-exec\"]\n";
         fs::write(&lanes, settings.replacen(of, &format!("{leaves}\n{of}"), 1))
             .expect("the settings");
@@ -920,6 +920,24 @@ fn a_run_for_another_machine_alone_goes_there_once_another_run_did() {
         said.contains("it runs on another machine alone (an outsider's code)"),
         "{said}"
     );
+
+    let kept = fs::read_to_string(&lanes).expect("the settings").replacen(
+        "[leaves]\n",
+        "[leaves]\nhere = [\"ada/engine\"]\n",
+        1,
+    );
+    fs::write(&lanes, kept).expect("the settings");
+    let there = [
+        "add",
+        "--server",
+        "an outsider's code",
+        "--",
+        "cargo",
+        "test",
+        "a_name",
+    ];
+    let said = case.refused("ada", &there);
+    assert!(said.contains("keeps ada/engine on this one"), "{said}");
 }
 
 /// A test that starts a sandbox runs in no member's session. Breaks: queue it all the same; ask for files that no commit

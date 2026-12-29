@@ -51,6 +51,8 @@ static LEFT: LazyLock<Regex> =
 /// A line of `FETCH_HEAD`: a commit, and the branch it came from.
 static CAME: LazyLock<Regex> = pattern!(r"^(\w+)\t.*branch '([^']+)' of ");
 
+/// The message of a commit that no branch holds.
+const MESSAGE: &str = "Changes\n";
 /// The variables by which git dates a commit.
 const DATES: [&str; 2] = ["GIT_AUTHOR_DATE", "GIT_COMMITTER_DATE"];
 
@@ -139,14 +141,17 @@ impl Git<'_> {
         done.map_err(Stays::unread)
     }
 
-    /// Asks GitHub with `words` as whoever uses the clone, without a question for a sign-in that it lacks.
+    /// Asks GitHub with `words` as this machine's user, without a question for a sign-in that they lack. In a `folder`
+    /// outside the clone no setting of the clone counts, such as another address for GitHub's.
     pub(crate) fn signed_in(
         &self,
+        folder: &Path,
         words: &[&str],
         deadline: Duration,
     ) -> Result<Done, Stays> {
         let quiet = [("GIT_TERMINAL_PROMPT", OsStr::new("0"))];
-        let asked = self.runner.run(&self.command(words, &quiet, deadline));
+        let command = self.command(words, &quiet, deadline).cwd(folder);
+        let asked = self.runner.run(&command);
         asked.map_err(|error| {
             tracing::warn!(%error, "co run: GitHub does not say what a private repository holds");
             Stays::Shut("GitHub does not answer".to_owned())
@@ -255,6 +260,7 @@ impl Git<'_> {
         self.committed(
             None,
             &tree,
+            MESSAGE,
             &DATES.map(|name| (name, OsStr::new("@0 +0000"))),
         )
     }
@@ -570,7 +576,7 @@ impl Git<'_> {
 
     /// A commit of `tree` on `base` that no branch holds, made now: another one at each second.
     pub(crate) fn commit_now(&self, base: &Sha, tree: &Sha) -> Result<Sha, Stays> {
-        self.committed(Some(base), tree, &[])
+        self.committed(Some(base), tree, MESSAGE, &[])
     }
 
     /// The commit of `tree` on `base`, that no branch holds and that has the date of `base`: the same one whenever it is made.
@@ -584,20 +590,36 @@ impl Git<'_> {
         ];
         let date = self.read(&shown)?;
         let date = OsStr::new(date.trim());
-        self.committed(Some(base), tree, &DATES.map(|name| (name, date)))
+        self.committed(Some(base), tree, MESSAGE, &DATES.map(|name| (name, date)))
     }
 
-    /// A commit of `tree` on `base`, or on none, made with `more` in git's environment.
+    /// The files and the message of `commit` on a commit of no files: all that its pack tells.
+    pub(crate) fn by_itself(&self, commit: &Sha) -> Result<(Sha, Sha), Stays> {
+        let said = [
+            "show",
+            "-s",
+            "--no-show-signature",
+            "--format=%B",
+            commit.as_str(),
+        ];
+        let (nothing, message) = (self.nothing()?, self.read(&said)?);
+        let whole =
+            self.committed(Some(&nothing), &self.tree_of(commit)?, &message, &[])?;
+        Ok((nothing, whole))
+    }
+
+    /// A commit of `tree` on `base`, or on none, with `message`, made with `more` in git's environment.
     fn committed(
         &self,
         base: Option<&Sha>,
         tree: &Sha,
+        message: &str,
         more: &[(&str, &OsStr)],
     ) -> Result<Sha, Stays> {
-        let mut words = vec!["commit-tree", "--no-gpg-sign", "-m", "Changes"];
+        let mut words = vec!["commit-tree", "--no-gpg-sign", "-F", "-"];
         words.extend(base.into_iter().flat_map(|base| ["-p", base.as_str()]));
         words.push(tree.as_str());
-        let made = Git::id(&Git::text(self.run(&words, "", more)?)?)?;
+        let made = Git::id(&Git::text(self.run(&words, message, more)?)?)?;
         self.trees.borrow_mut().insert(made.clone(), tree.clone());
         Ok(made)
     }

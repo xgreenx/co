@@ -786,8 +786,13 @@ impl Lanes {
 
     /// Whether the settings say anything of `repo`.
     fn names(&self, repo: &Repo) -> bool {
+        self.repo.contains_key(repo) || self.keeps_here(repo)
+    }
+
+    /// Whether the list `here` keeps the runs of `repo` on this machine.
+    pub fn keeps_here(&self, repo: &Repo) -> bool {
         let leaves = self.leaves.as_ref();
-        self.repo.contains_key(repo) || leaves.is_some_and(|leaves| leaves.stays(repo))
+        leaves.is_some_and(|leaves| leaves.stays(repo))
     }
 
     /// Whether `what` asks another machine first: its repository's runs go to one, and nothing binds it to this machine. A

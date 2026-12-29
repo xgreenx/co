@@ -549,9 +549,10 @@ impl Away<'_> {
     }
 
     /// The `main` of a private repository as the other machine takes it for its image, once the search passed over each file
-    /// of it.
+    /// of it and its message.
     pub(crate) fn main_of(&self, git: &Git<'_>, main: &Sha) -> Result<Vec<u8>, Stays> {
-        self.searched_whole(git, &git.nothing()?, &git.tree_of(main)?)
+        let (nothing, whole) = git.by_itself(main)?;
+        self.searched(git, &nothing, &whole, Readers::Within)
             .map_err(|why| match why {
                 Stays::Here(why) => Stays::Here(format!("{why}, in its main")),
                 why => why,
