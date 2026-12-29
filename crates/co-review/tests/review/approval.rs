@@ -70,6 +70,7 @@ use co_ledger::decisions::{
     Level,
 };
 use co_review::merge::{
+    Asks,
     Files,
     HeadFiles,
     MergeRequest,
@@ -86,6 +87,7 @@ use crate::{
         pushed,
     },
     fixture::{
+        Answered,
         Desk,
         LATER,
         Outcome,
@@ -146,6 +148,8 @@ pub(crate) struct Shop<'d> {
     mains: Vec<MainRow>,
     /// The faults the check of the merge's files finds; none where they pass.
     faulty: Option<String>,
+    /// What asks something at the merge; none where nothing does.
+    asks: Option<Answered>,
 }
 
 impl Shop<'_> {
@@ -198,6 +202,7 @@ impl Shop<'_> {
             withdrawn: Cell::new(0),
             mains: Vec::new(),
             faulty: None,
+            asks: None,
         })
     }
 
@@ -331,6 +336,7 @@ impl Merges for Shop<'_> {
             acts: Acts::read(folder, true).expect("a table"),
             again: AT_ONCE,
             files: Some(self),
+            asks: self.asks.as_ref().map(|asks| asks as &dyn Asks),
             trunk: Trunk {
                 mains: &self.mains,
                 mends: None,
@@ -503,6 +509,16 @@ fn faulty_files_are_never_approved() -> Outcome {
     shop.faulty = Some("a brief names a stale command.".to_owned());
     let why = shop.refused(&shop.desk()?)?;
     assert!(why.starts_with("a brief names a stale command."), "{why}");
+    Ok(())
+}
+
+/// Break: ask in `land` alone, after the approval.
+#[test]
+fn what_waits_for_an_answer_is_never_approved() -> Outcome {
+    let mut shop = Shop::open()?;
+    shop.asks = Some(Answered::by(None));
+    let why = shop.refused(&shop.desk()?)?;
+    assert_eq!(why, "Name a key.");
     Ok(())
 }
 

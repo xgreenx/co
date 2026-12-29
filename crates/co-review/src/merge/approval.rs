@@ -133,8 +133,10 @@ impl Company<'_, Store> {
                 "one stands at {sha}, and GitHub still asks for another"
             )));
         }
-        // Checked ahead of the approval, so faulty files are never approved; `land` looks again, as main may move.
+        // Checked ahead of the approval, so faulty files are never approved, nor what waits for an answer; `land` looks
+        // again, as main may move.
         self.files_pass(by, request)?;
+        by.asked(request)?;
         let act = Act::Approve {
             pr: pr.clone(),
             head: sha.clone(),
