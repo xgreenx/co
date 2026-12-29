@@ -138,7 +138,7 @@ fn a_character_that_nobody_sees_hides_nothing_and_does_not_leave() {
 #[test]
 fn a_mark_that_no_reader_sees_hides_nothing() {
     for text in [
-        "Look at evil**.ex**ample for more.",
+        "Look at evil.**example** for more.",
         "Its hash is 4b825dc642**cb6eb9a0**60e54b.",
         "Ask &#64;somebody about it.",
         "The key is 4Nd1mBQtrM&#8203;JVYVfKf2PJ.",
