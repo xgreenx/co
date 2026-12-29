@@ -46,6 +46,7 @@ use co_github::{
     FileDiff,
     GitHub,
     GitHubReview,
+    MainRow,
     MergeMethod,
     MergeMethods,
     MergeStatus,
@@ -203,12 +204,14 @@ impl<G, A: Acting> Merging<'_, G, A> {
 }
 
 /// How a request merges.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MergeWay {
     /// The method.
     pub method: AskedMethod,
     /// Whether it is a joint request.
     pub joint: Joint,
+    /// The open request on its branch for which it merges by a merge commit; none where it does so anyway or may not.
+    pub above: Option<PullRequestRef>,
 }
 
 /// Whether a request is a joint one, which a person merges.
@@ -1345,8 +1348,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         state: &State,
     ) -> Result<MergeMethod, CompanyError> {
         let (repo, merge) = (&request.pr.repo, &state.standing.merge);
-        let is_joint = || state.is_joint(github);
-        let asked = self.method_asked(repo, merge.methods, is_joint)?;
+        let is_whole =
+            || Ok(state.is_joint(github)? || self.above(github, &request.pr)?.is_some());
+        let asked = self.method_asked(repo, merge.methods, is_whole)?;
         let method = merge.methods.choose(asked, merge.rebaseable);
         let refused = || {
             Refusal::new(format!(
@@ -1356,18 +1360,37 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Ok(method.ok_or_else(refused)?)
     }
 
-    /// The method that a request of `repo` asks for, which allows `allowed`: a joint one takes a merge commit where it may,
-    /// since only then does what it joins count as merged.
+    /// The method that a request of `repo` asks for, which allows `allowed`: one that lands whole takes a merge commit where
+    /// it may. A joint one does, since only then does what it joins count as merged, and so does one below another.
     fn method_asked(
         &self,
         repo: &Repo,
         allowed: MergeMethods,
-        is_joint: impl FnOnce() -> Result<bool, CompanyError>,
+        is_whole: impl FnOnce() -> Result<bool, CompanyError>,
     ) -> Result<AskedMethod, CompanyError> {
-        Ok(match allowed.merge && is_joint()? {
+        Ok(match allowed.merge && is_whole()? {
             true => AskedMethod::Merge,
             false => self.config.approvals.merge.method_of(repo),
         })
+    }
+
+    /// An open request whose base is the branch of `pr`, in a repository whose members hear which branch to begin on. An
+    /// approve counts while the base holds the commit that it was given on, and the main branch holds that of `pr` after a
+    /// merge commit alone.
+    fn above(
+        &self,
+        github: &impl GitHub,
+        pr: &PullRequestRef,
+    ) -> Result<Option<PullRequestRef>, CompanyError> {
+        if !MainRow::told_ahead(self.build)?.contains(&pr.repo) {
+            return Ok(None);
+        }
+        let open = github.open_pulls(&pr.repo)?;
+        let Some(own) = open.iter().find(|one| one.pr == *pr && !one.fork) else {
+            return Ok(None);
+        };
+        let above = open.iter().find(|one| one.base == own.branch);
+        Ok(above.map(|one| one.pr.clone()))
     }
 
     /// How `pr` merges at `sha`, as its merge line tells it.
@@ -1378,10 +1401,16 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         sha: &Sha,
     ) -> Result<MergeWay, CompanyError> {
         let joins = !Joins::default().of(github, pr, sha)?.joined.is_empty();
-        if !joins && !self.is_of_several(&self.store.as_ref().tasks()?, pr)? {
+        let is_joint = joins || self.is_of_several(&self.store.as_ref().tasks()?, pr)?;
+        let above = match is_joint {
+            true => None,
+            false => self.above(github, pr)?,
+        };
+        if !is_joint && above.is_none() {
             return Ok(MergeWay {
                 method: self.config.approvals.merge.method_of(&pr.repo),
                 joint: Joint::No,
+                above: None,
             });
         }
         let states = github.merge_states(slice::from_ref(pr))?.whole()?;
@@ -1390,10 +1419,12 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         })?;
         Ok(MergeWay {
             method: self.method_asked(&pr.repo, state.methods, || Ok(true))?,
-            joint: match joins && !state.methods.merge {
-                true => Joint::LeavesOpen,
-                false => Joint::Whole,
+            joint: match is_joint {
+                false => Joint::No,
+                true if joins && !state.methods.merge => Joint::LeavesOpen,
+                true => Joint::Whole,
             },
+            above: above.filter(|_| state.methods.merge),
         })
     }
 
