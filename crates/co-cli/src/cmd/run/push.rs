@@ -574,6 +574,13 @@ impl PushRun<'_, '_, '_> {
         let commit = commit.ok_or_else(|| Refusal::new("the push is of no commit"))?;
         let files = Files::at(&self.what.clone, self.what.repo.clone(), &commit)?;
         let steps = self.lanes.push(&files.clone, files.repo.as_ref());
+        // Its push had checks when it was queued: a clone that is gone names none.
+        if steps.iter().all(Vec::is_empty) {
+            return Err(Refusal::new(format!(
+                "none of its checks is known any more: {} is gone, or `build/lanes.toml` names none for it",
+                files.clone.display()
+            )));
+        }
         let ground = Ground {
             look: self.queue.look(&files.clone, self.lanes)?,
             files,
@@ -684,6 +691,15 @@ impl PushRun<'_, '_, '_> {
         }
         if places.len() > PLACES {
             let _ = writeln!(said, "  - and {} more", places.len() - PLACES);
+        }
+        match self.queue.runs.mends(id) {
+            Ok(Some(mends)) => {
+                let _ = writeln!(said, "  - {}", mends.offer(id));
+            }
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(id, %error, "co run: what the compiler offers to rewrite does not read")
+            }
         }
         said
     }

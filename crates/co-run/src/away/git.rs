@@ -291,13 +291,44 @@ impl Git<'_> {
         Ok(ids.map(str::to_owned).collect())
     }
 
+    /// Puts `patch` into the clone's files, or into none of them. False where one no longer fits.
+    pub(crate) fn applies(&self, patch: &str) -> Result<bool, Stays> {
+        let done = self.run(&["apply", "--whitespace=nowarn"], patch, None)?;
+        Ok(done.succeeded())
+    }
+
+    /// Whether the clone's files hold what `patch` puts into them.
+    pub(crate) fn has_applied(&self, patch: &str) -> Result<bool, Stays> {
+        let done = self.run(&["apply", "--reverse", "--check"], patch, None)?;
+        Ok(done.succeeded())
+    }
+
     /// The files of `tree`, or of a commit's, by their paths, each with its id.
     pub(crate) fn files(&self, tree: &Sha) -> Result<BTreeMap<String, String>, Stays> {
+        self.held_as(tree, |_| true)
+    }
+
+    /// The same without its links and submodules, whose text is no file's.
+    pub(crate) fn plain_files(
+        &self,
+        tree: &Sha,
+    ) -> Result<BTreeMap<String, String>, Stays> {
+        self.held_as(tree, |mode| mode.starts_with("100"))
+    }
+
+    /// The files of `tree` whose mode is one that `asked` takes.
+    fn held_as(
+        &self,
+        tree: &Sha,
+        asked: impl Fn(&str) -> bool,
+    ) -> Result<BTreeMap<String, String>, Stays> {
         let entries = self.read(&["ls-tree", "-r", "-z", tree.as_str()])?;
         // Each is its mode, its kind and its id, then a tab and its path.
         let files = entries.split_terminator('\0').filter_map(|entry| {
             let (meta, path) = entry.split_once('\t')?;
-            Some((path.to_owned(), meta.split(' ').nth(2)?.to_owned()))
+            let mut words = meta.split(' ');
+            words.next().filter(|mode| asked(mode))?;
+            Some((path.to_owned(), words.nth(1)?.to_owned()))
         });
         Ok(files.collect())
     }

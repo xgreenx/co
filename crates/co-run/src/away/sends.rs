@@ -21,6 +21,7 @@ use super::{
     Leaves,
     Look,
     Machine,
+    Offers,
     Parcel,
     Search,
     Stays,
@@ -128,17 +129,19 @@ impl Sends<'_> {
         ended
     }
 
-    /// Runs run `id`, which is `what`, added at `since`, over there and gives its exit code. `waits` stands while it waits for a place.
+    /// Runs run `id`, which is `what`, added at `since`, over there. It gives the exit code and, where that is a failure, the
+    /// patch of what the compiler offers to rewrite by itself. `waits` stands while it waits for a place.
     pub(crate) fn run(
         &self,
         (id, what): (u64, &What),
         since: At,
         waits: &Path,
         log: &mut impl Write,
-    ) -> Result<i32, Stays> {
+    ) -> Result<(i32, Option<String>), Stays> {
         let (machine, job) = self.job(what, since, None)?;
         if let Some(branch) = self.leaves.branch(&job) {
-            return self.hosted((id, what), branch.of(&job.commit), &job, log);
+            let code = self.hosted((id, what), branch.of(&job.commit), &job, log)?;
+            return Ok((code, None));
         }
         let machine = machine?;
         let runner = &*self.runner;
@@ -164,7 +167,17 @@ impl Sends<'_> {
             let unbuilt = both.spawn(|| job.unbuilt(&what.clone, runner));
             let left_out =
                 both.spawn(|| job.left_out(&what.command, &what.clone, runner));
-            let code = machine.run(&job, files, waits, log)?;
+            let mut offers = Offers::of(what);
+            let code = machine.run(&job, files, waits, (&mut offers, log))?;
+            let patch = match code {
+                0 => None,
+                _ => offers
+                    .patch(&git, &job.commit, what)
+                    .unwrap_or_else(|why| {
+                        tracing::warn!(%why, "co run: what the compiler offers to rewrite is lost");
+                        None
+                    }),
+            };
             let told = match left_out.join() {
                 Ok(Ok(tests)) if tests.is_empty() => None,
                 Ok(Ok(tests)) => {
@@ -188,7 +201,7 @@ impl Sends<'_> {
                 tracing::warn!(%error, "co run: a line of the log is not written");
             }
             let told = match unbuilt.join() {
-                Ok(Ok(files)) if files.is_empty() => return Ok(code),
+                Ok(Ok(files)) if files.is_empty() => return Ok((code, patch)),
                 Ok(Ok(files)) => {
                     let files: Vec<String> = files.into_iter().collect();
                     format!(
@@ -206,7 +219,7 @@ impl Sends<'_> {
             if let Err(error) = writeln!(log, "{told}") {
                 tracing::warn!(%error, "co run: a line of the log is not written");
             }
-            Ok(code)
+            Ok((code, patch))
         })
     }
 }

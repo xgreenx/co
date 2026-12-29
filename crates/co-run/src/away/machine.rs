@@ -57,6 +57,7 @@ use serde::Serialize;
 
 use super::{
     Job,
+    Offers,
     Stays,
     door::{
         JOB,
@@ -97,7 +98,7 @@ static RESULTS: [LazyLock<Regex>; 6] = [
 ];
 
 /// The longest piece of a line that is read at once.
-const LONGEST_LINE: u64 = 20_000;
+const LONGEST_LINE: u64 = 200_000;
 /// How many lines are read ahead of the log.
 const AHEAD: usize = 256;
 
@@ -267,15 +268,16 @@ impl Machine {
 
     /// Runs `job` and gives the exit code of its command. `files` makes what goes over, told which commit the machine holds
     /// where it says one. A difference that the machine's files do not take goes once more, as all files. The log goes to
-    /// `log`; `waits` stands while the job waits for a place there. The call is of this process's group, and ends with it.
+    /// `log`, and what the compiler offers in it to `offers`; `waits` stands while the job waits for a place there. The call
+    /// is of this process's group, and ends with it.
     pub fn run(
         &self,
         job: &Job,
         files: impl Fn(Option<&Sha>) -> Result<Parcel, Stays>,
         waits: &Path,
-        log: &mut impl Write,
+        (offers, log): (&mut Offers, &mut impl Write),
     ) -> Result<i32, Stays> {
-        if let Some(code) = self.once(job, &files, waits, log)? {
+        if let Some(code) = self.once(job, &files, waits, (offers, log))? {
             return Ok(code);
         }
         Log::of(log, self.kept).say("away: the other machine did not take the difference; the files go again, whole");
@@ -283,7 +285,7 @@ impl Machine {
             shown: None,
             ..job.clone()
         };
-        let code = self.once(&whole, &files, waits, log)?;
+        let code = self.once(&whole, &files, waits, (offers, log))?;
         code.ok_or_else(Machine::lost)
     }
 
@@ -293,7 +295,7 @@ impl Machine {
         job: &Job,
         files: &impl Fn(Option<&Sha>) -> Result<Parcel, Stays>,
         waits: &Path,
-        log: &mut impl Write,
+        (offers, log): (&mut Offers, &mut impl Write),
     ) -> Result<Option<i32>, Stays> {
         let difference = job.shown.is_some();
         let asked = Asked {
@@ -321,6 +323,7 @@ impl Machine {
             },
             log: Log::of(log, self.kept),
             joins: Joins::Nothing,
+            offers,
         };
         // A machine that is closed ends the call before it read all, and says so by its silence.
         let told = to.write_all(&sent);
@@ -578,6 +581,7 @@ struct Heard<'a, W: Write> {
     said: Said,
     log: Log<'a, W>,
     joins: Joins,
+    offers: &'a mut Offers,
 }
 
 impl<W: Write> Heard<'_, W> {
@@ -604,6 +608,14 @@ impl<W: Write> Heard<'_, W> {
         }
     }
 
+    /// Puts what a reader gets of `line` into the log, and counts its tests in `ran`.
+    fn keeps(&mut self, line: &str, ran: &mut Ran) {
+        for line in self.offers.read(line) {
+            ran.read(&line, self.job);
+            self.log.add(line);
+        }
+    }
+
     /// The exit code of the job. None where its files went as a difference that the machine did not take.
     fn end(mut self, call: &mut Call, waits: &Path) -> Result<Option<i32>, Stays> {
         let first = self.place(waits).ok_or_else(|| call.closed())?;
@@ -622,9 +634,7 @@ impl<W: Write> Heard<'_, W> {
                 Ok(line) => {
                     unapplied |= line == UNAPPLIED;
                     if let Some(line) = held.replace(line) {
-                        let line = line.shown();
-                        ran.read(&line, self.job);
-                        self.log.add(line);
+                        self.keeps(&line, &mut ran);
                     }
                 }
                 Err(RecvTimeoutError::Disconnected) => break held,
