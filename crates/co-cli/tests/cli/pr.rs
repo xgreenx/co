@@ -2382,8 +2382,8 @@ fn a_join_asks_whether_both_go_together() {
     );
 }
 
-/// Breaks: refuse a large one; push nothing; leave out the piece in the text; tell the author nothing; leave the row behind;
-/// or leave the own request open.
+/// Breaks: refuse a large one; push nothing; leave out the piece in the text; tell the author nothing, or by a notice that
+/// wakes nobody; leave the row behind; or leave the own request open.
 #[test]
 fn a_join_puts_the_commits_onto_the_other_branch_and_closes_the_own_request() {
     let why = format!("Why it is. Follows {NEW}\nand {NEW}5");
@@ -2418,6 +2418,11 @@ fn a_join_puts_the_commits_onto_the_other_branch_and_closes_the_own_request() {
         matches!(told.as_slice(), [one] if one.contains("- c.txt") && one.contains(NEW)),
         "{told:?}"
     );
+    let sent = joining.case.sent.lock().expect("the messages");
+    let to_author = sent.iter().filter(|one| one.address == "local_developer");
+    let kinds: Vec<&Kind> = to_author.map(|one| &one.kind).collect();
+    assert_eq!(kinds, [&Kind::Prompt], "it wakes an author who sits idle");
+    drop(sent);
     assert!(
         ran.out.contains(&format!("{URL} is for Bread too now")),
         "{}",

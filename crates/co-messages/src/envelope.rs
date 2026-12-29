@@ -170,7 +170,7 @@ pub enum Kind {
     /// session is down. The watcher's reaches its recipient as its producer says.
     Notice,
     /// A notice that prompts each recipient, whose next step it is: the changes a round of reviews asks of a PR's
-    /// author. It is logged and read as a notice.
+    /// author, or the commits that another member put onto its branch. It is logged and read as a notice.
     Prompt,
     /// A free plan row offered to its recipient: it wakes the recipient, needs no answer and enters no queue, so
     /// the recipient's `co take` goes through.
