@@ -89,6 +89,8 @@ pub struct Lock {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Readers {
+    /// Whom of those it holds; the others start without any lock. All of them where it is not said.
+    pub who: Option<LockedMembers>,
     /// What in the places their commands still read: each lies in a place and holds no `*`.
     pub open: Vec<LockedPath>,
     /// The programs their commands do not start, beside none of `outside`.
@@ -1184,6 +1186,7 @@ impl LockFolder {
     /// ones, with the folders above it.
     fn reading(&self, lock: &Lock) -> String {
         let none = Readers {
+            who: None,
             open: Vec::new(),
             outside: Vec::new(),
             free_programs: Vec::new(),

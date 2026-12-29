@@ -9,8 +9,9 @@ use std::{
 };
 
 use co_command::lock::{
+    Lock,
     LockFolder,
-    LockedMembers,
+    Readers,
 };
 use co_core::{
     Build,
@@ -49,17 +50,17 @@ pub struct LockedSessions {
 }
 
 impl LockedSessions {
-    /// The ids of each session of a member whom `who` holds, and of each one it leaves out: the app's, and each Claude
-    /// conversation the member runs, ran last or joined with. The table alone says who is free, a manager too. Members are
-    /// the staff, each by its role there, and the managers whom an open task alone names.
-    fn ids(&self, who: &LockedMembers) -> Result<[BTreeSet<String>; 2], Refusal> {
+    /// The ids of each session of a member whom `lock` holds whole, and of each one that its readers' lock holds: the
+    /// app's, and each Claude conversation the member runs, ran last or joined with. The table alone says who is free, a
+    /// manager too. Members are the staff, each by its role there, and the managers whom an open task alone names.
+    fn ids(&self, lock: &Lock) -> Result<[BTreeSet<String>; 2], Refusal> {
         let directory = self.staff.members()?.directory;
         let records = SessionRecords(self.home.claude_sessions())
             .all()
             .map_err(Refusal::of)?;
         let ringer =
             RingState::read(&RingState::file(&self.home)).map_err(Refusal::of)?;
-        let [mut held, mut left] = [BTreeSet::new(), BTreeSet::new()];
+        let [mut held, mut readers] = [BTreeSet::new(), BTreeSet::new()];
         let staff = directory.staff.iter();
         let staff = staff.map(|(member, role)| (member, role.as_str()));
         let managers = directory.roles.get(MANAGER).into_iter().flatten();
@@ -68,10 +69,15 @@ impl LockedSessions {
             .map(|member| (member, MANAGER));
         for (member, role) in staff.chain(of_tasks) {
             let name = directory.names.get(member).unwrap_or(member);
-            let ids = if who.holds(name, role) {
+            let reads = |readers: &Readers| {
+                readers.who.as_ref().is_none_or(|who| who.holds(name, role))
+            };
+            let ids = if lock.who.holds(name, role) {
                 &mut held
+            } else if lock.readers.as_ref().is_some_and(reads) {
+                &mut readers
             } else {
-                &mut left
+                continue;
             };
             ids.insert(member.clone());
             ids.extend(
@@ -90,7 +96,7 @@ impl LockedSessions {
                     .map(str::to_owned),
             );
         }
-        Ok([held, left])
+        Ok([held, readers])
     }
 }
 
@@ -115,12 +121,12 @@ impl Duty for LockedSessions {
     fn pass(&mut self, (): &mut (), _now: Timestamp) -> Result<Vec<Tell>, Refusal> {
         let shell = ShellToml::of(&Build::at(self.build.clone())).map_err(Refusal::of)?;
         if let Some(lock) = shell.lock {
-            let [held, left] = self.ids(&lock.who)?;
-            // Without `[lock.readers]` those the lock leaves out stand outside it. The held stand on the readers' list
-            // too, where a session on both is held whole: whichever way a member moves, between the two writes each of
-            // its sessions stands on one list at least.
+            let [held, readers] = self.ids(&lock)?;
+            // Without `[lock.readers]` nobody stands on the readers' list. With it the held stand there too, where a
+            // session on both is held whole: whoever moves between the two locks stands on one list at least between
+            // the two writes.
             let readers = match lock.readers {
-                Some(_) => left.union(&held).cloned().collect(),
+                Some(_) => readers.union(&held).cloned().collect(),
                 None => BTreeSet::new(),
             };
             let folder = LockFolder::of(&self.home).map_err(Refusal::of)?;

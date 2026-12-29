@@ -983,6 +983,55 @@ fn the_members_the_lock_leaves_out_are_readers_where_the_table_says_so()
     Ok(())
 }
 
+/// Whom the table leaves out of both locks stands on neither list, and the others stay readers; one whom the whole lock
+/// holds stays on both, whatever the readers' own `who` says. Breaks: go by the lock's `who` alone; or take the readers'
+/// word for one who is held.
+#[test]
+fn the_readers_lock_holds_those_it_names() -> Result<(), Box<dyn Error>> {
+    let company = Company::new();
+    let record = SessionRecord {
+        host_session_id: Some(DEV.to_owned()),
+        session_id: Some(CLAUDE.to_owned()),
+        ..SessionRecord::default()
+    };
+    company.record(1, &record);
+    let lists = company.path(".local/state/co/lock");
+    let store = Arc::new(Store::folder(company.path("tasks")));
+    let mut duty = LockedSessions {
+        build: company.path("build"),
+        home: Home::at(company.home.path()),
+        staff: Arc::new(KeptStaff::of(Arc::clone(store.reading()))),
+    };
+    let mut listed = |who: &str,
+                      readers: &str|
+     -> Result<[BTreeSet<String>; 2], Box<dyn Error>> {
+        let table = format!(
+            "[lock]\non = true\nwho = {{ {who} }}\nplaces = []\nreaders = {{ {readers}open = [] }}\n"
+        );
+        Company::write(&company.path("build/shell.toml"), &table);
+        duty.pass(&mut (), Timestamp::now())?;
+        let read = |name: &str| {
+            fs::read_to_string(lists.join(name))
+                .map(|text| text.lines().map(str::to_owned).collect())
+        };
+        Ok([read("sessions")?, read("readers")?])
+    };
+    let dev = BTreeSet::from([DEV.to_owned(), CLAUDE.to_owned()]);
+    let none = "only = []";
+
+    let [held, all] = listed(none, "")?;
+    assert_eq!(held, BTreeSet::new());
+    assert!(all.is_superset(&dev) && all != dev, "{all:?}");
+    let [held, readers] = listed(none, "who = { all-but = [\"dev-1\"] }, ")?;
+    assert_eq!(held, BTreeSet::new());
+    assert_eq!(readers, &all - &dev, "dev-1 alone is free of both");
+    let [held, readers] =
+        listed("only = [\"dev-1\"]", "who = { all-but = [\"dev-1\"] }, ")?;
+    assert_eq!(held, dev);
+    assert_eq!(readers, all, "the held are readers too");
+    Ok(())
+}
+
 /// A manager whom an open task names and the staff does not is held where the table names managers, and is a reader where
 /// it leaves them out. Breaks: go through the staff alone; or give a developer who opened a task the manager's place.
 #[test]
