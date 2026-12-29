@@ -28,7 +28,9 @@ use co_reader::{
     Asking,
     Earlier,
     Files,
+    OwnSites,
     Page,
+    Payer,
     Proof,
     ReadVersion,
     Replied,
@@ -202,8 +204,11 @@ impl Desk {
             runner: Arc::<Claude>::clone(&claude),
             program: PathBuf::from("claude"),
             model: "a-model".to_owned(),
-            key: KEY.parse().expect("a key"),
-            home: self.home.path().to_owned(),
+            payer: Payer::Key {
+                key: KEY.parse().expect("a key"),
+                home: self.home.path().to_owned(),
+            },
+            folder: self.home.path().to_owned(),
             env: Env::default(),
         };
         let earlier = Earlier {
@@ -219,6 +224,7 @@ impl Desk {
             dollars: 0.05,
             within: Duration::from_secs(90),
             server: &["co".to_owned(), "look".to_owned()],
+            sites: &OwnSites::default(),
             approvals: &self.approvals,
         });
         let seen = claude

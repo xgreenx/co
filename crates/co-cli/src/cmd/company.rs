@@ -10,6 +10,7 @@ pub mod design;
 mod diff;
 mod finish;
 mod first;
+mod hand_up;
 mod handover;
 mod helped;
 mod hold;
@@ -148,9 +149,11 @@ pub use design::DesignArgs;
 pub use diff::DiffArgs;
 pub use finish::FinishArgs;
 pub use first::FirstArgs;
+pub use hand_up::HandUpArgs;
 pub use handover::HandoverArgs;
 pub use helped::HelpedArgs;
 pub use hold::HoldArgs;
+pub(crate) use join::Taking;
 pub use join::{
     JoinArgs,
     Reached,
@@ -290,6 +293,7 @@ handed! {
         Says(SaysArgs),
         Hold(HoldArgs),
         Unhold(UnholdArgs),
+        HandUp(HandUpArgs),
     }
 }
 

@@ -28,10 +28,7 @@ use super::{
     ShelfError,
     failed,
 };
-use crate::index::{
-    FORM,
-    MAKER,
-};
+use crate::index::FORM;
 
 /// The readings that stay, whatever their age.
 #[derive(Default)]
@@ -71,9 +68,9 @@ impl Shelf {
         format!(".{FORM}-{}{ENDING}", self.maker)
     }
 
-    /// Whether this program made what it reads.
+    /// Whether this program made what it reads, with the features that the settings turn on.
     pub(crate) fn is_own(&self) -> bool {
-        self.maker == MAKER
+        self.maker == self.read_by.maker()
     }
 
     /// Whether its maker read `commit`, and nothing that may pass stood in the way.

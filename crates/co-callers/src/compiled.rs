@@ -38,6 +38,10 @@ use crate::{
     },
     links::Spoken,
     lints::Lock,
+    read_by::{
+        Feature,
+        ReadBy,
+    },
     remarks::Remarks,
     texts::{
         Ids,
@@ -96,8 +100,6 @@ use std::{
 
 mod parses;
 
-/// How long the whole build may take.
-const BUILD: Duration = Duration::from_secs(60 * 60);
 /// How long git, or the compiler asked for its version, may take.
 const ASK: Duration = Duration::from_secs(60);
 /// What is compiled where all of it compiles. `--tests` alone leaves out a program whose own tests are off.
@@ -116,8 +118,6 @@ const UNSTABLE: &str = "RUSTC_BOOTSTRAP";
 /// The variable by which cargo starts a program in the place of the compiler.
 const WRAPPER: &str = "RUSTC_WORKSPACE_WRAPPER";
 
-/// How many bytes the facts of one build may take together. Those of a workspace with 25 crates take a fifth of it.
-const MOST_FACTS: u64 = 256 * 1024 * 1024;
 /// The file in which cargo writes down each package of a workspace.
 const LOCK: &str = "Cargo.lock";
 /// The most bytes of it that are read.
@@ -156,9 +156,11 @@ pub enum CompileError {
     /// Cargo took a crate for built whose facts are not there. All is built anew the next time.
     #[error("no facts {} by the clippy of this program: its build is taken away, so run it again", .0.display())]
     NoFacts(PathBuf),
-    /// The facts take more than this program reads.
-    #[error("the facts of its crates take more than {} MB", MOST_FACTS >> 20)]
-    TooMuch,
+    /// The facts take more than the settings let them.
+    #[error(
+        "the facts of its crates take more than {0} MB, the `facts_mb` of the settings"
+    )]
+    TooMuch(u64),
     /// The code compiles in a fence alone, and there it does not.
     #[error(transparent)]
     Fenced(#[from] FencedError),
@@ -259,7 +261,7 @@ impl CompileError {
             CompileError::Run(refused) | CompileError::Theirs(refused) => {
                 !refused.may_pass()
             }
-            CompileError::TooMuch | CompileError::Manifests => true,
+            CompileError::TooMuch(_) | CompileError::Manifests => true,
             CompileError::Lacking { why, .. } => why.lies_in_commit(),
             CompileError::Submodules(why) => matches!(why, NoPart::InCommit(_)),
             CompileError::Nothing(nothing) => !matches!(nothing, NoWorkspace::Run(_)),
@@ -667,6 +669,9 @@ struct Package {
     /// What each of its features turns on.
     #[serde(default)]
     features: BTreeMap<String, Vec<String>>,
+    /// Those of them that the settings turn on.
+    #[serde(skip)]
+    on: BTreeSet<String>,
     #[serde(default)]
     dependencies: Vec<Dependency>,
 }
@@ -695,10 +700,11 @@ impl Metadata {
 }
 
 impl Package {
-    /// Whether its features that are on by themselves are all that `built` needs.
+    /// Whether its features that are on by themselves and by the settings are all that `built` needs.
     fn compiles(&self, built: &Built) -> bool {
         let mut on = BTreeSet::new();
-        let mut open = vec!["default"];
+        let mut open: Vec<&str> = self.on.iter().map(String::as_str).collect();
+        open.push("default");
         while let Some(feature) = open.pop() {
             if on.insert(feature) {
                 let more = self.features.get(feature).into_iter().flatten();
@@ -858,6 +864,8 @@ struct Workspace {
     packages: Vec<Package>,
     /// What its build scripts wrote beside the sources.
     differing: Differing,
+    /// How long a step may take.
+    longest: Duration,
 }
 
 impl Workspace {
@@ -874,6 +882,28 @@ impl Workspace {
         ours.map(|ours| *file = ours).is_some()
     }
 
+    /// The words that turn on for cargo what the settings do, each with its package: cargo refuses a feature that no member
+    /// has, and an older resolver goes by a bare name for the package of the folder alone.
+    fn features(&self) -> Vec<String> {
+        let each = self.packages.iter().flat_map(|package| {
+            let on = package.on.iter();
+            on.map(|name| format!("--features={}/{name}", package.name))
+        });
+        each.collect()
+    }
+
+    /// Turns on those of `features` that a member has, and takes them out of the `unknown`.
+    fn turn_on(&mut self, features: &BTreeSet<Feature>, unknown: &mut BTreeSet<Feature>) {
+        for package in &mut self.packages {
+            for name in package.features.keys() {
+                for feature in features.iter().filter(|one| one.is(&package.name, name)) {
+                    package.on.insert(name.clone());
+                    unknown.remove(feature);
+                }
+            }
+        }
+    }
+
     /// The files of the build scripts that a compile here may run and that stand in the repository, those of packages outside
     /// the workspace too.
     fn scripts(
@@ -881,7 +911,10 @@ impl Workspace {
         env: &Env,
         runner: &dyn CommandRunner,
     ) -> Result<Vec<String>, CompileError> {
-        let told = Metadata::of(&self.folder, &["--locked"], env, runner)?;
+        let features = self.features();
+        let features = features.iter().map(String::as_str);
+        let words: Vec<&str> = ["--locked"].into_iter().chain(features).collect();
+        let told = Metadata::of(&self.folder, &words, env, runner)?;
         let built = told.packages.iter().flat_map(|package| &package.targets);
         let scripts = built.filter(|built| built.is("custom-build"));
         Ok(scripts
@@ -1065,7 +1098,10 @@ impl Workspace {
             "--message-format=json",
         ];
         let argv = words.iter().chain(targets).map(|word| (*word).to_owned());
-        let command = Command::new(argv, BUILD).cwd(&self.folder).env(env.clone());
+        let argv = argv.chain(self.features());
+        let command = Command::new(argv, self.longest)
+            .cwd(&self.folder)
+            .env(env.clone());
         runner.run(&command)
     }
 }
@@ -1153,6 +1189,8 @@ pub struct Compiled {
     pub(crate) beside: BTreeMap<String, NoPart>,
     /// What cargo passes over while a feature is off, by its first file, with the features that it needs.
     pub(crate) off: BTreeMap<String, String>,
+    /// The features that the settings turn on and no package has; none where a workspace was not read, which may have them.
+    pub(crate) unknown: BTreeSet<Feature>,
     /// What clippy says of the crates of its workspaces.
     pub(crate) said: Remarks,
     /// What it says of the workspace at the root alone, once that one was read.
@@ -1264,6 +1302,8 @@ pub(crate) struct SoFar {
     left: Left,
     /// How many bytes of facts it may still read.
     room: u64,
+    /// The features of the settings that no package has yet.
+    unknown: BTreeSet<Feature>,
     /// The incremental folders that the next build takes up.
     kept: Kept,
     /// The copy in which it compiles.
@@ -1365,6 +1405,8 @@ pub struct Build<'b> {
     pub whose: Whose,
     /// What of this machine it starts and reads in the fence.
     pub opened: Opened<'b>,
+    /// What the settings say of the repository's index.
+    pub read_by: &'b ReadBy,
 }
 
 impl Build<'_> {
@@ -1414,7 +1456,8 @@ impl Build<'_> {
             began,
             done: BTreeSet::new(),
             left: Left::default(),
-            room: MOST_FACTS,
+            room: self.read_by.limits.facts(),
+            unknown: self.read_by.features.clone(),
             kept: Kept::default(),
             copy,
             again: was_cut,
@@ -1430,7 +1473,8 @@ impl Build<'_> {
             if let Some(bounds) = self.whose.bounds()
                 && so_far.began.elapsed() >= bounds.time
             {
-                let over = "the time for all of it was over".to_owned();
+                let over = "the time for its Rust was over, the `part` of the settings"
+                    .to_owned();
                 // What is built of ours stays, and the next try goes on from there.
                 let why = match self.whose.is_others() {
                     true => NoPart::InCommit(over),
@@ -1485,6 +1529,9 @@ impl Build<'_> {
             fs::remove_file(&again).map_err(io_at(&again))?;
         }
         let mut compiled = so_far.compiled;
+        if !so_far.passed_over {
+            compiled.unknown = so_far.unknown;
+        }
         // Of a workspace that may be read at another time it is not known which folders are its own. Where none was read, the
         // commit that mends it takes up each folder.
         let mut unread = compiled.unread.values().chain(compiled.apart.values());
@@ -1676,6 +1723,7 @@ impl Build<'_> {
         if so_far.done.contains(&workspace.folder) {
             return Ok(None);
         }
+        workspace.turn_on(&self.read_by.features, &mut so_far.unknown);
         let mut bare = env.clone();
         // Cargo asks the compiler for its version through it, and in the fetch no program of ours starts.
         bare.0.remove(OsStr::new(WRAPPER));
@@ -1683,7 +1731,7 @@ impl Build<'_> {
         // Not `--locked`: cargo tells a lock file that lacks what a manifest asks for by its words alone, so what it writes to
         // our checkout tells it.
         let fetch = ["cargo", "fetch"].map(str::to_owned);
-        let fetch = Command::new(fetch, BUILD).cwd(&at).env(bare);
+        let fetch = Command::new(fetch, workspace.longest).cwd(&at).env(bare);
         let fetches = fenced.as_ref().map(|fenced| fenced.step(Step::Lock, outer));
         let fetches = fetches
             .as_ref()
@@ -1991,7 +2039,7 @@ impl Build<'_> {
         read.room = read
             .room
             .checked_sub(text.len() as u64)
-            .ok_or(CompileError::TooMuch)?;
+            .ok_or(CompileError::TooMuch(self.read_by.limits.facts_mb))?;
         let facts = Facts::read(&text)
             .ok()
             .filter(|facts| facts.maker == co_facts::CODE);
@@ -2022,7 +2070,7 @@ impl Build<'_> {
         read.room = read
             .room
             .checked_sub(text.len() as u64)
-            .ok_or(CompileError::TooMuch)?;
+            .ok_or(CompileError::TooMuch(self.read_by.limits.facts_mb))?;
         Ok(Some(String::from_utf8_lossy(&text).into_owned()))
     }
 
@@ -2157,6 +2205,7 @@ impl Build<'_> {
             members: told.workspace_members,
             packages: told.packages,
             differing: Differing::default(),
+            longest: self.read_by.limits.part,
         })
     }
 }

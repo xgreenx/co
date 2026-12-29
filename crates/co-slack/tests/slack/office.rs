@@ -24,6 +24,7 @@ use co_reader::{
     Reply as Answer,
     ReplyError,
     Shelf,
+    Written,
 };
 use co_slack::{
     Asked,
@@ -52,6 +53,8 @@ use crate::made_up::{
 };
 
 pub(crate) const SETTINGS: &str = r#"
+sites = ["https://shop.test"]
+
 [default]
 company = "read"
 outside = "none"
@@ -188,7 +191,7 @@ pub struct Office {
 /// What the team or the model was asked.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Did {
-    Sorted,
+    Sorted { in_task: bool },
     Replied,
     Handed(ChatTask),
     Asked(TeamQuestion),
@@ -264,8 +267,10 @@ impl Team for &Office {
 }
 
 impl Mind for &Office {
-    fn sort(&self, _: &str, _: &SlackSettings) -> Result<Ask, AskError> {
-        self.note(Did::Sorted);
+    fn sort(&self, written: Written<'_>, _: &SlackSettings) -> Result<Ask, AskError> {
+        self.note(Did::Sorted {
+            in_task: written.in_task,
+        });
         Ok(self.ask)
     }
 

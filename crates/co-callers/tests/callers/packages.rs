@@ -217,6 +217,55 @@ pub fn by_a_trait_of_every_type(all: &[u8]) {
         tern::Asks::asks(one);
     }
 }
+
+fn asks_for(one: u8) -> u8 {
+    gull::ask(one);
+    one
+}
+
+fn sends_by(one: u8, by: u8) -> u8 {
+    gull::write(one);
+    by
+}
+
+pub fn looks_inside_of_a_write(all: &[u8]) {
+    for one in all {
+        sends_by(
+            *one,
+            asks_for(*one),
+        );
+    }
+}
+
+pub fn writes_by_the_last(all: &[u8]) {
+    let mut last = 0;
+    for one in all {
+        asks_for(*one);
+        last = sends_by(*one, last);
+    }
+}
+
+fn is_there(one: u8) -> Result<(), u8> {
+    is_fine(asks_for(one))
+}
+
+pub fn tries_an_ask(all: &[u8]) {
+    for one in all {
+        if let Err(low) = is_there(*one) {
+            gull::ask(low);
+            sleep(Duration::from_secs(1));
+        }
+    }
+}
+
+pub fn tries_an_ask_again(all: &[u8]) {
+    for one in all {
+        while let Err(low) = is_there(*one) {
+            gull::ask(low);
+            sleep(Duration::from_secs(1));
+        }
+    }
+}
 ";
 
 /// What the change of a program with `rules` as its `callers.toml` to `LOOPS` brings by the lint of loops that ask: the
@@ -344,7 +393,8 @@ fn a_project_says_which_of_its_packages_ask() -> Outcome {
 /// Breaks: name a loop of writes, or a read of an item that the same turn writes; or leave out a function that reads and
 /// writes where no read stands above it, a read of what no turn changes, or a second write. Then: name a pause between two
 /// tries, a struct, a macro or what `?` does with an error; or leave out what `block_on` waits for, a function by its name, or
-/// one of a package's trait that every type has.
+/// one of a package's trait that every type has. Or: name a read in the write's own arguments on a line of its own, or one
+/// before a write that takes what the last turn's gave; or pass over an ask that is tried again on the line where the pause begins.
 #[test]
 fn a_loop_that_has_to_ask_in_turn_is_no_find() -> Outcome {
     let rules = "[[package]]\nname = \"gull\"\ncalls = [\"ask\"]\nsends = [\"write\"]\n";
@@ -358,6 +408,12 @@ fn a_loop_that_has_to_ask_in_turn_is_no_find() -> Outcome {
         let says = format!("a loop in `{by}` calls `ask` once for each item");
         (IN_LOOP.to_owned(), line, says)
     };
+    let tried = |line, by: &str| {
+        let says = format!(
+            "a loop in `{by}` calls `is_there` once for each item, which asks through `asks_for` > `gull::ask`"
+        );
+        (IN_LOOP.to_owned(), line, says)
+    };
     assert_eq!(
         brought(TURNS, Some(rules))?,
         [
@@ -369,6 +425,8 @@ fn a_loop_that_has_to_ask_in_turn_is_no_find() -> Outcome {
             through(107, "blocks", "soon"),
             itself(112, "by_its_name"),
             (NOT_KNOWN.to_owned(), 135, "`asks` of `tern`".to_owned()),
+            tried(172, "tries_an_ask"),
+            tried(181, "tries_an_ask_again"),
         ]
     );
     Ok(())

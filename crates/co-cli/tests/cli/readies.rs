@@ -20,6 +20,7 @@ use co_cli::cmd::daemon::readies::{
 };
 use co_core::{
     Build,
+    Home,
     LintsPassed,
     PrLinked,
     PullRequestRef,
@@ -51,6 +52,13 @@ use co_github::{
 use co_lints::{
     Program,
     Reader,
+};
+use co_run::{
+    Lane,
+    OfPush,
+    Runs,
+    Target,
+    What,
 };
 use co_store::{
     settings::Settings,
@@ -147,6 +155,11 @@ impl Draft {
         })
     }
 
+    /// The home whose queue checks its pushes.
+    fn home(&self) -> Home {
+        Home::at(self.folder.path().join("home"))
+    }
+
     /// The settings by which the lints refuse it.
     fn refusing(&self) -> Build {
         Build::at(self.folder.path().join("build"))
@@ -199,6 +212,7 @@ impl Draft {
             store: Arc::new(ReadStore::folder(tasks)),
             settings: Settings::of(&Build::compiled())?,
             build,
+            home: self.home(),
             main: self.folder.path().to_owned(),
             acts: false,
         };
@@ -215,6 +229,28 @@ fn a_draft_that_the_lints_did_not_read_does_not_stand_yet() -> Outcome {
     assert!(unread.is_err(), "{unread:?}");
     let read = draft.stands(&draft.head, "origin", Build::compiled())?;
     assert!(matches!(read, Ok(Stands::Free)), "{read:?}");
+    Ok(())
+}
+
+/// Break: mark a draft ready while a push to its branch is still checked, whose commits would then stand on a ready request.
+#[test]
+fn a_draft_whose_branch_waits_for_a_push_does_not_stand_yet() -> Outcome {
+    let draft = Draft::new()?;
+    let what = What {
+        repo: Some("acme/station".parse()?),
+        lane: Lane::Away,
+        push: Some(OfPush::Sends(Target {
+            remote: "origin".to_owned(),
+            refs: BTreeSet::from(["refs/heads/next".to_owned()]),
+        })),
+        ..What::of("ada", draft.folder.path(), ["git", "push"])
+    };
+    let push = Runs::home(&draft.home())?.add(what, Timestamp::now().into())?;
+    let waits = draft.stands(&draft.head, "origin", Build::compiled())?;
+    assert!(matches!(waits, Ok(Stands::Unbuilt)), "{waits:?}");
+    drop(push);
+    let free = draft.stands(&draft.head, "origin", Build::compiled())?;
+    assert!(matches!(free, Ok(Stands::Free)), "{free:?}");
     Ok(())
 }
 

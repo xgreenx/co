@@ -41,6 +41,7 @@ use crate::{
         input,
         served,
     },
+    sites::OwnSites,
     sources::Shelf,
 };
 
@@ -69,6 +70,8 @@ pub struct Asking<'q> {
     pub within: Duration,
     /// The command line that serves the look-ups; the file that holds the shelf follows it.
     pub server: &'q [String],
+    /// The addresses of our own that an answer may name.
+    pub sites: &'q OwnSites,
     /// The patterns of a credential, which no answer may hold.
     pub approvals: &'q Approvals,
 }
@@ -144,6 +147,24 @@ pub enum ReplyError {
     },
 }
 
+impl ReplyError {
+    /// Whether the session answered and a check kept its answer back.
+    pub fn is_held_back(&self) -> bool {
+        matches!(self, ReplyError::Unproved { .. } | ReplyError::Stays { .. })
+    }
+
+    /// What the session cost; none where it never said.
+    pub fn spent(&self) -> Option<&Tokens> {
+        match self {
+            ReplyError::Unserved { spent }
+            | ReplyError::Unproved { spent }
+            | ReplyError::Stays { spent, .. } => Some(spent),
+            ReplyError::Unanswered { spent, .. } => spent.as_ref(),
+            ReplyError::Shelf(_) | ReplyError::Json(_) | ReplyError::Run(_) => None,
+        }
+    }
+}
+
 /// What stands in place of the version of a repository that can't be read.
 const OUT: &str = "can't be read now";
 
@@ -155,6 +176,7 @@ struct Given<'q> {
     /// Each repository's version.
     repositories: BTreeMap<&'q str, String>,
     pages: Vec<&'q str>,
+    sites: &'q OwnSites,
 }
 
 /// The session's answer.
@@ -202,6 +224,7 @@ impl<'q> Asking<'q> {
                 .collect(),
             repositories: out.chain(read).collect(),
             pages: shelf.pages.iter().map(|page| page.name.as_str()).collect(),
+            sites: self.sites,
         }
     }
 
@@ -228,7 +251,15 @@ impl<'q> Asking<'q> {
                 let mut seen = BTreeSet::new();
                 proofs.retain(|proof| seen.insert(proof.clone()));
                 let looked_up = heard.answered.values().map(String::as_str);
-                match Leaving::of(&written.text, proofs, looked_up, self.approvals) {
+                let files = shelf.files.iter();
+                let sites = self.sites.beside(files.map(|of| of.repository.as_str()));
+                match Leaving::of(
+                    &written.text,
+                    proofs,
+                    looked_up,
+                    &sites,
+                    self.approvals,
+                ) {
                     Ok(leaving) => Reply::Told(leaving),
                     Err(why) => return Err(ReplyError::Stays { why, spent }),
                 }
@@ -243,15 +274,15 @@ impl Answerer {
     pub fn reply(&self, asking: &Asking<'_>) -> Result<Replied, ReplyError> {
         let shelf = asking.shelf.open_to(asking.level);
         // The session's tool server reads the shelf from here; the file goes with `file`.
-        let mut file = NamedTempFile::new_in(&self.home)?;
+        let mut file = NamedTempFile::new_in(&self.folder)?;
         serde_json::to_writer(&mut file, &shelf)?;
         file.flush()?;
         let mut server = asking.server.to_vec();
         server.push(file.path().display().to_string());
         let command =
             Command::new(self.replying(asking, &served(&server)?), asking.within)
-                .env(self.key.session(&self.env, &self.home))
-                .cwd(&self.home)
+                .env(self.payer.session(&self.env))
+                .cwd(&self.folder)
                 .input(input(&asking.given(&shelf))?);
         let done = self.runner.run(&command)?;
         let heard = Heard::<Written>::of(&done.stdout)?;

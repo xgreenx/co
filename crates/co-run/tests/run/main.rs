@@ -152,6 +152,8 @@ const AWAY: &str = "CO_RUN_TEST_AWAY";
 const THERE: &str = "CO_RUN_TEST_THERE";
 /// A pipe on which the call says that it began, where GitHub answers no sooner.
 const CALLED: &str = "CO_RUN_TEST_CALLED";
+/// Set where GitHub tells the repository to nobody who does not sign in.
+const HIDDEN: &str = "CO_RUN_TEST_HIDDEN";
 /// How many places the main lane has; one where it is not set.
 const PLACES: &str = "CO_RUN_TEST_PLACES";
 /// How many places the lane of the other machine has; one where it is not set.
@@ -293,7 +295,10 @@ fn a_run() {
                     runners: co_run::Runners::default(),
                     github,
                     search: &away::Finds,
-                    runner: Arc::new(away::AfterCall::of(std::env::var_os(CALLED))),
+                    runner: match std::env::var_os(HIDDEN) {
+                        Some(_) => Arc::new(away::Hides),
+                        None => Arc::new(away::AfterCall::of(std::env::var_os(CALLED))),
+                    },
                     machine: Ok(co_run::Machine {
                         call: Reach::Program(vec![format!("{there}/call")]),
                         opens: Duration::from_secs(20),
@@ -1042,7 +1047,9 @@ fn a_started_run_whose_file_names_no_place_has_the_first() {
     let entry = Entry {
         place: None,
         slow_server: None,
+        compiled_anew: Default::default(),
         cleared: None,
+        unsent: None,
         tested: None,
         tells: None,
         finds: None,

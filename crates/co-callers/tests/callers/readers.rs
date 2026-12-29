@@ -17,6 +17,7 @@ use co_callers::{
     Opened,
     Readers,
     STOP,
+    USUAL,
     Whose,
     Why,
 };
@@ -168,6 +169,7 @@ impl Station {
             clippy,
             compiler: Compiler::SERVES,
             toolchain: None,
+            read_by: &USUAL,
             typescript,
             whose: Whose::Ours,
             opened: Opened::default(),

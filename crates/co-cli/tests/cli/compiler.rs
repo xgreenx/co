@@ -1,6 +1,7 @@
 //! The index that the daemon has this program compile, by stand-ins of the program that compiles.
 
 use std::{
+    collections::BTreeSet,
     env,
     error::Error,
     fs::{
@@ -39,8 +40,11 @@ use std::{
 
 use co_callers::{
     Bounds,
+    Limits,
     MAKER,
+    ReadBy,
     Started,
+    USUAL,
 };
 use co_cli::cmd::{
     compiles::{
@@ -49,7 +53,6 @@ use co_cli::cmd::{
     },
     daemon::compiler::{
         Carried,
-        LONGEST,
         OwnCompiler,
     },
 };
@@ -126,9 +129,9 @@ never() { printf '{"never":"%s"}' "$*" > "$came"; exit; }"#;
     format!("#!/bin/sh\n{never}\n{does}\n")
 }
 
-/// What a [`script`] does that tells the words after its fifth, a line's end written as JSON has it.
+/// What a [`script`] does that tells the words after its fifth but for the limits, a line's end written as JSON has it.
 const SAYS: &str = r#"shift 5
-never "$(echo "$*" | awk '{ printf "%s%s", end, $0; end = "\\n" }')""#;
+never "$(echo "$*" | sed 's/ *--part=[^ ]* --facts-mb=[^ ]*//' | awk '{ printf "%s%s", end, $0; end = "\\n" }')""#;
 
 /// A compiler whose builds left something for each of `repos` in `world`.
 fn compiler(world: &Path, repos: &[&str]) -> Result<OwnCompiler, Box<dyn Error>> {
@@ -148,7 +151,7 @@ fn compiler(world: &Path, repos: &[&str]) -> Result<OwnCompiler, Box<dyn Error>>
         env: Env::current(),
         laying: Mutex::default(),
         open: Mutex::default(),
-        longest: LONGEST,
+        longest: None,
         most: Bounds::default().folder,
     })
 }
@@ -210,7 +213,7 @@ fn a_full_disk_gets_back_what_every_build_left() -> Outcome {
             &"acme/station".parse()?,
             (Place::Main, Pace::AtLeisure),
             world.path(),
-            &commit,
+            (&commit, &USUAL),
         )
         .expect_err("the disk is full");
     assert!(
@@ -263,7 +266,12 @@ fn a_folder_goes_before_a_build_would_fill_it() -> Outcome {
     for (digit, had) in [("a", "0"), ("b", "1"), ("c", "0")] {
         let at = (Place::Main, Pace::AtLeisure);
         let commit = digit.repeat(40).parse()?;
-        let made = compiler.index(&"acme/station".parse()?, at, world.path(), &commit);
+        let made = compiler.index(
+            &"acme/station".parse()?,
+            at,
+            world.path(),
+            (&commit, &USUAL),
+        );
         assert_eq!(
             made.expect_err("no index"),
             Unmade::ByCommit(had.to_owned()),
@@ -307,7 +315,12 @@ fn a_build_that_finds_a_full_folder_is_made_once_more_from_an_empty_one() -> Out
         let commit = "a".repeat(40).parse()?;
         let at = (place, Pace::AtLeisure);
         let made = compiler
-            .index(&"acme/station".parse()?, at, world.path(), &commit)
+            .index(
+                &"acme/station".parse()?,
+                at,
+                world.path(),
+                (&commit, &USUAL),
+            )
             .expect_err("no index");
         let expected = match came {
             Some(had) => Unmade::ByCommit(had.to_owned()),
@@ -515,7 +528,12 @@ fn the_end_of_a_build_has_the_folders_of_merged_branches_go() -> Outcome {
         compiler.keep_only(&[(repo.clone(), Some(open))].into());
     };
     let builds = |place| {
-        let made = compiler.index(&repo, (place, Pace::AtLeisure), world.path(), &commit);
+        let made = compiler.index(
+            &repo,
+            (place, Pace::AtLeisure),
+            world.path(),
+            (&commit, &USUAL),
+        );
         let why = made.expect_err("no index");
         assert_eq!(why, Unmade::ByCommit("built".to_owned()));
     };
@@ -582,7 +600,7 @@ fn a_change_that_a_command_points_at_builds_as_other_people_s_and_goes() -> Outc
     fs::write(target(left[1]).join("another"), "")?;
     fs::write(target(left[2]).join("main"), "")?;
     let program = world.path().join("co");
-    let does = r#"mkdir -p "$3/target"; finds=$(ls "$3/target"); touch "$3/target/one"; never $finds $6"#;
+    let does = r#"mkdir -p "$3/target"; finds=$(ls "$3/target"); touch "$3/target/one"; never $finds ${6%--part*}"#;
     fs::write(&program, script(does))?;
     fs::set_permissions(&program, Permissions::from_mode(0o755))?;
     let compiler = OwnCompiler {
@@ -592,7 +610,7 @@ fn a_change_that_a_command_points_at_builds_as_other_people_s_and_goes() -> Outc
     let made = |repo: &str, digit: &str, left| -> Result<Unmade, Box<dyn Error>> {
         let at = (Place::Pointed { left }, Pace::Awaited);
         let commit = digit.repeat(40).parse()?;
-        let made = compiler.index(&repo.parse()?, at, world.path(), &commit);
+        let made = compiler.index(&repo.parse()?, at, world.path(), (&commit, &USUAL));
         Ok(made.expect_err("no commit"))
     };
     let says = |says: &str| Unmade::ByCommit(says.to_owned());
@@ -617,7 +635,7 @@ fn a_change_that_a_command_points_at_builds_as_other_people_s_and_goes() -> Outc
 fn a_repository_that_a_task_alone_names_is_read_as_other_people_s() -> Outcome {
     let world = tempfile::tempdir()?;
     let program = world.path().join("co");
-    fs::write(&program, script("never $(ls \"$3\") $6"))?;
+    fs::write(&program, script("never $(ls \"$3\") ${6%--part*}"))?;
     fs::set_permissions(&program, Permissions::from_mode(0o755))?;
     let mut compiler = OwnCompiler {
         program,
@@ -626,7 +644,7 @@ fn a_repository_that_a_task_alone_names_is_read_as_other_people_s() -> Outcome {
     let commit = "a".repeat(40).parse()?;
     let says = |compiler: &OwnCompiler, repo: &str, place| -> Result<_, Box<dyn Error>> {
         let at = (place, Pace::Awaited);
-        let made = compiler.index(&repo.parse()?, at, world.path(), &commit);
+        let made = compiler.index(&repo.parse()?, at, world.path(), (&commit, &USUAL));
         Ok(made.expect_err("no commit").to_string())
     };
     let places = [Place::Main, Place::Request(7), Place::StrangersBase(8)];
@@ -701,7 +719,8 @@ fn only_the_first_build_of_others_in_a_folder_gives_a_list_of_tests() -> Outcome
         ),
     ] {
         let at = (place, Pace::Awaited);
-        let index = compiler.index(&repo.parse()?, at, world.path(), &commit)?;
+        let index =
+            compiler.index(&repo.parse()?, at, world.path(), (&commit, &USUAL))?;
         let written = String::from_utf8(index.written()?)?;
         assert_eq!(written.contains("reads_one"), lists, "{repo} {place:?}");
     }
@@ -733,7 +752,12 @@ fn each_folder_of_a_repository_builds_at_one_path() -> Outcome {
     let commit = "a".repeat(40).parse()?;
     let made = |place| -> Result<Unmade, Box<dyn Error>> {
         let at = (place, Pace::Awaited);
-        let made = compiler.index(&"acme/station".parse()?, at, world.path(), &commit);
+        let made = compiler.index(
+            &"acme/station".parse()?,
+            at,
+            world.path(),
+            (&commit, &USUAL),
+        );
         Ok(made.expect_err("no commit"))
     };
     let at = |finds: &str| Unmade::ByCommit(format!("building {finds}"));
@@ -776,7 +800,12 @@ fn a_build_that_somebody_waits_for_goes_before_the_others() -> Outcome {
         (Pace::AtLeisure, Behind::All.words()),
     ] {
         let at = (Place::Main, pace);
-        let made = compiler.index(&"acme/station".parse()?, at, world.path(), &commit);
+        let made = compiler.index(
+            &"acme/station".parse()?,
+            at,
+            world.path(),
+            (&commit, &USUAL),
+        );
         let level = level_behind(starts);
         let level = level.split_whitespace().collect::<Vec<_>>().join(" ");
         assert_eq!(made.expect_err("no commit"), Unmade::ByCommit(level));
@@ -820,7 +849,7 @@ impl Cut {
             &"acme/station".parse()?,
             (place, Pace::Awaited),
             world,
-            &digit.repeat(40).parse()?,
+            (&digit.repeat(40).parse()?, &USUAL),
         );
         Ok(made.expect_err("no commit"))
     }
@@ -937,7 +966,7 @@ fn what_came_of_a_build_serves_a_version_whose_clippy_was_built_once_more() -> O
     cut.ends()?;
     let at = (Place::Main, Pace::Awaited);
     let commit = "a".repeat(40).parse()?;
-    let made = next.index(&"acme/station".parse()?, at, world, &commit);
+    let made = next.index(&"acme/station".parse()?, at, world, (&commit, &USUAL));
     let pids = cut.pids()?;
     assert_eq!(pids.len(), 1, "it was started once alone");
     assert_eq!(
@@ -947,8 +976,9 @@ fn what_came_of_a_build_serves_a_version_whose_clippy_was_built_once_more() -> O
     Ok(())
 }
 
-/// Breaks: take what came of another commit; a failure that may have passed since; an index that another version of this
-/// program wrote; or what a build gave that got other folders of this machine; or one without its list of tests for one that has it.
+/// Breaks: take what came of another commit, or of other features; a failure that may have passed since; an index that another version of this
+/// program wrote; or what a build gave that got other folders of this machine, or might take less; or one without its list of tests
+/// for one that has it.
 #[test]
 fn what_another_try_may_answer_otherwise_is_built_again() -> Outcome {
     let name = "compiler::what_another_try_may_answer_otherwise_is_built_again";
@@ -958,6 +988,8 @@ fn what_another_try_may_answer_otherwise_is_built_again() -> Outcome {
         ("a", true, None),
         ("a", false, Some((MAKER, "another maker"))),
         ("a", false, Some((none, one))),
+        ("a", false, Some((none, r#""lent":["--feature=more"]"#))),
+        ("a", false, Some((r#""facts_mb":256"#, r#""facts_mb":255"#))),
         ("a", false, Some((r#""lists":true"#, r#""lists":false"#))),
     ] {
         let Some(cut) = Cut::of(name, Place::Request(7))? else {
@@ -1151,7 +1183,7 @@ fn what_a_build_needs_stays_until_its_end() -> Outcome {
     let at = (Place::Main, Pace::Awaited);
     let build = |repo: &str| -> Outcome {
         let commit = "a".repeat(40).parse()?;
-        let made = next.index(&repo.parse()?, at, cut.world.path(), &commit);
+        let made = next.index(&repo.parse()?, at, cut.world.path(), (&commit, &USUAL));
         made.map(drop).expect_err("no commit");
         Ok(())
     };
@@ -1175,7 +1207,12 @@ fn what_a_build_needs_stays_until_its_end() -> Outcome {
         ..Cut::compiler(cut.world.path())?
     };
     let commit = "a".repeat(40).parse()?;
-    let made = last.index(&"acme/yard".parse()?, at, cut.world.path(), &commit);
+    let made = last.index(
+        &"acme/yard".parse()?,
+        at,
+        cut.world.path(),
+        (&commit, &USUAL),
+    );
     made.map(drop).expect_err("no commit");
     assert_eq!(clippies()?, 1);
     last.keep_only(&[("acme/yard".parse()?, Some([].into()))].into());
@@ -1201,8 +1238,14 @@ fn two_builds_of_a_repository_follow_each_other() -> Outcome {
         ..compiler(world.path(), &["acme/station/main"])?
     };
     let (repo, commit) = ("acme/station".parse()?, "a".repeat(40).parse()?);
-    let made =
-        |place| compiler.index(&repo, (place, Pace::Awaited), world.path(), &commit);
+    let made = |place| {
+        compiler.index(
+            &repo,
+            (place, Pace::Awaited),
+            world.path(),
+            (&commit, &USUAL),
+        )
+    };
     let (ours, theirs) = thread::scope(|scope| {
         let theirs = scope.spawn(|| made(Place::Stranger(8)));
         (made(Place::Request(7)), theirs.join())
@@ -1244,7 +1287,7 @@ fn a_stranger_s_build_begins_at_main_s_each_time() -> Outcome {
     ] {
         let at = (place, Pace::Awaited);
         let why = compiler
-            .index(&repo, at, world.path(), &commit)
+            .index(&repo, at, world.path(), (&commit, &USUAL))
             .expect_err("no commit");
         assert_eq!(why, Unmade::ByCommit(finds.to_owned()), "{place:?}");
     }
@@ -1285,7 +1328,7 @@ fn a_stopped_build_goes_on_for_the_same_commit_alone() -> Outcome {
     let made = |digit: &str| -> Result<Unmade, Box<dyn Error>> {
         let commit = digit.repeat(40).parse()?;
         let at = (Place::Stranger(8), Pace::AtLeisure);
-        let made = compiler.index(&repo, at, world.path(), &commit);
+        let made = compiler.index(&repo, at, world.path(), (&commit, &USUAL));
         Ok(made.expect_err("no commit"))
     };
     let stopped = |digit: &str| -> Outcome {
@@ -1329,7 +1372,7 @@ fn what_a_stranger_s_head_is_compared_with_is_read_as_ours() -> Outcome {
     // The folder's own name is that of the file which stops its build.
     fs::write(
         &program,
-        script("never $(basename \"$(readlink \"$3.stop\")\" .stop) $6"),
+        script("never $(basename \"$(readlink \"$3.stop\")\" .stop) ${6%--part*}"),
     )?;
     fs::set_permissions(&program, Permissions::from_mode(0o755))?;
     let compiler = OwnCompiler {
@@ -1343,7 +1386,12 @@ fn what_a_stranger_s_head_is_compared_with_is_read_as_ours() -> Outcome {
         (Place::Stranger(8), "8 --others"),
     ] {
         let at = (place, Pace::AtLeisure);
-        let made = compiler.index(&"acme/station".parse()?, at, world.path(), &commit);
+        let made = compiler.index(
+            &"acme/station".parse()?,
+            at,
+            world.path(),
+            (&commit, &USUAL),
+        );
         assert_eq!(
             made.expect_err("no commit"),
             Unmade::ByCommit(asked.to_owned())
@@ -1360,7 +1408,7 @@ fn a_stop_at_the_end_of_the_first_build_stops_the_head_s() -> Outcome {
     let program = world.path().join("co");
     let does = r#"printf '{"commit":"%s","items":[]}' "$4" > "${5%.came}.index"
 printf '"index"' > "$5"
-[ -n "$6" ] || touch "$3.stop""#;
+[ -n "${6%--part*}" ] || touch "$3.stop""#;
     fs::write(&program, script(does))?;
     fs::set_permissions(&program, Permissions::from_mode(0o755))?;
     let compiler = OwnCompiler {
@@ -1371,7 +1419,9 @@ printf '"index"' > "$5"
         let commit = digit.repeat(40).parse()?;
         let at = (place, Pace::AtLeisure);
         let repo = "acme/station".parse()?;
-        Ok(compiler.index(&repo, at, world.path(), &commit).err())
+        Ok(compiler
+            .index(&repo, at, world.path(), (&commit, &USUAL))
+            .err())
     };
     assert_eq!(made(Place::StrangersBase(8), "a")?, None);
     assert_eq!(made(Place::Stranger(8), "b")?, Some(Unmade::Stopped));
@@ -1394,7 +1444,12 @@ fn a_stranger_s_build_is_tried_again_for_the_network_alone() -> Outcome {
             ..compiler(world.path(), &[])?
         };
         let at = (place, Pace::AtLeisure);
-        let made = compiler.index(&"acme/station".parse()?, at, world.path(), &commit);
+        let made = compiler.index(
+            &"acme/station".parse()?,
+            at,
+            world.path(),
+            (&commit, &USUAL),
+        );
         Ok(made.expect_err("no commit"))
     };
     let said = |what: &str| what.to_owned();
@@ -1429,12 +1484,17 @@ fn a_build_that_takes_too_long_is_tried_again_for_ours_alone() -> Outcome {
     fs::set_permissions(&program, Permissions::from_mode(0o755))?;
     let compiler = OwnCompiler {
         program,
-        longest: Duration::from_millis(200),
+        longest: Some(Duration::from_millis(200)),
         ..compiler(world.path(), &[])?
     };
     let made = |place| -> Result<Unmade, Box<dyn Error>> {
         let (repo, commit) = ("acme/station".parse()?, "a".repeat(40).parse()?);
-        let made = compiler.index(&repo, (place, Pace::AtLeisure), world.path(), &commit);
+        let made = compiler.index(
+            &repo,
+            (place, Pace::AtLeisure),
+            world.path(),
+            (&commit, &USUAL),
+        );
         Ok(made.expect_err("no commit"))
     };
     let late = "the code takes longer to read than a build may";
@@ -1489,7 +1549,7 @@ fn a_build_gets_the_clippy_that_the_program_carries() -> Outcome {
                 &"acme/station".parse()?,
                 (Place::Main, Pace::Awaited),
                 world.path(),
-                &commit,
+                (&commit, &USUAL),
             )
             .expect_err("no commit");
         assert_eq!(why, Unmade::ByCommit(said.to_owned()));
@@ -1520,8 +1580,12 @@ fn the_program_before_the_compiler_stays_at_one_path_as_long_as_the_clippy() -> 
         };
         let at = (Place::Main, Pace::Awaited);
         let builds = || -> Result<(String, u64), Box<dyn Error>> {
-            let made =
-                compiler.index(&"acme/station".parse()?, at, world.path(), &commit);
+            let made = compiler.index(
+                &"acme/station".parse()?,
+                at,
+                world.path(),
+                (&commit, &USUAL),
+            );
             let Unmade::ByCommit(why) = made.expect_err("no commit") else {
                 return Err("it did not start".into());
             };
@@ -1696,6 +1760,8 @@ kept = ["~/tools", "~/files", "~/closed", "~/above", "~/later", "~/deep", "~/led
         "PATH",
         "CARGO_HOME",
         "RUSTC",
+        "RUSTDOC",
+        "CO_CLIPPY",
         "RUSTUP_HOME",
         "DYLD_INSERT_LIBRARIES",
     ] {
@@ -1719,7 +1785,7 @@ kept = ["~/tools", "~/files", "~/closed", "~/above", "~/later", "~/deep", "~/led
     for (place, reads) in [(Place::Request(7), true), (Place::Stranger(8), false)] {
         let at = (place, Pace::AtLeisure);
         let copy = path.join("station");
-        let made = compiler.index(&"acme/station".parse()?, at, &copy, &commit);
+        let made = compiler.index(&"acme/station".parse()?, at, &copy, (&commit, &USUAL));
         let Unmade::ByCommit(why) = made.expect_err("no index") else {
             return Err("another try gives no more".into());
         };
@@ -1731,7 +1797,7 @@ kept = ["~/tools", "~/files", "~/closed", "~/above", "~/later", "~/deep", "~/led
     fs::write(compiler.build.path().join("projects.toml"), "")?;
     for place in [Place::Main, Place::Request(7)] {
         let (at, copy) = ((place, Pace::AtLeisure), path.join("station"));
-        let made = compiler.index(&"acme/station".parse()?, at, &copy, &commit);
+        let made = compiler.index(&"acme/station".parse()?, at, &copy, (&commit, &USUAL));
         let why = made.expect_err("no index").to_string();
         assert!(!why.contains("--reads="), "{place:?}: {why}");
         assert!(
@@ -1762,7 +1828,7 @@ fn a_cause_that_may_pass_is_told_alone() -> Outcome {
         fs::set_permissions(&program, Permissions::from_mode(0o755))?;
         let at = (Place::Stranger(8), Pace::AtLeisure);
         let copy = path.join("station");
-        let made = compiler.index(&"acme/station".parse()?, at, &copy, &commit);
+        let made = compiler.index(&"acme/station".parse()?, at, &copy, (&commit, &USUAL));
         Ok(made.expect_err("no index"))
     };
     let lock = "[lock]\non = true\nwho = { only = [\"one\"] }\nplaces = []\nkept = [\"~/files\"]\n";
@@ -1816,8 +1882,12 @@ never "$(cat "$3/target/told" 2>&1 | sed 's/.*No such.*/nothing/')""#,
     let commit = station(&path)?;
     let says = |place| -> Result<String, Box<dyn Error>> {
         let at = (place, Pace::AtLeisure);
-        let made =
-            compiler.index(&"acme/station".parse()?, at, &path.join("station"), &commit);
+        let made = compiler.index(
+            &"acme/station".parse()?,
+            at,
+            &path.join("station"),
+            (&commit, &USUAL),
+        );
         Ok(made.expect_err("no index").to_string())
     };
     for table in ["[reads]\nTOLD_FILES = \"~/files\"\n", ""] {
@@ -1834,5 +1904,75 @@ never "$(cat "$3/target/told" 2>&1 | sed 's/.*No such.*/nothing/')""#,
         "from main",
     )?;
     assert!(says(Place::Stranger(8))?.contains("from main"));
+    Ok(())
+}
+
+/// Breaks: read one repository with the features of another, or with the limits as they are without the table; pass over a
+/// key, a feature, a repository or a limit that is written wrong; or call a repository without features one that has some
+/// where the table does not read.
+#[test]
+fn the_table_says_how_each_repository_is_read() -> Outcome {
+    let world = tempfile::tempdir()?;
+    let compiler = compiler(world.path(), &[])?;
+    fs::create_dir_all(compiler.build.path())?;
+    let [one, two] = ["acme/one", "acme/two"].map(|repo| repo.parse::<Repo>());
+    let (one, two) = (one?, two?);
+    let repos = BTreeSet::from([one.clone(), two.clone()]);
+    let says = |text: &str| -> io::Result<_> {
+        fs::write(compiler.build.path().join("compiles.toml"), text)?;
+        Ok(compiler.settings(&repos))
+    };
+    assert_eq!(compiler.settings(&repos)[&one], USUAL);
+    let told = says(
+        "[features]\n\"acme/one\" = [\"more\", \"a/rest\"]\n[limits]\npart = \"1h\"\nfacts_mb = 512\n",
+    )?;
+    let limits = Limits {
+        part: Duration::from_secs(60 * 60),
+        facts_mb: 512,
+    };
+    let features = BTreeSet::from(["more".parse()?, "a/rest".parse()?]);
+    assert_eq!(told[&one], ReadBy { features, limits });
+    let features = BTreeSet::new();
+    assert_eq!(told[&two], ReadBy { features, limits });
+    for wrong in [
+        "[limits]\nlongest = \"1h\"\n",
+        "[limits]\npart = \"0s\"\n",
+        "[limits]\npart = \"-1h\"\n",
+        "[limits]\npart = \"25h\"\n",
+        "[limits]\nfacts_mb = 0\n",
+        "[features]\n\"acme/one\" = [\"--all\"]\n",
+        "[features]\nacme = [\"more\"]\n",
+    ] {
+        assert!(says(wrong)?.is_empty(), "{wrong}");
+        assert!(Machine::of(&compiler.build).is_err(), "{wrong}");
+    }
+    Ok(())
+}
+
+/// Break: begin a build that is not told the features or the limits.
+#[test]
+fn a_build_is_told_its_features_and_its_limits() -> Outcome {
+    let world = tempfile::tempdir()?;
+    let program = world.path().join("co");
+    let words = "shift 5; never \"$(echo \"$*\")\"";
+    fs::write(&program, script(words))?;
+    fs::set_permissions(&program, Permissions::from_mode(0o755))?;
+    let compiler = OwnCompiler {
+        program,
+        ..compiler(world.path(), &[])?
+    };
+    let (repo, commit) = ("acme/station".parse()?, "a".repeat(40).parse()?);
+    let read_by = ReadBy {
+        features: ["more".parse()?, "a/rest".parse()?].into(),
+        limits: Limits {
+            part: Duration::from_secs(90 * 60),
+            facts_mb: 512,
+        },
+    };
+    let at = (Place::Request(7), Pace::Awaited);
+    let made = compiler.index(&repo, at, world.path(), (&commit, &read_by));
+    let words = "--feature=more --feature=a/rest --part=1h 30m --facts-mb=512";
+    let told = made.expect_err("no commit").to_string();
+    assert_eq!(told, words);
     Ok(())
 }

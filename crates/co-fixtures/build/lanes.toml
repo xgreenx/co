@@ -17,24 +17,21 @@ part = "20m"
 [mac]
 reasons = ["macos"]
 
-# What may leave this machine, for a repository that `repositories` names or with an `away` script: the files of a commit that GitHub shows to a stranger,
-# with changes that the search before a push passes. A word of the company's that this commit holds already stops no change on its
-# way to `machine`; one that GitHub would show it stops. Without this table that script alone says no, at the run's turn.
+# What may leave this machine: the files of a pushed commit, with changes that the search before a push passes. A word of the
+# company's that this commit holds already stops no change on its way to `machine`; one that GitHub would show it stops. Without
+# this table a repository's `away` script alone says no, at the run's turn.
 # [leaves]
 #   The other machine, as a folder below the home folder: its IP address in `address`, its host key in `known_hosts`, and in
 #   `job-key` the key that may hand in a job and do nothing else.
 # machine = "work/other-machine"
-#   The repositories whose runs `co` sends there itself. Those of one that this file names nowhere, such as other people's
-#   public project, go there too once `machine` is set; what the machine does not take runs here.
-# repositories = ["ada/engine"]
+#   The repositories whose runs stay here. Those of every other one go there once `machine` is set, a private one's too. Of a
+#   private one the machine gets its files from here, `main` for its image included, and needs a recipe for it. Without this
+#   line a private one stays.
+# here = ["ada/letters"]
 #   The commands whose text is all that is asked for.
 # programs = ["cargo test", "cargo check"]
-#   The repositories whose changes may go before they are pushed.
-# unpushed = ["ada/engine"]
-#   Whose changes of which of them stay here all the same until they are pushed, by the role on the staff; so do those of
-#   whoever has no role. `co run add --server "<why>"` lets one run go.
-# guarded = { roles = ["reviewer"], repositories = ["ada/engine"] }
-#   How a part of a branch's name begins whose work nobody outside may see before it is merged.
+#   How a part of a branch's name begins whose work nobody outside may see before it is merged: it goes to `machine`, and never
+#   where GitHub shows it.
 # unseen = ["private-"]
 #   The reasons of `[front.*]` whose runs any machine answers.
 # front = ["pin"]

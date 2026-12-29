@@ -18,6 +18,7 @@ use co_core::{
     MANAGER,
     MergesWithoutOwner,
     PrDecided,
+    PrHandedUp,
     PrState,
     PullRequestRef,
     Refusal,
@@ -41,6 +42,7 @@ use co_fixtures::{
         URL,
         commit_id,
         session,
+        step,
         verdict_of,
     },
 };
@@ -82,11 +84,13 @@ use co_messages::{
     },
     msg::merge::{
         Decided,
+        Judgement,
         Offer,
         Whose,
     },
     send::Sending,
 };
+use co_store::task::Step;
 use co_watch::{
     duty::Duty as _,
     event::GitHubEvent,
@@ -166,6 +170,15 @@ fn decided(links: bool) -> Whose {
         decision: "P-0007".parse().expect("a decision"),
         settles: "it may merge".to_owned(),
         links,
+    }))
+}
+
+/// A merge that a manager judges.
+fn judged(lacks_approval: bool) -> Whose {
+    Whose::Manager(Box::new(Judgement {
+        what: "Parcels arrive on Sundays too.".to_owned(),
+        why: "src/pay.rs: a manager judges it".to_owned(),
+        lacks_approval,
     }))
 }
 
@@ -304,6 +317,20 @@ impl Desk {
         self.tasks
             .append(TASK, &session(AUTHOR), named.into(), None)
             .expect("the decision");
+    }
+
+    /// The manager has the owner decide on request 9 for the reason `why`; without one no longer.
+    fn hands_up(&self, why: Option<&str>) {
+        let handed = PrHandedUp {
+            url: URL
+                .parse::<PullRequestRef>()
+                .expect("a pull request")
+                .into(),
+            why: why.map(str::to_owned),
+        };
+        self.tasks
+            .append(TASK, &session("local_manager"), handed.into(), None)
+            .expect("the hand-over");
     }
 
     /// What the manager was told of a decided merge.
@@ -840,6 +867,79 @@ fn the_managers_hear_once_of_a_merge_that_the_owner_decided() {
         assert!(notice.contains("settles: it may merge"), "{notice}");
         assert_eq!(notice.contains("the first call merges nothing"), !links);
     }
+}
+
+/// Breaks: tell the managers nothing; say it again at the next event; leave out how they hand it to the owner; or name a
+/// merge that GitHub refuses them.
+#[test]
+fn the_managers_hear_once_of_a_merge_that_they_judge() {
+    for lacks_approval in [true, false] {
+        let mut desk = Desk::open(judged(lacks_approval));
+        desk.sends("M-900001", [AUTHOR, "local_lead"], None);
+        for _ in 0..2 {
+            assert_eq!(desk.passes(1).1, []);
+            desk.hears();
+        }
+        let notices = desk.notices();
+        let [notice] = &notices[..] else {
+            panic!("one notice: {notices:?}")
+        };
+        assert!(
+            notice.contains("Parcels arrive on Sundays too."),
+            "{notice}"
+        );
+        assert!(notice.contains("`co pr hand-up"), "{notice}");
+        let merges = notice.contains("`co pr merge --re M-900001`");
+        assert_eq!(merges, !lacks_approval, "{notice}");
+    }
+}
+
+/// Breaks: leave a merge on the owner's list that a manager judges now or that the company merges; or keep the list closed to
+/// that head once the manager hands it up.
+#[test]
+fn a_merge_that_is_not_the_owners_leaves_their_list_until_it_is_handed_up() {
+    for whose in [judged(false), Whose::Company] {
+        let mut desk = Desk::open(owners(HEAD));
+        desk.sends("M-900001", [AUTHOR, "local_lead"], None);
+        assert_eq!(desk.passes(1).1.len(), 1);
+        desk.says(Ok(whose));
+        desk.hears();
+        assert_eq!(desk.passes(1).1, []);
+        desk.says(Ok(owners(HEAD)));
+        desk.hands_up(Some("it decides how names work"));
+        assert_eq!(desk.passes(1).1.len(), 1);
+    }
+}
+
+/// Breaks: take a merge that the company merges off the owner's list while its press runs; or leave it there once that failed.
+#[test]
+fn a_merge_of_the_company_leaves_the_owners_list_once_its_press_ended() {
+    let mut desk = Desk::open(owners(HEAD));
+    desk.sends("M-900001", [AUTHOR, "local_lead"], None);
+    let listed = desk.passes(1).1;
+    desk.presses(&listed[0]);
+    desk.says(Ok(Whose::Company));
+    desk.hears();
+    assert_eq!(desk.passes(1).1, listed);
+    desk.fails(listed[0].n);
+    assert_eq!(desk.passes(1).1, []);
+}
+
+/// Break: ask the open task alone whether the owner is asked, and a take-back in a closed one brings no read.
+#[test]
+fn a_take_back_in_a_closed_task_brings_a_read() {
+    let mut desk = Desk::open(owners(HEAD));
+    desk.hands_up(Some("it decides how names work"));
+    let closes = step(Step::Done, "stopped: the review was sent");
+    let manager = session("local_manager");
+    desk.tasks
+        .append(TASK, &manager, closes, None)
+        .expect("the end");
+    desk.tasks.staffed();
+    assert_eq!(desk.passes(0).0, 1);
+    assert_eq!(desk.passes(1).0, 0);
+    desk.hands_up(None);
+    assert_eq!(desk.passes(1).0, 1);
 }
 
 /// Breaks: leave the button that stood there before the decision was named, and the owner is asked for what they decided; take

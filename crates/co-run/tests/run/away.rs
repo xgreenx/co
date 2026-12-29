@@ -30,13 +30,11 @@ use co_core::{
     CommandRunner,
     Done,
     Home,
-    RoleKey,
     RunError,
     Sha,
     System,
 };
 use co_run::{
-    Adder,
     Away,
     Files,
     Goes,
@@ -68,7 +66,6 @@ programs = ["cargo test"]
 
 [leaves]
 programs = ["cargo test", "cargo check", "cargo clippy", "forge test", "npx playwright test"]
-unpushed = ["acme/tool"]
 unseen = ["private-", "fix-sec"]
 front = ["next", "pin"]
 threads = 4
@@ -107,9 +104,17 @@ impl Search for Finds {
             ])
             .output()
             .map_err(|error| error.to_string())?;
-        let changes = String::from_utf8_lossy(&changes.stdout);
+        let told = Command::new("git")
+            .arg("-C")
+            .arg(clone)
+            .args(["log", "--format=%B", &format!("{base}..{commit}")])
+            .output()
+            .map_err(|error| error.to_string())?;
+        let changes = [changes.stdout, told.stdout].concat();
+        let changes = String::from_utf8_lossy(&changes);
         let mut stops = vec!["our-secret-name"];
         stops.extend((readers == Readers::Anybody).then_some("our-known-name"));
+        stops.extend((readers != Readers::Within).then_some("our-name"));
         let found = stops.into_iter().find(|name| changes.contains(name));
         Ok(found.map(|name| format!("kept.txt:1: {name}\n")))
     }
@@ -288,6 +293,14 @@ impl Bench {
         })
     }
 
+    /// The same, whose files everybody may read while it runs.
+    fn for_all(&self, command: &[&str]) -> Outcome<What> {
+        Ok(What {
+            public: true,
+            ..self.run(command)?
+        })
+    }
+
     /// A run of tests on the files `tree`.
     pub(crate) fn of(&self, tree: Sha) -> Outcome<What> {
         Ok(What {
@@ -336,6 +349,20 @@ impl Bench {
     /// `what` stays, and `why` is part of the reason.
     pub(crate) fn stays(&self, why: &str, what: &What) -> Outcome<Stays> {
         self.stays_since(why, what, LATER)
+    }
+
+    /// `what` stays where anybody could read it, for `why`, and goes to our own machine.
+    fn hides(&self, why: &str, what: &What) -> Outcome {
+        self.hides_since(why, what, LATER)
+    }
+
+    fn hides_since(&self, why: &str, what: &What, added: &str) -> Outcome {
+        self.since(what, added)??;
+        let shown = What {
+            public: true,
+            ..what.clone()
+        };
+        self.stays_since(why, &shown, added).map(drop)
     }
 
     fn stays_since(&self, why: &str, what: &What, added: &str) -> Outcome<Stays> {
@@ -496,7 +523,7 @@ fn the_branches_are_listed_once_for_a_branch_s_last_commit() -> Outcome {
     let bench = Bench::open()?;
     bench.git(&["checkout", "-q", "-b", "work", "trunk"])?;
     bench.commit(&[("src/a.rs", "fn f() {}\n")])?;
-    let (last, added) = (bench.run(&TEST)?, LATER.parse::<At>()?);
+    let (last, added) = (bench.for_all(&TEST)?, LATER.parse::<At>()?);
     let lists = Calls::of("for-each-ref");
     bench.asks(&Finds, &lists, |away| away.goes(&last, added))?;
     assert_eq!(lists.seen(), 1);
@@ -518,7 +545,7 @@ fn the_files_of_a_run_and_of_main_are_listed_once_each() -> Outcome {
     let bench = Bench::open()?;
     bench.git(&["checkout", "-q", "-b", "work", "trunk"])?;
     bench.commit(&[("src/a.rs", "fn f() {}\n")])?;
-    let (what, added) = (bench.run(&["cargo", "check"])?, LATER.parse::<At>()?);
+    let (what, added) = (bench.for_all(&["cargo", "check"])?, LATER.parse::<At>()?);
     for (word, many) in [("ls-tree", 2), ("--git-path", 1)] {
         let calls = Calls::of(word);
         let goes = bench.asks(&Finds, &calls, |away| away.goes(&what, added))?;
@@ -824,14 +851,14 @@ fn whoever_adds_a_run_hears_why_it_stays_and_what_to_mend() -> Outcome {
     let local = bench.commit(&[("src/plain.rs", "fn local() {}\n")])?;
     bench.git(&["checkout", "-q", "--detach", local.as_str()])?;
     bench.git(&["branch", "-q", "-f", "trunk", "HEAD^"])?;
-    let Goes::Not(why) = bench.goes(&bench.run(&TEST)?)? else {
-        return Err("a commit on no branch goes".into());
+    let shown = What {
+        public: true,
+        ..bench.run(&TEST)?
     };
-    assert!(
-        why.contains("no branch holds it: --mac unpublished")
-            && why.contains("else git switch -c"),
-        "{why}"
-    );
+    let Goes::Not(why) = bench.goes(&shown)? else {
+        return Err("a commit on no branch goes where anybody reads it".into());
+    };
+    assert!(why.contains("no branch holds it: git switch -c"), "{why}");
     Ok(())
 }
 
@@ -1217,13 +1244,13 @@ fn a_search_that_does_not_run_keeps_the_changes_here() -> Outcome {
 
 /// Breaks: leave out the branch the clone stands on, the one it left, or how old that is.
 #[test]
-fn a_branch_that_nobody_may_see_yet_stays() -> Outcome {
+fn a_branch_that_nobody_may_see_yet_goes_to_our_machine_alone() -> Outcome {
     let bench = Bench::open()?;
     bench.git(&["checkout", "-q", "-b", "fix-sec/one"])?;
     let what = bench.of(bench.edited("kept.txt", "edited\n")?)?;
-    bench.stays("the branch fix-sec/one", &what)?;
+    bench.hides("the branch fix-sec/one", &what)?;
     bench.git(&["checkout", "-q", "-f", "trunk"])?;
-    bench.stays_since("the branch fix-sec/one", &what, LONG_AGO)?;
+    bench.hides_since("the branch fix-sec/one", &what, LONG_AGO)?;
     bench.job(&bench.run(&TEST)?)?;
     Ok(())
 }
@@ -1231,15 +1258,15 @@ fn a_branch_that_nobody_may_see_yet_stays() -> Outcome {
 /// Breaks: let a commit go that no branch holds; ask the clone's own branches alone; leave out the branch of a rebase that goes
 /// on; or let a file go that such a branch alone holds, or a commit fetched from one.
 #[test]
-fn what_github_does_not_show_and_nobody_released_stays() -> Outcome {
+fn what_nobody_released_goes_to_our_machine_alone() -> Outcome {
     let bench = Bench::open()?;
     let shown = bench.head()?;
     let fix = bench.commit(&[("src/plain.rs", "fn local() {}\n")])?;
     bench.git(&["reset", "-q", "--hard", "HEAD^"])?;
     bench.git(&["checkout", "-q", "--detach", fix.as_str()])?;
-    bench.stays("no branch holds it", &bench.run(&TEST)?)?;
+    bench.hides("no branch holds it", &bench.run(&TEST)?)?;
     bench.git(&["update-ref", "refs/remotes/dev/fix-sec-one", fix.as_str()])?;
-    bench.stays(
+    bench.hides(
         "dev/fix-sec-one yet, and its commit holds",
         &bench.run(&TEST)?,
     )?;
@@ -1248,12 +1275,12 @@ fn what_github_does_not_show_and_nobody_released_stays() -> Outcome {
     bench.job(&bench.run(&TEST)?)?;
     bench.git(&["checkout", "-q", fix.as_str(), "--", "src/plain.rs"])?;
     let taken = bench.git(&["write-tree"])?.parse()?;
-    bench.stays(
+    bench.hides(
         "dev/fix-sec-one yet, and src/plain.rs is as it is there",
         &bench.of(taken)?,
     )?;
     bench.git(&["commit", "-q", "--no-verify", "-m", "taken over"])?;
-    bench.stays("src/plain.rs is as it is there", &bench.run(&TEST)?)?;
+    bench.hides("src/plain.rs is as it is there", &bench.run(&TEST)?)?;
     bench.git(&["reset", "-q", "--hard", "HEAD^"])?;
     let what = bench.run(&TEST)?;
     bench.job(&what)?;
@@ -1262,14 +1289,14 @@ fn what_github_does_not_show_and_nobody_released_stays() -> Outcome {
         fs::write(bench.clone.join(".git/FETCH_HEAD"), line)
     };
     fetched(&bench.head()?)?;
-    bench.stays("the branch fix-sec-two yet", &what)?;
+    bench.hides("the branch fix-sec-two yet", &what)?;
     fetched(&shown)?;
     bench.job(&what)?;
     for rebase in ["rebase-merge", "rebase-apply"] {
         let state = bench.clone.join(".git").join(rebase);
         fs::create_dir(&state)?;
         fs::write(state.join("head-name"), "refs/heads/private-two\n")?;
-        bench.stays("the branch refs/heads/private-two yet", &what)?;
+        bench.hides("the branch refs/heads/private-two yet", &what)?;
         fs::remove_dir_all(&state)?;
     }
     Ok(())
@@ -1290,80 +1317,153 @@ fn a_file_goes_as_the_search_read_it() -> Outcome {
 
 /// Breaks: ask no other branch; ask only those above the commit; or count one that holds public commits alone.
 #[test]
-fn a_commit_that_holds_work_of_such_a_branch_stays() -> Outcome {
+fn a_commit_that_holds_work_of_such_a_branch_goes_to_our_machine_alone() -> Outcome {
     let bench = Bench::open()?;
     bench.git(&["branch", "private-idle"])?;
     bench.git(&["checkout", "-q", "-b", "private-two"])?;
     bench.commit(&[("src/plain.rs", "fn local() {}\n")])?;
     bench.git(&["checkout", "-q", "--detach"])?;
-    bench.stays("holds work of it", &bench.run(&TEST)?)?;
+    bench.hides("holds work of it", &bench.run(&TEST)?)?;
     bench.git(&["checkout", "-q", "-b", "above"])?;
     bench.commit(&[("src/plain.rs", "fn more() {}\n")])?;
-    bench.stays("private-two yet, and its commit holds", &bench.run(&TEST)?)?;
+    bench.hides("private-two yet, and its commit holds", &bench.run(&TEST)?)?;
     bench.git(&["checkout", "-q", "-b", "merges", "trunk"])?;
     bench.commit(&[("src/other.rs", "fn other() {}\n")])?;
     bench.git(&["merge", "-q", "--no-verify", "-m", "both", "private-two"])?;
-    bench.stays("private-two yet, and its commit holds", &bench.run(&TEST)?)?;
+    bench.hides("private-two yet, and its commit holds", &bench.run(&TEST)?)?;
     bench.git(&["checkout", "-q", "trunk"])?;
     bench.job(&bench.run(&TEST)?)?;
     Ok(())
 }
 
-/// Break: ask of its changes only what is asked of the others'.
-#[test]
-fn a_repository_whose_changes_may_not_go_sends_its_pushed_commits_alone() -> Outcome {
-    let bench = Bench::with(&SETTINGS.replace("unpushed = [\"acme/tool\"]\n", ""))?;
-    bench.job(&bench.run(&TEST)?)?;
-    bench.stays(
-        "no pushed commit",
-        &bench.of(bench.edited("kept.txt", "edited\n")?)?,
-    )?;
-    Ok(())
+/// GitHub, which tells a private repository to whoever signs in alone: git without a sign-in is the one of `/usr/bin`.
+pub(crate) struct Hides;
+
+impl CommandRunner for Hides {
+    fn run(&self, command: &co_core::Command) -> Result<Done, RunError> {
+        match command
+            .argv()
+            .first()
+            .is_some_and(|git| git == "/usr/bin/git")
+        {
+            true => Says("fatal: could not read Username for 'https://github.com'")
+                .run(command),
+            false => System::default().run(command),
+        }
+    }
 }
 
-/// Breaks: let the changes of a guarded role go, or those of an adder without a known role; take a `server` that nobody typed
-/// for the adder's word; keep the changes of every role, of every repository or a commit that GitHub shows.
+/// GitHub, which hides a repository from a stranger and says this to the clone's own git.
+struct SignsIn(&'static str);
+
+impl CommandRunner for SignsIn {
+    fn run(&self, command: &co_core::Command) -> Result<Done, RunError> {
+        match command
+            .argv()
+            .first()
+            .is_some_and(|git| git == "/usr/bin/git")
+        {
+            true => Hides.run(command),
+            false => Says(self.0).run(command),
+        }
+    }
+}
+
+/// Breaks: ask as a stranger alone; let the clone's settings name another place for GitHub; send a private repository without a list of those that stay, or one that it names; let
+/// GitHub's machines or anybody have one; or search what a branch changes only where no branch holds it at GitHub.
 #[test]
-fn changes_of_a_guarded_role_stay_until_they_are_pushed_or_sent() -> Outcome {
-    let guards = |repo: &str| {
-        let guarded = format!(
-            "guarded = {{ roles = [\"reviewer\"], repositories = [\"{repo}\"] }}\n"
-        );
-        Bench::with(&format!("{SETTINGS}{guarded}"))
-    };
-    let by = |role: Option<&str>, sends, what: &What| What {
-        adder: Adder {
-            role: role.map(RoleKey::from),
-            sends,
-        },
-        ..what.clone()
-    };
-    let bench = guards("acme/tool")?;
-    let auditor = Some("reviewer");
-    let pushed = bench.run(&TEST)?;
-    let changed = bench.of(bench.edited("kept.txt", "edited\n")?)?;
-
-    let kept = by(auditor, false, &changed);
-    bench.stays("changes of the role reviewer in acme/tool stay", &kept)?;
-    bench.stays("nobody whose role is known", &by(None, false, &changed))?;
-    let foreign = What {
-        server: Some("the code is joan's".to_owned()),
-        ..kept
-    };
-    assert!(matches!(bench.goes(&foreign)?, Goes::Not(why) if why.contains("--server")));
-    bench.job(&by(auditor, true, &changed))?;
-    bench.job(&by(Some("developer"), false, &changed))?;
-    bench.job(&by(auditor, false, &pushed))?;
-
-    bench.git(&["commit", "-q", "--no-verify", "-m", "edited"])?;
-    let committed = by(auditor, false, &bench.run(&TEST)?);
-    bench.stays("reviewer", &committed)?;
+fn a_private_repository_goes_to_our_machine_and_nowhere_else() -> Outcome {
+    let bench = Bench::with(&format!("{SETTINGS}here = [\"acme/other\"]\n"))?;
+    let main = bench.head()?;
+    bench.git(&["checkout", "-q", "-b", "work"])?;
+    bench.commit(&[("src/plain.rs", "fn local() {}\n")])?;
     bench.push("work")?;
-    bench.job(&committed)?;
+    // What the clone last heard of `main` is no word of GitHub's.
+    bench.git(&["update-ref", "-d", "refs/remotes/origin/trunk"])?;
+    let added: At = LATER.parse()?;
+    let asks = |bench: &Bench, what: &What| {
+        bench.asks(&Finds, &Hides, |away| away.job(what, added, None))
+    };
+    let what = bench.run(&TEST)?;
+    let job = asks(&bench, &what)??;
+    assert_eq!(
+        (Some(&job.commit), job.shown),
+        (what.commit.as_ref(), Some(main.clone()))
+    );
+    assert_eq!(job.private, Some(main.clone()));
+    assert_eq!(bench.job(&what)?.private, None);
 
-    let other = guards("acme/other")?;
-    let changed = other.of(other.edited("kept.txt", "edited\n")?)?;
-    other.job(&by(auditor, false, &changed))?;
+    let at = bench.folder.path().display();
+    let other = format!("url.file://{at}/other.insteadOf");
+    bench.git(&["config", &other, &format!("file://{at}/github")])?;
+    assert_eq!(asks(&bench, &what)??.private, Some(main));
+
+    let unread = what.clone();
+    let changed = bench.of(bench.edited("kept.txt", "our-name\n")?)?;
+    assert!(asks(&bench, &changed)?.is_ok(), "only a secret stops it");
+    bench.stays("stops its changes: kept.txt:1: our-name", &changed)?;
+    for shown in [
+        What {
+            public: true,
+            ..changed
+        },
+        What {
+            github: Some(Host::Linux),
+            public: true,
+            ..what
+        },
+    ] {
+        let stays = asks(&bench, &shown)?;
+        assert!(matches!(stays, Err(Stays::Here(why)) if why.contains("no stranger")));
+    }
+
+    for (said, reason) in [
+        (
+            "fatal: could not read Username for 'https://github.com'",
+            "no sign-in for https",
+        ),
+        (
+            "remote: Repository not found.",
+            "does not read its repository",
+        ),
+        (
+            "fatal: Authentication failed for 'https://github.com'",
+            "does not read its repository",
+        ),
+    ] {
+        let stays = bench.asks(&Finds, &SignsIn(said), |away| {
+            away.job(&unread, added, None)
+        })?;
+        assert!(
+            matches!(&stays, Err(Stays::Here(why)) if why.contains(reason)),
+            "{stays:?}"
+        );
+    }
+    let fails = SignsIn(
+        "helper: the service restarts\nfatal: could not read Username for 'https://github.com'",
+    );
+    let stays = bench.asks(&Finds, &fails, |away| away.job(&unread, added, None))?;
+    assert!(
+        matches!(&stays, Err(Stays::Shut(why)) if why.ends_with("helper: the service restarts")),
+        "{stays:?}"
+    );
+
+    bench.git(&["reset", "-q", "--hard"])?;
+    bench.commit(&[("kept.txt", "our-secret-name\n")])?;
+    bench.push("work")?;
+    let stays = asks(&bench, &bench.run(&TEST)?)?;
+    assert!(
+        matches!(&stays, Err(Stays::Here(why)) if why.contains("stops its changes")),
+        "{stays:?}"
+    );
+
+    let kept = Bench::with(&format!("{SETTINGS}here = [\"acme/tool\"]\n"))?;
+    let what = kept.run(&TEST)?;
+    let stays = asks(&kept, &what)?;
+    assert!(
+        matches!(stays, Err(Stays::Here(why)) if why.contains("the settings keep acme/tool"))
+    );
+    kept.stays("the settings keep acme/tool", &what)?;
     Ok(())
 }
 
@@ -1715,7 +1815,9 @@ fn a_test_that_starts_a_sandbox_is_known_by_its_module_or_a_word() -> Outcome {
     let bench = sandboxes()?;
     let hosted = |words: &[&str]| -> Outcome<bool> {
         let what = bench.run(words)?;
-        Ok(bench.asks(&Finds, &System::default(), |away| away.hosts(&what))??)
+        Ok(bench.asks(&Finds, &System::default(), |away| {
+            away.leaves.hosts(&what, away.runner)
+        })??)
     };
     for words in [
         &["cargo", "test", "--test", "command", "sandbox"][..],
@@ -1750,15 +1852,15 @@ fn a_test_that_starts_a_sandbox_is_known_by_its_module_or_a_word() -> Outcome {
 /// Break: refuse the table that a company wrote for a version which had GitHub's Mac run such tests.
 #[test]
 fn a_table_of_an_earlier_version_reads() -> Outcome {
-    let earlier = format!("{HOSTED}branch = \"macos/\"\njobs = [\"Tests on macOS\"]\n");
+    let gone = "repositories = [\"acme/tool\"]\nunpushed = [\"acme/tool\"]\nguarded = { roles = [\"reviewer\"], repositories = [] }\n";
+    let earlier =
+        format!("{gone}{HOSTED}branch = \"macos/\"\njobs = [\"Tests on macOS\"]\n");
     let bench = Bench::with(&format!("{SETTINGS}{earlier}"))?;
     let leaves = bench.lanes.leaving().ok_or("nothing leaves")?;
     assert!(leaves.hosted(&"acme/tool".parse()?).is_some());
     Ok(())
 }
 
-/// The settings by which the runs of the repository leave this machine; they go below `[leaves]`.
-pub(crate) const LISTED: &str = "repositories = [\"acme/tool\"]\n";
 /// The settings by which GitHub's Linux machines run every test.
 pub(crate) const SHARED: &str = r#"
 [leaves.whole."acme/tool"]
@@ -1771,7 +1873,7 @@ pub(crate) const EVERY: [&str; 4] = ["cargo", "test", "--workspace", "--no-fail-
 
 /// A bench whose whole runs GitHub's Linux machines share.
 pub(crate) fn shared() -> Outcome<Bench> {
-    Bench::with(&format!("{SETTINGS}{LISTED}{SHARED}"))
+    Bench::with(&format!("{SETTINGS}{SHARED}"))
 }
 
 /// Breaks: share out tests that somebody named, a run with options of its own, or one that is bound to a machine of ours; or share
@@ -1819,7 +1921,7 @@ fn only_a_run_of_every_test_is_shared_out() -> Outcome {
     for what in bound {
         assert!(!bench.lanes.shares_out(&what), "{what:?}");
     }
-    let unset = Bench::with(&format!("{SETTINGS}{LISTED}"))?;
+    let unset = Bench::open()?;
     assert!(!unset.lanes.shares_out(&unset.run(&EVERY)?));
     Ok(())
 }

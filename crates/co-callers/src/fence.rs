@@ -76,6 +76,8 @@ const SPARE: Duration = Duration::from_secs(60);
 /// Limits itself, then becomes the program: `$0` is the most processes of this user, `$1` the seconds that the
 /// processors may work for one of them, all its threads together. So one that lost its watch ends too.
 const LIMITED: &str = r#"ulimit -u "$0" && ulimit -t "$1" && shift && exec "$@""#;
+/// The variables that each fenced program gets: where programs lie, its home, and where it writes for a moment.
+pub(crate) const VARIABLES: [&str; 3] = ["PATH", "HOME", "TMPDIR"];
 /// The folders of the system and of Apple's compiler: they hold programs, and nothing of a user's.
 const SYSTEM: [&str; 9] = [
     "/System",
@@ -255,13 +257,10 @@ impl Fence {
             .map(|folder| folder.as_os_str())
             .collect();
         let moment = self.moment.as_os_str();
-        let set = [
-            ("PATH", path.join(OsStr::new(":"))),
-            ("HOME", moment.into()),
-            ("TMPDIR", moment.into()),
-        ];
-        Env(set
+        let set = [path.join(OsStr::new(":")), moment.into(), moment.into()];
+        Env(VARIABLES
             .into_iter()
+            .zip(set)
             .map(|(name, value)| (name.into(), value))
             .collect())
     }

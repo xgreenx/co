@@ -670,8 +670,9 @@ impl PointServed {
         let is_ours = open.is_some_and(|open| {
             open.iter().any(|one| one.ours && one.head == pointed.head)
         });
-        let note = Shelf::of(&self.state, &pointed.repo).note(&pointed.head)?;
-        Ok(is_ours && note.is_none_or(|note| note.is_due(Timestamp::now())))
+        let shelf = Shelf::of(&self.state, &pointed.repo);
+        let (note, limits) = (shelf.note(&pointed.head)?, shelf.read_by().limits);
+        Ok(is_ours && note.is_none_or(|note| note.is_due(Timestamp::now(), limits)))
     }
 }
 

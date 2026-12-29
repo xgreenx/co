@@ -29,6 +29,7 @@ pub(crate) use self::{
         Module,
         Package,
         Packages,
+        rows,
     },
     places::{
         Place,

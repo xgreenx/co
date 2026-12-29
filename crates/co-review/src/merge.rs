@@ -22,6 +22,7 @@ use co_core::{
     DecisionId,
     Doer,
     GateName,
+    LeftToManager,
     MANAGER,
     Message,
     NamesChange,
@@ -117,12 +118,12 @@ mod trunk;
 pub(crate) enum PartStop {
     /// A member holds it.
     Held(HeldPr),
-    /// A task that links it asks the owner about each merge.
+    /// A task that links it asks the owner about its merge.
     AsksOwner {
         /// The request.
         part: PullRequestRef,
-        /// The task.
-        task: String,
+        /// Why.
+        why: Critical,
     },
     /// The owner's stop holds a row it is for, or no row is named for it.
     Stopped {
@@ -156,8 +157,8 @@ impl fmt::Display for PartStop {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             PartStop::Held(hold) => Held(hold).fmt(f),
-            PartStop::AsksOwner { part, task } => {
-                write!(f, "{OWNER} merges {part}: {}", Critical::Task(task.clone()))
+            PartStop::AsksOwner { part, why } => {
+                write!(f, "{OWNER} merges {part}: {why}")
             }
             PartStop::Stopped { part, hold } => {
                 write!(f, "{part} is not merged, all work is {hold}")
@@ -280,6 +281,31 @@ impl MergeRequest {
     /// The decision its merger read, beside what stopped an earlier call.
     fn read_decision(&self) -> Option<DecisionId> {
         self.read.and_then(|read| read.decision)
+    }
+}
+
+/// Whose merge the merge table makes one, as a member reads it.
+pub(crate) trait WhoseMerge {
+    /// Who merges `pr` and why, as a sentence.
+    fn whose_merge(&self, pr: &PullRequestRef) -> String;
+}
+
+impl WhoseMerge for Critical {
+    fn whose_merge(&self, pr: &PullRequestRef) -> String {
+        let table = match self {
+            Critical::Task(_) | Critical::Handed(_) => "",
+            _ => " (build/approvals.toml)",
+        };
+        format!("{OWNER} merges {pr}{table}: {self}.")
+    }
+}
+
+impl WhoseMerge for LeftToManager {
+    fn whose_merge(&self, pr: &PullRequestRef) -> String {
+        format!(
+            "A {} merges {pr} (build/approvals.toml): {self}.",
+            called(MANAGER)
+        )
     }
 }
 
@@ -935,8 +961,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let look = request.look(At::from(self.store.as_ref().now()));
         let mut yes = None;
         let listing = self.store.as_ref().tasks()?;
-        if let Some(task) = listing.iter().find(|task| task.asks_owner(pr)) {
-            let why = Critical::Task(task.id.clone());
+        if let Some(why) = listing.iter().find_map(|task| task.owner_asked_for(pr)) {
             yes = Some(self.yes_over(
                 request,
                 pr,
@@ -1005,10 +1030,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let stops = |part: &PullRequestRef| -> Result<Vec<PartStop>, CompanyError> {
             let holds = self.holds.on(part)?.into_iter();
             let mut stops: Vec<PartStop> = holds.map(PartStop::Held).collect();
-            let asking = listing.iter().find(|task| task.asks_owner(part));
-            stops.extend(asking.map(|task| PartStop::AsksOwner {
+            let asking = listing.iter().find_map(|task| task.owner_asked_for(part));
+            stops.extend(asking.map(|why| PartStop::AsksOwner {
                 part: part.clone(),
-                task: task.id.clone(),
+                why,
             }));
             let hold = staff.hold_of_merge(listing.iter(), part);
             stops.extend(hold.map(|hold| PartStop::Stopped {
@@ -1044,9 +1069,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         state: &State,
     ) -> Result<Mergeable<'r>, CompanyError> {
         let mut yeses = Vec::new();
-        if let Some(why) = self.owner_merges(github, request, state)? {
-            yeses.push(self.yes_over(request, &request.pr, &why)?);
-        }
+        yeses.extend(self.yes_by_table(github, request, state)?);
         self.may_merge(&request.pr)?;
         state.holds.as_ref().map_err(Refusal::clone)?;
         let mut stops = self.stops(github, request, state)?;
@@ -1431,25 +1454,30 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         })
     }
 
-    /// Why the merge table leaves `request`'s PR to the owner: for a file it changes, unless `state` holds the check an
-    /// approve at the head lifts that with, or because GitHub lists only some of them. None for one the company merges.
-    pub(crate) fn owner_merges(
+    /// The owner's yes by which `request` merges, where the merge table leaves its PR to them: for a file it changes,
+    /// unless `state` holds the check an approve at the head lifts that with, or because GitHub lists only some of them.
+    /// None where the company merges it, or a manager, who alone does.
+    pub(crate) fn yes_by_table(
         &self,
         github: &impl GitHub,
         request: &MergeRequest,
         state: &State,
-    ) -> Result<Option<String>, CompanyError> {
-        let MergeRequest { pr, .. } = request;
-        Ok(match self.ruling(github, pr, state)? {
-            Ruling::Company => None,
-            Ruling::Owner(why) => {
-                let table = match why {
-                    Critical::Task(_) => "",
-                    _ => " (build/approvals.toml)",
-                };
-                Some(format!("{OWNER} merges {pr}{table}: {why}."))
+    ) -> Result<Option<Yes>, CompanyError> {
+        let pr = &request.pr;
+        match self.ruling(github, pr, state)? {
+            Ruling::Company => Ok(None),
+            Ruling::Manager(judged) => {
+                let listing = self.store.as_ref().tasks()?;
+                self.member(self.linking(&listing, pr)?, &[MANAGER])
+                    .map_err(|no| {
+                        Refusal::new(format!("{} {no}", judged.whose_merge(pr)))
+                    })?;
+                Ok(None)
             }
-        })
+            Ruling::Owner(why) => {
+                self.yes_over(request, pr, &why.whose_merge(pr)).map(Some)
+            }
+        }
     }
 
     /// The owner's yes that `request` names over `why`, which leaves the merge of `pr`, itself or one it joins, to them.

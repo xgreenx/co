@@ -115,9 +115,9 @@ impl Listing {
         self.iter().any(|task| task.has_written(pr, member))
     }
 
-    /// Whether any of them asks the owner about each of its merges.
+    /// Whether any of them asks the owner about a merge.
     pub fn asks_owner(&self) -> bool {
-        self.iter().any(|task| !task.merges_without_owner())
+        self.iter().any(Task::asks_owner_of_any)
     }
 
     /// The task that links a PR or holds verdicts on `subject`: the first open one, else the first closed one, since a

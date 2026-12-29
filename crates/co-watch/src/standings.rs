@@ -1176,7 +1176,7 @@ impl<'l> Look<'l> {
                 });
                 let ruling = ruling.and_then(|(mut told, _)| told.remove(pr));
                 match ruling {
-                    Some(Ruling::Company) => Some(Merger::Manager),
+                    Some(Ruling::Company | Ruling::Manager(_)) => Some(Merger::Manager),
                     Some(Ruling::Owner(_)) => Some(Merger::Owner),
                     None => last
                         .filter(|merge| merge.said == one.said)

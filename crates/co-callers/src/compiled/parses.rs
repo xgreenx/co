@@ -2,7 +2,6 @@
 //! no build script is needed for it.
 
 use super::{
-    BUILD,
     Build,
     CompileError,
     SoFar,
@@ -143,11 +142,12 @@ impl Build<'_> {
                 edition: edition.to_owned(),
                 files,
             };
-            let command = Command::new(words.map(str::to_owned), BUILD)
-                .cwd(self.code())
-                .env(env.clone())
-                .input(ask.written().map_err(CompileError::Parsed)?)
-                .at_most("what the files hold", so_far.room);
+            let command =
+                Command::new(words.map(str::to_owned), self.read_by.limits.part)
+                    .cwd(self.code())
+                    .env(env.clone())
+                    .input(ask.written().map_err(CompileError::Parsed)?)
+                    .at_most("what the files hold", so_far.room);
             let told = parses.run(&command)?.checked()?.stdout;
             so_far.room = so_far.room.saturating_sub(told.len() as u64);
             let parsed = Parsed::read(&told).map_err(CompileError::Parsed)?;

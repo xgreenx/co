@@ -11,6 +11,7 @@ use std::{
 
 use co_core::{
     At,
+    PullRequestRef,
     Repo,
     Sha,
 };
@@ -43,6 +44,27 @@ pub enum OfPush {
     Sends(Target),
     /// It is one of the checks that this run waits for.
     Checks(u64),
+}
+
+/// The open request whose branch a push joins commits into.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JoinedInto {
+    /// The request.
+    pub request: PullRequestRef,
+    /// How it has to stand as the push goes out.
+    pub only: OnlyWhile,
+}
+
+/// How a request has to stand for a join to go into it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum OnlyWhile {
+    /// A draft: its author marked nothing ready yet.
+    Draft,
+    /// Open, and not about to merge.
+    Unhurried,
+    /// Open, though it merges within minutes.
+    Open,
 }
 
 /// Where a push goes.
@@ -89,6 +111,18 @@ pub enum Cleared {
     Nothing,
     /// Nothing checked it, for this reason.
     Unchecked(String),
+}
+
+/// What kept a push from sending its commit before git was asked.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Unsent {
+    /// A check failed, or one did not start.
+    Checks,
+    /// The lints alone refuse what it brings.
+    Lints,
+    /// The request that it joins commits into took them no more, or did not read: what its member reads of that.
+    Request(String),
 }
 
 /// Since when the other machine takes none of some runs.
@@ -163,6 +197,14 @@ impl Seen {
         }
         if entry.cleared.is_some() {
             return Ok(Some("refused by git or a rule after its checks".to_owned()));
+        }
+        match &entry.unsent {
+            Some(Unsent::Lints) => return Ok(Some("refused by the lints".to_owned())),
+            Some(Unsent::Request(why)) => {
+                return Ok(Some(format!("refused after its checks ({why})")));
+            }
+            // A run whose process died wrote nothing down: its checks tell.
+            Some(Unsent::Checks) | None => {}
         }
         let failed: Vec<String> = checks(entry.id)?
             .iter()

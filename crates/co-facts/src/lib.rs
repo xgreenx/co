@@ -388,7 +388,7 @@ pub struct Item {
     #[serde(default)]
     pub standard: u64,
     /// Whom each of its loops over items calls for one of them and waits for: not what a loop inside it calls, nor what may
-    /// end the loop or decides its next call. A loop whose number of items the code says is none.
+    /// end the loop. They stand in the order in which they end. A loop whose number of items the code says is none.
     pub loops: Vec<Vec<LoopCall>>,
 }
 
@@ -459,6 +459,8 @@ pub struct LoopCall {
     /// The variables that it is given and that each turn of the loop has anew, its item among them: a number for each, by
     /// which the calls of one loop share it.
     pub given: Vec<u32>,
+    /// Whether it is given what a turn before set, so that it has to wait for that one.
+    pub carried: bool,
 }
 
 /// How an item is used.

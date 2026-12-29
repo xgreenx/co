@@ -186,6 +186,7 @@ pub(super) const TYPED: &[Typed] = &[
     typed("developer", "pr says $PR --waits main").may(&[ASKED_OF_GITHUB, GH_AND_GIT]),
     typed("team-lead", "pr tag $PR security").may(&[LOGS, STAMPS]),
     typed("team-lead", "pr helped $PR mended --took 10m").may(&[LOGS, STAMPS]),
+    typed("manager", "pr hand-up $PR why").may(&[LOGS, STAMPS]),
     // It ends with 1: no lint of the company runs.
     typed("team-lead", "pr pass $PR --file a/b.rs --because no || [ $? = 1 ]")
         .may(&[LOGS, STAMPS, ASKED_OF_GITHUB, GH_AND_GIT]),
@@ -353,6 +354,8 @@ pub(super) const ASKS: &[Asks] = &[
         &["question.ask"],
     ),
     asks("manager", "page list", &["sign_in.list"]),
+    asks("developer", "slack ask --file /dev/stdin", &["slack.basis"])
+        .given("[[question]]\ntext = \"Why?\"\n"),
     asks("developer", "docker done $TASK", &["docker.done"]),
     asks("developer", "aws session test", &["aws.session"]),
     asks("developer", "gh-app git-credential get", &["gh.token"]).given(LOGIN),
@@ -478,6 +481,7 @@ pub(super) const UNMEASURED: &[&str] = &[
     "route",
     "run add",
     "run again",
+    "run anew",
     "run call",
     "run hand",
     "run hold",

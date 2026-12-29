@@ -165,7 +165,7 @@ impl Files {
 
 impl Shelf {
     /// What of it whoever asks at `level` may read: a pull request goes with a source that tells of its repository's.
-    pub(crate) fn open_to(&self, level: SlackLevel) -> Shelf {
+    pub fn open_to(&self, level: SlackLevel) -> Shelf {
         let files: Vec<Files> = self
             .files
             .iter()

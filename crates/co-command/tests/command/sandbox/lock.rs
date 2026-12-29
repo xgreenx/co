@@ -15,6 +15,7 @@ use std::{
     fs,
     io,
     os::unix::fs::{
+        MetadataExt as _,
         PermissionsExt as _,
         symlink,
     },
@@ -686,11 +687,48 @@ fn what_is_kept_from_a_reader_leaves_it_the_switch() -> Outcome {
         "~/.local/state/co",
         "~/.local/state/co/lock",
         "~/.local/state/co/l*",
+        // The profile closes these names wherever they stand.
+        "~/work/**/lock",
+        "~/work/**/co/lock",
     ] {
         let why = stands(kept)?.expect_err(kept).to_string();
         assert!(why.contains(kept), "{why}");
     }
     assert!(stands("~/.local/state/co/one")?.is_ok());
+    assert!(stands("~/work/**/word")?.is_ok());
+    // Through a link to a folder above it, and by its real path where a link stands above it.
+    symlink(home.folder.join(".local"), home.folder.join("way"))?;
+    fs::rename(home.folder.join(".local/state"), home.folder.join("moved"))?;
+    symlink(home.folder.join("moved"), home.folder.join(".local/state"))?;
+    for kept in ["~/way", "~/way/state/co", "~/way/state/co/l*", "~/moved/co"] {
+        let why = stands(kept)?.expect_err(kept).to_string();
+        assert!(why.contains(kept), "{why}");
+    }
+    for kept in ["~/way/state/co/one", "~/moved/co/one"] {
+        assert!(stands(kept)?.is_ok(), "{kept}");
+    }
+    Ok(())
+}
+
+/// Breaks: write the switch through a file beside it, whose name a readers' `kept` may close; or write through a link that
+/// stands in its place.
+#[test]
+fn the_switch_is_written_with_no_file_beside_it() -> Outcome {
+    let home = Home::open()?;
+    home.lock.switch(false)?;
+    let off = home.lock.path().join("off");
+    let first = fs::metadata(&off)?.ino();
+    home.lock.switch(false)?;
+    assert_eq!(
+        fs::metadata(&off)?.ino(),
+        first,
+        "another file took its place"
+    );
+    home.lock.switch(true)?;
+    let elsewhere = home.folder.join("elsewhere");
+    symlink(&elsewhere, &off)?;
+    assert!(home.lock.switch(false).is_err());
+    assert!(!elsewhere.exists());
     Ok(())
 }
 

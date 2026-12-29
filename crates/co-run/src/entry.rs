@@ -1,6 +1,7 @@
 //! What a run's file says of it.
 
 use std::{
+    collections::BTreeSet,
     ffi::OsStr,
     fmt,
     ops,
@@ -37,13 +38,16 @@ use crate::{
     cache::SlowServer,
     in_turn::InTurn,
     lanes::Lane,
+    line::Line,
     picked::{
         NamesBeside,
         PickedTests,
     },
     push::{
         Cleared,
+        JoinedInto,
         OfPush,
+        Unsent,
     },
     report::Tested,
 };
@@ -66,9 +70,6 @@ pub struct Adder {
     /// Their role on the staff when they added it; none of who is no member.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<RoleKey>,
-    /// Whether they asked for another machine themselves: `server` has a reason also where nobody typed one.
-    #[serde(default, skip_serializing_if = "ops::Not::not")]
-    pub sends: bool,
 }
 
 /// What was asked of the queue.
@@ -93,10 +94,13 @@ pub struct What {
     pub folder: PathBuf,
     /// The clone's commit.
     pub commit: Option<Sha>,
-    /// Whether it was asked for by that commit alone: its files then come from no other place, and it builds over nothing that
-    /// another run left.
+    /// Whether it was asked for by that commit alone: its files then come from no other place.
     #[serde(default, skip_serializing_if = "ops::Not::not")]
     pub of_commit: bool,
+    /// Whose work that commit is, where the manager asked for its run: it finds what the runs before on the same work
+    /// compiled. Without it a run of a commit builds over nothing that another run left.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<Line>,
     /// Git's tree of the files to test, uncommitted ones included.
     pub tree: Option<Sha>,
     /// The words of one command; none only holds the queue.
@@ -135,6 +139,9 @@ pub struct What {
     /// What it is to a push of its commit; none for a run that a push has nothing to do with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub push: Option<OfPush>,
+    /// The request that its push joins commits into; none for any other run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub joins: Option<JoinedInto>,
     /// Other commands on its files that its job on another machine does too. Each becomes a run of its own.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub carries: Vec<What>,
@@ -195,6 +202,7 @@ impl What {
             folder: PathBuf::new(),
             commit: None,
             of_commit: false,
+            line: None,
             tree: None,
             command: command.into_iter().map(Into::into).collect(),
             lane: Lane::Main,
@@ -210,6 +218,7 @@ impl What {
             carried_by: None,
             picked: None,
             push: None,
+            joins: None,
         }
     }
 
@@ -300,6 +309,9 @@ pub struct Entry {
     /// The server of the compiler's cache that it passed by, which would have compiled on the slow cores.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slow_server: Option<SlowServer>,
+    /// The packages of others that it compiled though a build before it at its place had compiled them just so.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub compiled_anew: BTreeSet<String>,
     /// Its last try on another machine that ran nothing of it, while it waits for that machine to answer somebody.
     #[serde(default)]
     pub shut: Option<Shut>,
@@ -309,6 +321,9 @@ pub struct Entry {
     /// What lets its commit go to the remote, once a push knows it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cleared: Option<Cleared>,
+    /// Why its push sent nothing, once that is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unsent: Option<Unsent>,
     /// When it ended.
     pub ended: Option<At>,
     /// How it ended.

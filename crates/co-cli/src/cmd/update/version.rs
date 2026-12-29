@@ -372,7 +372,7 @@ pub struct Trials {
 pub struct ByDaemon {
     /// The row of a task that each request is for.
     pub row: Subtask,
-    /// Whether this machine builds the newest commit whose checks passed, where GitHub has no program of it.
+    /// Whether this machine builds the next version, where GitHub has no program of it, beside the checks of its commit.
     #[serde(default)]
     pub here: bool,
 }
@@ -590,8 +590,25 @@ impl Way<'_> {
         )))
     }
 
-    /// How far it came; none where another call is under way.
+    /// How far it came; none where another call is under way. It looks again after a call that found it under way: a build
+    /// and the checks of its commit may end together, and nothing rings again after both.
     pub(crate) fn goes(
+        &self,
+        args: &VersionArgs,
+        out: &mut dyn Write,
+    ) -> Result<Option<End>, Halt> {
+        // An answer is taken once.
+        let answers = args.done.is_some() || args.again;
+        loop {
+            let began = Timestamp::now();
+            let end = self.goes_once(args, out)?;
+            if answers || end != Some(End::Newest) || !self.knocked_since(began)? {
+                return Ok(end);
+            }
+        }
+    }
+
+    fn goes_once(
         &self,
         args: &VersionArgs,
         out: &mut dyn Write,

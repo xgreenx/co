@@ -415,6 +415,29 @@ fn a_request_proves_an_answer_where_an_opening_of_its_level_tells_of_it() -> Out
     Ok(())
 }
 
+/// Break: hold the team's answer to another rule than the answerer's.
+#[test]
+fn an_answer_of_the_team_may_name_our_own_site_and_no_page_of_it() -> Outcome {
+    let settings = format!("sites = [\"https://door.test\"]\n{LIMITS}").parse()?;
+    let bounds = Bounds {
+        level: SlackLevel::Company,
+        settings: &settings,
+        approvals: &Config::load(&Build::compiled())?.approvals,
+        directory: &Directory::default(),
+        released: &BTreeSet::new(),
+    };
+    let allows = |words: &str| {
+        let answer = TeamAnswer {
+            words: words.to_owned(),
+            requests: Vec::new(),
+        };
+        bounds.allow(&answer).is_ok()
+    };
+    assert!(allows("Open https://door.test."));
+    assert!(!allows("Open https://door.test/x."));
+    Ok(())
+}
+
 /// Break: look at the question alone, and not at the task whose thread it stands in.
 #[test]
 fn an_answer_waits_while_the_task_of_its_thread_is_kept_back() -> Outcome {

@@ -870,6 +870,19 @@ fn a_path_that_the_table_leaves_to_the_owner_stops_the_merge() -> Outcome {
     Ok(())
 }
 
+/// Break: let whoever owns the merge gate merge what a manager is to judge.
+#[test]
+fn a_path_that_the_table_leaves_to_a_manager_is_merged_by_the_manager() -> Outcome {
+    let desk = Desk::open()?.judged_by_a_manager("this.computer/shop")?;
+    let shop = Shop::over(desk, SHOP)?;
+    let change = shop.reviewed()?;
+    let why = shop.refuses(change)?;
+    assert!(why.contains("a manager merges it"), "{why}");
+    shop.merges("manager", change)?;
+    assert_eq!(shop.main(), shop.head());
+    Ok(())
+}
+
 /// Breaks: ask nothing of the company's own settings; or ask it of another repository's change.
 #[test]
 fn a_fault_of_the_company_s_settings_stops_its_own_change_alone() -> Outcome {

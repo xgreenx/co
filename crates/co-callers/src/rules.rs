@@ -6,6 +6,7 @@ use crate::{
         Module,
         Package,
         TypeRow,
+        rows,
     },
 };
 use co_core::Globs;
@@ -42,8 +43,10 @@ pub(crate) struct Rules {
     /// Each way to tell one. Of two that fit a command, the longer one holds.
     pub(crate) entry: Vec<Rule>,
     /// Its own words on which packages ask a network, a database or a program.
+    #[serde(deserialize_with = "rows")]
     pub(crate) package: Vec<Package>,
     /// The same of the packages of npm.
+    #[serde(deserialize_with = "rows")]
     pub(crate) module: Vec<Module>,
     /// Its own words on types whose form does not tell whether they hold a value alone.
     #[serde(rename = "type")]

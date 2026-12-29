@@ -1,5 +1,5 @@
-//! What a message to the company wants: a session that sees the writer's words alone, and has no tool, says whether
-//! they give a task or ask a question. Nobody else's words can turn one into the other.
+//! What a message to the company wants: a session that has no tool, and sees the writer's words alone and whether they
+//! stand in a task's thread, says whether they give a task or ask a question. Nobody else's words can turn one into the other.
 
 use std::{
     path::PathBuf,
@@ -30,8 +30,8 @@ use thiserror::Error;
 
 use crate::session::{
     Answered as _,
-    ApiKey,
     Bounds,
+    Payer,
     cut,
     input,
 };
@@ -77,10 +77,21 @@ struct Sorted {
     kind: Ask,
 }
 
+/// A message to be sorted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Written<'m> {
+    /// The writer's own words.
+    pub message: &'m str,
+    /// Whether it stands in the thread of a task and its writer gives tasks. Then a wish about a text is about the task's,
+    /// else about an answer.
+    pub in_task: bool,
+}
+
 /// The session's question.
 #[derive(Serialize)]
 struct Given {
     message: String,
+    in_task: bool,
 }
 
 /// Why a message was not sorted. It quotes nothing of the message or of the session's answer.
@@ -103,7 +114,7 @@ pub enum AskError {
     Unanswered(Option<i32>),
 }
 
-/// Answers whoever writes to the company, each message in sessions of its own that an API key pays for.
+/// Answers whoever writes to the company, each message in sessions of its own.
 pub struct Answerer {
     /// What runs `claude`.
     pub runner: Arc<dyn CommandRunner + Send + Sync>,
@@ -111,26 +122,27 @@ pub struct Answerer {
     pub program: PathBuf,
     /// The model, by its id in a model call.
     pub model: String,
-    /// The key that pays.
-    pub key: ApiKey,
-    /// The sessions' home and working folder, which holds no sign-in.
-    pub home: PathBuf,
+    /// Who pays.
+    pub payer: Payer,
+    /// The folder the sessions run in.
+    pub folder: PathBuf,
     /// The caller's environment, of which a session keeps its PATH and its locale.
     pub env: Env,
 }
 
 impl Answerer {
-    /// What `message`, the writer's own words, wants, where tokens cost `prices`. [`Ask::plain`] costs no session.
-    pub fn sort(&self, message: &str, prices: &Prices) -> Result<Ask, AskError> {
-        if let Some(ask) = Ask::plain(message) {
+    /// What the words of `written` want, where tokens cost `prices`. [`Ask::plain`] costs no session.
+    pub fn sort(&self, written: Written<'_>, prices: &Prices) -> Result<Ask, AskError> {
+        if let Some(ask) = Ask::plain(written.message) {
             return Ok(ask);
         }
         let given = Given {
-            message: cut(message.trim()),
+            message: cut(written.message.trim()),
+            in_task: written.in_task,
         };
         let command = Command::new(self.sorting(prices)?, DEADLINE)
-            .env(self.key.session(&self.env, &self.home))
-            .cwd(&self.home)
+            .env(self.payer.session(&self.env))
+            .cwd(&self.folder)
             .input(input(&given)?);
         let answer = self.runner.run(&command)?.answer("sort a message");
         let Sorted { kind } = answer.map_err(AskError::Unanswered)?;
@@ -149,7 +161,7 @@ impl Answerer {
         Ok(self.paid(PROMPT, &bounds))
     }
 
-    /// The command line of a session that the key pays for: with `--bare` claude takes no sign-in but the key.
+    /// The command line of a session, with the flags of its payer.
     pub(crate) fn paid(&self, prompt: &str, bounds: &Bounds<'_>) -> Vec<String> {
         let session = Headless {
             program: &self.program,
@@ -157,6 +169,6 @@ impl Answerer {
             prompt,
             tools: "",
         };
-        session.argv(&[&["--bare"], &bounds.flags()[..]].concat())
+        session.argv(&[self.payer.flags(), &bounds.flags()].concat())
     }
 }

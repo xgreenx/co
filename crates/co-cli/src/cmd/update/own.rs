@@ -44,17 +44,23 @@ use co_core::{
 use co_github::{
     Checked,
     Commit,
+    Standing,
 };
-use co_run::What;
+use co_run::{
+    KeptBuild,
+    What,
+};
 use co_sys::FileLock;
 use co_watch::train::End;
 use jiff::Timestamp;
 use serde::{
     Deserialize,
     Serialize,
+    de::DeserializeOwned,
 };
 
 use super::{
+    fencetests,
     fetch::Version,
     here::{
         Built,
@@ -81,7 +87,7 @@ use crate::{
     git_in::GitIn,
 };
 
-/// The folder of the builds in that of the version.
+/// The folder of the builds, beside those of the versions: at one path cargo takes what the build before compiled.
 const FOLDER: &str = "build";
 /// The words by which the queue names a build.
 const WORDS: [&str; 5] = ["co", "version", "next", "--by-itself", "--builds"];
@@ -94,8 +100,10 @@ const LOG: &str = "build.log";
 const MISSED: &str = "build-missed";
 /// As many builds put off in a row are told, as with the calls of the daemon that miss a step.
 const TOLD_AT: u32 = 2;
-/// How far main was when the next build could begin first: a [`Reached`].
-const REACHED: &str = "build-reached";
+/// The commit that is built, from the turn of its build in the queue to its end.
+const BUILDING: &str = "build-commit";
+/// The build that failed at a commit whose checks went on: an [`Unproven`].
+const UNPROVEN: &str = "build-unproven";
 /// When a build ended last, which the daemon follows.
 const BUILT: &str = "built";
 /// The file in which a commit names its compiler.
@@ -114,13 +122,11 @@ struct PutOff {
     elsewhere: bool,
 }
 
-/// The newest commit of main when a build could begin first. One waits for the checks of the commits up to it, and for no
-/// later one's, which would put it off for as long as main moves on.
+/// A build that failed by its code. It stops the way only where the checks of that code pass.
 #[derive(Serialize, Deserialize)]
-struct Reached {
-    /// The version that main named then.
-    named: Sha,
-    tip: Sha,
+struct Unproven {
+    commit: Sha,
+    why: String,
 }
 
 /// A version that this machine builds.
@@ -201,14 +207,17 @@ pub trait Builds {
     fn build(
         &self,
         wanted: &mut Wanted,
-        newer: &dyn Fn(&Commit) -> Result<Option<Wanted>, Refusal>,
+        newer: &dyn Fn(&Commit) -> Result<Option<Wanted>, Unbuilt>,
     ) -> Result<Built, Unbuilt>;
+
+    /// Ends the build that goes on, for `why`.
+    fn stop(&self, why: &str) -> Result<(), Refusal>;
 
     /// What came of the tests of `wanted` that macOS alone runs. `newer` as with [`Builds::build`].
     fn tests(
         &self,
         wanted: &mut Wanted,
-        newer: &dyn Fn(&Commit) -> Result<Option<Wanted>, Refusal>,
+        newer: &dyn Fn(&Commit) -> Result<Option<Wanted>, Unbuilt>,
     ) -> Result<Results, Unbuilt>;
 }
 
@@ -223,6 +232,9 @@ pub enum Unbuilt {
     /// Nothing says that its code is at fault: a later call builds it.
     #[error("{0}")]
     Later(Refusal),
+    /// Its checks failed before its turn came, or a version came out meanwhile, and nothing else is to be built.
+    #[error("nothing is to be built any more")]
+    Dropped,
     /// It does not compile, takes more than a build may, or its program is not what it has to be.
     #[error("{0}")]
     Faulty(MakeError),
@@ -285,7 +297,7 @@ impl InQueue<'_, '_, '_> {
         &self,
         work: Work,
         wanted: &mut Wanted,
-        newer: &dyn Fn(&Commit) -> Result<Option<Wanted>, Refusal>,
+        newer: &dyn Fn(&Commit) -> Result<Option<Wanted>, Unbuilt>,
         does: impl FnOnce(&Here<'_>, &Sha) -> Result<T, Unbuilt>,
     ) -> Result<T, Unbuilt> {
         let toolchains = self.toolchains.as_ref().ok_or_else(|| {
@@ -332,7 +344,7 @@ impl Builds for InQueue<'_, '_, '_> {
     fn build(
         &self,
         wanted: &mut Wanted,
-        newer: &dyn Fn(&Commit) -> Result<Option<Wanted>, Refusal>,
+        newer: &dyn Fn(&Commit) -> Result<Option<Wanted>, Unbuilt>,
     ) -> Result<Built, Unbuilt> {
         self.at(Work::Build, wanted, newer, |here, commit| {
             here.build(commit).map_err(|error| match error.into() {
@@ -346,10 +358,14 @@ impl Builds for InQueue<'_, '_, '_> {
         })
     }
 
+    fn stop(&self, why: &str) -> Result<(), Refusal> {
+        self.queue.ends_own(Work::Build.words(), why)
+    }
+
     fn tests(
         &self,
         wanted: &mut Wanted,
-        newer: &dyn Fn(&Commit) -> Result<Option<Wanted>, Refusal>,
+        newer: &dyn Fn(&Commit) -> Result<Option<Wanted>, Unbuilt>,
     ) -> Result<Results, Unbuilt> {
         self.at(Work::Tests, wanted, newer, |here, commit| {
             Ok(here.tests(commit, &self.scripts)?)
@@ -363,71 +379,55 @@ impl Way<'_> {
         Proofs::folder_in(builds).join(BUILT)
     }
 
-    /// The newest of `later`, the commits of `repo`'s main after a version, newest first, that this machine builds: its
-    /// checks passed. None where the settings have it build none.
-    fn own(&self, repo: &Repo, later: Vec<Sha>) -> Result<Option<Sha>, Refusal> {
-        let checked = self.checked(repo, &later)?;
-        Ok(later.into_iter().find(|rev| checked.passed.contains(rev)))
+    /// Where the versions and their tests for macOS alone are compiled, in the update's folder `builds`.
+    pub(crate) fn kept_builds(builds: &Path) -> [KeptBuild; 2] {
+        let folder = Proofs::folder_in(builds);
+        [(fencetests::FOLDER, fencetests::LOCK), (FOLDER, LOCK)].map(|(build, lock)| {
+            KeptBuild {
+                folder: folder.join(build),
+                lock: folder.join(lock),
+            }
+        })
     }
 
-    /// The one that a build of the version after `named` takes, by the same words; none too while the checks of a newer one
-    /// go on that was there when it could begin first.
-    pub(crate) fn own_next(
-        &self,
-        named: &Commit,
-        later: Vec<Sha>,
-    ) -> Result<Option<Sha>, Refusal> {
-        let checked = self.checked(&named.repo, &later)?;
-        let newest = later.iter().position(|rev| checked.passed.contains(rev));
-        let (Some(newest), Some(tip)) = (newest, later.first()) else {
-            return Ok(None);
-        };
-        let reached = self.reached(named, tip)?;
-        let mut newer = later[..newest].iter().skip_while(|rev| **rev != reached);
-        if newer.any(|rev| checked.under_way.contains(rev)) {
-            return Ok(None);
-        }
-        Ok(later.into_iter().nth(newest))
+    /// Whether the settings have this machine build versions.
+    pub(crate) fn builds_here(&self) -> Result<bool, Refusal> {
+        Ok(self.daemon()?.is_some_and(|next| next.here))
     }
 
-    /// How the checks of `later` stand; nothing of them where the settings have this machine build none.
-    fn checked(&self, repo: &Repo, later: &[Sha]) -> Result<Checked, Refusal> {
-        if later.is_empty() || !self.daemon()?.is_some_and(|next| next.here) {
-            return Ok(Checked::default());
-        }
+    /// How the checks of `repo`'s main stand.
+    pub(crate) fn checked(&self, repo: &Repo) -> Result<Checked, Refusal> {
         Commit::checked_on_main(repo, self.update.github).map_err(Refusal::of)
     }
 
-    /// The newest commit of main when a build after `named` could begin first: `tip` where that is now.
-    fn reached(&self, named: &Commit, tip: &Sha) -> Result<Sha, Refusal> {
-        let file = self.folder().join(REACHED);
-        let unread = |e: io::Error| Refusal::new(format!("{}: {e}", file.display()));
-        if let Some(text) = fs::read(&file).if_there().map_err(unread)? {
-            let kept: Reached =
-                serde_json::from_slice(&text).map_err(|e| unread(e.into()))?;
-            if kept.named == named.rev {
-                return Ok(kept.tip);
-            }
+    /// How the checks of `commit` stand, which `checked` need not name any more.
+    pub(crate) fn standing(
+        &self,
+        commit: &Commit,
+        checked: &Checked,
+    ) -> Result<Standing, Refusal> {
+        match checked.of(&commit.rev) {
+            Some(standing) => Ok(standing),
+            None => commit.old_standing(self.update.github).map_err(Refusal::of),
         }
-        let now = Reached {
-            named: named.rev.clone(),
-            tip: tip.clone(),
-        };
-        let text = serde_json::to_string(&now).map_err(Refusal::of)?;
-        self.writes(REACHED, &text)?;
-        Ok(now.tip)
     }
 
-    pub(crate) fn wanted(&self, commit: Commit) -> Result<Wanted, Refusal> {
+    /// `commit`, which passed its checks.
+    pub(crate) fn proven(&self, commit: Commit) -> Result<Wanted, Refusal> {
         commit.prove(self.update.github).map_err(Refusal::of)?;
+        self.wanted(commit)
+    }
+
+    /// `commit` of main, whose checks may go on.
+    fn wanted(&self, commit: Commit) -> Result<Wanted, Refusal> {
         Ok(Wanted {
             history: self.history(&commit)?,
-            folder: self.proofs().own(&commit).join(FOLDER),
+            folder: self.folder().join(FOLDER),
             commit,
         })
     }
 
-    /// The newest version after `than` that this machine builds.
+    /// The newest version after `than` whose checks passed; none where the settings have this machine build none.
     pub(crate) fn passed_since(&self, than: &Commit) -> Result<Option<Wanted>, Refusal> {
         let Some(tip) = self.tip(than)? else {
             return Ok(None);
@@ -435,12 +435,17 @@ impl Way<'_> {
         let github = self.update.github;
         let later = github.merged(&than.repo, tip.as_str(), Some(&than.rev));
         let later = later.map_err(Refusal::of)?;
-        let later = later.into_iter().map(|landed| landed.commit).collect();
-        let newest = self.own(&than.repo, later)?.map(|rev| Commit {
+        if later.is_empty() || !self.builds_here()? {
+            return Ok(None);
+        }
+        let checked = self.checked(&than.repo)?;
+        let mut later = later.into_iter().map(|landed| landed.commit);
+        let newest = later.find(|rev| checked.of(rev) == Some(Standing::Passed));
+        let newest = newest.map(|rev| Commit {
             repo: than.repo.clone(),
             rev,
         });
-        newest.map(|commit| self.wanted(commit)).transpose()
+        newest.map(|commit| self.proven(commit)).transpose()
     }
 
     /// Has this machine build `next` beside this call, which holds the turn of the versions, and says so. Once
@@ -451,7 +456,7 @@ impl Way<'_> {
         (named, next): (&Commit, &Out),
         out: &mut dyn Write,
     ) -> Result<End, Halt> {
-        let lock = FileLock::try_open(&self.folder().join(LOCK)).at(Stage::Fetch)?;
+        let lock = self.locks_build().at(Stage::Fetch)?;
         if lock.is_some() {
             drop(lock);
             self.builds.start().at(Stage::Fetch)?;
@@ -485,13 +490,8 @@ impl Way<'_> {
             why: String::new(),
             elsewhere: false,
         };
-        let file = self.folder().join(MISSED);
-        let unread = |e: io::Error| Refusal::new(format!("{}: {e}", file.display()));
-        let Some(text) = fs::read(&file).if_there().map_err(unread)? else {
-            return Ok(none);
-        };
-        let kept: PutOff = serde_json::from_slice(&text).map_err(|e| unread(e.into()))?;
-        Ok(if kept.named == none.named { kept } else { none })
+        let kept = self.reads::<PutOff>(MISSED)?;
+        Ok(kept.filter(|kept| kept.named == none.named).unwrap_or(none))
     }
 
     /// Counts a build that ended with `why`: anew where only one of it and the one before lacked a
@@ -511,15 +511,77 @@ impl Way<'_> {
         self.writes(MISSED, &text)
     }
 
+    /// Ends the build that goes on where the checks of its commit ended without passing.
+    pub(crate) fn ends_failed(&self, checked: &Checked) -> Result<(), Refusal> {
+        let Some(building) = self.reads::<Sha>(BUILDING)? else {
+            return Ok(());
+        };
+        let standing = checked.of(&building);
+        let ended = matches!(standing, Some(Standing::Failed | Standing::Dropped));
+        if !ended || self.locks_build()?.is_some() {
+            return Ok(());
+        }
+        self.builds
+            .stop(&format!("the checks of {building} did not pass"))?;
+        // Another call may have begun the next one.
+        let Some(_lock) = self.locks_build()? else {
+            return Ok(());
+        };
+        self.forgets(BUILDING)?;
+        self.ends_left()
+    }
+
+    /// What a build holds, none while one goes on.
+    fn locks_build(&self) -> Result<Option<FileLock>, Refusal> {
+        let lock = self.folder().join(LOCK);
+        FileLock::try_open(&lock)
+            .map_err(|e| Refusal::new(format!("{}: {e}", lock.display())))
+    }
+
+    /// The commit at which a build failed while its checks went on.
+    pub(crate) fn unproven(&self) -> Result<Option<Sha>, Refusal> {
+        let unproven = self.reads::<Unproven>(UNPROVEN)?;
+        Ok(unproven.map(|unproven| unproven.commit))
+    }
+
+    /// Why the version whose build failed is to be left, once its checks passed. One whose checks failed is forgotten, for its
+    /// build said nothing new.
+    pub(crate) fn proven_faulty(
+        &self,
+        named: &Commit,
+        checked: &Checked,
+    ) -> Result<Option<(Sha, String)>, Refusal> {
+        let Some(Unproven { commit, why }) = self.reads(UNPROVEN)? else {
+            return Ok(None);
+        };
+        let commit = Commit {
+            repo: named.repo.clone(),
+            rev: commit,
+        };
+        Ok(match self.standing(&commit, checked)? {
+            Standing::Passed => Some((commit.rev, why)),
+            Standing::UnderWay => None,
+            Standing::Failed | Standing::Dropped => {
+                self.forgets(UNPROVEN)?;
+                None
+            }
+        })
+    }
+
+    /// Forgets the build that failed, once its version was left.
+    pub(crate) fn forgets_unproven(&self) -> Result<(), Refusal> {
+        self.forgets(UNPROVEN)
+    }
+
     /// Builds the version that comes next and keeps its program, unless another build goes on. A program that is there, or
     /// a fault of the code, has the daemon look at once; what was put off waits for its next look, else a full disk would have
     /// one build follow the other.
     pub fn builds_own(&self, out: &mut dyn Write) -> Result<(), Refusal> {
-        let lock = self.folder().join(LOCK);
-        let unlocked = |e| Refusal::new(format!("{}: {e}", lock.display()));
-        let Some(_lock) = FileLock::try_open(&lock).map_err(unlocked)? else {
+        let Some(_lock) = self.locks_build()? else {
             return Ok(());
         };
+        // Of a build that was cut.
+        self.forgets(BUILDING)?;
         if let Err(error) = self.ends_left() {
             tracing::warn!(%error, "co version: which builds were cut is not known");
         }
@@ -527,21 +589,26 @@ impl Way<'_> {
             return Ok(());
         };
         let built = self.built(&mut next);
-        // Another build begins at a moment of its own.
-        self.forgets(REACHED)?;
+        self.forgets(BUILDING)?;
         match built {
             Ok(()) => out.print(format_args!("built {}\n", next.version))?,
             Err(why) => {
                 out.print(format_args!("{}: {why}\n", next.version))?;
                 match why {
+                    Unbuilt::Dropped => return Ok(()),
                     // The run's output in the queue holds all of it.
                     Unbuilt::Elsewhere(_) | Unbuilt::Later(_) => {
                         return self.puts_off(&named, &why);
                     }
                     Unbuilt::Faulty(why) => {
                         let why = Tail(&why.to_string()).to_string();
-                        let why = format!("this machine does not build it: {why}");
-                        self.leaves_own(&next.commit.rev, why)?;
+                        let unproven = Unproven {
+                            commit: next.commit.rev.clone(),
+                            why: format!("this machine does not build it: {why}"),
+                        };
+                        let text =
+                            serde_json::to_string(&unproven).map_err(Refusal::of)?;
+                        self.writes(UNPROVEN, &text)?;
                     }
                 }
             }
@@ -550,37 +617,33 @@ impl Way<'_> {
         self.writes(BUILT, &Timestamp::now())
     }
 
-    /// Ends what still runs of a build whose process was itself ended, of whatever version, and removes its files: a build that
-    /// comes to its end does so itself. One that stays keeps no other. The caller holds [`LOCK`], so none goes on.
+    /// Ends what still runs in each fenced folder of a build whose process was itself ended. The caller holds [`LOCK`], so none
+    /// goes on.
     fn ends_left(&self) -> Result<(), Refusal> {
-        let proofs = self.proofs();
-        for rev in proofs.versions().commits()? {
-            let folder = proofs.versions().folder(&rev).join(FOLDER);
-            if let Err(error) = Self::ends_in(&folder) {
-                tracing::warn!(%error, folder = %folder.display(), "co version: what a build that was cut left goes on or stays");
-            }
-        }
-        Ok(())
-    }
-
-    /// Ends what runs in each fenced folder of the build in `folder`, and removes it once nothing does: a program that
-    /// runs on is found by its folder.
-    fn ends_in(folder: &Path) -> Result<(), Refusal> {
-        let stays = |e: io::Error| Refusal::new(format!("{}: {e}", folder.display()));
-        let Some(fenced) = fs::read_dir(folder).if_there().map_err(stays)? else {
+        let folder = self.folder().join(FOLDER);
+        let unread = |e: io::Error| Refusal::new(format!("{}: {e}", folder.display()));
+        let Some(fenced) = fs::read_dir(&folder).if_there().map_err(unread)? else {
             return Ok(());
         };
         let mut left: Result<(), Refusal> = Ok(());
         for one in fenced {
             let one = one.and_then(|one| one.path().canonicalize());
-            let ended = one.map_err(stays).and_then(|one| Ok(LeftIn(&one).end()?));
+            let ended = one.map_err(unread).and_then(|one| Ok(LeftIn(&one).end()?));
             left = match (left, ended) {
                 (Err(before), Err(why)) => Err(before.and(why)),
                 (before, ended) => before.and(ended),
             };
         }
-        left?;
-        fs::remove_dir_all(folder).map_err(stays)
+        left
+    }
+
+    /// What the file `name` of the folder says; none where there is none.
+    fn reads<T: DeserializeOwned>(&self, name: &str) -> Result<Option<T>, Refusal> {
+        let file = self.folder().join(name);
+        let unread = |e: io::Error| Refusal::new(format!("{}: {e}", file.display()));
+        let text = fs::read(&file).if_there().map_err(unread)?;
+        text.map(|text| serde_json::from_slice(&text).map_err(|e| unread(e.into())))
+            .transpose()
     }
 
     /// Removes the file `name` of the folder, if it is there.
@@ -592,15 +655,18 @@ impl Way<'_> {
         Ok(())
     }
 
-    /// Builds the program of `next` and keeps it, or that of a newer one, which `next` is then.
+    /// Builds the program of `next` and keeps it, or that of the one that comes next at its turn, which `next` is then.
     fn built(&self, next: &mut Out) -> Result<(), Unbuilt> {
         let mut wanted = self.wanted(next.commit.clone())?;
-        let newer = |than: &Commit| self.passed_since(than);
+        let newer = |than: &Commit| {
+            let (_, next) = self.next_own()?.ok_or(Unbuilt::Dropped)?;
+            let text = serde_json::to_string(&next.commit.rev).map_err(Refusal::of)?;
+            self.writes(BUILDING, &text)?;
+            let other = (next.commit != *than).then(|| self.wanted(next.commit));
+            Ok(other.transpose()?)
+        };
         let built = self.builds.build(&mut wanted, &newer);
-        let Wanted { commit, folder, .. } = wanted;
-        if let Err(error) = fs::remove_dir_all(&folder).if_there() {
-            tracing::warn!(folder = %folder.display(), %error, "co version: the files of a build stay");
-        }
+        let commit = wanted.commit;
         next.version = Version::of_main(&commit.rev);
         next.commit = commit;
         let proofs = self.proofs();
@@ -608,7 +674,11 @@ impl Way<'_> {
     }
 
     /// Writes `text` to the file `name` of the folder.
-    fn writes(&self, name: &str, text: &dyn fmt::Display) -> Result<(), Refusal> {
+    pub(crate) fn writes(
+        &self,
+        name: &str,
+        text: &dyn fmt::Display,
+    ) -> Result<(), Refusal> {
         let file = self.folder().join(name);
         file.replace_with(text.to_string().as_bytes())
             .map_err(|e| Refusal::new(format!("{}: {e}", file.display())))
