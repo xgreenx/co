@@ -262,6 +262,7 @@ fn the_task_s_page_tells_what_the_look_at_a_done_row_saw() {
             })
             .into(),
         met: Vec::new(),
+        beside: None,
     };
     let page = |task: &Task| {
         let store = case.folder.store();
