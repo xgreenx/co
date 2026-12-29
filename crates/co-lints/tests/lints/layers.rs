@@ -569,7 +569,7 @@ impl Workspace {
     fn errors_alike(&self) -> Result<Vec<String>, Box<dyn Error>> {
         let mut found = Vec::new();
         for package in self.0.workspace_packages() {
-            for path in Workspace::sources(package)? {
+            for path in Workspace::sources(package, "src")? {
                 let shown = path.strip_prefix(&self.0.workspace_root)?.display();
                 let alike = Workspace::alike_in(&fs::read_to_string(&path)?);
                 found.extend(alike.iter().map(|line| format!("{shown}:{line}")));
