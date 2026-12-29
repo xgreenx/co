@@ -1312,8 +1312,11 @@ impl Build<'_> {
                     .extend(facts.path(item.path).map(str::to_owned));
             }
         }
+        let folder = message.manifest_path.as_deref().and_then(Path::parent);
+        let folder = folder.and_then(|folder| workspace.within(folder));
         let target = Target {
             package,
+            folder: folder.unwrap_or_default().to_owned(),
             name,
             root: root.to_owned(),
             role: built.role(),
