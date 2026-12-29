@@ -19,6 +19,7 @@ use co_core::{
     Sha,
 };
 use co_github::{
+    GitHubError,
     MainRow,
     OpenPull,
     crowd::Few,
@@ -100,6 +101,46 @@ impl<G: GitHub> Crowd<G> {
             };
             self.line.let_go(repo, open, cancelled);
         })?)
+    }
+
+    /// Settles each push to a draft in the line of `repo`, by its `open` requests: one that only took the base in leaves it
+    /// where it stands. One that GitHub does not tell of yet waits for the next look.
+    pub(crate) fn settle_pushes(&self, repo: &Repo, open: &[OpenPull]) {
+        for (one, before) in self.line.pushed(repo) {
+            let draft = open
+                .iter()
+                .find(|draft| Some(&draft.pr) == one.own.as_ref());
+            let Some(draft) =
+                draft.filter(|draft| draft.commits.last() == Some(&one.tip.head))
+            else {
+                continue;
+            };
+            match self.only_took_base(draft, &before) {
+                Ok(only_took) => self.line.settle(&one, only_took),
+                Err(error) => {
+                    tracing::warn!(pr = %draft.pr, %error, "crowded: what a push to a draft in line brought did not read");
+                }
+            }
+        }
+    }
+
+    /// Whether all that `draft` holds since `before` are merges of what it goes into, whose own commits it does not list.
+    fn only_took_base(
+        &self,
+        draft: &OpenPull,
+        before: &Sha,
+    ) -> Result<bool, GitHubError> {
+        let held = &draft.commits;
+        let Some(at) = held.iter().position(|commit| commit == before) else {
+            return Ok(false);
+        };
+        for commit in &held[at + 1..] {
+            let parents = self.pulls.github.parents(&draft.pr.repo, commit)?;
+            if !matches!(parents.as_slice(), [_, theirs] if !held.contains(theirs)) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// Until when the runs at `head` of `repo` that were added at `since` or later moved it: to their end, or to `now` for one
@@ -188,6 +229,7 @@ impl<G: GitHub> Crowd<G> {
                 self.line.still_mends(&repo, red.as_deref());
             }
             self.let_go(&repo, &open, now)?;
+            self.settle_pushes(&repo, &open);
             self.line
                 .runs_move(&repo, |head, since| self.last_run(&repo, head, since, now));
             tells.extend(self.build(&repo, now));

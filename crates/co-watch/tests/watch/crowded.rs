@@ -1409,6 +1409,119 @@ fn a_push_ends_the_wait_for_the_build_until_its_author_asks_again() {
     assert_eq!(crowding.marked(), [pull(URL)]);
 }
 
+impl Crowding {
+    /// Whether the line holds the change on `branch`, one too that waits for no place.
+    fn keeps(&self, branch: &str) -> bool {
+        let line = self.desk.tasks.root().join(PlaceLine::FILE);
+        fs::read_to_string(line).expect("the line").contains(branch)
+    }
+}
+
+/// Two requests are ready, and a finished draft and the change on `door` wait in line.
+fn waits_with_a_draft() -> Crowding {
+    let crowding = Crowding::drafted(&[open(5, "a.rs"), open(12, "b.rs")]);
+    assert!(crowding.asks_ready(false).is_some());
+    crowding.judge.0.line.join(waits(None, "door"));
+    assert_eq!(crowding.in_line(), ["change-9", "door"]);
+    crowding
+}
+
+/// GitHub shows `ready` and the draft, pushed to at `b`: its commits after the one that it waited with, and the parents of `b`.
+fn after_a_push(ready: &[OpenPull], since: &[&str], parents: &[&str]) -> FakeGitHub {
+    let commit = |letter: &&str| match *letter {
+        "own" => HEAD.to_owned(),
+        letter => letter.repeat(40),
+    };
+    let commits = ["own"].iter().chain(since).map(commit);
+    let pushed = OpenPull {
+        commits: commits.map(|one| one.parse().expect("a commit")).collect(),
+        ..draft()
+    };
+    let mut github = Crowding::github([ready, &[pushed]].concat());
+    let parents = parents.iter().map(commit).collect();
+    github.parents_of.insert("b".repeat(40), parents);
+    github
+}
+
+/// Breaks: send it to the end of the line; have its author ask once more; or mark it ready before its last commit is built.
+#[test]
+fn a_push_that_only_takes_the_base_in_keeps_the_place_in_line() {
+    let mut crowding = waits_with_a_draft();
+    let ready = [open(5, "a.rs"), open(12, "b.rs")];
+    crowding.shown(after_a_push(&ready, &["b"], &["own", "e"]));
+    let mut bell = crowding.duty.news().expect("news").expect("a bell");
+    crowding.pushes_commit("change-9", "b");
+    bell.wait().expect("the look");
+    assert_eq!(crowding.told(), []);
+    assert_eq!(crowding.in_line(), ["change-9", "door"]);
+
+    let mut crowding = Crowding::drafted(&ready);
+    assert!(crowding.asks_ready(false).is_some());
+    crowding.stand(Stands::Unbuilt);
+    crowding.shown(after_a_push(&ready[..1], &["b"], &["own", "e"]));
+    crowding.pushes_commit("change-9", "b");
+    crowding.told();
+    assert_eq!(crowding.marked(), []);
+    crowding.stand(Stands::Free);
+    crowding.told();
+    assert_eq!(crowding.marked(), [pull(URL)]);
+}
+
+/// Breaks: take a commit of its own, a merge of another branch or a rewritten branch for a merge of the base; or give
+/// the place back to an author who asks before the look.
+#[test]
+fn a_push_that_brings_more_than_the_base_leaves_the_line() {
+    let ready = [open(5, "a.rs"), open(12, "b.rs")];
+    let pushes: [(&[&str], &[&str]); 2] =
+        [(&["b"], &["own"]), (&["e", "b"], &["own", "e"])];
+    for (since, parents) in pushes {
+        let mut crowding = waits_with_a_draft();
+        let mut github = after_a_push(&ready, since, parents);
+        github
+            .parents_of
+            .insert("e".repeat(40), vec!["d".repeat(40), "f".repeat(40)]);
+        crowding.shown(github);
+        crowding.pushes_commit("change-9", "b");
+        crowding.told();
+        assert_eq!(crowding.in_line(), ["door"], "{since:?}");
+        assert!(!crowding.keeps("change-9"));
+    }
+
+    // Whoever asks again before the look gets no place back.
+    let mut crowding = waits_with_a_draft();
+    let mut github = after_a_push(&ready, &["b"], &["own", "e"]);
+    let shown = github.open_in.get_mut(REPO).expect("the requests");
+    shown.iter_mut().for_each(|one| {
+        one.commits.retain(|commit| commit.as_str() != HEAD);
+    });
+    crowding.shown(github);
+    crowding.pushes_commit("change-9", "b");
+    let asks = |tip| crowding.judge.refused_at(Some(URL), &[], "", tip);
+    assert!(asks(tip("change-9", "b")).is_some());
+    assert!(!crowding.keeps("change-9"), "a rewritten branch");
+}
+
+/// Breaks: go by requests that GitHub showed before the push; or send it out of the line where GitHub does not answer.
+#[test]
+fn a_push_that_github_does_not_tell_of_yet_waits_for_the_next_look() {
+    let ready = [open(5, "a.rs"), open(12, "b.rs")];
+    let mut crowding = waits_with_a_draft();
+    crowding.pushes_commit("change-9", "b");
+    crowding.told();
+    let mut github = after_a_push(&ready, &["b"], &["own", "e"]);
+    github.parents_fail = true;
+    crowding.shown(github);
+    crowding.told();
+    assert_eq!(
+        crowding.in_line(),
+        ["door"],
+        "it waits for the answer first"
+    );
+    crowding.shown(after_a_push(&ready, &["b"], &["own", "e"]));
+    crowding.told();
+    assert_eq!(crowding.in_line(), ["change-9", "door"]);
+}
+
 /// Breaks: leave its author waiting without a word; tell them at each look; or take it out of the line, though a later look
 /// may read it.
 #[test]
@@ -1605,6 +1718,7 @@ fn waits(own: Option<&str>, branch: &str) -> Finished {
         room: false,
         first: None,
         works: None,
+        before: None,
         moved: None,
         warned: false,
         ran_out: false,
