@@ -23,6 +23,7 @@ use co_review::{
         StateRoute,
     },
 };
+use co_store::Movers;
 use co_watch::standings::{
     OpenRequests,
     Standing,
@@ -37,6 +38,8 @@ pub struct States {
     pub looks: LiveLooks,
     /// What GitHub last told of the open requests.
     pub standings: Arc<OpenRequests>,
+    /// Whose move each open one waits for.
+    pub movers: Arc<dyn Movers>,
     /// What it told of the merged ones.
     pub settled: SettledStates,
 }
@@ -73,6 +76,7 @@ impl Answer<StateRoute> for States {
         let state = company.remembered(&pr, kept)?;
         Ok(state.map(|state| Remembered {
             text: state.to_string(),
+            next: self.movers.mover(&pr),
             at: state.at,
             head: Some(Head::from(&state.standing.ci)),
         }))

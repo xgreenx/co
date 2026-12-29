@@ -224,6 +224,7 @@ impl Company<'_> {
             limits: &limits,
             told: None,
             conflicts: Some(&ConflictsTold::default()),
+            movers: None,
             holds: &|_| Ok(Vec::new()),
             questions: &|_| Ok(TaskQuestions::default()),
         };

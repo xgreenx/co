@@ -141,6 +141,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             head: &head,
         };
         Ok(Some(Remembered {
+            next: None,
             text: format!(
                 "{before}{reviews}people: not looked up for a merged request, see {pr}\n"
             ),

@@ -69,7 +69,11 @@ use co_messages::{
     },
     send::Sending,
 };
-use co_store::task::Turn;
+use co_store::{
+    LastMover,
+    Movers,
+    task::Turn,
+};
 use jiff::{
     SignedDuration,
     Timestamp,
@@ -663,10 +667,16 @@ pub enum NotTaken {
     #[error("no review waits that you can take: you hear of the next one")]
     Nothing,
     /// The duty knows no open seat of the request.
-    #[error(
-        "{0} waits for no review: it is a draft, held, over, or all its reviews are in"
-    )]
-    NoSeat(ChangeName),
+    #[error("{change} waits for no review: {}", match next {
+        Some(next) => format!("the next move is of {next}"),
+        None => "it is a draft, held, over, or all its reviews are in".to_owned(),
+    })]
+    NoSeat {
+        /// The request or change.
+        change: ChangeName,
+        /// Whose move it was found to wait for; none where nobody looked yet.
+        next: Option<LastMover>,
+    },
     /// Somebody else has it, or it is not the caller's to take.
     #[error("{change} has no open seat for you: {seats}")]
     NotYours {
@@ -712,6 +722,8 @@ pub struct SeatTakes {
     pub sends: WatcherSends,
     /// Has the duty look again once a member heard of one.
     pub news: CallNews,
+    /// Whose move a request without an open seat waits for.
+    pub movers: Arc<dyn Movers>,
 }
 
 impl SeatTakes {
@@ -750,7 +762,8 @@ impl SeatTakes {
             };
             let open = |followed: &Followed| !followed.seats.is_empty();
             let Some(followed) = self.board.seats(&change).filter(open) else {
-                return Err(NotTaken::NoSeat(change));
+                let next = change.pull_request().and_then(|pr| self.movers.mover(pr));
+                return Err(NotTaken::NoSeat { change, next });
             };
             let seats: Vec<String> =
                 followed.seats.iter().map(ToString::to_string).collect();

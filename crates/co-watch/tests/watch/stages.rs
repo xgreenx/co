@@ -20,7 +20,6 @@ use co_core::{
     HelpGiven,
     LookEnded,
     LookOpened,
-    PrDecided,
     PrHelped,
     PrJoined,
     PrOutside,
@@ -31,7 +30,6 @@ use co_core::{
     StaffLimits,
     TakeSaid,
     Taken,
-    Verdict,
     company::PROGRAM_REPOSITORY,
     daemon::Serves as _,
 };
@@ -43,6 +41,7 @@ use co_fixtures::{
         FakeGitHub,
         ci_at,
     },
+    movers::FoundLast,
     pr,
     settings::settings,
     tasks::{
@@ -60,7 +59,6 @@ use co_fixtures::{
 use co_github::{
     Arrived,
     Carry,
-    Ci,
     GitHub as _,
     GitHubError,
     KeptCarry,
@@ -87,6 +85,8 @@ use co_run::{
     What,
 };
 use co_store::{
+    Does,
+    Mover,
     Stage,
     log::LogRow as _,
     order::Subtask,
@@ -129,7 +129,6 @@ use jiff::{
 use tempfile::TempDir;
 
 use crate::{
-    covers::Asks,
     crowded::event,
     moves::room,
     places::Leaves as _,
@@ -148,6 +147,8 @@ const BUILT: &str = "bbbbbbbb";
 struct Epic {
     folder: TaskFolder,
     task: String,
+    /// A reviewer's at first.
+    movers: Arc<FoundLast>,
     _kept: TempDir,
 }
 
@@ -190,6 +191,7 @@ impl Epic {
         let epic = Epic {
             folder,
             task,
+            movers: Arc::new(FoundLast::of(Some(Mover::Reviewers(Vec::new())))),
             _kept: tempfile::tempdir().expect("a folder"),
         };
         epic.links(URL);
@@ -287,7 +289,7 @@ impl Epic {
             store,
             standings: Arc::new(OpenRequests::of(Arc::clone(&room))),
             github: Arc::clone(&github),
-            yes: Arc::new(Asks::of(true)),
+            movers: self.movers.clone(),
             settings: settings(StaffLimits::default()),
             build: Build::at(self._kept.path()),
             room,
@@ -741,8 +743,9 @@ fn a_branch_frees_the_review_of_a_request_from_outside_under_a_stop() {
 /// author too.
 #[test]
 fn a_change_that_another_member_took_in_leaves_nothing_to_write() {
-    let writes = |judged: Option<Verdict>, change: &dyn Fn(&mut Ci)| {
+    let writes = |mover: Mover, draft: bool| {
         let epic = Epic::open();
+        epic.movers.finds(Some(mover));
         epic.takes("Oven");
         let taken = Taken {
             role: "developer".to_owned(),
@@ -758,15 +761,14 @@ fn a_change_that_another_member_took_in_leaves_nothing_to_write() {
             row: "Oven".to_owned(),
             beside: vec!["Door".to_owned()],
         };
-        let judged = judged.map(|verdict| ("local_team-lead", verdict.into()));
         let events = [("local_peer", taken.into()), (AUTHOR, row.into())];
-        for (by, body) in events.into_iter().chain(judged) {
+        for (by, body) in events {
             epic.folder
                 .append(&epic.task, &session(by), body, None)
                 .expect("an event");
         }
         let mut github = github();
-        change(github.ci.get_mut(URL).expect("the request"));
+        github.ci.get_mut(URL).expect("the request").draft = draft;
         let stages = epic
             .reads(github)
             .serve(Ask::default())
@@ -779,13 +781,10 @@ fn a_change_that_another_member_took_in_leaves_nothing_to_write() {
         ("Door".to_owned(), Some(false)),
         ("Oven".to_owned(), Some(true)),
     ];
-    assert_eq!(writes(None, &|ci| ci.draft = true), authors_alone);
-    assert_eq!(
-        writes(None, &|ci| ci.state = Some(RollupState::Failure)),
-        authors_alone
-    );
-    let changes = verdict_of("team-lead", Decision::Changes);
-    assert_eq!(writes(Some(changes), &|_| {}), authors_alone);
+    assert_eq!(writes(Mover::Author(Does::Finish), true), authors_alone);
+    for does in [Does::Mend, Does::Answer] {
+        assert_eq!(writes(Mover::Author(does), false), authors_alone);
+    }
 }
 
 /// Break: ask the request's own task alone, and a row whose change another task's request took in reads as one to write.
@@ -1014,85 +1013,24 @@ fn a_row_taken_again_after_its_merge_counts_only_a_new_request() {
     );
 }
 
-/// The approves that a path of the request asks for come before those that every request needs. Break: pass over the
-/// files that the daemon keeps.
+/// Breaks: show a request that the daemon has not judged yet as if it waited for somebody; or keep the mover of before.
 #[test]
-fn the_approves_its_files_ask_for_come_first() {
+fn a_request_shows_the_mover_that_the_daemon_found_last() {
     let epic = Epic::open();
-    let group = |role: &str| vec![role.to_owned()];
-    let own = Verdict {
-        required: [group("team-lead"), group("security-auditor")].into(),
-        ..verdict_of("developer", Decision::Approve)
-    };
-    epic.folder
-        .append(&epic.task, &session(AUTHOR), own.into(), None)
-        .expect("a verdict");
-    let mut github = github();
-    github.add(URL, HEAD, &["src/oven.rs"]);
-    let stages = epic
-        .reads(github)
-        .serve(Ask::default())
-        .expect("the store reads");
-    let oven = stages.rows.values().find(|row| row.requests == [pull(URL)]);
-    let next = "waits for the approval of a security-auditor and a team-lead";
-    assert_eq!(oven.map(|row| row.next.as_str()), Some(next), "{stages:#?}");
-}
-
-/// Breaks, each in turn: call a request ready to merge while others have yet to say whether the decision it names covers it;
-/// leave a no to the reviewers; or show the wait before it is known which files it changes.
-#[test]
-fn a_request_waits_for_the_word_on_the_decision_it_names() {
-    let next = |words: &[(&str, &str)], listed: bool| {
-        let epic = Epic::open();
-        let named = PrDecided {
-            url: pull(URL).into(),
-            decision: "P-0001".parse().expect("an id"),
-        };
-        epic.folder
-            .append(&epic.task, &session(AUTHOR), named.into(), None)
-            .expect("a decision");
-        let ordinary = [("developer", ""), ("team-lead", "")];
-        for (role, check) in ordinary.iter().chain(words) {
-            let checks = [check].into_iter().filter(|check| !check.is_empty());
-            let verdict = Verdict {
-                required: [vec!["developer".to_owned()], vec!["team-lead".to_owned()]]
-                    .into(),
-                checks: checks.map(ToString::to_string).collect(),
-                ..verdict_of(role, Decision::Approve)
-            };
-            let by = session(&format!("local_{role}-9"));
-            epic.folder
-                .append(&epic.task, &by, verdict.into(), None)
-                .expect("a verdict");
-        }
-        let mut github = github();
-        github.add(URL, HEAD, &["CODEOWNERS"]);
-        let reads = epic.unread(github);
-        match listed {
-            true => epic.look(&reads),
-            false => drop(epic.look_at_heads(&reads)),
-        }
+    let reads = epic.reads(github());
+    let next = || {
         let stages = reads.serve(Ask::default()).expect("the store reads");
         let mut rows = stages.rows.into_values();
         let oven = rows.find(|row| row.requests == [pull(URL)]);
-        oven.expect("the row").next
+        oven.map(|row| row.next)
     };
-    let covers = "covers:P-0001";
-    let word = next(&[("architect", covers)], true);
-    assert_eq!(word, "waits for the approval of a security-auditor");
-    let unlisted = next(&[("architect", covers)], false);
-    assert!(!unlisted.contains("security-auditor"), "{unlisted}");
-    let no = next(
-        &[
-            ("architect", covers),
-            ("security-auditor", "not-covered:P-0001"),
-        ],
-        true,
-    );
-    assert!(!no.contains("security-auditor"), "{no}");
-    let both = next(&[("architect", covers), ("security-auditor", covers)], true);
-    assert_ne!(both, no);
-    assert!(!both.contains("approval"), "{both}");
+    let approval = "waits for a reviewer to approve its newest version";
+    assert_eq!(next().as_deref(), Some(approval));
+    epic.movers.finds(Some(Mover::Author(Does::Mend)));
+    let mends = "a check failed, which its member mends";
+    assert_eq!(next().as_deref(), Some(mends));
+    epic.movers.finds(None);
+    assert_eq!(next(), None);
 }
 
 /// A merged change of the program itself is live once the program that runs holds it, and GitHub is asked that once.
@@ -1490,7 +1428,6 @@ fn a_large_row_says_how_far_its_design_is() {
             ..StaffLimits::default()
         };
         let reads = StageReads {
-            yes: Arc::new(Asks::of(true)),
             settings: settings(limits),
             ..epic.reads(github())
         };

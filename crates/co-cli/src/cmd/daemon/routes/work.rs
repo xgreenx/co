@@ -134,6 +134,7 @@ impl Common<'_> {
             looks: looks(),
             standings: Arc::clone(&self.standings),
             settled: SettledStates(home.state_dir(id).join("merged")),
+            movers: Arc::new(self.merge_looks.clone()),
         };
         let files = FilesAtMerge {
             checks: KeptChecks {
@@ -173,6 +174,7 @@ impl Common<'_> {
             staff: Arc::clone(&self.staff),
             settings: self.daemon.settings.clone(),
             standings: Arc::clone(&self.standings),
+            movers: Arc::new(self.merge_looks.clone()),
             holds: Arc::new(sending),
             items: Arc::new(reading.clone()),
             questions: Arc::new(questioning.clone()),

@@ -31,6 +31,8 @@ mod level;
 #[cfg(feature = "test-helpers")]
 pub mod logs;
 #[cfg(feature = "test-helpers")]
+pub mod movers;
+#[cfg(feature = "test-helpers")]
 mod names;
 #[cfg(feature = "test-helpers")]
 pub mod orders;
