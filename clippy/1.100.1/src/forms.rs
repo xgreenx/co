@@ -43,7 +43,14 @@ impl<'tcx> Forms<'tcx> for TyCtxt<'tcx> {
             ty::Adt(adt, args) => {
                 let own = || StoredAs::Own {
                     path: self.path_of(adt.did()),
-                    of: args.types().map(|of| self.shape(of)).collect(),
+                    of: args
+                        .iter()
+                        .map(|given| match given.as_type() {
+                            Some(of) => self.shape(of),
+                            // Its place counts among the parameters.
+                            None => StoredAs::Other(given.to_string()),
+                        })
+                        .collect(),
                 };
                 let from = self.crate_name(adt.did().krate);
                 if !self.is_standard(adt.did()) && from.as_str() != "indexmap" {
@@ -69,6 +76,7 @@ impl<'tcx> Forms<'tcx> for TyCtxt<'tcx> {
                     _ => own(),
                 }
             }
+            ty::Param(given) => StoredAs::Given(given.index),
             _ => StoredAs::Other(of.to_string()),
         }
     }

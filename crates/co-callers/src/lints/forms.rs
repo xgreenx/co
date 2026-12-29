@@ -19,8 +19,9 @@ use std::collections::{
 /// So many types are looked into, one within the other: a type may hold itself.
 pub(crate) const DEEPEST: u8 = 6;
 /// Types that take in a value of any shape.
-const TAKES_ALL: [&str; 2] = [
+const TAKES_ALL: [&str; 3] = [
     "serde_json::value::Value",
+    "serde_core::de::ignored_any::IgnoredAny",
     "serde::de::ignored_any::IgnoredAny",
 ];
 
@@ -191,14 +192,22 @@ impl<'f> Both<'f> {
     /// [`Both::reads`] of two shapes that differ, by what the types of the program among them are stored as.
     fn reads_within(&self, now: &StoredAs, was: &StoredAs, deep: u8) -> bool {
         let reads = self.after.own(now);
-        let wrote = self.before.own(was).map(|stood| self.written(stood).stored);
+        let reads = reads.map(|one| self.read(one).stored.made_with(now));
+        let wrote = self.before.own(was);
+        let wrote = wrote.map(|stood| self.written(stood).stored.made_with(was));
         match (reads, wrote) {
-            (Some(one), Some(wrote)) => self.breaks(one, &wrote, deep).is_empty(),
-            (Some(one), None) => {
-                let read = self.read(one).stored;
-                read.lone()
-                    .is_some_and(|field| self.reads(&field.of, was, deep))
+            (Some(read), Some(wrote)) => {
+                read.breaks(&wrote, self, deep).is_empty()
+                    || read
+                        .lone()
+                        .is_some_and(|field| self.reads(&field.of, was, deep))
+                    || wrote
+                        .lone()
+                        .is_some_and(|field| self.reads(now, &field.of, deep))
             }
+            (Some(read), None) => read
+                .lone()
+                .is_some_and(|field| self.reads(&field.of, was, deep)),
             (None, Some(wrote)) => match wrote.lone() {
                 Some(field) => self.reads(now, &field.of, deep),
                 None => *now == StoredAs::Text && wrote.is_a_word(),
@@ -248,6 +257,42 @@ pub(crate) trait Laid {
 
     /// The type stored as a value of `shape` alone.
     fn alone(&self, shape: &StoredAs) -> Stored;
+
+    /// The type as `shape` makes it, with what that gives for its parameters.
+    fn made_with(self, shape: &StoredAs) -> Self;
+}
+
+/// A shape that may hold what the type around it is made with.
+trait Filled {
+    /// The same with `given` in the place of the parameters.
+    fn filled(&self, given: &[StoredAs]) -> StoredAs;
+}
+
+impl Filled for StoredAs {
+    fn filled(&self, given: &[StoredAs]) -> StoredAs {
+        let boxed = |of: &StoredAs| Box::new(of.filled(given));
+        let each =
+            |all: &[StoredAs]| all.iter().map(|of| of.filled(given)).collect::<Vec<_>>();
+        match self {
+            StoredAs::Given(at) => {
+                let at = usize::try_from(*at).ok();
+                let of = at.and_then(|at| given.get(at));
+                of.unwrap_or(self).clone()
+            }
+            StoredAs::Maybe(of) => StoredAs::Maybe(boxed(of)),
+            StoredAs::List(of) => StoredAs::List(boxed(of)),
+            StoredAs::Map(key, of) => StoredAs::Map(boxed(key), boxed(of)),
+            StoredAs::Row(all) => StoredAs::Row(each(all)),
+            StoredAs::Own { path, of } => StoredAs::Own {
+                path: path.clone(),
+                of: each(of),
+            },
+            StoredAs::Truth
+            | StoredAs::Number(_)
+            | StoredAs::Text
+            | StoredAs::Other(_) => self.clone(),
+        }
+    }
 }
 
 impl Laid for Stored {
@@ -288,6 +333,15 @@ impl Laid for Stored {
                 .collect()
         };
         !names(self).is_disjoint(&names(wrote))
+    }
+
+    fn made_with(mut self, shape: &StoredAs) -> Stored {
+        if let StoredAs::Own { of: given, .. } = shape {
+            for field in &mut self.fields {
+                field.of = field.of.filled(given);
+            }
+        }
+        self
     }
 
     fn alone(&self, shape: &StoredAs) -> Stored {

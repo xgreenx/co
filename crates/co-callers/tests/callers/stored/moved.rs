@@ -74,12 +74,17 @@ pub struct Tightened { pub dev: u8 }
 pub struct Id(pub u8);
 
 #[derive(Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Around<'a, N>(N, #[serde(skip)] std::marker::PhantomData<&'a ()>);
+
+#[derive(Serialize, Deserialize)]
 pub struct Turned {
     pub fewer: u64,
     pub signed: i8,
     pub worded: String,
     pub empty: Option<u8>,
     pub within: Vec<u64>,
+    pub wrapped: u8,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -96,6 +101,10 @@ pub struct Widened {
     pub moved: old::Same,
     pub grown: old::Grown,
     pub alike: Kept,
+    pub wrapped: Kept,
+    pub bare: Around<'static, Kept>,
+    pub paired: (Kept, u8),
+    pub ignored: String,
 }
 ";
 
@@ -185,6 +194,10 @@ pub enum Tightened { New { disk: u8 }, Newer { dev: u8, disk: u8 } }
 pub struct Id(pub u8);
 
 #[derive(Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Around<'a, N>(N, #[serde(skip)] std::marker::PhantomData<&'a ()>);
+
+#[derive(Serialize, Deserialize)]
 pub struct Turned {
     pub fewer: u32,
     pub signed: u8,
@@ -192,6 +205,7 @@ pub struct Turned {
     #[serde(default)]
     pub empty: u8,
     pub within: Vec<u8>,
+    pub wrapped: Around<'static, String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -208,6 +222,10 @@ pub struct Widened {
     pub moved: new::Same,
     pub grown: new::Grown,
     pub alike: new::Same,
+    pub wrapped: Around<'static, Kept>,
+    pub bare: Kept,
+    pub paired: Around<'static, (Kept, u16)>,
+    pub ignored: serde::de::ignored_any::IgnoredAny,
 }
 ";
 
@@ -272,9 +290,13 @@ fn a_struct_that_becomes_an_enum_is_asked_about() {
     assert_eq!(named("Loosened"), Vec::<&str>::new());
 }
 
-/// Breaks: say nothing of a field that holds another type; or ask about one whose new type reads the older one.
+/// Breaks: say nothing of a field that holds another type; or ask about one whose new type reads the older one, a wrapper that is
+/// stored as what it holds among them.
 #[test]
 fn a_field_that_gets_another_type_is_asked_about() {
-    assert_eq!(named("Turned"), ["fewer,signed,worded,empty,within"]);
+    assert_eq!(
+        named("Turned"),
+        ["fewer,signed,worded,empty,within,wrapped"]
+    );
     assert_eq!(named("Widened"), Vec::<&str>::new());
 }

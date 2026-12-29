@@ -393,9 +393,11 @@ pub enum StoredAs {
     Own {
         /// Its path from its crate's name on.
         path: String,
-        /// The types that it is made with.
+        /// What it is made with, in the order of its parameters.
         of: Vec<StoredAs>,
     },
+    /// What the type that holds it is made with, by the place of that parameter from 0 on.
+    Given(u32),
     /// What else the code calls it.
     Other(String),
 }
