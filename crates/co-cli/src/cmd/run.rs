@@ -39,9 +39,12 @@ use co_callers::{
     NoList,
     TESTED_CLIPPY,
 };
-use co_command::names::{
-    Going,
-    Names,
+use co_command::{
+    lock::Lock,
+    names::{
+        Going,
+        Names,
+    },
 };
 use co_core::{
     At,
@@ -103,6 +106,7 @@ use co_run::{
     PickedTests,
     Place,
     Places,
+    ProgramFolders,
     Programs,
     Quiet,
     Readers,
@@ -913,15 +917,33 @@ impl<'c, 'e> Queue<'c, 'e> {
 
     /// Whether the lock keeps `path` from being written by whoever added `what`. It holds members alone.
     fn closes(&self, what: &What, path: &Path) -> Result<bool, Refusal> {
-        let Some(role) = &what.adder.role else {
+        let Some(lock) = self.lock_of(what)? else {
             return Ok(false);
         };
-        let home = self.company.home()?;
-        Ok(LockArgs::table(self.company)?.is_some_and(|lock| {
-            lock.on
-                && lock.who.holds(&what.owner, role.as_str())
-                && lock.keeps(path, home.path())
-        }))
+        Ok(lock.keeps(path, self.company.home()?.path()))
+    }
+
+    /// The lock that holds whoever added `what`; none where none does.
+    fn lock_of(&self, what: &What) -> Result<Option<Lock>, Refusal> {
+        let Some(role) = &what.adder.role else {
+            return Ok(None);
+        };
+        let lock = LockArgs::table(self.company)?;
+        Ok(lock.filter(|lock| lock.on && lock.who.holds(&what.owner, role.as_str())))
+    }
+
+    /// Those of `folders` that the lock closes to whoever added `what`.
+    fn closed(
+        &self,
+        what: &What,
+        folders: &ProgramFolders,
+    ) -> Result<Vec<PathBuf>, Refusal> {
+        let Some(lock) = self.lock_of(what)? else {
+            return Ok(Vec::new());
+        };
+        let home = self.company.home()?.path();
+        let within = folders.within(home);
+        Ok(within.filter(|folder| lock.keeps(folder, home)).collect())
     }
 
     /// The CARGO_HOME of a run here of `what`: the sessions' own where the lock closes the shared one to its member, since
@@ -1891,6 +1913,7 @@ impl TurnArgs {
             ),
             lays: &queue.company.lays(),
             cargo_home: None,
+            closed: Vec::new(),
         };
         let mut turn = Turn::take(queue.runs.clone(), entry, io::stdin())?
             .heeding(quiet)
@@ -1935,6 +1958,10 @@ impl TurnArgs {
                 programs.cargo_home = queue
                     .cargo_home(&what)
                     .inspect_err(|error| tracing::warn!(%error, "co run: it takes the shared CARGO_HOME"))
+                    .unwrap_or_default();
+                programs.closed = queue
+                    .closed(&what, &programs.kept.folders)
+                    .inspect_err(|error| tracing::warn!(%error, "co run: no copy of a program comes first"))
                     .unwrap_or_default();
             }
             let Some(back) = turn.run(starts, &programs, &SystemClock)? else {
