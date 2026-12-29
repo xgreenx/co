@@ -85,6 +85,8 @@ pub struct Turned {
     pub empty: Option<u8>,
     pub within: Vec<u64>,
     pub wrapped: u8,
+    #[serde(with = \"by_hand::seconds\")]
+    pub taken: u32,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -105,6 +107,8 @@ pub struct Widened {
     pub bare: Around<'static, Kept>,
     pub paired: (Kept, u8),
     pub ignored: String,
+    #[serde(with = \"by_hand::seconds\")]
+    pub taken: u32,
 }
 ";
 
@@ -206,6 +210,8 @@ pub struct Turned {
     pub empty: u8,
     pub within: Vec<u8>,
     pub wrapped: Around<'static, String>,
+    #[serde(with = \"by_hand::minutes\")]
+    pub taken: u32,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -226,6 +232,8 @@ pub struct Widened {
     pub bare: Kept,
     pub paired: Around<'static, (Kept, u16)>,
     pub ignored: serde::de::ignored_any::IgnoredAny,
+    #[serde(with = \"by_hand::seconds\")]
+    pub taken: String,
 }
 ";
 
@@ -291,12 +299,12 @@ fn a_struct_that_becomes_an_enum_is_asked_about() {
 }
 
 /// Breaks: say nothing of a field that holds another type; or ask about one whose new type reads the older one, a wrapper that is
-/// stored as what it holds among them.
+/// stored as what it holds among them; or go by the type of one that a function of its own writes.
 #[test]
 fn a_field_that_gets_another_type_is_asked_about() {
     assert_eq!(
         named("Turned"),
-        ["fewer,signed,worded,empty,within,wrapped"]
+        ["fewer,signed,worded,empty,within,wrapped,taken"]
     );
     assert_eq!(named("Widened"), Vec::<&str>::new());
 }
