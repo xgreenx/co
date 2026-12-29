@@ -11,13 +11,22 @@ use co_facts::{
     StoredField,
     StoredName,
 };
-use std::collections::{
-    BTreeSet,
-    HashMap,
+use std::{
+    cell::{
+        Cell,
+        RefCell,
+    },
+    collections::{
+        BTreeMap,
+        BTreeSet,
+        HashMap,
+    },
 };
 
 /// So many types are looked into, one within the other: a type may hold itself.
 pub(crate) const DEEPEST: u8 = 6;
+/// So much work goes into the types within the types of one change, in the units of [`Both::pays`].
+const MOST_WORK: u64 = 100_000_000;
 /// Types that take in a value of any shape.
 const TAKES_ALL: [&str; 3] = [
     "serde_json::value::Value",
@@ -43,6 +52,10 @@ pub(crate) struct Both<'f> {
     after: Types<'f>,
     /// The types that may have taken the place of one that is gone, by its path.
     came: HashMap<&'f str, Vec<&'f Stored>>,
+    /// Whether a shape reads another one, as far as so many types within: each pair is compared once.
+    told: RefCell<BTreeMap<(StoredAs, StoredAs, u8), bool>>,
+    /// The work that is left of [`MOST_WORK`].
+    left: Cell<u64>,
 }
 
 /// What stands in the place of a type.
@@ -99,6 +112,8 @@ impl<'f> Both<'f> {
             before: Types::of(before),
             after: Types::of(after),
             came: HashMap::new(),
+            told: RefCell::default(),
+            left: Cell::new(MOST_WORK),
         };
         let came: Vec<&Stored> = after
             .iter()
@@ -174,7 +189,7 @@ impl<'f> Both<'f> {
             }
             (StoredAs::Other(now), StoredAs::Other(was)) => now.is_named_as(was),
             (StoredAs::Own { path, .. }, _) if TAKES_ALL.contains(&path.as_str()) => true,
-            _ => deep == 0 || self.reads_within(now, was, deep - 1),
+            _ => deep == 0 || self.reads_once(now, was, deep - 1),
         }
     }
 
@@ -189,12 +204,40 @@ impl<'f> Both<'f> {
         came.into_iter().any(|one| one.path == path)
     }
 
-    /// [`Both::reads`] of two shapes that differ, by what the types of the program among them are stored as.
+    /// [`Both::reads_within`], whose answer is kept.
+    fn reads_once(&self, now: &StoredAs, was: &StoredAs, deep: u8) -> bool {
+        let pair = (now.clone(), was.clone(), deep);
+        if let Some(reads) = self.told.borrow().get(&pair) {
+            return *reads;
+        }
+        let reads = self.reads_within(now, was, deep);
+        self.told.borrow_mut().insert(pair, reads);
+        reads
+    }
+
+    /// Takes the work of comparing two types with so many parts together, the square of that number: false where less is left.
+    fn pays(&self, parts: u64) -> bool {
+        let left = self.left.get().checked_sub(parts.saturating_mul(parts));
+        self.left.set(left.unwrap_or_default());
+        left.is_some()
+    }
+
+    /// [`Both::reads`] of two shapes that differ, by what the types of the program among them are stored as. Where no
+    /// work is left it is false, so that the change is asked about.
     fn reads_within(&self, now: &StoredAs, was: &StoredAs, deep: u8) -> bool {
         let reads = self.after.own(now);
-        let reads = reads.map(|one| self.read(one).stored.made_with(now));
+        let reads = reads.map(|one| self.read(one).stored);
         let wrote = self.before.own(was);
-        let wrote = wrote.map(|stood| self.written(stood).stored.made_with(was));
+        let wrote = wrote.map(|stood| self.written(stood).stored);
+        let parts = |of: &Option<Stored>, made: &StoredAs| match of {
+            Some(of) => of.parts().saturating_mul(made.parts()),
+            None => made.parts(),
+        };
+        if !self.pays(parts(&reads, now).saturating_add(parts(&wrote, was))) {
+            return false;
+        }
+        let reads = reads.map(|one| one.made_with(now));
+        let wrote = wrote.map(|stood| stood.made_with(was));
         match (reads, wrote) {
             (Some(read), Some(wrote)) => {
                 read.breaks(&wrote, self, deep).is_empty()
@@ -255,6 +298,9 @@ pub(crate) trait Laid {
     /// Whether it has a field or a kind that `wrote` has too.
     fn shares(&self, wrote: &Self) -> bool;
 
+    /// The number of its kinds and of the shapes in its fields.
+    fn parts(&self) -> u64;
+
     /// The type stored as a value of `shape` alone.
     fn alone(&self, shape: &StoredAs) -> Stored;
 
@@ -266,6 +312,9 @@ pub(crate) trait Laid {
 trait Filled {
     /// The same with `given` in the place of the parameters.
     fn filled(&self, given: &[StoredAs]) -> StoredAs;
+
+    /// The number of shapes in it, itself included.
+    fn parts(&self) -> u64;
 }
 
 impl Filled for StoredAs {
@@ -292,6 +341,21 @@ impl Filled for StoredAs {
             | StoredAs::Text
             | StoredAs::Other(_) => self.clone(),
         }
+    }
+    fn parts(&self) -> u64 {
+        let within = match self {
+            StoredAs::Maybe(of) | StoredAs::List(of) => of.parts(),
+            StoredAs::Map(key, of) => key.parts() + of.parts(),
+            StoredAs::Row(all) | StoredAs::Own { of: all, .. } => {
+                all.iter().map(Filled::parts).sum()
+            }
+            StoredAs::Truth
+            | StoredAs::Number(_)
+            | StoredAs::Text
+            | StoredAs::Given(_)
+            | StoredAs::Other(_) => 0,
+        };
+        within + 1
     }
 }
 
@@ -342,6 +406,12 @@ impl Laid for Stored {
             }
         }
         self
+    }
+
+    fn parts(&self) -> u64 {
+        let fields = self.fields.iter().map(|field| field.of.parts());
+        let kinds = self.kinds.iter().map(|_| 1);
+        fields.chain(kinds).sum()
     }
 
     fn alone(&self, shape: &StoredAs) -> Stored {

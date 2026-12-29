@@ -1,6 +1,7 @@
 //! Which changes of stored data a program is asked about: none that no other version reads, and none that a test shows.
 
 mod moved;
+mod wide;
 
 use crate::{
     compiled::{
