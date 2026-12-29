@@ -27,7 +27,8 @@ use super::{
     AskedAt,
     HeadTexts,
     ToRead,
-    by_trace::Put,
+    by_bond::ToCompare,
+    by_trace::Traces,
     judge_of,
     pick::{
         Past,
@@ -49,6 +50,11 @@ use crate::{
     company::{
         Company,
         CompanyError,
+    },
+    form::{
+        OwnPut,
+        Put,
+        ToAnswer,
     },
     outside::{
         ChangedFile,
@@ -115,7 +121,31 @@ pub(crate) struct Numbered {
     pub(crate) finding: Option<usize>,
 }
 
+/// What `co` asks of a reviewer before its verdict, in words and by what answers it.
+#[derive(Debug, Default)]
+pub struct ToReview {
+    /// What the reviewer reads.
+    pub said: String,
+    /// What it has yet to answer.
+    pub to_answer: ToAnswer,
+}
+
 impl Numbered {
+    /// Refused where the entry holds the words `asks` and what was put by its number has others: `now`.
+    pub(crate) fn still(
+        &self,
+        asks: Option<&str>,
+        now: &str,
+    ) -> Result<(), CompanyError> {
+        match asks {
+            Some(asks) if asks != now => Err(Refusal::new(format!(
+                "{self} is another one than the entry says, and the answer is not taken for it. It is now: {now}"
+            ))
+            .into()),
+            _ => Ok(()),
+        }
+    }
+
     /// The one of `put` it names; refused where there is none, or where the verdict `asked` has no such finding.
     pub(crate) fn among<'p, P>(
         &self,
@@ -169,7 +199,7 @@ impl Company<'_, Store> {
         github: &impl GitHub,
         at: AskedAt<'_>,
         on_behalf: Option<&str>,
-    ) -> Result<Option<String>, CompanyError> {
+    ) -> Result<Option<ToReview>, CompanyError> {
         let (questions, unread) = Questions::of_approve(self.build)?;
         if let Some(why) = unread {
             return Err(why.into());
@@ -185,9 +215,13 @@ impl Company<'_, Store> {
         let mut texts = HeadTexts::new(github, at);
         let Some(asker) = self.asker(&mut texts, &questions, on_behalf)? else {
             let asked = self.ask_author(github, at, None, false)?.text;
-            return Ok(Some(match asked.is_empty() {
+            let said = match asked.is_empty() {
                 true => format!("You wrote {}, and nothing is asked of you.\n", at.pr),
                 false => asked,
+            };
+            return Ok(Some(ToReview {
+                said,
+                ..ToReview::default()
             }));
         };
         let calls = self.calls_to_read(&mut texts, &questions, &asker)?;
@@ -196,40 +230,52 @@ impl Company<'_, Store> {
         let fitting = !asked.is_empty();
         self.keep_open(at, &mut asked)?;
         let put = self.traces_open(&mut texts, &questions, &asker);
-        let untold = put.as_ref().map(Put::untold).unwrap_or_default();
+        let untold = put.as_ref().map(Traces::untold).unwrap_or_default();
         let sides = self.sides_open(&texts, &questions, &asker);
+        let own = asked.iter().map(|picked| OwnPut {
+            question: picked.question.name.clone(),
+            asks: Put::words(picked.question.text, ""),
+            approve: picked.question.approve,
+        });
+        let to_answer = ToAnswer {
+            own: own.collect(),
+            traces: put.as_ref().map(Traces::puts).unwrap_or_default(),
+            bonds: sides.as_ref().map(ToCompare::puts).unwrap_or_default(),
+        };
+        let sides = sides.map(|sides| sides.to_string()).unwrap_or_default();
+        let asks = |said: String| Ok(Some(ToReview { said, to_answer }));
         if let Some(traces) = put.filter(|put| !put.is_empty()) {
-            return Ok(Some(format!(
+            return asks(format!(
                 "{calls}{}{sides}{traces}\nNo verdict is recorded yet.\n",
                 questions.listed(&asked)
-            )));
+            ));
         }
         if !sides.is_empty() {
-            return Ok(Some(format!(
+            return asks(format!(
                 "{calls}{}{sides}{untold}No verdict is recorded yet.\n",
                 questions.listed(&asked)
-            )));
+            ));
         }
         if fitting && asked.is_empty() {
-            return Ok(Some(format!(
+            return asks(format!(
                 "{calls}{untold}you answered each question of the {} about {} at {}; no verdict is recorded.\n",
                 called(role.as_str()),
                 at.pr,
                 at.sha
-            )));
+            ));
         }
         if asked.is_empty() {
-            return Ok(Some(format!(
+            return asks(format!(
                 "{calls}{untold}no question of the {} fits {} at {}; no verdict is recorded.\n",
                 called(role.as_str()),
                 at.pr,
                 at.sha
-            )));
+            ));
         }
-        Ok(Some(format!(
+        asks(format!(
             "{calls}{}{untold}No verdict is recorded yet.\n",
             questions.listed(&asked)
-        )))
+        ))
     }
 
     /// The questions of its role that this session has yet to answer about `pr` at its head, for who reads the change,
@@ -282,6 +328,7 @@ impl Company<'_, Store> {
                 }
             });
         let sides = self.sides_open(&texts, &questions, &asker);
+        let sides = sides.map(|sides| sides.to_string()).unwrap_or_default();
         let uses = texts.uses(&questions).map(|uses| uses.to_string());
         let calls = self.calls_to_read(&mut texts, &questions, &asker)?;
         let design = self.asks_code((&asker.task, at.pr), asker.role.as_str())?;
@@ -334,7 +381,7 @@ impl Company<'_, Store> {
         texts: &mut HeadTexts<'_, G>,
         questions: &'q Questions,
         asker: &Asker,
-    ) -> Option<Put<'q>> {
+    ) -> Option<Traces<'q>> {
         match self.put_traces(texts, questions, asker) {
             Ok(put) => put,
             Err(why) => {

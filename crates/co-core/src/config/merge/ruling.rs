@@ -454,6 +454,25 @@ impl MergeTable {
             .map(|row| (row.role.as_str(), row.check.as_str()))
     }
 
+    /// The checks that the merge of a change of `files` asks an approve of `role` for, each with the files that ask for it.
+    pub fn asked_of<'f>(
+        &self,
+        repo: &Repo,
+        role: &str,
+        files: &'f [String],
+    ) -> BTreeMap<&str, Vec<&'f str>> {
+        let mut checks: BTreeMap<&str, Vec<&'f str>> = BTreeMap::new();
+        for path in files {
+            for (_, check) in self.asks(repo, path).filter(|(asked, _)| *asked == role) {
+                let paths = checks.entry(check).or_default();
+                if !paths.contains(&path.as_str()) {
+                    paths.push(path);
+                }
+            }
+        }
+        checks
+    }
+
     /// The rule that keeps `path` of `file` from the company's merge; none where the company merges it.
     fn held(
         &self,

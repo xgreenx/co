@@ -1,0 +1,107 @@
+//! What `co` knows of a review before its reviewer read the change, gathered into its form.
+
+use std::path::PathBuf;
+
+use co_core::{
+    ChangeName,
+    PullRequestRef,
+    Refusal,
+    Sha,
+};
+use co_store::{
+    store::Store,
+    task::Tasks as _,
+};
+
+use super::{
+    Known,
+    ReviewForm,
+    Theirs,
+    ToAnswer,
+};
+use crate::{
+    back::Approver,
+    company::{
+        Company,
+        CompanyError,
+    },
+    lifts::Lifter,
+    verdict::Reviewer,
+};
+
+/// A pull request at its head, for which a form is written.
+#[derive(Clone, Copy, Debug)]
+pub struct FormAt<'r> {
+    /// The request.
+    pub pr: &'r PullRequestRef,
+    /// Its head.
+    pub head: &'r Sha,
+    /// The files that it changes.
+    pub files: &'r [String],
+}
+
+impl Company<'_, Store> {
+    /// The form of this session's review at `at`, for the position `on_behalf` where it gives it for one: `to_answer` and
+    /// the earlier findings to judge, each without a judgement, the checks that its approve has to say, and the files that
+    /// `co` offers to come back for.
+    pub fn review_form(
+        &self,
+        at: FormAt<'_>,
+        to_answer: &ToAnswer,
+        on_behalf: Option<&str>,
+        clone: Option<PathBuf>,
+    ) -> Result<ReviewForm, CompanyError> {
+        let FormAt { pr, head, files } = at;
+        let Reviewer {
+            task, member, role, ..
+        } = self.reviewer(pr, on_behalf)?;
+        let name = ChangeName::from(pr.clone());
+        let staff = self.staff()?;
+        let known = staff.by_session(&member).map(|own| own.name.as_str());
+        let known = known.or_else(|| task.names.get(&member).map(String::as_str));
+        let plan = self.store.plan(&task.id)?;
+        let wrote = Self::has_part_in(self.store.as_ref(), &task, pr, &member)?;
+        let lifter = Lifter {
+            task: &task,
+            plan: &plan,
+            pr: &name,
+            member: &member,
+            name: known.unwrap_or_default(),
+            role: &role,
+            last: None,
+            beside: self.beside(&task, pr, (&member, wrote))?.is_some(),
+        };
+        let theirs: Vec<Theirs<'_>> = lifter
+            .to_judge(head)
+            .iter()
+            .map(|one| Theirs {
+                by: task.reviewer(one.member, one.verdict).to_owned(),
+                left: task.left_by(pr, one),
+            })
+            .collect();
+        let approver = Approver {
+            config: self.config,
+            task: &task,
+            pr: &name,
+            repo: &pr.repo,
+            member: &member,
+            role: &role,
+            files,
+        };
+        let offer = approver.asked().then(|| approver.offer());
+        let merge = &self.config.approvals.merge;
+        let known = Known {
+            to_answer,
+            own: &task.prior(pr, &member, &role),
+            theirs: &theirs,
+            back: offer
+                .as_ref()
+                .map(|offer| offer.globs())
+                .unwrap_or_default(),
+            checks: merge.asked_of(&pr.repo, role.as_str(), files),
+        };
+        let id = task.id.parse().map_err(Refusal::of)?;
+        let form = known.form(id, (pr, head), on_behalf, clone);
+        Ok(form.map_err(Refusal::of)?)
+    }
+}

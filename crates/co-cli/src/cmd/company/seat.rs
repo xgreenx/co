@@ -8,25 +8,32 @@ use co_core::{
     Refusal,
     daemon::ask,
 };
+use co_github::Source;
 use co_messages::queue::QueueCheck;
 use co_watch::calls::{
     LeaveRoute,
     TakeRoute,
+    Taken,
 };
 
+use super::form::Forms;
 use crate::{
     Checked,
     Command,
     Context,
-    cmd::msg::{
-        ANSWER,
-        Print,
+    cmd::{
+        doers::FetchesAs as _,
+        msg::{
+            ANSWER,
+            Print,
+        },
     },
 };
 
 /// Take a review: the seat of this change that is open to your role, or without a link the one that has waited longest. It
-/// prints what the ask says that you get for it, and your verdict ends that ask. A second time, for a review of yours that
-/// takes longer, it keeps the seat for as long again.
+/// prints what the ask says that you get for it, and your verdict ends that ask. It writes the form of the review of a pull
+/// request to a file, which `co verdict <link>` hands in. A second time, for a review of yours that takes longer, it keeps
+/// the seat for as long again, and the form as you filled it in.
 #[derive(Debug, Args)]
 pub struct SeatArgs {
     /// https://github.com/<owner>/<repo>/pull/<n>, or the number of a change, `C-0001`
@@ -42,10 +49,28 @@ impl Command for SeatArgs {
     fn run(
         self,
         ctx: &mut Context<'_>,
-        _checked: Checked<Self>,
+        checked: Checked<Self>,
     ) -> Result<ExitCode, Refusal> {
-        let ask = ask::<TakeRoute>(ctx.company.daemon()?, &self.url, ANSWER)?;
-        ctx.out.print(format_args!("{ask}\n"))?;
+        let place = &ctx.company;
+        let Taken { change, said } =
+            ask::<TakeRoute>(place.daemon()?, &self.url, ANSWER)?;
+        ctx.out.print(format_args!("{said}\n"))?;
+        if let ChangeName::PullRequest(pr) = &change {
+            let github = place.github()?.with_reserve();
+            let source = Source::github(place.build().fetches_as());
+            let written = Forms::of(place, place.store(&checked)?, None)
+                .and_then(|forms| forms.written(pr, (&github, &source)));
+            // The seat is taken: without a form its review is given all the same.
+            match written {
+                Ok(form) => ctx.out.print(format_args!(
+                    "Your review's form: {}\nFill it in, then `co verdict {pr}` hands it in.\n",
+                    form.display()
+                ))?,
+                Err(why) => ctx.out.print(format_args!(
+                    "Its form is not written: {why}\n`co pr take {pr}` tries again.\n"
+                ))?,
+            }
+        }
         Ok(ExitCode::SUCCESS)
     }
 }

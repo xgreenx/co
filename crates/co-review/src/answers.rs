@@ -70,6 +70,7 @@ pub use asking::{
     AskedTask,
     ByContent,
     Ring,
+    ToReview,
     ToldAuthor,
     Weighed,
 };

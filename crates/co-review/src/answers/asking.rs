@@ -107,6 +107,7 @@ mod reviewing;
 pub use by_content::ByContent;
 pub use early::AskedTask;
 pub(crate) use pick::Picked;
+pub use reviewing::ToReview;
 
 /// A pull request at the head its change is asked about, on the task that links it.
 #[derive(Clone, Copy, Debug)]

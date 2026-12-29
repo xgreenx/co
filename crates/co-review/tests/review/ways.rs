@@ -427,7 +427,7 @@ fn a_reviewer_is_told_who_uses_a_name_outside_the_code() -> Outcome {
 }
 
 /// What a change of the functions `changed` reaches, each by its ways.
-fn reaches(changed: &[(&str, &[Way])]) -> Index {
+pub(crate) fn reaches(changed: &[(&str, &[Way])]) -> Index {
     let changed = changed.iter().map(|(name, ways)| Changed {
         name: (*name).to_owned(),
         new: false,
@@ -451,7 +451,7 @@ fn reaches(changed: &[(&str, &[Way])]) -> Index {
 
 impl Case {
     /// PR 9 where a reviewer is asked about traces.
-    fn of_traces() -> Outcome<Case> {
+    pub(crate) fn of_traces() -> Outcome<Case> {
         let mut case = Case::by_role()?;
         case.set("questions.toml", TRACES)?;
         case.push(HEAD, FILE);

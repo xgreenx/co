@@ -33,6 +33,7 @@ use crate::{
         Company,
         CompanyError,
     },
+    form::Put,
     sets::Questions,
     verdict::Judgment,
 };
@@ -42,7 +43,7 @@ const HOW: &str = r#"Answer each trace by its number in the findings file of you
 "traces": [{"trace": 1, "shown": "<file>:<line>", "finding": 1}, {"trace": [2, 3], "cannot": "<why>"}]"#;
 
 /// The traces that a reviewer has still to answer about.
-pub(crate) struct Put<'q> {
+pub(crate) struct Traces<'q> {
     traced: Traced,
     /// The numbers of those it answered.
     answered: Vec<usize>,
@@ -50,11 +51,20 @@ pub(crate) struct Put<'q> {
     text: &'q str,
 }
 
-impl Put<'_> {
+impl Traces<'_> {
     /// Those without an answer, each with its number.
     fn open(&self) -> impl Iterator<Item = (usize, &Trace)> {
         let all = (1..).zip(&self.traced.traces);
         all.filter(|(number, _)| !self.answered.contains(number))
+    }
+
+    /// Those without an answer, as its form asks them.
+    pub(crate) fn puts(&self) -> Vec<Put> {
+        let puts = self.open().map(|(number, trace)| Put {
+            number,
+            asks: trace.words(self.text),
+        });
+        puts.collect()
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -70,7 +80,7 @@ impl Put<'_> {
     }
 }
 
-impl fmt::Display for Put<'_> {
+impl fmt::Display for Traces<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         for (number, trace) in self.open() {
             writeln!(f, "{number}. {trace}   {}", trace.asked(self.text))?;
@@ -102,7 +112,7 @@ impl Company<'_, Store> {
         texts: &mut HeadTexts<'_, G>,
         questions: &'q Questions,
         asker: &Asker,
-    ) -> Result<Option<Put<'q>>, CompanyError> {
+    ) -> Result<Option<Traces<'q>>, CompanyError> {
         let Some(asked) = questions.traces() else {
             return Ok(None);
         };
@@ -132,7 +142,7 @@ impl Company<'_, Store> {
             })?;
         }
         let log = AnswerLog::of(self.store, at.task_id, at.pr)?;
-        Ok(log.traced(&self.session.id, at.sha).map(|traced| Put {
+        Ok(log.traced(&self.session.id, at.sha).map(|traced| Traces {
             answered: self.answered_traces(&log, at, traced),
             traced: traced.clone(),
             text: &asked.question.text,
@@ -188,6 +198,8 @@ impl Company<'_, Store> {
                     finding: given.finding,
                 };
                 let answer = named.among(&traced.traces, asked).and_then(|trace| {
+                    let now = trace.words(&settings.question.text);
+                    named.still(given.asks.as_deref(), &now)?;
                     let grounds = texts.grounds(&named, &given.grounds)?;
                     self.clean(&grounds.to_string())?;
                     Ok(TraceAnswered {
@@ -212,7 +224,7 @@ impl Company<'_, Store> {
             part.rows
                 .push(self.row(at, RowBody::TracesAnswered { role, answers }));
         }
-        let put = Put {
+        let put = Traces {
             answered,
             traced: traced.alone(),
             text: &settings.question.text,

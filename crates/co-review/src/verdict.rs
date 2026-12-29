@@ -928,7 +928,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 
     /// Whether `member` wrote a part of `pr`, which `task` links: a row of another task that went into it counts too.
-    fn has_part_in(
+    pub(crate) fn has_part_in(
         tasks: &impl Tasks,
         task: &Task,
         pr: &impl NamesChange,
@@ -1030,7 +1030,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
 
     /// What keeps this session from a review seat on a PR, in words: a part of it that it wrote, or a limit. None for a
     /// member without either and for the author, whose self-review takes no seat.
-    fn beside(
+    pub(crate) fn beside(
         &self,
         task: &Task,
         pr: &impl NamesChange,

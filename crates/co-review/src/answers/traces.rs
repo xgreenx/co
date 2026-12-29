@@ -29,7 +29,10 @@ use super::{
     Grounds,
     RowBody,
 };
-use crate::outside::CallKind;
+use crate::{
+    form::Put,
+    outside::CallKind,
+};
 
 /// How many bytes the mark of a function's code has.
 const MARK: usize = 8;
@@ -100,6 +103,11 @@ impl Trace {
         text.trim()
             .replace("{entry}", entry)
             .replace("{changed}", changed)
+    }
+
+    /// It and the question `text` about it on one line, which tells it from another trace of its number.
+    pub(crate) fn words(&self, text: &str) -> String {
+        Put::words(self, &self.asked(text))
     }
 }
 

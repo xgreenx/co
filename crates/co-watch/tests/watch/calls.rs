@@ -556,7 +556,9 @@ impl Seats {
             &asking(member),
             url.map(|name| name.parse().unwrap()),
         );
-        taken.map_err(|refusal| refusal.to_string())
+        taken
+            .map(|taken| taken.said)
+            .map_err(|refusal| refusal.to_string())
     }
 
     /// `member` gives its seat of `url` back.

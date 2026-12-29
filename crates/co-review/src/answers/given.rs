@@ -53,6 +53,7 @@ use co_github::GitHub;
 use serde::{
     Deserialize,
     Deserializer,
+    de::IgnoredAny,
 };
 use thiserror::Error;
 
@@ -214,6 +215,12 @@ pub struct Own {
 #[serde(deny_unknown_fields)]
 struct OwnFields {
     question: QuestionName,
+    /// The question's words, for who reads the file.
+    #[serde(default, rename = "asks")]
+    _asks: IgnoredAny,
+    /// The decision that alone waits for the answer.
+    #[serde(default, rename = "only")]
+    _only: IgnoredAny,
     shown: Option<Line>,
     cannot: Option<Line>,
     finding: Option<usize>,
@@ -237,6 +244,8 @@ impl TryFrom<OwnFields> for Own {
 #[serde(try_from = "TraceFields")]
 pub struct GivenTrace {
     pub(crate) traces: Vec<usize>,
+    /// The words of the trace, where the entry holds them.
+    pub(crate) asks: Option<String>,
     pub(crate) grounds: GivenGrounds,
     /// The number of the review's finding it led to.
     pub(crate) finding: Option<usize>,
@@ -247,6 +256,7 @@ pub struct GivenTrace {
 #[serde(deny_unknown_fields)]
 struct TraceFields {
     trace: Places,
+    asks: Option<String>,
     shown: Option<Line>,
     cannot: Option<Line>,
     finding: Option<usize>,
@@ -259,6 +269,7 @@ impl TryFrom<TraceFields> for GivenTrace {
         let grounds = GivenGrounds::either(fields.shown, fields.cannot);
         Ok(GivenTrace {
             traces: fields.trace.all()?,
+            asks: fields.asks,
             grounds: grounds
                 .ok_or("an answer about a trace holds one of shown and cannot")??,
             finding: fields.finding,
@@ -271,6 +282,8 @@ impl TryFrom<TraceFields> for GivenTrace {
 #[serde(try_from = "BondFields")]
 pub struct GivenBond {
     pub(crate) bonds: Vec<usize>,
+    /// The words of the other side, where the entry holds them.
+    pub(crate) asks: Option<String>,
     pub(crate) compared: Line,
     /// The number of the review's finding it led to.
     pub(crate) finding: Option<usize>,
@@ -281,6 +294,7 @@ pub struct GivenBond {
 #[serde(deny_unknown_fields)]
 struct BondFields {
     bond: Places,
+    asks: Option<String>,
     compared: Line,
     finding: Option<usize>,
 }
@@ -291,6 +305,7 @@ impl TryFrom<BondFields> for GivenBond {
     fn try_from(fields: BondFields) -> Result<GivenBond, String> {
         Ok(GivenBond {
             bonds: fields.bond.all()?,
+            asks: fields.asks,
             compared: fields.compared,
             finding: fields.finding,
         })

@@ -66,9 +66,11 @@ use serde::{
     Deserializer,
     de::{
         DeserializeOwned,
+        IgnoredAny,
         IntoDeserializer,
     },
 };
+use serde_json::value::RawValue;
 use thiserror::Error;
 
 use crate::{
@@ -444,6 +446,9 @@ struct PriorFile {
     fixed: bool,
     #[serde(default)]
     given: Option<At>,
+    /// What the finding said, for who reads the file.
+    #[serde(default, rename = "says")]
+    _says: IgnoredAny,
     #[serde(default)]
     withdrawn: Option<Line>,
     #[serde(default)]
@@ -489,6 +494,7 @@ impl TryFrom<PriorFile> for Prior {
             withdrawn,
             wrong,
             decision,
+            ..
         } = file;
         let became = match (fixed, withdrawn, wrong, decision) {
             (true, None, None, None) => Some(Became::Fixed),
@@ -565,15 +571,34 @@ impl Prior {
 
 /// The judgement of every finding of another member's verdict in the reviewer's role: it ends a `changes`, and closes what
 /// an approve left open.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Lift {
     by: Line,
     given: At,
     prior: Vec<Prior>,
 }
 
+/// Its fields as JSON holds them.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LiftFile {
+    by: Line,
+    given: At,
+    prior: Vec<Box<RawValue>>,
+}
+
 impl Lift {
+    /// Those of `raw` that read. What is wrong goes into `gaps`, each judgement of a finding by itself.
+    fn list(gaps: &mut Gaps, raw: &[Box<RawValue>]) -> Vec<Lift> {
+        let read = raw.iter().enumerate().filter_map(|(at, raw)| {
+            let LiftFile { by, given, prior } =
+                gaps.one(&format!(".lifts[{at}]"), raw)?;
+            let prior = gaps.list(&format!("lifts[{at}].prior"), &prior);
+            Some(Lift { by, given, prior })
+        });
+        read.collect()
+    }
+
     /// The name of the member who asked for changes.
     pub(crate) fn by(&self) -> &str {
         &self.by.0
@@ -624,20 +649,28 @@ impl TryFrom<Entries> for Findings {
 
     fn try_from(entries: Entries) -> Result<Findings, WrongFields> {
         let mut gaps = Gaps::default();
-        let decision = gaps.one(".decision", &entries.decision);
-        let read = gaps.one(".read", &entries.read);
-        let findings = gaps.list("findings", &entries.findings);
-        let components = gaps.list("components", &entries.components);
-        let prior = gaps.list("prior", &entries.prior);
-        let lifts = gaps.list("lifts", &entries.lifts);
-        let answered = gaps.list("answered", &entries.answered);
-        let answers: Vec<Entry> = gaps.list("answers", &entries.answers);
-        let own = gaps.list("own", &entries.own);
-        let traces = gaps.list("traces", &entries.traces);
-        let bonds = gaps.list("bonds", &entries.bonds);
-        let back = entries.back.as_ref();
+        let whole = entries.findings(&mut gaps);
+        gaps.none_in(whole)
+    }
+}
+
+impl Entries {
+    /// The review of those that read; none without a decision or what was read. What is wrong goes into `gaps`.
+    pub(crate) fn findings(&self, gaps: &mut Gaps) -> Option<Findings> {
+        let decision = gaps.one(".decision", &self.decision);
+        let read = gaps.one(".read", &self.read);
+        let findings = gaps.list("findings", &self.findings);
+        let components = gaps.list("components", &self.components);
+        let prior = gaps.list("prior", &self.prior);
+        let lifts = Lift::list(gaps, &self.lifts);
+        let answered = gaps.list("answered", &self.answered);
+        let answers: Vec<Entry> = gaps.list("answers", &self.answers);
+        let own = gaps.list("own", &self.own);
+        let traces = gaps.list("traces", &self.traces);
+        let bonds = gaps.list("bonds", &self.bonds);
+        let back = self.back.as_ref();
         let back = back.and_then(|back| gaps.one(".back", back));
-        let whole = decision.zip(read).map(|(decision, read)| Findings {
+        decision.zip(read).map(|(decision, read)| Findings {
             decision,
             read,
             findings,
@@ -650,8 +683,7 @@ impl TryFrom<Entries> for Findings {
             traces,
             bonds,
             back,
-        });
-        gaps.none_in(whole)
+        })
     }
 }
 
