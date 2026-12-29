@@ -8,6 +8,7 @@ use std::{
         Cell,
         RefCell,
     },
+    collections::VecDeque,
     ffi::OsString,
     fmt,
     fs::{
@@ -1377,8 +1378,8 @@ struct Deliveries {
     asked: RefCell<Vec<u64>>,
     /// When each ask read the first page.
     asks: RefCell<Vec<Instant>>,
-    /// Told that events were missed at each of the first so many asks.
-    missing: RefCell<(usize, Option<SyncSender<()>>)>,
+    /// What each ask tells once it read the first page, the first ask first; after the last, nobody can tell of any.
+    tells: RefCell<VecDeque<Vec<SyncSender<()>>>>,
 }
 
 const DELIVERIES: &str = "https://api.github.com/app/hook/deliveries";
@@ -1401,7 +1402,7 @@ impl Deliveries {
             pages: RefCell::default(),
             asked: RefCell::default(),
             asks: RefCell::default(),
-            missing: RefCell::default(),
+            tells: RefCell::default(),
         }
     }
 
@@ -1471,13 +1472,8 @@ impl Http for &Deliveries {
             .map_or(0, |(_, cursor)| cursor.parse().expect("a cursor"));
         if start == 0 {
             self.asks.borrow_mut().push(Instant::now());
-            let (left, missing) = &mut *self.missing.borrow_mut();
-            match left.checked_sub(1) {
-                Some(rest) => {
-                    *left = rest;
-                    let _ = missing.as_ref().expect("whom to tell").try_send(());
-                }
-                None => *missing = None,
+            for told in self.tells.borrow_mut().pop_front().unwrap_or_default() {
+                let _ = told.try_send(());
             }
         }
         let end = self.listed.len().min(start + 2);
@@ -1546,32 +1542,47 @@ fn a_refused_attempt_holds_up_no_newer_one_and_the_next_ask_covers_it() {
     );
 }
 
+/// Waits of a test: a silence begins after `quiet`, and an ask waits `first`, then up to `longest`, in milliseconds.
+fn waits(quiet: u64, first: u64, longest: u64) -> Waits {
+    let [quiet, first, longest] = [quiet, first, longest].map(Duration::from_millis);
+    Waits {
+        quiet,
+        first,
+        longest,
+    }
+}
+
+/// No silence begins in a test that waits this long for one.
+const NEVER: u64 = 600_000;
+
+/// Breaks: ask no more after an ask that failed; ask at each event while they fail, without a wait; or once more at the
+/// event after one that ended.
 #[test]
-fn an_ask_that_reached_no_github_runs_again_at_each_event_until_one_ends() {
+fn an_ask_that_reached_no_github_runs_again_after_a_wait_until_one_ends() {
     let key = Key::new();
     let github = Deliveries::of(&[(1, "missed", 2, 503)]);
     let (app, asked) = github.app(&key, 10);
     *github.down.borrow_mut() = 2;
-    let (arriving, arrived) = mpsc::channel();
-    for _ in 0..3 {
-        arriving.send(()).expect("an event");
-    }
-    app.bring(&asked, &arrived);
-    assert_eq!(*github.asked.borrow(), [1]);
-    assert_eq!(
-        arrived.try_iter().count(),
-        1,
-        "the event after the ask that ended asks nothing"
-    );
+    let (arriving, arrived) = mpsc::sync_channel(1);
+    let (_missing, missed) = mpsc::sync_channel(1);
+    let (_open, never) = mpsc::channel::<()>();
+    // Events come all the time, for ten waits.
+    let events = thread::spawn(move || {
+        for _ in 0..200 {
+            let _ = arriving.try_send(());
+            let _ = never.recv_timeout(Duration::from_millis(2));
+        }
+    });
+    let start = Instant::now();
 
-    *github.down.borrow_mut() = 1;
-    drop(arriving);
-    app.bring(&asked, &arrived);
-    assert_eq!(
-        *github.down.borrow(),
-        0,
-        "it asked once, and no event can come"
-    );
+    app.follow(&asked, &Signals { arrived, missed }, waits(NEVER, 20, 40));
+
+    events.join().expect("the events end");
+    assert_eq!(*github.asked.borrow(), [1]);
+    assert_eq!(*github.down.borrow(), 0);
+    let asks = github.asks.borrow();
+    assert_eq!(asks.len(), 1, "no event after the ask that ended asks");
+    assert!(asks[0] - start >= Duration::from_millis(60), "{asks:?}");
 }
 
 /// Break: ask at each word of missed events, and a hundred of them are a hundred asks; ask once for good, and the event
@@ -1582,46 +1593,94 @@ fn a_hundred_words_of_missed_events_are_one_ask_after_the_wait() {
     let github = Deliveries::of(&[(1, "missed", 2, 503)]);
     let (app, asked) = github.app(&key, 1);
     let (missing, missed) = mpsc::sync_channel(1);
-    let (_arriving, arrived) = mpsc::channel();
+    let (arriving, arrived) = mpsc::sync_channel(1);
     for _ in 0..100 {
         let _ = missing.try_send(());
+        let _ = arriving.try_send(());
     }
-    drop(missing);
-    let waits = Waits {
-        first: Duration::from_millis(20),
-        longest: Duration::from_millis(20),
-    };
+    let waits = waits(NEVER, 20, 20);
+    // Nothing announces that no further ask comes: the senders stay for five waits more.
+    let (_open, never) = mpsc::channel::<()>();
+    let end = thread::spawn(move || {
+        let _ = never.recv_timeout(waits.first * 6);
+        drop((missing, arriving));
+    });
 
     app.follow(&asked, &Signals { arrived, missed }, waits);
 
+    end.join().expect("the senders go");
     let asks = github.asks.borrow();
     assert_eq!(asks.len(), 2, "the start's and one more");
     assert!(asks[1] - asks[0] >= waits.first);
 }
 
+/// Runs an App at waits.
+trait Tried {
+    /// How long after the first ask each further one ran, for an App whose asks tell what `tells` makes of the senders
+    /// of an arrived and of a missed delivery. It ends once the last of them told.
+    fn asked_after(
+        self,
+        tells: impl FnOnce(SyncSender<()>, SyncSender<()>) -> Vec<Vec<SyncSender<()>>>,
+    ) -> Vec<Duration>;
+}
+
+impl Tried for Waits {
+    fn asked_after(
+        self,
+        tells: impl FnOnce(SyncSender<()>, SyncSender<()>) -> Vec<Vec<SyncSender<()>>>,
+    ) -> Vec<Duration> {
+        let key = Key::new();
+        let github = Deliveries::of(&[]);
+        let (app, asked) = github.app(&key, 1);
+        let (missing, missed) = mpsc::sync_channel(1);
+        let (arriving, arrived) = mpsc::sync_channel(1);
+        *github.tells.borrow_mut() = tells(arriving, missing).into();
+        app.follow(&asked, &Signals { arrived, missed }, self);
+        let asks = github.asks.borrow();
+        asks[1..].iter().map(|ask| *ask - asks[0]).collect()
+    }
+}
+
+/// Whether there are as many asks as `least`, each at least as many milliseconds after the first ask of all.
+fn no_sooner(asks: &[Duration], least: &[u64]) -> bool {
+    asks.len() == least.len()
+        && asks
+            .iter()
+            .zip(least)
+            .all(|(ask, least)| *ask >= Duration::from_millis(*least))
+}
+
 /// Break: wait the first wait each time, and an ask runs at each word.
 #[test]
 fn the_wait_doubles_up_to_the_longest_while_events_go_on_being_missed() {
-    let key = Key::new();
-    let github = Deliveries::of(&[]);
-    let (app, asked) = github.app(&key, 1);
-    let (missing, missed) = mpsc::sync_channel(1);
-    let (_arriving, arrived) = mpsc::channel();
-    *github.missing.borrow_mut() = (4, Some(missing));
-    let waits = Waits {
-        first: Duration::from_millis(10),
-        longest: Duration::from_millis(40),
-    };
+    let asks = waits(NEVER, 10, 40).asked_after(|arriving, missing| {
+        let mut tells = vec![vec![missing, arriving.clone()]; 4];
+        tells.push(vec![arriving]);
+        tells
+    });
+    assert!(no_sooner(&asks, &[10, 30, 70, 110]), "{asks:?}");
+}
 
-    app.follow(&asked, &Signals { arrived, missed }, waits);
+/// Break: ask by the first wait, or each time after the quiet that begins a silence.
+#[test]
+fn a_silence_is_asked_about_again_after_as_long_as_it_lasted_up_to_the_longest_wait() {
+    let asks = waits(20, 5, 40).asked_after(|arriving, _missing| {
+        vec![vec![], vec![], vec![], vec![], vec![arriving]]
+    });
+    assert!(no_sooner(&asks, &[20, 40, 80, 120]), "{asks:?}");
+}
 
-    let asks = github.asks.borrow();
-    let waited = asks.windows(2).map(|pair| pair[1] - pair[0]);
-    let least = [10, 20, 40, 40].map(Duration::from_millis);
-    assert_eq!(asks.len(), least.len() + 1);
+/// Break: leave the last attempts of a silence, which GitHub lists only once it gave up on them, to the next silence.
+#[test]
+fn the_first_delivery_after_a_silence_makes_one_more_ask() {
+    let quiet = 400;
+    let asks = waits(quiet, 10, 400).asked_after(|arriving, _missing| {
+        vec![vec![], vec![arriving.clone()], vec![arriving]]
+    });
+    assert!(no_sooner(&asks, &[quiet, quiet + 10]), "{asks:?}");
     assert!(
-        waited.zip(least).all(|(wait, least)| wait >= least),
-        "{asks:?}"
+        asks[1] - asks[0] < Duration::from_millis(quiet),
+        "before another silence: {asks:?}"
     );
 }
 

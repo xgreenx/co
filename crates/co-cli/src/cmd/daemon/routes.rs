@@ -155,8 +155,8 @@ impl Common<'_> {
     }
 
     /// The server of every route: the messages', the company's views', GitHub's events', which tells `arrived` of
-    /// each, the listener's word of missed ones, which goes to `missing`, and the tally's; and the presses that its
-    /// daemon goes on with.
+    /// each, the listener's word of missed ones, which goes to `missing` and `arrived`, and the tally's; and the presses
+    /// that its daemon goes on with.
     pub fn server(
         &self,
         arrived: SyncSender<()>,
@@ -204,7 +204,8 @@ impl Common<'_> {
         let streamed = self.streamed();
         let mut beside = streamed.sources;
         beside.extend([waits.clone() as _, Arc::new(self.disk.clone()) as _]);
-        let mut handlers = self.events(arrived, Arc::new(news), buttons, beside)?;
+        let mut handlers =
+            self.events(arrived.clone(), Arc::new(news), buttons, beside)?;
         handlers.extend(streamed.handlers);
         handlers.extend(
             desk.map(|desk| desk.handlers(&self.identify))
@@ -217,6 +218,7 @@ impl Common<'_> {
         );
         handlers.push(Arc::new(Misses {
             missing,
+            arrived,
             carry: self.carry.clone(),
             checks: Arc::clone(&self.checks),
         }));

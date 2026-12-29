@@ -1,4 +1,4 @@
-//! `co pr take` and `co change take`: a review taken.
+//! `co pr take` and `co change take`: a review taken; `co pr leave` and `co change leave`: one given back.
 
 use std::process::ExitCode;
 
@@ -9,7 +9,10 @@ use co_core::{
     daemon::ask,
 };
 use co_messages::queue::QueueCheck;
-use co_watch::calls::TakeRoute;
+use co_watch::calls::{
+    LeaveRoute,
+    TakeRoute,
+};
 
 use crate::{
     Checked,
@@ -43,6 +46,30 @@ impl Command for SeatArgs {
     ) -> Result<ExitCode, Refusal> {
         let ask = ask::<TakeRoute>(ctx.company.daemon()?, &self.url, ANSWER)?;
         ctx.out.print(format_args!("{ask}\n"))?;
+        Ok(ExitCode::SUCCESS)
+    }
+}
+
+/// Give back a review that you took: its seat is open to your role again at once, and at this commit you hear no more of it.
+#[derive(Debug, Args)]
+pub struct SeatLeaveArgs {
+    /// https://github.com/<owner>/<repo>/pull/<n>, or the number of a change, `C-0001`
+    url: ChangeName,
+}
+
+impl Command for SeatLeaveArgs {
+    /// Its role waits for the seat, so it waits on nothing.
+    fn queue(&self) -> QueueCheck {
+        QueueCheck::Resolve
+    }
+
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        _checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
+        let said = ask::<LeaveRoute>(ctx.company.daemon()?, &self.url, ANSWER)?;
+        ctx.out.print(format_args!("{said}\n"))?;
         Ok(ExitCode::SUCCESS)
     }
 }
