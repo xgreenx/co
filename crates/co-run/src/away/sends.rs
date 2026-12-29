@@ -1,7 +1,10 @@
 //! A run that goes to another machine at its turn.
 
 use std::{
-    cell::RefCell,
+    cell::{
+        LazyCell,
+        RefCell,
+    },
     collections::BTreeSet,
     fmt,
     io::Write,
@@ -249,18 +252,15 @@ impl Sends<'_> {
                     "away: which tests for macOS alone this run left out is not known";
                 vec![line.to_owned(); runs.len()]
             });
+            // The runs went over the same files, so one that failed asks for all.
+            let differs = LazyCell::new(|| objects.differs(&job.commit, &ran.borrow()));
             let told = ends.into_iter().zip(runs).zip(offers).zip(left_out);
             Ok(told
                 .map(|(((end, run), offers), left_out)| {
                     let code = end?;
                     let failed = code != 0;
                     let patch = failed.then(|| {
-                        let ran = ran.borrow();
-                        offers.patch_if_kept(
-                            (&git, &objects),
-                            (&job.commit, &ran),
-                            run.what,
-                        )
+                        offers.patch_if_kept(&git, (&job.commit, &differs), run.what)
                     });
                     run.tell([&left_out, &unbuilt]);
                     Ok(Came {
