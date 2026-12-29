@@ -7,7 +7,7 @@ use crate::{
         Post,
     },
     compiled::Outcome,
-    opens::entries,
+    opens::Entered as _,
 };
 
 /// The ways from the one function that the change of `old` changes in `code`, up to its entry points.
@@ -199,7 +199,7 @@ fn what_goes_on_beside_the_rest_is_a_task() {
 #[test]
 fn a_row_of_takers_leaves_the_usual_commands() -> Outcome {
     let post = Post::new();
-    let of = |rules: &str| -> Outcome<_> { entries(&post.with_rules(rules)?) };
+    let of = |rules: &str| -> Outcome<_> { post.with_rules(rules)?.entered() };
     let usual = of("")?;
     let takes = "[[entry]]\nkind = \"task\"\ntakes = [\"tokio::spawn\"]\n";
     let duty = "[[entry]]\nkind = \"duty\"\ntrait = \"Nobody\"\n";

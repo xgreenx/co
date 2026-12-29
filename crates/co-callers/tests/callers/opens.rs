@@ -261,15 +261,22 @@ struct Entry {
     tested: bool,
 }
 
-/// What each entry point of `index` is and is called, by its function.
-pub(crate) fn entries(index: &Index) -> Outcome<BTreeMap<String, String>> {
-    let made: Entries = serde_json::from_slice(&index.written()?)?;
-    let told = made.items.into_iter().filter_map(|item| {
-        let (kind, name) = item.entry?;
-        let tested = if item.tested { ", tested" } else { "" };
-        Some((item.name, format!("{kind} {name}{tested}")))
-    });
-    Ok(told.collect())
+/// The entry points of an index.
+pub(crate) trait Entered {
+    /// What each one is and is called, by its function.
+    fn entered(&self) -> Outcome<BTreeMap<String, String>>;
+}
+
+impl Entered for Index {
+    fn entered(&self) -> Outcome<BTreeMap<String, String>> {
+        let made: Entries = serde_json::from_slice(&self.written()?)?;
+        let told = made.items.into_iter().filter_map(|item| {
+            let (kind, name) = item.entry?;
+            let tested = if item.tested { ", tested" } else { "" };
+            Some((item.name, format!("{kind} {name}{tested}")))
+        });
+        Ok(told.collect())
+    }
 }
 
 /// The manifest of the library `name`.
@@ -302,7 +309,7 @@ fn what_starts_a_function_is_known_by_the_compiler() -> Outcome {
         ),
         ("stand_in/src/lib.rs", STAND_IN),
     ])?;
-    let entries = entries(&program.indexed()?)?;
+    let entries = program.indexed()?.entered()?;
     let known = [
         ("Held::opens", "export Held::opens"),
         ("Node::balance", "route EthServer::balance"),
@@ -368,7 +375,7 @@ fn a_project_names_who_takes_its_functions() -> Outcome {
     };
     let some = |entry: &str| Some(entry.to_owned());
     assert_eq!(
-        told(entries(&after)?),
+        told(after.entered()?),
         [some("route answers"), None, some("route sends")]
     );
 
@@ -376,7 +383,7 @@ fn a_project_names_who_takes_its_functions() -> Outcome {
                 [[entry]]\nkind = \"task\"\ntakes = [\"axum::get\"]\n";
     program.write("callers.toml", rows)?;
     assert_eq!(
-        told(entries(&program.indexed()?)?),
+        told(program.indexed()?.entered()?),
         [
             some("task answers"),
             some("route door"),

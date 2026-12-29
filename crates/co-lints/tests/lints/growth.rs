@@ -25,7 +25,13 @@ fn asked_from(lines: usize, path: &str, before: &str, after: &str) -> Vec<String
         lines,
         ..Bounds::default()
     };
-    asked_within(bounds, &[], (path, Some(before), after))
+    let edited = Edited {
+        path,
+        before: Some(before),
+        after: Some(after),
+        below: &[],
+    };
+    edited.asked(bounds)
 }
 
 /// The same of a change that stands on others, at whose heads the file has the texts `below`.
@@ -35,27 +41,29 @@ fn asked_over(
     before: Option<&str>,
     after: &str,
 ) -> Vec<String> {
-    asked_within(Bounds::default(), below, (path, before, after))
-}
-
-/// The same within `bounds`.
-fn asked_within(
-    bounds: Bounds,
-    below: &[String],
-    (path, before, after): (&str, Option<&str>, &str),
-) -> Vec<String> {
     let edited = Edited {
         path,
         before,
         after: Some(after),
         below,
     };
-    let (found, unread) = Lint::in_file(Lint::ALL.iter(), bounds, &edited);
-    assert_eq!(unread, None);
-    let found = found.iter().filter(|found| found.lint.as_str() == GROWING);
-    found
-        .map(|found| format!("{}: {}", found.find.line, found.find.says))
-        .collect()
+    edited.asked(Bounds::default())
+}
+
+/// What is asked of one change, `line: what` of each.
+trait Asked {
+    fn asked(&self, bounds: Bounds) -> Vec<String>;
+}
+
+impl Asked for Edited<'_> {
+    fn asked(&self, bounds: Bounds) -> Vec<String> {
+        let (found, unread) = Lint::in_file(Lint::ALL.iter(), bounds, self);
+        assert_eq!(unread, None);
+        let found = found.iter().filter(|found| found.lint.as_str() == GROWING);
+        found
+            .map(|found| format!("{}: {}", found.find.line, found.find.says))
+            .collect()
+    }
 }
 
 /// Breaks: ask of a small function, of a few lines more, of one that is new, or of one that got shorter.
