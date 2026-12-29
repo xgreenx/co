@@ -134,7 +134,6 @@ use co_review::{
     },
 };
 use co_run::{
-    Adder,
     Lane,
     OfPush,
     Runs,
@@ -2853,31 +2852,10 @@ fn a_join_waits_for_the_push_to_that_branch_that_is_being_checked() {
             refs: BTreeSet::from([format!("refs/heads/{branch}")]),
         };
         let what = What {
-            owner: "ada".to_owned(),
-            task: None,
-            row: None,
             repo: Some(pull(URL).repo),
-            clone: joining.checkout.path(),
-            folder: PathBuf::new(),
-            commit: None,
-            of_commit: false,
-            tree: None,
-            command: ["git", "push"].map(str::to_owned).into(),
             lane: Lane::Away,
-            front: None,
-            alone: false,
-            mac: None,
-            server: None,
-            public: false,
-            github: None,
-            part: None,
-            in_turn: None,
-            carries: Vec::new(),
-            carried_by: None,
-            picked: None,
             push: Some(OfPush::Sends(target)),
-            trial: false,
-            adder: Adder::default(),
+            ..What::of("ada", joining.checkout.path(), ["git", "push"])
         };
         runs.add(what, Timestamp::now().into()).expect("a push")
     };
