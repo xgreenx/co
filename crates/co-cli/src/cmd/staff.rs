@@ -589,9 +589,9 @@ const BEGAN: &str = "began";
 const QUIET: &str = "quiet";
 /// The staff log's kind of a line on a member's rest.
 const REST: &str = "rest";
-/// The list of its open work that a manager or a team lead keeps in its folder of [`Home::work`].
+/// The list of its open work that a manager keeps in its folder of [`Home::work`].
 const OPEN_WORK: &str = "open.md";
-/// The file there in which one of them writes what its next conversation has to know.
+/// The file there in which it writes what its next conversation has to know.
 const NOTE: &str = "next.md";
 /// A longer note is told to whoever keeps it: about 4000 tokens.
 const LONG_NOTE: u64 = 16_000;
@@ -1676,7 +1676,7 @@ impl CardArgs {
     }
 }
 
-/// A file in which a manager or a team lead keeps what it has to know.
+/// A file in which a manager keeps what it has to know.
 struct HandOver(PathBuf);
 
 impl HandOver {
