@@ -1,4 +1,4 @@
-//! What the cargo settings of a checkout would have a light command start beside the toolchain.
+//! What the settings that cargo reads for a checkout would have a light command start beside the toolchain.
 
 use std::{
     collections::BTreeMap,
@@ -6,17 +6,14 @@ use std::{
     path::Path,
 };
 
-use co_core::{
-    Home,
-    Refusal,
-};
+use co_core::Refusal;
 use serde::{
     Deserialize,
     de::IgnoredAny,
 };
 
-/// The two names of a file of cargo's settings in a folder; cargo reads one of them.
-const FILES: [&str; 2] = [".cargo/config.toml", ".cargo/config"];
+/// The two names of a file of cargo's settings; cargo reads one of them in a folder.
+const FILES: [&str; 2] = ["config.toml", "config"];
 /// The beginnings of the variables by which the system's loader takes in a library.
 const LOADERS: [&str; 2] = ["DYLD_", "LD_"];
 
@@ -81,14 +78,15 @@ impl Settings {
 
 /// The folder where cargo starts.
 pub(crate) trait Checkout {
-    /// Refuses `words`, cargo's command as it is typed and its long name, where a file of cargo's settings from this folder
-    /// upward has it start more than the toolchain. The files of `home` itself are its owner's.
-    fn starts_no_more(&self, words: &[&str], home: &Home) -> Result<(), Refusal>;
+    /// Refuses `words`, cargo's command as it is typed and its long name, where a file of cargo's settings has it start more
+    /// than the toolchain: one in the `.cargo` of this folder or of one above, or one in `cargo_home`.
+    fn starts_no_more(&self, words: &[&str], cargo_home: &Path) -> Result<(), Refusal>;
 }
 
 impl Checkout for Path {
-    fn starts_no_more(&self, words: &[&str], home: &Home) -> Result<(), Refusal> {
-        let folders = self.ancestors().filter(|folder| *folder != home.path());
+    fn starts_no_more(&self, words: &[&str], cargo_home: &Path) -> Result<(), Refusal> {
+        let folders = self.ancestors().map(|folder| folder.join(".cargo"));
+        let folders = folders.chain([cargo_home.to_owned()]);
         for file in folders.flat_map(|folder| FILES.map(|file| folder.join(file))) {
             // As cargo asks.
             if !file.exists() {

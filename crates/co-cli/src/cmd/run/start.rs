@@ -290,7 +290,8 @@ impl StartCommand {
         let kept = KeptPrograms::of(home, &ctx.company.state_dir()?, folders.clone());
         let folder = env::current_dir()
             .map_err(|error| Refusal::new(format!("no folder: {error}")))?;
-        folder.starts_no_more(&asked.words(), home)?;
+        let cargo_home = ctx.company.sessions_cargo()?;
+        folder.starts_no_more(&asked.words(), &cargo_home)?;
         let rustup = kept.rustup().ok_or_else(|| {
             let among: Vec<&str> = folders.below_home().collect();
             Refusal::new(format!(
@@ -302,7 +303,6 @@ impl StartCommand {
         let toolchain = kept.toolchain(&rustup, &folder, named.as_deref())?;
         let programs = kept.programs(&toolchain)?;
         let copy = ctx.company.kept_copy(&Kept::Cargo(toolchain))?;
-        let cargo_home = ctx.company.sessions_cargo()?;
         let Env(mut env) = Env::current().without_builds().without_toolchain();
         // The toolchain's own programs first: cargo finds rustc, cargo-fmt and rustfmt there, and cargo-fmt reads the
         // copy from CARGO, which cargo sets for it.

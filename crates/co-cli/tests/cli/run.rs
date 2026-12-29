@@ -3039,13 +3039,15 @@ fn a_light_command_keeps_to_the_toolchain() {
 }
 
 /// Each setting of a checkout by which cargo starts a program or takes in a library of its own is refused before cargo
-/// starts, in either file and in a folder above, and so is an option that reads settings from elsewhere. Breaks: leave out
-/// one key, one file, the folders above or one option; or look for an alias by the long name alone.
+/// starts, in either file, in a folder above, in the home and in the sessions' CARGO_HOME, and so is an option that reads
+/// settings from elsewhere. Breaks: leave out one key, one file, one of the folders or one option; or look for an alias by
+/// the long name alone.
 #[test]
 fn a_light_command_is_refused_where_the_checkout_starts_more() {
     const NEW: &str = ".cargo/config.toml";
     const OLD: &str = ".cargo/config";
-    let ways: [(&str, &str, &[&str], &str); 14] = [
+    const SESSIONS: &str = "config.toml";
+    let ways: [(&str, &str, &[&str], &str); 16] = [
         (
             NEW,
             "[registry]\ncredential-provider = [\"own\"]",
@@ -3099,6 +3101,18 @@ fn a_light_command_is_refused_where_the_checkout_starts_more() {
             "`include`",
         ),
         (
+            "../../.cargo/config.toml",
+            "[env]\nLD_PRELOAD = \"own\"",
+            &["tree"],
+            "`env.LD_PRELOAD`",
+        ),
+        (
+            SESSIONS,
+            "[env]\nLD_PRELOAD = \"own\"",
+            &["tree"],
+            "`env.LD_PRELOAD`",
+        ),
+        (
             NEW,
             "",
             &["--config", "more.toml", "tree"],
@@ -3114,7 +3128,12 @@ fn a_light_command_is_refused_where_the_checkout_starts_more() {
             .expect("the settings");
         let start = case.path("clone/below");
         fs::create_dir(&start).expect("a folder");
-        let file = start.join(file);
+        let store = StoreId::of(case.folder.root()).expect("a store");
+        let sessions = Home::at(case.home.path()).members_dir(&store).join("cargo");
+        let file = match file {
+            SESSIONS => sessions.join(file),
+            _ => start.join(file),
+        };
         fs::create_dir_all(file.parent().expect("its folder")).expect("a folder");
         fs::write(&file, settings).expect("cargo's settings");
         let refused = case
