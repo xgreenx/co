@@ -984,13 +984,12 @@ fn the_members_the_lock_leaves_out_are_readers_where_the_table_says_so()
     Ok(())
 }
 
-/// Whom the table leaves out of both locks is free by the app's session and the present conversation alone: one that ran
-/// before or joined is a reader's. The others stay readers, and one whom the whole lock holds is free by nothing. Breaks:
-/// free each conversation that ran or joined; take the readers' `who` for one who is held; or keep the list of the free
+/// Whom the table leaves out of both locks is free by the app's session alone: each conversation, the present one too, is
+/// a reader's. The others stay readers, and one whom the whole lock holds is free by nothing. Breaks: free a
+/// conversation that a record names; take the readers' `who` for one who is held; or keep the list of the free
 /// once the table names nobody.
 #[test]
-fn a_free_member_is_free_by_its_session_and_present_conversation()
--> Result<(), Box<dyn Error>> {
+fn a_free_member_is_free_by_its_app_s_session_alone() -> Result<(), Box<dyn Error>> {
     const BEFORE: &str = "0f7d5c1e-6a0b-4a55-9d3e-2b1c4d5e6f70";
     const JOINED: &str = "5b8e2f3a-1c4d-4e6f-8a9b-0c1d2e3f4a5b";
     let folder = TaskFolder::open();
@@ -1042,8 +1041,8 @@ fn a_free_member_is_free_by_its_session_and_present_conversation()
         listed("only = []", but_manager)?,
         [
             none.clone(),
-            ids(&[BEFORE, JOINED, DEV]),
-            ids(&[MANAGER, MANAGER_CLAUDE])
+            ids(&[MANAGER_CLAUDE, BEFORE, JOINED, DEV]),
+            ids(&[MANAGER])
         ]
     );
     assert_eq!(

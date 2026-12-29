@@ -62,9 +62,8 @@ struct Ids {
 
 impl LockedSessions {
     /// The ids of each session of a member: the app's, and each Claude conversation the member runs, ran last or joined
-    /// with. Of a free member only the app's and the present conversation are free, and the others are a reader's. The
-    /// table alone says who is free, a manager too. Members are the staff, each by its role there, and the managers whom
-    /// an open task alone names.
+    /// with. Of a free member the app's alone is free, and each conversation is a reader's. The table alone says who is
+    /// free, a manager too. Members are the staff, each by its role there, and the managers whom an open task alone names.
     fn ids(&self, lock: &Lock) -> Result<Ids, Refusal> {
         let directory = self.staff.members()?.directory;
         let records = SessionRecords(self.home.claude_sessions())
@@ -81,11 +80,12 @@ impl LockedSessions {
             .map(|member| (member, MANAGER));
         for (member, role) in staff.chain(of_tasks) {
             let name = directory.names.get(member).unwrap_or(member);
-            let current = ringer
-                .current(&records, &directory, member)
-                .map(|id| id.to_string());
             let mut ids = BTreeSet::from([member.clone()]);
-            ids.extend(current.clone());
+            ids.extend(
+                ringer
+                    .current(&records, &directory, member)
+                    .map(|id| id.to_string()),
+            );
             let joined = directory
                 .aliases
                 .iter()
@@ -105,12 +105,10 @@ impl LockedSessions {
             if lock.who.holds(name, role) {
                 sorted.held.append(&mut ids);
             } else if lock.readers.as_ref().is_some_and(is_free) {
-                // A conversation that joined may be anybody's, so none is free by that.
-                let own = current.filter(|id| !directory.aliases.contains_key(id));
-                let free: BTreeSet<_> = own.into_iter().chain([member.clone()]).collect();
-                ids.retain(|id| !free.contains(id));
+                // The app's id reaches each command of the session, whichever conversation it runs.
+                ids.remove(member);
                 sorted.readers.append(&mut ids);
-                sorted.free.extend(free);
+                sorted.free.insert(member.clone());
             } else if lock.readers.is_some() {
                 sorted.readers.append(&mut ids);
             }
