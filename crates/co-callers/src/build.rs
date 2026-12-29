@@ -366,6 +366,7 @@ impl Index {
             files: None,
             gaps: Vec::new(),
             unread: BTreeMap::new(),
+            ignored: BTreeMap::new(),
             absent: BTreeSet::new(),
             later: false,
             outside: None,
