@@ -306,6 +306,7 @@ use crate::{
         msg::Print,
         update::Job,
     },
+    happened::Happened,
     unwound::Unwound,
 };
 
@@ -383,16 +384,31 @@ impl CliCommand for DaemonArgs {
             Job::Daemon.begin(ctx.company.build());
         }
         let build = ctx.company.build();
+        let store = match &self.tasks {
+            Some(tasks) => tasks.clone(),
+            None => Store::company_folder(&crate::Company::main_checkout_of(build)?),
+        };
+        let home = Daemon::home_of_env()?;
+        let kind = match &self.tasks {
+            None => StoreKind::Company,
+            Some(_) => StoreKind::Copy(&home),
+        };
+        let id =
+            StoreId::of(&store).map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
+        let state = Daemon::home_of(kind)?.state_dir(&id);
+        let writer = Daemon::writer(&state.join(MESSAGES))?;
+        // Before its settings are read, whose faults are the first that it can meet.
+        if let Err(error) = Happened::begin(&state) {
+            tracing::warn!(%error, "co daemon: a look at this version reads its log, not what happened");
+        }
         let daemon = match self.tasks {
-            Some(tasks) if self.rehearse => {
-                Daemon::rehearsing(build, Daemon::home_of_env()?, tasks)?
-            }
+            Some(tasks) if self.rehearse => Daemon::rehearsing(build, home, tasks)?,
             tasks => Daemon::of(build, tasks)?,
         };
         if daemon.lacks_app() {
             ctx.out.print(format_args!("{NO_APP}\n"))?;
         }
-        let started = daemon.start()?;
+        let started = daemon.start_as(writer)?;
         tracing::info!("co daemon: serving on {}", started.socket.display());
         started.serve(&unwound)?;
         Ok(unwound
@@ -692,6 +708,17 @@ impl Daemon {
         Home::of_env().map_err(|e| Refusal::new(format!("co daemon: no home: {e}")))
     }
 
+    /// The home that the daemon of a store of `kind` keeps its state under.
+    fn home_of(kind: StoreKind<'_>) -> Result<Home, Refusal> {
+        kind.home()
+            .map_err(|e| Refusal::new(format!("co daemon: no home: {e}")))
+    }
+
+    /// The writer lock of the mailroom in `folder`; refused while another daemon of the store holds it.
+    fn writer(folder: &Path) -> Result<Writer, Refusal> {
+        Writer::hold(folder).map_err(|e| Refusal::new(format!("co daemon: {e}")))
+    }
+
     /// [`Daemon::of`] started with `HOME` at `home`, under which a copy's daemon keeps all it keeps.
     pub fn at(
         build: &Build,
@@ -729,9 +756,7 @@ impl Daemon {
             None => StoreKind::Company,
             Some(_) => StoreKind::Copy(&home),
         };
-        let home = kind
-            .home()
-            .map_err(|e| Refusal::new(format!("co daemon: no home: {e}")))?;
+        let home = Daemon::home_of(kind)?;
         let settings =
             Settings::of(build).map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
         let main = crate::Company::main_checkout_of(build)?;
@@ -824,14 +849,17 @@ impl Daemon {
     /// daemon of the store is refused before it touches either, so it can neither cut the running daemon's log nor
     /// replace its socket.
     pub fn start(&self) -> Result<Started, Refusal> {
+        self.start_as(Daemon::writer(&self.folder())?)
+    }
+
+    /// [`Daemon::start`] by who holds the lock already.
+    fn start_as(&self, writer: Writer) -> Result<Started, Refusal> {
         let began = Instant::now();
         if let Err(error) = OpenFiles::raise() {
             tracing::warn!(%error, "co daemon: the limit of open files stays as it was");
         }
         System::tell_ended(Work::ended);
         System::count_beside(Part::counts_beside);
-        let writer = Writer::hold(&self.folder())
-            .map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
         let room = Arc::new(Room::opening());
         let called =
             called::names().map_err(|e| Refusal::new(format!("co daemon: {e}")))?;

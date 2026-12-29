@@ -998,6 +998,7 @@ impl Mail<'_> {
             offer: false,
             wake: None,
             about: None,
+            teller: None,
         })
     }
 }

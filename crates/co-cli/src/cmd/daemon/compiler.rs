@@ -755,9 +755,8 @@ impl OwnCompiler {
             .map_err(self.program.refused())?;
         let ended = child.ends_within(self.longest).map_err(failed)?;
         let said = beside.log();
-        let is_step = |line: &&str| line.contains(" INFO co_callers");
-        for line in said.lines().filter(is_step) {
-            tracing::info!(copy = %copy.display(), %commit, line, "a step of an index");
+        for line in said.lines() {
+            tracing::info!(copy = %copy.display(), %commit, line, "a build of an index says");
         }
         if let Some(made) = beside.take(asked)? {
             let left = folder.held().map_err(failed)?;
@@ -765,19 +764,16 @@ impl OwnCompiler {
             return Ok(made);
         }
         beside.let_go().map_err(failed)?;
-        // Its log may stand before what it says at its end.
-        let mut lines = said.lines().filter(|line| !is_step(line));
-        let last = lines.rfind(|line| !line.trim().is_empty());
         let why = match ended.map(|ended| ended.signal()) {
             None => "the code takes longer to read than a build may".to_owned(),
             Some(Some(signal)) => format!("signal {signal} ended the build"),
-            Some(None) => last.unwrap_or("the build ended without a word").to_owned(),
+            Some(None) => "the build ended without a word".to_owned(),
         };
         if asked.others {
             // Another try may end this program the same way.
             return Ok(Err(Unmade::ByCommit(why)));
         }
-        Err(Refusal::new(why.strip_prefix("co: ").unwrap_or(&why)))
+        Err(Refusal::new(why))
     }
 
     /// What a build compiles with, laid down where this program carries the clippy.

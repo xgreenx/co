@@ -233,6 +233,7 @@ fn a_recipient_by_name_is_its_member_and_a_name_of_nobody_is_told_once() {
         offer: false,
         wake: None,
         about: None,
+        teller: None,
     };
     let directory = Directory {
         names: [("local_two".to_owned(), "dev-2".to_owned())].into(),

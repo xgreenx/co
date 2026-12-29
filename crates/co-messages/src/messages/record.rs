@@ -218,6 +218,37 @@ pub struct Sent {
     /// The row of its sender's that waits for the answer to it; none where its sender named none and it tells none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub about: Option<Subtask>,
+    /// The duty of the watcher's that tells it; none for any other message.
+    #[serde(
+        default,
+        deserialize_with = "Lenient::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub teller: Option<Teller>,
+}
+
+/// The duty that a message of the watcher's comes from, and the one thing that it is of.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Teller {
+    /// The duty's name.
+    pub duty: String,
+    /// The thing; none where the duty names none, or one of a kind that a later `co` knows.
+    #[serde(
+        default,
+        deserialize_with = "Lenient::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub of: Option<Matter>,
+}
+
+/// One thing that a duty tells of.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Matter {
+    /// A row of a task's plan.
+    Row(Subtask),
+    /// A message.
+    Message(MessageId),
 }
 
 /// A member's mark that it read a message in full.
