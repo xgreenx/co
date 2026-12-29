@@ -784,6 +784,7 @@ dependencies = [
 name = "co-reader"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "co-core",
  "co-fixtures",
  "co-github",

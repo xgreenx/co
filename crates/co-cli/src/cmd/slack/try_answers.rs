@@ -313,8 +313,8 @@ impl Basis {
         told
     }
 
-    /// What `mind` makes of each of `questions`, asked by somebody in a channel, with its files, which lie `beside` them. Each is sorted first, as in Slack, and
-    /// answered whatever it is sorted as.
+    /// What `mind` makes of each of `questions`, asked by somebody in a channel, with its files, which lie `beside` them.
+    /// Each is sorted first, as in Slack, and answered whatever it is sorted as.
     pub fn tried(
         &self,
         questions: Questions,

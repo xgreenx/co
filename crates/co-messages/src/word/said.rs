@@ -426,12 +426,9 @@ impl Words {
         }
     }
 
-    /// Stores `bytes`, which wait for whoever names their sum; none where there is no room for them.
-    pub fn store(&self, bytes: &[u8]) -> Result<Option<Stored>, NotSaid> {
-        match self.room()? {
-            true => self.files.store(bytes).map(Some).map_err(NotSaid::Files),
-            false => Ok(None),
-        }
+    /// Stores `bytes`, which wait for whoever names their sum. Whether there is room for them, [`Words::room`] says.
+    pub fn store(&self, bytes: &[u8]) -> Result<Stored, NotSaid> {
+        self.files.store(bytes).map_err(NotSaid::Files)
     }
 
     /// Where the file with this sum lies; none where there is none.

@@ -152,6 +152,13 @@ fn a_file_is_looked_at_again_before_it_is_kept() -> Outcome {
     ] {
         assert!(got[0].text.contains(line), "{}", got[0].text);
     }
+    let named = GivenFile {
+        name: secret.clone().into(),
+        ..file(1, OTHER)
+    };
+    assert_eq!(office.tasks.hand(&task(4, vec![named]))?, Handover::Taken);
+    let got = office.got(MANAGER)?;
+    assert!(!got[1].text.contains("ghp_"), "{}", got[1].text);
     let refused = ChatTask {
         files: vec![file(1, OTHER)],
         ..words(BEN, 2, 2, "Mend it")

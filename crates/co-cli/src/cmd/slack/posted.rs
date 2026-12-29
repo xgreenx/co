@@ -86,17 +86,31 @@ pub struct Keeps<'k> {
 
 impl Keeps<'_> {
     /// Stores `files`, those that may be kept. Refused as a whole where the store takes no file now.
-    pub fn keep<'f>(
-        &self,
-        files: impl IntoIterator<Item = &'f GivenFile>,
-    ) -> Result<Vec<Posted>, Refusal> {
+    pub fn keep(&self, files: &[GivenFile]) -> Result<Vec<Posted>, Refusal> {
+        let is_read = files.iter().any(|file| file.bytes().is_some());
+        // What one message may bring is far less than the room that is looked for.
+        if is_read && !self.words.room().map_err(Refusal::of)? {
+            return Err(Refusal::new(
+                "there is no room for a file from the chat now",
+            ));
+        }
         let mut left = Allowance::default();
-        let posted = files.into_iter().take(MOST).map(|file| {
+        let posted = files.iter().take(MOST).map(|file| {
+            let is_secret = |name: &FileName| {
+                self.approvals.split_secret(&name.to_string()).is_some()
+            };
+            let (name, content) = match is_secret(&file.name) {
+                true => (
+                    FileName::from(String::new()),
+                    PostedContent::Left(LeftOut::Credential),
+                ),
+                false => (file.name.clone(), self.content(file, &mut left)?),
+            };
             Ok(Posted {
                 number: file.number,
-                name: file.name.clone(),
+                name,
                 earlier: file.earlier,
-                content: self.content(file, &mut left)?,
+                content,
             })
         });
         posted.collect()
@@ -111,13 +125,6 @@ impl Keeps<'_> {
             FileContent::Read(bytes) => bytes,
             FileContent::Left(why) => return Ok(PostedContent::Left(*why)),
         };
-        if self
-            .approvals
-            .split_secret(&file.name.to_string())
-            .is_some()
-        {
-            return Ok(PostedContent::Left(LeftOut::Credential));
-        }
         if let Err(why) = left.take(bytes.as_ref().len() as u64) {
             return Ok(PostedContent::Left(why));
         }
@@ -125,9 +132,6 @@ impl Keeps<'_> {
             FileContent::Left(why) => Ok(PostedContent::Left(why)),
             FileContent::Read(bytes) => {
                 let stored = self.words.store(bytes.as_ref()).map_err(Refusal::of)?;
-                let stored = stored.ok_or_else(|| {
-                    Refusal::new("there is no room for a file from the chat now")
-                })?;
                 Ok(PostedContent::Kept(stored))
             }
         }
