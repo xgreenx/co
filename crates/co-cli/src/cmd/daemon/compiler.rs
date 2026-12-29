@@ -366,11 +366,10 @@ impl Compiles for OwnCompiler {
         }
     }
 
-    fn keep_runs_of(&self, repo: &Repo, open: &BTreeSet<u64>) {
-        let gone =
-            Runs::home(&self.home).and_then(|runs| runs.let_requests_go(repo, open));
+    fn keep_runs_of(&self, open: &BTreeMap<Repo, BTreeSet<u64>>) {
+        let gone = Runs::home(&self.home).and_then(|runs| runs.let_requests_go(open));
         if let Err(error) = gone {
-            tracing::warn!(%repo, %error, "what the runs of requests that are over compiled stays");
+            tracing::warn!(%error, "what the runs of requests that are over compiled stays");
         }
     }
 }

@@ -1,7 +1,10 @@
 //! What goes of the copies between the runs. Nothing else removes what a run compiled for the next one.
 
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fs,
     io::ErrorKind,
     path::{
@@ -145,39 +148,32 @@ impl Runs {
         stays.map(|()| left)
     }
 
-    /// Removes the kept folders of the requests of `repo` that `open` leaves out, but for one in use or used lately.
+    /// Removes the kept folders of the requests of each repository of `open` that it leaves out there, but for one in use or
+    /// used lately. Where none is to go, no run is read and the queue's order is not taken.
     pub fn let_requests_go(
         &self,
-        repo: &Repo,
-        open: &BTreeSet<u64>,
+        open: &BTreeMap<Repo, BTreeSet<u64>>,
     ) -> Result<(), RunsError> {
         let copies = self.folder().with_file_name(FOLDER);
-        if !copies.join(KEPT).exists() {
+        if Runs::over(&copies, &BTreeSet::new(), open)?.is_empty() {
             return Ok(());
         }
         let order = self.order()?;
         let used = self.used_copies()?;
         let mut leaving = Vec::new();
-        for rests in Runs::resting(&copies, &used)? {
-            for (line, folder) in Runs::lines(&rests.join(repo.to_string()))? {
-                let over = match line {
-                    Line::Main => false,
-                    Line::Request(number) => !open.contains(&number),
-                    Line::Other => true,
-                };
-                let lately = Runs::used_at(&folder)
-                    .elapsed()
-                    .is_ok_and(|rested| rested < RESTS);
-                if over && !lately {
-                    leaving.push(Runs::put_line_aside(&copies, &folder, line)?);
-                }
+        // One that stays keeps no other.
+        let mut stays = Ok(());
+        for (line, folder) in Runs::over(&copies, &used, open)? {
+            match Runs::put_line_aside(&copies, &folder, line) {
+                Ok(gone) => leaving.push(gone),
+                Err(error) => stays = stays.and(Err(error)),
             }
         }
         drop(order);
         for folder in leaving {
-            folder.remove_own().map_err(RunsError::io(&folder))?;
+            stays = stays.and(folder.remove_own().map_err(RunsError::io(&folder)));
         }
-        Ok(())
+        stays
     }
 
     /// Has the next run of `line` of `repo` find nothing compiled at each place, and with the main branch each that began as
@@ -336,6 +332,35 @@ impl Runs {
             }
         }
         Ok(outputs)
+    }
+
+    /// The kept folders of `copies` that no run used lately, of the requests that `open` leaves out of their repository, at
+    /// each place at which no run is.
+    fn over(
+        copies: &Path,
+        used: &BTreeSet<String>,
+        open: &BTreeMap<Repo, BTreeSet<u64>>,
+    ) -> Result<Vec<(Line, PathBuf)>, RunsError> {
+        let mut over = Vec::new();
+        for rests in Runs::resting(copies, used)? {
+            for (repo, open) in open {
+                let mut lines = Runs::lines(&rests.join(repo.to_string()))?;
+                lines.retain(|(line, folder)| {
+                    let is_over = match line {
+                        Line::Main => false,
+                        Line::Request(number) => !open.contains(number),
+                        Line::Other => true,
+                    };
+                    let lately = || {
+                        let rested = Runs::used_at(folder).elapsed();
+                        rested.is_ok_and(|rested| rested < RESTS)
+                    };
+                    is_over && !lately()
+                });
+                over.extend(lines);
+            }
+        }
+        Ok(over)
     }
 
     /// Where the kept folders of each place rest at which no run is.

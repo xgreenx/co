@@ -342,8 +342,9 @@ pub trait Compiles: Send + Sync {
     /// repository stays whose open requests are not known, which it names with none.
     fn keep_only(&self, open: &BTreeMap<Repo, Option<BTreeSet<Place>>>);
 
-    /// Removes what the queue's runs compiled for each request of `repo` but the `open` ones.
-    fn keep_runs_of(&self, repo: &Repo, open: &BTreeSet<u64>);
+    /// Removes what the queue's runs compiled for each request of the repositories that `open` names, but for the ones open
+    /// there.
+    fn keep_runs_of(&self, open: &BTreeMap<Repo, BTreeSet<u64>>);
 }
 
 /// The folder that the commits of one change are built in which a command pointed at: what the first build finds there of
@@ -995,6 +996,7 @@ impl<G: GitHub> CallersIndex<G> {
     fn let_ended_go(&self, turns: &Turns, named: &Named) {
         let mut repos = self.reviewed.repositories();
         repos.extend(CallersIndex::<G>::worked_in(turns, named).cloned());
+        let mut numbers = BTreeMap::new();
         let mut open: BTreeMap<_, Option<BTreeSet<Place>>> = repos
             .into_iter()
             .map(|repo| {
@@ -1003,7 +1005,7 @@ impl<G: GitHub> CallersIndex<G> {
                     // A place of ours is its branch's and names no request.
                     let open = open.iter().filter_map(|one| one.name.pull_request());
                     let open = open.map(|request| request.number).collect();
-                    self.compiler.keep_runs_of(&repo, &open);
+                    numbers.insert(repo.clone(), open);
                 }
                 let places = requests.map(|open| {
                     let ours = open.iter().filter(|one| one.ours);
@@ -1012,6 +1014,7 @@ impl<G: GitHub> CallersIndex<G> {
                 (repo, places)
             })
             .collect();
+        self.compiler.keep_runs_of(&numbers);
         // After a start the requests of none are known, and so neither is which repository is out of work.
         if open.values().any(Option::is_some) {
             for (repo, StoppedChange { left, .. }) in &self.made_way.stopped {

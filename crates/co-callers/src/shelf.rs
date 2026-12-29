@@ -1298,7 +1298,7 @@ impl Shelf {
                 unread, ignored, ..
             } => {
                 let mut broken = bases.broken(base, &before, unread)?;
-                broken.extend(bases.taken(base, ignored)?);
+                broken.extend(bases.taken(base, &before, ignored)?);
                 let mut by_reason = BTreeMap::<String, Vec<String>>::new();
                 for (part, why) in broken {
                     by_reason.entry(why).or_default().push(part);
@@ -1342,12 +1342,14 @@ impl Shelf {
         Ok(unread)
     }
 
-    /// Those of the parts `ignored` by a change in which `base` did read a file.
+    /// Those of the parts `ignored` by a change in which `base` did read a file, which itself lacked those of `before`.
     fn taken(
         &self,
         base: &Sha,
+        before: &BTreeMap<String, String>,
         mut ignored: BTreeMap<String, String>,
     ) -> Result<BTreeMap<String, String>, ShelfError> {
+        ignored.retain(|part, _| !before.contains_key(part));
         if ignored.is_empty() {
             return Ok(ignored);
         }

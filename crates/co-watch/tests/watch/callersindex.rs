@@ -436,10 +436,8 @@ impl Compiles for Noted {
         self.set(|given| given.kept = Some(open.clone()));
     }
 
-    fn keep_runs_of(&self, repo: &Repo, open: &BTreeSet<u64>) {
-        self.set(|given| {
-            given.runs_kept.insert(repo.clone(), open.clone());
-        });
+    fn keep_runs_of(&self, open: &BTreeMap<Repo, BTreeSet<u64>>) {
+        self.set(|given| given.runs_kept.clone_from(open));
     }
 }
 

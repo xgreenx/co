@@ -920,7 +920,7 @@ impl Runs {
     /// was added before `since`. It reads the files of those added since alone.
     pub fn begins(&self, since: At) -> Result<u64, RunsError> {
         let settled = self.settled();
-        let added = self.newest()?.take_while(|entry| entry.added >= since);
+        let added = self.added_since(since)?;
         Ok(added
             .last()
             .map_or(settled, |oldest| oldest.id.min(settled)))
@@ -928,23 +928,41 @@ impl Runs {
 
     /// The runs added at `since` or later, the newest first, by their files alone. One that does not read is left out with
     /// a warning.
+    ///
+    /// It goes back from the last number given, and looks through the folder, which holds the files of every run of a week,
+    /// only where a number has no file.
     pub fn added_since(&self, since: At) -> Result<Vec<Entry>, RunsError> {
-        Ok(self
-            .newest()?
-            .take_while(|entry| entry.added >= since)
-            .collect())
+        let mut added = Vec::new();
+        let mut next = self.last_given()?;
+        while let Some(id) = next {
+            match self.entry(id) {
+                Ok(Some(entry)) if entry.added >= since => added.push(entry),
+                Ok(Some(_)) => return Ok(added),
+                Ok(None) => break,
+                Err(_) => {}
+            }
+            next = id.checked_sub(1);
+        }
+        let mut older = self.ids()?;
+        older.retain(|id| next.is_none_or(|next| *id < next));
+        let older = older.into_iter().rev();
+        let older = older.filter_map(|id| self.entry(id).ok().flatten());
+        added.extend(older.take_while(|entry| entry.added >= since));
+        Ok(added)
+    }
+
+    /// Run `id` by its file alone; none where it has none. That one does not read is logged.
+    fn entry(&self, id: u64) -> Result<Option<Entry>, RunsError> {
+        Runs::read(&self.file(id, "json")).inspect_err(|error| {
+            tracing::warn!(id, %error, "co_run::runs::Runs::entry: a run is left out");
+        })
     }
 
     /// Every run, the newest first, by its file alone, which is read once it is asked for. One that does not read is left
     /// out with a warning.
     pub fn newest(&self) -> Result<impl Iterator<Item = Entry> + use<>, RunsError> {
         let runs = self.clone();
-        let read = move |id| {
-            Runs::read(&runs.file(id, "json"))
-                .inspect_err(|error| tracing::warn!(id, %error, "co_run::runs::Runs::newest: a run is left out"))
-                .ok()
-                .flatten()
-        };
+        let read = move |id| runs.entry(id).ok().flatten();
         Ok(self.ids()?.into_iter().rev().filter_map(read))
     }
 

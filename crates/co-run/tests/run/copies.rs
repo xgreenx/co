@@ -1,7 +1,7 @@
 //! The copies that a run goes over, as whoever starts it hands them over.
 
 use std::{
-    collections::BTreeSet,
+    collections::BTreeMap,
     fs::{
         self,
         Permissions,
@@ -386,7 +386,7 @@ fn a_run_of_a_commit_finds_what_the_one_before_on_the_same_work_compiled() -> Ou
 }
 
 /// Breaks: take the folder of a request that is open, of the main branch or of one used lately; leave one whose request is
-/// over, or a copy that is not whole; or lose the folder of a run that was cut off.
+/// over, or a copy that is not whole; lose the folder of a run that was cut off; or read the runs where no folder is to go.
 #[test]
 fn a_kept_folder_goes_with_its_request() -> Outcome {
     let runs = OfLines::new()?;
@@ -417,10 +417,20 @@ fn a_kept_folder_goes_with_its_request() -> Outcome {
     assert!(!half.exists());
     let there = || ["trunk", "r7", "r8", "r9"].map(|line| runs.kept(line).exists());
     assert_eq!(there(), [true; 4]);
-    let repo = "acme/tool".parse()?;
-    runs.queue
-        .runs
-        .let_requests_go(&repo, &BTreeSet::from([7]))?;
+    let of = |repo: &str, open: &[u64]| -> Outcome<_> {
+        Ok((repo.parse()?, open.iter().copied().collect()))
+    };
+    let open = BTreeMap::from([of("acme/other", &[])?, of("acme/tool", &[7])?]);
+    runs.queue.runs.let_requests_go(&open)?;
+    assert_eq!(there(), [true, true, false, true]);
+    // One that lives and whose file does not read may use any folder.
+    let what = runs.queue.what(&["true"]);
+    let lives = runs.queue.runs.add(what, SystemClock.now().into())?;
+    let record = runs.queue.path(&format!("runs/{}.json", lives.id()));
+    fs::write(record, "{")?;
+    runs.queue.runs.let_requests_go(&open)?;
+    let none = BTreeMap::from([of("acme/tool", &[])?]);
+    assert!(runs.queue.runs.let_requests_go(&none).is_err());
     assert_eq!(there(), [true, true, false, true]);
     Ok(())
 }

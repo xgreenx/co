@@ -28,6 +28,7 @@ use std::{
     fs::{
         self,
         File,
+        Permissions,
     },
     io::{
         self,
@@ -37,7 +38,10 @@ use std::{
     },
     num::NonZeroUsize,
     os::unix::{
-        fs::MetadataExt as _,
+        fs::{
+            MetadataExt as _,
+            PermissionsExt as _,
+        },
         process::CommandExt as _,
     },
     path::{
@@ -1929,7 +1933,8 @@ fn a_run_for_another_machine_alone_waits_until_that_one_may_answer() {
     assert_eq!(machine.ended(waits), State::Ended(End::Passed));
 }
 
-/// Break: read the folder from its first run on, and a member's end reads every run the machine ever had.
+/// Breaks: read the folder from its first run on, and a member's end reads every run the machine ever had; look through the
+/// folder where each number has its file; or end at a number that has none, or whose file does not read.
 #[test]
 fn the_runs_since_a_moment_are_read_from_the_newest_back() {
     let machine = Machine::new();
@@ -1945,6 +1950,19 @@ fn the_runs_since_a_moment_are_read_from_the_newest_back() {
     };
     assert_eq!(since(3), [ids[2]]);
     assert_eq!(since(2), [ids[2], ids[1]]);
+    let folder = machine.path("runs");
+    let may = |mode| {
+        fs::set_permissions(&folder, Permissions::from_mode(mode)).expect("a mode")
+    };
+    may(0o300);
+    let unlisted = since(2);
+    may(0o700);
+    assert_eq!(unlisted, [ids[2], ids[1]]);
+    let record = |id: u64| folder.join(format!("{id}.json"));
+    fs::write(record(ids[2]), "{").expect("a record");
+    assert_eq!(since(1), [ids[1], ids[0]]);
+    fs::remove_file(record(ids[1])).expect("a record");
+    assert_eq!(since(1), [ids[0]]);
 }
 
 /// Breaks: take the oldest; one over other files; one of a longer command; one in a folder below;
