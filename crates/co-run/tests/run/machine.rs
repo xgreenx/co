@@ -442,13 +442,10 @@ fn a_machine_that_is_closed_or_silent_ran_nothing() -> Outcome {
 #[test]
 fn a_call_that_stays_after_its_last_line_has_no_end() -> Outcome {
     let bench = Bench::cargo()?;
-    let stays = Machine {
-        opens: Duration::from_secs(2),
-        ..bench.machine(&format!(
-            "cat > /dev/null\necho '{STARTED}'\necho '{PASSED}'\necho '{}'\nexec > /dev/null\nexec sleep 60\n",
-            ended(0)
-        ))?
-    };
+    let stays = bench.machine(&format!(
+        "cat > /dev/null\necho '{STARTED}'\necho '{PASSED}'\necho '{}'\nexec > /dev/null\nexec sleep 60\n",
+        ended(0)
+    ))?;
     let began = Instant::now();
     assert_eq!(bench.run(&stays)?.0, lost(&[PASSED, &ended(0)]));
     assert!(began.elapsed() < Duration::from_secs(30));

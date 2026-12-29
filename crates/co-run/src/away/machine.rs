@@ -108,6 +108,8 @@ const FORGE_LACKS: &str = "error sending request for url";
 const LONGEST_LINE: u64 = 200_000;
 /// How long a call that is over is asked why its files did not go: the write fails as soon as nobody reads.
 const UPLOAD: Duration = Duration::from_secs(1);
+/// How long the program of a call may take to end after the job's last line.
+const ENDS: Duration = Duration::from_secs(10);
 /// How many lines are read ahead of the log.
 const AHEAD: usize = 256;
 /// How many of the last lines tell why a job had no end.
@@ -178,7 +180,7 @@ pub enum Reach {
 pub struct Machine {
     /// The way there.
     pub call: Reach,
-    /// How long it may take to say its first line, and to end once it said its last.
+    /// How long it may take to say its first line.
     pub opens: Duration,
     /// How long it may then say nothing: a proof is silent until its end.
     pub silent: Duration,
@@ -442,13 +444,12 @@ impl Opened<'_> {
             // Nobody waits for it once the job has its end.
             let _ = went.send(goes());
         });
-        let within = machine.opens;
-        heard.end(&mut call, within, waits).map_err(|stays| {
-            match upload.recv_timeout(UPLOAD) {
+        heard
+            .end(&mut call, waits)
+            .map_err(|stays| match upload.recv_timeout(UPLOAD) {
                 Ok(Err(error)) => stays.without_files(&error),
                 Ok(Ok(())) | Err(_) => stays,
-            }
-        })
+            })
     }
 }
 
@@ -562,11 +563,12 @@ enum Call {
 }
 
 impl Call {
-    /// Its exit code, once it said its last line; none for a program that does not end `within` this time.
-    fn code(&mut self, within: Duration) -> Option<i32> {
+    /// Its exit code, once it said its last line; none for a program that does not end within [`ENDS`]. A call
+    /// through the door has its code before its output closes.
+    fn code(&mut self) -> Option<i32> {
         match self {
             Call::Child(child) => {
-                Exited::watch(child).within(within).ok()?.ok()?;
+                Exited::watch(child).within(ENDS).ok()?.ok()?;
                 child.wait().ok()?.code()
             }
             Call::Door { code, .. } => *code.lock().whole(),
@@ -776,12 +778,10 @@ impl Heard<'_> {
         }
     }
 
-    /// The end of each part; `within` is the time that the call has to end after its last line. None where the job's files
-    /// went as a difference that the machine did not take.
+    /// The end of each part. None where the job's files went as a difference that the machine did not take.
     fn end(
         mut self,
         call: &mut Call,
-        within: Duration,
         waits: &Path,
     ) -> Result<Option<Vec<Result<Ended, Stays>>>, Stays> {
         let first = self.place(waits).ok_or_else(|| call.closed())?;
@@ -823,7 +823,7 @@ impl Heard<'_> {
             return Ok(None);
         }
         // The call ends with the job's code too.
-        let ended = code.filter(|code| call.code(within) == Some(*code));
+        let ended = code.filter(|code| call.code() == Some(*code));
         if let Some(last) = last.filter(|_| ended.is_none()) {
             self.keeps(&last, &begun);
         }
