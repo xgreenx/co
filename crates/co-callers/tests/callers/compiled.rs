@@ -2196,6 +2196,28 @@ impl CommandRunner for Reworded {
     }
 }
 
+/// Break: tell of a package that comes by ssh, where no connection comes about, that a network kept it away.
+#[test]
+fn a_package_by_ssh_is_told_to_need_a_key() -> Outcome {
+    const TOP: &str =
+        "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
+    let program = Program::of(&[
+        ("src/lib.rs", ""),
+        (".cargo/config.toml", "[net]\nretry = 0\n"),
+        ("Cargo.toml", TOP),
+    ])?;
+    let by_ssh = "[dependencies]\nlaid = { git = \"ssh://git@127.0.0.1:1/laid\" }\n";
+    program.write("Cargo.toml", &format!("{TOP}{by_ssh}"))?;
+    let commit = program.path().commit_all("one by ssh").parse()?;
+    let made = program.build().run(&commit, &System::default()).map(drop);
+    let refused = made.expect_err("nobody serves it");
+    assert_eq!(
+        refused.sentence(),
+        "error: the package `laid` needs a key, and builds here have none"
+    );
+    Ok(())
+}
+
 /// Runs what the system runs, but that something ends each compiler: cargo tells that in its own words alone, after these
 /// messages.
 struct Killed(&'static str);
