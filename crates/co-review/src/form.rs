@@ -621,11 +621,11 @@ impl Asked {
             said.is_none_or(|said| put.iter().any(|put| said.covers(put)))
         });
         let said: Vec<Asked> = kept.iter().filter_map(|raw| raw.says()).collect();
-        let lacks = |raw: &Box<RawValue>| {
+        let lacks = |raw: &RawValue| {
             let put: Option<Asked> = raw.says();
             put.is_none_or(|put| !said.iter().any(|said| said.covers(&put)))
         };
-        kept.extend(blank.into_iter().filter(lacks));
+        kept.extend(blank.into_iter().filter(|raw| lacks(raw)));
         kept
     }
 }

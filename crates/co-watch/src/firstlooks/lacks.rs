@@ -182,10 +182,8 @@ impl LacksTold {
                         Reader::Merger => Some(lead.as_str()),
                         Reader::Manager => Some(MANAGER),
                     };
-                    if let Some(to) = to {
-                        let text = awaits.says(&pr, reader, &new);
-                        tells.push(Tell::act(to, text, Wake::Now));
-                    }
+                    let says = || awaits.says(&pr, reader, &new);
+                    tells.extend(to.map(|to| Tell::act(to, says(), Wake::Now)));
                 }
             }
             after.insert(pr, now);
