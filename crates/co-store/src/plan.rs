@@ -62,8 +62,8 @@ pub use points::{
     OffScale,
     Points,
 };
-use shares::SHARES;
 pub use shares::{
+    SHARES,
     Share,
     ShareError,
 };
@@ -180,6 +180,9 @@ pub struct Row {
     /// The rows of other repositories with which it does one thing, as its `shares` column names them; none in a table
     /// without one.
     pub shares: Result<Vec<Share>, ShareError>,
+    /// Whether it leaves open whether it does one thing with a row of another repository: its cell says nothing, or its table
+    /// has no such column.
+    pub names_no_share: bool,
     /// How much work it is; none where its `points` cell says none of the scale, or its table has no such column.
     pub points: Option<Points>,
     /// The features it serves; empty in a table without that column.
@@ -773,6 +776,8 @@ impl Plan {
                         .unwrap_or_default(),
                     shares: get(SHARES)
                         .map_or(Ok(Vec::new()), |cell| Share::listed(&cell)),
+                    names_no_share: get(SHARES)
+                        .is_none_or(|cell| FeatureName::is_silent(&cell)),
                     points: get(POINTS).and_then(|cell| cell.parse().ok()),
                     features: get(FEATURE)
                         .map(|cell| FeatureName::listed(&cell))
