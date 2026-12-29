@@ -206,19 +206,38 @@ impl Happened {
         if OPEN.set(Mutex::new(file)).is_err() {
             return Err(io::Error::other("this process writes one already"));
         }
-        write(What::Begins);
+        What::Begins.write();
         let before = panic::take_hook();
         panic::set_hook(Box::new(move |panicked| {
-            write(What::Panic {
+            What::Panic {
                 file: panicked
                     .location()
                     .map_or_else(String::new, |at| at.file().to_owned()),
                 duty: duty::turning().map(str::to_owned),
                 line: panicked.to_string(),
-            });
+            }
+            .write();
             before(panicked);
         }));
         Ok(())
+    }
+}
+
+impl What {
+    /// Adds it to this process's file, where it has one. A line that can't be written goes to standard error: a warning of
+    /// it would come back here.
+    fn write(self) {
+        let Some(file) = OPEN.get() else { return };
+        let at = Timestamp::now();
+        let written = serde_json::to_vec(&Happened { at, what: self })
+            .map_err(io::Error::other)
+            .and_then(|mut line| {
+                line.push(b'\n');
+                file.lock().whole().write_all(&line)
+            });
+        if let Err(error) = written {
+            writeln!(io::stderr(), "co daemon: {FILE} lacks a line: {error}").ok();
+        }
     }
 }
 
@@ -251,22 +270,6 @@ impl Words {
     }
 }
 
-/// Adds `what` to this process's file, where it has one. A line that can't be written goes to standard error: a warning of
-/// it would come back here.
-fn write(what: What) {
-    let Some(file) = OPEN.get() else { return };
-    let at = Timestamp::now();
-    let written = serde_json::to_vec(&Happened { at, what })
-        .map_err(io::Error::other)
-        .and_then(|mut line| {
-            line.push(b'\n');
-            file.lock().whole().write_all(&line)
-        });
-    if let Err(error) = written {
-        writeln!(io::stderr(), "co daemon: {FILE} lacks a line: {error}").ok();
-    }
-}
-
 /// Hands the daemon's file each warning, each error and each state that did not read, whatever `RUST_LOG` lets into the log.
 pub fn layer<S: Subscriber + for<'a> LookupSpan<'a>>() -> impl Layer<S> {
     Writes.with_filter(
@@ -287,7 +290,7 @@ impl<S: Subscriber> Layer<S> for Writes {
         let mut read = Read::default();
         event.record(&mut read);
         let duty = read.duty.or_else(|| duty::turning().map(str::to_owned));
-        write(if said.target() == UNREAD {
+        let what = if said.target() == UNREAD {
             What::Unread {
                 path: read.path.unwrap_or_default().into(),
                 duty,
@@ -310,7 +313,8 @@ impl<S: Subscriber> Layer<S> for Writes {
                 Level::ERROR => What::Error(words),
                 _ => What::Warning(words),
             }
-        });
+        };
+        what.write();
     }
 }
 
