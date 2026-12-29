@@ -1254,11 +1254,13 @@ fn a_change_is_compared_with_the_files_that_it_does_not_touch() {
 }
 
 /// Breaks: ask about a copy in a file that the default branch calls generated, in a request into another branch too; take the
-/// word of the branch that such a one goes into, or of the request itself; or leave out why its own word does not count.
+/// word of the branch that such a one goes into, or of the request itself; leave out why its own word does not count; or have
+/// git read what a stranger wrote there.
 #[test]
 fn a_copy_in_a_file_that_a_program_writes_is_asked_of_nobody() {
     let marks = "onchain/here.sol linguist-generated\n";
-    let finds = |marked_by: &str, into_default: bool| -> Vec<String> {
+    let finds = |marked_by: &str, request: &str| -> Vec<String> {
+        let into_default = request == "into the default branch";
         let mut case = Case::new();
         if marked_by == "the default branch" {
             case.write(".gitattributes", marks);
@@ -1282,18 +1284,25 @@ fn a_copy_in_a_file_that_a_program_writes_is_asked_of_nobody() {
                 own.below = into_default.then(|| "change".to_owned());
             }
         }
-        let linted = case.said_by(&case.asks(), &head);
+        case.build = case.asks().build;
+        if request == "from outside" {
+            case.opened_outside();
+            case.pass(&head);
+        }
+        let linted = case.says(&head);
+        assert!(!linted.has_gaps(), "{linted:?}");
         linted.finds.iter().map(ToString::to_string).collect()
     };
-    for into_default in [true, false] {
-        assert_eq!(finds("the default branch", into_default), [""; 0]);
+    for request in ["into the default branch", "into another", "from outside"] {
+        assert_eq!(finds("the default branch", request), [""; 0]);
         for marked_by in ["the branch below", "the request"] {
-            let found = finds(marked_by, into_default);
+            let found = finds(marked_by, request);
             let [find] = found.as_slice() else {
                 panic!("one place, marked by {marked_by}: {found:?}")
             };
-            assert!(
+            assert_eq!(
                 find.ends_with("which counts once the default branch says so"),
+                request != "from outside",
                 "{find}"
             );
         }

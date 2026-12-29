@@ -116,7 +116,7 @@ impl<'c, 'e> Built<'c, 'e> {
         let asked = self.asked(&self.base);
         let made = Written::of(
             &self.here.clone,
-            (Some(&self.base), &self.head),
+            (Some(&self.base), Some(&self.head)),
             compare.sides(),
         )
         .map_err(Refusal::of)?;

@@ -241,7 +241,7 @@ impl LintsArgs {
         let asked = followed.asked();
         let made = Written::of(
             asked.clone,
-            (Some(&asked.base), &asked.head),
+            (Some(&asked.base), Some(&asked.head)),
             touched.iter().map(|path| (*path, *path)),
         )
         .map_err(Refusal::of)?;
