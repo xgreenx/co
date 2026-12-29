@@ -66,6 +66,10 @@ impl AsksDaemon<'_, '_, '_> {
     }
 
     /// What the daemon says of `pushed`, which `clone` holds, once that is built.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "one that waits beside too many others is answered at once, and nothing tells it of the build's end"
+    )]
     fn looked(&self, pushed: &Pushed, what: &What) -> Result<Remarks, Refusal> {
         let company = self.0.company;
         let began = Instant::now();
@@ -95,7 +99,6 @@ impl AsksDaemon<'_, '_, '_> {
                         LONGEST.as_secs() / 60
                     )));
                 }
-                // One that waits beside too many others is answered at once.
                 Looked::UnderWay => thread::sleep(PAUSE.saturating_sub(asked.elapsed())),
             }
         }
