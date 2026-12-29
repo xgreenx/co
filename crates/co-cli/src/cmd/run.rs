@@ -963,6 +963,10 @@ impl<'c, 'e> Queue<'c, 'e> {
             .unwrap_or_default();
         lacking.map(|lacking| lacking.to_string()).or_else(|| {
             Queue::clippy(what.repo.as_ref())?;
+            // The variable has rustup pass the repository's file over.
+            if self.company.var(TOOLCHAIN).is_some() {
+                return None;
+            }
             what.other_rust(Compiler::SERVES.version())
                 .inspect_err(|error| tracing::warn!(%error, "co run: which Rust the commit names is not known"))
                 .unwrap_or_default()
