@@ -38,7 +38,6 @@ use crate::{
         Quiet,
         Quietly,
     },
-    room::Room,
     runs::Runs,
     silent::Silent,
 };
@@ -914,11 +913,6 @@ impl Lanes {
     pub fn copies(&self, repo: &Repo, lane: Lane, runs: &Runs) -> Option<Copies> {
         let copied = lane.is_here() && self.repo.get(repo)?.copy;
         copied.then(|| Copies::of(runs, repo, self.copies.clone()))
-    }
-
-    /// The room that the copies leave on the disk.
-    pub(crate) fn room(&self) -> Room {
-        self.copies.room
     }
 
     /// How runs go quietly while `file` stands.
