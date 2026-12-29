@@ -304,11 +304,7 @@ impl GitShim<'_> {
     }
 
     /// What git ends with for `question`, with the options of `call`, on the settings that `call` runs with.
-    pub(crate) fn ask(
-        &self,
-        call: &GitCall,
-        question: &[&str],
-    ) -> Result<Done, GitShimError> {
+    pub fn ask(&self, call: &GitCall, question: &[&str]) -> Result<Done, GitShimError> {
         Ok(System::default().run(&self.question(call, question)?)?)
     }
 

@@ -76,6 +76,7 @@ use co_run::{
     Away,
     Begun,
     Ci,
+    Copies,
     End,
     Entry,
     Files,
@@ -90,6 +91,7 @@ use co_run::{
     Machine,
     OfPush,
     Out,
+    PROGRAMS,
     Parts,
     PickedTests,
     Place,
@@ -151,6 +153,7 @@ use crate::{
     Command as CliCommand,
     Company,
     Context,
+    cmd::hook::shelltoml::ShellToml,
 };
 
 mod affected;
@@ -750,6 +753,46 @@ impl<'c, 'e> Queue<'c, 'e> {
             .map_or(Starts::Folder, Starts::Script))
     }
 
+    /// Where `what` starts in `lane`: a run of a commit takes no program that its caller names.
+    fn starts_of(
+        &self,
+        what: &What,
+        lane: Lane,
+        lanes: &Lanes,
+    ) -> Result<Starts<'_>, Refusal> {
+        Ok(match self.starts(what.repo.as_ref(), lane, lanes)? {
+            Starts::Copy(copies) if what.of_commit => {
+                Starts::Copy(Box::new(self.standing_alone(*copies)?))
+            }
+            starts => starts,
+        })
+    }
+
+    /// `copies`, where a run of a commit takes its programs from the folders of rustup and Foundry that the company's lock
+    /// keeps whole, and nothing of its caller that names others; as they are without a lock.
+    fn standing_alone(&self, copies: Copies) -> Result<Copies, Refusal> {
+        let shell = ShellToml::of(self.company.build()).map_err(Refusal::of)?;
+        let Some(lock) = shell.lock else {
+            return Ok(copies);
+        };
+        let (_, kind) = self.company.served()?;
+        let home = kind
+            .home()
+            .and_then(|home| home.path().canonicalize())
+            .map_err(|error| Refusal::new(format!("the home of a run: {error}")))?;
+        let mut programs = Vec::new();
+        for folder in PROGRAMS.map(|below| home.join(below)) {
+            let whole = lock.keeps_whole(&folder, &home);
+            let unread = |error| {
+                Refusal::new(format!("the programs in {}: {error}", folder.display()))
+            };
+            if whole.map_err(unread)? {
+                programs.push(folder);
+            }
+        }
+        Ok(copies.standing_alone(home, programs))
+    }
+
     /// Makes the call to the other machine for the process at the other end of standard input, and ends with the code of
     /// what it came to.
     fn call(&self) -> Result<ExitCode, Refusal> {
@@ -1122,7 +1165,7 @@ impl AddArgs {
         }
         queue.stopped(&what)?;
         let lane = what.lane;
-        let first = queue.starts(what.repo.as_ref(), lane, lanes)?;
+        let first = queue.starts_of(&what, lane, lanes)?;
         // A repository's own script says where its runs start: at the top of the tree.
         let starts = match first {
             Starts::Script(_) => what.clone.clone(),
@@ -1255,17 +1298,26 @@ impl AddArgs {
 
 impl ListArgs {
     fn run(&self, queue: &Queue<'_, '_>) -> Result<String, Refusal> {
+        type Checks<'c> = &'c dyn Fn(u64) -> Result<Vec<Entry>, RunsError>;
         let now: At = SystemClock.now().into();
-        let lines = |seen: &[Seen]| -> String {
+        let lines = |seen: &[Seen], checks: Checks<'_>| -> Result<String, Refusal> {
             let listed = |seen: &Seen| {
                 let log = queue.runs.log(seen.entry.id);
-                Listed { seen, now, log }.to_string()
+                let refused = seen.kept_back(checks)?;
+                let listed = Listed {
+                    seen,
+                    now,
+                    log,
+                    refused,
+                };
+                Ok(listed.to_string())
             };
             seen.iter().map(listed).collect()
         };
         if !self.ids.is_empty() {
             let named = self.ids.iter().map(|id| queue.runs.one(*id));
-            return Ok(lines(&named.collect::<Result<Vec<_>, _>>()?));
+            let named = named.collect::<Result<Vec<_>, _>>()?;
+            return lines(&named, &|push| queue.runs.checks_of(push));
         }
         let mut seen = match self.all {
             true => queue.runs.all(),
@@ -1301,7 +1353,17 @@ impl ListArgs {
         if seen.is_empty() {
             return Ok("the queue is empty\n".to_owned());
         }
-        Ok(lines(&seen))
+        // The list holds each check already: no file is read again for it.
+        let mut checks: BTreeMap<u64, Vec<&Entry>> = BTreeMap::new();
+        for entry in seen.iter().map(|seen| &seen.entry) {
+            if let Some(push) = entry.check_of() {
+                checks.entry(push).or_default().push(entry);
+            }
+        }
+        lines(&seen, &|push| {
+            let own = checks.get(&push).into_iter().flatten();
+            Ok(own.map(|&check| check.clone()).collect())
+        })
     }
 }
 
@@ -1310,6 +1372,8 @@ struct Listed<'s> {
     seen: &'s Seen,
     now: At,
     log: PathBuf,
+    /// What kept a push from its remote.
+    refused: Option<String>,
 }
 
 impl fmt::Display for Listed<'_> {
@@ -1333,11 +1397,11 @@ impl fmt::Display for Listed<'_> {
         let minutes = (Timestamp::from(self.now).as_second()
             - Timestamp::from(since).as_second())
             / 60;
-        write!(
-            f,
-            "{id} {} {minutes} min, {} lane",
-            self.seen.state, what.lane
-        )?;
+        let state: &dyn fmt::Display = match &self.refused {
+            Some(refused) => refused,
+            None => &self.seen.state,
+        };
+        write!(f, "{id} {state} {minutes} min, {} lane", what.lane)?;
         if let Some(place) = place.filter(|place| *place > 1) {
             write!(f, ", place {place}")?;
         }
@@ -1564,7 +1628,7 @@ impl TurnArgs {
                 tracing::warn!(%error, "co run: programs of ended runs stay");
             }
             let starts = match &lanes {
-                Some(lanes) => queue.starts(what.repo.as_ref(), turn.lane(), lanes)?,
+                Some(lanes) => queue.starts_of(&what, turn.lane(), lanes)?,
                 None => Starts::Folder,
             };
             let Some(back) = turn.run(starts, &SystemClock)? else {

@@ -1,5 +1,5 @@
-# A PR's title and who opened it, when it merged or closed, who merged it, its branch and whether that is a fork's, its
-# head and the commit it merged as. The watcher asks it for the linked PRs that settled since its last pass, and
+# A PR's title and who opened it, when it merged or closed, who merged it, its base, its branch and whether that is a
+# fork's, its head and the commit it merged as. The watcher asks it for the linked PRs that settled since its last pass, and
 # `prs.read` for the PRs a board draws, one aliased `repository` per PR.
 fragment Settled on PullRequest {
   state
@@ -9,6 +9,7 @@ fragment Settled on PullRequest {
   mergedAt
   mergedBy { login }
   closedAt
+  baseRefName
   headRefName
   isCrossRepository
   headRefOid

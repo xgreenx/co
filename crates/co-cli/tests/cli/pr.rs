@@ -131,6 +131,14 @@ use co_review::{
         StateRoute,
     },
 };
+use co_run::{
+    Adder,
+    Lane,
+    OfPush,
+    Runs,
+    Target,
+    What,
+};
 use co_store::{
     log::LogRow as _,
     raised::TaskQuestions,
@@ -170,7 +178,10 @@ use co_watch::{
         Wait,
     },
 };
-use jiff::SignedDuration;
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 use serde::{
     Deserialize,
     Serialize,
@@ -2739,6 +2750,132 @@ fn a_join_whose_last_look_fails_says_what_stands_and_what_is_left() {
         !calls.iter().any(|call| call.starts_with("pr close")),
         "{calls:?}"
     );
+}
+
+/// A push is checked first, by a run that reads the folder it came from. Breaks: push from the folder that goes with the
+/// join; write the text before the commits stand there; name none of them in the text once they do; or leave a row that it
+/// found by itself out of the call that ends it.
+#[test]
+fn a_join_whose_push_is_checked_first_is_ended_by_the_next_one() {
+    let listed = [Listed::of(9, Joining::THEIRS, "b.txt")];
+    let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+    joining.plans();
+    joining.links_for_a_row(URL);
+    let tools = joining.case.tools.path();
+    let (git, asked) = (tools.join("git"), tools.join("asked"));
+    let path = std::env::var("PATH").expect("a PATH");
+    let script = format!(
+        "#!/bin/sh\nif [ \"$1\" = push ]; then pwd -P > '{asked}'; echo \"$4\" >> '{asked}'; echo 'co: not pushed yet: \
+         run 7 checks it' >&2; exit 75; fi\nPATH='{path}' exec git \"$@\"\n",
+        asked = asked.display()
+    );
+    git.script(&script).expect("the stand-in git");
+    let ran = joining.joins_with(&["--because", "both are small"]);
+    assert_eq!((ran.code, ran.err.as_str()), (Some(75), ""), "{}", ran.out);
+    for part in ["run 7 checks it", "1 commit for the branch"] {
+        assert!(ran.out.contains(part), "{part}: {}", ran.out);
+    }
+    let call = ran.out.lines().last().expect("the call that ends it");
+    let more = call.strip_prefix(&format!("co pr join {URL} "));
+    let more = shlex::split(more.expect(call)).expect("words");
+    assert_eq!(more, ["--row", "Bread", "--because", "both are small"]);
+    let body = tools.join("body");
+    assert!(!body.exists(), "nothing is written yet");
+    let asked = fs::read_to_string(&asked).expect("the push");
+    let (from, sends) = asked.trim().split_once('\n').expect("its folder and words");
+    let folder = joining.checkout.path();
+    let own = folder.canonicalize().expect("the clone");
+    assert_eq!(Path::new(from), own);
+
+    fs::remove_file(&git).expect("the own git again");
+    folder.run(&["push", "--quiet", "origin", sends]);
+    let ran = joining.joins_with(&Vec::from_iter(more.iter().map(String::as_str)));
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+    let line = format!("**Joined**\n\n- c.txt, from the branch `{BRANCH}`\n");
+    let body = fs::read_to_string(&body).expect("the text");
+    assert!(body.ends_with(&line), "{body}");
+}
+
+/// Breaks: put a join in the place of a push to that branch which is still being checked; or let one to another branch hold
+/// it.
+#[test]
+fn a_join_waits_for_the_push_to_that_branch_that_is_being_checked() {
+    let listed = [Listed::of(9, Joining::THEIRS, "b.txt")];
+    let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+    joining.plans();
+    let runs = Runs::home(&Home::at(joining.case.home.path())).expect("the queue");
+    let pushes = |branch: &str| {
+        let target = Target {
+            remote: "origin".to_owned(),
+            refs: BTreeSet::from([format!("refs/heads/{branch}")]),
+        };
+        let what = What {
+            owner: "ada".to_owned(),
+            task: None,
+            row: None,
+            repo: Some(pull(URL).repo),
+            clone: joining.checkout.path(),
+            folder: PathBuf::new(),
+            commit: None,
+            of_commit: false,
+            tree: None,
+            command: ["git", "push"].map(str::to_owned).into(),
+            lane: Lane::Away,
+            front: None,
+            alone: false,
+            mac: None,
+            server: None,
+            public: false,
+            github: None,
+            part: None,
+            in_turn: None,
+            picked: None,
+            push: Some(OfPush::Sends(target)),
+            trial: false,
+            adder: Adder::default(),
+        };
+        runs.add(what, Timestamp::now().into()).expect("a push")
+    };
+    let _other = pushes("another");
+    let theirs = pushes(Joining::THEIRS);
+    let before = joining.theirs();
+    let ran = joining.joins_with(&["--row", "Bread"]);
+    assert_eq!(ran.code, Some(1), "{}", ran.out);
+    let says = format!("run {} of ada still checks a push", theirs.id());
+    assert!(ran.err.contains(&says), "{}", ran.err);
+    assert_eq!(joining.theirs(), before);
+    drop(theirs);
+    let ran = joining.joins_with(&["--row", "Bread"]);
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+}
+
+/// Breaks: refuse a caller without a row once the commits stand there, or go on where the branch brought nothing.
+#[test]
+fn a_join_for_no_row_goes_on_with_what_its_branch_brought() {
+    let listed = [Listed::of(9, Joining::THEIRS, "b.txt")];
+    let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+    let folder = joining.checkout.path();
+    folder.run(&[
+        "push",
+        "--quiet",
+        "origin",
+        &format!("+{BRANCH}:{}", Joining::THEIRS),
+    ]);
+    let ran = joining.joins();
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+    let body = joining.case.tools.path().join("body");
+    let text = fs::read_to_string(&body).expect("the text");
+    assert!(text.contains("- c.txt, from the branch"), "{text}");
+    fs::remove_file(&body).expect("the text goes");
+    folder.run(&["checkout", "--quiet", "-b", "empty", "main"]);
+    let ran = joining.joins();
+    assert_eq!(ran.code, Some(1), "{}", ran.out);
+    assert!(
+        ran.err.contains("has every commit of this folder's branch"),
+        "{}",
+        ran.err
+    );
+    assert!(!body.exists(), "nothing is written");
 }
 
 /// Break: refuse the second run, as the other branch has the commits by then, and the own request stays open for good.
