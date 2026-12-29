@@ -18,6 +18,7 @@ use co_core::{
     Home,
     PullRequestRef,
     Repo,
+    company::places,
 };
 
 use crate::cmd::hook::{
@@ -112,7 +113,7 @@ impl Workplace {
             })
             .or_else(|| {
                 Some(Workplace {
-                    repository: GitDir::of(folder)?.origin()?,
+                    repository: GitDir::of(folder)?.repository(places(), home)?,
                     by: Shown::Folder,
                 })
             }))
@@ -155,7 +156,7 @@ impl Workplace {
                 let path = Self::path(path, home)?;
                 Some(Workplace {
                     repository: GitDir::of(path.ancestors().find(|part| part.exists())?)?
-                        .origin()?,
+                        .repository(places(), home)?,
                     by: Shown::Path(path),
                 })
             });

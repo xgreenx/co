@@ -159,6 +159,10 @@ pub struct WorkflowRun {
 pub struct Landed {
     /// The commit.
     pub commit: Sha,
+    /// Git's tree of its files.
+    pub tree: Sha,
+    /// The commit before it on its branch; none for the first.
+    pub parent: Option<Sha>,
     /// The pull request; none for a commit pushed without one.
     pub pr: Option<PullRequestRef>,
 }

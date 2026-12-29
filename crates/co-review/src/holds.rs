@@ -22,6 +22,8 @@ use co_store::{
     },
 };
 
+use crate::at_rest::EachMoves;
+
 /// Who tells the holds that stand.
 pub trait Holds {
     /// The holds on `pr`. An error where nobody tells them, and then nothing merges.
@@ -51,7 +53,14 @@ pub trait TellsStages {
     fn stages(&self) -> Option<Stages>;
 }
 
-/// The holds, the lints, the questions and the stages of a company that judges no merge and closes no task: it tells none, so nothing
+/// Who tells what moves the members' rows on beside their own work, which says who is free for another one.
+pub trait TellsMoves {
+    /// That of every standing member; empty where nobody tells it, and then a row that waits for an answer or a run keeps its
+    /// member at work.
+    fn moves(&self) -> EachMoves;
+}
+
+/// The holds, the lints, the questions, the stages and the moves of a company that judges no merge and closes no task: it tells none, so nothing
 /// merges through it and each task stays open.
 #[derive(Clone, Copy, Debug)]
 pub struct Untold;
@@ -88,6 +97,12 @@ impl TellsQuestions for Untold {
 impl TellsStages for Untold {
     fn stages(&self) -> Option<Stages> {
         None
+    }
+}
+
+impl TellsMoves for Untold {
+    fn moves(&self) -> EachMoves {
+        EachMoves::default()
     }
 }
 

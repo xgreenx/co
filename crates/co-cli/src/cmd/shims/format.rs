@@ -24,8 +24,10 @@ use co_core::{
     CommandRunner as _,
     Done,
     GitDir,
+    Home,
     Refusal,
     System,
+    company::places,
 };
 use co_run::{
     Lanes,
@@ -165,7 +167,7 @@ impl<'a> Format<'a> {
     pub(crate) fn before(
         git: GitShim<'a>,
         commit: &'a GitCall,
-        cwd: &Path,
+        (cwd, home): (&Path, &Home),
         lanes: impl FnOnce() -> Result<Lanes, Refusal>,
     ) -> Result<Option<Format<'a>>, Refusal> {
         let tells =
@@ -176,7 +178,8 @@ impl<'a> Format<'a> {
         {
             return Ok(None);
         }
-        let repo = GitDir::of(&commit.folder(cwd)).and_then(|git| git.origin());
+        let repo = GitDir::of(&commit.folder(cwd))
+            .and_then(|git| git.repository(places(), home));
         let Some(repo) = repo else {
             return Ok(None);
         };

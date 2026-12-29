@@ -1372,6 +1372,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "research show wallet",
                 "memory look",
                 "slack look --git git shelf.json",
+                "yes https://github.com/ada/company/pull/9 --sha 0123456789abcdef0123456789abcdef01234567",
             ][..],
         ),
         (

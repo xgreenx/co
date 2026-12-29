@@ -330,7 +330,7 @@ impl<'a> Walk<'a> {
                 member: self.member,
                 kind: Use::Work,
                 verdicts: &[],
-                tokens: &row.tokens(),
+                tokens: &row.tokens(&self.answering.inner.prices),
                 day: Some(row.day),
                 agent: false,
             });

@@ -99,20 +99,26 @@ fn files_that_each_end_the_reader_are_unread_and_the_next_request_is_served() ->
     Ok(())
 }
 
+/// A reader that takes more than one second of each slow file, then ends by a signal, and fails once only others are left.
+const SLOW: &str = r#"read -r left
+[[ $left == *slow* ]] || { echo "the slow files left it time" >&2; exit 3; }
+while ((SECONDS < 2)); do :; done
+kill -ABRT $$"#;
+
 /// Break: give each file a time of its own.
 #[test]
 fn files_that_take_long_share_the_time_of_their_request() -> Outcome {
     let kept = Kept(tempfile::tempdir()?);
-    let (deep, large) = (deep(), large());
+    let large = large();
     let last = ("last.ts".to_owned(), &*large);
-    let files: Vec<_> = (0..100)
-        .map(|n| (format!("{n}.ts"), &*deep))
+    let files: Vec<_> = (0..5)
+        .map(|n| (format!("{n}.slow.ts"), "f();\n"))
         .chain(iter::once(last.clone()))
         .collect();
-    let told = kept.read(Duration::from_secs(2), &files)?;
-    assert!(told.finds.is_empty(), "{told}");
+    let slow = ("/bin/bash", &["-c", SLOW][..]);
+    let told = kept.read_by(slow, Duration::from_secs(4), &files)?;
     let unread = told.unread().unwrap_or_default();
-    assert!(unread.contains(" and 96 more: "), "all 101: {unread}");
+    assert!(unread.contains(" and 1 more: "), "all 6: {unread}");
 
     let next = kept.read(READ, &[last])?;
     assert_eq!(next.finds.len(), 1, "{next}");

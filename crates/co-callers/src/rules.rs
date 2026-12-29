@@ -5,6 +5,7 @@ use crate::{
     lints::{
         Module,
         Package,
+        TypeRow,
     },
 };
 use serde::Deserialize;
@@ -19,6 +20,9 @@ pub(crate) struct Rules {
     pub(crate) package: Vec<Package>,
     /// The same of the packages of npm.
     pub(crate) module: Vec<Module>,
+    /// Its own words on types whose form does not tell whether they hold a value alone.
+    #[serde(rename = "type")]
+    pub(crate) types: Vec<TypeRow>,
 }
 
 impl Default for Rules {
@@ -31,6 +35,7 @@ impl Default for Rules {
             }],
             package: Vec::new(),
             module: Vec::new(),
+            types: Vec::new(),
         }
     }
 }

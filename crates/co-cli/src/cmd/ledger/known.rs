@@ -4,7 +4,6 @@
 use std::fmt;
 
 use co_core::{
-    Home,
     HookRoom,
     Refusal,
     Repo,
@@ -34,7 +33,7 @@ use co_store::{
 };
 
 /// The folder that keeps the notes' vectors, in the home's cache.
-const VECTORS: &str = "co/notes";
+pub(crate) const VECTORS: &str = "co/notes";
 /// What a member does next where no note shares enough words with a question.
 const AGAIN: &str = "Ask it in other words, or see `co recall --topics`.";
 /// How a member sends back a note of the answer, once below them all.
@@ -58,19 +57,19 @@ pub(crate) struct Answered {
 }
 
 /// The live notes, and the roles of the member who asks.
-pub(crate) struct Known<'k> {
+pub(crate) struct Known {
     notes: Notes,
     roles: Vec<String>,
-    home: &'k Home,
+    files: SearchFiles,
 }
 
-impl<'k> Known<'k> {
-    /// The store's notes for the member of `session`. A line of the log that does not read is left out, logged.
+impl Known {
+    /// The store's notes for the member of `session`, searched by meaning with the model of `files`. A line of the log that does not read is left out, logged.
     pub(crate) fn of(
         store: &ReadStore,
         session: &Session,
-        home: &'k Home,
-    ) -> Result<Known<'k>, Refusal> {
+        files: SearchFiles,
+    ) -> Result<Known, Refusal> {
         let (notes, unread) = Notes::readable(&Line::log_text(store)?);
         for error in unread {
             tracing::warn!(%error, "a note did not read");
@@ -85,7 +84,11 @@ impl<'k> Known<'k> {
                 held.into_iter().flatten().map(str::to_owned).collect()
             }
         };
-        Ok(Known { notes, roles, home })
+        Ok(Known {
+            notes,
+            roles,
+            files,
+        })
     }
 
     /// The `limit` notes nearest to `question` of those that may answer it, whoever asks, each with its roles, its
@@ -104,9 +107,8 @@ impl<'k> Known<'k> {
         };
         let mut seen = self.notes.answering(question);
         seen.retain(about);
-        let files = SearchFiles::of(self.home, &self.home.cache(VECTORS));
-        let meant = (!seen.is_empty() && files.model.is_dir())
-            .then(|| Self::meant(&seen, question, limit, &files));
+        let meant = (!seen.is_empty() && self.files.stands())
+            .then(|| Self::meant(&seen, question, limit, &self.files));
         let near = match meant {
             Some(Ok(near)) => near,
             unmeant => {

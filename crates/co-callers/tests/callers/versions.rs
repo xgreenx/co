@@ -76,7 +76,7 @@ fn fault(file: Option<&str>, message: &str) -> String {
 
 impl Clone {
     /// A commit of `files` alone.
-    fn alone(&self, files: &[(&str, &str)]) -> Sha {
+    pub(crate) fn alone(&self, files: &[(&str, &str)]) -> Sha {
         let folder = self.folder.path();
         for entry in fs::read_dir(folder).expect("a folder") {
             let entry = entry.expect("an entry");
@@ -99,7 +99,7 @@ impl Clone {
 
     /// Puts a solc of `version` there, which keeps its words and answers `trees`; or the first of `unless` whose word stands in
     /// what it is asked.
-    fn answers(&self, version: &str, trees: &str, unless: &[(&str, &str)]) {
+    pub(crate) fn answers(&self, version: &str, trees: &str, unless: &[(&str, &str)]) {
         let kept = format!(".svm/{version}");
         let home = self.home.path();
         write(home, &format!("{kept}/trees.json"), trees);

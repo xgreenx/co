@@ -108,6 +108,8 @@ impl Command for DiffArgs {
         let pr = match self.found(&co)? {
             Found::Branch(change) => {
                 let clone = Checkout::at(cwd.join(&self.clone));
+                let commits = [&change.base, &change.head];
+                let clone = place.holding(clone, &change.repo, &commits)?;
                 ctx.out
                     .print(self.read(&co, &change, &clone, &runs)?.said())?;
                 return Ok(ExitCode::SUCCESS);
@@ -194,7 +196,7 @@ impl DiffArgs {
         let handed = co.handed(&asked).unwrap_or_else(|why| {
             Some(format!("what this change is for did not read: {why}\n"))
         });
-        let checked = Files::at(clone.path(), &change.head)
+        let checked = Files::at(clone.path(), Some(change.repo.clone()), &change.head)
             .and_then(|files| files.committed_at(SystemClock.now()))
             .map_err(Refusal::of)
             .and_then(|since| Ok(runs.checks_told(&change.repo, &change.head, since)?));

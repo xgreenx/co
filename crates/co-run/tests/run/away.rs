@@ -30,6 +30,7 @@ use co_core::{
     Build,
     CommandRunner,
     Done,
+    Home,
     RoleKey,
     RunError,
     Sha,
@@ -1023,7 +1024,7 @@ fn a_new_file_goes_and_the_clone_s_index_stays() -> Outcome {
     for file in ["loose.txt", "own.log", "web/test-results/last.json"] {
         fs::write(bench.clone.join(file), "new\n")?;
     }
-    let what = bench.of(Files::of(&bench.clone)?.tree)?;
+    let what = bench.of(Files::of(&bench.clone, &Home::at("/nowhere"))?.tree)?;
     assert_eq!(what.new_files()?, ["loose.txt"]);
     let goes = bench.job(&what)?.commit;
     let files = bench.git(&["ls-tree", "-r", "--name-only", goes.as_str()])?;

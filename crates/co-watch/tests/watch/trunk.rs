@@ -184,6 +184,8 @@ impl Branch {
         };
         let landed = |(n, _): &(u64, Jobs)| Landed {
             commit: commit(*n),
+            tree: commit(*n),
+            parent: None,
             pr: Some(pr(*n)),
         };
         let github = FakeGitHub {
@@ -216,6 +218,8 @@ impl Branch {
     fn holds(&mut self, commits: &[(Sha, u64)]) {
         let landed = |(commit, n): &(Sha, u64)| Landed {
             commit: commit.clone(),
+            tree: commit.clone(),
+            parent: None,
             pr: Some(pr(*n)),
         };
         let github =

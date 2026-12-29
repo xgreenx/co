@@ -2,6 +2,7 @@
 
 mod asks;
 mod copies;
+mod free;
 mod packages;
 mod places;
 mod stored;
@@ -14,10 +15,12 @@ pub use self::asks::{
 use self::{
     asks::Asks,
     copies::Copied,
+    free::Values,
     stored::Changes as _,
     uncalled::Uncalled,
 };
 pub(crate) use self::{
+    free::TypeRow,
     packages::{
         Lock,
         Module,
@@ -39,10 +42,12 @@ use crate::{
         Index,
         Item,
     },
+    rules::Rules,
     testcode::TestCode,
 };
 use co_facts::{
     Find,
+    Free,
     Stored,
 };
 use serde::{
@@ -78,6 +83,9 @@ pub(crate) struct Lints {
     /// The checks of the contracts that refuse a call.
     #[serde(default)]
     guards: Vec<Guard>,
+    /// The files of the contracts that read the word of their block.
+    #[serde(default)]
+    read_word: BTreeSet<String>,
 }
 
 impl Index {
@@ -99,14 +107,13 @@ impl Index {
 
 impl Lints {
     /// Those of a repository's `compiled` crates, whose joined `items` tell who calls each and stand in the packages of a
-    /// program where `served` says so. What code that was not read names is `named`, and `packages` are the project's own rows
-    /// of what asks.
+    /// program where `served` says so. What code that was not read names is `named`, and `rules` are the project's own words.
     pub(crate) fn of(
         compiled: &Compiled,
         known: &Crates<'_>,
         (items, served): (&[Item], &[bool]),
         named: &Elsewhere,
-        packages: &[Package],
+        rules: &Rules,
     ) -> Lints {
         let all = || compiled.facts.values().flatten();
         let handed: HashSet<(&str, u32)> = all()
@@ -119,8 +126,12 @@ impl Lints {
         let finds: BTreeSet<&Find> =
             with_scripts().flat_map(|facts| &facts.finds).collect();
         let mut finds: Vec<Find> = finds.into_iter().cloned().collect();
+        let values = Values(&rules.types);
+        let free: BTreeSet<&Free> =
+            with_scripts().flat_map(|facts| &facts.free).collect();
+        finds.extend(free.into_iter().filter_map(|free| values.finds(free)));
         let packages = Packages {
-            own: packages,
+            own: &rules.package,
             leads: &compiled.leads,
         };
         let asks = Asks::of(&compiled.facts, known, packages);
@@ -163,11 +174,17 @@ impl Lints {
         }
     }
 
-    /// Those of a repository's contracts: the places they found, and the `guards`.
-    pub(crate) fn of_contracts(contracts: Places, guards: Vec<Guard>) -> Lints {
+    /// Those of a repository's contracts: the places they found, the `guards`, and the files that `read_word`, the one of
+    /// their block.
+    pub(crate) fn of_contracts(
+        contracts: Places,
+        guards: Vec<Guard>,
+        read_word: BTreeSet<String>,
+    ) -> Lints {
         Lints {
             contracts: Some(contracts),
             guards,
+            read_word,
             ..Lints::default()
         }
     }
@@ -176,6 +193,11 @@ impl Lints {
     pub(crate) fn has_read(&self, file: &str) -> bool {
         let mut all = self.scripts.iter().chain(&self.contracts);
         self.built.contains(file) || all.any(|places| places.has_read(file))
+    }
+
+    /// Whether the contracts in `file` read the word of their block; none where no compiler read them.
+    pub(crate) fn reads_word(&self, file: &str) -> Option<bool> {
+        self.has_read(file).then(|| self.read_word.contains(file))
     }
 
     /// The checks of the contracts that refuse a call; none where no compiler read the contracts.
@@ -193,6 +215,7 @@ impl Lints {
         self.contracts = self.contracts.take().or(more.contracts);
         self.built.extend(more.built);
         self.guards.extend(more.guards);
+        self.read_word.extend(more.read_word);
     }
 
     /// What a change to the files `touched` brings, where the lints found `before` without it.
