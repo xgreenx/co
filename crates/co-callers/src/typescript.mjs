@@ -29,6 +29,8 @@ const EACH = new Set(['every', 'filter', 'find', 'findIndex', 'findLast', 'flatM
 const SEEKS = new Set(['includes', 'indexOf', 'lastIndexOf'])
 /** Those that run their arguments once, as a part of whoever calls them. */
 const ONCE = new Set(['catch', 'finally', 'then'])
+/** The operators that set a variable that is yes or no. */
+const SETS = new Set([SyntaxKind.EqualsToken, SyntaxKind.BarBarEqualsToken, SyntaxKind.AmpersandAmpersandEqualsToken, SyntaxKind.QuestionQuestionEqualsToken])
 /** What asks a server, by its name in the browser's and Node's own library. */
 const ASKS = new Set(['EventSource', 'WebSocket', 'XMLHttpRequest', 'fetch', 'sendBeacon'])
 
@@ -408,7 +410,7 @@ const flags = (condition) => {
   const name = named(node)
   return name && isFlag(name) ? [node] : undefined
 }
-/** Whether a name holds a state of its own that is yes or no: one worked out of others is none. */
+/** Whether a name holds a state of its own that is yes or no: one worked out of others is none, nor is a sign that a loop gathers. */
 const isFlag = (name) => {
   const symbol = meaning(name)
   const at = symbol?.declarations?.[0]
@@ -419,7 +421,7 @@ const isFlag = (name) => {
   if (!node) return false
   if (node.kind === SyntaxKind.BindingElement && startsAsFlag(node)) return true
   if (!isBoolean) return false
-  if (ast.isVariableDeclaration(node)) return !(node.parent.flags & 2)
+  if (ast.isVariableDeclaration(node)) return !(node.parent.flags & 2) && !gathered.get(symbol.id)
   return [SyntaxKind.PropertySignature, SyntaxKind.PropertyDeclaration, SyntaxKind.PropertyAssignment].includes(node.kind)
 }
 /** Whether `node` is the first of what `useState(false)` gives: without React's types nothing else says that it is a flag. */
@@ -523,6 +525,29 @@ const over = (node) => {
   const calls = bare(node.expression)
   return ast.isPropertyAccessExpression(calls) && EACH.has(calls.name.text) && node.arguments.length ? calls.expression : undefined
 }
+
+/** Whether `node` runs again and again while `flag` lives: a loop, or a method that calls for each item, stands between them. */
+const isRepeated = (node, flag) => {
+  for (let above = node.parent; above && above.pos > flag.pos; above = above.parent) {
+    if (ast.isIterationStatement(above, false)) return true
+    if (!ast.isFunctionLike(above)) continue
+    const call = above.parent
+    return ast.isCallExpression(call) && call.arguments[0] === above && over(call) !== undefined
+  }
+  return false
+}
+/** Each variable that is set, by its symbol, and whether loops alone set it, by `||=`: it is then a sign of its own, and several
+ * such signs can hold at once. */
+const gathered = new Map()
+for (const { all } of trees)
+  for (const node of all) {
+    if (!ast.isBinaryExpression(node) || !SETS.has(node.operatorToken.kind) || !ast.isIdentifier(bare(node.left))) continue
+    const symbol = means(node.left)
+    const flag = symbol?.declarations?.[0]?.resolve()
+    if (!flag) continue
+    const gathers = node.operatorToken.kind === SyntaxKind.BarBarEqualsToken && isRepeated(node, flag)
+    gathered.set(symbol.id, gathers && gathered.get(symbol.id) !== false)
+  }
 
 /** Each loop around `node` that runs it once for each item, the innermost first. */
 function* around(node) {

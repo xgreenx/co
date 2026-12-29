@@ -110,14 +110,18 @@ impl Group<'_> {
         if requested(first) {
             return Vec::new();
         }
-        let usual = routing.review_groups(repo.as_str(), &[]).len();
+        let usual = routing.review_groups(repo.as_str(), &[]);
+        let asks_no_more = |paths: &[String]| {
+            let groups = routing.review_groups(repo.as_str(), paths);
+            groups.iter().all(|group| usual.contains(group))
+        };
         free.retain(|row| {
             let Area(paths) = Area::of(row, &task.repos);
             row.id() != first.id()
                 && row.points.is_some()
                 && !paths.is_empty()
                 && row.repos_in(&task.repos) == [repo.clone()]
-                && routing.review_groups(repo.as_str(), &paths).len() == usual
+                && asks_no_more(&paths)
                 && !requested(row)
         });
         let area = Area::of(first, &task.repos);

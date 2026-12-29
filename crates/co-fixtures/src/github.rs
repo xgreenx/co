@@ -145,6 +145,7 @@ pub fn opened(reference: PullRequestRef, head: impl AsRef<str>) -> PullRequest {
         author: app(),
         bot: true,
         changed_count: 0,
+        lines: None,
         state: PrState::Open,
         head_branch: String::new(),
         base_sha: None,

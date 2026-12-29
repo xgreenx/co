@@ -17,6 +17,7 @@ mod cache;
 mod copies;
 mod each;
 mod entry;
+mod first;
 mod folders;
 mod in_turn;
 mod kept;
@@ -37,7 +38,6 @@ mod runners;
 mod runs;
 mod silent;
 mod tree;
-mod trials;
 mod turn;
 
 pub use away::{
@@ -93,6 +93,7 @@ pub use entry::{
     State,
     What,
 };
+pub use first::Programs;
 pub use folders::{
     NoFolder,
     ProgramFolders,
@@ -107,6 +108,7 @@ pub use kept::{
     KeptPrograms,
     LayRoute,
     NoToolchain,
+    RUSTUP,
     SessionsCargo,
     Toolchain,
     WithoutToolchain,
@@ -178,11 +180,6 @@ pub use runs::{
 pub use tree::{
     Files,
     TreeError,
-};
-pub use trials::{
-    Trial,
-    Trials,
-    Tried,
 };
 pub use turn::{
     Follow,

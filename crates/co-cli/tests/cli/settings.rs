@@ -1364,100 +1364,176 @@ fn a_line_reads_no_file_outside_the_checkout() -> Outcome {
     Ok(())
 }
 
-/// The long texts and the short ones beside them. Breaks, each in turn: compare no steps, no decisions, no length of a
-/// rule, no length of them all, and no place of `recall.toml`.
-#[test]
-fn a_short_text_lists_what_the_long_one_has_and_stays_short() -> Outcome {
-    let with = |file: &str, text: &str| -> Result<Vec<String>, Box<dyn Error>> {
+/// The lines of a company whose short texts follow long ones.
+const SHORT_TEXTS: &str = r#"
+[[size]]
+why = "each session reads them at its start"
+of = "named-by-templates"
+together = 60
+
+[[size]]
+why = "a rule is short"
+of = { file = ["docs/rules.md"] }
+each = { like = '(?m)^- \*\*(D-\d{3}) .*$', most = 17 }
+
+[[same]]
+why = "the short flow has each step"
+long = { file = "docs/flow.md", like = '(?m)^\| (\d+) \| \*\*([^*]+)\*\*' }
+short = { file = "docs/steps.md", like = '(?m)^(\d+)\. \*\*([^*]+)\*\*' }
+"#;
+
+impl Checkout {
+    /// The sample with [`SHORT_TEXTS`], and texts that agree with them to the last byte.
+    fn with_short_texts() -> Result<Checkout, Box<dyn Error>> {
         let checkout = Checkout::open()?;
+        let root = checkout.0.path();
+        let expected = root.join("build/expected.toml");
+        let lines = fs::read_to_string(&expected)? + SHORT_TEXTS;
+        fs::write(expected, lines)?;
         for (name, text) in [
             (
                 "docs/flow.md",
                 "| 1 | **Intake** | a |\n| 2 | **Plan** | b |\n",
             ),
-            ("docs/flow-steps.md", "1. **Intake** a\n2. **Plan** b\n"),
-            (
-                "docs/decisions.md",
-                "- **D-001 One** a\n- **D-002 Two** b\n",
-            ),
+            ("docs/steps.md", "1. **Intake** a\n2. **Plan** b\n"),
             ("docs/rules.md", "- **D-001 One** a\n- **D-002 Two** b\n"),
-            ("build/recall.toml", "guides = [\"docs\"]\n"),
-            (file, text),
+            (
+                "build/templates/agent.md",
+                "Read `docs/rules.md` and `docs/start.md`.",
+            ),
+            ("docs/start.md", "The page loads fast now\n"),
         ] {
-            fs::write(checkout.0.path().join(name), text)?;
+            fs::write(root.join(name), text)?;
         }
-        checkout.faults()
-    };
-    assert!(
-        with("docs/other.md", "")?.is_empty(),
-        "{:#?}",
-        with("docs/other.md", "")?
-    );
-    let long = format!("- **D-001 One** {}\n- **D-002 Two** b\n", "a".repeat(420));
-    let agent = "Read `docs/org.md` and `docs/other.md`.";
+        Ok(checkout)
+    }
+
+    /// Its faults once `file` holds `text`.
+    fn faults_with(&self, file: &str, text: &str) -> Result<Vec<String>, Box<dyn Error>> {
+        fs::write(self.0.path().join(file), text)?;
+        self.faults()
+    }
+}
+
+/// Breaks, each in turn: compare no parts, or not their order; ask no length of a part, or none of the texts together; pass
+/// over a pattern that finds nothing, or a document that is not there; or take the limit itself for too much.
+#[test]
+fn a_short_text_lists_what_the_long_one_has_and_stays_short() -> Outcome {
+    assert_eq!(Checkout::with_short_texts()?.faults()?, [""; 0]);
     for (file, text, told) in [
         (
-            "docs/flow-steps.md",
+            "docs/steps.md",
             "1. **Intake** a\n2. **Planning** b\n",
-            "differs from docs/flow.md in 2 Plan, 2 Planning",
+            "docs/steps.md: it differs from docs/flow.md in 2 Plan, 2 Planning",
         ),
         (
-            "docs/flow-steps.md",
+            "docs/steps.md",
             "2. **Plan** b\n1. **Intake** a\n",
-            "differs from docs/flow.md in the order, or one twice",
+            "docs/steps.md: it differs from docs/flow.md in the order, or one twice",
         ),
         (
             "docs/flow.md",
             "No table.\n",
-            "docs/flow.md: nothing in it reads as docs/flow-steps.md lists it",
+            "nothing in docs/flow.md is like",
         ),
         (
             "docs/rules.md",
-            "- **D-001 One** a\n",
-            "docs/rules.md: it differs from docs/decisions.md in D-002",
+            "- **D-001 One** ab\n",
+            "docs/rules.md: D-001 has 18 bytes, 17 at the most",
         ),
         (
-            "docs/rules.md",
-            &long,
-            "docs/rules.md: D-001 has 420 bytes or more",
+            "docs/start.md",
+            "The page loads fast now!!\n",
+            "docs/rules.md, docs/start.md: 62 bytes together, 60 at the most",
+        ),
+        (
+            "build/templates/agent.md",
+            "Read `docs/gone.md`.",
+            "docs/gone.md: No such file",
         ),
         (
             "build/recall.toml",
             "guides = [\"docs\", \"notes\"]\n",
             "build/recall.toml: notes holds no text",
         ),
-        (
-            "build/templates/agent.md",
-            agent,
-            "docs/other.md: No such file",
-        ),
     ] {
-        let faults = with(file, text)?;
+        let faults = Checkout::with_short_texts()?.faults_with(file, text)?;
         assert!(
             faults.iter().any(|fault| fault.contains(told)),
             "{told}: {faults:#?}"
         );
     }
+    Ok(())
+}
+
+/// A document that a card names is there in a company that measures none. Break: look for it in a `[[size]]` alone.
+#[test]
+fn a_document_that_a_template_names_is_there_without_a_size() -> Outcome {
     let checkout = Checkout::open()?;
-    fs::write(
-        checkout.0.path().join("build/templates/agent.md"),
-        "Read `docs/org.md`.",
-    )?;
-    fs::write(
-        checkout.0.path().join("docs/org.md"),
-        format!(
-            "{}{}",
-            fs::read_to_string(checkout.0.path().join("docs/org.md"))?,
-            "a".repeat(19_000)
+    let faults =
+        checkout.faults_with("build/templates/agent.md", "Read `docs/gone.md`.")?;
+    let gone = |fault: &String| fault.contains("docs/gone.md: No such file");
+    assert!(faults.iter().any(gone), "{faults:#?}");
+    Ok(())
+}
+
+/// Breaks: leave out a kind that is missing; or look for a changed text in the folders of the settings alone.
+#[test]
+fn a_company_is_told_what_is_not_measured_and_checks_the_texts_it_names() -> Outcome {
+    let checkout = Checkout::with_short_texts()?;
+    let build = Build::at(checkout.0.path().join("build"));
+    let reads = |path: &str| Found::reads(&build, &[path.to_owned()]);
+    assert!(!reads("handbook/start.md"));
+    let expected = checkout.0.path().join("build/expected.toml");
+    let text = fs::read_to_string(&expected)?;
+    let elsewhere = text.replace(r#""docs/rules.md""#, r#""handbook/start.md""#);
+    fs::write(&expected, elsewhere)?;
+    assert!(reads("handbook/start.md"));
+
+    let kinds = ["size", "same"];
+    let untold = |said: &str, kind: &str| {
+        said.contains(&format!(
+            "build/expected.toml: it has no `[[{kind}]]`, so nobody asks "
+        ))
+    };
+    fs::write(&expected, &text)?;
+    let said = checkout.said()?;
+    assert!(!kinds.iter().any(|kind| untold(&said, kind)), "{said}");
+    let lines = text.split_inclusive("\n\n");
+    let bare: String = lines
+        .filter(|part| !part.contains("[[size]]") && !part.contains("[[same]]"))
+        .collect();
+    fs::write(&expected, bare)?;
+    let said = checkout.said()?;
+    assert!(kinds.iter().all(|kind| untold(&said, kind)), "{said}");
+    assert_eq!(checkout.faults()?, [""; 0]);
+    Ok(())
+}
+
+/// Breaks, each in turn: take a size with both limits or with none, a pattern without a group, or two patterns that name
+/// their parts by another number of groups.
+#[test]
+fn a_size_or_a_pair_that_asks_nothing_is_refused() -> Outcome {
+    let each = "each = { like = '(?m)^- \\*\\*(D-\\d{3}) .*$', most = 17 }";
+    let short = "like = '(?m)^(\\d+)\\. \\*\\*([^*]+)\\*\\*'";
+    for (from, to, told) in [
+        ("together = 60", "", "either `together`"),
+        (each, &format!("together = 9\n{each}"), "either `together`"),
+        (
+            each,
+            "each = { like = '^- .*$', most = 17 }",
+            "has no group",
         ),
-    )?;
-    let faults = checkout.faults()?;
-    assert!(
-        faults
-            .iter()
-            .any(|fault| fault.contains("19000 are too many")),
-        "{faults:#?}"
-    );
+        (short, "like = '(?m)^(\\d+)'", "as many groups"),
+    ] {
+        let checkout =
+            Checkout::with_short_texts()?.turned("build/expected.toml", from, to)?;
+        let faults = checkout.faults()?;
+        assert!(
+            faults.iter().any(|fault| fault.contains(told)),
+            "{told}: {faults:#?}"
+        );
+    }
     Ok(())
 }
 
@@ -3286,8 +3362,8 @@ fn a_merge_tells_a_member_the_staff_lacks_and_refuses_a_lock_that_names_nobody()
 struct Shop(Installed);
 
 impl Shop {
-    /// One that holds `files`.
-    fn with(files: &[&str]) -> Result<Shop, Box<dyn Error>> {
+    /// One whose newest commit holds `files`, each with its text, on a machine with the compiler of Rust alone.
+    fn with(files: &[(&str, &str)]) -> Result<Shop, Box<dyn Error>> {
         let shop = Shop(Installed::with(&settings("office"))?);
         let office = shop.0.0.path();
         let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sample/.");
@@ -3310,13 +3386,32 @@ impl Shop {
                 "https://github.com/acme/shop.git",
             ],
         )?;
-        for file in files {
-            let file = clone.join(file);
-            fs::create_dir_all(file.parent().ok_or("a file in a folder")?)?;
-            fs::write(file, "")?;
+        for (file, text) in files {
+            shop.lay(&format!("shop/{file}"), text)?;
         }
         shop.git(&clone, &["add", "."])?;
+        shop.git(
+            &clone,
+            &[
+                "-c",
+                "user.name=a",
+                "-c",
+                "user.email=a@b",
+                "commit",
+                "-qm",
+                "all",
+            ],
+        )?;
+        shop.lay("home/.rustup/toolchains/1.101.0/bin/cargo", "")?;
+        shop.setting("questions.toml", ASKS_WAYS)?;
         Ok(shop)
+    }
+
+    /// Writes `text` to `file` below the office.
+    fn lay(&self, file: &str, text: &str) -> Outcome {
+        let file = self.0.0.path().join(file);
+        fs::create_dir_all(file.parent().ok_or("a file in a folder")?)?;
+        Ok(fs::write(file, text)?)
     }
 
     fn clone(&self) -> PathBuf {
@@ -3343,6 +3438,8 @@ impl Shop {
         let ran = Command::new(self.0.program()?)
             .args(["settings", "project"])
             .current_dir(self.clone())
+            .env("HOME", self.0.0.path().join("home"))
+            .env_remove("CO_TYPESCRIPT")
             .output()?;
         let said = [ran.stdout, ran.stderr].concat();
         Ok((ran.status.code(), String::from_utf8(said)?))
@@ -3360,15 +3457,93 @@ question = { name = "tested", text = "Which test goes this way?", card = "cards/
 /// The command names what a repository with Rust below its top gets, and changes nothing in it.
 #[test]
 fn a_rust_project_is_set_up_by_one_command() -> Outcome {
-    let shop = Shop::with(&["rust/Cargo.toml"])?;
-    shop.setting("questions.toml", ASKS_WAYS)?;
+    let shop = Shop::with(&[("rust/Cargo.toml", "")])?;
+    let (code, said) = shop.set_up()?;
+    assert_eq!(code, Some(0), "{said}");
+    assert!(said.contains("- Rust: nothing to set up"), "{said}");
+    assert!(!shop.clone().join(".github").exists());
+    fs::remove_dir_all(shop.0.0.path().join("home/.rustup"))?;
+    let (code, said) = shop.set_up()?;
+    assert_eq!(code, Some(3), "{said}");
+    assert!(
+        said.contains("`rustup toolchain install 1.101.0 --profile minimal`"),
+        "{said}"
+    );
+    Ok(())
+}
+
+/// Breaks: read Rust alone; pass over a language that stands beside another; or ask for the reader of one that is not there.
+#[test]
+fn each_language_of_a_project_is_named_with_the_command_that_it_lacks() -> Outcome {
+    let page = [("page/package.json", "{}"), ("page/index.ts", "")];
+    let shop = Shop::with(&page)?;
+    let place = shop.0.0.path().join("home/.local/share/co-typescript");
+    let (code, said) = shop.set_up()?;
+    assert_eq!(code, Some(3), "{said}");
+    let brings = format!(
+        "`npm install --prefix \"{0}\" --ignore-scripts typescript@7.1.2 && ln -sfn \"$(command -v node)\" \"{0}/node\"`",
+        place.display()
+    );
+    assert!(said.contains(&brings), "{said}");
+    assert!(!said.contains("Rust"), "{said}");
+    shop.lay("home/.local/share/co-typescript/node", "")?;
+    let packages = "home/.local/share/co-typescript/node_modules";
+    shop.lay(
+        &format!("{packages}/typescript/package.json"),
+        r#"{"version": "7.1.2"}"#,
+    )?;
+    let (_, said) = shop.set_up()?;
+    assert!(said.contains("@typescript: "), "{said}");
+    shop.lay(&format!("{packages}/@typescript/its/package.json"), "")?;
     let (code, said) = shop.set_up()?;
     assert_eq!(code, Some(0), "{said}");
     assert!(
-        said.contains("traces: the daemon compiles its main branch"),
+        said.contains("- JavaScript and TypeScript: nothing to set up"),
         "{said}"
     );
-    assert!(!shop.clone().join(".github").exists());
+
+    let [json, script] = page;
+    let shop = Shop::with(&[json, script, ("Cargo.toml", ""), ("src/A.sol", "")])?;
+    let (code, said) = shop.set_up()?;
+    assert_eq!(code, Some(3), "{said}");
+    assert!(said.contains("- Rust: nothing to set up"), "{said}");
+    assert!(
+        said.contains("- JavaScript and TypeScript, missing:"),
+        "{said}"
+    );
+    assert!(
+        said.contains("- Solidity, missing: no solc is installed"),
+        "{said}"
+    );
+    Ok(())
+}
+
+/// Breaks: pass over the version that the settings name; ask for one that no contract needs where another fits; read those of
+/// a library or a test; or name a version twice.
+#[test]
+fn a_project_of_contracts_hears_which_compiler_it_lacks() -> Outcome {
+    let named = ("foundry.toml", "[profile.default]\nsolc = \"0.8.30\"\n");
+    let own = ("src/A.sol", "pragma solidity ^0.8.20;\n");
+    let shop = Shop::with(&[named, own])?;
+    let (code, said) = shop.set_up()?;
+    assert_eq!(code, Some(3), "{said}");
+    assert!(said.contains("- Solidity, missing: solc 0.8.30 "), "{said}");
+    assert!(said.contains("`svm install 0.8.30`"), "{said}");
+
+    let open = ("foundry.toml", "");
+    let beside = [
+        ("lib/kit/src/B.sol", "pragma solidity 0.5.17;\n"),
+        ("test/A.t.sol", "pragma solidity 0.6.12;\n"),
+    ];
+    let also = ("src/C.sol", "pragma solidity ^0.8.20;\n");
+    let shop = Shop::with(&[open, own, also, beside[0], beside[1]])?;
+    let (_, said) = shop.set_up()?;
+    assert_eq!(said.matches("svm install").count(), 1, "{said}");
+    assert!(said.contains("`svm install 0.8.20`"), "{said}");
+    shop.lay("home/.svm/0.8.33/solc-0.8.33", "")?;
+    let (code, said) = shop.set_up()?;
+    assert_eq!(code, Some(0), "{said}");
+    assert!(said.contains("- Solidity: nothing to set up"), "{said}");
     Ok(())
 }
 
@@ -3376,7 +3551,8 @@ fn a_rust_project_is_set_up_by_one_command() -> Outcome {
 /// `asks_ways` or `reached` out of `SetUp::whole`; or refuse a company without projects.
 #[test]
 fn a_project_hears_what_it_lacks() -> Outcome {
-    let shop = Shop::with(&["Cargo.toml"])?;
+    let shop = Shop::with(&[("Cargo.toml", "")])?;
+    fs::remove_file(shop.0.0.path().join("build/questions.toml"))?;
     let (code, said) = shop.set_up()?;
     assert_eq!(code, Some(3), "{said}");
     assert!(said.contains("questions, missing"), "{said}");
@@ -3397,13 +3573,19 @@ fn a_project_hears_what_it_lacks() -> Outcome {
     Ok(())
 }
 
-/// Break: take any repository for one of Rust.
+/// Break: say that nothing is missing where nothing is read, as of a script that no project holds.
 #[test]
-fn a_repository_without_rust_gets_nothing() -> Outcome {
-    let shop = Shop::with(&["index.ts"])?;
+fn a_repository_without_code_that_is_read_gets_nothing() -> Outcome {
+    let shop = Shop::with(&[("index.ts", "")])?;
     let (code, said) = shop.set_up()?;
     assert_eq!(code, Some(1), "{said}");
-    assert!(said.contains("git knows no Cargo.toml"), "{said}");
+    assert!(said.contains("there is nothing to set up"), "{said}");
+    let none = shop.clone();
+    fs::remove_dir_all(none.join(".git/refs/heads"))?;
+    fs::create_dir(none.join(".git/refs/heads"))?;
+    let (code, said) = shop.set_up()?;
+    assert_eq!(code, Some(1), "{said}");
+    assert!(said.contains("git names no commit"), "{said}");
     Ok(())
 }
 
@@ -3473,7 +3655,6 @@ fn a_switch_stands_as_the_program_takes_it() -> Outcome {
     const ASKS: &str = "author = \"Answer each.\"\nasked_at_once = { small = 1, large = 1, lines = 9 }\n";
     const QUESTION: &str = "question = { name = \"one\", text = \"Is it?\", card = \"cards/developer.md:4\" }\n";
     let asks = |more: &str| format!("{ASKS}{more}");
-    let closes = asks(&QUESTION.replacen("question", "closing", 1));
     let (ways, traces) = (
         asks(&format!("[ways]\nmost = 1\n{QUESTION}")),
         asks(&format!("[traces]\nmost = 1\n{QUESTION}")),
@@ -3573,8 +3754,6 @@ fn a_switch_stands_as_the_program_takes_it() -> Outcome {
             "rule = []\n",
             SwitchPosition::Off,
         ),
-        ("questions.toml", "closing", ASKS, SwitchPosition::Off),
-        ("questions.toml", "closing", &closes, SwitchPosition::On),
         ("questions.toml", "ways", ASKS, SwitchPosition::Off),
         ("questions.toml", "ways", &ways, SwitchPosition::On),
         ("questions.toml", "traces", ASKS, SwitchPosition::Off),

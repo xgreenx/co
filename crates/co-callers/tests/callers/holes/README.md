@@ -1,6 +1,6 @@
 # The contracts of these tests
 
-`trees.json` is what solc 0.8.33 prints for the two files beside it. After a change of one:
+`trees.json` is what solc 0.8.33 prints for `Holes.sol`. After a change of it:
 
 ```sh
 solc --standard-json < ask.json > trees.json

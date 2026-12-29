@@ -143,6 +143,7 @@ pub use github::{
         Connections,
         Reach,
     },
+    copied::AS_GITHUB_DIFFS,
     counts::{
         Counted,
         CountedCall,
@@ -208,6 +209,7 @@ pub use github::{
         HeadCheck,
         Headline,
         LastCheck,
+        LineCounts,
         Look,
         MergeMethod,
         MergeMethods,

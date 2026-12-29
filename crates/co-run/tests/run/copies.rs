@@ -22,7 +22,6 @@ use co_run::{
     Lane,
     Lanes,
     Places,
-    ProgramFolders,
     State,
     What,
 };
@@ -69,7 +68,7 @@ impl Machine {
         assert!(turn.wait(places, &stop, &news, &SystemClock)?);
         turn.run(
             Starts::Copy(Box::new(copies)),
-            &ProgramFolders::default(),
+            &crate::without_copies(self.folder.path()),
             &SystemClock,
         )?;
         assert_eq!(self.runs.one(id)?.state, State::Ended(End::Passed));

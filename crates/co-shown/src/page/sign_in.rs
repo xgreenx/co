@@ -1,14 +1,11 @@
 //! `[site.sign_in]` of `page.toml`: how many proofs the owner shows at the page's door, and who can vouch for them.
 
-use std::{
-    collections::BTreeMap,
-    ops::Deref,
-};
+use std::collections::BTreeMap;
 
 use co_core::{
     AccountNumber,
+    HttpsAddress,
     ProviderId,
-    checked_text,
 };
 use serde::{
     Deserialize,
@@ -107,12 +104,6 @@ pub struct Identity {
     pub number: AccountNumber,
 }
 
-/// An address at a provider: `https://`, a host and a path, with no login, query or fragment in it, and nothing that a
-/// quoted text or a header would read otherwise.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(try_from = "String")]
-pub struct HttpsAddress(String);
-
 impl TryFrom<Written> for SignIn {
     type Error = SiteError;
 
@@ -134,27 +125,5 @@ impl TryFrom<Written> for SignIn {
             }),
             false => Err(SiteError::Proofs { new, known, kinds }),
         }
-    }
-}
-
-checked_text!(
-    HttpsAddress,
-    |text| {
-        let plain = |byte: u8| byte.is_ascii_alphanumeric() || b"-._~/:%".contains(&byte);
-        let rest = text.strip_prefix("https://");
-        rest.is_some_and(|rest| {
-            rest.starts_with(|c: char| c.is_ascii_alphanumeric())
-                && rest.bytes().all(plain)
-        })
-    },
-    SiteError,
-    SiteError::Address
-);
-
-impl Deref for HttpsAddress {
-    type Target = str;
-
-    fn deref(&self) -> &str {
-        &self.0
     }
 }

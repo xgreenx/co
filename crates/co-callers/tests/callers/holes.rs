@@ -1,10 +1,9 @@
-//! The holes of contracts and the checks that a setter loosens, from the tree that solc printed of `holes/`.
+//! The holes of contracts, from the tree that solc printed of `holes/`.
 
 use crate::contracts::Clone;
 use co_callers::Find;
 use std::collections::BTreeSet;
 
-const CHECKS: &str = include_str!("holes/Checks.sol");
 const HOLES: &str = include_str!("holes/Holes.sol");
 const TREES: &str = include_str!("holes/trees.json");
 
@@ -17,10 +16,9 @@ fn brought(before: &[(&str, &str)], after: &[(&str, &str)]) -> Vec<Find> {
         clone.read(&commit).expect("an index")
     };
     let (before, after) = (read(before), read(after));
-    let touched = ["chain/src/Checks.sol", "chain/src/Holes.sol"];
-    let finds = after.brings(&before, &BTreeSet::from(touched));
+    let finds = after.brings(&before, &BTreeSet::from(["chain/src/Holes.sol"]));
     let mut finds = finds.expect("the lints looked");
-    finds.retain(|find| ["contract-hole", "loosened-check"].contains(&&*find.lint));
+    finds.retain(|find| find.lint == "contract-hole");
     finds.sort_by_key(|find| find.line);
     finds
 }
@@ -47,35 +45,9 @@ fn each_classic_hole_is_named_and_its_safe_twin_is_not() {
     );
 }
 
-/// Breaks: leave out the setter's own checks; or what the callers of the two must be; or that the stored value and the
-/// check share an input.
-#[test]
-fn a_setter_that_changes_what_a_check_read_is_named_with_both_places() {
-    let finds = brought(&[], &[("src/Checks.sol", CHECKS)]);
-    let says: Vec<_> = finds.iter().map(|find| (find.line, &*find.says)).collect();
-    assert_eq!(
-        says,
-        [
-            (
-                15,
-                "`setFee` changes `fee`, which `allowDiscount` checks at chain/src/Checks.sol:22 before it stores \
-                 `discounts`"
-            ),
-            (
-                16,
-                "`setShare` changes `share`, which `allowDiscount` checks at chain/src/Checks.sol:23 before it stores \
-                 `discounts`"
-            ),
-        ]
-    );
-}
-
 /// Break: compare nothing with the side before.
 #[test]
 fn what_stood_before_the_change_is_no_find() {
-    let before = [("src/Holes.sol", HOLES)];
-    let after = [("src/Holes.sol", HOLES), ("src/Checks.sol", CHECKS)];
-    let finds = brought(&before, &after);
-    let files: Vec<&str> = finds.iter().map(|find| find.file.as_str()).collect();
-    assert_eq!(files, ["chain/src/Checks.sol"; 2]);
+    let holes = [("src/Holes.sol", HOLES)];
+    assert_eq!(brought(&holes, &holes), []);
 }

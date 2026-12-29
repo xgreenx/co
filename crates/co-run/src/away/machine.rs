@@ -132,8 +132,8 @@ pub enum Joins {
     Nothing,
     /// Those of a merge with that `main`, which holds more than the commit's own.
     With(Sha),
-    /// The commit's, although that `main` holds more: the two do not merge by themselves, that `main` has the whole change
-    /// already, or a trial changes what it changed.
+    /// The commit's, although that `main` holds more: the two do not merge by themselves, or that `main` has the whole
+    /// change already.
     Not(Sha),
 }
 

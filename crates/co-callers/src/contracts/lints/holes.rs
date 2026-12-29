@@ -65,8 +65,8 @@ impl Hole {
             let theirs: BTreeSet<Origin> = call
                 .checks
                 .iter()
-                .filter(|check| check.on.contains(&Origin::Caller))
-                .flat_map(|check| check.on.inputs())
+                .filter(|check| check.contains(&Origin::Caller))
+                .flat_map(|check| check.inputs())
                 .collect();
             let open = call.holes.iter().filter(|(_, hole, picked)| {
                 *hole != Hole::Pull || !picked.iter().any(|one| theirs.contains(one))

@@ -47,6 +47,7 @@ pub mod merged;
 pub mod news;
 pub mod released;
 pub mod shelf;
+pub mod site;
 pub mod tasks;
 
 /// `co slack`.

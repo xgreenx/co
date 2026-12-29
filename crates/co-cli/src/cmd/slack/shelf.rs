@@ -2,10 +2,7 @@
 
 use std::{
     cmp::Reverse,
-    collections::{
-        BTreeMap,
-        BTreeSet,
-    },
+    collections::BTreeSet,
     panic,
     path::PathBuf,
     sync::{
@@ -19,8 +16,8 @@ use std::{
 use co_core::{
     Clock,
     Env,
+    HttpsAddress,
     Refusal,
-    Repo,
     Sha,
     Whole as _,
     daemon::Serves,
@@ -29,11 +26,13 @@ use co_github::{
     Beside as _,
     GitHub,
     GitHubError,
+    Mirror,
     Mirrors,
 };
 use co_reader::{
     Files,
     Page,
+    ReadVersion,
     Request,
     Shelf,
     SlackLevel,
@@ -46,7 +45,13 @@ use co_slack::{
 };
 use jiff::Timestamp;
 
-use super::merged::Merged;
+use super::{
+    merged::Merged,
+    site::{
+        SiteUnread,
+        Sites,
+    },
+};
 use crate::main_head::MainHead;
 
 /// The folder of the pages written for telling.
@@ -88,8 +93,13 @@ impl Pages for ToldPages {
 
 /// Where the shelf is gathered from.
 pub struct ShelfSources<G> {
-    /// The copies of the listed repositories. Nobody signs in to fetch them, so a private one stays out.
+    /// The copies of the listed repositories. Nobody signs in to fetch them, so one that is private, and not listed as
+    /// such, stays out.
     pub copies: Mirrors,
+    /// The copies of those listed as private, in the same folder.
+    pub signed: Mirrors,
+    /// What reads the sites that say which commit is live.
+    pub sites: Sites,
     /// What tells of their pull requests.
     pub github: Arc<G>,
     /// Who writes its pages.
@@ -100,7 +110,31 @@ pub struct ShelfSources<G> {
 struct Stock {
     git_dir: PathBuf,
     commit: Sha,
+    version: ReadVersion,
     requests: Vec<Request>,
+}
+
+/// Why a source stays out.
+#[derive(Debug, thiserror::Error)]
+enum Unread {
+    #[error(transparent)]
+    GitHub(#[from] GitHubError),
+    #[error(transparent)]
+    Site(#[from] SiteUnread),
+    /// Its settings say that it is read as it is live, and not where that is told.
+    #[error(
+        "which commit is live is not known: write its site, `at = {{ live = {{ site = \"https://example.com\" }} }}`"
+    )]
+    NoSite,
+    /// No commit that the site names stands on its main branch, or more than one does.
+    #[error(
+        "which commit is live is not known: {site} names {held} that stand on {main}"
+    )]
+    Unsaid {
+        site: HttpsAddress,
+        held: usize,
+        main: String,
+    },
 }
 
 /// A shelf, and whether each source it names could be read.
@@ -112,32 +146,21 @@ struct Gathered {
 impl<G: GitHub + Send + Sync> ShelfSources<G> {
     /// What `listed` opens. What can't be read stays out.
     fn gather(&self, listed: &[SlackSource]) -> Gathered {
-        let (open, live): (Vec<_>, Vec<_>) = listed
-            .iter()
-            .partition(|source| source.at == SlackRevision::Main);
-        for source in live {
-            tracing::warn!(repository = %source.repository, "slack: a live version is not read yet; it stays out");
-        }
-        let mut wanted: BTreeMap<&Repo, bool> = BTreeMap::new();
-        for source in &open {
-            *wanted.entry(&source.repository).or_default() |= source.requests;
-        }
-        let stocks: BTreeMap<&Repo, Stock> = thread::scope(|scope| {
-            let read = |(repo, requests)| {
-                (repo, scope.beside(move || self.stock(repo, requests)))
-            };
-            let reading: Vec<_> = wanted
+        let stocks: Vec<Option<Stock>> = thread::scope(|scope| {
+            let reading: Vec<_> = listed
                 .iter()
-                .map(|(repo, requests)| read((*repo, *requests)))
+                .map(|source| scope.beside(move || self.stock(source)))
                 .collect();
-            let read = reading.into_iter().filter_map(|(repo, reading)| {
+            let read = listed.iter().zip(reading).map(|(source, reading)| {
                 let stock = reading
                     .join()
                     .unwrap_or_else(|panicked| panic::resume_unwind(panicked));
-                let stock = stock.inspect_err(
-                    |error| tracing::warn!(%repo, %error, "slack: a source stays out"),
-                );
-                Some((repo, stock.ok()?))
+                let repo = &source.repository;
+                stock
+                    .inspect_err(
+                        |error| tracing::warn!(%repo, %error, "slack: a source stays out"),
+                    )
+                    .ok()
             });
             read.collect()
         });
@@ -151,37 +174,54 @@ impl<G: GitHub + Send + Sync> ShelfSources<G> {
                     .ok()
             })
             .collect();
-        let whole = stocks.len() == wanted.len() && pages.iter().all(Option::is_some);
-        let files = open.into_iter().filter_map(|source| {
-            let stock = stocks.get(&source.repository)?;
-            Some(Files {
-                source: source.clone(),
+        let whole =
+            stocks.iter().all(Option::is_some) && pages.iter().all(Option::is_some);
+        let mut shelf = Shelf {
+            pages: pages.into_iter().flatten().flatten().collect(),
+            ..Shelf::default()
+        };
+        for (source, stock) in listed.iter().zip(stocks) {
+            let repository = &source.repository;
+            let Some(stock) = stock else {
+                let out = source.open.iter();
+                shelf
+                    .out
+                    .extend(out.map(|open| (repository.clone(), open.level)));
+                continue;
+            };
+            shelf.files.extend(source.open.iter().map(|open| Files {
+                repository: repository.clone(),
+                open: open.clone(),
+                version: stock.version.clone(),
                 git_dir: stock.git_dir.clone(),
                 commit: stock.commit.clone(),
-            })
-        });
-        let files = files.collect();
-        let mut requests: Vec<Request> = stocks
-            .into_values()
-            .flat_map(|stock| stock.requests)
-            .collect();
-        requests.sort_by_key(|request| Reverse(request.since));
-        Gathered {
-            shelf: Shelf {
-                files,
-                requests,
-                pages: pages.into_iter().flatten().flatten().collect(),
-            },
-            whole,
+            }));
+            shelf.requests.extend(stock.requests);
         }
+        shelf.requests.sort_by_key(|request| Reverse(request.since));
+        Gathered { shelf, whole }
     }
 
-    /// The files of `repo`'s main branch and, where it tells of them, the requests its own people opened.
-    fn stock(&self, repo: &Repo, requests: bool) -> Result<Stock, GitHubError> {
+    /// The files of `source`'s repository at the version it names and, where it tells of them, the requests that the
+    /// repository's own people opened.
+    fn stock(&self, source: &SlackSource) -> Result<Stock, Unread> {
+        let repo = &source.repository;
         let main = self.github.repo_default_branch(repo)?;
-        let copy = self.copies.of(repo);
+        let copies = match source.private {
+            true => &self.signed,
+            false => &self.copies,
+        };
+        let copy = copies.of(repo);
         copy.fetch(&BTreeSet::from([main.clone()]), &BTreeSet::new())?;
-        let newest = if requests {
+        let tip = copy.base(&main)?;
+        let (commit, version) = match &source.at {
+            SlackRevision::Main => (tip, ReadVersion::Main),
+            SlackRevision::Live { site: None } => return Err(Unread::NoSite),
+            SlackRevision::Live { site: Some(site) } => {
+                (self.live(&copy, site, &main, &tip)?, ReadVersion::Live)
+            }
+        };
+        let newest = if source.open.iter().any(|open| open.requests) {
             self.github.newest(repo)?
         } else {
             Vec::new()
@@ -189,7 +229,8 @@ impl<G: GitHub + Send + Sync> ShelfSources<G> {
         let requests = newest.into_iter().filter(|one| one.opened_inside());
         Ok(Stock {
             git_dir: copy.git_dir().to_owned(),
-            commit: copy.base(&main)?,
+            commit,
+            version,
             requests: requests
                 .map(|one| Request {
                     link: one.pr,
@@ -199,6 +240,31 @@ impl<G: GitHub + Send + Sync> ShelfSources<G> {
                 })
                 .collect(),
         })
+    }
+
+    /// The commit that `site`'s users have: the only one it names that `tip` of `main` in `copy` holds. A release that
+    /// went live by another way than the last one is seen too.
+    fn live(
+        &self,
+        copy: &Mirror<'_>,
+        site: &HttpsAddress,
+        main: &str,
+        tip: &Sha,
+    ) -> Result<Sha, Unread> {
+        let named = self.sites.commits(site)?;
+        let on_main = copy.history(tip.as_str())?;
+        let held: Vec<Sha> = named
+            .into_iter()
+            .filter(|commit| on_main.contains(commit))
+            .collect();
+        match <[Sha; 1]>::try_from(held) {
+            Ok([live]) => Ok(live),
+            Err(held) => Err(Unread::Unsaid {
+                site: site.clone(),
+                held: held.len(),
+                main: main.to_owned(),
+            }),
+        }
     }
 }
 

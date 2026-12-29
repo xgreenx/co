@@ -42,6 +42,7 @@ use co_run::{
     LayRoute,
     PastBuilds as _,
     ProgramFolders,
+    Programs,
     SessionsCargo,
     Source,
     Started,
@@ -56,15 +57,13 @@ use super::{
 use crate::{
     Checked,
     Command as CliCommand,
+    Company,
     Context,
     cmd::{
         hook::shelltoml::ShellToml,
         roles::CHECKOUT,
     },
 };
-
-/// The program that knows which toolchain a folder asks for.
-pub(crate) const RUSTUP: &str = "rustup";
 
 /// `co cargo`, `co forge`, `co playwright` and `co` with each program that `[start]` of `lanes.toml` names.
 #[derive(Debug)]
@@ -96,8 +95,51 @@ pub struct StartArgs {
 /// The exit code of a stand-in's call whose run waits in the queue: `EX_TEMPFAIL`, so `cargo test && git push` stops.
 pub const QUEUED: u8 = 75;
 
-/// How long a light command waits for the daemon to lay the copy of its program: a copy and two hashes.
+/// How long a light command or a run waits for the daemon to lay the copy of its program: a copy and two hashes.
 const LAY: Duration = Duration::from_secs(60);
+
+impl Company<'_> {
+    /// Asks the daemon to lay the copy of a program: where it lies.
+    pub(crate) fn lays(&self) -> impl Fn(&Kept) -> Result<PathBuf, Refusal> {
+        |program| Ok(ask::<LayRoute>(self.daemon()?, program, LAY)?)
+    }
+
+    /// The CARGO_HOME that members' commands write inside the lock, laid where it is not there yet, with what cargo left
+    /// half unpacked in it moved aside.
+    pub(crate) fn sessions_cargo(&self) -> Result<PathBuf, Refusal> {
+        let sessions = SessionsCargo {
+            shared: self.home()?.path().join(".cargo"),
+            own: self.members_dir()?.join("cargo"),
+        };
+        Self::aside(sessions.laid()?);
+        Ok(sessions.own)
+    }
+
+    /// Moves aside each package that cargo left half unpacked in `cargo_home`, so that cargo unpacks it anew where a file
+    /// in it holds a name the lock closes. It says where each went, and why it moved none; cargo starts either way.
+    fn aside(cargo_home: &Path) {
+        // Standard error may be closed; cargo still starts.
+        match PackageCache::at(cargo_home).aside() {
+            Ok(moved) => {
+                for to in moved {
+                    writeln!(
+                        io::stderr(),
+                        "co cargo: a package left half unpacked stands aside at {}",
+                        to.display()
+                    )
+                    .ok();
+                }
+            }
+            Err(error) => {
+                writeln!(
+                    io::stderr(),
+                    "co cargo: no half unpacked package was moved aside: {error}"
+                )
+                .ok();
+            }
+        }
+    }
+}
 
 /// What a program's words ask of the settings.
 trait Formatted {
@@ -227,8 +269,7 @@ impl StartCommand {
         let kept = KeptPrograms::of(home, &ctx.company.state_dir()?, folders.clone());
         let folder = env::current_dir()
             .map_err(|error| Refusal::new(format!("no folder: {error}")))?;
-        let holding = folders.holding(RUSTUP, home.path()).next();
-        let rustup = holding.map(|folder| folder.join(RUSTUP)).ok_or_else(|| {
+        let rustup = kept.rustup().ok_or_else(|| {
             let among: Vec<&str> = folders.below_home().collect();
             Refusal::new(format!(
                 "co cargo: no folder of programs below the home holds rustup: {}",
@@ -237,14 +278,14 @@ impl StartCommand {
         })?;
         let named = asked.formatter((&folder, home), lanes);
         let toolchain = kept.toolchain(&rustup, &folder, named.as_deref())?;
-        let copy = Self::copy(ctx, &kept, &Kept::Cargo(toolchain.clone()))?;
         let programs = kept.programs(&toolchain)?;
-        let sessions = SessionsCargo {
-            shared: home.path().join(".cargo"),
-            own: ctx.company.members_dir()?.join("cargo"),
-        };
-        let cargo_home = sessions.laid()?;
-        Self::aside(cargo_home);
+        let copy = Programs {
+            kept,
+            lays: &ctx.company.lays(),
+            cargo_home: None,
+        }
+        .copy(&Kept::Cargo(toolchain))?;
+        let cargo_home = ctx.company.sessions_cargo()?;
         let Env(mut env) = Env::current().without_builds().without_toolchain();
         // The toolchain's own programs first: cargo finds rustc, cargo-fmt and rustfmt there, and cargo-fmt reads the
         // copy from CARGO, which cargo sets for it.
@@ -266,23 +307,15 @@ impl StartCommand {
         let folders = ShellToml::folders(ctx.company.build());
         let (home, state) = (ctx.company.home()?, ctx.company.state_dir()?);
         let kept = KeptPrograms::of(home, &state, folders.clone());
-        let copy = Self::copy(ctx, &kept, &Kept::Forge)?;
+        let copy = Programs {
+            kept,
+            lays: &ctx.company.lays(),
+            cargo_home: None,
+        }
+        .copy(&Kept::Forge)?;
         Ok(process::Command::new(copy)
             .args(words)
             .here_and_now("forge", &folders))
-    }
-
-    /// The daemon's copy of `program`: the one that stands where its original is unchanged, else the one the daemon
-    /// lays on this ask.
-    fn copy(
-        ctx: &Context<'_>,
-        kept: &KeptPrograms,
-        program: &Kept,
-    ) -> Result<PathBuf, Refusal> {
-        match kept.ready(program)? {
-            Some(copy) => Ok(copy),
-            None => Ok(ask::<LayRoute>(ctx.company.daemon()?, program, LAY)?),
-        }
     }
 
     /// Starts the real `program` with `words` here and now, past its shim on PATH: its own exit code.
@@ -292,31 +325,6 @@ impl StartCommand {
             .args(before)
             .args(words)
             .here_and_now(program.name(), &ShellToml::folders(ctx.company.build()))
-    }
-
-    /// Moves aside each package that cargo left half unpacked in `cargo_home`, so that cargo unpacks it anew where a file
-    /// in it holds a name the lock closes. It says where each went, and why it moved none; cargo starts either way.
-    fn aside(cargo_home: &Path) {
-        // Standard error may be closed; cargo still starts.
-        match PackageCache::at(cargo_home).aside() {
-            Ok(moved) => {
-                for to in moved {
-                    writeln!(
-                        io::stderr(),
-                        "co cargo: a package left half unpacked stands aside at {}",
-                        to.display()
-                    )
-                    .ok();
-                }
-            }
-            Err(error) => {
-                writeln!(
-                    io::stderr(),
-                    "co cargo: no half unpacked package was moved aside: {error}"
-                )
-                .ok();
-            }
-        }
     }
 }
 

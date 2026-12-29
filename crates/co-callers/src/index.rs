@@ -169,27 +169,39 @@ const SAYS: usize = 1000;
 /// A text that others wrote.
 pub trait Cut {
     /// Its letters and the signs that stand in a name, a type, a route or a path, as many as a name may have.
-    fn cut(&mut self) {
-        self.cut_to(LONGEST);
-    }
+    fn cut(&mut self);
 
-    /// The same of a sentence, which may have more of them.
-    fn cut_says(&mut self) {
-        self.cut_to(SAYS);
-    }
-
-    /// The same of a text that may have `most` of them.
-    fn cut_to(&mut self, most: usize);
+    /// The same of a sentence on one line, which may have more of them and quotes code, backslashes too.
+    fn cut_says(&mut self);
 }
 
 impl Cut for String {
-    fn cut_to(&mut self, most: usize) {
-        let stays = |letter: &char| {
-            letter.is_alphanumeric() || (' '..='~').contains(letter) && *letter != '\\'
-        };
-        if self.chars().count() > most || !self.chars().all(|letter| stays(&letter)) {
-            *self = self.chars().filter(stays).take(most).collect();
+    fn cut(&mut self) {
+        let stays = |letter: &char| letter.is_seen() && *letter != '\\';
+        if self.chars().count() > LONGEST || !self.chars().all(|letter| stays(&letter)) {
+            *self = self.chars().filter(stays).take(LONGEST).collect();
         }
+    }
+
+    fn cut_says(&mut self) {
+        // What stood on two lines stays two words.
+        let on_one = self.chars().map(|letter| match letter {
+            '\n' | '\r' | '\t' => ' ',
+            letter => letter,
+        });
+        *self = on_one.filter(Seen::is_seen).take(SAYS).collect();
+    }
+}
+
+/// A sign as a reader sees it.
+trait Seen {
+    /// Whether it is a letter, a digit or a sign of ASCII: any other may look like one of these, or like none.
+    fn is_seen(&self) -> bool;
+}
+
+impl Seen for char {
+    fn is_seen(&self) -> bool {
+        self.is_alphanumeric() || (' '..='~').contains(self)
     }
 }
 

@@ -33,6 +33,8 @@ use crate::{
 
 /// The settings' name in the build folder.
 const LINTS: &str = "lints.toml";
+/// The names of lints that are gone: settings that still name one read, and it is off.
+const GONE: [&str; 2] = ["loosened-check", "stored-unprovable"];
 /// How the names of Rust's files end.
 const RUST: &[&str] = &[".rs"];
 /// How the names of contracts end.
@@ -270,15 +272,6 @@ impl Lint {
             finds: Finds::InChange,
         },
         Lint {
-            name: "loosened-check",
-            question: "This setter changes what that check read. Does the check still hold, and where?",
-            starts: LintMode::Told,
-            reads: &[],
-            compiled: CONTRACTS,
-            needs_types: true,
-            finds: Finds::InChange,
-        },
-        Lint {
             name: "contract-hole",
             question: "What keeps somebody from using this against the contract or its users?",
             starts: LintMode::Told,
@@ -374,9 +367,6 @@ impl Lint {
     }
 }
 
-/// The lints of older versions that are no more. A company's settings may name them still, and nothing reads that.
-const ENDED: [&str; 1] = ["stored-unprovable"];
-
 /// `lints.toml`: what each lint does in a company.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -457,7 +447,10 @@ impl Switches for LintRules {
             };
             (format!("lint.{}.mode", lint.name), stands)
         });
-        [asked].into_iter().chain(lints).collect()
+        let gone = settings.iter().flat_map(|settings| settings.lint.keys());
+        let gone = gone.filter(|name| GONE.contains(&name.as_str()));
+        let gone = gone.map(|name| (format!("lint.{name}.mode"), SwitchPosition::Off));
+        [asked].into_iter().chain(lints).chain(gone).collect()
     }
 }
 
@@ -466,10 +459,9 @@ impl LintRules {
     pub fn of(build: &Build) -> Result<LintRules, LintsError> {
         let settings = build.read_if_there::<Settings>(LINTS)?.unwrap_or_default();
         let mut named = settings.lint.keys();
-        let is_unknown = |name: &&LintName| {
-            !ENDED.contains(&name.as_str()) && Lint::called(name.as_str()).is_none()
-        };
-        match named.find(is_unknown) {
+        match named.find(|name| {
+            !GONE.contains(&name.as_str()) && Lint::called(name.as_str()).is_none()
+        }) {
             Some(name) => Err(LintsError::NoLint(name.clone())),
             None => Ok(LintRules(settings.asked.then_some(settings))),
         }

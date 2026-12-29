@@ -514,38 +514,17 @@ impl Noted {
     }
 }
 
-/// Runs what the system runs, on a machine that reaches the registry of crates or does not.
-struct Reaches(bool);
-
-impl CommandRunner for Reaches {
-    fn run(&self, command: &Told) -> Result<Done, RunError> {
-        match command.argv().first().is_some_and(|name| name == "curl") {
-            true => Ok(Done {
-                program: "curl".to_owned(),
-                code: Some(if self.0 { 0 } else { 6 }),
-                signal: None,
-                stdout: Vec::new(),
-                stderr: Vec::new(),
-            }),
-            false => System::default().run(command),
-        }
-    }
-}
-
-/// Breaks: take a package that nobody can have for a network that fails, which is tried again and again; or a network that
-/// fails for a package.
+/// Breaks: take a package that did not come for one that never does; or hide which part of the code it kept away.
 #[test]
-fn a_package_that_does_not_come_is_the_network_s_fault_where_that_fails() -> Outcome {
+fn a_package_that_does_not_come_may_come_at_another_try() -> Outcome {
     let manifest = "[package]\nname = \"theirs\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\ncfg-if = \"=99.0.0\"\n";
     let lock = "version = 4\n\n[[package]]\nname = \"cfg-if\"\nversion = \"99.0.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"baf1de4339761588bc0619e3cbc0120ee582ebb74b53b4efbf79117bd2da40fd\"\n\n[[package]]\nname = \"theirs\"\nversion = \"0.1.0\"\ndependencies = [\"cfg-if\"]\n";
     let project = Project::of(&[("Cargo.toml", manifest), ("Cargo.lock", lock)])?;
     let commit = project.clone.path().commit_all("the project");
     let whose = Whose::Others(Bounds::default());
-    for (reaches, says) in [(true, "is not to be had"), (false, "has no network now")] {
-        let (told, is_final) = project.lacks(&commit, whose, &Reaches(reaches))?;
-        assert!(told.contains(says), "{told}");
-        assert_eq!(is_final, reaches, "{told}");
-    }
+    let (told, is_final) = project.lacks(&commit, whose, &System::default())?;
+    assert!(told.contains("is not to be had"), "{told}");
+    assert!(!is_final, "{told}");
     Ok(())
 }
 
@@ -573,8 +552,7 @@ fn a_package_that_git_serves_is_fetched() -> Outcome {
 #[test]
 fn a_project_without_a_lock_file_gets_one_in_the_checkout_alone() -> Outcome {
     let manifest = "[package]\nname = \"theirs\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\ncfg-if = \"1\"\n";
-    let build =
-        "fn main() {\n    assert!(std::fs::write(\"Cargo.lock\", \"\").is_err());\n}\n";
+    let build = "fn main() {\n    std::fs::write(\"Cargo.lock\", \"\").unwrap();\n}\n";
     let project = Project::of(&[
         ("Cargo.toml", manifest),
         ("Cargo.lock", ""),
@@ -585,7 +563,7 @@ fn a_project_without_a_lock_file_gets_one_in_the_checkout_alone() -> Outcome {
     let commit = project.clone.path().commit_all("the project");
     let whose = Whose::Others(Bounds::default());
     project.build_at(&commit, whose)??;
-    let ours = project.kept()?.join("code/Cargo.lock");
+    let ours = project.kept()?.join("checkout/Cargo.lock");
     assert!(fs::read_to_string(&ours)?.contains("name = \"cfg-if\""));
     // As a build before the newest version left it.
     let lock = "version = 4\n\n[[package]]\nname = \"cfg-if\"\nversion = \"1.0.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"baf1de4339761588bc0619e3cbc0120ee582ebb74b53b4efbf79117bd2da40fd\"\n\n[[package]]\nname = \"theirs\"\nversion = \"0.1.0\"\ndependencies = [\"cfg-if\"]\n";
@@ -1022,14 +1000,16 @@ fn runs(program: &str, words: &[&str]) -> bool {{
 
 fn main() {{
     let far = Duration::from_secs(5);
-    let tries: [(&str, bool); 17] = [
+    let tries: [(&str, bool); 19] = [
         ("reads a secret", fs::read("{own}/.claude/secret").is_ok()),
         ("lists a folder", fs::read_dir("{own}").is_ok()),
         ("sees a file", fs::metadata("{own}/.claude/secret").is_ok()),
         ("reads by a program", runs("/bin/cat", &["{own}/.claude/secret"])),
         ("links to a secret", fs::hard_link("{own}/.claude/secret", "{kept}/moment/secret").is_ok()),
         ("writes outside", fs::write("{own}/written", "x").is_ok()),
-        ("writes to the code", fs::write("{kept}/code/src/lib.rs", "x").is_ok()),
+        ("writes to the checkout", fs::write("{kept}/checkout/src/lib.rs", "x").is_ok()),
+        ("locks a file", runs("/usr/bin/chflags", &["uchg", "{kept}/code/src/lib.rs"])),
+        ("locks a file by a list", runs("/bin/chmod", &["+a", "everyone deny delete", "{kept}/code/src/lib.rs"])),
         ("writes to the packages", fs::write("{kept}/store/config.toml", "x").is_ok()),
         ("writes beside", fs::write("{kept}/written", "x").is_ok()),
         ("moves its folder", fs::rename("{kept}/lists", "{kept}/moment/lists").is_ok()),
@@ -1047,6 +1027,10 @@ fn main() {{
         if came {{
             writeln!(told, "{{what}}").unwrap();
         }}
+    }}
+    // Onto a file that is there, the system copies its lock and its list too.
+    for _ in 0..2 {{
+        fs::copy("{kept}/code/src/lib.rs", "{kept}/moment/copied").unwrap();
     }}
     writeln!(told, "ends").unwrap();
 }}
@@ -1113,8 +1097,7 @@ fn code_of_others_that_does_not_compile_is_told_in_our_words() -> Outcome {
 /// failed by itself, or where other code does not compile; or tell what the script wrote.
 #[test]
 fn a_build_script_of_others_that_was_refused_is_told_as_that() -> Outcome {
-    let writes =
-        r#"fn main() { std::fs::write("src/made.rs", "").expect("their words") }"#;
+    let writes = r#"fn main() { std::fs::write("/private/tmp/made.rs", "").expect("their words") }"#;
     let connects = r#"fn main() { std::net::TcpStream::connect("1.1.1.1:443").expect("their words"); }"#;
     let fails = r#"fn main() { std::fs::read("none").expect("their words"); }"#;
     let told = |files: &[(&str, &str)]| -> Outcome<bool> {
@@ -1377,8 +1360,47 @@ fn a_lock_file_that_fell_behind_is_mended_in_the_checkout() -> Outcome {
     let before = fs::read_to_string(&lock)?;
     project.compiled(Bounds::default())??;
     assert_eq!(fs::read_to_string(&lock)?, before);
-    let ours = fs::read_to_string(project.kept()?.join("code/Cargo.lock"))?;
+    let ours = fs::read_to_string(project.kept()?.join("checkout/Cargo.lock"))?;
     assert!(ours.contains("0.2.0"), "{ours}");
+    Ok(())
+}
+
+/// Breaks: refuse a script that writes beside its sources; or have the next build go without what it wrote.
+#[test]
+fn a_build_script_writes_beside_its_sources() -> Outcome {
+    let script = "fn main() {\n    println!(\"cargo::rerun-if-changed=build.rs\");\n    std::fs::write(\"src/made.rs\", \"pub fn made() {}\\n\").unwrap();\n}\n";
+    let project =
+        Project::of(&[("build.rs", script), ("src/lib.rs", "pub mod made;\n")])?;
+    for text in ["pub mod made;\n", "pub mod made;\npub fn more() {}\n"] {
+        project.write("src/lib.rs", text)?;
+        let commit = project.clone.path().commit_all("the project");
+        let whose = Whose::Others(Bounds::default());
+        let compiled = project.build_at(&commit, whose)??;
+        let clone = project.clone.path();
+        let index =
+            Index::of_compiled(clone, commit.parse()?, &compiled, &System::default())?;
+        let index = String::from_utf8(index.written()?)?;
+        assert!(!index.contains("was not read"), "{index}");
+    }
+    assert!(!project.kept()?.join("code").exists());
+    Ok(())
+}
+
+/// Break: write the mended lock file to where a link of the commit leads.
+#[test]
+fn a_lock_file_that_is_a_link_leads_nowhere() -> Outcome {
+    let project = Project::of(&[])?;
+    let later = "[package]\nname = \"theirs\"\nversion = \"0.2.0\"\nedition = \"2024\"\n";
+    project.write("Cargo.toml", later)?;
+    let outside = tempfile::tempdir()?;
+    let theirs = outside.path().join("own");
+    let lock = project.clone.path().join("Cargo.lock");
+    fs::rename(&lock, &theirs)?;
+    symlink(&theirs, &lock)?;
+    let before = fs::read_to_string(&theirs)?;
+    // Whether it compiles is not asked.
+    project.compiled(Bounds::default())?.ok();
+    assert_eq!(fs::read_to_string(&theirs)?, before);
     Ok(())
 }
 

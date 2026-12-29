@@ -969,7 +969,7 @@ fn what_a_lint_says_is_cut() -> Outcome {
     let [find] = finds.as_slice() else {
         return Err(format!("one find: {finds:?}").into());
     };
-    assert_eq!(find.says, format!("[2K{}", "a".repeat(997)));
+    assert_eq!(find.says, format!("[2K {}", "a".repeat(996)));
     assert_eq!(find.key.len(), 1000);
     Ok(())
 }

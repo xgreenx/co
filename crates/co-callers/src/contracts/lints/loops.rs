@@ -14,6 +14,7 @@ use super::{
         Mutability,
     },
     walk::{
+        Field,
         Origin,
         Seen,
     },
@@ -61,6 +62,14 @@ impl Function {
     }
 }
 
+impl Code<'_> {
+    /// The name of `field`: "`share.rate`".
+    fn named(&self, field: &Field) -> String {
+        let path = field.path.iter().filter_map(|id| self.field(*id));
+        format!("`{}`", path.collect::<Vec<_>>().join("."))
+    }
+}
+
 impl<'t> Open<'t> {
     /// Those among `calls`, what each entry of `contract` does.
     pub(crate) fn among(
@@ -74,7 +83,7 @@ impl<'t> Open<'t> {
             entries().filter(|(entry, call)| {
                 let mut checks = call.checks.iter();
                 entry.is_called(code)
-                    && !checks.any(|check| check.on.contains(&Origin::Caller))
+                    && !checks.any(|check| check.contains(&Origin::Caller))
             })
         };
         let mut open = BTreeSet::new();
@@ -91,7 +100,7 @@ impl<'t> Open<'t> {
                 });
                 open.extend(grows.map(|(entry, _)| Open {
                     at: *at,
-                    list: code.named([list]),
+                    list: code.named(list),
                     grows: entry.called(),
                 }));
             }

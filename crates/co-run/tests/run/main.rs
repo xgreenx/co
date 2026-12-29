@@ -3,6 +3,7 @@
 //! so, so no test waits for a time.
 
 mod away;
+mod beside;
 mod builds;
 mod cache;
 mod copies;
@@ -16,7 +17,6 @@ mod pinned;
 mod report;
 mod starts;
 mod there;
-mod trials;
 
 use std::{
     cell::Cell,
@@ -85,6 +85,7 @@ use co_run::{
     GRACE,
     Host,
     InTurn,
+    KeptPrograms,
     Lane,
     Lanes,
     OfPush,
@@ -96,6 +97,7 @@ use co_run::{
     Place,
     Places,
     ProgramFolders,
+    Programs,
     Reach,
     Runs,
     RunsError,
@@ -109,7 +111,6 @@ use co_run::{
     State,
     Stop,
     Tested,
-    Trial,
     Turn,
     What,
 };
@@ -257,6 +258,7 @@ fn a_run() {
         main: of(PLACES),
         away: of(AWAY_PLACES),
     };
+    let programs = without_copies(&held);
     while turn
         .wait(places, &stop, &news, &SystemClock)
         .expect("a turn")
@@ -303,13 +305,20 @@ fn a_run() {
             _ => std::env::var_os(script)
                 .map_or(Starts::Folder, |script| Starts::Script(script.into())),
         };
-        let Some(back) = turn
-            .run(starts, &ProgramFolders::default(), &SystemClock)
-            .expect("an end")
+        let Some(back) = turn.run(starts, &programs, &SystemClock).expect("an end")
         else {
             break;
         };
         turn = back;
+    }
+}
+
+/// The programs of the PATH alone: `home` holds neither rustup nor Foundry, whose programs have copies.
+fn without_copies(home: &Path) -> Programs<'static> {
+    Programs {
+        kept: KeptPrograms::of(&Home::at(home), home, ProgramFolders::default()),
+        lays: &|kept| unreachable!("a copy of {kept}"),
+        cargo_home: None,
     }
 }
 
@@ -1489,72 +1498,6 @@ fn after_three_short_runs_one_long_one_goes() {
     let turns = Parts::of(&[]).fair([], places.iter().map(Place::entry));
     let turns: Vec<u64> = turns.into_iter().map(|entry| entry.id).collect();
     assert_eq!(turns, [1, 4, 5, 6, 2, 7, 8, 9, 3, 10]);
-}
-
-/// Breaks: let trials hold each place, or half of them; count the places that other runs hold; hold a whole suite back; keep
-/// trials from starting where there are few places; or hold those back that have a reason to go in front.
-#[test]
-fn trials_hold_fewer_than_half_of_the_places() {
-    let machine = Machine::new();
-    let add = |what: What| {
-        let place = machine.runs.add(what, SystemClock.now().into());
-        place.expect("a place")
-    };
-    let trials = |owner: &str| {
-        let what = machine.suite(owner, false);
-        let trial = Trial {
-            name: "a rule".to_owned(),
-            tree: what.tree.clone().expect("its files"),
-            tests: None,
-        };
-        What {
-            picked: PickedTests::trying(vec![trial], 0),
-            ..what
-        }
-    };
-    let first = |place: &Place, places: usize| {
-        let places = NonZeroUsize::new(places).expect("some");
-        let looks = &mut Over::default();
-        let standing = machine.runs.standing(place.entry(), places, looks);
-        match standing.expect("a look") {
-            Standing::First(at) => Some(at),
-            Standing::Behind(_) | Standing::Aside => None,
-        }
-    };
-    let started = |place: &Place, at: usize| {
-        machine.writes(&Entry {
-            started: Some(SystemClock.now().into()),
-            place: Some(at),
-            ..place.entry().clone()
-        });
-    };
-    let tried = [1, 2, 3, 4, 5].map(|_| add(trials("Ada")));
-    let went = |places| tried.each_ref().map(|place| first(place, places).is_some());
-    assert_eq!(went(10), [true, true, true, true, false]);
-    assert_eq!(went(9), [true, true, true, true, false]);
-    assert_eq!(went(2), [true, false, false, false, false]);
-    assert_eq!(went(1), [true, false, false, false, false]);
-
-    let suite = add(machine.suite("Ben", false));
-    started(&suite, 1);
-    for (place, at) in tried[..3].iter().zip(2..) {
-        started(place, at);
-    }
-    let [ended, _second, _third, fourth, fifth] = tried;
-    assert_eq!([first(&fourth, 10), first(&fifth, 10)], [Some(5), None]);
-    started(&fourth, 5);
-    let next = add(machine.suite("Ben", false));
-    let front = add(What {
-        front: Some("logs".to_owned()),
-        ..trials("Cy")
-    });
-    let firsts = [&fifth, &next, &front].map(|place| first(place, 10));
-    assert_eq!(firsts, [None, Some(6), Some(6)]);
-    machine.leaves(suite);
-    machine.leaves(front);
-    assert_eq!(first(&fifth, 10), None);
-    machine.went(ended);
-    assert_eq!(first(&fifth, 10), Some(1));
 }
 
 /// Breaks: count no short run that had its turn, count one still once a long one has gone, or one that was taken out before

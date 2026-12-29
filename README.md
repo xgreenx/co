@@ -445,19 +445,25 @@ A `git push` of a member has its commit checked there first. It waits for the ch
 
 `co recall` finds the members' notes by their words. To find them by meaning too, run the command that `co settings` prints for the search by meaning: it brings the files of [bge-small-en-v1.5](https://huggingface.co/BAAI/bge-small-en-v1.5/tree/5c38ec7c405ec4b44b94cc5a9bb96e735b38267a), or of the model that `[model]` of [`memory.toml`](crates/co-fixtures/build/memory.toml) names.
 
-## Set up a project in Rust
+## Set up a project in Rust, TypeScript or Solidity
 
-One command in a clone of the project, wherever in it the Rust code lies:
+One command in a clone of the project, wherever in it the code lies:
 
 ```sh
 co settings project
 ```
 
-It says what the project gets and what is still missing; it then ends with 3. It changes no file.
+It names each language that the newest commit holds, what the project gets, and for each part that this machine lacks the command that brings it; it then ends with 3. It changes no file.
+
+| Language | It is read where the commit holds | What the machine needs |
+|---|---|---|
+| **Rust** | a `Cargo.toml` | `rustup toolchain install 1.101.0 --profile minimal` |
+| **JavaScript and TypeScript** | a script below a `package.json` or a `tsconfig.json` | the folder `~/.local/share/co-typescript` with `node`, a link to Node 22 or newer, and `typescript` 7.1.2 |
+| **Solidity** | a contract that is no test and no library | a version of solc that the project names or that its `pragma` lines allow, installed by forge or by `svm install` |
 
 | What the project gets | Where it comes from |
 |---|---|
-| **Checks:** each new free function that takes an object first is named by `co pr link`, and `gh pr ready` refuses while one is left where `lints.toml` says `refuse`, and while the last commit waits for its first build | the same compile, by a clippy that `co` carries; the machine needs `rustup toolchain install 1.101.0 --profile minimal`, and the project nothing |
+| **Checks:** each new free function that takes an object first is named by `co pr link`, and `gh pr ready` refuses while one is left where `lints.toml` says `refuse`, and while the last commit waits for its first build | the same compile, by a clippy that `co` carries; the project needs nothing |
 | **Traces:** who reviews or writes a change sees the ways from the commands, routes, handlers and tasks that lead to it | the daemon compiles the newest commit of the main branch and of each open pull request on its own machine, in a sandbox, and passes over what changes no code. The main branch is read while a pull request is open there, where a member holds a row that works in the repository, and for four days after a member ran something in a clone or a branch was pushed. The last holds for each repository on an account that your App is installed on, with no line in any file, and for each other one that a task or `projects.toml` names; a folder kept for each request makes the next commit compile only what it changed. In any other clone `co callers of`, `traces`, `uses`, `tests` and `lints` have the daemon read the change that they are asked about |
 | **Questions:** what an author and a reviewer answer about a change, its traces and the other sides of its bonds included | the company's [`questions.toml`](crates/co-fixtures/build/questions.toml), the same for each project |
 
@@ -468,10 +474,10 @@ It says what the project gets and what is still missing; it then ends with 3. It
 - **A type that a program saves,** one that serde writes and reads, is asked about by `stored-form` once a change alters it or takes it away: does backward compatibility matter for this change? A type that only moved is not asked about, nor is a field that serde skips.
 - **A type of another package whose form misleads** goes there as `[[type]]`, with the `name` as `<crate>::<name>`, whether it is a `value` and `why`. `free-function` names a function whose first parameter is an object. A value is a type of another package that has a comparison or is made of a list, such as a text, a number or a list; a record with public fields is none. `clippy/check.sh` reads no such row.
 - **A new version of `co`** whose clippy or `co-facts` changed reads each main branch and each open pull request anew, and compiles every crate of the project once more for it. What the version before read serves until then.
-- **A part that cannot be read**, such as a crate that does not compile, leaves the rest: one line names it with the reason. Where the cause may pass, such as no network, it is tried again after an hour.
-- **JavaScript and TypeScript** get the traces too, alone or beside the Rust, where a `package.json` or a `tsconfig.json` stands above them. The compiler of TypeScript reads them, installed as the next line says, and the project's packages are needed nowhere: a name of one of its own leads to the source. What a name in a script means is decided by the nearest `tsconfig.json`, or by the one under its `references`, or elsewhere, that holds the script, with their aliases. One line names a settings file that does not read.
-- **The lints of JavaScript and TypeScript** ask the compiler of TypeScript itself: branches on one value with the cases left out, flags that stand for one state, a loop in a loop over the same data, a request in a loop, and a name that nobody uses. The daemon's machine needs the folder `~/.local/share/co-typescript` with `node`, a link to Node 22 or newer, and `node_modules/typescript` 7.1.2, installed there by `npm install --prefix ~/.local/share/co-typescript --ignore-scripts typescript@7.1.2`. The commits of outside authors are read in the sandbox of macOS.
-- **Solidity** gets the traces too, with or without a `foundry.toml`. The daemon's machine needs a version of solc that the project names or that its `pragma` lines allow, installed by forge or by `svm install`. Submodules are fetched from public repositories on GitHub; what npm or a build script brings is named as missing, and the contracts that do without it are read.
+- **A part that cannot be read**, such as a crate that does not compile, leaves the rest: one line names it with the reason. Where the cause may pass, such as no network, it is tried five times in all, after waits of 1, 2, 4 and 8 hours; after the fifth the reason says that it was tried five times, and no other try comes.
+- **JavaScript and TypeScript** get the traces too, alone or beside the Rust, where a `package.json` or a `tsconfig.json` stands above them. The compiler of TypeScript reads them, and the project's packages are needed nowhere: a name of one of its own leads to the source. What a name in a script means is decided by the nearest `tsconfig.json`, or by the one under its `references`, or elsewhere, that holds the script, with their aliases. One line names a settings file that does not read.
+- **The lints of JavaScript and TypeScript** ask the compiler of TypeScript itself: branches on one value with the cases left out, flags that stand for one state, a loop in a loop over the same data, a request in a loop, and a name that nobody uses. The commits of outside authors are read in the sandbox of macOS.
+- **Solidity** gets the traces too, with or without a `foundry.toml`. Submodules are fetched from public repositories on GitHub; what npm or a build script brings is named as missing, and the contracts that do without it are read.
 - **A test that a piece of code asks once for many** takes the crate [`co-growth`](crates/co-growth/src/lib.rs) as a dev-dependency. It counts queries, calls, files and started programs at two sizes.
 
 ## Test

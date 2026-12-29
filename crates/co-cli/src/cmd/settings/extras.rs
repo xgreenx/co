@@ -16,6 +16,7 @@ use co_core::{
     company::{
         CHECKOUT,
         LAUNCHD_PREFIX,
+        PROGRAM_REPOSITORY,
         remote,
     },
 };
@@ -43,7 +44,7 @@ use crate::{
 };
 
 /// How to add each part.
-const SECTION: &str = "https://github.com/xgreenx/co#add-a-part";
+const SECTION: &str = "#add-a-part";
 
 /// A part that `co` does without.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,8 +123,10 @@ impl Part {
             Part::Hooks => format!("`mkdir -p .claude && bin/co hook settings > {SETTINGS}`"),
             Part::Docker => "`brew install colima docker`, then build/docker.toml".to_owned(),
             Part::Server => "its folder as `machine` under `[leaves]` in build/lanes.toml".to_owned(),
-            Part::Page => "`git clone https://github.com/xgreenx/co-ui ../co-ui`, then `[site]` in build/page.toml"
-                .to_owned(),
+            Part::Page => format!(
+                "a clone of the page's repository beside this one, as https://github.com/{PROGRAM_REPOSITORY}#open-its-page \
+                 says, then `[site]` in build/page.toml"
+            ),
             Part::Model => format!("`{}`", model.fetch()),
         }
     }
@@ -212,7 +215,10 @@ impl fmt::Display for Extras {
             .all(|(_, found)| matches!(found, Ok(true)))
         {
             true => Ok(()),
-            false => writeln!(f, "How to add a part: {SECTION}"),
+            false => writeln!(
+                f,
+                "How to add a part: https://github.com/{PROGRAM_REPOSITORY}{SECTION}"
+            ),
         }
     }
 }

@@ -291,19 +291,6 @@ fn no_socket_is_a_daemon_not_running() {
     );
 }
 
-#[test]
-fn a_socket_nobody_listens_on_is_a_daemon_not_running() {
-    let fake = Fake::new();
-    fake.stopped();
-    assert!(fake.path.exists(), "the socket file stays");
-    let unanswered =
-        ask::<Echo>(&fake.socket(), &said("hi"), LONG).expect_err("no daemon");
-    assert!(
-        matches!(unanswered, Unanswered::NotRunning),
-        "{unanswered:?}"
-    );
-}
-
 /// Break: poll with no timeout, and the ask waits until the server lets go by itself; or take a deadline after the
 /// whole ask as one before it, and the member is told the daemon never acted when it may have.
 #[test]
@@ -802,6 +789,7 @@ fn a_route_that_writes_nothing_cut_after_its_ask_is_asked_again_once_the_daemon_
 fn a_daemon_not_back_within_its_restart_is_not_running() {
     let fake = Fake::new();
     fake.stopped();
+    assert!(fake.path.exists(), "the socket file stays");
     let started = Instant::now();
     let unanswered =
         ask::<Echo>(&fake.socket(), &said("hi"), LONG).expect_err("no daemon");

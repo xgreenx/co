@@ -158,16 +158,7 @@ fn an_unfinished_line_waits_for_the_next_read() {
     assert_eq!(transcript.told(0).steps, [said(1, "one"), said(2, "two")]);
 }
 
-/// Break: tell a step from before `since`.
-#[test]
-fn no_step_from_before_is_told() {
-    let transcripts = Transcripts::new();
-    let lines = [text(4, "before"), text(5, "one")];
-    let steps = transcripts.recorded(&lines).told(5);
-    assert_eq!(steps.steps, [said(5, "one")]);
-}
-
-/// Break: end the read at the first line before `since`.
+/// Breaks: end the read at the first line before `since`; or tell a step from before it.
 #[test]
 fn a_line_written_late_does_not_hide_those_before_it() {
     let transcripts = Transcripts::new();
