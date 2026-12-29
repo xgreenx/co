@@ -24,7 +24,7 @@ const NAMES: Duration = Duration::from_secs(20);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Line {
-    /// The main branch.
+    /// The repository's default branch.
     Main,
     /// The pull request of this number.
     Request(u64),
@@ -40,13 +40,7 @@ impl Line {
         runner: &dyn CommandRunner,
     ) -> Line {
         let from = format!("{address}/{repo}");
-        let words = [
-            "ls-remote",
-            "--",
-            &from,
-            "refs/heads/main",
-            "refs/pull/*/head",
-        ];
+        let words = ["ls-remote", "--", &from, "HEAD", "refs/pull/*/head"];
         let ask = Command::git(words, NAMES)
             .cwd(Path::new("/"))
             .env(Env::current().real().for_repo());
@@ -67,7 +61,7 @@ impl Line {
                 let number = request.strip_suffix("/head")?.parse().ok()?;
                 Some(Line::Request(number))
             }
-            None => Some(Line::Main),
+            None => (name == "HEAD").then_some(Line::Main),
         });
         let mut lines: Vec<Line> = lines.collect();
         lines.sort();
@@ -80,7 +74,7 @@ impl Line {
     /// The name of the folder of its runs.
     pub(crate) fn name(self) -> String {
         match self {
-            Line::Main => "main".to_owned(),
+            Line::Main => "trunk".to_owned(),
             Line::Request(number) => format!("r{number}"),
             Line::Other => "other".to_owned(),
         }
@@ -89,7 +83,7 @@ impl Line {
     /// That whose folder has this name.
     pub(crate) fn named(name: &str) -> Option<Line> {
         match name {
-            "main" => Some(Line::Main),
+            "trunk" => Some(Line::Main),
             "other" => Some(Line::Other),
             _ => Some(Line::Request(name.strip_prefix('r')?.parse().ok()?)),
         }

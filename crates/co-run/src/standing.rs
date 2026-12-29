@@ -174,6 +174,10 @@ trait LeftBehind {
 }
 
 impl LeftBehind for Path {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the system tells nobody but its parent when a process is gone"
+    )]
     fn end_programs(&self) -> io::Result<()> {
         let Some(real) = self.canonicalize().if_there()? else {
             return Ok(());

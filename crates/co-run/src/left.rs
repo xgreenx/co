@@ -140,6 +140,47 @@ impl Runs {
         Ok(())
     }
 
+    /// Removes the kept folder of `line` of `repo` at each place, and with that of the main branch those that began as its
+    /// copies; gives those that went. Refused while a run is at one of the places.
+    pub fn compile_anew(
+        &self,
+        repo: &Repo,
+        line: Line,
+    ) -> Result<Vec<PathBuf>, RunsError> {
+        let copies = self.folder().with_file_name(FOLDER);
+        let order = self.order()?;
+        let used = self.used_copies()?;
+        let places = Runs::folders(&copies.join(KEPT))?;
+        let named = |place: &Path| {
+            let place = place.file_name().unwrap_or_default().to_string_lossy();
+            format!("{place}{OF_COMMIT}")
+        };
+        if let Some(busy) = places
+            .iter()
+            .map(|place| named(place))
+            .find(|name| used.contains(name))
+        {
+            return Err(RunsError::Building(busy));
+        }
+        let (mut went, mut leaving) = (Vec::new(), Vec::new());
+        for place in places {
+            // One of a run that was cut off may stand there.
+            let standing = Standing::of(&copies, &named(&place));
+            standing.leave().map_err(RunsError::io(&place))?;
+            for (other, folder) in Runs::lines(&place.join(repo.to_string()))? {
+                if line == Line::Main || other == line {
+                    leaving.push(Runs::put_aside(&copies, &folder, &other.name())?);
+                    went.push(folder);
+                }
+            }
+        }
+        drop(order);
+        for folder in leaving {
+            folder.remove_own().map_err(RunsError::io(&folder))?;
+        }
+        Ok(went)
+    }
+
     /// Has output go until the disk holds what a run under `lanes` needs and some more.
     pub fn keep_room(&self, lanes: &Lanes) -> Result<Vec<PathBuf>, RunsError> {
         self.give_room(lanes.room(), None)

@@ -361,7 +361,7 @@ fn a_run_of_a_commit_finds_what_the_one_before_on_the_same_work_compiled() -> Ou
     let same = fs::read_to_string(runs.queue.path("said.same"))?;
     let same: Vec<&str> = same.lines().collect();
     assert_eq!(same[1], same[2], "the file is the one of the run before");
-    let rest = ["main", "r7", "r8", "other"].map(|line| runs.kept(line).exists());
+    let rest = ["trunk", "r7", "r8", "other"].map(|line| runs.kept(line).exists());
     assert_eq!(rest, [true, true, true, false]);
     Ok(())
 }
@@ -381,7 +381,7 @@ fn a_kept_folder_goes_with_its_request() -> Outcome {
         runs.finds(&commit, Some(line))?;
     }
     let rested = SystemTime::now() - Duration::from_secs(2 * 60 * 60);
-    for line in ["main", "r7", "r8"] {
+    for line in ["trunk", "r7", "r8"] {
         fs::File::open(runs.kept(line).join(".cargo"))?.set_modified(rested)?;
     }
     // As a run leaves it that was cut off.
@@ -392,7 +392,7 @@ fn a_kept_folder_goes_with_its_request() -> Outcome {
     )?;
     fs::rename(runs.kept("r9"), copies.join("short-commit"))?;
     assert!(runs.queue.runs.clear_left_copies()?.is_empty());
-    let there = || ["main", "r7", "r8", "r9"].map(|line| runs.kept(line).exists());
+    let there = || ["trunk", "r7", "r8", "r9"].map(|line| runs.kept(line).exists());
     assert_eq!(there(), [true; 4]);
     let repo = "acme/tool".parse()?;
     runs.queue
@@ -422,7 +422,7 @@ fn output_goes_between_the_runs_while_the_disk_is_short() -> Outcome {
     )?;
     let lanes = Lanes::of(&Build::at(runs.queue.folder.path()))?;
     let went = runs.queue.runs.keep_room(&lanes)?;
-    assert_eq!(went, [of_lane, runs.kept("r7"), runs.kept("main")]);
+    assert_eq!(went, [of_lane, runs.kept("r7"), runs.kept("trunk")]);
     assert!(went.iter().all(|folder| !folder.exists()));
     Ok(())
 }
@@ -534,5 +534,26 @@ fn a_build_that_compiles_the_packages_of_others_again_says_so() -> Outcome {
         let said = runs.queue.runs.one(id)?.entry.compiled_anew;
         assert!(said.iter().eq(anew), "{id}: {said:?}");
     }
+    Ok(())
+}
+
+/// Breaks: leave what a request's runs compiled, or take another's with it; or leave a copy of what the main branch's
+/// compiled.
+#[test]
+fn a_line_of_work_is_compiled_from_nothing_once_that_is_said() -> Outcome {
+    let runs = OfLines::new()?;
+    let commit = runs.commit("one ")?;
+    for line in [Line::Main, Line::Request(7), Line::Request(8)] {
+        runs.finds(&commit, Some(line))?;
+    }
+    let repo = "acme/tool".parse()?;
+    let queue = &runs.queue.runs;
+    let went = queue.compile_anew(&repo, Line::Request(7))?;
+    assert_eq!(went, [runs.kept("r7")]);
+    assert!(runs.kept("r8").exists() && runs.kept("trunk").exists());
+    let mut went = queue.compile_anew(&repo, Line::Main)?;
+    went.sort();
+    assert_eq!(went, [runs.kept("r8"), runs.kept("trunk")]);
+    assert!(went.iter().all(|folder| !folder.exists()));
     Ok(())
 }

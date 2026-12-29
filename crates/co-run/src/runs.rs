@@ -164,6 +164,9 @@ pub enum RunsError {
     /// The file with the names of the tests that a run keeps to is not there, or has others than the run's own file tells of.
     #[error("{} has not the names of the tests that the run keeps to", .0.display())]
     Names(PathBuf),
+    /// A run builds where something is to go.
+    #[error("a run goes on in the copy `{0}`: once it is over, say it again")]
+    Building(String),
     /// The disk of the copies does not tell its room.
     #[error(transparent)]
     Room(#[from] RoomError),

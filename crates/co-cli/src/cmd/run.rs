@@ -236,6 +236,9 @@ pub enum RunCommand {
     Mend(MendArgs),
     /// Let nothing start for a time, or until the hold is taken out (manager, team lead).
     Hold(HoldArgs),
+    /// Have the next run of a commit of a pull request compile all from nothing (manager): what its runs compiled goes.
+    /// Without a request that of the main branch goes, and that of each request with it, which began as its copy.
+    Anew(AnewArgs),
     /// Start a GitHub workflow run once more after it ended (manager), by the login that merges: never for a fork, a
     /// deployment, a run started by hand, or one with a workflow, action or script that names who started the run, a
     /// workflow or action that hands on the whole context, or a workflow that calls another repository's.
@@ -341,6 +344,16 @@ pub struct HoldArgs {
     /// a second one while the first runs, and others run between them.
     #[arg(long = "for")]
     span: Option<SignedDuration>,
+}
+
+/// `co run anew`.
+#[derive(Debug, Args)]
+pub struct AnewArgs {
+    /// The repository.
+    repo: Repo,
+    /// The number of the pull request.
+    #[arg(long)]
+    request: Option<u64>,
 }
 
 /// `co run turn`.
@@ -1849,6 +1862,28 @@ impl HoldArgs {
     }
 }
 
+impl AnewArgs {
+    fn run(self, queue: &Queue<'_, '_>) -> Result<String, Refusal> {
+        let company = queue.company;
+        if company.typed_for()?.is_none() && company.manager(company.reader()?)?.is_none()
+        {
+            return Err(Refusal::new(format!(
+                "the {} alone says what is compiled from nothing",
+                called(MANAGER)
+            )));
+        }
+        let line = self.request.map_or(Line::Main, Line::Request);
+        let went = queue.runs.compile_anew(&self.repo, line)?;
+        Ok(match went.as_slice() {
+            [] => "no run left anything compiled there\n".to_owned(),
+            went => went
+                .iter()
+                .map(|folder| format!("gone: {}\n", folder.display()))
+                .collect(),
+        })
+    }
+}
+
 impl TurnArgs {
     /// Hands the place, which this process has as its input, on to one that outlives it.
     fn starts(&self) -> Result<ExitCode, Refusal> {
@@ -1974,6 +2009,7 @@ impl CliCommand for RunCommand {
             RunCommand::Out(args) => args.run(&queue()?)?,
             RunCommand::Mend(args) => args.run(&queue()?)?,
             RunCommand::Hold(args) => args.run(&queue()?)?,
+            RunCommand::Anew(args) => args.run(&queue()?)?,
             RunCommand::Again(args) => args.run(ctx.company.daemon()?, OnRun::Again)?,
             RunCommand::Stop(args) => args.run(ctx.company.daemon()?, OnRun::Stop)?,
             RunCommand::Hand(args) => return args.run(&ctx.company),
