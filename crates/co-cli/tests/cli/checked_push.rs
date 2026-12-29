@@ -775,7 +775,7 @@ fn a_red_check_stops_no_later_one_and_pushes_nothing() {
 }
 
 /// Breaks: end before the push is over; print what a step found after the next one began, or once more at the end; print not
-/// what it waits for; end well where nothing was pushed; or leave its end to a message too.
+/// what it waits for, or a step more than once; end well where nothing was pushed; or leave its end to a message too.
 #[test]
 fn a_push_waits_for_its_end_and_prints_all_that_was_found() {
     let pushes = Pushes::new();
@@ -796,6 +796,9 @@ fn a_push_waits_for_its_end_and_prints_all_that_was_found() {
         parts.map(|part| said.find(part).unwrap_or_else(|| panic!("{part}: {said}")));
     assert!(places.is_sorted(), "{places:?}: {said}");
     assert!(!said.contains("What reaches the code"), "{said}");
+    let steps = || said.lines().filter(|line| line.contains("waits for run"));
+    let once: BTreeSet<&str> = steps().collect();
+    assert_eq!(once.len(), steps().count(), "{said}");
     let (_, log) = said.trim_end().rsplit_once(": ").expect("its last line");
     let log = fs::read_to_string(log).expect("the output");
     assert_eq!(said.matches(parts[2]).count(), 1, "{said}");
@@ -961,6 +964,51 @@ fn a_push_that_another_member_waited_for_too_is_told_to_its_owner() {
     let ran = other.wait_with_output().expect("it ends");
     assert!(ran.status.success(), "it is pushed");
     assert_eq!(reading(), Reading::Nobody);
+}
+
+/// Break: keep the message about an end back that was printed where nobody reads any more.
+#[test]
+fn an_end_that_nobody_could_read_is_told_by_a_message() {
+    let pushes = Pushes::new();
+    let goes_on = pushes.halts("clippy");
+    let call = pushes
+        .call(&["push", "origin", "lights"])
+        .stderr(Stdio::piped())
+        .spawn();
+    let mut call = call.expect("co runs");
+    pushes.halted();
+    drop(call.stderr.take());
+    fs::write(goes_on, "0\n").expect("it passes");
+    assert_eq!(call.wait().expect("it ends").code(), Some(0));
+    let reading = pushes.runs().reading(1).expect("who reads it");
+    assert_eq!(reading, Reading::Nobody);
+}
+
+/// Break: name a check that the job of another one does as if it had its own.
+#[test]
+fn a_push_names_no_check_that_another_one_s_job_does() {
+    let pushes = Pushes::new();
+    let goes_on = pushes.halts("clippy");
+    let call = pushes
+        .call(&["push", "origin", "lights"])
+        .stderr(Stdio::piped())
+        .spawn();
+    let call = call.expect("co runs");
+    pushes.halted();
+    let runs = pushes.runs();
+    let carried = What {
+        carried_by: Some(2),
+        ..runs.one(2).expect("a check").entry.what
+    };
+    let carried = runs
+        .add(carried, SystemClock.now().into())
+        .expect("a place");
+    fs::write(goes_on, "0\n").expect("it passes");
+    let ran = call.wait_with_output().expect("it ends");
+    let said = String::from_utf8(ran.stderr).expect("text");
+    assert!(said.contains("`cargo test --workspace`"), "{said}");
+    let named = format!("waits for run {},", carried.id());
+    assert!(!said.contains(&named), "{said}");
 }
 
 /// Break: end a push that went as one whose end is not known, since the note of that was not written.
