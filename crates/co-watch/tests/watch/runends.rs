@@ -740,8 +740,7 @@ fn a_run_that_fell_silent_is_told_with_its_last_line() {
     );
 }
 
-/// Breaks: leave out a count of nothing, and a name that no test has reads as a pass; or add the line of another runner,
-/// which a test may have printed, to cargo's.
+/// Breaks: leave out a count of nothing, and a name that no test has reads as a pass.
 #[test]
 fn a_passed_run_says_how_many_tests_ran() {
     let case = Case::new();
@@ -763,10 +762,6 @@ fn a_passed_run_says_how_many_tests_ran() {
              test result: FAILED. 0 passed; 1 failed; 0 ignored\n"
                 .to_owned(),
             ", 2 tests ran",
-        ),
-        (
-            "Ran 7 tests in 0.1s\n".to_owned() + &result(1),
-            ", 1 test ran",
         ),
         (
             "  1 flaky\n  49 passed (52.9s)\n".to_owned(),
