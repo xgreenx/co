@@ -201,6 +201,9 @@ pub enum RunCommand {
     List(ListArgs),
     /// Take a run out: your own, or anybody's as the manager or a team lead.
     Out(OutArgs),
+    /// Put the rewrites that the compiler of your failed run calls safe into the files of its clone as they stand now. It
+    /// commits nothing and names each file that changed too much since.
+    Mend(MendArgs),
     /// Let nothing start for a time, or until the hold is taken out (manager, team lead).
     Hold(HoldArgs),
     /// Start a GitHub workflow run once more after it ended (manager), by the login that merges: never for a fork, a
@@ -295,6 +298,13 @@ pub struct OutArgs {
     /// Why, in one line.
     #[arg(long)]
     because: String,
+}
+
+/// `co run mend`.
+#[derive(Debug, Args)]
+pub struct MendArgs {
+    /// The run's number.
+    id: u64,
 }
 
 /// `co run hold`.
@@ -1480,6 +1490,46 @@ impl OutArgs {
     }
 }
 
+impl MendArgs {
+    fn run(self, queue: &Queue<'_, '_>) -> Result<String, Refusal> {
+        let caller = queue.company.caller(queue.company.reader()?)?;
+        let id = self.id;
+        let what = queue.runs.one(id)?.entry.what;
+        if what.owner != caller {
+            return Err(Refusal::new(format!(
+                "run {id} is {}'s, and so are the files it would change",
+                what.owner
+            )));
+        }
+        let mends = queue.runs.mends(id)?.ok_or_else(|| {
+            Refusal::new(format!(
+                "the compiler of run {id} offers no rewrite that it calls safe"
+            ))
+        })?;
+        let mended = mends.apply(&what.clone, &System::default())?;
+        let mut said = String::new();
+        if !mended.files.is_empty() {
+            said.push_str(&format!(
+                "rewritten, not committed: {}; look at it with `git diff`\n",
+                mended.files.join(", ")
+            ));
+        }
+        if !mended.held.is_empty() {
+            said.push_str(&format!(
+                "nothing to do, they hold it already: {}\n",
+                mended.held.join(", ")
+            ));
+        }
+        if !mended.left.is_empty() {
+            said.push_str(&format!(
+                "not rewritten where they changed since: {}; run Clippy again for what is left\n",
+                mended.left.join(", ")
+            ));
+        }
+        Ok(said)
+    }
+}
+
 /// What goes on at GitHub of a run that was taken out: its own end is none for the tests there.
 struct AtGitHub {
     repo: Repo,
@@ -1660,6 +1710,7 @@ impl CliCommand for RunCommand {
             RunCommand::Add(args) => args.run(&queue()?)?.to_string(),
             RunCommand::List(args) => args.run(&queue()?)?,
             RunCommand::Out(args) => args.run(&queue()?)?,
+            RunCommand::Mend(args) => args.run(&queue()?)?,
             RunCommand::Hold(args) => args.run(&queue()?)?,
             RunCommand::Again(args) => args.run(ctx.company.daemon()?, OnRun::Again)?,
             RunCommand::Stop(args) => args.run(ctx.company.daemon()?, OnRun::Stop)?,
