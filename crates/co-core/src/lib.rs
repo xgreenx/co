@@ -59,6 +59,7 @@ mod solidity;
 mod staff;
 mod stored;
 mod subject;
+mod test_command;
 mod test_path;
 mod text;
 mod there;
@@ -390,6 +391,7 @@ pub use subject::{
     Subject,
     SubjectError,
 };
+pub use test_command::TestCommand;
 pub use test_path::TestPath;
 pub use text::{
     Beginning,

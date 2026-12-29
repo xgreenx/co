@@ -99,7 +99,10 @@ use co_watch::{
         UnderReview,
         Unmade,
     },
-    duty::Duty as _,
+    duty::{
+        Duty as _,
+        news::Bell,
+    },
     event::GitHubEvent,
     hook::Kind,
     mainnames::MainNames,
@@ -546,7 +549,7 @@ impl Desk {
     pub(crate) fn hears(&self) -> (IndexNews, IndexHeard) {
         // A daemon that starts anew has a room of its own.
         let folder = tempfile::tempdir_in(&self.state).expect("a folder");
-        IndexNews::of(room(&folder.keep()))
+        IndexNews::of(room(&folder.keep()), Bell::hung().0)
     }
 
     /// The repository `this.computer/shop`, whose checkout `shop` has one commit on its main branch.
@@ -1688,6 +1691,26 @@ fn a_build_of_main_that_a_push_stopped_begins_again_at_the_next_pass() {
     duty.pass(&mut KeepsNothing, Desk::at(1)).expect("a pass");
     assert!(desk.shelf().holds(&main).expect("a look"));
     assert_eq!(desk.compiler.asked().len(), 2);
+}
+
+/// Break: ring nothing after a build that failed, and a draft in line waits on for its end.
+#[test]
+fn the_end_of_a_head_s_build_rings_whether_or_not_it_compiles() {
+    for refuses in [None, Some("error: no".to_owned())] {
+        let desk = Desk::new();
+        let (_, head) = desk.head_beside_main();
+        desk.compiler
+            .set(|given| given.refuses.clone_from(&refuses));
+        let (bell, rung) = Bell::hung();
+        let mut news = rung.taken().expect("what waits on it");
+        let (_, heard) = IndexNews::of(room(desk.state.path()), bell);
+        let mut duty = CallersIndex {
+            heard,
+            ..desk.duty(FakeGitHub::new(), slice::from_ref(&head))
+        };
+        duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
+        news.wait().expect("it rings");
+    }
 }
 
 /// Breaks: forget what the compiler said of it; try it again; or take it for a fault of main.
@@ -3694,7 +3717,7 @@ fn a_stranger_s_build_whose_answer_was_not_kept_rings_for_ours_that_waits() {
 #[test]
 fn a_change_that_is_opened_on_this_computer_brings_the_next_pass() {
     let (desk, shop) = (Desk::new(), Shop::new());
-    let (_, heard) = IndexNews::of(Arc::clone(&shop.room));
+    let (_, heard) = IndexNews::of(Arc::clone(&shop.room), Bell::hung().0);
     let duty = CallersIndex {
         heard,
         reviewed: Arc::clone(&shop.open) as Arc<dyn Reviewed>,

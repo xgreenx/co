@@ -93,8 +93,8 @@ const MOST_KEPT: SignedDuration = SignedDuration::from_hours(2);
 /// How long before the end of a place its author hears that it runs out.
 const WARNED: SignedDuration = SignedDuration::from_mins(5);
 
-/// How often a build that a draft in line waits for is looked for: nothing announces its end.
-const BUILDS: SignedDuration = SignedDuration::from_mins(1);
+/// How long after a draft in line did not read it is read again: nothing announces that it would.
+const UNREAD: SignedDuration = SignedDuration::from_mins(1);
 
 /// How long after a push a team lead's word waits for the author to ask again.
 const WORD: SignedDuration = SignedDuration::from_hours(24);
@@ -752,6 +752,11 @@ impl PlaceLine {
         })
     }
 
+    /// Has the line looked at.
+    pub fn bell(&self) -> Bell {
+        self.bell.clone()
+    }
+
     /// Changes the line; one that did not save stands until the daemon ends.
     fn change<T>(&self, change: impl FnOnce(&mut Vec<Finished>) -> T) -> T {
         let mut line = self.line.lock().whole();
@@ -1199,14 +1204,14 @@ impl PlaceLine {
         });
     }
 
-    /// The next moment after `now` when a place runs out, or its author hears that it does.
+    /// The next moment after `now` when a place runs out, its author hears that it does, or one that did not read is read again.
     pub(crate) fn next(&self, now: Timestamp) -> Option<Timestamp> {
         let line = self.line.lock().whole();
         let ends = line.state().iter().filter_map(Finished::place_ends);
-        let unbuilt = line.state().iter().any(|one| one.unbuilt);
+        let unread = line.state().iter().any(|one| one.unbuilt && one.unread);
         ends.flat_map(|ends| [ends - WARNED, ends])
             .filter(|at| *at > now)
-            .chain(unbuilt.then(|| now + BUILDS))
+            .chain(unread.then(|| now + UNREAD))
             .min()
     }
 

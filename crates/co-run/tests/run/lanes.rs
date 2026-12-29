@@ -12,6 +12,7 @@ use co_core::{
     Build,
     Home,
     Repo,
+    TestCommand,
 };
 use co_fixtures::github::Repo as _;
 use co_run::{
@@ -72,6 +73,34 @@ fn only_a_listed_program_with_its_first_word_starts() {
     ] {
         assert!(lanes.admits(&words(line)).is_err(), "{line}");
     }
+}
+
+/// Breaks: have a company name the programs that run tests; let one be started by hand where the queue starts it; or name one
+/// twice in a refusal.
+#[test]
+fn a_queue_whose_settings_name_no_program_starts_tests() {
+    let folder = TempDir::new().expect("a folder");
+    let read = |settings: &str| {
+        fs::write(folder.path().join("lanes.toml"), settings).expect("the settings");
+        Lanes::of(&Build::at(folder.path())).expect("they read")
+    };
+    let bare = read("by_hand = []\n");
+    for one in TestCommand::ALL {
+        let run = words(&format!("{} --quiet", one.words()));
+        assert!(bare.admits(&run).is_ok(), "{one:?}");
+        assert!(bare.queued_only(&run), "{one:?}");
+    }
+    assert!(bare.admits(&words("cargo check")).is_err());
+
+    let refused = lanes()
+        .admits(&words("cargo publish"))
+        .expect_err("a refusal");
+    let refused = refused.to_string();
+    assert_eq!(refused.matches("cargo test").count(), 1, "{refused}");
+    assert!(
+        refused.contains("bun run test, cargo check, all-tests."),
+        "{refused}"
+    );
 }
 
 /// Breaks: end a proof for its silence too; or end any run where the settings say nothing.
