@@ -28,6 +28,7 @@ use self::{
     key::SlackKeys,
     members::{
         Drops,
+        Finishes,
         Forgets,
         Say,
     },
@@ -75,6 +76,9 @@ pub enum SlackCommand {
     /// Say something in the thread of a task that came from Slack: its team lead or the manager. Or answer a question from
     /// Slack: the manager, who first sees who will read it.
     Say(Say),
+    /// End a task from Slack that is done and was never opened, and tell its thread: the manager.
+    #[command(name = "done")]
+    Finishes(Finishes),
     /// Turn down a task from Slack that is not open yet, or a question, and tell its thread: the manager.
     #[command(name = "drop")]
     Drops(Drops),
@@ -99,7 +103,10 @@ impl Command for SlackArgs {
         match self.act {
             None | Some(SlackCommand::Look(_) | SlackCommand::Key) => QueueCheck::Read,
             Some(
-                SlackCommand::Say(_) | SlackCommand::Drops(_) | SlackCommand::Forgets(_),
+                SlackCommand::Say(_)
+                | SlackCommand::Finishes(_)
+                | SlackCommand::Drops(_)
+                | SlackCommand::Forgets(_),
             ) => QueueCheck::Resolve,
         }
     }
@@ -113,6 +120,7 @@ impl Command for SlackArgs {
             (Some(SlackCommand::Look(look)), _) => look.run(ctx),
             (Some(SlackCommand::Key), _) => SlackKeys::renew(ctx),
             (Some(SlackCommand::Say(say)), _) => say.run(ctx),
+            (Some(SlackCommand::Finishes(finishes)), _) => finishes.run(ctx),
             (Some(SlackCommand::Drops(drops)), _) => drops.run(ctx),
             (Some(SlackCommand::Forgets(forgets)), _) => forgets.run(ctx),
             (None, Some(door)) => {

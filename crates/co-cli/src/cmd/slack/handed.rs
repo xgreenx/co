@@ -106,6 +106,25 @@ impl Given {
     }
 }
 
+/// How the team ends a task that is not open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TeamEnd {
+    /// It is done already.
+    Done,
+    /// Nobody takes it on.
+    Dropped,
+}
+
+impl TeamEnd {
+    /// What the task's thread hears.
+    fn news(self) -> TaskNewsKind {
+        match self {
+            TeamEnd::Done => TaskNewsKind::Done,
+            TeamEnd::Dropped => TaskNewsKind::Dropped,
+        }
+    }
+}
+
 /// Somebody's wish that a task ends.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -116,7 +135,7 @@ pub struct Cancel {
     pub at: At,
     /// The message that gave the task.
     pub task: ChatMessage,
-    /// Who wants it; none where the team does not take it on.
+    /// Who wants it; none where the team ended it.
     pub by: Option<ChatPerson>,
 }
 
@@ -438,8 +457,7 @@ impl Handed {
         })
     }
 
-    /// Whether `given` is a task that waits for the team: none of `opened` came of it, and nobody dropped or cancelled
-    /// it.
+    /// Whether `given` is a task that waits for the team: none of `opened` came of it, and nobody ended or cancelled it.
     pub fn waits(&self, given: &Given, opened: &[Opened]) -> bool {
         given.answer == Handover::Taken
             && !self.is_cancelled(&given.message)
@@ -471,15 +489,20 @@ impl Handed {
                 "{id} is cancelled: whoever gave it wants it no more."
             ))),
             Some(Cancel { by: None, .. }) => {
-                Err(Refusal::new(format!("{id} was dropped.")))
+                Err(Refusal::new(format!("{id} has ended: the team closed it.")))
             }
         }
     }
 
-    /// Ends the task `id`, which is not open, on the team's side; its thread hears it at `now`.
-    pub fn drop_task(&mut self, id: ChatTaskId, now: At) -> Result<(), Refusal> {
+    /// Ends the task `id`, which is not open, on the team's side as `end` says; its thread hears it at `now`.
+    pub fn end_task(
+        &mut self,
+        id: ChatTaskId,
+        end: TeamEnd,
+        now: At,
+    ) -> Result<(), Refusal> {
         let given = self.waiting(id)?;
-        let (task, news) = (given.message.clone(), given.news(TaskNewsKind::Dropped));
+        let (task, news) = (given.message.clone(), given.news(end.news()));
         let id = self.next();
         self.cancelled.push(Cancel {
             id,
