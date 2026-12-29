@@ -1,5 +1,4 @@
-//! What a member that comes to rest left with nobody: a question that holds no reader, and a row it began that nothing
-//! moves on.
+//! What a member that comes to rest left with nobody: a row it began that nothing moves on.
 
 use std::{
     collections::{
@@ -62,8 +61,6 @@ impl Route for RestRoute {
 pub struct GivenRest {
     /// The member's session.
     pub member: String,
-    /// The message it names.
-    pub unheld: Option<MessageId>,
     /// The rows it names, each behind the id of its task.
     pub rows: BTreeSet<(String, String)>,
     /// The lines the member reads.
@@ -74,54 +71,38 @@ pub struct GivenRest {
 #[derive(Debug, Default)]
 pub struct Heard(HashMap<String, Said>);
 
-/// What one member heard: its message last named, and when each row was.
+/// When one member heard of each row.
 #[derive(Debug, Default)]
 struct Said {
-    unheld: Option<MessageId>,
     rows: HashMap<(String, String), Timestamp>,
 }
 
 impl Heard {
-    /// What of `rest` is new to `member` at `now`: no message a second time, and a row again only after [`SAID`].
+    /// What of `rest` is new to `member` at `now`: a row again only after [`SAID`].
     pub fn new_to(&self, member: &Member, rest: AtRest, now: Timestamp) -> AtRest {
         let Some(said) = self.0.get(&member.session) else {
             return rest;
         };
-        let AtRest { unheld, mut rows } = rest;
+        let AtRest { mut rows } = rest;
         rows.retain(|one| {
             let at = said.rows.get(&(one.task.clone(), one.row.id().to_owned()));
             at.is_none_or(|at| now.duration_since(*at) >= SAID)
         });
-        AtRest {
-            unheld: unheld.filter(|one| said.unheld != Some(one.id)),
-            rows,
-        }
+        AtRest { rows }
     }
 
     /// Its member has `given`, since `now`.
     pub fn reached(&mut self, given: GivenRest, now: Timestamp) {
         let said = self.0.entry(given.member).or_default();
-        said.unheld = given.unheld.or(said.unheld);
         said.rows.retain(|_, at| now.duration_since(*at) < SAID);
         said.rows
             .extend(given.rows.into_iter().map(|row| (row, now)));
     }
 }
 
-/// A message that asks its readers something and holds none of them to an answer.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Unheld {
-    /// The message.
-    pub id: MessageId,
-    /// The name of the one it asks.
-    pub to: String,
-}
-
 /// What a member that comes to rest left with nobody.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AtRest {
-    /// Its last message, where that asks somebody who is not held to it.
-    pub unheld: Option<Unheld>,
     /// The rows it began that nothing moves on.
     pub rows: Vec<FreeRow>,
 }
@@ -129,7 +110,7 @@ pub struct AtRest {
 impl AtRest {
     /// Whether it left nothing.
     pub fn is_empty(&self) -> bool {
-        self.unheld.is_none() && self.rows.is_empty()
+        self.rows.is_empty()
     }
 
     /// It for `member`; none where it left nothing.
@@ -137,7 +118,6 @@ impl AtRest {
         let row = |one: &FreeRow| (one.task.clone(), one.row.id().to_owned());
         (!self.is_empty()).then(|| GivenRest {
             member: member.session.clone(),
-            unheld: self.unheld.as_ref().map(|one| one.id),
             rows: self.rows.iter().map(row).collect(),
             line: self.to_string(),
         })
@@ -146,13 +126,6 @@ impl AtRest {
 
 impl fmt::Display for AtRest {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if let Some(Unheld { id, to }) = &self.unheld {
-            writeln!(
-                f,
-                "{id} asks {to} something, and nothing holds them to it. If you wait for it, send it again as an ask: \
-                 `co msg send {to} --ask --body-file -`."
-            )?;
-        }
         for FreeRow { task, row, .. } in &self.rows {
             let label = Label::from(row.label.as_str());
             writeln!(

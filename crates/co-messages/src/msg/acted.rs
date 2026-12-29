@@ -1,5 +1,5 @@
-//! An ask that its reader's own writes take: once each change and row it names has one, the ask leaves the reader's
-//! queue as by `co msg taken`, and its sender reads which writes took it.
+//! An ask that writes in the store end: once each act its sender named is done, or can't come any more, the ask leaves
+//! its reader's queue as by `co msg taken`, and its sender reads which.
 
 use std::{
     collections::BTreeSet,
@@ -13,6 +13,7 @@ use co_core::{
     Body,
     ChangeName,
     Event,
+    PrState,
     PullRequestRef,
     Stored,
     WATCHER,
@@ -29,6 +30,7 @@ use serde::{
     Deserialize,
     Serialize,
 };
+use thiserror::Error;
 
 use crate::{
     envelope::MessageId,
@@ -53,7 +55,7 @@ static ROW: LazyLock<Regex> = pattern!(r"(?:^|[^\w/.-])(T-\d{4,}/[A-Za-z0-9][\w-
 /// A change by its number, `C-0001`, that stands in no path before it.
 static NUMBER: LazyLock<Regex> = pattern!(r"(?:^|[^\w/.-])(C-\d{4,}[\w-]*)");
 
-/// What an ask names that a member writes on.
+/// What a member writes on.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Named {
@@ -90,18 +92,23 @@ impl Named {
 
     /// `name` of a change of `task`, and each other name that it has there.
     fn of_change(task: &Task, name: &ChangeName) -> Vec<Named> {
+        let names = Named::names_of(task, name).into_iter();
+        names.map(Named::Request).collect()
+    }
+
+    /// The names of that change, each once.
+    fn names_of(task: &Task, name: &ChangeName) -> BTreeSet<ChangeName> {
         let number = match name {
             ChangeName::Number(number) => Some(*number),
             ChangeName::PullRequest(pr) => task.shown.get(pr).copied(),
         };
         let shows = task.shown.iter().filter(|(_, of)| Some(**of) == number);
         let links = shows.map(|(pr, _)| ChangeName::from(pr.clone()));
-        let names: BTreeSet<ChangeName> = [name.clone()]
+        [name.clone()]
             .into_iter()
             .chain(number.map(ChangeName::Number))
             .chain(links)
-            .collect();
-        names.into_iter().map(Named::Request).collect()
+            .collect()
     }
 }
 
@@ -113,6 +120,24 @@ impl fmt::Display for Named {
         }
     }
 }
+
+impl FromStr for Named {
+    type Err = NamedError;
+
+    fn from_str(text: &str) -> Result<Named, NamedError> {
+        text.parse()
+            .map(Named::Row)
+            .or_else(|_| text.parse().map(Named::Request))
+            .map_err(|_| NamedError(text.to_owned()))
+    }
+}
+
+/// A text that names neither a change nor a row.
+#[derive(Debug, Error)]
+#[error(
+    "{0:?} names no request and no row: give a pull request's link, a change (C-0001) or a row (T-0001/Name)"
+)]
+pub struct NamedError(String);
 
 /// What is left of a partly done ask, after its line: `; left: https://…, T-0001/Menu`. Nothing for any other.
 pub struct LeftOf<'a>(pub &'a [Named]);
@@ -180,52 +205,276 @@ struct Done {
     author: Option<String>,
 }
 
-/// The acts of all members since a moment.
+/// A write that an ask waits for, as its sender names it.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AskedAct {
+    /// Its reader's verdict on a change.
+    Verdict(ChangeName),
+    /// The link of a change, or of a row to one, by its reader; a join of rows into a request counts.
+    Link(Named),
+    /// The take of a row by its reader.
+    Take(Subtask),
+    /// The end of a row, whoever writes it: the end after a merge or a look is not its builder's.
+    End(Subtask),
+}
+
+impl AskedAct {
+    /// What it is on.
+    pub fn on(&self) -> Named {
+        match self {
+            AskedAct::Verdict(change) => Named::Request(change.clone()),
+            AskedAct::Link(named) => named.clone(),
+            AskedAct::Take(row) | AskedAct::End(row) => Named::Row(row.clone()),
+        }
+    }
+
+    /// The pull request that it is a verdict on.
+    pub(crate) fn judged(&self) -> Option<&PullRequestRef> {
+        match self {
+            AskedAct::Verdict(ChangeName::PullRequest(pr)) => Some(pr),
+            _ => None,
+        }
+    }
+
+    /// The pull request whose verdict is all that `acts` are.
+    pub(crate) fn sole_verdict(acts: &[AskedAct]) -> Option<&PullRequestRef> {
+        match acts {
+            [act] => act.judged(),
+            _ => None,
+        }
+    }
+
+    /// Whether `deed`, by the ask's reader or by somebody else, is this one where it is on the same thing.
+    fn is(&self, deed: Deed, by_reader: bool) -> bool {
+        match self {
+            AskedAct::Verdict(_) => by_reader && deed == Deed::Verdict,
+            AskedAct::Link(_) => by_reader && matches!(deed, Deed::Link | Deed::Join),
+            AskedAct::Take(_) => by_reader && deed == Deed::Take,
+            AskedAct::End(_) => deed == Deed::End,
+        }
+    }
+}
+
+impl fmt::Display for AskedAct {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let deed = match self {
+            AskedAct::Verdict(_) => Deed::Verdict,
+            AskedAct::Link(_) => Deed::Link,
+            AskedAct::Take(_) => Deed::Take,
+            AskedAct::End(_) => Deed::End,
+        };
+        let on = self.on();
+        Act { deed, on }.fmt(f)
+    }
+}
+
+/// Acts as a list: `the verdict on https://… and the end of T-0001/Menu`.
+pub struct Listed<'a>(pub &'a [AskedAct]);
+
+impl fmt::Display for Listed<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (n, act) in self.0.iter().enumerate() {
+            write!(f, "{}{act}", if n == 0 { "" } else { " and " })?;
+        }
+        Ok(())
+    }
+}
+
+/// Why an act that an ask waits for can't come any more.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Why {
+    /// The request merged.
+    Merged,
+    /// The request closed unmerged.
+    Closed,
+    /// The row ended.
+    Ended,
+    /// The row was given up.
+    GivenUp,
+    /// The member of this name took the row.
+    TakenBy(String),
+}
+
+impl fmt::Display for Why {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Why::Merged => f.write_str("it merged"),
+            Why::Closed => f.write_str("it closed unmerged"),
+            Why::Ended => f.write_str("it ended"),
+            Why::GivenUp => f.write_str("it was given up"),
+            Why::TakenBy(name) => write!(f, "{name} took it"),
+        }
+    }
+}
+
+/// An act that an ask waited for and that can't come any more.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Missed {
+    /// The act.
+    pub act: AskedAct,
+    /// Why.
+    pub why: Why,
+}
+
+impl Missed {
+    /// `act`, asked of `reader`, where `index` holds that it can't come any more.
+    fn of(index: &Index, act: &AskedAct, reader: &str) -> Option<Missed> {
+        let why = match act {
+            AskedAct::Verdict(change) => index.tasks().find_map(|task| {
+                let names = Named::names_of(task, change);
+                let mut states = names.iter().filter_map(|name| task.settled.get(name));
+                states.find_map(|settled| match settled.body.state {
+                    PrState::Merged => Some(Why::Merged),
+                    PrState::Closed => Some(Why::Closed),
+                    PrState::Open => None,
+                })
+            })?,
+            AskedAct::Link(Named::Request(_)) => return None,
+            AskedAct::Take(row)
+            | AskedAct::End(row)
+            | AskedAct::Link(Named::Row(row)) => {
+                let task = index.task(&row.task)?;
+                let last = *task.row_events.get(&row.row)?.last()?;
+                let last = task.events.get(last)?;
+                match (&last.body, act) {
+                    (Body::Finished(end), _) if end.dropped.is_some() => Why::GivenUp,
+                    (Body::Finished(_), _) => Why::Ended,
+                    (Body::Taken(taken), AskedAct::Take(_))
+                        if task.member_id(&taken.member) != reader =>
+                    {
+                        Why::TakenBy(taken.name.clone())
+                    }
+                    _ => return None,
+                }
+            }
+        };
+        let act = act.clone();
+        Some(Missed { act, why })
+    }
+}
+
+impl fmt::Display for Missed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "without {}: {}", self.act, self.why)
+    }
+}
+
+/// What came of all that an ask waited for.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Came {
+    acts: Vec<Act>,
+    missed: Vec<Missed>,
+}
+
+/// The acts of all members since a moment, and what the asks they are read for wait for in vain.
 #[derive(Clone, Debug, Default)]
-pub struct Acts(Vec<Done>);
+pub struct Acts {
+    done: Vec<Done>,
+    /// Each with the member it was asked of.
+    missed: Vec<(String, Missed)>,
+}
 
 impl Acts {
-    /// Those the tasks of `index` hold at `since` or later.
-    pub fn since(index: &Index, since: At) -> Acts {
+    /// Those that the tasks of `index` hold for `owed`, since the first of them was in its reader's hands.
+    pub(crate) fn of(index: &Index, owed: &[OwedAct]) -> Acts {
+        let Some(since) = owed.iter().map(|owed| owed.since).min() else {
+            return Acts::default();
+        };
         let done = index.tasks().flat_map(|task| {
             let new = task.events.iter().rev();
             let new = new.take_while(move |event| event.at >= since);
             new.flat_map(move |event| Done::of(task, event))
         });
-        Acts(done.collect())
+        let missed = owed.iter().flat_map(|owed| {
+            let acts = match &owed.owes {
+                Owes::Acts(acts) => acts.as_slice(),
+                Owes::Any(_) => &[],
+            };
+            let missed = acts
+                .iter()
+                .filter_map(|act| Missed::of(index, act, &owed.member));
+            missed.map(|missed| (owed.member.clone(), missed))
+        });
+        Acts {
+            done: done.collect(),
+            missed: missed.collect(),
+        }
     }
 
-    /// The act that `owed`'s reader did on `named` since the ask was in its hands. The verdict on the one request its
+    /// The first act on `named` since `owed` was in its reader's hands that `counts`. The verdict on the one request its
     /// author asked about is none: `co verdict` ends that ask, with its decision for the author.
-    fn on(&self, owed: &OwedAct, named: &Named) -> Option<&Act> {
+    fn on(
+        &self,
+        owed: &OwedAct,
+        named: &Named,
+        counts: impl Fn(&Done) -> bool,
+    ) -> Option<&Act> {
         let answers = |done: &Done| {
-            owed.names.len() == 1 && done.author.as_ref() == Some(&owed.sender)
+            done.author.as_ref() == Some(&owed.sender) && owed.is_one_verdict()
         };
-        self.0
+        self.done
             .iter()
             .find(|done| {
-                done.member == owed.member
-                    && done.at >= owed.since
+                done.at >= owed.since
                     && done.act.on == *named
+                    && counts(done)
                     && !answers(done)
             })
             .map(|done| &done.act)
     }
 
-    /// One act on each thing `owed` names; none while a thing has none.
-    fn all(&self, owed: &OwedAct) -> Option<Vec<Act>> {
-        let acts = owed.names.iter().map(|named| self.on(owed, named).cloned());
-        acts.collect()
+    /// What `owed` waits for that has not come, and what came of the rest.
+    fn split(&self, owed: &OwedAct) -> (Vec<Named>, Came) {
+        let (mut left, mut came) = (Vec::new(), Came::default());
+        match &owed.owes {
+            Owes::Any(names) => {
+                for named in names {
+                    match self.on(owed, named, |done| done.member == owed.member) {
+                        Some(act) => came.acts.push(act.clone()),
+                        None => left.push(named.clone()),
+                    }
+                }
+            }
+            Owes::Acts(acts) => {
+                for act in acts {
+                    let on = act.on();
+                    let is =
+                        |done: &Done| act.is(done.act.deed, done.member == owed.member);
+                    let missed = || {
+                        let mut missed = self.missed.iter();
+                        missed.find(|(member, missed)| {
+                            *member == owed.member && missed.act == *act
+                        })
+                    };
+                    if let Some((_, missed)) =
+                        missed().filter(|(_, missed)| missed.why == Why::GivenUp)
+                    {
+                        came.missed.push(missed.clone());
+                    } else if let Some(done) = self.on(owed, &on, is) {
+                        came.acts.push(done.clone());
+                    } else if let Some((_, missed)) = missed() {
+                        came.missed.push(missed.clone());
+                    } else {
+                        left.push(on);
+                    }
+                }
+            }
+        }
+        (left, came)
     }
 
-    /// What `owed` names that has no act yet; nothing before the first one.
+    /// What came of all that `owed` waits for; none while a part has not come.
+    fn all(&self, owed: &OwedAct) -> Option<Came> {
+        let (left, came) = self.split(owed);
+        left.is_empty().then_some(came)
+    }
+
+    /// What `owed` waits for still; nothing before the first of its acts.
     pub(crate) fn left(&self, owed: &OwedAct) -> Vec<Named> {
-        let names = owed.names.iter();
-        let left: Vec<Named> = names
-            .filter(|named| self.on(owed, named).is_none())
-            .cloned()
-            .collect();
-        match left.len() == owed.names.len() {
+        let (left, came) = self.split(owed);
+        match came == Came::default() {
             true => Vec::new(),
             false => left,
         }
@@ -282,19 +531,46 @@ impl Done {
     }
 }
 
-/// An ask in a member's hands that its writes can take.
+/// What ends an ask.
 #[derive(Clone, Debug)]
-pub(crate) struct OwedAct {
+enum Owes {
+    /// Each of these.
+    Acts(Vec<AskedAct>),
+    /// Any write of its reader's on each of these, which its text names: the ask is from before an ask said its acts.
+    Any(BTreeSet<Named>),
+}
+
+/// An ask in a member's hands that writes can end.
+#[derive(Clone, Debug)]
+pub struct OwedAct {
     /// The ask.
     pub(crate) id: MessageId,
     /// The member that holds it.
     member: String,
     /// Who sent it.
     sender: String,
-    /// What it names.
-    names: BTreeSet<Named>,
+    /// What ends it.
+    owes: Owes,
     /// Since when the member holds it.
-    pub(crate) since: At,
+    since: At,
+}
+
+impl OwedAct {
+    /// Whether the verdict on one pull request is all it waits for.
+    fn is_one_verdict(&self) -> bool {
+        match &self.owes {
+            Owes::Acts(acts) => AskedAct::sole_verdict(acts).is_some(),
+            Owes::Any(names) => names.len() == 1,
+        }
+    }
+
+    /// How many things it waits for.
+    fn parts(&self) -> usize {
+        match &self.owes {
+            Owes::Acts(acts) => acts.len(),
+            Owes::Any(names) => names.len(),
+        }
+    }
 }
 
 impl Mailroom {
@@ -308,44 +584,47 @@ impl Mailroom {
             || self.question_of(ask.id).is_some()
     }
 
-    /// Whether no write of its reader's ends `ask`: words answer it, a merge line waits for its merge, and the watcher takes
-    /// back its own.
+    /// Whether no write ends `ask`: words answer it, a merge line waits for its merge, and the watcher takes back its own.
     fn waits(&self, ask: &Sent) -> bool {
         self.asks_for_words(ask) || ask.sender == WATCHER || self.ends_merge_line(ask.id)
     }
 
-    /// Each ask in its member's hands that names a request or a row, and that a write takes.
+    /// Each ask in its member's hands that writes end.
     pub(crate) fn owed_acts(&self) -> Vec<OwedAct> {
         let owed = |(member, ask, since): (&str, &Sent, At)| {
-            let names = Named::in_text(&ask.text);
-            (!names.is_empty() && !self.waits(ask)).then(|| OwedAct {
+            let owes = match ask.acts.is_empty() {
+                true => Owes::Any(Named::in_text(&ask.text)),
+                false => Owes::Acts(ask.acts.clone()),
+            };
+            let owed = OwedAct {
                 id: ask.id,
                 member: member.to_owned(),
                 sender: ask.sender.clone(),
-                names,
+                owes,
                 since,
-            })
+            };
+            (owed.parts() > 0 && !self.waits(ask)).then_some(owed)
         };
         self.in_hands().filter_map(owed).collect()
     }
 
-    /// Those of `member` that name more than one thing.
+    /// Those of `member` that wait for more than one thing.
     pub(crate) fn owed_in_parts(&self, member: &str) -> Vec<OwedAct> {
         let mut owed = self.owed_acts();
-        owed.retain(|owed| owed.member == member && owed.names.len() > 1);
+        owed.retain(|owed| owed.member == member && owed.parts() > 1);
         owed
     }
 }
 
 impl WatcherSends {
-    /// Marks each ask taken whose reader wrote on all it names, as the tasks of `staff` hold it.
+    /// Marks each ask taken whose acts are all done or can't come any more, as the tasks of `staff` hold it.
     pub fn take_acted(&self, staff: &KeptStaff) -> Result<(), NoticeError> {
         let owed = self.room.read(Mailroom::owed_acts);
-        let Some(since) = owed.iter().map(|owed| owed.since).min() else {
+        if owed.is_empty() {
             return Ok(());
-        };
-        let acts = staff.read(|index, _| Acts::since(index, since))?;
-        let done: Vec<(&OwedAct, Vec<Act>)> = owed
+        }
+        let acts = staff.read(|index, _| Acts::of(index, &owed))?;
+        let done: Vec<(&OwedAct, Came)> = owed
             .iter()
             .filter_map(|owed| Some((owed, acts.all(owed)?)))
             .collect();
@@ -358,13 +637,14 @@ impl WatcherSends {
             let open = done
                 .iter()
                 .filter(|(owed, _)| mailroom.inbox(&owed.member).ask(owed.id).is_some());
-            open.map(|(owed, acts)| {
+            open.map(|(owed, came)| {
                 Record::Taken(Taken {
                     id: owed.id,
                     by: owed.member.clone(),
                     to: directory.heir(&owed.sender).to_owned(),
                     at,
-                    acts: acts.clone(),
+                    acts: came.acts.clone(),
+                    missed: came.missed.clone(),
                 })
             })
             .collect()

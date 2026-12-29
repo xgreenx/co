@@ -1,6 +1,5 @@
 //! `msg`: the company's messages, and the ringer that wakes their readers.
 
-pub(crate) mod asking;
 mod asks;
 mod changed;
 mod filtered;
@@ -71,6 +70,7 @@ use co_core::{
 use co_github::GitHub;
 use co_messages::{
     envelope::MessageId,
+    msg::acted::AskedAct,
     queue::QueueCheck,
 };
 use co_review::asked_row::AskedRow;
@@ -135,7 +135,7 @@ pub enum MsgArgs {
 pub enum MsgCommand {
     /// The caller's own mail, asked of the store's daemon.
     #[command(flatten)]
-    Mail(Msg),
+    Mail(Box<Msg>),
     /// Ring and wake members for the co daemon's messages until stopped; launchd runs it, as no member's session.
     Ring(ring::Ring),
 }
@@ -170,15 +170,15 @@ impl Command for MsgArgs {
                     let mut co = company.reviewing()?;
                     Ok(co.empty_places(&github, pr, head)?)
                 };
-                let rows = |said: Option<Subtask>, text: &str| {
-                    Ok(company.reviewing()?.asked_row(said, text)?)
+                let rows = |said: Option<Subtask>, acts: &[AskedAct], text: &str| {
+                    Ok(company.reviewing()?.asked_row(said, acts, text)?)
                 };
                 let daemon = desk.daemon()?;
                 let from = MergeFolder {
                     folder: Checkout::on_disk("."),
                     company: Checkout::on_disk(company.build().checkout()),
                 };
-                let to = match &msg {
+                let to = match msg.as_ref() {
                     Msg::Send(send) if send.asks_anew() => Some(send.to.clone()),
                     _ => None,
                 };
@@ -370,7 +370,8 @@ pub type EmptyPlaces<'a> =
     dyn Fn(&PullRequestRef, &Sha) -> Result<Option<Vec<Group>>, Refusal> + 'a;
 
 /// Reads which row of the sender's an ask is about: the one it names, else what the text tells.
-pub type AskedRows<'a> = dyn Fn(Option<Subtask>, &str) -> Result<AskedRow, Refusal> + 'a;
+pub type AskedRows<'a> =
+    dyn Fn(Option<Subtask>, &[AskedAct], &str) -> Result<AskedRow, Refusal> + 'a;
 
 /// What a msg command asks and where it prints.
 pub struct Mail<'a> {

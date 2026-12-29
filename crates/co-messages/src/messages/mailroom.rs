@@ -729,10 +729,10 @@ impl Mailroom {
         })
     }
 
-    /// The review `ask` can ask for: of the only pull request its text links. None for an open merge line, which that
+    /// The review `ask` asks for, by [`Sent::sole_verdict`]. None for an open merge line, which that
     /// pull request's merge answers.
     pub fn review_ask(&self, ask: &Sent) -> Option<ReviewAsk> {
-        let pr = PullRequestRef::sole_link(&ask.text)?;
+        let pr = ask.sole_verdict()?;
         if self.merge_lines(&pr).any(|line| line.id == ask.id) {
             return None;
         }

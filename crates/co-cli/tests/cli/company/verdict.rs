@@ -563,7 +563,7 @@ fn a_verdict_ends_the_author_s_ask_for_it_and_no_other() {
                 desk.case.task
             ),
             notice: true,
-            ask: false,
+            ask: None,
             files: Vec::new(),
             about: None,
         };

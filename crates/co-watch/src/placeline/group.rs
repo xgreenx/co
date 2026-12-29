@@ -310,7 +310,7 @@ impl Finished {
                 // Without a link there is nothing to do yet.
                 tells.push(match waits {
                     true => Tell::notice(to, text, Wake::Ride),
-                    false => Tell::ask(to, text, Wake::Now),
+                    false => Tell::act(to, text, Wake::Now),
                 });
             }
         }

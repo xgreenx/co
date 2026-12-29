@@ -72,6 +72,7 @@ use co_ledger::ConsentError;
 use co_lints::Linted;
 use co_messages::{
     envelope::{
+        AnsweredBy,
         Kind,
         Outgoing,
         SendRoute,
@@ -357,7 +358,6 @@ impl crate::Company<'_> {
             text,
             kind,
             no_deadline: false,
-            merge: None,
             about: None,
         })
     }
@@ -453,7 +453,7 @@ impl Post<'_, '_> {
                     to: review.sender,
                     text: text.trim_end().to_owned(),
                     notice: true,
-                    ask: false,
+                    ask: None,
                     files: Vec::new(),
                     about: None,
                 };
@@ -478,7 +478,7 @@ impl Post<'_, '_> {
         let briefed = co
             .brief(task_id, member, None)
             .map_err(Refusal::from)
-            .and_then(|text| self.tell(member, text, Kind::Ask));
+            .and_then(|text| self.tell(member, text, Kind::Ask(AnsweredBy::Words)));
         Post::landed(briefed, format!("the brief to {member} on {}", task.id));
         let role = task.members.get(member).map_or("", String::as_str);
         for lead in task.team_leads().filter(|lead| *lead != member) {
@@ -956,7 +956,9 @@ impl Post<'_, '_> {
                 true => co
                     .brief(id, &changed.member, Some(&changed.whole()))
                     .map_err(Refusal::from)
-                    .and_then(|text| self.tell(&changed.member, text, Kind::Ask)),
+                    .and_then(|text| {
+                        self.tell(&changed.member, text, Kind::Ask(AnsweredBy::Words))
+                    }),
                 false => self.tell(
                     &changed.member,
                     co.rows_changed(&task, &changed.rows),

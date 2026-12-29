@@ -75,13 +75,13 @@ use co_fixtures::{
 use co_messages::{
     envelope::{
         Envelope,
-        Kind,
         Message,
         MessageId,
         ReadRoute,
         Received,
         Sender,
         ShowRoute,
+        Sort,
     },
     messages::{
         HoldWords as _,
@@ -351,7 +351,8 @@ fn message(id: MessageId, text: &str) -> Message {
             name: member_name("dev-2"),
             to: vec!["local_developer".parse().expect("a session")],
             address: "dev-1".to_owned(),
-            kind: Kind::Ask,
+            kind: Sort::Ask,
+            acts: Vec::new(),
             no_deadline: false,
             re: None,
             answer: false,

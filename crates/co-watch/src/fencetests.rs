@@ -185,7 +185,7 @@ impl FenceTestsTold {
                         "**The tests that start a fence do not run on this Mac:** {TOLD_AT} calls in a row ended before \
                          them. Each commit's checks have them tried again.\n{why}"
                     );
-                    Tell::ask(TEAM_LEAD, told, Wake::Now)
+                    Tell::act(TEAM_LEAD, told, Wake::Now)
                 });
             }
         };
@@ -226,7 +226,7 @@ impl FenceTestsTold {
             "{told}{before} Nothing waits for them. What they said: {}",
             said.display()
         );
-        Some(Tell::ask(TEAM_LEAD, told, Wake::Now))
+        Some(Tell::act(TEAM_LEAD, told, Wake::Now))
     }
 }
 

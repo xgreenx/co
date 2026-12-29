@@ -419,7 +419,7 @@ impl Duty for Trials {
                     feature.name,
                     Unreleased::FILE
                 );
-                asks.push(Tell::ask(address, text, Wake::Now));
+                asks.push(Tell::act(address, text, Wake::Now));
             }
             over.insert(asked);
         }

@@ -1249,7 +1249,7 @@ fn a_pr_taken_from_a_member_is_told_to_both() {
         .map(|message| {
             (
                 message.address.as_str(),
-                message.kind,
+                message.kind.clone(),
                 message.text.as_str(),
             )
         })
