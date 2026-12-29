@@ -218,8 +218,8 @@ pub enum Joint {
     No,
     /// It is one, and the requests that it joins, if any, count as merged with it.
     Whole,
-    /// It is one whose repository allows no merge commit, so the requests that it joins stay open.
-    LeavesOpen,
+    /// It is one whose repository allows no merge commit, so none of the requests that it joins counts as merged.
+    Unmerged,
 }
 
 /// One merge `co pr merge` is asked.
@@ -572,7 +572,7 @@ pub struct Merged {
     /// Whose login GitHub shows for it.
     pub by: Option<String>,
     /// A line for each test run the repo asks for its files that nothing names, and one for the checks that failed or
-    /// still run and that no rule requires.
+    /// still run and that no rule requires; and that what it joins does not count as merged, where that is so.
     pub told: Vec<String>,
     /// The owner's yes it merged by; none for a merge that was the company's.
     pub yes: Option<Yes>,
@@ -1086,7 +1086,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let told = stops
             .into_iter()
             .filter(|stop| matches!(stop.kind, StopKind::Run | StopKind::Beside));
-        let told = told.map(|stop| stop.why).collect();
+        let told = told.map(|stop| stop.why);
+        let told = told.chain(state.unmerged_parts(github)?).collect();
         // GitHub's silence here writes no facts: the stops above told it.
         let pinned = match (
             &state.reviews,
@@ -1391,7 +1392,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Ok(MergeWay {
             method: self.method_asked(&pr.repo, state.methods, || Ok(true))?,
             joint: match joins && !state.methods.merge {
-                true => Joint::LeavesOpen,
+                true => Joint::Unmerged,
                 false => Joint::Whole,
             },
         })

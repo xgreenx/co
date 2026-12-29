@@ -49,6 +49,7 @@ use co_core::{
     Build,
     ChangeName,
     Created,
+    Fix,
     Home,
     LintsPassed,
     NamesChange as _,
@@ -58,7 +59,11 @@ use co_core::{
     PrState,
     PullRequestRef,
     RunError,
+    Severity,
+    Tags,
+    Trigger,
     UnreadFiles,
+    Verdict,
     company::OWNER,
     daemon::{
         Request,
@@ -84,6 +89,8 @@ use co_fixtures::{
         URL,
         pull,
         session,
+        subject,
+        verdict_of,
     },
 };
 use co_github::{
@@ -2677,6 +2684,40 @@ fn a_request_that_mends_a_red_run_takes_nothing_in() {
     let ran = joining.joins();
     assert_ne!(ran.code, Some(0), "{}", ran.out);
     assert!(ran.err.contains("takes nothing in"), "{}", ran.err);
+    assert_eq!(joining.theirs().lines().count(), 2, "{}", joining.theirs());
+}
+
+/// Break: join a request with a grave finding open, which no reader of the other one would see.
+#[test]
+fn a_request_with_a_grave_finding_open_is_not_joined() {
+    let listed = [
+        Listed::of(9, Joining::THEIRS, "b.txt"),
+        Listed::of(31, BRANCH, "c.txt"),
+    ];
+    let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+    joining.links_for_a_row(NEW);
+    let judged = Verdict {
+        subject: subject(NEW).into(),
+        findings: vec![Tags {
+            place: "c.txt:1".into(),
+            severity: Some(Severity::Medium),
+            trigger: Trigger::Realistic,
+            fix: Fix::Small,
+            rule: "none".into(),
+            text: "The oven stays on.".to_owned(),
+        }],
+        ..verdict_of("developer", co_core::Decision::Approve)
+    };
+    let (peer, task) = (session("local_peer"), &joining.case.task);
+    joining
+        .case
+        .folder
+        .append(task, &peer, judged.into(), None)
+        .expect("the verdict");
+    let ran = joining.joins();
+    assert_eq!(ran.code, Some(1), "{}", ran.out);
+    let says = format!("nothing is joined: {NEW} has 1 open finding");
+    assert!(ran.err.contains(&says), "{}", ran.err);
     assert_eq!(joining.theirs().lines().count(), 2, "{}", joining.theirs());
 }
 

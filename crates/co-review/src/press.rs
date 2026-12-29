@@ -366,6 +366,9 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
         }
         notes.extend(HeldPr::closes(&held));
         notes.extend(stopped);
+        if merges.is_some() {
+            notes.extend(state.unmerged_parts(github)?);
+        }
 
         let paths: Vec<String> = files
             .iter()

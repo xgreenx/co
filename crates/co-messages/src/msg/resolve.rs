@@ -44,7 +44,10 @@ use crate::{
             Wake,
         },
     },
-    msg::answer_files::AnswerFiles,
+    msg::{
+        acted::AskedAct,
+        answer_files::AnswerFiles,
+    },
     queue::{
         Resolve,
         ResolveRoute,
@@ -305,10 +308,16 @@ impl Sending {
         let to = to.as_str();
         let (sender, kind) = self.room.read(|mailroom| {
             mailroom.open_ask(member, item).map(|ask| {
-                // The merge line stays its author's, and an ask from before an ask said its acts has none to hand on.
-                let by = match ask.acts.is_empty() {
+                // The merge line stays its author's. The daemon's call for a review names no act, and its verdict ends it.
+                let verdict =
+                    || ask.sole_verdict().map(|pr| AskedAct::Verdict(pr.into()));
+                let acts = match ask.acts.is_empty() {
+                    true => verdict().into_iter().collect(),
+                    false => ask.acts.clone(),
+                };
+                let by = match acts.is_empty() {
                     true => AnsweredBy::Words,
-                    false => AnsweredBy::Acts(ask.acts.clone()),
+                    false => AnsweredBy::Acts(acts),
                 };
                 (ask.sender.clone(), Kind::Ask(by))
             })

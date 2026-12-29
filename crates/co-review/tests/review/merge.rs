@@ -97,6 +97,7 @@ use co_review::{
         Joint,
         MergeRequest,
         MergeWay,
+        Merged,
         Merging,
         Reading,
         StopKind,
@@ -2243,6 +2244,15 @@ impl Desk {
         parts: &[&str],
         methods: MergeMethods,
     ) -> Outcome<Result<MergeMethod, String>> {
+        Ok(self.landed(parts, methods)?.map(|merged| merged.method))
+    }
+
+    /// The same, and all else that it says.
+    fn landed(
+        &self,
+        parts: &[&str],
+        methods: MergeMethods,
+    ) -> Outcome<Result<Merged, String>> {
         let request = MergeRequest {
             pr: URL.parse()?,
             sha: HEAD.parse()?,
@@ -2262,14 +2272,13 @@ impl Desk {
             .merge(github.merging(), slice::from_ref(&request), |_, _| ())
             .next()
             .ok_or("the attempt")?;
-        let method = attempt.merged.map(|merged| merged.method);
-        Ok(method.map_err(|refused| refused.to_string()))
+        Ok(attempt.merged.map_err(|refused| refused.to_string()))
     }
 }
 
 /// Breaks: merge it by the repo's method where a merge commit is allowed, and the heads it joins never count as merged; refuse
-/// it where none is, or leave out of its merge line that they stay open; or take a request that merged before, or of which the head
-/// holds nothing, for one that it joins.
+/// it where none is, or leave out of its merge line, or of what its merge says, that none of them counts as merged; or take a
+/// request that merged before, or of which the head holds nothing, for one that it joins.
 #[test]
 fn a_joint_request_merges_by_a_merge_commit_where_its_repository_allows_one() -> Outcome {
     let desk = Desk::open()?.approved(URL)?;
@@ -2278,8 +2287,24 @@ fn a_joint_request_merges_by_a_merge_commit_where_its_repository_allows_one() ->
         Ok(MergeMethod::Merge)
     );
     let alone = desk.lands(&[], allowed(false))?;
+    let mut stacked = joining(&[pr!(10)])?;
+    let own = stacked.head_states[pr!(10)].clone();
+    let on_it = Head {
+        base: own.branch,
+        branch: "on-it".to_owned(),
+        ..own
+    };
+    stacked.head_states.insert(URL.to_owned(), on_it);
+    let way = desk
+        .co("developer")
+        .way(&stacked, &pull(URL), &HEAD.parse()?)?;
+    assert_eq!(way.joint, Joint::No, "it stands on the other");
     assert!(alone.is_ok(), "{alone:?}");
     assert_eq!(desk.lands(&[pr!(10)], allowed(false))?, alone);
+    for (methods, is_told) in [(allowed(false), true), (allowed(true), false)] {
+        let told = desk.landed(&[pr!(10)], methods)??.told.concat();
+        assert_eq!(told.contains("counts as merged with it"), is_told, "{told}");
+    }
 
     let told = |edit: &dyn Fn(&mut FakeGitHub)| -> Outcome<MergeWay> {
         let mut github = joining(&[pr!(10)])?;
@@ -2296,7 +2321,7 @@ fn a_joint_request_merges_by_a_merge_commit_where_its_repository_allows_one() ->
         let state = github.merge_state.get_mut(URL).expect("the merge state");
         state.methods = allowed(false);
     })?;
-    assert_eq!(squashed.joint, Joint::LeavesOpen);
+    assert_eq!(squashed.joint, Joint::Unmerged);
     assert_ne!(squashed.method, AskedMethod::Merge);
     let merged = told(&|github| {
         let part = github.head_states.get_mut(pr!(10)).expect("the part");

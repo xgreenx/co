@@ -369,7 +369,14 @@ impl Member {
     /// Runs one `co msg` subcommand against `daemon`.
     fn run_on(&self, daemon: &dyn Daemon, msg: Msg) -> Result<Ran, Refusal> {
         let mut out = Vec::new();
-        let rows = |said: Option<Subtask>, _: &[AskedAct], _: &str| {
+        let rows = |said: Option<Subtask>, acts: &[AskedAct], _: &str| {
+            for act in acts {
+                if let Named::Row(row) = act.on()
+                    && row.row == "Nowhere"
+                {
+                    return Ok(AskedRow::Unplanned(row));
+                }
+            }
             Ok(match (said, self.rows.as_slice()) {
                 (Some(said), _) => AskedRow::One(said),
                 (None, []) => AskedRow::NoneHeld,
@@ -1168,7 +1175,7 @@ fn a_merge_line_says_how_the_required_checks_stand() {
 }
 
 /// A merge line says how its request merges, as the merge itself tells it of the commit that the line names. Breaks: quote the
-/// method that the merge table gives its repository; leave out that a person merges a joint request, or that those it joins stay open; or ask about a commit that
+/// method that the merge table gives its repository; leave out that a person merges a joint request, or that none of those it joins counts as merged; or ask about a commit that
 /// nobody can tell from a short name.
 #[test]
 fn a_merge_line_says_how_its_request_merges() {
@@ -1199,13 +1206,13 @@ fn a_merge_line_says_how_its_request_merges() {
     };
     let joint = "\nmerges by merge commit, by hand: it is a joint request\n";
     let unread = "\nhow it merges is not read: it names no whole commit\n";
-    let open = "\nmerges by merge commit, by hand: it is a joint request, and those it joins stay open: the repository allows no merge commit\n";
+    let open = "\nmerges by merge commit, by hand: it is a joint request, and none of those it joins counts as merged: the repository allows no merge commit\n";
     for (digits, seen, way, says) in [
         (40, true, Joint::Whole, joint),
         (12, true, Joint::Whole, joint),
         (40, false, Joint::Whole, joint),
         (12, false, Joint::Whole, unread),
-        (40, true, Joint::LeavesOpen, open),
+        (40, true, Joint::Unmerged, open),
         (40, true, Joint::No, "\nmerges by merge commit\n"),
     ] {
         let (outgoing, out) = sent(digits, seen, way);
@@ -2494,6 +2501,9 @@ fn an_ask_goes_with_the_row_that_waits_and_says_which() {
     }
     let refused = send(&["--re", "M-0001", "--row", "T-0001/Menu"]);
     assert!(refused.is_err_and(|why| why.contains("add --ask")));
+    let refused = send(&["--take", "T-0001/Nowhere"]);
+    let why = refused.expect_err("no plan has it");
+    assert!(why.contains("T-0001/Nowhere is no row of a plan"), "{why}");
 }
 
 /// Breaks: ask back what the words seem to ask; or drop the flag's value on the way.

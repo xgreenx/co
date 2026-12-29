@@ -227,6 +227,29 @@ fn the_findings_of_a_request_that_went_into_another_go_with_it() -> Outcome {
     Ok(())
 }
 
+/// Breaks: let a request go into another over a grave finding, which nobody there reads; or keep it apart for a small one.
+#[test]
+fn a_request_with_a_grave_finding_open_goes_into_no_other() -> Outcome {
+    let desk = desk("")?;
+    let own = pull(pr!(20));
+    let linked = PrLinked {
+        url: own.clone().into(),
+        author: String::new(),
+    };
+    desk.write_as("dev-9", linked)?;
+    let judged = |severity| Verdict {
+        findings: vec![finding(severity, "src/lock.rs:9")],
+        ..approve(pr!(20), "developer", &["developer"])
+    };
+    desk.write_as("peer", judged(Severity::Low))?;
+    desk.co("dev-9").may_leave_its_reviewers(&own)?;
+    desk.write_as("peer", judged(Severity::Medium))?;
+    let refused = desk.co("dev-9").may_leave_its_reviewers(&own);
+    let why = refused.err().ok_or("it goes")?.to_string();
+    assert!(why.contains("src/lock.rs:9"), "{why}");
+    Ok(())
+}
+
 /// Breaks: leave a finding out that came after the row; name both rows alike; or give more findings than three the points
 /// of one.
 #[test]

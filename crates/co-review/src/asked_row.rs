@@ -37,6 +37,8 @@ pub enum AskedRow {
     OneOf(BTreeSet<Subtask>),
     /// The sender holds none.
     NoneHeld,
+    /// An act of the ask names this row, and no plan has it.
+    Unplanned(Subtask),
 }
 
 impl AskedRow {
@@ -44,7 +46,7 @@ impl AskedRow {
     pub fn told(&self) -> Option<&Subtask> {
         match self {
             AskedRow::One(row) => Some(row),
-            AskedRow::OneOf(_) | AskedRow::NoneHeld => None,
+            AskedRow::OneOf(_) | AskedRow::NoneHeld | AskedRow::Unplanned(_) => None,
         }
     }
 }
@@ -69,21 +71,42 @@ impl fmt::Display for AskedRow {
                  `--row <task>/<row>` tells it",
                 listed(rows)
             ),
-            AskedRow::NoneHeld => Ok(()),
+            AskedRow::NoneHeld | AskedRow::Unplanned(_) => Ok(()),
         }
     }
 }
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
+    /// Whether the plan of its task has `row`, ended or not.
+    fn is_planned(&self, row: &Subtask) -> Result<bool, CompanyError> {
+        let store = self.store.as_ref();
+        if !store
+            .tasks()?
+            .iter()
+            .any(|task| task.id == row.task.as_str())
+        {
+            return Ok(false);
+        }
+        let plan = store.plan(&row.task)?;
+        Ok(plan.every().iter().any(|planned| planned.id() == row.row))
+    }
+
     /// The row that an ask of the caller's for `acts` with `text` is about: `said`, which is one of its own; else the one
     /// of its own that an act names; else the one that a request there is for; else the text's, in the same order; else the
-    /// only one it holds. Two of one kind leave it open.
+    /// only one it holds. Two of one kind leave it open. A row of an act that no plan has is told before all of these.
     pub fn asked_row(
         &self,
         said: Option<Subtask>,
         acts: &[AskedAct],
         text: &str,
     ) -> Result<AskedRow, CompanyError> {
+        for act in acts {
+            if let Named::Row(row) = act.on()
+                && !self.is_planned(&row)?
+            {
+                return Ok(AskedRow::Unplanned(row));
+            }
+        }
         let roster = self.staff()?;
         let member = roster.by_session(&self.session.id);
         let store = self.store.as_ref();

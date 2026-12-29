@@ -2302,7 +2302,8 @@ fn a_new_message_may_ask_for_words_and_keeps_that_when_handed_on() {
     assert!(desk.room.logged(handed).wants_words());
 }
 
-/// Breaks: drop the acts from the message, and they end nothing; or from the ask as it is handed on.
+/// Breaks: drop the acts from the message, and they end nothing; or from the ask as it is handed on; or hand on the daemon's
+/// call for a review as a question.
 #[test]
 fn an_ask_for_acts_keeps_them_when_handed_on_and_one_from_before_asks_for_words() {
     let desk = Desk::new();
@@ -2348,6 +2349,18 @@ fn an_ask_for_acts_keeps_them_when_handed_on_and_one_from_before_asks_for_words(
     desk.room.add(vec![Record::Sent(before)]).expect("it logs");
     let handed = desk.resolved(ME, hand(id)).id;
     assert!(desk.room.logged(handed).wants_words());
+
+    let call = Sent {
+        id: desk.room.read(|mailroom| mailroom.next_id()),
+        sender: "co-watch".to_owned(),
+        text: format!("Your turn: {PR}."),
+        acts: Vec::new(),
+        ..desk.room.logged(sent.id)
+    };
+    let (id, verdict) = (call.id, acts[0].clone());
+    desk.room.add(vec![Record::Sent(call)]).expect("it logs");
+    let handed = desk.resolved(ME, hand(id)).id;
+    assert_eq!(desk.room.logged(handed).acts, [verdict]);
 }
 
 /// Break: send it as an ask that says nothing of its answer.

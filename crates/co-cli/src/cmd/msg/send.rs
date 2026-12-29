@@ -403,6 +403,10 @@ impl Send {
                 tracing::warn!(%error, "co msg send: which row waits for the answer is not known");
                 Ok(AskedRow::NoneHeld)
             }
+            // No act can end such an ask.
+            Ok(AskedRow::Unplanned(row)) => {
+                Err(Refusal::new(format!("not sent: {row} is no row of a plan")))
+            }
             row => row,
         }
     }
@@ -558,8 +562,8 @@ impl fmt::Display for Landing {
                 let by_hand = match joint {
                     Joint::No => "",
                     Joint::Whole => ", by hand: it is a joint request",
-                    Joint::LeavesOpen => {
-                        ", by hand: it is a joint request, and those it joins stay open: the repository allows no merge commit"
+                    Joint::Unmerged => {
+                        ", by hand: it is a joint request, and none of those it joins counts as merged: the repository allows no merge commit"
                     }
                 };
                 writeln!(f, "merges by {method}{by_hand}")
