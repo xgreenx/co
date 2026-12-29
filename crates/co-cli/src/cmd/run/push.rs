@@ -155,10 +155,16 @@ impl Pushing<'_, '_> {
         }
         let (remote, sent) = match self.git.would(&call, &words, self.cwd)? {
             Would::Send(remote, sent) => (remote, sent),
-            // git's own words say why.
+            // git's own words say why, but where a signal ended it.
             Would::Fail(done) => {
                 self.says(&String::from_utf8_lossy(&done.stdout));
                 self.says(&String::from_utf8_lossy(&done.stderr));
+                // The remote's end may write a line though a signal ended git.
+                if let Some(signal) = done.signal {
+                    self.says(&format!(
+                        "co: nothing was sent: a signal ended git, {signal}\n"
+                    ));
+                }
                 let code = done.code.and_then(|code| u8::try_from(code).ok());
                 return Ok(Next::Ends(code.map_or(ExitCode::FAILURE, ExitCode::from)));
             }

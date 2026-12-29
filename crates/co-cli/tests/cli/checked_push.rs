@@ -592,6 +592,26 @@ fn a_forced_push_over_another_commit_than_git_compared_leaves_the_one_under_way(
     pushes.over(2);
 }
 
+/// Breaks: say nothing of the signal that ended git; or add to git's own words.
+#[test]
+fn a_push_whose_git_a_signal_ended_says_so() {
+    let pushes = Pushes::new();
+    let hook = pushes.clone().join(".git/hooks/pre-push");
+    let mine = "co: nothing was sent: ";
+    hook.script("#!/bin/sh\nkill -KILL $PPID\n")
+        .expect("a hook");
+    let said = pushes.refused(&["push", "origin", "lights"]);
+    assert!(
+        said.ends_with(&format!("{mine}a signal ended git, 9\n")),
+        "{said}"
+    );
+    hook.script("#!/bin/sh\necho too dark >&2\nexit 1\n")
+        .expect("a hook");
+    let said = pushes.refused(&["push", "origin", "lights"]);
+    assert!(said.contains("too dark") && !said.contains(mine), "{said}");
+    assert_eq!(pushes.tip(LIGHTS), "");
+}
+
 /// Break: have the branch that the clone stands on follow what another one is pushed to.
 #[test]
 fn the_branch_that_is_pushed_follows_and_no_other() {
