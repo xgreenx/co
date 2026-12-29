@@ -27,10 +27,14 @@ use std::{
             Ordering,
         },
     },
+    time::Duration,
 };
 
 use clap::Parser;
-use co_cli::cmd::company::MergeArgs;
+use co_cli::cmd::company::{
+    MergeArgs,
+    Reached,
+};
 use co_command::ghapp::handed::{
     Handed,
     Secret,
@@ -50,6 +54,7 @@ use co_core::{
     PrSettled,
     PrState,
     PullRequestRef,
+    RunError,
     UnreadFiles,
     company::OWNER,
     daemon::{
@@ -2055,6 +2060,9 @@ struct Joining {
 impl Joining {
     /// The branch of the request that takes the other in.
     const THEIRS: &'static str = "theirs";
+    /// The folder of the answers that the stand-in `gh` lists after each edit of a text, one an edit in the order of their
+    /// names; where none is left, the list stays.
+    const AFTER: &'static str = "after";
 
     /// With `theirs` changing `their_file` and the checkout's branch `own_file`, and a stand-in `gh` that lists the open
     /// requests `listed`, tells [`URL`] as `state` and keeps the text of each it edits.
@@ -2082,11 +2090,7 @@ impl Joining {
         checkout.commit(own_file, "own\n");
         folder.run(&["push", "--quiet", "origin", "main", Self::THEIRS]);
         let open = case.tools.path().join("open.json");
-        let nodes = serde_json::to_string(listed).expect("the requests");
-        let answer = format!(
-            r#"{{"data":{{"repository":{{"pullRequests":{{"nodes":{nodes}}}}}}}}}"#
-        );
-        fs::write(&open, answer).expect("the open requests");
+        fs::write(&open, Self::answer(listed)).expect("the open requests");
         let head = folder.head();
         let viewed = Viewed {
             url: URL,
@@ -2117,8 +2121,10 @@ impl Joining {
             ),
             format!("*headRefName*) cat '{}' ;;", open.display()),
             format!(
-                "\"pr edit \"*) cat > '{}' ;;",
-                case.tools.path().join("body").display()
+                "\"pr edit \"*) cat > '{}'; for next in '{}'/*; do [ ! -e \"$next\" ] || mv \"$next\" '{}'; break; done ;;",
+                case.tools.path().join("body").display(),
+                case.tools.path().join(Self::AFTER).display(),
+                open.display()
             ),
             "\"pr close \"*|\"pr create \"*) ;;".to_owned(),
             "*) echo \"no stand-in for gh $*\" >&2; exit 1 ;;".to_owned(),
@@ -2134,6 +2140,33 @@ impl Joining {
             origin,
             checkout,
         }
+    }
+
+    /// GitHub's answer that lists the open requests `listed`.
+    fn answer(listed: &[Listed<'_>]) -> String {
+        let nodes = serde_json::to_string(listed).expect("the requests");
+        format!(r#"{{"data":{{"repository":{{"pullRequests":{{"nodes":{nodes}}}}}}}}}"#)
+    }
+
+    /// After each edit of the text of [`URL`] it reads as the next of `texts`.
+    fn others_write(&self, texts: &[&str]) {
+        let after = self.case.tools.path().join(Self::AFTER);
+        fs::create_dir(&after).expect("a folder");
+        for (at, body) in texts.iter().enumerate() {
+            let theirs = Listed {
+                body,
+                ..Listed::of(9, Self::THEIRS, "b.txt")
+            };
+            fs::write(after.join(at.to_string()), Self::answer(&[theirs]))
+                .expect("their text");
+        }
+    }
+
+    /// How often a join edited a text.
+    fn edits(&self) -> usize {
+        let calls = self.case.gh_calls();
+        let edits = calls.iter().filter(|call| call.starts_with("pr edit"));
+        edits.count()
     }
 
     /// The team lead linked `url` for the row `Bread`.
@@ -2184,6 +2217,19 @@ impl Joining {
             plan,
         )
         .expect("the plan");
+    }
+
+    /// Has `git push` say what its checks ended with, and `change` the list of open requests right after it.
+    fn once_pushed(&self, change: &str) {
+        let tools = self.case.tools.path();
+        let path = std::env::var("PATH").expect("a PATH");
+        let script = format!(
+            "#!/bin/sh\nPATH='{path}' git \"$@\" || exit\nif [ \"$1\" = push ]; then echo '**Pushed: all of it**' >&2; {change} \
+             '{open}'; fi\n",
+            open = tools.join("open.json").display()
+        );
+        let git = tools.join("git");
+        git.script(&script).expect("the stand-in git");
     }
 
     fn joins(&self) -> Ran {
@@ -2423,6 +2469,78 @@ fn a_join_puts_the_commits_onto_the_other_branch_and_closes_the_own_request() {
     );
     let trees = joining.checkout.path().run(&["worktree", "list"]);
     assert_eq!(trees.lines().count(), 1, "{trees}");
+}
+
+/// Somebody writes into the text while the join pushes. Breaks: write the line into the text that was read before the push;
+/// or write once more while GitHub answers with the text from before the write.
+#[test]
+fn a_join_keeps_what_others_wrote_into_the_text_while_it_pushed() {
+    let listed = [Listed::of(9, Joining::THEIRS, "b.txt")];
+    let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+    joining.plans();
+    joining.links_for_a_row(URL);
+    let tools = joining.case.tools.path();
+    let theirs = Listed {
+        body: "Why it is.\n\nWords of another part.",
+        ..Listed::of(9, Joining::THEIRS, "b.txt")
+    };
+    let meanwhile = tools.join("meanwhile.json");
+    fs::write(&meanwhile, Joining::answer(&[theirs])).expect("their words");
+    let path = std::env::var("PATH").expect("a PATH");
+    let script = format!(
+        "#!/bin/sh\nif [ \"$1\" = push ]; then mv '{}' '{}'; fi\nPATH='{path}' exec git \"$@\"\n",
+        meanwhile.display(),
+        tools.join("open.json").display()
+    );
+    tools.join("git").script(&script).expect("the stand-in git");
+    let ran = joining.joins_with(&["--row", "Bread"]);
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+    assert!(!meanwhile.exists(), "their words came while it pushed");
+    let body = fs::read_to_string(tools.join("body")).expect("the text");
+    assert_eq!(
+        body,
+        format!(
+            "Why it is.\n\nWords of another part.\n\n**Joined**\n\n- c.txt, from the branch `{BRANCH}`\n"
+        )
+    );
+    assert_eq!(joining.edits(), 1);
+}
+
+/// Another join read the text before this one wrote, and wrote after it. Breaks: write once and look no more; write the
+/// line into the text that this one had read; or write again where the line stands.
+#[test]
+fn a_join_whose_line_another_one_wrote_over_writes_it_beside_theirs() {
+    let listed = [Listed::of(9, Joining::THEIRS, "b.txt")];
+    let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+    joining.plans();
+    joining.links_for_a_row(URL);
+    let tools = joining.case.tools.path();
+    let other = "Why it is.\n\n**Joined**\n\n- d.txt, from the branch `other`";
+    let both = format!("{other}\n- c.txt, from the branch `{BRANCH}`\n");
+    joining.others_write(&[other, &both]);
+    let ran = joining.joins_with(&["--row", "Bread"]);
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+    let body = fs::read_to_string(tools.join("body")).expect("the text");
+    assert_eq!(body, both);
+    assert_eq!(joining.edits(), 2);
+}
+
+/// Breaks: write for as long as others do; or say nothing of a line that is not there.
+#[test]
+fn a_join_whose_line_is_written_over_each_time_says_so() {
+    let listed = [Listed::of(9, Joining::THEIRS, "b.txt")];
+    let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+    joining.plans();
+    joining.links_for_a_row(URL);
+    joining.others_write(&["One.", "Two.", "Three.", "Four."]);
+    let ran = joining.joins_with(&["--row", "Bread"]);
+    assert_eq!(ran.code, Some(0), "the commits stand there: {}", ran.err);
+    assert!(
+        ran.err.contains("others wrote over it 3 times"),
+        "{}",
+        ran.err
+    );
+    assert_eq!(joining.edits(), 3);
 }
 
 /// Break: start the gh that edits or closes a request without the empty settings.
@@ -2838,6 +2956,69 @@ fn a_join_whose_push_is_checked_first_is_ended_by_the_next_one() {
     assert!(body.ends_with(&line), "{body}");
 }
 
+/// Breaks: hide what the push said of its checks; leave out how a call that is cut off is ended; or write over what the author
+/// wrote in the text during the checks.
+#[test]
+fn a_join_waits_for_the_checks_of_its_push_and_ends_in_the_same_call() {
+    let listed = [Listed {
+        body: "An old text",
+        ..Listed::of(9, Joining::THEIRS, "b.txt")
+    }];
+    let joining = Joining::of("b.txt", "Cargo.toml", &listed, "OPEN");
+    joining.plans();
+    joining.once_pushed("sed -i.old 's/An old text/A newer text/'");
+    let ran = joining.joins_with(&["--row", "Bread"]);
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+    let again = format!("co pr join {URL} --row Bread");
+    let parts = [
+        &again,
+        "**Pushed: all of it**",
+        "1 commit put onto the branch of",
+    ];
+    let places = parts.map(|part| ran.out.find(part));
+    assert!(places.is_sorted() && places[0].is_some(), "{}", ran.out);
+    let body = fs::read_to_string(joining.case.tools.path().join("body"));
+    let body = body.expect("the text");
+    assert!(body.starts_with("A newer text\n"), "{body}");
+    assert_eq!(joining.theirs().lines().count(), 3, "{}", joining.theirs());
+}
+
+/// Break: end a join with an error of git while the checks of its push go on, or wait for a message about one without checks.
+#[test]
+fn a_join_that_waited_too_long_for_checks_is_ended_by_the_next_one() {
+    let late = || {
+        Err(RunError::Timeout {
+            program: "git".to_owned(),
+            deadline: Duration::from_secs(9),
+        })
+    };
+    let waits = Reached::of(late(), true).expect("the checks go on");
+    let Reached::Waits(said) = waits else {
+        panic!("{waits:?}");
+    };
+    assert!(said.contains("waited 9s"), "{said}");
+    Reached::of(late(), false).expect_err("nothing goes on");
+}
+
+/// Break: write the text as it was read before the checks into a request that the list has no more.
+#[test]
+fn a_join_whose_request_left_the_list_during_the_checks_writes_nothing() {
+    let listed = [
+        Listed::of(9, Joining::THEIRS, "b.txt"),
+        Listed::of(31, BRANCH, "Cargo.toml"),
+    ];
+    let joining = Joining::of("b.txt", "Cargo.toml", &listed, "OPEN");
+    joining
+        .once_pushed(r#"echo '{"data":{"repository":{"pullRequests":{"nodes":[]}}}}' >"#);
+    let ran = joining.joins();
+    assert_ne!(ran.code, Some(0), "{}", ran.out);
+    assert!(ran.err.contains("is open no more"), "{}", ran.err);
+    let calls = joining.case.gh_calls();
+    let writes =
+        |call: &String| call.starts_with("pr edit") || call.starts_with("pr close");
+    assert!(!calls.iter().any(writes), "{calls:?}");
+}
+
 /// Breaks: put a join in the place of a push to that branch which is still being checked; or let one to another branch hold
 /// it.
 #[test]
@@ -2926,18 +3107,18 @@ fn a_join_that_broke_off_after_its_push_is_ended_by_the_next_one() {
     );
 }
 
-/// Breaks: push what conflicts, or leave the folder it was tried in behind.
+/// Breaks: push what conflicts, leave the folder it was tried in behind, or name a file as git puts it in quotes.
 #[test]
 fn a_join_that_conflicts_pushes_nothing_and_names_the_files() {
     let joining = Joining::of(
-        "b.txt",
-        "b.txt",
-        &[Listed::of(9, Joining::THEIRS, "b.txt")],
+        "clé.txt",
+        "clé.txt",
+        &[Listed::of(9, Joining::THEIRS, "clé.txt")],
         "OPEN",
     );
     let ran = joining.joins();
     assert_ne!(ran.code, Some(0), "{}", ran.out);
-    assert!(ran.err.contains("the same lines of b.txt"), "{}", ran.err);
+    assert!(ran.err.contains("the same lines of clé.txt"), "{}", ran.err);
     assert_eq!(joining.theirs().lines().count(), 2, "{}", joining.theirs());
     assert!(joining.case.inbox("developer").is_empty());
     let trees = joining.checkout.path().run(&["worktree", "list"]);

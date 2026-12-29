@@ -1845,15 +1845,21 @@ fn a_refused_merge_tells_whether_the_lints_alone_kept_it() -> Outcome {
     Ok(())
 }
 
-/// Breaks: let another member than the team lead pass a file, or one that no fault of the tool keeps; take a pass without a
+/// Breaks: let another member than the team lead pass a file, or one that no such fault keeps; take a pass without a
 /// reason; or ask nothing of the store at the merge.
 #[test]
 fn a_file_that_the_tool_can_not_read_keeps_a_merge_until_a_team_lead_lets_it_pass()
 -> Outcome {
+    for gap in [Gap::Tool, Gap::Base] {
+        keeps_until_passed(gap("no such crate".to_owned()))?;
+    }
+    Ok(())
+}
+
+/// Has `gap` keep a merge until the team lead lets its file pass.
+fn keeps_until_passed(gap: Gap) -> Outcome {
     let desk = Desk::open()?.approved(URL)?;
-    desk.lints
-        .0
-        .replace(Some(Gap::Tool("no such crate".to_owned())));
+    desk.lints.0.replace(Some(gap));
     let merge = || {
         let github = github();
         let merge = Merge {
@@ -2329,6 +2335,51 @@ fn a_request_with_rows_of_several_members_merges_by_a_merge_commit() -> Outcome 
     assert_eq!(lands(["A", "D"], true)?, by_the_settings);
     assert_eq!(lands(["A", "C"], false)?, by_the_settings);
     assert!(by_the_settings.is_ok(), "{by_the_settings:?}");
+    Ok(())
+}
+
+/// Breaks: count the members of the first task that links the request alone, and the parts of two tasks are squashed into one;
+/// or let its merge line tell the method of the settings.
+#[test]
+fn a_request_with_rows_of_two_tasks_merges_by_a_merge_commit() -> Outcome {
+    let desk = Desk::open()?.approved(URL)?;
+    let theirs = |role: &str| format!("dry-{role} (took; was free (developer))");
+    let [one, other] = ["developer", "peer"].map(theirs);
+    let of = |row: &str| PrRow {
+        url: pull(URL).into(),
+        row: row.to_owned(),
+        beside: Vec::new(),
+    };
+    let another = desk.open_task("Another")?;
+    desk.plan(&[("A", &one, "", "open")])?;
+    desk.plan_of(
+        &another,
+        &[("B", &one, "", "open"), ("C", &other, "", "open")],
+    )?;
+    desk.write_as("developer", of("A"))?;
+    let told = |merge| -> Outcome<AskedMethod> {
+        let mut github = joining(&[])?;
+        github.merge_state.get_mut(URL).ok_or("PR 9")?.methods = allowed(merge);
+        Ok(desk
+            .co("developer")
+            .asked_method(&github, &pull(URL), false)?)
+    };
+    let alone = desk.lands(false, allowed(true))?;
+    assert_ne!(alone, Ok(MergeMethod::Merge));
+    let by_the_settings = told(true)?;
+    assert_ne!(by_the_settings, AskedMethod::Merge);
+    assert!(alone.is_ok(), "{alone:?}");
+    let linked = PrLinked {
+        url: pull(URL).into(),
+        author: String::new(),
+    };
+    desk.write_to(&another, "manager", linked)?;
+    desk.write_to(&another, "manager", of("B"))?;
+    assert_eq!(desk.lands(false, allowed(true))?, alone, "one member");
+    desk.write_to(&another, "manager", of("C"))?;
+    assert_eq!(desk.lands(false, allowed(true))?, Ok(MergeMethod::Merge));
+    assert_eq!(told(true)?, AskedMethod::Merge, "its merge line");
+    assert_eq!(told(false)?, by_the_settings, "none is allowed");
     Ok(())
 }
 

@@ -71,7 +71,10 @@ use crate::{
         CachePort,
         PORT,
     },
-    copies::Copies,
+    copies::{
+        Copies,
+        StepsBack as _,
+    },
     entry::{
         End,
         Entry,
@@ -212,8 +215,17 @@ pub enum Starts<'a> {
 
 /// Says what Clippy finds in a commit without a run of it.
 pub trait SaysClippy {
-    /// Whether that of `what` is nothing, once each place that it finds is in `log`; else why it says nothing of it.
-    fn is_clean(&self, what: &What, log: &mut dyn Write) -> Result<bool, Refusal>;
+    /// What it finds in that of `what`, once each place is in `log`; else why it says nothing of it.
+    fn said(&self, what: &What, log: &mut dyn Write) -> Result<Said, Refusal>;
+}
+
+/// What Clippy finds in a commit.
+#[derive(Debug)]
+pub struct Said {
+    /// Whether that is nothing.
+    pub is_clean: bool,
+    /// The [rewrites](crate::Offers::patch_of) that the compiler offers; none where it offers none.
+    pub patch: Option<String>,
 }
 
 /// A run in its own process. Its file is written from here alone, so an edit of the file changes nothing it does.
@@ -487,9 +499,19 @@ impl Turn {
         Ok(self.runs.write(&self.entry)?)
     }
 
-    /// The same, whose owner reads `text` of its end.
-    pub fn telling(mut self, text: String) -> Turn {
+    /// Writes what the checks of this push found up to now: who waits for it prints that before the next ones end.
+    pub fn found(&mut self, finds: Option<String>) -> Result<(), TurnError> {
+        if self.entry.finds == finds {
+            return Ok(());
+        }
+        self.entry.finds = finds;
+        Ok(self.runs.write(&self.entry)?)
+    }
+
+    /// The same, whose owner reads `text` of its end, and what its checks found.
+    pub fn telling(mut self, text: String, finds: Option<String>) -> Turn {
         self.entry.tells = Some(text);
+        self.entry.finds = finds;
         self
     }
 
@@ -611,9 +633,12 @@ impl Turn {
     /// Its end by what `says` tells of its commit.
     fn said(&self, says: &dyn SaysClippy) -> End {
         let mut log = io::stdout();
-        match says.is_clean(&self.entry.what, &mut log) {
-            Ok(true) => End::Passed,
-            Ok(false) => End::Failed(Some(1)),
+        match says.said(&self.entry.what, &mut log) {
+            Ok(Said { is_clean: true, .. }) => End::Passed,
+            Ok(Said { patch, .. }) => {
+                self.offers(patch, &mut log);
+                End::Failed(Some(1))
+            }
             Err(why) => {
                 if let Err(error) = writeln!(
                     log,
@@ -857,11 +882,26 @@ impl Turn {
                     Ok(_) => return End::Moved,
                     Err(error) => return End::Unstarted(error.to_string()),
                 }
-                let mut command = Command::new(&words[0]);
-                command
-                    .args(&words[1..])
-                    .envs(Env::current().without_builds().with_programs(folders).0)
-                    .current_dir(what.clone.join(&what.folder));
+                let env = Env::current().without_builds().with_programs(folders);
+                let folder = what.clone.join(&what.folder);
+                // What puts it behind is there, so its start says nothing of a program that is not.
+                if let Some(program) = what.command.first() {
+                    let found = match program.contains('/') {
+                        true => folder.join(program).exists(),
+                        false => env.which_real(program, &folder).is_some(),
+                    };
+                    if !found {
+                        let path = env.0.get(OsStr::new("PATH")).cloned();
+                        return End::not_there(
+                            program,
+                            Some(&folder),
+                            &path.unwrap_or_default(),
+                        );
+                    }
+                }
+                let place = self.entry.place.unwrap_or(1);
+                let mut command = Command::stepping_back(&words, place);
+                command.envs(env.0).current_dir(folder);
                 command
             }
         };
@@ -890,19 +930,7 @@ impl Turn {
         let mut child = match started {
             Ok(child) => child,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return End::Unstarted(match folder {
-                    Some(folder) if !folder.is_dir() => {
-                        format!(
-                            "the folder it runs in, {}, is not there",
-                            folder.display()
-                        )
-                    }
-                    _ if program.contains('/') => format!("`{program}` is not there"),
-                    _ => format!(
-                        "`{program}` is not on the daemon's PATH, {}",
-                        path.to_string_lossy()
-                    ),
-                });
+                return End::not_there(&program, folder.as_deref(), &path);
             }
             Err(error) => {
                 return End::Unstarted(format!("`{program}` did not start: {error}"))

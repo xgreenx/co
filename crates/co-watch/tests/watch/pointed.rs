@@ -43,6 +43,7 @@ use co_watch::{
     },
     duty::Duty as _,
     pointed::{
+        Before,
         PointAsk,
         PointServed,
         Pointed,
@@ -420,11 +421,15 @@ fn whoever_points_at_a_change_hears_of_the_end_of_its_build() {
     let stands = |waits| served.serve(ask(waits)).expect("an answer");
     assert_eq!(stands(true), Pointing::Rests);
     clone.hands_over(&clone.pointed);
-    assert_eq!(stands(false), Pointing::UnderWay);
+    let own = Before {
+        own: true,
+        others: 0,
+    };
+    assert_eq!(stands(false), Pointing::Behind(own));
     let began = Instant::now();
     let at_once = crowded.serve(ask(true)).expect("an answer");
     assert!(began.elapsed() < Duration::from_secs(50), "it waited");
-    assert_eq!(at_once, Pointing::UnderWay, "one more than wait at once");
+    assert_eq!(at_once, Pointing::Behind(own), "one more than wait at once");
 
     let mut duty = clone
         .desk
@@ -437,6 +442,67 @@ fn whoever_points_at_a_change_hears_of_the_end_of_its_build() {
     };
     duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
     assert_eq!(waits.join().expect("it ends"), Pointing::Rests);
+}
+
+/// Breaks: say of a change that waits that it is built now; count one that was handed over later among those before it, or leave
+/// out the one that is built.
+#[test]
+fn a_change_that_waits_is_told_how_many_builds_go_before_it() {
+    let clone = Clone::new();
+    let (news, heard) = clone.desk.hears();
+    let served = PointServed {
+        state: clone.desk.state.path().to_owned(),
+        waiting: AtomicUsize::new(0),
+        members: clone.members(),
+        reviewed: Arc::new(Open(Vec::new())),
+        news: Arc::new(news),
+    };
+    let stands = |pointed: &Pointed| {
+        let pointed = pointed.clone();
+        let waits = false;
+        served
+            .serve(PointAsk { pointed, waits })
+            .expect("an answer")
+    };
+    let mut changes: Vec<_> = (2..6)
+        .map(|n| Pointed {
+            head: Desk::head(&clone.path, n),
+            ..clone.pointed.clone()
+        })
+        .collect();
+    changes.sort_by(|one, other| one.head.as_str().cmp(other.head.as_str()));
+    // By its name it would go first.
+    let [late, line @ ..] = &changes[..] else {
+        panic!("no change");
+    };
+    line.iter().for_each(|one| clone.hands_over(one));
+
+    let compiler = &clone.desk.compiler;
+    compiler.halts(Some(&line[0].head));
+    let mut duty = clone.desk.duty(FakeGitHub::new(), &[]);
+    duty.reviewed = Arc::new(Open(Vec::new()));
+    duty.heard = heard;
+    let behind = |others| Pointing::Behind(Before { own: false, others });
+    thread::scope(|scope| {
+        let pass = scope.spawn(|| duty.pass(&mut KeepsNothing, Desk::at(0)).is_ok());
+        compiler.begun(|places| places.len() == 2);
+        clone.hands_over(late);
+        let told: Vec<_> = line.iter().chain([late]).map(stands).collect();
+        compiler.halts(None);
+        let expected = [Pointing::UnderWay, behind(1), behind(2), behind(3)];
+        assert_eq!(told, expected);
+        assert!(pass.join().expect("it ends"));
+    });
+    assert_eq!(stands(&line[2]), Pointing::Rests);
+}
+
+/// Break: name the daemon's own builds or the number of the others wrongly.
+#[test]
+fn what_goes_before_a_build_shows_as_when_it_begins() {
+    let told = |own, others| Before { own, others }.to_string();
+    assert_eq!(told(true, 0), "after builds of its own");
+    assert_eq!(told(false, 1), "after 1 other build");
+    assert_eq!(told(true, 2), "after builds of its own and 2 other builds");
 }
 
 /// Break: give an ask that waits for no build the time of one that does, so that a harness ends a command that a silent daemon

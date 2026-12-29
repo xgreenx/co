@@ -30,6 +30,8 @@ use co_store::origin::Origin;
 
 /// How long one call of git may take.
 const CALL: Duration = Duration::from_secs(60);
+/// How long a push whose commit is checked first is waited for. The checks go on after it.
+pub(crate) const CHECKED: Duration = Duration::from_secs(2 * 60 * 60);
 
 /// git in one folder.
 pub(crate) struct GitIn<'a> {

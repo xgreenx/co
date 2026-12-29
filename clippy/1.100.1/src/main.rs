@@ -157,9 +157,12 @@ fn main() -> ExitCode {
             rustc_driver::run_compiler(&words, &mut Plain);
         } else {
             words.extend(["--cfg", "clippy"].map(str::to_owned));
-            if env::var_os(REFUSES).is_some() {
-                words.extend(["-D", "warnings"].map(str::to_owned));
-            }
+            // A crate that denies a lint is read all the same, since its own compiler may not know that lint.
+            let lints = match env::var_os(REFUSES) {
+                Some(_) => ["-D", "warnings"],
+                None => ["--cap-lints", "warn"],
+            };
+            words.extend(lints.map(str::to_owned));
             rustc_driver::run_compiler(&words, &mut Clippy);
         }
         ExitCode::SUCCESS
