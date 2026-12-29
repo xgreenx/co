@@ -27,11 +27,11 @@ use co_watch::kernel::Kernel;
 use super::LOOK;
 
 /// A push that this process waits for.
-pub(super) struct Awaited<'q> {
-    pub(super) runs: &'q Runs,
+pub(crate) struct Awaited<'q> {
+    pub(crate) runs: &'q Runs,
     /// The run that makes it.
-    pub(super) id: u64,
-    pub(super) reader: Reader,
+    pub(crate) id: u64,
+    pub(crate) reader: Reader,
 }
 
 /// What a push waits for: one of its checks, before its turn or in it.
@@ -88,7 +88,7 @@ impl fmt::Display for Step<'_> {
 
 impl Awaited<'_> {
     /// Waits for the end of the push and prints it: success only where the commit was pushed.
-    pub(super) fn ends(self) -> Result<ExitCode, Refusal> {
+    pub(crate) fn ends(self) -> Result<ExitCode, Refusal> {
         let seen = self.over()?;
         let pushed = seen.state == State::Ended(End::Passed);
         let told = seen.entry.printed().unwrap_or_else(|| {
