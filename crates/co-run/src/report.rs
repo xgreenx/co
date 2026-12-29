@@ -50,8 +50,10 @@ static JUNIT: LazyLock<Regex> = pattern!(
 );
 /// What a report in the form of JUnit holds as it was printed; all else in it is escaped.
 static PRINTED: LazyLock<Regex> = pattern!(r"(?s)<!\[CDATA\[.*?\]\]>|<!--.*?-->");
-/// A test of such a report, or that it was skipped. A file has suites within suites, whose own sums count a test twice.
-static CASE: LazyLock<Regex> = pattern!(r"<(?:testcase|(skipped))[\s/>]");
+/// A test of such a report, or that it was skipped. A file has suites within suites, whose own sums count a test twice. A test
+/// that pytest expects to fail ran, though its report calls it skipped.
+static CASE: LazyLock<Regex> =
+    pattern!(r#"<skipped\s[^>]*\btype="pytest\.xfail"|<(?:(testcase)|(skipped))[\s/>]"#);
 /// The code of nextest for a run that picked no test. By any other one its report may lie where the project's own settings put
 /// it.
 const NO_TESTS: i32 = 4;
@@ -117,8 +119,6 @@ pub(crate) struct Written {
 
 /// How the words of the settings name the report's file.
 const PLACE: &str = "{report}";
-/// The words behind which a command names the program that it starts.
-const STARTS: [&str; 3] = ["npx", "exec", "-m"];
 
 /// A test program that the settings name, and how it writes its report.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -141,18 +141,29 @@ impl Reporter {
         self.written.words.iter().any(|word| word.contains(PLACE))
     }
 
-    /// Whether `command` starts it by itself.
+    /// Whether `command` starts it by itself, and certainly once: one that starts it in each of several packages hands each the
+    /// same file, which would hold the last report alone, and `npm exec` keeps the options before `--` for itself. Behind any
+    /// other words its text is counted.
     fn is_started_by(&self, command: &[String]) -> bool {
-        let Some((first, rest)) = self.name.split_first() else {
-            return false;
-        };
+        let name: Vec<&str> = self.name.iter().map(String::as_str).collect();
         let own = command.iter().take_while(|word| *word != "--").count();
-        let is_start =
-            |at: &usize| *at == 0 || STARTS.contains(&command[at - 1].as_str());
-        (0..own).filter(is_start).any(|at| {
-            let program = command[at].rsplit('/').next();
-            program == Some(first) && command[at + 1..own].starts_with(rest)
-        })
+        let words: Vec<&str> = command[..own].iter().map(String::as_str).collect();
+        let behind = match words.as_slice() {
+            ["npx", started @ ..]
+            | [_, "-m", started @ ..]
+            | ["pnpm" | "yarn", "exec", started @ ..]
+            | ["pnpm", "-C", _, "exec", started @ ..] => started,
+            _ => &[],
+        };
+        let named = |started: &[&str]| {
+            let (program, words) = started.split_first()?;
+            let (first, rest) = name.split_first()?;
+            let is_it = program.rsplit('/').next() == Some(*first);
+            Some(is_it && words.starts_with(rest))
+        };
+        [words.as_slice(), behind]
+            .into_iter()
+            .any(|started| named(started) == Some(true))
     }
 
     /// Puts its words into `command`, before what that hands on behind `--`, with `file` for the report's file.
@@ -609,10 +620,8 @@ impl Tests {
         }
         let (mut tests, mut skipped) = (0_u64, 0);
         for case in CASE.captures_iter(&report) {
-            match case.get(1) {
-                Some(_) => skipped += 1,
-                None => tests += 1,
-            }
+            tests += u64::from(case.get(1).is_some());
+            skipped += u64::from(case.get(2).is_some());
         }
         Ok(Some(tests.saturating_sub(skipped)))
     }

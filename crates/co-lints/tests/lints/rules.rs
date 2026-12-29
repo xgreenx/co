@@ -7,6 +7,8 @@ use std::{
 
 use co_core::{
     Build,
+    SwitchPosition,
+    Switches as _,
     UnreadFiles,
 };
 use co_lints::{
@@ -159,7 +161,6 @@ fn a_compiler_reads_rust_scripts_and_contracts_for_the_lints() {
             "value-written-twice",
             "unused-code",
             "copied-block",
-            "loosened-check",
             "contract-hole",
             "open-list-loop",
         ]
@@ -174,6 +175,21 @@ fn settings_of_an_earlier_version_read() {
         "[solc]\n\"0.8.33\" = [\"e3b0c442\"]\n[lint.unused-code]\nmode = \"off\"\n";
     let rules = rules(sums).expect("they read");
     assert_eq!(rules.mode("unused-code"), LintMode::Off);
+}
+
+/// Breaks: refuse settings that name a lint that is gone; run it; or tell nobody that its row does nothing.
+#[test]
+fn a_lint_that_is_gone_is_off_in_settings_that_name_it() {
+    let gone = |rules: &LintRules| {
+        let mut switches = rules.switches().into_iter();
+        switches.find(|(key, _)| key == "lint.loosened-check.mode")
+    };
+    let named = rules("[lint.loosened-check]\nmode = \"ask\"\n").expect("they read");
+    assert_eq!(named.mode("loosened-check"), LintMode::Off);
+    assert!(!named.hold());
+    let stands = gone(&named).map(|(_, stands)| stands);
+    assert_eq!(stands, Some(SwitchPosition::Off));
+    assert_eq!(gone(&rules("").expect("they read")), None);
 }
 
 /// Breaks: read a whole repository for a lint that is off, or for a change of files that no such lint reads.

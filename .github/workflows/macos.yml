@@ -91,7 +91,7 @@ jobs:
     if: ${{ !cancelled() && needs.due.outputs.tests != 'no' }}
     needs: [due]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 50
     outputs:
       machine: ${{ steps.machine.outputs.came }}
       passed: ${{ steps.passed.outputs.macos }}
@@ -104,22 +104,9 @@ jobs:
             nextest: universal-apple-darwin
             sha256: 0418664e66de28e13d9e2cf8c3e0db947b2f59c6d5133c593538aef4e23f4ca8
             run: |
-              # A branch that `co run add` pushes lists the tests it wants, a line each: `suite <name>` or `name <part of
-              # a name>`. They are words of a command, and no shell reads them. Main is tested whole.
-              if [ "$GITHUB_REF" != refs/heads/main ] && [ -f macos-tests.txt ]; then
-                words=()
-                while read -r kind word || [ -n "$kind" ]; do
-                  case $kind in
-                    suite) words+=(--test "$word") ;;
-                    name) words+=("$word") ;;
-                    *) echo "::error::macos-tests.txt holds neither a suite nor a name: $kind"; exit 1 ;;
-                  esac
-                done < macos-tests.txt
-                [ ${#words[@]} -gt 0 ] || { echo "::error::macos-tests.txt names no test"; exit 1; }
-                cargo nextest run --locked --no-fail-fast "${words[@]}"
-                exit
-              fi
               cargo clippy --locked --all-targets -- -D warnings
+              cargo nextest run --locked --no-run
+              echo "built=yes" >> "$GITHUB_OUTPUT"
               cargo nextest run --locked --no-fail-fast
     steps: &steps
       - name: Say that a machine came
@@ -132,7 +119,10 @@ jobs:
 
       - name: Install the toolchain
         # rust-toolchain.toml names the version, with clippy and rustfmt.
-        run: sh .github/again.sh rustup toolchain install
+        run: |
+          sh .github/again.sh rustup toolchain install
+          rust=$(sh .github/rust.sh)
+          echo "RUST=$rust" >> "$GITHUB_ENV"
 
       - name: Install nextest
         env:
@@ -162,26 +152,40 @@ jobs:
         id: clippy-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: clippy/1.100.1/target/release/co-clippy
+          path: clippy/${{ env.RUST }}/target/release/co-clippy
           key: co-clippy-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('clippy/**', 'crates/co-facts/**') }}
 
       - name: Build our clippy
         # It links the compiler itself, whose parts the toolchain leaves out.
         if: steps.clippy-cache.outputs.cache-hit != 'true'
         run: |
-          sh .github/again.sh rustup toolchain install 1.100.1 --profile minimal --component rustc-dev,llvm-tools
-          sh .github/again.sh sh clippy/fetch.sh 1.100.1
-          cd clippy/1.100.1
+          sh .github/again.sh rustup toolchain install "$RUST" --profile minimal --component rustc-dev,llvm-tools
+          sh .github/again.sh sh clippy/fetch.sh "$RUST"
+          cd "clippy/$RUST"
           cargo build --release --locked
 
       - name: Save our clippy
         if: github.ref == 'refs/heads/main' && steps.clippy-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: clippy/1.100.1/target/release/co-clippy
+          path: clippy/${{ env.RUST }}/target/release/co-clippy
           key: ${{ steps.clippy-cache.outputs.cache-primary-key }}
 
+      - name: Take the git that co needs
+        # A run of a commit starts Apple's git, and co needs 2.42 or newer, which Apple ships with Xcode 26.
+        run: |
+          xcode=$(printf '%s\n' /Applications/Xcode_26*.app | sort -V | tail -1)
+          if [ ! -d "$xcode" ]; then
+            echo "::error::this machine has no Xcode 26, so Apple's git here is too old for co"
+            exit 1
+          fi
+          sudo -n xcode-select -s "$xcode"
+          /usr/bin/git --version
+
       - name: ${{ matrix.name }}
+        id: tests
+        # It ends before the job does, so that the dependencies' build is kept where the time runs out too.
+        timeout-minutes: 43
         run: |
           # The tests commit, and a runner has no git identity.
           git config --global user.name CI
@@ -189,11 +193,13 @@ jobs:
           ${{ matrix.run }}
 
       - name: Leave the workspace's own output out of the cache
-        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        # A failed test keeps no build back. One that is not whole is never saved, since its key is written once.
+        id: cleaned
+        if: ${{ !cancelled() && steps.tests.outputs.built && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true' }}
         run: cargo clean --workspace
 
       - name: Save the dependencies' build
-        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        if: ${{ !cancelled() && steps.cleaned.outcome == 'success' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -213,7 +219,7 @@ jobs:
     if: ${{ !cancelled() && contains(fromJSON('["abandoned", "cancelled"]'), needs.macos.result) && !needs.macos.outputs.machine }}
     needs: [macos]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 50
     outputs:
       machine: ${{ steps.machine.outputs.came }}
       passed: ${{ steps.passed.outputs.macos }}
@@ -225,7 +231,7 @@ jobs:
     if: ${{ !cancelled() && contains(fromJSON('["abandoned", "cancelled"]'), needs.macos-again.result) && !needs.macos-again.outputs.machine }}
     needs: [macos-again]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 50
     outputs:
       machine: ${{ steps.machine.outputs.came }}
       passed: ${{ steps.passed.outputs.macos }}

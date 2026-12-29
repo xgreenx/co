@@ -164,6 +164,11 @@ impl CompanyRoles {
         self.all.contains(role)
     }
 
+    /// The positions that its members' verdicts count for, in their order.
+    pub fn reviewing(&self) -> impl Iterator<Item = &str> {
+        self.reviewing.iter().map(String::as_str)
+    }
+
     /// Whether a verdict of one of its roles can meet `group`.
     pub fn gives(&self, group: &[String]) -> bool {
         group

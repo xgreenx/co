@@ -64,6 +64,7 @@ mod traces;
 mod uses;
 mod ways;
 
+pub(crate) use asking::Picked;
 pub use asking::{
     AskedAt,
     AskedTask,
@@ -891,17 +892,28 @@ impl AnswerLog {
         })
     }
 
-    /// What `session` answered to the questions of its role at any head of the pull request, the newest answer of each:
-    /// one answered at an earlier head stands at a later one.
-    fn own(&self, session: &str) -> HashMap<&QuestionName, &OwnAnswered> {
-        let here = self.0.iter().filter(|row| row.session == session);
-        let answers = here.filter_map(|row| match &row.body {
-            RowBody::ReviewAnswered { answers, .. } => Some(answers),
+    /// The answers of `session` that stand at `sha` for the questions `put` to it, the newest of each: one to a question
+    /// for each review stands at its own head alone, any other at each later head too.
+    fn own(
+        &self,
+        session: &str,
+        sha: &Sha,
+        put: &[Picked<'_>],
+    ) -> HashMap<&QuestionName, &OwnAnswered> {
+        let each: HashSet<&QuestionName> = put
+            .iter()
+            .filter(|picked| picked.question.each_review)
+            .map(|picked| picked.question.name)
+            .collect();
+        let of_session = self.0.iter().filter(|row| row.session == session);
+        let answers = of_session.filter_map(|row| match &row.body {
+            RowBody::ReviewAnswered { answers, .. } => Some((row, answers)),
             _ => None,
         });
         answers
-            .flatten()
-            .map(|answer| (&answer.question, answer))
+            .flat_map(|(row, answers)| answers.iter().map(move |answer| (row, answer)))
+            .filter(|(row, answer)| row.sha == *sha || !each.contains(&answer.question))
+            .map(|(_, answer)| (&answer.question, answer))
             .collect()
     }
 

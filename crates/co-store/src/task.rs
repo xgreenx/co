@@ -191,6 +191,8 @@ pub use turn::{
     Entry,
     OpenFinding,
     Round,
+    SINCE_LINKS,
+    SINCE_SHARE,
     Seat,
     Seated,
     SinceSize,

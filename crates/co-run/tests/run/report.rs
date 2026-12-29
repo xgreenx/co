@@ -326,7 +326,8 @@ const PYTEST: &str = "--junitxml=";
 const VITEST: &str = "--outputFile.json=";
 const JEST: &str = "--outputFile=";
 
-/// Breaks: count by the last line that the program prints; count a skipped test, or one that an output names; know the program
+/// Breaks: count by the last line that the program prints; count a skipped test, or one that an output names; pass over one that is
+/// expected to fail; know the program
 /// only as the first word; hand its flags on behind `--`; or run a file here that does not compile.
 #[test]
 fn a_program_of_the_settings_is_counted_by_its_report() -> Outcome {
@@ -345,10 +346,11 @@ fn a_program_of_the_settings_is_counted_by_its_report() -> Outcome {
         include_str!("reports/jest-none.json"),
     ];
     for (command, flag, report, code, end) in [
-        ("pytest -q", PYTEST, of_pytest, 1, ran(1, 4)),
-        ("python3 -m pytest", PYTEST, of_pytest, 1, ran(1, 4)),
-        ("pytest -- test_oven.py", PYTEST, of_pytest, 1, ran(1, 4)),
-        ("env -C . pytest", PYTEST, of_pytest, 1, ran(1, 4)),
+        ("pytest -q", PYTEST, of_pytest, 1, ran(1, 5)),
+        ("python3 -m pytest", PYTEST, of_pytest, 1, ran(1, 5)),
+        ("pytest -m slow", PYTEST, of_pytest, 1, ran(1, 5)),
+        ("pytest -- test_oven.py", PYTEST, of_pytest, 1, ran(1, 5)),
+        ("env -C . pytest", PYTEST, of_pytest, 1, ran(1, 5)),
         ("pytest", PYTEST, printed, 0, ran(0, 1)),
         ("pytest", PYTEST, broken[0], 2, ran(2, 1)),
         ("pytest", PYTEST, nothing[0], 5, none()),
@@ -494,6 +496,31 @@ fn a_report_that_does_not_read_leaves_the_number_unknown() -> Outcome {
     let (end, log) = programs.tells(&["npx", "playwright", "test"])?;
     assert_eq!(end, ended(1, Tested::Unknown));
     assert!(log.len() < 1_000, "{log}");
+    Ok(())
+}
+
+/// Breaks: hand each start the same file, so that the last package's report stands for all; or hand npm the words for a
+/// report, which it keeps for itself.
+#[test]
+fn a_program_that_starts_in_each_package_or_by_npm_is_counted_by_its_text() -> Outcome {
+    let packages =
+        "for tests in 3 1; do echo \"      Tests  $tests passed ($tests)\"; done";
+    for command in [
+        "pnpm -r exec vitest run",
+        "pnpm --filter=./packages/* exec vitest run",
+        "pnpm --filter door exec vitest run",
+        "pnpm recursive exec vitest run",
+        "yarn workspaces foreach -A exec vitest run",
+        "lerna exec vitest run",
+        "npm exec vitest run",
+    ] {
+        let names = ["pnpm", "yarn", "lerna", "npm"];
+        let programs = Programs::of(&names.map(|name| (name, packages)))?;
+        let words: Vec<&str> = command.split(' ').collect();
+        let (end, log) = programs.tells(&words)?;
+        assert_eq!(end, ran(0, 4), "{command}: {log}");
+        assert!(!log.contains("outputFile"), "{command}: {log}");
+    }
     Ok(())
 }
 

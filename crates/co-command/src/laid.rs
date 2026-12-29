@@ -308,6 +308,8 @@ pub struct Places {
     programs: Vec<Place>,
     /// The address of the owner's commits in a clone of a repository strangers read, where the settings name one.
     email: Option<Place>,
+    /// The repository of co's own code.
+    tool: Place,
     /// The repositories strangers read.
     public: Vec<&'static str>,
 }
@@ -351,6 +353,7 @@ impl Places {
                 .map(str::parse)
                 .collect::<Result<_, _>>()?,
             email: settings.email.as_deref().map(str::parse).transpose()?,
+            tool: settings.program_repository.parse()?,
             public: settings.public_repositories.clone(),
         })
     }
@@ -366,7 +369,8 @@ impl Places {
             .replace("@PROGRAMS@", &programs)
             .replace("@CHECKOUT@", &self.checkout.0)
             .replace("@WORK@", &self.work.0)
-            .replace("@MAIN@", &self.main.0);
+            .replace("@MAIN@", &self.main.0)
+            .replace("@TOOL@", &self.tool.0);
         match &self.email {
             Some(email) => filled.replace("@EMAIL@", &email.0),
             None => filled,

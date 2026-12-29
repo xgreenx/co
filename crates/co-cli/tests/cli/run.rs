@@ -666,6 +666,24 @@ fn a_listed_run_says_how_many_tests_ran() {
     }
 }
 
+/// Break: count by cargo's, nextest's and Playwright's lines alone, and leave out the runners that the settings name.
+#[test]
+fn a_run_here_is_counted_by_the_runners_of_the_settings() {
+    let (company, case) = Case::scripted("");
+    case.path("bin/cargo")
+        .script("#!/bin/sh\necho '2 baked, 1 burnt, 4 raw'\n")
+        .expect("a cargo");
+    let settings = "[[runner]]\nname = \"oven\"\nsummary = 'raw$'\nnumber = '(\\d+) (?:baked|burnt)'\n";
+    fs::write(company.at("build/tests.toml"), settings).expect("the settings");
+    case.passes(
+        "ada",
+        &["add", "--", "cargo", "test", "-p", "engine", "a_name"],
+    );
+    case.ended(1);
+    let listed = case.passes("ada", &["list", "1"]);
+    assert!(listed.contains(" min, 3 tests ran, "), "{listed}");
+}
+
 #[test]
 fn a_program_the_settings_do_not_list_is_refused_and_not_queued() {
     let case = Case::new();

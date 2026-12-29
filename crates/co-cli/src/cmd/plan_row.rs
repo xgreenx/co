@@ -8,6 +8,10 @@ use clap::{
     Subcommand,
 };
 use co_core::{
+    ARCHITECT,
+    CompanyRoles,
+    DEVELOPER,
+    MANAGER,
     PullRequestRef,
     Refusal,
     TaskId,
@@ -248,6 +252,21 @@ impl PlanRowArgs {
             .any(|points| points >= Points::DESIGNED)
     }
 
+    /// How `--role` names who else writes a design in a company with `roles`.
+    fn asked(roles: &CompanyRoles) -> String {
+        let others: Vec<&str> = roles
+            .reviewing()
+            .filter(|role| ![ARCHITECT, DEVELOPER, MANAGER].contains(role))
+            .collect();
+        match others.is_empty() {
+            true => "`--role architect`, since no other role here reviews".to_owned(),
+            false => format!(
+                "`--role <role>`, once for each, of {}, or `--role architect` where nobody else does",
+                others.join(", ")
+            ),
+        }
+    }
+
     /// The design to open once `co` wrote the row, where it stood as `held` before; none for a row that needs none, as one
     /// that somebody took or that has a design. Refused where the row needs one and nobody says who writes it, and for roles
     /// that can open none.
@@ -269,10 +288,10 @@ impl PlanRowArgs {
             }
             return Err(Refusal::new(format!(
                 "a row of {} points or more is designed and split before anybody builds it: name who writes the design of {} \
-                 beside an architect and a developer, `--role security-auditor`, once for each, or `--role architect` where \
-                 nobody else does",
+                 beside an architect and a developer, {}",
                 Points::DESIGNED,
-                self.row
+                self.row,
+                PlanRowArgs::asked(&co.config.roles)
             )));
         }
         if let Some(merged) = merged {

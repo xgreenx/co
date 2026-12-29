@@ -326,8 +326,8 @@ fn a_question_that_led_to_a_finding_comes_back_once() -> Outcome {
     assert!(said.contains(&mended), "{said}");
     assert_eq!(names(&said), ["same", "simpler", "names", "claim"]);
     assert_eq!(case.before("second")?, Some(said), "the same head");
-    // It picks "hack", "caller", "shape" and "claim"; all but "hack" stand answered from the first head.
-    assert_eq!(case.names("peer", URL)?, ["hack"]);
+    // It picks "hack", "caller", "shape" and "claim"; "caller" and "shape" stand answered from the first head.
+    assert_eq!(case.names("peer", URL)?, ["hack", "claim"]);
     case.approved("second", &case.head)?;
     case.push(&head(2), SHAPE);
     let later = case.before("peer")?.ok_or("nothing")?;
@@ -460,6 +460,35 @@ fn a_question_for_each_review_is_asked_at_every_head_and_of_every_reviewer() -> 
     case.approved("peer", &case.head)?;
     case.push(&head(1), STATEMENT);
     assert_eq!(case.names("peer", URL)?[..2], ["names", "hack"]);
+    Ok(())
+}
+
+/// Breaks: take the answer of an earlier head for one at this head; ask it again at the head it was answered at; ask the
+/// others again too; or drop an answer that says the same as the one before.
+#[test]
+fn an_answer_to_a_question_for_each_review_stands_at_its_own_head_alone() -> Outcome {
+    let mut case = Case::picks()?;
+    let last = "name = \"own-last\"\n";
+    let each = PICKS.replace(last, &format!("{last}each_review = true\n"));
+    case.set("questions.toml", &each.replace("review = 3", "review = 30"))?;
+    let answer = |question| OwnEntry {
+        question,
+        shown: None,
+        cannot: Some("nothing to show"),
+        finding: None,
+    };
+    let of_each = ["names", "hack", "claim"].map(answer);
+    let of_others = ["caller", "same", "shape", "simpler"].map(answer);
+    let all = [&of_each[..], &of_others[..]].concat();
+    assert_eq!(case.own("peer", &[], &all)?, "");
+    assert_eq!(case.own("peer", &[], &[])?, "", "at the same head");
+
+    case.push(&head(1), SHAPE);
+    let refused = case.own_refused("peer", &[], &[])?;
+    assert_eq!(names(&refused), ["names", "hack", "claim"], "{refused}");
+    assert_eq!(case.names("peer", URL)?, ["names", "hack", "claim"]);
+    assert_eq!(case.own("peer", &[], &of_each)?, "");
+    assert_eq!(case.own("peer", &[], &[])?, "", "the same words are kept");
     Ok(())
 }
 
