@@ -69,6 +69,9 @@ const AGAIN: Duration = Duration::from_millis(20);
 const ASK: Duration = Duration::from_secs(60);
 /// The most that is kept of what a fenced program writes to each of its outputs.
 const OUTPUT: u64 = 256 * 1024 * 1024;
+/// How much longer than the build a processor may work for one of its programs: the watch ends one that only computes first,
+/// and says why.
+const SPARE: Duration = Duration::from_secs(60);
 /// Limits itself, then becomes the program: `$0` is the most processes of this user, `$1` the seconds that a processor may
 /// work for one of them. So one that lost its watch ends too.
 const LIMITED: &str = r#"ulimit -u "$0" && ulimit -t "$1" && shift && exec "$@""#;
@@ -285,7 +288,7 @@ impl Fence {
             "-c",
             LIMITED,
             &most.to_string(),
-            &self.inside.bounds.time.as_secs().max(1).to_string(),
+            &(self.inside.bounds.time + SPARE).as_secs().to_string(),
             SANDBOX,
             "-p",
             &self.profile(may)?,

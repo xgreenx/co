@@ -1,0 +1,1 @@
+- **A build that takes longer than its time says so,** also where its script only computes: on macOS it could end by the limit of the processor, with `signal: 24` as its reason.

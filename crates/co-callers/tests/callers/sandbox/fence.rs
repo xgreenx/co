@@ -1108,7 +1108,8 @@ fn code_of_others_that_does_not_compile_is_told_in_our_words() -> Outcome {
     Ok(())
 }
 
-/// Breaks: let the watch pass over the time; tell that the next build would end so too.
+/// Breaks: let the watch pass over the time; let the limit of the processor end the script before the watch does; tell that
+/// the next build would end so too.
 #[test]
 fn a_build_that_never_ends_is_ended() -> Outcome {
     let project = Project::whose_script_is_compiled("loop {}")?;
