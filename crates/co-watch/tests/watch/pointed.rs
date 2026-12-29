@@ -26,6 +26,7 @@ use std::{
 
 use co_callers::{
     NoIndex,
+    ReadBy,
     Shelf,
     Why,
 };
@@ -206,6 +207,21 @@ fn a_change_of_a_clone_that_nobody_named_is_built_as_other_people_s() {
             "each base has its own answer"
         );
     }
+}
+
+/// Break: build a change of a repository where nobody works without the features that the settings name for it.
+#[test]
+fn a_change_of_a_clone_is_built_with_the_features_of_its_repository() {
+    let clone = Clone::new();
+    let read_by = ReadBy {
+        features: ["more".parse().expect("a feature")].into(),
+        ..ReadBy::default()
+    };
+    clone.desk.compiler.says(Some(read_by.clone()));
+    clone.hands_over(&clone.pointed);
+    assert!(clone.passes());
+    let both = [read_by.clone(), read_by];
+    assert_eq!(clone.desk.compiler.read_by(), both, "the base and the head");
 }
 
 /// A build goes on where its daemon ends, and starts git in its copy until its end. Breaks: make the copy of a change where a

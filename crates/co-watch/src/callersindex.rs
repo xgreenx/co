@@ -1004,10 +1004,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
         self.reviewed.work_goes_on_in(ours.cloned().collect());
         let repos = self.in_work(&turns, &named);
         kept = kept.and(self.fetch_beside(&named.ours.projects, &pushed, now));
-        for (repo, read_by) in self.compiler.settings(&repos) {
-            let kept_now = self.watched(&repo).shelf().keep_settings(&read_by);
-            kept = kept.and(kept_now.map_err(CallersIndexError::from));
-        }
+        kept = kept.and(self.keep_settings(&repos));
         for repo in &repos {
             if self.mains.last(repo).is_none() {
                 kept = kept.and(self.main_of(repo, now).map(drop));
@@ -1025,7 +1022,9 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
         kept = kept.and(self.build_ours((&mut turns, &mut tried), first, &named, &time));
         kept = kept.and(self.build_pointed((&mut turns, &mut tried), &named, &time));
         // After a start the open requests are known only now, and with them the repositories in work.
-        let mut followed: Vec<_> = self.in_work(&turns, &named).into_iter().collect();
+        let followed = self.in_work(&turns, &named);
+        kept = kept.and(self.keep_settings(&followed));
+        let mut followed: Vec<_> = followed.into_iter().collect();
         if !followed.is_empty() {
             turns.lines.cut_mains.keep_only(&followed);
         }
@@ -1116,6 +1115,14 @@ impl<G: GitHub> CallersIndex<G> {
             },
             of_tasks: of_tasks.collect(),
         })
+    }
+
+    /// Keeps what the settings say now of the indexes of each of `repos`, for the builds that follow.
+    fn keep_settings(&self, repos: &BTreeSet<Repo>) -> Result<(), CallersIndexError> {
+        for (repo, read_by) in self.compiler.settings(repos) {
+            Shelf::of(&self.state, &repo).keep_settings(&read_by)?;
+        }
+        Ok(())
     }
 
     /// The repositories in work: those with an open request, and those of `named` that `turns` say somebody works in, once the
@@ -1473,6 +1480,8 @@ impl<G: GitHub> CallersIndex<G> {
         let left = self.made_way.left_of(pointed);
         self.made_way.stopped.remove(&pointed.repo);
         let copied = pointed.copied(&self.members, &self.state, &git)?;
+        // Nobody may work in its repository.
+        self.keep_settings(&[pointed.repo.clone()].into())?;
         let own = Shelf::of(&self.state, &pointed.repo);
         let shelf = own.pointed();
         let compiler = Arc::clone(&self.compiler);
