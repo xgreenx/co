@@ -23,10 +23,7 @@ use co_core::{
 };
 use co_sys::Bytes;
 
-use super::{
-    fetch::Sum,
-    stepsback::StepsBack,
-};
+use super::fetch::Sum;
 use crate::cmd::daemon::compiler::Carried;
 
 /// How long git may take to compare two commits.
@@ -51,8 +48,8 @@ pub struct Here<'h> {
     pub carried: Carried,
     /// The commit that the program that runs was built from, by its short name.
     pub serves: Option<&'h str>,
-    /// What starts programs, each behind those that somebody waits for.
-    pub runner: StepsBack<'h>,
+    /// What starts programs.
+    pub runner: &'h dyn CommandRunner,
 }
 
 /// A program that was built here.
@@ -71,7 +68,7 @@ impl Here<'_> {
     pub fn build(&self, commit: &Sha) -> Result<Built, MakeError> {
         let packed = self.clippy(commit)?;
         let program = self
-            .making(commit, &self.folder.join("program"), &self.runner)
+            .making(commit, &self.folder.join("program"))
             .program(&packed)?;
         Ok(Built {
             sum: Sum::of(&program),
@@ -85,12 +82,12 @@ impl Here<'_> {
     pub fn tests(&self, commit: &Sha, scripts: &Path) -> Result<Results, Refusal> {
         let packed = self.clippy(commit)?;
         let folder = self.folder.join("tests");
-        let making = self.making(commit, &folder, &self.runner);
+        let making = self.making(commit, &folder);
         let laid = making.lay(making.suites(&packed)?)?;
         let results = laid.run(Outside {
             compiler: &self.toolchain.join("bin"),
             scripts,
-            runner: &self.runner,
+            runner: self.runner,
         });
         Ok(results?)
     }
@@ -99,18 +96,11 @@ impl Here<'_> {
     fn clippy(&self, commit: &Sha) -> Result<Vec<u8>, MakeError> {
         match self.keeps_clippy(commit)? {
             true => Ok(self.carried.packed.to_vec()),
-            false => self
-                .making(commit, &self.folder.join("clippy"), &self.runner)
-                .clippy(),
+            false => self.making(commit, &self.folder.join("clippy")).clippy(),
         }
     }
 
-    fn making<'m>(
-        &'m self,
-        commit: &'m Sha,
-        folder: &'m Path,
-        runner: &'m StepsBack<'m>,
-    ) -> Making<'m> {
+    fn making<'m>(&'m self, commit: &'m Sha, folder: &'m Path) -> Making<'m> {
         Making {
             clone: self.history,
             commit,
@@ -121,7 +111,7 @@ impl Here<'_> {
                 memory: MEMORY,
                 ..Bounds::default()
             },
-            runner,
+            runner: self.runner,
         }
     }
 
