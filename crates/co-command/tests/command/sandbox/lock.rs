@@ -691,6 +691,17 @@ fn what_is_kept_from_a_reader_leaves_it_the_switch() -> Outcome {
         assert!(why.contains(kept), "{why}");
     }
     assert!(stands("~/.local/state/co/one")?.is_ok());
+    // Through a link to a folder above it, and by its real path where a link stands above it.
+    symlink(home.folder.join(".local"), home.folder.join("way"))?;
+    fs::rename(home.folder.join(".local/state"), home.folder.join("moved"))?;
+    symlink(home.folder.join("moved"), home.folder.join(".local/state"))?;
+    for kept in ["~/way", "~/way/state/co", "~/way/state/co/l*", "~/moved/co"] {
+        let why = stands(kept)?.expect_err(kept).to_string();
+        assert!(why.contains(kept), "{why}");
+    }
+    for kept in ["~/way/state/co/one", "~/moved/co/one"] {
+        assert!(stands(kept)?.is_ok(), "{kept}");
+    }
     Ok(())
 }
 
