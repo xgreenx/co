@@ -84,7 +84,7 @@ Each repository it builds is `guest/repositories/<owner>/<name>.sh`, which runs 
 
 ## Projects without a recipe
 
-The first job of any other repository, which has to be public, on GitHub is refused, and has an image made at its commit by `guest/any.sh`. Later jobs run from it.
+A repository without a recipe has to be public on GitHub. Its first job is refused, and has an image made at its commit by `guest/any.sh`. Later jobs run from it.
 
 - **What is in it:** the toolchain that `rust-toolchain.toml` names by its channel, else stable, with the packages of `Cargo.lock`; Node with those of `package-lock.json`. Nothing of the project is built, so each job builds it whole.
 - **One image for each set of packages:** its name holds a hash of the files that name them (`guest/locks.py`). A commit that changes one of these files gets an image of its own.

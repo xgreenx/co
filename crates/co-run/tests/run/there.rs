@@ -296,7 +296,7 @@ fn a_private_repository_s_main_goes_over_once_for_the_next_image() -> Outcome {
         let call = format!(
             "read -r order\ncase $order in\n*'\"keeps\"'*) printf '%s\\n' \"$order\" > '{brought}'; cat >> '{brought}'; \
              echo \"$order\" | sed 's/.*\"commit\":\"\\([0-9a-f]*\\)\".*/kept \\1/'; exit;;\n\
-             *'\"private\":true'*) echo 'base none{holds}';;\nesac\n\
+             *'\"private\":true'*) : > '{sent}'; echo 'base none{holds}';;\nesac\n\
              cat > '{sent}'\n{STARTED}\n{PASSED}\n{}",
             ends(0),
             brought = brought.display(),
