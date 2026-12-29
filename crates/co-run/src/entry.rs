@@ -223,6 +223,16 @@ impl What {
         Lane::of(&self.command) == Lane::Short && self.carries.iter().all(What::is_short)
     }
 
+    /// The run whose job does all of `checks`, one after another; none where there are none.
+    pub fn one_job(checks: Vec<What>) -> Option<What> {
+        let mut checks = checks.into_iter();
+        let first = checks.next()?;
+        Some(What {
+            carries: checks.collect(),
+            ..first
+        })
+    }
+
     /// Whether it needs one of the places of the other machine. A push does its own work here: its checks take places, one
     /// for each job.
     pub fn takes_place_there(&self) -> bool {

@@ -655,11 +655,7 @@ impl PushRun<'_, '_, '_> {
                 _ => jobs.push(check),
             }
         }
-        let mut together = together.into_iter();
-        jobs.extend(together.next().map(|first| What {
-            carries: together.collect(),
-            ..first
-        }));
+        jobs.extend(What::one_job(together));
         Ok(jobs)
     }
 
