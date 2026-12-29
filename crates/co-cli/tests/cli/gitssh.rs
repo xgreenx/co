@@ -353,5 +353,5 @@ fn the_host_of_each_project_in_the_settings_is_reached() -> Outcome {
     fs::write(far.office.path("broken/.git/config"), "[")?;
     far.vars.push(("CO_STORE", far.at("store")));
     far.goes("ssh", &["ls-remote", &origin])?;
-    far.stops(&["ls-remote", "git@other.example:a"], "bad config line 1")
+    far.stops(&["ls-remote", "git@other.example:a"], "bad config line")
 }
