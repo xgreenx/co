@@ -102,7 +102,6 @@ use co_watch::{
     headchecks::HeadChecks,
     hook::GitHubSettlements,
     hostedends::HostedNews,
-    lastmerge::RipeLooks,
     mergelooks::MergeLooks,
     offers::OfferNews,
     onduty::OnDuty,
@@ -195,8 +194,6 @@ pub struct Common<'d> {
     pub open_changes: Arc<OpenChanges>,
     /// Whose index is built next.
     pub turns: Arc<TurnServed>,
-    /// The last looks that found nobody at rest.
-    pub ripe: Arc<RipeLooks>,
     /// How the checks of each request stand.
     pub checks: Arc<HeadChecks<Gh>>,
     /// What GitHub last told of all that can wait on the owner.
@@ -412,7 +409,6 @@ impl<'d> Common<'d> {
             }),
             open_changes,
             standings,
-            ripe: Arc::default(),
             checks,
             words: Arc::new(words),
             seen: Arc::new(seen),

@@ -23,14 +23,7 @@ use co_review::next_piece::{
     PieceAsk,
     PieceRoute,
 };
-use co_store::{
-    roster::{
-        Member,
-        Roster,
-    },
-    store::Store,
-};
-use co_watch::lastmerge::RipeLooks;
+use co_store::store::Store;
 use jiff::Timestamp;
 use serde_json::value::RawValue;
 
@@ -51,23 +44,9 @@ pub struct Pieces {
     pub identify: Arc<dyn Identify>,
     /// The pieces that their members don't have yet: many turns can end at once.
     pub on_the_way: Mutex<OnTheWay>,
-    /// The last looks that found nobody at rest.
-    pub ripe: Arc<RipeLooks>,
 }
 
 impl Pieces {
-    /// Gives `member`, who comes to rest, the oldest look that found nobody; whether there was one. The duty that gives
-    /// looks tells the member of it.
-    fn gives_look(&self, member: &Member, roster: &Roster) -> Result<bool, Refusal> {
-        let free = self.ripe.free();
-        if free.is_empty() || !RipeLooks::are_for(member) {
-            return Ok(false);
-        }
-        let set = self.looks.settings();
-        let mut company = self.looks.company(&set);
-        Ok(company.look_at_rest(member, roster, &free)?)
-    }
-
     /// The next piece of the member that `caller` asks for.
     fn next(
         &self,
@@ -81,9 +60,6 @@ impl Pieces {
         let Some(member) = roster.by_session(asking.member.as_str()) else {
             return Ok(None);
         };
-        if self.gives_look(member, &roster)? {
-            return Ok(None);
-        }
         let moves = self.moving.of(member)?;
         // Held until the piece is counted, so two members that ask at once hear of two rows.
         let mut on_the_way = self.on_the_way.lock().whole();

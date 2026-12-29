@@ -23,7 +23,6 @@ use co_core::{
     Home,
     Left,
     Live,
-    LookOpened,
     PrRow,
     PrSettled,
     PrState,
@@ -105,15 +104,11 @@ use co_messages::{
     send::Sending,
 };
 use co_run::Runs;
-use co_store::{
-    roster::Member,
-    task::{
-        KeptFiles,
-        Looker,
-        NoCarry,
-        Step,
-        Tasks as _,
-    },
+use co_store::task::{
+    KeptFiles,
+    NoCarry,
+    Step,
+    Tasks as _,
 };
 use co_watch::{
     acted::Acted,
@@ -142,7 +137,7 @@ use co_watch::{
     hook::Kind,
     lastmerge::{
         LastMerge,
-        Looks,
+        RowEnds,
     },
     leadlast::{
         LeadLast,
@@ -214,7 +209,6 @@ use crate::{
         Judge,
     },
     duties::Desk,
-    program::Programs,
     resolved::AtWork,
     selfmerge::Unknown,
 };
@@ -235,29 +229,16 @@ impl WritesLeftover for Unwritten {
     }
 }
 
-/// Nobody is at rest, and no look is written.
-struct NoLooks;
+/// No end is written.
+struct NoEnds;
 
-impl Looks for NoLooks {
-    fn open(&self, _: &TaskId, _: LookOpened) -> Result<Vec<Tell>, Refusal> {
-        Ok(Vec::new())
-    }
-
-    fn close(&self, _: &TaskId, _: &str, _: String) -> Result<(), Refusal> {
-        Ok(())
-    }
-
-    fn give(
+impl RowEnds for NoEnds {
+    fn end(
         &self,
         _: &TaskId,
         _: &str,
-        _: &Member,
-        _: Option<&Looker>,
-    ) -> Result<Looker, Refusal> {
-        Err(Refusal::new("no look is written"))
-    }
-
-    fn at_rest(&self) -> Result<Vec<Member>, Refusal> {
+        _: &BTreeSet<ChangeName>,
+    ) -> Result<Vec<Tell>, Refusal> {
         Ok(Vec::new())
     }
 }
@@ -573,14 +554,8 @@ impl Company {
         }
     }
 
-    fn last_merge(&self) -> LastMerge<FakeGitHub, NoLooks> {
-        LastMerge::new(
-            self.staff(),
-            self.desk.duties.sends.clone(),
-            Arc::clone(&self.github),
-            Arc::new(Programs::default()),
-            NoLooks,
-        )
+    fn last_merge(&self) -> LastMerge<NoEnds> {
+        LastMerge::new(self.staff(), self.desk.duties.sends.clone(), NoEnds)
     }
 
     fn leftover(&self) -> LeftoverDuty<Unwritten> {
@@ -998,7 +973,7 @@ fn the_last_merge_duty_asks_for_all_merges_at_once() {
         let company = Company::of(size, Requests::Merged);
         company.turns(company.last_merge())
     });
-    line(LastMerge::<FakeGitHub, NoLooks>::NAME).holds_costs(&few, &many);
+    line(LastMerge::<NoEnds>::NAME).holds_costs(&few, &many);
 }
 
 /// Break: read a task again for each of its merged requests.

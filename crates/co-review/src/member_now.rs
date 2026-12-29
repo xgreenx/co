@@ -31,8 +31,8 @@ pub(crate) enum WaitsFor {
     Merge,
     /// A version that serves it.
     Version,
-    /// Its last look.
-    Look,
+    /// The end that its merge brings.
+    End,
     /// Its member, to mark its request ready.
     Ready,
 }
@@ -48,7 +48,7 @@ impl WaitsFor {
             (_, Some(Stage::Waiting | Stage::NotStarted)) => WaitsFor::Work,
             (_, Some(Stage::ReadyToMerge)) => WaitsFor::Merge,
             (_, Some(Stage::Unreleased)) => WaitsFor::Version,
-            (_, Some(Stage::Merged | Stage::Live)) => WaitsFor::Look,
+            (_, Some(Stage::Merged | Stage::Live)) => WaitsFor::End,
             (_, Some(Stage::Working)) => WaitsFor::Ready,
             (_, Some(Stage::InReview)) | (None, None | Some(Stage::Stopped)) => {
                 WaitsFor::Review
@@ -68,7 +68,7 @@ impl fmt::Display for WaitsFor {
             WaitsFor::Review => "its review",
             WaitsFor::Merge => "its merge",
             WaitsFor::Version => "a version",
-            WaitsFor::Look => "its last look",
+            WaitsFor::End => "its end",
             WaitsFor::Ready => "you to mark it ready",
         })
     }
@@ -135,8 +135,6 @@ impl OwnRows {
 pub struct MemberNow {
     /// What it has in each open task, but for those where it has nothing.
     pub(crate) tasks: Vec<OwnRows>,
-    /// Whether it has the last look at a row that nobody holds up.
-    pub(crate) look: bool,
     /// The points that it may hold.
     pub(crate) allowance: u8,
     /// The rest that it was put to, with rows of its own or without.
@@ -146,16 +144,15 @@ pub struct MemberNow {
 impl MemberNow {
     /// What it does now, as an offer reads it.
     pub fn doing(&self) -> Doing {
-        match (self.look, self.in_work().rows.is_empty()) {
-            (true, _) => Doing::Looks,
-            (false, false) => Doing::Works,
-            (false, true) => Doing::Free,
+        match self.in_work().rows.is_empty() {
+            false => Doing::Works,
+            true => Doing::Free,
         }
     }
 
-    /// Whether it has no row to work on now, of a paused task either, and no last look.
+    /// Whether it has no row to work on now, of a paused task either.
     pub fn rests(&self) -> bool {
-        !self.look && self.tasks.iter().all(|own| own.to_start() == 0)
+        self.tasks.iter().all(|own| own.to_start() == 0)
     }
 
     /// Whether a pull request of it is open, a draft too, in a task that is not paused.

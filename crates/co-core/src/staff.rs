@@ -43,18 +43,15 @@ impl Route for DoingRoute {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Doing {
-    /// It has the last look at a row, with rows of its own to work on or without.
-    Looks,
     /// It has a row to work on, of no paused task.
     Works,
-    /// Neither: what it has open waits for somebody else.
+    /// It has none: what it has open waits for somebody else.
     Free,
 }
 
 impl fmt::Display for Doing {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Doing::Looks => "has a last look",
             Doing::Works => "has a row to work on",
             Doing::Free => "free",
         })

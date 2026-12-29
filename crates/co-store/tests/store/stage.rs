@@ -296,7 +296,7 @@ fn a_stopped_row_says_how_it_stood() {
             Next::Confirm,
             "it was merged, and nobody had looked yet whether it serves",
         ),
-        (Next::Look, "it was live, and waited for a last look"),
+        (Next::Look, "it was live"),
     ] {
         let words = OwnerWords {
             says: format!("Stopped by you. Before that {stood}"),

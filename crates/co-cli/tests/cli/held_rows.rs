@@ -148,9 +148,9 @@ impl Offers {
     }
 }
 
-/// Break: offer a row that a look opened again like one that nobody built.
+/// Break: offer a row that does not work like one that nobody built.
 #[test]
-fn a_row_that_a_look_opened_again_is_offered_with_what_was_found() {
+fn a_row_that_does_not_work_is_offered_with_what_was_found() {
     let mut offers = Offers::new();
     offers.case.plans();
     let opened = LookOpened {
@@ -179,7 +179,7 @@ fn a_row_that_a_look_opened_again_is_offered_with_what_was_found() {
     };
     assert!(
         of("Page")
-            .contains("\nIt is built; the last look found: the list is empty\n| Page: "),
+            .contains("\nIt is built, and does not work: the list is empty\n| Page: "),
         "{}",
         of("Page")
     );

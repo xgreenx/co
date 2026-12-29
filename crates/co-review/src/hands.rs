@@ -1,8 +1,8 @@
 //! Who may hand in what: the daemon applies the writes of the members' commands, and reads each line before it does.
 //!
 //! A line names the member who hands it in, and one table says which roles may hand in its kind. The rules that go by
-//! the state of a task stand in the commands, but for whose row or blocker a line ends and which look it opens, which is
-//! asked here too.
+//! the state of a task stand in the commands, but for whose row or blocker a line ends and which row it says does not
+//! work, which is asked here too.
 
 use std::{
     collections::BTreeSet,
@@ -164,9 +164,9 @@ pub enum NotHanded {
         /// Why.
         why: String,
     },
-    /// A look that the member may not open.
+    /// A word that a row does not work which is not whole, or is about a row that can't fail.
     #[error("{0}")]
-    Look(String),
+    Fails(String),
     /// A line that does not read.
     #[error("a line of {path} does not read: {why}")]
     Unread {
@@ -284,7 +284,8 @@ impl Hands {
             | Body::RowMoved(_)
             | Body::RowCancelled(_)
             | Body::Leftover(_)
-            | Body::LookGiven(_) => Hands::Daemon,
+            | Body::LookGiven(_)
+            | Body::LookWaits(_) => Hands::Daemon,
             // Of the first two only what `Opener` lets pass is taken, which is asked beside this table.
             Body::ChangeOpened(_)
             | Body::ChangeShown(_)
@@ -303,7 +304,7 @@ impl Hands {
             | Body::PrLook(_)
             // Of a change that no pull request shows it is refused beside this table.
             | Body::PrSettled(_)
-            // Taken only as `co look again` writes it, which is asked beside this table: a merge opens the others.
+            // This, `LookTaken` and `LookEnded` are taken only together, as `co look fails` writes them.
             | Body::LookOpened(_)
             | Body::Message(_)
             | Body::Verdict(_)
@@ -313,7 +314,6 @@ impl Hands {
             | Body::ReviewsJudged(_)
             | Body::LookLater(_)
             | Body::LookTaken(_)
-            | Body::LookWaits(_)
             | Body::LookEnded(_)
             | Body::PrHelped(_)
             | Body::ShapeAsked(_)
@@ -438,12 +438,17 @@ impl Giver<'_> {
                 }
             }
             Body::Finished(finished) => self.may_finish(task, path, finished)?,
-            Body::Left(left) => self.may_end(task, path, &left.row)?,
-            Body::LookOpened(look) => {
-                self.may_look_again(handed, (task, path), look)?;
-            }
-            Body::LookEnded(look) => self.may_end(task, path, &look.row)?,
-            Body::LookWaits(look) => self.may_end(task, path, &look.row)?,
+            Body::Left(left) => match self.may_end(task, path, &left.row) {
+                // Whoever says that a done row does not work frees it from its builder.
+                Err(theirs @ NotHanded::Theirs { .. }) => {
+                    let fails = self.may_fail(handed, (task, path), &left.row);
+                    fails.map_err(|_| theirs)?;
+                }
+                may => may?,
+            },
+            Body::LookOpened(look) => self.may_fail(handed, (task, path), &look.row)?,
+            Body::LookTaken(look) => self.may_fail(handed, (task, path), &look.row)?,
+            Body::LookEnded(look) => self.may_fail(handed, (task, path), &look.row)?,
             Body::Resolved(resolved) => {
                 self.may_resolve(task, path, &resolved.blocker)?;
             }
@@ -467,7 +472,6 @@ impl Giver<'_> {
             }
             Body::PieceNamed(named) => self.is(path, &named.member)?,
             Body::NewsNamed(named) => self.is(path, &named.member)?,
-            Body::LookTaken(look) => self.is(path, &look.name)?,
             Body::PrHelped(help) => self.is(path, &help.help.name)?,
             Body::KeptBack(kept) => {
                 kept.auditor.iter().try_for_each(|by| self.is(path, by))?;
@@ -498,7 +502,7 @@ impl Giver<'_> {
         })
     }
 
-    /// Refused where the row `named` of `task` is neither this member's nor its to look at, and it leads nobody.
+    /// Refused where the row `named` of `task` is not this member's, and it leads nobody.
     fn may_end(&self, task: &str, path: &str, named: &str) -> Result<(), NotHanded> {
         if self.has(TEAM_LEAD) || self.has(MANAGER) {
             return Ok(());
@@ -507,10 +511,6 @@ impl Giver<'_> {
         let row = Row::id_of(named);
         let task = self.store.shared(task).map_err(|error| unread(&error))?;
         let own = self.asking.member.as_str();
-        let looks = task.open_look(row).and_then(|look| look.holder.as_ref());
-        if looks.is_some_and(|holder| holder.member == own) {
-            return Ok(());
-        }
         let plan = self.store.plan(&task.id).map_err(|error| unread(&error))?;
         let names = [Some(&self.name()), task.names.get(own)];
         let owns = |row: &Row| names.iter().flatten().any(|name| row.owned_by(name));
@@ -576,43 +576,48 @@ impl Giver<'_> {
         Ok(is_builder && merged && waits && end.dropped.is_none())
     }
 
-    /// Refused where neither `co look again` nor the end of its row by hand, which stands in the same write `handed`, would
-    /// write `opened` into the log of `task` now. Whether a request that the end names is merged, no line tells.
-    fn may_look_again(
+    /// Refused where `handed` does not hold the whole word of `co look fails` about the row `named` of `task`: which merged
+    /// requests it is about, that this member says it, and that it does not work. Or where that command would refuse it.
+    fn may_fail(
         &self,
         handed: &Handed,
         (task, path): (&str, &str),
-        opened: &LookOpened,
+        named: &str,
     ) -> Result<(), NotHanded> {
         let unread = |error: &dyn fmt::Display| NotHanded::unread(path, error);
         let task = self.store.shared(task).map_err(|error| unread(&error))?;
         let plan = self.store.plan(&task.id).map_err(|error| unread(&error))?;
-        let named = Row::id_of(&opened.row);
+        let named = Row::id_of(named);
         let row = plan.rows().into_iter().find(|one| one.id() == named);
         let row = row.ok_or_else(|| self.theirs(&task, format!("row {named}")))?;
-        let beside = handed.lines().filter(|(at, _)| *at == path);
-        let end = beside
-            .filter_map(|(_, line)| Event::from_json(line).ok().flatten())
-            .find_map(|event| match event.body {
-                Body::Finished(end) if end.row == named && end.dropped.is_none() => {
-                    Some(end)
-                }
-                _ => None,
-            });
-        let own = Company::once_more(&task, &row, end.as_deref());
-        let own = own.map_err(|why| NotHanded::Look(why.to_string()))?;
+        let own = Company::failed_with(&task, &row);
+        let own = own.map_err(|why| NotHanded::Fails(why.to_string()))?;
         let about = |look: &LookOpened| -> BTreeSet<ChangeName> {
             let names = look.requests.of(&*task);
             names.map(|name| name.first().into_owned()).collect()
         };
-        let opened = about(opened);
-        let whole = !opened.is_empty()
-            && opened.is_superset(&task.merged_for(named))
-            && opened.is_subset(&about(&own));
-        match whole {
+        let (mut opened, mut taken, mut fails) = (false, false, false);
+        let beside = handed.lines().filter(|(at, _)| *at == path);
+        for event in beside.filter_map(|(_, line)| Event::from_json(line).ok().flatten())
+        {
+            match &event.body {
+                Body::LookOpened(look) if Row::id_of(&look.row) == named => {
+                    opened = about(look) == about(&own);
+                }
+                Body::LookTaken(look) if Row::id_of(&look.row) == named => {
+                    self.is(path, &look.name)?;
+                    taken = true;
+                }
+                Body::LookEnded(look) if Row::id_of(&look.row) == named => {
+                    fails = look.found.fails();
+                }
+                _ => {}
+            }
+        }
+        match opened && taken && fails {
             true => Ok(()),
-            false => Err(NotHanded::Look(format!(
-                "a look at row {named} of {} is about its merged requests.",
+            false => Err(NotHanded::Fails(format!(
+                "a line says less of row {named} of {} than `co look fails` does.",
                 task.id
             ))),
         }

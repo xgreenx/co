@@ -754,7 +754,7 @@ impl Look {
         for (lead, rows) in stepless {
             let text = format!(
                 "These free rows have no steps, and nobody is offered one before it has: write how each is built, a line \
-                 a step, the last how one sees that it works.\n{}",
+                 a step, the last its merge.\n{}",
                 rows.join("\n")
             );
             tells.push(Tell::act(lead, text, Wake::Now));

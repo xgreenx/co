@@ -10,7 +10,6 @@ use std::{
 
 use co_core::{
     Body,
-    Doing,
     PieceNamed,
     daemon::Route,
 };
@@ -253,8 +252,8 @@ impl Board<'_> {
 
 impl Company<'_> {
     /// The next piece of the member that `looking` names, which [`Company::piece_reached`] records once the member has
-    /// it. Only for a member the company names next pieces to, none under the owner's hold, none while it has a last look,
-    /// and none before a fresh conversation that the company asks of it: its own rows that it can start and that
+    /// it. Only for a member the company names next pieces to, none under the owner's hold, and
+    /// none before a fresh conversation that the company asks of it: its own rows that it can start and that
     /// `co take` does not refuse it, else those that `co take` gives it, but for one it gave back, the free ones before
     /// those that name another member; of each, in the one order that rows are offered in. A free one is left out while as
     /// many others as the settings let hear at a time heard of it in the last [`OFFERED`].
@@ -281,11 +280,7 @@ impl Company<'_> {
             (self.staff()?, self.build.limits_by(&self.config.routing)?);
         let board = self.board(&roster)?;
         let stands = board.now(member);
-        let looks = match stands.doing() {
-            Doing::Looks => true,
-            Doing::Works | Doing::Free => false,
-        };
-        if looks || stands.put_to_rest.is_some() {
+        if stands.put_to_rest.is_some() {
             return Ok(None);
         }
         if !self

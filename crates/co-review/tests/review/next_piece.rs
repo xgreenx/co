@@ -13,8 +13,6 @@ use co_core::{
     At,
     Every,
     ForWhom,
-    LookOpened,
-    LookWaits,
     Moved,
     Orbit,
     Paused,
@@ -87,22 +85,6 @@ fn desk() -> Outcome<Desk> {
     Ok(desk.naming(ForWhom::Every(Every::All)))
 }
 
-/// The same with two rows free to take, A and F, where dev-row has the last look at A.
-fn looking() -> Outcome<Desk> {
-    let desk = desk()?;
-    desk.plan(&[
-        ("A", "free (developer)", "any", "open"),
-        ("F", "free (developer)", "any", "open"),
-    ])?;
-    let opened = LookOpened {
-        row: "A".to_owned(),
-        requests: BTreeSet::from([pull(pr!(21)).into()]).into(),
-    };
-    desk.write_as("dev-two", opened)?;
-    desk.co("dev-row").take_look(desk.id(), "A")?;
-    Ok(desk)
-}
-
 /// What beside the plan tells a member's next piece.
 #[derive(Default)]
 struct Beside {
@@ -144,22 +126,6 @@ impl Desk {
         let piece = self.piece_beside(name, ask, &Beside::default())?;
         Ok(piece.map(|piece| piece.free.row.id().to_owned()))
     }
-}
-
-/// Break: name a piece to a member that has a last look.
-#[test]
-fn who_has_a_last_look_hears_of_no_next_piece() -> Outcome {
-    let desk = looking()?;
-    assert_eq!(desk.piece("dev-row", Ended)?, None);
-    let waits = LookWaits {
-        row: "A".to_owned(),
-        on: "a guest".to_owned(),
-        seen: None,
-        shown: Vec::new(),
-    };
-    desk.write_as("dev-row", waits)?;
-    assert!(desk.piece("dev-row", Ended)?.is_some());
-    Ok(())
 }
 
 /// Break: name a second free row on the turn that the first one kept going, and one turn runs through all twenty.
@@ -942,19 +908,5 @@ fn a_row_is_not_named_to_the_member_who_gave_it_back() -> Outcome {
     )?;
     assert_eq!(desk.piece("dev-row", Ended)?, None);
     assert_eq!(desk.piece("dev-two", Ended)?.as_deref(), Some("F"));
-    Ok(())
-}
-
-/// Break: let a look that the owner's stop holds keep its member from the rows that the stop leaves out.
-#[test]
-fn a_look_under_the_hold_keeps_nobody_from_a_row_it_leaves_out() -> Outcome {
-    let desk = looking()?;
-    desk.staff(Change::Held {
-        at: "2026-12-17T10:00:00+00:00".parse()?,
-        entry: "P-1".to_owned(),
-        words: "stop all but F".to_owned(),
-        except: [format!("{}/F", desk.id())].into(),
-    })?;
-    assert_eq!(desk.piece("dev-row", Ended)?.as_deref(), Some("F"));
     Ok(())
 }
