@@ -19,6 +19,7 @@ use std::{
     },
     io,
     iter,
+    ops::RangeInclusive,
     path::{
         Path,
         PathBuf,
@@ -240,6 +241,17 @@ impl Finds {
         }
     }
 
+    /// Adds a credential that stands on `lines`, counted from 0, of what is told as `place`.
+    fn add_credential(&mut self, place: &str, lines: &RangeInclusive<usize>) {
+        self.add(format!("{place}:{}", lines.start() + 1), What::Credential);
+    }
+
+    fn extend(&mut self, others: Finds) {
+        for Found { place, what } in others.all {
+            self.add(place, what);
+        }
+    }
+
     /// Whether nothing was found.
     pub fn is_empty(&self) -> bool {
         self.all.is_empty()
@@ -317,6 +329,25 @@ struct File<'f> {
     /// Whether a push sends it, where a skill's name counts too.
     sent: bool,
     text: Cow<'f, str>,
+    /// What strangers read at its path already.
+    public: Option<&'f str>,
+}
+
+impl File<'_> {
+    /// Whether strangers read its `lines`, counted from 0, at its path already, word for word and one behind the other.
+    fn is_public(&self, lines: RangeInclusive<usize>) -> bool {
+        let count = lines.end() - lines.start() + 1;
+        let ours: Vec<&str> = self
+            .text
+            .split('\n')
+            .skip(*lines.start())
+            .take(count)
+            .collect();
+        self.public.is_some_and(|public| {
+            let public: Vec<&str> = public.split('\n').collect();
+            public.windows(count).any(|theirs| theirs == ours)
+        })
+    }
 }
 
 /// The names, shapes and addresses the search knows.
@@ -508,6 +539,7 @@ impl Names {
             outside: self.outside(&place, || Outside::blob(&held)),
             sent: false,
             text: String::from_utf8_lossy(&held),
+            public: None,
         };
         self.read_file(&file, finds);
         Ok(())
@@ -571,7 +603,7 @@ impl Names {
         }
     }
 
-    /// Takes what a file holds.
+    /// Takes what a file holds, but for what stands on lines that are public at its path.
     fn read_file(&self, file: &File<'_>, finds: &mut Finds) {
         let tests = TESTS.is_match(file.path);
         let counts = Counts {
@@ -579,10 +611,19 @@ impl Names {
             ids: !tests,
             skills: !tests && file.sent,
         };
-        for (number, line) in (1..).zip(file.text.lines()) {
-            self.read_line(&format!("{}:{number}", file.place), line, counts, finds);
+        for (at, line) in file.text.lines().enumerate() {
+            let mut held = Finds::default();
+            let place = format!("{}:{}", file.place, at + 1);
+            self.read_line(&place, line, counts, &mut held);
+            if !held.is_empty() && !file.is_public(at..=at) {
+                finds.extend(held);
+            }
         }
-        self.read_credentials(&file.place, &file.text, finds);
+        for lines in self.credentials(&file.text) {
+            if !file.is_public(lines.clone()) {
+                finds.add_credential(&file.place, &lines);
+            }
+        }
     }
 
     /// Takes the names in a file's own path.
@@ -608,7 +649,9 @@ impl Names {
                 }
             }
         }
-        self.read_credentials(place, text, finds);
+        for lines in self.credentials(text) {
+            finds.add_credential(place, &lines);
+        }
     }
 
     /// Takes the name of the company's that a commit is made or signed under, and somebody's own mail address.
@@ -630,13 +673,11 @@ impl Names {
         }
     }
 
-    fn read_credentials(&self, place: &str, text: &str, finds: &mut Finds) {
-        for said in readings(text) {
-            for at in self.credentials.places(&said) {
-                let line = said[..at].matches('\n').count() + 1;
-                finds.add(format!("{place}:{line}"), What::Credential);
-            }
-        }
+    /// The lines of `text` that each credential stands on, counted from 0.
+    fn credentials(&self, text: &str) -> Vec<RangeInclusive<usize>> {
+        readings(text)
+            .flat_map(|said| self.credentials.lines(&said).collect::<Vec<_>>())
+            .collect()
     }
 }
 

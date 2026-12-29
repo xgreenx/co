@@ -36,6 +36,8 @@ use super::{
 
 /// How long one git has: a first push of a branch reads all it adds.
 const TIMEOUT: Duration = Duration::from_secs(60);
+/// How the mode of a file begins, one that runs too; not that of a link.
+const FILE: &str = "100";
 /// The mode of a submodule, whose commit lies elsewhere.
 const GITLINK: &str = "160000";
 
@@ -168,6 +170,45 @@ impl Git {
         Ok(String::from_utf8_lossy(&told).into_owned())
     }
 
+    /// What each file that `commit` changes holds in the commit `base`, by its path; none for a link and what is no text.
+    fn changed(
+        &self,
+        clone: &Path,
+        base: &str,
+        commit: &str,
+    ) -> Result<BTreeMap<String, String>, NamesError> {
+        let asks = "diff-tree -r --no-renames --raw --no-abbrev -z";
+        let mut asks: Vec<&str> = asks.split(' ').collect();
+        asks.extend([base, commit]);
+        let told = self.told(clone, &asks, "")?;
+        let told = String::from_utf8_lossy(&told);
+        let mut shas = BTreeMap::new();
+        let mut fields = told.split_terminator('\0');
+        while let Some(meta) = fields.next() {
+            // The mode there and here, the object there and here, and the status.
+            let mut metas = meta.trim_start_matches(':').split(' ');
+            let (Some(mode), Some(sha), Some(path)) =
+                (metas.next(), metas.nth(1), fields.next())
+            else {
+                return Err(NamesError::Shape("list of changed files"));
+            };
+            if mode.starts_with(FILE) {
+                shas.insert(path.to_owned(), sha.to_owned());
+            }
+        }
+        let asked: String = shas.values().map(|sha| format!("{sha}\n")).collect();
+        let held = self.told(clone, &["cat-file", "--batch"], asked)?;
+        let mut rest = held.as_slice();
+        let mut texts = BTreeMap::new();
+        for (path, sha) in &shas {
+            let held = Object::next(sha, &mut rest)?.held;
+            if let Ok(text) = std::str::from_utf8(held) {
+                texts.insert(path.clone(), text.to_owned());
+            }
+        }
+        Ok(texts)
+    }
+
     /// Whether `clone` holds the object `sha`.
     fn holds(&self, clone: &Path, sha: &str) -> Result<bool, RunError> {
         Ok(self.run(clone, &["cat-file", "-e", sha], "")?.succeeded())
@@ -215,9 +256,23 @@ impl Names {
             if !none(old) && self.git.holds(clone, old)? {
                 range.push(old);
             }
-            self.read_range(clone, &range, &mut finds)?;
+            self.read_range(clone, &range, &BTreeMap::new(), &mut finds)?;
         }
         Ok(finds)
+    }
+
+    /// What `commit` of `clone` tells beyond `base`, a commit that strangers read: what stands on lines that a file of `base`
+    /// holds word for word at the same path is public already, and so is what [`Names::news`] leaves out.
+    pub fn change(
+        &self,
+        clone: &Path,
+        base: &str,
+        commit: &str,
+    ) -> Result<Finds, NamesError> {
+        let public = self.git.changed(clone, base, commit)?;
+        let mut finds = Finds::default();
+        self.read_range(clone, &[commit, "--not", base], &public, &mut finds)?;
+        self.news(clone, base, finds)
     }
 
     /// Those of `finds` that tell more than the commit `base` of `clone` does. A name of the company's that `base` holds, letter
@@ -247,11 +302,13 @@ impl Names {
         Ok(finds.without(&known))
     }
 
-    /// Takes what the commits of `range` add: each object, at every path a commit gives it.
+    /// Takes what the commits of `range` add: each object, at every path a commit gives it. `public` is what strangers read
+    /// already, by its path.
     fn read_range(
         &self,
         clone: &Path,
         range: &[&str],
+        public: &BTreeMap<String, String>,
         finds: &mut Finds,
     ) -> Result<(), NamesError> {
         let mut paths: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
@@ -282,7 +339,8 @@ impl Names {
         for (sha, paths) in &paths {
             let object = Object::next(sha, &mut rest)?;
             for path in paths {
-                self.read_object(&object, path, finds);
+                let public = public.get(path).map(String::as_str);
+                self.read_object(&object, path, public, finds);
             }
         }
         Ok(())
@@ -322,7 +380,13 @@ impl Names {
         Ok(placed)
     }
 
-    fn read_object(&self, object: &Object<'_>, path: &str, finds: &mut Finds) {
+    fn read_object(
+        &self,
+        object: &Object<'_>,
+        path: &str,
+        public: Option<&str>,
+        finds: &mut Finds,
+    ) {
         let (sha, kind) = (object.sha, object.kind);
         let short = sha.get(..10).unwrap_or(sha);
         if kind == "tree" {
@@ -337,6 +401,7 @@ impl Names {
                 outside: self.outside(path, || sha.to_owned()),
                 sent: true,
                 text: held,
+                public,
             };
             self.read_file(&file, finds);
             return;

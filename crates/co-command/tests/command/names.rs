@@ -4,6 +4,8 @@ use std::{
     error::Error,
     ffi::OsString,
     fs,
+    io::ErrorKind,
+    os::unix::fs::symlink,
     path::{
         Path,
         PathBuf,
@@ -517,7 +519,7 @@ fn a_folder_is_searched_without_what_git_never_sends() -> Outcome {
     let names = company.names()?;
     assert_eq!(names.tree(&folder)?.to_string(), "");
     fs::write(folder.join("src/deep/a.md"), format!("In {home}."))?;
-    std::os::unix::fs::symlink(&home, folder.join("link"))?;
+    symlink(&home, folder.join("link"))?;
     let said = names.tree(&folder)?.to_string();
     let mut lines: Vec<&str> = said.lines().collect();
     lines.sort_unstable();
@@ -683,6 +685,102 @@ fn a_name_that_the_base_holds_is_no_news() -> Outcome {
     assert!(
         news.to_string().contains(&format!("own.md:1: {OWNER}New")),
         "{news}"
+    );
+    Ok(())
+}
+
+/// What goes to the company's own machine is searched beyond the files that strangers read. Breaks: take a line for public
+/// that stands in another file, or whose text differs; compare the first line of a find alone, so that a new value goes
+/// below a public name, or a new key below a public opening; take an old name and an old value from two places for one
+/// find; read a link, or what is no text, as public lines; look for a key's end anywhere but behind its opening; or let a
+/// find on public lines hide another on the same line.
+#[test]
+fn a_line_that_is_public_at_its_path_is_no_news() -> Outcome {
+    let company = Company::new()?;
+    let key = |edge: &str| format!("-----{edge} EC {} KEY-----", "PRIVATE");
+    company.setting(
+        "approvals.toml",
+        "[threads]\nrefuse = ['ghp_[A-Za-z0-9]{36,}', '-----BEGIN [A-Z ]*PRIVATE KEY-----']\n[notes]\nrefuse = \
+         ['(?i)token=(?P<mixed>\\w{8,})', '(?i)code:\\s*(?P<mixed>\\w{8,})', '(?i)code:\\s*\\w+ \\w{8,}']\n",
+    )?;
+    let (id, home) = (format!("P-{}", 1234), format!("/Users/{}", "somebody"));
+    let (opens, closes, token) = (key("BEGIN"), key("END"), token());
+    let block = format!("{opens}\nMIIBb0dy\n{closes}");
+    let held = format!(
+        "one {token}\ntwo {id}\nthree {home}\n{block}\ncode:\n  a1b2c3d4\nlast\n  z9y8x7w6"
+    );
+    company.commit("held.md", &held, "co: a file")?;
+    company.commit("open.md", &format!("{opens}\nMIIBb0dy"), "co: a file")?;
+    symlink(&token, company.clone().join("link.md"))?;
+    let bytes = [token.as_bytes(), b"\n\xff\n"].concat();
+    fs::write(company.clone().join("bytes.md"), bytes)?;
+    company.git(&["add", "link.md", "bytes.md"])?;
+    company.git(&["commit", "-q", "-m", "co: no texts"])?;
+    let base = company.git(&["rev-parse", "HEAD"])?;
+    let news = |path: &str, text: &str| -> Outcome<String> {
+        company.git(&["reset", "-q", "--hard", &base])?;
+        // A write to a link would go to what it names.
+        fs::remove_file(company.clone().join(path)).or_else(|error| {
+            match error.kind() {
+                ErrorKind::NotFound => Ok(()),
+                _ => Err(error),
+            }
+        })?;
+        company.commit(path, text, "co: a change")?;
+        let commit = company.git(&["rev-parse", "HEAD"])?;
+        let names = company.names()?;
+        let said = names.change(&company.clone(), &base, &commit)?.to_string();
+        // Each line opens with the start of the content's object.
+        let said = said
+            .lines()
+            .map(|line| line.split_once(' ').unwrap_or_default().1);
+        Ok(said.collect::<Vec<_>>().join("\n"))
+    };
+    let changed = |old: &str, new: &str| {
+        assert!(held.contains(old), "{old}");
+        news("held.md", &held.replacen(old, new, 1))
+    };
+
+    assert_eq!(
+        news("held.md", &format!("a new line\n{held}\nanother"))?,
+        ""
+    );
+    assert_eq!(changed("last", &format!("one {token}\nlast"))?, "");
+    assert_eq!(changed(&format!("one {token}\n"), "")?, "");
+
+    let first = "held.md:1: a credential";
+    assert_eq!(changed("one ghp_", "one  ghp_")?, first);
+    assert_eq!(changed(&token, &format!("{token}\r"))?, first);
+    assert_eq!(changed("two ", "2 ")?, format!("held.md:2: {id}"));
+    assert_eq!(changed("three ", "3 ")?, format!("held.md:3: {home}"));
+    let opening = "held.md:4: a credential";
+    assert_eq!(changed("MIIBb0dy", "MIIBn3w")?, opening);
+    assert_eq!(changed("MIIBb0dy\n", "MIIBb0dy\nMIIBn3w\n")?, opening);
+    assert_eq!(changed(&format!("\n{closes}"), "")?, opening);
+    assert_eq!(changed("a1b2c3d4", "a1b2c3d5")?, "held.md:7: a credential");
+    assert_eq!(
+        changed("code:\n  a1b2c3d4", "code:\n  z9y8x7w6")?,
+        "held.md:7: a credential"
+    );
+    // One find ends on the public line, the other goes on to a new one.
+    assert_eq!(
+        changed("code:\n  a1b2c3d4", "code:\n  a1b2c3d4 n3wn3wn3w")?,
+        "held.md:7: a credential"
+    );
+    assert_eq!(
+        news("open.md", &format!("{opens}\nMIIBb0dy\nMIIBn3w"))?,
+        "open.md:1: a credential"
+    );
+    assert_eq!(
+        news("open.md", &format!("{closes}\n{opens}\nMIIBn3w"))?,
+        "open.md:2: a credential"
+    );
+    for path in ["link.md", "bytes.md"] {
+        assert_eq!(news(path, &token)?, format!("{path}:1: a credential"));
+    }
+    assert_eq!(
+        news("new.md", &format!("one {token}\ntwo {id}"))?,
+        format!("new.md:2: {id}\nnew.md:1: a credential")
     );
     Ok(())
 }
