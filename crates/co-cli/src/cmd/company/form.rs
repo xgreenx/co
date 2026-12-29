@@ -31,7 +31,9 @@ use co_review::{
         Filled,
         FormAt,
         FormError,
+        Moved,
         ReviewForm,
+        ToAnswer,
     },
     live::{
         Live,
@@ -92,8 +94,7 @@ impl<'p> Forms<'p> {
         ReviewForm::path(&self.folder, pr, self.on_behalf.as_deref())
     }
 
-    /// The form of the review of `pr` at its head: the one that lies there where it is of that head, with what is filled in
-    /// already, else a new one.
+    /// The form of the review of `pr` at its head, with what is filled in already: one of an earlier head is brought to it.
     pub fn written(
         &self,
         pr: &PullRequestRef,
@@ -101,22 +102,30 @@ impl<'p> Forms<'p> {
     ) -> Result<PathBuf, Refusal> {
         let path = self.path(pr);
         let read = github.pull_request(Some(&pr.to_string()), None, Path::new("."))?;
-        match ReviewForm::read(&path) {
-            Ok(form) if form.head == read.head_sha => {}
-            Ok(_) | Err(FormError::Absent(_)) => {
-                self.fresh(&read, (github, source))?.write(&path)?;
-            }
+        let old = match ReviewForm::read(&path) {
+            Ok(form) if form.head == read.head_sha => return Ok(path),
+            Ok(form) => Some(form),
+            Err(FormError::Absent(_)) => None,
             Err(broken) => return Err(broken.into()),
-        }
+        };
+        let (fresh, to_answer) = self.fresh(&read, (github, source))?;
+        let form = match old {
+            Some(old) => {
+                let moved = Moved::between(github, pr, (&old.head, &read.head_sha));
+                fresh.keeping(old, &to_answer, &moved)?
+            }
+            None => fresh,
+        };
+        form.write(&path)?;
         Ok(path)
     }
 
-    /// A form of the review of `read` at its head in which nothing is filled in.
+    /// A form of the review of `read` at its head in which nothing is filled in, and what it asks.
     fn fresh(
         &self,
         read: &PullRequest,
         (github, source): (&impl GitHub, &Source),
-    ) -> Result<ReviewForm, Refusal> {
+    ) -> Result<(ReviewForm, ToAnswer), Refusal> {
         let pr = &read.reference;
         let mut co = self.place.acting(self.store)?;
         let on_behalf = self.on_behalf.as_deref();
@@ -136,20 +145,26 @@ impl<'p> Forms<'p> {
             approvals: &co.stored_reviews(github),
         };
         let live = Live::read(&reads, pr, Some(&read.head_sha));
-        let files = live.as_ref().and_then(|live| live.at(&read.head_sha));
-        let Some(files) = files.map(|at| at.files.as_slice()) else {
+        let Some(live) = live.as_ref().and_then(|live| live.at(&read.head_sha)) else {
             return Err(Refusal::new(format!(
                 "the files that {pr} changes at {} do not read",
                 read.head_sha
             )));
         };
+        let linted = live
+            .base_sha
+            .clone()
+            .and_then(|base| self.place.lints_say(pr, base, read.head_sha.clone()));
         let at = FormAt {
             pr,
             head: &read.head_sha,
-            files,
+            live,
+            linted: linted.as_ref(),
         };
         let to_answer = asked.map(|asked| asked.to_answer).unwrap_or_default();
-        Ok(co.review_form(at, &to_answer, on_behalf, env::current_dir().ok())?)
+        let clone = env::current_dir().ok();
+        let form = co.review_form(github, at, &to_answer, on_behalf, clone)?;
+        Ok((form, to_answer))
     }
 }
 
@@ -163,7 +178,7 @@ pub struct HandIn {
 
 impl HandIn {
     /// The one of `forms` about `pr`.
-    pub(super) fn of(
+    pub(crate) fn of(
         forms: &Forms<'_>,
         pr: &PullRequestRef,
         said: Said,
@@ -192,13 +207,13 @@ impl Command for HandIn {
         ctx: &mut Context<'_>,
         checked: Checked<Self>,
     ) -> Result<ExitCode, Refusal> {
-        Judged::Form(self).on_github(ctx, &checked)
+        Judged::Form(Box::new(self)).on_github(ctx, &checked)
     }
 }
 
 impl HandIn {
     /// Records the verdict and takes the form away. Refused naming every gap of the form.
-    pub(super) fn record(
+    pub(crate) fn record(
         self,
         place: &crate::Company<'_>,
         store: &Store,
@@ -206,6 +221,25 @@ impl HandIn {
         out: &mut dyn Write,
     ) -> Result<(), Refusal> {
         let HandIn { path, form, said } = self;
+        let pr = &form.request;
+        let link = pr.to_string();
+        let now = reads
+            .github
+            .pull_request(Some(&link), None, Path::new("."))?;
+        if now.head_sha != form.head {
+            let forms = Forms::of(place, store, said.on_behalf)?;
+            let path = forms.written(pr, (reads.github, &reads.source))?;
+            let gaps = ReviewForm::read(&path)?.filled().err();
+            let gaps = gaps.map(|gaps| gaps.to_string()).unwrap_or_default();
+            return Err(Refusal::new(format!(
+                "no verdict is recorded: {pr} went on from {} to {}. The form {} is brought there and keeps what still \
+                 stands. Read what changed, `co pr diff {pr} --since`, fill in what is empty, then `co verdict {pr}` \
+                 again.\n{gaps}",
+                form.head,
+                now.head_sha,
+                path.display()
+            )));
+        }
         let Filled {
             findings,
             checks,

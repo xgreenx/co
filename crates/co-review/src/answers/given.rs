@@ -332,6 +332,9 @@ impl GivenGrounds {
 struct Fields {
     set: SetName,
     place: Places,
+    /// The place, the question and its answer, for who reads the file.
+    #[serde(default, rename = "asks")]
+    _asks: IgnoredAny,
     question: QuestionName,
     shown: Option<Line>,
     cannot: Option<Line>,

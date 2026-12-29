@@ -67,9 +67,9 @@ text = "`{entry}` now meets the rule of `{changed}`: is what it hands down still
 card = "cards/developer.md:4"
 "#;
 /// The head after a push.
-const LATER: &str = "cccccccccccccccccccccccccccccccccccccccc";
+pub(crate) const LATER: &str = "cccccccccccccccccccccccccccccccccccccccc";
 /// The lines of the changed file.
-const FILE: &[&str] = &["fn go() {}", "fn test_of_go() {}"];
+pub(crate) const FILE: &[&str] = &["fn go() {}", "fn test_of_go() {}"];
 
 /// An index that gives one answer for every change.
 #[derive(Debug)]

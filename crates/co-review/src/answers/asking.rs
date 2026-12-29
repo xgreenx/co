@@ -25,6 +25,7 @@ use co_core::{
     Group,
     PullRequestRef,
     Refusal,
+    RoleKey,
     SECURITY_AUDITOR,
     Sha,
     Subject,
@@ -86,7 +87,12 @@ use crate::{
         CompanyError,
     },
     findings::Line,
+    form::{
+        Asks,
+        ToJudge,
+    },
     layout::Patch,
+    live::AtHead,
     outside::{
         CallId,
         ChangedFile,
@@ -94,7 +100,10 @@ use crate::{
     },
     scope::Touched,
     sets::Questions,
-    verdict::Judgment,
+    verdict::{
+        Judgment,
+        Reviewer,
+    },
 };
 
 mod by_bond;
@@ -827,6 +836,78 @@ impl Company<'_, Store> {
         Ok(weighed)
     }
 
+    /// The author's answers about the change at `at`, whose head is `live`, that wait for the word of this session as its
+    /// reviewer before an approve; none where another reviewer judges them.
+    pub(crate) fn to_judge(
+        &self,
+        github: &impl GitHub,
+        at: AskedAt<'_>,
+        live: &AtHead,
+        on_behalf: Option<&str>,
+    ) -> Result<Vec<ToJudge>, CompanyError> {
+        let (questions, _) = Questions::of_approve(self.build)?;
+        let Some(questions) = questions.filter(Questions::held) else {
+            return Ok(Vec::new());
+        };
+        let reviewer = self.reviewer(at.pr, on_behalf)?;
+        if reviewer.task.outside.contains_key(at.pr) {
+            return Ok(Vec::new());
+        }
+        let judge =
+            self.answers_judge(&reviewer, (at.task_id, at.pr), live, &questions)?;
+        if !judge.judges(&SetName::calls()) && !judge.judges(&SetName::points()) {
+            return Ok(Vec::new());
+        }
+        let head =
+            self.ask(&mut HeadTexts::new(github, at), &questions, Sides::Unread)?;
+        let mut open = Vec::new();
+        for (number, (place, asked)) in (1..).zip(&head.points) {
+            for (question, standing) in asked {
+                let waits = judge.judges(&question.set)
+                    && question.is_judged()
+                    && questions.holds(&question.set, &question.question);
+                if let Standing::Answered(grounds) = standing
+                    && waits
+                {
+                    let of_lint = question.set == SetName::lints();
+                    let words = questions.words(of_lint, &question.question);
+                    let words = words.unwrap_or_default();
+                    open.push(ToJudge {
+                        set: question.set.clone(),
+                        place: number,
+                        question: question.question.clone(),
+                        asks: Asks::words(
+                            format_args!("{place}:"),
+                            &format!("{words} Its author: {grounds}"),
+                        ),
+                    });
+                }
+            }
+        }
+        Ok(open)
+    }
+
+    /// Who judges the author's answers about the change `pr` of the task `task_id`, seen by `reviewer`.
+    fn answers_judge<'q>(
+        &self,
+        reviewer: &Reviewer,
+        (task_id, pr): (&str, &PullRequestRef),
+        live: &AtHead,
+        questions: &'q Questions,
+    ) -> Result<AnswersJudge<'q>, CompanyError> {
+        let task = &reviewer.task;
+        let others = judge_of(&live.required, &self.config.roles);
+        let points = task.point_judge(pr, &live.required, &self.gone()?);
+        let author = task.prs.get(pr).filter(|_| task.id == task_id);
+        Ok(AnswersJudge {
+            questions,
+            is_author: author.is_none_or(|author| *author == reviewer.member),
+            role: reviewer.role.clone(),
+            points: points.unwrap_or(others).to_owned(),
+            others,
+        })
+    }
+
     /// The same by `questions`.
     fn weigh_by(
         &self,
@@ -864,23 +945,10 @@ impl Company<'_, Store> {
                 .into()),
             };
         }
-        let judge = judge_of(&live.required, &self.config.roles);
-        let points_judge = task
-            .point_judge(pr, &live.required, &self.gone()?)
-            .unwrap_or(judge);
         let author = task.prs.get(pr).filter(|_| task.id == asked.task_id);
-        let is_author = author.is_none_or(|author| *author == reviewer.member);
-        let judge_of_set = |set: &SetName| match *set == SetName::points() {
-            true => points_judge,
-            false => judge,
-        };
-        let is_asked = |set: &SetName| match *set == SetName::points() {
-            true => questions.owner_points().is_some(),
-            false => questions.calls.is_some() || questions.lints.ask(),
-        };
-        let judges = |set: &SetName| {
-            !is_author && is_asked(set) && reviewer.role.as_str() == judge_of_set(set)
-        };
+        let judge =
+            self.answers_judge(&reviewer, (asked.task_id, pr), live, questions)?;
+        let judges = |set: &SetName| judge.judges(set);
         if !judges(&SetName::calls()) && !judges(&SetName::points()) {
             let by_set = [
                 (SetName::calls(), "calls and lints"),
@@ -888,17 +956,17 @@ impl Company<'_, Store> {
             ];
             let judged: Vec<String> = by_set
                 .iter()
-                .filter(|(set, _)| is_asked(set))
+                .filter(|(set, _)| judge.is_asked(set))
                 .map(|(set, of)| {
                     format!(
                         "the {} judges the author's answers about {of}",
-                        called(judge_of_set(set))
+                        called(judge.of(set))
                     )
                 })
                 .collect();
             return match given {
                 [] => Ok(Weighed::default()),
-                _ if is_author => Err(Refusal::new(format!(
+                _ if judge.is_author => Err(Refusal::new(format!(
                     "answers: {pr} is yours, and its author judges none of its answers"
                 ))
                 .into()),
@@ -937,7 +1005,7 @@ impl Company<'_, Store> {
             if !judges(&of.set) {
                 return Err(Refusal::new(format!(
                     "{given}: the {} judges the author's answers about {}",
-                    called(judge_of_set(&of.set)),
+                    called(judge.of(&of.set)),
                     of.set
                 ))
                 .into());
@@ -1049,6 +1117,41 @@ impl Company<'_, Store> {
         weighed.refused = Some(Refusal::new(refused.trim_end()));
         self.log(at, RowBody::Refused(waits), "refused")?;
         Ok(weighed)
+    }
+}
+
+/// The reviewer of a change, beside the roles that judge its author's answers.
+struct AnswersJudge<'q> {
+    questions: &'q Questions,
+    /// Whether the reviewer wrote the change, whose author judges nothing.
+    is_author: bool,
+    role: RoleKey,
+    /// Who judges the answers about points of the owner.
+    points: String,
+    /// Who judges those about calls and lints.
+    others: &'static str,
+}
+
+impl AnswersJudge<'_> {
+    /// The role that judges the answers of `set`.
+    fn of(&self, set: &SetName) -> &str {
+        match *set == SetName::points() {
+            true => &self.points,
+            false => self.others,
+        }
+    }
+
+    /// Whether the settings ask the questions of `set`.
+    fn is_asked(&self, set: &SetName) -> bool {
+        match *set == SetName::points() {
+            true => self.questions.owner_points().is_some(),
+            false => self.questions.calls.is_some() || self.questions.lints.ask(),
+        }
+    }
+
+    /// Whether the reviewer is the one that judges the answers of `set`.
+    fn judges(&self, set: &SetName) -> bool {
+        !self.is_author && self.is_asked(set) && self.role.as_str() == self.of(set)
     }
 }
 
@@ -1277,10 +1380,7 @@ impl fmt::Display for Texts<'_> {
             .map(|question| (question.set == SetName::lints(), &question.question))
             .collect();
         for (of_lint, name) in names {
-            let text = match of_lint {
-                true => self.questions.lints.question(name.as_str()),
-                false => self.questions.text(name),
-            };
+            let text = self.questions.words(of_lint, name);
             if let Some(text) = text {
                 writeln!(f, "{name}: {text}")?;
             }

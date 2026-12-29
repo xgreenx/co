@@ -33,7 +33,7 @@ use crate::{
         Company,
         CompanyError,
     },
-    form::Put,
+    form::Asks,
     sets::Questions,
     verdict::Judgment,
 };
@@ -61,10 +61,10 @@ impl ToCompare<'_> {
     }
 
     /// Those that are open, as a form asks them.
-    pub(crate) fn puts(&self) -> Vec<Put> {
-        let puts = self.open().map(|(number, point)| Put {
+    pub(crate) fn puts(&self) -> Vec<Asks> {
+        let puts = self.open().map(|(number, point)| Asks {
             number,
-            asks: Put::words(&point.place, self.text),
+            asks: Asks::words(&point.place, self.text),
         });
         puts.collect()
     }
@@ -173,7 +173,7 @@ impl Company<'_, Store> {
                     finding: given.finding,
                 };
                 let answer = named.among(&points, asked).and_then(|point| {
-                    let now = Put::words(&point.place, &settings.text);
+                    let now = Asks::words(&point.place, &settings.text);
                     named.still(given.asks.as_deref(), &now)?;
                     let compared = GivenGrounds::Cannot(given.compared.clone());
                     let grounds = texts.grounds(&named, &compared)?;

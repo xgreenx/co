@@ -6,7 +6,10 @@
 //! gap and never as judged.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fmt,
     fs,
     io::{
@@ -45,7 +48,11 @@ use serde_json::value::{
 use thiserror::Error;
 
 use crate::{
-    findings::Findings,
+    answers::SetName,
+    findings::{
+        Findings,
+        Place,
+    },
     finish::MetAnswer,
     outside::QuestionName,
 };
@@ -193,6 +200,9 @@ pub enum FormError {
         /// What reading it said, with the field.
         source: serde_path_to_error::Error<serde_json::Error>,
     },
+    /// What it should hold does not write.
+    #[error("the form is not written: {0}")]
+    Unwritten(#[source] serde_json::Error),
 }
 
 impl Refuses for FormError {}
@@ -257,6 +267,24 @@ impl ReviewForm {
         })
     }
 
+    /// This form, which nobody filled in and which asks `to_answer`, with what `old` holds of an earlier head and still stands
+    /// after `moved`. The decision, what was read and the checks are asked again.
+    pub fn keeping(
+        self,
+        old: ReviewForm,
+        to_answer: &ToAnswer,
+        moved: &Moved,
+    ) -> Result<ReviewForm, FormError> {
+        let review = self.review.keeping(old.review, to_answer, moved);
+        Ok(ReviewForm {
+            clone: old.clone.or(self.clone),
+            critical: old.critical,
+            met: old.met,
+            review: review.map_err(FormError::Unwritten)?,
+            ..self
+        })
+    }
+
     /// The decision, once its reviewer wrote one.
     pub fn decision(&self) -> Option<Decision> {
         serde_json::from_str(self.review.decision.get()).ok()
@@ -304,12 +332,12 @@ impl ReviewForm {
 
 /// What is put to a reviewer by its number: a trace of the change or the other side of a bond, and in its words.
 #[derive(Clone, Debug, Serialize)]
-pub(crate) struct Put {
+pub(crate) struct Asks {
     pub(crate) number: usize,
     pub(crate) asks: String,
 }
 
-impl Put {
+impl Asks {
     /// `what` and the `question` about it on one line. The entry that answers it holds the same words, by which it is known
     /// that its number still means the same.
     pub(crate) fn words(what: impl fmt::Display, question: &str) -> String {
@@ -325,6 +353,19 @@ pub(crate) struct OwnPut {
     pub(crate) asks: String,
     /// Whether an approve alone waits for its answer.
     pub(crate) approve: bool,
+    /// Whether each review answers it at its own head.
+    pub(crate) each_review: bool,
+}
+
+/// An answer of the author that waits for the reviewer's word.
+#[derive(Clone, Debug)]
+pub(crate) struct ToJudge {
+    pub(crate) set: SetName,
+    /// The number of its place.
+    pub(crate) place: usize,
+    pub(crate) question: QuestionName,
+    /// The place, the question and the answer, in words.
+    pub(crate) asks: String,
 }
 
 /// What a reviewer has yet to answer about a change.
@@ -333,9 +374,9 @@ pub struct ToAnswer {
     /// The questions of its role.
     pub(crate) own: Vec<OwnPut>,
     /// The traces of the change.
-    pub(crate) traces: Vec<Put>,
+    pub(crate) traces: Vec<Asks>,
     /// The other sides of its bonds.
-    pub(crate) bonds: Vec<Put>,
+    pub(crate) bonds: Vec<Asks>,
 }
 
 /// An earlier verdict whose open findings a review judges, by the name of the member who gave it.
@@ -367,8 +408,20 @@ enum BlankAnswer<'q> {
     },
 }
 
+/// The judgement of an answer of the author: `co` writes neither of the last two.
+#[derive(Deserialize, Serialize)]
+struct JudgedAnswer {
+    set: SetName,
+    place: usize,
+    question: QuestionName,
+    asks: String,
+    held: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    finding: Option<usize>,
+}
+
 /// The judgement of an earlier finding as `co` writes it.
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
 struct BlankPrior {
     finding: usize,
     given: At,
@@ -382,7 +435,7 @@ impl BlankPrior {
     fn of(earlier: &Earlier<'_>) -> Vec<BlankPrior> {
         let blank = |number: &usize| {
             let found = earlier.verdict.findings.get(number.checked_sub(1)?);
-            let says = found.map(|found| Put::words(&found.place, &found.text));
+            let says = found.map(|found| Asks::words(&found.place, &found.text));
             Some(BlankPrior {
                 finding: *number,
                 given: earlier.at,
@@ -394,36 +447,65 @@ impl BlankPrior {
     }
 }
 
-/// The judgement of another member's verdict as `co` writes it.
-#[derive(Serialize)]
-struct BlankLift<'t> {
-    by: &'t str,
+/// The judgement of another member's verdict.
+#[derive(Deserialize, Serialize)]
+struct JudgedLift {
+    by: String,
     given: At,
-    prior: Vec<BlankPrior>,
+    prior: Vec<Box<RawValue>>,
 }
 
-/// An answer to a question that an approve alone waits for, where nothing is filled in.
+/// An answer to a question of the role, by what is filled in of it.
 #[derive(Deserialize)]
-struct Unanswered {
+struct OwnAnswer {
+    question: QuestionName,
     only: Option<Decision>,
     shown: Option<String>,
     cannot: Option<String>,
 }
 
-/// A judgement of another member's verdict, by what is filled in of it.
-#[derive(Deserialize)]
-struct Unjudged {
-    prior: Vec<Unfixed>,
+impl OwnAnswer {
+    fn is_blank(&self) -> bool {
+        let empty = |text: &Option<String>| text.as_deref().is_none_or(str::is_empty);
+        empty(&self.shown) && empty(&self.cannot)
+    }
 }
 
-#[derive(Deserialize)]
-struct Unfixed {
-    fixed: Option<bool>,
+/// A component as its reviewer wrote it.
+#[derive(Deserialize, Serialize)]
+struct Shows {
+    name: String,
+    held: bool,
+    why: String,
+    shown: Vec<String>,
+}
+
+/// What a push changed between the head of a form and the head now.
+#[derive(Debug)]
+pub enum Moved {
+    /// These files, by each name that they had.
+    Files(BTreeSet<String>),
+    /// Nobody tells, so it may be each file.
+    Unknown,
+}
+
+impl Moved {
+    /// Whether it changed a file that `text` names.
+    fn touches(&self, text: &str) -> bool {
+        match self {
+            Moved::Files(files) => {
+                files.iter().any(|file| Place(text).names(file).is_some())
+            }
+            Moved::Unknown => true,
+        }
+    }
 }
 
 /// What `co` knows of a review before its reviewer read the change.
 pub(crate) struct Known<'k> {
     pub(crate) to_answer: &'k ToAnswer,
+    /// The author's answers that it judges.
+    pub(crate) to_judge: &'k [ToJudge],
     /// The reviewer's own verdicts that hold an open finding.
     pub(crate) own: &'k [Earlier<'k>],
     /// Those of others that it judges.
@@ -481,11 +563,22 @@ impl Known<'_> {
             asks: &put.asks,
             compared: "",
         });
-        let lifts = self.theirs.iter().map(|one| BlankLift {
-            by: &one.by,
-            given: one.left.at,
-            prior: BlankPrior::of(&one.left),
+        let answers = self.to_judge.iter().map(|one| JudgedAnswer {
+            set: one.set.clone(),
+            place: one.place,
+            question: one.question.clone(),
+            asks: one.asks.clone(),
+            held: None,
+            finding: None,
         });
+        let lifts = self.theirs.iter().map(|one| {
+            Ok(JudgedLift {
+                by: one.by.clone(),
+                given: one.left.at,
+                prior: raw(BlankPrior::of(&one.left).into_iter())?,
+            })
+        });
+        let lifts = lifts.collect::<Result<Vec<_>, serde_json::Error>>()?;
         let back = (!self.back.is_empty()).then(|| to_raw_value(self.back));
         Ok(Entries {
             decision: to_raw_value("")?,
@@ -493,9 +586,9 @@ impl Known<'_> {
             findings: Vec::new(),
             components: Vec::new(),
             prior: raw(self.own.iter().flat_map(BlankPrior::of))?,
-            lifts: raw(lifts)?,
+            lifts: raw(lifts.into_iter())?,
             answered: Vec::new(),
-            answers: Vec::new(),
+            answers: raw(answers)?,
             own: raw(own)?,
             traces: raw(traces)?,
             bonds: raw(bonds)?,
@@ -517,25 +610,139 @@ impl Entries {
     fn settled(mut self) -> Entries {
         let decision: Option<Decision> = serde_json::from_str(self.decision.get()).ok();
         let read: Option<Scope> = serde_json::from_str(self.read.get()).ok();
-        let empty = |text: &Option<String>| text.as_deref().is_none_or(str::is_empty);
         if decision == Some(Decision::Changes) {
             self.own.retain(|raw| {
-                let entry = serde_json::from_str::<Unanswered>(raw.get());
-                !entry.is_ok_and(|entry| {
-                    entry.only == Some(Decision::Approve)
-                        && empty(&entry.shown)
-                        && empty(&entry.cannot)
+                let entry: Option<OwnAnswer> = entry(raw);
+                !entry.is_some_and(|entry| {
+                    entry.only == Some(Decision::Approve) && entry.is_blank()
                 })
+            });
+            self.answers.retain(|raw| {
+                let entry: Option<JudgedAnswer> = entry(raw);
+                !entry.is_some_and(|one| one.held.is_none() && one.finding.is_none())
             });
         }
         if read == Some(Scope::Since) {
             self.lifts.retain(|raw| {
-                let entry = serde_json::from_str::<Unjudged>(raw.get());
-                !entry.is_ok_and(|lift| lift.prior.iter().all(|one| one.fixed.is_none()))
+                let blank = |raw: &Box<RawValue>| {
+                    entry(raw).is_some_and(|one: BlankPrior| one.fixed.is_none())
+                };
+                let lift: Option<JudgedLift> = entry(raw);
+                !lift.is_some_and(|lift| lift.prior.iter().all(blank))
             });
         }
         self
     }
+
+    /// These, which nobody filled in, with what `old` holds of an earlier head and stands at this one. A trace and the other
+    /// side of a bond are asked again: at another head a number means another one.
+    fn keeping(
+        self,
+        old: Entries,
+        to_answer: &ToAnswer,
+        moved: &Moved,
+    ) -> Result<Entries, serde_json::Error> {
+        let stands = |question: &QuestionName| {
+            let mut own = to_answer.own.iter();
+            own.any(|put| put.question == *question && !put.each_review)
+        };
+        let own = self.own.into_iter().map(|blank| {
+            let asks = entry(&blank).map(|one: OwnAnswer| one.question);
+            let Some(question) = asks.filter(stands) else {
+                return blank;
+            };
+            let mut old = old.own.iter();
+            let said = old.find(|raw| {
+                let one: Option<OwnAnswer> = entry(raw);
+                one.is_some_and(|one| one.question == question && !one.is_blank())
+            });
+            said.cloned().unwrap_or(blank)
+        });
+        let judged: Vec<JudgedAnswer> =
+            old.answers.iter().filter_map(|raw| entry(raw)).collect();
+        let answers = self.answers.iter().filter_map(|raw| {
+            let blank: JudgedAnswer = entry(raw)?;
+            let said = judged.iter().find(|one| {
+                (&one.set, &one.question, &one.asks)
+                    == (&blank.set, &blank.question, &blank.asks)
+            });
+            Some(JudgedAnswer {
+                held: said.and_then(|said| said.held),
+                finding: said.and_then(|said| said.finding),
+                ..blank
+            })
+        });
+        let answers = raw(answers)?;
+        let lifted: Vec<JudgedLift> =
+            old.lifts.iter().filter_map(|raw| entry(raw)).collect();
+        let lifts = self.lifts.iter().filter_map(|raw| {
+            let blank: JudgedLift = entry(raw)?;
+            let said = lifted
+                .iter()
+                .find(|one| (&one.by, one.given) == (&blank.by, blank.given));
+            Some(JudgedLift {
+                prior: match said {
+                    Some(said) => moved.kept(blank.prior, &said.prior),
+                    None => blank.prior,
+                },
+                ..blank
+            })
+        });
+        let lifts = raw(lifts)?;
+        let components =
+            old.components
+                .into_iter()
+                .map(|said| match entry::<Shows>(&said) {
+                    Some(shows) if shows.shown.iter().any(|line| moved.touches(line)) => {
+                        to_raw_value(&Shows {
+                            shown: Vec::new(),
+                            ..shows
+                        })
+                    }
+                    _ => Ok(said),
+                });
+        Ok(Entries {
+            findings: old.findings,
+            components: components.collect::<Result<_, _>>()?,
+            prior: moved.kept(self.prior, &old.prior),
+            lifts,
+            answers,
+            own: own.collect(),
+            back: old.back.or(self.back),
+            ..self
+        })
+    }
+}
+
+impl Moved {
+    /// `blank`, the judgements of earlier findings that nobody filled in, each as `said` has it where that is filled in and
+    /// no file that the finding names changed.
+    fn kept(
+        &self,
+        blank: Vec<Box<RawValue>>,
+        said: &[Box<RawValue>],
+    ) -> Vec<Box<RawValue>> {
+        let kept = blank.into_iter().map(|blank| {
+            let Some(asks) = entry::<BlankPrior>(&blank) else {
+                return blank;
+            };
+            let same = said.iter().find(|raw| {
+                let one: Option<BlankPrior> = entry(raw);
+                one.is_some_and(|one| {
+                    (one.finding, one.given) == (asks.finding, asks.given)
+                        && one.fixed.is_some()
+                })
+            });
+            let same = same.filter(|_| !self.touches(&asks.says));
+            same.cloned().unwrap_or(blank)
+        });
+        kept.collect()
+    }
+}
+
+/// What `raw` says, where it reads as that.
+fn entry<T: DeserializeOwned>(raw: &RawValue) -> Option<T> {
+    serde_json::from_str(raw.get()).ok()
 }
 
 /// Reads entries, and gathers what is wrong with them.

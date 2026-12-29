@@ -180,7 +180,7 @@ pub struct VerdictArgs {
 
 /// What a verdict says.
 #[derive(Clone, Debug, Args)]
-pub(super) struct Said {
+pub(crate) struct Said {
     /// approve or changes; none with --findings, which holds it. With neither, a pull request's reviewer reads the
     /// questions of its role, and no verdict is recorded.
     pub decision: Option<Decision>,
@@ -256,7 +256,7 @@ impl Command for VerdictArgs {
     ) -> Result<ExitCode, Refusal> {
         let store = ctx.company.store(&checked)?;
         match self.judged(&ctx.company, store)? {
-            Judged::Form(form) => ctx.run(form),
+            Judged::Form(form) => ctx.run(*form),
             given @ Judged::Given(_) => given.on_github(ctx, &checked),
         }
     }
@@ -267,12 +267,12 @@ pub enum Judged {
     /// What it says itself.
     Given(Box<Given>),
     /// What a form says.
-    Form(HandIn),
+    Form(Box<HandIn>),
 }
 
 impl Judged {
     /// Records the verdict as the session of `ctx`, whose command is `checked`, reading GitHub.
-    pub(super) fn on_github<C>(
+    pub(crate) fn on_github<C>(
         self,
         ctx: &mut Context<'_>,
         checked: &Checked<C>,
@@ -330,7 +330,7 @@ impl VerdictArgs {
             }))),
             (Judges::Form(pr), None) => {
                 let forms = Forms::of(place, store, said.on_behalf.clone())?;
-                Ok(Judged::Form(HandIn::of(&forms, &pr, said)?))
+                Ok(Judged::Form(Box::new(HandIn::of(&forms, &pr, said)?)))
             }
             (Judges::Of(id), None) => Err(Refusal::new(format!(
                 "`co verdict {id}` names nothing to judge: a pull request's link, `release:…`, `push:…` or `route`"
@@ -343,19 +343,19 @@ impl VerdictArgs {
 }
 
 /// The questions about the pull request `read` that this session answers as its reviewer.
-pub(super) struct Asking<'r, G> {
-    pub(super) place: &'r crate::Company<'r>,
-    pub(super) co: &'r Company<'r>,
-    pub(super) github: &'r G,
-    pub(super) source: &'r Source,
-    pub(super) read: &'r PullRequest,
-    pub(super) on_behalf: Option<&'r str>,
+pub(crate) struct Asking<'r, G> {
+    pub(crate) place: &'r crate::Company<'r>,
+    pub(crate) co: &'r Company<'r>,
+    pub(crate) github: &'r G,
+    pub(crate) source: &'r Source,
+    pub(crate) read: &'r PullRequest,
+    pub(crate) on_behalf: Option<&'r str>,
 }
 
 impl<G: GitHub> Asking<'_, G> {
     /// Them, recorded as asked in `task`; none where the settings hold none for a reviewer. Its callers are followed in the
     /// current directory where that is a clone.
-    pub(super) fn asked(&self, task: &TaskId) -> Result<Option<ToReview>, Refusal> {
+    pub(crate) fn asked(&self, task: &TaskId) -> Result<Option<ToReview>, Refusal> {
         let PullRequest {
             reference: pr,
             head_sha: head,
@@ -398,13 +398,43 @@ impl Said {
     }
 }
 
+impl crate::Company<'_> {
+    /// What the lints say of `pr` between `base` and `head`; none where nobody is asked about it, or nobody tells: the log
+    /// says why.
+    pub(crate) fn lints_say(
+        &self,
+        pr: &PullRequestRef,
+        base: Sha,
+        head: Sha,
+    ) -> Option<Linted> {
+        let linted = self.lint_rules().and_then(|rules| match rules.ask() {
+            true => {
+                let repo = pr.repo.clone();
+                let pr = Some(pr.clone());
+                self.linted_at(&LintAsk {
+                    repo,
+                    base,
+                    head,
+                    pr,
+                })
+                .map(Some)
+            }
+            false => Ok(None),
+        });
+        linted.unwrap_or_else(|error| {
+            tracing::warn!(%error, %pr, "co_cli::cmd::company::verdict: the lints did not look at the change");
+            None
+        })
+    }
+}
+
 /// A verdict to record.
 pub struct Given {
-    pub(super) id: TaskId,
-    pub(super) subject: Subject,
+    pub(crate) id: TaskId,
+    pub(crate) subject: Subject,
     /// Its typed fields, read.
-    pub(super) typed: Option<Findings>,
-    pub(super) said: Said,
+    pub(crate) typed: Option<Findings>,
+    pub(crate) said: Said,
 }
 
 impl Given {
@@ -646,25 +676,7 @@ impl Given {
         }
         let head = self.said.sha.clone()?;
         let base = live?.at(&head)?.base_sha.clone()?;
-        let linted = place.lint_rules().and_then(|rules| match rules.ask() {
-            true => {
-                let repo = pr.repo.clone();
-                let pr = Some(pr.clone());
-                place
-                    .linted_at(&LintAsk {
-                        repo,
-                        base,
-                        head,
-                        pr,
-                    })
-                    .map(Some)
-            }
-            false => Ok(None),
-        });
-        linted.unwrap_or_else(|error| {
-            tracing::warn!(%error, %pr, "co_cli::cmd::company::verdict: the lints did not look at the change");
-            None
-        })
+        place.lints_say(pr, base, head)
     }
 
     /// Since when this session has the review of the change judged. A daemon that does not tell holds no verdict up.
@@ -707,7 +719,7 @@ impl Given {
     /// Records the verdict through `store` as `place`'s session, reading GitHub through `reads`, and prints what it
     /// recorded. On a linked PR it prints the thread, then sends the round's findings back to the developer once every
     /// seat has answered the head, or tells the team lead the approvals are complete, and names whom the writer wakes.
-    pub(super) fn write(
+    pub(crate) fn write(
         self,
         place: &crate::Company<'_>,
         store: &Store,

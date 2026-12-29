@@ -1,6 +1,9 @@
 //! The form of a review: what `co` writes into it, and what reads as a gap.
 
-use std::fs;
+use std::{
+    collections::BTreeSet,
+    fs,
+};
 
 use co_core::Decision;
 use co_fixtures::tasks::{
@@ -14,14 +17,29 @@ use co_review::{
     },
     form::{
         FormAt,
+        Moved,
         ReviewForm,
+        ToAnswer,
+    },
+    live::{
+        Live,
+        Reads,
     },
 };
 
+use co_store::task::NoReviews;
+
 use crate::{
-    answers::Case,
+    answers::{
+        ANSWERS,
+        Case,
+        OwnEntry,
+    },
+    findings::Found,
     fixture::Outcome,
     ways::{
+        FILE,
+        LATER,
         reaches,
         way,
     },
@@ -56,18 +74,33 @@ const HELD: &str = r#""components": [{"name": "the call", "held": true, "why": "
 impl Case {
     /// The form that `key` gets of the request, its callers followed by `callers`.
     fn form(&self, key: &str, callers: &dyn Callers) -> Outcome<ReviewForm> {
+        Ok(self.form_asking(key, callers)?.0)
+    }
+
+    /// The same, with what it asks to be answered.
+    fn form_asking(
+        &self,
+        key: &str,
+        callers: &dyn Callers,
+    ) -> Outcome<(ReviewForm, ToAnswer)> {
         let pr = pull(URL);
-        let asked = self.asked_by(key, callers)?.ok_or("nothing is asked")?;
-        let files = ["src/net.rs".to_owned()];
+        let asked = self.asked_by(key, callers)?.unwrap_or_default();
+        let reads = Reads {
+            github: &self.github,
+            config: self.desk.config(),
+            approvals: &NoReviews,
+        };
+        let live = Live::read(&reads, &pr, Some(&self.head)).ok_or("no head")?;
         let at = FormAt {
             pr: &pr,
             head: &self.head,
-            files: &files,
+            live: live.at(&self.head).ok_or("another head")?,
+            linted: None,
         };
-        Ok(self
-            .desk
-            .co(key)
-            .review_form(at, &asked.to_answer, None, None)?)
+        let to_answer = asked.to_answer;
+        let co = self.desk.co(key);
+        let form = co.review_form(&self.github, at, &to_answer, None, None)?;
+        Ok((form, to_answer))
     }
 
     /// `form` as its reviewer leaves it: each text of `filled` once in place of the blank before it.
@@ -225,5 +258,104 @@ fn a_form_for_a_position_has_a_file_of_its_own() -> Outcome {
     assert_ne!(own, position);
     let refused = ReviewForm::read(&own).err().ok_or("a form")?.to_string();
     assert!(refused.starts_with("no form at "), "{refused}");
+    Ok(())
+}
+
+/// Breaks: leave the author's answers out of the form, and an approve is refused a second time for them; or hold a `changes`
+/// up for them.
+#[test]
+fn a_form_asks_its_reviewer_to_judge_the_authors_answers() -> Outcome {
+    let case = Case::open("held")?;
+    case.link("developer", Some(&ANSWERS))?;
+    let blank = case.form("peer", &NoCallers)?;
+    let said = [
+        (r#""decision": """#, r#""decision": "approve""#),
+        (r#""read": """#, r#""read": "whole""#),
+        (r#""components": []"#, HELD),
+    ];
+    let form = case.filled(&blank, &said)?;
+    let gaps = form.filled().err().ok_or("no answer waits")?.to_string();
+    assert_eq!(gaps.lines().count(), ANSWERS.len(), "{gaps}");
+    assert!(gaps.starts_with("the findings.answers[0]"), "{gaps}");
+
+    let path = ReviewForm::path(
+        &case.desk.store().root().join("member"),
+        &form.request,
+        None,
+    );
+    let text = fs::read_to_string(&path)?;
+    fs::write(&path, text.replace(r#""held":null"#, r#""held":true"#))?;
+    let filled = ReviewForm::read(&path)?.filled()?;
+    let weighed = case.weighed_typed("peer", &filled.findings, &filled.checks)?;
+    assert!(weighed.refused.is_none(), "{weighed:?}");
+
+    let changes = [
+        (r#""decision": """#, r#""decision": "changes""#),
+        (r#""read": """#, r#""read": "whole""#),
+    ];
+    assert!(case.filled(&blank, &changes)?.filled().is_ok());
+    Ok(())
+}
+
+/// Breaks: keep the word that a finding is mended where its file changed since; empty what stands in files that no push
+/// touched; keep the decision, by which nobody read the new head; or keep an answer about a trace, whose number is another
+/// one's now.
+#[test]
+fn a_form_brought_to_a_new_head_keeps_what_still_stands() -> Outcome {
+    let mut case = Case::by_role()?;
+    let found = |place| Found {
+        place,
+        text: "it waits for ever",
+        severity: "medium",
+        trigger: "realistic",
+        fix: "small",
+        rule: "none",
+    };
+    let answers = ["reads", "case"].map(|question| OwnEntry {
+        question,
+        shown: None,
+        cannot: Some("it has none"),
+        finding: None,
+    });
+    case.changes(
+        "peer",
+        &[found("src/net.rs:1"), found("src/net.rs:2")],
+        &answers,
+    )?;
+    case.push(LATER, FILE);
+    let blank = case.form("peer", &NoCallers)?;
+    let old = case.filled(
+        &blank,
+        &[
+            (r#""decision": """#, r#""decision": "approve""#),
+            (r#""read": """#, r#""read": "whole""#),
+            (r#""components": []"#, HELD),
+        ],
+    )?;
+    let path =
+        ReviewForm::path(&case.desk.store().root().join("member"), &old.request, None);
+    let text = fs::read_to_string(&path)?;
+    assert_eq!(text.matches(r#""fixed":null"#).count(), 2, "{text}");
+    fs::write(&path, text.replace(r#""fixed":null"#, r#""fixed":true"#))?;
+    let old = ReviewForm::read(&path)?;
+    let gaps = |moved: &Moved| -> Outcome<String> {
+        let (fresh, to_answer) = case.form_asking("peer", &NoCallers)?;
+        let kept = fresh.keeping(old.clone(), &to_answer, moved)?;
+        Ok(kept.filled().err().ok_or("it is whole")?.to_string())
+    };
+    let files = |file: &str| Moved::Files(BTreeSet::from([file.to_owned()]));
+    let elsewhere = gaps(&files("src/other.rs"))?;
+    for field in [".decision", ".read"] {
+        assert!(elsewhere.contains(field), "{elsewhere}");
+    }
+    for field in [".prior", ".components"] {
+        assert!(!elsewhere.contains(field), "{elsewhere}");
+    }
+    for moved in [files("src/net.rs"), Moved::Unknown] {
+        let there = gaps(&moved)?;
+        for field in [".prior[0].fixed", ".prior[1].fixed", ".components[0]"] {
+            assert!(there.contains(field), "{field}: {there}");
+        }
+    }
     Ok(())
 }

@@ -52,8 +52,8 @@ use crate::{
         CompanyError,
     },
     form::{
+        Asks,
         OwnPut,
-        Put,
         ToAnswer,
     },
     outside::{
@@ -234,8 +234,9 @@ impl Company<'_, Store> {
         let sides = self.sides_open(&texts, &questions, &asker);
         let own = asked.iter().map(|picked| OwnPut {
             question: picked.question.name.clone(),
-            asks: Put::words(picked.question.text, ""),
+            asks: Asks::words(picked.question.text, ""),
             approve: picked.question.approve,
+            each_review: picked.question.each_review,
         });
         let to_answer = ToAnswer {
             own: own.collect(),

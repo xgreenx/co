@@ -33,7 +33,7 @@ use crate::{
         Company,
         CompanyError,
     },
-    form::Put,
+    form::Asks,
     sets::Questions,
     verdict::Judgment,
 };
@@ -59,8 +59,8 @@ impl Traces<'_> {
     }
 
     /// Those without an answer, as its form asks them.
-    pub(crate) fn puts(&self) -> Vec<Put> {
-        let puts = self.open().map(|(number, trace)| Put {
+    pub(crate) fn puts(&self) -> Vec<Asks> {
+        let puts = self.open().map(|(number, trace)| Asks {
             number,
             asks: trace.words(self.text),
         });

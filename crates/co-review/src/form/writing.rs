@@ -8,6 +8,11 @@ use co_core::{
     Refusal,
     Sha,
 };
+use co_github::{
+    FileDiff,
+    GitHub,
+};
+use co_lints::Linted;
 use co_store::{
     store::Store,
     task::Tasks as _,
@@ -15,17 +20,23 @@ use co_store::{
 
 use super::{
     Known,
+    Moved,
     ReviewForm,
     Theirs,
     ToAnswer,
 };
 use crate::{
+    answers::{
+        AskedAt,
+        NoCallers,
+    },
     back::Approver,
     company::{
         Company,
         CompanyError,
     },
     lifts::Lifter,
+    live::AtHead,
     verdict::Reviewer,
 };
 
@@ -36,22 +47,31 @@ pub struct FormAt<'r> {
     pub pr: &'r PullRequestRef,
     /// Its head.
     pub head: &'r Sha,
-    /// The files that it changes.
-    pub files: &'r [String],
+    /// What the merge there needs, and the files that it changes.
+    pub live: &'r AtHead,
+    /// What the lints say of the change; none where nobody asked them.
+    pub linted: Option<&'r Linted>,
 }
 
 impl Company<'_, Store> {
-    /// The form of this session's review at `at`, for the position `on_behalf` where it gives it for one: `to_answer` and
+    /// The form of this session's review at `at` as `github` tells it, for the position `on_behalf` where it gives it for one: `to_answer` and
     /// the earlier findings to judge, each without a judgement, the checks that its approve has to say, and the files that
     /// `co` offers to come back for.
     pub fn review_form(
         &self,
+        github: &impl GitHub,
         at: FormAt<'_>,
         to_answer: &ToAnswer,
         on_behalf: Option<&str>,
         clone: Option<PathBuf>,
     ) -> Result<ReviewForm, CompanyError> {
-        let FormAt { pr, head, files } = at;
+        let FormAt {
+            pr,
+            head,
+            live,
+            linted,
+        } = at;
+        let files = &live.files;
         let Reviewer {
             task, member, role, ..
         } = self.reviewer(pr, on_behalf)?;
@@ -90,8 +110,16 @@ impl Company<'_, Store> {
         };
         let offer = approver.asked().then(|| approver.offer());
         let merge = &self.config.approvals.merge;
+        let asked = AskedAt {
+            task_id: &task.id,
+            pr,
+            sha: head,
+            callers: &NoCallers,
+            linted,
+        };
         let known = Known {
             to_answer,
+            to_judge: &self.to_judge(github, asked, live, on_behalf)?,
             own: &task.prior(pr, &member, &role),
             theirs: &theirs,
             back: offer
@@ -103,5 +131,27 @@ impl Company<'_, Store> {
         let id = task.id.parse().map_err(Refusal::of)?;
         let form = known.form(id, (pr, head), on_behalf, clone);
         Ok(form.map_err(Refusal::of)?)
+    }
+}
+
+impl Moved {
+    /// What `pr` changed from the head `old` to the head `new`, as `github` tells it. A head that does not go on from the old
+    /// one may have changed each file.
+    pub fn between(
+        github: &impl GitHub,
+        pr: &PullRequestRef,
+        (old, new): (&Sha, &Sha),
+    ) -> Moved {
+        match github.whole_compare(&pr.repo, old, new) {
+            Ok(compare) if compare.merge_base == old.as_str() => {
+                let paths = compare.files.iter().flat_map(FileDiff::paths);
+                Moved::Files(paths.map(str::to_owned).collect())
+            }
+            Ok(_) => Moved::Unknown,
+            Err(error) => {
+                tracing::warn!(%pr, %error, "co-review: what a push changed is not read, and its reviewer judges it all again");
+                Moved::Unknown
+            }
+        }
     }
 }

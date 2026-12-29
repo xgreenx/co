@@ -30,7 +30,7 @@ use super::{
     RowBody,
 };
 use crate::{
-    form::Put,
+    form::Asks,
     outside::CallKind,
 };
 
@@ -107,7 +107,7 @@ impl Trace {
 
     /// It and the question `text` about it on one line, which tells it from another trace of its number.
     pub(crate) fn words(&self, text: &str) -> String {
-        Put::words(self, &self.asked(text))
+        Asks::words(self, &self.asked(text))
     }
 }
 

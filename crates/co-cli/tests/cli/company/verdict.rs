@@ -7,6 +7,7 @@ use co_fixtures::{
     github::TRUNK,
     staff::hired,
 };
+use co_github::Compare;
 
 use super::*;
 use crate::{
@@ -858,4 +859,48 @@ fn a_review_is_handed_in_by_its_form_alone() {
     );
     assert!(!form.exists());
     hand_in().expect_err("a form is handed in once");
+}
+
+/// Breaks: record the verdict of a form at the head that its reviewer never read; or empty what still stands there.
+#[test]
+fn a_form_of_an_earlier_head_is_brought_to_the_new_one_and_records_nothing() {
+    const NEXT: &str = "cccccccccccccccccccccccccccccccccccccccc";
+    let mut desk = Desk::new();
+    desk.case.hire("auditor", "security-auditor");
+    let form = desk.form("auditor").expect("a form");
+    let text = fs::read_to_string(&form).expect("the form");
+    let text = text
+        .replace(r#""decision": """#, r#""decision": "approve""#)
+        .replace(r#""read": """#, r#""read": "whole""#)
+        .replace(r#""passed":null"#, r#""passed":true"#)
+        .replace(
+            r#""components": []"#,
+            r#""components": [{"name": "the gate", "held": true, "why": "w", "shown": ["build/approvals.toml:1"]}]"#,
+        );
+    fs::write(&form, text).expect("the filled form");
+    desk.github.add(URL, NEXT, &["build/approvals.toml"]);
+    let elsewhere = Compare {
+        files: Vec::new(),
+        merge_base: HEAD.to_owned(),
+    };
+    let pair = (HEAD.to_owned(), NEXT.to_owned());
+    desk.github.compares.insert(pair, elsewhere);
+
+    let mut out = Vec::new();
+    let refused = desk.verdict_by(&mut out, "auditor", &["verdict", URL]);
+    let refused = refused.expect_err("the head moved").to_string();
+    for said in [
+        &format!("{URL} went on from {HEAD} to {NEXT}"),
+        "the findings.decision: ",
+        "the findings.checks[0].passed: is empty",
+    ] {
+        assert!(refused.contains(said), "{said}: {refused}");
+    }
+    let brought = fs::read_to_string(&form).expect("the form");
+    assert!(
+        brought.contains(NEXT) && !brought.contains(HEAD),
+        "{brought}"
+    );
+    assert!(brought.contains("build/approvals.toml:1"), "{brought}");
+    assert!(!desk.thread().exists(), "nothing is recorded");
 }
