@@ -164,6 +164,8 @@ fn a_command_that_waits_is_not_asked_about() -> Tested {
         "tail -n 0 -F $LOG | grep -m 1 done",
         "python3 -c 'import select; select.kqueue().control([], 1)'",
         "docker wait tests",
+        "git push",
+        "git -C work/engine push -u origin HEAD 2>&1",
         "npx serve site",
         "cat > poll.sh <<'E'\nmake\nE\nsh poll.sh",
     ] {

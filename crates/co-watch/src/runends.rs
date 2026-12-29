@@ -43,7 +43,9 @@ use co_run::{
     Heard,
     Joins,
     Lane,
+    Reading,
     Runs,
+    RunsError,
     Seen,
     State,
 };
@@ -200,6 +202,25 @@ impl RunEnds {
     /// Whether the output may hold what is private: the run has a reason to go ahead or to stay here.
     fn private(entry: &Entry) -> bool {
         entry.what.front.is_some() || entry.what.mac.is_some()
+    }
+
+    /// Of the ended `pushes`, those whose end a command waits to print, and those that a message has to tell.
+    fn read_there<'s>(
+        &self,
+        pushes: Vec<&'s Seen>,
+    ) -> Result<(Vec<&'s Seen>, Vec<&'s Seen>), RunsError> {
+        let (mut reads, mut tells) = (Vec::new(), Vec::new());
+        for seen in pushes {
+            if seen.entry.check_of().is_some() {
+                continue;
+            }
+            match self.runs.reading(seen.entry.id)? {
+                Reading::Waits => reads.push(seen),
+                Reading::Nobody => tells.push(seen),
+                Reading::Printed => {}
+            }
+        }
+        Ok((reads, tells))
     }
 
     /// Whose run it is, and in which clone: a member goes on there once the last of them ended.
@@ -457,8 +478,8 @@ impl RunEnds {
             State::Ended(End::Released) => return None,
             _ => {}
         }
-        if entry.tells.is_some() {
-            return entry.tells.clone();
+        if let Some(message) = entry.message() {
+            return Some(message);
         }
         match (entry.target(), &seen.state) {
             // One that its member let go unchecked: they read that where they pushed.
@@ -576,9 +597,8 @@ impl Duty for RunEnds {
             .partition(|seen| due.contains_key(&seen.entry.what.owner));
         later.extend(joined);
         self.due = due.into_values().min();
-        let pushes = pushes
-            .into_iter()
-            .filter(|seen| seen.entry.check_of().is_none());
+        let (reads, pushes) = self.read_there(pushes)?;
+        later.extend(reads);
         let long: BTreeMap<u64, (&Entry, i64)> = open
             .iter()
             .filter_map(|seen| {
@@ -618,7 +638,7 @@ impl Duty for RunEnds {
             let slow = slow
                 .into_iter()
                 .map(|(owner, text)| (owner, text, Wake::Now));
-            let over = ended.iter().copied().chain(pushes.clone());
+            let over = ended.iter().chain(&pushes).copied();
             let over = over.filter_map(|seen| {
                 let owner = &seen.entry.what.owner;
                 let own = is_own(&seen);
