@@ -203,7 +203,7 @@ fn a_file_that_does_not_read_moves_nothing() -> Outcome {
 fn a_note_its_reader_kept_goes_back_only_at_the_next_loss() -> Outcome {
     let mut desk = Desk::open()?;
     desk.file(None);
-    desk.pass()?;
+    assert_eq!(desk.pass()?, State::Waiting);
     Desk::moved(
         &desk.store,
         desk.note,

@@ -321,9 +321,9 @@ mod carries {
         assert_eq!(case.carried(&c), Vec::<String>::new());
     }
 
-    /// The verdicts sit at the first merge, and a read for the second link fails. Without that
-    /// failure two merges carry link by link, nearest first, so the latest verdict of a member reads first. Breaks: the
-    /// chain stopping after its first link; or returning the heads found before the failure.
+    /// The verdicts sit at the first merge, and a read for the second link fails. Without that failure two merges
+    /// carry link by link, nearest first, so the latest verdict of a member reads first. Breaks: the chain stopping after
+    /// its first link; or returning the heads found before the failure.
     #[test]
     fn a_read_that_fails_voids_the_whole_chain() {
         let (mut case, a) = case("a_read_that_fails_voids_the_whole_chain");

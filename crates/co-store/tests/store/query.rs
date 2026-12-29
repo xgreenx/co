@@ -84,8 +84,8 @@ fn a_line_is_as_old_as_its_first_commit() -> Outcome {
 }
 
 /// git is asked once for a line that a commit holds; one that no commit holds yet is as old as the file's last change.
-/// Breaks: ask it each time, which fails here once its history is gone;
-/// or keep the time of a line that no commit holds yet.
+/// Breaks: ask it each time, which fails here once its history is gone; or keep the time of a line that no commit holds
+/// yet.
 #[test]
 fn the_first_commit_of_a_line_is_asked_for_once() -> Outcome {
     let store = GitStore::open();
