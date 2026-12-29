@@ -892,18 +892,20 @@ impl SoFar {
 /// Whose code is compiled, and where: its build scripts and macros run with it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Whose {
-    /// That of a repository whose changes are reviewed: it runs as any `cargo check` of it does.
+    /// A test's own, without a fence: not every system that runs the suites has one.
+    #[cfg(feature = "test-helpers")]
     Ours,
-    /// The same in a fence of the system, within these bounds.
+    /// That of a repository whose changes are reviewed, in a fence of the system, within these bounds.
     Fenced(Bounds),
     /// Other people's, in the same fence: what they wrote is told by our own words, and their names are cut.
     Others(Bounds),
 }
 
 impl Whose {
-    /// The bounds of its fence; none where it needs none.
+    /// The bounds of its fence; none for a test's own code.
     pub(crate) fn bounds(self) -> Option<Bounds> {
         match self {
+            #[cfg(feature = "test-helpers")]
             Whose::Ours => None,
             Whose::Fenced(bounds) | Whose::Others(bounds) => Some(bounds),
         }

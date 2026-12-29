@@ -81,6 +81,7 @@ tracing.workspace = true
 yaml-rust2.workspace = true
 
 [dev-dependencies]
+co-callers = { workspace = true, features = ["test-helpers"] }
 co-fixtures = { workspace = true, features = ["test-helpers"] }
 co-messages = { workspace = true, features = ["test-helpers"] }
 co-store = { workspace = true, features = ["named-origin"] }
