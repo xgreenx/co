@@ -42,7 +42,6 @@ use co_run::{
     End,
     Entry,
     Heard,
-    Joins,
     Lane,
     Looked,
     Reading,
@@ -137,11 +136,12 @@ struct Said {
 }
 
 impl RunEnds {
-    /// What the output of a run that passed, failed or fell silent says; nothing of any other. Where it does not read, how
+    /// What the output of a run that passed, failed, fell silent or met a limit says; nothing of any other. Where it does not read, how
     /// many tests ran is told by the run's own file alone.
     fn said(&self, seen: &Seen) -> Said {
-        let State::Ended(end @ (End::Passed | End::Failed(_) | End::Silent(_))) =
-            &seen.state
+        let State::Ended(
+            end @ (End::Passed | End::Failed(_) | End::Silent(_) | End::Cut(_)),
+        ) = &seen.state
         else {
             return Said::default();
         };
@@ -158,19 +158,12 @@ impl RunEnds {
                 };
             }
         };
-        let main = Joins::main_of(&log);
         let log = JobLog(&log);
         Said {
             ran: self.ran(&seen.entry, end, &log),
             failed: match end {
-                End::Failed(_) => {
-                    let main =
-                        main.map(|main| format!("tested as merged with main at {main}"));
-                    let said = self.failed(&seen.entry, &log).into_iter().chain(main);
-                    Some(said.collect::<Vec<_>>().join("; "))
-                        .filter(|said| !said.is_empty())
-                }
-                End::Silent(_) => RunEnds::last(&seen.entry, &log),
+                End::Failed(_) => self.failed(&seen.entry, &log),
+                End::Silent(_) | End::Cut(_) => RunEnds::last(&seen.entry, &log),
                 _ => None,
             },
         }

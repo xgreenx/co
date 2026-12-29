@@ -387,7 +387,7 @@ fn a_run_leaves_where_its_repository_has_a_script_for_it() {
 #[test]
 fn each_repository_goes_to_the_machine_but_those_that_the_settings_keep() {
     let folder = TempDir::new().expect("a folder");
-    let leaves = "[leaves]\nmachine = \"work/other\"\nhere = [\"ada/kept\"]\nprograms = []\nunseen = []\nthreads = 4\n";
+    let leaves = "[leaves]\nmachine = \"work/other\"\nhere = [\"ada/kept\"]\nunseen = []\nthreads = 4\n";
     fs::write(
         folder.path().join("lanes.toml"),
         format!("{SETTINGS}\n{leaves}"),

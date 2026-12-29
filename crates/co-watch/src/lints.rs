@@ -179,8 +179,8 @@ impl fmt::Display for NotKnown<'_> {
 const EVERY: Duration = Duration::from_secs(60);
 /// What is said of the compiler's lints while a head waits for its build.
 const NOT_YET: &str = "the compiler's lints have not looked yet: the head waits for its build, which takes a minute or two";
-/// What is said of them while the head of a stranger's request waits for its build.
-const LAST: &str = "the compiler's lints have not looked yet: a head from outside, or of a request that no open task links, is built once nothing of ours waits, and a draft's after those that are ready";
+/// Why the head of a stranger's request has no build.
+pub const OUTSIDE: &str = "nothing of a request from outside, or of one that no open task links, is compiled by itself";
 /// The same of a change of a clone that is built now.
 const POINTED: &str = "the compiler's lints have not looked yet: the daemon builds the change now, which takes minutes";
 /// What is said of them where a head waits for a build that no pass makes.
@@ -371,14 +371,18 @@ impl Linter {
         (origin, built): (Origin, HeadBuild),
     ) -> Result<Linted, LintError> {
         let (repo, base, head) = (&ask.repo, &ask.base, &ask.head);
-        // The author of one into another branch may have written what that branch says of its files.
-        let goes_in = ask.among(open).is_some_and(|own| own.below.is_some());
         let shelf = Shelf::of(&self.state, repo);
         let shelf = match &ask.pr {
             Some(pr) => shelf.telling(pr.number, head)?,
             None => shelf,
         };
         let rules = LintRules::of(&self.build)?;
+        // One of ours into the default branch left it where it left its base.
+        let goes_in = ask.among(open).is_some_and(|own| own.below.is_some());
+        let left = match goes_in {
+            true => None,
+            false => self.left_main(ask, origin)?,
+        };
         let linted =
             self.copies
                 .reading(repo, (base, head), |clone, start, compare| {
@@ -387,10 +391,9 @@ impl Linter {
                         base: start.clone(),
                         head: head.clone(),
                     };
-                    let made = match goes_in {
-                        true => Written::of(&asked, compare.sides())?,
-                        false => Written::default(),
-                    };
+                    let main = left.as_ref().or(goes_in.then_some(start));
+                    let own = origin.is_ours().then_some(head);
+                    let made = Written::of(clone, (main, own), compare.sides())?;
                     if origin.is_ours() {
                         let by = (&rules, &self.reader, (&shelf, &built));
                         return Linter::of_ours(by, &asked, (compare, &made), || {
@@ -416,6 +419,22 @@ impl Linter {
                     Ok::<Linted, LintError>(linted)
                 })??;
         Ok(linted)
+    }
+
+    /// Where the head of `ask`, whose author may have written what its base says of its files, left the default branch; none
+    /// where neither its base nor, by an `origin` of ours, its head says that a program writes one of them. The fetch waits
+    /// for whoever reads another request.
+    fn left_main(&self, ask: &LintAsk, origin: Origin) -> Result<Option<Sha>, LintError> {
+        let (repo, head) = (&ask.repo, &ask.head);
+        let ends = (&ask.base, head);
+        let made = self.copies.reading(repo, ends, |clone, start, compare| {
+            let own = origin.is_ours().then_some(head);
+            Written::of(clone, (Some(start), own), compare.sides())
+        })??;
+        if made.by_base.is_empty() && made.by_change.is_empty() {
+            return Ok(None);
+        }
+        Ok(self.copies.left_main(repo, head)?)
     }
 
     /// Reads the files of `linted` anew in which a lint that reads one file at a time found something, where `asked` holds
@@ -587,12 +606,7 @@ impl Linter {
     ) -> Result<Linted, LintError> {
         let rules = LintRules::of(&self.build)?;
         let compare = Compare::listed(clone, ends, &System::default())?;
-        let asked = Asked {
-            clone,
-            base: ends.0.clone(),
-            head: ends.1.clone(),
-        };
-        let made = Written::of(&asked, compare.sides())?;
+        let made = Written::of(clone, (Some(ends.0), None), compare.sides())?;
         let mut linted =
             self.read_fenced(&rules, clone, ends, (compare.sides(), &made))?;
         linted.origin = Origin::NotKnown;
@@ -713,7 +727,6 @@ impl Linter {
             }
             Ok(Brought::NotYet | Brought::NoBase) => match built {
                 HeadBuild::Soon => Gap::NotYet(NOT_YET.to_owned()),
-                HeadBuild::Last => Gap::NotYet(LAST.to_owned()),
                 HeadBuild::Pointed => Gap::NotYet(POINTED.to_owned()),
                 HeadBuild::Behind(before) => Gap::NotYet(format!(
                     "the compiler's lints have not looked yet: the daemon builds the change {before}"
@@ -837,31 +850,35 @@ impl Linter {
 /// The files among those of a change that a program writes, by what `.gitattributes` declares.
 #[derive(Clone, Debug, Default)]
 pub struct Written {
-    /// By that of the commit that the change begins at. Nobody is asked about a copy in one.
+    /// By that of the commit where the change left the default branch. Nobody is asked about a copy in one.
     by_base: BTreeSet<String>,
-    /// By that of the change alone, whose author may have written it.
+    /// By that of the change alone, whose author may have written it; none where its last commit was not asked.
     by_change: BTreeSet<String>,
 }
 
 impl Written {
-    /// Those of `asked`, a change that begins at a commit of the default branch, by its `sides`: the path of each changed file
-    /// before and after.
+    /// Those of a change in `clone` that left the default branch at `main`, by its `sides`: the path of each changed file
+    /// before and after. Where it never stood on that branch, nothing there marks one. `own` is its last commit where its
+    /// author is trusted with git's time: a stranger's file may hold as many patterns as they like, each of which git
+    /// compares with each path.
     pub fn of<'p>(
-        asked: &Asked<'_>,
+        clone: &Path,
+        (main, own): (Option<&Sha>, Option<&Sha>),
         sides: impl IntoIterator<Item = (&'p str, &'p str)>,
     ) -> Result<Written, RunError> {
         let files: Vec<&str> = sides.into_iter().map(|(_, path)| path).collect();
         let runner = System::default();
         let by = |commit| -> Result<BTreeSet<String>, RunError> {
             let at = Files {
-                clone: asked.clone,
+                clone,
                 commit,
                 runner: &runner,
             };
             let made = at.generated(files.iter().copied())?;
             Ok(made.into_iter().map(str::to_owned).collect())
         };
-        let (by_base, mut by_change) = (by(&asked.base)?, by(&asked.head)?);
+        let by_base = main.map(by).transpose()?.unwrap_or_default();
+        let mut by_change = own.map(by).transpose()?.unwrap_or_default();
         by_change.retain(|file| !by_base.contains(file));
         Ok(Written { by_base, by_change })
     }
@@ -986,8 +1003,6 @@ impl Route for LintRoute {
 pub enum HeadBuild {
     /// Within minutes: it is one of ours.
     Soon,
-    /// Once nothing of ours waits: a stranger wrote it.
-    Last,
     /// Never, as far as whoever asks waits for it.
     Never,
     /// It is built now, as a change of a clone: nobody knows who wrote it.
@@ -1003,7 +1018,7 @@ impl HeadBuild {
     fn of(request: &UnderReview) -> HeadBuild {
         match request.ours {
             true => HeadBuild::Soon,
-            false => HeadBuild::Last,
+            false => HeadBuild::Not(OUTSIDE.to_owned()),
         }
     }
 }

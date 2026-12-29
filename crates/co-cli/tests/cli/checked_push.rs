@@ -117,6 +117,7 @@ use crate::{
         Case,
         ENGINE,
         Engine as _,
+        OpenRequest as _,
         TOOLCHAINS,
         TWO_TESTS,
     },
@@ -620,6 +621,26 @@ fn a_push_sends_the_commit_it_checked_once_each_check_passed() {
     assert_eq!([follows("remote"), follows("merge")], ["origin", LIGHTS]);
 }
 
+/// Breaks: take the words by which a push names the other machine for the owner's yes, so that a manager's push runs a
+/// stranger's commit; or ask GitHub whose it is for each check.
+#[test]
+fn a_manager_s_push_starts_no_check_of_a_stranger_s_commit() {
+    let pushes = Pushes::new();
+    let gh = pushes.case.path("bin/gh");
+    gh.answers_open(&pushes.clone().head(), true).expect("a gh");
+    pushes.commits("bulb");
+    let mut push = pushes.case.co(&pushes.clone(), "manager");
+    let push = push.args(["git", "--", "push", "origin", "HEAD"]);
+    let ran = push.output().expect("co runs");
+    let said = String::from_utf8(ran.stderr).expect("text");
+    assert!(!ran.status.success(), "{said}");
+    assert!(said.contains("comes from a stranger's fork"), "{said}");
+    assert_eq!(pushes.checked(), Vec::<String>::new());
+    assert_eq!(pushes.tip(LIGHTS), "");
+    let asked = fs::read_to_string(pushes.case.path("bin/gh.asked"));
+    assert_eq!(asked.expect("the questions").lines().count(), 1);
+}
+
 /// What the daemon is asked during a push.
 #[derive(Deserialize)]
 #[serde(untagged)]
@@ -1024,13 +1045,12 @@ fn a_push_says_that_the_lints_did_not_look_where_no_build_here_ended() {
 }
 
 /// Breaks: leave the tests out where Clippy failed, so that their author mends twice; push all the same; name one place alone;
-/// leave out the `main` that the check was merged with; or list the push without the check that refused it.
+/// or list the push without the check that refused it.
 #[test]
 fn a_red_check_stops_no_later_one_and_pushes_nothing() {
     let pushes = Pushes::new();
     pushes.checks(
-        "case \"$*\" in *clippy*) printf 'away: on the other machine, commit 0, merged with main at \
-         b0b1b2b3b4b5b6b7b8b9b0b1b2b3b4b5b6b7b8b9\\nerror: unused `lamp`\\n  --> src/lamp.rs:3:7\\n   |\\n\\nerror: unused \
+        "case \"$*\" in *clippy*) printf 'away: on the other machine, commit 0\\nerror: unused `lamp`\\n  --> src/lamp.rs:3:7\\n   |\\n\\nerror: unused \
          `bulb`\\n  --> src/bulb.rs:9:1\\n'; exit 101;; *--workspace*) exit 101;; esac",
     );
     pushes.waits(&["push", "origin", "lights"]);
@@ -1041,7 +1061,6 @@ fn a_red_check_stops_no_later_one_and_pushes_nothing() {
         "src/bulb.rs:9:1 error: unused `bulb`",
         "`cargo clippy --locked`: run ",
         "`cargo test --workspace`: run ",
-        "tested as merged with main at b0b1b2b3b4b5b6b7b8b9b0b1b2b3b4b5b6b7b8b9",
     ] {
         assert!(tells.contains(place), "{place}: {tells}");
     }

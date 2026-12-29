@@ -52,6 +52,7 @@ use co_core::{
     GitDir,
     MANAGER,
     Pid,
+    PullRequestRef,
     Refusal,
     Refuses,
     Repo,
@@ -66,6 +67,7 @@ use co_core::{
     TEAM_LEAD,
     TaskId,
     company::{
+        OWNER,
         PROGRAM_REPOSITORY,
         PUBLIC_REPOSITORIES,
         places,
@@ -517,6 +519,73 @@ impl<'c, 'e> Queue<'c, 'e> {
         }))
     }
 
+    /// Whether the manager calls.
+    fn is_manager(&self) -> Result<bool, Refusal> {
+        if self.company.typed_for()?.is_some() {
+            return Ok(true);
+        }
+        let store = self.company.reader()?;
+        let caller = self.company.caller(store)?;
+        Ok(Directory::load(store)?.manager() == Some(caller.as_str()))
+    }
+
+    /// The refusal of `files` where a commit of a request from a stranger's fork is in them: nothing of such a one is
+    /// built before the owner lets it. A commit that a branch of the repository holds is ours, whatever request lists it
+    /// too. Of a closed request `look` knows the head alone.
+    fn stranger(
+        &self,
+        files: &Files,
+        look: Option<&Look>,
+    ) -> Result<Option<Refusal>, Refusal> {
+        let (Some(repo), Some(commit)) = (&files.repo, &files.commit) else {
+            return Ok(None);
+        };
+        let mut own = files.beyond_main(commit)?;
+        if own.is_empty() {
+            return Ok(None);
+        }
+        match look.map(|look| look.beyond_branches(&files.clone, commit)) {
+            Some(Ok(beyond)) => own = beyond,
+            Some(Err(why @ Stays::Shut(_))) => return Err(Refusal::of(why)),
+            // Nothing says what the branches hold, so each commit is looked for.
+            None | Some(Err(_)) => {}
+        }
+        if own.is_empty() {
+            return Ok(None);
+        }
+        let github = self.company.github()?;
+        let open = github.open_pulls(repo)?;
+        let of = open.into_iter().find(|one| {
+            one.fork && !one.ours && one.commits.iter().any(|sha| own.contains(sha))
+        });
+        let mut of = of.map(|one| one.pr);
+        if of.is_none() {
+            let headed = match look.map(|look| look.requests(&own)) {
+                Some(Err(why @ Stays::Shut(_))) => return Err(Refusal::of(why)),
+                // No stranger has a fork of what GitHub shows to none.
+                None | Some(Err(_)) => Vec::new(),
+                Some(Ok(numbers)) => numbers,
+            };
+            let headed: Vec<PullRequestRef> = headed
+                .into_iter()
+                .map(|number| PullRequestRef {
+                    repo: repo.clone(),
+                    number,
+                })
+                .collect();
+            if !headed.is_empty() {
+                of = github.stranger_s(&headed)?;
+            }
+        }
+        Ok(of.map(|pr| {
+            Refusal::new(format!(
+                "not queued: {pr} comes from a stranger's fork, and none of its code runs before {OWNER} lets it. The {} asks, \
+                 and starts the run with `--server \"<why>\"` then",
+                called(MANAGER)
+            ))
+        }))
+    }
+
     /// Refused where the owner's stop holds `what`, or where it names a row its task's plan does not have. A store
     /// that does not read lets it through, with a warning.
     pub(crate) fn stopped(&self, what: &What) -> Result<(), Refusal> {
@@ -723,8 +792,14 @@ impl<'c, 'e> Queue<'c, 'e> {
             github: GITHUB,
             search: self,
             runner: &System::default(),
+            searched: &self.searched(),
         };
         away.goes(what, SystemClock.now().into())
+    }
+
+    /// The folder that keeps which commits may go to another machine without another search.
+    fn searched(&self) -> PathBuf {
+        self.runs.folder().join("searched")
     }
 
     /// By which the tests of a run are counted.
@@ -824,6 +899,7 @@ impl<'c, 'e> Queue<'c, 'e> {
                 search: self,
                 runner: Arc::new(System::default()),
                 machine,
+                searched: self.searched(),
                 tests: self,
             })));
         }
@@ -1188,6 +1264,19 @@ struct Ground {
     look: Option<Look>,
     /// What its jobs say of them.
     heads: HeadAsk,
+    /// Why nobody but the manager starts them; none where they hold nothing of a stranger's.
+    stranger: OnceCell<Option<String>>,
+}
+
+impl Ground {
+    /// The refusal of a stranger's commit in its files, asked for once.
+    fn stranger(&self, queue: &Queue<'_, '_>) -> Result<Option<Refusal>, Refusal> {
+        if self.stranger.get().is_none() {
+            let why = queue.stranger(&self.files, self.look.as_ref())?;
+            let _ = self.stranger.set(why.map(|why| why.to_string()));
+        }
+        Ok(self.stranger.get().cloned().flatten().map(Refusal::new))
+    }
 }
 
 impl AddArgs {
@@ -1232,10 +1321,7 @@ impl AddArgs {
     fn ground(&self, queue: &Queue<'_, '_>, lanes: &Lanes) -> Result<Ground, Refusal> {
         let folder = std::env::current_dir()
             .map_err(|error| Refusal::new(format!("no folder: {error}")))?;
-        let look = match self.mac {
-            None => queue.look(&folder, lanes)?,
-            Some(_) => None,
-        };
+        let look = queue.look(&folder, lanes)?;
         let home = queue.company.records_home()?;
         Ok(Ground {
             files: match &self.commit {
@@ -1248,6 +1334,7 @@ impl AddArgs {
             }?,
             look,
             heads: HeadAsk::default(),
+            stranger: OnceCell::new(),
         })
     }
 
@@ -1306,12 +1393,20 @@ impl AddArgs {
                 queue.unnamed(&files, &self.command, self.commit.as_ref())?;
             }
         }
+        // Each check of a push names the server by itself.
+        let by_hand = self.server.is_some() && self.push.is_none();
         let server = match queue.foreign(&files.clone)? {
             Some(why) if self.mac.is_some() => {
                 return Err(Refusal::new(format!("no `--mac` here: {why}")))
             }
             why => self.server.or(why),
         };
+        if let Some(stranger) = ground.stranger(queue)? {
+            // The owner's yes stands in the manager's own words behind `--server`.
+            if !by_hand || !queue.is_manager()? {
+                return Err(stranger);
+            }
+        }
         let lane = files.lane(&self.command);
         let asks = Asks {
             command: &self.command,
@@ -1356,6 +1451,7 @@ impl AddArgs {
             .roster()?
             .member(&owner)
             .map(|member| RoleKey::from(member.role.as_str()));
+        let branch = files.branch();
         let mut what = What {
             owner,
             task: self.task,
@@ -1363,6 +1459,7 @@ impl AddArgs {
             repo: files.repo,
             clone: files.clone,
             folder: files.folder,
+            branch,
             commit: files.commit,
             of_commit: self.commit.is_some(),
             line,
@@ -1642,8 +1739,9 @@ impl Listed<'_> {
     /// What its file tells of its tests, once it ran; nothing where it started no test program. Where the file lacks it, the
     /// output is not read for the number: a list may hold every run there was.
     fn tests(&self) -> Option<String> {
-        let State::Ended(End::Passed | End::Failed(_) | End::Over(_) | End::Silent(_)) =
-            self.seen.state
+        let State::Ended(
+            End::Passed | End::Failed(_) | End::Over(_) | End::Silent(_) | End::Cut(_),
+        ) = self.seen.state
         else {
             return None;
         };

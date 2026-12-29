@@ -138,6 +138,16 @@ pub trait GitHub: Sync {
     fn merge_states(&self, prs: &[PullRequestRef]) -> Result<Answers<MergeState>>;
     /// Each PR's head commit and size, its state and opener, and whose review it asks.
     fn heads(&self, prs: &[PullRequestRef]) -> Result<Answers<Head>>;
+    /// The first of `prs` that comes from a stranger's fork. One that GitHub does not show counts as such: its commits may
+    /// stand under its ref all the same.
+    fn stranger_s(&self, prs: &[PullRequestRef]) -> Result<Option<PullRequestRef>> {
+        let heads = self.heads(prs)?.whole()?;
+        let is_theirs = |pr: &&PullRequestRef| {
+            let head = heads.get(*pr);
+            head.is_none_or(|head| head.fork && !head.author.opened_by_us())
+        };
+        Ok(prs.iter().find(is_theirs).cloned())
+    }
     /// Each PR's state.
     fn pr_states(&self, prs: &[PullRequestRef]) -> Result<Answers<PrState>>;
     /// The base branch of each PR with the commit GitHub compares it with, and its head with that commit's parents; a PR

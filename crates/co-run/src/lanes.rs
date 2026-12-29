@@ -728,35 +728,14 @@ impl Lanes {
         self.record.unwrap_or_default()
     }
 
-    /// The lists that lack [`RECORDER`] though `[record]` asks for recordings: each would end before its turn, or never begin.
-    pub fn without_recorder(&self) -> Vec<&'static str> {
-        if self.record.is_none() {
-            return Vec::new();
-        }
-        let there = self.leaves.as_ref().map(|leaves| &leaves.programs);
-        let lists = [
-            ("`programs`", Some(&self.programs)),
-            ("`programs` under `[leaves]`", there),
-        ];
-        let command = [RECORDER.to_owned()];
-        let lacks = |programs: &Vec<Program>| {
-            !programs.iter().any(|program| program.starts(&command))
-        };
-        lists
-            .into_iter()
-            .filter(|(_, programs)| programs.is_some_and(lacks))
-            .map(|(list, _)| list)
-            .collect()
+    /// Whether `programs` lacks [`RECORDER`] though `[record]` asks for recordings: each would end before its turn.
+    pub fn lacks_recorder(&self) -> bool {
+        self.record.is_some() && !self.starts(&[RECORDER.to_owned()])
     }
 
-    /// Whether the other machine takes runs of `command` in `repo`.
-    pub fn sends_command(&self, repo: &Repo, command: &[String]) -> bool {
-        self.sends(repo).is_some_and(|(leaves, _)| {
-            leaves
-                .programs
-                .iter()
-                .any(|program| program.starts(command))
-        })
+    /// Whether what each test of `repo` runs is recorded: on the other machine alone.
+    pub fn records(&self, repo: &Repo) -> bool {
+        self.sends(repo).is_some() && self.starts(&[RECORDER.to_owned()])
     }
 
     /// The GB that stay free on the disk before any program that a run built.

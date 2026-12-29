@@ -9,10 +9,6 @@ use std::{
     },
     io,
     mem,
-    panic::{
-        self,
-        AssertUnwindSafe,
-    },
     path::{
         Path,
         PathBuf,
@@ -21,13 +17,11 @@ use std::{
         Arc,
         Condvar,
         Mutex,
-        OnceLock,
         atomic::{
             AtomicU64,
             Ordering,
         },
     },
-    thread,
     time::{
         Duration,
         Instant,
@@ -64,7 +58,6 @@ use co_github::{
     KeptCarry,
     Mirror,
     Mirrors,
-    Part,
 };
 use co_ledger::Projects;
 use co_lints::Origin;
@@ -127,10 +120,6 @@ const EVERY: Duration = Duration::from_secs(10 * 60);
 const WAITS: Duration = Duration::from_secs(60 * 60);
 /// How long what a command asked for waits until GitHub tells the head of a request of ours that was pushed.
 const COMES: Duration = Duration::from_secs(60);
-/// How long a stranger's head waits behind ours before its build keeps its place.
-const LATE: Duration = Duration::from_secs(2 * 60 * 60);
-/// How long the build of a stranger's head keeps its place, so that who sends slow ones holds ours up for no longer.
-const KEEPS: Duration = Duration::from_secs(20 * 60);
 /// How long the newest commit of a repository beside stands without a push: a sample that repairs one nobody told of.
 const STANDS: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -222,12 +211,11 @@ impl UnderReview {
         others.map(|one| one.head.clone()).collect()
     }
 
-    /// The folder that its head is built in.
+    /// The folder that the head of one of ours is built in.
     pub(crate) fn place(&self) -> Place {
         match &self.branch {
             Some(branch) => Place::Branch(BranchFolder::of(branch)),
-            None if self.ours => Place::Request(self.name.number()),
-            None => Place::Stranger(self.name.number()),
+            None => Place::Request(self.name.number()),
         }
     }
 
@@ -291,12 +279,6 @@ pub enum Place {
     Request(u64),
     /// That of a branch of ours, which begins as a copy of main's too: a push builds there before a request is open.
     Branch(BranchFolder),
-    /// The same of a stranger's request, made anew for each commit: one alone that was stopped goes on there. Nothing that its
-    /// code says is told in its words.
-    Stranger(u64),
-    /// The same folder, for the commit of the main branch that the stranger's head is compared with: it is read as main's own
-    /// commits are.
-    StrangersBase(u64),
     /// That of what commands point at, whose code is read as other people's.
     Pointed {
         /// What stands there as the build begins.
@@ -325,27 +307,18 @@ impl Left {
     }
 }
 
-/// Who waits for a build.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Pace {
-    /// Nobody: it goes behind all else on this machine.
-    AtLeisure,
-    /// The author of a request, also where it is a main branch's build, which the next request may have to wait for: it goes
-    /// before the build of a version and the runs of the queue here.
-    Awaited,
-}
-
 /// Makes the index of a commit on this machine.
 pub trait Compiles: Send + Sync {
     /// Whether runs of the queue go on or wait here, behind which a build stands.
     fn is_busy(&self) -> bool;
 
-    /// The index of a commit of `repo`, which the repository at `copy` holds, read as these settings say and built `at` a
-    /// folder and a pace; else why there is none.
+    /// The index of a commit of `repo`, which the repository at `copy` holds, read as these settings say and built in the
+    /// folder of `place`; else why there is none. Somebody waits for it, so it goes before the build of a version and the runs
+    /// of the queue here.
     fn index(
         &self,
         repo: &Repo,
-        at: (Place, Pace),
+        place: Place,
         copy: &Path,
         read: (&Sha, &ReadBy),
     ) -> Result<Index, Unmade>;
@@ -360,11 +333,8 @@ pub trait Compiles: Send + Sync {
     /// Removes the folder that the change of `repo` was built in which a command pointed at.
     fn let_pointed_go(&self, repo: &Repo);
 
-    /// Ends the build of the stranger's request `number` of `repo` within a few seconds, with [`Unmade::Stopped`].
-    fn stop(&self, repo: &Repo, number: u64);
-
-    /// Ends the build of the main branch of `repo`, of a stranger's head there or of what a command points at, within a few
-    /// seconds, with [`Unmade::Stopped`]: a head of ours waits for the place. Nothing where another goes on.
+    /// Ends the build of the main branch of `repo`, or of what a command points at there, within a few seconds, with
+    /// [`Unmade::Stopped`]: a head of ours waits for the place. Nothing where another goes on.
     fn yields(&self, repo: &Repo);
 
     /// Removes what the builds left of each repository that `open` does not name, and in the others each folder but main's and
@@ -498,7 +468,7 @@ impl BuildEnds {
 #[derive(Clone)]
 pub struct IndexHeard {
     room: Arc<Room>,
-    /// How many pushes, and ends of a stranger's build, came since the start.
+    /// How many pushes came since the start.
     count: Arc<AtomicU64>,
     /// The branches pushed to since the last look.
     pushed: Arc<Mutex<BTreeSet<(Repo, String)>>>,
@@ -643,7 +613,7 @@ pub struct CallersIndex<G> {
     pub here: Here,
     /// The queue, whose runs tell where members work.
     pub runs: Runs,
-    /// Makes the indexes: one at a time for ourselves, and one for strangers beside it.
+    /// Makes the indexes: one at a time.
     pub compiler: Arc<dyn Compiles>,
     /// What tells of a push.
     pub heard: IndexHeard,
@@ -659,71 +629,8 @@ pub struct CallersIndex<G> {
     pub waits: BTreeMap<Repo, Timestamp>,
     /// Tells how long a pass goes on.
     pub clock: Arc<dyn Clock + Send + Sync>,
-    /// The builds of ours that waited for a stranger's which kept its place: they go before the next such one of their
-    /// repository, so that each waits for one at most.
-    pub aside: BTreeSet<UnderWay>,
     /// The builds that one of ours stopped.
     pub made_way: MadeWay,
-    /// The build of one, which goes on beside the passes.
-    pub building: Option<Building>,
-    /// The request whose head was built last of the strangers': those behind it are next.
-    pub last_stranger: Option<ReviewName>,
-}
-
-/// The build of a stranger's head, on a thread of its own.
-pub struct Building {
-    /// Whose head.
-    pub name: ReviewName,
-    /// Its end, once it came.
-    pub ended: Arc<OnceLock<Ended>>,
-    /// When it began.
-    pub began: Timestamp,
-    /// What it does as one of ours is to begin.
-    pub stand: Stand,
-    /// Whether one of ours waits for its place.
-    pub is_awaited: Arc<Mutex<bool>>,
-}
-
-/// What the build of a stranger's head does as one of ours is to begin.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Stand {
-    /// It stops, and its request waits on.
-    Yields,
-    /// It goes on, since its request was [`LATE`]: what stops it is a merge of its repository, a push there, or a change there
-    /// that a command points at.
-    Keeps {
-        /// When it kept its place for long enough.
-        until: Timestamp,
-    },
-    /// It stops, since it kept its place for as long as [`KEEPS`]: its request had its turn.
-    Kept,
-}
-
-impl Stand {
-    /// That at `now` of a build that began at `began`, whose request waits since `since`.
-    fn of(since: Timestamp, began: Timestamp, now: Timestamp) -> Stand {
-        let late = since + LATE;
-        let until = late.max(began) + KEEPS;
-        if now < late {
-            Stand::Yields
-        } else if now < until {
-            Stand::Keeps { until }
-        } else {
-            Stand::Kept
-        }
-    }
-
-    fn keeps_place(self) -> bool {
-        matches!(self, Stand::Keeps { .. })
-    }
-}
-
-/// Which stranger's head may be built.
-enum Theirs<'r> {
-    /// One that is [`LATE`], of another repository than these, where ours go first.
-    Late(&'r BTreeSet<Repo>),
-    /// Any, since every head of ours that can be is built.
-    Any,
 }
 
 /// The time in a pass, which may go on for hours.
@@ -740,15 +647,13 @@ impl Passing {
     }
 }
 
-/// How the build of a stranger's head came to an end.
+/// How a build came to an end.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ended {
     /// With an answer, which is kept.
     Answered,
     /// By one of ours that came. It goes on later.
     Stopped,
-    /// With an answer that was not kept: why.
-    Unkept(String),
 }
 
 /// Makes the indexes of one repository.
@@ -761,48 +666,12 @@ struct Builder {
 }
 
 impl Builder {
-    fn index(&self, at: (Place, Pace), commit: &Sha) -> Result<Index, Unmade> {
+    fn index(&self, place: Place, commit: &Sha) -> Result<Index, Unmade> {
         let read = (commit, &self.read_by);
-        let made = self.compiler.index(&self.repo, at, &self.copy, read);
+        let made = self.compiler.index(&self.repo, place, &self.copy, read);
         made.inspect_err(|why| {
-            tracing::warn!(repo = %self.repo, ?at, %commit, %why, "no index of callers");
+            tracing::warn!(repo = %self.repo, ?place, %commit, %why, "no index of callers");
         })
-    }
-}
-
-/// The build of a stranger's head.
-struct StrangerBuild {
-    builder: Builder,
-    /// The number of the request.
-    number: u64,
-    head: Sha,
-    /// The commit that it is compared with.
-    base: Option<Sha>,
-    /// Whether that one has to be built too.
-    with_base: bool,
-    /// Where the indexes of the main branch's commits are kept.
-    bases: Shelf,
-}
-
-impl StrangerBuild {
-    /// Builds both in the request's own folder, since one of ours may need main's. That the commit it is compared with gives
-    /// none is not kept, so that a request of ours tries it.
-    fn run(self, now: Timestamp) -> Result<Ended, CallersIndexError> {
-        if let Some(base) = self.base.as_ref().filter(|_| self.with_base) {
-            let at = (Place::StrangersBase(self.number), Pace::AtLeisure);
-            match self.builder.index(at, base) {
-                Ok(index) => {
-                    let shelf = &self.bases;
-                    Built { shelf, now }.keep_index(&index, None)?;
-                }
-                Err(Unmade::Stopped) => return Ok(Ended::Stopped),
-                Err(Unmade::ByCommit(_) | Unmade::ForNow(_)) => {}
-            }
-        }
-        let shelf = self.bases.stranger_s(self.number);
-        let at = (Place::Stranger(self.number), Pace::AtLeisure);
-        let made = self.builder.index(at, &self.head);
-        Built { shelf: &shelf, now }.keep(made, (&self.head, self.base.as_ref()))
     }
 }
 
@@ -955,12 +824,6 @@ pub enum CallersIndexError {
     /// The index was not kept.
     #[error(transparent)]
     Shelf(#[from] ShelfError),
-    /// No thread began for a stranger's head.
-    #[error("no thread for the build of a stranger's head: {0}")]
-    Thread(io::Error),
-    /// What the build of a stranger's head gave was not kept.
-    #[error("the build of a stranger's head: {0}")]
-    Unkept(String),
 }
 
 impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
@@ -975,8 +838,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
     fn next(&self, now: Timestamp) -> Option<Timestamp> {
         let awaited = self.made_way.awaited.as_ref().map(|awaited| awaited.until);
         // A pass that failed before it looked leaves one that is over.
-        let awaited = awaited.filter(|until| *until > now);
-        self.place_ends(now).into_iter().chain(awaited).min()
+        awaited.filter(|until| *until > now)
     }
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
@@ -985,10 +847,9 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
         Ok(Some(Box::new(HeadNews::of(room, Arc::clone(count), open))))
     }
 
-    /// The heads of our requests go first, whichever the repository, then the main branches and at last the strangers' heads,
-    /// but for one that is [`LATE`]. A main branch that was never read goes before the heads that are only built again, as each
-    /// is for a new version.
-    /// One repository that fails keeps none of the others back.
+    /// The heads of our requests go first, whichever the repository, then the main branches. A main branch that was never read
+    /// goes before the heads that are only built again, as each is for a new version. One repository that fails keeps none of
+    /// the others back.
     fn pass(
         &mut self,
         _told: &mut KeepsNothing,
@@ -1062,29 +923,12 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
                 kept.and(self.build_ours((&mut turns, &mut tried), all, &named, &time));
             kept = kept.and(self.build_pointed((&mut turns, &mut tried), &named, &time));
         }
-        let theirs = self.build_stranger_s(&mut turns, (Theirs::Any, time.now()));
-        kept.and(theirs)
-            .and(turns.save().map_err(CallersIndexError::from))
+        kept.and(turns.save().map_err(CallersIndexError::from))
             .map(|()| Vec::new())
     }
 }
 
 impl<G: GitHub> CallersIndex<G> {
-    /// When the stranger's build that keeps the place of one of ours has kept it for long enough.
-    fn place_ends(&self, now: Timestamp) -> Option<Timestamp> {
-        let building = self.building.as_ref()?;
-        let repo = building.name.repo();
-        if !self.aside.iter().any(|build| build.repo == *repo) {
-            return None;
-        }
-        match building.stand {
-            Stand::Yields => None,
-            Stand::Keeps { until } => Some(until),
-            // The time ran out after this pass had asked for the place.
-            Stand::Kept => Some(now),
-        }
-    }
-
     /// Keeps in `turns` that somebody worked in each repository of `pushed`, in each that a run was added for, and in each of a
     /// row that a member holds.
     fn note_work(
@@ -1161,8 +1005,10 @@ impl<G: GitHub> CallersIndex<G> {
                     let open = open.map(|request| request.number).collect();
                     self.compiler.keep_runs_of(&repo, &open);
                 }
-                let places =
-                    requests.map(|open| open.iter().map(UnderReview::place).collect());
+                let places = requests.map(|open| {
+                    let ours = open.iter().filter(|one| one.ours);
+                    ours.map(UnderReview::place).collect()
+                });
                 (repo, places)
             })
             .collect();
@@ -1260,7 +1106,7 @@ impl<G: GitHub> CallersIndex<G> {
 
     /// Builds the head of each open request of ours that is due in `round` and not among `tried`, in the order that [`Waiting::ours`]
     /// gives before each build: one that comes while another is built has its turn too. What no build needs any more goes
-    /// before each as well, since in a busy hour one always comes, and so does a stranger's head that is [`LATE`].
+    /// before each as well, since in a busy hour one always comes.
     fn build_ours(
         &mut self,
         (turns, tried): (&mut Turns, &mut BTreeSet<Head>),
@@ -1289,30 +1135,9 @@ impl<G: GitHub> CallersIndex<G> {
                 self.mains.last(one.name.repo()).is_some()
                     && !tried.contains(&Head::of(one))
             };
-            let all: Vec<_> = due.requests.iter().filter(waits).collect();
             let left: Vec<_> = due.of(round).iter().filter(waits).collect();
-            let heads: BTreeSet<_> = all.iter().map(|one| Head::of(one)).collect();
-            self.aside.retain(|build| {
-                build.head.as_ref().is_none_or(|head| heads.contains(head))
-            });
-            let merges = |one: &&UnderReview| due.merges.contains(&one.name);
-            let ours_first = all.iter().filter(|one| merges(one));
-            let ours_first = ours_first.map(|one| one.name.repo());
-            let ours_first = ours_first.chain(self.aside.iter().map(|build| &build.repo));
-            let ours_first = ours_first.cloned().collect();
-            let theirs = (Theirs::Late(&ours_first), now);
-            kept = kept.and(self.build_stranger_s(turns, theirs));
-            let (waiting, free): (Vec<_>, Vec<_>) = left
-                .into_iter()
-                .partition(|one| !merges(one) && self.awaits(one.name.repo()));
-            for one in waiting {
-                self.aside.insert(UnderWay {
-                    repo: one.name.repo().clone(),
-                    head: Some(Head::of(one)),
-                });
-            }
             // The end of the push's build brings the next look.
-            let mut free = free
+            let mut free = left
                 .iter()
                 .filter(|one| !self.heard.is_wanted(one.name.repo()));
             let Some(next) = free.next() else {
@@ -1363,7 +1188,6 @@ impl<G: GitHub> CallersIndex<G> {
             repo: repo.clone(),
             head: None,
         };
-        self.aside.remove(&own);
         let is_first = turns.lines.cut_mains.place(repo).is_none()
             && self.watched(repo).shelf().is_new()?;
         let main = self.main_of(repo, now)?;
@@ -1385,10 +1209,6 @@ impl<G: GitHub> CallersIndex<G> {
             self.waits.remove(repo);
             return Ok(());
         };
-        if self.awaits(repo) {
-            self.aside.insert(own);
-            return Ok(());
-        }
         let since = *self.waits.entry(repo.clone()).or_insert(now);
         // The wait begins anew with each start of the daemon, and a first index comes once.
         if !is_first && self.compiler.is_busy() && since + WAITS > now {
@@ -1398,7 +1218,7 @@ impl<G: GitHub> CallersIndex<G> {
         self.looked.insert(repo.clone(), now);
         turns.lines.under_way = Some(own);
         let saved = turns.save().map_err(CallersIndexError::from);
-        let at = (Place::Main, Pace::Awaited);
+        let at = Place::Main;
         let watched = self.watched(repo);
         let build = || watched.build(at, &watched.shelf(), (&newest, None), now);
         let built = self.heard.ends.during_own(build);
@@ -1508,7 +1328,6 @@ impl<G: GitHub> CallersIndex<G> {
             if shelf.takes(&own, commit, now)? {
                 continue;
             }
-            self.stop_stranger_s(&pointed.repo);
             let builder = Builder {
                 compiler: Arc::clone(&self.compiler),
                 repo: pointed.repo.clone(),
@@ -1524,7 +1343,7 @@ impl<G: GitHub> CallersIndex<G> {
             });
             folder.is_done = true;
             let place = Place::Pointed { left: folder.left };
-            let made = builder.index((place, Pace::Awaited), commit);
+            let made = builder.index(place, commit);
             let build = self.heard.pointed.lock().whole().take();
             if made == Err(Unmade::Stopped) {
                 folder.is_done = false;
@@ -1556,142 +1375,6 @@ impl<G: GitHub> CallersIndex<G> {
         self.carry
             .stands(repo, main, last.asked)
             .then(|| self.watched(repo).copy().base(main).ok())?
-    }
-
-    /// Has one of ours in `repo` wait for the stranger's build that keeps its place there, whose end then brings the next pass;
-    /// `false` where none goes on.
-    fn awaits(&self, repo: &Repo) -> bool {
-        let keeps = |one: &&Building| one.stand.keeps_place() && one.name.repo() == repo;
-        self.building
-            .as_ref()
-            .filter(keeps)
-            .is_some_and(|building| {
-                // Said before the end is looked for: one that comes in between rings.
-                *building.is_awaited.lock().whole() = true;
-                building.ended.get().is_none()
-            })
-    }
-
-    /// Ends the build of a stranger's head that goes on, since one of ours is to begin in `repo`. One that keeps its place
-    /// goes on beside those of other repositories.
-    fn stop_stranger_s(&self, repo: &Repo) {
-        if let Some(building) = &self.building
-            && building.ended.get().is_none()
-            && (!building.stand.keeps_place() || building.name.repo() == repo)
-        {
-            let name = &building.name;
-            tracing::info!(%name, "the build of a stranger's head is stopped for one of ours");
-            self.compiler.stop(name.repo(), name.number());
-        }
-    }
-
-    /// Lets go the build of a stranger's head that ended, whose request had its turn unless it was stopped before it kept its
-    /// place for long enough: it waits anew. An error says that its answer was not kept.
-    fn take_ended(&mut self, turns: &mut Turns) -> Result<(), CallersIndexError> {
-        turns.lines.keeps_place = None;
-        let ended = self.building.take_if(|one| one.ended.get().is_some());
-        let Some(Building {
-            name, ended, stand, ..
-        }) = ended
-        else {
-            return Ok(());
-        };
-        let ended = ended.get().cloned();
-        if ended != Some(Ended::Stopped) || stand == Stand::Kept {
-            turns.lines.strangers.remove(&name);
-            self.last_stranger = Some(name);
-        }
-        match ended {
-            Some(Ended::Unkept(why)) => Err(CallersIndexError::Unkept(why)),
-            _ => Ok(()),
-        }
-    }
-
-    /// Has a thread of its own build the head of one stranger's request that is due and among `theirs`: each request in its
-    /// turn, a draft behind those that are ready, and one that was stopped again. It stands behind the queue as main waits. How
-    /// long each waits is kept in `turns`.
-    fn build_stranger_s(
-        &mut self,
-        turns: &mut Turns,
-        (theirs, now): (Theirs<'_>, Timestamp),
-    ) -> Result<(), CallersIndexError> {
-        let ended = self.take_ended(turns);
-        let mut due = self.waiting().due(false, now);
-        turns.lines.note_strangers(&due, now);
-        let strangers = &turns.lines.strangers;
-        let since = |name: &ReviewName| strangers.get(name).copied().unwrap_or(now);
-        let is_late = |name: &ReviewName| since(name) + LATE <= now;
-        if let Some(building) = &mut self.building {
-            building.stand = Stand::of(since(&building.name), building.began, now);
-        }
-        let keeps = self.building.as_ref();
-        let keeps = keeps.filter(|one| one.stand.keeps_place());
-        turns.lines.keeps_place = keeps.map(|one| one.name.clone());
-        ended.and(due.read)?;
-        if self.building.is_some() {
-            return Ok(());
-        }
-        due.requests.retain(|request| {
-            let (name, repo) = (&request.name, request.name.repo());
-            self.mains.last(repo).is_some()
-                && match &theirs {
-                    Theirs::Late(ours_first) => {
-                        is_late(name) && !ours_first.contains(repo)
-                    }
-                    Theirs::Any => true,
-                }
-        });
-        let had_its_turn = |name: &ReviewName| self.last_stranger.as_ref() >= Some(name);
-        let Some(next) = due.requests.into_iter().min_by_key(|request| {
-            (
-                request.draft,
-                had_its_turn(&request.name),
-                request.name.clone(),
-            )
-        }) else {
-            return Ok(());
-        };
-        let since = since(&next.name);
-        let stand = Stand::of(since, now, now);
-        if self.compiler.is_busy() && since + WAITS > now {
-            return Ok(());
-        }
-        let build = self.watched(next.name.repo()).stranger_s(&next, now);
-        // One whose commits do not come had its turn too.
-        let Some(build) =
-            build.inspect_err(|_| self.last_stranger = Some(next.name.clone()))?
-        else {
-            return Ok(());
-        };
-        let named = thread::Builder::new().name("co stranger's build".to_owned());
-        let part = Part::here();
-        let ended = Arc::new(OnceLock::new());
-        let (end, heard) = (Arc::clone(&ended), self.heard.clone());
-        let is_awaited = Arc::<Mutex<bool>>::default();
-        let awaited = Arc::clone(&is_awaited);
-        let run = move || {
-            let ran = AssertUnwindSafe(|| part.does(|| build.run(now)));
-            let ran = match panic::catch_unwind(ran) {
-                Ok(ran) => ran.map_err(|error| error.to_string()),
-                Err(_) => Err("it panicked".to_owned()),
-            };
-            let ended = end.get_or_init(|| ran.unwrap_or_else(Ended::Unkept));
-            // One whose answer was not kept is due again at once: where none of ours waits, the next look tries it.
-            if !matches!(ended, Ended::Unkept(_)) || *awaited.lock().whole() {
-                heard.ring();
-            }
-        };
-        named.spawn(run).map_err(CallersIndexError::Thread)?;
-        tracing::info!(name = %next.name, waited = %now.duration_since(since), ?stand, "the build of a stranger's head begins");
-        turns.lines.keeps_place = stand.keeps_place().then(|| next.name.clone());
-        self.building = Some(Building {
-            name: next.name,
-            ended,
-            began: now,
-            stand,
-            is_awaited,
-        });
-        Ok(())
     }
 
     fn watched<'d>(&'d self, repo: &'d Repo) -> Watched<'d, G> {
@@ -1824,17 +1507,16 @@ impl<G: GitHub> Watched<'_, G> {
         Ok((!is_told).then_some(newest))
     }
 
-    /// Makes the index of `commit` at `at` and keeps it on `shelf`, or why there is none; `base` is the commit that it is
-    /// compared with.
+    /// Makes the index of `commit` in the folder of `place` and keeps it on `shelf`, or why there is none; `base` is the commit
+    /// that it is compared with.
     fn build(
         &self,
-        at: (Place, Pace),
+        place: Place,
         shelf: &Shelf,
         (commit, base): (&Sha, Option<&Sha>),
         now: Timestamp,
     ) -> Result<Ended, CallersIndexError> {
-        self.duty.stop_stranger_s(self.repo);
-        let made = self.builder(shelf).index(at, commit);
+        let made = self.builder(shelf).index(place, commit);
         Built { shelf, now }.keep(made, (commit, base))
     }
 
@@ -1926,43 +1608,6 @@ impl<G: GitHub> Watched<'_, G> {
         })
     }
 
-    /// The build of the head of `request`, a stranger's; none where there is nothing to build, which is kept.
-    fn stranger_s(
-        &self,
-        request: &UnderReview,
-        now: Timestamp,
-    ) -> Result<Option<StrangerBuild>, CallersIndexError> {
-        let copy = self.copy();
-        let Some(ends) = self.fetched(&copy, request)? else {
-            return Ok(None);
-        };
-        let base = Watched::<G>::compared((&copy, &ends), request)?;
-        let shelf = request.shelf(&self.duty.state);
-        let bases = self.shelf();
-        let commits = Commits {
-            copy: &copy,
-            shelf: &bases,
-        };
-        if let Some(why) = commits.spared(&request.head, base.as_ref())? {
-            request.keep_spared(&shelf, base.as_ref(), why)?;
-            return Ok(None);
-        }
-        let with_base = match &base {
-            Some(base) => {
-                bases.is_due(base, None, now)? && commits.nothing(base).is_none()
-            }
-            None => false,
-        };
-        Ok(Some(StrangerBuild {
-            builder: self.builder(&bases),
-            number: request.name.number(),
-            head: request.head.clone(),
-            base,
-            with_base,
-            bases,
-        }))
-    }
-
     /// Reads the head of `request`, one of ours, whose commits `copy` holds, with the newest of `ends`.
     fn build_head(
         &self,
@@ -1987,8 +1632,7 @@ impl<G: GitHub> Watched<'_, G> {
             match commits.nothing(base) {
                 Some(nothing) => shelf.keep_none(base, None, nothing)?,
                 None => {
-                    let at = (Place::Main, Pace::Awaited);
-                    let built = self.build(at, &shelf, (base, None), now)?;
+                    let built = self.build(Place::Main, &shelf, (base, None), now)?;
                     if built == Ended::Stopped {
                         return Ok(built);
                     }
@@ -1998,8 +1642,7 @@ impl<G: GitHub> Watched<'_, G> {
         if !shelf.is_due(head, base.as_ref(), now)? {
             return Ok(Ended::Answered);
         }
-        let at = (request.place(), Pace::Awaited);
-        self.build(at, &shelf, (head, base.as_ref()), now)
+        self.build(request.place(), &shelf, (head, base.as_ref()), now)
     }
 
     /// Keeps the traces of each request under review whose head has an index. One that gets none keeps none of the others

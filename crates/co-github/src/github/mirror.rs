@@ -487,6 +487,13 @@ impl Mirror<'_> {
         self.weighed()
     }
 
+    /// Fetches the newest commit of the repository's main branch with what it stands on, as [`Mirror::NEWEST`].
+    pub(crate) fn fetch_main(&self) -> Result<()> {
+        self.open()?;
+        self.asks(&FETCH, &[format!("+{}:{}", self.tip, Mirror::NEWEST)])?;
+        self.weighed()
+    }
+
     /// Fetches every branch, and the newest commit of the main one as [`Mirror::NEWEST`].
     pub fn fetch_branches(&self) -> Result<()> {
         self.open()?;

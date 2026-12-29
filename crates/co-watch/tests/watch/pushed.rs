@@ -40,7 +40,6 @@ use co_watch::{
     callersindex::{
         IndexHeard,
         KeepsNothing,
-        Pace,
         Place,
         Reviewed,
         UnderReview,
@@ -244,9 +243,7 @@ impl Clone {
 
     /// The folder in which each build so far went on.
     fn places(&self) -> Vec<Place> {
-        let places = self.desk.compiler.places();
-        assert!(places.iter().all(|(_, pace)| *pace == Pace::Awaited));
-        places.into_iter().map(|(place, _)| place).collect()
+        self.desk.compiler.places()
     }
 }
 

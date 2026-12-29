@@ -77,7 +77,6 @@ use crate::{
         Commits,
         Compiles,
         IndexNews,
-        Pace,
         Place,
         Reviewed,
         Unmade,
@@ -415,9 +414,7 @@ impl PushBuilds {
             return Ok(true);
         }
         let read = (base, shelf.read_by());
-        let made = self
-            .compiler
-            .index(repo, (place, Pace::Awaited), copy, read);
+        let made = self.compiler.index(repo, place, copy, read);
         if let Err(why @ (Unmade::ForNow(_) | Unmade::Stopped)) = &made {
             tracing::warn!(%repo, %base, %why, "a base was not read");
             return Ok(false);
@@ -475,7 +472,7 @@ impl PushBuilds {
             return Ok(());
         }
         if shelf.is_due(head, base.as_ref(), now)? {
-            let at = (request.place(), Pace::Awaited);
+            let at = request.place();
             let read = (head, shelf.read_by());
             let made = self.compiler.index(repo, at, &git_dir, read);
             let built = Built { shelf: &shelf, now };
@@ -519,9 +516,7 @@ impl PushBuilds {
         // Before the build: its outcome is kept by the features that it reads the code with.
         let shelf = Shelf::of(&self.state, repo);
         let read = (head, shelf.read_by());
-        let made = self
-            .compiler
-            .index(repo, (place, Pace::Awaited), &copy.git_dir, read);
+        let made = self.compiler.index(repo, place, &copy.git_dir, read);
         drop(copy);
         // What may pass is not kept: the head of the request is tried again at once.
         if let Err(why @ (Unmade::ForNow(_) | Unmade::Stopped)) = &made {
