@@ -12,6 +12,7 @@ use cargo_metadata::{
     Package,
     Target,
 };
+use co_core::MAC_TESTS;
 use serde::Deserialize;
 use std::{
     collections::{
@@ -19,6 +20,7 @@ use std::{
         BTreeSet,
     },
     error::Error,
+    ffi::OsStr,
     fs,
     path::{
         Path,
@@ -67,7 +69,6 @@ const NAMES_MAIN: [(&str, &[&str]); 6] = [
             "co-callers/src/build.rs",
             "co-callers/src/lints/uncalled.rs",
             "co-callers/src/picks.rs",
-            "co-callers/src/suites.rs",
             "co-run/src/away/macos.rs",
         ],
     ),
@@ -305,7 +306,7 @@ impl Workspace {
                 continue;
             };
             let mut lines = 0;
-            for file in Workspace::sources(package)? {
+            for file in Workspace::sources(package, "src")? {
                 lines += fs::read_to_string(file)?.lines().count();
             }
             if lines > most {
@@ -320,14 +321,15 @@ impl Workspace {
     }
 
     /// The Rust files under the `src/` of `package`.
-    fn sources(package: &Package) -> Result<Vec<PathBuf>, Box<dyn Error>> {
+    fn sources(package: &Package, folder: &str) -> Result<Vec<PathBuf>, Box<dyn Error>> {
         let mut found = Vec::new();
         let mut folders = vec![
             package
                 .manifest_path
-                .with_file_name("src")
+                .with_file_name(folder)
                 .into_std_path_buf(),
         ];
+        folders.retain(|folder| folder.is_dir());
         while let Some(folder) = folders.pop() {
             for entry in fs::read_dir(&folder)? {
                 let path = entry?.path();
@@ -402,6 +404,60 @@ impl Workspace {
         Ok(found)
     }
 
+    /// Each test for macOS alone, or module of such, that stands in none of the [`MAC_TESTS`], as `<path>:<line>`.
+    fn mac_tests_elsewhere(&self) -> Result<Vec<String>, Box<dyn Error>> {
+        let mut found = Vec::new();
+        for package in self.0.workspace_packages() {
+            let tests = package.manifest_path.with_file_name("tests");
+            for path in Workspace::sources(package, "tests")? {
+                let modules = path.strip_prefix(&tests)?.with_extension("");
+                if modules.iter().any(Workspace::is_for_mac) {
+                    continue;
+                }
+                let shown = path.strip_prefix(&self.0.workspace_root)?.display();
+                let text = fs::read_to_string(&path)?;
+                let lines = Workspace::mac_tests(&text).into_iter();
+                found.extend(lines.map(|at| format!("{shown}:{at}")));
+            }
+        }
+        found.sort();
+        Ok(found)
+    }
+
+    /// Whether `module` is one of the [`MAC_TESTS`].
+    fn is_for_mac(module: &OsStr) -> bool {
+        MAC_TESTS.iter().any(|one| module == *one)
+    }
+
+    /// The lines of `text` that begin a test for macOS alone, or a module of another name than the [`MAC_TESTS`] that only macOS
+    /// compiles.
+    fn mac_tests(text: &str) -> Vec<usize> {
+        let (mut mac, mut test) = (false, false);
+        let mut found = Vec::new();
+        for (at, line) in text.lines().map(str::trim_start).enumerate() {
+            if line.starts_with("#[") {
+                mac |= line.starts_with("#[cfg(")
+                    && line.contains("target_os = \"macos\"")
+                    && !line.contains("not(");
+                test |= line.starts_with("#[test]");
+                continue;
+            }
+            if line.starts_with("//") {
+                continue;
+            }
+            let item = line.strip_prefix("pub(crate) ").unwrap_or(line);
+            let module = item.strip_prefix("mod ").map(|name| {
+                let end = name.find([';', ' ']).unwrap_or(name.len());
+                OsStr::new(&name[..end])
+            });
+            if mac && (test || module.is_some_and(|name| !Workspace::is_for_mac(name))) {
+                found.push(at + 1);
+            }
+            (mac, test) = (false, false);
+        }
+        found
+    }
+
     /// Each line under the `src/` of `package` that `breaks` a rule, as `<path>:<line>`.
     fn lines_where(
         &self,
@@ -409,7 +465,7 @@ impl Workspace {
         breaks: impl Fn(&str) -> bool,
     ) -> Result<Vec<String>, Box<dyn Error>> {
         let mut found = Vec::new();
-        for path in Workspace::sources(package)? {
+        for path in Workspace::sources(package, "src")? {
             let shown = path.strip_prefix(&self.0.workspace_root)?.display();
             let text = fs::read_to_string(&path)?;
             let lines = text.lines().enumerate().filter(|(_, line)| breaks(line));
@@ -655,6 +711,44 @@ fn a_test_in_a_library_without_a_test_program_is_named() -> Result<(), Box<dyn E
     let workspace = Workspace::at(&root.path().join("Cargo.toml"))?;
     assert_eq!(workspace.unrun_tests()?, ["a/src/parts/mod.rs:1"]);
     Ok(())
+}
+
+/// The daemon's Mac runs the tests of these modules alone, and no other system compiles a test for macOS. Break: write a test
+/// for macOS alone beside the others of its file.
+#[test]
+fn each_test_for_macos_alone_stands_where_it_is_run() -> Result<(), Box<dyn Error>> {
+    assert_eq!(
+        Workspace::read()?.mac_tests_elsewhere()?,
+        Vec::<String>::new(),
+        "move it to a module `macos`, or to `sandbox` where it starts one",
+    );
+    Ok(())
+}
+
+/// Breaks: read the attributes in one order alone; pass over a module of a file of its own; or name what is no test, or runs
+/// elsewhere too.
+#[test]
+fn a_test_for_macos_alone_is_told_by_its_attributes() {
+    let mac = "#[cfg(target_os = \"macos\")]\n";
+    for (item, is_one) in [
+        (format!("{mac}#[test]\nfn lists() {{}}\n"), true),
+        (format!("#[test]\n{mac}fn lists() {{}}\n"), true),
+        (format!("{mac}mod speech;\n"), true),
+        (format!("{mac}pub(crate) mod speech {{\n"), true),
+        (format!("{mac}mod macos;\n"), false),
+        (format!("{mac}mod sandbox {{\n"), false),
+        (
+            format!("{mac}use std::fs;\n#[test]\nfn lists() {{}}\n"),
+            false,
+        ),
+        (format!("{mac}fn helps() {{}}\n"), false),
+        (
+            "#[cfg(not(target_os = \"macos\"))]\n#[test]\nfn lists() {}\n".to_owned(),
+            false,
+        ),
+    ] {
+        assert_eq!(!Workspace::mac_tests(&item).is_empty(), is_one, "{item}");
+    }
 }
 
 /// Break: write `origin/main` in a file that reads a repository of anybody, or leave one in the list that names it no more.

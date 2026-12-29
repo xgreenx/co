@@ -2,7 +2,7 @@
 //! no other system compiles. Their programs are built in a fence and started outside of it. Nothing that the build wrote is
 //! started but the bytes answered here.
 //!
-//! The place of a test decides: it is one of these where it stands below one of the [`MODULES`] of a crate's test program.
+//! The place of a test decides: it is one of these where it stands below one of the [`MAC_TESTS`] of a crate's test program.
 
 use crate::{
     Files,
@@ -18,6 +18,7 @@ use co_core::{
     Command,
     CommandRunner,
     Env,
+    MAC_TESTS,
     Refuses,
     RunError,
     SANDBOX_TESTS,
@@ -58,8 +59,6 @@ use std::{
     },
 };
 
-/// The modules whose tests run on macOS alone: the second holds those that start no fence.
-const MODULES: [&str; 2] = [SANDBOX_TESTS, "macos"];
 /// The module in the first of them whose tests start `node`.
 const SCRIPTS: &str = "node";
 /// The most of what a test program says that is kept.
@@ -73,7 +72,7 @@ const SYSTEM: [&str; 4] = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
 /// The folder that a test's own files lie below: the path of a socket has room for 103 bytes.
 const FILES: &str = "/tmp";
 
-/// A test program with one of the [`MODULES`].
+/// A test program with one of the [`MAC_TESTS`].
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Suite {
     /// Its package, whose folder has the same name.
@@ -135,8 +134,8 @@ pub enum SuiteError {
     /// A program is another than the build gave.
     #[error("{} is not the program that was built", .0.display())]
     Changed(PathBuf),
-    /// A test program has no test in one of the [`MODULES`].
-    #[error("{0} has no test in a module {modules}", modules = MODULES.join(" or "))]
+    /// A test program has no test in one of the [`MAC_TESTS`].
+    #[error("{0} has no test in a module {modules}", modules = MAC_TESTS.join(" or "))]
     NoTests(Suite),
     /// A test program ended without a result for each test.
     #[error("{suite} ended with {code:?} and without a result of each test: {said}")]
@@ -201,7 +200,7 @@ impl Suite {
         else {
             return None;
         };
-        parts.any(|part| MODULES.contains(&part)).then(|| Suite {
+        parts.any(|part| MAC_TESTS.contains(&part)).then(|| Suite {
             package: package.to_owned(),
             test: test.to_owned(),
         })
@@ -209,7 +208,7 @@ impl Suite {
 }
 
 impl Making<'_> {
-    /// Builds the test programs of the commit that have one of the [`MODULES`], and the programs that they start. The tests
+    /// Builds the test programs of the commit that have one of the [`MAC_TESTS`], and the programs that they start. The tests
     /// read their code with the clippy `packed`, which they find where it is laid.
     pub fn suites(&self, packed: &[u8]) -> Result<Suites, MakeError> {
         let began = Instant::now();
@@ -433,15 +432,16 @@ impl Start<'_> {
             .any(|pair| pair == [SANDBOX_TESTS, SCRIPTS])
     }
 
-    /// The tests that stand in one of the [`MODULES`], of which one has to be there.
+    /// The tests that stand in one of the [`MAC_TESTS`], of which one has to be there.
     fn tests(&self) -> Result<Vec<String>, SuiteError> {
         let (_, said) = self.says(&["--list", "--format", "terse"])?;
         let tests = said.lines().filter_map(|line| line.strip_suffix(": test"));
         let tests: Vec<String> = tests
             .filter(|test| {
                 let modules = test.rsplit_once("::").map(|(modules, _)| modules);
-                modules
-                    .is_some_and(|all| all.split("::").any(|one| MODULES.contains(&one)))
+                modules.is_some_and(|all| {
+                    all.split("::").any(|one| MAC_TESTS.contains(&one))
+                })
             })
             .map(str::to_owned)
             .collect();
