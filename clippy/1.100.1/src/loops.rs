@@ -1,15 +1,18 @@
 //! The loops over items, by whom they call for each.
 
-use std::collections::{
-    BTreeSet,
-    HashSet,
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+        HashSet,
+    },
+    ops::RangeInclusive,
 };
 
 use clippy_utils::{
     higher::ForLoop,
     ty::implements_trait_with_env,
 };
-use co_facts::How;
 use rustc_hir::{
     ClosureKind,
     CoroutineDesugaring,
@@ -19,6 +22,7 @@ use rustc_hir::{
     ExprKind,
     HirId,
     MatchSource,
+    Param,
     Pat,
     PatKind,
     QPath,
@@ -50,6 +54,7 @@ use crate::facts::{
     Body,
     Reads as _,
     Runs,
+    Turn,
     Used,
 };
 
@@ -65,14 +70,32 @@ const EACH: [&str; 6] = [
 /// The calls that give several items at once: whoever loops over those asks for many already.
 const TOGETHER: [&str; 4] = ["array_chunks", "chunks", "chunks_exact", "windows"];
 
+/// A loop over items.
+pub(crate) struct Each<'tcx> {
+    /// What it goes over.
+    pub(crate) over: &'tcx Expr<'tcx>,
+    /// What it runs for each item.
+    runs: &'tcx Expr<'tcx>,
+    /// By what this code names the item.
+    item: Item<'tcx>,
+}
+
+/// What stands for the item in the code of a loop.
+enum Item<'tcx> {
+    /// The pattern of a `for`.
+    Pattern(&'tcx Pat<'tcx>),
+    /// The parameters of a closure; none where a function runs by its name.
+    Given(&'tcx [Param<'tcx>]),
+}
+
 /// Code as its loops are told.
 pub(crate) trait Repeats<'tcx> {
-    /// What it goes over and what it runs for each item, where it is a loop whose items the code does not count.
+    /// It, where it is a loop whose items the code does not count.
     fn each_item(
         self,
         typeck: &TypeckResults<'tcx>,
         tcx: TyCtxt<'tcx>,
-    ) -> Option<[&'tcx Expr<'tcx>; 2]>;
+    ) -> Option<Each<'tcx>>;
 
     /// Whether the code itself says how many items it gives, or gives many at once.
     fn gives_few(self, typeck: &TypeckResults<'tcx>, tcx: TyCtxt<'tcx>) -> bool;
@@ -90,6 +113,9 @@ pub(crate) trait Repeats<'tcx> {
     /// Whether it is a `return`, but of an error, which `?` writes too.
     fn leaves(self) -> bool;
 
+    /// The code that runs where what it asks about is an error.
+    fn on_errors(self) -> Vec<&'tcx Expr<'tcx>>;
+
     /// The function that it calls, with the span of its name.
     fn calls(self, typeck: &TypeckResults<'tcx>) -> Option<(DefId, Span)>;
 }
@@ -99,10 +125,14 @@ impl<'tcx> Repeats<'tcx> for &'tcx Expr<'tcx> {
         self,
         typeck: &TypeckResults<'tcx>,
         tcx: TyCtxt<'tcx>,
-    ) -> Option<[&'tcx Expr<'tcx>; 2]> {
-        let (over, runs) = match ForLoop::hir(self) {
+    ) -> Option<Each<'tcx>> {
+        let each = match ForLoop::hir(self) {
             Some(each) if matches!(each.pat.kind, PatKind::Wild) => return None,
-            Some(each) => (each.arg, each.body),
+            Some(each) => Each {
+                over: each.arg,
+                runs: each.body,
+                item: Item::Pattern(each.pat),
+            },
             None => {
                 let ExprKind::MethodCall(name, over, [first, ..], _) = &self.kind else {
                     return None;
@@ -114,16 +144,22 @@ impl<'tcx> Repeats<'tcx> for &'tcx Expr<'tcx> {
                 if !is_iterator || !EACH.contains(&name.ident.as_str()) {
                     return None;
                 }
-                match &first.kind {
+                let (runs, given): (_, &[_]) = match &first.kind {
                     ExprKind::Closure(closure) => {
-                        (*over, tcx.hir_body(closure.body).value)
+                        let body = tcx.hir_body(closure.body);
+                        (body.value, body.params)
                     }
                     // A function by its name.
-                    _ => (*over, first),
+                    _ => (first, &[]),
+                };
+                Each {
+                    over,
+                    runs,
+                    item: Item::Given(given),
                 }
             }
         };
-        (!over.gives_few(typeck, tcx)).then_some([over, runs])
+        (!each.over.gives_few(typeck, tcx)).then_some(each)
     }
 
     fn gives_few(self, typeck: &TypeckResults<'tcx>, tcx: TyCtxt<'tcx>) -> bool {
@@ -200,6 +236,28 @@ impl<'tcx> Repeats<'tcx> for &'tcx Expr<'tcx> {
         self.span.desugaring_kind().is_none() && !is_error
     }
 
+    fn on_errors(self) -> Vec<&'tcx Expr<'tcx>> {
+        let is_error = |pat: &Pat<'_>| {
+            matches!(
+                &pat.kind,
+                PatKind::TupleStruct(QPath::Resolved(_, path), ..)
+                    if path.segments.last().is_some_and(|last| last.ident.name == sym::Err)
+            )
+        };
+        match &self.kind {
+            ExprKind::Match(_, arms, MatchSource::Normal) => arms
+                .iter()
+                .filter(|arm| is_error(arm.pat))
+                .map(|arm| arm.body)
+                .collect(),
+            ExprKind::If(on, then, _) => match &on.kind {
+                ExprKind::Let(on) if is_error(on.pat) => vec![*then],
+                _ => Vec::new(),
+            },
+            _ => Vec::new(),
+        }
+    }
+
     fn calls(self, typeck: &TypeckResults<'tcx>) -> Option<(DefId, Span)> {
         match &self.kind {
             ExprKind::MethodCall(name, ..) => {
@@ -236,6 +294,8 @@ struct Round<'tcx> {
     set: HashSet<HirId>,
     /// The last line at which it may end the loop.
     ends: Option<u32>,
+    /// The lines on which it deals with an error, up to its sleep before it tries again.
+    tries_again: Vec<RangeInclusive<u32>>,
     /// Whether it waits for anything.
     waits: bool,
 }
@@ -255,14 +315,36 @@ impl<'tcx> Round<'tcx> {
             made: HashSet::new(),
             set: HashSet::new(),
             ends: None,
+            tries_again: Vec::new(),
             waits: false,
         };
         round.visit_expr(runs);
         round
     }
 
+    /// Takes in the names that the code of the loop has for `item`.
+    fn take(&mut self, item: &Item<'tcx>) {
+        match item {
+            Item::Pattern(pat) => self.visit_pat(pat),
+            Item::Given(given) => given.iter().for_each(|one| self.visit_pat(one.pat)),
+        }
+    }
+
+    /// The variables that each run has anew and that the call `used` is given, by a number for each.
+    fn given(&self, used: &Used) -> Vec<u32> {
+        let same = self
+            .calls
+            .iter()
+            .filter(|call| used.is_of(call.name.as_str(), call.line));
+        let given: BTreeSet<u32> = same
+            .flat_map(|call| call.given.intersection(&self.made))
+            .map(|of| of.local_id.as_u32())
+            .collect();
+        given.into_iter().collect()
+    }
+
     /// Whether the loop may be asked about the call `used`: it waits for it, neither ends by its answer nor hands the
-    /// answer to the next one.
+    /// answer to the next one, and makes it in no pause between two tries.
     fn asks_about(&self, used: &Used) -> bool {
         let line = used.line();
         let is_carried = |call: &Call| {
@@ -275,6 +357,7 @@ impl<'tcx> Round<'tcx> {
             .iter()
             .filter(|call| used.is_of(call.name.as_str(), call.line));
         self.ends.is_none_or(|end| end < line)
+            && !self.tries_again.iter().any(|lines| lines.contains(&line))
             && !same.any(|call| call.is_future && !self.waits || is_carried(call))
     }
 }
@@ -308,6 +391,13 @@ impl<'tcx> Visitor<'tcx> for Round<'tcx> {
         if expr.leaves() {
             self.ends = self.ends.max(Some(line));
         }
+        for runs in expr.on_errors() {
+            let first = self.tcx.lines(runs.span).1;
+            let calls = Round::of(self.tcx, self.typeck, runs).calls;
+            let sleeps = calls.iter().filter(|call| call.name.as_str() == "sleep");
+            let last = sleeps.map(|call| call.line).max();
+            self.tries_again.extend(last.map(|last| first..=last));
+        }
         if let Some((of, name)) = expr.calls(self.typeck) {
             let mut given = Variables {
                 typeck: self.typeck,
@@ -317,8 +407,10 @@ impl<'tcx> Visitor<'tcx> for Round<'tcx> {
             let gives = self.typeck.expr_ty(expr);
             let here = ty::TypingEnv::non_body_analysis(self.tcx, self.typeck.hir_owner);
             let future = self.tcx.lang_items().future_trait();
+            let called = self.tcx.item_name(of);
+            self.waits |= called.as_str() == "block_on";
             self.calls.push(Call {
-                name: self.tcx.item_name(of),
+                name: called,
                 line: self.tcx.lines(name).1,
                 is_future: future.is_some_and(|future| {
                     implements_trait_with_env(self.tcx, here, gives, future, None, &[])
@@ -368,20 +460,29 @@ pub(crate) struct Loops<'l, 'tcx> {
     /// What the piece belongs to.
     pub(crate) owner: LocalDefId,
     /// Whom each loop calls.
-    pub(crate) found: &'l mut Vec<BTreeSet<Used>>,
+    pub(crate) found: &'l mut Vec<Turn>,
 }
 
 impl<'tcx> Visitor<'tcx> for Loops<'_, 'tcx> {
     fn visit_expr(&mut self, expr: &'tcx Expr<'tcx>) {
-        if let Some([_, runs]) = expr.each_item(self.typeck, self.tcx) {
+        if let Some(each) = expr.each_item(self.typeck, self.tcx) {
             let mut calls = BTreeSet::new();
             let mut once = Body::of(self.tcx, self.owner, Runs::ForEach, &mut calls);
-            once.visit_expr(runs);
+            once.visit_expr(each.runs);
             once.end();
-            let round = Round::of(self.tcx, self.typeck, runs);
-            calls.retain(|call| call.how != How::Held && round.asks_about(call));
+            let mut round = Round::of(self.tcx, self.typeck, each.runs);
+            round.take(&each.item);
+            let calls = calls
+                .into_iter()
+                .filter(|call| call.is_called() && round.asks_about(call));
+            let calls: BTreeMap<_, _> = calls
+                .map(|call| {
+                    let given = round.given(&call);
+                    (call, given)
+                })
+                .collect();
             if !calls.is_empty() {
-                self.found.push(calls);
+                self.found.push(Turn(calls));
             }
         }
         intravisit::walk_expr(self, expr);

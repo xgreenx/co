@@ -726,7 +726,7 @@ const originAt = (node) => {
   if (loads !== undefined) return packageAt(loads, 'default')
   // What a server answers is no part of the package that asked it, but for a client.
   const asks = askOf(node)
-  return asks?.is && !asks.gives ? undefined : (partOf(calledBy(node)) ?? returnedBy(means(calledBy(node))))
+  return (asks?.is || asks?.sends) && !asks.gives ? undefined : (partOf(calledBy(node)) ?? returnedBy(means(calledBy(node))))
 }
 const returns = new Map()
 /** The package that what a function of the project returns comes from. */
@@ -807,8 +807,8 @@ const typedOf = (type) => {
   const of = ast.isIdentifier(name) && declaredOf(meaning(name))
   return of ? { module: of.module } : undefined
 }
-/** What the call `node` of `symbol` asks: whether it `is` known to, its name, and whether it `gives` a client; none where it asks
- * nobody. */
+/** What the call `node` of `symbol` asks: whether it `is` known to, or `sends` a write, its name, and whether it `gives` a client;
+ * none where it asks nobody. */
 const askOf = (node, symbol) => {
   if (symbol && ASKS.has(symbol.name) && isLibrary(symbol)) return { is: true, name: symbol.name }
   // `new` makes a client and asks nobody yet.
@@ -817,6 +817,7 @@ const askOf = (node, symbol) => {
   const called = of.name ?? 'default'
   const row = rowOf(of.module)
   const name = called === 'default' ? of.module : called
+  if (row?.sends.includes(called)) return { sends: true, name }
   if (row) return row.calls.includes(called) ? { is: true, name, gives: row.gives.includes(called) } : undefined
   return needed.has(of.module) ? { is: false, name, module: of.module } : undefined
 }
@@ -848,6 +849,18 @@ const isAwaited = (loop, node) => {
 }
 /** Whether the next item of `loop` waits for what `node` asks. */
 const isWaited = (loop, node) => isAwaited(loop, node) ?? partsOf(loop).some((one) => ast.isAwaitExpression(one) && one.pos > node.end)
+/** Whether each turn of `loop` has what `symbol` names anew. */
+const isInside = (loop, symbol) => {
+  for (let above = symbol.declarations?.[0]?.resolve(); above; above = above.parent) if (above === loop) return true
+  return false
+}
+/** The names that `node` is given of what each turn of `loop` has anew, by their symbols. */
+const givenOf = (loop, node) =>
+  partsOf(node)
+    .filter(ast.isIdentifier)
+    .map(meaning)
+    .filter((symbol) => symbol && isInside(loop, symbol))
+    .map(({ id }) => id)
 /** Whether what `node` asks may end `loop`, or decides what it asks next. */
 const isStep = (loop, node) => {
   const all = partsOf(loop)
@@ -861,11 +874,7 @@ const isStep = (loop, node) => {
   }
   if (all.some((one) => one.end >= node.end && ends(one))) return true
   const carried = all.filter((one) => ast.isBinaryExpression(one) && one.operatorToken.kind === SyntaxKind.EqualsToken).map((one) => means(one.left)?.id)
-  const isInside = (symbol) => {
-    for (let above = symbol.declarations?.[0]?.resolve(); above; above = above.parent) if (above === loop) return true
-    return false
-  }
-  return partsOf(node).some((one) => ast.isIdentifier(one) && meaning(one) && carried.includes(meaning(one).id) && !isInside(meaning(one)))
+  return partsOf(node).some((one) => ast.isIdentifier(one) && meaning(one) && carried.includes(meaning(one).id) && !isInside(loop, meaning(one)))
 }
 
 const keys = new Map()
@@ -874,8 +883,8 @@ const keyOf = (symbol) => {
   if (!keys.has(symbol.id)) keys.set(symbol.id, symbol.declarations?.[0]?.resolve() ?? symbol.id)
   return keys.get(symbol.id)
 }
-/** The functions that ask, themselves or through one another, each with the ask that it leads to; `is` says whether that is known. */
-const askers = (calls, is) => {
+/** The functions that ask what is `meant`, themselves or through one another, each with the ask that it leads to. */
+const askers = (calls, meant) => {
   const callers = new Map()
   const asking = new Map()
   const open = []
@@ -885,7 +894,7 @@ const askers = (calls, is) => {
       if (!within) continue
       const by = keyOf(within)
       if (asks) {
-        if (asks.is !== is || asking.has(by)) continue
+        if (!meant(asks) || asking.has(by)) continue
         asking.set(by, asks)
         open.push(by)
       } else {
@@ -906,29 +915,49 @@ const askers = (calls, is) => {
   return asking
 }
 
+/** Those of a loop's `calls` that could ask for all items at once. A read of an item that the turn then sends has to stand right before
+ * that, so neither of the two is among them, though the one that sends may read what it did. A call that reads and sends by itself is,
+ * unless such a read stands above it. */
+const atOnce = (calls) => {
+  const inTurn = new Set()
+  for (const look of calls) {
+    if (!look.by?.is || look.sends) continue
+    const send = calls.find((one) => one.sends && one.node.end > look.node.end && one.given.some((of) => look.given.includes(of)))
+    if (send) inTurn.add(look).add(send)
+  }
+  return calls.filter((one) => one.by && !inTurn.has(one))
+}
+
 /** A request to a server that a loop waits for before it sends the next, by itself or through functions that send it; and each
  * package that a loop without one waits for, where nobody told whether it asks. */
 const requests = () => {
   const calls = trees.map((one) => [one, callsOf(one.all)])
-  const known = askers(calls, true)
-  const unknown = askers(calls, false)
+  const known = askers(calls, ({ is }) => is)
+  const unknown = askers(calls, ({ is, sends }) => !is && !sends)
+  const sending = askers(calls, ({ sends }) => sends)
   for (const [{ file, tree, test }, all] of calls) {
     if (test || isPacked(tree.text)) continue
-    const loops = new Map()
-    const untold = new Map()
+    const turns = new Map()
     for (const { node, symbol, asks } of all) {
-      const by = asks ?? known.get(keyOf(symbol)) ?? unknown.get(keyOf(symbol))
-      if (!by) continue
+      const sends = asks ? asks.sends : sending.has(keyOf(symbol))
+      const by = asks ? (asks.sends ? undefined : asks) : (known.get(keyOf(symbol)) ?? unknown.get(keyOf(symbol)))
+      if (!by && !sends) continue
       const [loop] = around(node)
       // A method of a list waits for nothing that it calls.
       if (!loop || ast.isCallExpression(loop) || !isWaited(loop, node) || isStep(loop, node)) continue
+      if (!turns.has(loop)) turns.set(loop, [])
+      turns.get(loop).push({ loop, node, name: asks ? asks.name : symbol?.name, by, sends, given: givenOf(loop, node) })
+    }
+    const loops = new Map()
+    const untold = new Map()
+    for (const { loop, node, name, by } of [...turns.values()].flatMap(atOnce)) {
       if (!by.is) {
         if (isAwaited(loop, node)) untold.set(loop, [...(untold.get(loop) ?? []), { node, by }])
         continue
       }
       const own = loops.get(loop) ?? { node, by: by.name, names: new Set() }
       loops.set(loop, own)
-      own.names.add(asks ? asks.name : symbol.name)
+      own.names.add(name)
     }
     for (const { node, by, names } of loops.values()) {
       const all = [...names].map((one) => `\`${one}\``).join(', ')

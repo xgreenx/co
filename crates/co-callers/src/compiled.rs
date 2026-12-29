@@ -1123,8 +1123,9 @@ pub struct Compiled {
     pub(crate) packages: BTreeMap<String, String>,
     /// The packages in the repository that are no members of its workspace, by their folders: their crates have no facts.
     pub(crate) outside: BTreeMap<String, String>,
-    /// The crates of other people that lead to a socket, by what the `Cargo.lock` of each workspace says.
-    pub(crate) leads: BTreeSet<String>,
+    /// The crates of other people that lead to a socket, by what the `Cargo.lock` of each workspace says, under the
+    /// workspace's folder.
+    pub(crate) leads: BTreeMap<String, BTreeSet<String>>,
     /// The functions that a build script writes, by their paths: they stand in no file of the repository.
     pub(crate) written: BTreeSet<String>,
     /// Why no test was read, by the folder of each package or workspace whose tests do not compile, or by the first file of
@@ -1483,9 +1484,11 @@ impl Build<'_> {
             compiled.other_rust = self.other_rust(&files);
         }
         let facts = &compiled.facts;
-        compiled
-            .leads
-            .retain(|crate_name| !facts.keys().any(|target| target.name == *crate_name));
+        for leads in compiled.leads.values_mut() {
+            leads.retain(|crate_name| {
+                !facts.keys().any(|target| target.name == *crate_name)
+            });
+        }
         // What is outside of one workspace may be a member of another.
         compiled.outside.retain(|folder, package| {
             !facts.keys().any(|target| {
@@ -1798,7 +1801,11 @@ impl Build<'_> {
         // The next build compiles it both ways again, whichever is taken.
         so_far.kept.folders.append(&mut read.kept.folders);
         so_far.kept.untold.append(&mut read.kept.untold);
-        read.compiled.leads = self.leads(&so_far.copy.checkout().join(folder));
+        let own = workspace.within(&workspace.folder).unwrap_or_default();
+        let leads = self.leads(&workspace.folder);
+        read.compiled
+            .leads
+            .extend(leads.map(|leads| (own.to_owned(), leads)));
         Ok(Some(read))
     }
 
@@ -2004,10 +2011,8 @@ impl Build<'_> {
     }
 
     /// The crates that lead to a socket by the `Cargo.lock` in `workspace`; none where that does not read.
-    fn leads(&self, workspace: &Path) -> BTreeSet<String> {
-        self.lock(workspace)
-            .map(|lock| lock.leads())
-            .unwrap_or_default()
+    fn leads(&self, workspace: &Path) -> Option<BTreeSet<String>> {
+        self.lock(workspace).map(|lock| lock.leads())
     }
 
     /// The `Cargo.lock` in `workspace`; none where that does not read.

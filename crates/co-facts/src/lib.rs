@@ -512,7 +512,7 @@ pub struct Item {
     pub standard: u64,
     /// Whom each of its loops over items calls for one of them and waits for: not what a loop inside it calls, nor what may
     /// end the loop or decides its next call. A loop whose number of items the code says is none.
-    pub loops: Vec<Vec<Use>>,
+    pub loops: Vec<Vec<LoopCall>>,
 }
 
 /// A condition of `cfg`.
@@ -570,6 +570,18 @@ pub struct Use {
     /// Whether each run of the item comes to it: it stands behind no condition, in no closure or loop, and after no
     /// `return` but one of an error.
     pub sure: bool,
+    /// Whether it is a function that runs there, or that whoever is handed it may run; not a type, a constant or a macro.
+    pub called: bool,
+}
+
+/// A call that a loop makes for each of its items.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct LoopCall {
+    /// What it calls.
+    pub calls: Use,
+    /// The variables that it is given and that each turn of the loop has anew, its item among them: a number for each, by
+    /// which the calls of one loop share it.
+    pub given: Vec<u32>,
 }
 
 /// How an item is used.

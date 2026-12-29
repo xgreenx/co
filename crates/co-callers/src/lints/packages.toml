@@ -1,4 +1,5 @@
-# Which packages ask a network, a database or another program, by the calls that do. A name ends in `*` where all that
+# Which packages ask a network, a database or another program, by the calls that do. `sends` names those that write to a
+# chain or wait for that write: each has to be sent by itself, so a loop of them is no find. A name ends in `*` where all that
 # begin so are meant. The crate that defines the call counts: `libp2p_swarm`, not the `libp2p` that hands it on. Of two
 # rows that fit, the longer name holds. A row without calls says that the package asks nobody.
 # A project's rows, in its `callers.toml`, take the place of these where both fit.
@@ -11,7 +12,8 @@ sockets = ["curl-sys", "libpq-sys", "mio", "native-tls", "openssl-sys", "rustls"
 
 [[package]]
 name = "alloy*"
-calls = ["call", "call_raw", "get_receipt", "register", "request", "send", "watch"]
+calls = ["call", "call_raw", "request"]
+sends = ["get_receipt", "register", "send", "watch"]
 
 [[package]]
 name = "aws-config"
@@ -86,6 +88,10 @@ calls = ["connect", "connect_with_config"]
 name = "ureq*"
 calls = ["call", "send", "send_json"]
 
+# Its numbers ask nobody: the features that lead to a database add a way to store them.
+[[package]]
+name = "ruint"
+
 # What waits, cuts or joins what others send.
 [[package]]
 name = "tokio-stream"
@@ -143,6 +149,15 @@ calls = ["default", "delete", "get", "head", "patch", "post", "put"]
 [[module]]
 name = "undici"
 calls = ["fetch", "request"]
+
+# A browser that a test drives: only a new page is asked of a server.
+[[module]]
+name = "playwright-core"
+calls = ["goto"]
+
+[[module]]
+name = "@playwright/test"
+calls = ["goto"]
 
 [[module]]
 name = "@aws-sdk/*"
@@ -214,10 +229,13 @@ gives = ["connect"]
 [[module]]
 name = "viem"
 calls = [
-  "call", "deployContract", "estimateContractGas", "estimateGas", "getBalance", "getBlock", "getBlockNumber",
+  "call", "estimateContractGas", "estimateGas", "getBalance", "getBlock", "getBlockNumber",
   "getBytecode", "getCode", "getContractEvents", "getEnsAddress", "getEnsName", "getGasPrice", "getLogs",
   "getStorageAt", "getTransaction", "getTransactionCount", "getTransactionReceipt", "multicall", "readContract",
-  "request", "sendRawTransaction", "sendTransaction", "simulateContract", "waitForTransactionReceipt", "writeContract",
+  "request", "simulateContract",
+]
+sends = [
+  "deployContract", "sendCalls", "sendRawTransaction", "sendTransaction", "waitForTransactionReceipt", "writeContract",
 ]
 
 # What these are awaited for stands on this machine.
