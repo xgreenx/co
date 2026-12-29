@@ -71,7 +71,7 @@ impl Identify for Roster {
     }
 }
 
-/// Mints a token named for what it is asked.
+/// Mints a token named for what it is asked, on the account `ada`: it is installed on no other.
 #[derive(Clone, Default)]
 struct App {
     forgot: Arc<Mutex<Vec<(String, String)>>>,
@@ -83,6 +83,12 @@ impl Mint for App {
     }
 
     fn reading(&self, account: &str, age: Age) -> Result<String, AppError> {
+        if !account.eq_ignore_ascii_case("ada") {
+            return Err(AppError::NotInstalled {
+                owner: account.to_owned(),
+                installed: vec!["ada".to_owned()],
+            });
+        }
         Ok(format!("{age:?} {account}"))
     }
 
@@ -195,6 +201,13 @@ fn a_call_that_a_token_is_for_is_counted_for_its_member() {
         for wanted in [&reads, &reads, &writes(Scope::Talk), &pushes()] {
             desk.ask::<TokenRoute>(own, wanted).expect("an answer");
         }
+        let elsewhere = Wanted::Account {
+            account: "bob".to_owned(),
+            age: Age::Kept,
+            call: Some(view.clone()),
+        };
+        let none = desk.ask::<TokenRoute>(own, &elsewhere);
+        assert!(matches!(none, Ok(Handed::NotInstalled { .. })), "{none:?}");
         fs::remove_file(desk.build.path().join("app.toml")).expect("no App");
         let none = desk.ask::<TokenRoute>(own, &writes(Scope::Push));
         assert!(matches!(none, Ok(Handed::None(_))), "{none:?}");
