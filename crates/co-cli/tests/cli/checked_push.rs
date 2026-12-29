@@ -763,9 +763,81 @@ fn a_push_that_was_taken_out_ends_its_call() {
     let ran = call.wait_with_output().expect("it ends");
     let said = String::from_utf8(ran.stderr).expect("text");
     assert_eq!(ran.status.code(), Some(1), "{said}");
-    let why = "**Nothing was pushed:** run 1 taken out by ada: another way";
+    let why = "**Nothing was pushed:** its run 1 taken out by ada: another way";
     assert!(said.contains(why), "{said}");
     drop(goes_on);
+}
+
+/// Break: say that nothing was pushed of a run that died while it sent the commit.
+#[test]
+fn a_push_whose_run_died_while_it_sent_may_have_gone() {
+    let pushes = Pushes::new();
+    let goes_on = pushes.halts("no check");
+    let asked = pushes.case.path("asked");
+    let hook = format!(
+        "#!/bin/sh\necho up > '{}'\nread code < '{}'\n",
+        asked.display(),
+        goes_on.display()
+    );
+    let place = pushes.there().join("hooks/pre-receive");
+    place.script(&hook).expect("a hook");
+    let call = pushes
+        .call(&["push", "origin", "lights"])
+        .stderr(Stdio::piped())
+        .spawn();
+    let call = call.expect("co runs");
+    pushes.halted();
+    let entry = pushes.runs().one(1).expect("the run").entry;
+    let own = entry.process.expect("its process").pid;
+    kill(unistd::Pid::from_raw(own.0), Signal::SIGKILL).expect("it dies");
+    fs::write(goes_on, "0\n").expect("git goes on");
+    let ran = call.wait_with_output().expect("it ends");
+    let said = String::from_utf8(ran.stderr).expect("text");
+    assert_eq!(ran.status.code(), Some(1), "{said}");
+    let why = "**Your push may not have gone:** its run 1 died";
+    assert!(said.contains(why), "{said}");
+}
+
+/// Break: take the call of another member for the one that its owner reads, so that no message tells the owner.
+#[test]
+fn a_push_that_another_member_waited_for_too_is_told_to_its_owner() {
+    let pushes = Pushes::new();
+    let goes_on = pushes.halts("clippy");
+    let words = ["push", "origin", "lights"];
+    pushes.waits(&words);
+    pushes.halted();
+    let mut other = pushes.case.co(&pushes.clone(), "grace");
+    other.args(["git", "--"]).args(words);
+    let said = pushes.starts(other, "co: not pushed yet: ");
+    assert!(said.contains("Cut off, it hears no more of it"), "{said}");
+    let other = pushes.waiting.borrow_mut().pop().expect("grace's call");
+    pushes.cut_off();
+    let reading = || pushes.runs().reading(1).expect("who reads it");
+    assert_eq!(reading(), Reading::Nobody);
+    fs::write(goes_on, "0\n").expect("it passes");
+    let ran = other.wait_with_output().expect("it ends");
+    assert!(ran.status.success(), "it is pushed");
+    assert_eq!(reading(), Reading::Nobody);
+}
+
+/// Break: end a push that went as one whose end is not known, since the note of that was not written.
+#[test]
+fn a_push_whose_end_is_not_noted_as_printed_ends_as_it_went() {
+    let pushes = Pushes::new();
+    let goes_on = pushes.halts("clippy");
+    let call = pushes
+        .call(&["push", "origin", "lights"])
+        .stderr(Stdio::piped())
+        .spawn();
+    let call = call.expect("co runs");
+    pushes.halted();
+    let printed = pushes.runs().folder().join("1.printed");
+    fs::create_dir(printed).expect("a folder in its place");
+    fs::write(goes_on, "0\n").expect("it passes");
+    let ran = call.wait_with_output().expect("it ends");
+    let said = String::from_utf8(ran.stderr).expect("text");
+    assert_eq!(ran.status.code(), Some(0), "{said}");
+    assert!(said.contains("**Pushed: "), "{said}");
 }
 
 /// Breaks: leave the command out of the words of a push that did not go; let another member change the owner's files, or

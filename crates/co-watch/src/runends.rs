@@ -453,23 +453,6 @@ impl RunEnds {
         !matches!(mode, Ok(LintMode::Told | LintMode::Off))
     }
 
-    /// What the owner of a push reads whose process died without a word.
-    fn lost(&self, entry: &Entry) -> String {
-        let what = match entry.cleared {
-            None => {
-                "**Nothing was pushed:** its run {id} died before the checks were over."
-            }
-            Some(_) => {
-                "**Your push may not have gone:** its run {id} died after the checks, while it pushed."
-            }
-        };
-        format!(
-            "{} `git push` again; its output: {}",
-            what.replace("{id}", &entry.id.to_string()),
-            self.runs.log(entry.id).display()
-        )
-    }
-
     /// What the owner of a run that is over reads; none where it knows, having ended the run itself.
     fn told(&self, seen: &Seen) -> Option<String> {
         let entry = &seen.entry;
@@ -484,7 +467,7 @@ impl RunEnds {
         match (entry.target(), &seen.state) {
             // One that its member let go unchecked: they read that where they pushed.
             (Some(_), State::Ended(End::Answered(_))) => return None,
-            (Some(_), State::Died { .. }) => return Some(self.lost(entry)),
+            (Some(_), State::Died { .. }) => return Some(self.runs.unsaid(seen)),
             _ => {}
         }
         let Said { ran, failed } = self.said(seen);

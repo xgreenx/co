@@ -27,10 +27,14 @@ use std::{
             Ordering,
         },
     },
+    time::Duration,
 };
 
 use clap::Parser;
-use co_cli::cmd::company::MergeArgs;
+use co_cli::cmd::company::{
+    MergeArgs,
+    Reached,
+};
 use co_command::ghapp::handed::{
     Handed,
     Secret,
@@ -50,6 +54,7 @@ use co_core::{
     PrSettled,
     PrState,
     PullRequestRef,
+    RunError,
     UnreadFiles,
     company::OWNER,
     daemon::{
@@ -2876,6 +2881,23 @@ fn a_join_waits_for_the_checks_of_its_push_and_ends_in_the_same_call() {
     let body = body.expect("the text");
     assert!(body.starts_with("A newer text\n"), "{body}");
     assert_eq!(joining.theirs().lines().count(), 3, "{}", joining.theirs());
+}
+
+/// Break: end a join with an error of git while the checks of its push go on, or wait for a message about one without checks.
+#[test]
+fn a_join_that_waited_too_long_for_checks_is_ended_by_the_next_one() {
+    let late = || {
+        Err(RunError::Timeout {
+            program: "git".to_owned(),
+            deadline: Duration::from_secs(9),
+        })
+    };
+    let waits = Reached::of(late(), true).expect("the checks go on");
+    let Reached::Waits(said) = waits else {
+        panic!("{waits:?}");
+    };
+    assert!(said.contains("waited 9s"), "{said}");
+    Reached::of(late(), false).expect_err("nothing goes on");
 }
 
 /// Break: write the text as it was read before the checks into a request that the list has no more.

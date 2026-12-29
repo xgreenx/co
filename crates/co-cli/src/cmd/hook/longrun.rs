@@ -64,7 +64,7 @@ static ENDED: LazyLock<Regex> = pattern!(
 /// What a command or a script holds that waits for somebody else, serves, or keeps the machine awake.
 static WAITS: LazyLock<Regex> = pattern!(
     r#"(?ix)
-      \bmsg\ wait\b | \bgit\b[^|;&\n]*\ push\b | \bco\ pr\ (?:wait|state)\b | \bgh\ (?:run|pr\ checks|workflow|api)\b
+      \bmsg\ wait\b | \bgit\b[^|;&\n]*\ push\b | \bco\ pr\ (?:wait|state|join)\b | \bgh\ (?:run|pr\ checks|workflow|api)\b
     | \bwatch | \btail\b[^|;&\n]*\ -(?:[a-z]*f\b|-follow)
     | \bsleep\ ["']?(?:\$|[5-9]\b|\d{2,}) | \bsleep\(\s*(?:[a-z_]|[5-9]\b|\d{2,})
     | \b(?:flock|lockf|kqueue|serve|port-forward|caffeinate)\b | \bwait_for_\w+\(

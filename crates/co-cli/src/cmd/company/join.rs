@@ -71,12 +71,11 @@ use crate::{
             start::QUEUED,
         },
     },
+    git_in::CHECKED,
 };
 
 /// The most a call of git or gh may take.
 const CALL: Duration = Duration::from_secs(120);
-/// The same of a push whose commit is checked first: past the longest that such checks take.
-const CHECKED: Duration = Duration::from_secs(2 * 60 * 60);
 
 /// Put the commits of this folder's branch onto the branch of an open PR, each with its author, so that both have one
 /// set of checks, one set of reviews and one merge. The PR's text names what was joined, its author is told, and a PR of
@@ -240,8 +239,7 @@ impl Command for JoinArgs {
             .then(|| JoinArgs::again(&url, rows, because.as_deref()))
             .transpose()?;
         let mut unchecked = None;
-        let most = if is_checked { CHECKED } else { CALL };
-        let joined = here.join(&into, most, goes_on, || {
+        let joined = here.join(&into, is_checked, goes_on, || {
             // Made from the branch as it stands there, this one would lack those commits and take their place.
             let under_way = Queue::of(place)?.runs.pushing_to(&url.repo, &into.branch)?;
             if let Some(push) = under_way.first() {
@@ -433,13 +431,36 @@ struct Joined {
 }
 
 /// How the commits of a join stand on the branch.
-enum Reached {
+#[derive(Debug, PartialEq, Eq)]
+pub enum Reached {
     /// An earlier join pushed them.
     Before,
     /// This one pushed them: what the push said.
     Now(String),
     /// They are checked still, and nobody waits for that: what the push said.
     Waits(String),
+}
+
+impl Reached {
+    /// What became of a push that `ran`. The checks of one that `is_checked` outlive the call that waited for them.
+    pub fn of(
+        ran: Result<Done, RunError>,
+        is_checked: bool,
+    ) -> Result<Reached, RunError> {
+        let done = match ran {
+            Err(RunError::Timeout { deadline, .. }) if is_checked => {
+                return Ok(Reached::Waits(format!(
+                    "The checks of the push go on: this call waited {deadline:?} for them"
+                )));
+            }
+            ran => ran?,
+        };
+        let said = done.said();
+        if done.code == Some(QUEUED.into()) {
+            return Ok(Reached::Waits(said));
+        }
+        done.checked().map(|_| Reached::Now(said))
+    }
 }
 
 impl Joined {
@@ -498,7 +519,7 @@ impl Tools<'_> {
     fn join(
         &self,
         into: &OpenPull,
-        most: Duration,
+        is_checked: bool,
         goes_on: impl FnOnce(&[String]) -> bool,
         checks: impl FnOnce() -> Result<(), Refusal>,
     ) -> Result<Joined, Refusal> {
@@ -564,7 +585,7 @@ impl Tools<'_> {
             format!("the end of the tree {}", tree.named()),
         );
         let head = head?;
-        let reached = self.pushes(into, &head, most)?;
+        let reached = self.pushes(into, &head, is_checked)?;
         Ok(Joined {
             subjects,
             head,
@@ -578,17 +599,13 @@ impl Tools<'_> {
         &self,
         into: &OpenPull,
         head: &str,
-        most: Duration,
+        is_checked: bool,
     ) -> Result<Reached, RunError> {
+        let most = if is_checked { CHECKED } else { CALL };
         let to = format!("{head}:refs/heads/{}", into.branch);
         let push = Run::git(["push", "--quiet", "origin", &to], most);
         let command = push.env(self.env.clone()).cwd(self.folder);
-        let done = System::default().run(&command)?;
-        let said = done.said();
-        if done.code == Some(QUEUED.into()) {
-            return Ok(Reached::Waits(said));
-        }
-        done.checked().map(|_| Reached::Now(said))
+        Reached::of(System::default().run(&command), is_checked)
     }
 }
 

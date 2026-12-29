@@ -105,6 +105,9 @@ const PUSH: Duration = Duration::from_secs(600);
 /// What a push says of its wait.
 const WAITS: &str = "This call ends once it is pushed or refused, and prints all that was found. Cut off, it loses nothing: a \
                      message tells the end then. Keep the clone until it is over.";
+/// The same of a push that another member started, who alone gets that message.
+const WAITS_ALONG: &str = "This call ends once it is pushed or refused, and prints all that was found. Cut off, it hears \
+                           no more of it: push again.";
 /// How many places of one failed check its message names.
 const PLACES: usize = 40;
 
@@ -242,9 +245,12 @@ impl Pushing<'_, '_> {
                 && old.entry.target() == Some(&checking.target);
             if same {
                 let id = old.entry.id;
-                let reader = queue.runs.reader(id)?;
+                let caller = queue.company.caller(queue.company.reader()?)?;
+                let is_own = old.entry.what.owner == caller;
+                let reader = is_own.then(|| queue.runs.reader(id)).transpose()?;
+                let waits = if is_own { WAITS } else { WAITS_ALONG };
                 self.says(&format!(
-                    "co: not pushed yet: run {id} checks {} since {}. {WAITS}\n",
+                    "co: not pushed yet: run {id} checks {} since {}. {waits}\n",
                     commit.short_sha(),
                     old.entry.added
                 ));
@@ -284,14 +290,18 @@ impl Pushing<'_, '_> {
             "co: not pushed yet: run {id} checks {}. {WAITS}\n",
             commit.short_sha()
         ));
-        Ok(Next::Ends(self.waits(&queue, id, reader)))
+        Ok(Next::Ends(self.waits(&queue, id, Some(reader))))
     }
 
     /// The exit code of a push that run `id` makes, once that is over; [`QUEUED`] where its end cannot be waited for.
-    fn waits(&self, queue: &Queue<'_, '_>, id: u64, reader: Reader) -> ExitCode {
+    fn waits(&self, queue: &Queue<'_, '_>, id: u64, reader: Option<Reader>) -> ExitCode {
         let runs = &queue.runs;
+        let later = match reader {
+            Some(_) => "a message tells the end",
+            None => "`git push` again tells the end",
+        };
         Awaited { runs, id, reader }.ends().unwrap_or_else(|why| {
-            self.says(&format!("co: a message tells the end of run {id}: {why}\n"));
+            self.says(&format!("co: {later} of run {id}: {why}\n"));
             ExitCode::from(QUEUED)
         })
     }

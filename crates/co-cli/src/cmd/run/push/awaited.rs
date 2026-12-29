@@ -31,7 +31,8 @@ pub(crate) struct Awaited<'q> {
     pub(crate) runs: &'q Runs,
     /// The run that makes it.
     pub(crate) id: u64,
-    pub(crate) reader: Reader,
+    /// What keeps the message about its end back; none where it is another member's, who reads that message.
+    pub(crate) reader: Option<Reader>,
 }
 
 /// What a push waits for: one of its checks, before its turn or in it.
@@ -91,21 +92,19 @@ impl Awaited<'_> {
     pub(crate) fn ends(self) -> Result<ExitCode, Refusal> {
         let seen = self.over()?;
         let pushed = seen.state == State::Ended(End::Passed);
-        let told = seen.entry.printed().unwrap_or_else(|| {
-            let log = self.runs.log(self.id);
-            format!(
-                "**Nothing was pushed:** run {} {}; its output: {}",
-                self.id,
-                seen.state,
-                log.display()
-            )
-        });
+        let told = seen
+            .entry
+            .printed()
+            .unwrap_or_else(|| self.runs.unsaid(&seen));
         // An end that nobody could read is told by a message.
-        if io::stderr()
+        let is_read = io::stderr()
             .write_all(format!("{told}\n").as_bytes())
-            .is_ok()
+            .is_ok();
+        if let Some(reader) = self.reader.filter(|_| is_read)
+            && let Err(error) = reader.printed()
         {
-            self.reader.printed()?;
+            // The end is known here all the same; its owner reads it once more in a message.
+            tracing::warn!(id = self.id, %error, "co git push: that its end was printed is not noted");
         }
         Ok(match pushed {
             true => ExitCode::SUCCESS,
