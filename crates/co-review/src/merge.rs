@@ -109,7 +109,7 @@ mod files;
 pub mod local;
 mod trunk;
 
-/// What keeps a request from merging inside a joint one.
+/// What keeps a request from merging inside another one.
 pub(crate) enum PartStop {
     /// A member holds it.
     Held(HeldPr),
@@ -130,7 +130,7 @@ pub(crate) enum PartStop {
 }
 
 impl PartStop {
-    /// The stop it is for the joint request `pr`.
+    /// The stop it is for `pr`, which joins it.
     fn of_joint(&self, pr: &PullRequestRef) -> Stop {
         match self {
             PartStop::Held(_) => {
@@ -966,34 +966,35 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 
     /// What stops the requests that `request` joins: those of its repository that its description links and of which its
-    /// head holds a commit, the newest or not, but for a merged one. For one that is no joint request only the owner's
-    /// stop counts, which holds a row's work whatever request brings it.
+    /// head holds a commit, the newest or not, but for a merged one. Its description is read only where a hold may stand, the
+    /// owner's stop does or a task asks the owner at all.
     pub(crate) fn stopped_parts(
         &self,
         github: &impl GitHub,
         request: &MergeRequest,
     ) -> Result<Vec<PartStop>, CompanyError> {
-        let MergeRequest { pr, sha, joint, .. } = request;
+        let MergeRequest { pr, sha, .. } = request;
         let staff = self.staff()?;
-        if !joint && staff.hold.is_none() {
+        let listing = self.store.as_ref().tasks()?;
+        if !self.holds.may_be()
+            && staff.hold.is_none()
+            && listing.iter().all(Task::merges_without_owner)
+        {
             return Ok(Vec::new());
         }
         let text = github.issue_text(pr)?.body.unwrap_or_default();
         let linked: BTreeSet<PullRequestRef> = PullRequestRef::linked(&text)
             .filter(|part| part.repo == pr.repo && part != pr)
             .collect();
-        let listing = self.store.as_ref().tasks()?;
         let mut parts = Vec::new();
         for part in linked {
-            let mut stops = Vec::new();
-            if *joint {
-                stops.extend(self.holds.on(&part)?.into_iter().map(PartStop::Held));
-                let asking = listing.tasks.iter().find(|task| task.asks_owner(&part));
-                stops.extend(asking.map(|task| PartStop::AsksOwner {
-                    part: part.clone(),
-                    task: task.id.clone(),
-                }));
-            }
+            let holds = self.holds.on(&part)?.into_iter();
+            let mut stops: Vec<PartStop> = holds.map(PartStop::Held).collect();
+            let asking = listing.iter().find(|task| task.asks_owner(&part));
+            stops.extend(asking.map(|task| PartStop::AsksOwner {
+                part: part.clone(),
+                task: task.id.clone(),
+            }));
             let hold = staff.hold_of_merge(listing.iter(), &part);
             stops.extend(hold.map(|hold| PartStop::Stopped {
                 part: part.clone(),

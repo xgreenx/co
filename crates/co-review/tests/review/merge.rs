@@ -2412,10 +2412,10 @@ pub(crate) fn joining(parts: &[&str]) -> Outcome<FakeGitHub> {
     Ok(github)
 }
 
-/// Breaks, each in turn: leave the held parts out of `stops`, and the joint request merges; hold one that is no joint
-/// request, or for a part that already merged or of which the head holds nothing, and it stands still for nothing; look
-/// for the newest commit of a part, and the repair pushed to a held one lets the joint request merge without it; take a
-/// history GitHub does not tell for one without the part, and it merges.
+/// Breaks, each in turn: leave the held parts out of `stops`, and the request merges; hold one for a part that already merged or
+/// of which the head holds nothing, and it stands still for nothing; look for the newest commit of a part, and the repair
+/// pushed to a held one lets the request merge without it; take a history GitHub does not tell for one without the part, and
+/// it merges.
 #[test]
 fn a_joint_request_stands_still_while_one_it_holds_is_held() -> Outcome {
     let part = pr!(10);
@@ -2443,8 +2443,9 @@ fn a_joint_request_stands_still_while_one_it_holds_is_held() -> Outcome {
         "{URL} joins a held request: {} (dev-1 or the manager ends it: co pr unhold {part})",
         Told::hold_on(part)?
     );
-    assert_eq!(merged(&github, true)?, Err(why.clone()));
-    assert!(merged(&github, false)?.is_ok(), "no joint request");
+    for joint in [true, false] {
+        assert_eq!(merged(&github, joint)?, Err(why.clone()), "{joint}");
+    }
 
     let repair = "c".repeat(40);
     github.older.insert(part.to_owned(), vec![commit_id(OLD)]);
@@ -2626,15 +2627,18 @@ fn a_part_whose_task_asks_the_owner_stops_the_joint_request() -> Outcome {
     let while_ran = format!("Held while the merges ran: {says}. ");
     assert!(second.to_string().starts_with(&while_ran), "{second}");
 
-    let mut co = desk.co("team-lead");
-    let mut attempts = co.merge(github.merging(), &requests[1..], |_, _| ());
-    let refused = attempts
-        .next()
-        .ok_or("the attempt")?
-        .merged
-        .expect_err("a part");
     let joins = format!("{URL} joins a request of {OWNER}'s: {says}.");
-    assert!(refused.to_string().contains(&joins), "{refused}");
+    for request in &requests {
+        let mut co = desk.co("team-lead");
+        let mut attempts =
+            co.merge(github.merging(), slice::from_ref(request), |_, _| ());
+        let refused = attempts
+            .next()
+            .ok_or("the attempt")?
+            .merged
+            .expect_err("a part");
+        assert!(refused.to_string().contains(&joins), "{refused}");
+    }
     Ok(())
 }
 
