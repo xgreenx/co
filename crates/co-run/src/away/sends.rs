@@ -243,7 +243,7 @@ impl Sends<'_> {
                     offers,
                 })
                 .collect();
-            let ends = machine.run(&job, &files, waits, &mut parts)?;
+            let ends = machine.run(&job, files, waits, &mut parts)?;
             let unbuilt = unbuilt.join().unwrap_or_else(|_| {
                 "away: whether code for macOS alone changed is not known".to_owned()
             });
