@@ -19,6 +19,7 @@ mod design_asks;
 mod design_drafts;
 mod disk_clean;
 mod disk_space;
+mod draft_reviews;
 mod fence_tests;
 mod first_looks;
 mod follow_main;
@@ -167,6 +168,10 @@ const TIMED: &[Timed] = &[
     Timed {
         names: &["disk-space"],
         start: |starting| starting.disk_space(),
+    },
+    Timed {
+        names: &["draft-reviews"],
+        start: |starting| starting.draft_reviews(),
     },
     Timed {
         names: &["fence-tests"],

@@ -16,6 +16,7 @@ use std::{
         self,
         ErrorKind,
     },
+    ops,
     path::{
         Path,
         PathBuf,
@@ -61,9 +62,11 @@ use crate::{
     outside::QuestionName,
 };
 
+mod draft;
 mod request;
 mod writing;
 
+pub use draft::DraftWords;
 pub use request::{
     Request,
     RequestAt,
@@ -165,6 +168,12 @@ pub struct ReviewForm {
     /// The position that the reviewer gives the review for; none for its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<String>,
+    /// Whether the request was a draft when it was written: its reviewer hears once it is ready.
+    #[serde(default, skip_serializing_if = "ops::Not::not")]
+    pub draft: bool,
+    /// What its reviewer said of the draft outside the fields below, which goes into them before the form is handed in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    words: Option<String>,
     /// A clone of its repository, where the review was read; none where it is the folder that hands the form in.
     #[serde(default)]
     pub clone: Option<PathBuf>,
@@ -398,6 +407,7 @@ impl ReviewForm {
             clone: old.clone.or(self.clone),
             critical: old.critical,
             met: old.met,
+            words: old.words,
             review: review.map_err(FormError::Unwritten)?,
             ..self
         })
@@ -427,6 +437,16 @@ impl ReviewForm {
             &self.critical,
             &self.review,
         );
+        if self
+            .words
+            .as_deref()
+            .is_some_and(|words| !words.trim().is_empty())
+        {
+            gaps.wrong(
+                ".words",
+                "put what still holds of it into the fields, then take it out",
+            );
+        }
         gaps.none_in(filled)
     }
 }
@@ -723,6 +743,8 @@ impl Known<'_> {
             task,
             head: head.clone(),
             position: position.map(str::to_owned),
+            draft: false,
+            words: None,
             clone,
             checks: self.checks()?,
             critical: None,
@@ -776,18 +798,14 @@ impl Known<'_> {
         let lifts = lifts.collect::<Result<Vec<_>, serde_json::Error>>()?;
         let back = (!self.back.is_empty()).then(|| to_raw_value(self.back));
         Ok(Entries {
-            decision: to_raw_value("")?,
-            read: to_raw_value("")?,
-            findings: Vec::new(),
-            components: Vec::new(),
             prior: raw(self.own.iter().flat_map(BlankPrior::of))?,
             lifts: raw(lifts.into_iter())?,
-            answered: Vec::new(),
             answers: raw(answers)?,
             own: raw(own)?,
             traces: raw(traces)?,
             bonds: raw(bonds)?,
             back: back.transpose()?,
+            ..Entries::of(None)?
         })
     }
 }
@@ -800,6 +818,27 @@ fn raw(
 }
 
 impl Entries {
+    /// Those of a review that says `decision` alone, or nothing yet.
+    fn of(decision: Option<Decision>) -> Result<Entries, serde_json::Error> {
+        Ok(Entries {
+            decision: match decision {
+                Some(decision) => to_raw_value(&decision)?,
+                None => to_raw_value("")?,
+            },
+            read: to_raw_value("")?,
+            findings: Vec::new(),
+            components: Vec::new(),
+            prior: Vec::new(),
+            lifts: Vec::new(),
+            answered: Vec::new(),
+            answers: Vec::new(),
+            own: Vec::new(),
+            traces: Vec::new(),
+            bonds: Vec::new(),
+            back: None,
+        })
+    }
+
     /// The decision, once its reviewer wrote one.
     fn decision(&self) -> Option<Decision> {
         self.decision.says()

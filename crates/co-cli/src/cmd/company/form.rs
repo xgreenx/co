@@ -12,9 +12,12 @@ use std::{
 
 use co_core::{
     Decision,
+    IfThere as _,
+    OfPath as _,
     PullRequestRef,
     Refusal,
     Subject,
+    TaskId,
 };
 use co_github::{
     GitHub,
@@ -28,6 +31,7 @@ use co_messages::queue::{
 use co_review::{
     answers::ToReview,
     form::{
+        DraftWords,
         Filled,
         Form as _,
         FormAt,
@@ -116,6 +120,38 @@ impl<'p> Forms<'p> {
         ReviewForm::path(&self.folder, pr, self.on_behalf.as_deref())
     }
 
+    /// Writes the `words` said of `pr`, a draft that `task` links, into a form of its review: its file. Refused where one lies
+    /// there, since what it holds stands nowhere else.
+    pub(crate) fn begin(
+        &self,
+        task: &TaskId,
+        pr: &PullRequestRef,
+        words: DraftWords,
+    ) -> Result<PathBuf, Refusal> {
+        let path = self.path(pr);
+        if path.exists() {
+            return Err(Refusal::new(format!(
+                "your review lies in the form {}: write them there",
+                path.display()
+            )));
+        }
+        let form = words.form(task.clone(), pr, self.on_behalf.as_deref())?;
+        form.write(&path)?;
+        Ok(path)
+    }
+
+    /// Takes the form away that was begun while `pr` was a draft: a verdict stands in its place.
+    pub(crate) fn end_draft(&self, pr: &PullRequestRef) -> Result<(), Refusal> {
+        let path = self.path(pr);
+        match ReviewForm::of(&path, pr) {
+            Ok(form) if form.draft => {
+                fs::remove_file(&path).of(&path).map_err(Refusal::of)
+            }
+            Ok(_) | Err(FormError::Absent(_)) => Ok(()),
+            Err(broken) => Err(broken.into()),
+        }
+    }
+
     /// The folder in which the change of `pr` lies as its reviewer reads it.
     pub fn text(&self, pr: &PullRequestRef) -> PathBuf {
         ReviewForm::text(&self.path(pr))
@@ -198,7 +234,8 @@ impl<'p> Forms<'p> {
         };
         let asked = asked.unwrap_or_default();
         let clone = Given::clone_here(&pr.repo);
-        let form = co.review_form(github, at, &asked.to_answer, clone)?;
+        let mut form = co.review_form(github, at, &asked.to_answer, clone)?;
+        form.draft = read.unready();
         Ok((form, asked))
     }
 }
@@ -255,12 +292,30 @@ impl HandIn {
         reads: VerdictReads<'_, impl GitHub>,
         out: &mut dyn Write,
     ) -> Result<(), Refusal> {
-        let HandIn { path, form, said } = self;
+        let HandIn {
+            path,
+            mut form,
+            said,
+        } = self;
         let pr = &form.request;
         let link = pr.to_string();
         let now = reads
             .github
             .pull_request(Some(&link), None, Path::new("."))?;
+        if now.unready()
+            && let Some(refused) = place.acting(store)?.too_early(
+                form.task.as_str(),
+                pr,
+                said.on_behalf.as_deref(),
+            )?
+        {
+            form.draft = true;
+            form.write(&path)?;
+            return Err(Refusal::new(format!(
+                "{refused} Your review stays in its form, {}: `co` tells you once the request is ready.",
+                path.display()
+            )));
+        }
         if now.head_sha != form.head {
             let forms = Forms::of(place, store, said.on_behalf)?;
             let now_written = forms.written(pr, (reads.github, &reads.source))?;
@@ -303,7 +358,7 @@ impl HandIn {
         };
         verdict.write(place, store, reads, out)?;
         // The verdict is recorded, and a form that stays would hand it in twice.
-        fs::remove_file(&path).map_err(|e| {
+        fs::remove_file(&path).if_there().map_err(|e| {
             Refusal::new(format!(
                 "the verdict is recorded, and its form {} stays: {e}",
                 path.display()

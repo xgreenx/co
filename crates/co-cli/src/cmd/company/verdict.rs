@@ -75,14 +75,9 @@ use co_review::{
         DiffAsk,
         Whole,
     },
-    early::{
-        Early,
-        EarlyAsk,
-        EarlyDoes,
-        EarlyRoute,
-    },
     findings::Findings,
     finish::MetAnswer,
+    form::DraftWords,
     handed::Others,
     live::{
         Live,
@@ -533,15 +528,6 @@ impl Given {
             on_behalf: self.said.on_behalf.as_deref(),
         };
         let asked = asking.asked(&self.id)?.map(|asked| asked.said);
-        // The questions stand without the words of before.
-        let early = self.early(place, pr, EarlyDoes::Read);
-        let early = early.inspect_err(|error| {
-            tracing::warn!(%error, %pr, "co_cli::cmd::company::verdict: the words written on the draft did not read");
-        });
-        let asked = match early.ok().flatten() {
-            Some(early) => Some(format!("{}{early}", asked.unwrap_or_default())),
-            None => asked,
-        };
         let word = match co.reviewer(pr, self.said.on_behalf.as_deref()) {
             Ok(reviewer) => co.word_asked(&reviewer.task, pr, reviewer.role.as_str())?,
             // The verdict itself says why.
@@ -556,21 +542,6 @@ impl Given {
             Some(found) => format!("{asked}{found}\n"),
             None => asked,
         }))
-    }
-
-    /// Asks the daemon for what this session wrote on `pr` while it was a draft, and `does` that with it.
-    fn early(
-        &self,
-        place: &crate::Company<'_>,
-        pr: &PullRequestRef,
-        does: EarlyDoes,
-    ) -> Result<Option<Early>, Refusal> {
-        let asked = EarlyAsk {
-            pr: pr.clone(),
-            on_behalf: self.said.on_behalf.clone(),
-            does,
-        };
-        Ok(ask::<EarlyRoute>(place.daemon()?, &asked, ANSWER)?)
     }
 
     /// What the task's team lead hears of `pr` where `--critical` says why the company does not merge it. Refuses an approve
@@ -638,14 +609,14 @@ impl Given {
         }
     }
 
-    /// Refuses the verdict on `pr`, a draft, unless it is its author's, and keeps what `words` say until its reviewer
-    /// gives one.
+    /// Refuses the verdict on `pr`, a draft, unless it is its author's, and writes what `words` say into the form of its
+    /// review.
     fn wait(
         &self,
-        place: &crate::Company<'_>,
+        (place, store): (&crate::Company<'_>, &Store),
         co: &Company<'_>,
         pr: &PullRequestRef,
-        words: Early,
+        words: DraftWords,
     ) -> Result<(), Refusal> {
         let Some(refused) =
             co.too_early(self.id.as_str(), pr, self.said.on_behalf.as_deref())?
@@ -655,15 +626,16 @@ impl Given {
         if !words.speaks() {
             return Err(refused);
         }
-        if let Err(error) = self.early(place, pr, EarlyDoes::Keep(words)) {
-            return Err(Refusal::new(format!(
-                "{refused} Your words are not kept: {error}"
-            )));
-        }
-        Err(Refusal::new(format!(
-            "{refused} Your words are kept: `co verdict {} {pr}` prints them once it is ready.",
-            self.id
-        )))
+        let forms = Forms::of(place, store, self.said.on_behalf.clone());
+        Err(Refusal::new(
+            match forms.and_then(|forms| forms.begin(&self.id, pr, words)) {
+                Ok(form) => format!(
+                    "{refused} Your words lie in the form of its review, {}: `co` tells you once the request is ready.",
+                    form.display()
+                ),
+                Err(error) => format!("{refused} Your words are not kept: {error}"),
+            },
+        ))
     }
 
     /// What the lints say of the change at the live head, for an approve of a member's request; none where nobody is asked
@@ -813,7 +785,7 @@ impl Given {
             },
             _ => None,
         };
-        if let Some(pr) = pr
+        if let Some((pr, sha)) = pr.zip(self.said.sha.as_ref())
             && live.as_ref().is_some_and(|live| live.draft)
         {
             let read = |path: &PathBuf| {
@@ -822,15 +794,14 @@ impl Given {
                 })
             };
             let findings = self.said.findings.as_ref().map(read).transpose()?;
-            let words = Early {
-                at: store.now().into(),
-                sha: self.said.sha.clone(),
+            let words = DraftWords {
+                sha: sha.clone(),
                 decision: self.said.decision,
                 note: self.said.note.clone(),
                 text: text.clone(),
                 findings,
             };
-            self.wait(place, &co, pr, words)?;
+            self.wait((place, store), &co, pr, words)?;
         }
         let critical = match pr {
             Some(pr) => {
@@ -964,10 +935,12 @@ impl Given {
         let Some(change) = &change else {
             return Ok(());
         };
+        // Whoever is no standing member has no forms.
         if let Some(pr) = pr
-            && let Err(error) = self.early(place, pr, EarlyDoes::Done)
+            && let Ok(forms) = Forms::of(place, store, self.said.on_behalf.clone())
+            && let Err(error) = forms.end_draft(pr)
         {
-            tracing::warn!(%error, %pr, "co_cli::cmd::company::verdict: the words written on the draft stay");
+            tracing::warn!(%error, %pr, "co_cli::cmd::company::verdict: the form begun on the draft stays");
         }
         let times = task.verdict_times(change, member, &recorded.body.role);
         if let [.., found, _] = times.as_slice() {

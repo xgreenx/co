@@ -5,7 +5,10 @@ use std::{
     fs,
 };
 
-use co_core::Decision;
+use co_core::{
+    Decision,
+    TaskId,
+};
 use co_fixtures::tasks::{
     URL,
     pull,
@@ -16,6 +19,7 @@ use co_review::{
         NoCallers,
     },
     form::{
+        DraftWords,
         Form as _,
         FormAt,
         Moved,
@@ -252,6 +256,46 @@ fn an_answer_goes_to_no_other_trace_of_its_number() -> Outcome {
         "{refused}"
     );
     assert_eq!(case.recorded("traces-answered")?.len(), 0);
+    Ok(())
+}
+
+/// Breaks: lose the findings that were given on a draft, or read them into other fields; drop its other words when the form is
+/// made anew; or hand it in while they stand outside the fields.
+#[test]
+fn what_was_said_of_a_draft_stands_in_its_form() -> Outcome {
+    let case = Case::by_role()?;
+    let words = DraftWords {
+        sha: case.head.clone(),
+        decision: None,
+        note: String::new(),
+        text: None,
+        findings: Some(format!(
+            r#"{{"decision": "approve", "read": "whole", "findings": [], {HELD}}}"#
+        )),
+    };
+    let task: TaskId = "T-0001".parse()?;
+    let typed = words.clone().form(task.clone(), &pull(URL), None)?;
+    assert!(typed.draft);
+    let filled = typed.filled().map_err(|gaps| gaps.to_string())?;
+    assert_eq!(filled.findings.decision(), Decision::Approve);
+
+    let bare = DraftWords {
+        decision: Some(Decision::Changes),
+        note: "a race".to_owned(),
+        text: Some("It stands in the menu.".to_owned()),
+        findings: None,
+        ..words
+    };
+    let (fresh, to_answer) = case.form_asking("peer", &NoCallers)?;
+    let bare = bare.form(task, &pull(URL), None)?;
+    let again = fresh.keeping(bare, &to_answer, None)?;
+    assert_eq!(again.decision(), Some(Decision::Changes));
+    let gaps = again.filled().err().ok_or("no gap")?.to_string();
+    assert!(gaps.contains("the findings.words: "), "{gaps}");
+    let path = case.desk.store().root().join("form.json");
+    again.write(&path)?;
+    let text = fs::read_to_string(&path)?;
+    assert!(text.contains(r"a race\n\nIt stands in the menu."), "{text}");
     Ok(())
 }
 

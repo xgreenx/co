@@ -504,6 +504,10 @@ const UNMEASURED: &[(&str, &str)] = &[
         "it stands in `co-cli`, out of reach of the tests that count; a head it read is not asked for again",
     ),
     (
+        "draft-reviews",
+        "it stands in `co-cli`, out of reach of the tests that count; it reads the forms of the members",
+    ),
+    (
         "hosted-ends",
         "it asks GitHub for the runs that wait for its Mac, whatever tasks there are",
     ),
