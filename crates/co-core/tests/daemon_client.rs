@@ -529,6 +529,11 @@ fn a_store_s_socket_and_state_sit_under_the_home_by_its_id() {
         home.state_dir(&id),
         PathBuf::from(format!("/Users/someone/.local/state/co/{ID}"))
     );
+    assert_eq!(
+        home.acts_dir(&id),
+        PathBuf::from(format!("/Users/someone/.local/state/co/acts/{ID}")),
+        "a command that merges writes there, and nothing below the daemon's own"
+    );
     let own = home.daemon_socket(&id).as_os_str().len() - "/Users/someone".len();
     assert!(
         own < SOCKET_PATH_MAX - 40,

@@ -5,10 +5,7 @@ use std::{
     collections::BTreeSet,
     env,
     fs,
-    path::{
-        Path,
-        PathBuf,
-    },
+    path::PathBuf,
     sync::Arc,
 };
 
@@ -32,6 +29,7 @@ use co_core::{
     Repo,
     Sha,
     SystemClock,
+    daemon::StoreId,
 };
 use co_github::{
     Act,
@@ -58,8 +56,8 @@ use crate::cmd::daemon::copies::{
     StateCopies,
 };
 
-/// The folder of the acts' locks in the daemon's state folder.
-const LOCKS: &str = "acts";
+/// The folder of the acts' locks in [`Home::acts_dir`].
+const LOCKS: &str = "locks";
 
 /// git's credential helper that signs in as `gh` does.
 pub(crate) const GH_HELPER: &str = "!gh auth git-credential";
@@ -116,11 +114,12 @@ impl CompanyDoers {
         build: &Build,
         settings: &Settings,
         home: &Home,
-        state: &Path,
+        store: &StoreId,
     ) -> Result<CompanyDoers, ActsError> {
         let program = env::current_exe()
             .and_then(fs::canonicalize)
             .map_err(ActsError::Program)?;
+        let shared = home.acts_dir(store);
         Ok(CompanyDoers {
             github: Arc::clone(github),
             app: Arc::new(build.clone()),
@@ -128,9 +127,9 @@ impl CompanyDoers {
             programs: Acts::beside(&program),
             setup: Acts::installed(build)?.program().clone(),
             home: home.path().to_owned(),
-            locks: state.join(LOCKS),
+            locks: shared.join(LOCKS),
             copies: Mirrors {
-                folder: StateCopies::of(state.to_owned()).at(CopyUse::Reverts),
+                folder: StateCopies::of(shared).at(CopyUse::Reverts),
                 source: Source::github(build.fetches_as()),
                 forks: Arc::default(),
             },

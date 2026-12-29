@@ -20,7 +20,10 @@ use co_core::{
         OWNER,
         REPOSITORY,
     },
-    daemon::ask,
+    daemon::{
+        StoreId,
+        ask,
+    },
 };
 use co_github::{
     AskAgain,
@@ -292,7 +295,7 @@ impl MergeArgs {
             co.build,
             &settings,
             &place.records_home()?,
-            &place.state_dir()?,
+            &StoreId::of(place.reader()?.root())?,
         )?
         .signed_by(place.app());
         let mains = place.mains().or_else(|why| {

@@ -150,6 +150,13 @@ impl Home {
         self.state().join("members").join(id.as_str())
     }
 
+    /// The folder of what the daemon and a command that merges share while they act on GitHub for the store `id`: the acts'
+    /// locks and the copies in which a revert is tried. It holds no record, so a lock may keep the daemon's own folder from
+    /// such a command and leave it this one.
+    pub fn acts_dir(&self, id: &StoreId) -> PathBuf {
+        self.state().join("acts").join(id.as_str())
+    }
+
     /// The folder of the owner's words for the store `id`, with the files that came with them.
     pub fn words_dir(&self, id: &StoreId) -> PathBuf {
         self.state_dir(id).join("words")
