@@ -19,7 +19,8 @@ on:
 
 concurrency:
   # A newer push of a pull request stops the run before it. On main one run goes on and the newest push waits; GitHub
-  # drops the runs between them. A run started by hand stands alone, and so does one that another workflow calls, whose name
+  # drops the runs between them: `Checked::to_build` in `co-github` rests on that, for it takes the oldest commit whose
+  # checks go on. A run started by hand stands alone, and so does one that another workflow calls, whose name
   # `github.workflow` is then. A version stands alone too, by the title of its commit: `co` takes none whose run on main was
   # dropped.
   group: >-
