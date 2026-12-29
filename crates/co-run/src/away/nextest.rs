@@ -124,7 +124,8 @@ impl Nextest {
         if nextest.is_none() && picked.is_none() {
             return Ok(command);
         }
-        let digests = picked.map(PickedTests::digests).unwrap_or_default();
+        let digests = picked.map(PickedTests::digests).transpose()?;
+        let digests = digests.unwrap_or_default();
         let texts = nextest.as_ref().is_some_and(|nextest| nextest.texts);
         let texts = if texts { "texts" } else { "none" };
         let script = ["bash", "-c", SCRIPT, "nextest", texts].map(str::to_owned);

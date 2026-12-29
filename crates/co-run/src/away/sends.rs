@@ -43,7 +43,10 @@ use super::{
 };
 use crate::{
     entry::What,
-    report::Tested,
+    report::{
+        Reports,
+        Tested,
+    },
 };
 
 /// All it takes to send a run: what may leave is asked again at the turn, since a branch can be hidden, or what was public
@@ -51,6 +54,8 @@ use crate::{
 pub struct Sends<'a> {
     /// The settings.
     pub leaves: Leaves,
+    /// The test programs that the settings name and that write a report.
+    pub reports: Reports,
     /// Where strangers read the repositories: [`GITHUB`](super::GITHUB).
     pub github: &'a str,
     /// The search before a push.
@@ -95,6 +100,7 @@ impl Sends<'_> {
     fn away(&self) -> Away<'_> {
         Away {
             leaves: &self.leaves,
+            reports: &self.reports,
             github: self.github,
             search: self.search,
             runner: &*self.runner,

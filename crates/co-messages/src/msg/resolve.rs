@@ -7,6 +7,7 @@ use co_core::{
     MemberName,
     PullRequestRef,
     Refusal,
+    WATCHER,
     WordId,
     company::OWNER_WORD,
 };
@@ -44,7 +45,10 @@ use crate::{
             Wake,
         },
     },
-    msg::answer_files::AnswerFiles,
+    msg::{
+        acted::AskedAct,
+        answer_files::AnswerFiles,
+    },
     queue::{
         Resolve,
         ResolveRoute,
@@ -305,10 +309,16 @@ impl Sending {
         let to = to.as_str();
         let (sender, kind) = self.room.read(|mailroom| {
             mailroom.open_ask(member, item).map(|ask| {
-                // The merge line stays its author's, and an ask from before an ask said its acts has none to hand on.
-                let by = match ask.acts.is_empty() {
+                // The merge line stays its author's. The daemon's call for a review names no act, and its verdict ends it; a
+                // member's ask from before an ask said its acts has none to hand on.
+                let called = ask.sole_verdict().filter(|_| ask.sender == WATCHER);
+                let acts = match called {
+                    Some(pr) if ask.acts.is_empty() => vec![AskedAct::Verdict(pr.into())],
+                    _ => ask.acts.clone(),
+                };
+                let by = match acts.is_empty() {
                     true => AnsweredBy::Words,
-                    false => AnsweredBy::Acts(ask.acts.clone()),
+                    false => AnsweredBy::Acts(acts),
                 };
                 (ask.sender.clone(), Kind::Ask(by))
             })

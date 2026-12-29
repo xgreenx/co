@@ -2,10 +2,13 @@
 
 use co_core::{
     Body,
+    PrJoined,
     PrRow,
     PrSettled,
     PrState,
     ReposAdded,
+    TakeSaid,
+    Taken,
     TaskId,
     Verdict,
 };
@@ -13,9 +16,11 @@ use co_fixtures::tasks::{
     HEAD,
     REPO,
     URL,
+    assigned,
     commit_id,
     linked,
     pull,
+    session,
 };
 use co_github::{
     Settlement,
@@ -515,6 +520,57 @@ fn an_author_is_no_reviewer_of_its_own_request() -> Outcome {
     let left = case.unfitting()?;
     let last = Compares::Reviewer(Some("local_developer".to_owned()));
     assert!(matches!(&left[..], [(by, _)] if *by == last), "{left:?}");
+    Ok(())
+}
+
+/// Breaks: ask the request's own task alone for who wrote a part, and one whose row of another task went in counts as the
+/// reviewer that compared, or is named for the look by its approve.
+#[test]
+fn who_wrote_a_part_by_another_task_is_no_reviewer_of_the_other_side() -> Outcome {
+    for has_compared in [true, false] {
+        let mut case = Case::of_bond()?;
+        case.github = merge::github();
+        case.push(HEAD, &["fn main() {}"]);
+        case.opened("c")?;
+        let second = assigned("developer", "local_second", "dry-second");
+        case.desk.write_as("manager", second)?;
+        for (key, role) in [
+            ("second", "developer"),
+            ("team-lead", "team-lead"),
+            ("peer", "developer"),
+        ] {
+            let approve = approve(URL, role, &["developer", "team-lead"]);
+            case.desk.write_as(key, approve)?;
+        }
+        case.author_compares()?;
+        if has_compared {
+            case.peer_compares()?;
+            assert_eq!(case.unfitting()?, []);
+        }
+        let other = case.desk.open_task("Roofs")?;
+        let taken = Taken {
+            role: "developer".to_owned(),
+            member: session("local_peer").id,
+            name: "dry-peer".to_owned(),
+            row: "Roof".to_owned(),
+            repos: vec![REPO.to_owned()],
+            word: None,
+            said: TakeSaid::default(),
+        };
+        let joined = PrJoined {
+            url: pull(URL).into(),
+            rows: vec!["Roof".to_owned()],
+        };
+        for body in [Body::from(taken), joined.into()] {
+            case.desk.write_to(&other, "peer", body)?;
+        }
+        let left = case.unfitting()?;
+        let last = Compares::Reviewer(Some("local_team-lead".to_owned()));
+        assert!(
+            matches!(&left[..], [(by, _)] if *by == last),
+            "{has_compared}: {left:?}"
+        );
+    }
     Ok(())
 }
 

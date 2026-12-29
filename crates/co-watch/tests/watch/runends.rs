@@ -1,7 +1,6 @@
 //! Each member hears once that its hold of the machine's queue began and how its run there ended.
 
 use std::{
-    collections::BTreeSet,
     fs,
     path::PathBuf,
     sync::Arc,
@@ -32,6 +31,7 @@ use co_run::{
     Out,
     PickedTests,
     Place,
+    Runners,
     Runs,
     SlowServer,
     Target,
@@ -46,7 +46,6 @@ use co_watch::{
         Passed,
     },
     runends::RunEnds,
-    runners::Runners,
 };
 use jiff::{
     SignedDuration,
@@ -897,7 +896,7 @@ fn the_settings_tell_how_other_runners_count() {
     assert!(text.contains("failed, exit code 1:**"), "{text}");
 }
 
-/// Break: take a row that says both ways or neither, or a `number` that holds none.
+/// Break: take a row that says both ways or neither, a `number` that holds none, or a `report` without a place for its file.
 #[test]
 fn a_runner_says_one_way_in_which_it_counts() {
     let folder = tempfile::tempdir().expect("a folder");
@@ -909,6 +908,10 @@ fn a_runner_says_one_way_in_which_it_counts() {
         ("summary = 'a'\nnumber = '(b)'\neach = 'c'", "needs either"),
         ("summary = 'a'\nnumber = 'b'", "has no group"),
         ("each = '('", "regex parse error"),
+        (
+            "each = 'c'\nreport = { form = 'junit', words = ['--xml'] }",
+            "holds `{report}`",
+        ),
     ] {
         let text = format!("[[runner]]\nname = \"oven\"\n{row}\n");
         fs::write(folder.path().join("tests.toml"), text).expect("the settings");
@@ -987,7 +990,6 @@ fn a_run_of_trials_tells_what_fell_for_each() {
         name: name.to_owned(),
         tree: "a".repeat(40).parse().expect("a tree"),
         tests: Some([name.replace(' ', "_")].into()),
-        untold: BTreeSet::new(),
     });
     let what = What {
         picked: PickedTests::trying(trials.into(), 9),

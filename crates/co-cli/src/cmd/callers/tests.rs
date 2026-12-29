@@ -90,13 +90,6 @@ impl fmt::Display for Told<'_> {
                 affected.unread.join(", ")
             )?;
         }
-        for test in &affected.untold {
-            writeln!(
-                f,
-                "Not known, since it starts its own program and nothing tells what that runs: {} {}.",
-                test.program, test.name
-            )?;
-        }
         for (file, name) in affected.left_out.keys() {
             writeln!(
                 f,

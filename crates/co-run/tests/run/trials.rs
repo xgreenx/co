@@ -7,8 +7,10 @@ use std::{
 };
 
 use co_core::{
+    Clock as _,
     Home,
     Sha,
+    SystemClock,
 };
 use co_fixtures::Program as _;
 use co_run::{
@@ -96,7 +98,6 @@ impl Bench {
                 name: (*name).to_owned(),
                 tree,
                 tests: Some(tests.clone()),
-                untold: BTreeSet::new(),
             });
         }
         let mut what = self.run(&EVERY)?;
@@ -145,7 +146,9 @@ trait Tells {
 
 impl Tells for What {
     fn told(&self, log: &str) -> Outcome<(Vec<String>, bool)> {
-        let tried = self.picked.as_ref().and_then(|picked| picked.tried(log));
+        // As its file has it.
+        let read: What = serde_json::from_str(&serde_json::to_string(self)?)?;
+        let tried = read.picked.as_ref().and_then(|picked| picked.tried(log));
         let tried = tried.ok_or("no trials")?;
         let lines = tried
             .to_string()
@@ -218,35 +221,6 @@ fn each_trial_is_tested_on_the_change_without_its_own_rule_alone() -> Outcome {
     Ok(())
 }
 
-/// Breaks: call a rule one that no test notices where a test that starts its own program may; name those tests where one
-/// fell; or name none, or each of many.
-#[test]
-fn a_trial_names_the_tests_of_which_nothing_tells() -> Outcome {
-    let bench = Bench::open()?;
-    let mut what = bench.tries(&[])?;
-    let tree = bench.edited("src/rules.rs", "rule two\n")?;
-    let trials = [("one", 1), ("two", 1), ("three", 7)].map(|(name, many)| Trial {
-        name: name.to_owned(),
-        tree: tree.clone(),
-        tests: Some(["tests::one".to_owned()].into()),
-        untold: (1..=many).map(|at| format!("again_{at}")).collect(),
-    });
-    what.picked = PickedTests::trying(trials.into(), 9);
-    let (lines, hold) =
-        what.told("trials: 3\n1 held 0\n2 fell tests::one\n3 held 0\n")?;
-    assert_eq!(
-        lines,
-        [
-            "| one | not known: `again_1` starts its own program, and nothing tells what that runs; no test fell |",
-            "| two | `tests::one` fell |",
-            "| three | not known: `again_1`, `again_2`, `again_3`, `again_4`, `again_5` and 2 more start their own program, \
-             and nothing tells what that runs; no test fell |",
-        ]
-    );
-    assert!(!hold);
-    Ok(())
-}
-
 /// Breaks: keep the change to the tests of the other trials, or a trial to none, where no list tells those of one; or call
 /// it a trial that no test reaches.
 #[test]
@@ -262,7 +236,6 @@ fn a_trial_without_a_list_runs_every_test_of_the_command() -> Outcome {
         name: name.to_owned(),
         tree,
         tests,
-        untold: BTreeSet::new(),
     };
     let one = ["tests::one".to_owned()].into();
     let trials = vec![
@@ -421,7 +394,6 @@ fn a_change_that_fails_its_tests_is_not_tried_and_a_rule_out_of_reach_is_told() 
         name: "one".to_owned(),
         tree: trees,
         tests: Some(["tests::one".to_owned()].into()),
-        untold: BTreeSet::new(),
     };
     untried.picked = PickedTests::trying(vec![trial], 9);
     let (code, log, saw) = red.did(&untried, "0")?;
@@ -453,7 +425,6 @@ fn a_change_that_fails_its_tests_is_not_tried_and_a_rule_out_of_reach_is_told() 
         name: name.to_owned(),
         tree,
         tests: Some(tests.iter().map(|test| (*test).to_owned()).collect()),
-        untold: BTreeSet::new(),
     };
     let trials = vec![trial("far", far, &[]), trial("near", near, &["tests::one"])];
     what.picked = PickedTests::trying(trials, 9);
@@ -532,7 +503,6 @@ fn a_change_goes_as_merged_where_its_trials_leave_alone_what_main_changed() -> O
             name: "it does it".to_owned(),
             tree,
             tests: Some(BTreeSet::from(["tests::one".to_owned()])),
-            untold: BTreeSet::new(),
         };
         what.picked = PickedTests::trying(vec![trial], 9);
         let queue = Queue::new();
@@ -541,6 +511,148 @@ fn a_change_goes_as_merged_where_its_trials_leave_alone_what_main_changed() -> O
         queue.ended(id);
         let log = queue.output(id);
         assert!(log.contains(&format!("{joins} main at {main}")), "{log}");
+    }
+    Ok(())
+}
+
+/// Breaks: write the names into the run's own file, those of the run or of a trial; write one more than once beside it; or
+/// say another number of them.
+#[test]
+fn the_file_of_a_run_stays_small_however_many_tests_it_keeps_to() -> Outcome {
+    let queue = Queue::new();
+    let what = queue.suite("Ada", false);
+    let tree = what.tree.clone().ok_or("no files")?;
+    let named = |number: usize| format!("{:a<54}{number:06}", "crowded::room::");
+    let names: BTreeSet<String> = (0..3_000).map(named).collect();
+    let trials = (0..20).map(|at| Trial {
+        name: format!("rule {at}"),
+        tree: tree.clone(),
+        tests: Some(names.iter().skip(at).cloned().collect()),
+    });
+    let what = What {
+        picked: PickedTests::trying(trials.collect(), 9_000),
+        ..what
+    };
+    let said = what.said();
+    let place = queue.runs.add(what, SystemClock.now().into())?;
+    let id = place.id();
+    let size = |kind: &str| fs::metadata(queue.path(&format!("runs/{id}.{kind}")));
+    let own = size("json")?.len();
+    assert!(own < 20_000, "{own}");
+    let beside = fs::read_to_string(queue.path(&format!("runs/{id}.tests")))?;
+    assert_eq!(beside.matches(&named(7)).count(), 1);
+    assert_eq!(queue.runs.one(id)?.entry.what.said(), said);
+    queue.leaves(place);
+    Ok(())
+}
+
+impl Queue {
+    /// A run that writes the words it gets into `told`, and keeps to these tests.
+    fn tells_its_words(&self, names: &[&str]) -> What {
+        let told = self.path("told").display().to_string();
+        let script = format!("echo \"$*\" > '{told}'");
+        let names = names.iter().map(|name| (*name).to_owned()).collect();
+        What {
+            picked: PickedTests::of(names, 9),
+            ..self.what(&["sh", "-c", &script, "sh"])
+        }
+    }
+}
+
+/// Breaks: start a run without the names that lie beside its file; or lose those of a run that an earlier version wrote with
+/// the names inside.
+#[test]
+fn a_run_starts_with_the_names_beside_its_file_or_inside_it() -> Outcome {
+    for is_old in [false, true] {
+        let queue = Queue::new();
+        let what = queue.tells_its_words(&["one", "two"]);
+        let place = queue.runs.add(what, SystemClock.now().into())?;
+        let beside = queue.path(&format!("runs/{}.tests", place.id()));
+        if is_old {
+            queue.writes(place.entry());
+            fs::remove_file(&beside)?;
+        }
+        let id = queue.begins(place, &[]);
+        queue.ended(id);
+        assert_eq!(queue.state(id), State::Ended(End::Passed));
+        let told = fs::read_to_string(queue.path("told"))?;
+        assert_eq!(told, "-- --exact one two\n", "{is_old}");
+        assert!(beside.exists(), "{is_old}");
+    }
+    Ok(())
+}
+
+/// The version before also named tests in a trial of which it was not known whether they notice it. It ran none of them, so a
+/// run that waits since then keeps to the same tests.
+///
+/// Break: refuse a trial that names such tests, or lose one that it runs.
+#[test]
+fn a_run_with_trials_of_the_version_before_keeps_to_its_tests() -> Outcome {
+    let before = include_str!("../stored/co_run.picked.PickedTests.json");
+    let picked: PickedTests = serde_json::from_str(before)?;
+    let trial = |name: &str, tree: &str, test: &str| -> Outcome<Trial> {
+        Ok(Trial {
+            name: name.to_owned(),
+            tree: tree.repeat(40).parse()?,
+            tests: Some([test.to_owned()].into()),
+        })
+    };
+    let trials = vec![
+        trial("it goes", "a", "tests::one")?,
+        trial("it stops", "b", "tests::two")?,
+    ];
+    assert_eq!(Some(picked), PickedTests::trying(trials, 9));
+    Ok(())
+}
+
+/// Breaks: start a run, which then runs every test, where the file with the names is gone or has others.
+#[test]
+fn a_run_whose_names_are_gone_or_others_never_starts() -> Outcome {
+    let breaks = [
+        ("two", "two", true),
+        ("two", "six", false),
+        ("trials\":[", "trials\":[null", false),
+        ("two", "two", false),
+    ];
+    for (at, (old, new, is_gone)) in breaks.into_iter().enumerate() {
+        let queue = Queue::new();
+        let what = queue.tells_its_words(&["one", "two"]);
+        let place = queue.runs.add(what, SystemClock.now().into())?;
+        let beside = queue.path(&format!("runs/{}.tests", place.id()));
+        let text = fs::read_to_string(&beside)?;
+        fs::write(&beside, text.replace(old, new))?;
+        if is_gone {
+            fs::remove_file(&beside)?;
+        }
+        let id = queue.begins(place, &[]);
+        queue.ended(id);
+        let is_whole = at == 3;
+        assert_eq!(queue.path("told").exists(), is_whole, "{at}");
+        let died = State::Died { building: false };
+        assert_eq!(queue.state(id) == died, !is_whole, "{at}");
+    }
+    Ok(())
+}
+
+/// Break: send a job that keeps to no test, where the names lie beside the run's file and nobody read them.
+#[test]
+fn a_job_whose_names_nobody_read_stays() -> Outcome {
+    let bench = Bench::open()?;
+    let tries = bench.tries(&[("one", &[("src/rules.rs", "rule two\n")])])?;
+    let picks = What {
+        picked: PickedTests::of(["tests::one".to_owned()].into(), 9),
+        ..tries.clone()
+    };
+    for what in [tries, picks] {
+        let queue = Queue::new();
+        let place = queue.runs.add(what, SystemClock.now().into())?;
+        let read = queue.runs.one(place.id())?.entry.what;
+        let stays = bench.job(&read).err().ok_or("it goes")?.to_string();
+        assert_eq!(
+            stays,
+            "the names of its tests lie beside the run's file and were not read"
+        );
+        queue.leaves(place);
     }
     Ok(())
 }

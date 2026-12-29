@@ -743,14 +743,21 @@ fn starting_itself() -> Outcome<Base> {
     Base::of(&files)
 }
 
+/// The tests of [`AGAIN`] that start their own program with a name that no text holds.
+const UNNAMED: [&str; 2] = ["a_helper_of_another_crate_starts_it", "nothing_names_it"];
+
 trait Unnamed {
-    /// The names of the tests of which it is not known, since each starts its own program.
+    /// Which of [`UNNAMED`] are picked.
     fn unnamed(&self) -> Vec<&str>;
 }
 
 impl Unnamed for Affected {
     fn unnamed(&self) -> Vec<&str> {
-        self.untold.iter().map(|test| test.name.as_str()).collect()
+        let Picked::Some { tests, .. } = &self.picked else {
+            return Vec::new();
+        };
+        let names = tests.iter().map(|test| test.name.as_str());
+        names.filter(|name| UNNAMED.contains(name)).collect()
     }
 }
 
@@ -762,7 +769,9 @@ fn a_test_that_starts_its_own_program_runs_the_test_that_it_names() -> Outcome {
     let by_a_call = [
         "it_stands_alone",
         "a_call_names_it",
+        UNNAMED[0],
         "inner::by_a_call",
+        UNNAMED[1],
         "the_program_runs",
     ];
     assert_eq!(found, by_a_call);
@@ -770,20 +779,22 @@ fn a_test_that_starts_its_own_program_runs_the_test_that_it_names() -> Outcome {
     let by_a_constant = [
         "one_is_chosen",
         "a_constant_names_it",
+        UNNAMED[0],
         "inner::by_a_constant",
+        UNNAMED[1],
     ];
     assert_eq!(found, by_a_constant);
     Ok(())
 }
 
-/// Breaks: say nothing of a test that starts its own program with a name that no text holds, or that a helper of another
-/// crate starts; or say it of one that names itself, that starts another program, that a record tells of, of whose
-/// program no test reaches the change, or that cargo does not run in the folder.
+/// Breaks: leave out a test that starts its own program with a name that no text holds, or that a helper of another crate
+/// starts; or pick one that names itself, that starts another program, that a record tells of, of whose program no test
+/// reaches the change, or that cargo does not run in the folder.
 #[test]
-fn a_test_that_starts_its_own_program_by_no_name_is_not_known() -> Outcome {
+fn a_test_that_starts_its_own_program_by_no_name_may_run_each_test_there() -> Outcome {
     let base = starting_itself()?;
     let alone = Change(KIT_LIB, "    10\n", "    30\n");
-    let unnamed = ["a_helper_of_another_crate_starts_it", "nothing_names_it"];
+    let unnamed = UNNAMED;
     assert_eq!(base.affected(&alone)?.unnamed(), unnamed);
     assert_eq!(base.affected_compiled(&alone)?.unnamed(), unnamed);
     let mut kept = base.affected(&alone)?;
@@ -803,14 +814,14 @@ fn a_test_that_starts_its_own_program_by_no_name_is_not_known() -> Outcome {
 /// Breaks: leave them out where the list of a commit of the change tells the tests, for what that commit brought or for
 /// what differs since.
 #[test]
-fn a_list_of_the_change_names_the_tests_that_start_their_own_program() -> Outcome {
+fn a_list_of_the_change_picks_the_tests_that_start_their_own_program() -> Outcome {
     let base = starting_itself()?;
     let clone = base.program.path();
     let laid = |text: &str| -> Outcome<Sha> {
         base.program.write(KIT_LIB, text)?;
         Ok(clone.commit_all("a change").parse()?)
     };
-    let both = ["a_helper_of_another_crate_starts_it", "nothing_names_it"];
+    let both = UNNAMED;
     let was = fs::read_to_string(clone.join(KIT_LIB))?;
     // Only a list tells what a new function affects.
     let more = "\npub fn more() {}\n";
@@ -825,9 +836,9 @@ fn a_list_of_the_change_names_the_tests_that_start_their_own_program() -> Outcom
     Ok(())
 }
 
-/// Breaks: leave them out of a trial; or name in one those that main knows and that nothing there leads to the trial.
+/// Breaks: leave them out of a trial; or run one that a record leads elsewhere.
 #[test]
-fn a_trial_names_the_tests_that_start_their_own_program_by_no_name() -> Outcome {
+fn a_trial_runs_the_tests_that_start_their_own_program_by_no_name() -> Outcome {
     let base = starting_itself()?;
     let (clone, runner) = (base.program.path(), System::default());
     let lib = fs::read_to_string(clone.join(KIT_LIB))?;
@@ -843,7 +854,7 @@ fn a_trial_names_the_tests_that_start_their_own_program_by_no_name() -> Outcome 
         let picked = since.ok_or("no list")?.picked(tree, &runner)?;
         Ok(picked.unnamed().into_iter().map(str::to_owned).collect())
     };
-    let both = ["a_helper_of_another_crate_starts_it", "nothing_names_it"];
+    let both = UNNAMED;
     assert_eq!(unnamed(&tree)?, both, "without a list of the commit");
     base.lists(&commit)?;
     assert_eq!(unnamed(&tree)?, both);

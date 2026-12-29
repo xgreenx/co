@@ -216,6 +216,17 @@ impl Asks {
 
     /// The same, sent to `address`, which gave it to `to`.
     fn asks_at(&self, sender: &str, to: &[&str], address: &str, text: &str) {
+        self.asks_back(sender, (to, address), text, sender == WATCHER);
+    }
+
+    /// The same, answered by its reader's words where `in_words`.
+    fn asks_back(
+        &self,
+        sender: &str,
+        (to, address): (&[&str], &str),
+        text: &str,
+        in_words: bool,
+    ) {
         let room = &self.desk.duties.sends.room;
         let ask = Sent {
             id: room.read(Mailroom::next_id),
@@ -231,7 +242,7 @@ impl Asks {
             answer: false,
             reply: None,
             moved_from: None,
-            asks_back: sender == WATCHER,
+            asks_back: in_words,
             acts: Vec::new(),
             files: Vec::new(),
             follows: None,
@@ -562,6 +573,24 @@ fn an_ask_older_than_a_day_or_of_a_merged_request_neither_moves_nor_is_told() {
             "{state:?}"
         );
     }
+}
+
+/// Break: go by the only link of its text, and a question that mentions a merged request is told to nobody.
+#[test]
+fn a_question_that_mentions_a_merged_request_is_told() {
+    let mut asks = Asks::new();
+    let settled = PrSettled {
+        url: pull(URL).into(),
+        state: PrState::Merged,
+    };
+    asks.desk
+        .tasks
+        .append(TASK, &session(AUTHOR), Body::from(settled), None)
+        .unwrap();
+    let text = format!("Which port does {URL} use?");
+    asks.asks_back(AUTHOR, (&[ARCHITECT], ARCHITECT), &text, true);
+    asks.told("2026-12-18T10:00:00Z");
+    assert_eq!(asks.told("2026-12-18T10:10:00Z"), [AUTHOR]);
 }
 
 /// Breaks: tell each of more than ten; or leave their time running, and the next pass moves them.

@@ -510,10 +510,11 @@ pub enum Pointing {
     Rests,
 }
 
-/// The builds that go before that of a change which a command pointed at. It shows as when that begins: `after 2 other builds`.
+/// The builds that go before that of a change which a command pointed at. It shows as when that begins: `after 2 other builds`,
+/// or `next` where none does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Before {
-    /// Whether the daemon is at its own work, whose builds nobody counts.
+    /// Whether builds of the daemon's own go before it, or that of a push, which nobody counts.
     pub own: bool,
     /// How many other changes stand before it that a command pointed at, the one that is built now with them.
     pub others: usize,
@@ -521,6 +522,9 @@ pub struct Before {
 
 impl fmt::Display for Before {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if !self.own && self.others == 0 {
+            return f.write_str("next");
+        }
         f.write_str("after ")?;
         if self.own {
             f.write_str("builds of its own")?;
@@ -543,12 +547,23 @@ pub(crate) struct Line {
     changes: Vec<Pointed>,
     /// Which of them is built now; none while the daemon is at its own work.
     now: Option<usize>,
+    /// Whether a build of the daemon's own goes on, or is to come before the next of them.
+    own: bool,
 }
 
 impl Line {
     /// `changes` stand in it now, and none of them is built yet.
     pub(crate) fn of(changes: Vec<Pointed>) -> Line {
-        Line { changes, now: None }
+        Line {
+            changes,
+            now: None,
+            own: false,
+        }
+    }
+
+    /// A build of the daemon's own goes before the next of them, or `goes_before` no more.
+    pub(crate) fn own(&mut self, goes_before: bool) {
+        self.own = goes_before;
     }
 
     /// Whether each of them is built.
@@ -577,8 +592,9 @@ impl Line {
         }
     }
 
-    /// How `pointed` stands among those that were `handed` over. One that came since the line was made is built after it.
-    fn stands(&self, pointed: &Pointed, handed: &[Pointed]) -> Pointing {
+    /// How `pointed` stands among those that were `handed` over, where a push of its repository may be `wanted` first. One that
+    /// came since the line was made is built after it.
+    fn stands(&self, pointed: &Pointed, handed: &[Pointed], wanted: bool) -> Pointing {
         let now = self.now.map(|now| &self.changes[now]);
         if now == Some(pointed) {
             return Pointing::UnderWay;
@@ -591,7 +607,7 @@ impl Line {
             .filter(|one| !in_line().any(|other| other == *one));
         match in_line().chain(came).position(|one| one == pointed) {
             Some(others) => Pointing::Behind(Before {
-                own: now.is_none(),
+                own: now.is_none() && (self.own || wanted),
                 others,
             }),
             // Its build ended meanwhile.
@@ -684,6 +700,7 @@ impl Serves for PointServed {
         // Read before the files: one whose build ended by then has left both.
         let line = self.news.line();
         let handed = Pointed::all(&self.members, Timestamp::now());
-        Ok(line.stands(&pointed, &handed))
+        let wanted = self.news.is_wanted(&pointed.repo);
+        Ok(line.stands(&pointed, &handed, wanted))
     }
 }

@@ -1,7 +1,7 @@
 //! The queue's folder. Each run has `<id>.json`, which says what it is; `<id>.lock`, which its process holds while it
-//! lives; `<id>.build`, which what it started holds; `<id>.log`, the output; `<id>.programs`,
-//! what it built; `<id>.waits` while its repository's script waits for a lock of its own; and `<id>.out` once somebody
-//! took it out.
+//! lives; `<id>.build`, which what it started holds; `<id>.log`, the output; `<id>.tests`, the names of the tests that it
+//! keeps to; `<id>.programs`, what it built; `<id>.waits` while its repository's script waits for a lock of its own; and
+//! `<id>.out` once somebody took it out.
 
 use std::{
     cmp::Reverse,
@@ -88,6 +88,10 @@ use crate::{
     lanes::Lane,
     mends,
     parts::Parts,
+    picked::{
+        PickedTests,
+        TestNames,
+    },
     programs::KIND,
     reader,
     turn::{
@@ -105,6 +109,9 @@ const SETTLED: &str = "settled";
 pub const GRACE: Duration = Duration::from_secs(10);
 /// How long the files of a run that is over stay.
 const KEPT: SignedDuration = SignedDuration::from_hours(7 * 24);
+/// The kind of the file that has the names of the tests which a run keeps to: they can be megabytes, and each look at the
+/// queue opens the run's own file.
+const NAMES: &str = "tests";
 /// The kind of [`Runs::github`].
 const GITHUB: &str = "github";
 /// The kind of [`Runs::job_log`], and how long one stays: a commit is asked about while its author works on it.
@@ -150,6 +157,9 @@ pub enum RunsError {
         /// Where it stands.
         state: State,
     },
+    /// The file with the names of the tests that a run keeps to is not there, or has others than the run's own file tells of.
+    #[error("{} has not the names of the tests that the run keeps to", .0.display())]
+    Names(PathBuf),
 }
 
 impl RunsError {
@@ -664,6 +674,7 @@ impl Runs {
             "build",
             "out",
             "next",
+            NAMES,
             "lock",
             "json",
         ] {
@@ -676,7 +687,34 @@ impl Runs {
     }
 
     pub(crate) fn write(&self, entry: &Entry) -> Result<(), RunsError> {
-        Runs::json(&self.file(entry.id, "json"), entry)
+        let own = self.file(entry.id, "json");
+        let picked = entry.what.picked.as_ref();
+        let Some(names) = picked.and_then(PickedTests::beside) else {
+            return Runs::json(&own, entry);
+        };
+        // They go first: a file that tells of names finds them there. They never change.
+        let path = self.file(entry.id, NAMES);
+        if !path.exists() {
+            let bytes = serde_json::to_vec(&names).map_err(RunsError::json(&path))?;
+            path.replace_with(&bytes).map_err(RunsError::io(&path))?;
+        }
+        let entry = Entry {
+            what: entry.what.apart(),
+            ..entry.clone()
+        };
+        Runs::json(&own, &entry)
+    }
+
+    /// `entry` with the names of its tests, from the file beside its own where they lie there.
+    pub(crate) fn named(&self, mut entry: Entry) -> Result<Entry, RunsError> {
+        let Some(picked) = entry.what.picked.take_if(|picked| picked.is_apart()) else {
+            return Ok(entry);
+        };
+        let path = self.file(entry.id, NAMES);
+        let names = Runs::read::<TestNames>(&path)?;
+        let picked = names.and_then(|names| picked.read(&names));
+        entry.what.picked = Some(picked.ok_or(RunsError::Names(path))?);
+        Ok(entry)
     }
 
     fn json(path: &Path, document: &impl Serialize) -> Result<(), RunsError> {
@@ -911,6 +949,7 @@ impl Runs {
     /// repository, lane and words that came to an end of their own, quiet ones aside. None with fewer than
     /// [`USUAL_FROM`] of them within the last [`USUAL_BACK`] numbers.
     pub fn usual(&self, what: &What) -> Result<Option<SignedDuration>, RunsError> {
+        let what = &what.apart();
         let mut took = Vec::new();
         let ids = self.ids()?;
         let newest = ids.last().copied().unwrap_or_default();

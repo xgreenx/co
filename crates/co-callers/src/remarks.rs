@@ -31,7 +31,8 @@ pub struct Remarks {
     /// What it did not look at for a fault of the commit, a clause each with why. Behind a crate that does not compile stand
     /// those that need it.
     pub unread: BTreeSet<String>,
-    /// The same of what the check of a push does not look at: a warning, an error or a gap in another workspace of the commit.
+    /// The same of what the check of a push does not look at: a warning, an error or a gap in another workspace of the commit
+    /// that cargo can read.
     #[serde(default)]
     pub beside: BTreeSet<String>,
     /// The compiler's remarks, as data, that offer a rewrite which is right as it is, by the folder of their workspace in the
