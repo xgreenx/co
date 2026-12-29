@@ -8,9 +8,17 @@ use co_core::{
     Sha,
 };
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     path::Path,
     time::Duration,
+};
+
+use crate::parts::{
+    Now,
+    Parts,
 };
 
 /// How long git may take to read them.
@@ -154,6 +162,32 @@ impl Files<'_> {
             .env(Env::current().real().for_repo())
             .at_most("the paths of the change", MOST_PATHS);
         Ok(Files::split(&self.runner.run(&command)?.checked()?.stdout))
+    }
+
+    /// The names of the tests in Rust that it has and that the commit `from` lacks or holds otherwise, without the modules
+    /// around them.
+    pub fn tests_since(&self, from: &Sha) -> Result<BTreeSet<String>, RunError> {
+        let differing = self.differing(from)?;
+        let code = || {
+            let files = differing.iter().map(String::as_str);
+            files.filter(|file| file.ends_with(".rs"))
+        };
+        let before = Files {
+            commit: from,
+            ..*self
+        };
+        let [was, is] = [before.texts(code())?, self.texts(code())?];
+        let mut tests = BTreeSet::new();
+        for (file, text) in &is {
+            let was = was.get(file).map_or("", String::as_str);
+            // A file that does not read tells of none.
+            if let (Some(was), Some(is)) = (Parts::of(was), Parts::of(text)) {
+                let differs = was.against(&is).into_iter();
+                let of_tests = differs.filter(|part| part.now == Now::Test);
+                tests.extend(of_tests.map(|part| part.key.name.clone()));
+            }
+        }
+        Ok(tests)
     }
 
     /// The paths that git `listed`.

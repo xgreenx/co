@@ -238,6 +238,9 @@ fn a_plan_that_does_not_read_is_told_once_it_reads() {
     fs::set_permissions(&plan, Permissions::from_mode(0o000))
         .expect("nobody may read it");
     assert_eq!(desk.told(NEXT), vec![]);
+    let fails = desk.duties.records.fails().expect("the records");
+    let keys: Vec<&str> = fails.iter().map(|one| &*one.key).collect();
+    assert_eq!(keys, [format!("plan {TASK}")]);
     fs::set_permissions(&plan, Permissions::from_mode(0o600)).expect("it reads again");
     assert_eq!(desk.told("2026-12-18T00:05:00Z"), told(LEAD, LISTED));
     assert_eq!(desk.told("2026-12-18T00:10:00Z"), vec![]);

@@ -425,6 +425,11 @@ mod live {
         let renamed = tried(&mut watch);
         assert!(gone.failed.is_some());
         assert_eq!((renamed.what, renamed.failed), (gone.what, None));
+        assert_eq!(renamed.key, gone.key);
+        assert_eq!(
+            gone.key.to_string(),
+            format!("runs {REPO} schedule * release-operator")
+        );
     }
 
     /// Breaks: go by the rows of the start; forget what was told where the file names no row.

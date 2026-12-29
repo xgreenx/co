@@ -141,7 +141,10 @@ fn a_write_that_fails_is_kept_as_tried() {
     let mut duty = desk.hands_over(refusing);
     desk.at(NOW);
     desk.duties.turn(&mut duty);
-    assert_eq!(duty.tried.len(), 2);
+    let handed = [SMALL, LARGE]
+        .map(|url| format!("findings {TASK} {}", ChangeName::from(pull(url))));
+    let keys: Vec<String> = duty.tried.iter().map(|one| one.key.to_string()).collect();
+    assert_eq!(keys, handed);
     let error = duty.tried[0].failed.as_deref();
     assert_eq!(error, Some("the plan is locked"));
 }

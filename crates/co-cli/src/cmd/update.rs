@@ -183,8 +183,10 @@ const BUILD: Duration = Duration::from_secs(60 * 60);
 
 /// The checkout's folder of the company's settings, which the jobs read.
 const BUILT: &str = "build";
-/// How long each of the new binary's `--help` and its `commands`, and each `launchctl`, may take.
+/// How long each answer of the new binary but its first one, and each `launchctl`, may take.
 const START: Duration = Duration::from_secs(30);
+/// How long a program may take from its first start on: on a busy machine a new one starts slowly.
+const FIRST: Duration = Duration::from_secs(120);
 /// How long the daemon has to answer a question of an update.
 const ANSWER: Duration = Duration::from_secs(30);
 
@@ -373,6 +375,7 @@ impl CliCommand for UpdateArgs {
             page: &tell,
             min_free: Room::for_update(ctx.company.build(), &mut io::stderr()).update(),
             takes,
+            waits: Waits::default(),
         };
         Ok(match update.run(ctx.out, &mut io::stderr()) {
             Ok(()) => ExitCode::SUCCESS,
@@ -630,6 +633,26 @@ pub struct Update<'a> {
     pub min_free: u64,
     /// Which program it installs in a company whose files pin none.
     pub takes: Takes,
+    /// How long a new program may take to answer.
+    pub waits: Waits,
+}
+
+/// How long a program may take to answer an update.
+#[derive(Clone, Copy, Debug)]
+pub struct Waits {
+    /// Its first answer: macOS checks a program as it first starts, one after another, and a busy machine takes long.
+    pub first: Duration,
+    /// Each one after that.
+    pub later: Duration,
+}
+
+impl Default for Waits {
+    fn default() -> Waits {
+        Waits {
+            first: FIRST,
+            later: START,
+        }
+    }
 }
 
 impl Update<'_> {

@@ -112,6 +112,7 @@ use crate::{
         daemon::untaken::LeftFree,
         settings::Setting,
     },
+    happened::Happened,
     unwound::Unwound,
 };
 
@@ -664,14 +665,28 @@ impl Copy {
     }
 
     /// Lets the daemon of the laid program take the first turn of each duty, for `time` from when it serves: the records that
-    /// did not read, each by the line of its log that says so. Some come before it serves.
+    /// did not read, each by a line for people. What the daemon wrote down decides, and its log where it is of a version that
+    /// writes nothing down. Some come before it serves.
     fn turns(&self, time: Duration) -> Result<BTreeSet<String>, Refusal> {
+        let from = Timestamp::now();
         let mut daemon = self.daemon()?;
         let before = daemon.until(&[SERVES])?;
         let is_unread = |line: &str| StateError::unread(line).is_some();
         let mut unread = daemon.says(time, is_unread)?;
         unread.extend(before.into_iter().filter(|line| is_unread(line)));
-        Ok(unread)
+        drop(daemon);
+        let state = self.state();
+        let told = Happened::of_last(&state, from)
+            .map_err(|e| Refusal::new(format!("{}: {e}", state.display())))?;
+        let Some(told) = told else {
+            return Ok(unread);
+        };
+        let told: BTreeSet<_> = told.iter().filter_map(|one| one.what.unread()).collect();
+        // The lines of the log say why.
+        Ok(match told.is_empty() {
+            true => told,
+            false => &told | &unread,
+        })
     }
 
     /// Serves the copy, has a team lead ask a developer, and reads what the watcher said by the end: what was wrong, and

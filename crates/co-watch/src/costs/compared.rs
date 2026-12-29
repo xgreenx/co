@@ -1,7 +1,10 @@
-//! A version's first full eight minutes against those of the versions before.
+//! A version's first full eight minutes against each eight minutes of the versions before.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fmt,
 };
 
@@ -156,15 +159,72 @@ impl fmt::Display for Costlier {
     }
 }
 
-/// The first full stretches of a version and of those before it.
+/// The first full stretch of a version and those of the versions before it.
 pub struct Compared {
-    /// Those of the versions before, the last one first; never empty.
+    /// Those of the versions before, the last version first and each one's first stretch before its later ones; never empty.
     pub before: Vec<Stretch>,
     /// The version's.
     pub now: Stretch,
+    /// The parts that some version before never ran, each with the last stretches in which it ran. One that never ran
+    /// before the version is new, and none of them.
+    pub(crate) seldom: BTreeMap<String, Vec<Stretch>>,
 }
 
 impl Compared {
+    /// The parts that some version before lacks and that cost enough in one of the stretches to be told.
+    pub(crate) fn lacked(&self) -> BTreeSet<String> {
+        let parts = self
+            .before
+            .iter()
+            .chain([&self.now])
+            .flat_map(|stretch| &stretch.parts);
+        let dear = parts.filter(|(_, cost)| {
+            Measure::OF_A_PART
+                .iter()
+                .any(|measure| measure.of(cost) >= measure.worth())
+        });
+        let lacked = dear.filter(|(part, _)| {
+            self.versions()
+                .any(|own| !own.iter().any(|one| one.parts.contains_key(*part)))
+        });
+        lacked.map(|(part, _)| part.clone()).collect()
+    }
+
+    /// What `what` cost in `stretch`: the whole daemon without the parts that seldom run, which come into one stretch and not
+    /// into another whichever version serves.
+    fn cost_in(&self, stretch: &Stretch, what: &Costed) -> Cost {
+        let cost = stretch.cost_of(what);
+        match what {
+            Costed::Whole => self
+                .seldom
+                .keys()
+                .filter_map(|part| stretch.parts.get(part))
+                .fold(cost, |rest, part| rest.without(*part)),
+            Costed::Part(_) | Costed::Command(_) => cost,
+        }
+    }
+
+    /// The stretches that `what` is set against.
+    fn against(&self, what: &Costed) -> impl Iterator<Item = &Stretch> {
+        let seldom = match what {
+            Costed::Part(part) => self.seldom.get(part),
+            Costed::Whole | Costed::Command(_) => None,
+        };
+        self.before.iter().chain(seldom.into_iter().flatten())
+    }
+
+    /// How the parts that seldom run are compared, by name; none where there are none.
+    pub fn aside(&self) -> Option<String> {
+        let parts: Vec<&str> = self.seldom.keys().map(String::as_str).collect();
+        (!parts.is_empty()).then(|| {
+            format!(
+                "Not in each of these versions: {}. Such a part is set against the last times it ran, up to a week back, and \
+                 the whole daemon is compared without it.",
+                parts.join(", ")
+            )
+        })
+    }
+
     /// What costs clearly more, the most times as much first: a stretch of it, and that stretch's share for each command that
     /// ran, so neither more commands nor fewer make a part costlier.
     pub fn costlier(&self) -> Vec<Costlier> {
@@ -173,13 +233,12 @@ impl Compared {
         for what in parts.chain([Costed::Whole]) {
             found.extend(Measure::OF_A_PART.iter().filter_map(|&measure| {
                 let pace = |stretch: &Stretch| {
-                    let cost = measure.of(&stretch.cost_of(&what));
+                    let cost = measure.of(&self.cost_in(stretch, &what));
                     (cost * stretch.times(), cost / stretch.runs().max(1) as f64)
                 };
                 let now = pace(&self.now);
                 let before = self
-                    .before
-                    .iter()
+                    .against(&what)
                     .map(pace)
                     .fold((0.0, 0.0), |most: (f64, f64), one| {
                         (most.0.max(one.0), most.1.max(one.1))
@@ -227,9 +286,14 @@ impl Compared {
         found
     }
 
+    /// The stretches of each version before.
+    fn versions(&self) -> impl Iterator<Item = &[Stretch]> {
+        self.before.chunk_by(|a, b| a.version == b.version)
+    }
+
     /// The versions before, by name.
     pub fn earlier(&self) -> String {
-        let names = self.before.iter().map(|stretch| stretch.version.as_str());
+        let names = self.versions().map(|own| own[0].version.as_str());
         names.collect::<Vec<_>>().join(", ")
     }
 
@@ -286,10 +350,12 @@ impl Compared {
                 to.entry(author).or_default().push(line);
             }
         }
+        let aside = self.aside().map(|aside| format!("\n{aside}"));
+        let aside = aside.unwrap_or_default();
         let tell = |(address, lines): (String, Vec<String>)| {
             let text = format!(
-                "co {} costs clearly more than each version before it ({}), in the first eight minutes that \
-                 each served:\n{}\nFind out why, and mend it or answer why it is worth that. `co costs` shows all of it.",
+                "co {} costs clearly more in its first eight minutes than each version before it ({}) in any that \
+                 it served:\n{}{aside}\nFind out why, and mend it or answer why it is worth that. `co costs` shows all of it.",
                 self.now.version,
                 self.earlier(),
                 lines.join("\n")

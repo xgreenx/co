@@ -145,6 +145,7 @@ pub use github::{
     },
     counts::{
         Counted,
+        CountedCall,
         Counts,
         Limit,
         Limits,

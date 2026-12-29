@@ -401,7 +401,7 @@ impl Opened<'_> {
                     command: part.command,
                     log: Log::of(&mut *part.log, machine.kept),
                     offers: &mut *part.offers,
-                    tests: Tests::of(part.command),
+                    tests: Tests::of(part.command, &job.reports),
                     lacks: false,
                     has_begun: false,
                     ending: None,
@@ -901,13 +901,8 @@ impl Heeded<'_> {
                 return Err(Stays::here("no test ran on the other machine's Linux"));
             }
         }
-        let tests = match tested {
-            Some(Tested::Ran(ran)) => format!("; {ran} tests ran"),
-            Some(Tested::Nothing) => String::new(),
-            Some(Tested::Unknown) | None => {
-                "; how many tests ran is not known".to_owned()
-            }
-        };
+        let tests = tested.unwrap_or(Tested::Unknown).told();
+        let tests = tests.map_or(String::new(), |tests| format!("; {tests}"));
         let unbuilt = match self.command.names("cargo") {
             true => ": code for macOS alone was not built",
             false => "",

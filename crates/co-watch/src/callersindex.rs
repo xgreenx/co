@@ -363,7 +363,7 @@ pub trait Compiles: Send + Sync {
     fn yields(&self, repo: &Repo);
 
     /// Removes what the builds left of each repository that `open` does not name, and in the others each folder but main's and
-    /// those of the open requests, which it names. That of a branch of ours without a request rests a while first. All of a
+    /// those of the open requests, which it names. That of a branch of ours that had none yet rests a while first. All of a
     /// repository stays whose open requests are not known, which it names with none.
     fn keep_only(&self, open: &BTreeMap<Repo, Option<BTreeSet<Place>>>);
 }
@@ -476,6 +476,16 @@ struct BuildEnds {
     ended: Condvar,
 }
 
+impl BuildEnds {
+    /// Does `build`, one of the daemon's own, and has the line tell of it meanwhile.
+    fn during_own<T>(&self, build: impl FnOnce() -> T) -> T {
+        self.line.lock().whole().own(true);
+        let built = build();
+        self.line.lock().whole().own(false);
+        built
+    }
+}
+
 /// Where the duty hears it.
 #[derive(Clone)]
 pub struct IndexHeard {
@@ -563,6 +573,11 @@ impl IndexNews {
         let (guard, passed) = waited.whole();
         drop(guard);
         !passed.timed_out()
+    }
+
+    /// Whether a push of `repo` is built or waits for it.
+    pub(crate) fn is_wanted(&self, repo: &Repo) -> bool {
+        self.0.is_wanted(repo)
     }
 
     /// What the daemon builds of what commands pointed at, now and next.
@@ -1268,7 +1283,8 @@ impl<G: GitHub> CallersIndex<G> {
             kept = kept.and(turns.save().map_err(CallersIndexError::from));
             let watched = self.watched(repo);
             let began = Instant::now();
-            let built = watched.build_request(next, now);
+            let build = || watched.build_request(next, now);
+            let built = self.heard.ends.during_own(build);
             if !matches!(built, Ok(Ended::Stopped)) {
                 tried.insert(head);
             }
@@ -1338,7 +1354,8 @@ impl<G: GitHub> CallersIndex<G> {
         let saved = turns.save().map_err(CallersIndexError::from);
         let at = (Place::Main, Pace::Awaited);
         let watched = self.watched(repo);
-        let built = watched.build(at, &watched.shelf(), (&newest, None), now);
+        let build = || watched.build(at, &watched.shelf(), (&newest, None), now);
+        let built = self.heard.ends.during_own(build);
         turns.lines.under_way = None;
         turns.lines.cut_mains.ends(repo);
         if matches!(built, Ok(Ended::Stopped)) {
@@ -1366,7 +1383,11 @@ impl<G: GitHub> CallersIndex<G> {
         loop {
             let now = time.now();
             let is_done = ends.line.lock().whole().is_empty();
-            if is_done || self.made_way.awaits(&*self.reviewed, now) {
+            if is_done {
+                return kept;
+            }
+            if self.made_way.awaits(&*self.reviewed, now) {
+                ends.line.lock().whole().own(true);
                 return kept;
             }
             kept = kept.and(self.build_ours(

@@ -6,8 +6,10 @@ use crate::{
 };
 use co_callers::{
     Asked,
+    NoIndex,
     Shelf,
     Switched,
+    Why,
 };
 use co_core::System;
 use co_fixtures::github::Repo as _;
@@ -168,6 +170,31 @@ fn a_switch_stands_right_before_what_refuses() {
     ] {
         assert!(text.contains(line), "{line}\n{text}");
     }
+}
+
+/// Breaks: say that the contracts were not read where the change brings the first code of the repository.
+#[test]
+fn each_guard_of_the_first_code_gets_a_switch() {
+    let clone = Clone::printing(TREES);
+    let folder = clone.folder.path();
+    folder.run(&["commit", "-q", "--allow-empty", "-m", "no code"]);
+    let base = folder.head().parse().expect("a commit");
+    let head = clone.holding(&[("src/Vault.sol", VAULT), ("lib/Own.sol", OWN)]);
+    let kept = tempfile::tempdir().expect("a folder");
+    let shelf = Shelf::of(kept.path(), &"acme/vaults".parse().expect("a repository"));
+    let nothing = NoIndex::Never(Why::NoCode);
+    shelf.keep_none(&base, None, nothing).expect("kept");
+    let index = clone.read(&head).expect("an index");
+    shelf.keep(&index, Some(&base)).expect("kept");
+    let asked = Asked {
+        clone: folder,
+        base,
+        head,
+    };
+    let looked = shelf.switched(&asked, &System::default());
+    let projects = looked.expect("an answer").expect("both sides were read");
+    let finds = |of: &[Switched]| of[0].finds(LINT, |_| true).len();
+    assert_eq!(finds(&projects), finds(&switched(&[])));
 }
 
 /// Breaks: ask about a guard that stood before; or take a second one of the same words for it.

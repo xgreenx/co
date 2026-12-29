@@ -579,6 +579,44 @@ fn a_request_that_was_never_judged_is_judged_at_its_first_event() {
     desk.is_judged_anew();
 }
 
+impl Desk {
+    /// Holds that no look began at the events so far, nor begins at the next two: the second would make its words old.
+    fn is_left_to_whoever_asks(&self) {
+        let aside = event(
+            Kind::PullRequest,
+            Some(pull(URL).number),
+            Some(PrChange::Aside),
+        );
+        self.looks.hear(&aside);
+        self.looks.hear(&aside);
+        self.says("first");
+        assert_eq!(self.told(), ("first".to_owned(), false));
+    }
+}
+
+/// Breaks: ask GitHub again at each event of a request whose judgement failed; or judge one that merged at a comment after
+/// that.
+#[test]
+fn a_request_whose_judgement_failed_or_that_merged_is_judged_for_no_event() {
+    let desk = Desk::open();
+    desk.looks.complete(&pull(URL));
+    let look = desk.began.recv().expect("a look");
+    let limit = Refusal::new("GitHub's limit is used up");
+    desk.says.send(Err(limit)).expect("the judge listens");
+    look.ends();
+    desk.is_left_to_whoever_asks();
+
+    let desk = Desk::open();
+    let merged = PrSettled {
+        url: pull(URL).into(),
+        state: PrState::Merged,
+    };
+    desk.tasks
+        .append("T-0001", &session("local_developer"), merged.into(), None)
+        .expect("a merge");
+    desk.is_left_to_whoever_asks();
+}
+
 /// Breaks: wait for the first who asks; or judge a reviewed request again at each event that changes nothing of it.
 #[test]
 fn a_request_is_judged_before_anybody_asks_once_it_is_ready_or_reviewed() {

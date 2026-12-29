@@ -12,14 +12,23 @@ use co_callers::{
     Asked,
     Brought,
     Index,
+    NoIndex,
+    Readers,
     Shelf,
     Unseen,
+    Uses,
+    Why,
 };
 use co_core::{
+    Globs,
+    Sha,
     ShortSha as _,
     System,
 };
-use co_fixtures::logs::Warnings;
+use co_fixtures::{
+    github::Repo as _,
+    logs::Warnings,
+};
 use std::{
     collections::{
         BTreeMap,
@@ -1154,6 +1163,37 @@ fn what_a_lint_says_is_cut() -> Outcome {
     Ok(())
 }
 
+/// What the lints say of a change that they looked at.
+struct Seen {
+    /// Each find by its lint and its key.
+    finds: Vec<(String, String)>,
+    unread: BTreeMap<String, Unseen>,
+    before: BTreeMap<String, String>,
+    fault: Option<String>,
+}
+
+impl Seen {
+    fn of(brought: Brought) -> Outcome<Seen> {
+        match brought {
+            Brought::Looked {
+                finds,
+                unread,
+                before,
+                fault,
+            } => Ok(Seen {
+                finds: finds
+                    .into_iter()
+                    .map(|find| (find.lint, find.key))
+                    .collect(),
+                unread,
+                before,
+                fault,
+            }),
+            other => Err(format!("{other:?}").into()),
+        }
+    }
+}
+
 /// A function `name` with a block that stands too deep.
 fn deep(name: &str) -> String {
     let (opens, ends) = ("if a { ".repeat(6), "} ".repeat(6));
@@ -1198,20 +1238,8 @@ fn what_needs_no_types_is_found_where_the_code_does_not_compile() -> Outcome {
         };
         let touched = BTreeSet::from(["src/lib.rs", "src/apart.rs"]);
         let brought = shelf.brings(&asked, &touched, &System::default())?;
-        let Brought::Looked {
-            finds,
-            unread,
-            before,
-            fault,
-        } = brought
-        else {
-            return Err(format!("{brought:?}").into());
-        };
-        let finds: Vec<_> = finds
-            .into_iter()
-            .map(|find| (find.lint, find.key))
-            .collect();
-        Ok((finds, unread, before, fault))
+        let seen = Seen::of(brought)?;
+        Ok((seen.finds, seen.unread, seen.before, seen.fault))
     };
     let both = ["src/apart.rs", "src/lib.rs"]
         .map(|file| (file.to_owned(), Unseen::ByTypes))
@@ -1231,6 +1259,73 @@ fn what_needs_no_types_is_found_where_the_code_does_not_compile() -> Outcome {
         assert!(why.contains(commit) && why.contains("`Gone`"), "{why}");
     }
     assert_eq!(fault, None);
+    Ok(())
+}
+
+/// Breaks: find nothing in the first code of a repository; take a file for new that stood there unread; blame nobody for what
+/// of it can't be read; or say that the names it takes away are not known.
+#[test]
+fn the_first_code_of_a_repository_is_all_new() -> Outcome {
+    let settings =
+        "[package]\nname = \"kiln\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
+    let program = Program::of(&[("Cargo.toml", settings), ("src/lib.rs", "")])?;
+    let clone = program.path();
+    for file in ["Cargo.toml", "Cargo.lock"] {
+        std::fs::remove_file(clone.join(file))?;
+    }
+    std::fs::remove_dir_all(clone.join("src"))?;
+    program.write("README.md", "")?;
+    program.write("stray.rs", &deep("stood"))?;
+    let base: Sha = clone.commit_all("no code").parse()?;
+    let nothing = Readers::nothing_at(clone, &base, &System::default());
+    assert_eq!(nothing, Some(Why::NoCode));
+
+    program.write("Cargo.toml", settings)?;
+    let text = format!("#[path = \"../stray.rs\"]\nmod stray;\n{}", deep("new"));
+    program.write("src/lib.rs", &text)?;
+    program.write("stray.rs", &format!("{}\n", deep("stood")))?;
+    program.lock()?;
+    let head = program.indexed()?;
+    program.write("src/lib.rs", &format!("{text}pub fn lost(a: Gone) {{}}\n"))?;
+    let breaks = program.indexed()?;
+
+    let state = tempfile::tempdir()?;
+    let shelf = Shelf::of(state.path(), &"a/kiln".parse()?);
+    shelf.keep_none(&base, None, NoIndex::Never(Why::NoCode))?;
+    let brought = |head: &Index| -> Outcome<_> {
+        shelf.keep(head, Some(&base))?;
+        let asked = Asked {
+            clone,
+            base: base.clone(),
+            head: head.commit().clone(),
+        };
+        let touched = BTreeSet::from(["src/lib.rs", "stray.rs"]);
+        let brought = shelf.brings(&asked, &touched, &System::default())?;
+        let mut seen = Seen::of(brought)?;
+        assert_eq!(seen.before, BTreeMap::new());
+        assert_eq!(seen.unread.get("stray.rs"), Some(&Unseen::ByAll));
+        seen.finds.retain(|(lint, _)| lint.starts_with("nested"));
+        let is_unread = seen.unread.contains_key("src/lib.rs");
+        Ok((seen.finds, is_unread, seen.fault))
+    };
+    let new = ["nested-deep", "nested-too-deep"]
+        .map(|lint| (lint.to_owned(), "new".to_owned()));
+    assert_eq!(brought(&head)?, (new.to_vec(), false, None));
+    let (finds, is_unread, fault) = brought(&breaks)?;
+    assert_eq!((finds, is_unread), (new.to_vec(), true));
+    assert!(fault.is_some_and(|why| why.contains("`Gone`")));
+
+    let uses = Uses {
+        clone,
+        base: &base,
+        head: head.commit(),
+        beside: &[],
+        past: &Globs::new(Vec::new())?,
+        why_none: None,
+    };
+    let found = shelf.uses(&uses, &System::default())?;
+    assert_eq!(found.not_known, None);
+    assert_eq!(found.read, ["src/lib.rs"]);
     Ok(())
 }
 

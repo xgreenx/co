@@ -307,6 +307,8 @@ fn a_failed_check_is_known_as_failed_stays_due_and_holds_up_no_other() {
         false,
     );
     assert_eq!(failed(duty.tried()), [disk(true), queue]);
+    let keys: Vec<String> = duty.tried().iter().map(|one| one.key.to_string()).collect();
+    assert_eq!(keys, ["check disk", "check queue"]);
 
     checkout.program("disk", "echo whole");
     let told_next = duty

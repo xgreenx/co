@@ -224,6 +224,8 @@ struct Given {
     stops: Option<u64>,
     /// The one whose build is to end with its index.
     frees: Option<u64>,
+    /// Whether the test waits for the end of a stranger's build, which nothing stops any more.
+    is_awaited: bool,
     /// A clock, and how far each build of ours moves it on, one of a main branch too.
     moves: Option<(Hands, Duration)>,
     /// The repositories of which the folder of a change went that a command pointed at.
@@ -283,6 +285,17 @@ impl Noted {
             !enough(&places)
         };
         drop(self.1.wait_while(given, more).expect("it"));
+    }
+
+    /// Waits until it was asked for a build of `commit`.
+    pub(crate) fn begins(&self, commit: &Sha) {
+        let given = self.0.lock().expect("it");
+        let is_to_come =
+            |given: &mut Given| given.asked.iter().all(|(_, one)| one != commit.as_str());
+        let long = Duration::from_secs(10);
+        let waited = self.1.wait_timeout_while(given, long, is_to_come);
+        let (_given, waited) = waited.expect("it");
+        assert!(!waited.timed_out(), "no build of {commit}");
     }
 
     pub(crate) fn asked(&self) -> Vec<(String, String)> {
@@ -355,11 +368,11 @@ impl Compiles for Noted {
             && given.holds_strangers
         {
             let goes_on = |given: &mut Given| {
-                given.stops != Some(number) && given.frees != Some(number)
+                given.stops != Some(number)
+                    && given.frees != Some(number)
+                    && !given.is_awaited
             };
-            let long = Duration::from_secs(10);
-            let (mut given, waited) =
-                self.1.wait_timeout_while(given, long, goes_on).expect("it");
+            let mut given = self.1.wait_while(given, goes_on).expect("it");
             if given.frees.take() == Some(number) {
                 if given.dies_at.as_ref() == Some(commit) {
                     drop(given);
@@ -369,10 +382,9 @@ impl Compiles for Noted {
                     Index::read(Desk::index(commit, "").as_bytes()).expect("an index")
                 );
             }
-            given.stops = None;
-            return Err(match waited.timed_out() {
-                true => Unmade::ByCommit("nobody stopped it".to_owned()),
-                false => Unmade::Stopped,
+            return Err(match given.stops.take() == Some(number) {
+                true => Unmade::Stopped,
+                false => Unmade::ByCommit("nobody stopped it".to_owned()),
             });
         }
         if let (Place::Request(_) | Place::Main, Some((clock, long))) =
@@ -480,7 +492,7 @@ impl Desk {
     }
 
     /// The project `o/r`, whose main branch has an index, and a head that begins from there.
-    fn head_beside_main(&self) -> (PathBuf, Sha) {
+    pub(crate) fn head_beside_main(&self) -> (PathBuf, Sha) {
         let (origin, main) = self.main_of("o/r");
         self.project(&["o/r"]);
         let index = Index::read(Desk::index(&main, "").as_bytes()).expect("an index");
@@ -498,7 +510,7 @@ impl Desk {
     }
 
     /// Makes `repos` those of a project.
-    fn project(&self, repos: &[&str]) {
+    pub(crate) fn project(&self, repos: &[&str]) {
         let build = self.state.path().join("build");
         fs::create_dir_all(&build).expect("a folder");
         fs::write(build.join("projects.toml"), format!("shop = {repos:?}\n"))
@@ -1127,7 +1139,7 @@ fn a_head_without_an_index_has_no_traces_and_is_not_fetched() {
 }
 
 /// Requests that nobody read yet, as after the start of the daemon.
-struct Unread(Option<Repo>);
+pub(crate) struct Unread(pub(crate) Option<Repo>);
 
 impl Reviewed for Unread {
     /// The one that it is told of.
@@ -1819,9 +1831,12 @@ impl Yard {
         places()[before..].iter().map(|(place, _)| *place).collect()
     }
 
-    /// Waits for the end of the stranger's build that goes on.
+    /// Waits for the end of the stranger's build that goes on. Only a pass stops it, so one that is neither stopped nor freed
+    /// by now fails.
     fn settle(&self) {
+        self.desk.compiler.set(|given| given.is_awaited = true);
         Yard::ends(&self.duty);
+        self.desk.compiler.set(|given| given.is_awaited = false);
     }
 
     fn ends(duty: &CallersIndex<FakeGitHub>) {
@@ -2190,7 +2205,11 @@ fn a_stranger_s_build_that_keeps_its_place_goes_on_beside_a_change_pointed_at_el
     assert_eq!(yard.pass(121, &open), pointed);
     yard.frees(2);
     let theirs = yard.desk.shelf().stranger_s(2);
-    assert!(theirs.holds(&open[0].head).expect("a look"));
+    let why = theirs.why(&open[0].head).expect("a look");
+    assert!(
+        theirs.holds(&open[0].head).expect("a look"),
+        "its build was stopped, or gave none: {why:?}"
+    );
 }
 
 /// Break: begin the next stranger's head before the one of ours that waited for the last.
@@ -2397,6 +2416,39 @@ fn a_head_of_texts_is_looked_at_again_once_its_request_goes_into_another_branch(
         let note = shelf.note(&head).expect("a look").expect("it is read");
         assert_eq!(note.base, Some(first));
     }
+}
+
+/// Break: keep that a head touches no code for the last branch alone, and each of two open requests with it is due for ever.
+#[test]
+fn a_head_of_texts_that_goes_into_two_branches_is_looked_at_once_for_each() {
+    let desk = Desk::new();
+    let (origin, _) = desk.main_of("o/r");
+    desk.project(&["o/r"]);
+    let main = Desk::merged(&origin, 3);
+    origin.run(&["branch", "newer", main.as_str()]);
+    let head = Desk::texts(&origin, "wider");
+    origin.run(&["update-ref", "refs/pull/8/head", head.as_str()]);
+    let into = |number: u32, branch: &str| UnderReview {
+        name: format!("https://github.com/o/r/pull/{number}")
+            .parse()
+            .expect("a request"),
+        base: ReviewBase::Branch(branch.to_owned()),
+        ..desk.request(&head)
+    };
+    let mut duty = desk.duty(FakeGitHub::new(), &[]);
+    duty.reviewed = Arc::new(Open(vec![into(7, "trunk"), into(8, "newer")]));
+    let mut pass = |minutes| {
+        duty.pass(&mut KeepsNothing, Desk::at(minutes))
+            .expect("a pass");
+        Yard::ends(&duty);
+    };
+    pass(0);
+    let note = desk.shelf().note(&head).expect("a look");
+    let note = note.expect("it is looked at");
+    for branch in ["trunk", "newer"] {
+        assert!(!note.is_untouched_elsewhere(branch), "{branch}: {note:?}");
+    }
+    assert!(note.is_untouched_elsewhere("older"), "{note:?}");
 }
 
 /// Break: compare a request that stands on another one with that one's branch. A text on top of code then has no index, also once

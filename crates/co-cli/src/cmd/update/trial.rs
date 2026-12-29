@@ -74,6 +74,7 @@ use rustix::process::{
 
 use super::{
     CURRENT,
+    FIRST,
     duties::{
         Handover,
         Left,
@@ -95,8 +96,6 @@ pub(crate) const TOOLS: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
 const SAMPLES: &str = "samples";
 /// How long one call may take.
 pub(crate) const CALL: Duration = Duration::from_secs(120);
-/// How long the daemon may take to serve, and the ringer to tick: on a busy machine a new program starts slowly.
-const START: Duration = Duration::from_secs(120);
 /// How the line of a daemon's log begins that says it serves. Its words stay: a trial listens to the log alone, which also
 /// tells why a daemon ended before it served.
 pub(crate) const SERVES: &str = "co daemon: serving on ";
@@ -817,13 +816,13 @@ impl<'a> Running<'a> {
     /// Waits for the line of its log that holds each of `words`: the lines that came by then, that one the last.
     pub(crate) fn until(&mut self, words: &[&str]) -> Result<Vec<String>, Refusal> {
         let mut lines = Vec::new();
-        let why = match self.hears(START, |line| {
+        let why = match self.hears(FIRST, |line| {
             let heard = words.iter().all(|word| line.contains(word));
             lines.push(line);
             heard
         }) {
             Waited::Heard => return Ok(lines),
-            Waited::Passed => format!("ran {START:?}"),
+            Waited::Passed => format!("ran {FIRST:?}"),
             Waited::Ended => "ended".to_owned(),
             Waited::Signal(signal) => format!("is left, for signal {signal} came,"),
         };

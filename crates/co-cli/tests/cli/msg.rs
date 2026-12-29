@@ -370,7 +370,14 @@ impl Member {
     /// Runs one `co msg` subcommand against `daemon`.
     fn run_on(&self, daemon: &dyn Daemon, msg: Msg) -> Result<Ran, Refusal> {
         let mut out = Vec::new();
-        let rows = |said: Option<Subtask>, _: &[AskedAct], _: &str| {
+        let rows = |said: Option<Subtask>, acts: &[AskedAct], _: &str| {
+            for act in acts {
+                if let Named::Row(row) = act.on()
+                    && row.row == "Nowhere"
+                {
+                    return Ok(AskedRow::Unplanned(row));
+                }
+            }
             Ok(match (said, self.rows.as_slice()) {
                 (Some(said), _) => AskedRow::One(said),
                 (None, []) => AskedRow::NoneHeld,
@@ -1169,7 +1176,7 @@ fn a_merge_line_says_how_the_required_checks_stand() {
 }
 
 /// A merge line says how its request merges, as the merge itself tells it of the commit that the line names. Breaks: quote the
-/// method that the merge table gives its repository; leave out the request that stands on it, that a person merges a joint request, or that those it joins stay open; or ask about a commit that
+/// method that the merge table gives its repository; leave out the request that stands on it, that a person merges a joint request, or that none of those it joins counts as merged; or ask about a commit that
 /// nobody can tell from a short name.
 #[test]
 fn a_merge_line_says_how_its_request_merges() {
@@ -1201,7 +1208,7 @@ fn a_merge_line_says_how_its_request_merges() {
     };
     let joint = "\nmerges by merge commit, by hand: it is a joint request\n";
     let unread = "\nhow it merges is not read: it names no whole commit\n";
-    let open = "\nmerges by merge commit, by hand: it is a joint request, and those it joins stay open: the repository allows no merge commit\n";
+    let open = "\nmerges by merge commit, by hand: it is a joint request, and none of those it joins counts as merged: the repository allows no merge commit\n";
     let below = format!(
         "\nmerges by merge commit, since {} stands on its branch and keeps its reviews so\n",
         part(8)
@@ -1211,7 +1218,7 @@ fn a_merge_line_says_how_its_request_merges() {
         (12, true, Joint::Whole, None, joint),
         (40, false, Joint::Whole, None, joint),
         (12, false, Joint::Whole, None, unread),
-        (40, true, Joint::LeavesOpen, None, open),
+        (40, true, Joint::Unmerged, None, open),
         (40, true, Joint::No, None, "\nmerges by merge commit\n"),
         (40, true, Joint::No, Some(8), &below),
     ] {
@@ -2435,7 +2442,7 @@ fn a_new_message_says_what_answers_it_whatever_its_words_are() {
 }
 
 /// Breaks: send the ask without the row that it tells; leave the sender in the dark which row waits; look for a row where
-/// nothing is asked; or take `--row` for an answer that asks nothing.
+/// nothing is asked; take `--row` for an answer that asks nothing; or refuse it beside an act.
 #[test]
 fn an_ask_goes_with_the_row_that_waits_and_says_which() {
     let sent = || SentTo {
@@ -2491,6 +2498,9 @@ fn an_ask_goes_with_the_row_that_waits_and_says_which() {
         assert_eq!(about.as_ref(), Some(&held[1]), "{args:?}");
         assert!(out.contains("T-0001/Menu waits for the answer"), "{out}");
     }
+    let (about, _) =
+        send(&["--take", "T-0001/Bell", "--row", "T-0001/Menu"]).expect("it goes out");
+    assert_eq!(about.as_ref(), Some(&held[1]), "a row waits for an act too");
     let (about, out) = send(&["--ask"]).expect("it goes out");
     assert_eq!(about, None);
     assert!(out.contains("(T-0001/Bell, T-0001/Menu)"), "{out}");
@@ -2501,6 +2511,9 @@ fn an_ask_goes_with_the_row_that_waits_and_says_which() {
     }
     let refused = send(&["--re", "M-0001", "--row", "T-0001/Menu"]);
     assert!(refused.is_err_and(|why| why.contains("add --ask")));
+    let refused = send(&["--take", "T-0001/Nowhere"]);
+    let why = refused.expect_err("no plan has it");
+    assert!(why.contains("T-0001/Nowhere is no row of a plan"), "{why}");
 }
 
 /// Breaks: ask back what the words seem to ask; or drop the flag's value on the way.

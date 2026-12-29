@@ -228,9 +228,10 @@ struct Over {
 }
 
 impl Over {
-    /// Whether the one pull request it links merged or closed.
+    /// Whether the one pull request whose verdict answers it merged or closed.
     fn settled(&self, index: &Index) -> bool {
-        PullRequestRef::sole_link(&self.ask.text)
+        self.ask
+            .sole_verdict()
             .is_some_and(|pr| index.tasks().any(|task| task.settled.contains_key(&pr)))
     }
 

@@ -39,6 +39,7 @@ use crate::{
     lanes::Lane,
     picked::{
         GOES_ON,
+        NamesBeside,
         PickedTests,
     },
     push::{
@@ -218,9 +219,20 @@ impl What {
     }
 
     /// The words that a machine starts, with the tests that it keeps to.
-    pub(crate) fn words(&self) -> Vec<String> {
-        let picked = self.picked.iter().flat_map(PickedTests::words);
-        self.typed().into_iter().chain(picked).collect()
+    pub(crate) fn words(&self) -> Result<Vec<String>, NamesBeside> {
+        let mut words = self.typed();
+        if let Some(picked) = &self.picked {
+            words.extend(picked.words()?);
+        }
+        Ok(words)
+    }
+
+    /// The same with the names of its tests beside.
+    pub(crate) fn apart(&self) -> What {
+        What {
+            picked: self.picked.as_ref().map(PickedTests::apart),
+            ..self.clone()
+        }
     }
 
     /// Its command, for a trial without the word by which it goes on past the first test that fails.
@@ -365,14 +377,14 @@ impl Entry {
         self.passes.is_none() && self.what.is_awaited() && !self.takes_next_place()
     }
 
-    /// How long it took, where it is one of `what` that went its usual way to an end of its own.
+    /// How long it took, where it is one of `what` that went its usual way to an end of its own. The names of `what` lie beside.
     pub(crate) fn took_as(&self, what: &What) -> Option<SignedDuration> {
         let own = &self.what;
         let same = own.command == what.command
             && own.lane == what.lane
             && own.repo == what.repo
-            && own.picked == what.picked
-            && own.trial == what.trial;
+            && own.trial == what.trial
+            && own.picked.as_ref().map(PickedTests::apart) == what.picked;
         let ended = matches!(self.end, Some(End::Passed | End::Failed(_)));
         if !same || !ended || self.quiet {
             return None;

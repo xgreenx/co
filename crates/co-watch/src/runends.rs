@@ -44,6 +44,7 @@ use co_run::{
     Joins,
     Lane,
     Reading,
+    Runners,
     Runs,
     RunsError,
     Seen,
@@ -68,7 +69,6 @@ use crate::{
     },
     lints::TriedGuards,
     listed::FirstFew,
-    runners::Runners,
     runwatch::JobLog,
 };
 
@@ -180,30 +180,20 @@ impl RunEnds {
     /// and should have told it says that it did not, since it may have run none.
     fn ran(&self, entry: &Entry, end: &End, log: &JobLog<'_>) -> String {
         let passed = *end == End::Passed;
-        let ran = match entry.tested {
-            Some(Tested::Ran(tests)) => Some(tests),
-            Some(Tested::Unknown) if passed => {
-                return ", how many tests ran is not known".to_owned();
-            }
-            Some(Tested::Unknown | Tested::Nothing) => return String::new(),
+        let tested = match entry.tested {
+            Some(Tested::Unknown) if !passed => None,
+            Some(tested) => Some(tested),
             None => {
-                let runners = Runners::of(&self.build).unwrap_or_else(|error| {
-                    tracing::warn!(%error, "co_watch::runends::RunEnds::ran: the runners of tests do not read");
-                    Runners::default()
-                });
+                let runners = Runners::readable(&self.build);
                 let ran = log.tests_run(&runners);
                 if ran.is_none() && passed && runners.run_by(&entry.what.command) {
                     return ", its output does not tell how many tests ran".to_owned();
                 }
-                ran
+                ran.map(Tested::Ran)
             }
         };
-        match ran {
-            Some(0) => ", no test ran".to_owned(),
-            Some(1) => ", 1 test ran".to_owned(),
-            Some(tests) => format!(", {tests} tests ran"),
-            None => String::new(),
-        }
+        let told = tested.and_then(Tested::told);
+        told.map_or(String::new(), |told| format!(", {told}"))
     }
 
     /// The last line of a run that fell silent, under the same rule as [`RunEnds::failed`].

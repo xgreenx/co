@@ -87,6 +87,7 @@ use crate::{
     tried::{
         Tried,
         Tries,
+        TryKey,
     },
 };
 
@@ -539,7 +540,8 @@ impl<G: GitHub + Send + Sync + 'static, S: Staffed + Send + 'static> Duty
                     tracing::warn!(%error, runs = %row.key(event), "co daemon: a workflow's deployments did not read");
                     format!("{}: {error}", row.workflow)
                 });
-                tried.add(row.runs(event), TEAM_LEAD, failed);
+                let of = format_args!("{} {event} {}", row.repo, row.name);
+                tried.add(TryKey::of("runs", of), row.runs(event), TEAM_LEAD, failed);
             }
         }
         self.tried = tried.all();

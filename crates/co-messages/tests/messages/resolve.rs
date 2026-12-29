@@ -2272,6 +2272,33 @@ fn an_answer_that_asks_one_back_stays_open_for_its_reader() {
     assert_eq!(desk.open(ME), [lead_s(second, desk.at())]);
 }
 
+/// Break: let an answer that asks for an act alone close as it is read, and nobody does the act.
+#[test]
+fn an_answer_that_asks_for_an_act_stays_open_for_its_reader() {
+    let desk = Desk::new();
+    desk.gate(BOSS, Gate::On).expect("the manager's gate");
+    let ask = desk.send(ME, "lead-1", "row 1 is done");
+    let take = AskedAct::Take("T-0001/Menu".parse().expect("a row"));
+    let answer = Resolve::Re {
+        item: ask,
+        to: "me".to_owned(),
+        text: "then the next one".to_owned(),
+        notice: false,
+        ask: Some(AnsweredBy::Acts(vec![take.clone()])),
+        files: Vec::new(),
+        about: None,
+    };
+    let answer = desk.resolved(LEAD, answer).id;
+    let logged = desk.room.logged(answer);
+    assert_eq!(logged.acts, [take]);
+    assert!(logged.answer && !logged.asks_back && !logged.closes());
+    let open = desk.open(ME);
+    assert!(
+        matches!(open.as_slice(), [Item::Ask { id, .. }] if *id == answer),
+        "{open:?}"
+    );
+}
+
 /// Breaks: drop the flag from a message that answers nothing, and a verdict ends the question; hand it on as a plain ask.
 #[test]
 fn a_new_message_may_ask_for_words_and_keeps_that_when_handed_on() {
@@ -2288,6 +2315,7 @@ fn a_new_message_may_ask_for_words_and_keeps_that_when_handed_on() {
         .expect("a question");
     let logged = desk.room.logged(sent.id);
     assert!(logged.wants_words() && logged.prompts() && !logged.closes());
+    assert_eq!(logged.sole_verdict(), None, "a verdict is no answer to it");
     assert_eq!(
         desk.open(ME),
         [lead_s(sent.id, desk.at())],
@@ -2302,7 +2330,8 @@ fn a_new_message_may_ask_for_words_and_keeps_that_when_handed_on() {
     assert!(desk.room.logged(handed).wants_words());
 }
 
-/// Breaks: drop the acts from the message, and they end nothing; or from the ask as it is handed on.
+/// Breaks: drop the acts from the message, and they end nothing; or from the ask as it is handed on; or hand on the daemon's
+/// call for a review as a question.
 #[test]
 fn an_ask_for_acts_keeps_them_when_handed_on_and_one_from_before_asks_for_words() {
     let desk = Desk::new();
@@ -2348,6 +2377,19 @@ fn an_ask_for_acts_keeps_them_when_handed_on_and_one_from_before_asks_for_words(
     desk.room.add(vec![Record::Sent(before)]).expect("it logs");
     let handed = desk.resolved(ME, hand(id)).id;
     assert!(desk.room.logged(handed).wants_words());
+
+    let call = Sent {
+        id: desk.room.read(|mailroom| mailroom.next_id()),
+        sender: "co-watch".to_owned(),
+        text: format!("Your turn: {PR}."),
+        asks_back: true,
+        acts: Vec::new(),
+        ..desk.room.logged(sent.id)
+    };
+    let (id, verdict) = (call.id, acts[0].clone());
+    desk.room.add(vec![Record::Sent(call)]).expect("it logs");
+    let handed = desk.resolved(ME, hand(id)).id;
+    assert_eq!(desk.room.logged(handed).acts, [verdict]);
 }
 
 /// Break: send it as an ask that says nothing of its answer.

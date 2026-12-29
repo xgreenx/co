@@ -6,6 +6,7 @@ use std::{
     cell::Cell,
     collections::BTreeSet,
     error::Error,
+    fmt,
     fs,
     io,
     panic::{
@@ -100,6 +101,7 @@ use crate::{
     tried::{
         Failing,
         Tried,
+        TryKey,
     },
     watcher::Input,
 };
@@ -433,10 +435,18 @@ impl Drop for Turning {
 pub struct Fails {
     /// The duty's name.
     pub duty: String,
+    /// What the duty knows it by, [`Tried::key`] as text.
+    pub key: String,
     /// What it is, as [`Tried::what`] names it.
     pub what: String,
     /// Since when.
     pub since: Timestamp,
+}
+
+impl fmt::Display for Fails {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}, {}", self.duty, self.what)
+    }
 }
 
 /// Where the duties keep their records, one `<name>.json` each.
@@ -475,13 +485,14 @@ impl Records {
             let duty = name.to_str().and_then(|name| name.strip_suffix(FAILING));
             let Some(duty) = duty else { continue };
             let failing = StateFile::<Failing>::open(file.path())?;
-            fails.extend(failing.state().all().map(|(what, since)| Fails {
+            fails.extend(failing.state().all().map(|thing| Fails {
                 duty: duty.to_owned(),
-                what: what.to_owned(),
-                since,
+                key: thing.key.to_owned(),
+                what: thing.what.to_owned(),
+                since: thing.since,
             }));
         }
-        fails.sort_by(|a, b| (&a.duty, &a.what).cmp(&(&b.duty, &b.what)));
+        fails.sort_by(|a, b| (&a.duty, &a.key).cmp(&(&b.duty, &b.key)));
         Ok(fails)
     }
 
@@ -604,6 +615,7 @@ impl Duties {
             "duties: what a turn asked of the system"
         );
         let whole = |failed| Tried {
+            key: TryKey::TURN,
             what: format!("the daemon's duty `{}`", D::NAME),
             to: TEAM_LEAD.to_owned(),
             failed,

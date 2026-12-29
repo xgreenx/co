@@ -105,6 +105,7 @@ use crate::{
 };
 
 mod listed;
+pub mod reads;
 mod why;
 
 use listed::Listed;
@@ -131,6 +132,8 @@ pub struct Told {
     carried: Carried,
     /// When a read of the last looks failed; none once every read came through.
     failed: Option<Timestamp>,
+    /// Why GitHub did not tell all since a look that it told everything, but for a limit that is used up.
+    fault: Option<String>,
     /// The events that no look answered whole.
     owed: MovedRepos,
     /// The requests the last look was not told all of, each with when the last look began that was.
@@ -717,6 +720,7 @@ impl Told {
                 .failed
                 .is_some_and(|at| now.duration_since(at).unsigned_abs() < SOON),
             whole: true,
+            fault: None,
             unread: Unread::default(),
         };
         let listing = outside.store.tasks()?;
@@ -735,6 +739,8 @@ impl Told {
         let mut merges = look.merges(at_merge(), &checks, &states);
         let mut activities = look.activities(&refs);
         let (whole, paused, unread) = (look.whole, look.paused, look.unread);
+        let all = whole && unread.is_empty();
+        let fault = look.fault.or_else(|| last.fault.clone().filter(|_| !all));
         let behind = |pr: &PullRequestRef| {
             (pr.clone(), last.of(pr).and_then(|_| last.looked_at(pr)))
         };
@@ -762,6 +768,7 @@ impl Told {
             requests: refs.into_iter().map(standing).collect(),
             carried,
             failed: if paused { last.failed } else { Some(now) }.filter(|_| !whole),
+            fault,
             owed: if whole { moved.about(&unread) } else { moved },
             behind: unread.prs().map(behind).collect(),
             tasks: listing.tasks,
@@ -783,6 +790,8 @@ struct Look<'l> {
     paused: bool,
     /// Whether every read so far came through.
     whole: bool,
+    /// The first error of a read, but for a limit that is used up.
+    fault: Option<String>,
     /// The requests that a read which came through did not tell of.
     unread: Unread,
 }
@@ -811,8 +820,16 @@ impl<'l> Look<'l> {
         if let Err(error) = &answer {
             tracing::warn!(%error, "co_watch::standings::Look::ask: GitHub did not tell how the requests stand");
             self.whole = false;
+            self.fails(Some(error));
         }
         answer.ok()
+    }
+
+    /// Keeps `error`, where there is one and no read failed before.
+    fn fails(&mut self, error: Option<&GitHubError>) {
+        if self.fault.is_none() {
+            self.fault = error.map(ToString::to_string);
+        }
     }
 
     /// What GitHub answers `read` about `asked`, and those it did not read, all of them where a limit is used up; none
@@ -827,6 +844,7 @@ impl<'l> Look<'l> {
             .apart();
         if !unread.is_empty() {
             tracing::warn!(%unread, "co_watch::standings::Look::ask_many: GitHub did not tell how all requests stand");
+            self.fails(unread.fault());
             self.unread.extend(unread.clone());
         }
         Some((told, unread))

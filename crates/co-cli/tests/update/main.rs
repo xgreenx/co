@@ -110,7 +110,9 @@ use co_cli::{
             Tree,
             Update,
             UpdateArgs,
+            Waits,
             faults::{
+                Fault,
                 Faults,
                 Grown,
             },
@@ -292,7 +294,7 @@ mod sandbox;
 /// before it reads its settings; its `install` writes the binary into cargo's install root, and as cargo does for two
 /// commits of one repository, installs again what its target folder already holds. The binary prints the tree it was
 /// built from, lists `msg`, `msg send` and `msg wait` as its commands, and like clap refuses an unknown flag; its
-/// --help fails when BROKEN is set, and the --help of the words LACKS names fails. Its `settings` lists `acts/acts.toml`,
+/// --help fails when BROKEN is set, the --help of the words LACKS names fails, and the words LATE names take three seconds. Its `settings` lists `acts/acts.toml`,
 /// `limits.toml` and `roles.toml`, refuses with UNREAD's words when set, and is not among its commands when OLD is set. Its `settings
 /// acts` and `settings web` refuse a folder whose list holds the word `unread`, and are not among its commands when
 /// UNCHECKED is set.
@@ -304,7 +306,7 @@ sh -c "$TELLS_LEVEL" > "$SETTINGS.level"
 out="${CARGO_TARGET_DIR:-target}/${CARGO_BUILD_TARGET:+$CARGO_BUILD_TARGET/}release"
 [ "$1" != install ] || out=$CARGO_INSTALL_ROOT/bin
 mkdir -p "$out"
-printf '#!/bin/sh\n[ "$*" != "$LACKS --help" ] || exit 2\ncase "$1" in --help) [ -z "$BROKEN" ] || exit 1 ;; commands) printf "msg\\nmsg send\\nmsg wait\\n"; [ -n "$OLD" ] || echo settings; [ -n "$OLD$UNCHECKED" ] || printf "settings acts\\nsettings lay\\nsettings web\\n"; exit ;; settings) [ "$2" != lay ] || { [ "$3" = --help ] || echo "$0 $*" >> "$LAID"; exit; }; [ "$2" != acts ] || { ! grep -qs unread "$3/acts.toml"; exit; }; [ "$2" != web ] || { ! grep -qs unread "$3/page.json"; exit; }; [ -z "$2" ] || exit 0; [ -z "$UNREAD" ] || { echo "$UNREAD" >&2; exit 1; }; printf "acts/acts.toml\\nlimits.toml\\nroles.toml\\n"; exit ;; -*) exit 2 ;; esac\necho "built %s"\n' \
+printf '#!/bin/sh\n[ "$*" != "$LACKS --help" ] || exit 2\n[ -z "$LATE" ] || [ "$*" != "$LATE" ] || sleep 3\ncase "$1" in --help) [ -z "$BROKEN" ] || exit 1 ;; commands) printf "msg\\nmsg send\\nmsg wait\\n"; [ -n "$OLD" ] || echo settings; [ -n "$OLD$UNCHECKED" ] || printf "settings acts\\nsettings lay\\nsettings web\\n"; exit ;; settings) [ "$2" != lay ] || { [ "$3" = --help ] || echo "$0 $*" >> "$LAID"; exit; }; [ "$2" != acts ] || { ! grep -qs unread "$3/acts.toml"; exit; }; [ "$2" != web ] || { ! grep -qs unread "$3/page.json"; exit; }; [ -z "$2" ] || exit 0; [ -z "$UNREAD" ] || { echo "$UNREAD" >&2; exit 1; }; printf "acts/acts.toml\\nlimits.toml\\nroles.toml\\n"; exit ;; -*) exit 2 ;; esac\necho "built %s"\n' \
   "$CO_TREE" > "$out/co"
 [ -z "$EDIT" ] || echo edited > ../company.toml
 cp "$CO_SETTINGS" "$SETTINGS"
@@ -519,6 +521,8 @@ struct Checkout {
     toolchains: Option<OwnToolchains>,
     /// Which program an update installs once the checkout pins none.
     takes: Takes,
+    /// How long an update waits for the answers of a new program.
+    waits: Waits,
     /// What the page's server says; none has it serve what it is asked for.
     says: Mutex<Option<Served>>,
     /// Whether the update ends where it asks the page's server.
@@ -597,6 +601,7 @@ impl Checkout {
             env,
             toolchains: None,
             takes: Takes::default(),
+            waits: Waits::default(),
             says: Mutex::new(None),
             ends: AtomicBool::new(false),
             reads: Mutex::new(BTreeMap::new()),
@@ -981,6 +986,7 @@ impl Checkout {
             page: self,
             min_free,
             takes: self.takes.clone(),
+            waits: self.waits,
         };
         let launched = self.launches().len();
         let result = update.run(&mut out, &mut err);
@@ -2479,6 +2485,7 @@ fn an_update_waits_for_the_running_one_then_builds_the_tree_it_left() {
                 page: checkout,
                 min_free: 0,
                 takes: Takes::default(),
+                waits: Waits::default(),
             };
             let mut err = Vec::new();
             let result = update.run(&mut Handed(says), &mut err);
@@ -2755,6 +2762,33 @@ fn a_binary_that_does_not_start_never_becomes_current() {
         BTreeSet::new(),
         "no job restarts onto a binary that never served"
     );
+}
+
+/// Breaks: give up on a new program whose first start is slow; or wait as long for each answer after it.
+#[test]
+fn a_new_program_may_take_long_for_its_first_answer_alone() {
+    let waits = Waits {
+        first: Duration::from_secs(60),
+        later: Duration::from_secs(2),
+    };
+    let slow = |words: &str| {
+        let checkout = Checkout {
+            waits,
+            ..Checkout::open()
+        };
+        checkout.update(&[("LATE", words)])
+    };
+    let first = slow("--help");
+    assert_eq!(first.stopped(), None, "{}", first.err);
+    let later = slow("msg wait --help");
+    assert_eq!(later.stopped(), Some(Step::Serve));
+    assert!(
+        later.err.contains("does not serve `co msg wait --help`"),
+        "{}",
+        later.err
+    );
+    let ours = Waits::default();
+    assert!(ours.first > ours.later);
 }
 
 #[test]
@@ -5653,6 +5687,7 @@ impl Versions {
                 page: &self.checkout,
                 min_free: 0,
                 takes: Takes::default(),
+                waits: Waits::default(),
             },
             requests: self,
             trial: self,
@@ -7963,11 +7998,16 @@ impl Looked {
 
     /// The duty `mail` fails since so long after it began; none that it works.
     fn mail_fails(&self, since: Option<&str>) {
+        self.mail_fails_at("the letters", since);
+    }
+
+    /// The same of its one try, named `what` in a message.
+    fn mail_fails_at(&self, what: &str, since: Option<&str>) {
         let records = Records::in_state(&self.work().join("state")).folder;
         fs::create_dir_all(&records).expect("the records");
         let fails = since.map(|since| {
             format!(
-                "\"the letters\":{{\"since\":\"{}\",\"told\":false}}",
+                "\"letters\":{{\"since\":\"{}\",\"told\":false,\"what\":\"{what}\"}}",
                 self.at(since)
             )
         });
@@ -8034,7 +8074,8 @@ fn panicked(file: &str, duty: Option<&str>) -> What {
 }
 
 /// A new fault stops each look until somebody says why it is no reason to go back, and what it says plays no part. Breaks: pass
-/// over an error, a panic or a state that did not read which the time before has not; stop on one that came before in other
+/// over an error, a panic or a state that did not read which the time before has not, or over an error whose module had one with
+/// other fields; stop on one that came before in other
 /// words; take what came longer ago than a look reads; read no fault for a version that serves already; forget the reason, or
 /// take one before a look named a fault; stop on a warning; pass over a panic or a state of a duty's turn, or take one for new
 /// that came outside a turn before; count what the daemon before wrote as it ended.
@@ -8047,6 +8088,8 @@ fn a_new_fault_stops_each_look_until_it_is_seen() {
     };
     let warning = What::Warning(words("co_door", "slow", "a late answer"));
     let known = error("in the words of the version before");
+    let mut shut = words("co_door", "no door", "a broken pipe");
+    shut.fields.insert("slack_door".to_owned());
     for (name, before, since, stops) in [
         ("an error", None, error("no door"), true),
         (
@@ -8054,6 +8097,12 @@ fn a_new_fault_stops_each_look_until_it_is_seen() {
             Some(("-30m", known.clone())),
             error("no door"),
             false,
+        ),
+        (
+            "another error of the module",
+            Some(("-30m", known.clone())),
+            What::Error(shut),
+            true,
         ),
         ("an old error", Some(("-2h", known)), error("no door"), true),
         ("a warning", None, warning, false),
@@ -8138,7 +8187,7 @@ fn a_warning_of_a_version_is_printed_and_stops_nothing() {
 
 /// A version whose daemon wrote nothing down is judged by its log, and so is the time before the first that did. Breaks: take a
 /// version without the file for one without faults; or its old errors for new ones; read the log where the file tells all, of
-/// the time before too.
+/// the time before too, or up to the file's first start alone, where an older one is gone from it.
 #[test]
 fn the_log_tells_of_a_version_that_wrote_nothing_down() {
     let error = "ERROR co_door: in other words error=a broken pipe";
@@ -8160,14 +8209,25 @@ fn the_log_tells_of_a_version_that_wrote_nothing_down() {
     assert!(said.contains("told"), "{said}");
 
     looked.logs(&[("-30m", error)]);
-    looked.happened(&[("-3h", What::Begins), ("0s", What::Begins), ("1ms", new)]);
+    looked.happened(&[
+        ("-3h", What::Begins),
+        ("0s", What::Begins),
+        ("1ms", new.clone()),
+    ]);
     let said = looked.again().expect_err("the file did not tell it before");
     assert!(said.contains("1 times: "), "{said}");
+
+    let mut happened = vec![("-30m", new.clone()), ("0s", What::Begins)];
+    happened.extend(vec![("1ms", new); 4]);
+    looked.happened(&happened);
+    let said = looked.again().expect("known");
+    let once = "known, but 4 times, where as long a time before had 1 at most: ";
+    assert!(said.contains(once), "{said}");
 }
 
 /// A duty that fails since the version serves stops it, and nothing else does that a duty can't do. Breaks: stop on what failed
 /// before; on what began to fail after the look; or on what works at the next turn; pass a version whose duty still fails then;
-/// ask again after somebody said why.
+/// ask again after somebody said why, or once its message says it in other words.
 #[test]
 fn a_duty_that_fails_since_a_version_serves_stops_it() {
     let looked = Looked::open();
@@ -8202,6 +8262,14 @@ fn a_duty_that_fails_since_a_version_serves_stops_it() {
             "{said}"
         );
     }
+
+    looked.mail_fails_at("each letter", Some("1ms"));
+    let said = looked.again().expect("the same failure in other words");
+    assert!(
+        said.contains("seen, a caller went away, fails since ")
+            && said.contains("mail, each letter"),
+        "{said}"
+    );
 }
 
 /// Breaks: stop at the first sight of a duty that fails, though its next turn is soon.
@@ -8242,6 +8310,58 @@ fn a_panic_is_written_down() -> Result<(), Box<dyn Error>> {
         _ => false,
     });
     assert!(panicked, "{happened:?}");
+    Ok(())
+}
+
+/// A look at what a version read asks the daemon that it started alone. Breaks: take what one before it wrote for its own, one
+/// that began just as late too; or take a version that wrote nothing for one without faults.
+#[test]
+fn what_the_last_daemon_wrote_is_told_from_what_stood_there() -> Result<(), Box<dyn Error>>
+{
+    let state = TempDir::new()?;
+    let from: Timestamp = "2026-12-25T18:00:00Z".parse()?;
+    assert_eq!(Happened::of_last(state.path(), from)?, None);
+    let unread = |path: &str| What::Unread {
+        path: path.into(),
+        duty: Some("mail".to_owned()),
+    };
+    let all: Vec<Happened> = [
+        (-2, What::Begins),
+        (-1, unread("/s/before.json")),
+        (1, What::Begins),
+        (2, unread("/s/a.json")),
+        (3, What::Begins),
+        (4, unread("/s/b.json")),
+    ]
+    .map(|(second, what)| Happened {
+        at: from + SignedDuration::from_secs(second),
+        what,
+    })
+    .into();
+    let writes = |lines: &[Happened]| -> Result<(), Box<dyn Error>> {
+        let lines: Result<Vec<_>, _> = lines.iter().map(serde_json::to_string).collect();
+        fs::write(
+            state.path().join("happened.jsonl"),
+            lines?.join("\n") + "\n",
+        )?;
+        Ok(())
+    };
+    writes(&all[..2])?;
+    assert_eq!(Happened::of_last(state.path(), from)?, None);
+    writes(&all)?;
+    let told = Happened::of_last(state.path(), from)?;
+    assert_eq!(told.as_deref(), Some(&all[4..]));
+    Ok(())
+}
+
+/// Break: fail on the faults that a look before this version named, which hold no fields of an error.
+#[test]
+fn an_error_that_was_named_before_its_fields_were_kept_reads()
+-> Result<(), Box<dyn Error>> {
+    let fault: Fault = serde_json::from_str(r#"{"error":{"module":"co_door"}}"#)?;
+    let module = "co_door".to_owned();
+    let fields = BTreeSet::new();
+    assert_eq!(fault, Fault::Error { module, fields });
     Ok(())
 }
 

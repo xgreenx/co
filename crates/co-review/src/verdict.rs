@@ -260,23 +260,29 @@ impl Word {
     }
 
     /// Why the word is no decision of `lead`, the role that has the team lead's part in `task`, on a finding of `pr`, or
-    /// none. A lead that wrote the change decides none of its findings.
-    fn refusal(&self, task: &Task, lead: &str, pr: &impl NamesChange) -> Option<Refusal> {
+    /// none. A lead that wrote a part of the change, as `wrote` tells, decides none of its findings.
+    fn refusal(
+        &self,
+        task: &Task,
+        lead: &str,
+        pr: &impl NamesChange,
+        wrote: impl FnOnce(&str) -> Result<bool, StoreError>,
+    ) -> Result<Option<Refusal>, StoreError> {
         let from = task.member_id(self.from.as_str());
         if task.members.get(from).map(String::as_str) != Some(lead) {
-            return Some(Refusal::new(format!(
+            return Ok(Some(Refusal::new(format!(
                 "{} is no word of the {lead:#} of {}: only the {lead:#} says that a finding is no fault",
                 self.id,
                 task.id,
                 lead = called(lead),
-            )));
+            ))));
         }
-        task.has_written(pr, from).then(|| {
+        Ok(wrote(from)?.then(|| {
             Refusal::new(format!(
-                "{} is from the author of {pr}, who decides no finding on it",
+                "{} is from the author of {pr}, or of a part of it, who decides no finding on it",
                 self.id
             ))
-        })
+        }))
     }
 }
 
@@ -723,7 +729,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                     ))
                     .into());
                 };
-                if let Some(why) = word.refusal(&task, lead, on_pr.change) {
+                let wrote =
+                    |from: &str| Self::has_part_in(&*write, &task, on_pr.change, from);
+                if let Some(why) = word.refusal(&task, lead, on_pr.change, wrote)? {
                     return Err(why.into());
                 }
                 said.extend(

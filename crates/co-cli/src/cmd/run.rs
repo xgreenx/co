@@ -105,6 +105,8 @@ use co_run::{
     Places,
     Quiet,
     Readers,
+    Reports,
+    Runners,
     Runs,
     RunsError,
     Search,
@@ -690,11 +692,18 @@ impl<'c, 'e> Queue<'c, 'e> {
         };
         let away = Away {
             leaves,
+            reports: &self.reports(),
             github: GITHUB,
             search: self,
             runner: &System::default(),
         };
         away.goes(what, SystemClock.now().into())
+    }
+
+    /// The test programs that the settings name and that write a report; none where those do not read, and a run then says that it
+    /// does not know how many tests ran.
+    fn reports(&self) -> Reports {
+        Runners::readable(self.company.build()).reports()
     }
 
     /// Refuses a run over files of a public repository that name this company: the push would refuse them after the wait.
@@ -784,6 +793,7 @@ impl<'c, 'e> Queue<'c, 'e> {
             };
             return Ok(Starts::There(Box::new(Sends {
                 leaves: leaves.clone(),
+                reports: self.reports(),
                 github: GITHUB,
                 search: self,
                 runner: Arc::new(System::default()),
@@ -1488,6 +1498,7 @@ impl ListArgs {
     fn run(&self, queue: &Queue<'_, '_>) -> Result<String, Refusal> {
         type Checks<'c> = &'c dyn Fn(u64) -> Result<Vec<Entry>, RunsError>;
         let now: At = SystemClock.now().into();
+        let runners = Runners::readable(queue.company.build());
         let lines = |seen: &[Seen], checks: Checks<'_>| -> Result<String, Refusal> {
             let listed = |seen: &Seen| {
                 let log = queue.runs.log(seen.entry.id);
@@ -1497,6 +1508,7 @@ impl ListArgs {
                     now,
                     log,
                     refused,
+                    runners: &runners,
                 };
                 Ok(listed.to_string())
             };
@@ -1562,6 +1574,26 @@ struct Listed<'s> {
     log: PathBuf,
     /// What kept a push from its remote.
     refused: Option<String>,
+    runners: &'s Runners,
+}
+
+impl Listed<'_> {
+    /// What its file tells of its tests, once it ran; nothing where it started no test program. The output of each run on
+    /// this machine is not read for its number: a list may hold every run there was.
+    fn tests(&self) -> Option<String> {
+        let State::Ended(End::Passed | End::Failed(_) | End::Over(_) | End::Silent(_)) =
+            self.seen.state
+        else {
+            return None;
+        };
+        let Entry { tested, what, .. } = &self.seen.entry;
+        match tested {
+            Some(tested) => tested.told(),
+            None => self.runners.run_by(&what.command).then(|| {
+                "how many tests ran is not known here, its output may tell".to_owned()
+            }),
+        }
+    }
 }
 
 impl fmt::Display for Listed<'_> {
@@ -1589,7 +1621,11 @@ impl fmt::Display for Listed<'_> {
             Some(refused) => refused,
             None => &self.seen.state,
         };
-        write!(f, "{id} {state} {minutes} min, {} lane", what.lane)?;
+        write!(f, "{id} {state} {minutes} min")?;
+        if let Some(tests) = self.tests() {
+            write!(f, ", {tests}")?;
+        }
+        write!(f, ", {} lane", what.lane)?;
         if let Some(place) = place.filter(|place| *place > 1) {
             write!(f, ", place {place}")?;
         }

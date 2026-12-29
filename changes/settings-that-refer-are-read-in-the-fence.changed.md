@@ -1,0 +1,1 @@
+- **A TypeScript project whose `tsconfig.json` has `references` gets its index in the sandbox.** Where none of its settings hold one of its scripts, such as a tool beside the code, the build ended with "operation not permitted, uv_cwd", and the project had no index and no lints.

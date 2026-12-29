@@ -461,6 +461,30 @@ fn the_folder_of_an_open_request_stays_and_another_goes_after_its_rest() -> Outc
     Ok(())
 }
 
+/// Breaks: keep the folder of a branch for its rest once its request is merged; or have one go that is built in again after
+/// that, for a request still to come.
+#[test]
+fn the_folder_of_a_branch_goes_with_its_request() -> Outcome {
+    let world = tempfile::tempdir()?;
+    let branch = BranchFolder::of("mend");
+    let left = format!("acme/station/{branch}");
+    let compiler = compiler(world.path(), &[&left])?;
+    let folder = compiler.folder.join(&left);
+    let look = |open: &[Place]| -> Result<bool, Box<dyn Error>> {
+        let open = open.iter().copied().collect();
+        compiler.keep_only(&[("acme/station".parse()?, Some(open))].into());
+        Ok(folder.exists())
+    };
+    used(&folder, 0)?;
+    assert!(look(&[])?, "its request is still to come");
+    assert!(look(&[Place::Branch(branch)])?);
+    used(&folder, 0)?;
+    assert!(look(&[])?, "a build after the last look");
+    assert!(look(&[Place::Branch(branch)])?);
+    assert!(!look(&[])?, "its request is merged");
+    Ok(())
+}
+
 /// Break: let one folder that does not go keep those behind it.
 #[test]
 fn a_folder_that_does_not_go_keeps_no_other() -> Outcome {
@@ -1653,6 +1677,46 @@ kept = ["~/tools", "~/files", "~/closed", "~/above", "~/later", "~/deep", "~/led
         assert!(
             why.contains("that `projects.toml` names"),
             "{place:?}: {why}"
+        );
+    }
+    Ok(())
+}
+
+/// Breaks: tell what a build went without beside a cause that may pass, such as a compiler that is not installed; or join it
+/// to the commit's own fault without a full stop.
+#[test]
+fn a_cause_that_may_pass_is_told_alone() -> Outcome {
+    let world = tempfile::tempdir()?;
+    let path = world.path().canonicalize()?;
+    let compiler = compiler(&path, &[])?;
+    fs::create_dir_all(compiler.home.path().join("files"))?;
+    fs::create_dir_all(compiler.build.path())?;
+    let program = path.join("co");
+    let compiler = OwnCompiler {
+        program: program.clone(),
+        ..compiler
+    };
+    let commit = station(&path)?;
+    let made = |came: &str| -> Result<Unmade, Box<dyn Error>> {
+        fs::write(&program, script(&format!("printf '{came}' > \"$came\"")))?;
+        fs::set_permissions(&program, Permissions::from_mode(0o755))?;
+        let at = (Place::Stranger(8), Pace::AtLeisure);
+        let copy = path.join("station");
+        let made = compiler.index(&"acme/station".parse()?, at, &copy, &commit);
+        Ok(made.expect_err("no index"))
+    };
+    let lock = "[lock]\non = true\nwho = { only = [\"one\"] }\nplaces = []\nkept = [\"~/files\"]\n";
+    fs::write(compiler.build.path().join("shell.toml"), lock)?;
+    let table = compiler.build.path().join("compiles.toml");
+    for (folder, lacked) in [("~/files", "do not get"), ("~/gone", "is not there")] {
+        fs::write(&table, format!("[reads]\nTOLD_FILES = \"{folder}\"\n"))?;
+        let not_installed = made(r#"{"not-now":"no solc"}"#)?;
+        assert_eq!(not_installed, Unmade::ForNow("no solc".to_owned()));
+        let by_commit = made(r#"{"never":"it broke"}"#)?.to_string();
+        assert!(
+            by_commit.starts_with("it broke.\nIt was built without ")
+                && by_commit.contains(lacked),
+            "{folder}: {by_commit}"
         );
     }
     Ok(())

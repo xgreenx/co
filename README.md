@@ -211,7 +211,7 @@ Each file of the settings, those it leaves out too, is explained in its example,
 | [`checks.toml`](crates/co-fixtures/build/checks.toml), `checks` | what the daemon checks on a timer, and who hears of it |
 | [`prices.toml`](crates/co-fixtures/build/prices.toml) | what a million tokens of a model cost, beside [the list prices of the usual ones](crates/co-usage/src/prices.toml) |
 | [`budget.toml`](crates/co-fixtures/build/budget.toml) | where the accounts' use of a weekly budget is read, for a word when it runs out early |
-| [`tests.toml`](crates/co-fixtures/build/tests.toml) | how each runner of tests prints how many ran, beside cargo, nextest and Playwright, which `co` knows |
+| [`tests.toml`](crates/co-fixtures/build/tests.toml) | how each runner of tests tells how many ran, by its report or its last line, beside cargo, nextest and Playwright, which `co` knows |
 | [`times.toml`](crates/co-fixtures/build/times.toml) | how long a row may take, by its points, and how long a call for a review waits |
 | [`triggers.toml`](crates/co-fixtures/build/triggers.toml) | the hints a session gets at a certain command or output |
 | [`shell.toml`](crates/co-fixtures/build/shell.toml) | whose containers get labels, where programs are looked for, which commands are refused, and the folders macOS keeps from them |

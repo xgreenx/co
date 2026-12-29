@@ -316,24 +316,24 @@ fn the_tests_of_a_change_are_printed_by_program_and_name() -> Outcome {
     Ok(())
 }
 
-/// Break: leave out of the list a test that starts its own program where nothing tells what that runs.
+/// Break: leave out of the list a test that may run each test of its own program.
 #[test]
-fn a_test_that_starts_its_own_program_is_named_in_the_list() -> Outcome {
+fn a_test_that_starts_its_own_program_is_among_those_that_run() -> Outcome {
     let world = World::new()?;
     world.tested_as(&world.base, r#""reads":[],"starts_unnamed":true}]"#)?;
     let clone = world.folder.path().join("station");
     fs::write(clone.join("src/main.rs"), "fn main() {\n    1;\n}\n")?;
     clone.commit_all("a number");
     let some = world.co(&["tests"])?;
-    let line = "\nNot known, since it starts its own program and nothing tells what that runs: station::main it_brakes.\n";
+    let line = "\nstation::main it_brakes\n";
     assert!(some.stdout.contains(line), "{some}");
     Ok(())
 }
 
 /// Breaks: refuse a clone whose repository no setting names; hand its change over where the daemon builds it by itself, or
 /// before it is asked; hand over again
-/// what builds already; take the end of the build for no answer; send whoever has no daemon to wait for
-/// one; or tell no name that git alone finds where the daemon refuses.
+/// what builds already; let whoever asks for one that waits go without waiting; take the end of the build for no answer;
+/// send whoever has no daemon to wait for one; or tell no name that git alone finds where the daemon refuses.
 #[test]
 fn a_clone_that_nobody_named_is_answered_by_a_build_of_its_own() -> Outcome {
     let world = World::new()?;
@@ -353,14 +353,11 @@ fn a_clone_that_nobody_named_is_answered_by_a_build_of_its_own() -> Outcome {
     let shelf = Shelf::of(&world.state()?, &pointed.repo).pointed();
     let index = format!(r#"{{"commit":"{head}","items":[{FRESH}]}}"#);
     let index = Index::read(index.as_bytes())?;
-    let one = Before {
-        own: false,
-        others: 1,
-    };
+    let after = |others| Pointing::Behind(Before { own: false, others });
     // Whether each ask waits, and its answer, the last first.
     let mut stands = vec![
-        (true, Pointing::Behind(one)),
-        (false, Pointing::Behind(one)),
+        (true, after(1)),
+        (false, after(2)),
         (true, Pointing::UnderWay),
         (false, Pointing::UnderWay),
         (false, Pointing::Rests),

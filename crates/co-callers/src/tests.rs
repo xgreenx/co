@@ -121,32 +121,11 @@ pub struct Affected {
     /// The files that it changes and that are neither built nor named by any code: a test that puts the path of one together
     /// as it runs is not known.
     pub unread: Vec<String>,
-    /// The tests that start their own program where nothing tells what that runs, of the programs of those that it can
-    /// affect: whether one is affected is not known.
-    pub untold: BTreeSet<Test>,
     /// The folder of the workspace of each package, by the package.
     pub workspaces: BTreeMap<String, String>,
 }
 
 impl Affected {
-    /// Leaves out of the tests that are not known those that run all the same, that are gone, and that lie in a program none
-    /// of whose tests the change can affect.
-    pub(crate) fn settle_untold(&mut self) {
-        let Picked::Some { tests, .. } = &self.picked else {
-            // Every test runs, or it is not known of any.
-            self.untold.clear();
-            return;
-        };
-        let picked: BTreeSet<&Test> = tests.iter().collect();
-        let programs: BTreeSet<&str> =
-            tests.iter().map(|test| test.program.as_str()).collect();
-        self.untold.retain(|test| {
-            programs.contains(test.program.as_str())
-                && !picked.contains(test)
-                && self.known.contains(test)
-        });
-    }
-
     /// Leaves out the tests that cargo does not run in `folder`, those of other workspaces than the one that it lies in; how
     /// many of those the change can affect, by the folders of their workspaces.
     pub fn keep_to(&mut self, folder: &Path) -> BTreeMap<String, usize> {
@@ -161,7 +140,6 @@ impl Affected {
             self.workspaces.get(package).filter(|root| **root != own)
         };
         self.known.retain(|test| elsewhere(test).is_none());
-        self.untold.retain(|test| elsewhere(test).is_none());
         self.left_out
             .retain(|_, test| test.as_ref().and_then(elsewhere).is_none());
         if let Picked::Some { tests, .. } = &mut self.picked {
@@ -217,6 +195,20 @@ pub enum Picked {
 }
 
 impl Picked {
+    /// Takes in those of `starters`, tests that may run any test of their own program, in whose program one of these is.
+    pub(crate) fn starts_with(&mut self, starters: impl Iterator<Item = Test>) {
+        let Picked::Some { tests, .. } = self else {
+            return;
+        };
+        let programs: BTreeSet<String> =
+            tests.iter().map(|test| test.program.clone()).collect();
+        let picked: BTreeSet<Test> = starters
+            .filter(|test| programs.contains(&test.program))
+            .chain(mem::take(tests))
+            .collect();
+        tests.extend(picked);
+    }
+
     /// Whether fewer tests run by these than by `other`. Where neither tells which, the one that says so is the narrower.
     pub(crate) fn is_narrower(&self, other: &Picked) -> bool {
         let width = |picked: &Picked| match picked {

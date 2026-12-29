@@ -27,7 +27,10 @@ use crate::{
         Company,
         CompanyError,
     },
-    state::State,
+    state::{
+        Standing,
+        State,
+    },
 };
 
 /// The other requests of its repository that a description links.
@@ -92,7 +95,9 @@ impl Linked {
             return Ok(linked);
         }
         let others: Vec<PullRequestRef> = others.into_iter().collect();
-        let mut heads = github.heads(&others)?.whole()?;
+        let asked: Vec<PullRequestRef> = others.iter().chain([pr]).cloned().collect();
+        let mut heads = github.heads(&asked)?.whole()?;
+        let base = heads.remove(pr).map(|own| own.base);
         for other in others {
             let Some(head) = heads.remove(&other) else {
                 linked.unseen.push(other);
@@ -100,6 +105,10 @@ impl Linked {
             };
             // The commits of a merged one come in with the main branch.
             if head.state == PrState::Merged {
+                continue;
+            }
+            // It stands on this one, which merges first by itself.
+            if !head.fork && base.as_ref() == Some(&head.branch) {
                 continue;
             }
             // A head that holds any commit of a request holds its oldest.
@@ -115,6 +124,21 @@ impl Linked {
 }
 
 impl State {
+    /// That none of the requests which it joins counts as merged with it; none where it joins none, or merges by a merge commit.
+    pub(crate) fn unmerged_parts(
+        &self,
+        github: &impl GitHub,
+    ) -> Result<Option<String>, CompanyError> {
+        let Standing { pr, merge, .. } = &self.standing;
+        let leaves = !merge.methods.merge && self.joins_others(github)?;
+        Ok(leaves.then(|| {
+            format!(
+                "None of the requests that {pr} joins counts as merged with it: {} allows no merge commit.",
+                pr.repo
+            )
+        }))
+    }
+
     /// Whether it is a joint request. GitHub is asked only of one without rows of several members.
     pub(crate) fn is_joint(&self, github: &impl GitHub) -> Result<bool, CompanyError> {
         Ok(self.is_of_several || self.joins_others(github)?)

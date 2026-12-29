@@ -8,6 +8,7 @@
 mod alone;
 #[cfg(target_os = "macos")]
 mod darwin;
+mod git_version;
 mod launcher;
 #[cfg(target_os = "linux")]
 mod linux;
@@ -56,6 +57,10 @@ use crate::{
 };
 
 pub use alone::StartsAlone;
+pub use git_version::{
+    GitVersion,
+    NoGitVersion,
+};
 pub use launcher::{
     CliTokens,
     LauncherRecord,

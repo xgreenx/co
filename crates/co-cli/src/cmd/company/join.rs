@@ -202,6 +202,9 @@ impl Command for JoinArgs {
             }
         };
         co.may_go_along(own.as_ref().map(|own| &own.pr), &along, &url)?;
+        if let Some(own) = &own {
+            co.may_leave_its_reviewers(&own.pr)?;
+        }
         // A caller without a row there has none to name again.
         let goes_on = |brought: &[String]| {
             own.is_some() || !row.is_empty() || along.is_empty() && !brought.is_empty()

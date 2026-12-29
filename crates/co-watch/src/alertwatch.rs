@@ -56,7 +56,10 @@ use crate::{
         Tell,
     },
     quote::Quote,
-    tried::Tried,
+    tried::{
+        Tried,
+        TryKey,
+    },
 };
 use co_messages::messages::record::Wake;
 
@@ -307,6 +310,7 @@ impl AlertSource {
         for cluster in &self.clusters {
             let read = self.firing(kube, cluster);
             tried.push(Tried {
+                key: TryKey::of("alerts", &cluster.deployment),
                 what: format!("the alerts of {}", cluster.deployment),
                 to: self.to.clone(),
                 failed: read.as_ref().err().map(ToString::to_string),

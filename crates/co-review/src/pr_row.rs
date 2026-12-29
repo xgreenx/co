@@ -560,6 +560,26 @@ impl Company<'_> {
         Err(Refusal::new(format!("{held} into {into}, since all work is {hold}.")).into())
     }
 
+    /// Refused where a finding of a medium or high severity is open on `own`, or on what went into it: whoever reviews the
+    /// request that it is to go into reads no finding of another, so none of them would judge it.
+    pub fn may_leave_its_reviewers(
+        &self,
+        own: &PullRequestRef,
+    ) -> Result<(), CompanyError> {
+        let listing = self.store.tasks()?;
+        let mut open = listing.iter().flat_map(|task| task.faults_to_answer(own));
+        let Some(first) = open.next() else {
+            return Ok(());
+        };
+        Err(Refusal::new(format!(
+            "nothing is joined: {own} has {} open finding(s) of a medium or high severity, the first at {}. Whoever raised one \
+             judges your mend there first.",
+            open.count() + 1,
+            first.tags.place
+        ))
+        .into())
+    }
+
     /// The rows that a change of the caller without a request of its own is for, which is to go into `into`: `named`, or
     /// without one its only open row that works in that repository; none where it has none. A row of the task that links
     /// `into` comes before those of others. A team lead, and whoever goes on with `into`, may name the row of another member who

@@ -51,6 +51,7 @@ mod power;
 mod recordings;
 mod releases;
 mod reminders;
+mod request_reads;
 mod resolved;
 mod rounds;
 mod row_free;
@@ -301,6 +302,10 @@ const TIMED: &[Timed] = &[
     Timed {
         names: &["reminders"],
         start: |starting| starting.reminders(),
+    },
+    Timed {
+        names: &["request-reads"],
+        start: |starting| starting.request_reads(),
     },
     Timed {
         names: &["resolved"],

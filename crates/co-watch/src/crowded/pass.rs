@@ -17,11 +17,13 @@ use co_core::{
     Refusal,
     Repo,
     Sha,
+    ShortSha as _,
 };
 use co_github::{
     GitHubError,
     MainRow,
     OpenPull,
+    Untold,
     crowd::Few,
     github::GitHub,
 };
@@ -162,9 +164,15 @@ impl<G: GitHub> Crowd<G> {
         .max()
     }
 
-    /// Looks at `now` whether the changes in the line of `repo` that waited for their build have it. The author of one that
-    /// something else keeps a draft, or that did not read, hears why.
-    fn build(&self, repo: &Repo, now: Timestamp) -> Vec<Tell> {
+    /// Looks at `now` whether the changes in the line of `repo` that waited for their build have it, by its `open` requests. The
+    /// author of one that something else keeps a draft, or that did not read, hears why. A merge of the base may have changed
+    /// more than its two sides did, so its author reviews that first.
+    fn build(
+        &self,
+        repo: &Repo,
+        open: &[OpenPull],
+        now: Timestamp,
+    ) -> Result<Vec<Tell>, PassError> {
         let mut tells = Vec::new();
         for one in self.line.unbuilt(repo) {
             let Some(own) = &one.own else {
@@ -173,7 +181,25 @@ impl<G: GitHub> Crowd<G> {
             };
             match self.marks.stands(own, &one.tip.head) {
                 Ok(Stands::Unbuilt) => {}
-                Ok(Stands::Free) => self.line.built(&one),
+                Ok(Stands::Free) => {
+                    let told = self.standings.told();
+                    let finished = self.staff.read(|index, roster| {
+                        let look = Look::of((index, roster), &self.board, open);
+                        look.finished_since(own, &one.tip, told.carried())
+                    })?;
+                    match finished {
+                        Ok(true) => self.line.built(&one),
+                        Ok(false) => {
+                            self.line.holds_back(&one, now);
+                            tells.push(one.is_held(&format!(
+                                "your own review does not approve its last commit, {}.",
+                                one.tip.head.short_sha()
+                            )));
+                        }
+                        // The next look at the open requests tells it.
+                        Err(Untold) => {}
+                    }
+                }
                 Ok(Stands::Held(why)) => {
                     self.line.holds_back(&one, now);
                     tells.push(one.is_held(&why));
@@ -186,7 +212,7 @@ impl<G: GitHub> Crowd<G> {
                 }
             }
         }
-        tells
+        Ok(tells)
     }
 
     /// Marks the draft of `one`, which has one of the `most` places, ready at `now`, and says what its author hears: how to do
@@ -232,7 +258,7 @@ impl<G: GitHub> Crowd<G> {
             self.settle_pushes(&repo, &open);
             self.line
                 .runs_move(&repo, |head, since| self.last_run(&repo, head, since, now));
-            tells.extend(self.build(&repo, now));
+            tells.extend(self.build(&repo, &open, now)?);
             let few = Few::of(&rows, &repo);
             let called = self.staff.read(|index, roster| {
                 let look = Look::of((index, roster), &self.board, &open);

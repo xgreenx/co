@@ -12,6 +12,7 @@ use base64::{
     Engine as _,
     engine::general_purpose::STANDARD,
 };
+use co_core::Build;
 use co_run::{
     Ended,
     Job,
@@ -21,6 +22,7 @@ use co_run::{
     Part,
     Reach,
     Report,
+    Runners,
     Stays,
     Tested,
 };
@@ -35,6 +37,8 @@ use crate::away::{
     Outcome,
 };
 
+/// The settings of the sample company.
+const SAMPLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../co-fixtures/build");
 const COMMIT: &str = "1111111111111111111111111111111111111111";
 
 /// How a command ended, and its log.
@@ -75,9 +79,10 @@ impl Programs {
             commit: COMMIT.parse()?,
             shown: None,
             hosted: None,
+            reports: Runners::of(&Build::at(SAMPLE))?.reports(),
             command: command.iter().map(|word| (*word).to_owned()).collect(),
         };
-        let words = Report::of(&job.commit).command(sent);
+        let words = Report::of(&job.commit).command(sent, &job.reports);
         let words = shlex::try_join(words.iter().map(String::as_str))?;
         let folder = self.folder().display();
         let call = self.folder().join("call.sh");
@@ -304,6 +309,92 @@ fn a_program_is_told_behind_an_open_line() -> Outcome {
     Ok(())
 }
 
+/// A program of the settings that ends with `code`. It writes `report`, as one of its kind did, where the word that begins with
+/// `flag` says, and none where that is missing or stands behind `--`. What it prints tells another number.
+fn reporting(flag: &str, report: &str, code: u8) -> Outcome<Programs> {
+    let script = format!(
+        "to=\nfor word in \"$@\"; do case $word in --) break ;; {flag}*) to=${{word#*=}} ;; esac; done\n\
+         [ -z \"$to\" ] || cat \"${{0%/*}}/report\" > \"$to\"\necho \"words $*\"\necho '=== 91 fine, 0 poor ==='\nexit {code}"
+    );
+    let names = ["pytest", "python3", "npx", "pnpm", "vitest", "jest"];
+    let programs = Programs::of(&names.map(|name| (name, script.as_str())))?;
+    fs::write(programs.folder().join("report"), report)?;
+    Ok(programs)
+}
+
+const PYTEST: &str = "--junitxml=";
+const VITEST: &str = "--outputFile.json=";
+const JEST: &str = "--outputFile=";
+
+/// Breaks: count by the last line that the program prints; count a skipped test, or one that an output names; know the program
+/// only as the first word; hand its flags on behind `--`; or run a file here that does not compile.
+#[test]
+fn a_program_of_the_settings_is_counted_by_its_report() -> Outcome {
+    let of_jest = include_str!("reports/jest.json");
+    let of_pytest = include_str!("reports/pytest.xml");
+    let of_vitest = include_str!("reports/vitest.json");
+    let printed = "<testsuites><testsuite><testcase name=\"a\"><system-out><![CDATA[<testcase name=\"b\"/>]]></system-out></testcase></testsuite></testsuites>";
+    let broken = [
+        include_str!("reports/pytest-broken.xml"),
+        include_str!("reports/vitest-broken.json"),
+        include_str!("reports/jest-broken.json"),
+    ];
+    let nothing = [
+        include_str!("reports/pytest-none.xml"),
+        include_str!("reports/vitest-none.json"),
+        include_str!("reports/jest-none.json"),
+    ];
+    for (command, flag, report, code, end) in [
+        ("pytest -q", PYTEST, of_pytest, 1, ran(1, 4)),
+        ("python3 -m pytest", PYTEST, of_pytest, 1, ran(1, 4)),
+        ("pytest -- test_oven.py", PYTEST, of_pytest, 1, ran(1, 4)),
+        ("env -C . pytest", PYTEST, of_pytest, 1, ran(1, 4)),
+        ("pytest", PYTEST, printed, 0, ran(0, 1)),
+        ("pytest", PYTEST, broken[0], 2, ran(2, 1)),
+        ("pytest", PYTEST, nothing[0], 5, none()),
+        ("npx vitest run", VITEST, of_vitest, 1, ran(1, 3)),
+        ("./vitest run", VITEST, broken[1], 1, ran(1, 0)),
+        ("vitest run", VITEST, nothing[1], 1, none()),
+        ("pnpm -C . exec jest", JEST, of_jest, 1, ran(1, 3)),
+        ("jest", JEST, broken[2], 1, ran(1, 0)),
+        ("jest", JEST, nothing[2], 1, none()),
+        ("jest", JEST, "[]", 0, ended(0, Tested::Unknown)),
+        ("pytest", PYTEST, "<html/>", 0, ended(0, Tested::Unknown)),
+        ("pytest", "--else=", of_pytest, 0, ended(0, Tested::Unknown)),
+    ] {
+        let words: Vec<&str> = command.split(' ').collect();
+        let (told, log) = reporting(flag, report, code)?.tells(&words)?;
+        assert_eq!(told, end, "{command}, {flag}: {log}");
+        assert!(!log.contains("report on"), "{log}");
+    }
+    Ok(())
+}
+
+/// Break: give a command that only names the program its flags, or say how many tests that ran.
+#[test]
+fn a_command_that_names_a_program_and_starts_another_stays_as_it_is() -> Outcome {
+    let programs = reporting(PYTEST, include_str!("reports/pytest.xml"), 0)?;
+    for command in [
+        &["pnpm", "run", "jest"][..],
+        &["python3", "install.py", "pytest"],
+        &["python3", "--", "npx", "jest"],
+        &["bash", "-c", "\"$@\"", "tries", "python3", "-m", "pytest"],
+    ] {
+        let (end, log) = programs.tells(command)?;
+        let open = Ended {
+            code: 0,
+            tested: None,
+        };
+        assert_eq!(end, Ok(open), "{log}");
+        let own = match command {
+            ["bash", ..] => "words -m pytest\n".to_owned(),
+            _ => format!("words {}\n", command[1..].join(" ")),
+        };
+        assert!(log.contains(&own), "{log}");
+    }
+    Ok(())
+}
+
 /// Break: say of a script that no test ran, where it started a program that nobody told of here.
 #[test]
 fn a_script_whose_program_is_not_told_of_leaves_its_tests_open() -> Outcome {
@@ -410,7 +501,11 @@ fn a_report_that_does_not_read_leaves_the_number_unknown() -> Outcome {
 #[test]
 fn a_command_that_starts_its_tests_by_itself_is_read_by_its_text() -> Outcome {
     let own = ["pnpm", "test"].map(str::to_owned).to_vec();
-    assert_eq!(Report::of(&COMMIT.parse()?).command(own.clone()), own);
+    let reports = Runners::of(&Build::at(SAMPLE))?.reports();
+    assert_eq!(
+        Report::of(&COMMIT.parse()?).command(own.clone(), &reports),
+        own
+    );
     for (said, tested) in [
         (
             "packages/popup test:       Tests  2 failed | 10 passed (12)",

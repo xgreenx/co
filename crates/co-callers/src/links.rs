@@ -100,8 +100,8 @@ pub(crate) struct Piece {
     pub(crate) stands_for: Option<StandsFor>,
     /// The files that it may read, by the texts in it.
     pub(crate) reads: BTreeSet<Reads>,
-    /// Whether it is a test that starts its own program, and no text on its way there names a test of that: what the
-    /// started one runs is not known.
+    /// Whether it is a test that starts its own program, and no text on its way there names a test of that: it may run each
+    /// of them.
     #[serde(default, skip_serializing_if = "Not::not")]
     pub(crate) starts_unnamed: bool,
 }

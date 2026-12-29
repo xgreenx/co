@@ -50,6 +50,7 @@ use co_run::{
     PickedTests,
     Reach,
     Readers,
+    Reports,
     Runs,
     Search,
     Sends,
@@ -308,6 +309,7 @@ impl Bench {
         let github = format!("file://{}", self.folder.path().join("github").display());
         Ok(ask(&Away {
             leaves: self.lanes.leaving().ok_or("nothing leaves")?,
+            reports: &Reports::default(),
             github: &github,
             search,
             runner,
@@ -466,6 +468,7 @@ fn a_look_that_began_early_is_the_one_question_to_github() -> Outcome {
     let sends = |machine| -> Outcome<Sends<'_>> {
         Ok(Sends {
             leaves: bench.lanes.leaving().ok_or("nothing leaves")?.clone(),
+            reports: Reports::default(),
             github: &github,
             search: &Finds,
             runner: asked.clone(),
