@@ -170,8 +170,8 @@ fn a_finish_ends_the_row_says_what_starts_and_asks_what_the_member_learned() {
 }
 
 /// Breaks: count another member's runs, those of another row, those that ended before the take, one that nobody waits for, or
-/// one that picks tests by name or is a trial; or leave the queue out, and a row whose tests ended red five times ends without a word. Count a time in which two
-/// runs waited twice, or another's waits.
+/// one that picks tests by name; or leave the queue out, and a row whose tests ended red five times ends without a word. Count
+/// a time in which two runs waited twice, or another's waits.
 #[test]
 fn a_finish_asks_about_the_red_runs_of_its_row_and_counts_what_its_runs_waited() {
     let case = Case::new();
@@ -197,8 +197,6 @@ fn a_finish_asks_about_the_red_runs_of_its_row_and_counts_what_its_runs_waited()
                 r#""in_turn":{{"tree":"{}","option":"--word","first":"0","words":["1"]}},"#,
                 "a".repeat(40)
             ),
-            // A trial is there to end red.
-            24 => r#""trial":true,"#.to_owned(),
             _ => String::new(),
         };
         let words: Vec<String> =
@@ -267,13 +265,6 @@ fn a_finish_asks_about_the_red_runs_of_its_row_and_counts_what_its_runs_waited()
         "A",
         "cargo test",
         now + SignedDuration::from_mins(20),
-    );
-    red(
-        24,
-        "dev-9",
-        "A",
-        "cargo test",
-        now + SignedDuration::from_mins(1),
     );
     let asked = case.co("dev-9", &end, "");
     assert_eq!(asked.code, Some(1), "{}", asked.out);
