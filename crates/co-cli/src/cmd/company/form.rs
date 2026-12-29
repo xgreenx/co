@@ -74,6 +74,16 @@ pub struct Written {
     moved: Vec<(usize, String)>,
 }
 
+impl Written {
+    /// A line for each finding whose file a push changed since the form was written.
+    pub fn look_again(&self) -> String {
+        let look = |(number, place): &(usize, String)| {
+            format!("look again at finding {number}, whose file changed: {place}\n")
+        };
+        self.moved.iter().map(look).collect()
+    }
+}
+
 /// The forms of the member that this session is.
 pub struct Forms<'p> {
     place: &'p crate::Company<'p>,
@@ -256,10 +266,7 @@ impl HandIn {
             let now_written = forms.written(pr, (reads.github, &reads.source))?;
             let gaps = now_written.form.filled().err();
             let gaps = gaps.map(|gaps| gaps.to_string()).unwrap_or_default();
-            let look = |(number, place): &(usize, String)| {
-                format!("look again at finding {number}, whose file changed: {place}\n")
-            };
-            let again: String = now_written.moved.iter().map(look).collect();
+            let again = now_written.look_again();
             return Err(Refusal::new(format!(
                 "no verdict is recorded: {pr} went on from {} to {}. The form {} is brought there and keeps what still \
                  stands. Read what changed, `co pr diff {pr} --since`, fill in what is empty, then `co verdict {pr}` \

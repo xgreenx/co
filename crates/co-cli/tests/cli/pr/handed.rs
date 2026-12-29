@@ -284,7 +284,7 @@ fn a_second_call_hands_in_what_changed_in_the_form() -> Result<(), Box<dyn Error
 }
 
 /// Breaks: give a review without its change or its form; name a file that is not there; empty what its reviewer filled in at a
-/// second take; keep a folder that is no clone of the request's repository as the one it was read in; or refuse the review, whose seat is taken, where GitHub does not answer.
+/// second take; bring the form to a new head without naming the findings to look at again; keep a folder that is no clone of the request's repository as the one it was read in; or refuse the review, whose seat is taken, where GitHub does not answer.
 #[test]
 fn a_review_is_taken_with_its_change_and_its_form() -> Result<(), Box<dyn Error>> {
     let case = Case::new();
@@ -325,6 +325,17 @@ fn a_review_is_taken_with_its_change_and_its_form() -> Result<(), Box<dyn Error>
     fs::write(&path, &filled)?;
     assert_eq!(form(&case.takes(&checkout.path()))?, path);
     assert_eq!(fs::read_to_string(&path)?, filled);
+
+    let found =
+        filled.replace(r#""findings": []"#, r#""findings": [{"where": "a.txt:1"}]"#);
+    assert_ne!(found, filled);
+    fs::write(&path, found)?;
+    let again = "look again at finding 1, whose file changed: a.txt:1\n";
+    assert!(!case.takes(&checkout.path()).contains(again));
+    case.gh(&checkout.commit("a.txt", "three\n"), &base);
+    let told = case.takes(&checkout.path());
+    assert!(told.contains(again), "{told}");
+    let filled = fs::read_to_string(&path)?;
 
     fs::write(case.tools.path().join("gh"), "#!/bin/sh\nexit 1\n")?;
     let told = case.takes(&checkout.path());

@@ -18,10 +18,7 @@ use co_watch::calls::{
 
 use super::{
     diff::DiffArgs,
-    form::{
-        Forms,
-        Written,
-    },
+    form::Forms,
 };
 use crate::{
     Checked,
@@ -86,11 +83,13 @@ impl Command for SeatArgs {
                 ))?,
             }
             match forms.and_then(|forms| forms.written(pr, (&github, &source))) {
-                Ok(Written { path, lacks, .. }) => {
+                Ok(form) => {
                     ctx.out.print(format_args!(
-                        "Your review's form: {}\nFill it in, then `co verdict {pr}` hands it in.\n",
-                        path.display()
+                        "Your review's form: {}\nFill it in, then `co verdict {pr}` hands it in.\n{}",
+                        form.path.display(),
+                        form.look_again()
                     ))?;
+                    let lacks = &form.lacks;
                     if !lacks.is_empty() {
                         ctx.out.print(format_args!(
                             "It may lack a trace of the change: `co pr take {pr}` writes it anew and keeps what you filled \
