@@ -7,9 +7,12 @@ use super::*;
 #[test]
 fn a_job_that_could_not_be_loaded_again_stays_loaded() {
     const WITHIN: &str = "CO_TEST_WITHIN";
+    // Inside a profile that forbids nothing, macOS starts a second sandbox.
+    const HOLDS: &str =
+        r#"(version 1)(allow default)(deny file-write* (literal "/co-test"))"#;
     if env::var_os(WITHIN).is_none() {
         let ran = Command::new(co_core::SANDBOX)
-            .args(["-p", "(version 1)(allow default)"])
+            .args(["-p", HOLDS])
             .arg(env::current_exe().expect("this program"))
             .args([
                 "--exact",
