@@ -14,6 +14,7 @@ co keeps its state below the home that the user database names, so the user may 
 
 from __future__ import annotations
 
+import contextlib
 import os
 import pwd
 import shlex
@@ -23,7 +24,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 PROFILE = Path(__file__).resolve().with_name("sandbox.sb")
@@ -228,6 +229,16 @@ def tell(line: str) -> None:
             out.write(line + "\n")
 
 
+@contextlib.contextmanager
+def emptied_home() -> Iterator[Path]:
+    """A folder in the user's home for one stranger, removed as far as it can be."""
+    home = Path(tempfile.mkdtemp(prefix="stranger-", dir=USER))
+    try:
+        yield home
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+
+
 def prove(program: Path) -> bool:
     """Goes every step with `program`, up to the first that fails."""
     kept = [USER / folder for folder in KEPT]
@@ -237,8 +248,8 @@ def prove(program: Path) -> bool:
     for folder in kept:
         folder.parent.mkdir(parents=True, exist_ok=True)
     # `co init` makes a company below the user's home alone.
-    with tempfile.TemporaryDirectory(prefix="stranger-", dir=USER, ignore_cleanup_errors=True) as home:
-        stranger = Stranger(Path(home), program)
+    with emptied_home() as home:
+        stranger = Stranger(home, program)
         steps: list[tuple[str, Callable[[], None]]] = [
             ("the sandbox has no network, no `gh`, nothing installed and no file of the user", stranger.closed),
             ("the program starts", stranger.starts),
