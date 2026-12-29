@@ -1,0 +1,35 @@
+{
+  "ahead_by": 1,
+  "behind_by": 0,
+  "files": [
+    {
+      "additions": 3,
+      "blob_url": "https://github.com/xgreenx/co/blob/0930456b4a65265269a77193c2ff6f270f2e33be/crates%2Fco-adapters%2FCargo.toml",
+      "changes": 3,
+      "contents_url": "https://api.github.com/repos/xgreenx/co/contents/crates%2Fco-adapters%2FCargo.toml?ref=0930456b4a65265269a77193c2ff6f270f2e33be",
+      "deletions": 0,
+      "filename": "crates/co-adapters/Cargo.toml",
+      "patch": "@@ -12,6 +12,7 @@ layer = 1\n \n [lib]\n test = false\n+bench = false\n \n [dependencies]\n co-core.workspace = true\n@@ -41,12 +42,14 @@ test-helpers = []\n name = \"fake-codex\"\n path = \"tests/codex/fake.rs\"\n test = false\n+bench = false\n required-features = [\"test-helpers\"]\n \n [[bin]]\n name = \"fake-kimi-web\"\n path = \"tests/kimi/fake_web.rs\"\n test = false\n+bench = false\n required-features = [\"test-helpers\"]\n \n [dev-dependencies]",
+      "raw_url": "https://github.com/xgreenx/co/raw/0930456b4a65265269a77193c2ff6f270f2e33be/crates%2Fco-adapters%2FCargo.toml",
+      "sha": "ac47bc3e3922f6c8ec323c2beac1bb8acdb41616",
+      "status": "modified"
+    },
+    {
+      "additions": 1,
+      "blob_url": "https://github.com/xgreenx/co/blob/0930456b4a65265269a77193c2ff6f270f2e33be/crates%2Fco-callers%2FCargo.toml",
+      "changes": 1,
+      "contents_url": "https://api.github.com/repos/xgreenx/co/contents/crates%2Fco-callers%2FCargo.toml?ref=0930456b4a65265269a77193c2ff6f270f2e33be",
+      "deletions": 0,
+      "filename": "crates/co-callers/Cargo.toml",
+      "patch": "@@ -12,6 +12,7 @@ layer = 1\n \n [lib]\n test = false\n+bench = false\n \n # Outside `src`, whose code names what makes an index: the daemon makes none by this program.\n [[bin]]",
+      "raw_url": "https://github.com/xgreenx/co/raw/0930456b4a65265269a77193c2ff6f270f2e33be/crates%2Fco-callers%2FCargo.toml",
+      "sha": "29b80213eeeab2230718d266a0dd11022645e729",
+      "status": "modified"
+    }
+  ],
+  "merge_base_commit": {
+    "sha": "b1ff5d7b4271304629526fcc416ce58180a59495"
+  },
+  "status": "ahead",
+  "total_commits": 1
+}

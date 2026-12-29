@@ -469,6 +469,37 @@ mod changed_files {
         assert!(patch.starts_with("@@ -34,6 +34,7 @@"), "{patch}");
     }
 
+    /// What GitHub answered of two commits and of a request's text, each cut to some of its fields: `gh api
+    /// repos/<repo>/compare/<base>...<head>` with the first two files, and `gh api repos/<repo>/issues/<n>`. Break: read
+    /// one of the fields by another name than GitHub's.
+    #[test]
+    fn a_compare_and_a_requests_text_read_as_github_gives_them() {
+        let compared = include_str!("fixtures/compared.json");
+        let script = ScriptedGh::new(&[Answer::ok(compared)]);
+        let found = script.gh().compare(&repo("o/r"), "main", HEAD);
+        let Compare { files, merge_base } = found.expect("a compare");
+        assert_eq!(merge_base, "b1ff5d7b4271304629526fcc416ce58180a59495");
+        let files: Vec<_> = files
+            .iter()
+            .map(|file| (file.filename.as_str(), file.status.as_str(), file.changes))
+            .collect();
+        assert_eq!(
+            files,
+            [
+                ("crates/co-adapters/Cargo.toml", "modified", 3),
+                ("crates/co-callers/Cargo.toml", "modified", 1)
+            ]
+        );
+
+        let issue = include_str!("fixtures/issue.json");
+        let script = ScriptedGh::new(&[Answer::ok(issue)]);
+        let url = URL.parse().expect("a PR link");
+        let text = script.gh().issue_text(&url).expect("the text");
+        assert_eq!(text.opened.to_string(), "2026-12-29T15:35:11+00:00");
+        let body = text.body.unwrap_or_default();
+        assert!(body.contains("\n\n**Changes**\n- "), "{body}");
+    }
+
     /// The watcher asks for an open PR's files every minute: one read per base and head. Break: the kept list
     /// dropped, or kept past a new head.
     #[test]
