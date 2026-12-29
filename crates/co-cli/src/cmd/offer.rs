@@ -26,7 +26,10 @@ use co_core::{
     Refusal,
     TaskId,
 };
-use co_messages::messages::record::Wake;
+use co_messages::messages::record::{
+    Matter,
+    Wake,
+};
 use co_review::{
     at_work::{
         AtRest,
@@ -51,6 +54,7 @@ use co_store::{
         self,
         called,
     },
+    order::Subtask,
     roster::Member,
     store::Store,
     task::Looker,
@@ -74,9 +78,6 @@ use super::{
     daemon::pressing::LiveLooks,
     msg::ring::Machine,
 };
-
-/// What stands between the row of an offer, by its task and its name, and the role it is free for.
-pub const FREE: &str = " is free for a ";
 
 /// So many rows one member hears of at once, as when the owner's hold ends: it hears of the others as its turns end.
 const AT_ONCE: usize = 5;
@@ -108,7 +109,7 @@ impl fmt::Display for Offered<'_> {
         }
         writeln!(
             f,
-            "{task} row {}{FREE}{}: run `{} take {task} {}{}`.",
+            "{task} row {} is free for a {}: run `{} take {task} {}{}`.",
             row.id(),
             called(&self.freed.free_for),
             self.co.display(),
@@ -486,6 +487,13 @@ impl LiveOffers {
         }
         let names: Vec<&str> =
             hearers.iter().map(|member| member.name.as_str()).collect();
+        let task = one.task.id.parse().ok();
+        let of = task.map(|task| {
+            Matter::Row(Subtask {
+                task,
+                row: one.row.id().to_owned(),
+            })
+        });
         let tells = hearers.iter().zip(&beside).map(|(member, beside)| {
             let given = beside
                 .iter()
@@ -504,7 +512,10 @@ impl LiveOffers {
                 co: &self.co,
             }
             .to_string();
-            Tell::notice(&member.session, text, Wake::Now)
+            Tell {
+                of: of.clone(),
+                ..Tell::notice(&member.session, text, Wake::Now)
+            }
         });
         Offer::Told(tells.collect())
     }

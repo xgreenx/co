@@ -3,9 +3,11 @@
 use std::sync::{
     Arc,
     Mutex,
+    atomic::AtomicUsize,
 };
 
 use co_core::company::REPOSITORY;
+use co_github::GitHub;
 use co_ledger::decisions::KeptLedger;
 use co_messages::answer::Served;
 use co_review::{
@@ -43,6 +45,11 @@ use co_watch::{
     next::{
         NextRoute,
         Nexts,
+    },
+    pointed::PointServed,
+    pushed::{
+        ClippyServed,
+        PushBuilds,
     },
     turns::MergeTurnServed,
 };
@@ -192,6 +199,7 @@ impl Common<'_> {
                 self.crowd.clone(),
                 identify.clone(),
             )),
+            self.crowd.clone(),
             Arc::new(Served::<PlaceRoute, _>::of(
                 self.crowd.clone(),
                 identify.clone(),
@@ -210,6 +218,27 @@ impl Common<'_> {
                 looks: self.daemon.head_looks.clone(),
             }),
             Arc::new(self.daemon.head_looks.clone()),
+            Arc::new(PointServed {
+                state: self.daemon.linter.state.clone(),
+                waiting: AtomicUsize::default(),
+                members: self.daemon.home.members_dir(&self.daemon.id),
+                reviewed: Arc::clone(&self.open_changes) as Arc<dyn Reviewed>,
+                news: Arc::clone(&self.indexes),
+            }),
+            Arc::new(ClippyServed {
+                build: self.daemon.build.clone(),
+                github: Arc::clone(&self.github) as Arc<dyn GitHub + Send + Sync>,
+                copies: Mutex::new(self.daemon.mirrors(CopyUse::Pushes)),
+                builds: Arc::new(PushBuilds::of(
+                    (
+                        self.daemon.linter.state.clone(),
+                        self.daemon.home.members_dir(&self.daemon.id),
+                    ),
+                    Arc::clone(&self.compiler),
+                    Arc::clone(&self.indexes),
+                )),
+                waiting: AtomicUsize::default(),
+            }),
             self.turns.clone(),
             Arc::new(MergeTurnServed(self.turns.clone())),
             Arc::new(Served::<ApartRoute, _>::of(

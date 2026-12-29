@@ -57,7 +57,12 @@ use std::collections::{
 pub(crate) struct Said {
     /// The files that they read.
     pub(crate) read: BTreeSet<String>,
+    /// What the lints find that need types.
     pub(crate) places: Vec<Place>,
+    /// The files that were only parsed.
+    pub(crate) parsed: BTreeSet<String>,
+    /// What the others find, in the files of both kinds.
+    pub(crate) plain: Vec<Place>,
     pub(crate) guards: Vec<Guard>,
     /// The files of `read` that read the word of their block.
     pub(crate) read_word: BTreeSet<String>,
@@ -69,13 +74,18 @@ impl Said {
         let Said {
             read,
             mut places,
+            parsed,
+            mut plain,
             mut guards,
             read_word,
         } = more;
         if !self.read.is_disjoint(&read) {
             let of = |one: &Place| (one.file.clone(), one.line, one.lint.clone());
-            let told: HashSet<_> = self.places.iter().map(of).collect();
-            places.retain(|one| !told.contains(&of(one)));
+            let told = self.places.iter().chain(&self.plain);
+            let told: HashSet<_> = told.map(of).collect();
+            for places in [&mut places, &mut plain] {
+                places.retain(|one| !told.contains(&of(one)));
+            }
             guards.retain(|one| {
                 let mut known = self.guards.iter_mut();
                 let same = known.find(|known| known.is_of(one));
@@ -86,15 +96,28 @@ impl Said {
         }
         self.read.extend(read);
         self.places.extend(places);
+        self.parsed.extend(parsed);
+        self.plain.extend(plain);
         self.guards.extend(guards);
         self.read_word.extend(read_word);
+    }
+
+    /// Takes in what they find in the same files, each of them `parsed` alone.
+    pub(crate) fn join_parsed(&mut self, parsed: Said) {
+        self.plain
+            .retain(|place| !parsed.parsed.contains(&place.file));
+        self.plain.extend(parsed.plain);
+        self.parsed
+            .extend(parsed.parsed.difference(&self.read).cloned());
     }
 }
 
 impl From<Said> for Lints {
     fn from(said: Said) -> Lints {
+        let places = said.places.into_iter().chain(said.plain).collect();
         Lints::of_contracts(
-            Places::of(said.places, said.read),
+            Places::of(places, said.read),
+            said.parsed,
             said.guards,
             said.read_word,
         )
@@ -159,32 +182,51 @@ impl<'l, 't> Look<'l, 't> {
         units: &BTreeMap<String, Unit>,
         version: Version,
     ) -> Result<Said, NoPart> {
-        let places = [
-            self.followed(units)?,
-            self.unused()?,
-            self.twins()?,
-            self.doubles()?,
-            self.flags()?,
-            self.nested()?,
-            self.branches()?,
-        ];
+        let places = [self.followed(units)?, self.unused()?, self.flags()?];
         let project = self.laid.project;
-        let read = project.own.iter();
         let read_word = self.own().filter(|(_, node)| node.reads_word());
         Ok(Said {
             read_word: read_word
                 .map(|(path, _)| format!("{}{path}", project.folder))
                 .collect(),
-            read: read
-                .map(|path| format!("{}{path}", project.folder))
-                .collect(),
+            read: self.files_read(),
             places: places.into_iter().flatten().collect(),
+            parsed: BTreeSet::new(),
+            plain: self.plain()?,
             // Forge tries them by the project's tests.
             guards: match project.has_settings {
                 true => Guard::all(project, units, version, &self.laid.code.limits)?,
                 false => Vec::new(),
             },
         })
+    }
+
+    /// What the lints find that need no types, in contracts that were only parsed.
+    pub(crate) fn tell_parsed(&self) -> Result<Said, NoPart> {
+        Ok(Said {
+            parsed: self.files_read(),
+            plain: self.plain()?,
+            ..Said::default()
+        })
+    }
+
+    /// What the lints find that need no types: the same whether the contracts were compiled or only parsed.
+    fn plain(&self) -> Result<Vec<Place>, NoPart> {
+        let places = [
+            self.twins()?,
+            self.doubles()?,
+            self.nested()?,
+            self.branches()?,
+        ];
+        Ok(places.into_iter().flatten().collect())
+    }
+
+    /// The project's own files, by their paths in the repository.
+    fn files_read(&self) -> BTreeSet<String> {
+        let project = self.laid.project;
+        let own = project.own.iter();
+        own.map(|path| format!("{}{path}", project.folder))
+            .collect()
     }
 
     /// Refuses once the time is up.
@@ -231,6 +273,12 @@ impl<'l, 't> Look<'l, 't> {
         let text = text.and_then(|text| text.get(start..start + length));
         let words = text.unwrap_or_default().split_whitespace();
         words.collect::<Vec<_>>().join(" ")
+    }
+
+    /// The type that the variable `node` is written with.
+    fn written_type(&self, node: &Node) -> String {
+        let file = self.files.get(&node.src.source).copied();
+        self.laid.written_type(file.unwrap_or_default(), node)
     }
 
     /// The place at `at`, where it stands in a file of the project.

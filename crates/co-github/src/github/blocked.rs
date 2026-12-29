@@ -38,7 +38,7 @@ impl MergeState {
     pub fn blocks(&self) -> impl Iterator<Item = Blocked> {
         let base = match &self.stacked_on {
             Some(base) => Some(Blocked::After(base.clone())),
-            None => (!self.into_default).then_some(Blocked::OtherBase),
+            None => (!self.into_default()).then_some(Blocked::OtherBase),
         };
         let (draft, rest) = match self.button() {
             draft @ Some(Blocked::Draft) => (draft, None),

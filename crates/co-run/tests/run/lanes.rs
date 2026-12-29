@@ -20,6 +20,7 @@ use co_run::{
     Lane,
     Lanes,
     NamedTests,
+    OfPush,
     Places,
     What,
     WholeRun,
@@ -232,6 +233,37 @@ fn a_check_that_the_manifest_asks_for_and_the_queue_does_not_start_is_named() {
     assert_eq!(leaves("ada/other"), clippy);
     assert_eq!(lanes.push_leaves(clone.path(), None), clippy);
     assert_eq!(leaves("ada/engine"), [""; 0]);
+}
+
+/// Break: say here what Clippy finds in a run that is no check of a push, in a repository that the settings do not name, or
+/// for another command.
+#[test]
+fn clippy_of_a_push_is_said_here_where_the_settings_say_so() {
+    let folder = TempDir::new().expect("a folder");
+    let here = format!("{SETTINGS}clippy = \"here\"\n");
+    fs::write(folder.path().join("lanes.toml"), here).expect("the settings");
+    let lanes = Lanes::of(&Build::at(folder.path())).expect("they read");
+    let machine = Machine::new();
+    let check = |repo: &str, line: &str, push: Option<OfPush>| What {
+        repo: Some(repo.parse().expect("a repository")),
+        lane: Lane::Away,
+        push,
+        ..machine.what(&line.split(' ').collect::<Vec<_>>())
+    };
+    let of_push = Some(OfPush::Checks(1));
+    let clippy = "cargo clippy --workspace";
+    assert!(lanes.says_here(&check("ada/engine", clippy, of_push.clone())));
+    for other in [
+        check("ada/engine", clippy, None),
+        check("ada/engine", "cargo test", of_push.clone()),
+        check("ada/other", clippy, of_push.clone()),
+        What {
+            lane: Lane::Main,
+            ..check("ada/engine", clippy, of_push)
+        },
+    ] {
+        assert!(!lanes.says_here(&other), "{other:?}");
+    }
 }
 
 #[test]

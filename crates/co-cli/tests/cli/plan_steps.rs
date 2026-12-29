@@ -382,7 +382,7 @@ fn a_member_marks_what_was_merged_before_the_list() {
     let told = desk.writes("developer", "Page", list).expect("steps");
     assert!(told.starts_with("0 of 5 steps done\n"), "{told}");
     let before = "2 requests merged before these steps were written: mark each step they did with `--done`.\n";
-    assert!(told.ends_with(before), "{told}");
+    assert!(told.contains(before), "{told}");
     let done = |number| desk.steps("developer", "Page", &["--done", number]);
     let one = done("1").expect("a mark");
     assert!(
@@ -528,28 +528,21 @@ fn a_new_row_without_steps_is_refused_where_the_company_asks_for_them() {
         .expect("a renamed row");
 }
 
-/// Breaks: let a row end with a measure over a time; or refuse one before the last step, or a last step that names a limit.
+/// Breaks: refuse a last step for its words; or write one with no word on what a look is.
 #[test]
-fn a_row_ends_with_one_look_and_not_with_a_measure() {
+fn a_last_step_live_is_told_to_be_one_look() {
     let desk = Rows::new();
-    let lasting =
-        "draw it\nmerged: the page\nlive: its calls of a busy hour, counted again";
-    let why = desk
-        .writes("developer", "Page", lasting)
-        .expect_err("a refusal");
-    let row = format!("{}/Page", desk.0.task());
-    assert!(
-        why.contains(&format!("the last step of {row} takes `a busy hour`")),
-        "{why}"
-    );
-    assert!(why.contains(&format!("--row {row}")), "{why}");
-    assert_eq!(
-        desk.steps("developer", "Page", &[]).as_deref(),
-        Ok("0 of 0 steps done\n")
-    );
-
-    let look = "count its calls of an hour on a copy\nmerged: the page\nlive: it answers within an hour";
-    desk.writes("developer", "Page", look).expect("steps");
+    let one_look = "The step `live:` is one look.";
+    for last in [
+        "its calls of a busy hour, counted again",
+        "it answers within an hour",
+    ] {
+        let list = format!("draw it\nmerged: the page\nlive: {last}");
+        let told = desk.writes("developer", "Page", &list).expect("steps");
+        assert!(told.contains(one_look), "{told}");
+    }
+    let read = desk.steps("developer", "Page", &[]).expect("the steps");
+    assert!(!read.contains(one_look), "{read}");
 }
 
 /// Breaks: say nothing of a row with several merges, in either command that writes its steps; or ask it of one with one, or

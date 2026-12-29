@@ -201,6 +201,7 @@ impl Log {
                 offer: rng.random_bool(0.1),
                 wake: [None, Some(Wake::Now), Some(Wake::Ride)][rng.random_range(0..3)],
                 about: None,
+                teller: None,
             }));
         }
         Log {

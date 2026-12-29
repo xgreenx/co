@@ -61,7 +61,10 @@ use co_memory::{
 };
 use co_reader::ReaderToml;
 use co_roles::roles::Templates;
-use co_run::Lanes;
+use co_run::{
+    Lanes,
+    RECORDER,
+};
 use co_slack::SlackSettings;
 use co_store::hooks::HookFolder;
 use co_usage::{
@@ -201,6 +204,7 @@ impl Found {
         found.unreleased(&build);
         found.members(&build, expected.as_ref(), staff);
         found.guards(&build);
+        found.recorder(&build);
         found.programs(&build);
         found.judges(&build);
         found.recall(&build, home);
@@ -210,6 +214,7 @@ impl Found {
         found.lock(&build, home);
         found.compiles(&build, home);
         found.keeps(&build, home);
+        found.program_folders(&build, home);
         found.commands(&root, expected.as_ref(), &home.claude_skills());
         match Checkout::of(&root, home, env) {
             Ok(checkout) => {
@@ -527,6 +532,18 @@ impl Found {
             .extend(idle.map(|name| format!("build/lanes.toml: `guarded` names {name}")));
     }
 
+    /// The queue and the other machine start the program that `[record]` of `lanes.toml` needs.
+    fn recorder(&mut self, build: &Build) {
+        // A table that does not read is told where the tables are.
+        let Ok(lanes) = Lanes::of(build) else {
+            return;
+        };
+        let lacking = lanes.without_recorder().into_iter();
+        self.wrong.extend(lacking.map(|list| {
+            format!("build/lanes.toml: `[record]` needs `{RECORDER}`, which {list} lacks")
+        }));
+    }
+
     /// The hooks of the sessions and the files co lays are what co prints for the company of the checkout.
     fn company(&mut self, root: &Path, build: &Build, env: &Env) {
         let (what, file) = (format!("build/{COMPANY}"), build.path().join(COMPANY));
@@ -554,7 +571,9 @@ impl Found {
                 SecretValue::none_in(&company.claude_env, &config.approvals),
             );
         }
-        if let Some(places) = self.hold(&what, Places::of(&company)) {
+        let folders = ShellToml::folders(build);
+        if let Some(places) = self.hold(&what, Places::of(&company, folders.below_home()))
+        {
             self.laid(root, &places, env);
         }
         // The clone can know an old name, so this holds no settings back.
@@ -747,6 +766,40 @@ impl Found {
         if let Some(told) = rules.told_of_keep(home.path()) {
             self.told.push(format!("build/{}: {told}", DiskRules::FILE));
         }
+    }
+
+    /// Each folder where the settings look for programs is kept by their lock, where they have one, and is there. One that is
+    /// not there is told: another machine may hold it.
+    fn program_folders(&mut self, build: &Build, home: &Home) {
+        // Whether the table reads is told with the others; no line names the usual folders.
+        let Ok(ShellToml {
+            program_folders: Some(folders),
+            lock,
+            ..
+        }) = ShellToml::of(build)
+        else {
+            return;
+        };
+        if let Some(lock) = lock {
+            let open = folders
+                .within(home.path())
+                .filter(|folder| !lock.keeps(folder, home.path()));
+            self.wrong.extend(open.map(|folder| {
+                format!(
+                    "build/{SHELL}: `program_folders` names {}, which `kept` of `[lock]` does not hold",
+                    folder.display()
+                )
+            }));
+        }
+        let gone = folders
+            .within(home.path())
+            .filter(|folder| !folder.is_dir());
+        self.told.extend(gone.map(|folder| {
+            format!(
+                "build/{SHELL}: `program_folders` names {}, and no folder is there: no program is found in it",
+                folder.display()
+            )
+        }));
     }
 
     /// The lock of macOS stands in `home` as `[lock]` of the checkout's `shell.toml` has it. What differs is told: a

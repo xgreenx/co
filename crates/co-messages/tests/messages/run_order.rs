@@ -415,7 +415,7 @@ fn a_start_again_is_refused_where_its_workflows_read_the_starter_or_go_unread() 
     let named = "names who started the run";
     let action = "runs:\n  using: composite\n  steps:\n    - run: test \"${{ github.triggering_actor }}\" = ada\n      shell: sh\n";
     let hands_on = "runs:\n  using: node20\n  main: gate.js\n  env:\n    CTX: ${{ toJSON(github) }}\n";
-    let cases: [(&[(&str, &str)], &str); 8] = [
+    let cases: [(&[(&str, &str)], &str); 10] = [
         (&[(".github/workflows/ci.yml", starter)], named),
         (&[CI, ("scripts/gate.sh", &script)], named),
         (&[CI, ("scripts/gate.ps1", &windows)], named),
@@ -435,6 +435,14 @@ fn a_start_again_is_refused_where_its_workflows_read_the_starter_or_go_unread() 
                 "jobs:\n  build:\n    uses: 'eve/tools/.github/workflows/build.yml@main'\n",
             )],
             "another repository",
+        ),
+        (
+            &[(".github/workflows/ci.yml", "jobs: [\n")],
+            "can't be read: .github/workflows/ci.yml",
+        ),
+        (
+            &[CI, (".github/workflows/gate.yml", "on: push\0\n")],
+            "no text of .github/workflows/gate.yml",
         ),
     ];
     for (files, said) in cases {
@@ -560,15 +568,20 @@ fn a_run_started_by_hand_is_stopped() {
     assert_eq!(hands.started().len(), 1);
 }
 
-/// A program that names GitHub's field, as co's own code does, reads nothing from a run, so its repository's runs start
-/// again.
+/// A program that names GitHub's field, as co's own code does, reads nothing from a run, nor does a workflow that names it
+/// in a comment or a title, so its repository's runs start again.
 ///
-/// Break: look for the field in every file of the head.
+/// Breaks: look for the field in every file of the head, or in the workflows' text.
 #[test]
-fn a_start_again_goes_where_only_a_program_names_the_field() {
+fn a_start_again_goes_where_only_a_program_or_a_comment_names_the_field() {
     let desk = Desk::new();
+    let speaks = format!(
+        "# No job reads {}{} or toJSON(github).\nname: Greets the triggering_actor\n",
+        "GITHUB_TRIGGERING", "_ACTOR"
+    );
     let origin = Origin::with(&[
         CI,
+        (".github/workflows/greet.yml", &speaks),
         (
             "src/runs.rs",
             "struct Run {\n    triggering_actor: String,\n}\n",

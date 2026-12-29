@@ -1,6 +1,7 @@
 //! Which tests `co run add` of every test, or of whole test files or crates, keeps to: those that the change in its folder can affect.
 
 use co_callers::{
+    NoList,
     Picked,
     Shelf,
     Since,
@@ -17,6 +18,10 @@ use co_run::{
     Files,
     NamedTests,
     PickedTests,
+};
+use co_watch::pointed::{
+    Pointed,
+    Pointing,
 };
 
 use crate::{
@@ -45,8 +50,10 @@ pub(crate) enum Choice {
     All(String),
     /// These.
     Some(PickedTests, String),
-    /// None.
+    /// None, since none can notice the change.
     Nothing(String),
+    /// None, since only the list of its files would tell which, and there is no whole one.
+    Unlisted(NoList),
 }
 
 impl Choice {
@@ -127,19 +134,41 @@ impl Choice {
         Ok((Shelf::of(&company.state_dir()?, repo), here.base(commit)?))
     }
 
-    fn no_list(base: &Sha) -> Refusal {
-        Refusal::new(format!(
+    /// That no list tells the tests of `files`, once the daemon is asked for that of `base`.
+    fn no_list(files: &Files, company: &Company<'_>, base: &Sha) -> Refusal {
+        let none = format!(
             "no commit of main at or before {} has a list of its tests",
             base.short_sha()
-        ))
+        );
+        let stands = Choice::place(files).and_then(|(repo, _)| {
+            let pointed = Pointed {
+                repo: repo.clone(),
+                base: base.clone(),
+                head: base.clone(),
+            };
+            company.point(pointed, &files.clone, false)
+        });
+        match stands {
+            Err(why) => why,
+            Ok(Some(Pointing::UnderWay)) => {
+                Refusal::new(format!("{none}, and the daemon makes one now"))
+            }
+            Ok(Some(Pointing::Soon | Pointing::Rests) | None) => Refusal::new(none),
+        }
     }
 
     /// What tells the tests of each trial of the commit of `files`.
     pub(crate) fn since(files: &Files, company: &Company<'_>) -> Result<Since, Refusal> {
         let (_, commit) = Choice::place(files)?;
         let (shelf, base) = Choice::lists(files, company)?;
-        let since = shelf.since(&files.clone, (&base, commit), &System::default())?;
-        since.ok_or_else(|| Choice::no_list(&base))
+        let since = |shelf: &Shelf| {
+            shelf.since(&files.clone, (&base, commit), &System::default())
+        };
+        let told = match since(&shelf)? {
+            None => since(&shelf.pointed())?,
+            told => told,
+        };
+        told.ok_or_else(|| Choice::no_list(files, company, &base))
     }
 
     /// Those of `named` that what differs in `files` can affect; the reason where no list tells them.
@@ -163,22 +192,37 @@ impl Choice {
             }
             (None, false) => {
                 let (shelf, base) = Choice::lists(files, company)?;
-                let picked = shelf.picked(&files.clone, &base, &files.tree, &system)?;
-                picked.ok_or_else(|| Choice::no_list(&base))?
+                // The commit may have a list, which a tree has not.
+                let head = match files.is_committed()? {
+                    true => commit,
+                    false => &files.tree,
+                };
+                let picked = |shelf: &Shelf| {
+                    shelf.picked(&files.clone, (&base, commit), head, &system)
+                };
+                let told = match picked(&shelf)? {
+                    None => picked(&shelf.pointed())?,
+                    told => told,
+                };
+                told.ok_or_else(|| Choice::no_list(files, company, &base))?
             }
+        };
+        // Ahead of a file that no list has: whether the change reaches that one is not known either.
+        let (mut tests, whole) = match affected.picked {
+            Picked::All(why) => return Err(Refusal::new(why)),
+            Picked::Unlisted(no_list) => return Ok(Choice::Unlisted(no_list)),
+            Picked::Some { tests, whole } => (tests, whole),
         };
         let all = affected.known.len();
         let programs = affected.known.iter().map(|test| test.program.as_str());
         if let Some(lacking) = named.lacking(programs) {
-            return Err(Refusal::new(format!("the list has no test in `{lacking}`")));
+            return Err(Refusal::new(format!(
+                "the list has no test in `{lacking}`: it has none at this commit, or did not compile where the list was made"
+            )));
         }
         let since = match asks.trial {
             true => format!("the commit {}", commit.short_sha()),
             false => format!("main at {}", affected.since.short_sha()),
-        };
-        let (mut tests, whole) = match affected.picked {
-            Picked::All(why) => return Err(Refusal::new(why)),
-            Picked::Some { tests, whole } => (tests, whole),
         };
         let reached = tests.len();
         tests.retain(|test| named.picks(&test.program, &test.name));

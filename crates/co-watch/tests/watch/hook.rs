@@ -459,10 +459,24 @@ fn a_workflow_s_run_names_its_branch() {
     }
 }
 
-/// Break: read a push as any other change, and the daemon asks GitHub for the state of the pull request at each.
+/// Breaks: read a push as any other change, and the daemon asks GitHub for the state of the pull request at each; read another
+/// title or base, or a draft made again, as a change aside, and what is kept of it stays wrong; or read each edit so.
 #[test]
 fn a_pull_request_s_event_says_what_it_did() {
     for (action, change) in [
+        ("converted_to_draft", PrChange::Edited),
+        (
+            r#"edited", "changes": {"title": {"from": "a"}}, "a": ""#,
+            PrChange::Edited,
+        ),
+        (
+            r#"edited", "changes": {"base": {"ref": {"from": "a"}}}, "a": ""#,
+            PrChange::Edited,
+        ),
+        (
+            r#"edited", "changes": {"body": {"from": "a"}}, "a": ""#,
+            PrChange::Aside,
+        ),
         ("closed", PrChange::State),
         ("reopened", PrChange::State),
         ("synchronize", PrChange::Pushed),

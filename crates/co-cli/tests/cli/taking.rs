@@ -254,7 +254,7 @@ fn a_daemon_that_watches_nothing_takes_the_other_files() -> Outcome {
 }
 
 /// The files with a part of their own, each read by the daemon where the App has a file.
-const PARTS: [&str; 10] = [
+const PARTS: [&str; 11] = [
     "alerts.toml",
     "budget.toml",
     "checks.toml",
@@ -265,6 +265,7 @@ const PARTS: [&str; 10] = [
     "reviews.toml",
     "runs.toml",
     "second-look.toml",
+    "times.toml",
 ];
 
 /// What a model of the company's costs.
@@ -299,6 +300,7 @@ fn each_part_goes_by_its_file_as_the_daemon_runs() -> Outcome {
         let whole = match name {
             // The sample's say nothing.
             "budget.toml" => "accounts = \"budget.json\"\n".to_owned(),
+            "times.toml" => "[waits]\nnext = \"5m\"\n".to_owned(),
             "checks.toml" => "[room]\nupdate_gb = 3\n".to_owned(),
             "prices.toml" => PRICE.to_owned(),
             _ => compiled(name)?,

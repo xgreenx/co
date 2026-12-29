@@ -125,6 +125,7 @@ fn verdict(url: &str, role: &str, decision: Decision) -> Verdict {
         unled: false,
         beside: None,
         lifts: BTreeMap::new(),
+        judged: Vec::new(),
         back: Vec::new(),
         taken: None,
     }
@@ -238,7 +239,8 @@ fn state(status: MergeStatus, decision: Option<ReviewDecision>) -> MergeState {
         rebaseable: true,
         state: PrState::Open,
         stacked_on: None,
-        into_default: true,
+        base: "main".to_owned(),
+        default_branch: "main".to_owned(),
         by_itself: false,
         landed: None,
         vetoers: Vec::new(),
@@ -688,14 +690,16 @@ fn an_approve_that_names_a_covering_decision_leaves_the_merge_with_the_owner() {
 }
 
 #[test]
-fn an_approved_pr_that_conflicts_or_is_behind_is_its_authors_to_merge_main() {
+fn an_approved_pr_that_conflicts_or_is_behind_is_its_authors_to_merge_its_base() {
     for status in [MergeStatus::Dirty, MergeStatus::Behind] {
-        let around = Around::merging(
-            AtMerge::owner().at(state(status, Some(ReviewDecision::Approved))),
-        );
+        let around = Around::merging(AtMerge::owner().at(MergeState {
+            base: "trunk".to_owned(),
+            default_branch: "trunk".to_owned(),
+            ..state(status, Some(ReviewDecision::Approved))
+        }));
         around
             .owners(&approved([]))
-            .is(&[(DEV, &format!("{URL}: merge main"))], "");
+            .is(&[(DEV, &format!("{URL}: merge trunk"))], "");
     }
 }
 
@@ -776,7 +780,8 @@ fn a_pr_stacked_on_an_open_pr_rests_on_it_however_its_own_base_reads() {
     let base = pr(7);
     let stacked = MergeState {
         stacked_on: Some(base.parse().expect("a PR link")),
-        into_default: false,
+        base: "next".to_owned(),
+        default_branch: "main".to_owned(),
         by_itself: false,
         ..state(MergeStatus::Clean, None)
     };
@@ -795,10 +800,11 @@ fn a_pr_stacked_on_an_open_pr_rests_on_it_however_its_own_base_reads() {
 #[test]
 fn an_approved_pr_into_another_branch_than_the_default_one_is_its_authors() {
     let around = Around::merging(AtMerge::lead().at(MergeState {
-        into_default: false,
+        base: "next".to_owned(),
+        default_branch: "trunk".to_owned(),
         ..state(MergeStatus::Clean, None)
     }));
-    let retarget = format!("{URL}: set its base to the repo's default branch");
+    let retarget = format!("{URL}: set its base to trunk");
     around.owners(&approved([])).is(&[(DEV, &retarget)], "");
 }
 
@@ -806,6 +812,8 @@ fn an_approved_pr_into_another_branch_than_the_default_one_is_its_authors() {
 fn an_approved_pr_github_cannot_rebase_is_its_authors_only_where_the_repo_rebases_alone()
 {
     let unrebaseable = |methods| MergeState {
+        base: "trunk".to_owned(),
+        default_branch: "trunk".to_owned(),
         rebaseable: false,
         methods,
         ..state(MergeStatus::Clean, Some(ReviewDecision::Approved))
@@ -820,7 +828,7 @@ fn an_approved_pr_github_cannot_rebase_is_its_authors_only_where_the_repo_rebase
     };
     let around = Around::merging(AtMerge::lead().at(unrebaseable(rebase_alone)));
     let again = format!(
-        "{URL}: open it again from main with its own commits: GitHub cannot rebase it"
+        "{URL}: open it again from trunk with its own commits: GitHub cannot rebase it"
     );
     around.owners(&approved([])).is(&[(DEV, &again)], "");
     for methods in [ALL_METHODS, with_squash] {

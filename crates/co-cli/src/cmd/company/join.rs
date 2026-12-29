@@ -158,7 +158,7 @@ impl Command for JoinArgs {
         };
         if !into.takes_in() {
             return Err(Refusal::new(format!(
-                "{url} takes nothing in: its text says why it stands alone"
+                "{url} takes nothing in: it brings a version, or mends a red run"
             )));
         }
         let branch = here.git(&["branch", "--show-current"])?;
@@ -382,9 +382,9 @@ impl JoinArgs {
 }
 
 /// git and gh, as a member's shell runs them in a folder: a push is searched and held as any other.
-struct Tools<'a> {
-    folder: &'a Path,
-    env: &'a Env,
+pub(crate) struct Tools<'a> {
+    pub(crate) folder: &'a Path,
+    pub(crate) env: &'a Env,
 }
 
 /// What a join put onto a branch.
@@ -442,7 +442,7 @@ impl Tools<'_> {
     }
 
     /// Runs `gh <args>` with `input` on its standard input.
-    fn gh(&self, args: &[&str], input: &str) -> Result<(), Refusal> {
+    pub(crate) fn gh(&self, args: &[&str], input: &str) -> Result<(), Refusal> {
         let argv = ["gh"].iter().chain(args).map(|&word| word.to_owned());
         let env = self.env.clone().past_closed_login();
         self.ran(Run::new(argv, CALL).env(env).input(input))?;

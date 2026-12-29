@@ -16,7 +16,6 @@ use std::{
 
 use co_callers::{
     Index,
-    MainBranch,
     RECORD,
     Record,
     Sent,
@@ -31,7 +30,6 @@ use co_core::{
 };
 use co_fixtures::github::Repo as _;
 use co_run::{
-    Adder,
     End,
     Entry,
     InTurn,
@@ -200,11 +198,11 @@ impl World {
         fs::write(self.copy().join("lib.rs"), text)?;
         let commit: Sha = self.copy().commit_all(text).parse()?;
         let index = format!(
-            r#"{{"commit":"{commit}","items":[],"tests":{{"commit":"{commit}","left_out":[],"lacks":[],"scripts":{{}},
+            r#"{{"commit":"{commit}","items":[],"tests":{{"commit":"{commit}","files":[],"left_out":[],"lacks":[],"scripts":{{}},
                 "links":{{"packages":{{}},"pieces":[]}}}}}}"#
         );
         self.shelf().keep(&Index::read(index.as_bytes())?, None)?;
-        self.shelf().keep_main(&MainBranch::At(commit.clone()))?;
+        self.shelf().keep_main(&commit)?;
         Ok(commit)
     }
 
@@ -224,29 +222,10 @@ impl World {
     /// The same, which gets the words of `in_turn`.
     fn adds(&self, command: &[&str], in_turn: Option<InTurn>) -> Outcome<u64> {
         let what = What {
-            owner: "ada".to_owned(),
-            adder: Adder::default(),
-            task: None,
-            row: None,
             repo: Some(self.repo.clone()),
-            clone: PathBuf::from("/work/r"),
-            folder: PathBuf::new(),
-            commit: None,
-            of_commit: false,
-            tree: None,
-            command: command.iter().map(|word| (*word).to_owned()).collect(),
             lane: Lane::Away,
-            front: None,
-            alone: false,
-            mac: None,
-            server: None,
-            public: false,
-            part: None,
             in_turn,
-            picked: None,
-            push: None,
-            trial: false,
-            github: None,
+            ..What::of("ada", "/work/r", command.iter().copied())
         };
         Ok(self.queue.add(what, self.now)?)
     }
@@ -488,7 +467,7 @@ fn a_record_counts_with_its_list_and_is_looked_at_once() -> Outcome {
     assert_eq!(world.pass(1)?, None, "git is not asked");
     fs::rename(&aside, world.copy())?;
 
-    let list = format!("state/indexes/o/r/{first}.tests-3.gz");
+    let list = format!("state/indexes/o/r/{first}.tests-4.gz");
     fs::remove_file(world.folder.path().join(list))?;
     let going = world.pass(0)?;
     assert_eq!(going.map(|(_, commit)| commit), Some(second));

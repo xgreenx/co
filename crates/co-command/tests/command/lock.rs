@@ -180,6 +180,42 @@ fn a_folder_is_kept_whole_where_nothing_in_it_leads_out() -> Outcome {
     Ok(())
 }
 
+/// Breaks: refuse each link with a `..`; let one end outside the table; or let one pass through a folder that is not kept,
+/// which a locked command can turn into a link.
+#[test]
+fn a_link_that_climbs_to_a_kept_place_leaves_its_folder_whole() -> Outcome {
+    let home = Home::open()?;
+    let at = |below: &str| home.folder.join(below);
+    fs::create_dir_all(at("free"))?;
+    fs::write(at("free/program"), "one")?;
+    let links = [
+        ("climbs", "../lib/program"),
+        ("leaves", "../../free/program"),
+        ("passes", "../../free/../passes/lib/program"),
+    ];
+    for (own, to) in links {
+        for below in ["bin", "lib"] {
+            fs::create_dir_all(at(own).join(below))?;
+        }
+        fs::write(at(own).join("lib/program"), "one")?;
+        symlink(to, at(own).join("bin/program"))?;
+    }
+    let names = links.map(|(own, _)| format!("\"~/{own}\""));
+    let table = TABLE.replace(
+        r#"kept = ["~/settings.json"]"#,
+        &format!("kept = [{}]", names.join(", ")),
+    );
+    let lock: Lock = toml::from_str(&table)?;
+    let mut whole = Vec::new();
+    for (own, _) in links {
+        if lock.keeps_whole(&at(own).join("bin"), &home.folder)? {
+            whole.push(own);
+        }
+    }
+    assert_eq!(whole, ["climbs"]);
+    Ok(())
+}
+
 /// Break: leave `kept` or the lock's folder out of the profile, and the line that writes there goes well.
 #[test]
 #[cfg(target_os = "macos")]
@@ -370,7 +406,7 @@ fn a_folder_above_a_place_stays_one() -> Outcome {
     let home = Home::open()?;
     let copy = call("clonefile", 0);
     let swap = call("renamex_np", 2);
-    let image = "hdiutil create -quiet -skipunreadable -format UDRW";
+    let image = "hdiutil create -skipunreadable -format UDRW";
     for session in ["member", "lead"] {
         let to = |from: &str| format!("{session}-{}", from.replace(['/', '.'], "-"));
         for (from, read) in [
@@ -398,7 +434,8 @@ fn a_folder_above_a_place_stays_one() -> Outcome {
         }
         assert!(!home.images(&format!("{session}.dmg"))?, "{session}");
         let line = format!(
-            "{copy} work {} && cat {}/word && {image} -srcfolder work {session}-work.dmg",
+            "{copy} work {} && cat {}/word && {image} -srcfolder work {session}-work.dmg > said 2>&1 || \
+             {{ cat said; false; }}",
             to("work"),
             to("work")
         );

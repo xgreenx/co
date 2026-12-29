@@ -24,7 +24,10 @@ use co_github::{
     PostId,
     WrittenBy,
 };
-use serde::Deserialize;
+use serde::{
+    Deserialize,
+    de::IgnoredAny,
+};
 
 /// The fields of a delivery's JSON body the listener reads.
 #[derive(Deserialize)]
@@ -38,11 +41,21 @@ pub(crate) struct Payload {
     check_suite: Option<Suite>,
     check_run: Option<Suite>,
     workflow_run: Option<Suite>,
+    /// What an edit of a pull request changed.
+    #[serde(default)]
+    changes: Changes,
     /// A push's new head.
     after: Option<Sha>,
     /// The ref a push moved.
     #[serde(rename = "ref")]
     moved: Option<String>,
+}
+
+/// Which of a pull request's fields an edit changed.
+#[derive(Default, Deserialize)]
+struct Changes {
+    title: Option<IgnoredAny>,
+    base: Option<IgnoredAny>,
 }
 
 /// What happened to what a delivery is of.
@@ -59,6 +72,8 @@ enum Action {
     Synchronize,
     /// A draft was made ready.
     ReadyForReview,
+    /// A pull request was made a draft again.
+    ConvertedToDraft,
     /// Any other, such as `created`.
     #[serde(other)]
     Other,
@@ -70,6 +85,7 @@ impl From<Action> for PrChange {
             Action::Closed | Action::Reopened => PrChange::State,
             Action::Synchronize => PrChange::Pushed,
             Action::ReadyForReview => PrChange::Ready,
+            Action::ConvertedToDraft => PrChange::Edited,
             Action::Completed | Action::Other => PrChange::Aside,
         }
     }
@@ -189,6 +205,7 @@ impl Payload {
             _ => None,
         };
         let ended = self.action == Some(Action::Completed);
+        let edited = self.changes.title.is_some() || self.changes.base.is_some();
         let going = match kind {
             Kind::CheckSuite | Kind::WorkflowRun => !ended,
             Kind::CheckRun => {
@@ -199,7 +216,11 @@ impl Payload {
         let change = self
             .action
             .filter(|_| kind == Kind::PullRequest)
-            .map(PrChange::from);
+            .map(PrChange::from)
+            .map(|change| match change {
+                PrChange::Aside if edited => PrChange::Edited,
+                change => change,
+            });
         let branch = match kind {
             Kind::Push => self
                 .moved

@@ -46,7 +46,10 @@ use crate::{
     },
     script,
     symbol::Symbol,
-    testcode::TestCode,
+    testcode::{
+        TestCode,
+        TestFiles,
+    },
     tests::Tests,
     texts::{
         Files,
@@ -186,7 +189,8 @@ impl Index {
         let rules = Rules::among(&texts)?;
         // An index without a file was read from code too.
         let others = !scripts || !documents.iter().all(is_script);
-        let code = Code::of(documents, None, &texts);
+        let test_files = TestFiles::of(&rules);
+        let code = Code::of(documents, None, &texts, &test_files);
         let items = Items::of(&code).with_entries(&rules);
         let mut index = Index::new(commit, items.items);
         let gaps = [
@@ -233,7 +237,8 @@ impl Index {
         let joined = Joined::of(&compiled.facts, &crates);
         let known = Known::of(compiled, &crates);
         let texts = Texts::default();
-        let code = Code::of(joined.documents(), Some(&known), &texts);
+        let test_files = TestFiles::of(&rules);
+        let code = Code::of(joined.documents(), Some(&known), &texts, &test_files);
         let items = Items::of(&code).with_entries(&rules);
         let served = items.served();
         let mut index = Index::new(commit, items.items);
@@ -254,10 +259,11 @@ impl Index {
                 tested: false,
                 callers: Vec::new(),
             }));
-        let named = Elsewhere::of(compiled, &files)?;
+        let named = Elsewhere::of(compiled, &files, &test_files)?;
         let lints = Lints::of(compiled, &crates, (&index.items, &served), &named, &rules);
         index.lints = Some(lints);
         index.outside = Some(compiled.outside.clone());
+        index.test_files = test_files;
         index.shapes = Some(compiled.shapes());
         let facts = compiled.facts.values().flatten();
         index.files = Some(
@@ -295,21 +301,26 @@ impl Index {
             .extend(compiled.off.iter().map(|(file, features)| {
                 format!("`{file}` was not read: cargo compiles it only with {features}.")
             }));
+        if let Some(why) = &compiled.unparsed {
+            let what = "The files that no crate names were not read".to_owned();
+            index.gaps.push(format!("{what}: {why}."));
+            index.miss(what, why.clone());
+        }
         let other_rust = compiled.other_rust.iter();
         index
             .gaps
             .extend(other_rust.map(|other| format!("Where code was not read: {other}.")));
         index.gaps.extend(unruled);
-        if !compiled.others {
-            let links = Links::of(&compiled.facts, &crates);
-            let mut tests = Tests::of(links, &files, index.files.iter().flatten())?;
-            tests.lacks.extend(lacks);
-            let left_out = compiled.left_out().into_iter().filter(|(_, test)| *test);
-            tests.left_out = left_out
-                .map(|(item, _)| (item.file.clone(), item.name.clone()))
-                .collect();
-            index.tests = Some(tests);
-        }
+        let (links, spoken) = Links::of(&compiled.facts, &crates);
+        let code = index.files.iter().flatten().cloned().collect();
+        let mut tests = Tests::of(links, &spoken, &compiled.builds, code, &files)?;
+        tests.lacks.extend(lacks);
+        let left_out = compiled.left_out().into_iter().filter(|(_, test)| *test);
+        tests.left_out = left_out
+            .map(|(item, _)| (item.file.clone(), item.name.clone()))
+            .collect();
+        index.tests = Some(tests);
+        index.remarks = compiled.remarks();
         let kept = match Kept::of(compiled, &files, index.tests.as_ref()) {
             Err(BuildError::Marks(_)) if compiled.others => {
                 index.gaps.push(format!("Its {MARKS} does not read."));
@@ -340,9 +351,11 @@ impl Index {
             absent: BTreeSet::new(),
             later: false,
             outside: None,
+            test_files: TestFiles::default(),
             lints: None,
             shapes: None,
             tests: None,
+            remarks: None,
             source: Source::Run,
         }
     }
@@ -409,11 +422,12 @@ impl<'s> Code<'s> {
         documents: Vec<Document<'s>>,
         known: Option<&'s Known<'s>>,
         texts: &'s Texts,
+        test_files: &'s TestFiles,
     ) -> Code<'s> {
         let mut code = Code {
             known,
             texts,
-            tests: TestCode::of(texts),
+            tests: TestCode::of(texts, test_files),
             documents,
             defined: HashMap::new(),
             symbols: HashMap::new(),
@@ -834,7 +848,11 @@ impl<'c, 's> Items<'c, 's> {
                 .find(|(around, _)| around == modules)
                 .map(|(_, words)| *words),
         };
-        let names = self.names();
+        let names: BTreeMap<&str, HashMap<Type<'s>, String>> = rules
+            .names()
+            .into_iter()
+            .map(|constant| (constant, self.names(constant)))
+            .collect();
         let types: BTreeSet<Type<'s>> = code
             .defined
             .keys()
@@ -880,11 +898,12 @@ impl<'c, 's> Items<'c, 's> {
                 };
                 entries.push((item, kind, name.to_owned(), tested));
             } else if let Some((of, Some(implemented))) = implements
-                && let Some(kind) = rules.implements(implemented)
+                && let Some((kind, constant)) = rules.implements(implemented)
                 && types.contains(&(symbol.package, of))
             {
                 let of = (symbol.package, of);
-                let name = names.get(&of).cloned().unwrap_or_else(|| of.1.to_owned());
+                let own = constant.and_then(|constant| names.get(constant)?.get(&of));
+                let name = own.map_or(of.1, String::as_str).to_owned();
                 entries.push((item, kind, name, started.contains(&of)));
             } else if self.is_main(item) {
                 let name = program(&known.at.file, symbol.package).to_owned();
@@ -1123,14 +1142,15 @@ impl<'c, 's> Items<'c, 's> {
         }
     }
 
-    /// What each type calls itself: its constant `NAME`, or that of a type which it is joined to in an `impl`.
-    fn names(&self) -> HashMap<Type<'s>, String> {
+    /// What each type calls itself by its constant `wanted`, or by that of a type which it is joined to in an `impl`.
+    fn names(&self, wanted: &str) -> HashMap<Type<'s>, String> {
         let mut names = HashMap::new();
-        for (symbol, of) in self
-            .of_impls()
-            .filter(|(symbol, _)| symbol.ends_with("NAME."))
-        {
-            if let Some(name) = self.code.literal(symbol) {
+        for (symbol, of) in self.of_impls() {
+            let named = self.code.symbols.get(symbol).map(Symbol::name);
+            if symbol.ends_with('.')
+                && named == Some(wanted)
+                && let Some(name) = self.code.literal(symbol)
+            {
                 names.insert(of, name);
             }
         }

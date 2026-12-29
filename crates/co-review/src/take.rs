@@ -161,6 +161,15 @@ impl Takes for Task {
             .names
             .get(known)
             .map_or(member.name.as_str(), String::as_str);
+        if let Err(unknown) = row.stated() {
+            return Some(Refusal::new(format!(
+                "row {} of {} can't be taken: {unknown}. Its lead writes it anew: `co plan row {}/{} --set \"state=open\"`.",
+                row.id(),
+                self.id,
+                self.id,
+                row.id()
+            )));
+        }
         let begins = row.open() && row.cell().is_some_and(|cell| cell.begun_by(name));
         if member.is_launched() && !begins {
             return Some(Refusal::new(format!(

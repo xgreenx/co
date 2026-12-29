@@ -207,6 +207,9 @@ pub enum How {
         /// The decision that the pressed choice replaces.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         replaces: Option<DecisionId>,
+        /// The offered answer that the owner gave; none for other words, and in a line an earlier co wrote.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        chose: Option<Say>,
         /// What the owner's answer says; none for a sentence the program wrote, and in a line an earlier co wrote.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         words: Option<String>,
@@ -231,6 +234,14 @@ impl How {
     fn answer(&self) -> Answer {
         match self {
             How::Answered { words, .. } => Answer::Words(words.clone()),
+            How::Owner {
+                chose: Some(say),
+                words: Some(words),
+                ..
+            } => Answer::Chosen {
+                say: say.clone(),
+                words: words.clone(),
+            },
             How::Owner { words, .. } | How::Decision { words, .. } => {
                 words.clone().map_or(Answer::Wordless, Answer::Words)
             }

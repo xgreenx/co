@@ -8,14 +8,23 @@ use serde::{
     Deserialize,
     Serialize,
 };
-use std::collections::{
-    BTreeSet,
-    HashMap,
+use std::{
+    collections::{
+        BTreeSet,
+        HashMap,
+    },
+    io::Read,
 };
 
+mod blocks;
 mod cases;
 mod code;
 
+pub use blocks::{
+    Block,
+    Blocks,
+    Stands,
+};
 pub use cases::SerdeCase;
 pub use code::Code;
 
@@ -26,6 +35,64 @@ pub const CODE: &str = env!("CO_FACTS_CODE");
 pub const MAKER: &str = "CO_MAKER";
 /// The ending of the file, which stands beside what the compiler made of the crate.
 pub const ENDING: &str = "facts";
+
+/// The word by which a clippy only parses the files that its standard input names, by a [`ParseAsk`], and answers with a
+/// [`Parsed`].
+pub const PARSES: &str = "--co-parses";
+
+/// Files to be parsed, whatever crate they are of.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ParseAsk {
+    /// The edition of their code, such as `2024`.
+    pub edition: String,
+    /// They, by the folder that the clippy starts in.
+    pub files: Vec<String>,
+}
+
+impl ParseAsk {
+    /// The ask as a clippy is given it.
+    pub fn written(&self) -> serde_json::Result<Vec<u8>> {
+        serde_json::to_vec(self)
+    }
+
+    /// The ask that `given` holds.
+    pub fn read(given: impl Read) -> serde_json::Result<ParseAsk> {
+        serde_json::from_reader(given)
+    }
+}
+
+/// What files hold as they are written, read without their crate.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Parsed {
+    /// Those that are code.
+    pub files: Vec<String>,
+    /// What the lints find in them that need no type and no name's meaning.
+    pub finds: Vec<Find>,
+    /// Their code in pieces, those that follow one another in one list.
+    pub runs: Vec<Run>,
+    /// Those that do not parse, or that are not there.
+    pub unread: Vec<String>,
+}
+
+impl Parsed {
+    /// The answer as a clippy gives it.
+    pub fn written(&self) -> serde_json::Result<Vec<u8>> {
+        serde_json::to_vec(self)
+    }
+
+    /// The answer that `bytes` hold.
+    pub fn read(bytes: &[u8]) -> serde_json::Result<Parsed> {
+        serde_json::from_slice(bytes)
+    }
+
+    /// Takes in what `more` files hold.
+    pub fn join(&mut self, more: Parsed) {
+        self.files.extend(more.files);
+        self.finds.extend(more.finds);
+        self.runs.extend(more.runs);
+        self.unread.extend(more.unread);
+    }
+}
 
 /// A crate as it was compiled, its tests in it or not.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -339,7 +406,9 @@ pub struct Piece {
     pub first: u32,
     /// Its last line.
     pub last: u32,
-    /// How many words it has.
+    /// How many of its lines a trait gives: those of the methods' signatures in an `impl` of that trait.
+    pub head: u32,
+    /// How many words it has, without those that a trait gives.
     pub words: u32,
     /// What two pieces of the same words have in common.
     pub mark: u64,
@@ -387,18 +456,38 @@ pub struct Item {
     pub public: bool,
     /// The text that a constant holds.
     pub text: Option<String>,
-    /// The texts that are written in it, in a crate that is compiled with its tests.
+    /// The texts that are written in it or that a macro makes it of; of a trait those of its functions stand with them.
     pub says: Vec<Said>,
-    /// Whether it may run though no code names it: a trait asks for it, a macro made it, an attribute gives it to a
-    /// framework, or it is there under a feature for tests.
+    /// Whether it may run though no code names it: a trait asks for it, a macro made it, or an attribute gives it to a
+    /// framework.
     pub handed: bool,
+    /// The condition under which it and each module around it is there; none where that asks for no feature.
+    pub needs: Option<Condition>,
     /// The trait's item that it stands for in an `impl`, by its path's number.
     pub implements: Option<u32>,
     /// Whom it uses, each once for each line.
     pub uses: Vec<Use>,
+    /// A digest of what its names from the standard library mean, by their paths: `uses` leaves them out.
+    #[serde(default)]
+    pub standard: u64,
     /// Whom each of its loops over items calls for one of them and waits for: not what a loop inside it calls, nor what may
     /// end the loop or decides its next call. A loop whose number of items the code says is none.
     pub loops: Vec<Vec<Use>>,
+}
+
+/// A condition of `cfg`.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Condition {
+    /// Each of these holds.
+    All(Vec<Condition>),
+    /// One of these holds.
+    Any(Vec<Condition>),
+    /// The crate is compiled with its tests.
+    Test,
+    /// The feature of this name is on.
+    Feature(String),
+    /// Anything else, such as a system.
+    Other,
 }
 
 /// A variant of an enum.

@@ -101,11 +101,7 @@ const TOOK: &str = "dev-row (took; was free (developer))";
 #[test]
 fn a_row_to_work_on_now_keeps_its_member_busy() -> Outcome {
     for owner in [TOOK, "dev-row"] {
-        for state in [
-            "open",
-            "in progress",
-            "open (after the pull request https://github.com/a/b/pull/7)",
-        ] {
+        for state in ["open", ""] {
             let row = format!("| T. the docs | {owner} | t.rs | any | {state} |\n");
             assert!(busy(&row, false)?, "{owner}: {state}");
         }
@@ -124,18 +120,18 @@ fn a_member_with_nothing_to_work_on_is_not_busy() -> Outcome {
     let took = |after: &str, state: &str| {
         format!("| T. the docs | {TOOK} | t.rs | {after} | {state} |\n")
     };
-    let first = "| A. first | dev-two (parked) | a.rs | any | parked (P-1) |\n";
+    let first = "| A. first | dev-two (parked) | a.rs | any | held (P-1) |\n";
     for (why, rows, linked) in [
-        ("done with a note", took("any", "done: merged"), false),
+        ("done with a note", took("any", "done (merged)"), false),
         (
             "dropped with a note",
             took("any", "dropped (live already)"),
             false,
         ),
-        ("on hold", took("any", "parked (P-1)"), false),
+        ("on hold", took("any", "held (P-1)"), false),
         (
             "waits for another row",
-            format!("{first}{}", took("after A", "open")),
+            format!("{first}{}", took("A", "open")),
             false,
         ),
         ("in review", took("any", "open"), true),
@@ -155,7 +151,7 @@ fn a_member_with_nothing_to_work_on_is_not_busy() -> Outcome {
 #[test]
 fn a_row_done_with_a_note_holds_no_other() -> Outcome {
     let rows = format!(
-        "| A. first | dev-two | a.rs | any | done (live) |\n| T. next | {TOOK} | t.rs | after A | open |\n"
+        "| A. first | dev-two | a.rs | any | done (live) |\n| T. next | {TOOK} | t.rs | A | open |\n"
     );
     assert!(busy(&rows, false)?);
     Ok(())

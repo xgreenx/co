@@ -182,6 +182,8 @@ pub(super) const TYPED: &[Typed] = &[
             GH_AND_GIT,
         ])
         .then(&[LOGS, STAMPS, VERDICTS, GH_AND_GIT]),
+    typed("developer", "look built $TASK Menu $TASK/Bar || [ $? = 1 ]").may(&[NAMED]),
+    typed("developer", "pr says $PR --waits main").may(&[ASKED_OF_GITHUB, GH_AND_GIT]),
     typed("team-lead", "pr tag $PR security").may(&[LOGS, STAMPS]),
     typed("team-lead", "pr helped $PR mended --took 10m").may(&[LOGS, STAMPS]),
     // It ends with 1: no lint of the company runs.
@@ -282,6 +284,8 @@ pub(super) const TYPED: &[Typed] = &[
         0,
         "git tells the commits that go out and their texts",
     )]),
+    // The sample's settings turn no lint on, so nothing is asked about the change.
+    typed("developer", "callers lints --since HEAD~1"),
     typed("developer", "callers uses --since HEAD~1").may(&[grows(
         What::Programs,
         0,
@@ -412,7 +416,7 @@ pub(super) const ASKS: &[Asks] = &[
 /// tables for its main, so what they need is there in one checkout and not in another. `pr merge`, `pr join` and the
 /// others of `self-merge` refuse a copy of the store, `plan split` asks GitHub for a merge, `pr design` pushes a branch
 /// there, and `run add` starts a run that outlives it. `init` runs before a company has settings, and so says no counts.
-/// `cargo`, `forge`, `playwright` and `run hand` start a program whose asks are its own. `yes` takes no run without a
+/// `cargo`, `forge`, `git-ssh`, `playwright` and `run hand` start a program whose asks are its own. `yes` takes no run without a
 /// terminal.
 pub(super) const UNMEASURED: &[&str] = &[
     "agent",
@@ -436,6 +440,7 @@ pub(super) const UNMEASURED: &[&str] = &[
     "forge",
     "gh-app gh",
     "git",
+    "git-ssh",
     "handover",
     "harness run",
     "hook triggers",

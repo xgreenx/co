@@ -45,6 +45,7 @@ impl Kept {
                 path,
                 before: Some("function f() {}\n"),
                 after: Some(after),
+                below: &[],
             })
             .collect();
         let added = reader.added(&files, ["growing-function".parse()?].into())?;

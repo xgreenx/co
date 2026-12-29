@@ -40,6 +40,9 @@ pub struct MainRow {
     pub required: Vec<String>,
     /// How long a red branch waits for its repair before the team lead hears again, such as `30m`.
     pub repair: SignedDuration,
+    /// The way back where a commit of the branch serves before its checks have ended: who brought a failure reads it.
+    #[serde(default)]
+    pub back: Option<String>,
     /// Whether `co pr merge` merges nothing onto the branch while it is red, but what mends it.
     #[serde(default)]
     pub stops_merges: bool,

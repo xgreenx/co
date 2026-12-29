@@ -244,7 +244,8 @@ fn full() -> FakeGitHub {
             rebaseable: true,
             state: PrState::Open,
             stacked_on: Some("https://github.com/acme/r/pull/6".parse().expect("a link")),
-            into_default: true,
+            base: "main".to_owned(),
+            default_branch: "main".to_owned(),
             methods: MergeMethods {
                 rebase: false,
                 merge: true,
@@ -378,6 +379,7 @@ fn full() -> FakeGitHub {
             branch: "b/c".to_owned(),
             base: "main".to_owned(),
             fork: false,
+            ours: true,
             lines: 5,
             files: vec!["src/a.rs".to_owned()],
             commits: Vec::new(),

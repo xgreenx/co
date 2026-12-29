@@ -25,6 +25,7 @@
                                                 "__typename": "CheckRun",
                                                 "id": "run-1",
                                                 "name": "Unit tests",
+                                                "completedAt": "2026-11-09T10:15:42Z",
                                                 "conclusion": "FAILURE"
                                             },
                                             {

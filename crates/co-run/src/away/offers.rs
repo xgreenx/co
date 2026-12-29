@@ -4,6 +4,7 @@
 use std::{
     collections::{
         BTreeMap,
+        BTreeSet,
         HashSet,
     },
     path::{
@@ -184,12 +185,31 @@ impl Offers {
         Ok(Some(root.map_or(*nearest, |((top, _), _)| *top)))
     }
 
-    /// The patch that puts them into the files of `commit`, on which `what` ran; none where nothing was offered. One
-    /// that lies over another stays out, the same one told again too.
-    pub(crate) fn patch(
+    /// The patch for `what`, which failed, over the files of `commit`; `differs` names those that the run read otherwise. None
+    /// where it is lost, which costs the run nothing else.
+    pub(crate) fn patch_if_kept(
         &self,
         git: &Git<'_>,
-        commit: &Sha,
+        (commit, differs): (&Sha, &Result<BTreeSet<String>, Stays>),
+        what: &What,
+    ) -> Option<String> {
+        let patch = differs
+            .as_ref()
+            .map_err(Stays::clone)
+            .and_then(|differs| self.patch(git, (commit, differs), what));
+        patch.unwrap_or_else(|why| {
+            tracing::warn!(%why, "co run: what the compiler offers to rewrite is lost");
+            None
+        })
+    }
+
+    /// The patch that puts them into the files of `commit`, for which `what` ran; none where nothing was offered. One
+    /// that lies over another stays out, the same one told again too. So does one in a file that `differs` names: the
+    /// compiler read another text of it, where other bytes stand at its places and other code uses its names.
+    fn patch(
+        &self,
+        git: &Git<'_>,
+        (commit, differs): (&Sha, &BTreeSet<String>),
         what: &What,
     ) -> Result<Option<String>, Stays> {
         if self.safe.is_empty() {
@@ -209,7 +229,7 @@ impl Offers {
             };
             let path = top.join(name);
             let held = path.to_str().and_then(|path| files.get_key_value(path));
-            if let Some((path, _)) = held {
+            if let Some((path, _)) = held.filter(|(path, _)| !differs.contains(*path)) {
                 offered.entry(path).or_default().push(one);
             }
         }

@@ -4,6 +4,7 @@ use std::{
     collections::{
         BTreeMap,
         BTreeSet,
+        HashMap,
         HashSet,
     },
     hash::{
@@ -15,6 +16,11 @@ use std::{
 };
 
 use co_core::Made as _;
+use co_facts::{
+    Block,
+    Blocks,
+    Stands,
+};
 use cpd_core::{
     detect::{
         PathFilters,
@@ -95,17 +101,36 @@ impl Hashes {
         })
     }
 
-    /// How often the words `block` stand in it.
-    fn times(&self, block: &[u64]) -> usize {
-        self.0
-            .windows(block.len().max(1))
-            .filter(|run| *run == block)
-            .count()
+    /// The first word of each place where the words `block` stand in it.
+    fn places(&self, block: &[u64]) -> impl Iterator<Item = usize> {
+        let runs = self.0.windows(block.len().max(1)).enumerate();
+        runs.filter(move |(_, run)| *run == block)
+            .map(|(first, _)| first)
+    }
+}
+
+/// The words of a file that is compared.
+struct Compared<'t> {
+    file: &'t str,
+    hashes: Hashes,
+    /// The line of each word, from 1.
+    lines: Vec<usize>,
+}
+
+/// A number of a line, or of lines, as a find tells it.
+trait Line {
+    /// It.
+    fn told(self) -> u32;
+}
+
+impl Line for usize {
+    fn told(self) -> u32 {
+        u32::try_from(self).unwrap_or(u32::MAX)
     }
 }
 
 /// One side of a copy.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Side<'c> {
     file: &'c str,
     /// Its first and last line, from 1.
@@ -177,20 +202,60 @@ impl<'c> Touched<'c> {
             .and_then(|file| file.0.get(first..=last))
             .is_some_and(|block| {
                 let times = |files: &mut dyn Iterator<Item = &Hashes>| -> usize {
-                    files.map(|file| file.times(block)).sum()
+                    files.map(|file| file.places(block).count()).sum()
                 };
                 times(&mut self.after.values()) > times(&mut self.before.iter())
             })
     }
 }
 
+/// The files that are compared with one another, by their language.
+struct Texts<'t>(BTreeMap<Tongue, Vec<Compared<'t>>>);
+
+impl Texts<'_> {
+    /// The files in the language of `side`.
+    fn alike(&self, side: Side<'_>) -> impl Iterator<Item = &Compared<'_>> {
+        let files = Tongue::of(side.file).and_then(|tongue| self.0.get(&tongue));
+        files.into_iter().flatten()
+    }
+
+    /// The words of `side`.
+    fn words(&self, side: Side<'_>) -> Option<&[u64]> {
+        let (first, last) = side.words;
+        let own = self.alike(side).find(|text| text.file == side.file)?;
+        own.hashes.0.get(first..=last)
+    }
+
+    /// Each place where `block`, the words of `side`, stands, in their order.
+    fn stands(&self, side: Side<'_>, block: &[u64]) -> Vec<Stands> {
+        let mut stands = Vec::new();
+        for text in self.alike(side) {
+            // One that begins inside of the one before it is no other one.
+            let mut taken = 0;
+            for at in text.hashes.places(block) {
+                if at < taken {
+                    continue;
+                }
+                taken = at + block.len();
+                stands.extend(text.lines.get(at).map(|line| Stands {
+                    file: text.file.to_owned(),
+                    line: line.told(),
+                }));
+            }
+        }
+        stands.sort();
+        stands
+    }
+}
+
 impl Tree<'_> {
     /// The blocks that the change adds and that stand somewhere else in the repository too, in the same language, each
-    /// with its file. Of several between the same two files the longest is named.
+    /// with its file and all its places: one find for those of a file that stand in the same others.
     pub(crate) fn copied(&self) -> Vec<(String, Find)> {
         let touched = Touched::of(self.changed);
         let runs: HashSet<u64> = touched.after.values().flat_map(Hashes::runs).collect();
         let mut sources: BTreeMap<Tongue, Vec<PreparedSource>> = BTreeMap::new();
+        let mut texts = Texts(BTreeMap::new());
         for (path, text) in self.files {
             let Some(tongue) = Tongue::of(path).filter(|_| !runs.is_empty()) else {
                 continue;
@@ -200,6 +265,7 @@ impl Tree<'_> {
             if !hashes.runs().any(|run| runs.contains(&run)) {
                 continue;
             }
+            let lines = words.iter().map(|word| word.line).collect();
             let words: Vec<DetectionToken> = words
                 .into_iter()
                 .zip(&hashes.0)
@@ -209,43 +275,48 @@ impl Tree<'_> {
             sources.entry(tongue).or_default().push(
                 PreparedSource::from_detection_tokens(path.clone(), format, &words),
             );
+            texts.0.entry(tongue).or_default().push(Compared {
+                file: path,
+                hashes,
+                lines,
+            });
         }
         let groups = sources.into_values().collect();
         let copies = detect_prepared(groups, WORDS, LINES, &PathFilters::default());
-        let mut finds: BTreeMap<(&str, &str), (Side<'_>, Side<'_>, usize)> =
-            BTreeMap::new();
-        for copy in &copies {
-            let (one, other) = (Side::of(&copy.fragment_a), Side::of(&copy.fragment_b));
-            let (new, stands) = match (touched.adds(other), touched.adds(one)) {
-                (true, _) => (other, one),
-                (false, true) => (one, other),
-                (false, false) => continue,
-            };
-            let pair = finds.entry((new.file, stands.file));
-            let (longest, its, count) = pair.or_insert((new, stands, 0));
-            *count += 1;
-            if new.length() > longest.length() {
-                (*longest, *its) = (new, stands);
+        let new: BTreeSet<Side<'_>> = copies
+            .iter()
+            .filter_map(|copy| {
+                let (one, other) =
+                    (Side::of(&copy.fragment_a), Side::of(&copy.fragment_b));
+                [other, one].into_iter().find(|side| touched.adds(*side))
+            })
+            .collect();
+        // Blocks of the same words share their places.
+        let mut stands: HashMap<&[u64], Vec<Stands>> = HashMap::new();
+        for side in &new {
+            if let Some(words) = texts.words(*side) {
+                stands
+                    .entry(words)
+                    .or_insert_with(|| texts.stands(*side, words));
             }
         }
+        let blocks = new.iter().filter_map(|side| {
+            Some(Block {
+                file: side.file,
+                first: side.lines.0.told(),
+                lines: side.length().told(),
+                stands: stands.get(texts.words(*side)?)?,
+            })
+        });
+        let finds = Blocks::by_files(blocks).into_iter();
         finds
-            .into_values()
-            .map(|(new, stands, count)| {
-                let more = match count {
-                    1 => String::new(),
-                    _ => format!(", and {} more blocks of the two files", count - 1),
-                };
+            .map(|blocks| {
                 let find = Find {
-                    line: new.lines.0,
-                    key: format!("copy of {}", stands.file),
-                    says: format!(
-                        "{} lines stand at {}:{} too{more}",
-                        new.length(),
-                        stands.file,
-                        stands.lines.0
-                    ),
+                    line: blocks.first() as usize,
+                    key: blocks.key(),
+                    says: blocks.to_string(),
                 };
-                (new.file.to_owned(), find)
+                (blocks.file().to_owned(), find)
             })
             .collect()
     }

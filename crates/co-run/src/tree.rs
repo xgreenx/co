@@ -324,6 +324,38 @@ impl Files {
         )))
     }
 
+    /// The first of `paths`, from the clone's top, that `tree` holds, with the id of its text.
+    pub(crate) fn first_of(
+        clone: &Path,
+        tree: &Sha,
+        paths: &[PathBuf],
+    ) -> Result<Option<(PathBuf, Sha)>, TreeError> {
+        let names: Vec<_> = paths.iter().map(|path| path.to_string_lossy()).collect();
+        let mut list = vec!["ls-tree", "-z", tree.as_str(), "--"];
+        list.extend(names.iter().map(|name| name.as_ref()));
+        let listed = Files::git(clone, None, &list)?;
+        // `<mode> blob <id>\t<path>`; a folder of that name is a `tree`, a link a blob of mode 120000.
+        let held = listed.split_terminator('\0').filter_map(|entry| {
+            let (about, path) = entry.split_once('\t')?;
+            let id = about
+                .strip_prefix("100644 blob ")
+                .or_else(|| about.strip_prefix("100755 blob "))?;
+            Some((Path::new(path), id))
+        });
+        let held: Vec<_> = held.collect();
+        let first = paths
+            .iter()
+            .find_map(|path| held.iter().find(|(name, _)| name == path));
+        first
+            .map(|(path, id)| Ok((path.to_path_buf(), id.parse()?)))
+            .transpose()
+    }
+
+    /// The text `blob` of the clone.
+    pub(crate) fn text(clone: &Path, blob: &Sha) -> Result<String, TreeError> {
+        Files::git(clone, None, &["cat-file", "blob", blob.as_str()])
+    }
+
     fn git(
         clone: &Path,
         index: Option<&OsStr>,

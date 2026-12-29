@@ -180,10 +180,11 @@ fn mislinked() -> Outcome<Desk> {
         author: String::new(),
     };
     desk.write_as("security-auditor", linked)?;
-    desk.write_as(
-        "security-auditor",
-        Pr::approve(OTHER, "security-auditor", Some(Scope::Whole)),
-    )?;
+    let review = Verdict {
+        required: vec![vec!["security-auditor".to_owned()]].into(),
+        ..Pr::approve(OTHER, "security-auditor", Some(Scope::Whole))
+    };
+    desk.write_as("security-auditor", review)?;
     Ok(desk)
 }
 
@@ -220,6 +221,36 @@ fn an_author_takes_its_pr_from_the_reviewer_who_linked_it() -> Outcome {
         .own(&pull(OTHER), Some(&commit_id(HEAD)));
     assert_eq!(own.map(|own| own.role.as_str()), Some("developer"));
     assert_eq!(task.reviewed(), Vec::<&str>::new());
+    Ok(())
+}
+
+/// The typed review that the author of a PR gives in a position whose review the PR does not need is its self-review:
+/// nobody else links the PR as its own. Break: count typed fields as the author's own of a developer alone.
+#[test]
+fn a_typed_self_review_of_any_position_keeps_the_pr_its_author_s() -> Outcome {
+    let desk = Desk::open()?;
+    let linked = PrLinked {
+        url: pull(OTHER).into(),
+        author: String::new(),
+    };
+    desk.write_as("architect", linked)?;
+    let review = Verdict {
+        required: vec![vec!["security-auditor".to_owned()]].into(),
+        ..Pr::approve(OTHER, "architect", Some(Scope::Whole))
+    };
+    desk.write_as("architect", review)?;
+    assert!(desk.store().load(&desk.task)?.self_reviewed(&pull(OTHER)));
+    let refused = desk
+        .co("developer")
+        .link(&desk.task, &Pr::at(OTHER)?)
+        .refused();
+    assert_eq!(
+        refused,
+        format!(
+            "{OTHER} is already linked to {} by dry-architect, who gave its self-review.",
+            desk.task
+        )
+    );
     Ok(())
 }
 
@@ -947,10 +978,10 @@ fn a_request_names_the_only_open_row_of_its_author_or_the_one_given() -> Outcome
         row(Some("B")).refused(),
         format!("row B of {task} is dev-7's, who took it.")
     );
-    plan(&[("A", "parked (the owner's word)"), ("B", "done")])?;
+    plan(&[("A", "held (the owner's word)"), ("B", "done")])?;
     let held = row(Some("A"))?;
     assert!(
-        matches!(&held, RowOfPr::Untaken(row, why) if row == "A" && why.reason().contains("parked")),
+        matches!(&held, RowOfPr::Untaken(row, why) if row == "A" && why.reason().contains("held")),
         "{held:?}"
     );
     let auditors = "| row | owner | files | state |\n|---|---|---|---|\n| A. work | free (security-auditor) | a.rs | open |\n";
@@ -1129,6 +1160,56 @@ fn a_joined_change_brings_its_row_and_the_author_s_link_keeps_it() -> Outcome {
             .rows_to_join(&into, &both, JoinInto::Open { at: None })?,
         Some(of_task(&["B", "C"]))
     );
+    Ok(())
+}
+
+/// Breaks: drop the rows of the others, or that of whoever linked it before, once one more of a joint request links it; or
+/// keep the row of a wrong link that is replaced.
+#[test]
+fn a_joint_request_keeps_each_member_s_row_whoever_links_it() -> Outcome {
+    let desk = Desk::open()?;
+    let of = |id: &'static str, role: &str| {
+        (id, format!("dry-{role} (took; was free (developer))"))
+    };
+    let rows = [
+        of("A", "developer"),
+        of("B", "team-lead"),
+        of("C", "security-auditor"),
+    ];
+    let rows: Vec<(&str, &str, &str, &str)> = rows
+        .iter()
+        .map(|(id, owner)| (*id, owner.as_str(), "", "open"))
+        .collect();
+    desk.plan(&rows)?;
+    let task: TaskId = desk.task.parse()?;
+    let links = |role: &str, url: &str, row: &str| -> Outcome<Vec<String>> {
+        let link = PrLinked {
+            url: pull(url).into(),
+            author: String::new(),
+        };
+        desk.write_as(role, link)?;
+        let mut co = desk.co(role);
+        let named = co.open_row(&task, row)?;
+        co.row_of(&task, &pull(url), Some(named))?;
+        let task = desk.store().load(&desk.task)?;
+        let mut rows = task.rows_of(&pull(url), Of::Any).to_vec();
+        rows.sort();
+        Ok(rows)
+    };
+    assert_eq!(links("security-auditor", OTHER, "C")?, ["C"]);
+    assert_eq!(links("developer", OTHER, "A")?, ["A"], "C was a wrong link");
+
+    let joint = pull(URL);
+    let rows =
+        desk.co("team-lead")
+            .rows_to_join(&joint, &[], JoinInto::Open { at: None })?;
+    let rows: Vec<JoinedRows> = rows.into_iter().collect();
+    desk.co("team-lead")
+        .rows_go_along(&rows, (&joint, PrState::Open))?;
+    assert_eq!(links("developer", URL, "A")?, ["A", "B"]);
+    for (role, row) in [("security-auditor", "C"), ("developer", "A")] {
+        assert_eq!(links(role, URL, row)?, ["A", "B", "C"], "{role}");
+    }
     Ok(())
 }
 

@@ -41,10 +41,10 @@ use co_core::{
 };
 use co_fixtures::{
     github::{
-        ALL_METHODS,
         FakeGitHub,
         app,
         ci_at,
+        open_state,
         opened,
     },
     pr,
@@ -272,18 +272,7 @@ impl Acting for HeldAtTheLook<'_> {
 pub(crate) fn github() -> FakeGitHub {
     let mut ci = ci_at(HEAD, Some(RollupState::Success), "feature", "main");
     ci.passed = vec!["tests".to_owned()];
-    let merge = MergeState {
-        status: MergeStatus::Clean,
-        decision: None,
-        rebaseable: true,
-        state: PrState::Open,
-        stacked_on: None,
-        into_default: true,
-        by_itself: false,
-        landed: None,
-        vetoers: Vec::new(),
-        methods: ALL_METHODS,
-    };
+    let merge = open_state(MergeStatus::Clean);
     let activity = Activity {
         pushed: None,
         notes: Vec::new(),
@@ -460,7 +449,7 @@ fn a_pr_that_must_not_merge_is_refused_whatever_its_merger_read() -> Outcome {
         (
             with(|ci, merge, _| {
                 ci.base = "t010-merged".to_owned();
-                merge.into_default = false;
+                merge.base = "next".to_owned();
             })?,
             "would merge into t010-merged",
         ),
@@ -743,19 +732,19 @@ fn a_persons_point_newer_than_the_last_approval_stops_the_merge_until_read() -> 
     Ok(())
 }
 
-/// Breaks, each in turn: pass a check that failed after the look, or one that started after it.
+/// Breaks, each in turn: pass a check that failed after the look, one that started after it, or one that never started; or
+/// hold a merge for one that billing kept from starting.
 #[test]
-fn a_failed_or_running_check_stops_the_merge_until_read_and_one_billing_refused_does_not()
--> Outcome {
+fn a_failed_running_or_unstarted_check_stops_the_merge_until_read() -> Outcome {
     let desk = Desk::open()?.approved(URL)?.later();
-    let red = |refused: bool, ended: Option<&str>| {
+    let red = |started: bool, ended: Option<&str>| {
         let owed = ended.map(str::parse).transpose()?;
         with(|ci, merge, _| {
             merge.status = MergeStatus::Unstable;
             ci.state = Some(RollupState::Failure);
             ci.failing = vec!["lint".to_owned()];
             ci.last_owed = owed;
-            ci.refused = ci.failing.iter().filter(|_| refused).cloned().collect();
+            ci.unstarted = ci.failing.iter().filter(|_| !started).cloned().collect();
         })
     };
     let running = |started: Option<&str>| {
@@ -767,7 +756,7 @@ fn a_failed_or_running_check_stops_the_merge_until_read_and_one_billing_refused_
     };
     let why = Merge {
         desk: &desk,
-        github: &red(false, None)?,
+        github: &red(true, None)?,
         read: None,
     }
     .by("manager")?
@@ -784,23 +773,38 @@ fn a_failed_or_running_check_stops_the_merge_until_read_and_one_billing_refused_
     assert!(
         Merge {
             desk: &desk,
-            github: &red(false, None)?,
+            github: &red(true, None)?,
             read: Some(LATER.parse()?)
         }
         .by("manager")?
         .is_ok()
     );
-    assert!(
+    let unstarted = |read: Option<&str>| {
+        let read = read.map(str::parse).transpose()?;
         Merge {
             desk: &desk,
-            github: &red(true, None)?,
-            read: None
+            github: &red(false, None)?,
+            read,
         }
-        .by("manager")?
-        .is_ok()
-    );
+        .by("manager")
+    };
+    let why = unstarted(None)?.unwrap_err();
+    assert!(why.contains("GitHub never started these: lint"), "{why}");
+    assert!(unstarted(Some(LATER))?.is_ok());
+    let refused = with(|ci, merge, _| {
+        merge.status = MergeStatus::Unstable;
+        ci.state = Some(RollupState::Failure);
+        ci.failing = vec!["lint".to_owned()];
+        ci.refused = ci.failing.clone();
+    })?;
+    let merged = Merge {
+        desk: &desk,
+        github: &refused,
+        read: None,
+    };
+    assert!(merged.by("manager")?.is_ok());
     for (at, merges) in [(BETWEEN, true), (LATER, false)] {
-        for github in [red(false, Some(at))?, running(Some(at))?] {
+        for github in [red(true, Some(at))?, running(Some(at))?] {
             let merged = Merge {
                 desk: &desk,
                 github: &github,

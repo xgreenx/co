@@ -15,6 +15,7 @@ use co_callers::{
 };
 use co_core::{
     Refusal,
+    Sha,
     ShortSha as _,
     System,
 };
@@ -22,7 +23,11 @@ use co_core::{
 use super::{
     By,
     Named,
-    followed::Change,
+    followed::{
+        Answered,
+        Change,
+        Needs,
+    },
 };
 use crate::Context;
 
@@ -30,6 +35,10 @@ use crate::Context;
 const ALL: usize = 10_000;
 /// How many bytes they may be: one trace there can have a hundred steps.
 const BYTES: usize = 16 << 20;
+
+/// How many ways to one name a push tells, and how many bytes in all.
+const BRIEF: usize = 3;
+const BRIEF_BYTES: usize = 8 * 1024;
 
 /// `co callers traces [<head or link>] [--since <base>] [--name <name>] [--all]`
 #[derive(Debug, Args)]
@@ -53,6 +62,32 @@ pub struct TracesArgs {
 }
 
 impl TracesArgs {
+    /// `traces` of a change since `since` for whoever pushed it: the shortest of each name, and how to print the rest.
+    pub(crate) fn brief(traces: &Traces, since: &Sha) -> Result<String, Refusal> {
+        let all = TracesArgs {
+            of: Change::Commit(traces.head.to_string()),
+            since: Some(since.to_string()),
+            name: Vec::new(),
+            all: false,
+            most: BRIEF,
+        };
+        let mut text = Vec::new();
+        all.write(traces, false, &mut text)
+            .map_err(|error| Refusal::new(format!("co callers: {error}")))?;
+        let mut text = String::from_utf8_lossy(&text).into_owned();
+        if text.len() > BRIEF_BYTES {
+            let end = text.floor_char_boundary(BRIEF_BYTES);
+            let end = text[..end].rfind('\n').map_or(0, |end| end + 1);
+            let left = text[end..].lines().count();
+            text.truncate(end);
+            text.push_str(&format!(
+                "{left} more lines: `co callers traces {} --since {since}`\n",
+                traces.head
+            ));
+        }
+        Ok(text)
+    }
+
     /// Writes them to the command's output, one by one.
     pub fn tell(&self, ctx: &mut Context<'_>) -> Result<(), Refusal> {
         let (traces, kept) = match self.kept(ctx)? {
@@ -88,12 +123,16 @@ impl TracesArgs {
 
     fn made(&self, ctx: &Context<'_>) -> Result<Traces, Refusal> {
         let followed = self.of.followed(self.since.as_deref(), ctx)?;
-        for shelf in &followed.shelves {
-            if let Some(traces) = shelf.traces(&followed.asked(), &System::default())? {
-                return Ok(traces);
+        let traces = followed.told(Needs::Calls, ctx, |shelf| {
+            Ok(shelf.traces(&followed.asked(), &System::default())?)
+        })?;
+        match traces {
+            Answered::Now(traces) => Ok(traces),
+            Answered::Waits(waits) => {
+                let again = format!("co callers traces {}", self.of);
+                Err(followed.no_index(&waits, &again)?)
             }
         }
-        Err(followed.no_index(&format!("co callers traces {}", self.of))?)
     }
 
     fn write(&self, traces: &Traces, kept: bool, out: &mut dyn Write) -> io::Result<()> {

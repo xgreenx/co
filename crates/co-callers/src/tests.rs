@@ -1,10 +1,15 @@
 //! The tests of a commit and what each can run: by it a change is told which of them it affects.
 
 use crate::{
+    compiled::{
+        Again,
+        Script,
+    },
+    index::Cut,
     links::{
         Links,
-        Piece,
         Reads,
+        Spoken,
         StandsFor,
     },
     manifests::Manifests,
@@ -12,7 +17,6 @@ use crate::{
     texts::{
         Files,
         Ids,
-        Texts,
     },
 };
 use co_core::{
@@ -24,13 +28,13 @@ use serde::{
     Serialize,
 };
 use std::{
-    cmp::Reverse,
     collections::{
         BTreeMap,
         BTreeSet,
         HashMap,
         HashSet,
     },
+    fmt,
     iter,
     mem,
 };
@@ -44,13 +48,13 @@ const WORKSPACE: &str = "MetadataCommand";
 /// The command by which a test has cargo read the manifests of the whole workspace, and what names cargo beside it.
 const METADATA: &str = "metadata";
 const CARGO: &str = "cargo";
-/// The word by which a command starts an example.
-const EXAMPLE: &str = "--example";
+/// The words by which a command starts an example, or all of them.
+const STARTS_ONE: [&str; 2] = ["--example", "--examples"];
 /// The folder of a package's examples.
 pub(crate) const EXAMPLES: &str = "examples";
-/// What a build script prints before a path to be built again for: it is built again for nothing else then.
-const BUILT_FOR: &str = "rerun-if-changed=";
-/// The file of a package's build script.
+/// How many files a list may name, each counted for each piece and each build script that reads it.
+const MOST_READS: usize = 1_000_000;
+/// The usual file of a package's build script.
 pub(crate) const SCRIPT: &str = "build.rs";
 
 /// The tests of a commit.
@@ -60,6 +64,8 @@ pub(crate) struct Tests {
     pub(crate) commit: Sha,
     /// Its code, tests included, with who uses what.
     pub(crate) links: Links,
+    /// The files that the compiler read.
+    pub(crate) files: BTreeSet<String>,
     /// The files that the build script of each package reads, by the package.
     pub(crate) scripts: BTreeMap<String, BTreeSet<Reads>>,
     /// The tests that the compiler left out, as code for another system, by file and name.
@@ -115,11 +121,36 @@ pub struct Affected {
     pub unread: Vec<String>,
 }
 
+/// A change whose tests only the list of its files tells, where they have none that is whole.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NoList {
+    /// Which change asks for it, in one clause.
+    pub what: String,
+    /// What their list lacks, in one sentence; none where they have no list.
+    pub lacks: Option<String>,
+}
+
+impl fmt::Display for NoList {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let NoList { what, lacks } = self;
+        write!(
+            f,
+            "{what}, and only the compiler's list of these files tells which tests that affects: "
+        )?;
+        match lacks {
+            Some(lacks) => write!(f, "it is not whole: {}", lacks.trim_end_matches('.')),
+            None => f.write_str("it is not made yet"),
+        }
+    }
+}
+
 /// Which tests a change can affect.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Picked {
     /// Every one: why, in one sentence.
     All(String),
+    /// Only the list of the changed files tells, and there is no whole one.
+    Unlisted(NoList),
     /// These, with why all tests of some packages are among them, a sentence each.
     Some {
         /// They.
@@ -130,10 +161,23 @@ pub enum Picked {
 }
 
 impl Picked {
+    /// Whether fewer tests run by these than by `other`. Where neither tells which, the one that says so is the narrower.
+    pub(crate) fn is_narrower(&self, other: &Picked) -> bool {
+        let width = |picked: &Picked| match picked {
+            Picked::Some { tests, .. } => (0, tests.len()),
+            Picked::Unlisted(_) => (1, 0),
+            Picked::All(_) => (2, 0),
+        };
+        width(self) < width(other)
+    }
+
     /// Those that are among these or among `other`.
     pub(crate) fn or(self, other: Picked) -> Picked {
         match (self, other) {
             (Picked::All(why), _) | (_, Picked::All(why)) => Picked::All(why),
+            (Picked::Unlisted(what), _) | (_, Picked::Unlisted(what)) => {
+                Picked::Unlisted(what)
+            }
             (
                 Picked::Some { tests, whole },
                 Picked::Some {
@@ -157,7 +201,9 @@ impl Picked {
     /// among the tests `known` there.
     pub(crate) fn and(self, other: Picked, known: &BTreeSet<Test>) -> Picked {
         match (self, other) {
-            (Picked::All(_), some) | (some, Picked::All(_)) => some,
+            (Picked::All(_), some) | (some, Picked::All(_) | Picked::Unlisted(_)) => some,
+            // Those that `other` does not know may be among them.
+            (unlisted @ Picked::Unlisted(_), Picked::Some { .. }) => unlisted,
             (Picked::Some { mut tests, whole }, Picked::Some { tests: also, .. }) => {
                 let also: BTreeSet<Test> = also.into_iter().collect();
                 tests.retain(|test| also.contains(test) || !known.contains(test));
@@ -168,38 +214,112 @@ impl Picked {
 }
 
 impl Tests {
-    /// Those of `links`, the code of the commit of `files`, of which the compiler read `code`.
-    pub(crate) fn of<'f>(
+    /// The list where other people wrote the code. A test is picked by its whole name and its whole file, so a list
+    /// with a text that would be cut picks every test.
+    pub(crate) fn cut(mut self) -> Tests {
+        let is_whole = |text: &str| {
+            let mut cut = text.to_owned();
+            cut.cut();
+            cut == text
+        };
+        if !self.texts().all(is_whole) {
+            let why = "a name in it is too long, or holds a sign that no name has";
+            return Tests::lacking(&self.commit, why.to_owned());
+        }
+        self.lacks.iter_mut().for_each(Cut::cut);
+        self
+    }
+
+    /// The names and the paths in it.
+    fn texts(&self) -> impl Iterator<Item = &str> {
+        let pieces = self.links.pieces.iter().flat_map(|piece| {
+            let reads = piece.reads.iter().map(|reads| &reads.path);
+            [&piece.package, &piece.name, &piece.file]
+                .into_iter()
+                .chain(&piece.test)
+                .chain(reads)
+        });
+        let packages = self.links.packages.iter();
+        let scripts = self.scripts.iter().flat_map(|(package, reads)| {
+            iter::once(package).chain(reads.iter().map(|reads| &reads.path))
+        });
+        let left_out = self.left_out.iter();
+        pieces
+            .chain(packages.flat_map(|(folder, name)| [folder, name]))
+            .chain(scripts)
+            .chain(left_out.flat_map(|(file, name)| [file, name]))
+            .chain(&self.files)
+            .map(String::as_str)
+    }
+
+    /// Those of `links`, the code of the commit of `files`, each piece of which is `spoken`, with the build `scripts` of its
+    /// packages by their folders. The compiler read `code`.
+    pub(crate) fn of(
         mut links: Links,
+        spoken: &[Spoken],
+        scripts: &BTreeMap<String, Script>,
+        code: BTreeSet<String>,
         files: &Files<'_>,
-        code: impl Iterator<Item = &'f String>,
     ) -> Result<Tests, RunError> {
         let ids = files.ids()?;
-        let script = |folder: &str| match folder {
-            "" => SCRIPT.to_owned(),
-            folder => format!("{folder}/{SCRIPT}"),
-        };
-        let scripts: Vec<String> = links.packages.keys().map(|one| script(one)).collect();
-        let scripts = files.texts(scripts.iter().map(String::as_str))?;
-        let texts = files.texts(code.map(String::as_str))?;
         let paths = Paths::of(&links, &ids);
-        let read = paths.read_by_pieces(&texts);
-        let scripts = links.packages.iter().filter_map(|(folder, package)| {
-            let text = scripts.get(&script(folder))?;
-            let lines: Vec<&str> = text.lines().collect();
-            Some((package.clone(), paths.read_by_script(&lines, folder)))
+        let too_many = || {
+            let why = format!("its code names files more than {MOST_READS} times");
+            Ok(Tests::lacking(files.commit, why))
+        };
+        let mut read_by_scripts = BTreeMap::new();
+        let mut count = code.len();
+        for (folder, script) in scripts {
+            let found = paths.read_by_script(script, folder);
+            count += found.len();
+            if count > MOST_READS {
+                return too_many();
+            }
+            read_by_scripts.insert(script.package.clone(), found);
+        }
+        let mut read = Vec::new();
+        for (piece, spoken) in links.pieces.iter().zip(spoken) {
+            let home = paths.links.home_of(&piece.file);
+            let home = home.map_or("", |(folder, _)| folder);
+            let beside = piece.file.rsplit_once('/').map_or("", |(folder, _)| folder);
+            let found = paths.read(spoken, home, &[home, beside], piece.for_tests);
+            count += found.len();
+            if count > MOST_READS {
+                return too_many();
+            }
+            read.push(found);
+        }
+        let untold = scripts.values().filter(|one| one.again == Again::Untold);
+        let lacks = untold.map(|script| {
+            format!(
+                "What `{}` is built again for is not known: cargo left nothing of what it printed.",
+                script.file
+            )
         });
-        let scripts = scripts.collect();
+        let lacks = lacks.collect();
         for (piece, reads) in links.pieces.iter_mut().zip(read) {
             piece.reads = reads;
         }
         Ok(Tests {
             commit: files.commit.clone(),
             links,
-            scripts,
+            files: code,
+            scripts: read_by_scripts,
             left_out: BTreeSet::new(),
-            lacks: Vec::new(),
+            lacks,
         })
+    }
+
+    /// No list of `commit`, for `why`: a change of it picks every test.
+    fn lacking(commit: &Sha, why: String) -> Tests {
+        Tests {
+            commit: commit.clone(),
+            links: Links::default(),
+            files: BTreeSet::new(),
+            scripts: BTreeMap::new(),
+            left_out: BTreeSet::new(),
+            lacks: vec![why],
+        }
     }
 
     pub(crate) fn written(&self) -> serde_json::Result<Vec<u8>> {
@@ -246,9 +366,6 @@ struct Paths<'l> {
     named: HashMap<&'l str, Vec<&'l str>>,
 }
 
-/// The first line of the innermost pieces that a line belongs to and their last one, with their numbers.
-type Innermost = (Option<(u32, Reverse<u32>)>, Vec<u32>);
-
 impl<'l> Paths<'l> {
     fn of(links: &'l Links, ids: &'l Ids) -> Paths<'l> {
         let mut named: HashMap<&str, Vec<&str>> = HashMap::new();
@@ -259,96 +376,87 @@ impl<'l> Paths<'l> {
         Paths { links, ids, named }
     }
 
-    /// What each piece may read, in their order; `texts` holds their files.
-    fn read_by_pieces(&self, texts: &Texts) -> Vec<BTreeSet<Reads>> {
-        let mut of_file: BTreeMap<&str, Vec<(u32, &Piece)>> = BTreeMap::new();
-        for (number, piece) in self.links.numbered() {
-            of_file
-                .entry(&piece.file)
-                .or_default()
-                .push((number, piece));
-        }
-        let mut read = vec![BTreeSet::new(); self.links.pieces.len()];
-        for (file, pieces) in of_file {
-            let Some(text) = texts.get(file) else {
-                continue;
-            };
-            let home = self.links.home_of(file).map_or("", |(folder, _)| folder);
-            let beside = file.rsplit_once('/').map_or("", |(folder, _)| folder);
-            for (number, lines) in text.own_lines(&pieces) {
-                let for_tests = self.links.piece(number).is_some_and(|one| one.for_tests);
-                if let Some(read) = read.get_mut(number as usize) {
-                    *read = self.read(&lines, home, &[home, beside], for_tests);
-                }
+    /// What the build script of the package at `home` reads: cargo builds it again for its own file and for what it printed,
+    /// else for all of its package. It finds the folders above by code, so what it names may stand in each of them.
+    fn read_by_script(&self, script: &Script, home: &str) -> BTreeSet<Reads> {
+        let whole = |path: &String| Reads {
+            path: path.clone(),
+            code: true,
+        };
+        let mut read = BTreeSet::from([whole(&script.file)]);
+        match &script.again {
+            Again::For(paths) => read.extend(paths.iter().map(whole)),
+            Again::Untold => {}
+            Again::ForItsPackage => {
+                let folders = iter::successors(Some(home), |folder| {
+                    match folder.rsplit_once('/') {
+                        Some((above, _)) => Some(above),
+                        None => (!folder.is_empty()).then_some(""),
+                    }
+                });
+                let folders: Vec<&str> = folders.collect();
+                read.extend(self.read(&script.spoken, home, &folders, true));
+                // A script that reads code names it: else each change of code would run every test of the package.
+                read.insert(Reads {
+                    path: home.to_owned(),
+                    code: false,
+                });
             }
         }
         read
     }
 
-    /// What `lines` may read, the build script of the package at `home`. It finds the folders above by code, so what it names
-    /// may stand in each of them. Where it names a file and says what it is built again for, it reads no other of its package.
-    fn read_by_script(&self, lines: &[&str], home: &str) -> BTreeSet<Reads> {
-        let folders =
-            iter::successors(Some(home), |folder| match folder.rsplit_once('/') {
-                Some((above, _)) => Some(above),
-                None => (!folder.is_empty()).then_some(""),
-            });
-        let folders: Vec<&str> = folders.collect();
-        let mut read = self.read(lines, home, &folders, true);
-        let of_home = Reads {
-            path: home.to_owned(),
-            code: false,
-        };
-        let is_told = lines.iter().any(|line| line.contains(BUILT_FOR));
-        let own = Ids::led(home, SCRIPT);
-        let names = |one: &Reads| *one != of_home && Some(&one.path) != own.as_ref();
-        if is_told && read.iter().any(names) {
-            read.remove(&of_home);
-        }
-        read
-    }
-
-    /// What `lines` may read, code of the package at `home` that finds files from each of the `folders`. A word alone is a
-    /// path in code that serves the tests or a build: elsewhere it is mostly none.
-    fn read(
+    /// What code may read that is so `spoken`, of the package at `home` and finding files from each of the `folders`. A word
+    /// alone is a path in code that serves the tests or a build: elsewhere it is mostly none.
+    fn read<'s>(
         &self,
-        lines: &[&str],
+        spoken: &'s Spoken,
         home: &str,
         folders: &[&str],
         for_tests: bool,
     ) -> BTreeSet<Reads> {
-        let has = |word: &str| lines.iter().any(|line| line.contains(word));
-        let finds_home = has(HOME);
         let mut read = BTreeSet::new();
-        let mut outside_texts = lines.iter().flat_map(|line| line.split('"').step_by(2));
-        if outside_texts.any(|code| code.contains(WORKSPACE)) {
+        if spoken.names.contains(WORKSPACE) {
             read.extend(self.links.packages.keys().map(|folder| Reads {
                 path: folder.clone(),
                 code: true,
             }));
         }
-        let names_cargo = || lines.iter().any(|line| line.to_lowercase().contains(CARGO));
-        // Between two quotes stands a text.
-        let texts = lines
+        let words = || {
+            let texts = spoken.texts.iter();
+            texts.flat_map(|text| text.split_whitespace())
+        };
+        let is_cargo = |word: &str| word.eq_ignore_ascii_case(CARGO);
+        if for_tests
+            && words().any(|word| word == METADATA)
+            && words()
+                .chain(spoken.names.iter().map(String::as_str))
+                .any(is_cargo)
+        {
+            let all = Manifests::files(self.links).into_iter();
+            read.extend(all.map(|path| Reads { path, code: false }));
+        }
+        let starts_one =
+            |word: &str| STARTS_ONE.contains(&word.split('=').next().unwrap_or(word));
+        if words().any(starts_one) {
+            let packages = self.links.packages.keys();
+            let all = packages.filter_map(|folder| Ids::led(folder, EXAMPLES));
+            read.extend(all.map(|path| Reads { path, code: true }));
+        }
+        let below_home = |text: &'s str| text.strip_prefix(HOME_IN_A_PATH);
+        let finds_home = spoken
+            .texts
             .iter()
-            .flat_map(|line| line.split('"').skip(1).step_by(2))
-            .map(|text| text.strip_prefix(HOME_IN_A_PATH).unwrap_or(text))
-            .map(|text| text.split_once(BUILT_FOR).map_or(text, |(_, path)| path));
+            .any(|text| text == HOME || below_home(text).is_some());
+        // A path is one line.
+        let texts = spoken.texts.iter().filter(|text| !text.contains('\n'));
+        let texts = texts.map(|text| below_home(text).unwrap_or(text));
         let behind_home = |text| Leads::behind_home(text).filter(|_| finds_home);
         let texts = texts
             .flat_map(|text| [Some(text), behind_home(text)])
             .flatten();
         let mut stays = true;
         for text in texts {
-            if for_tests && text == METADATA && names_cargo() {
-                let all = Manifests::files(self.links).into_iter();
-                read.extend(all.map(|path| Reads { path, code: false }));
-            }
-            if text.contains(EXAMPLE) {
-                let packages = self.links.packages.keys();
-                let all = packages.filter_map(|folder| Ids::led(folder, EXAMPLES));
-                read.extend(all.map(|path| Reads { path, code: true }));
-            }
             let is_path = text.contains(['/', '.']);
             let text = match text.split_once('{') {
                 // It leads up from what the code puts in, so nobody knows where to.
@@ -416,40 +524,6 @@ impl<'l> Paths<'l> {
             path: (*file).to_owned(),
             code: false,
         })
-    }
-}
-
-/// The text of a file.
-pub(crate) trait Lined {
-    /// The lines of each of `pieces`, which it holds, by their numbers: those of a piece inside another are that one's.
-    fn own_lines(&self, pieces: &[(u32, &Piece)]) -> BTreeMap<u32, Vec<&str>>;
-}
-
-impl Lined for str {
-    fn own_lines(&self, pieces: &[(u32, &Piece)]) -> BTreeMap<u32, Vec<&str>> {
-        let lines: Vec<&str> = self.lines().collect();
-        let mut innermost: Vec<Innermost> = vec![(None, Vec::new()); lines.len()];
-        for (number, piece) in pieces {
-            let place = Some((piece.first, Reverse(piece.last)));
-            let first = piece.first.saturating_sub(1) as usize;
-            let own = innermost.iter_mut().take(piece.last as usize).skip(first);
-            for (known, owners) in own {
-                if place > *known {
-                    *known = place;
-                    owners.clear();
-                }
-                if place == *known {
-                    owners.push(*number);
-                }
-            }
-        }
-        let mut own: BTreeMap<u32, Vec<&str>> = BTreeMap::new();
-        for (line, (_, owners)) in lines.into_iter().zip(innermost) {
-            for owner in owners {
-                own.entry(owner).or_default().push(line);
-            }
-        }
-        own
     }
 }
 

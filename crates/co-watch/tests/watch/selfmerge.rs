@@ -17,7 +17,6 @@ use std::{
 
 use co_core::{
     Acts,
-    Build,
     Decision,
     Doer,
     LintsPassed,
@@ -358,7 +357,6 @@ impl Desk {
             },
             turns: Arc::new(TurnServed {
                 state: tasks.suite().root().to_owned(),
-                build: Build::at(tasks.suite().root().join("build")),
                 reviewed: Arc::new(Unknown),
                 here: Here { places: Vec::new() },
                 writes: Mutex::default(),
@@ -630,6 +628,7 @@ fn a_complete_line_waits_the_time_its_company_gives_a_hold() {
                 offer: false,
                 wake: None,
                 about: None,
+                teller: None,
             }));
         }
         let complete = Complete {

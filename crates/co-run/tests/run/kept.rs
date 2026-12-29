@@ -16,6 +16,7 @@ use co_run::{
     Kept,
     KeptError,
     KeptPrograms,
+    ProgramFolders,
     SessionsCargo,
     Toolchain,
 };
@@ -54,7 +55,12 @@ impl Machine {
     }
 
     fn kept(&self) -> KeptPrograms {
-        KeptPrograms::of(&Home::at(self.home.path()), &self.home.path().join("state"))
+        self.kept_by(ProgramFolders::default())
+    }
+
+    fn kept_by(&self, folders: ProgramFolders) -> KeptPrograms {
+        let state = self.home.path().join("state");
+        KeptPrograms::of(&Home::at(self.home.path()), &state, folders)
     }
 }
 
@@ -126,6 +132,23 @@ fn a_toolchain_outside_rustup_s_own_has_no_copy() {
         assert!(name.parse::<Toolchain>().is_err(), "{name}");
     }
     assert!(!machine.home.path().join("state/kept/cargo/linked").exists());
+}
+
+/// Break: look for forge in Foundry's usual folder, whatever the settings name.
+#[test]
+fn forge_is_copied_from_the_folder_that_holds_it() {
+    let machine = Machine::new();
+    let forge = machine.home.path().join(".tools/bin/forge");
+    machine.put(&forge, "#!/bin/sh\necho one\n");
+    let named = vec!["~/.none/bin".to_owned(), "~/.tools/bin".to_owned()];
+    let folders = ProgramFolders::try_from(named).expect("folders");
+    let copy = machine.kept_by(folders).lay(&Kept::Forge).expect("laid");
+    assert_eq!(
+        fs::read(copy).expect("the copy"),
+        fs::read(forge).expect("forge")
+    );
+    let usual = machine.kept().lay(&Kept::Forge);
+    assert!(matches!(usual, Err(KeptError::Missing(_))), "{usual:?}");
 }
 
 /// forge's copy is laid from Foundry's folder like cargo's and laid again once forge is replaced; a forge that is a link

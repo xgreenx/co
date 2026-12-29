@@ -334,6 +334,7 @@ impl Company<'_> {
                     seen: None,
                     parts: Vec::new(),
                     met: Vec::new(),
+                    beside: None,
                 };
                 let end = RowEnd {
                     row: large,

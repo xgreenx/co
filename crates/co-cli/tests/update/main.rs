@@ -9,6 +9,7 @@ use std::{
         BTreeSet,
     },
     env,
+    error::Error,
     ffi::{
         OsStr,
         OsString,
@@ -138,6 +139,11 @@ use co_cli::{
             waited::Waited,
         },
     },
+    happened::{
+        Happened,
+        What,
+        Words,
+    },
     unwound::Unwound,
 };
 use co_command::shim::{
@@ -180,6 +186,7 @@ use co_core::{
 use co_fixtures::{
     Prepared,
     Program,
+    TELLS_LEVEL,
     daemon::Played,
     github::{
         FakeGitHub,
@@ -187,6 +194,7 @@ use co_fixtures::{
         ci_at,
         opened,
     },
+    level_behind,
     renamed::Renamed,
     settings::settings,
     staff::hired,
@@ -235,7 +243,9 @@ use co_store::{
     origin::NAMED,
     store::Store,
 };
+use co_sys::Behind;
 use co_watch::{
+    duty::Records,
     fencetests,
     train::{
         End,
@@ -263,6 +273,9 @@ use sha2::{
 };
 use tempfile::TempDir;
 
+#[cfg(target_os = "macos")]
+mod sandbox;
+
 /// A stand-in for cargo: it writes a binary into cargo's target folder, under a configured target triple as cargo does,
 /// names it in a compiler-artifact line as cargo writes one, after a line that is not JSON, one that is no object and a
 /// library's artifact and before another binary's, counts its builds, takes SLOW seconds when set, and with MOVE set
@@ -277,6 +290,7 @@ use tempfile::TempDir;
 const CARGO: &str = r#"#!/bin/sh
 echo build >> "$BUILDS"
 echo "$PWD $*" > "$SETTINGS.argv"
+sh -c "$TELLS_LEVEL" > "$SETTINGS.level"
 [ -z "$SLOW" ] || sleep "$SLOW"
 out="${CARGO_TARGET_DIR:-target}/${CARGO_BUILD_TARGET:+$CARGO_BUILD_TARGET/}release"
 [ "$1" != install ] || out=$CARGO_INSTALL_ROOT/bin
@@ -384,9 +398,35 @@ struct Heard {
     took: Option<Took>,
     /// The daemon that serves once the jobs restarted.
     serving: Option<Serving>,
+    /// Why it lets no draft be opened.
+    full: Option<Full>,
+}
+
+/// Why no draft is opened, from the first ask that finds no place.
+struct Full {
+    why: String,
+    /// How many asks find a place before.
+    places: AtomicUsize,
+}
+
+impl Full {
+    fn answers(&self) -> Option<String> {
+        let takes = |left: usize| left.checked_sub(1);
+        self.places
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, takes)
+            .is_err()
+            .then(|| self.why.clone())
+    }
 }
 
 impl Tell for Heard {
+    fn no_draft(&self, _: &Repo) -> Result<Option<String>, Refusal> {
+        match self.deaf {
+            true => Err(Refusal::new("co daemon not answering")),
+            false => Ok(self.full.as_ref().and_then(Full::answers)),
+        }
+    }
+
     fn serving(&self) -> Result<Option<Serving>, Refusal> {
         Ok(self.serving.clone())
     }
@@ -534,6 +574,7 @@ impl Checkout {
             ("LAUNCHES", launches.clone().into_os_string()),
             ("SETTINGS", folder.path().join("settings").into_os_string()),
             ("LAID", folder.path().join("laid").into_os_string()),
+            ("TELLS_LEVEL", TELLS_LEVEL.into()),
         ] {
             env.0.insert(OsString::from(name), value);
         }
@@ -733,6 +774,7 @@ impl Checkout {
             failures: Mutex::new(Vec::new()),
             took: None,
             serving: None,
+            full: None,
         };
         self.update_by(&env, &heard, min_free, github)
     }
@@ -765,6 +807,7 @@ impl Checkout {
             failures: Mutex::new(Vec::new()),
             took: None,
             serving: None,
+            full: None,
         };
         self.update_by(&self.env, &heard, 0, github)
     }
@@ -786,6 +829,13 @@ impl Checkout {
     /// Where the last build ran, and its arguments.
     fn built_with(&self) -> String {
         fs::read_to_string(self._folder.path().join("settings.argv")).expect("a build")
+    }
+
+    /// How the last build stood among the programs of this machine.
+    fn level(&self) -> String {
+        let level = self._folder.path().join("settings.level");
+        let level = fs::read_to_string(level).expect("a build");
+        level.trim().to_owned()
     }
 
     /// The settings the last build was given.
@@ -867,6 +917,7 @@ impl Checkout {
             failures: Mutex::default(),
             took,
             serving: None,
+            full: None,
         };
         self.update_by(&env, &heard, 0, &FakeGitHub::new())
     }
@@ -884,6 +935,7 @@ impl Checkout {
             failures: Mutex::new(Vec::new()),
             took: None,
             serving: None,
+            full: None,
         };
         self.update_by(&env, &heard, min_free, &FakeGitHub::new())
     }
@@ -896,6 +948,7 @@ impl Checkout {
             failures: Mutex::default(),
             took: None,
             serving: Some(serving),
+            full: None,
         };
         self.update_by(&self.env, &heard, 0, &FakeGitHub::new())
     }
@@ -1264,6 +1317,14 @@ fn an_update_builds_past_the_stand_in_of_cargo() {
 
     assert_eq!(ran.result, Ok(()), "{}", ran.err);
     assert_eq!(checkout.builds(), 1);
+}
+
+/// Break: build beside what somebody waits for.
+#[test]
+fn an_update_builds_behind_what_somebody_waits_for() {
+    let checkout = Checkout::open();
+    assert_eq!(checkout.update(&[]).result, Ok(()));
+    assert_eq!(checkout.level(), level_behind(Behind::Awaited.words()));
 }
 
 /// The program that serves lays git's hooks at each update, one that builds nothing too, so a hook that went missing
@@ -2397,6 +2458,7 @@ fn an_update_waits_for_the_running_one_then_builds_the_tree_it_left() {
                 failures: Mutex::new(Vec::new()),
                 took: None,
                 serving: None,
+                full: None,
             };
             let update = Update {
                 checkout: checkout.root.clone(),
@@ -3463,7 +3525,6 @@ fn only_the_files_the_services_read_once_restart_them() {
             "shell.toml",
             "slack.toml",
             "tests.toml",
-            "times.toml",
             "triggers.toml",
             "unreleased.toml",
             "wake.toml"
@@ -3497,49 +3558,6 @@ fn a_job_with_a_stale_code_requirement_is_loaded_again_from_its_plist() {
         "the other jobs are kickstarted"
     );
     assert_eq!(checkout.markers(), BTreeSet::new());
-}
-
-/// launchd loads no job for a program inside a sandbox, so one that is unloaded there stays down. The test starts itself
-/// again inside one. Break: unload the job first, or only say that launchd refused.
-#[cfg(target_os = "macos")]
-#[test]
-fn a_job_that_could_not_be_loaded_again_stays_loaded() {
-    const WITHIN: &str = "CO_TEST_WITHIN";
-    if env::var_os(WITHIN).is_none() {
-        let ran = Command::new(co_core::SANDBOX)
-            .args(["-p", "(version 1)(allow default)"])
-            .arg(env::current_exe().expect("this program"))
-            .args([
-                "--exact",
-                "a_job_that_could_not_be_loaded_again_stays_loaded",
-                "--nocapture",
-            ])
-            .env(WITHIN, "1")
-            .output()
-            .expect("the sandbox");
-        let said = String::from_utf8_lossy(&ran.stdout);
-        let why = String::from_utf8_lossy(&ran.stderr);
-        assert!(
-            ran.status.success() && said.contains("1 passed"),
-            "{said}{why}"
-        );
-        return;
-    }
-    let checkout = Checkout::open();
-    let job = Job::Daemon.to_string();
-
-    let ran = checkout.update(&[("LOADED", "1"), ("STALE", &job)]);
-
-    let launches = checkout.launches();
-    let daemon: Vec<&String> =
-        launches.iter().filter(|line| line.contains(&job)).collect();
-    assert_eq!(
-        daemon,
-        [&format!("print gui/{}/{job}", getuid().as_raw())],
-        "nothing ends it"
-    );
-    assert!(ran.err.contains("outside the lock"), "{}", ran.err);
-    assert_eq!(checkout.markers(), [".co-restart-daemon".to_owned()].into());
 }
 
 /// A new binary in between keeps the job's marker. Break: write the plist after the bootout, or the markers anew.
@@ -4019,6 +4037,7 @@ impl Paged {
             failures: Mutex::new(Vec::new()),
             took: None,
             serving: None,
+            full: None,
         };
         checkout.update_by(&env, &heard, 0, github)
     }
@@ -4826,15 +4845,10 @@ impl Drafted for Offer<'_> {
             own: None,
             branch: Some(self.branch),
             files: &[],
-            text: &self.text(),
+            text: self.body,
         };
         assert!(change.brings_version(), "{}: nothing joins it", self.branch);
-        match change.alone() {
-            true => Ok((self.branch.to_owned(), self.body.to_owned())),
-            false => Err(Refusal::new(
-                "five ready requests hold it: its text says no `Alone:`",
-            )),
-        }
+        Ok((self.branch.to_owned(), self.body.to_owned()))
     }
 }
 
@@ -5233,8 +5247,16 @@ struct Versions {
     told: bool,
     /// Whether the open requests are drafts, as nobody made them ready.
     drafts: bool,
+    /// Why the daemon lets no draft be opened.
+    full: Option<String>,
+    /// How many asks of a call find a place before.
+    places: usize,
+    /// Whether the daemon does not answer.
+    deaf: bool,
     /// What GitHub has of the commits after the first, and what comes of their builds here.
     here: ByMachine,
+    /// How long a look waits for a duty that fails to work again.
+    works_within: Duration,
 }
 
 /// The commits after the first version of which GitHub has no program, and the builds of them on this machine.
@@ -5388,7 +5410,11 @@ impl Versions {
             again: false,
             told: true,
             drafts: false,
+            full: None,
+            places: 0,
+            deaf: false,
             here: ByMachine::default(),
+            works_within: AGAIN,
         }
     }
 
@@ -5597,10 +5623,14 @@ impl Versions {
         let (github, env) = self.world();
         let heard = Heard {
             launches: self.checkout.launches.clone(),
-            deaf: false,
+            deaf: self.deaf,
             failures: Mutex::default(),
             took: None,
             serving: None,
+            full: self.full.clone().map(|why| Full {
+                why,
+                places: AtomicUsize::new(self.places),
+            }),
         };
         let work = self.checkout._folder.path();
         let way = Way {
@@ -5619,6 +5649,8 @@ impl Versions {
             trial: self,
             builds: self,
             work,
+            state: &work.join("state"),
+            works_within: self.works_within,
             up_within: Duration::from_secs(3),
         };
         match does {
@@ -5716,15 +5748,7 @@ impl Versions {
     /// How far one call of the daemon came.
     fn once(&self) -> End {
         self.go("next").expect("an answer");
-        let file = self
-            .checkout
-            ._folder
-            .path()
-            .join("co-update/versions/next.json");
-        let last = fs::read(file).expect("the last call");
-        serde_json::from_slice::<LastCall>(&last)
-            .expect("its end")
-            .end
+        self.told().expect("the last call")
     }
 
     /// The branches of origin that a version's request may have.
@@ -6756,7 +6780,7 @@ impl Versions {
 fn the_next_version_is_tried_during_the_look_and_merges_after_it() {
     let versions = Versions::watched(
         "2s",
-        "date -u '+%Y-%m-%dT%H:%M:%S.999Z ERROR a broken pipe' >> daemon.log",
+        "date -u '+%Y-%m-%dT%H:%M:%S.999Z ERROR co_door: a broken pipe' >> daemon.log",
     );
 
     let failed = versions.go("0.3.0").expect_err("a new fault").to_string();
@@ -6798,7 +6822,7 @@ fn the_next_version_is_tried_during_the_look_and_merges_after_it() {
 fn a_way_back_has_the_open_request_of_the_next_version_wait_for_an_answer() {
     let mut versions = Versions::watched(
         "2s",
-        "date -u '+%Y-%m-%dT%H:%M:%S.999Z ERROR a broken pipe' >> daemon.log",
+        "date -u '+%Y-%m-%dT%H:%M:%S.999Z ERROR co_door: a broken pipe' >> daemon.log",
     );
     versions.go("0.3.0").expect_err("a new fault");
     let origin = versions.origin.clone();
@@ -6974,31 +6998,67 @@ fn a_call_of_the_daemon_writes_what_stopped_it() {
     versions.by_itself = true;
     versions.approved = true;
     versions.faulty = true;
-    let file = versions
-        .checkout
-        ._folder
-        .path()
-        .join("co-update/versions/next.json");
-    let ends = || {
-        versions.go("next").expect("an answer");
-        let last = fs::read(&file).expect("the last call");
-        serde_json::from_slice::<LastCall>(&last)
-            .expect("its end")
-            .end
-    };
     let away = versions.origin.with_extension("away");
     fs::rename(&versions.origin, &away).expect("no origin");
-    let missed = ends();
+    let missed = versions.once();
     fs::rename(&away, &versions.origin).expect("the origin again");
-    let stopped = ends();
+    let stopped = versions.once();
 
     assert!(matches!(&missed, End::Missed(_)), "{missed:?}");
-    for stopped in [stopped, ends()] {
+    for stopped in [stopped, versions.once()] {
         assert!(
             matches!(&stopped, End::Stopped(why) if why.contains("a take is not refused")),
             "{stopped:?}"
         );
     }
+}
+
+/// Breaks: open a request beside as many drafts as may be; try the version first; or take it for a step that a later call may
+/// pass, of which a lead hears at the second one alone.
+#[test]
+fn a_version_stops_where_no_draft_more_may_be_open() {
+    let mut versions = Versions::open("");
+    versions.by_itself = true;
+    let why = "acme/company has 3 drafts: 5, 6, 7";
+    versions.full = Some(why.to_owned());
+    let stopped = versions.once();
+    assert!(
+        matches!(&stopped, End::Stopped(said) if said.contains(why)),
+        "{stopped:?}"
+    );
+    assert!(versions.requests.lock().whole().is_empty());
+    assert!(versions.tried.lock().whole().is_empty(), "no trial ran");
+
+    versions.full = None;
+    let opened = versions.once();
+    assert!(matches!(&opened, End::Opened(_)), "{opened:?}");
+}
+
+/// Break: look at the open drafts before the trial alone.
+#[test]
+fn a_version_stops_where_the_last_place_was_taken_during_its_trial() {
+    let mut versions = Versions::open("");
+    versions.by_itself = true;
+    let why = "acme/company has 3 drafts: 5, 6, 7";
+    versions.full = Some(why.to_owned());
+    versions.places = 1;
+    let stopped = versions.once();
+    assert!(
+        matches!(&stopped, End::Stopped(said) if said.contains(why)),
+        "{stopped:?}"
+    );
+    assert_eq!(versions.tried.lock().whole().len(), 1, "its trial ran");
+    assert!(versions.requests.lock().whole().is_empty());
+}
+
+/// Break: stop where the daemon does not tell how many drafts are open.
+#[test]
+fn a_version_goes_on_beside_a_daemon_that_does_not_answer() {
+    let mut versions = Versions::open("");
+    versions.by_itself = true;
+    versions.deaf = true;
+    let opened = versions.once();
+    assert!(matches!(&opened, End::Opened(_)), "{opened:?}");
 }
 
 /// Break: merge the open request.
@@ -7007,24 +7067,12 @@ fn a_call_of_the_daemon_merges_nothing_and_writes_how_far_it_came() {
     let mut versions = Versions::open("");
     versions.by_itself = true;
     versions.approved = true;
-    let file = versions
-        .checkout
-        ._folder
-        .path()
-        .join("co-update/versions/next.json");
-    let ends = |versions: &Versions| {
-        versions.go("next").expect("an answer");
-        let last = fs::read(&file).expect("the last call");
-        serde_json::from_slice::<LastCall>(&last)
-            .expect("its end")
-            .end
-    };
-    let opened = ends(&versions);
-    let waits = ends(&versions);
+    let opened = versions.once();
+    let waits = versions.once();
     let stood = versions.branches();
     versions.merged(1);
-    let live = ends(&versions);
-    let newest = ends(&versions);
+    let live = versions.once();
+    let newest = versions.once();
 
     assert!(
         matches!(&opened, End::Opened(opened) if opened.pr == Origin::link(1)),
@@ -7772,156 +7820,424 @@ fn the_way_back_undoes_the_request_that_moved_the_pin() {
     }
 }
 
-/// A new fault stops each look until somebody says why it is no reason to go back. Breaks: pass over a fault that the time
-/// before has not; stop on one that every start brings, or that came before; read no log for a version that serves
-/// already; forget the reason, or take one before a look named a fault; say
-/// nothing of a known one that comes far more often.
-#[test]
-fn a_new_fault_in_the_log_stops_each_look_until_it_is_seen() {
-    for (starts, earlier, times, stops) in [
-        ("[]", None, 1, true),
-        ("[]", Some("2h"), 1, true),
-        ("[]", Some("30m"), 1, false),
-        ("[]", Some("30m"), 4, false),
-        ("[\"broken pipe\"]", None, 1, false),
-    ] {
-        let mut versions = Versions::open(&format!(
+/// How long a look waits for a duty that fails to work again, in these tests.
+const AGAIN: Duration = Duration::from_millis(200);
+
+/// 0.3.0, which serves and whose look took 100 ms, and what stands in the work folder.
+struct Looked {
+    versions: Versions,
+    /// When it took its place.
+    began: Timestamp,
+}
+
+impl Looked {
+    fn open() -> Looked {
+        let mut versions = Versions::open(
             "passed = [[\"/bin/sh\", \"-c\", \"echo told >&2; exit 1\"]]\n\
-             log = {{ file = \"daemon.log\", after = \"100ms\", before = \"1h\", starts = {starts} }}\n"
-        ));
-        let log = versions.checkout._folder.path().join("daemon.log");
-        fs::write(&log, "").expect("the log");
+             log = { file = \"daemon.log\", after = \"100ms\", before = \"1h\", starts = [\"broken pipe\"] }\n",
+        );
+        fs::write(versions.checkout._folder.path().join("daemon.log"), "")
+            .expect("the log");
         versions.approved = true;
         versions.go("0.3.0").expect("a request");
         versions.go("0.3.0").expect("no fault yet");
         let link = fs::symlink_metadata(versions.checkout.bin.join("co-current"))
             .expect("the link");
-        let installed =
+        let began =
             Timestamp::try_from(link.modified().expect("its time")).expect("a time");
-        let earlier = earlier
-            .map(|ago: &str| installed - ago.parse::<SignedDuration>().expect("a time"));
-        let lines = earlier.into_iter().chain(vec![installed; times]).zip(17..);
+        Looked { versions, began }
+    }
+
+    fn work(&self) -> &Path {
+        self.versions.checkout._folder.path()
+    }
+
+    /// Its log holds `lines`, each so long after it began.
+    fn logs(&self, lines: &[(&str, &str)]) {
         let lines: String = lines
-            .map(|(at, id)| format!("{at} ERROR a broken pipe {id}\n"))
+            .iter()
+            .map(|(after, line)| format!("{} {line}\n", self.at(after)))
             .collect();
-        fs::write(&log, lines).expect("the log");
-        let blind = versions.go_on("0.3.0", Some("a caller went away"));
+        fs::write(self.work().join("daemon.log"), lines).expect("the log");
+    }
 
-        let looked = versions.go("0.3.0").map_err(|e| e.to_string());
+    /// Its daemon wrote down `happened`, each so long after it began.
+    fn happened(&self, happened: &[(&str, What)]) {
+        let lines: String = happened
+            .iter()
+            .map(|(after, what)| Happened {
+                at: self.at(after),
+                what: what.clone(),
+            })
+            .map(|one| serde_json::to_string(&one).expect("a line") + "\n")
+            .collect();
+        let state = self.work().join("state");
+        fs::create_dir_all(&state).expect("the state");
+        fs::write(state.join("happened.jsonl"), lines).expect("what happened");
+    }
 
-        assert!(blind.is_err_and(|e| e.to_string().contains("named a fault that waits")));
-        let said = match &looked {
-            Ok(said) | Err(said) => said,
-        };
-        assert_eq!(looked.is_err(), stops, "{said}");
-        assert_eq!(said.contains("co version back"), stops, "{said}");
-        assert_eq!(said.contains("told"), !stops, "{said}");
-        let grown = "known, but 4 times, where as long a time before had 1 at most: ERROR a broken pipe #";
-        assert_eq!(said.contains(grown), times == 4, "{said}");
+    /// The duty `mail` fails since so long after it began; none that it works.
+    fn mail_fails(&self, since: Option<&str>) {
+        let records = Records::in_state(&self.work().join("state")).folder;
+        fs::create_dir_all(&records).expect("the records");
+        let fails = since.map(|since| {
+            format!(
+                "\"the letters\":{{\"since\":\"{}\",\"told\":false}}",
+                self.at(since)
+            )
+        });
+        let text = format!("{{{}}}", fails.unwrap_or_default());
+        fs::write(records.join("mail.failing.json"), text).expect("what fails");
+    }
+
+    fn at(&self, after: &str) -> Timestamp {
+        self.began + after.parse::<SignedDuration>().expect("a time")
+    }
+
+    /// Looks again: what it says where it passed, else why it stopped.
+    fn again(&self) -> Result<String, String> {
+        self.versions.go("0.3.0").map_err(|e| e.to_string())
+    }
+
+    /// The same once somebody said why the faults that it named are no reason to go back.
+    fn seen(&self) -> Result<String, String> {
+        let seen = self.versions.go_on("0.3.0", Some("a caller went away"));
+        seen.map_err(|e| e.to_string())
+    }
+}
+
+/// What a look says where it waits for a duty that fails.
+const WAITS_ON: &str = "a duty fails; the look waits until ";
+
+/// The output of a look, in which the duty `mail` works again once the look waits for it.
+struct Mends<'a> {
+    looked: &'a Looked,
+    said: String,
+}
+
+impl Write for Mends<'_> {
+    fn write(&mut self, piece: &[u8]) -> io::Result<usize> {
+        self.said.push_str(&String::from_utf8_lossy(piece));
+        if self.said.contains(WAITS_ON) {
+            self.looked.mail_fails(None);
+        }
+        Ok(piece.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A line of `module` with the field `error`, as the daemon writes it down.
+fn words(module: &str, words: &str, cause: &str) -> Words {
+    Words {
+        module: module.to_owned(),
+        fields: ["error".to_owned()].into(),
+        duty: None,
+        cause: Some(cause.to_owned()),
+        line: format!("{module}: {words} error={cause}"),
+    }
+}
+
+fn panicked(file: &str, duty: Option<&str>) -> What {
+    What::Panic {
+        file: file.to_owned(),
+        duty: duty.map(str::to_owned),
+        line: format!("panicked at {file}:3:9"),
+    }
+}
+
+/// A new fault stops each look until somebody says why it is no reason to go back, and what it says plays no part. Breaks: pass
+/// over an error, a panic or a state that did not read which the time before has not; stop on one that came before in other
+/// words; take what came longer ago than a look reads; read no fault for a version that serves already; forget the reason, or
+/// take one before a look named a fault; stop on a warning; pass over a panic or a state of a duty's turn, or take one for new
+/// that came outside a turn before; count what the daemon before wrote as it ended.
+#[test]
+fn a_new_fault_stops_each_look_until_it_is_seen() {
+    let error = |said| What::Error(words("co_door", said, "a broken pipe"));
+    let unread = |duty: Option<&str>| What::Unread {
+        path: "/state/seen.json".into(),
+        duty: duty.map(str::to_owned),
+    };
+    let warning = What::Warning(words("co_door", "slow", "a late answer"));
+    let known = error("in the words of the version before");
+    for (name, before, since, stops) in [
+        ("an error", None, error("no door"), true),
+        (
+            "a known error",
+            Some(("-30m", known.clone())),
+            error("no door"),
+            false,
+        ),
+        ("an old error", Some(("-2h", known)), error("no door"), true),
+        ("a warning", None, warning, false),
+        ("a panic", None, panicked("src/door.rs", None), true),
+        (
+            "a known panic",
+            Some(("-1m", panicked("src/door.rs", None))),
+            panicked("src/door.rs", Some("mail")),
+            false,
+        ),
+        (
+            "a duty's panic",
+            None,
+            panicked("src/door.rs", Some("mail")),
+            true,
+        ),
+        ("a state", None, unread(None), true),
+        ("a duty's state", None, unread(Some("mail")), true),
+        (
+            "the end of the daemon before",
+            Some(("1ms", error("no door"))),
+            What::Begins,
+            false,
+        ),
+    ] {
+        let looked = Looked::open();
+        let mut happened = vec![("-3h", What::Begins)];
+        happened.extend(before);
+        happened.extend([("2ms", What::Begins), ("3ms", since)]);
+        looked.happened(&happened);
+        let blind = looked.seen();
+
+        let again = looked.again();
+
+        assert!(
+            blind.is_err_and(|e| e.contains("named a fault that waits")),
+            "{name}"
+        );
+        let (Ok(said) | Err(said)) = &again;
+        assert_eq!(again.is_err(), stops, "{name}: {said}");
+        assert_eq!(said.contains("co version back"), stops, "{name}: {said}");
+        assert_eq!(said.contains("told"), !stops, "{name}: {said}");
         if stops {
-            assert!(said.contains("1 times: ERROR a broken pipe #"), "{said}");
-            let seen = versions
-                .go_on("0.3.0", Some("a caller went away"))
-                .expect("live");
-            let again = versions.go("0.3.0").expect("live");
-            for said in [seen, again] {
+            assert!(said.contains("1 times: "), "{name}: {said}");
+            for said in [looked.seen(), looked.again()] {
+                let said = said.expect("live");
                 assert!(
-                    said.contains("seen, a caller went away, 1 times")
+                    said.contains("seen, a caller went away, 1 times: ")
                         && said.contains("told"),
-                    "{said}"
+                    "{name}: {said}"
                 );
             }
         }
     }
 }
 
-/// Breaks: count one fault under each of its ids; leave out a panic, which has no time of its own; take what came before.
+/// A warning is printed: a new one, and a known one that comes far more often. Breaks: say nothing of either; know a warning by
+/// its words.
 #[test]
-fn a_log_s_faults_are_counted_by_their_words() {
-    let log = "2026-12-25T18:00:00Z ERROR old: gone\n\
-               2026-12-25T18:10:01.5Z  WARN co: a slow answer ms=812 id=M-17\n\
-               2026-12-25T18:10:02Z  INFO co: ERROR in a text\n\
-               thread 'main' panicked at src/a.rs:3:9:\n\
-               2026-12-25T18:10:03Z  WARN co: a slow answer ms=90 id=M-4\n";
-    let at = |time: &str| time.parse().expect("a time");
-    let since =
-        Faults::between(log, at("2026-12-25T18:10:00Z"), at("2026-12-25T18:20:00Z"));
+fn a_warning_of_a_version_is_printed_and_stops_nothing() {
+    let looked = Looked::open();
+    let warning = |module, said| What::Warning(words(module, said, "late"));
+    let mut happened = vec![
+        ("-3h", What::Begins),
+        ("-30m", warning("co_door", "as it was worded")),
+        ("0s", What::Begins),
+        ("1ms", warning("co_mail", "slow")),
+    ];
+    happened.extend(vec![("2ms", warning("co_door", "as it is worded now")); 4]);
+    looked.happened(&happened);
 
-    let slow = "WARN co: a slow answer ms=# id=M-#";
-    assert_eq!(
-        since.new_since(&Faults::default()),
-        [(slow, 2), ("thread 'main' panicked at src/a.rs:#:#:", 1)]
-    );
-    assert_eq!(since.new_since(&since), []);
+    let said = looked.again().expect("live");
+
+    for line in [
+        "new, 1 times: co_mail: slow error=late\n",
+        "known, but 4 times, where as long a time before had 1 at most: co_door: as it is worded now error=late\n",
+    ] {
+        assert!(said.contains(line), "{said}");
+    }
+    assert!(!said.contains("new, 4 times"), "{said}");
 }
 
-/// Breaks: know a warning by its fields too; or an error by its words alone.
+/// A version whose daemon wrote nothing down is judged by its log, and so is the time before the first that did. Breaks: take a
+/// version without the file for one without faults; or its old errors for new ones; read the log where the file tells all.
 #[test]
-fn a_warning_is_new_by_its_words_and_an_error_by_its_whole_line() {
-    let at = |time: &str| time.parse().expect("a time");
-    let faults = |lines: [&str; 2]| {
-        let log = lines
-            .map(|line| format!("2026-12-25T18:10:00Z  {line}\n"))
-            .concat();
-        Faults::between(&log, at("2026-12-25T18:00:00Z"), at("2026-12-25T18:20:00Z"))
+fn the_log_tells_of_a_version_that_wrote_nothing_down() {
+    let error = "ERROR co_door: in other words error=a broken pipe";
+    let new = What::Error(words("co_door", "no door", "a broken pipe"));
+
+    let looked = Looked::open();
+    looked.logs(&[("1ms", error)]);
+    let said = looked.again().expect_err("a fault of the log");
+    assert!(said.contains(&format!("1 times: {error}")), "{said}");
+
+    looked.logs(&[("-30m", error)]);
+    looked.happened(&[("0s", What::Begins), ("1ms", new)]);
+    let said = looked.again().expect("known from the log");
+    assert!(said.contains("told"), "{said}");
+
+    looked.logs(&[("1ms", "ERROR co_mail: not of the daemon")]);
+    looked.happened(&[("0s", What::Begins)]);
+    let said = looked.again().expect("nothing happened");
+    assert!(said.contains("told"), "{said}");
+}
+
+/// A duty that fails since the version serves stops it, and nothing else does that a duty can't do. Breaks: stop on what failed
+/// before; on what began to fail after the look; or on what works at the next turn; pass a version whose duty still fails then;
+/// ask again after somebody said why.
+#[test]
+fn a_duty_that_fails_since_a_version_serves_stops_it() {
+    let looked = Looked::open();
+    for (since, line) in [
+        (Some("-1h"), "as before, fails since "),
+        (Some("1h"), "told"),
+        (None, "told"),
+    ] {
+        looked.mail_fails(since);
+        let said = looked.again().expect("live");
+        assert!(said.contains(line) && !said.contains(WAITS_ON), "{said}");
+        assert_eq!(
+            said.contains("mail, the letters"),
+            since == Some("-1h"),
+            "{said}"
+        );
+    }
+
+    looked.mail_fails(Some("1ms"));
+    let said = looked.again().expect_err("it fails");
+    assert!(
+        said.contains(&format!(
+            "fails since {}: mail, the letters",
+            looked.at("1ms")
+        )),
+        "{said}"
+    );
+    for said in [looked.seen(), looked.again()] {
+        let said = said.expect("live");
+        assert!(
+            said.contains("seen, a caller went away, fails since "),
+            "{said}"
+        );
+    }
+}
+
+/// Breaks: stop at the first sight of a duty that fails, though its next turn is soon.
+#[test]
+fn a_duty_that_works_at_its_next_turn_stops_nothing() {
+    let mut looked = Looked::open();
+    looked.versions.works_within = Duration::from_secs(2);
+    // The link is laid anew, so that the look is under way.
+    looked.began = Timestamp::now();
+    let link = looked.versions.checkout.bin.join("co-current");
+    let to = fs::read_link(&link).expect("the link");
+    fs::remove_file(&link).expect("the link goes");
+    symlink(to, &link).expect("the link");
+    looked.mail_fails(Some("50ms"));
+    let mut out = Mends {
+        looked: &looked,
+        said: String::new(),
     };
-    let before = faults([
-        "WARN co: a late answer route=msg.post",
-        "ERROR co: no page error=no file",
-    ]);
+    let look = looked.versions.writes("0.3.0", (None, None), &mut out);
 
-    let since = faults([
-        "WARN co: a late answer route=msg.stands",
-        "ERROR co: no page error=no key",
-    ]);
-
-    assert_eq!(
-        since.new_since(&before),
-        [("ERROR co: no page error=no key", 1)]
-    );
+    look.expect("live");
+    assert!(out.said.contains(WAITS_ON), "{}", out.said);
 }
 
-/// Breaks: tell of a new cause at its second time; take a field after the cause for a part of it; tell of a fault that
-/// comes three times as often; hold its count against the whole time before, not against the busiest stretch.
+/// A line of a kind that a later version brings is passed over, and so is one that was cut. Break: fail on either.
+#[test]
+fn what_a_later_version_writes_down_is_passed_over() -> Result<(), Box<dyn Error>> {
+    let state = TempDir::new()?;
+    assert_eq!(Happened::all(state.path())?, []);
+    let begins = "{\"at\":\"2026-12-25T18:00:00Z\",\"what\":\"begins\"}\n";
+    let later = "{\"at\":\"2026-12-25T18:00:01Z\",\"what\":{\"later\":{\"by\":1}}}\n";
+    let lines = [begins, later, begins, "{\"at\":\"2026-1"].concat();
+    fs::write(state.path().join("happened.jsonl"), lines)?;
+    let at = "2026-12-25T18:00:00Z".parse()?;
+    let what = What::Begins;
+    assert_eq!(Happened::all(state.path())?, vec![Happened { at, what }; 2]);
+    Ok(())
+}
+
+/// Breaks: leave out a panic, which has no time of its own; take a level that stands in a text; lose the fields, the duty or the
+/// error of a line; miss a state that did not read.
+#[test]
+fn a_log_tells_what_happened() {
+    let log = "2026-12-25T18:00:00Z ERROR co_door: gone\n\
+               2026-12-25T18:10:01Z  WARN co_mail: late duty=mail ms=812 error=no net: lost id=M-17\n\
+               2026-12-25T18:10:02Z  INFO co_mail: ERROR in a text\n\
+               thread 'main' (7) panicked at src/a.rs:3:9:\n\
+               2026-12-25T18:10:03Z  WARN co_mail: old error=the watcher's state /s/a.json does not read: eof\n";
+
+    let told = Happened::of_log(log);
+
+    let words = |module: &str, fields: &[&str], line: &str| Words {
+        module: module.to_owned(),
+        fields: fields.iter().map(|field| (*field).to_owned()).collect(),
+        line: line.to_owned(),
+        ..Words::default()
+    };
+    let lines: Vec<&str> = log.lines().collect();
+    let late = Words {
+        duty: Some("mail".to_owned()),
+        cause: Some("no net: lost".to_owned()),
+        ..words(
+            "co_mail",
+            &["duty", "ms", "error", "id"],
+            lines[1][22..].trim(),
+        )
+    };
+    let old = Words {
+        cause: Some("the watcher's state /s/a.json does not read: eof".to_owned()),
+        ..words("co_mail", &["error"], lines[4][22..].trim())
+    };
+    let expected = [
+        What::Error(words("co_door", &[], "ERROR co_door: gone")),
+        What::Warning(late),
+        What::Panic {
+            file: "src/a.rs".to_owned(),
+            duty: None,
+            line: lines[3].to_owned(),
+        },
+        What::Unread {
+            path: "/s/a.json".into(),
+            duty: None,
+        },
+        What::Warning(old),
+    ];
+    let whats: Vec<What> = told.iter().map(|one| one.what.clone()).collect();
+    assert_eq!(whats, expected);
+    assert_eq!(told[2].at, "2026-12-25T18:10:02Z".parse().expect("a time"));
+}
+
+/// Breaks: tell of a new cause at its second time, or for its numbers; tell of a fault that comes three times as often; hold its
+/// count against the whole time before, not against the busiest stretch.
 #[test]
 fn a_known_fault_is_told_for_a_new_cause_and_when_it_comes_far_more_often() {
     let at = |minute: i64| {
         "2026-12-25T18:00:00Z".parse::<Timestamp>().expect("a time")
             + SignedDuration::from_mins(minute)
     };
-    let faults = |lines: &[(i64, &str)]| {
-        let log: String = lines
+    let faults = |causes: &[(i64, &str)]| {
+        let happened: Vec<Happened> = causes
             .iter()
-            .map(|(minute, line)| format!("{}  WARN co: {line}\n", at(*minute)))
+            .map(|(minute, cause)| Happened {
+                at: at(*minute),
+                what: What::Warning(words("co_mail", "unread", cause)),
+            })
             .collect();
-        Faults::between(&log, at(0), at(60))
+        Faults::between(&happened, at(0), at(60))
     };
     let stretch = SignedDuration::from_mins(10);
-    let before = faults(&[
-        (0, "unread error=no net repo=a"),
-        (5, "late"),
-        (9, "late"),
-        (15, "late"),
-        (40, "late"),
-    ]);
-    let known = (20, "unread error=no net repo=b");
-    let new = (20, "unread error=no key repo=b");
+    let before = faults(&[(5, "no net 1"), (9, "no net 2"), (15, "late"), (40, "late")]);
+    let (known, new) = ((20, "no net 7"), (20, "no key"));
 
-    for quiet in [vec![known, new, new], vec![(20, "late"); 6]] {
+    for quiet in [vec![known, new, new], vec![known; 6]] {
         assert_eq!(
             faults(&quiet).grown_since(&before, stretch),
             [],
             "{quiet:?}"
         );
     }
-    let line = "WARN co: unread error=no key repo=b";
+    let line = "co_mail: unread error=no key";
     assert_eq!(
         faults(&[known, new, new, new]).grown_since(&before, stretch),
         [Grown::Caused { line, count: 3 }]
     );
-    let line = "WARN co: late";
+    let line = "co_mail: unread error=no net 7";
     assert_eq!(
-        faults(&[(20, "late"); 7]).grown_since(&before, stretch),
+        faults(&[known; 7]).grown_since(&before, stretch),
         [Grown::Oftener {
             line,
             count: 7,

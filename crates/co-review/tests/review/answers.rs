@@ -90,9 +90,11 @@ use serde::Serialize;
 use crate::{
     approvers,
     findings::{
-        DROPPED,
         Doc,
         Found,
+        Judged,
+        OPEN,
+        SMALL,
     },
     fixture::{
         Desk,
@@ -466,6 +468,25 @@ impl Case {
         self.traces_weighed(key, findings, own, &[])
     }
 
+    /// `doc` that leaves open each finding which `key` left open before.
+    fn after_its_own<'a>(&self, key: &str, doc: Doc<'a>) -> Outcome<Doc<'a>> {
+        let task = self.desk.store().load(&self.desk.task)?;
+        let role = match key {
+            "peer" | "developer" => "developer",
+            role => role,
+        };
+        let member = format!("local_{key}");
+        let prior = task.prior(&pull(URL), &member, &role.into());
+        let open = prior.iter().flat_map(|one| &one.open);
+        let open: Vec<Judged> = open
+            .map(|finding| Judged {
+                finding: *finding,
+                ..OPEN
+            })
+            .collect();
+        Ok(doc.after(&open))
+    }
+
     /// The approve of `key` with answers of both kinds, weighed.
     pub(crate) fn traces_weighed(
         &self,
@@ -475,7 +496,7 @@ impl Case {
         traces: &[TraceEntry],
     ) -> Outcome<Weighed> {
         let review = Own {
-            doc: Doc::of("approve", findings),
+            doc: self.after_its_own(key, Doc::of("approve", findings))?,
             own,
             traces,
         };
@@ -593,7 +614,7 @@ impl Case {
         answers: &[Entry],
     ) -> Outcome<Weighed> {
         let review = Review {
-            doc: Doc::of("approve", findings),
+            doc: self.after_its_own(key, Doc::of("approve", findings))?,
             answers,
         };
         let path = self.suite.root().join("review.json");
@@ -853,7 +874,7 @@ fn a_judgement_ends_with_its_answer_and_a_finding_with_its_head() -> Outcome {
     ];
     let dropped = Found {
         place: "src/net.rs:1",
-        ..DROPPED
+        ..SMALL
     };
     let weighed = case.weigh("peer", &[dropped], &found)?;
     assert!(weighed.refused.is_none(), "{weighed:?}");
@@ -2076,7 +2097,7 @@ fn a_reader_of_the_change_is_put_what_its_verdict_answers() -> Outcome {
 
     let found = Found {
         place: "src/net.rs:1",
-        ..DROPPED
+        ..SMALL
     };
     let case_answer = OwnEntry {
         question: "case",
@@ -2140,7 +2161,7 @@ fn a_verdict_waits_for_its_reviewer_s_own_answers() -> Outcome {
 
     let found = Found {
         place: "src/net.rs:1",
-        ..DROPPED
+        ..SMALL
     };
     let wrong = [
         OwnEntry {

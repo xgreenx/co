@@ -31,6 +31,7 @@ use co_core::{
     Sha,
     SteadyGit,
 };
+use co_sys::Behind;
 use flate2::read::GzDecoder;
 use serde::Deserialize;
 use toml::{
@@ -46,6 +47,7 @@ use crate::{
     },
     cache::PORT,
     entry::What,
+    folders::ProgramFolders,
     room::{
         Output,
         Room,
@@ -57,10 +59,8 @@ use crate::{
 
 /// The folder of the copies, beside the queue's.
 const FOLDER: &str = "copies";
-/// How far a run steps back from the programs of the machine's user.
-const NICE: u8 = 5;
-/// The same for a run beside the first one of its lane.
-const NICE_BESIDE: u8 = 15;
+/// How much further than the first run of its lane one beside it steps back.
+const FURTHER: u8 = 10;
 /// What cargo starts in the compiler's place: empty, it starts the compiler itself, whatever its settings name.
 const WRAPPER: &str = "RUSTC_WRAPPER";
 /// Where cargo keeps the packages that it fetched.
@@ -151,6 +151,27 @@ struct Own {
     home: PathBuf,
     /// The folders where it looks for its programs, before those of macOS.
     programs: Vec<PathBuf>,
+    /// Those where it does not look, each with why.
+    left_out: Vec<LeftOut>,
+}
+
+impl Own {
+    /// What the run gets of its caller's environment, with its own home and PATH.
+    fn env(&self) -> Result<Env, JoinPathsError> {
+        let env = Env::current().of_commit(&self.home, &self.programs)?;
+        Ok(env.real())
+    }
+}
+
+/// A folder of programs in which a run of a commit does not look.
+#[derive(Clone, Debug, PartialEq, thiserror::Error)]
+pub enum LeftOut {
+    /// It is not there.
+    #[error("{} is not there", .0.display())]
+    Gone(PathBuf),
+    /// A member's command could put another program there.
+    #[error("{} is not kept whole by the lock", .0.display())]
+    Open(PathBuf),
 }
 
 /// A program that the copy of a run of a commit gets.
@@ -169,7 +190,7 @@ pub(crate) struct Copy {
     place: PathBuf,
     files: PathBuf,
     jobs: Option<NonZeroUsize>,
-    nice: u8,
+    further: u8,
     building: Building,
     carried: Option<Carried>,
     output: Output,
@@ -192,10 +213,19 @@ impl Copies {
     }
 
     /// The same, where a run of a commit takes no variable of its caller that names a program or its settings: its home is
-    /// `home`, and it looks for its programs in `programs` and the folders of macOS alone.
-    pub fn standing_alone(self, home: PathBuf, programs: Vec<PathBuf>) -> Copies {
+    /// `home`, and it looks for its programs in `programs` and the folders of macOS alone. Its log names those `left_out`.
+    pub fn standing_alone(
+        self,
+        home: PathBuf,
+        programs: Vec<PathBuf>,
+        left_out: Vec<LeftOut>,
+    ) -> Copies {
         Copies {
-            own: Some(Own { home, programs }),
+            own: Some(Own {
+                home,
+                programs,
+                left_out,
+            }),
             ..self
         }
     }
@@ -241,7 +271,7 @@ impl Copies {
                 .building
                 .jobs
                 .map(|jobs| if beside { half(jobs) } else { jobs }),
-            nice: if beside { NICE_BESIDE } else { NICE },
+            further: if beside { FURTHER } else { 0 },
             building: self.building.clone(),
             carried: self.carried.filter(|_| commit.is_some()),
             own: self.own.clone().filter(|_| commit.is_some()),
@@ -273,8 +303,9 @@ impl Copy {
         what: &What,
         tree: &Sha,
         words: &[String],
+        folders: &ProgramFolders,
     ) -> Result<process::Command, CopyError> {
-        let env = self.env()?;
+        let env = self.env(folders)?;
         if let (Some(_), Some(program)) = (&self.own, what.command.first())
             && !program.contains('/')
             && env.which_real(program, &self.place).is_none()
@@ -291,8 +322,15 @@ impl Copy {
             None => self.lay(&what.clone, tree),
         }?;
         self.set_cargo()?;
-        let mut command = process::Command::new("nice");
-        command.arg("-n").arg(self.nice.to_string()).args(words);
+        // `nice` stands last: where the program is not there, it ends as a shell does.
+        let further = self.further.to_string();
+        let mut starts = Behind::Awaited
+            .words()
+            .iter()
+            .copied()
+            .chain(["nice", "-n", &further]);
+        let mut command = process::Command::new(starts.next().unwrap_or("nice"));
+        command.args(starts).args(words);
         let env = env
             .0
             .into_iter()
@@ -320,18 +358,18 @@ impl Copy {
     }
 
     /// What a run over it gets of its caller's environment, with the PATH where it finds its programs.
-    fn env(&self) -> Result<Env, JoinPathsError> {
+    fn env(&self, folders: &ProgramFolders) -> Result<Env, JoinPathsError> {
         let env = Env::current();
         Ok(match &self.own {
-            Some(own) => env.of_commit(&own.home, &own.programs)?.real(),
-            None => env.for_repo().real().with_programs(),
+            Some(own) => own.env()?,
+            None => env.for_repo().real().with_programs(folders),
         })
     }
 
     /// Where a run of a commit looks for its programs, and the names of its caller's variables that it does not get; none
     /// for another run.
     pub(crate) fn told(&self, command: &process::Command) -> Option<String> {
-        self.own.as_ref()?;
+        let own = self.own.as_ref()?;
         let set: BTreeMap<_, _> = command.get_envs().collect();
         let path = set.get(OsStr::new("PATH")).copied().flatten();
         let left: Vec<String> = Env::current()
@@ -340,8 +378,15 @@ impl Copy {
             .filter(|name| !set.contains_key(name.as_os_str()))
             .map(|name| name.to_string_lossy().into_owned())
             .collect();
+        let left_out: String = own
+            .left_out
+            .iter()
+            .map(|folder| {
+                format!("it looks for none in a folder of `program_folders`: {folder}\n")
+            })
+            .collect();
         Some(format!(
-            "it looks for its programs in {}\nit does not get these variables of its caller: {}",
+            "it looks for its programs in {}\n{left_out}it does not get these variables of its caller: {}",
             path.unwrap_or_default().to_string_lossy(),
             left.join(", ")
         ))
@@ -462,7 +507,7 @@ impl Copy {
     fn git(&self, folder: &Path, args: &[&str]) -> Result<String, CopyError> {
         let own = ["-c", "user.name=co", "-c", "user.email=co@localhost"];
         let env = match &self.own {
-            Some(_) => self.env()?.own_git(),
+            Some(own) => own.env()?.own_git(),
             None => Env::current().real().for_repo(),
         };
         let done = SteadyGit::default()

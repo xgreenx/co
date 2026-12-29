@@ -31,8 +31,8 @@ use crate::{
         OwnEntry,
     },
     findings::{
-        DROPPED,
         Found,
+        SMALL,
     },
     fixture::{
         Outcome,
@@ -297,7 +297,7 @@ fn a_question_that_led_to_a_finding_comes_back_once() -> Outcome {
     let mut case = Case::picks()?;
     let found = Found {
         place: "src/net.rs:1",
-        ..DROPPED
+        ..SMALL
     };
     let led = OwnEntry {
         question: "same",

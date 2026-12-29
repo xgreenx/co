@@ -524,32 +524,27 @@ fn a_request_takes_a_merge_back_where_it_leaves_what_git_would() {
     assert!(older.contains("older than the merge"), "{older}");
 }
 
-/// Break: list what a merge brought in from its other side, or read any number for a request's.
+/// Break: list what a merge brought in from its other side.
 #[test]
-fn the_landings_are_the_base_s_own_commits_with_their_requests() {
+fn the_landings_are_the_base_s_own_commits() {
     let suite = Suite::open().expect("a folder");
     let origin = suite.root().join("acme/site.git");
     fs::create_dir_all(&origin).expect("a folder");
     origin.run(&["init", "-q", "--bare", "-b", "main"]);
     let work = suite.root().join("work");
     work.init("main");
-    let commit =
-        |subject: &str| work.run(&["commit", "-q", "--allow-empty", "-m", subject]);
-    commit("The start");
-    let start = work.head();
-    commit("Squashed (#10)");
+    let commit = |subject: &str| {
+        work.run(&["commit", "-q", "--allow-empty", "-m", subject]);
+        sha(&work.head())
+    };
+    let start = commit("The start");
+    let squashed = commit("Squashed");
     work.run(&["checkout", "-q", "-b", "side"]);
-    commit("On the side (#99)");
+    commit("On the side");
     work.run(&["checkout", "-q", "main"]);
-    work.run(&[
-        "merge",
-        "-q",
-        "--no-ff",
-        "-m",
-        "Merge pull request #11 from acme/side",
-        "side",
-    ]);
-    commit("By hand, see (#12) there");
+    work.run(&["merge", "-q", "--no-ff", "-m", "The side", "side"]);
+    let merged = sha(&work.head());
+    let last = commit("By hand");
     let push = |at: &Path| work.run(&["push", "-q", &at.display().to_string(), "main"]);
     push(&origin);
     let mirrors = Mirrors {
@@ -567,12 +562,8 @@ fn the_landings_are_the_base_s_own_commits_with_their_requests() {
         .fetch(&["main".to_owned()].into(), &[].into())
         .expect("a fetch");
     let tip = mirror.base("main").expect("the base");
-    let found = mirror.landings(&sha(&start), &tip).expect("the landings");
-    let found: Vec<Option<u64>> = found
-        .into_iter()
-        .map(|one| one.pr.map(|pr| pr.number))
-        .collect();
-    assert_eq!(found, [Some(10), Some(11), None]);
+    let found = mirror.landings(&start, &tip).expect("the landings");
+    assert_eq!(found, [squashed, merged, last]);
 }
 
 /// Whoever works in the checkout stands on a branch of theirs. Breaks: ask the server of the others for it; take the commit

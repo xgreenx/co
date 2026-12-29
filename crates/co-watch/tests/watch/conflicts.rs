@@ -45,6 +45,7 @@ use co_github::{
     Act,
     FetchLogin,
     Head,
+    Landed as Brought,
     Login,
     MergeMethod,
     Mirrors,
@@ -191,9 +192,32 @@ impl Desk {
         fs::write(self.work().join(file), text).expect("a file");
     }
 
-    /// Commits the work tree to `main` with the first line `subject`, and GitHub tells of the push.
-    fn lands(&self, subject: &str) {
+    /// Commits the work tree to `main`, and GitHub tells of the push. Of `what`, `The first line (#11)`, the commit holds the
+    /// words alone, and GitHub tells the number of the request that brought it.
+    fn lands(&mut self, what: &str) {
+        let (subject, number) = match what.rsplit_once(" (#") {
+            Some((subject, number)) => {
+                (subject, number.trim_end_matches(')').parse().ok())
+            }
+            None => (what, None),
+        };
         self.work().commit_paths(&["."], subject);
+        let commit = commit_id(&self.work().head());
+        let landed = Brought {
+            tree: commit.clone(),
+            parent: None,
+            commit,
+            pr: number.map(|number| PullRequestRef {
+                repo: REPO.parse().expect("a repository"),
+                number,
+            }),
+        };
+        let github = Arc::get_mut(&mut self.duty.github).expect("no pass runs");
+        github
+            .merged_in
+            .entry(REPO.to_owned())
+            .or_default()
+            .insert(0, landed);
         self.work()
             .run(&["push", "-q", "origin", "HEAD:refs/heads/main"]);
         self.news.hear(&event(Kind::Push, None, Some("main")));

@@ -3,6 +3,7 @@
 
 use co_core::{
     At,
+    DecisionId,
     LONGEST_TEXT,
     MANAGER,
     PullRequestRef,
@@ -27,6 +28,7 @@ use crate::{
     messages::{
         WatcherNotice,
         mailroom::{
+            Line,
             Mailroom,
             MailroomError,
         },
@@ -58,6 +60,17 @@ pub struct Offer {
     pub details: Details,
 }
 
+/// The decision of the owner that carries a merge.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Decided {
+    /// The decision.
+    pub decision: DecisionId,
+    /// What it settles.
+    pub settles: String,
+    /// Whether it links the request.
+    pub links: bool,
+}
+
 /// Whose merge a line asks for, and whether it can be pressed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Whose {
@@ -73,6 +86,8 @@ pub enum Whose {
     Unsaid,
     /// The owner's, whose list it can't join: the files its merge makes have faults that main lacks, in words.
     Faulty(String),
+    /// A manager's: the owner decided it already by this decision, and nothing else is missing.
+    Decided(Box<Decided>),
     /// The owner's, and nothing else is missing.
     Owner(Box<Offer>),
 }
@@ -89,7 +104,7 @@ pub enum Returned<'a> {
 impl Sending {
     /// Puts `offer` on the owner's list for `line`, and tells the managers in the same write. None, and nothing is
     /// written, where the line is answered or its author sent a later one, a member holds the pull request, an item of the list
-    /// waits on it already, or the list ever had a button for this head. An item whose button is for another head gives
+    /// waits on it already, or the list ever had a button for this head that the watcher did not take off. An item whose button is for another head gives
     /// its place up, whoever added it.
     pub fn offer_merge(
         &self,
@@ -174,14 +189,7 @@ impl Sending {
         line: &MergeLine,
         why: Returned<'_>,
     ) -> Result<(), Refusal> {
-        let unread = |e: MailroomError| {
-            Refusal::new(format!("the daemon cannot read its log: {e}"))
-        };
-        let waiting = |mailroom: &Mailroom| {
-            let listed = mailroom.items_on(&line.pr).next().is_some();
-            mailroom.line(line.id).filter(|_| !listed)
-        };
-        let Some(sent) = self.room.read(waiting) else {
+        let Some(sent) = self.waiting(line) else {
             return Ok(());
         };
         let sent = sent.message().map_err(unread)?;
@@ -202,8 +210,73 @@ impl Sending {
                  faults.\n{faults}\nMend them in a new commit and send a merge line for it."
             ),
         };
-        let reason = text.lines().next();
-        let told = self.room.read(|mailroom| mailroom.watcher_lines(sent.at));
+        let at = self.clock.now().into();
+        self.told_once(WatcherNotice::to_member(by, text, at, Wake::Now), sent.at)
+    }
+
+    /// Takes the merge that `line` asks for off the owner's list, where a merge line put it, and tells the managers once
+    /// for each line that the owner decided it already, with the command. Nothing while a press of it runs.
+    pub fn decided_merge(&self, line: &MergeLine, by: &Decided) -> Result<(), Refusal> {
+        let MergeLine { id, pr, .. } = line;
+        let at: At = self.clock.now().into();
+        let staged = |mailroom: &Mailroom| {
+            let pressed =
+                |item: &&Awaited| mailroom.press(item.n).is_some_and(PressedAct::is_open);
+            let listed: Vec<&Awaited> = mailroom
+                .offers()
+                .filter(|item| item.link.as_ref() == Some(pr))
+                .collect();
+            if !mailroom.line_stands(line) || listed.iter().any(pressed) {
+                return Ok::<_, MailroomError>((Vec::new(), None));
+            }
+            let off = listed.into_iter().map(|item| item.taken_off(at)).collect();
+            Ok((off, mailroom.line(*id)))
+        };
+        let sent = self
+            .room
+            .append(staged, |_, sent| sent)
+            .map_err(Unappended::flat)
+            .map_err(unread)?;
+        let Some(sent) = sent else {
+            return Ok(());
+        };
+        let sent = sent.message().map_err(unread)?;
+        let Decided {
+            decision, settles, ..
+        } = by;
+        let reads = match by.links {
+            true => "",
+            false => {
+                "\nThe decision does not link the request, so the first call merges nothing: it prints what to read, and the \
+                 command that goes on."
+            }
+        };
+        let managers = self.staff.reach()?.directory.resolve(MANAGER)?;
+        let notice = WatcherNotice {
+            address: MANAGER.to_owned(),
+            to: managers,
+            text: format!(
+                "{pr} waits for a {MANAGER}'s merge by {OWNER}'s decision {decision}, as {id} asks: nothing else is \
+                 missing.\nThe decision settles: {settles}\n`co pr merge --re {id} --decision {decision}`{reads}"
+            ),
+            at,
+            wake: Wake::Now,
+        };
+        self.told_once(notice, sent.at)
+    }
+
+    /// The message that `line` stands in; none once it is gone, or where an item of the owner's list waits on its merge.
+    fn waiting(&self, line: &MergeLine) -> Option<Line> {
+        self.room.read(|mailroom| {
+            let listed = mailroom.items_on(&line.pr).next().is_some();
+            mailroom.line(line.id).filter(|_| !listed)
+        })
+    }
+
+    /// Posts `notice`, unless the watcher said a text with the same first line since `since`.
+    fn told_once(&self, notice: WatcherNotice, since: At) -> Result<(), Refusal> {
+        let reason = notice.text.lines().next();
+        let told = self.room.read(|mailroom| mailroom.watcher_lines(since));
         if told
             .heard()
             .map_err(unread)?
@@ -212,8 +285,6 @@ impl Sending {
         {
             return Ok(());
         }
-        let notice =
-            WatcherNotice::to_member(by, text, self.clock.now().into(), Wake::Now);
         notice.post(&self.room, &self.staff.reach()?.directory)?;
         Ok(())
     }
@@ -236,6 +307,10 @@ impl Sending {
             .append(staged, |_, ()| ())
             .map_err(Unappended::flat)
     }
+}
+
+fn unread(error: MailroomError) -> Refusal {
+    Refusal::new(format!("the daemon cannot read its log: {error}"))
 }
 
 impl Mailroom {

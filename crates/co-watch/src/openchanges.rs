@@ -24,7 +24,6 @@ use co_core::{
     SubjectError,
     company::Place,
 };
-use co_ledger::Projects;
 use co_messages::{
     members::KeptStaff,
     messages::room::{
@@ -140,11 +139,6 @@ impl Here {
     pub fn place(&self, repo: &Repo) -> Option<&Place> {
         self.places.iter().find(|place| place.repo == *repo)
     }
-
-    /// Whether the code of `repo` is compiled: it is the company's own, as part of one of `projects` or as one of these.
-    pub(crate) fn compiles(&self, projects: &Projects, repo: &Repo) -> bool {
-        projects.of_repo(repo).next().is_some() || self.place(repo).is_some()
-    }
 }
 
 /// Tells both: the open requests, and each change that a member opened in a repository of this computer.
@@ -172,6 +166,7 @@ impl OpenChanges {
             base: ReviewBase::Commit(one.base.clone()),
             below: None,
             ours: true,
+            branch: None,
             draft: false,
             pushed: None,
         })

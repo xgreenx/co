@@ -40,11 +40,11 @@ use super::{
     away::{
         Bench,
         EVERY,
-        HOSTED,
+        LISTED,
         Outcome,
+        SETTINGS,
+        SHARED,
         TEST,
-        boxed,
-        sandboxes,
         shared,
     },
 };
@@ -55,12 +55,83 @@ const PASSED: &str = "echo 'test result: ok. 3 passed; 0 failed; 0 ignored'";
 impl Bench {
     /// What keeps the call's order in `sent`, tells a job of a public commit that the machine holds `base`, and keeps what
     /// follows.
-    fn hears(&self, base: &str) -> String {
+    pub(crate) fn hears(&self, base: &str) -> String {
         let sent = self.folder().join("sent");
         let sent = sent.display();
         format!(
             "read -r order; echo \"$order\" > '{sent}'\ncase $order in *'\"send\":\"diff\"'*) echo 'base {base}'; esac\ncat >> '{sent}'"
         )
+    }
+
+    /// What keeps in `mark` the words by which a job of several commands marks each of them.
+    fn marks(&self) -> String {
+        format!(
+            "commit=$(sed -n '1s/.*\"commit\":\"\\([0-9a-f]*\\)\".*/\\1/p' '{}')\nmark=\"each on $commit:\"",
+            self.folder().join("sent").display()
+        )
+    }
+
+    /// A run of Clippy that carries one of [`TEST`], for the other machine alone, and what that one says of them both: the first
+    /// passes, the second fails with 7.
+    fn carrying(&self) -> Outcome<(What, String)> {
+        let alone = |what: What| What {
+            server: Some("a push".to_owned()),
+            ..what
+        };
+        let what = What {
+            carries: vec![alone(self.run(&TEST)?)],
+            ..alone(self.run(&["cargo", "clippy", "--workspace"])?)
+        };
+        let says = format!(
+            "{}\n{STARTED}\n\
+         echo \"$mark 1 begins\"\necho 'of clippy'\necho \"$mark 1 ended 0 3\"\n\
+         echo \"$mark 2 begins\"\n{PASSED}\necho \"$mark 2 ended 7 5\"\n{}",
+            self.marks(),
+            ends(1)
+        );
+        Ok((what, says))
+    }
+
+    /// Has the other machine lose `what` until its third loss in a row ends it.
+    fn lost_again_and_again(&self, what: What) -> Outcome {
+        let queue = Queue::new();
+        let closed = self.folder().join("closed");
+        let call = format!(
+            "[ -e '{}' ] && exit 255\n{}\n{STARTED}\necho 'the image lacks its compiler'\nexit 75",
+            closed.display(),
+            self.hears("none")
+        );
+        for pipe in ["news.up", "news.go"] {
+            queue.pipe(pipe);
+        }
+        let id = queue.sent_by(self, what, &call)?;
+        let losses = || -> Outcome<u8> {
+            queue.started("news");
+            Ok(queue.runs.one(id)?.entry.losses)
+        };
+        // Any run that is added has the first tried once more.
+        let again = || {
+            queue.add(queue.what(&["true"]));
+            queue.go("news");
+        };
+        assert_eq!(losses()?, 1);
+        for (is_closed, lost) in [(false, 2), (true, 0), (false, 1), (false, 2)] {
+            match is_closed {
+                true => fs::write(&closed, "")?,
+                false if closed.exists() => fs::remove_file(&closed)?,
+                false => {}
+            }
+            again();
+            assert_eq!(losses()?, lost, "{}", queue.output(id));
+        }
+        again();
+        let why = "the other machine began it 3 times and gave no end; its last lines: the image lacks its compiler";
+        let end = State::Ended(End::Unstarted(why.to_owned()));
+        assert_eq!(queue.ended(id), end);
+        for seen in queue.runs.carried(&queue.runs.one(id)?.entry)?.iter() {
+            assert_eq!(seen.state, end);
+        }
+        Ok(())
     }
 }
 
@@ -259,6 +330,22 @@ fn a_run_for_the_other_machine_alone_that_may_not_go_ends() -> Outcome {
     Ok(())
 }
 
+/// Breaks: begin a run anew as often as the other machine loses it; count a loss where that machine was closed since; end the
+/// run without what the machine said; or leave the runs that go with it.
+#[test]
+fn a_run_that_the_other_machine_loses_again_and_again_ends() -> Outcome {
+    let bench = Bench::open()?;
+    let (together, _) = bench.carrying()?;
+    let single = What {
+        carries: Vec::new(),
+        ..together.clone()
+    };
+    for what in [single, together] {
+        bench.lost_again_and_again(what)?;
+    }
+    Ok(())
+}
+
 /// Breaks: start the call in a group of its own; or queue a run anew that somebody took out.
 #[test]
 fn whoever_takes_a_run_out_ends_its_call() -> Outcome {
@@ -379,6 +466,68 @@ fn files_go_as_their_difference_from_what_the_machine_holds() -> Outcome {
     let text = bench.of(bench.edited("picture.bin", "text\n")?)?;
     let sent = ran(text, picture.as_str())?;
     assert!(sent.starts_with(b"tar\n"), "a picture that went");
+    Ok(())
+}
+
+/// Breaks: send what `main` gained since the commit as if the commit took it back, which builds anew all that stands on it;
+/// give the run up where the two do not merge; send no difference at all where `main` has the change already; or leave out
+/// of the log which of them ran.
+#[test]
+fn a_commit_on_an_older_main_goes_as_merged_with_the_one_that_is_built() -> Outcome {
+    let bench = Bench::open()?;
+    let base = bench.head()?.to_string();
+    let main = bench
+        .commit(&[("beside.txt", "of main\n"), ("more.txt", "of main\n")])?
+        .to_string();
+    bench.push("trunk")?;
+    for (branch, file, text, joins, goes) in [
+        (
+            "one",
+            "kept.txt",
+            "changed\n",
+            ", merged with",
+            &["kept.txt"][..],
+        ),
+        (
+            "two",
+            "beside.txt",
+            "of the change\n",
+            ", not merged with",
+            &["beside.txt", "more.txt"],
+        ),
+        (
+            "three",
+            "beside.txt",
+            "of main\n",
+            ", not merged with",
+            &["more.txt"],
+        ),
+    ] {
+        bench.git(&["reset", "-q", "--hard", &base])?;
+        let commit = bench.commit(&[(file, text)])?;
+        bench.push(branch)?;
+        let queue = Queue::new();
+        let call = format!("{}\n{STARTED}\n{PASSED}\n{}", bench.hears(&main), ends(0));
+        let id = queue.sent_by(&bench, bench.run(&TEST)?, &call)?;
+        assert_eq!(
+            queue.ended(id),
+            State::Ended(End::Passed),
+            "{}",
+            queue.output(id)
+        );
+        let sent = fs::read_to_string(bench.folder().join("sent"))?;
+        let (_, sent) = sent.split_once("\ndiff\n").ok_or("no difference went")?;
+        let touched: Vec<&str> = sent
+            .lines()
+            .filter_map(|line| line.strip_prefix("diff --git a/"))
+            .filter_map(|names| names.split(' ').next())
+            .collect();
+        assert_eq!(touched, goes);
+        let log = queue.output(id);
+        let first =
+            format!("away: on the other machine, commit {commit}{joins} main at {main}");
+        assert!(log.lines().any(|line| line == first), "{log}");
+    }
     Ok(())
 }
 
@@ -510,34 +659,6 @@ fn a_program_that_the_clone_names_while_the_run_waits_starts_not() -> Outcome {
     Ok(())
 }
 
-/// The words of a run whose test starts a sandbox.
-const BOXED: [&str; 5] = ["cargo", "test", "--test", "cli", "boxed"];
-
-/// Breaks: ask the other machine for it; leave the branch at the end.
-#[test]
-fn a_test_that_starts_a_sandbox_runs_from_a_branch_that_ends_with_it() -> Outcome {
-    let (queue, bench) = (Queue::new(), sandboxes()?);
-    let what = What {
-        server: Some("it starts a sandbox".to_owned()),
-        ..bench.run(&BOXED)?
-    };
-    let id = queue.sent_by(&bench, what, "exit 255")?;
-    assert_eq!(
-        queue.ended(id),
-        State::Ended(End::Passed),
-        "{}",
-        queue.output(id)
-    );
-    let said = queue.output(id);
-    assert!(said.contains(" runs suite cli, name boxed"), "{said}");
-    assert!(
-        !said.contains(&format!("run-{id} ")),
-        "everybody reads the name: {said}"
-    );
-    assert_eq!(bench.branches()?, "refs/heads/trunk");
-    Ok(())
-}
-
 /// The other machine is silent throughout. Breaks: ask it for the run; leave the branch at the end.
 #[test]
 fn a_whole_run_goes_by_a_branch_that_ends_with_it() -> Outcome {
@@ -584,15 +705,19 @@ fn a_whole_run_that_github_does_not_take_goes_to_the_other_machine() -> Outcome 
 /// Breaks: hear no signal, and the branch of a run that somebody took out stays; or clear the branch of one that goes on.
 #[test]
 fn whoever_takes_a_run_out_takes_its_branch_away() -> Outcome {
-    let (queue, bench) = (Queue::new(), sandboxes()?);
+    let (queue, bench) = (Queue::new(), shared()?);
     let line = bench.folder().join("pushed");
     mkfifo(&line, Mode::S_IRWXU)?;
-    let id = queue.sent_by(&bench, bench.run(&BOXED)?, "exit 255")?;
+    let what = What {
+        github: Some(Host::Linux),
+        ..bench.run(&EVERY)?
+    };
+    let id = queue.sent_by(&bench, what, "exit 255")?;
     let mut told = String::new();
     fs::File::open(&line)?.read_to_string(&mut told)?;
     // One that goes on keeps its branch.
     bench.clears(&queue)?;
-    assert!(bench.branches()?.contains("refs/heads/macos/run-"));
+    assert!(bench.branches()?.contains("refs/heads/linux/run-"));
 
     let out = Out {
         by: "Ada".to_owned(),
@@ -604,42 +729,39 @@ fn whoever_takes_a_run_out_takes_its_branch_away() -> Outcome {
     Ok(())
 }
 
-/// Breaks: delete a branch that is named otherwise; keep each whose file stands; or look for those of one kind of machine
-/// alone.
+/// Breaks: delete a branch that is named otherwise; or keep each whose file stands.
 #[test]
 fn the_branch_of_a_run_that_is_over_goes_and_every_other_stays() -> Outcome {
-    for (bench, system) in [(sandboxes()?, "macos"), (shared()?, "linux")] {
-        let queue = Queue::new();
-        let id = queue.sent_by(&bench, bench.run(&TEST)?, "exit 255")?;
-        queue.ended(id);
-        let commit = bench.head()?;
-        // Its process died, so its file stands yet.
-        queue.runs.hears_of(&commit, id)?;
-        let own = format!("{system}/run-{}", &commit.as_str()[..12]);
-        let [mine, door] = ["run-mine", "door"].map(|name| format!("{system}/{name}"));
-        for branch in [&own, &mine, &door] {
-            bench.push(branch)?;
-        }
-        bench.clears(&queue)?;
-        let left = ["trunk", &door, &mine].map(|name| format!("refs/heads/{name}"));
-        let left: BTreeSet<_> = left.into_iter().collect();
-        let stands = bench.branches()?;
-        assert_eq!(
-            stands.lines().map(str::to_owned).collect::<BTreeSet<_>>(),
-            left
-        );
+    let (queue, bench) = (Queue::new(), shared()?);
+    let id = queue.sent_by(&bench, bench.run(&TEST)?, "exit 255")?;
+    queue.ended(id);
+    let commit = bench.head()?;
+    // Its process died, so its file stands yet.
+    queue.runs.hears_of(&commit, id)?;
+    let own = format!("linux/run-{}", &commit.as_str()[..12]);
+    let [mine, door] = ["run-mine", "door"].map(|name| format!("linux/{name}"));
+    for branch in [&own, &mine, &door] {
+        bench.push(branch)?;
     }
+    bench.clears(&queue)?;
+    let left = ["trunk", &door, &mine].map(|name| format!("refs/heads/{name}"));
+    let left: BTreeSet<_> = left.into_iter().collect();
+    let stands = bench.branches()?;
+    assert_eq!(
+        stands.lines().map(str::to_owned).collect::<BTreeSet<_>>(),
+        left
+    );
     Ok(())
 }
 
 /// Breaks: stop at the first branch that GitHub does not let go, so that the others stay too; or keep it to itself.
 #[test]
 fn a_branch_that_can_not_be_deleted_keeps_no_other() -> Outcome {
-    let bench = sandboxes()?;
+    let bench = shared()?;
     let mut names = BTreeSet::new();
     for text in ["one\n", "two\n"] {
         let commit = bench.commit(&[("kept.txt", text)])?;
-        let name = format!("macos/run-{}", &commit.as_str()[..12]);
+        let name = format!("linux/run-{}", &commit.as_str()[..12]);
         bench.push(&name)?;
         names.insert(format!("refs/heads/{name}"));
     }
@@ -657,10 +779,10 @@ fn a_branch_that_can_not_be_deleted_keeps_no_other() -> Outcome {
 /// Break: stop at a repository that gives no answer, so that the branches of those behind it stay.
 #[test]
 fn a_repository_that_is_gone_keeps_no_branch_of_another() -> Outcome {
-    let gone = HOSTED.replace("acme/tool", "acme/gone");
-    let bench = boxed(&format!("{gone}{HOSTED}"))?;
+    let gone = SHARED.replace("acme/tool", "acme/gone");
+    let bench = Bench::with(&format!("{SETTINGS}{LISTED}{gone}{SHARED}"))?;
     let commit = bench.commit(&[("kept.txt", "one\n")])?;
-    bench.push(&format!("macos/run-{}", &commit.as_str()[..12]))?;
+    bench.push(&format!("linux/run-{}", &commit.as_str()[..12]))?;
     let told = bench.clears(&Queue::new());
     assert_eq!(bench.branches()?, "refs/heads/trunk");
     let why = told.expect_err("one gives no answer").to_string();
@@ -747,6 +869,41 @@ fn what_clippy_calls_safe_goes_into_the_files_as_they_stand() -> Outcome {
     );
     assert_eq!(bench.head()?, head);
     assert_eq!(bench.git(&["diff", "--cached", "--name-only"])?, "");
+    Ok(())
+}
+
+/// The compiler reads the merge, and its places are those of that text. Break: offer its rewrites for a file that the
+/// commit holds otherwise.
+#[test]
+fn a_file_that_main_changed_too_gets_no_rewrite() -> Outcome {
+    let (queue, bench) = (Queue::new(), Bench::open()?);
+    let (own, beside) = ("src/lib.rs", "src/other.rs");
+    bench.commit(&[("Cargo.toml", ""), (own, TOOL), (beside, TOOL)])?;
+    let base = bench.head()?.to_string();
+    let of_main = format!("// A tool.\n{TOOL}");
+    let main = bench.commit(&[(own, &of_main)])?.to_string();
+    bench.push("trunk")?;
+    bench.git(&["reset", "-q", "--hard", &base])?;
+    bench.commit(&[(own, &format!("{TOOL}\npub fn later() {{}}\n"))])?;
+    bench.push("one")?;
+    let printed = bench.folder().join("printed");
+    fs::write(&printed, CLIPPY.to_owned() + &CLIPPY.replace(own, beside))?;
+    let call = format!(
+        "{}\n{STARTED}\ncat '{}'\n{}",
+        bench.hears(&main),
+        printed.display(),
+        ends(101)
+    );
+    let what = bench.run(&["cargo", "clippy", "--workspace"])?;
+    let id = queue.sent_by(&bench, what, &call)?;
+    assert_eq!(queue.ended(id), State::Ended(End::Failed(Some(101))));
+    let log = queue.output(id);
+    assert!(
+        log.contains(&format!(", merged with main at {main}")),
+        "{log}"
+    );
+    let offer = queue.runs.mends(id)?.ok_or("a patch")?.offer(id);
+    assert!(offer.contains(&format!("in {beside};")), "{offer}");
     Ok(())
 }
 
@@ -1003,6 +1160,195 @@ fn clippy_alone_is_asked_for_its_words_as_data() -> Outcome {
         (&["cargo", "check"], &["cargo", "check"]),
     ] {
         assert_eq!(bench.job(&bench.run(command)?)?.command, goes);
+    }
+    Ok(())
+}
+
+/// Breaks: ask for a place for each; send a job for each; give both the job's own end; or mix their logs.
+#[test]
+fn runs_that_go_together_take_one_place_and_end_each_by_itself() -> Outcome {
+    let (queue, bench) = (Queue::new(), Bench::open()?);
+    let (what, says) = bench.carrying()?;
+    let jobs = bench.folder().join("jobs");
+    let call = format!(
+        "echo job >> '{}'\n{}\n{says}",
+        jobs.display(),
+        bench.hears("none")
+    );
+    let id = queue.sent_by(&bench, what, &call)?;
+    assert_eq!(
+        queue.ended(id),
+        State::Ended(End::Passed),
+        "{}",
+        queue.output(id)
+    );
+    let first = queue.runs.one(id)?.entry;
+    let [second] = &queue.runs.carried(&first)?[..] else {
+        return Err(queue.output(id).into());
+    };
+    assert_eq!(second.state, State::Ended(End::Failed(Some(7))));
+    assert_eq!(second.entry.what.command, TEST);
+    assert!(first.what.takes_place_there());
+    assert!(!second.entry.what.takes_place_there());
+    assert_eq!(second.entry.started, first.started);
+    assert_eq!(fs::read_to_string(&jobs)?, "job\n");
+    let (own, other) = (queue.output(id), queue.output(second.entry.id));
+    assert!(
+        own.contains("of clippy") && !own.contains("3 passed"),
+        "{own}"
+    );
+    assert!(
+        other.contains("3 passed") && !other.contains("of clippy"),
+        "{other}"
+    );
+    Ok(())
+}
+
+/// Breaks: count a job that the machine ended past its time as lost, and it begins anew; give each run the job's code; or say
+/// nothing of a command that it did not reach.
+#[test]
+fn a_job_ended_past_its_time_fails_in_the_command_under_way() -> Outcome {
+    let (queue, bench) = (Queue::new(), Bench::open()?);
+    let (what, _) = bench.carrying()?;
+    let [test] = &what.carries[..] else {
+        return Err("one run goes along".into());
+    };
+    let what = What {
+        carries: vec![test.clone(), test.clone()],
+        ..what.clone()
+    };
+    let call = format!(
+        "{}\n{}\n{STARTED}\necho \"$mark 1 begins\"\necho \"$mark 1 ended 0 3\"\necho \"$mark 2 begins\"\necho 'of the test'\n{}",
+        bench.hears("none"),
+        bench.marks(),
+        ends(124)
+    );
+    let id = queue.sent_by(&bench, what, &call)?;
+    assert_eq!(
+        queue.ended(id),
+        State::Ended(End::Passed),
+        "{}",
+        queue.output(id)
+    );
+    let first = queue.runs.one(id)?.entry;
+    let [second, third] = &queue.runs.carried(&first)?[..] else {
+        return Err(queue.output(id).into());
+    };
+    assert_eq!(second.state, State::Ended(End::Failed(Some(124))));
+    let State::Ended(End::Unstarted(_)) = &third.state else {
+        return Err(format!("{:?}", third.state).into());
+    };
+    let said = queue.output(third.entry.id);
+    assert!(said.contains("it was not reached: "), "{said}");
+    assert_eq!(first.losses, 0);
+    Ok(())
+}
+
+/// Breaks: end the runs of a job that nobody took; or start only the first of them when the machine answers.
+#[test]
+fn runs_that_go_together_wait_together_for_a_closed_machine() -> Outcome {
+    let (queue, bench) = (Queue::new(), Bench::open()?);
+    let (what, says) = bench.carrying()?;
+    let tried = bench.folder().join("tried");
+    let call = format!(
+        "if [ ! -e '{0}' ]; then touch '{0}'; exit 255; fi\n{1}\n{says}",
+        tried.display(),
+        bench.hears("none")
+    );
+    for pipe in ["news.up", "news.go"] {
+        queue.pipe(pipe);
+    }
+    let id = queue.sent_by(&bench, what, &call)?;
+    queue.started("news");
+    let waits = queue.runs.one(id)?.entry;
+    for seen in queue.runs.carried(&waits)?.iter() {
+        assert_eq!((&seen.state, seen.entry.started), (&State::Waiting, None));
+    }
+    // Another run has the machine answer again.
+    let other = queue.sent_by(
+        &bench,
+        bench.run(&TEST)?,
+        &format!("{}\n{STARTED}\n{PASSED}\n{}", bench.hears("none"), ends(0)),
+    )?;
+    assert_eq!(queue.ended(other), State::Ended(End::Passed));
+    bench
+        .folder()
+        .join("call")
+        .script(&format!("#!/bin/sh\n{call}\n"))?;
+    queue.go("news");
+    assert_eq!(
+        queue.ended(id),
+        State::Ended(End::Passed),
+        "{}",
+        queue.output(id)
+    );
+    let carried = queue.runs.carried(&queue.runs.one(id)?.entry)?;
+    let states: Vec<&State> = carried.iter().map(|seen| &seen.state).collect();
+    assert_eq!(states, [&State::Ended(End::Failed(Some(7)))]);
+    Ok(())
+}
+
+/// Break: run it on the files of another commit than its own.
+#[test]
+fn a_run_on_other_files_than_its_job_s_is_not_run() -> Outcome {
+    let (queue, bench) = (Queue::new(), Bench::open()?);
+    let (what, _) = bench.carrying()?;
+    bench.commit(&[("kept.txt", "another\n")])?;
+    let other = What {
+        server: Some("a push".to_owned()),
+        ..bench.run(&TEST)?
+    };
+    let what = What {
+        carries: vec![other],
+        ..what
+    };
+    let call = format!("{}\n{STARTED}\n{}", bench.hears("none"), ends(0));
+    let id = queue.sent_by(&bench, what, &call)?;
+    assert_eq!(
+        queue.ended(id),
+        State::Ended(End::Passed),
+        "{}",
+        queue.output(id)
+    );
+    let [other] = &queue.runs.carried(&queue.runs.one(id)?.entry)?[..] else {
+        return Err(queue.output(id).into());
+    };
+    let State::Ended(End::Unstarted(_)) = &other.state else {
+        return Err(format!("{:?}", other.state).into());
+    };
+    let said = queue.output(other.entry.id);
+    assert!(said.contains("its files are others"), "{said}");
+    Ok(())
+}
+
+/// Breaks: leave one of them in the queue once the job is out; or say of one that its process died.
+#[test]
+fn a_run_taken_out_takes_those_of_its_job_along() -> Outcome {
+    let (queue, bench) = (Queue::new(), Bench::open()?);
+    let line = bench.folder().join("line");
+    mkfifo(&line, Mode::S_IRWXU)?;
+    let (what, _) = bench.carrying()?;
+    let call = format!(
+        "exec 3> '{}'\necho up >&3\necho 'base none'\n{STARTED}\nexec sleep 60",
+        line.display()
+    );
+    let id = queue.sent_by(&bench, what, &call)?;
+    fs::File::open(line)?.read_exact(&mut [0; 3])?;
+    let carried = queue.runs.carried(&queue.runs.one(id)?.entry)?;
+    let [second] = &carried[..] else {
+        return Err(queue.output(id).into());
+    };
+    let out = Out {
+        by: "Ada".to_owned(),
+        why: "no longer needed".to_owned(),
+        at: SystemClock.now().into(),
+    };
+    assert!(queue.runs.take_out(second.entry.id, &out, GRACE)?);
+    for id in [id, second.entry.id] {
+        let State::Out { out: said, .. } = queue.ended(id) else {
+            return Err(format!("run {id}: {}", queue.output(id)).into());
+        };
+        assert_eq!(said, out);
     }
     Ok(())
 }

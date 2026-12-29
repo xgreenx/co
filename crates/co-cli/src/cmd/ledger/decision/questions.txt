@@ -1,5 +1,7 @@
 Nothing is recorded yet. Add what is missing to the line below and run it.
 
+--settles   Do the words settle something? Then what, in one line, in the words a re-ask would use.
+            They only ask: `co decision none <file:line> --because question` in place of this.
 --for       For whom does it hold? task, owner/repository, project:<name>, or company.
 --rows      Only for a task: which rows? N1,N2, or all. No row yet? all, with --ends task.
 --ends      What ends it?

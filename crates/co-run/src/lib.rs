@@ -15,7 +15,9 @@ mod begun;
 mod builds;
 mod cache;
 mod copies;
+mod each;
 mod entry;
+mod folders;
 mod in_turn;
 mod kept;
 mod lanes;
@@ -24,6 +26,7 @@ mod mends;
 mod package;
 mod parts;
 mod picked;
+mod pinned;
 mod programs;
 mod push;
 mod quiet;
@@ -43,11 +46,13 @@ pub use away::{
     Hosted,
     JOB,
     Job,
+    Joins,
     Leaves,
     Look,
     Machine,
     Offers,
     Parcel,
+    Part,
     Reach,
     Readers,
     Relayed,
@@ -58,10 +63,7 @@ pub use away::{
     Whole,
 };
 pub use begun::Begun;
-pub use builds::{
-    PROGRAMS,
-    PastBuilds,
-};
+pub use builds::PastBuilds;
 pub use cache::{
     CachePort,
     Listener,
@@ -70,6 +72,12 @@ pub use cache::{
 pub use copies::{
     Copies,
     CopyError,
+    LeftOut,
+};
+pub use each::{
+    Each,
+    Ending,
+    Mark,
 };
 pub use entry::{
     Adder,
@@ -80,6 +88,10 @@ pub use entry::{
     Shut,
     State,
     What,
+};
+pub use folders::{
+    NoFolder,
+    ProgramFolders,
 };
 pub use in_turn::{
     Heard,
@@ -104,6 +116,7 @@ pub use lanes::{
     NamedTests,
     Places,
     ProgramRun,
+    RECORDER,
     Renewal,
     WholeRun,
 };
@@ -117,6 +130,10 @@ pub use mends::{
 };
 pub use parts::Parts;
 pub use picked::PickedTests;
+pub use pinned::{
+    Lacking,
+    Pinned,
+};
 pub use push::{
     Cleared,
     OfPush,
@@ -148,6 +165,7 @@ pub use trials::{
 };
 pub use turn::{
     Follow,
+    SaysClippy,
     Starts,
     Stop,
     Turn,

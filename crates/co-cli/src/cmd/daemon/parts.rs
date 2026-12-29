@@ -21,6 +21,7 @@ use co_github::{
     MainRow,
     SecondLook,
 };
+use co_ledger::times::Waits;
 use co_reader::{
     DayToml,
     ReaderToml,
@@ -65,6 +66,9 @@ const OPTIONAL: [(Setting, &str); 7] = [
     (Setting::Runs, "the watched runs and main branches"),
 ];
 
+/// What the log says where `times.toml` does not read.
+const WAITS_UNREAD: &str = "the calls for reviews wait as long as without the file";
+
 /// What the files say at one read; a part whose file does not read, or is not there, has nothing to do.
 #[derive(Debug, Default)]
 pub struct PartsRead {
@@ -95,6 +99,8 @@ pub struct PartsRead {
     pub weekly: BTreeMap<String, Every>,
     /// Who reads a request again after a push, by `second-look.toml`.
     pub second_look: SecondLook,
+    /// How long the calls for reviews wait, by `times.toml`.
+    pub waits: Waits,
     /// What a model's tokens cost, by `prices.toml`; the shipped prices where it does not read.
     pub prices: Prices,
     /// Which of these files read.
@@ -146,6 +152,7 @@ impl PartsRead {
                 "every reviewer reads a request again after a push",
                 SecondLook::of(build),
             ),
+            waits: starts.part(WAITS_UNREAD, Waits::of(build)),
             prices: PartsRead::prices(build, &mut starts),
             app: None,
             reviews: None,
@@ -169,6 +176,7 @@ impl PartsRead {
             budget,
             weekly,
             second_look,
+            waits,
             prices,
             starts,
             ..
@@ -181,6 +189,7 @@ impl PartsRead {
             budget,
             weekly,
             second_look,
+            waits,
             prices,
             starts,
             ..PartsRead::default()
@@ -195,6 +204,7 @@ impl PartsRead {
                 "every reviewer reads a request again after a push",
                 SecondLook::of(build),
             ),
+            waits: starts.part(WAITS_UNREAD, Waits::of(build)),
             prices: PartsRead::prices(build, &mut starts),
             starts,
             ..PartsRead::default()
@@ -308,6 +318,8 @@ pub struct Parts {
     pub weekly: Live<BTreeMap<String, Every>>,
     /// [`PartsRead::second_look`].
     pub second_look: Live<SecondLook>,
+    /// [`PartsRead::waits`].
+    pub waits: Live<Waits>,
     /// [`PartsRead::prices`].
     pub prices: Live<Prices>,
     /// [`PartsRead::starts`].
@@ -357,6 +369,7 @@ impl Parts {
             reviews,
             weekly,
             second_look,
+            waits,
             prices,
             starts,
         } = of.read();
@@ -374,6 +387,7 @@ impl Parts {
             reviews: reviews.into(),
             weekly: weekly.into(),
             second_look: second_look.into(),
+            waits: waits.into(),
             prices: prices.into(),
             starts: starts.into(),
             fixed: fixed.ok(),
@@ -414,6 +428,7 @@ impl Parts {
             reviews,
             weekly,
             second_look,
+            waits,
             prices,
             starts,
         } = ready.read;
@@ -437,6 +452,7 @@ impl Parts {
             (self.reviews.take(reviews), Setting::Reviews),
             (self.weekly.take(weekly), Setting::Roles),
             (self.second_look.take(second_look), Setting::SecondLook),
+            (self.waits.take(waits), Setting::Times),
             (self.prices.take(prices), Setting::Prices),
         ];
         self.starts.take(starts);

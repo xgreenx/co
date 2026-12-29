@@ -2,6 +2,7 @@
 
 use std::{
     collections::VecDeque,
+    fmt,
     fs,
     io::{
         self,
@@ -67,6 +68,11 @@ use super::{
         Side,
     },
 };
+use crate::each::{
+    Each,
+    Ending,
+    Mark,
+};
 
 /// What the machine says while every place is taken: how many calls came earlier.
 static WAITS: LazyLock<Regex> = pattern!(r"^waits ([0-9]{1,4})$");
@@ -76,6 +82,11 @@ static STARTED: LazyLock<Regex> = pattern!(r"^started [0-9]+ ([0-9a-f]{32})$");
 /// The machine's answer to a job that may go as a difference: the commit whose files it holds, where it knows.
 static BASE: LazyLock<Regex> = pattern!(r"^base (?:([0-9a-f]{40})|none)$");
 static ENDED: LazyLock<Regex> = pattern!(r"^ended ([0-9a-f]{32}) ([0-9]{1,3}) [0-9]+$");
+
+/// How the log begins once the machine works on the job; the commit follows.
+const BEGUN: &str = "away: on the other machine, commit ";
+/// What the log says before the `main` that the commit was merged with.
+const MERGED: &str = ", merged with main at ";
 
 /// What the machine says, before anything of the job runs, of a difference that its files do not take.
 const UNAPPLIED: &str =
@@ -100,13 +111,49 @@ static RESULTS: [LazyLock<Regex>; 6] = [
 const LONGEST_LINE: u64 = 200_000;
 /// How many lines are read ahead of the log.
 const AHEAD: usize = 256;
+/// How many of the last lines tell why a job had no end.
+const TOLD: usize = 3;
+/// How many characters of each.
+const TOLD_LINE: usize = 200;
 
 /// The files of a job, as they go over.
 pub enum Parcel {
-    /// The difference from a commit that the machine holds, as `git apply` takes it.
-    Difference(Vec<u8>),
+    /// The difference from the `main` that the machine holds, as `git apply` takes it, and what it makes of that.
+    Difference(Vec<u8>, Joins),
     /// All of them, as a tar.
     Tar(Vec<u8>),
+}
+
+/// What the files are that a difference makes of the machine's `main`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Joins {
+    /// The commit's: it holds all of that `main`.
+    Nothing,
+    /// Those of a merge with that `main`, which holds more than the commit's own.
+    With(Sha),
+    /// The commit's, although that `main` holds more: the two do not merge by themselves, that `main` has the whole change
+    /// already, or a trial changes what it changed.
+    Not(Sha),
+}
+
+impl Joins {
+    /// The `main` that the run of `log` was tested as merged with; none where its files were the commit's own.
+    pub fn main_of(log: &str) -> Option<Sha> {
+        let begun = log.lines().find_map(|line| line.strip_prefix(BEGUN))?;
+        let (_, main) = begun.split_once(MERGED)?;
+        main.trim_end().parse().ok()
+    }
+}
+
+/// The commit of a run, as its log names it.
+impl fmt::Display for Joins {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Joins::Nothing => Ok(()),
+            Joins::With(main) => write!(f, "{MERGED}{main}"),
+            Joins::Not(main) => write!(f, ", not merged with main at {main}"),
+        }
+    }
 }
 
 /// The first line of a call, which asks for the job; the files follow it.
@@ -233,27 +280,29 @@ impl Machine {
         Ok(command)
     }
 
-    /// Runs `job` and gives the exit code of its command. `files` makes what goes over, told which commit the machine holds
-    /// where it says one. A difference that the machine's files do not take goes once more, as all files. The log goes to
-    /// `log`, and what the compiler offers in it to `offers`; `waits` stands while the job waits for a place there. The call
-    /// is of this process's group, and ends with it.
+    /// Runs `job` and gives the exit code of each command. `files` makes what goes over, told which commit the machine holds
+    /// where it says one. A difference that the machine's files do not take goes once more, as all files. `parts` are the
+    /// commands that the job does, in their order: each gets its own end, or why it gave none. `waits` stands while the job
+    /// waits for a place there. The call is of this process's group, and ends with it.
     pub fn run(
         &self,
         job: &Job,
         files: impl Fn(Option<&Sha>) -> Result<Parcel, Stays>,
         waits: &Path,
-        (offers, log): (&mut Offers, &mut impl Write),
-    ) -> Result<i32, Stays> {
-        if let Some(code) = self.once(job, &files, waits, (offers, log))? {
-            return Ok(code);
+        parts: &mut [Part<'_>],
+    ) -> Result<Vec<Result<i32, Stays>>, Stays> {
+        if let Some(ends) = self.once(job, &files, waits, parts)? {
+            return Ok(ends);
         }
-        Log::of(log, self.kept).say("away: the other machine did not take the difference; the files go again, whole");
+        for part in parts.iter_mut() {
+            Log::of(&mut *part.log, self.kept).say("away: the other machine did not take the difference; the files go again, whole");
+        }
         let whole = Job {
             shown: None,
             ..job.clone()
         };
-        let code = self.once(&whole, &files, waits, (offers, log))?;
-        code.ok_or_else(Machine::lost)
+        let ends = self.once(&whole, &files, waits, parts)?;
+        ends.ok_or_else(|| Stays::Lost(vec![UNAPPLIED.to_owned()]))
     }
 
     /// One call for `job`. None where its files went as a difference that the machine did not take.
@@ -262,8 +311,8 @@ impl Machine {
         job: &Job,
         files: &impl Fn(Option<&Sha>) -> Result<Parcel, Stays>,
         waits: &Path,
-        (offers, log): (&mut Offers, &mut impl Write),
-    ) -> Result<Option<i32>, Stays> {
+        parts: &mut [Part<'_>],
+    ) -> Result<Option<Vec<Result<i32, Stays>>>, Stays> {
         let difference = job.shown.is_some();
         let asked = Asked {
             repository: &job.repo,
@@ -288,8 +337,21 @@ impl Machine {
                 patience: self.opens,
                 silent: self.silent,
             },
-            log: Log::of(log, self.kept),
-            offers,
+            joins: Joins::Nothing,
+            each: (parts.len() > 1).then(|| Each::of(&job.commit)),
+            at: 0,
+            parts: parts
+                .iter_mut()
+                .map(|part| Heeded {
+                    command: part.command,
+                    log: Log::of(&mut *part.log, self.kept),
+                    offers: &mut *part.offers,
+                    ran: Ran::default(),
+                    has_begun: false,
+                    ending: None,
+                    told: VecDeque::new(),
+                })
+                .collect(),
         };
         // A machine that is closed ends the call before it read all, and says so by its silence.
         let told = to.write_all(&sent);
@@ -307,9 +369,12 @@ impl Machine {
             }
             false => files(None)?,
         };
+        if let Parcel::Difference(_, joins) = &parcel {
+            heard.joins = joins.clone();
+        }
         thread::spawn(move || {
             let (kind, bytes) = match &parcel {
-                Parcel::Difference(bytes) => ("diff\n", bytes),
+                Parcel::Difference(bytes, _) => ("diff\n", bytes),
                 Parcel::Tar(bytes) => ("tar\n", bytes),
             };
             if difference {
@@ -334,10 +399,6 @@ impl Machine {
             )),
             None => Machine::closed(),
         }
-    }
-
-    fn lost() -> Stays {
-        Stays::Shut("the other machine was lost before the end".to_owned())
     }
 }
 
@@ -538,15 +599,66 @@ impl Drop for Waits<'_> {
     }
 }
 
-/// What the machine says of a job, as it is read.
-struct Heard<'a, W: Write> {
-    job: &'a Job,
-    said: Said,
-    log: Log<'a, W>,
-    offers: &'a mut Offers,
+/// One of the commands of a job, with where what it says goes.
+pub struct Part<'a> {
+    /// Its words, as the machine starts them.
+    pub command: &'a [String],
+    /// Its log.
+    pub log: &'a mut dyn Write,
+    /// What the compiler offers in it.
+    pub offers: &'a mut Offers,
 }
 
-impl<W: Write> Heard<'_, W> {
+/// What the machine says of a job, as it is read.
+struct Heard<'a> {
+    job: &'a Job,
+    said: Said,
+    /// What the files are that went over.
+    joins: Joins,
+    /// How the lines are told by which the output goes from one part to the next; none for a job of one command.
+    each: Option<Each>,
+    /// Whose output comes now.
+    at: usize,
+    parts: Vec<Heeded<'a>>,
+}
+
+/// A part of a job, as its output is read.
+struct Heeded<'a> {
+    command: &'a [String],
+    log: Log<'a>,
+    offers: &'a mut Offers,
+    ran: Ran,
+    /// Whether it began, in a job of several commands.
+    has_begun: bool,
+    /// How it ended, in a job of several commands; none before.
+    ending: Option<Ending>,
+    /// The last [`TOLD`] of the lines that a reader got.
+    told: VecDeque<String>,
+}
+
+impl Heard<'_> {
+    /// Writes what is left of each log.
+    fn log_ends(&mut self) {
+        for part in &mut self.parts {
+            part.log.end();
+        }
+    }
+
+    /// That the job has no end of its own, with the last lines of the part whose output came then.
+    fn lost(&self) -> Stays {
+        let told = self.parts.get(self.at).into_iter();
+        let told = told.flat_map(|part| part.told.iter().rev());
+        let told = told.map(|line| line.plain().chars().take(TOLD_LINE).collect());
+        Stays::Lost(told.collect())
+    }
+
+    /// Writes a line of this process into the log of the part whose output comes now.
+    fn say(&mut self, line: &str) {
+        if let Some(part) = self.parts.get_mut(self.at) {
+            part.log.say(line);
+        }
+    }
+
     /// What the machine says next beside how many calls stand before this one.
     fn place(&mut self, waits: &Path) -> Option<String> {
         let mut before = None;
@@ -563,33 +675,53 @@ impl<W: Write> Heard<'_, W> {
                 stands = Some(Waits(waits));
             }
             if before.replace(count) != Some(count) {
-                self.log.say(&format!(
+                self.say(&format!(
                     "away: waits for a place on the other machine, {count} before it"
                 ));
             }
         }
     }
 
-    /// Puts what a reader gets of `line` into the log, and counts its tests in `ran`.
-    fn keeps(&mut self, line: &str, ran: &mut Ran) {
-        for line in self.offers.read(line) {
-            ran.read(&line, self.job);
-            self.log.add(line);
+    /// Puts what a reader gets of `line` into the log of its part, which begins with `begun`.
+    fn keeps(&mut self, line: &str, begun: &str) {
+        let part = match self.each.as_ref().and_then(|each| each.read(line)) {
+            Some(Mark::Begins(at)) => {
+                self.at = at;
+                if let Some(part) = self.parts.get_mut(at) {
+                    part.has_begun = true;
+                }
+                self.say(begun);
+                return;
+            }
+            Some(Mark::Ended(at, ending)) => {
+                if let Some(part) = self.parts.get_mut(at) {
+                    part.ending = Some(ending);
+                    part.log.end();
+                }
+                return;
+            }
+            None => self.parts.get_mut(self.at),
+        };
+        if let Some(part) = part {
+            part.keeps(line);
         }
     }
 
-    /// The exit code of the job. None where its files went as a difference that the machine did not take.
-    fn end(mut self, call: &mut Call, waits: &Path) -> Result<Option<i32>, Stays> {
+    /// The end of each part. None where the job's files went as a difference that the machine did not take.
+    fn end(
+        mut self,
+        call: &mut Call,
+        waits: &Path,
+    ) -> Result<Option<Vec<Result<i32, Stays>>>, Stays> {
         let first = self.place(waits).ok_or_else(|| call.closed())?;
         let started = STARTED
             .captures(&first)
             .ok_or_else(|| Machine::untaken(&first))?;
         let word = &started[1];
-        self.log.say(&format!(
-            "away: on the other machine, commit {}",
-            self.job.commit
-        ));
-        let mut ran = Ran::default();
+        let begun = format!("{BEGUN}{}{}", self.job.commit, self.joins);
+        if self.each.is_none() {
+            self.say(&begun);
+        }
         // The machine's own end is its last line, which is no part of the log.
         let mut held: Option<String> = None;
         let mut unapplied = false;
@@ -598,20 +730,25 @@ impl<W: Write> Heard<'_, W> {
                 Ok(line) => {
                     unapplied |= line == UNAPPLIED;
                     if let Some(line) = held.replace(line) {
-                        self.keeps(&line, &mut ran);
+                        self.keeps(&line, &begun);
                     }
                 }
                 Err(RecvTimeoutError::Disconnected) => break held,
-                Err(RecvTimeoutError::Timeout) => break None,
+                Err(RecvTimeoutError::Timeout) => {
+                    if let Some(line) = held.take() {
+                        self.keeps(&line, &begun);
+                    }
+                    break None;
+                }
             }
         };
-        self.log.end();
         let end = last.as_deref().and_then(|last| ENDED.captures(last));
         let code = end
             .filter(|end| end[1] == *word)
             .and_then(|end| end[2].parse::<u8>().ok())
             .map(i32::from);
         if code.is_none() && self.job.shown.is_some() && unapplied {
+            self.log_ends();
             return Ok(None);
         }
         let given_up = last.filter(|last| GIVEN_UP.contains(&last.as_str()));
@@ -620,32 +757,85 @@ impl<W: Write> Heard<'_, W> {
         }
         // The call ends with the job's code too.
         let ended = code.filter(|code| call.code() == Some(*code));
-        let code = ended.ok_or_else(Machine::lost)?;
-        let tests = ran.tests.unwrap_or(0);
+        if let Some(last) = last.filter(|_| ended.is_none()) {
+            self.keeps(&last, &begun);
+        }
+        self.log_ends();
+        let code = ended.ok_or_else(|| self.lost())?;
+        if self.each.is_none() {
+            let told = self.parts.into_iter().map(|part| part.told(code, None));
+            return Ok(Some(told.collect()));
+        }
+        let is_cut = self
+            .parts
+            .iter()
+            .any(|part| part.has_begun && part.ending.is_none());
+        let is_whole = self.parts.iter().all(|part| part.ending.is_some());
+        let mut endings = self.parts.iter().filter_map(|part| part.ending);
+        let all_passed = endings.all(|end| end.code == 0);
+        // A script that failed otherwise than by a command's end tells nothing of them.
+        let is_known = match code {
+            0 => is_whole && all_passed,
+            _ => is_cut || is_whole && !all_passed,
+        };
+        if !is_known {
+            return Err(self.lost());
+        }
+        let told = self.parts.into_iter().map(|part| match part.ending {
+            Some(end) => part.told(end.code, Some(end.took)),
+            // The machine ended the job in it, as it does past its time.
+            None if part.has_begun => part.told(code, None),
+            None => Err(Stays::Here(format!(
+                "it was not reached: the machine ended the job with {code} in a command before it"
+            ))),
+        });
+        Ok(Some(told.collect()))
+    }
+}
+
+impl Heeded<'_> {
+    /// Puts what a reader gets of `line` into the log, and counts its tests.
+    fn keeps(&mut self, line: &str) {
+        for line in self.offers.read(line) {
+            self.ran.read(&line, self.command);
+            if !line.trim().is_empty() {
+                self.told.truncate(TOLD - 1);
+                self.told.push_front(line.clone());
+            }
+            self.log.add(line);
+        }
+    }
+
+    /// Its exit code, which is `code`, once its log says so. `took` is its own time in a job of several commands.
+    fn told(mut self, code: i32, took: Option<Duration>) -> Result<i32, Stays> {
+        let tests = self.ran.tests.unwrap_or(0);
         if tests == 0 {
             // A test may print the same words, once what it needs is there.
-            if code != 0 && ran.lacks {
+            if code != 0 && self.ran.lacks {
                 return Err(Stays::here(
                     "the other machine lacks a dependency of this commit",
                 ));
             }
-            if code != 0 && self.job.runs("playwright") {
+            if code != 0 && self.command.names("playwright") {
                 return Err(Stays::here(
                     "the browser tests did not start on the other machine",
                 ));
             }
-            if ran.tests.is_some() {
+            if self.ran.tests.is_some() {
                 return Err(Stays::here("no test ran on the other machine's Linux"));
             }
         }
-        let unbuilt = match self.job.runs("cargo") {
+        let unbuilt = match self.command.names("cargo") {
             true => ": code for macOS alone was not built",
             false => "",
         };
+        let took = took.map_or(String::new(), |took| {
+            format!("; it took {} s", took.as_secs())
+        });
         self.log.say(&format!(
-            "away: ended with {code}; {tests} tests ran, on Linux{unbuilt}"
+            "away: ended with {code}; {tests} tests ran, on Linux{unbuilt}{took}"
         ));
-        Ok(Some(code))
+        Ok(code)
     }
 }
 
@@ -659,7 +849,7 @@ struct Ran {
 }
 
 impl Ran {
-    fn read(&mut self, line: &str, job: &Job) {
+    fn read(&mut self, line: &str, command: &[String]) {
         for found in RESULTS.iter().flat_map(|result| result.captures_iter(line)) {
             let numbers = found.iter().skip(1).flatten();
             let ran: u64 = numbers
@@ -667,25 +857,30 @@ impl Ran {
                 .sum();
             self.tests = Some(self.tests.unwrap_or(0).saturating_add(ran));
         }
-        let missing = match job.runs("cargo") {
+        let missing = match command.names("cargo") {
             true => "offline",
-            false if job.runs("forge") => "error sending request for url",
+            false if command.names("forge") => "error sending request for url",
             false => return,
         };
         self.lacks |= line.contains(missing);
     }
 }
 
-impl Job {
-    /// Whether `program` is a word of the command.
-    fn runs(&self, program: &str) -> bool {
-        self.command.iter().any(|word| word == program)
+/// The words of a command.
+trait Words {
+    /// Whether `program` is one of them.
+    fn names(&self, program: &str) -> bool;
+}
+
+impl Words for [String] {
+    fn names(&self, program: &str) -> bool {
+        self.iter().any(|word| word == program)
     }
 }
 
 /// The log of a job: its first part goes out as it comes, its last part at the end.
-struct Log<'a, W: Write> {
-    out: &'a mut W,
+struct Log<'a> {
+    out: &'a mut dyn Write,
     kept: usize,
     shown: usize,
     last: VecDeque<String>,
@@ -693,8 +888,8 @@ struct Log<'a, W: Write> {
     left_out: bool,
 }
 
-impl<W: Write> Log<'_, W> {
-    fn of(out: &mut W, kept: usize) -> Log<'_, W> {
+impl<'a> Log<'a> {
+    fn of(out: &'a mut dyn Write, kept: usize) -> Log<'a> {
         Log {
             out,
             kept,

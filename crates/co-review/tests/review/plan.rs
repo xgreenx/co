@@ -463,14 +463,11 @@ fn a_plan_of_a_paused_task_gives_no_row() -> Outcome {
         },
     )?;
 
-    let kept = plan("dev-9 | held (until Q-0007)", "free (developer) | open");
+    let kept = plan("dev-9 | open", "free (developer) | open");
     write(&kept)?;
     for given in [
-        plan(
-            "dev-9, dev-8 | held (until Q-0007)",
-            "free (developer) | open",
-        ),
-        plan("dev-9 | held (until Q-0007)", "dev-8 | open"),
+        plan("dev-9, dev-8 | open", "free (developer) | open"),
+        plan("dev-9 | open", "dev-8 | open"),
     ] {
         let refused = write(&given).refused();
         assert!(

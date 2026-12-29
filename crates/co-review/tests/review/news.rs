@@ -135,6 +135,7 @@ fn finished(row: &str, dropped: Option<&str>) -> Finished {
         seen: None,
         parts: Vec::new(),
         met: Vec::new(),
+        beside: None,
     }
 }
 

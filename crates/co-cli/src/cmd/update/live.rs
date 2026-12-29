@@ -35,7 +35,6 @@ use co_github::{
     Landed,
     Proof,
     PullRequest,
-    crowd::ALONE,
 };
 use co_store::{
     order::Subtask,
@@ -118,20 +117,10 @@ pub struct Offer<'a> {
     pub title: &'a str,
     /// Its text.
     pub body: &'a str,
-    /// Why it is joined with no other request.
-    pub alone: &'a str,
 }
 
-/// Why a request that brings a version or a page stands alone.
-pub(crate) const GOES_LIVE: &str = "what goes live is merged by itself.";
-
 impl Offer<'_> {
-    /// The text the call sends: its own, and why it is joined with no other request, however many are ready.
-    pub fn text(&self) -> String {
-        format!("{}\n\n{ALONE} {}\n", self.body.trim_end(), self.alone)
-    }
-
-    /// The words of the gh call that opens it, [`Offer::text`] on standard input: as a draft, for its author answers the
+    /// The words of the gh call that opens it, its text on standard input: as a draft, for its author answers the
     /// questions on it first.
     pub fn call(&self) -> Vec<String> {
         let Offer {
@@ -246,7 +235,7 @@ impl Requests for CompanyRequests<'_> {
             "gh".to_owned(),
         ];
         let create =
-            Command::new(gh.into_iter().chain(offer.call()), CALL).input(offer.text());
+            Command::new(gh.into_iter().chain(offer.call()), CALL).input(offer.body);
         let said = self.ran(create)?;
         let link = String::from_utf8_lossy(&said.stdout).trim().to_owned();
         link.parse()
@@ -352,7 +341,6 @@ impl Live<'_> {
                 branch: &branch,
                 title: &next.title(),
                 body: &next.body(),
-                alone: GOES_LIVE,
             };
             let link = self.requests.open(&offer)?;
             out.print(format_args!("{link} names {newest}\n"))?;

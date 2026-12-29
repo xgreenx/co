@@ -5,6 +5,7 @@ use std::sync::{
     Mutex,
 };
 
+use co_core::Build;
 use co_messages::{
     answer::Served,
     envelope::{
@@ -37,10 +38,7 @@ use crate::cmd::{
         common::Common,
     },
     env_file::StartLines,
-    shims::{
-        Checkout,
-        Tools,
-    },
+    shims::Checkout,
 };
 
 impl Common<'_> {
@@ -98,10 +96,8 @@ impl Common<'_> {
         let lines = StartLines {
             home: self.daemon.home.clone(),
             checkout: Checkout(self.daemon.main.clone()),
-            tools: Tools::of(
-                &self.daemon.home,
-                &self.daemon.home.state_dir(&self.daemon.id),
-            ),
+            state: self.daemon.home.state_dir(&self.daemon.id),
+            build: Build::at(self.daemon.main.join("build")),
         };
         vec![
             Arc::new(ringing),

@@ -135,3 +135,8 @@ contract Bounded {
         }
     }
 }
+
+/// `Near.sol` has its value too.
+contract Rolls {
+    uint256 public constant START = 0x5eed5eed;
+}
