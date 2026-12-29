@@ -119,19 +119,6 @@ pub(crate) struct Written {
 
 /// How the words of the settings name the report's file.
 const PLACE: &str = "{report}";
-/// The words behind which a command names the program that it starts.
-const STARTS: [&str; 3] = ["npx", "exec", "-m"];
-/// The words by which pnpm, npm and yarn start a program once in each of several packages, each time with the same words: one
-/// file would hold the last report alone.
-const IN_EACH: [&str; 7] = [
-    "-r",
-    "--recursive",
-    "-F",
-    "--filter",
-    "-ws",
-    "--workspaces",
-    "workspaces",
-];
 
 /// A test program that the settings name, and how it writes its report.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -154,24 +141,28 @@ impl Reporter {
         self.written.words.iter().any(|word| word.contains(PLACE))
     }
 
-    /// Whether `command` starts it by itself, and once.
+    /// Whether `command` starts it by itself, and certainly once: one that starts it in each of several packages hands each the
+    /// same file, which would hold the last report alone. Behind any other words its text is counted.
     fn is_started_by(&self, command: &[String]) -> bool {
-        let Some((first, rest)) = self.name.split_first() else {
-            return false;
-        };
+        let name: Vec<&str> = self.name.iter().map(String::as_str).collect();
         let own = command.iter().take_while(|word| *word != "--").count();
-        let is_start =
-            |at: &usize| *at == 0 || STARTS.contains(&command[at - 1].as_str());
-        let in_each = |word: &String| {
-            let option = word.split('=').next();
-            option.is_some_and(|option| IN_EACH.contains(&option))
+        let words: Vec<&str> = command[..own].iter().map(String::as_str).collect();
+        let behind = match words.as_slice() {
+            ["npx", started @ ..]
+            | [_, "-m", started @ ..]
+            | ["pnpm" | "npm" | "yarn", "exec", started @ ..]
+            | ["pnpm", "-C", _, "exec", started @ ..] => started,
+            _ => &[],
         };
-        (0..own).filter(is_start).any(|at| {
-            let program = command[at].rsplit('/').next();
-            program == Some(first)
-                && command[at + 1..own].starts_with(rest)
-                && !command[..at].iter().any(in_each)
-        })
+        let named = |started: &[&str]| {
+            let (program, words) = started.split_first()?;
+            let (first, rest) = name.split_first()?;
+            let is_it = program.rsplit('/').next() == Some(*first);
+            Some(is_it && words.starts_with(rest))
+        };
+        [words.as_slice(), behind]
+            .into_iter()
+            .any(|started| named(started) == Some(true))
     }
 
     /// Puts its words into `command`, before what that hands on behind `--`, with `file` for the report's file.

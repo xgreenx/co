@@ -415,11 +415,16 @@ impl Duty for GitHubCalls {
 }
 
 impl RunsOut {
-    /// The part that asked most, with its routes, and whether its calls are at least half of what was used.
+    /// The part that asked most, with its routes, and whether its calls are at least as many as what no counted call accounts for.
     fn largest(&self) -> Option<(&Part, Routes<'_>, bool)> {
         let (part, routes) = self.calls.parts().into_iter().next()?;
-        let is_most = routes.calls().saturating_mul(2) >= self.used;
+        let is_most = routes.calls() >= self.uncounted();
         Some((part, routes, is_most))
+    }
+
+    /// How much of what was used no counted call accounts for.
+    fn uncounted(&self) -> u64 {
+        self.used.saturating_sub(self.calls.calls())
     }
 
     /// Who hears of the limit `key`: the member whose gh used most of it, and a developer then for their knowledge alone, else
@@ -461,7 +466,7 @@ impl RunsOut {
                 "No counted call accounts for {} of them: they went to queries that cost more than one, or to others on this \
                  login, whose calls `co github` does not show. Find who that is and mend it. Of the {counted} counted calls \
                  the largest caller is {part}: {routes}.",
-                self.used.saturating_sub(counted)
+                self.uncounted()
             ),
         };
         format!(

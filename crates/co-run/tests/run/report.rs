@@ -348,6 +348,7 @@ fn a_program_of_the_settings_is_counted_by_its_report() -> Outcome {
     for (command, flag, report, code, end) in [
         ("pytest -q", PYTEST, of_pytest, 1, ran(1, 5)),
         ("python3 -m pytest", PYTEST, of_pytest, 1, ran(1, 5)),
+        ("pytest -m slow", PYTEST, of_pytest, 1, ran(1, 5)),
         ("pytest -- test_oven.py", PYTEST, of_pytest, 1, ran(1, 5)),
         ("env -C . pytest", PYTEST, of_pytest, 1, ran(1, 5)),
         ("pytest", PYTEST, printed, 0, ran(0, 1)),
@@ -507,9 +508,12 @@ fn a_program_that_starts_in_each_package_is_counted_by_its_text() -> Outcome {
         "pnpm -r exec vitest run",
         "pnpm --filter=./packages/* exec vitest run",
         "pnpm --filter door exec vitest run",
+        "pnpm recursive exec vitest run",
         "yarn workspaces foreach -A exec vitest run",
+        "lerna exec vitest run",
     ] {
-        let programs = Programs::of(&[("pnpm", packages), ("yarn", packages)])?;
+        let names = ["pnpm", "yarn", "lerna"];
+        let programs = Programs::of(&names.map(|name| (name, packages)))?;
         let words: Vec<&str> = command.split(' ').collect();
         let (end, log) = programs.tells(&words)?;
         assert_eq!(end, ran(0, 4), "{command}: {log}");

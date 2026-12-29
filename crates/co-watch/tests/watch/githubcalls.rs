@@ -346,16 +346,20 @@ impl ReadTokens for Installed {
 }
 
 /// Breaks: name the daemon's own largest reader where a member's gh asked more; leave that member without a word; or send them
-/// to look where their calls are a small part of what went, and nobody after the rest.
+/// to look where their calls are a small part of what went, and nobody after the rest; or send a developer after calls that
+/// nothing counted, where all were.
 #[test]
 fn a_member_whose_gh_used_most_is_named_and_hears_of_it() {
     let most = "Of the 2222 counted calls the largest caller is member dev-3: 2200; graphql Mine 2200. What these";
     let least = "3000 went. No counted call accounts for 2648 of them: they went to queries that cost more than one, or to others \
                  on this login, whose calls `co github` does not show. Find who that is and mend it. Of the 352 counted calls \
                  the largest caller is member dev-3: 330; graphql Mine 330.";
-    for (times, hears, said) in [
-        (200, &[("dev-3", false), (DEVELOPER, true)][..], most),
-        (30, &[(DEVELOPER, false)], least),
+    let all = "Of the 3300 counted calls the largest caller is member dev-3: 1210; graphql Mine 1210. What these";
+    let both = &[("dev-3", false), (DEVELOPER, true)][..];
+    for (times, others, hears, said) in [
+        (200, [2, 0], both, most),
+        (30, [2, 0], &[(DEVELOPER, false)], least),
+        (110, [100, 90], both, all),
     ] {
         let mut lab = Lab::new(&[limits(300), limits(3300)]);
         let github = lab.script.gh().counted_in(lab.counts.clone());
@@ -371,7 +375,9 @@ fn a_member_whose_gh_used_most_is_named_and_hears_of_it() {
         let mut told = RanOut::default();
         let mut tells = Vec::new();
         for minute in 1..=11 {
-            asks(Part::route("standings"), 2);
+            for (route, times) in ["standings", "offers"].into_iter().zip(others) {
+                asks(Part::route(route), times);
+            }
             asks(Part::member("dev-3"), times);
             tells.extend(lab.duty.pass(&mut told, at(minute)).expect("a pass"));
         }
