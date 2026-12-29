@@ -480,8 +480,8 @@ pub struct Way<'a> {
     pub work: &'a Path,
     /// The state of the company's daemon.
     pub state: &'a Path,
-    /// How soon a duty that fails has had another turn.
-    pub turns_again: Duration,
+    /// How long a look waits for a duty that fails to work again.
+    pub works_within: Duration,
     /// How long the restarted services may take to pass a look.
     pub up_within: Duration,
 }
@@ -540,7 +540,7 @@ impl CliCommand for VersionArgs {
             builds: &builds,
             work: &work,
             state: &ctx.company.state_dir()?,
-            turns_again: RETRY,
+            works_within: RETRY,
             up_within: UP_WITHIN,
         };
         if self.builds {
@@ -1227,8 +1227,9 @@ impl Way<'_> {
     }
 
     /// What the duties can't do at the end of the look at `version`, which `began` and is `after` long: all but what began to fail
-    /// later. Where one began to fail in the look and nobody has `named` why that is no reason to go back, each duty has had
-    /// another turn by then.
+    /// later. Where one began to fail in the look and nobody has `named` why that is no reason to go back, it waits for what
+    /// works again. That is long enough for a duty whose whole turn failed. One thing that failed in a turn is tried again at
+    /// the duty's own pace, which may be later, and one that is gone by then is not tried any more: `--seen` answers both.
     fn fails(
         &self,
         version: &Commit,
@@ -1250,12 +1251,12 @@ impl Way<'_> {
             };
             fails.since >= began && named.why(&fault).is_none()
         };
-        let again = end + self.turns_again;
+        let again = end + self.works_within;
         if !fails.iter().any(waits) || again <= Timestamp::now() {
             return Ok(fails);
         }
         out.print(format_args!(
-            "a duty fails; it has had another turn at {again:.0}\n"
+            "a duty fails; the look waits until {again:.0} for what works again\n"
         ))?;
         self.waits(version, again, out).at(Stage::Look)?;
         read().at(Stage::Look)
@@ -1339,7 +1340,8 @@ impl fmt::Display for Tail<'_> {
 
 impl Log {
     /// The faults in the time before `began` and in the time after it, of the daemon whose state is `state` and whose log lies in
-    /// `work`. The log tells of the time that the daemon's file does not cover: of a version that wrote none.
+    /// `work`. The log tells of the time that the daemon's file does not cover: of a version that wrote none. In the file the
+    /// time after begins with the new daemon, since the one before writes there until it ends.
     fn around(
         &self,
         (work, state): (&Path, &Path),
@@ -1356,9 +1358,12 @@ impl Log {
         let uncovered = |one: &&Happened| covered.is_none_or(|from| one.at < from);
         let earlier = logged.iter().filter(uncovered).chain(&told);
         let before = Faults::between(earlier, began - self.before, began);
-        let covers = told.iter().filter(begins).any(|one| one.at >= began);
-        let later = if covers { &told } else { &logged };
-        Ok((before, Faults::between(later, began, began + self.after)))
+        let mut begun = told.iter().filter(begins).map(|one| one.at);
+        let (later, from) = match begun.find(|at| *at >= began) {
+            Some(at) => (&told, at),
+            None => (&logged, began),
+        };
+        Ok((before, Faults::between(later, from, began + self.after)))
     }
 }
 

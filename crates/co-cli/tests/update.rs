@@ -5073,8 +5073,8 @@ struct Versions {
     drafts: bool,
     /// What GitHub has of the commits after the first, and what comes of their builds here.
     here: ByMachine,
-    /// How soon a duty that fails has had another turn.
-    turns_again: Duration,
+    /// How long a look waits for a duty that fails to work again.
+    works_within: Duration,
 }
 
 /// The commits after the first version of which GitHub has no program, and the builds of them on this machine.
@@ -5229,7 +5229,7 @@ impl Versions {
             told: true,
             drafts: false,
             here: ByMachine::default(),
-            turns_again: AGAIN,
+            works_within: AGAIN,
         }
     }
 
@@ -5459,7 +5459,7 @@ impl Versions {
             builds: self,
             work,
             state: &work.join("state"),
-            turns_again: self.turns_again,
+            works_within: self.works_within,
             up_within: Duration::from_secs(3),
         };
         match does {
@@ -7613,7 +7613,7 @@ fn the_way_back_undoes_the_request_that_moved_the_pin() {
     }
 }
 
-/// How soon a duty that fails has had another turn, in these tests.
+/// How long a look waits for a duty that fails to work again, in these tests.
 const AGAIN: Duration = Duration::from_millis(200);
 
 /// 0.3.0, which serves and whose look took 100 ms, and what stands in the work folder.
@@ -7699,10 +7699,10 @@ impl Looked {
     }
 }
 
-/// What a look says where it gives each duty another turn.
-const ANOTHER_TURN: &str = "a duty fails; it has had another turn at ";
+/// What a look says where it waits for a duty that fails.
+const WAITS_ON: &str = "a duty fails; the look waits until ";
 
-/// The output of a look, in which the duty `mail` works again once the look gives it another turn.
+/// The output of a look, in which the duty `mail` works again once the look waits for it.
 struct Mends<'a> {
     looked: &'a Looked,
     said: String,
@@ -7711,7 +7711,7 @@ struct Mends<'a> {
 impl Write for Mends<'_> {
     fn write(&mut self, piece: &[u8]) -> io::Result<usize> {
         self.said.push_str(&String::from_utf8_lossy(piece));
-        if self.said.contains(ANOTHER_TURN) {
+        if self.said.contains(WAITS_ON) {
             self.looked.mail_fails(None);
         }
         Ok(piece.len())
@@ -7744,7 +7744,8 @@ fn panicked(file: &str, duty: Option<&str>) -> What {
 /// A new fault stops each look until somebody says why it is no reason to go back, and what it says plays no part. Breaks: pass
 /// over an error, a panic or a state that did not read which the time before has not; stop on one that came before in other
 /// words; take what came longer ago than a look reads; read no fault for a version that serves already; forget the reason, or
-/// take one before a look named a fault; stop on a warning, or on a panic of a duty's turn, which has the duty fail.
+/// take one before a look named a fault; stop on a warning; pass over a panic or a state of a duty's turn, or take one for new
+/// that came outside a turn before; count what the daemon before wrote as it ended.
 #[test]
 fn a_new_fault_stops_each_look_until_it_is_seen() {
     let error = |said| What::Error(words("co_door", said, "a broken pipe"));
@@ -7768,23 +7769,28 @@ fn a_new_fault_stops_each_look_until_it_is_seen() {
         (
             "a known panic",
             Some(("-1m", panicked("src/door.rs", None))),
-            panicked("src/door.rs", None),
+            panicked("src/door.rs", Some("mail")),
             false,
         ),
         (
             "a duty's panic",
             None,
             panicked("src/door.rs", Some("mail")),
-            false,
+            true,
         ),
         ("a state", None, unread(None), true),
-        ("a duty's state", None, unread(Some("mail")), false),
+        ("a duty's state", None, unread(Some("mail")), true),
+        (
+            "the end of the daemon before",
+            Some(("1ms", error("no door"))),
+            What::Begins,
+            false,
+        ),
     ] {
         let looked = Looked::open();
         let mut happened = vec![("-3h", What::Begins)];
         happened.extend(before);
-        // It came before the daemon said that it began, and after the version took its place.
-        happened.extend([("1ms", since), ("2ms", What::Begins)]);
+        happened.extend([("2ms", What::Begins), ("3ms", since)]);
         looked.happened(&happened);
         let blind = looked.seen();
 
@@ -7874,10 +7880,7 @@ fn a_duty_that_fails_since_a_version_serves_stops_it() {
     ] {
         looked.mail_fails(since);
         let said = looked.again().expect("live");
-        assert!(
-            said.contains(line) && !said.contains("another turn"),
-            "{said}"
-        );
+        assert!(said.contains(line) && !said.contains(WAITS_ON), "{said}");
         assert_eq!(
             said.contains("mail, the letters"),
             since == Some("-1h"),
@@ -7907,7 +7910,7 @@ fn a_duty_that_fails_since_a_version_serves_stops_it() {
 #[test]
 fn a_duty_that_works_at_its_next_turn_stops_nothing() {
     let mut looked = Looked::open();
-    looked.versions.turns_again = Duration::from_secs(2);
+    looked.versions.works_within = Duration::from_secs(2);
     // The link is laid anew, so that the look is under way.
     looked.began = Timestamp::now();
     let link = looked.versions.checkout.bin.join("co-current");
@@ -7922,7 +7925,7 @@ fn a_duty_that_works_at_its_next_turn_stops_nothing() {
     let look = looked.versions.writes("0.3.0", (None, None), &mut out);
 
     look.expect("live");
-    assert!(out.said.contains(ANOTHER_TURN), "{}", out.said);
+    assert!(out.said.contains(WAITS_ON), "{}", out.said);
 }
 
 /// A line of a kind that a later version brings is passed over, and so is one that was cut. Break: fail on either.

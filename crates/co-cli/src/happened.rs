@@ -34,6 +34,7 @@ use co_core::{
     Whole as _,
     pattern,
 };
+use co_sys::OwnFolder as _;
 use co_watch::{
     duty,
     state::{
@@ -191,9 +192,10 @@ impl Happened {
     }
 
     /// Has this process write down in `state` what happens to it from now on: each warning, each error, each panic and each
-    /// state that does not read. The lines of the last [`KEPT`] stay.
+    /// state that does not read. The lines of the last [`KEPT`] stay. The process holds the daemon's writer lock: the file is
+    /// replaced, and another daemon that wrote it would go on in one without a name.
     pub fn begin(state: &Path) -> io::Result<()> {
-        fs::create_dir_all(state)?;
+        state.make_own()?;
         let path = state.join(FILE);
         let now = Timestamp::now();
         let text = fs::read(&path).if_there()?.unwrap_or_default();

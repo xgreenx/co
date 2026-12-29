@@ -59,8 +59,6 @@ pub enum Fault {
     Panic {
         /// The file.
         file: String,
-        /// The duty whose turn it ended.
-        duty: Option<String>,
     },
     /// A file of the daemon's state did not read.
     Unread {
@@ -79,28 +77,34 @@ pub enum Fault {
 }
 
 impl Fault {
-    /// Whether a version that brings it stops. A warning says that the program went on: a duty that could not go on fails,
-    /// and so does one whose turn panicked.
+    /// Whether a version that brings it stops. A warning says that the program went on.
     pub fn stops(&self) -> bool {
         match self {
-            Fault::Duty { .. } | Fault::Error { .. } | Fault::Unread { .. } => true,
-            Fault::Panic { duty, .. } => duty.is_none(),
+            Fault::Duty { .. }
+            | Fault::Error { .. }
+            | Fault::Panic { .. }
+            | Fault::Unread { .. } => true,
             Fault::Warning { .. } => false,
         }
     }
 
-    /// The fault that `what` is, with its line for people and the error that it names; none where it is none, and for a state
-    /// that a duty's turn did not read, since that duty fails.
+    /// The fault that `what` is, with its line for people and the error that it names; none where it is none. A panic and a
+    /// state count whoever's turn it was: the duty can have failed before, or go on without the state.
     fn of(what: &What) -> Option<(Fault, Cow<'_, str>, Option<&str>)> {
+        let turn = |duty: &Option<String>| match duty {
+            Some(duty) => format!("in the turn of {duty}: "),
+            None => String::new(),
+        };
         Some(match what {
-            What::Begins | What::Unread { duty: Some(_), .. } => return None,
-            What::Unread { path, duty: None } => {
-                let line = format!("the state {} did not read", path.display());
+            What::Begins => return None,
+            What::Unread { path, duty } => {
+                let line =
+                    format!("{}the state {} did not read", turn(duty), path.display());
                 (Fault::Unread { path: path.clone() }, line.into(), None)
             }
             What::Panic { file, duty, line } => {
-                let (file, duty) = (file.clone(), duty.clone());
-                (Fault::Panic { file, duty }, line.into(), None)
+                let line = turn(duty) + line;
+                (Fault::Panic { file: file.clone() }, line.into(), None)
             }
             What::Error(words) => {
                 let module = words.module.clone();
@@ -124,7 +128,7 @@ impl Display for Fault {
         match self {
             Fault::Duty { duty, what } => write!(f, "{duty}, {what}"),
             Fault::Error { module } => write!(f, "an error of {module}"),
-            Fault::Panic { file, .. } => write!(f, "a panic in {file}"),
+            Fault::Panic { file } => write!(f, "a panic in {file}"),
             Fault::Unread { path } => write!(f, "the state {}", path.display()),
             Fault::Warning { module, .. } => write!(f, "a warning of {module}"),
         }
