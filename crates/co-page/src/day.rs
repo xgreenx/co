@@ -432,6 +432,7 @@ impl Reader {
             | Body::RowCancelled(_)
             | Body::LookOpened(_)
             | Body::LookLater(_)
+            | Body::Summed(_)
             | Body::LookTaken(_)
             | Body::LookGiven(_)
             | Body::LookWaits(_)

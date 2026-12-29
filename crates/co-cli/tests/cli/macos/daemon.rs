@@ -93,6 +93,8 @@ use co_core::{
     StaffList,
     StaffRow,
     SystemClock,
+    TakeSaid,
+    Taken,
     Way,
     company::OWNER,
     daemon::{
@@ -175,7 +177,6 @@ use co_messages::{
         Word,
     },
 };
-use co_review::fresh::HandOver;
 use co_session::{
     conversation::Reads,
     session::SessionId,
@@ -2880,11 +2881,29 @@ impl Lab {
                 )
             })?
             .id;
-        let ends = Writer {
+        let mut ends = Writer {
             session: &peer,
             routing: &routing,
             carry: &mut NoCarry,
         };
+        let plan = "| row | owner | files | after | state | points |\n|---|---|---|---|---|---|\n\
+                    | Cart. push it | dev-2 | docs/flow.md | any | done | 1 |\n";
+        fs::write(self.store.root().join(&task).join("plan.md"), plan)?;
+        let taken = Taken {
+            role: "developer".to_owned(),
+            member: "local_peer".to_owned(),
+            name: "dev-2".to_owned(),
+            row: "Cart".to_owned(),
+            repos: Vec::new(),
+            word: None,
+            said: TakeSaid::default(),
+        };
+        store.append(
+            &task,
+            |_| Ok::<_, LoadError>(taken.clone().into()),
+            ends.again(),
+            None,
+        )?;
         let finished = Finished {
             row: "Cart".to_owned(),
             results: Vec::new(),
@@ -2931,10 +2950,9 @@ fn the_first_ask_of_a_mod_that_clears_writes_down_the_conversation()
     Ok(())
 }
 
-/// A member at rest is asked for its note while the cache holds its long conversation, and the mod clears that once the
-/// cache does no more.
-/// Breaks: clear it while the cache holds it, or while the member owes an answer; ask one with a short conversation; or
-/// read the end of a row alone.
+/// The mod clears the long conversation of a member at rest once the cache holds it no more.
+/// Breaks: clear it while the cache holds it, or while the member owes an answer; clear a short one; or read the end of a
+/// row alone.
 #[test]
 fn a_long_conversation_at_rest_ends_with_its_cache() -> Result<(), Box<dyn Error>> {
     let rule =
@@ -2965,20 +2983,10 @@ fn a_long_conversation_at_rest_ends_with_its_cache() -> Result<(), Box<dyn Error
         assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
         ran.out
     };
-    called(100_000, 0)?;
-    assert_eq!(stop(), "", "it is short");
+    called(100_000, 61)?;
+    assert_eq!(lab.prompted(LAST).clear, None, "it is short");
     called(100_001, 0)?;
-    let block: Block = serde_json::from_str(&stop())?;
-    let HandOver(note) = HandOver::of(&home.work(), "dev-2");
-    let named = note.display().to_string();
-    assert!(
-        block.reason.contains("You came to rest") && block.reason.contains(&named),
-        "{}",
-        block.reason
-    );
-    fs::create_dir_all(note.parent().ok_or("the member's folder")?)?;
-    fs::write(&note, "Wait for the review.\n")?;
-    assert_eq!(stop(), "", "its note stands");
+    assert_eq!(stop(), "", "no row of its own needs a summary");
     assert_eq!(lab.prompted(LAST).clear, None, "the cache holds it");
     called(100_001, 61)?;
     let file = lab.home.path().join("words.md");
@@ -3001,18 +3009,18 @@ fn a_long_conversation_at_rest_ends_with_its_cache() -> Result<(), Box<dyn Error
     lab.run(&answer).sent();
     let first = lab.prompted(LAST).clear.ok_or("it clears")?;
     assert!(
-        first.contains("you came to rest in the last one") && first.contains(&named),
+        first.contains("you came to rest in the last one"),
         "{first}"
     );
     serving.crash();
     Ok(())
 }
 
-/// A member ends a row: its turn's end asks once for its note, and once that stands the mod clears the conversation. A
+/// A member ends a row: its turn's end asks once for the row's summary, and once that stands the mod clears the conversation. A
 /// message sent in that moment is no turn's of the old conversation: the empty one gets it, and hears of the one that was
-/// read there after the note. Under a stop nothing is cleared,
+/// read there after it. Under a stop nothing is cleared,
 /// and neither is a conversation whose start nobody wrote down.
-/// Break: hand the message to the old conversation; or clear before the note stands, under a stop, or a conversation
+/// Break: hand the message to the old conversation; or clear before the summary stands, under a stop, or a conversation
 /// unknown to `co`.
 #[test]
 fn a_member_that_ended_a_row_begins_an_empty_conversation_and_loses_no_message()
@@ -3030,9 +3038,6 @@ fn a_member_that_ended_a_row_begins_an_empty_conversation_and_loses_no_message()
         );
         hook(input, &["hook", "stop"])
     };
-    let note = HandOver::of(&Home::at(lab.home.path()).work(), "dev-2");
-    let named = note.0.display().to_string();
-
     lab.staff(Change::Began(Began {
         at: "2026-12-18T09:00:00+00:00".parse()?,
         session: "local_peer".to_owned(),
@@ -3043,23 +3048,26 @@ fn a_member_that_ended_a_row_begins_an_empty_conversation_and_loses_no_message()
     let task = lab.ends_a_row()?;
     let block: Block = serde_json::from_str(&stop(false))?;
     let asks = format!("You ended row `Cart` of {task}");
+    let command = format!("co summary {task} Cart --body-file -");
     assert!(
-        block.reason.contains(&asks) && block.reason.contains(&named),
+        block.reason.contains(&asks) && block.reason.contains(&command),
         "{}",
         block.reason
     );
     for told in [
-        "every limit you were given, by whom and until when",
+        "every limit that holds for the row, by whom and until when",
         "the message's id, never the finding",
-        "under 9 KB",
     ] {
         assert!(block.reason.contains(told), "{}", block.reason);
     }
     assert_eq!(stop(true), "", "it is asked once a turn");
-    assert_eq!(lab.prompted(LAST).clear, None, "its note is missing");
+    assert_eq!(lab.prompted(LAST).clear, None, "its summary is missing");
 
-    fs::create_dir_all(note.0.parent().ok_or("the member's folder")?)?;
-    fs::write(&note.0, "Go on with the row Till.\n")?;
+    let written = lab.run_fed(
+        "The cart is built.\n",
+        &["summary", &task, "Cart", "--body-file", "-"],
+    );
+    assert_eq!(written.code, Some(0), "{}", written.err);
     let file = lab.home.path().join("notice.md");
     fs::write(&file, "main moved\n")?;
     let file = file.to_str().ok_or("a path in UTF-8")?;
@@ -3097,9 +3105,7 @@ fn a_member_that_ended_a_row_begins_an_empty_conversation_and_loses_no_message()
     assert_eq!((clears.ids.as_slice(), clears.wait_s), (&[][..], 0));
     let first = clears.clear.ok_or("it clears")?;
     assert!(
-        first.contains(&named)
-            && first.contains("with the Read tool")
-            && first.contains(&format!("nothing of {known},")),
+        first.contains(&format!("ended row `Cart` of {task}")) && first.contains(&known),
         "{first}"
     );
 
@@ -3112,7 +3118,7 @@ fn a_member_that_ended_a_row_begins_an_empty_conversation_and_loses_no_message()
         r#"{{"session_id": "{NEXT}", "hook_event_name": "SessionStart", "source": "clear"}}"#
     );
     let card = hook(start, &["staff", "card", "--hook"]);
-    assert!(card.contains(&format!("read `{named}` first")), "{card}");
+    assert!(card.contains("summary <task> <row>"), "{card}");
     let begun = lab.prompted(NEXT);
     assert_eq!(begun.clear, None, "it is empty");
     assert!(

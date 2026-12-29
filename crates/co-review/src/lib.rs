@@ -85,6 +85,7 @@ pub mod split;
 pub mod state;
 pub mod step;
 pub mod steps;
+pub mod summary;
 pub mod take;
 pub mod tell;
 pub mod tested;

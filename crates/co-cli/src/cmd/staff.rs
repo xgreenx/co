@@ -68,10 +68,7 @@ use co_messages::{
         ShowRoute,
     },
 };
-use co_review::fresh::{
-    FreshStart,
-    HandOver,
-};
+use co_review::fresh::FreshStart;
 use co_roles::roles::TaskPin;
 use co_session::prompt::Prompted;
 use co_staff::{
@@ -573,9 +570,11 @@ const BEGAN: &str = "began";
 const QUIET: &str = "quiet";
 /// The staff log's kind of a line on a member's rest.
 const REST: &str = "rest";
-/// The list of its open work a member keeps in its folder of [`Home::work`].
+/// The list of its open work that a manager or a team lead keeps in its folder of [`Home::work`].
 const OPEN_WORK: &str = "open.md";
-/// A longer note is told to the member who keeps it: about 4000 tokens.
+/// The file there in which one of them writes what its next conversation has to know.
+const NOTE: &str = "next.md";
+/// A longer note is told to whoever keeps it: about 4000 tokens.
 const LONG_NOTE: u64 = 16_000;
 
 /// `co staff quiet`: how this machine's builds go.
@@ -1564,14 +1563,21 @@ impl CardArgs {
                 if desk.start == Start::Compacted {
                     text.push_str(&card.compacted());
                 }
-                if let Some(note) = desk.note(&member.name) {
+                let keeps = [MANAGER, TEAM_LEAD].contains(&member.role.as_str());
+                if !keeps && matches!(desk.start, Start::Empty(_)) {
+                    text.push_str(&format!(
+                        "\n\nThis conversation is empty. `{co} next` names what waits on you, and `{co} summary <task> <row>` \
+                         prints how far a row of yours is.\n"
+                    ));
+                }
+                if keeps && let Some(note) = desk.note(&member.name) {
                     text.push_str(&format!(
                         "\n\nThis conversation is empty. Your last one left you a note: read `{}` first, with the Read tool.{}\n",
                         note.0.display(),
                         note.too_long()
                     ));
                 }
-                if let Some(open) = desk.open_work(&member.name) {
+                if keeps && let Some(open) = desk.open_work(&member.name) {
                     text.push_str(&format!(
                         "\n\nYour own list of open work: read `{}` next, before anything new.{}\n",
                         open.0.display(),
@@ -1629,13 +1635,27 @@ impl CardArgs {
     }
 }
 
-/// A note that a member keeps for itself.
-trait Kept {
-    /// What its member reads beside its name where it is long, with a space before it; else nothing.
-    fn too_long(&self) -> String;
-}
+/// A file in which a manager or a team lead keeps what it has to know.
+struct HandOver(PathBuf);
 
-impl Kept for HandOver {
+impl HandOver {
+    /// The note of `member`, whose folder is one of `work`.
+    fn of(work: &Path, member: &str) -> HandOver {
+        HandOver(work.join(member).join(NOTE))
+    }
+
+    /// When it was written; none where it says nothing.
+    fn written(&self) -> Option<Timestamp> {
+        let note = fs::metadata(&self.0).ok().filter(|note| note.len() > 0)?;
+        Timestamp::try_from(note.modified().ok()?).ok()
+    }
+
+    /// Whether it says something and was written after `at`.
+    fn written_since(&self, at: At) -> bool {
+        self.written().is_some_and(|written| written > at.into())
+    }
+
+    /// What its member reads beside its name where it is long, with a space before it; else nothing.
     fn too_long(&self) -> String {
         match fs::metadata(&self.0) {
             Ok(note) if note.len() > LONG_NOTE => format!(

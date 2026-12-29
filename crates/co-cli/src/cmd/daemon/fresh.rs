@@ -21,6 +21,7 @@ use co_review::{
         Due,
         FreshAsk,
         FreshRoute,
+        Over,
     },
     fresh_reviews::{
         FreshReviews,
@@ -53,7 +54,7 @@ pub struct Freshness {
     pub store: Arc<Store>,
     /// Which member asks.
     pub identify: Arc<dyn Identify>,
-    /// The home with the members' folders, the transcripts and the accounts' file.
+    /// The home with the transcripts and the accounts' file.
     pub home: Home,
 }
 
@@ -121,10 +122,7 @@ impl Freshness {
             }
             return Ok(None);
         }
-        let work = self.home.work();
-        let ended = company
-            .due_fresh(&roster, &work, Some(session))?
-            .remove(session);
+        let ended = company.due_fresh(&roster, Some(session))?.remove(session);
         let due = match ended {
             Some(due) => Some(due),
             None => {
@@ -135,7 +133,7 @@ impl Freshness {
                     let last = self.last_call(&conversation, &budget)?;
                     rule.cold(last, self.store.reading().now())
                 });
-                cold.map(|cold| company.due_at_rest(&roster, &work, session, cold))
+                cold.map(|cold| company.due_at_rest(&roster, session, cold))
                     .transpose()?
                     .flatten()
             }
@@ -147,10 +145,11 @@ impl Freshness {
         let Some(mut due) = due.leaving(left_open) else {
             return Ok(None);
         };
-        if let Some(written) = due.note.written() {
+        if !matches!(due.over, Over::Rested(_)) || due.summed.is_some() {
+            let since = due.unsaid_since();
             due.read = self
                 .room
-                .read(|mailroom| mailroom.inbox(session).read_since(written.into()));
+                .read(|mailroom| mailroom.inbox(session).read_since(since));
         }
         Ok(Some(due))
     }
