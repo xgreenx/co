@@ -1520,6 +1520,30 @@ fn a_draft_not_built_as_its_place_comes_is_marked_by_a_later_look() {
     assert_eq!(crowding.marked(), [pull(URL)]);
 }
 
+/// Break: put a draft at the end of the line that gave its place back for a push, which then brought more than main.
+#[test]
+fn a_draft_that_waited_for_its_push_stands_first_once_its_author_asks_again() {
+    let mut crowding = Crowding::drafted(&[open(5, "a.rs"), open(12, "b.rs")]);
+    assert!(crowding.asks_ready(false).is_some());
+    crowding.judge.0.line.join(waits(None, "door"));
+    crowding.judge.0.line.join(waits(None, "sign"));
+    crowding.stand(Stands::Unbuilt);
+    crowding.has(vec![open(5, "a.rs"), draft()]);
+    assert_eq!(crowding.told(), []);
+    let told = crowding.told();
+    assert!(told.len() == 1 && told[0].1.contains("`door`"), "{told:?}");
+    crowding.pushes("change-9");
+    let pushed = OpenPull {
+        commits: vec!["c".repeat(40).parse().expect("a commit")],
+        ..draft()
+    };
+    crowding.has(vec![open(5, "a.rs"), pushed]);
+    assert_eq!(crowding.told(), []);
+    assert_eq!(crowding.in_line(), ["sign"]);
+    crowding.judge.0.line.join(waits(Some(URL), "change-9"));
+    assert_eq!(crowding.in_line(), ["change-9", "sign"]);
+}
+
 /// Break: lose the line where the version before kept it, which knew no draft that waits for its build.
 #[test]
 fn a_line_of_the_version_before_is_read() {
