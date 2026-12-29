@@ -10,6 +10,7 @@ use co_facts::{
     Passed,
     Reader,
 };
+use rustc_attr_ir::find_attr;
 use rustc_hir::{
     Expr,
     ExprKind,
@@ -18,7 +19,6 @@ use rustc_hir::{
         DefId,
         LocalDefId,
     },
-    find_attr,
     intravisit::{
         self,
         Visitor,
@@ -26,7 +26,7 @@ use rustc_hir::{
 };
 use rustc_middle::ty::{
     self,
-    GenericArgsRef,
+    GenericArgs,
     Interner as _,
     Ty,
     TyCtxt,
@@ -211,7 +211,7 @@ struct Calls<'a, 'tcx> {
 
 impl<'tcx> Calls<'_, 'tcx> {
     /// Takes in the types that a use of `of`, generic over `args`, gives to serde.
-    fn take_in(&mut self, of: DefId, args: GenericArgsRef<'tcx>) {
+    fn take_in(&mut self, of: DefId, args: GenericArgs<'tcx>) {
         let asked = self.tcx.clauses_of(of).instantiate(self.tcx, args);
         for clause in asked.clauses {
             let Some(asked) = clause.skip_norm_wip().as_trait_clause() else {
