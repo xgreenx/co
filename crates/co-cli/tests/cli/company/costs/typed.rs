@@ -188,6 +188,8 @@ pub(super) const TYPED: &[Typed] = &[
     typed("team-lead", "pr pass $PR --file a/b.rs --because no || [ $? = 1 ]")
         .may(&[LOGS, STAMPS, ASKED_OF_GITHUB, GH_AND_GIT]),
     typed("developer", "run list"),
+    // It ends with 1: no run is kept there.
+    typed("developer", "run mend 1 || [ $? = 1 ]"),
     typed("developer", "take $TASK Bar").may(&[PLANS, STAMPS]),
     // It ends with 1: the row builds no point of the owner.
     typed("developer", "point $TASK Bar 'P-0001.1=as asked' || [ $? = 1 ]").may(&[NAMED]),

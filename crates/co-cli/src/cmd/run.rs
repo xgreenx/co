@@ -1425,10 +1425,10 @@ impl OutArgs {
 
 impl MendArgs {
     fn run(self, queue: &Queue<'_, '_>) -> Result<String, Refusal> {
-        let caller = Caller::of(queue.company)?;
+        let caller = queue.company.caller(queue.company.reader()?)?;
         let id = self.id;
         let what = queue.runs.one(id)?.entry.what;
-        if what.owner != caller.name {
+        if what.owner != caller {
             return Err(Refusal::new(format!(
                 "run {id} is {}'s, and so are the files it would change",
                 what.owner
@@ -1439,9 +1439,7 @@ impl MendArgs {
                 "the compiler of run {id} offers no rewrite that it calls safe"
             ))
         })?;
-        let mended = mends
-            .apply(&what.clone, &System::default())
-            .map_err(|why| Refusal::new(why.to_string()))?;
+        let mended = mends.apply(&what.clone, &System::default())?;
         let mut said = String::new();
         if !mended.files.is_empty() {
             said.push_str(&format!(
