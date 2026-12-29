@@ -327,7 +327,9 @@ fn a_report_that_does_not_read_leaves_the_number_unknown() -> Outcome {
         br#"{"stats": {"expected": 4, "unexpected": 0, "flaky": 0}, "errors": []}"#,
     )?;
     let cut = &whole[..whole.len() / 2 / 4 * 4];
-    let vast = packed(&vec![b' '; 16_000_001])?;
+    let mut vast = br#"{"stats": {"expected": 4, "unexpected": 0, "flaky": 0}}"#.to_vec();
+    vast.resize(16_000_001, b' ');
+    let vast = packed(&vast)?;
     let other = "report on 2222222222222222222222222222222222222222: starts cargo";
     let start = mark("starts playwright");
     let piece = |piece: &str| mark(&format!("report {piece}"));

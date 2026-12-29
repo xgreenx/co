@@ -16,6 +16,7 @@ use co_run::{
     Files,
     PickedTests,
     State,
+    Tested,
     Trial,
     What,
 };
@@ -289,7 +290,7 @@ fn a_trial_without_a_list_runs_every_test_of_the_command() -> Outcome {
     Ok(())
 }
 
-/// Breaks: begin a trial that the machine cuts off; test the change again in the second job; or give it a trial that has
+/// Breaks: tell the number of tests of a later job, which ran none on the change as it is; begin a trial that the machine cuts off; test the change again in the second job; or give it a trial that has
 /// its answer.
 #[test]
 fn what_the_first_job_leaves_goes_on_in_the_next() -> Outcome {
@@ -314,6 +315,8 @@ fn what_the_first_job_leaves_goes_on_in_the_next() -> Outcome {
         let sent = bench.folder().join("orders");
         format!(
             "{TAKES}\nprintf '%s\\n' \"$order\" >> '{}'\n{STARTED}\necho >> '{count}'\n\
+             report=$(printf '%s' \"$order\" | grep -o 'report on [0-9a-f]*:' | head -n 1)\necho \"$report starts cargo\"\n\
+             echo \"test result: ok. $(wc -l < '{count}' | tr -d ' ') passed; 0 failed\"\necho \"$report ended 0\"\n\
              echo 'trials: 1'\ncase $(wc -l < '{count}' | tr -d ' ') in {answers} esac\n{}",
             sent.display(),
             ends(0),
@@ -340,6 +343,8 @@ fn what_the_first_job_leaves_goes_on_in_the_next() -> Outcome {
         let output = queue.output(id);
         assert_eq!(state, State::Ended(end), "{output}");
         assert!(output.contains(table), "{output}");
+        let first = queue.runs.one(id)?.entry.tested;
+        assert_eq!(first, Some(Tested::Ran(1)), "that of the change");
         let sent = fs::read_to_string(bench.folder().join("orders"))?;
         let sent: Vec<&str> = sent.lines().collect();
         assert_eq!(sent.len(), orders);

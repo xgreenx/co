@@ -17,7 +17,7 @@ if [ "$first" = first ]; then
   # No line of a test reads as an answer.
   "${before[@]}" "$(cat "$laid/tests")" "${after[@]}" 2>&1 | sed 's/^trials: / &/' || exit
 fi
-# What is told of the tests is that of the change as it is.
+# The log of a trial is read for what fell in it, so no mark of a report stands there.
 unset CO_REPORT
 echo "trials: $many"
 limit=()
