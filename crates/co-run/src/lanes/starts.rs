@@ -237,6 +237,25 @@ impl Asked {
         let of_rustup = |word: &&String| Some(*word) != self.toolchain.as_ref();
         self.command.iter().filter(of_rustup).cloned().collect()
     }
+
+    /// The command as it is typed and by its long name; none where the words are options alone.
+    pub fn words(&self) -> Vec<&str> {
+        let words = [&self.verb, &self.typed].into_iter().flatten();
+        words.map(String::as_str).collect()
+    }
+
+    /// The first word before a `--` that gives one of `options`.
+    pub fn option<S: AsRef<str>>(&self, options: &[S]) -> Option<&str> {
+        // A short option takes its value right after it too, as `-C../other`.
+        let gives = |word: &str, option: &str| {
+            word.strip_prefix(option).is_some_and(|rest| {
+                rest.is_empty() || rest.starts_with('=') || !option.starts_with("--")
+            })
+        };
+        let own = self.command.iter().take_while(|word| *word != "--");
+        own.map(String::as_str)
+            .find(|word| options.iter().any(|option| gives(word, option.as_ref())))
+    }
 }
 
 impl<'l> Started<'l> {
@@ -308,22 +327,13 @@ impl<'l> Started<'l> {
 
     /// The command of `asked` and its first word that points it past the clone it starts in.
     pub fn past_clone<'a>(&'a self, asked: &'a Asked) -> Option<(&'a str, &'a str)> {
-        // A short option takes its value right after it too, as `-C../other`.
-        let names = |word: &str, option: &str| {
-            word.strip_prefix(option).is_some_and(|rest| {
-                rest.is_empty() || rest.starts_with('=') || !option.starts_with("--")
-            })
-        };
         self.verbs(asked).find_map(|verb| {
             let past = self
                 .guards
                 .iter()
                 .filter_map(|guard| guard.past_clone.get(verb));
             let past: Vec<&String> = past.flatten().collect();
-            let own = asked.command.iter().take_while(|word| *word != "--");
-            let mut own = own.map(String::as_str);
-            let word = own.find(|word| past.iter().any(|option| names(word, option)))?;
-            Some((verb, word))
+            Some((verb, asked.option(&past)?))
         })
     }
 
@@ -337,8 +347,7 @@ impl<'l> Started<'l> {
 
     /// Each word that may be the command of `asked`: as it is typed, by its long name, and what starts the program.
     fn verbs<'a>(&'a self, asked: &'a Asked) -> impl Iterator<Item = &'a str> {
-        let own = [&asked.verb, &asked.typed].into_iter().flatten();
-        own.map(String::as_str).chain(self.row.words())
+        asked.words().into_iter().chain(self.row.words())
     }
 }
 

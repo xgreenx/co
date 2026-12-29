@@ -189,6 +189,7 @@ use crate::{
 
 mod affected;
 mod built;
+mod checkouts;
 mod clippy;
 pub mod hand;
 mod macos;

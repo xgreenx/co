@@ -262,7 +262,10 @@ pub use ids::{
 };
 pub use json::StoreJson;
 pub use last_test::LastTest;
-pub use launchd::LaunchdJob;
+pub use launchd::{
+    LaunchdJob,
+    Loaded,
+};
 pub use lenient::{
     Lenient,
     Object,

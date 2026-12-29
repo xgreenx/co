@@ -27,6 +27,7 @@ mod gripes;
 mod guard_runs;
 mod idle_lints;
 mod last_merge;
+mod launchers;
 mod lead_last;
 mod leadless;
 mod left_approvals;
@@ -199,6 +200,10 @@ const TIMED: &[Timed] = &[
     Timed {
         names: &["last-merge"],
         start: |starting| starting.last_merge(),
+    },
+    Timed {
+        names: &["launchers"],
+        start: |starting| starting.launchers(),
     },
     Timed {
         names: &["lead-last"],
