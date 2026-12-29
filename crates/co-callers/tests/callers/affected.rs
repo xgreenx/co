@@ -772,26 +772,22 @@ fn a_list_that_lacks_something_picks_every_test() -> Outcome {
     Ok(())
 }
 
-/// Breaks: hold the text of a whole commit at once, however long; or list each file for each piece of code that names it, however
-/// many that are.
+/// Breaks: list each file for each piece of code that names it, or for each build script that is built again for it, however many
+/// that are.
 #[test]
 fn a_list_that_would_take_too_much_picks_every_test() -> Outcome {
     let manifest =
         "[package]\nname = \"wide\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
-    let long = format!("//{}\n", "a".repeat(98)).repeat(700_000);
     let names = (0..1_001)
         .map(|n| format!("#[test]\nfn t{n}() {{\n    let _ = \"a.txt\";\n}}\n"));
     let names: String = names.collect();
     let named: Vec<String> = (0..1_001).map(|n| format!("of/{n}/a.txt")).collect();
     let named: Vec<(&str, &str)> = named.iter().map(|file| (file.as_str(), "")).collect();
-    for (code, more, why) in [
-        (&long, &[][..], "its code takes more than 64 MB"),
-        (
-            &names,
-            &named,
-            "its code names files more than 1000000 times",
-        ),
-    ] {
+    let prints = "fn main() {\n    for n in 0..1_000_001 {\n        println!(\"cargo::rerun-if-changed={n}\");\n    }\n}\n";
+    let script = [("build.rs", prints)];
+    let one = "#[test]\nfn it_stands() {}\n".to_owned();
+    let why = "its code names files more than 1000000 times";
+    for (code, more) in [(&names, &named[..]), (&one, &script)] {
         let files = [
             ("Cargo.toml", manifest),
             ("src/lib.rs", code),
@@ -801,7 +797,8 @@ fn a_list_that_would_take_too_much_picks_every_test() -> Outcome {
         let found = base.affected(&Change("README.md", "A kit", "One kit"))?;
         assert!(
             matches!(&found.picked, Picked::All(all) if all.contains(why)),
-            "{why}"
+            "{:?}",
+            found.picked
         );
     }
     Ok(())
