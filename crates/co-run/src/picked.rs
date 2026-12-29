@@ -57,8 +57,8 @@ impl PickedTests {
 
     /// Those that a test can notice of `trials`, of `all` tests; none where they are too many to be sent.
     pub fn trying(trials: Vec<Trial>, all: usize) -> Option<PickedTests> {
-        let names = trials.iter().flat_map(|trial| trial.tests.iter().cloned());
-        let picked = PickedTests::of(names.collect(), all)?;
+        let names = trials.iter().flat_map(|trial| trial.tests.iter().flatten());
+        let picked = PickedTests::of(names.cloned().collect(), all)?;
         Some(PickedTests { trials, ..picked })
     }
 
@@ -72,9 +72,17 @@ impl PickedTests {
         self.all
     }
 
-    /// The digests of the names, one behind the other, as one word.
+    /// Whether every test runs that the command names: no list tells those of one of the trials.
+    pub fn is_every(&self) -> bool {
+        self.trials.iter().any(|trial| trial.tests.is_none())
+    }
+
+    /// The digests of the names, one behind the other, as one word; an empty one where every test runs.
     pub(crate) fn digests(&self) -> String {
-        PickedTests::digests_of(&self.names)
+        match self.is_every() {
+            true => String::new(),
+            false => PickedTests::digests_of(&self.names),
+        }
     }
 
     pub(crate) fn digests_of(names: &BTreeSet<String>) -> String {
@@ -94,7 +102,10 @@ impl PickedTests {
 
 impl fmt::Display for PickedTests {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} of {} tests", self.names.len(), self.all)?;
+        match self.is_every() {
+            true => f.write_str("every test that it names")?,
+            false => write!(f, "{} of {} tests", self.names.len(), self.all)?,
+        }
         match self.trials.len() {
             0 => Ok(()),
             1 => f.write_str(", then 1 trial"),

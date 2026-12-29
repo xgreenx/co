@@ -95,7 +95,7 @@ impl Bench {
             all.push(Trial {
                 name: (*name).to_owned(),
                 tree,
-                tests: tests.clone(),
+                tests: Some(tests.clone()),
             });
         }
         let mut what = self.run(&EVERY)?;
@@ -192,7 +192,7 @@ fn each_trial_is_tested_on_the_change_without_its_own_rule_alone() -> Outcome {
             "| a file comes and one goes | no test fell |",
             "| the third \\| last | no test fell |",
             "| it compiles | it does not compile: error[E0425]: cannot find `rule` |",
-            "| it ends | no end in 5 minutes |",
+            "| it ends | its tests had not ended after 5 minutes: they take longer, or one never ends |",
             "| it does the second | `tests::two` fell |",
         ],
         "{log}"
@@ -202,6 +202,48 @@ fn each_trial_is_tested_on_the_change_without_its_own_rule_alone() -> Outcome {
     let ends = "--fail-fast 2 old.rs rules.rs \n";
     let swapped = "--fail-fast 3 new.rs rules.rs \n";
     assert_eq!(saw, [goes_on, ends, swapped, ends, ends].concat());
+    Ok(())
+}
+
+/// Breaks: keep the change to the tests of the other trials, or a trial to none, where no list tells those of one; or call
+/// it a trial that no test reaches.
+#[test]
+fn a_trial_without_a_list_runs_every_test_of_the_command() -> Outcome {
+    let bench = Bench::open()?;
+    let mut what = bench.tries(&[])?;
+    let trees = [
+        bench.edited("src/rules.rs", "rule two\n")?,
+        bench.edited("src/rules.rs", "rule one\n")?,
+    ];
+    let [listed, unlisted] = trees;
+    let trial = |name: &str, tree, tests| Trial {
+        name: name.to_owned(),
+        tree,
+        tests,
+    };
+    let one = ["tests::one".to_owned()].into();
+    let trials = vec![
+        trial("listed", listed, Some(one)),
+        trial("unlisted", unlisted, None),
+    ];
+    let picked = PickedTests::trying(trials, 9).ok_or("too many")?;
+    assert_eq!(
+        picked.to_string(),
+        "every test that it names, then 2 trials"
+    );
+    what.picked = Some(picked);
+    let job = bench.job(&what)?;
+    let laid =
+        |file: &str| bench.git(&["show", &format!("{}:.co-trials/{file}", job.commit)]);
+    assert_eq!([laid("tests")?, laid("2.tests")?], ["", ""]);
+    assert_ne!(laid("1.tests")?, "");
+    let (code, log, _) = bench.did(&what, "0")?;
+    assert_eq!(code, 0, "{log}");
+    let fell = [
+        "| listed | `tests::one` fell |",
+        "| unlisted | `tests::two` fell |",
+    ];
+    assert_eq!(what.told(&log)?, (fell.map(str::to_owned).into(), true));
     Ok(())
 }
 
@@ -286,7 +328,7 @@ fn a_change_that_fails_its_tests_is_not_tried_and_a_rule_out_of_reach_is_told() 
     let trial = Trial {
         name: "one".to_owned(),
         tree: trees,
-        tests: ["tests::one".to_owned()].into(),
+        tests: Some(["tests::one".to_owned()].into()),
     };
     untried.picked = PickedTests::trying(vec![trial], 9);
     let (code, log, saw) = red.did(&untried, "0")?;
@@ -317,7 +359,7 @@ fn a_change_that_fails_its_tests_is_not_tried_and_a_rule_out_of_reach_is_told() 
     let trial = |name: &str, tree, tests: &[&str]| Trial {
         name: name.to_owned(),
         tree,
-        tests: tests.iter().map(|test| (*test).to_owned()).collect(),
+        tests: Some(tests.iter().map(|test| (*test).to_owned()).collect()),
     };
     let trials = vec![trial("far", far, &[]), trial("near", near, &["tests::one"])];
     what.picked = PickedTests::trying(trials, 9);
