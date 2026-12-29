@@ -130,6 +130,25 @@ fn a_lint_that_the_manifest_alone_turns_on_is_told() -> Outcome {
     Ok(())
 }
 
+/// Breaks: hold a crate for clean that denies what clippy finds in it; or say that it was not looked at.
+#[test]
+fn a_lint_that_a_crate_denies_is_told() -> Outcome {
+    let program = Program::of(&FILES)?;
+    let denies = "#![deny(clippy::all)]\n";
+    let ends = "\npub fn ends() -> u32 {\n    return 1;\n}\n";
+    program.write("cup/src/lib.rs", &format!("{denies}{}{ends}", FILES[2].1))?;
+    let told = program.told()?;
+    assert!(told.unread.is_empty(), "{told:?}");
+    assert_eq!(told.said.len(), 1, "{told:?}");
+    assert!(
+        told.said
+            .iter()
+            .all(|text| text.contains("needless_return")),
+        "{told:?}"
+    );
+    Ok(())
+}
+
 /// Break: hold a crate for clean that stands behind one that does not compile.
 #[test]
 fn what_stands_behind_a_broken_crate_is_no_clean_one() -> Outcome {
