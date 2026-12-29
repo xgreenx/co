@@ -369,7 +369,9 @@ pub(super) const ASKS: &[Asks] = &[
         "start developer -- /usr/bin/true",
         &["staff.start"],
     ),
+    asks("developer", "pr leave $PR", &["calls.leave"]),
     asks("developer", "change take", &["calls.take"]),
+    asks("developer", "change leave C-0001", &["calls.leave"]),
     asks(
         "developer",
         "change merge C-0001",

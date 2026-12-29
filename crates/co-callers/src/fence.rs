@@ -161,6 +161,9 @@ pub enum FenceError {
     /// Programs of an earlier build of this folder still run.
     #[error("programs of an earlier build do not end: {0}")]
     Remain(io::Error),
+    /// The processes of this user were not listed, so no limit can be set on those of the build.
+    #[error("the processes of this user could not be counted: {0}")]
+    Uncounted(io::Error),
     /// A folder was not made.
     #[error("{}: {source}", path.display())]
     Io {
@@ -282,7 +285,8 @@ impl Fence {
         command: &Command<'l>,
         may: &May,
     ) -> Result<Command<'l>, FenceError> {
-        let running = Process::of_user().map_or(0, |all| all.len());
+        // The limit counts all processes of this user: one without those that run already lets nothing start.
+        let running = Process::of_user().map_err(FenceError::Uncounted)?.len();
         let most = running + self.inside.bounds.processes as usize;
         let processors = thread::available_parallelism().map_or(1, NonZero::get);
         let seconds = (self.inside.bounds.time + SPARE).as_secs() * processors as u64;
@@ -476,8 +480,7 @@ impl Inside {
                 break;
             }
             if let Some(bound) = self.passed(look, &mut most) {
-                // What still runs is ended once more after the program, and told there.
-                self.end().ok();
+                self.end_until(ended);
                 return Watched {
                     passed: Some(bound),
                     most,
@@ -485,6 +488,18 @@ impl Inside {
             }
         }
         Watched { passed: None, most }
+    }
+
+    /// Ends all that runs inside, again after each look, until the program `ended`: one try can fail, or miss some.
+    fn end_until(&self, ended: &Receiver<()>) {
+        loop {
+            if let Err(error) = self.end() {
+                tracing::warn!(%error, "what runs in the fence did not end yet");
+            }
+            if ended.recv_timeout(LOOK) != Err(RecvTimeoutError::Timeout) {
+                return;
+            }
+        }
     }
 
     /// Why they are to end: they pass a bound, or one cannot be read. `most` grows to the memory that they hold.
@@ -525,8 +540,7 @@ impl Inside {
         }
     }
 
-    /// Ends all that runs inside, and waits until it is gone. Each is stopped before any is ended: one that runs on could
-    /// start another meanwhile.
+    /// Ends all that runs inside, and waits until it is gone. A list of processes that does not read is asked for again.
     #[expect(
         clippy::disallowed_methods,
         reason = "the system announces the end of its own children alone"
@@ -534,28 +548,36 @@ impl Inside {
     fn end(&self) -> io::Result<()> {
         let until = Instant::now() + GONE;
         loop {
-            let mut stopped = BTreeSet::new();
-            loop {
-                let mut running = self.running()?;
-                running.retain(|process| stopped.insert(process.0));
-                if running.is_empty() {
-                    break;
-                }
-                for process in running {
-                    process.send(Signal::STOP);
-                }
-            }
-            if stopped.is_empty() {
-                return Ok(());
-            }
+            let left = match self.kill() {
+                Ok(0) => return Ok(()),
+                Ok(killed) => io::Error::other(format!("{killed} still run")),
+                Err(error) => error,
+            };
             if Instant::now() >= until {
-                return Err(io::Error::other(format!("{} still run", stopped.len())));
-            }
-            for pid in stopped {
-                Process(pid).send(Signal::KILL);
+                return Err(left);
             }
             thread::sleep(AGAIN);
         }
+    }
+
+    /// Kills all that runs inside, and answers how many those were. Each is stopped before any is killed: one that runs on
+    /// could start another meanwhile.
+    fn kill(&self) -> io::Result<usize> {
+        let mut stopped = BTreeSet::new();
+        loop {
+            let mut running = self.running()?;
+            running.retain(|process| stopped.insert(process.0));
+            if running.is_empty() {
+                break;
+            }
+            for process in running {
+                process.send(Signal::STOP);
+            }
+        }
+        for pid in &stopped {
+            Process(*pid).send(Signal::KILL);
+        }
+        Ok(stopped.len())
     }
 }
 

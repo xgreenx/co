@@ -256,6 +256,7 @@ use super::{
         tasks::{
             CancelsTasks,
             ChatTasks,
+            TakesQuestions,
             TakesTasks,
             TellsNews,
         },
@@ -426,8 +427,8 @@ impl CliCommand for DaemonArgs {
 const NO_APP: &str = "co daemon: the company has no GitHub App (no build/app.toml), so it looks for no review request and \
                       no missed event of GitHub";
 
-/// The GitHub App whose events the webhook listener hands on, asked at the daemon's start, and after the listener took
-/// none for a while, for those whose delivery failed since the last ask.
+/// The GitHub App whose events the webhook listener hands on, asked at the daemon's start, after the listener missed
+/// some, and once none came for a while, for those whose delivery failed since the last ask.
 struct Missed {
     app: App,
     asked: Asked,
@@ -982,6 +983,7 @@ impl Daemon {
             kept(TellsRules(rules)),
             kept(shelf),
             kept(TakesTasks(Arc::clone(&tasks))),
+            kept(TakesQuestions(Arc::clone(&tasks))),
             kept(CancelsTasks(Arc::clone(&tasks))),
             kept(TellsNews(Arc::clone(&tasks))),
         ];

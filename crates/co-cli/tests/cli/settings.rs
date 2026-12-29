@@ -3362,6 +3362,17 @@ fn a_merge_tells_a_member_the_staff_lacks_and_refuses_a_lock_that_names_nobody()
         return Err(format!("let through: {refused:?}").into());
     };
     assert!(why.contains("[lock] names develper"), "{why}");
+
+    let table = "[lock]\non = false\nwho = { all-but = [\"developer\"] }\nplaces = []\n\n[lock.readers]\nwho = { all-but = [\"manger\"] }\nopen = []\n";
+    let misspelt = origin.commit("main~0", "build/shell.toml", table)?;
+    let refused = origin.lets_by(COMPANY, &misspelt, &staff)?;
+    let Err(why) = refused else {
+        return Err(format!("let through: {refused:?}").into());
+    };
+    assert!(
+        why.contains("[lock.readers] names manger") && !why.contains("names developer"),
+        "{why}"
+    );
     Ok(())
 }
 

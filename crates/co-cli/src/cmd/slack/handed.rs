@@ -28,6 +28,7 @@ use co_core::{
     Whole as _,
 };
 use co_slack::{
+    Asked,
     Cancelled,
     Cancels,
     ChatTask,
@@ -36,9 +37,11 @@ use co_slack::{
     News,
     NewsId,
     NewsKind,
+    QuestionNewsKind,
     SlackSettings,
     TaskNews,
     TaskNewsKind,
+    TeamQuestion,
 };
 use jiff::{
     SignedDuration,
@@ -49,7 +52,13 @@ use serde::{
     Serialize,
 };
 
-use super::news::Happened;
+use super::{
+    news::Happened,
+    questions::{
+        Question,
+        QuestionEnd,
+    },
+};
 
 /// Its name in the daemon's folder.
 const FILE: &str = "slack.json";
@@ -124,12 +133,13 @@ pub struct Told {
 }
 
 impl Told {
-    /// Whether it waits for the release of a task whose thread is one of `held`.
+    /// Whether it waits for the release of a task whose thread is one of `held`. An answer in such a thread does.
     fn is_withheld(&self, held: &[ChatMessage]) -> bool {
         match &self.what {
             NewsKind::Task(news) => {
                 news.kind.waits_for_release() && held.contains(&news.thread)
             }
+            NewsKind::Question(news) => held.contains(&news.thread),
             NewsKind::Forget { .. } => false,
         }
     }
@@ -167,6 +177,9 @@ pub struct Handed {
     given: Vec<Given>,
     cancelled: Vec<Cancel>,
     told: Vec<Told>,
+    /// Each question that came, in its order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    asked: Vec<Question>,
 }
 
 impl Default for Handed {
@@ -177,6 +190,7 @@ impl Default for Handed {
             given: Vec::new(),
             cancelled: Vec::new(),
             told: Vec::new(),
+            asked: Vec::new(),
         }
     }
 }
@@ -190,6 +204,58 @@ impl Handed {
     /// Each wish that a task ends, in its order.
     pub fn cancelled(&self) -> &[Cancel] {
         &self.cancelled
+    }
+
+    /// Each question that came, in its order.
+    pub fn asked(&self) -> &[Question] {
+        &self.asked
+    }
+
+    /// The question `id`, which the team has not ended; refused for a task's number and one that is unknown.
+    pub fn question(&self, id: ChatTaskId) -> Result<&Question, Refusal> {
+        if self.given.iter().any(|given| given.id == id) {
+            return Err(Refusal::new(format!("{id} is a task, no question.")));
+        }
+        self.asked
+            .iter()
+            .find(|question| question.id == id)
+            .ok_or_else(|| Refusal::new(format!("nobody asked {id} in a chat.")))?
+            .open()
+    }
+
+    /// Takes the question `ask` at `now`, or refuses it, by `terms`. A message that came before is answered as it was.
+    pub fn ask(&mut self, ask: &TeamQuestion, terms: Terms<'_>, now: At) -> Asked {
+        if let Some(before) = self
+            .asked
+            .iter()
+            .find(|question| question.message == ask.message)
+        {
+            return before.answer.clone();
+        }
+        let judged = terms.judge(ask, &self.asked, now);
+        let question = Question::of(self.next(), ask, judged, now);
+        let answer = question.answer.clone();
+        self.asked.push(question);
+        answer
+    }
+
+    /// Ends the question `id` as `kind` says; its thread hears it at `now`.
+    pub fn answer(
+        &mut self,
+        id: ChatTaskId,
+        kind: QuestionNewsKind,
+        now: At,
+    ) -> Result<(), Refusal> {
+        let end = match kind {
+            QuestionNewsKind::Answered { .. } => QuestionEnd::Answered,
+            QuestionNewsKind::Declined => QuestionEnd::Dropped,
+        };
+        let news = self.question(id)?.news(kind);
+        for question in self.asked.iter_mut().filter(|question| question.id == id) {
+            question.end = Some(end);
+        }
+        self.announce(NewsKind::Question(news), now);
+        Ok(())
     }
 
     /// Gives no number up to `last` from now on.
@@ -367,6 +433,9 @@ impl Handed {
 
     /// The task `id`, which is not cancelled; refused for one that is no task, has ended or is unknown.
     pub fn waiting(&self, id: ChatTaskId) -> Result<&Given, Refusal> {
+        if self.asked.iter().any(|question| question.id == id) {
+            return Err(Refusal::new(format!("{id} is a question, no task.")));
+        }
         let given = self
             .given
             .iter()
@@ -430,6 +499,29 @@ impl Handed {
                     passed_on.push(given.id);
                 }
             }
+            for question in self
+                .asked
+                .iter_mut()
+                .filter(|question| question.message == message)
+            {
+                question.said = None;
+                if question.waits() {
+                    question.end = Some(QuestionEnd::Forgotten);
+                }
+                if question.answer == Asked::Taken {
+                    passed_on.push(question.id);
+                }
+            }
+            for question in &mut self.asked {
+                let said = question.said.as_mut();
+                if said.is_some_and(|said| said.forget(&message)) {
+                    passed_on.push(question.id);
+                }
+            }
+            // An answer that the application did not hear yet is not said.
+            self.told.retain(|told| {
+                !matches!(&told.what, NewsKind::Question(news) if news.question == message)
+            });
             self.announce(NewsKind::Forget { message }, now);
         }
         passed_on
@@ -501,7 +593,7 @@ impl Handed {
     }
 
     /// Lets go what is older than [`KEPT`] and `is_done`: a task that is not open yet stays until it is, or until it
-    /// is cancelled.
+    /// is cancelled, and a question until the team ends it.
     pub fn expire(
         &mut self,
         opened: &[Opened],
@@ -519,6 +611,8 @@ impl Handed {
         };
         self.given
             .retain(|given| !old(given.at) || !is_done(given.id) || waits(given));
+        self.asked
+            .retain(|question| !old(question.at) || question.waits());
         // A wish outlives its task, so that no entry without it reads as a task that waits.
         let given = &self.given;
         self.cancelled = cancelled

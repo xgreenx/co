@@ -26,6 +26,8 @@ co-usage.workspace = true
 indexmap.workspace = true
 # jiff: the day a list is of.
 jiff = { workspace = true, features = ["serde"] }
+# pulldown-cmark: the lists and the bold words of a text that leaves.
+pulldown-cmark.workspace = true
 # regex: the handles and addresses a visitor's report names, which its summary may not repeat; the words that announce
 # a secret.
 regex.workspace = true

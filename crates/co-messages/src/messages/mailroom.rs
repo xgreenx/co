@@ -1167,6 +1167,12 @@ impl Mailroom {
             .collect()
     }
 
+    /// Who sent `ask`: of one that its reader handed on, whoever sent it first.
+    pub(crate) fn asker<'a>(&'a self, ask: &'a Ask) -> &'a str {
+        let first = self.index.firsts.get(&ask.sent.id);
+        first.map_or(&ask.sent.sender, |first| &first.asker)
+    }
+
     /// Each open ask with the member that owes its answer, by member.
     pub(crate) fn open_asks(&self) -> Vec<(&str, &Ask)> {
         let inboxes = self.index.inboxes.iter();

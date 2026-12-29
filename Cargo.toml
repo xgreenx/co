@@ -74,6 +74,7 @@ nix = { version = "0.32.0", features = ["event", "fs", "signal", "socket", "user
 object = { version = "0.41.1", default-features = false, features = ["elf", "read_core", "std"] }
 p256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "pkcs8"] }
 percent-encoding = "2.3.2"
+pulldown-cmark = { version = "0.13.6", default-features = false }
 # proc-macro2, quote, syn: they read Rust without a compiler. `span-locations` tells the lines.
 proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
 quote = "1.0.47"

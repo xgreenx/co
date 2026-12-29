@@ -54,6 +54,7 @@ use co_cli::cmd::{
 use co_command::lock::LockFolder;
 use co_core::{
     Home,
+    Joined,
     Pid,
     SessionRecord,
     StaffLimits,
@@ -980,6 +981,80 @@ fn the_members_the_lock_leaves_out_are_readers_where_the_table_says_so()
         "a lock without readers leaves them outside"
     );
     assert!(held.is_disjoint(&dev), "{held:?}");
+    Ok(())
+}
+
+/// Whom the table leaves out of both locks is free by the app's session alone: each conversation, the present one too, is
+/// a reader's. The others stay readers, and one whom the whole lock holds is free by nothing. Breaks: free a
+/// conversation that a record names; take the readers' `who` for one who is held; or keep the list of the free
+/// once the table names nobody.
+#[test]
+fn a_free_member_is_free_by_its_app_s_session_alone() -> Result<(), Box<dyn Error>> {
+    const BEFORE: &str = "0f7d5c1e-6a0b-4a55-9d3e-2b1c4d5e6f70";
+    const JOINED: &str = "5b8e2f3a-1c4d-4e6f-8a9b-0c1d2e3f4a5b";
+    let folder = TaskFolder::open();
+    let home = folder.suite().root();
+    let staff = format!("{}\n{}\n", HIRED[0], HIRED[1]);
+    Company::write(&folder.root().join("staff/events.jsonl"), &staff);
+    let task = folder.create("The manager's", &session(MANAGER));
+    let joined = Joined {
+        claude_session: JOINED.to_owned(),
+    };
+    folder.append(&task.id, &session(MANAGER), joined.into(), None)?;
+    for (pid, claude, at) in [(1, BEFORE, 1), (2, MANAGER_CLAUDE, 2)] {
+        let record = SessionRecord {
+            host_session_id: Some(MANAGER.to_owned()),
+            session_id: Some(claude.to_owned()),
+            updated_at: Some(at),
+            ..SessionRecord::default()
+        };
+        let record = serde_json::to_string(&record)?;
+        Company::write(&home.join(format!(".claude/sessions/{pid}.json")), &record);
+    }
+    let mut duty = LockedSessions {
+        build: home.join("build"),
+        home: Home::at(home),
+        staff: Arc::new(KeptStaff::of(Arc::clone(folder.shared().reading()))),
+    };
+    let mut listed = |who: &str,
+                      readers: &str|
+     -> Result<[BTreeSet<String>; 3], Box<dyn Error>> {
+        let table = format!(
+            "[lock]\non = true\nwho = {{ {who} }}\nplaces = []\nreaders = {{ {readers}open = [] }}\n"
+        );
+        Company::write(&home.join("build/shell.toml"), &table);
+        duty.pass(&mut (), Timestamp::now())?;
+        let read = |name: &str| {
+            fs::read_to_string(home.join(".local/state/co/lock").join(name))
+                .map(|text| text.lines().map(str::to_owned).collect())
+        };
+        Ok([read("sessions")?, read("readers")?, read("free")?])
+    };
+    let ids = |ids: &[&str]| -> BTreeSet<String> {
+        ids.iter().map(|id| (*id).to_owned()).collect()
+    };
+    let none = BTreeSet::new();
+    let all = ids(&[MANAGER, MANAGER_CLAUDE, BEFORE, JOINED, DEV]);
+    let but_manager = "who = { all-but = [\"manager\"] }, ";
+
+    assert_eq!(
+        listed("only = []", but_manager)?,
+        [
+            none.clone(),
+            ids(&[MANAGER_CLAUDE, BEFORE, JOINED, DEV]),
+            ids(&[MANAGER])
+        ]
+    );
+    assert_eq!(
+        listed("only = [\"manager\"]", but_manager)?,
+        [
+            ids(&[MANAGER, MANAGER_CLAUDE, BEFORE, JOINED]),
+            all.clone(),
+            none.clone()
+        ]
+    );
+    listed("only = []", but_manager)?;
+    assert_eq!(listed("only = []", "")?, [none.clone(), all, none]);
     Ok(())
 }
 

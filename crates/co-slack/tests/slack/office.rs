@@ -26,6 +26,7 @@ use co_reader::{
     Shelf,
 };
 use co_slack::{
+    Asked,
     Attendant,
     Book,
     Cancelled,
@@ -39,6 +40,7 @@ use co_slack::{
     NewsId,
     SlackSettings,
     Team,
+    TeamQuestion,
     TeamShut,
 };
 use jiff::Timestamp;
@@ -164,17 +166,20 @@ pub(crate) fn slack(replies: &[(&'static str, &[Reply])]) -> MadeUp {
 }
 
 /// Both ends of a wait for news: after which it is asked, and what comes.
-type Asked = (SyncSender<Option<NewsId>>, Receiver<News>);
+type Awaited = (SyncSender<Option<NewsId>>, Receiver<News>);
 
 /// The team and the model, which do what a test laid down and keep what they were asked.
 pub struct Office {
     pub ask: Ask,
+    /// Whether a source shows the answer.
+    pub knows: bool,
     pub handover: Handover,
+    pub asked: Asked,
     pub cancelled: Cancelled,
     /// Where a reply waits: it says that it began, and goes on when it is told to.
     pub pause: Mutex<Option<(SyncSender<()>, Receiver<()>)>>,
     /// The news it has: it says after which it is asked, and gives what it is given.
-    pub news: Mutex<Option<Asked>>,
+    pub news: Mutex<Option<Awaited>>,
     /// How often its sources don't come before they do.
     pub shut: Mutex<u32>,
     did: Mutex<Vec<Did>>,
@@ -186,6 +191,7 @@ pub enum Did {
     Sorted,
     Replied,
     Handed(ChatTask),
+    Asked(TeamQuestion),
     Cancelled(ChatMessage, ChatAsker),
 }
 
@@ -193,7 +199,9 @@ impl Office {
     pub fn that_reads(ask: Ask) -> Office {
         Office {
             ask,
+            knows: true,
             handover: Handover::Taken,
+            asked: Asked::Taken,
             cancelled: Cancelled::Cancelled,
             pause: Mutex::default(),
             news: Mutex::default(),
@@ -236,6 +244,11 @@ impl Team for &Office {
         Ok(self.handover.clone())
     }
 
+    fn ask(&self, question: &TeamQuestion) -> Result<Asked, TeamShut> {
+        self.note(Did::Asked(question.clone()));
+        Ok(self.asked.clone())
+    }
+
     fn cancel(&self, task: &ChatMessage, by: &ChatAsker) -> Result<Cancelled, TeamShut> {
         self.note(Did::Cancelled(task.clone(), by.clone()));
         Ok(self.cancelled)
@@ -264,7 +277,10 @@ impl Mind for &Office {
             goes_on.recv().expect("the test goes on");
         }
         Ok(Replied {
-            reply: Answer::Told(Leaving::from("At six.")),
+            reply: match self.knows {
+                true => Answer::Told(Leaving::from("At six.")),
+                false => Answer::Unknown,
+            },
             spent: Default::default(),
         })
     }

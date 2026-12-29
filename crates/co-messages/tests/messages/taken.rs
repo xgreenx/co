@@ -1,5 +1,7 @@
 //! `msg.taken` through its served route: a mark ends the ask its member has open and reaches the sender in no message.
 
+use std::collections::BTreeSet;
+
 use co_core::{
     Never,
     PullRequestRef,
@@ -124,6 +126,32 @@ fn an_answer_is_marked_and_another_member_s_message_is_not() {
     );
 }
 
+/// Break: look for the number from the chat as the last sender alone.
+#[test]
+fn an_ask_from_a_chat_that_was_handed_on_ends_with_what_brought_it() {
+    let desk = Desk::new();
+    let ask: MessageId = format!("M-{}", 900_001).parse().expect("an id");
+    let sent = Sent {
+        id: ask,
+        sender: "S-0001".to_owned(),
+        ..desk.room.logged(desk.send(LEAD, "me", "why is it red?"))
+    };
+    desk.room.add(vec![Record::Sent(sent)]).expect("an append");
+    let hand = Resolve::Hand {
+        item: ask,
+        to: member_name("other"),
+        text: "yours: you painted it".to_owned(),
+    };
+    desk.resolved(ME, hand);
+    let chat = "S-0001".parse().expect("a number");
+    assert!(desk.room.read(|mailroom| mailroom.owes_chat(chat)));
+    let marks = desk
+        .room
+        .read(|mailroom| mailroom.marks_chats(&BTreeSet::from([chat]), desk.at()));
+    desk.room.add(marks).expect("an append");
+    assert_eq!(desk.room.read(Mailroom::chats_owed), BTreeSet::new());
+}
+
 /// Break: mark the owner's word, and it ends with no answer the owner reads.
 #[test]
 fn the_owner_s_word_is_answered_and_not_marked() {
@@ -211,7 +239,8 @@ fn a_mark_alone_ends_the_ask_of_a_chat() {
         files: Vec::new(),
         about: None,
     };
-    let whole = "S-0007 is a task from a chat, and nobody there reads a message: `co msg taken <id>` ends its ask.";
+    let whole = "S-0007 came from a chat, and nobody there reads a message: `co slack say S-0007 --body-file -` says \
+                 something in its thread, and `co msg taken <id>` ends the ask of a task.";
     for to in ["S-0007", "chat"] {
         assert_eq!(desk.resolve(ME, answer(to)), Err(whole.to_owned()));
     }

@@ -37,6 +37,7 @@ use serde_json::value::RawValue;
 use crate::{
     settings::SlackSettings,
     team::{
+        Asked,
         Cancelled,
         ChatAsker,
         ChatTask,
@@ -44,6 +45,7 @@ use crate::{
         News,
         NewsId,
         Team,
+        TeamQuestion,
         TeamShut,
     },
 };
@@ -93,6 +95,16 @@ impl Route for HandRoute {
     const WRITES: bool = false;
 }
 
+/// Somebody's question for the team. The same message has the same answer each time, as [`HandRoute`]'s words do.
+pub struct AskRoute;
+
+impl Route for AskRoute {
+    const NAME: &'static str = "slack.ask";
+    type Ask = TeamQuestion;
+    type Answer = Asked;
+    const WRITES: bool = false;
+}
+
 /// The wish to cancel a task.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -139,7 +151,7 @@ impl<D: Daemon> Door<D> {
         }
     }
 
-    fn ask<R: Route>(
+    fn call<R: Route>(
         &self,
         asked: &R::Ask,
         deadline: Duration,
@@ -157,7 +169,7 @@ impl From<Unanswered> for TeamShut {
 impl<D: Daemon + Send + Sync> Team for Door<D> {
     /// The settings as they are now. Where their text does not read here, the last that did stand.
     fn settings(&self) -> Result<Arc<SlackSettings>, TeamShut> {
-        let text = self.ask::<SettingsRoute>(&(), ANSWER)?;
+        let text = self.call::<SettingsRoute>(&(), ANSWER)?;
         let mut last = self.settings.lock().whole();
         if let Some((read, settings)) = &*last
             && *read == text
@@ -181,15 +193,19 @@ impl<D: Daemon + Send + Sync> Team for Door<D> {
     }
 
     fn shelf(&self) -> Result<Arc<Shelf>, TeamShut> {
-        self.ask::<ShelfRoute>(&(), ANSWER).map(Arc::new)
+        self.call::<ShelfRoute>(&(), ANSWER).map(Arc::new)
     }
 
     fn rules(&self) -> Result<Arc<str>, TeamShut> {
-        self.ask::<RulesRoute>(&(), ANSWER).map(Arc::from)
+        self.call::<RulesRoute>(&(), ANSWER).map(Arc::from)
     }
 
     fn hand(&self, task: &ChatTask) -> Result<Handover, TeamShut> {
-        self.ask::<HandRoute>(task, ANSWER)
+        self.call::<HandRoute>(task, ANSWER)
+    }
+
+    fn ask(&self, question: &TeamQuestion) -> Result<Asked, TeamShut> {
+        self.call::<AskRoute>(question, ANSWER)
     }
 
     fn cancel(&self, task: &ChatMessage, by: &ChatAsker) -> Result<Cancelled, TeamShut> {
@@ -197,12 +213,12 @@ impl<D: Daemon + Send + Sync> Team for Door<D> {
             task: task.clone(),
             by: by.clone(),
         };
-        self.ask::<CancelRoute>(&cancels, ANSWER)
+        self.call::<CancelRoute>(&cancels, ANSWER)
     }
 
     fn news(&self, after: Option<NewsId>) -> Result<Vec<News>, TeamShut> {
         loop {
-            let news = self.ask::<NewsRoute>(&after, NEWS_WAIT + ANSWER)?;
+            let news = self.call::<NewsRoute>(&after, NEWS_WAIT + ANSWER)?;
             if !news.is_empty() {
                 return Ok(news);
             }

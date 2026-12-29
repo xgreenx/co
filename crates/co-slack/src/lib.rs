@@ -51,6 +51,7 @@ pub use call::{
     SlackToken,
 };
 pub use door::{
+    AskRoute,
     CancelRoute,
     Cancels,
     Door,
@@ -104,6 +105,8 @@ pub use socket::{
     Pushed,
 };
 pub use team::{
+    Asked,
+    Before,
     Cancelled,
     ChatAsker,
     ChatTask,
@@ -111,9 +114,13 @@ pub use team::{
     News,
     NewsId,
     NewsKind,
+    QuestionNews,
+    QuestionNewsKind,
+    SaidBefore,
     TaskNews,
     TaskNewsKind,
     Team,
+    TeamQuestion,
     TeamShut,
 };
 pub use thread::{

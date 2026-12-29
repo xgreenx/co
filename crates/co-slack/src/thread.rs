@@ -43,6 +43,8 @@ pub enum Speaker {
 /// Something said in a thread.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Remark {
+    /// When it was posted, which names it in its conversation.
+    pub time: SlackTime,
     /// Who said it.
     pub by: Speaker,
     /// What it says.
@@ -73,11 +75,12 @@ impl Slack {
         own: &SlackSelf,
     ) -> Result<Vec<Remark>, SlackCallError> {
         let messages = self.replies(&heard.conversation, heard.thread, None)?;
-        let before = messages
-            .into_iter()
-            .filter(|event| event.ts.is_some_and(|ts| ts < heard.time));
+        let before = messages.into_iter().filter_map(|event| {
+            let time = event.ts.filter(|time| *time < heard.time)?;
+            Some((time, event))
+        });
         let workspace = heard.conversation.workspace();
-        let remarks = before.map(|event| {
+        let remarks = before.map(|(time, event)| {
             let by = event
                 .user
                 .as_deref()
@@ -88,7 +91,7 @@ impl Slack {
                 Some(Err(_)) | None => Speaker::Program,
             };
             let words = written(&event.text.unwrap_or_default());
-            Remark { by, words }
+            Remark { time, by, words }
         });
         Ok(remarks.collect())
     }

@@ -57,7 +57,7 @@ use crate::chat_tasks::{
 /// Somebody of the company who leads nothing.
 const DEVELOPER: &str = "local_developer";
 
-fn member(session: &str) -> Outcome<Asking> {
+pub(crate) fn member(session: &str) -> Outcome<Asking> {
     Ok(Asking {
         name: "one".parse()?,
         member: session.parse()?,
@@ -90,6 +90,8 @@ impl Desk {
         let said = Said {
             task: task.parse::<ChatTaskName>()?,
             words: words.to_owned(),
+            proofs: Vec::new(),
+            post: None,
         };
         let answer = Answer::<SayRoute>::answer(&self.members, &member(session)?, said);
         Ok(answer.err().map(|refused| refused.to_string()))
@@ -238,7 +240,7 @@ fn what_waits_for_the_application_ends_with_a_keep_back_until_the_release() -> O
 #[test]
 fn a_task_the_manager_drops_ends_and_its_thread_hears_it() -> Outcome {
     let desk = Desk::open()?;
-    let only = Some("only the manager drops a task from the chat.".to_owned());
+    let only = Some("only the manager drops what came from the chat.".to_owned());
     assert_eq!(desk.drops(LEAD, "S-0001")?, only);
     assert_eq!(desk.drops(MANAGER, "S-0001")?, None);
     let kinds = desk.hears()?;
