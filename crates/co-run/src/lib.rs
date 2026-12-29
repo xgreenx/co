@@ -51,6 +51,7 @@ pub use away::{
     Ended,
     GITHUB,
     Goes,
+    Heads,
     Host,
     Hosted,
     JOB,

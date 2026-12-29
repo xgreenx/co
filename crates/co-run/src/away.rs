@@ -76,10 +76,13 @@ use macos::MacCode;
 use nextest::Nextest;
 pub(crate) use offers::FILE;
 pub use offers::Offers;
-pub use seen::Look;
 use seen::{
     GitHub,
     Shown,
+};
+pub use seen::{
+    Heads,
+    Look,
 };
 pub use sends::Sends;
 pub(crate) use sends::{

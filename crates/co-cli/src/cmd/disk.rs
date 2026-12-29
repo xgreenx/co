@@ -1,11 +1,15 @@
 //! `co disk`: what could go from the machine's disk, because it can be built or fetched again, and the space that Docker
 //! gives back.
 
-use std::process::ExitCode;
+use std::{
+    fs,
+    process::ExitCode,
+};
 
 use clap::Args;
 use co_core::{
     Clock as _,
+    IfThere as _,
     Refusal,
     System,
     SystemClock,
@@ -17,6 +21,7 @@ use co_disk::{
     Kind,
     KindName,
     Look,
+    Round,
     Users,
 };
 use co_docker::{
@@ -44,6 +49,10 @@ pub struct DiskArgs {
     /// Give the machine the space that Docker no longer uses, and print how much that was.
     #[arg(long, conflicts_with = "stays")]
     give_back: bool,
+    /// Name the members' folders of finished work that went at the last round, those whose owners are asked, and why each
+    /// other one stays.
+    #[arg(long, conflicts_with_all = ["stays", "give_back"])]
+    finished: bool,
 }
 
 impl DiskArgs {
@@ -52,6 +61,40 @@ impl DiskArgs {
         let given = Docker::of_account(&System::default()).give_back(UNHURRIED);
         let bytes = given.map_err(|error| Refusal::new(format!("co disk: {error}")))?;
         Ok(format!("Docker gave {} back.\n", Bytes(bytes)))
+    }
+
+    /// What the daemon's last round over the members' folders came to.
+    fn finished(ctx: &Context<'_>) -> Result<String, Refusal> {
+        let file = ctx.company.state_dir()?.join(Round::FILE);
+        let unread =
+            |why: String| Refusal::new(format!("co disk: {}: {why}", file.display()));
+        let text = fs::read(&file).if_there();
+        let Some(text) = text.map_err(|error| unread(error.to_string()))? else {
+            return Ok("No round over the members' folders ended yet.\n".to_owned());
+        };
+        let round: Round =
+            serde_json::from_slice(&text).map_err(|error| unread(error.to_string()))?;
+        let went = match round.only_names {
+            true => "would go, and nothing went",
+            false => "went",
+        };
+        let mut text = format!("{}: {} {went}\n", round.at, round.ends.len());
+        for gone in &round.ends {
+            let bytes = gone.bytes.map(|bytes| Bytes(bytes).to_string());
+            let bytes = bytes.unwrap_or_default();
+            text += &format!("  {bytes:>9}  {}: {}\n", gone.name, gone.why);
+        }
+        text += &format!("\n{} wait for their owners\n", round.asks.len());
+        for ask in &round.asks {
+            let unsaved = ask.unsaved.as_deref();
+            let unsaved = unsaved.unwrap_or("no repository on GitHub has it");
+            text += &format!("  {}: {unsaved}\n", ask.name);
+        }
+        text += &format!("\n{} stay\n", round.stays.len());
+        for stay in &round.stays {
+            text += &format!("  {}: {}\n", stay.name, stay.why);
+        }
+        Ok(text)
     }
 
     fn looked(&self, ctx: &Context<'_>) -> Result<String, Refusal> {
@@ -103,6 +146,7 @@ impl DiskArgs {
             KindName::Caches => "Caches",
             KindName::Packages => "Installed packages",
             KindName::Images => "Docker images",
+            KindName::Folders => "Finished folders",
         };
         let mut text = format!(
             "\n{name}: {} could go from {}, {} stay\n",
@@ -130,9 +174,10 @@ impl Command for DiskArgs {
         ctx: &mut Context<'_>,
         _checked: Checked<Self>,
     ) -> Result<ExitCode, Refusal> {
-        let text = match self.give_back {
-            true => DiskArgs::given()?,
-            false => self.looked(ctx)?,
+        let text = match (self.give_back, self.finished) {
+            (true, _) => DiskArgs::given()?,
+            (false, true) => DiskArgs::finished(ctx)?,
+            (false, false) => self.looked(ctx)?,
         };
         ctx.out
             .write_all(text.as_bytes())

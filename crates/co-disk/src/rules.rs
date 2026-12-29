@@ -19,7 +19,10 @@ use co_core::{
 };
 use serde::Deserialize;
 
-use crate::unpressed::ByItself;
+use crate::{
+    finished::FinishedRules,
+    unpressed::ByItself,
+};
 
 /// What may go. A folder named nowhere here stays. A path starts at the account's home.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -43,12 +46,15 @@ pub struct DiskRules {
     pub keep: Vec<PathBuf>,
     /// When the disk is freed without a press; none where it waits for one.
     pub by_itself: Option<ByItself>,
+    /// When a folder of work that is done goes; none where each stays.
+    pub finished: Option<FinishedRules>,
 }
 
 impl Switches for DiskRules {
     fn switches(&self) -> Positions {
         let DiskRules {
             by_itself,
+            finished,
             repos: _,
             clones: _,
             builds: _,
@@ -56,7 +62,11 @@ impl Switches for DiskRules {
             images: _,
             keep: _,
         } = self;
-        vec![("by_itself".to_owned(), by_itself.is_some().into())]
+        let finished = finished.as_ref().is_some_and(|rules| !rules.only_names);
+        vec![
+            ("by_itself".to_owned(), by_itself.is_some().into()),
+            ("finished".to_owned(), finished.into()),
+        ]
     }
 }
 
