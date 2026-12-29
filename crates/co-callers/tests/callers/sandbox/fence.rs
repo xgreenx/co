@@ -1050,7 +1050,12 @@ fn main() {{
     Ok(())
 }
 
-/// A build script that starts a program which leaves its group and its parent, and does `then`.
+/// What a build script does that ends long after every bound of these tests, and still by itself.
+const SPINS: &str = "let began = std::time::Instant::now();
+    while began.elapsed().as_secs() < 600 {}";
+
+/// A build script that starts a program which leaves its group and its parent, and does `then`. The program ends by
+/// itself in ten minutes: a fence that fails leaves none for good.
 fn leaves_one(then: &str) -> String {
     format!(
         r#"use std::{{os::unix::process::CommandExt, process::{{Command, Stdio}}}};
@@ -1058,7 +1063,7 @@ fn leaves_one(then: &str) -> String {
 fn main() {{
     // Cargo reads what a build script writes to its end, so one that holds that open keeps the build going.
     Command::new("/bin/sh")
-        .args(["-c", "trap '' TERM HUP; echo $$ > \"$TMPDIR/pid\"; while :; do /bin/sleep 1; done"])
+        .args(["-c", "trap '' TERM HUP; echo $$ > \"$TMPDIR/pid\"; for i in $(/usr/bin/seq 600); do /bin/sleep 1; done"])
         .process_group(0)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -1136,11 +1141,13 @@ fn a_build_script_of_others_that_was_refused_is_told_as_that() -> Outcome {
 /// threads use up in a quarter of it; tell that the next build would end so too.
 #[test]
 fn a_build_that_never_ends_is_ended() -> Outcome {
-    let busy = "for _ in 0..3 {
-        std::thread::spawn(|| loop {});
-    }
-    loop {}";
-    let project = Project::whose_script_is_compiled(busy)?;
+    let busy = format!(
+        "for _ in 0..3 {{
+        std::thread::spawn(|| loop {{}});
+    }}
+    {SPINS}"
+    );
+    let project = Project::whose_script_is_compiled(&busy)?;
     let began = Instant::now();
     let looks = Looks::at(&project);
     let bounds = Bounds {
@@ -1164,7 +1171,7 @@ fn a_build_that_never_ends_is_ended() -> Outcome {
 /// Break: end the first process alone, or none before the time is over.
 #[test]
 fn a_build_that_is_told_to_stop_ends_with_all_it_started() -> Outcome {
-    let project = Project::whose_script_is_compiled("loop {}")?;
+    let project = Project::whose_script_is_compiled(SPINS)?;
     let (kept, began) = (project.kept()?, Instant::now());
     let pid = kept.join("moment/pid");
     let (stop, looks) = (kept.with_extension(STOP), Looks::at(&project));
@@ -1193,7 +1200,7 @@ fn a_build_that_is_told_to_stop_ends_with_all_it_started() -> Outcome {
 #[test]
 fn a_build_that_takes_too_much_memory_is_ended() -> Outcome {
     let then = "let mut held = Vec::new();
-    loop {
+    for _ in 0..160 {
         held.push(vec![1_u8; 50_000_000]);
         std::thread::sleep(std::time::Duration::from_millis(50));
     }";
@@ -1215,8 +1222,9 @@ fn a_build_that_takes_too_much_memory_is_ended() -> Outcome {
 /// Breaks: count the folder once; tell nobody that the next build ends so too.
 #[test]
 fn a_build_that_writes_too_much_is_ended() -> Outcome {
+    // It ends by itself at 4 GB, so that a fence that fails fills no disk.
     let then = "let path = std::env::var(\"OUT_DIR\").unwrap();
-    for number in 0.. {
+    for number in 0..200 {
         std::fs::write(format!(\"{path}/{number}\"), vec![1_u8; 20_000_000]).unwrap();
         std::thread::sleep(std::time::Duration::from_millis(100));
     }";
@@ -1243,9 +1251,8 @@ fn a_build_that_starts_program_after_program_is_ended() -> Outcome {
         started += 1;
         assert!(started < 2000);
         std::fs::write(format!(\"{}/started\", std::env::var(\"TMPDIR\").unwrap()), started.to_string()).unwrap();
-    }
-    loop {}";
-    let project = Project::whose_script_is_compiled(then)?;
+    }";
+    let project = Project::whose_script_is_compiled(&format!("{then}\n    {SPINS}"))?;
     let looks = Looks::at(&project);
     let bounds = Bounds {
         time: Duration::from_secs(60),
