@@ -296,6 +296,7 @@ impl VerdictArgs {
                     since: false,
                     on_behalf: self.on_behalf.as_deref(),
                 })?
+                .to_string()
             }
         })
     }

@@ -84,6 +84,7 @@ impl Index {
             index: self.commit.clone(),
             source: self.source,
             changed: changed.collect(),
+            named: graph.named().collect(),
             gaps: graph.gaps(),
         }
     }

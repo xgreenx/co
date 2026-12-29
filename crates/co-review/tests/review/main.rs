@@ -65,6 +65,7 @@ mod pointed;
 mod press;
 mod program;
 mod push;
+mod reading;
 mod repos;
 mod scope;
 mod sets;

@@ -1,6 +1,8 @@
 //! `co pr diff`: a change as a seat reviews it, from a clone: its base, head, merge base, files and tree
 //! diff, and none of its title, description or thread.
 
+use std::fmt;
+
 use co_core::{
     ChangeName,
     ChangeOpened,
@@ -161,13 +163,30 @@ impl Whole {
     }
 }
 
+/// A change as its reader has it.
+#[derive(Clone, Debug)]
+pub struct Shown {
+    /// Its commits, its files and the findings that the reader judges.
+    pub about: String,
+    /// Its tree diff.
+    pub diff: String,
+    /// The commit of the reader's last verdict, where it shows only what came since.
+    pub since: Option<Sha>,
+}
+
+impl fmt::Display for Shown {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}\n{}", self.about, self.diff)
+    }
+}
+
 impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// A change from a clone, as `co pr diff` prints it: its base, head, merge base, files and the tree diff,
     /// or with `since` only what changed since the head of this member's own last typed verdict in its position there
     /// (with `on_behalf`, the manager's subagent's), or the whole change under a line that says why where
     /// [`Since::measure`] gives none; then the findings of
     /// that position's last verdict that are still open, which `prior` judges.
-    pub fn diff(&self, asked: &DiffAsk<'_>) -> Result<String, CompanyError> {
+    pub fn diff(&self, asked: &DiffAsk<'_>) -> Result<Shown, CompanyError> {
         let DiffAsk {
             change,
             clone,
@@ -192,7 +211,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             Err(CompanyError::Refused(_)) if !since && on_behalf.is_none() => None,
             Err(other) => return Err(other),
         };
-        let mut step = None;
+        let (mut step, mut since_head) = (None, None);
         if since
             && let Some(Reviewer {
                 task, member, role, ..
@@ -214,6 +233,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                     ));
                     lines.extend(base.step.left_out(&change.onto));
                     step = Some(base.step);
+                    since_head = Some(base.sha);
                 }
                 Err(why) if why.leaves_the_whole() => {
                     lines.insert(
@@ -248,8 +268,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             lines.extend(Self::others(reviewer, change));
         }
         lines.push(String::new());
-        lines.push(String::from_utf8_lossy(diff).into_owned());
-        Ok(lines.join("\n"))
+        Ok(Shown {
+            about: lines.join("\n"),
+            diff: String::from_utf8_lossy(diff).into_owned(),
+            since: since_head,
+        })
     }
 
     /// The findings of the reviewer's own verdicts that are open, which it judges; nothing where none is.

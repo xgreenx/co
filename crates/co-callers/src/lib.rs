@@ -124,6 +124,7 @@ pub use reaches::{
     Entry,
     EntryTraces,
     Kind,
+    Named,
     Place,
     Reaches,
     Source,
