@@ -341,6 +341,15 @@ impl Pushes {
     }
 }
 
+/// The compiler's remark by which it offers to take out what `lit` does, in the second line of `src/lamp.rs`.
+const LIT_ENDS: &str = concat!(
+    r#"{"message":"no effect","code":null,"level":"warning","spans":[],"children":["#,
+    r#"{"message":"remove it","code":null,"level":"help","spans":[{"file_name":"src/lamp.rs","byte_start":15,"byte_end":17,"#,
+    r#""line_start":2,"line_end":2,"column_start":5,"column_end":7,"is_primary":true,"label":null,"expansion":null,"#,
+    r#""text":[{"text":"    1;","highlight_start":5,"highlight_end":7}],"suggested_replacement":"","#,
+    r#""suggestion_applicability":"MachineApplicable"}],"children":[],"rendered":null}],"rendered":null}"#,
+);
+
 /// Breaks: send the branch before its checks are over; start the tests beside Clippy; send what the branch holds by then;
 /// leave `-u` out; say nothing of the end; or ask the push's run, which no session starts, who runs it.
 #[test]
@@ -616,8 +625,10 @@ impl Pushes {
         stand_in.serve(move |_: Request<Pushed>| {
             let said = (left > 0).then(|| unused.to_owned());
             left = left.saturating_sub(1);
+            let offers = said.iter().map(|_| LIT_ENDS.to_owned()).collect();
             Answer::of(&Looked::Said(Remarks {
                 said: said.into_iter().collect(),
+                offers: [(PathBuf::new(), offers)].into(),
                 ..Remarks::default()
             }))
         });
@@ -659,8 +670,8 @@ impl Pushes {
     }
 }
 
-/// Breaks: push what a lint refuses; tell it apart from what Clippy finds, so that the author mends twice; hold a push for what
-/// a lint only asks; leave out the ways to what the push changes, or the question; or tell those of an earlier push again.
+/// Breaks: leave out the way to the rewrites that the daemon's Clippy offers; push what a lint refuses; tell it apart from
+/// what Clippy finds, so that the author mends twice; hold a push for what a lint only asks; leave out the ways to what the push changes, or the question; or tell those of an earlier push again.
 #[test]
 fn a_push_answers_with_the_lints_and_the_ways_to_what_it_changes() {
     let pushes = Pushes::with(&format!("{CHECKS}\nclippy = \"here\""));
@@ -684,6 +695,7 @@ fn a_push_answers_with_the_lints_and_the_ways_to_what_it_changes() {
     for place in [
         "src/bulb.rs:9:1 error: unused `bulb`",
         "- free-function, src/lamp.rs:1: fn lit belongs on Lamp",
+        "`co run mend 2` makes the rewrites that the compiler calls safe for what this run compiled, in src/lamp.rs;",
     ] {
         assert!(tells.contains(place), "{place}: {tells}");
     }
@@ -762,8 +774,8 @@ fn a_red_check_stops_no_later_one_and_pushes_nothing() {
     assert!(all.lines().any(|line| line.starts_with(refused)), "{all}");
 }
 
-/// Breaks: end before the push is over; print how it ended before what was found, or not what it waits for; end well where
-/// nothing was pushed; or leave its end to a message too.
+/// Breaks: end before the push is over; print what a step found after the next one began, or once more at the end; print not
+/// what it waits for, or a step more than once; end well where nothing was pushed; or leave its end to a message too.
 #[test]
 fn a_push_waits_for_its_end_and_prints_all_that_was_found() {
     let pushes = Pushes::new();
@@ -775,8 +787,8 @@ fn a_push_waits_for_its_end_and_prints_all_that_was_found() {
     let parts = [
         "co: not pushed yet: run 1 checks ",
         "co: the push waits for run 2, `cargo clippy --locked`",
-        "co: the push waits for run 4, `cargo test --workspace`",
         "src/lamp.rs:3:7 error: unused `lamp`",
+        "co: the push waits for run 4, `cargo test --workspace`",
         "**Not pushed: ",
         "\n\nAll that was found: ",
     ];
@@ -784,9 +796,13 @@ fn a_push_waits_for_its_end_and_prints_all_that_was_found() {
         parts.map(|part| said.find(part).unwrap_or_else(|| panic!("{part}: {said}")));
     assert!(places.is_sorted(), "{places:?}: {said}");
     assert!(!said.contains("What reaches the code"), "{said}");
+    let steps = || said.lines().filter(|line| line.contains("waits for run"));
+    let once: BTreeSet<&str> = steps().collect();
+    assert_eq!(once.len(), steps().count(), "{said}");
     let (_, log) = said.trim_end().rsplit_once(": ").expect("its last line");
     let log = fs::read_to_string(log).expect("the output");
-    assert!(log.contains(parts[3]), "{log}");
+    assert_eq!(said.matches(parts[2]).count(), 1, "{said}");
+    assert!(log.contains(parts[2]), "{log}");
     assert_eq!(pushes.tip(LIGHTS), "");
 
     pushes.checks("exit 0");
@@ -801,7 +817,8 @@ fn a_push_waits_for_its_end_and_prints_all_that_was_found() {
     }
 }
 
-/// Break: tell the error of a later step alone, and its author mends what the earlier one found after the next push.
+/// Breaks: print what the earlier step found once the later one is over; or tell the error of the later one alone, and its
+/// author mends what the earlier one found after the next push.
 #[test]
 fn an_error_in_a_later_step_hides_nothing_that_was_found() {
     let pushes = Pushes::new();
@@ -812,7 +829,9 @@ fn an_error_in_a_later_step_hides_nothing_that_was_found() {
         pushes.case.path("asked").display(),
         goes_on.display()
     ));
-    pushes.waits(&["push", "origin", "lights"]);
+    let call = pushes.call(&["push", "origin", "lights"]);
+    // The later check still runs.
+    pushes.starts(call, "src/lamp.rs:3:7 error: unused `lamp`");
     pushes.halted();
     let lost = pushes.runs().folder().join("4.json");
     fs::remove_file(&lost).expect("the run of the later check");
@@ -947,6 +966,51 @@ fn a_push_that_another_member_waited_for_too_is_told_to_its_owner() {
     assert_eq!(reading(), Reading::Nobody);
 }
 
+/// Break: keep the message about an end back that was printed where nobody reads any more.
+#[test]
+fn an_end_that_nobody_could_read_is_told_by_a_message() {
+    let pushes = Pushes::new();
+    let goes_on = pushes.halts("clippy");
+    let call = pushes
+        .call(&["push", "origin", "lights"])
+        .stderr(Stdio::piped())
+        .spawn();
+    let mut call = call.expect("co runs");
+    pushes.halted();
+    drop(call.stderr.take());
+    fs::write(goes_on, "0\n").expect("it passes");
+    assert_eq!(call.wait().expect("it ends").code(), Some(0));
+    let reading = pushes.runs().reading(1).expect("who reads it");
+    assert_eq!(reading, Reading::Nobody);
+}
+
+/// Break: name a check that the job of another one does as if it had its own.
+#[test]
+fn a_push_names_no_check_that_another_one_s_job_does() {
+    let pushes = Pushes::new();
+    let goes_on = pushes.halts("clippy");
+    let call = pushes
+        .call(&["push", "origin", "lights"])
+        .stderr(Stdio::piped())
+        .spawn();
+    let call = call.expect("co runs");
+    pushes.halted();
+    let runs = pushes.runs();
+    let carried = What {
+        carried_by: Some(2),
+        ..runs.one(2).expect("a check").entry.what
+    };
+    let carried = runs
+        .add(carried, SystemClock.now().into())
+        .expect("a place");
+    fs::write(goes_on, "0\n").expect("it passes");
+    let ran = call.wait_with_output().expect("it ends");
+    let said = String::from_utf8(ran.stderr).expect("text");
+    assert!(said.contains("`cargo test --workspace`"), "{said}");
+    let named = format!("waits for run {},", carried.id());
+    assert!(!said.contains(&named), "{said}");
+}
+
 /// Break: end a push that went as one whose end is not known, since the note of that was not written.
 #[test]
 fn a_push_whose_end_is_not_noted_as_printed_ends_as_it_went() {
@@ -968,7 +1032,7 @@ fn a_push_whose_end_is_not_noted_as_printed_ends_as_it_went() {
 }
 
 /// Breaks: leave the command out of the words of a push that did not go; let another member change the owner's files, or
-/// commit for the owner; or take a run without a patch for one.
+/// commit for the owner; take a run without a patch for one; or leave a whole file out for one place that changed.
 #[test]
 fn a_push_names_the_command_that_makes_the_safe_rewrites() {
     let pushes = Pushes::new();
@@ -1005,6 +1069,17 @@ fn a_push_names_the_command_that_makes_the_safe_rewrites() {
         changed,
         "not rewritten where they changed since: lamp; run Clippy again for what is left\n"
     );
+    let two = "diff --git a/lamp b/lamp\n--- a/lamp\n+++ b/lamp\n@@ -1,4 +1,4 @@\n-lamp\n+bulb\n 2\n 3\n 4\n@@ -9,4 +9,4 @@\n 9\n 10\n 11\n-lamp\n+bulb\n";
+    fs::write(&kept, two).expect("a patch");
+    let lines = |first: &str, last: &str| {
+        format!("{first}\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n{last}\n")
+    };
+    fs::write(clone.join("lamp"), lines("candle", "lamp")).expect("a file");
+    let partly = pushes.case.passes("ada", &["mend", "2"]);
+    assert_eq!(holds(), lines("candle", "bulb"), "{partly}");
+    for told in ["rewritten, not committed: lamp;", "changed since: lamp;"] {
+        assert!(partly.contains(told), "{partly}");
+    }
     let none = pushes.case.refused("ada", &["mend", "3"]);
     assert!(none.contains("offers no rewrite"), "{none}");
 }

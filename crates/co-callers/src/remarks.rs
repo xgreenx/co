@@ -1,8 +1,15 @@
 //! What clippy says of a commit, as it answers for a push: each warning is refused there, as each error is.
 
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fmt,
+    path::{
+        Path,
+        PathBuf,
+    },
 };
 
 use serde::{
@@ -10,7 +17,8 @@ use serde::{
     Serialize,
 };
 
-/// How many bytes the texts of one commit may take together. What is beyond is counted.
+/// How many bytes the texts of one commit may take together, and as many the remarks that offer a rewrite. A text beyond is
+/// counted, such a remark is left out.
 const MOST: usize = 1024 * 1024;
 
 /// What clippy says of the code of a commit. A commit is clean where it holds nothing.
@@ -26,6 +34,10 @@ pub struct Remarks {
     /// The same of what the check of a push does not look at: a warning, an error or a gap in another workspace of the commit.
     #[serde(default)]
     pub beside: BTreeSet<String>,
+    /// The compiler's remarks, as data, that offer a rewrite which is right as it is, by the folder of their workspace in the
+    /// repository: from there they name each file.
+    #[serde(default)]
+    pub offers: BTreeMap<PathBuf, BTreeSet<String>>,
 }
 
 impl Remarks {
@@ -90,6 +102,15 @@ impl Remarks {
         }
     }
 
+    /// Takes in `remark`, by which the compiler offers a rewrite in the workspace at `folder`.
+    pub(crate) fn offer(&mut self, folder: &Path, remark: &str) {
+        let held: usize = self.offers.values().flatten().map(String::len).sum();
+        if held + remark.len() <= MOST {
+            let remarks = self.offers.entry(folder.to_owned()).or_default();
+            remarks.insert(remark.to_owned());
+        }
+    }
+
     /// Takes in those of another workspace.
     pub(crate) fn join(&mut self, other: Remarks) {
         for text in &other.said {
@@ -97,5 +118,10 @@ impl Remarks {
         }
         self.more += other.more;
         self.unread.extend(other.unread);
+        for (folder, remarks) in &other.offers {
+            for remark in remarks {
+                self.offer(folder, remark);
+            }
+        }
     }
 }

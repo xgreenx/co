@@ -90,11 +90,11 @@ impl fmt::Display for Step<'_> {
 impl Awaited<'_> {
     /// Waits for the end of the push and prints it: success only where the commit was pushed.
     pub(crate) fn ends(self) -> Result<ExitCode, Refusal> {
-        let seen = self.over()?;
+        let (seen, shown) = self.over()?;
         let pushed = seen.state == State::Ended(End::Passed);
         let told = seen
             .entry
-            .printed()
+            .printed(&shown)
             .unwrap_or_else(|| self.runs.unsaid(&seen));
         // An end that nobody could read is told by a message.
         let is_read = io::stderr()
@@ -112,8 +112,9 @@ impl Awaited<'_> {
         })
     }
 
-    /// The run once it is over. Each step that it comes to is printed as it begins.
-    fn over(&self) -> Result<Seen, Refusal> {
+    /// The run once it is over, and what was printed of its finds. Each step that it comes to is printed as it begins, and
+    /// what it found once it is over.
+    fn over(&self) -> Result<(Seen, String), Refusal> {
         let (inputs, heard) = mpsc::channel();
         let unheard = |error: &dyn fmt::Display| {
             Refusal::new(format!("the queue is not followed: {error}"))
@@ -122,11 +123,16 @@ impl Awaited<'_> {
         kernel
             .follow(self.runs.folder())
             .map_err(|error| unheard(&error))?;
-        let mut told = Vec::new();
+        let (mut told, mut shown) = (Vec::new(), String::new());
         loop {
             let seen = self.runs.one(self.id)?;
             if !seen.state.open() {
-                return Ok(seen);
+                return Ok((seen, shown));
+            }
+            if let Some(found) = seen.entry.found_since(&shown)
+                && writeln!(io::stderr(), "{found}\n").is_ok()
+            {
+                shown = seen.entry.finds.unwrap_or_default();
             }
             for check in self.runs.checking(self.id)? {
                 let step = Step {

@@ -1,6 +1,7 @@
 //! Each member hears once that its hold of the machine's queue began and how its run there ended.
 
 use std::{
+    collections::BTreeSet,
     fs,
     path::PathBuf,
     sync::Arc,
@@ -331,7 +332,7 @@ fn a_push_whose_end_was_printed_is_told_by_no_message() {
     let [reads, is_cut] = [&read, &cut]
         .map(|place| case.runs.reader(place.id()).expect("a command that waits"));
     assert_eq!(case.told(), []);
-    let id = cut.id();
+    let [printed, id] = [read.id(), cut.id()];
     case.end(read, End::Failed(None));
     case.end(cut, End::Failed(None));
     assert_eq!(case.told(), [], "both are to be printed");
@@ -339,7 +340,8 @@ fn a_push_whose_end_was_printed_is_told_by_no_message() {
     drop(is_cut);
     let told = case.told();
     assert_eq!(told.len(), 1, "{told:?}");
-    assert!(told[0].1.contains(&format!("**Run {id} ")), "{told:?}");
+    let names = |id: u64| told[0].1.contains(&format!("**Run {id} "));
+    assert!(names(id) && !names(printed), "{told:?}");
     assert_eq!(case.told(), []);
 }
 
@@ -943,6 +945,7 @@ fn a_run_of_trials_tells_what_fell_for_each() {
         name: name.to_owned(),
         tree: "a".repeat(40).parse().expect("a tree"),
         tests: Some([name.replace(' ', "_")].into()),
+        untold: BTreeSet::new(),
     });
     let what = What {
         picked: PickedTests::trying(trials.into(), 9),

@@ -87,6 +87,7 @@ use co_run::{
     Lane,
     Lanes,
     OfPush,
+    Offers,
     Out,
     Over,
     Parts,
@@ -97,6 +98,7 @@ use co_run::{
     Reach,
     Runs,
     RunsError,
+    Said,
     SaysClippy,
     Sends,
     Shut,
@@ -129,6 +131,8 @@ use nix::{
         mkfifo,
     },
 };
+use serde::Deserialize;
+use serde_json::value::RawValue;
 use tempfile::TempDir;
 
 /// The queue's folder, for the process of a run.
@@ -141,12 +145,16 @@ const SCRIPT: &str = "CO_RUN_TEST_SCRIPT";
 const AWAY: &str = "CO_RUN_TEST_AWAY";
 /// The folder of a bench whose `call` reaches another machine.
 const THERE: &str = "CO_RUN_TEST_THERE";
+/// A pipe on which the call says that it began, where GitHub answers no sooner.
+const CALLED: &str = "CO_RUN_TEST_CALLED";
 /// How many places the main lane has; one where it is not set.
 const PLACES: &str = "CO_RUN_TEST_PLACES";
 /// How many places the lane of the other machine has; one where it is not set.
 const AWAY_PLACES: &str = "CO_RUN_TEST_AWAY_PLACES";
 /// The file that holds what this machine says of a run of Clippy: nothing, what it finds, or no file where it does not say.
 const SAYS: &str = "CO_RUN_TEST_SAYS";
+/// The ending of the file with the compiler's lines that offer a rewrite.
+const OFFERS: &str = "offers";
 /// How long the run's command may say nothing.
 const SILENCE: &str = "CO_RUN_TEST_SILENCE";
 /// Set where the run's process ends as soon as it has its turn.
@@ -195,14 +203,29 @@ impl Follow for Told {
     }
 }
 
-/// Says what stands in a file.
+/// A line of the compiler's data.
+#[derive(Deserialize)]
+struct Line {
+    message: Box<RawValue>,
+}
+
+/// Says what stands in a file, and offers what the compiler's lines beside it do, which name files from the folder `rust`.
 struct Says(PathBuf);
 
 impl SaysClippy for Says {
-    fn is_clean(&self, _: &What, log: &mut dyn io::Write) -> Result<bool, Refusal> {
+    fn said(&self, what: &What, log: &mut dyn io::Write) -> Result<Said, Refusal> {
         let said = fs::read_to_string(&self.0).map_err(Refusal::of)?;
         write!(log, "{said}").map_err(Refusal::of)?;
-        Ok(said.is_empty())
+        let lines = fs::read_to_string(self.0.with_extension(OFFERS)).unwrap_or_default();
+        let lines = lines
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Line>(line).ok());
+        let remarks = lines.map(|line| line.message.get().to_owned()).collect();
+        let offers = BTreeMap::from([("rust".into(), remarks)]);
+        Ok(Said {
+            is_clean: said.is_empty(),
+            patch: Offers::patch_of(&offers, what, &System::default()),
+        })
     }
 }
 
@@ -263,7 +286,7 @@ fn a_run() {
                     leaves: lanes.leaving().expect("what may leave").clone(),
                     github,
                     search: &away::Finds,
-                    runner: Arc::new(System::default()),
+                    runner: Arc::new(away::AfterCall::of(std::env::var_os(CALLED))),
                     machine: Ok(co_run::Machine {
                         call: Reach::Program(vec![format!("{there}/call")]),
                         opens: Duration::from_secs(20),
