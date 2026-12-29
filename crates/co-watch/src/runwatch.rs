@@ -21,6 +21,7 @@ use std::{
 
 use co_core::{
     Build,
+    CodePath as _,
     ConfigError,
     EveryLine,
     Live,
@@ -502,6 +503,16 @@ pub enum Failure {
     Test(String),
     /// A lint, a crate that does not compile, or a job whose log names nothing.
     Check(String),
+}
+
+impl Failure {
+    /// Whether it names one test, and not a file of them, as some runners do.
+    pub fn is_one_test(&self) -> bool {
+        match self {
+            Failure::Test(name) => name.code_language().is_none(),
+            Failure::Check(_) => false,
+        }
+    }
 }
 
 impl fmt::Display for Failure {
