@@ -408,6 +408,20 @@ fn a_folder_without_a_repository_goes_by_its_owners_word_alone() {
     assert_eq!(shop.goes(SignedDuration::ZERO), [name]);
 }
 
+/// Break: name the folders by their names, and a message that names a few leaves out those that fill the disk.
+#[test]
+fn an_owner_is_asked_of_the_biggest_folder_first() {
+    let shop = Shop::new(PrState::Open);
+    for (name, kilobytes) in [("a", 1), ("b", 90), ("c", 40)] {
+        let file = format!("work/ada/{name}/run.csv");
+        shop.home.write(&file, &"1,2\n".repeat(kilobytes * 256));
+    }
+    let asks = shop.round(TRIED, false).asks;
+    let names: Vec<&str> = asks.iter().map(|ask| ask.name.as_str()).collect();
+    assert_eq!(names, ["work/ada/b", "work/ada/c", "work/ada/a"]);
+    assert!(asks[0].bytes >= 90 * 1024);
+}
+
 /// Breaks: let the word of an owner take what somebody else needs.
 #[test]
 fn the_owners_word_takes_no_clone_from_under_its_work_trees() {

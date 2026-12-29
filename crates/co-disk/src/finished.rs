@@ -3,6 +3,7 @@
 //! its owner and stays.
 
 use std::{
+    cmp::Reverse,
     collections::{
         BTreeMap,
         BTreeSet,
@@ -212,6 +213,8 @@ pub struct Asks {
     pub ino: u64,
     /// What is saved nowhere else; none for a folder without git, of which nothing is.
     pub unsaved: Option<String>,
+    /// The bytes it holds.
+    pub bytes: u64,
 }
 
 /// What a round over the folders came to.
@@ -223,7 +226,7 @@ pub struct Round {
     pub only_names: bool,
     /// What goes, or went.
     pub ends: Vec<Ends>,
-    /// What only its owner can end.
+    /// What only its owner can end, the biggest first.
     pub asks: Vec<Asks>,
     /// What stays for another reason. Of a folder that somebody works in there is nothing to say.
     pub stays: Vec<Stay>,
@@ -254,7 +257,8 @@ enum Unread {
 /// What one folder is.
 enum Judged {
     Ends(String),
-    Unsaved(String),
+    /// What is saved nowhere else; none for a folder without git.
+    Unsaved(Option<String>),
     Stays(String),
     /// Somebody works there, or its pull request is open.
     Lives,
@@ -396,19 +400,9 @@ impl Finished<'_> {
                     self.settle(&mut round, of, judged, log);
                     continue;
                 }
-                Ok(Folder::Plain) => match self.plain(&path, asked.get(&name)) {
-                    Err(error) => Err(error.into()),
-                    Ok(None) => Ok(Judged::Lives),
-                    Ok(Some(ino)) => {
-                        round.asks.push(Asks {
-                            owner,
-                            name,
-                            ino,
-                            unsaved: None,
-                        });
-                        continue;
-                    }
-                },
+                Ok(Folder::Plain) => {
+                    self.plain(&path, asked.get(&name)).map_err(Unread::from)
+                }
             };
             let of = Of {
                 owner,
@@ -435,6 +429,7 @@ impl Finished<'_> {
             };
             self.settle(&mut round, of, judged, log);
         }
+        round.asks.sort_by_key(|ask| Reverse(ask.bytes));
         Ok(round)
     }
 
@@ -454,18 +449,23 @@ impl Finished<'_> {
         let why = match judged {
             Ok(Judged::Lives) => return,
             Ok(Judged::Stays(why)) => why,
-            Ok(Judged::Unsaved(unsaved)) => match fs::symlink_metadata(path) {
-                Ok(held) => {
-                    round.asks.push(Asks {
-                        owner,
-                        name,
-                        ino: held.ino(),
-                        unsaved: Some(unsaved),
-                    });
-                    return;
+            Ok(Judged::Unsaved(unsaved)) => {
+                let held = fs::symlink_metadata(path)
+                    .and_then(|held| Ok((held.ino(), Size::of(&[path.to_owned()])?)));
+                match held {
+                    Ok((ino, bytes)) => {
+                        round.asks.push(Asks {
+                            owner,
+                            name,
+                            ino,
+                            unsaved,
+                            bytes,
+                        });
+                        return;
+                    }
+                    Err(error) => format!("it does not read: {error}"),
                 }
-                Err(error) => format!("it does not read: {error}"),
-            },
+            }
             Ok(Judged::Ends(_)) if log.is_some() && (self.stopped)() => {
                 "all work is stopped".to_owned()
             }
@@ -531,12 +531,15 @@ impl Finished<'_> {
         Ok(used.map_or(Judged::Ends(why), Judged::Stays))
     }
 
-    /// The number of the folder `path` without git, where its owner was not `asked` of it and nobody changed it for long.
-    fn plain(&self, path: &Path, asked: Option<&u64>) -> io::Result<Option<u64>> {
-        let ino = fs::symlink_metadata(path)?.ino();
-        let is_new = asked != Some(&ino);
+    /// What becomes of the folder `path` without git: its owner is asked where they were not `asked` of it and nobody
+    /// changed it for long.
+    fn plain(&self, path: &Path, asked: Option<&u64>) -> io::Result<Judged> {
+        let is_new = asked != Some(&fs::symlink_metadata(path)?.ino());
         let rests = is_new && matches!(self.walked(path, self.rules.trial)?, Walked::Old);
-        Ok(rests.then_some(ino))
+        Ok(match rests {
+            true => Judged::Unsaved(None),
+            false => Judged::Lives,
+        })
     }
 
     /// What stands directly in each folder of `clones`, with that folder's name. A name that begins with a dot is a
@@ -717,7 +720,7 @@ impl Finished<'_> {
             return Ok(Judged::Stays(why));
         }
         if let Some(unsaved) = self.unsaved(checkout, told, lent)? {
-            return Ok(Judged::Unsaved(unsaved));
+            return Ok(Judged::Unsaved(Some(unsaved)));
         }
         match self.walked(&checkout.top, rests)? {
             Walked::New => return Ok(Judged::Lives),

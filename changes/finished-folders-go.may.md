@@ -12,6 +12,7 @@
   rebuilt = ["target", "node_modules"]
   ```
 
-  What GitHub does not hold stays: a commit, a stash, a file in no commit. So does a folder without a repository, one that
-  an open row names, whose row is open, that a run of the queue reads, or that a program uses. The owner of an unsaved one
-  is asked once: an empty file `.co-done` in it lets it go, a line in its file `.co-keep` says why it stays.
+  What GitHub does not hold stays: a commit, a stash, a file in no commit. So does a folder without a repository, one
+  that an open row names, whose row is open, that a run of the queue reads, or that a program uses. The owner of
+  unsaved ones is asked once, of the biggest first: an empty file `.co-done` in it lets it go, a line in its file
+  `.co-keep` says why it stays.

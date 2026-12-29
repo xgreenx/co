@@ -161,13 +161,14 @@ impl FinishedFolders {
 
     /// What an owner reads of their folders in `asks`.
     fn text(asks: &[Asks]) -> String {
-        let named = asks.iter().take(NAMED).map(|ask| match &ask.unsaved {
-            Some(unsaved) => format!("- `{}`: {unsaved}\n", ask.name),
-            None => format!("- `{}`: no repository on GitHub has it\n", ask.name),
+        let named = asks.iter().take(NAMED).map(|ask| {
+            let unsaved = ask.unsaved.as_deref();
+            let unsaved = unsaved.unwrap_or("no repository on GitHub has it");
+            format!("- `{}`, {}: {unsaved}\n", ask.name, Bytes(ask.bytes))
         });
         let more = match asks.len().saturating_sub(NAMED) {
             0 => String::new(),
-            more => format!("- and {more} more: `co disk --finished` names each\n"),
+            more => format!("- and {more} smaller: `co disk --finished` names each\n"),
         };
         format!(
             "**Say of each of these folders of yours whether it may go.** Its work is over, and what it holds is saved nowhere \

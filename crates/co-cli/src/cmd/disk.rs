@@ -88,7 +88,8 @@ impl DiskArgs {
         for ask in &round.asks {
             let unsaved = ask.unsaved.as_deref();
             let unsaved = unsaved.unwrap_or("no repository on GitHub has it");
-            text += &format!("  {}: {unsaved}\n", ask.name);
+            let bytes = Bytes(ask.bytes);
+            text += &format!("  {bytes:>9}  {}: {unsaved}\n", ask.name);
         }
         text += &format!("\n{} stay\n", round.stays.len());
         for stay in &round.stays {

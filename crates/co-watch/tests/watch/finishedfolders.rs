@@ -126,6 +126,7 @@ impl Case {
             name: (*name).to_owned(),
             ino: *ino,
             unsaved: unsaved.map(str::to_owned),
+            bytes: 2_000_000,
         });
         *self.rounds.asks.lock().expect("one at a time") = asks.collect();
     }
@@ -144,8 +145,8 @@ fn an_owner_is_asked_once_of_each_folder_in_one_message() {
     ]);
     let text = "**Say of each of these folders of yours whether it may go.** Its work is over, and what it holds is saved \
                 nowhere else:\n\
-                - `work/dry-developer/numbers`: no repository on GitHub has it\n\
-                - `work/dry-developer/engine`: in no commit: brake.rs\n\
+                - `work/dry-developer/numbers`, 2 MB: no repository on GitHub has it\n\
+                - `work/dry-developer/engine`, 2 MB: in no commit: brake.rs\n\
                 An empty file `.co-done` in it lets it go with all it holds. A line in its file `.co-keep` says why it \
                 stays. Without either it stays too, and you are not asked again.";
     assert_eq!(case.told(), [(DEVELOPER.to_owned(), text.to_owned())]);
@@ -172,7 +173,7 @@ fn a_message_names_a_few_and_counts_the_rest() {
         panic!("{told:?}")
     };
     assert_eq!(text.matches("no repository").count(), 20);
-    assert!(text.contains("- and 3 more: `co disk --finished` names each\n"));
+    assert!(text.contains("- and 3 smaller: `co disk --finished` names each\n"));
     assert_eq!(case.told(), [], "the others are named there");
 }
 
