@@ -719,7 +719,7 @@ impl Program {
             "{} {lists:?}",
             String::from_utf8_lossy(&made.stderr)
         );
-        Ok(Index::read(&fs::read(self.index())?)?)
+        Ok(Index::read(fs::read(self.index())?.as_slice())?)
     }
 }
 
@@ -744,7 +744,7 @@ fn reaches(file: &str, old: &str, new: &str) -> Outcome<Reaches> {
     assert_eq!(text.matches(old).count(), 1, "{old:?} stands there once");
     clone.path().put(file, &text.replace(old, new))?;
     let head = clone.path().commit_all("a change");
-    let own = Index::read(&INDEX)?.commit().to_string();
+    let own = Index::read(INDEX.as_slice())?.commit().to_string();
     let index = String::from_utf8(INDEX.clone())?.replace(&own, &head);
     let asked = Asked {
         clone: clone.path(),
@@ -1903,7 +1903,7 @@ fn the_clone_stays_as_it_is_and_its_edits_out_of_the_index() -> Outcome {
         "{}",
         String::from_utf8_lossy(&made.stderr)
     );
-    let own = Index::read(&INDEX)?.commit().to_string();
+    let own = Index::read(INDEX.as_slice())?.commit().to_string();
     let without_edit = String::from_utf8(INDEX.clone())?.replace(&own, &commit);
     assert_eq!(fs::read_to_string(program.index())?, without_edit);
     assert_eq!(times()?, before);
@@ -2740,7 +2740,7 @@ fn started_from_a_hook_it_writes_nothing_to_the_clone() -> Outcome {
     assert_eq!(clone.head(), second);
     assert_eq!(fs::read(&index)?, staged);
     assert_eq!(
-        Index::read(&fs::read(program.index())?)?
+        Index::read(fs::read(program.index())?.as_slice())?
             .commit()
             .to_string(),
         first

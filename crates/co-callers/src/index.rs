@@ -30,6 +30,7 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
+    io::Read,
     mem,
     ops::Not,
     path::PathBuf,
@@ -78,14 +79,25 @@ pub struct Index {
     #[serde(default)]
     pub(crate) shapes: Option<Vec<Shape>>,
     /// Its tests, until a shelf keeps them apart from it; none where nothing was compiled.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing)]
     pub(crate) tests: Option<Tests>,
     /// What clippy says of the commit, until a shelf keeps it apart from it; none where no compiler looked at all of it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing)]
     pub(crate) remarks: Option<Remarks>,
     /// Who made it, by the place where it was kept.
     #[serde(skip)]
     pub(crate) source: Source,
+}
+
+/// An index with all that was found with it.
+#[derive(Serialize)]
+struct Whole<'i> {
+    #[serde(flatten)]
+    index: &'i Index,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tests: Option<&'i Tests>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    remarks: Option<&'i Remarks>,
 }
 
 /// A function, a constant or a type.
@@ -409,13 +421,17 @@ impl Index {
         self.remarks = self.remarks.take().or(part.remarks);
     }
 
-    /// The index as a file holds it.
+    /// The index as one file, with what a shelf keeps apart from it.
     pub fn written(&self) -> serde_json::Result<Vec<u8>> {
-        serde_json::to_vec(self)
+        serde_json::to_vec(&Whole {
+            index: self,
+            tests: self.tests.as_ref(),
+            remarks: self.remarks.as_ref(),
+        })
     }
 
-    /// The index that `bytes` hold.
-    pub fn read(bytes: &[u8]) -> serde_json::Result<Index> {
-        serde_json::from_slice(bytes)
+    /// The index that `file` holds. Its text is larger than the index itself, so it is parsed as it is read.
+    pub fn read(file: impl Read) -> serde_json::Result<Index> {
+        serde_json::from_reader(file)
     }
 }
