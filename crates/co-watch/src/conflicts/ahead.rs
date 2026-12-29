@@ -89,7 +89,7 @@ impl ConflictsTold {
         let mut tried = Vec::new();
         for ((pair, (ready, own)), merging) in pairs.into_iter().zip(heads).zip(merges) {
             let later = &self.0[&pair.1];
-            let met = merging.map_err(GitHubError::from).and_then(|merging| {
+            let met = merging.and_then(|merging| {
                 Ok(match merging {
                     Merging::Clean(_) => (Vec::new(), false),
                     Merging::Conflicts { files, .. } => {
