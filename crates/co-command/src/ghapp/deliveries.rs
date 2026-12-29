@@ -157,19 +157,18 @@ impl<H: Http, C: Clock> App<H, C> {
         let mut due: Option<(Instant, Why)> = None;
         loop {
             let now = Instant::now();
-            if due.is_none() {
-                let missed = signals.missed.try_recv().is_ok();
-                let why = match missed {
-                    true => Some(Why::Missed),
-                    false => reached.then_some(Why::Failed),
-                };
-                if let Some(why) = why {
-                    if now >= calm {
-                        wait = waits.first;
-                    }
-                    due = Some((now + wait, why));
-                    wait = (wait * 2).min(waits.longest);
+            let free = due.is_none();
+            let missed = free && signals.missed.try_recv().is_ok();
+            let why = match missed {
+                true => Some(Why::Missed),
+                false => (free && reached).then_some(Why::Failed),
+            };
+            if let Some(why) = why {
+                if now >= calm {
+                    wait = waits.first;
                 }
+                due = Some((now + wait, why));
+                wait = (wait * 2).min(waits.longest);
             }
             if let Some((_, why)) = due.filter(|(at, _)| *at <= now) {
                 due = None;
