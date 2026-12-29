@@ -2,16 +2,13 @@
 
 python3 -I server/end_test.py
 """
-import fcntl
 import importlib.util
 import json
 import os
-import re
 import socket
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 import unittest
 from pathlib import Path
@@ -19,7 +16,6 @@ from unittest import mock
 
 HOST = Path(__file__).resolve().parent / "host"
 sys.path.insert(0, str(HOST))
-import base  # noqa: E402
 import door  # noqa: E402
 import stranger  # noqa: E402
 
@@ -109,63 +105,6 @@ class End(unittest.TestCase):
 
     def test_no_answer_is_a_closed_server(self):
         self.assertEqual(self.code(b""), door.FULL)
-
-
-class Turns(unittest.TestCase):
-    """Which image waits while another is made."""
-
-    def setUp(self):
-        place = tempfile.TemporaryDirectory()
-        self.addCleanup(place.cleanup)
-        self.images = Path(place.name) / "images"
-        (self.images / "a").mkdir(parents=True)
-        (self.images / "a/b.1.qcow2").touch()
-        (self.images / "a/b.qcow2").symlink_to("b.1.qcow2")
-        (self.images / "a/b.state").write_text("main files monday")
-        self.seen, self.asks = [], threading.Event()
-        self.turn = (self.images / "turn").open("w")
-        self.addCleanup(self.turn.close)
-        fcntl.flock(self.turn, fcntl.LOCK_EX)
-
-    def look(self, *states: str):
-        """Looks at `a/b`, whose states are `states` one after the other."""
-        def flock(file, how):
-            self.asks.set()
-            fcntl.flock(file, how)
-
-        def prepared(command, made, *_):
-            self.seen.append("made")
-            made.touch()
-            return re.match(rb"(.*)", b"c" * 40)
-
-        locks = mock.Mock(flock=flock, LOCK_EX=fcntl.LOCK_EX, LOCK_NB=fcntl.LOCK_NB)
-        with mock.patch.multiple(base, STORE=self.images.parent, fcntl=locks, prepared=prepared, state=mock.Mock(side_effect=states)):
-            base.main("a/b")
-
-    def beside(self, *states: str) -> threading.Thread:
-        """The same on a thread, once it asks for the turn."""
-        look = threading.Thread(target=self.look, args=states, daemon=True)
-        look.start()
-        self.assertTrue(self.asks.wait(20))
-        return look
-
-    def test_an_image_due_for_the_day_alone_waits_for_no_other(self):
-        """Breaks: have each image wait; or make none for the day."""
-        look = self.beside("main files tuesday")
-        look.join(20)
-        self.assertEqual((self.seen, look.is_alive()), ([], False))
-        fcntl.flock(self.turn, fcntl.LOCK_UN)
-        self.look("main files tuesday")
-        self.assertEqual(self.seen, ["made"])
-
-    def test_an_image_whose_main_changed_waits_and_is_of_the_newest(self):
-        """Breaks: have none wait; or keep the state from before the wait."""
-        look = self.beside("newer files monday", "newest files monday")
-        self.seen.append("let go")
-        fcntl.flock(self.turn, fcntl.LOCK_UN)
-        look.join(20)
-        self.assertEqual(self.seen, ["let go", "made"])
-        self.assertEqual((self.images / "a/b.state").read_text(), "newest files monday")
 
 
 # A call that never gets on ends itself, so that its test fails in place of waiting.

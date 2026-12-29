@@ -119,19 +119,12 @@ def prepared(command: list[str], made: Path, size: Size, hear, tries: list[str],
 def main(repository: str):
     link = STORE / "images" / f"{repository}.qcow2"
     link.parent.mkdir(exist_ok=True)
+    # One image at a time: its machine takes as much memory as a job's.
+    turn = (STORE / "images" / "turn").open("w")
+    fcntl.flock(turn, fcntl.LOCK_EX)
     now, known = state(repository), link.with_suffix(".state")
-    before = known.read_text() if link.exists() and known.exists() else ""
-    if before == now:
+    if link.exists() and known.exists() and known.read_text() == now:
         return
-    # One image at a time: its machine takes as much memory as a job's. One that is due for the day alone stands before no
-    # other: where another is made, it leaves the turn to the next look.
-    turn, waits = (STORE / "images" / "turn").open("w"), before.split()[:-1] != now.split()[:-1]
-    try:
-        fcntl.flock(turn, fcntl.LOCK_EX if waits else fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        return
-    # `main` may have moved while it waited.
-    now = state(repository) if waits else now
     made = link.with_name(f"{link.stem}.{int(time.time())}.qcow2")
     try:
         # The commit of main that lies in it.
