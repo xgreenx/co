@@ -89,10 +89,19 @@ impl Bench {
     }
 
     fn run(&self, machine: &Machine) -> Outcome<(Result<i32, Stays>, String)> {
+        self.sends(machine, || Ok(Parcel::Tar(b"the files".to_vec())))
+    }
+
+    /// The same with `files` for what goes over.
+    fn sends(
+        &self,
+        machine: &Machine,
+        files: impl Fn() -> Result<Parcel, Stays>,
+    ) -> Outcome<(Result<i32, Stays>, String)> {
         let mut log = Vec::new();
         let ended = machine.run(
             &self.job,
-            |_| Ok(Parcel::Tar(b"the files".to_vec())),
+            |_| files(),
             &self.waits(),
             &mut [Part {
                 command: &self.job.command,
@@ -426,6 +435,36 @@ fn a_machine_that_is_closed_or_silent_ran_nothing() -> Outcome {
         ))?
     };
     assert_eq!(bench.run(&stops)?.0, lost(&["Compiling"]));
+    Ok(())
+}
+
+/// Break: wait for the program of a call that said its last line for as long as it runs.
+#[test]
+fn a_call_that_stays_after_its_last_line_has_no_end() -> Outcome {
+    let bench = Bench::cargo()?;
+    let stays = Machine {
+        opens: Duration::from_secs(2),
+        ..bench.machine(&format!(
+            "cat > /dev/null\necho '{STARTED}'\necho '{PASSED}'\necho '{}'\nexec > /dev/null\nexec sleep 60\n",
+            ended(0)
+        ))?
+    };
+    let began = Instant::now();
+    assert_eq!(bench.run(&stays)?.0, lost(&[PASSED, &ended(0)]));
+    assert!(began.elapsed() < Duration::from_secs(30));
+    Ok(())
+}
+
+/// Break: drop the error of the write that sends the files.
+#[test]
+fn a_call_that_takes_no_files_says_why() -> Outcome {
+    let bench = Bench::cargo()?;
+    let machine =
+        bench.machine(&format!("echo '{STARTED}'\necho Compiling\nexit 1\n"))?;
+    // More than a pipe holds, so the write is under way when the call ends.
+    let files = || Ok(Parcel::Tar(vec![b'x'; 4_000_000]));
+    let why = "the files did not all go over: Broken pipe (os error 32)";
+    assert_eq!(bench.sends(&machine, files)?.0, lost(&["Compiling", why]));
     Ok(())
 }
 

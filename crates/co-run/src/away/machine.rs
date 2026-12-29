@@ -42,6 +42,7 @@ use std::{
 
 use co_core::{
     AsSeen as _,
+    Exited,
     Repo,
     Sha,
     StartsAlone as _,
@@ -105,6 +106,8 @@ const FORGE_LACKS: &str = "error sending request for url";
 
 /// The longest piece of a line that is read at once.
 const LONGEST_LINE: u64 = 200_000;
+/// How long a call that is over is asked why its files did not go: the write fails as soon as nobody reads.
+const UPLOAD: Duration = Duration::from_secs(1);
 /// How many lines are read ahead of the log.
 const AHEAD: usize = 256;
 /// How many of the last lines tell why a job had no end.
@@ -175,7 +178,7 @@ pub enum Reach {
 pub struct Machine {
     /// The way there.
     pub call: Reach,
-    /// How long it may take to say its first line.
+    /// How long it may take to say its first line, and to end once it said its last.
     pub opens: Duration,
     /// How long it may then say nothing: a proof is silent until its end.
     pub silent: Duration,
@@ -423,18 +426,29 @@ impl Opened<'_> {
         if let Parcel::Difference(_, joins) = &parcel {
             heard.joins = joins.clone();
         }
+        let (went, upload) = mpsc::channel();
         thread::spawn(move || {
-            let (kind, bytes) = match &parcel {
-                Parcel::Difference(bytes, _) => ("diff\n", bytes),
-                Parcel::Tar(bytes) => ("tar\n", bytes),
+            let goes = move || {
+                let (kind, bytes) = match &parcel {
+                    Parcel::Difference(bytes, _) => ("diff\n", bytes),
+                    Parcel::Tar(bytes) => ("tar\n", bytes),
+                };
+                if difference {
+                    to.write_all(kind.as_bytes())?;
+                }
+                to.write_all(bytes)?;
+                to.end()
             };
-            if difference {
-                to.write_all(kind.as_bytes())?;
-            }
-            to.write_all(bytes)?;
-            to.end()
+            // Nobody waits for it once the job has its end.
+            let _ = went.send(goes());
         });
-        heard.end(&mut call, waits)
+        let within = machine.opens;
+        heard.end(&mut call, within, waits).map_err(|stays| {
+            match upload.recv_timeout(UPLOAD) {
+                Ok(Err(error)) => stays.without_files(&error),
+                Ok(Ok(())) | Err(_) => stays,
+            }
+        })
     }
 }
 
@@ -548,10 +562,13 @@ enum Call {
 }
 
 impl Call {
-    /// Its exit code, once it said its last line.
-    fn code(&mut self) -> Option<i32> {
+    /// Its exit code, once it said its last line; none for a program that does not end `within` this time.
+    fn code(&mut self, within: Duration) -> Option<i32> {
         match self {
-            Call::Child(child) => child.wait().ok()?.code(),
+            Call::Child(child) => {
+                Exited::watch(child).within(within).ok()?.ok()?;
+                child.wait().ok()?.code()
+            }
             Call::Door { code, .. } => *code.lock().whole(),
         }
     }
@@ -759,10 +776,12 @@ impl Heard<'_> {
         }
     }
 
-    /// The end of each part. None where the job's files went as a difference that the machine did not take.
+    /// The end of each part; `within` is the time that the call has to end after its last line. None where the job's files
+    /// went as a difference that the machine did not take.
     fn end(
         mut self,
         call: &mut Call,
+        within: Duration,
         waits: &Path,
     ) -> Result<Option<Vec<Result<Ended, Stays>>>, Stays> {
         let first = self.place(waits).ok_or_else(|| call.closed())?;
@@ -804,7 +823,7 @@ impl Heard<'_> {
             return Ok(None);
         }
         // The call ends with the job's code too.
-        let ended = code.filter(|code| call.code() == Some(*code));
+        let ended = code.filter(|code| call.code(within) == Some(*code));
         if let Some(last) = last.filter(|_| ended.is_none()) {
             self.keeps(&last, &begun);
         }
