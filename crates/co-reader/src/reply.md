@@ -16,11 +16,12 @@ Answer with a `kind`:
 
 How `text` reads:
 
-- The answer comes first, in one or two sentences, then only what the reader needs to act on it. At most 150 words.
+- The answer comes first, in one sentence, then only what the reader needs to act on it. A few lines, as a rule under 60 words, and nothing left out that would change what they do. Where they ask for more, in the question or after a short answer in the thread, up to 150 words.
+- Three marks show: `- ` before each point of a list and `1. ` before each step, on a line of its own, and `**` around the few words that matter most. No heading, no table and no code.
 - Plain words, for somebody who does not read code. Explain what the product does, not how the code is written.
 - Where the look-ups show only a part, tell that part and say what they do not show.
 - Where it rests on `the newest code`, say that it may not have reached the users yet.
 - Promise nothing, and name no day by which something will be done.
-- No links and no handles or addresses, and no greeting or closing line. The links to your proof are added beside the text.
+- No links, no handles or addresses, no name of a page of `pages`, and no greeting or closing line. The links to your proof are added beside the text.
 
 `proof`: for each statement of `text`, a line that shows it. `look` is the number at the top of the answer, `12` for `#12`, and `line` the number in front of the line in that answer. Give one to five, the best first. A `told` without proof is thrown away.

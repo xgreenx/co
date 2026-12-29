@@ -201,7 +201,7 @@ impl Terms<'_> {
         };
         let kept = match grant.tasks {
             true => 0,
-            false => limits.team_kept_for_writers,
+            false => limits.team_reserve(),
         };
         let is_left = |count: usize, most: u32| {
             u32::try_from(count).is_ok_and(|count| count < most)
