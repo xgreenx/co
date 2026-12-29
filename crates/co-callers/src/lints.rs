@@ -3,15 +3,12 @@
 mod asks;
 mod copies;
 mod free;
+mod kept;
 mod packages;
 mod places;
 mod stored;
 mod uncalled;
 
-pub use self::asks::{
-    IN_LOOP,
-    NOT_KNOWN,
-};
 use self::{
     asks::Asks,
     copies::Copied,
@@ -19,8 +16,24 @@ use self::{
     stored::Changes as _,
     uncalled::Uncalled,
 };
+pub use self::{
+    asks::{
+        IN_LOOP,
+        NOT_KNOWN,
+    },
+    stored::{
+        SHOWN,
+        STORED,
+    },
+};
 pub(crate) use self::{
     free::TypeRow,
+    kept::{
+        Kept,
+        MARKS,
+        MOST_OLDER,
+        TEXTS,
+    },
     packages::{
         Lock,
         Module,
@@ -68,6 +81,9 @@ pub(crate) struct Lints {
     finds: Vec<Find>,
     /// The types that serde writes and reads.
     stored: Vec<Stored>,
+    /// What becomes of what they write; none in an index that an older version made.
+    #[serde(default)]
+    pub(crate) kept: Option<Kept>,
     /// The blocks that stand somewhere else too.
     copies: Vec<Copied>,
     /// What nothing outside tests names.
@@ -237,6 +253,7 @@ impl Lints {
     pub(crate) fn join(&mut self, more: Lints) {
         self.finds.extend(more.finds);
         self.stored.extend(more.stored);
+        self.kept = self.kept.take().or(more.kept);
         self.copies.extend(more.copies);
         self.uncalled.extend(more.uncalled);
         self.scripts = self.scripts.take().or(more.scripts);
@@ -256,7 +273,11 @@ impl Lints {
         is_known: &dyn Fn(&str) -> bool,
     ) -> Vec<Find> {
         let mut new: Vec<Find> = self.new_places(before);
-        new.extend(Stored::changed(&before.stored, &self.stored));
+        let none = Kept::default();
+        new.extend(Stored::changed(
+            (&before.stored, before.kept.as_ref().unwrap_or(&none)),
+            (&self.stored, self.kept.as_ref().unwrap_or(&none)),
+        ));
         new.extend(Copied::added(&before.copies, &self.copies, is_known));
         new.retain(|find| touched.contains(find.file.as_str()));
         for (after, before) in [

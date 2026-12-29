@@ -29,6 +29,8 @@ use co_callers::{
     Files,
     IN_LOOP,
     NOT_KNOWN,
+    SHOWN,
+    STORED,
     Shelf,
     ShelfError,
     Unseen,
@@ -567,6 +569,12 @@ impl Linter {
                         find.lint == lint.name && !unseen.is_some_and(|by| by.has(lint))
                     });
                     linted.by_index(lint, own.cloned());
+                }
+                if rules.compiled().any(|lint| lint.name == STORED) {
+                    let shown = finds.iter().filter(|find| find.lint == SHOWN);
+                    linted.by_hand.extend(shown.map(|find| {
+                        format!("{}:{}: {}", find.file, find.line, find.says)
+                    }));
                 }
                 if rules.compiled().any(|lint| lint.name == IN_LOOP) {
                     linted

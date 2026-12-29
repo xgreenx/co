@@ -939,6 +939,117 @@ fn a_run_of_a_commit_meets_nothing_that_another_run_left() {
     assert_eq!(runs, [&line; 2], "{journal}");
 }
 
+/// Breaks: look for programs where whoever adds the run does; hand on a variable of theirs that names a program; lay the
+/// files by a git that reads their settings; start a program from a folder that is not kept; leave out what was done; wait
+/// for somebody to make the folder of the run; or do the same to a run of the folder's own files.
+#[test]
+fn a_run_of_a_commit_takes_no_program_that_its_caller_names() {
+    let script = "echo \"$PATH|${LANG-}|$TMPDIR|${RUSTC-}${RUSTUP_TOOLCHAIN-}${GIT_CONFIG_GLOBAL-}\" >> \"$HOME/journal\"";
+    let (company, case) = Case::copied(script);
+    let clone = case.path("clone");
+    let commit = clone.commit_all("a change");
+    let programs = case.path(".cargo/bin");
+    fs::create_dir_all(&programs).expect("a folder");
+    fs::copy(case.path("bin/cargo"), programs.join("cargo")).expect("a program");
+    // By these settings git looks for the clone where nothing is.
+    let settings = case.path("settings");
+    let elsewhere = format!(
+        "[url \"/nowhere/\"]\n\tinsteadOf = \"{}\"\n",
+        clone.display()
+    );
+    fs::write(&settings, elsewhere).expect("the settings");
+    let adds = |files: &[&str]| {
+        let mut add = case.co(&clone, "ada");
+        add.args(["run", "add", "--mac", "macos"])
+            .args(files)
+            .args(["--", "cargo", "test", "-p", "engine", "a_name"])
+            .env("LANG", "C")
+            .env("TMPDIR", case.home.path())
+            .env("RUSTC", "theirs")
+            .env("RUSTUP_TOOLCHAIN", "theirs")
+            .env("GIT_CONFIG_GLOBAL", &settings);
+        let ran = add.output().expect("co");
+        assert!(ran.status.success(), "{ran:?}");
+    };
+    let of_commit = ["--commit", commit.trim()];
+    let keeps = |folder: &str| {
+        let table = format!(
+            "[lock]\non = true\nwho = {{ only = [\"one\"] }}\nplaces = []\nkept = [\"{folder}\"]\n"
+        );
+        fs::write(company.at("build/shell.toml"), table).expect("the table");
+    };
+
+    keeps("~/.cargo/bin");
+    let place = case.copy("short-commit");
+    assert!(!place.exists(), "the run makes its own folder");
+    adds(&of_commit);
+    case.ended(1);
+    let output = Home::at(case.home.path()).work().join("runs/1.log");
+    let log = fs::read_to_string(output).expect("its output");
+    let journal = case.journal();
+    let (path, rest) = journal.trim().split_once('|').expect(&log);
+    let temporary = place.join("t");
+    assert_eq!(rest, format!("C|{}|", temporary.display()), "{journal}");
+    let programs = programs.canonicalize().expect("a folder");
+    let folders: Vec<&str> = path.split(':').collect();
+    assert_eq!(folders.first().map(Path::new), Some(programs.as_path()));
+    let others = folders.iter().skip(1).filter(|one| {
+        !["/usr/bin", "/bin", "/usr/sbin", "/sbin"].contains(one)
+            && !one.ends_with("/Developer/usr/bin")
+            && !one.ends_with("/XcodeDefault.xctoolchain/usr/bin")
+    });
+    assert_eq!(others.count(), 0, "{journal}");
+    let looks = format!("it looks for its programs in {path}\n");
+    assert!(log.contains(&looks), "{log}");
+    let mut lines = log.lines();
+    let left = lines.find_map(|line| {
+        line.strip_prefix("it does not get these variables of its caller: ")
+    });
+    let left: Vec<&str> = left.expect(&log).split(", ").collect();
+    for name in ["RUSTC", "RUSTUP_TOOLCHAIN", "GIT_CONFIG_GLOBAL"] {
+        assert!(left.contains(&name), "{log}");
+    }
+    assert!(!left.contains(&"LANG"), "{log}");
+
+    keeps("~/none");
+    adds(&of_commit);
+    case.ended(2);
+    let listed = case.passes("ada", &["list", "--all"]);
+    let said = "`cargo` is in no folder of programs that a run of a commit looks in: /";
+    assert!(listed.contains(said), "{listed}");
+    assert_eq!(case.journal(), journal);
+
+    adds(&[]);
+    case.ended(3);
+    let theirs = format!(
+        "|C|{}|theirstheirs{}\n",
+        case.home.path().display(),
+        settings.display()
+    );
+    assert!(case.journal().ends_with(&theirs), "{}", case.journal());
+}
+
+/// Break: look through the folders of programs for a run of the folder's own files too.
+#[test]
+fn a_folder_of_programs_that_does_not_read_stops_a_run_of_a_commit_alone() {
+    let (company, case) = Case::copied("echo ran >> \"$HOME/journal\"");
+    let commit = case.path("clone").commit_all("a change");
+    let programs = case.path(".cargo/bin");
+    fs::create_dir_all(&programs).expect("a folder");
+    symlink("itself", programs.join("itself")).expect("a link");
+    let table = "[lock]\non = true\nwho = { only = [\"one\"] }\nplaces = []\nkept = [\"~/.cargo/bin\"]\n";
+    fs::write(company.at("build/shell.toml"), table).expect("the table");
+    let test = [
+        "--mac", "macos", "--", "cargo", "test", "-p", "engine", "a_name",
+    ];
+    let of_commit = [&["add", "--commit", commit.trim()], &test[..]].concat();
+    let said = case.refused("ada", &of_commit);
+    assert!(said.contains("the programs in "), "{said}");
+    case.passes("ada", &[&["add"], &test[..]].concat());
+    case.ended(1);
+    assert_eq!(case.journal(), "ran\n");
+}
+
 /// Breaks: borrow the objects of the clone, by which a file under the id of another is laid as it stands; or let git
 /// fetch what the clone lacks, by the program that its settings name.
 #[test]
@@ -3088,7 +3199,10 @@ fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect()
     );
     let one = ["add", "--trial", "--", "cargo", "test", "reads_one"];
     let said = case.refused("ada", &one);
-    assert!(said.contains("`--trial` picks the tests itself"), "{said}");
+    assert!(
+        said.contains("`--trial` and `--trials` pick the tests themselves"),
+        "{said}"
+    );
     clone.commit_all("one is one");
 
     fs::write(clone.join("src/lib.rs"), lib).expect("a file");
@@ -3119,7 +3233,86 @@ fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect()
     );
 }
 
-/// Breaks: try a commit whose own tests are not known; read a trial of files that nobody committed, or against another commit; take one that does not apply for a
+/// Breaks: refuse a commit that has no list, or a test file that its list lacks; keep a trial there to the tests that are known;
+/// take a test that the command names; or run a whole crate for each trial.
+#[test]
+fn a_trial_that_no_list_tells_of_runs_every_test_of_the_named_files() {
+    let (company, case) = Case::scripted("away = \"away\"");
+    company
+        .at("away")
+        .script("#!/bin/sh\nexit 0\n")
+        .expect("a script");
+    let clone = case.path("clone");
+    let commit = clone.lays_the_engine();
+    clone.holds_origins("main", &commit);
+    let folder = case.path("trials");
+    fs::create_dir(&folder).expect("a folder");
+    fs::write(clone.join("src/lib.rs"), ENGINE.replace("    1", "    3"))
+        .expect("a file");
+    let patch = clone.run(&["diff"]) + "\n";
+    fs::write(folder.join("one is one.patch"), patch).expect("a file");
+    clone.run(&["checkout", "--quiet", "--", "src/lib.rs"]);
+    let named = folder.display().to_string();
+    let trials = |picks: &str| {
+        let words = ["add", "--trials", &named, "--", "cargo", "test"];
+        let words = words.into_iter().chain(picks.split_whitespace());
+        words.map(str::to_owned).collect::<Vec<String>>()
+    };
+    let words = trials("--workspace reads_one");
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    let said = case.refused("ada", &words);
+    assert!(
+        said.contains("`--trial` and `--trials` pick the tests themselves"),
+        "{said}"
+    );
+
+    for whole in ["--workspace", "-p engine"] {
+        let words = trials(whole);
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        let said = case.refused("ada", &words);
+        assert!(
+            said.contains("Name the test files that have to notice"),
+            "{said}"
+        );
+    }
+
+    let runs = Runs::home(&Home::at(case.home.path())).expect("the queue");
+    let store = StoreId::of(case.folder.root()).expect("a store");
+    let state = Home::at(case.home.path()).state_dir(&store);
+    let repo = "ada/engine".parse().expect("a repository");
+    let shelf = Shelf::of(&state, &repo);
+    for (id, file, why) in [
+        (1, "engine", "has a list of its tests"),
+        (2, "engine", "the commit has no list of its tests"),
+        (3, "later", "the list has no test in `later`"),
+    ] {
+        if id == 3 {
+            clone.run(&["reset", "--quiet", "--hard", &commit]);
+        }
+        let words = trials(&format!("--workspace --test {file}"));
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        let said = case.passes("ada", &words);
+        assert!(
+            said.contains("every test that it names, then 1 trial run")
+                && said.contains(why),
+            "{said}"
+        );
+        case.ended(id);
+        let picked = runs.one(id).expect("the run").entry.what.picked;
+        let picked = picked.expect("trials");
+        assert!(picked.is_every(), "{picked:?}");
+        if id == 1 {
+            let index = TWO_TESTS
+                .replace("COMMIT", &commit)
+                .replace(r#"[["src/mac.rs","it_wakes"]]"#, "[]");
+            let index = Index::read(index.as_bytes()).expect("an index");
+            shelf.keep(&index, None).expect("kept");
+            clone.run(&["commit", "--quiet", "--allow-empty", "-m", "more"]);
+        }
+    }
+}
+
+/// Breaks: try every test at a commit without a list; read a trial of files that nobody committed, or against another commit; take one that does not apply for a
 /// rule that nothing notices; start a run where no test reaches any; let a trial keep to the tests of another; or send
 /// them where a run of one trial goes, to this machine.
 #[test]
@@ -3170,7 +3363,8 @@ fn the_trials_of_a_folder_are_one_run_for_the_other_machine() {
     let of_one = folder.join("one is one.patch");
     clone.run(&["commit", "--quiet", "--allow-empty", "-m", "more"]);
     let said = case.refused("ada", &trials);
-    assert!(said.contains("has no list of its tests yet"), "{said}");
+    let why = "the commit has no list of its tests, so each trial runs every test";
+    assert!(said.contains(why), "{said}");
     clone.run(&["reset", "--quiet", "--hard", &commit]);
     fs::remove_file(of_one).expect("gone");
 

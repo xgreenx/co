@@ -258,6 +258,7 @@ fn at(sha: &str, state: PrState) -> FakeGitHub {
         author: Login::from(APP_LOGIN),
         member: false,
         base: "main".into(),
+        branch: "feature".to_owned(),
         deleted_base: None,
         asked: Vec::new(),
     };

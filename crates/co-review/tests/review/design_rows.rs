@@ -114,6 +114,7 @@ impl Case {
             },
             at: None,
             by: String::new(),
+            base: "main".to_owned(),
             branch: "design".to_owned(),
             fork: false,
             head: commit_id("ee"),

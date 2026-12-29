@@ -126,6 +126,8 @@ pub struct UnderReview {
     /// Whether the company opened it, from a branch of the repository's own: a stranger who may write opens one from there
     /// too.
     pub ours: bool,
+    /// Its own branch where another request may stand on it: one of ours that goes into the default branch.
+    pub below: Option<String>,
     /// Whether it is a draft.
     pub draft: bool,
     /// When we last pushed to it, as far as it is known.

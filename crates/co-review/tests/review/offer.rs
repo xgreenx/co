@@ -104,6 +104,7 @@ fn titled(mut github: FakeGitHub) -> Outcome<FakeGitHub> {
         },
         at: None,
         by: String::new(),
+        base: "main".to_owned(),
         branch: "feature".to_owned(),
         fork: false,
         head: commit_id(""),

@@ -902,12 +902,14 @@ dependencies = [
  "jiff 0.2.46",
  "nix",
  "regex",
+ "rustfix",
  "rustix",
  "serde",
  "serde_json",
  "sha2",
  "shlex",
  "signal-hook",
+ "similar",
  "tempfile",
  "thiserror 2.0.21",
  "toml",
@@ -2653,6 +2655,17 @@ name = "rustc-hash"
 version = "2.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2af34bff64b5830c0d8e220b4e63492bc310b6abc7a97cd7dd4e28899b98ffbf"
+
+[[package]]
+name = "rustfix"
+version = "0.9.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c614151d9f1b1e1f23041dacbf5f8dfab85687455b9e553f19f3d70275d1fe1c"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "rustix"

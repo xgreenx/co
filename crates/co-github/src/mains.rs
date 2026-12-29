@@ -52,6 +52,10 @@ pub struct MainRow {
     /// How many points the rows of one request have together at most, where several finished changes go into it.
     #[serde(default = "MainRow::most_points")]
     pub most_points: u32,
+    /// Whether a member hears ahead of a conflict: the author of a request that it conflicts with a ready one, and whoever takes
+    /// a row which ready one to begin on top of.
+    #[serde(default)]
+    pub conflicts_ahead: bool,
 }
 
 /// The file's `[[main]]` rows; its others are the run watch's.
@@ -125,6 +129,15 @@ impl MainRow {
     pub fn all(build: &Build) -> Result<Vec<MainRow>, ConfigError> {
         let file: MainRows = build.read_if_there(RUNS)?.unwrap_or_default();
         MainRow::judged(file.main)
+    }
+
+    /// The repositories whose members hear ahead of a conflict, by the rows in `build`.
+    pub fn told_ahead(build: &Build) -> Result<BTreeSet<Repo>, ConfigError> {
+        let rows = MainRow::all(build)?.into_iter();
+        Ok(rows
+            .filter(|row| row.conflicts_ahead)
+            .map(|row| row.repo)
+            .collect())
     }
 
     /// The rows in `text`, a runs file's.

@@ -247,7 +247,8 @@ fn a_push_sends_the_commit_it_checked_once_each_check_passed() {
     assert_eq!([follows("remote"), follows("merge")], ["origin", LIGHTS]);
 }
 
-/// Breaks: start a test though Clippy failed; push all the same; or name one place alone.
+/// Breaks: start a test though Clippy failed; push all the same; name one place alone; or list the push without the check
+/// that refused it.
 #[test]
 fn a_red_check_starts_no_later_one_and_pushes_nothing() {
     let pushes = Pushes::new();
@@ -271,6 +272,53 @@ fn a_red_check_starts_no_later_one_and_pushes_nothing() {
         pushes.checked(),
         ["cargo clippy --locked", "cargo test layers"]
     );
+    let listed = pushes.case.passes("ada", &["list", "1"]);
+    let refused = "1 refused by `cargo clippy --locked`, run 2 ";
+    assert!(listed.starts_with(refused), "{listed}");
+    let all = pushes.case.passes("ada", &["list", "--all"]);
+    assert!(all.lines().any(|line| line.starts_with(refused)), "{all}");
+}
+
+/// Breaks: leave the command out of the words of a push that did not go; let another member change the owner's files, or
+/// commit for the owner; or take a run without a patch for one.
+#[test]
+fn a_push_names_the_command_that_makes_the_safe_rewrites() {
+    let pushes = Pushes::new();
+    let clone = pushes.clone();
+    pushes.checks("case \"$*\" in *clippy*) exit 101;; esac");
+    let patch = "diff --git a/lamp b/lamp\n--- a/lamp\n+++ b/lamp\n@@ -1 +1 @@\n-lamp\n\\ No newline at end of file\n+bulb\n";
+    let head = clone.head();
+    let kept = pushes.runs().log(2).with_extension("patch");
+    fs::create_dir_all(kept.parent().expect("a folder")).expect("the queue's folder");
+    fs::write(&kept, patch).expect("a patch");
+    pushes.waits(&["push", "origin", "lights"]);
+
+    let tells = pushes.tells(1);
+    assert!(
+        tells.contains("  - `co run mend 2` makes the rewrites that the compiler calls safe for what this run compiled, in lamp;"),
+        "{tells}"
+    );
+    let others = pushes.case.refused("grace", &["mend", "2"]);
+    assert!(others.contains("run 2 is ada's"), "{others}");
+    let holds = || fs::read_to_string(clone.join("lamp")).expect("a file");
+    assert_eq!(holds(), "lamp");
+    let said = pushes.case.passes("ada", &["mend", "2"]);
+    assert!(
+        said.starts_with("rewritten, not committed: lamp;"),
+        "{said}"
+    );
+    assert_eq!(holds(), "bulb\n");
+    assert_eq!(clone.head(), head);
+    let again = pushes.case.passes("ada", &["mend", "2"]);
+    assert_eq!(again, "nothing to do, they hold it already: lamp\n");
+    fs::write(clone.join("lamp"), "candle").expect("a file");
+    let changed = pushes.case.passes("ada", &["mend", "2"]);
+    assert_eq!(
+        changed,
+        "not rewritten where they changed since: lamp; run Clippy again for what is left\n"
+    );
+    let none = pushes.case.refused("ada", &["mend", "3"]);
+    assert!(none.contains("offers no rewrite"), "{none}");
 }
 
 /// Breaks: check the older commit to its end; leave one of its checks in the queue; or check the same commit twice.
@@ -416,6 +464,48 @@ fn a_commit_made_by_a_clock_ahead_of_this_one_is_sent_once() {
     pushes.goes(&["push", "origin", "lights:lamps"]);
 }
 
+/// The folder of a push may go while its run reads it: the manifest that names the checks is then found no more. Break: take
+/// that for a commit that has nothing to check, and its next push goes at once.
+#[test]
+fn a_push_whose_folder_goes_leaves_its_commit_unchecked() {
+    let pushes = Pushes::with("away = \"away\"");
+    let clone = pushes.clone();
+    let tree = pushes.case.path("tree");
+    clone.run(&[
+        "worktree",
+        "add",
+        "-q",
+        "--detach",
+        &tree.to_string_lossy(),
+        "lights",
+    ]);
+    // The last that a run asks git of the folder before it looks for the manifest.
+    let git = format!(
+        "#!/bin/sh\nPATH='{path}'\ngit \"$@\"\nended=$?\n\
+         case \"$*\" in *--show-prefix*) [ -e '{run}' ] && rm -rf '{tree}';; esac\nexit $ended\n",
+        path = env::var("PATH").expect("a PATH"),
+        run = pushes.runs().folder().join("1.json").display(),
+        tree = tree.display(),
+    );
+    let bin = pushes.case.path("bin");
+    fs::create_dir_all(&bin).expect("a folder");
+    bin.join("git").script(&git).expect("a script");
+    let mut co = pushes.case.co(&tree, "ada");
+    let ran = co
+        .args(["git", "--", "push", "origin", "HEAD:refs/heads/lights"])
+        .output()
+        .expect("co runs");
+    assert_eq!(ran.status.code(), Some(QUEUED.into()));
+    let tells = pushes.tells(1);
+    assert!(
+        tells.starts_with("**Not pushed: ")
+            && tells.contains("none of its checks is known any more"),
+        "{tells}"
+    );
+    fs::remove_file(bin.join("git")).expect("git again");
+    pushes.waits(&["push", "origin", "lights"]);
+}
+
 /// Breaks: say that each check passed where none ran; or have the next push of the commit look again.
 #[test]
 fn a_push_whose_checks_have_nothing_to_run_says_so() {
@@ -539,8 +629,8 @@ fn a_stop_that_comes_during_the_checks_holds_the_push() {
     assert_eq!(pushes.tip(LIGHTS), "");
 }
 
-/// Breaks: send the commit past the clone's hook; judge or run the push where the member stood; or ask the stop
-/// once more, of a session that is none, and say so.
+/// Breaks: send the commit past the clone's hook; judge or run the push where the member stood; ask the stop once
+/// more, of a session that is none, and say so; or list the push as one that a check refused.
 #[test]
 fn a_hook_that_refuses_after_the_checks_holds_the_push() {
     let pushes = Pushes::new();
@@ -571,6 +661,9 @@ fn a_hook_that_refuses_after_the_checks_holds_the_push() {
     assert!(tells.starts_with("**Not pushed: "), "{tells}");
     assert!(tells.contains("a word of ours"), "{tells}");
     assert!(!tells.contains("the stop"), "{tells}");
+    let listed = pushes.case.passes("ada", &["list", "1"]);
+    let kept = "1 refused by git or a rule after its checks ";
+    assert!(listed.starts_with(kept), "{listed}");
     assert_eq!(pushes.tip(LIGHTS), "");
 }
 
@@ -882,4 +975,104 @@ fn a_push_with_a_sign_in_among_its_words_is_written_nowhere() {
     let follows = pushes.git(&["config", "--get-regexp", "^branch\\."]);
     assert_eq!(follows.stdout, b"");
     assert_eq!(pushes.tip(LIGHTS), "");
+}
+
+impl Pushes {
+    /// Has the clone know its branch as pushed, and main one commit further, which holds `text` in `file`; that commit.
+    fn main_moves(&self, file: &str, text: &str) -> String {
+        let clone = self.clone();
+        clone.run(&["update-ref", "refs/remotes/origin/lights", "HEAD"]);
+        clone.run(&["checkout", "-q", "--detach", "origin/main"]);
+        fs::write(clone.join(file), text).expect("a file");
+        clone.commit_paths(&[file], "main goes on");
+        let main = clone.head();
+        clone.holds_origins("main", &main);
+        clone.run(&["checkout", "-q", "lights"]);
+        main
+    }
+
+    /// Merges the main branch that the clone knows into its branch; the clone.
+    fn takes_main_in(&self) -> PathBuf {
+        let clone = self.clone();
+        clone.run(&["merge", "-q", "--no-edit", "origin/main"]);
+        clone
+    }
+}
+
+/// What a clone goes through before its push.
+type Before = fn(&Pushes);
+
+/// What the hint of a push that was not needed begins with.
+const NOT_NEEDED: &str = "co: this push only takes `main` in, and nothing conflicted.";
+
+/// Break: say nothing, or refuse the push.
+#[test]
+fn a_push_that_only_takes_main_in_is_told_that_it_was_not_needed() {
+    let pushes = Pushes::new();
+    pushes.main_moves("road", "road");
+    pushes.takes_main_in();
+    let said = pushes.waits(&["push", "origin", "HEAD"]);
+    assert!(said.contains(NOT_NEEDED), "{said}");
+}
+
+/// One commit goes to both. Break: judge the first branch alone.
+#[test]
+fn a_push_of_two_branches_hears_no_hint() {
+    let pushes = Pushes::new();
+    pushes.main_moves("road", "road");
+    pushes.takes_main_in();
+    let said = pushes.waits(&["push", "origin", "HEAD", "HEAD:refs/heads/lamps"]);
+    assert!(!said.contains(NOT_NEEDED), "{said}");
+}
+
+/// Breaks: say it of a merge that solved a conflict, of one that was changed by hand, of a commit beside it, of another
+/// branch taken in, or of the first push of a branch.
+#[test]
+fn a_push_with_work_of_its_own_hears_no_hint() {
+    let cases: [(&str, Before); 5] = [
+        ("a conflict", |pushes| {
+            let main = pushes.main_moves("lamp", "another lamp");
+            let clone = pushes.clone();
+            clone.run(&["merge", "-q", "--no-commit", "-s", "ours", &main]);
+            fs::write(clone.join("lamp"), "both lamps").expect("a file");
+            clone.commit_paths(&["lamp"], "both");
+        }),
+        ("a merge changed by hand", |pushes| {
+            pushes.main_moves("road", "road");
+            let clone = pushes.clone();
+            clone.run(&["merge", "-q", "--no-commit", "--no-ff", "origin/main"]);
+            fs::write(clone.join("road"), "a wider road").expect("a file");
+            clone.commit_paths(&["road"], "wider");
+        }),
+        ("a commit beside it", |pushes| {
+            pushes.main_moves("road", "road");
+            pushes.takes_main_in();
+            pushes.commits("bulb");
+        }),
+        ("another branch", |pushes| {
+            let other = pushes.main_moves("road", "road");
+            let clone = pushes.clone();
+            clone.run(&["update-ref", "refs/remotes/origin/roads", &other]);
+            clone.run(&[
+                "update-ref",
+                "refs/remotes/origin/main",
+                &format!("{other}~1"),
+            ]);
+            clone.run(&["merge", "-q", "--no-edit", "origin/roads"]);
+        }),
+        ("a first push", |pushes| {
+            pushes.main_moves("road", "road");
+            pushes.takes_main_in().run(&[
+                "update-ref",
+                "-d",
+                "refs/remotes/origin/lights",
+            ]);
+        }),
+    ];
+    for (what, does) in cases {
+        let pushes = Pushes::new();
+        does(&pushes);
+        let said = pushes.waits(&["push", "origin", "HEAD"]);
+        assert!(!said.contains(NOT_NEEDED), "{what}: {said}");
+    }
 }
