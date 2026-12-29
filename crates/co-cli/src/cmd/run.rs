@@ -331,8 +331,8 @@ pub struct HoldArgs {
 /// `co run turn`.
 #[derive(Debug, Args)]
 pub struct TurnArgs {
-    /// The run, as its file said when it was added.
-    entry: String,
+    /// The run's number. Its file tells the rest: an argument has no room for the tests of many trials.
+    id: u64,
 }
 
 /// Who asks.
@@ -524,7 +524,7 @@ impl<'c, 'e> Queue<'c, 'e> {
 
     /// The process that waits for the turn of `place` and runs it.
     pub(crate) fn process(place: Place) -> io::Result<Child> {
-        let entry = serde_json::to_string(place.entry())?;
+        let id = place.id().to_string();
         let mut command = Command::new(std::env::current_exe()?);
         // It outlives the session that a push came from, so it speaks for the owner that its file names.
         if place.entry().target().is_some() {
@@ -532,7 +532,7 @@ impl<'c, 'e> Queue<'c, 'e> {
                 command.env_remove(name);
             }
         }
-        place.hand_to(command.args(["run", TURN]).arg(entry))
+        place.hand_to(command.args(["run", TURN, &id]))
     }
 
     /// Does `work` in this process once the turn of `what` has come. The run's output says why it failed.
@@ -1655,8 +1655,7 @@ impl HoldArgs {
 
 impl TurnArgs {
     fn run(self, queue: &Queue<'_, '_>) -> Result<ExitCode, Refusal> {
-        let entry: Entry = serde_json::from_str(&self.entry)
-            .map_err(|error| Refusal::new(format!("co run turn: no run: {error}")))?;
+        let entry = queue.runs.one(self.id)?.entry;
         if let Some(target) = entry.target().cloned() {
             return queue.pushes(entry, &target);
         }

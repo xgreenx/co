@@ -3244,6 +3244,50 @@ fn a_trial_that_no_list_tells_of_runs_every_test_of_the_named_files() {
     }
 }
 
+/// A system takes one megabyte of arguments at most, and a run holds the names of its tests once for each trial. Break: hand
+/// the run to its process as an argument.
+#[test]
+fn a_run_of_more_tests_than_an_argument_holds_starts() {
+    let (company, case) = Case::scripted("away = \"away\"");
+    company
+        .at("away")
+        .script("#!/bin/sh\nexit 0\n")
+        .expect("a script");
+    let clone = case.path("clone");
+    let commit = clone.lays_the_engine();
+    clone.holds_origins("main", &commit);
+    let long = format!("reads_{}", "x".repeat(1 << 20));
+    case.keeps(
+        &TWO_TESTS
+            .replace("COMMIT", &commit)
+            .replace(r#"[["src/mac.rs","it_wakes"]]"#, "[]")
+            .replace("reads_one", &long),
+    );
+    fs::write(clone.join("src/lib.rs"), ENGINE.replace("    1", "    3"))
+        .expect("a file");
+    let folder = case.path("trials");
+    fs::create_dir(&folder).expect("a folder");
+    let patch = clone.run(&["diff"]) + "\n";
+    fs::write(folder.join("one is one.patch"), patch).expect("a file");
+    clone.run(&["checkout", "--quiet", "--", "src/lib.rs"]);
+
+    let folder = folder.display().to_string();
+    let said = case.passes(
+        "ada",
+        &[
+            "add",
+            "--trials",
+            &folder,
+            "--",
+            "cargo",
+            "test",
+            "--workspace",
+        ],
+    );
+    assert!(said.contains("then 1 trial"), "{said}");
+    case.ended(1);
+}
+
 /// Breaks: try every test at a commit without a list; read a trial of files that nobody committed, or against another commit; take one that does not apply for a
 /// rule that nothing notices; start a run where no test reaches any; let a trial keep to the tests of another; or send
 /// them where a run of one trial goes, to this machine.
