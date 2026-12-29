@@ -71,8 +71,9 @@ pub struct Lock {
     /// what a locked command may write: the laying and the check say nothing of it, nor of what lies below it.
     #[serde(default)]
     pub harmless: Vec<OnePath>,
-    /// The variables that a locked command starts with, each a path: a program then reads the file made for it in place of
-    /// one whose keys the lock closes. A command can set another value.
+    /// The variables that a command starts with under either lock, and one of a member whom the readers' `who` leaves out:
+    /// each a path, so a program reads the file made for it in place of one whose keys the lock closes. A command can set
+    /// another value.
     #[serde(default)]
     pub vars: BTreeMap<Variable, OnePath>,
     /// The variables that the commands of the whole lock alone start with; none of them stands in `vars` too.
@@ -89,6 +90,10 @@ pub struct Lock {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Readers {
+    /// Whom of those it holds; the others start without any lock. A session that is no member's stands under it too, so
+    /// that nobody is free whom the table does not leave out. Where it is not said, all of those are held, and a session
+    /// that is no member's starts without any lock.
+    pub who: Option<LockedMembers>,
     /// What in the places their commands still read: each lies in a place and holds no `*`.
     pub open: Vec<LockedPath>,
     /// The programs their commands do not start, beside none of `outside`.
@@ -1010,7 +1015,9 @@ impl LockFolder {
         let own = lock.kept_vars.iter().map(|(Variable(name), value)| {
             format!("  export {name}={}\n", value.quoted(&self.home))
         });
+        let names = lock.readers.as_ref().is_some_and(|one| one.who.is_some());
         let script = include_str!("lock/run.sh")
+            .replace("@READS@", if names { ":" } else { "listed readers" })
             .replace("@FOLDER@", &self.folder.to_string_lossy())
             .replace("@OWN_VARS@\n", &own.collect::<String>())
             .replace("@VARS@\n", &vars.collect::<String>());
@@ -1125,6 +1132,11 @@ impl LockFolder {
         self.list("readers", ids)
     }
 
+    /// Writes down the sessions whose commands start under no lock, by their ids.
+    pub fn free<'s>(&self, ids: impl IntoIterator<Item = &'s str>) -> io::Result<()> {
+        self.list("free", ids)
+    }
+
     /// Writes the list `name` of session ids, where it stands otherwise.
     fn list<'s>(
         &self,
@@ -1184,6 +1196,7 @@ impl LockFolder {
     /// ones, with the folders above it.
     fn reading(&self, lock: &Lock) -> String {
         let none = Readers {
+            who: None,
             open: Vec::new(),
             outside: Vec::new(),
             free_programs: Vec::new(),

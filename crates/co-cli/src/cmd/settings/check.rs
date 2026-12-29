@@ -402,8 +402,16 @@ impl Found {
         };
         let (shell, routing) = (ShellToml::of(build), Routing::load(build));
         let locked = shell.iter().flat_map(|shell| &shell.lock);
-        let locked = locked.flat_map(|lock| lock.who.listed());
-        let locked = locked.map(|name| (format!("build/{SHELL}: [lock]"), name));
+        let locked = locked.flat_map(|lock| {
+            let readers = lock.readers.iter().flat_map(|readers| &readers.who);
+            [("[lock]", &lock.who)]
+                .into_iter()
+                .chain(readers.map(|who| ("[lock.readers]", who)))
+        });
+        let locked = locked.flat_map(|(table, who)| {
+            let place = format!("build/{SHELL}: {table}");
+            who.listed().iter().map(move |name| (place.clone(), name))
+        });
         let served = routing.iter().flat_map(|routing| {
             [
                 ("next_piece", &routing.next_piece),
