@@ -31,7 +31,6 @@ use std::{
         PathBuf,
     },
     process::ExitCode,
-    str::FromStr,
     sync::LazyLock,
     time::Duration,
 };
@@ -42,7 +41,9 @@ use co_core::{
     CommandRunner as _,
     Env,
     GitDir,
+    GitVersion,
     Home,
+    NoGitVersion,
     Origin,
     Replace as _,
     Repo,
@@ -96,8 +97,6 @@ const LINKED: &str = "../build/company.toml";
 static PLACEHOLDERS: LazyLock<Regex> = pattern!(
     r"(?<repository>your-login/your-company)|(?<address>your-login@users\.noreply\.github\.com)|(?<folder>/your-company)|(?<name>your-company)"
 );
-/// The oldest git that a company works with: it makes the tasks' branch and folder in one step.
-const OLDEST_GIT: GitVersion = GitVersion(2, 42);
 /// Apple's git, which a run of a commit starts, whatever git PATH names.
 const APPLES_GIT: &str = "/usr/bin/git";
 /// How long one git of `co init` may run.
@@ -206,14 +205,16 @@ pub enum InitError {
         /// Why.
         source: RunError,
     },
-    /// git is older than [`OLDEST_GIT`].
+    /// git is older than [`GitVersion::OLDEST`].
     #[error(
-        "git {0} is too old, co needs {OLDEST_GIT} or later: `brew install git` on a Mac, https://git-scm.com/downloads elsewhere"
+        "git {0} is too old, co needs {oldest} or later: `brew install git` on a Mac, https://git-scm.com/downloads elsewhere",
+        oldest = GitVersion::OLDEST
     )]
     OldGit(GitVersion),
-    /// Apple's git is older than [`OLDEST_GIT`].
+    /// Apple's git is older than [`GitVersion::OLDEST`].
     #[error(
-        "Apple's git {0} is too old, co needs {OLDEST_GIT} or later there too, whatever git PATH names: update Xcode or its command line tools"
+        "Apple's git {0} is too old, co needs {oldest} or later there too, whatever git PATH names: update Xcode or its command line tools",
+        oldest = GitVersion::OLDEST
     )]
     OldApplesGit(GitVersion),
     /// git names no value for a setting the company needs.
@@ -251,35 +252,6 @@ pub enum InitError {
     /// The settings it would write do not read as a company's.
     #[error("the settings it would write do not read: {0}")]
     Unread(#[from] SettingsError),
-}
-
-/// A version of git, by the two numbers that tell what it can do.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct GitVersion(u32, u32);
-
-/// A text is not what `git version` prints.
-#[derive(Debug, Error)]
-#[error("no version of git")]
-pub struct NoGitVersion;
-
-impl FromStr for GitVersion {
-    type Err = NoGitVersion;
-
-    /// Reads `git version 2.39.5 (Apple Git-154)`.
-    fn from_str(said: &str) -> Result<GitVersion, NoGitVersion> {
-        let version = said.strip_prefix("git version ").ok_or(NoGitVersion)?;
-        let mut numbers = version.split('.').map(str::parse);
-        match (numbers.next(), numbers.next()) {
-            (Some(Ok(major)), Some(Ok(minor))) => Ok(GitVersion(major, minor)),
-            _ => Err(NoGitVersion),
-        }
-    }
-}
-
-impl Display for GitVersion {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        write!(f, "{}.{}", self.0, self.1)
-    }
 }
 
 /// Who and where the new company is, put in place of the sample's placeholders.
@@ -582,16 +554,16 @@ impl Folder {
         Ok(String::from_utf8_lossy(&done.stdout).trim().to_owned())
     }
 
-    /// Refuses a git older than [`OLDEST_GIT`], on macOS Apple's too; one that names its version in another way passes, and
-    /// so does an Apple's that is not there.
+    /// Refuses a git older than [`GitVersion::OLDEST`], on macOS Apple's too; one that names its version in another way
+    /// passes, and so does an Apple's that is not there.
     fn new_enough(&self) -> Result<(), InitError> {
         if let Some(found) = self.apples_git()
-            && found < OLDEST_GIT
+            && found < GitVersion::OLDEST
         {
             return Err(InitError::OldApplesGit(found));
         }
         match self.git(&["version"])?.parse() {
-            Ok(found) if found < OLDEST_GIT => Err(InitError::OldGit(found)),
+            Ok(found) if found < GitVersion::OLDEST => Err(InitError::OldGit(found)),
             Ok(_) | Err(NoGitVersion) => Ok(()),
         }
     }

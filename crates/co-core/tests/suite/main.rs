@@ -33,6 +33,7 @@ mod replace;
 mod ruling;
 mod sessions;
 mod solidity;
+mod steady;
 mod subject;
 mod test_path;
 mod text;
