@@ -202,7 +202,9 @@ impl Folder {
         let lost = own.lost().map_err(failed(&own))?;
         // It stays where this program is killed with its test.
         let mark = own.with_extension(LOST);
-        fs::write(&mark, String::from(test.clone())).map_err(failed(&mark))?;
+        let marks =
+            || fs::write(&mark, String::from(test.clone())).map_err(failed(&mark));
+        marks()?;
         let ended = Command::new(LIMITS)
             .arg(format!(
                 "--msgqueue={}:",
@@ -221,8 +223,12 @@ impl Folder {
         for file in fs::read_dir(&own).map_err(failed(&own))? {
             let path = file.map_err(failed(&own))?.path();
             let raw = fs::read(&path).map_err(failed(&path))?;
-            let counts = Counts(&raw).ran();
-            ran.extend(counts.map_err(|source| RecordError::Counts { path, source })?);
+            match Counts(&raw).ran() {
+                Ok(names) => ran.extend(names),
+                // Its program outlives the test and has only begun, or was killed as it began.
+                Err(CountsError::Cut) => marks()?,
+                Err(source) => return Err(RecordError::Counts { path, source }),
+            }
         }
         let mut text = format!("{}\n", String::from(test.clone())).into_bytes();
         text.extend(ran.iter().flat_map(|name| name.to_le_bytes()));
